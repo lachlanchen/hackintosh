@@ -1,23 +1,21 @@
 #include "oc_isp.h"
 
 #include <math.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
 static uint8_t g_gamma[4096];
-static bool g_gamma_ready;
+static pthread_once_t gamma_once = PTHREAD_ONCE_INIT;
 
 static void gamma_init(void)
 {
-    if (g_gamma_ready)
-        return;
     for (int i = 0; i < 4096; i++) {
         double x = i / 4095.0, y;
         y = x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
         int v = (int)lround(y * 255.0);
         g_gamma[i] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
     }
-    g_gamma_ready = true;
 }
 
 void oc_isp_defaults(oc_isp_params *p)
@@ -34,7 +32,7 @@ void oc_isp_defaults(oc_isp_params *p)
                            -0.25f, 1.45f, -0.20f,
                            -0.05f, -0.50f, 1.55f };
     memcpy(p->ccm, ccm, sizeof(ccm));
-    gamma_init();
+    pthread_once(&gamma_once, gamma_init);
 }
 
 /* 25 pixels of 10 bits in each 32-byte block, little-endian, 6 pad bits. */
@@ -140,12 +138,15 @@ static inline void emit(const oc_isp_params *p, float r, float g, float b, uint8
     o[3] = 255;
 }
 
-void oc_isp_quad_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
+bool oc_isp_quad_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
                       uint8_t *out, size_t stride)
 {
     int ri, bi;
+    if (!raw || !out || !p || w<2 || w>2592 || h<2 || h>1944 || (w&1) || (h&1) ||
+        bpl < (w+24)/25*32 || stride < (size_t)w*2) return false;
     bayer_layout(p->order, &ri, &bi);
     uint16_t *l0 = malloc(sizeof(uint16_t) * (w + 32)), *l1 = malloc(sizeof(uint16_t) * (w + 32));
+    if (!l0 || !l1) { free(l0); free(l1); return false; }
     const float inv = 1.0f / (1023.0f - p->black), blk = p->black;
     for (unsigned y = 0; y + 1 < h; y += 2) {
         oc_isp_unpack_line(raw + (size_t)y * bpl, l0, w);
@@ -160,6 +161,7 @@ void oc_isp_quad_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, 
     }
     free(l0);
     free(l1);
+    return true;
 }
 
 void oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,

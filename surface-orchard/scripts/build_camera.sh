@@ -65,6 +65,11 @@ case $what in
     xcrun clang -std=c11 -Wall -Wextra -Werror -Icamera/include -Icamera/core tests/camera_ring.c \
       camera/core/oc_hw.c -framework IOKit -framework CoreFoundation -o "$out/test-ring"
     "$out/test-ring"
+    xcrun clang -fobjc-arc -Wall -Wextra -Werror -Icamera/core -Icamera/cmio tests/camera_samples.m \
+      camera/cmio/FrontSamples.m camera/core/oc_isp.c -framework Foundation -framework CoreVideo \
+      -framework CoreMedia -o "$out/test-front-samples"
+    "$out/test-front-samples"
+    echo "Front camera BGRA sample, timestamp and pool tests passed."
     echo "Front CCI and frame ring host tests passed (partial frame rejected)."
     ;;
   viewer)

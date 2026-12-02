@@ -200,7 +200,12 @@ static int cmd_capture(oc_dev *d, int argc, char **argv)
         }
         unsigned qw = c.width / 2, qh = c.height / 2;
         uint8_t *img = malloc((size_t)qw * qh * 4);
-        oc_isp_quad_bgra(last, c.bpl, c.width, c.height, &isp, img, (size_t)qw * 4);
+        if (!oc_isp_quad_bgra(last, c.bpl, c.width, c.height, &isp, img, (size_t)qw * 4)) {
+            fprintf(stderr, "could not convert quad image\n");
+            free(img);
+            free(last);
+            goto release;
+        }
         snprintf(path, sizeof(path), "%s-quad.ppm", prefix);
         write_ppm(path, img, qw, qh, (size_t)qw * 4);
         free(img);

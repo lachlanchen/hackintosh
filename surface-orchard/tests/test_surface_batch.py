@@ -35,6 +35,19 @@ class BatchTests(unittest.TestCase):
         with patch.object(runner.subprocess,"run",side_effect=runner.subprocess.TimeoutExpired("test",45)):
             self.assertEqual(runner.call(["test"])["exit"],124)
 
+    def test_camera_retry_is_limited_to_a_clean_miss(self):
+        passed={"exit":0,"message":"complete nonuniform test-mode frame"}
+        for initial, retry in [(passed,False), ({"exit":124,"message":"timeout"},False),
+                               ({"exit":1,"message":"PCI restore failed"},False),
+                               ({"exit":1,"message":"no full frame in burst"},True),
+                               ({"exit":1,"message":"complete frame, uniform colour profile"},True)]:
+            record={}
+            with self.subTest(initial=initial), patch.object(runner,"call",side_effect=[initial,passed]) as probe:
+                self.assertEqual(runner.camera_modes(["front"],record),passed if retry else initial)
+                options=[args[0][-1] for args,kwargs in probe.call_args_list]
+                self.assertEqual(options,["--crop","--probe"] if retry else ["--crop"])
+                self.assertEqual("binned" in record,retry)
+
 
 if __name__=="__main__":
     unittest.main()

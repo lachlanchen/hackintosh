@@ -1,5 +1,15 @@
 # Surface Book 2 full-trial record
 
+**2026-12-02 combined trial, macOS 15.7.7 (24G720):** The front camera passed
+the cropped hardware test-frame check ([measurements](CAMERA.md#measured-on-2026-12-02-24g720-combined-trial)).
+The GTX 1060 at 02:00.0 was in D0; with PCI command initially zero, the
+bounded probe enabled memory decode, read PMC_BOOT0 `0x136000a1`, and
+reported successful restoration. Intel acceleration remained attached.
+The subsequent cubin check exited 77 with no macOS CUDA driver library:
+no GPU commands were submitted and no NVIDIA training ran. Bluetooth was
+visible to bluetoothd; no system `awdl0` was present. Neither AirDrop nor
+Universal Clipboard was verified with an iPhone.
+
 2026-11-26, macOS 15.7.7 (24G720). Results below refer to the opt-in full USB
 trial unless specified. No sleep, cold boot, internal EFI update, firmware
 charging changes or system upgrade was performed for this checkpoint.

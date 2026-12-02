@@ -183,3 +183,23 @@ without starting a preview, run:
 ```sh
 "$HOME/Applications/Orchard Camera.app/Contents/MacOS/OrchardCameraViewer" --inventory
 ```
+
+### Measured on 2026-12-02 (24G720, combined trial)
+
+The binned burst returned no full frame. The unbinned 640 x 480 crop returned
+one complete, nonuniform sensor-generated test frame: 832 bytes per row,
+399,360 bytes total. The driver exported 48 measured RGB columns (144 bytes)
+with eight distinct triplets. The white privacy light was visible. This proves
+the front sensor-to-memory path in this mode, not scene capture. The installed
+viewer found no AVFoundation video device. Neither rear nor IR was activated.
+The batch now tries the measured crop first and skips the binned probe after
+success. Timeouts and uncertain shutdowns do not trigger retries.
+
+`scripts/build_camera.sh test` exercises the separate user-space converter
+without activating the sensor. It turns exactly one full crop into a 320 x 240
+BGRA Core Media sample, keeping capture time and bounding the IOSurface pool
+to three outstanding samples. The test uses synthetic input; the measured
+144-byte strip is explicitly rejected as a frame. The next hardware step is
+a permission-controlled live frame transport, followed by a signed and
+provisioned [Core Media I/O camera extension](https://developer.apple.com/documentation/coremediaio/creating-a-camera-extension-with-core-media-i-o).
+Neither is installed by the converter test.

@@ -1,0 +1,55 @@
+#import "FrontSamples.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+
+// Pack a black field with a red right half, including CIO2's inter-block padding.
+static void make_fixture(uint8_t *frame) {
+    for (unsigned y=0; y<OCFrontHeight; ++y) {
+        for (unsigned x=0; x<OCFrontWidth; ++x) {
+            unsigned raw=(x>=OCFrontWidth/2 && (x&1) && (y&1)) ? 1023 : 64;
+            unsigned bit=(x/25)*256+(x%25)*10;
+            for (unsigned i=0; i<10; ++i)
+                if (raw&(1u<<i)) frame[y*OCFrontStride+(bit+i)/8]|=1u<<((bit+i)%8);
+        }
+    }
+}
+
+int main(void) {
+    @autoreleasepool {
+        OrchardFrontSamples *source=[OrchardFrontSamples new];
+        uint8_t *raw=calloc(1, OCFrontBytes);
+        CMTime pts=CMTimeMake(98765, 1000);
+        assert(source && raw);
+        make_fixture(raw);
+        assert(![source copySample:NULL length:OCFrontBytes atTime:pts]);
+        for (NSNumber *count in @[@144, @(OCFrontBytes-1), @(OCFrontBytes+1)])
+            assert(![source copySample:raw length:count.unsignedLongValue atTime:pts]);
+        assert(![source copySample:raw length:OCFrontBytes atTime:kCMTimeInvalid]);
+        assert(![source copySample:raw length:OCFrontBytes atTime:CMTimeMake(-1,1)]);
+        CMSampleBufferRef samples[3];
+        for (unsigned i=0; i<3; ++i) {
+            samples[i]=[source copySample:raw length:OCFrontBytes atTime:pts];
+            assert(samples[i] && CMSampleBufferDataIsReady(samples[i]));
+        }
+        assert(![source copySample:raw length:OCFrontBytes atTime:pts]);
+        CFRelease(samples[2]);
+        samples[2]=[source copySample:raw length:OCFrontBytes atTime:pts];
+        assert(samples[2]);
+        free(raw);
+        assert(CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(samples[0]),pts)==0);
+        CVPixelBufferRef img=CMSampleBufferGetImageBuffer(samples[0]);
+        assert(img && CVPixelBufferGetIOSurface(img));
+        assert(CMVideoFormatDescriptionMatchesImageBuffer(source.format,img));
+        assert(CVPixelBufferGetWidth(img)==320 && CVPixelBufferGetHeight(img)==240);
+        assert(CVPixelBufferGetPixelFormatType(img)==kCVPixelFormatType_32BGRA);
+        assert(CVPixelBufferLockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
+        const uint8_t *row=(uint8_t *)CVPixelBufferGetBaseAddress(img)+37*CVPixelBufferGetBytesPerRow(img);
+        const uint8_t black[]={0,0,0,255}, red[]={0,0,255,255};
+        for (unsigned x=0; x<OCVideoWidth; ++x)
+            assert(memcmp(row+4*x, x<OCVideoWidth/2 ? black : red, 4)==0);
+        assert(CVPixelBufferUnlockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
+        for (unsigned i=0; i<3; ++i) CFRelease(samples[i]);
+    }
+    return 0;
+}

@@ -31,6 +31,20 @@ def call(args):
     return {"exit":proc.returncode,"message":(proc.stdout+proc.stderr).strip()[:500]}
 
 
+def clean_miss(result):
+    return result["exit"]==1 and result["message"] in (
+        "no full frame in burst","complete frame, uniform colour profile")
+
+
+def camera_modes(cmd, record):
+    for name, option in (("unbinned", "--crop"), ("binned", "--probe")):
+        result=record[name]=call([*cmd, option])
+        # A timeout or unconfirmed teardown must never start another probe.
+        if not clean_miss(result):
+            break
+    return result
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--test",action="store_true",help="explicit opt-in after checking the physical display")
@@ -38,20 +52,16 @@ def main():
     if os.getuid()==0: raise SystemExit("Run as the desktop user")
     state=report()
     binary=ROOT/"private/camera-batch/Kexts/OrchardFrontFrame.kext/Contents/MacOS/OrchardFrontFrame"
-    uuid=run("xcrun","dwarfdump","--uuid",str(binary)).decode().split()[1].upper()
+    uuid_line=run("xcrun","dwarfdump","--uuid",str(binary)).decode() if binary.is_file() else ""
+    match=re.search(r"^UUID: ([\da-fA-F-]{36}) \(x86_64\)",uuid_line,re.M)
+    uuid=match.group(1).upper() if match else None
     passed=ready(run("/usr/bin/kmutil","showloaded","--list-only").decode(),state,uuid)
     record={"observations":state,"ready":passed}
     if not a.test or not passed:
         print(json.dumps(record,indent=2))
         return 0 if not a.test else 77
     cmd=["/usr/bin/caffeinate","-is","/usr/bin/sudo","-n",str(ROOT/"build/camera/front-frame")]
-    first=record["binned"]=call(cmd+["--probe"])
-    # Retry only a clean no-frame/flat-image result, never an uncertain teardown.
-    def clean_miss(r):
-        return r["exit"]==1 and r["message"] in ("no full frame in burst","complete frame, uniform colour profile")
-    if clean_miss(first):
-        record["unbinned"]=call(cmd+["--crop"])
-    last=record.get("unbinned",first)
+    last=camera_modes(cmd,record)
     if state["gpu_aperture"]["silicon_verified"] and (last["exit"]==0 or clean_miss(last)):
         record["cuda"]=call([sys.executable,str(ROOT/"gpu/cuda_pascal.py"),"--cubin"])
     record["after"]=report()

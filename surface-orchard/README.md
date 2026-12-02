@@ -61,7 +61,8 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
 | AirDrop | Requires BLE discovery and Apple's peer-to-peer Wi-Fi | Native peer discovery and a two-way file transfer |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
-| NVIDIA/CUDA | Passive macOS trial enumerated the Surface GTX 1060 at 02:00.0; the training kernel was assembled for sm_61. Normal boot keeps the GPU-off configuration. | GPU register access, NVIDIA kernel execution and CUDA training on macOS 15 |
+| [Internal cameras](docs/CAMERA.md) | Front sensor delivered a complete 640 x 480 hardware test frame. Orchard Camera can show the measured colour strip. | Live video in macOS apps, rear and IR capture |
+| NVIDIA/CUDA | The combined trial read GP106 silicon ID and restored PCI memory decode. Normal boot retains the GPU-off configuration. | GPU command completion, NVIDIA kernel execution and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA
 implementation. Metal reports the spoofed device name `Intel(R) UHD Graphics 617`;

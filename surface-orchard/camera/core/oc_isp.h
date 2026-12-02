@@ -33,7 +33,7 @@ void oc_isp_unpack_line(const uint8_t *src, uint16_t *dst, unsigned width);
 void oc_isp_stats_raw(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
                       oc_isp_stats *s);
 /* Half-resolution 2x2 demosaic: output (w/2)x(h/2). */
-void oc_isp_quad_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
+bool oc_isp_quad_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
                       uint8_t *out, size_t out_stride);
 /* Full-resolution bilinear demosaic of a crop (x0,y0,cw,ch) in sensor pixels, even offsets. */
 void oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
