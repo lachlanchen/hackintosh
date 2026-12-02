@@ -1,0 +1,44 @@
+diff --git a/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.cpp b/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.cpp
+index 54d2648..2df497b 100644
+--- a/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.cpp
++++ b/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.cpp
+@@ -29,0 +30 @@ OSDefineMetaClassAndAbstractStructors(SurfaceSerialHubClient, IOService);
++#include "HubCapture.inc"
+@@ -206,0 +208,4 @@ IOReturn SurfaceSerialHubDriver::processMessage() {
++            if (message->frame.length < sizeof(SurfaceSerialCommand)) {
++                sendNAK();
++                return kIOReturnError;
++            }
+@@ -216,0 +222 @@ IOReturn SurfaceSerialHubDriver::processMessage() {
++            if (orchardReply(command,rx_data,rx_data_len)) break;
+@@ -313 +319,2 @@ UInt16 SurfaceSerialHubDriver::sendCommand(UInt8 tc, UInt8 tid, UInt8 iid, UInt8
+-    cmd->request_id = req_counter.getID();
++    const UInt16 requestID=req_counter.getID();
++    cmd->request_id = requestID;
+@@ -327 +334 @@ UInt16 SurfaceSerialHubDriver::sendCommand(UInt8 tc, UInt8 tid, UInt8 iid, UInt8
+-    return cmd->request_id;
++    return requestID;
+@@ -637,0 +645,3 @@ IOReturn SurfaceSerialHubDriver::flushCacheGated() {
++    orchardCapture.cancel();
++    removeProperty("OrchardPacks");
++    removeProperty("OrchardPackState");
+diff --git a/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.hpp b/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.hpp
+index c6d4af0..98e049d 100644
+--- a/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.hpp
++++ b/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.hpp
+@@ -16,0 +17 @@
++#include "PackCapture.hpp"
+@@ -98,4 +99 @@ private:
+-            UInt16 ret = ++id;
+-            if (id == max)
+-                id = min-1;
+-            return ret;
++            return orchard_battery::nextID(id,min,max);
+@@ -203,0 +202,7 @@ private:
++    orchard_battery::Capture orchardCapture{};
++    uint64_t orchardStartNS{0};
++    IOReturn orchardStartRead();
++    IOReturn orchardSendRead();
++    bool orchardReply(const SurfaceSerialCommand *, const UInt8 *, size_t);
++public:
++    IOReturn setProperties(OSObject *) override;

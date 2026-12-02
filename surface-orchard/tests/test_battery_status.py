@@ -4,10 +4,29 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from battery_status import linux_report, mac_report
+from battery_status import hub_snapshot, linux_report, mac_report
 
 
 class BatteryTests(unittest.TestCase):
+    def test_native_snapshot_units_freshness_and_slots(self):
+        a = dict(Instance=1, Present=True, Unit=0, Remaining=1000, Full=2000, Design=3000, State=2)
+        b = dict(Instance=2, Present=True, Unit=1, DesignMV=8000, Remaining=500, Full=500, Design=1000, State=0)
+        hub = dict(CFBundleIdentifier="com.xavier.BigSurface", OrchardSB2BatteryTrial=True,
+                   OrchardPackState="complete", OrchardPackSampleNS=1000, OrchardPacks=[a,b])
+        r = mac_report([], [], [hub], 1000)
+        self.assertEqual(r["whole_device_charge_pct"],83.3)
+        self.assertEqual(r["whole_device_health_pct"],54.5)
+        self.assertEqual(r["pack_slots"][1]["remaining_uwh"],4000000)
+        for change in (dict(OrchardPacks=[a,a]),dict(OrchardPacks=[b,a]),dict(OrchardPacks=[a]),
+                       dict(OrchardPacks=[a,b|dict(DesignMV=0)]),dict(OrchardPacks=[a|dict(Remaining=2001),b]),
+                       dict(OrchardPackState="pending"),dict(OrchardSB2BatteryTrial=False)):
+            self.assertIsNone(hub_snapshot([hub|change],1000))
+        for ns in (999, 30_000_001_001):
+            self.assertIsNone(hub_snapshot([hub],ns))
+        r=hub_snapshot([hub|dict(OrchardPacks=[a,dict(Instance=2,Present=False)])],1000)
+        self.assertIsNone(r["whole_device_charge_pct"])
+        self.assertFalse(r["pack_slots"][1]["present"])
+
     def test_mac_scope_and_redaction(self):
         raw = dict(AppleRawCurrentCapacity=649, AppleRawMaxCapacity=649, DesignCapacity=3064,
                    CycleCount=251, BatteryInstalled=True, Serial="private")

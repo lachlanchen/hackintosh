@@ -201,6 +201,15 @@ silicon identity and restoration, not CUDA or display acceleration.
 
 ## Battery
 
+**2026-12-02, running combined trial:** one AppleSmartBattery was attached
+through SurfaceBatteryNub, SurfaceBatteryDriver and SurfaceSMBusController.
+It reported 1,755 remaining, 1,755 full, 3,064 design and 253 cycles. That
+57.3% full/design reading is neither whole-device health nor independent
+evidence of pack wear. The SMBIOS exposed to macOS had no Type 22 battery
+record for comparison. The new [two-pack reader](BATTERY.md) is built and
+staged privately, not running. Its control returned 77 on this boot without
+sending an EC request. No charging, sleep or firmware settings changed.
+
 `python3 tools/battery_status.py` is read-only on both macOS and Ubuntu. Here
 macOS publishes one installed battery: 649 remaining, 649 full, 3,064 design,
 251 cycles, on AC, full and not charging. It reports 100% of its current full

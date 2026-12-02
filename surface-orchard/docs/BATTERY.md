@@ -1,0 +1,64 @@
+# Surface Book 2 battery telemetry
+
+The normal macOS gauge currently exposes only one pack. The goal is to make
+the gauge and power decisions reflect both physical packs without changing
+how the embedded controller charges them. First obtain independently
+checkable readings; do not publish an estimate as a system battery.
+
+## What the reader does
+
+The Surface's own BAT1/BAT2 firmware methods send read commands to target
+1 and select the pack by instance 1 or 2. The older BigSurface polling path
+only asks for pack 1. Its ordinary reply API doesn't report the actual
+length, so it cannot prove that a 119-byte BIX reply was complete.
+The [patch](../battery/bigsurface-3e55c38.patch) uses the CRC-checked receive
+path. A manual admin request sends only battery STA, BIX and BST, with no
+payload. Each response must match its request ID, command type, category,
+source, destination, instance, command and exact length. Each pack's presence
+is checked again before publication; absent is distinct from failed.
+The [Linux battery driver](https://github.com/torvalds/linux/blob/v6.12/drivers/power/supply/surface_battery.c)
+independently documents the numeric layouts and units.
+
+Only numeric telemetry leaves the driver. No serial numbers or model
+strings are published. A two-second deadline stops progression on late
+replies. A missing reply sends nothing further. A new request is allowed
+after five seconds; sleep invalidates the sample. The reporter rejects
+snapshots older than 30 seconds. Two valid, present packs are required for
+a total. It sums energy before dividing: mWh is converted to uWh, and mAh
+is multiplied by design voltage in mV (an estimate). It never averages two
+percentages. No user client, arbitrary EC commands, charger writes, trip
+point changes, performance mode changes or login polling are added.
+
+## Reproduce
+
+On an Intel Mac with Xcode and GitHub SSH access:
+
+```sh
+bash scripts/build_battery_trial.sh
+python3 -m unittest discover -s tests -p 'test_battery_status.py'
+```
+
+The script builds the patched core and `read-packs` in one new
+`build/battery-trial.*` directory, without replacing a driver. The optional
+local-only packager takes that build's `products/Release/BigSurface.kext`:
+
+```sh
+python3 tools/stage_battery_core.py <built-core-path>
+```
+
+It requires the reviewed combined baseline, keeps the bundled plug-ins
+byte-identical, and signs and checks a separate bundle under
+`private/battery-core-trial/`. It does not write any EFI or USB volume.
+The first build against tag v6.4 lacked three existing power-state exports.
+The selected [BigSurface revision](https://github.com/Xiashangning/BigSurface/tree/3e55c388ff91b007f51d4d6085a1b3acbd447e28)
+retained every exported symbol from this machine's baseline. This does not
+prove binary compatibility or sleep safety.
+
+On a future verified trial using that marked core, run its `read-packs`
+tool locally as administrator, then `python3 tools/battery_status.py`.
+On normal boot the tool returns 77 before requesting anything. Compare the
+two slots with `tools/battery_status.py` under Ubuntu, at comparable charge.
+Validate presence with the base attached and absent, then on AC, battery and
+after wake. Do not detach the base while the GPU trial is active.
+The Apple menu gauge, low-battery sleep and physical charger remain unchanged
+until the reference measurements and power transitions agree.
