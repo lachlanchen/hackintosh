@@ -305,10 +305,9 @@ were not modified. Rear and IR still have no verified streaming mode.
 The first team provisioning attempt reached Xcode signing but failed with
 exit 65: the team's existing Mac development certificate had no matching
 private key in this Mac's keychain. No matching Mac development profile was
-available for either target. No certificate was revoked. Restore the existing
-development identity into the local login keychain or build on its original
-signing Mac; never publish a private key, a profile or a signed personalized
-kext. Do not reboot into an unprovisioned build or disable signature checks.
+available for either target. No certificate was revoked. Never publish a private
+key, a profile or a signed personalized kext. Do not reboot into an
+unprovisioned build or disable signature checks.
 
 Once a provisioned host exists, `python3 tools/stage_front_id.py --scene
 PATH/TO/SIGNED.systemextension` builds a fresh matched kext and a private
@@ -321,3 +320,42 @@ volume. The signature itself must contain the exact app ID and team-prefixed
 group; Apple's profile may authorize the app ID using the team's wildcard.
 The team-prefixed group need not appear in the macOS profile. See Apple's
 [app-group validation rules](https://developer.apple.com/documentation/xcode/accessing-app-group-containers).
+
+### Signing checkpoint: certificate verified, no live preview yet
+
+Apple issued one additional Apple Development certificate. Its public key matched
+the local CSR; Apple trust, team and the paired login-keychain identity were
+verified. No private key was exported. The next Release build reached a
+different error: Xcode requires a registered Mac before it will create the two
+development profiles. The Surface was **not** registered. Do not submit its
+OpenCore identity or borrow a registered Mac's identifier. Apple describes
+[development device registration](https://developer.apple.com/help/account/devices/devices-overview/)
+separately from [Developer ID distribution](https://developer.apple.com/developer-id/).
+
+A Release archive with signing disabled was built and inspected: both the host
+and its embedded front extension contain Intel x86_64 executables. This checks
+packaging only. It has no provisioning profiles; do not install, re-sign in
+place, or use this archive to stage a USB trial. Rebuild **from source** with
+the intended team so Xcode expands the team prefix in the Mach service name
+and entitlements.
+
+For an outside-the-store build, use a team signing Mac with a **Developer ID
+Application** identity, not Apple Development or Apple Distribution. Archive
+the `OrchardCamera` scheme for Release, then use Xcode Organizer's Developer ID
+distribution and notarization workflow, including the embedded system extension.
+See Apple's [system extension distribution requirements](https://developer.apple.com/documentation/systemextensions/)
+and [notarization workflow](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+Transfer the notarized app, **not** the signing identity. Before staging any
+driver, verify the app with Gatekeeper and run the repository's extension check:
+
+```sh
+app="/path/to/Orchard Camera.app"
+codesign --verify --deep --strict "$app" &&
+  spctl --assess --type execute "$app" &&
+  python3 tools/front_camera_identity.py \
+    "$app/Contents/Library/SystemExtensions/art.lazying.orchard-camera-viewer.front.systemextension"
+```
+
+No Developer ID Application identity was available in the local signing
+keychain. No extension was activated, no new boot payload was installed, and
+no scene frame was captured in this signing test.
