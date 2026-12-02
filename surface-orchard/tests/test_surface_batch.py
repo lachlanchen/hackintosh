@@ -5,10 +5,32 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 import run_surface_batch as runner
+import stage_front_id as camera
 from stage_front_id import batch_config
 
 
 class BatchTests(unittest.TestCase):
+    def test_scene_uses_only_cio2_and_preserves_hidden_gpu(self):
+        cfg={"DeviceProperties":{"Add":{"existing":{"keep": b"w"}}},
+             "ACPI":{"Add":[{"Path":"SSDT-RMDGPU.aml","Enabled":True}]}}
+        camera.enable_scene(cfg)
+        self.assertEqual(cfg["DeviceProperties"]["Add"],
+                         {"existing":{"keep": b"w"},camera.CIO2:{"orchard,front-scene-trial": b"\1"}})
+        with self.assertRaises(ValueError): camera.enable_scene(cfg)
+        cfg["DeviceProperties"]["Add"]={}
+        cfg["ACPI"]["Add"][0]["Enabled"]=False
+        with self.assertRaises(ValueError): camera.enable_scene(cfg)
+        self.assertEqual(cfg["DeviceProperties"]["Add"],{})
+
+    def test_no_scene_build_or_media_access_without_signed_extension(self):
+        with patch.object(camera,"verify_extension",side_effect=ValueError("not provisioned")), \
+             patch.object(camera,"stage") as stage, patch.object(camera,"publish") as publish, \
+             patch.object(camera.subprocess,"run") as build:
+            with self.assertRaises(ValueError): camera.stage_scene(Path(__file__),[Path("invalid")]*2)
+            stage.assert_not_called()
+            publish.assert_not_called()
+            build.assert_not_called()
+
     def test_only_reviewed_idle_driver(self):
         uuid="11111111-2222-3333-4444-555555555555"
         line="art.lazying.driver.OrchardFrontFrame (0.1.0) "+uuid+" <74>"

@@ -309,3 +309,15 @@ available for either target. No certificate was revoked. Restore the existing
 development identity into the local login keychain or build on its original
 signing Mac; never publish a private key, a profile or a signed personalized
 kext. Do not reboot into an unprovisioned build or disable signature checks.
+
+Once a provisioned host exists, `python3 tools/stage_front_id.py --scene
+PATH/TO/SIGNED.systemextension` builds a fresh matched kext and a private
+`front-scene` boot entry from the pinned normal radio/display configuration.
+Add `--usb KINGSTON INSTALLED_UBUNTU` only for the verified recovery volumes:
+the publisher adds `/front-scene.cfg`, never replaces the default, and reads
+back the payload. This is not the colour-bar or GPU trial. Without a signed
+extension the command stops before building or writing anything to a boot
+volume. The signature itself must contain the exact app ID and team-prefixed
+group; Apple's profile may authorize the app ID using the team's wildcard.
+The team-prefixed group need not appear in the macOS profile. See Apple's
+[app-group validation rules](https://developer.apple.com/documentation/xcode/accessing-app-group-containers).

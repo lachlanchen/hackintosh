@@ -20,14 +20,15 @@ def identity(info, profile, ent, now):
     full = team + "." + IDENTIFIER
     expires = profile.get("ExpirationDate")
     allowed = profile.get("Entitlements", {})
-    groups = allowed.get(GROUP, [])
-    # A distribution build, not a wildcard, development debugger or general IOKit exception.
+    # A profile authorizes a namespace; the executable must claim the single exact identity.
+    # macOS team-prefixed groups are authenticated by the signing team, not by a group
+    # entry in the profile. This is not applicable to groups beginning with "group.".
     if not (info.get("CFBundleIdentifier") == IDENTIFIER and info.get("CFBundlePackageType") == "SYSX"
             and info.get("CFBundleExecutable") == "OrchardFrontExtension"
             and info.get("CMIOExtension", {}).get("CMIOExtensionMachServiceName") == full
             and "OSX" in profile.get("Platform", []) and profile.get("TeamIdentifier") == [team]
             and isinstance(expires, datetime) and expires.replace(tzinfo=timezone.utc) > now
-            and allowed.get(APP) == full and allowed.get(TEAM) == team and isinstance(groups, list) and full in groups
+            and allowed.get(APP) in (full, team + ".*") and allowed.get(TEAM) == team
             and ent.get(APP) == full and ent.get(GROUP) == [full] and ent.get(SANDBOX) is True):
         raise ValueError("Require the matching unexpired macOS extension profile, app ID and app group")
     if set(ent) - {APP, TEAM, GROUP, SANDBOX, "com.apple.security.get-task-allow",

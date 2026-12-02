@@ -13,6 +13,7 @@ from stage_test_efi import ROOT, validate_pair
 from usb_gpu_visibility import inventory, verify_inputs
 from verify_recovery import digest
 from prepare_live_check import disk
+from front_camera_identity import verify as verify_extension
 import gp106_aperture as gpu
 
 BASE = ROOT/"private/normal-radio-verified"
@@ -38,6 +39,8 @@ ID = Trial("front-id", "FrontID", "Front sensor ID only; manual trigger, no imag
 FRAME = Trial("front-frame", "FrontFrame", "Front test pattern only; manual trigger, private DMA")
 BURST = Trial("front-burst", "FrontFrame", "Front test patterns, six private buffers, manual trigger")
 BATCH = Trial("batch", "FrontFrame", BURST.comment)
+SCENE = Trial("front-scene", "FrontVideo", "Front OV5693 scene only via approved CMIO extension")
+CIO2 = "PciRoot(0x0)/Pci(0x14,0x3)"
 GPU_BUNDLE = ROOT/"private/gp106-aperture/Kexts"/(gpu.NEW+".kext")
 GPU_PINS = {"Contents/Info.plist":"321bfbcfc02df605498996bd4303218ec06acbe08c38619729f7a131e0b4d526",
             "Contents/MacOS/"+gpu.NEW:"74ba685cfd1b3a7a85c3f37b5963d9db1c5609bdec2aa12a9a478e5cd067ac35"}
@@ -57,16 +60,28 @@ def batch_config(camera, aperture):
     return cfg
 
 
-def stage(trial=ID):
+def enable_scene(cfg):
+    props = cfg["DeviceProperties"]["Add"]
+    if any(key.casefold() == CIO2.casefold() for key in props):
+        raise ValueError("Existing CIO2 device properties; review first")
+    if not any(e["Path"] == "SSDT-RMDGPU.aml" and e["Enabled"] for e in cfg["ACPI"]["Add"]):
+        raise ValueError("Front scene trial requires the normal display configuration")
+    props[CIO2] = {"orchard,front-scene-trial": b"\x01"}
+
+
+def stage(trial=ID, *, scene_bundle=None):
     name = "Orchard" + trial.driver
     original, bounded = BASE/"EFI/OC", BASE/"normal-radio-bounded.plist"
     if digest(bounded) != PIN:
         raise ValueError("Normal boot baseline changed")
-    bundle = ROOT/"build/camera"/(name+".kext")
+    if (trial == SCENE) != (scene_bundle is not None):
+        raise ValueError("Scene staging requires a fresh team-bound kernel build")
+    bundle = scene_bundle if trial == SCENE else ROOT/"build/camera"/(name+".kext")
     if (bundle/"Contents/Info.plist").read_bytes() != (ROOT/"camera/kext"/(trial.driver+".plist")).read_bytes():
         raise ValueError("Camera probe Info.plist mismatch")
     subprocess.run(["codesign","--verify","--strict",bundle],check=True)
     cfg = plistlib.loads(bounded.read_bytes())
+    if trial == SCENE: enable_scene(cfg)
     entries = cfg["Kernel"]["Add"]
     entry = dict(next(e for e in entries if e["BundlePath"]=="MarvellW8897Kext.kext"))
     entry.update(BundlePath=name+".kext",ExecutablePath="Contents/MacOS/"+name,Enabled=True,
@@ -74,7 +89,7 @@ def stage(trial=ID):
                  MinKernel="24.6.0",MaxKernel="24.6.0")
     entries.append(entry)
     cfg["Misc"]["Boot"]["Timeout"] = 5
-    if trial in (BURST,BATCH):
+    if trial in (BURST,BATCH,SCENE):
         cfg["Misc"]["Boot"]["LauncherOption"]="Disabled"
         cfg["Misc"]["Security"]["AllowSetDefault"]=False
     if trial==BATCH:
@@ -104,14 +119,17 @@ def stage(trial=ID):
     return expected
 
 
-def publish(usb, installed, expected, trial=ID):
+def publish(usb, installed, expected, trial=ID, *, scene_bundle=None):
     name = "Orchard" + trial.driver
     part, protected, _, baseline = verify_inputs(usb,installed)
     radio = "Kexts/MarvellW8897Kext.kext/"
     reference = dict(baseline)
     reference["config.plist"] = expected["config.plist"]
     reference.update({radio+k:v for k,v in inventory(usb/"EFI/OC"/radio).items()})
-    reference.update({"Kexts/"+name+".kext/"+k:v for k,v in inventory(ROOT/"build/camera"/(name+".kext")).items()})
+    if (trial == SCENE) != (scene_bundle is not None):
+        raise ValueError("Scene publication requires the matching kernel build")
+    bundle = scene_bundle if trial == SCENE else ROOT/"build/camera"/(name+".kext")
+    reference.update({"Kexts/"+name+".kext/"+k:v for k,v in inventory(bundle).items()})
     if trial==BATCH:
         ap=usb/"SB2/gp106-aperture"
         review=gpu.configuration(plistlib.loads((usb/"SB2/radio-before.plist").read_bytes()))
@@ -149,16 +167,35 @@ def publish(usb, installed, expected, trial=ID):
         if inventory(final)!=expected or shortcut.read_bytes()!=trial.shortcut: raise ValueError("Final readback failed")
 
 
+def stage_scene(extension, mounts):
+    extension=extension.resolve(strict=True)
+    # Verify before building, touching the medium, or creating a private profile.
+    team=verify_extension(extension)
+    with tempfile.TemporaryDirectory(prefix="camera-scene-",dir=ROOT/"build") as tmp:
+        env=dict(os.environ, ORCHARD_CAMERA_OUT=tmp, ORCHARD_CAMERA_SIGNED_EXTENSION=str(extension))
+        subprocess.run(["bash",ROOT/"scripts/build_camera.sh","front-video"],cwd=ROOT,env=env,check=True)
+        bundle=Path(tmp)/"OrchardFrontVideo.kext"
+        if verify_extension(extension)!=team:
+            raise ValueError("Signing identity changed; no deployment")
+        expected=stage(SCENE,scene_bundle=bundle)
+        if mounts:
+            publish(*(x.resolve(strict=True) for x in mounts),expected,SCENE,scene_bundle=bundle)
+        return expected
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--usb",nargs=2,type=Path,metavar=("KINGSTON","INSTALLED_UBUNTU"))
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument("--frame",action="store_true",help="stage the current camera-only burst trial")
     modes.add_argument("--batch",action="store_true",help="stage camera burst and the limited GP106 identity check")
+    modes.add_argument("--scene",type=Path,metavar="SIGNED.systemextension",
+                       help="build and stage the front scene driver for this signed camera extension")
     args=parser.parse_args()
-    trial=BATCH if args.batch else BURST if args.frame else ID
-    result=stage(trial)
+    trial=SCENE if args.scene else BATCH if args.batch else BURST if args.frame else ID
+    result=stage_scene(args.scene,args.usb) if args.scene else stage(trial)
     print(f"Private {trial.slug} profile: {len(result)} files; normal boot unchanged.")
     if args.usb:
-        publish(*(x.resolve(strict=True) for x in args.usb),result,trial)
+        if not args.scene:
+            publish(*(x.resolve(strict=True) for x in args.usb),result,trial)
         print(f"Kingston readback passed: /{trial.slug}.cfg")

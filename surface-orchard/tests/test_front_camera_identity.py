@@ -35,3 +35,18 @@ class FrontIdentityTests(unittest.TestCase):
                       {"TeamIdentifier": []}, {"Entitlements": {}}]:
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 f.identity(self.info,self.profile | patch,self.ent,self.now)
+
+    def test_team_scope_in_profile_never_widens_executable_identity(self):
+        team = self.ent[f.TEAM]
+        authorization = {f.TEAM: team, f.APP: team + ".*"}
+        for group in ({}, {f.GROUP: [team + ".*"]}):
+            profile = self.profile | {"Entitlements": authorization | group}
+            self.assertEqual(f.identity(self.info, profile, self.ent, self.now), team)
+            for change in ({f.APP: team + ".*"}, {f.APP: team + ".other"},
+                           {f.GROUP: [team + ".*"]}, {f.GROUP: ["group.unrelated"]}):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    f.identity(self.info, profile, self.ent | change, self.now)
+        for bad in ("*", "OTHER00001.*", team + ".other", team + ".orchard*"):
+            profile = self.profile | {"Entitlements": authorization | {f.APP: bad}}
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                f.identity(self.info, profile, self.ent, self.now)
