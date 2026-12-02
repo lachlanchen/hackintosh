@@ -12,7 +12,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | ISP host-tested only |
-| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | protected scene driver and packaged CMIO extension build; no live scene-frame service or activated extension; zero AVFoundation sources on the tested boot |
+| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized host installed in /Applications; activation requested. The diagnostic boot still has no scene driver or native video source; no live preview verified. |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 
@@ -359,3 +359,47 @@ codesign --verify --deep --strict "$app" &&
 No Developer ID Application identity was available in the local signing
 keychain. No extension was activated, no new boot payload was installed, and
 no scene frame was captured in this signing test.
+
+### Installed notarized viewer and scene trial (2026-12-03)
+
+The local identity limitation above did not require moving a private key or
+registering this Surface. Archiving for **generic macOS** allowed Xcode to make
+both development profiles. The team authorized automatic Developer ID cloud
+signing and a single notary upload. This does not publish to the App Store.
+For a fresh archive path and an authorized team:
+
+```sh
+xcodebuild -project camera/OrchardCamera.xcodeproj -scheme OrchardCamera \
+  -configuration Release -destination 'generic/platform=macOS' \
+  -archivePath "$archive" -allowProvisioningUpdates DEVELOPMENT_TEAM="$team" archive
+xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist camera/Notarize.plist \
+  -exportPath "$upload" -allowProvisioningUpdates
+xcodebuild -exportNotarizedApp -archivePath "$archive" -exportPath "$release"
+```
+
+Use the third command for an existing submission. Do not submit again when the
+status is processing or when stapling fails. Apple accepted the viewer and
+extension without findings; both Intel code-directory hashes matched the
+accepted ticket. The first export still failed local ticket verification with
+error 65. With operator approval we backed up admin trust settings, matched
+three explicit Apple-root overrides to the built-in certificates and restored
+only those roots to system defaults. All other administrator trust records
+matched the backup. This was specific to this host, **not** a general install
+step. See [Apple DTS's error 65 diagnosis](https://developer.apple.com/forums/thread/775750).
+
+Exporting the **same submission** then succeeded. The app passed stapler,
+Gatekeeper and `syspolicy_check distribution`; the verified copy is installed
+at `/Applications/Orchard Camera.app`. The older diagnostic viewer in
+`~/Applications` is independent. macOS must approve the camera extension in
+General > Login Items & Extensions > Camera Extensions; that approval alone
+does not attach the hardware driver. The USB publisher now verifies the
+embedded Developer ID extension, matching signed host and stapled ticket
+before touching removable media.
+
+For the scene trial, leave the keyboard base attached, use the verified
+Kingston GRUB entry `configfile /front-scene.cfg`, and select normal macOS.
+Do not select the combined GPU trial or change a boot default. After login,
+open the **/Applications** viewer and use **Preview** on Surface Front Camera.
+Camera permission, first physical scene frame, LED during preview, and shutdown
+on Stop remain hardware tests. Remove the Kingston and start normally to leave
+the trial. Rear and IR are not implemented by this driver.

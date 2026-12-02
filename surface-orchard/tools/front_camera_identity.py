@@ -48,7 +48,7 @@ def verify(bundle):
         return subprocess.run(args, check=True, capture_output=True, timeout=20)
     profile = plistlib.loads(run("/usr/bin/security", "cms", "-D", "-i",
                                  contents / "embedded.provisionprofile").stdout)
-    ent = plistlib.loads(run("/usr/bin/codesign", "-d", "--entitlements", "-", bundle).stdout)
+    ent = plistlib.loads(run("/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", bundle).stdout)
     team = identity(info, profile, ent, datetime.now(timezone.utc))
     requirement = f'anchor apple generic and identifier "{IDENTIFIER}" and certificate leaf[subject.OU] = "{team}"'
     run("/usr/bin/codesign", "--verify", "--strict", "-R=" + requirement, bundle)
@@ -57,6 +57,27 @@ def verify(bundle):
     if not flags or not int(flags[1], 16) & 0x10000:
         raise ValueError("Hardened runtime is required")
     return team
+
+
+def verify_release(bundle, team):
+    # A development profile for another Mac still passes the code identity check.
+    # For the Surface USB require the embedded extension in a notarized host.
+    host_id = IDENTIFIER.removesuffix(".front")
+    if not re.fullmatch("[A-Z0-9]{10}", team) or bundle.name != IDENTIFIER + ".systemextension":
+        raise ValueError("Unexpected release extension or team")
+    if tuple(p.name for p in list(bundle.parents)[:3]) != ("SystemExtensions", "Library", "Contents"):
+        raise ValueError("Require the extension inside its signed host")
+    host = bundle.parents[3]
+    if host.suffix != ".app":
+        raise ValueError("Missing containing app")
+    for item, ident in ((bundle, IDENTIFIER), (host, host_id)):
+        req = (f'anchor apple generic and identifier "{ident}" and certificate leaf[subject.OU] = "{team}"'
+               ' and certificate 1[field.1.2.840.113635.100.6.2.6]'
+               ' and certificate leaf[field.1.2.840.113635.100.6.1.13]')
+        subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "-R=" + req, item],
+                       check=True, timeout=30)
+    subprocess.run(["/usr/bin/xcrun", "stapler", "validate", host], check=True, timeout=90)
+    subprocess.run(["/usr/sbin/spctl", "--assess", "--type", "execute", host], check=True, timeout=90)
 
 
 if __name__ == "__main__":

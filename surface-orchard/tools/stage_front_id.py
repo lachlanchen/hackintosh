@@ -13,7 +13,7 @@ from stage_test_efi import ROOT, validate_pair
 from usb_gpu_visibility import inventory, verify_inputs
 from verify_recovery import digest
 from prepare_live_check import disk
-from front_camera_identity import verify as verify_extension
+from front_camera_identity import verify as verify_extension, verify_release
 import gp106_aperture as gpu
 
 BASE = ROOT/"private/normal-radio-verified"
@@ -171,6 +171,7 @@ def stage_scene(extension, mounts):
     extension=extension.resolve(strict=True)
     # Verify before building, touching the medium, or creating a private profile.
     team=verify_extension(extension)
+    if mounts: verify_release(extension,team)
     with tempfile.TemporaryDirectory(prefix="camera-scene-",dir=ROOT/"build") as tmp:
         env=dict(os.environ, ORCHARD_CAMERA_OUT=tmp, ORCHARD_CAMERA_SIGNED_EXTENSION=str(extension))
         subprocess.run(["bash",ROOT/"scripts/build_camera.sh","front-video"],cwd=ROOT,env=env,check=True)
@@ -179,6 +180,7 @@ def stage_scene(extension, mounts):
             raise ValueError("Signing identity changed; no deployment")
         expected=stage(SCENE,scene_bundle=bundle)
         if mounts:
+            verify_release(extension,team)
             publish(*(x.resolve(strict=True) for x in mounts),expected,SCENE,scene_bundle=bundle)
         return expected
 

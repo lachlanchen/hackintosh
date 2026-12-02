@@ -31,6 +31,15 @@ class BatchTests(unittest.TestCase):
             publish.assert_not_called()
             build.assert_not_called()
 
+    def test_development_archive_cannot_publish_scene_trial(self):
+        with patch.object(camera,"verify_extension",return_value="TEST000001"), \
+             patch.object(camera,"verify_release",side_effect=ValueError("not a release")), \
+             patch.object(camera,"publish") as publish, patch.object(camera.subprocess,"run") as build:
+            with self.assertRaisesRegex(ValueError,"not a release"):
+                camera.stage_scene(Path(__file__),[Path("not-mounted")]*2)
+            publish.assert_not_called()
+            build.assert_not_called()
+
     def test_only_reviewed_idle_driver(self):
         uuid="11111111-2222-3333-4444-555555555555"
         line="art.lazying.driver.OrchardFrontFrame (0.1.0) "+uuid+" <74>"
