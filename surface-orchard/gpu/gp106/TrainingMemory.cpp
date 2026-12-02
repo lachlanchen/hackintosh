@@ -6,16 +6,24 @@
 #include <mach/task.h>
 
 namespace orchard::pascal {
-TrainingMemory::~TrainingMemory() { release(); }
-void TrainingMemory::release() {
+TrainingMemory::~TrainingMemory() { discard(); }
+IOReturn TrainingMemory::discard() {
+    IOReturn rc=kIOReturnSuccess;
     root_=0;
     runBase_=0;
     if (command_) {
-        command_->clearMemoryDescriptor();
+        // clearMemoryDescriptor(true) discards complete()'s unmap result.
+        if (prepared_) rc=command_->complete();
+        prepared_=false;
+        if (command_->getMemoryDescriptor()) {
+            IOReturn detach=command_->clearMemoryDescriptor();
+            if (rc==kIOReturnSuccess) rc=detach;
+        }
         command_->release();
         command_=nullptr;
     }
     if (memory_) { memory_->release(); memory_=nullptr; }
+    return rc;
 }
 IOReturn TrainingMemory::prepare(IOMapper &mapper, uint32_t tag) {
     if (memory_) return kIOReturnBusy;
@@ -23,7 +31,7 @@ IOReturn TrainingMemory::prepare(IOMapper &mapper, uint32_t tag) {
     memory_=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut,
                                                          vm::extent,page);
     if (!memory_) return kIOReturnNoMemory;
-    auto fail = [&](IOReturn rc) { release(); return rc; };
+    auto fail = [&](IOReturn rc) { discard(); return rc; };
     auto dst=static_cast<uint8_t *>(memory_->getBytesNoCopy());
     if (!dst || memory_->getLength()!=vm::extent) return fail(kIOReturnNoMemory);
     bzero(dst,vm::extent);
@@ -32,6 +40,7 @@ IOReturn TrainingMemory::prepare(IOMapper &mapper, uint32_t tag) {
     if (!command_) return fail(kIOReturnNoMemory);
     IOReturn rc=command_->setMemoryDescriptor(memory_);
     if (rc!=kIOReturnSuccess) return fail(rc);
+    prepared_=true;
     vm::DmaPages dma{};
     UInt64 offset=0;
     for (unsigned i=0;i<vm::pages;++i) {
@@ -49,6 +58,14 @@ IOReturn TrainingMemory::prepare(IOMapper &mapper, uint32_t tag) {
     root_=dma[vm::root];
     runBase_=tag;
     return kIOReturnSuccess;
+}
+IOReturn TrainingMemory::checkInitialImage() {
+    if (!root_) return kIOReturnNotReady;
+    IOReturn rc=command_->synchronize(kIODirectionIn);
+    if (rc!=kIOReturnSuccess) return rc;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    auto dst=static_cast<const uint8_t *>(memory_->getBytesNoCopy());
+    return vm::initialSamples(dst,memory_->getLength()) ? kIOReturnSuccess : kIOReturnIOError;
 }
 IOReturn TrainingMemory::readStep(unsigned index, Sample &out) {
     if (!root_) return kIOReturnNotReady;

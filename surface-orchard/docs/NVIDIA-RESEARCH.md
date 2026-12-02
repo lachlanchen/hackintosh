@@ -447,6 +447,45 @@ The decoder has no hardware writer. These checks do not establish register
 access, vendor firmware authentication, a configured compute channel, or CUDA
 execution. They are not a reason to enable the driver on normal boot.
 
+### Device mapper qualification on the combined trial (2026-12-02)
+
+The combined boot read GP106 BOOT0 `0x136000a1` and restored PCI command
+zero. It had no registered IOMapper, and both the running kernel and Apple's
+boot-args variable had `dart=0`. ACPICA decoded the live checksum-valid,
+136-byte DMAR: the first unit specifically covers Intel 00:02.0; the second
+is include-all for segment zero. The only RMRR is **40 MiB for 00:02.0**,
+not the GTX. Preserve that reservation. Firmware coverage does not prove the
+GPU has an active device domain. Nothing here edits DMAR or boot arguments.
+
+`bash scripts/build_gp106.sh mapper` builds the optional training-memory test
+kext and runs the address-space and device-state tests. Its provider is the
+successful aperture driver; it additionally requires the one-byte property
+`orchard,gp106-memory-trial` = 1 on the exact Surface NVIDIA PCI device.
+The [PCI open path](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp)
+can request a device mapper via `IOPCIUseDeviceMapper`. The test accepts only
+a direct AppleVTDDeviceMapper on that PCI function, never the system mapper
+or an unresolved phandle. See [XNU's mapper lookup](https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/iokit/Kernel/IOMapper.cpp).
+It requires memory decode and bus mastering off both before and after open,
+and checks PCI state again after closing. It never publishes the page-table
+root or any bus address to hardware, enables bus mastering, opens a channel,
+or offers a user client.
+
+On a qualified boot the test allocates 13 mapped pages, builds the real
+training payload and VM tables, synchronizes outbound and inbound, checks the
+code, labels, initially zero weights and 24 empty completion words, then
+unmaps. `OrchardTrainingMemoryState` must be
+`training-memory-prepared-and-released` with status zero before proceeding.
+The unmap result comes from an explicit `IODMACommand::complete()`: XNU's
+[clearMemoryDescriptor](https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/iokit/Kernel/IODMACommand.cpp)
+does not propagate that status when it implicitly completes.
+**Built and host-tested only.** On 24G720, `kmutil libraries` resolved all
+309 imports against the bundle's declared libraries; the aperture probe also
+rebuilt byte-for-byte identically to the hardware-tested binary. The separate
+CUDA cubin test again returned 77 (no CUDA driver library). No mapper-enabled boot, device mapping, GPU
+transfer, kernel launch or CUDA training has passed. An isolated VT-d boot
+must first preserve Intel display and connectivity; do not edit the internal
+EFI, delete the display reservation, or replace normal boot's NVRAM values.
+
 ## Legacy driver check on 24G720
 
 Static inspection of NVIDIA's [387.10.10.10.40.140 web driver](https://www.nvidia.com/en-us/drivers/details/167084/)

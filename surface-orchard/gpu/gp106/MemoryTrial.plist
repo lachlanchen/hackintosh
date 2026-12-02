@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>art.lazying.driver.OrchardGP106MemoryTrial</string>
+  <key>CFBundleExecutable</key><string>OrchardGP106MemoryTrial</string>
+  <key>CFBundleName</key><string>OrchardGP106MemoryTrial</string>
+  <key>CFBundlePackageType</key><string>KEXT</string>
+  <key>CFBundleVersion</key><string>0.1.0</string>
+  <key>OSBundleRequired</key><string>Root</string>
+  <key>OSBundleLibraries</key><dict>
+    <key>com.apple.iokit.IOPCIFamily</key><string>2.5</string>
+    <key>com.apple.kpi.iokit</key><string>8.0.0</string>
+    <key>com.apple.kpi.libkern</key><string>8.0.0</string>
+    <key>com.apple.kpi.mach</key><string>8.0.0</string>
+  </dict>
+  <key>IOKitPersonalities</key><dict><key>Surface GP106 isolated training memory</key><dict>
+    <key>CFBundleIdentifier</key><string>art.lazying.driver.OrchardGP106MemoryTrial</string>
+    <key>IOClass</key><string>OrchardGP106MemoryTrial</string>
+    <key>IOProviderClass</key><string>OrchardGP106Aperture</string>
+    <key>IOPropertyMatch</key><dict>
+      <key>OrchardApertureState</key><string>GP106-identified</string>
+      <key>OrchardDecodeRestored</key><true/>
+    </dict>
+    <key>IOPCIUseDeviceMapper</key><true/>
+  </dict></dict>
+</dict></plist>

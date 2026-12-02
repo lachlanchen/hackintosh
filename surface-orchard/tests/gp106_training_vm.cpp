@@ -29,6 +29,15 @@ int main() {
     }
     assert(std::all_of(image.begin(),image.end(),[](uint8_t x){return x==0xbd;}));
     assert(build() && image.back()==0xbd);
+    assert(v::initialSamples(image.data(),v::extent));
+    assert(!v::initialSamples(nullptr,v::extent) && !v::initialSamples(image.data(),v::extent-1));
+    auto corrupt=[&](size_t offset) {
+        image[offset]^=0x80;
+        assert(!v::initialSamples(image.data(),v::extent));
+        image[offset]^=0x80;
+    };
+    corrupt(191); corrupt(5*4096+127); corrupt(4*4096+127);
+    for (unsigned i=0;i<24;++i) corrupt(7*4096+i*64+3);
     // Independent five-level walk of VA 0x633dc03000 plus each page offset.
     // Verify every unused slot, both halves of PDE0, permissions and scatter order.
     unsigned nonzero=0;

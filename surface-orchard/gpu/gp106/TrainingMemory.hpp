@@ -16,13 +16,16 @@ public:
     TrainingMemory &operator=(const TrainingMemory &) = delete;
 
     IOReturn prepare(IOMapper &deviceMapper, uint32_t runBase);
+    IOReturn checkInitialImage();
+    // Only for unpublished backing or a channel already stopped and unbound.
+    IOReturn discard();
     uint64_t rootIOVA() const { return root_; }
     struct Sample { uint32_t token, weightBits[32]; };
     IOReturn readStep(unsigned index, Sample &out);
 private:
-    void release();
     IOBufferMemoryDescriptor *memory_ = nullptr;
     IODMACommand *command_ = nullptr;
+    bool prepared_ = false;
     uint64_t root_ = 0;
     uint32_t runBase_ = 0;
 };

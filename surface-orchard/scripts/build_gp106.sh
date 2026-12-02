@@ -10,19 +10,24 @@ out=$(mktemp -d "$PWD/build/gp106.XXXXXX")
 flags=(-target x86_64-apple-macos15.2 -isysroot "$sdk" -mkernel -Os -DKERNEL
        -nostdinc -isystem "$sdk/System/Library/Frameworks/Kernel.framework/Headers" -mno-red-zone -mno-mmx -mno-sse -mno-sse2
        -fno-builtin -fno-common)
+extra=()
 case ${1:-identity} in
   identity) name=OrchardGP106Identity; source=gpu/gp106/OrchardGP106.cpp; test=tests/gp106_identity.cpp; define=() ;;
   aperture) name=OrchardGP106Aperture; source=gpu/gp106/OrchardGP106Aperture.cpp; test=tests/gp106_aperture.cpp; define=(-DORCHARD_APERTURE) ;;
-  memory)
+  memory|mapper)
     python3 tools/build_pascal_launch.py
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch tests/gp106_training_vm.cpp -o "$out/vm-test"
     "$out/vm-test"
     xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
       -Wno-deprecated-declarations -Ibuild/pascal-launch -c gpu/gp106/TrainingMemory.cpp -o "$out/TrainingMemory.o"
     file "$out/TrainingMemory.o"
-    echo 'Training VM host tests passed; built kernel object only. No device mapping or submission.'
-    exit 0 ;;
-  *) echo "Usage: $0 [identity|aperture|memory]" >&2; exit 2 ;;
+    if [[ $1 == memory ]]; then
+      echo 'Training VM host tests passed; built kernel object only. No device mapping or submission.'
+      exit 0
+    fi
+    name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
+    test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL); extra+=("$out/TrainingMemory.o") ;;
+  *) echo "Usage: $0 [identity|aperture|memory|mapper]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -32,10 +37,12 @@ xcrun clang "${flags[@]}" ${define[@]+"${define[@]}"} -c gpu/gp106/Module.c -o "
 xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror -Wno-deprecated-declarations \
   -c "$source" -o "$out/probe.o"
 xcrun clang++ -target x86_64-apple-macos15.2 -isysroot "$sdk" -nostdlib -Wl,-kext -Wl,-reproducible \
-  "$out/module.o" "$out/probe.o" -lkmodc++ -lkmod -lcc_kext \
+  "$out/module.o" "$out/probe.o" ${extra[@]+"${extra[@]}"} -lkmodc++ -lkmod -lcc_kext \
   -o "$bundle/MacOS/$name"
 if [[ $name = OrchardGP106Identity ]]; then
   cp gpu/gp106/Info.plist "$bundle/"
+elif [[ $name = OrchardGP106MemoryTrial ]]; then
+  cp gpu/gp106/MemoryTrial.plist "$bundle/Info.plist"
 else
   python3 tools/gp106_aperture.py --info "$bundle/Info.plist"
 fi
