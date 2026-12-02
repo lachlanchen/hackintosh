@@ -434,6 +434,14 @@ the new rescue shortcut. The existing Ubuntu and camera-trial entries remain.
   power policy, radios, touch input and other OS entries keep their existing
   settings. No firmware boot-order variable, kernel collection or default OS
   is changed. Neither mode restarts the machine. Requalify after macOS updates.
+
+  **Installed on the Surface (24G720):** the operator authorized normal-boot
+  installation. Recovery verification passed for 1,042 files before the
+  install. After unmounting and remounting the internal ESP read-only, its
+  configuration matched the exact expected camera candidate, the installed
+  kext matched the verified Kingston trial, and the picker timeout was five
+  seconds. The ESP was unmounted again. This readback does not establish a
+  successful boot, driver attachment or live image.
 - **After installation:** an ordinary boot **through the internal OpenCore**
   should attach the driver without the USB menu. The login observer records
   the exact marked PCI device and scene ABI without opening the camera.
