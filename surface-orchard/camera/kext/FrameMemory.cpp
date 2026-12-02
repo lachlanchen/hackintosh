@@ -46,6 +46,9 @@ int oc_dma_free(oc_dev *d, oc_dma *b)
         if (command->getMemoryDescriptor()) command->clearMemoryDescriptor();
         command->release();
     }
+#ifdef ORCHARD_SCENE_FRAME
+    if (b->va) bzero(b->va,b->bytes);
+#endif
     if (b->memory) static_cast<IOBufferMemoryDescriptor *>(b->memory)->release();
     if (b->pa) IOFree(b->pa, b->pages * sizeof(*b->pa));
     bzero(b,sizeof(*b));

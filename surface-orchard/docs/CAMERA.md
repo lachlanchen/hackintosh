@@ -12,7 +12,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | ISP host-tested only |
-| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | provider builds and passes offline stream tests; no scene-frame kernel service or activated extension; zero AVFoundation video sources on the tested boot |
+| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | protected scene driver and packaged CMIO extension build; no live scene-frame service or activated extension; zero AVFoundation sources on the tested boot |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 
@@ -228,7 +228,7 @@ not a measured frame rate. The offline tests exercise CMIO device and format
 objects, overlapping starts/stops, bad inputs and IOSurface backpressure;
 they never register a system extension or photograph the room.
 
-Two release gates remain:
+At this checkpoint two release gates remained:
 
 1. Implement and test a separate CIO2 producer for **scene** exposures. Keep
    the physical LED asserted while capturing, check that the sensor's test
@@ -248,3 +248,64 @@ On the tested 24G720 boot the extension inventory reported no scene transport.
 The independent installed viewer still found the front, rear and IR firmware
 nodes and **zero** AVFoundation video devices. This work changed no boot entry,
 installed driver, camera privacy setting or camera power state.
+
+### Front scene driver and signed-host build (2026-12-03)
+
+`OrchardFrontVideo` now implements the producer. It shares the hardware-tested
+front-only sensor/receiver sequence with the diagnostic driver. Its fixed mode
+turns off the OV5693 test pattern (register `0x5e00`), verifies that setting
+before and after streaming, and checks the indicator GPIO during the exposure.
+It accepts only a returned, complete 399,360-byte descriptor from one of its
+own buffers. After confirmed sensor shutdown and DMA halt, it synchronizes
+the selected buffer and stages it in private memory. A failed PCI restoration
+or uncertain shutdown prevents delivery. No pixels are placed in IORegistry;
+there are no user-supplied hardware addresses, generic register methods, or
+user mappings. Close/crash needs no ongoing stream cancellation at the device:
+each synchronous request starts and stops a single exposure.
+
+Startup is inert. The kext declines to attach without an authorized release
+identity and the exact one-byte PCI marker `orchard,front-scene-trial` on
+`8086:9d32` at 00:14.3. Opening requires the tested macOS camera-service role
+account and the exact AMFI-supplied team and application entitlements of the
+sandboxed extension. The same task is checked on reads; opening a connection
+does not power the sensor. The extension also checks its running code using
+Security.framework and requires a hardened, non-debugged build signed by an
+Apple-issued developer identity.
+This design relies on working macOS signature enforcement and CMIO privacy,
+not merely a process name or administrator access. The class-specific sandbox
+request is not evidence that a deployed camera extension can open this service.
+
+```sh
+bash scripts/build_camera.sh front-video   # inert unless built for a matching signed extension
+bash scripts/build_camera.sh test
+xcodegen generate --spec camera/project.yml
+xcodebuild -project camera/OrchardCamera.xcodeproj -scheme OrchardCamera -configuration Release \
+  -destination 'platform=macOS,arch=x86_64' -derivedDataPath build/camera-xcode CODE_SIGNING_ALLOWED=NO build
+```
+
+The last command checks packaging **without signing, installing or registering**
+the extension. The Xcode project embeds it in the viewer's
+`Contents/Library/SystemExtensions`. The signed host's **Enable Surface Front
+Camera** menu command requests activation; normal preview still uses AVFoundation
+and macOS camera permission. There is no activation on launch. Distribution
+requires the host's system-extension installation capability and matching macOS
+profiles/app group. Given the real signed extension, pass its path via
+`ORCHARD_CAMERA_SIGNED_EXTENSION` when building `front-video`. The verifier
+checks the identity/profile and rejects missing profiles, ad-hoc or debug
+signatures, and unrelated teams or app IDs. Never use mobile profiles in their place.
+
+On 24G720, 368 of the scene kext's 371 imports resolved to the declared macOS
+libraries; the other three resolved to the trial's declared VoodooSerial binary.
+This was **not** a load or capture test. Remaining hardware acceptance is to
+activate a signed host, boot the reviewed scene-only trial, confirm that an
+unauthorized client is denied, then preview a real scene with the LED visible
+and verify camera-off on stop. The installed diagnostic driver and internal EFI
+were not modified. Rear and IR still have no verified streaming mode.
+
+The first team provisioning attempt reached Xcode signing but failed with
+exit 65: the team's existing Mac development certificate had no matching
+private key in this Mac's keychain. No matching Mac development profile was
+available for either target. No certificate was revoked. Restore the existing
+development identity into the local login keychain or build on its original
+signing Mac; never publish a private key, a profile or a signed personalized
+kext. Do not reboot into an unprovisioned build or disable signature checks.

@@ -1,0 +1,63 @@
+name: OrchardCamera
+options:
+  deploymentTarget:
+    macOS: "15.0"
+settings:
+  base:
+    ARCHS: x86_64
+    CLANG_ENABLE_OBJC_ARC: YES
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    SWIFT_VERSION: "5.0"
+  configs:
+    Release:
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+targets:
+  OrchardFrontExtension:
+    type: system-extension
+    platform: macOS
+    productName: art.lazying.orchard-camera-viewer.front
+    sources:
+      - path: cmio
+        excludes: [Info.plist, Front.entitlements]
+      - core/oc_isp.c
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: art.lazying.orchard-camera-viewer.front
+        PRODUCT_NAME: art.lazying.orchard-camera-viewer.front
+        EXECUTABLE_NAME: OrchardFrontExtension
+        INFOPLIST_FILE: cmio/Info.plist
+        CODE_SIGN_ENTITLEMENTS: cmio/Front.entitlements
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/core"
+        SKIP_INSTALL: YES
+    dependencies:
+      - sdk: CoreMediaIO.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
+      - sdk: Foundation.framework
+      - sdk: IOKit.framework
+      - sdk: Security.framework
+  OrchardCamera:
+    type: application
+    platform: macOS
+    productName: Orchard Camera
+    sources: [viewer/main.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: art.lazying.orchard-camera-viewer
+        PRODUCT_NAME: Orchard Camera
+        EXECUTABLE_NAME: OrchardCameraViewer
+        INFOPLIST_FILE: viewer/Info.plist
+        CODE_SIGN_ENTITLEMENTS: viewer/Host.entitlements
+    dependencies:
+      - target: OrchardFrontExtension
+        embed: true
+        link: false
+        copy:
+          destination: wrapper
+          subpath: Contents/Library/SystemExtensions
+schemes:
+  OrchardCamera:
+    build:
+      targets:
+        OrchardCamera: all

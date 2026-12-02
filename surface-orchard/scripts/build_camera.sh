@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 sdk=$(xcrun --sdk macosx --show-sdk-path)
-out=build/camera
+out=${ORCHARD_CAMERA_OUT:-build/camera}
 mkdir -p "$out"
 what=${1:-all}
 
@@ -21,14 +21,22 @@ build_kext() {
      $(git -C "$deps/VoodooGPIO" rev-parse HEAD) == d9bf9fdd15c32004c21df6090cc58e868b279dab ]] || {
     echo "Provide the pinned BigSurface dependencies via ORCHARD_SENSOR_DEPS (see build_typecover.sh)" >&2; return 1;
   }
-  local obj; obj=$(mktemp -d "$PWD/build/camera/obj.XXXXXX")
+  local obj; obj=$(mktemp -d "$out/obj.XXXXXX")
   local kflags=(-target x86_64-apple-macos15.2 -isysroot "$sdk" -mkernel -Os -DKERNEL -DKERNEL_PRIVATE=0
     -nostdinc -isystem "$sdk/System/Library/Frameworks/Kernel.framework/Headers"
     -isystem "$deps" -Icamera/include -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -fno-builtin -fno-common)
   local name=OrchardCamera src=OrchardCamera info=Info
   local extra=()
-  if [[ $what == front-frame ]]; then
+  if [[ $what == front-frame || $what == front-video ]]; then
     name=OrchardFrontFrame; src=FrontFrame; info=FrontFrame; kflags+=(-DORCHARD_FIXED_FRAME -Icamera/core)
+    if [[ $what == front-video ]]; then
+      name=OrchardFrontVideo; src=FrontVideo; info=FrontVideo; kflags+=(-DORCHARD_SCENE_FRAME)
+      if [[ -n ${ORCHARD_CAMERA_SIGNED_EXTENSION:-} ]]; then
+        local team
+        team=$(python3 tools/front_camera_identity.py "$ORCHARD_CAMERA_SIGNED_EXTENSION")
+        kflags+=("-DORCHARD_FRONT_TEAM=\"$team\"")
+      fi
+    fi
     xcrun clang "${kflags[@]}" -std=c11 -Wall -Werror -c camera/core/oc_cio2.c -o "$obj/cio2.o"
     xcrun clang++ "${kflags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wno-deprecated-declarations -c camera/kext/FrameMemory.cpp -o "$obj/memory.o"
     extra+=("$obj/cio2.o" "$obj/memory.o")
@@ -62,7 +70,7 @@ compile_stream() {
   xcrun clang -target x86_64-apple-macos15.0 -isysroot "$sdk" -fobjc-arc -O2 -Wall -Wextra -Werror \
     -Icamera/core -Icamera/cmio "$1" camera/cmio/{FrontProvider,FrontInput,FrontPump,FrontSamples}.m \
     camera/core/oc_isp.c -framework Foundation -framework IOKit -framework CoreMediaIO \
-    -framework CoreMedia -framework CoreVideo -o "$2"
+    -framework CoreMedia -framework CoreVideo -framework Security -o "$2"
 }
 
 case $what in
@@ -75,6 +83,9 @@ case $what in
     echo "Built unprovisioned development bundle. No activation or installation."
     ;;
   test)
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Icamera/include tests/camera_scene_packet.cpp \
+      -o "$out/test-scene-packet"
+    "$out/test-scene-packet"
     xcrun clang -std=c11 -Wall -Wextra -Werror tests/camera_front_cci.c -o "$out/test-front-cci"
     "$out/test-front-cci"
     xcrun clang -std=c11 -Wall -Wextra -Werror -Icamera/include -Icamera/core tests/camera_ring.c \
@@ -98,8 +109,8 @@ case $what in
     codesign -s - -f "${b%/Contents}"
     codesign --verify --strict "${b%/Contents}"
     ;;
-  kext|sensor-id|front-frame) build_kext ;;
+  kext|sensor-id|front-frame|front-video) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

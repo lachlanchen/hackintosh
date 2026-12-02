@@ -1,4 +1,16 @@
 #import "FrontInput.h"
+#import <Security/Security.h>
+
+static BOOL productionCode(SecCodeRef code) {
+    CFDictionaryRef info=NULL;
+    if (!code || SecCodeCopySigningInformation(code,kSecCSDynamicInformation,&info)!=errSecSuccess)
+        return NO;
+    NSDictionary *state=CFBridgingRelease(info);
+    unsigned status=[state[(__bridge NSString *)kSecCodeInfoStatus] unsignedIntValue];
+    unsigned flags=[state[(__bridge NSString *)kSecCodeInfoFlags] unsignedIntValue];
+    return (status&kSecCodeStatusValid) && !(status&kSecCodeStatusDebugged) &&
+           (flags&kSecCodeSignatureRuntime) && !(flags&kSecCodeSignatureAdhoc);
+}
 
 static id prop(io_object_t node,NSString *key) {
     return CFBridgingRelease(IORegistryEntryCreateCFProperty(node,(__bridge CFStringRef)key,NULL,0));
@@ -25,6 +37,7 @@ static io_service_t findSource(void) {
 
 @implementation OrchardFrontInput {
     io_connect_t _connection;
+    SecCodeRef _code;
 }
 - (BOOL)available {
     io_service_t s=findSource();
@@ -36,15 +49,28 @@ static io_service_t findSource(void) {
     if (_connection) return kIOReturnBusy;
     io_service_t s=findSource();
     if (!s) return kIOReturnNoDevice;
-    IOReturn rc=IOServiceOpen(s,mach_task_self(),0,&_connection);
+    SecRequirementRef requirement=NULL;
+    IOReturn rc=kIOReturnNotPrivileged;
+    if (SecCodeCopySelf(kSecCSDefaultFlags,&_code)==errSecSuccess &&
+        SecRequirementCreateWithString(CFSTR("anchor apple generic and identifier \"art.lazying.orchard-camera-viewer.front\""),
+                                       kSecCSDefaultFlags,&requirement)==errSecSuccess &&
+        SecCodeCheckValidity(_code,kSecCSDefaultFlags,requirement)==errSecSuccess && productionCode(_code))
+        rc=IOServiceOpen(s,mach_task_self(),0,&_connection);
+    if (requirement) CFRelease(requirement);
     IOObjectRelease(s);
+    if (rc) [self close];
     return rc;
 }
 - (IOReturn)readPacket:(OCFrontPacket *)packet length:(size_t *)length {
     if (!_connection) return kIOReturnNotOpen;
     if (!packet || !length || *length!=sizeof(*packet)) return kIOReturnBadArgument;
+    if (!productionCode(_code)) return kIOReturnNotPrivileged;
     return IOConnectCallStructMethod(_connection,OCFrontReadScene,NULL,0,packet,length);
 }
-- (void)close { if (_connection) IOServiceClose(_connection); _connection=IO_OBJECT_NULL; }
+- (void)close {
+    if (_connection) IOServiceClose(_connection);
+    _connection=IO_OBJECT_NULL;
+    if (_code) { CFRelease(_code); _code=NULL; }
+}
 - (void)dealloc { [self close]; }
 @end

@@ -61,7 +61,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
 | AirDrop | Requires BLE discovery and Apple's peer-to-peer Wi-Fi | Native peer discovery and a two-way file transfer |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
-| [Internal cameras](docs/CAMERA.md) | Front sensor delivered a complete 640 x 480 hardware test frame. Orchard Camera shows its measured colour strip. A Core Media I/O provider passes offline stream tests. | Protected scene-frame delivery, live video in macOS apps, rear and IR capture |
+| [Internal cameras](docs/CAMERA.md) | Front sensor delivered a complete 640 x 480 hardware test frame. The scene driver builds; the viewer and Core Media I/O extension build together. | Signed activation, physical scene capture and preview, rear and IR capture |
 | NVIDIA/CUDA | The combined trial read GP106 silicon ID and restored PCI memory decode. Normal boot retains the GPU-off configuration. | GPU command completion, NVIDIA kernel execution and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA

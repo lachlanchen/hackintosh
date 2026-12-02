@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import IOKit
+import SystemExtensions
 
 func devices() -> [AVCaptureDevice] {
     AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external,
@@ -31,7 +32,7 @@ func testBarStrip() -> Data? {
     return bytes
 }
 
-final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemExtensionRequestDelegate {
     let window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 780,height: 510),
                           styleMask: [.titled,.closable,.miniaturizable,.resizable],
                           backing: .buffered, defer: false)
@@ -42,9 +43,40 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     lazy var preview = AVCaptureVideoPreviewLayer(session: session)
     var inputs: [AVCaptureDevice] = []
     var generation = 0, selected: String?, requested = false
+    let extensionID = "art.lazying.orchard-camera-viewer.front"
+    var activation: OSSystemExtensionRequest?
+
+    @objc func enableFrontCamera() {
+        guard activation == nil else { return }
+        let req = OSSystemExtensionRequest.activationRequest(forExtensionWithIdentifier: extensionID, queue: .main)
+        activation = req; req.delegate = self
+        OSSystemExtensionManager.shared.submitRequest(req)
+    }
+    func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
+        message.stringValue = "Camera extension awaiting approval in System Settings"
+    }
+    func request(_ request: OSSystemExtensionRequest, actionForReplacingExtension old: OSSystemExtensionProperties,
+                 withExtension new: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
+        new.bundleVersion.compare(old.bundleVersion, options: .numeric) == .orderedDescending ? .replace : .cancel
+    }
+    func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        activation = nil; refreshDevices()
+        if result == .willCompleteAfterReboot { message.stringValue = "Camera extension pending restart" }
+    }
+    func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        activation = nil
+        let alert = NSAlert(error: error); alert.beginSheetModal(for: window)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu(), item = NSMenuItem(), appMenu = NSMenu()
+        let embedded = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/SystemExtensions")
+            .appendingPathComponent(extensionID + ".systemextension")
+        if FileManager.default.fileExists(atPath: embedded.path) {
+            let enable = appMenu.addItem(withTitle: "Enable Surface Front Camera", action: #selector(enableFrontCamera),
+                                         keyEquivalent: "")
+            enable.target = self; appMenu.addItem(.separator())
+        }
         appMenu.addItem(withTitle: "Quit Orchard Camera", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.submenu = appMenu; menu.addItem(item); NSApp.mainMenu = menu
         window.title = "Orchard Camera"; window.minSize = NSSize(width: 510,height: 360); window.delegate = self
