@@ -1,0 +1,82 @@
+diff --git a/BigSurfaceHIDDriver/HIDEventDriver/SurfaceTypeCoverHIDEventDriver.cpp b/BigSurfaceHIDDriver/HIDEventDriver/SurfaceTypeCoverHIDEventDriver.cpp
+index 1aa9762..1e05382 100644
+--- a/BigSurfaceHIDDriver/HIDEventDriver/SurfaceTypeCoverHIDEventDriver.cpp
++++ b/BigSurfaceHIDDriver/HIDEventDriver/SurfaceTypeCoverHIDEventDriver.cpp
+@@ -18,9 +18,27 @@
+ OSDefineMetaClassAndStructors(SurfaceTypeCoverHIDEventDriver, VoodooI2CPrecisionTouchpadHIDEventDriver);
+ 
+ void SurfaceTypeCoverHIDEventDriver::handleInterruptReport(AbsoluteTime timestamp, IOMemoryDescriptor *report, IOHIDReportType report_type, UInt32 report_id) {
++    if (__atomic_exchange_n(&resetTypingGate, false, __ATOMIC_ACQ_REL)) typingGate = {};
++    if (report_type == kIOHIDReportTypeInput)
++        handleKeyboardReport(timestamp, report_id);
+     super::handleInterruptReport(timestamp, report, report_type, report_id);
+-    
+-    handleKeyboardReport(timestamp, report_id);
++}
++
++IOReturn SurfaceTypeCoverHIDEventDriver::setPowerState(unsigned long state, IOService* device) {
++    if (device == this && !state) __atomic_store_n(&resetTypingGate, true, __ATOMIC_RELEASE);
++    return super::setPowerState(state, device);
++}
++
++void SurfaceTypeCoverHIDEventDriver::forwardReport(VoodooI2CMultitouchEvent event, AbsoluteTime timestamp) {
++    bool active = false;
++    if (!event.transducers || event.contact_count > event.transducers->getCount()) return;
++    for (unsigned i = 0; i < event.contact_count; ++i) {
++        auto* t = OSDynamicCast(VoodooI2CDigitiserTransducer, event.transducers->getObject(i));
++        if (t && (t->tip_switch.value() || t->physical_button.value())) { active = true; break; }
++    }
++    UInt64 ns;
++    absolutetime_to_nanoseconds(timestamp, &ns);
++    if (typingGate.forward(active, ns, quietNs)) super::forwardReport(event, timestamp);
+ }
+ 
+ void SurfaceTypeCoverHIDEventDriver::handleKeyboardReport(AbsoluteTime timeStamp, UInt32 reportID) {
+@@ -55,6 +73,12 @@ void SurfaceTypeCoverHIDEventDriver::handleKeyboardReport(AbsoluteTime timeStamp
+         
+         usagePage   = element->getUsagePage();
+         usage       = element->getUsage();
++        // Ordinary key-down only: modifier-click and media controls remain usable.
++        if (value && usagePage == kHIDPage_KeyboardOrKeypad && usage >= 4 && usage < 0xe0) {
++            UInt64 ns;
++            absolutetime_to_nanoseconds(timeStamp, &ns);
++            typingGate.press(ns);
++        }
+         
+         if (usagePage == kHIDPage_Consumer) {
+             bool suppress = true;
+@@ -105,6 +129,10 @@ bool SurfaceTypeCoverHIDEventDriver::handleStart(IOService* provider) {
+         return false;
+     
+     setKeyboardProperties();
++    if (auto* ms = OSDynamicCast(OSNumber, getProperty("QuietTimeAfterTyping"))) {
++        const UInt64 value = ms->unsigned64BitValue();
++        if (value <= 1000) quietNs = value * 1000000ULL;
++    }
+ 
+     return true;
+ }
+diff --git a/BigSurfaceHIDDriver/HIDEventDriver/SurfaceTypeCoverHIDEventDriver.hpp b/BigSurfaceHIDDriver/HIDEventDriver/SurfaceTypeCoverHIDEventDriver.hpp
+index ffa903f..603cbdb 100644
+--- a/BigSurfaceHIDDriver/HIDEventDriver/SurfaceTypeCoverHIDEventDriver.hpp
++++ b/BigSurfaceHIDDriver/HIDEventDriver/SurfaceTypeCoverHIDEventDriver.hpp
+@@ -10,6 +10,7 @@
+ #define SurfaceTypeCoverHIDEventDriver_hpp
+ 
+ #include "VoodooI2CPrecisionTouchpadHIDEventDriver.hpp"
++#include "TypingGate.hpp"
+ 
+ /*
+  * Merged code for Surface Type Cover
+@@ -18,6 +19,11 @@
+ 
+ class EXPORT SurfaceTypeCoverHIDEventDriver : public VoodooI2CPrecisionTouchpadHIDEventDriver {
+     OSDeclareDefaultStructors(SurfaceTypeCoverHIDEventDriver);
++    TypingGate typingGate;
++    bool resetTypingGate = false;
++    UInt64 quietNs = 400000000ULL;
++    void forwardReport(VoodooI2CMultitouchEvent event, AbsoluteTime timestamp) override;
++    IOReturn setPowerState(unsigned long state, IOService* device) override;
+ 
+  public:
+     struct {

@@ -1,0 +1,56 @@
+# Surface Book 2: internal panel black after display wake
+
+**Recovered on 2026-11-26**, 15-inch Surface Book 2, macOS 15.7.7 (24G720),
+passive GPU-visibility trial, Intel internal display, on AC. The remote
+desktop remained usable. This is a tested recovery for this case, not a
+diagnosed kernel defect or proof that full-system sleep works.
+
+## Restore the panel without rebooting
+
+Keep the remote session connected and leave the base attached. From the
+repository root, build the helper once:
+
+```sh
+mkdir -p build
+xcrun clang -Wall -Wextra -Werror tools/panel_mode.c \
+  -framework CoreGraphics -framework CoreFoundation -o build/panel-mode
+build/panel-mode
+```
+
+With no arguments it checks the configuration without changing it. Continue
+only if it finds the internal 1x and 2x modes. Save work; remote video may
+flicker briefly. Run **once**:
+
+```sh
+build/panel-mode --cycle
+```
+
+The helper requires a single awake, active internal panel, not mirrored,
+starting in its 3240x2160 Retina mode. It switches to 1620x1080 pixels for
+three seconds, retaining the same 1620x1080 logical desktop and 60 Hz.
+It explicitly restores the original mode in the same local process.
+Both mode requests use `kCGConfigureForAppOnly`, not a permanent setting.
+No admin access, GPU load, reboot, EFI edit, or global sleep change is involved.
+
+**Observed:** `Alternate mode observed: 1; original mode restored: 1`.
+The owner saw several flashes, then a stable desktop on the physical Surface.
+The exact timing is useful: the image returned during the mode cycle, not
+during the earlier display-only wake. A successful software readback alone
+does not confirm visibility. Check the panel itself. If this fails or the
+preflight refuses, do not loop the command or kill WindowServer or UU Remote.
+Arrange a normal-profile boot with local access and saved work.
+
+## What narrowed it down
+
+| Observation on the affected boot | Interpretation |
+|---|---|
+| Display slept at 20:58:32 and woke at 20:58:53. Intel logged successful eDP link training after both the original wake and a second display-only cycle. | macOS reported the display link up while the physical panel remained black. |
+| Main built-in panel online and awake; 1024 gamma table entries with endpoints 0 and 1 on every channel. | Neither a disconnected display nor an all-black software gamma ramp was reported. |
+| Backlight 244/1388 increased to 694 with readback. No image; restored 244 with readback. | Increasing the software brightness setting did not fix the problem. |
+| UU privacy mode off, user confirmed. A full-screen UU window appeared briefly, then disappeared; the panel remained black. | A remote privacy cover did not explain the persistent black screen. |
+| Native Intel modeset restored the physical image. No NVIDIA driver or CUDA workload ran. | Intel panel wake or scanout state is implicated; the underlying cause and the influence of the GPU-visibility boot remain unproven. |
+
+No automated wake hook was installed. A future controlled comparison should
+record normal versus GPU-trial boot, display-only sleep versus system sleep,
+and physical visibility, with an independent boot option available. Do not
+provoke another failure on the user's only working display just to collect data.

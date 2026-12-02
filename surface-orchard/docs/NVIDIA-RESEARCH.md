@@ -1,0 +1,463 @@
+# NVIDIA follow-up: graphics patches are not CUDA validation
+
+The supported NVIDIA CUDA stack ends at macOS 10.13. That does not mean every
+form of Pascal graphics acceleration on newer macOS is impossible.
+
+OCLP's current source includes a Pascal-targeted NVIDIA Web Driver patch set.
+It installs old NVIDIA binaries plus shared non-Metal graphics compatibility
+patches, requires a Kernel Debug Kit on Ventura and later, and includes OpenCL
+compiler restoration. The maintainer's issue tracks non-Metal support through
+Sequoia with known limitations, including dual-GPU graphics switching problems.
+
+This is a concrete research route, but it has not been tested on this Surface
+Book 2. Its internal display uses Intel graphics, the NVIDIA device is powered
+off/hidden by the current boot setup, and graphics switching/power management are
+separate from binary patch compatibility. The reviewed patch set does not establish
+a working CUDA runtime or model-training framework on this machine. Do not label
+non-Metal desktop acceleration or OpenCL as CUDA.
+
+Before considering this route:
+
+1. Obtain a verified recovery boot and system-volume rollback, not just an EFI
+   backup. These patches replace system components outside EFI.
+2. Decompile and understand the GPU power-off ACPI table, then test PCI detection
+   in isolation from wireless experiments. Keep a working Intel display path.
+3. Review the exact OS-build/KDK/payload combination and Surface-specific power
+   behavior. Do not run the patcher's installation or root-patching workflow yet.
+4. Independently validate driver attachment, compute API device enumeration,
+   memory copies, kernel execution and numerical results before trying training.
+5. Any CUDA experiment needs its actual driver/runtime/library versions pinned
+   and tested. Current evidence does not show that combination exists here.
+
+Sources inspected on 2026-11-26:
+
+- [OCLP NVIDIA patch implementation](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/opencore_legacy_patcher/sys_patch/patchsets/hardware/graphics/nvidia_webdriver.py)
+- [Maintainer non-Metal issue](https://github.com/dortania/OpenCore-Legacy-Patcher/issues/108)
+- [NVIDIA CUDA 10.2 macOS guide](https://docs.nvidia.com/cuda/archive/10.2/cuda-installation-guide-mac-os-x/index.html)
+
+No NVIDIA binaries, root patches, ACPI power changes, or CUDA packages have been
+installed by this project.
+
+## Surface Orchard: hardware and API checkpoints
+
+The 109-byte enabled SSDT-RMDGPU was disassembled offline using upstream
+ACPICA iASL 20241212 (commit 7dae72155bf06b0edda9f3aea713da1d48c1c418).
+It defines RMD1._INI, which unconditionally calls the external, zero-argument
+method _SB.PCI0.RP05.HGOF. The implementation of HGOF is not in this table.
+This proves the call exists, not that removing it will power the GPU correctly
+or make it safe to detach the base. The original table remains enabled.
+
+There are two different compatibility targets:
+
+1. **Source-level numerical operations.** The first implementation, in
+   [sgemm.hpp](../gpu/sgemm.hpp), accepts host buffers and computes
+   C = alpha * op(A) * op(B) + beta * C on an OpenCL GPU. It supports
+   column-major leading dimensions, padding and both transpose flags. An
+   explicit Intel validation run matched a separate CPU oracle for 32 cases
+   including beta=0 with NaN input C. The GTX-only run returned unavailable.
+   Host buffers, synchronous readback and a simple kernel make this a reference
+   adapter; it is not a drop-in cuBLAS library or a performance claim.
+2. **Binary CUDA execution.** This would require a usable device and command
+   submission backend, owned per-context device allocations, transfer and
+   synchronization semantics, a supported kernel code format, launch/error
+   behavior, and user-space libraries for the intended framework. Exporting
+   CUDA symbols without these properties would not run CUDA programs.
+
+Keep GPU power experiments on a separate test boot from the radio trial. Before
+adding more numerical operations: identify the firmware method implementation,
+verify attach and wake with the base connected, preserve Intel display output,
+and run the unchanged GTX-only test. There is no CPU or Intel fallback in that
+mode. An OpenCL pass on Pascal would still not validate a CUDA kernel.
+
+## Live firmware follow-up
+
+During the successful wireless trial, `tools/read_acpi.m` retrieved 14
+checksum-verified AML tables via the public IORegistry property API. They
+remain private. A merged disassembly encountered duplicate objects; the
+machine's DSDT alone decompiled successfully. The actual RP05.HGOF checks
+base/GPU presence, deasserts power and waits for the power-status signal;
+RP05.HGON checks presence and enumeration first, requests power, waits for
+acknowledgement, and takes a timeout/notification path on failure. These are
+firmware operations, not CUDA drivers. Neither method was invoked by this work.
+
+`tools/stage_gpu_visibility.py` prepared a private, offline config derived from
+the pre-wireless baseline. It disables only the injected power-off SSDT and
+removes the integrated graphics property that suppresses the external GPU.
+The candidate added no validator findings. It was not installed or booted;
+the normal wireless config deliberately retains both original GPU settings.
+
+## Compute-only migration gates
+
+The isolated visibility configuration is now packaged separately from the
+wireless trial. Normal-boot acceptance still stops at PCI enumeration: the
+physical GTX 1060 was absent. A loader or compiler change alone cannot advance
+that result.
+
+1. With the base attached and Intel still driving the panel, record an actual
+   10de:1c20 PCI function on an isolated boot. Establish a repeatable cold boot
+   before attempting sleep. Do not detach or suspend during active GPU work.
+2. Separate the low-level backend (power lifecycle, memory ownership, transfers,
+   bounded submission and completion) from the compute frontend. First target
+   transfer/readback and one bounded command, not display ownership. A port of
+   NVIDIA's [open Linux kernel modules](https://github.com/NVIDIA/open-gpu-kernel-modules)
+   is not an available Pascal backend (Turing and newer). Mesa's [NVK](https://docs.mesa3d.org/drivers/nvk.html)
+   covers the Pascal generation, but uses the Linux Nouveau kernel interface.
+   Its hardware/compiler work is relevant research; its Vulkan frontend is
+   neither a Darwin transport nor a CUDA driver. Legacy non-Metal patches are
+   a separate experimental route and require a system-volume rollback.
+3. Test context isolation, device allocations, host/device transfers and fenced
+   kernel completion before promising a CUDA frontend. The independent probe
+   in `gpu/cuda_pascal.py` resolves the exact PCI function to a
+   [CUDA driver device](https://docs.nvidia.com/cuda/archive/10.2/cuda-driver-api/group__CUDA__DEVICE.html),
+   requires compute capability 6.1, and loads a small
+   [PTX](https://docs.nvidia.com/cuda/archive/10.2/parallel-thread-execution/index.html)
+   training kernel. It requests 24 gradient updates and compares 32 parameters
+   with a CPU oracle at the first and last steps. CPU is verification only.
+   Exit 77 means prerequisites missing, not success. The real PTX path has not
+   executed on this system; passing it would be a small compute milestone,
+   not PyTorch support or good training throughput.
+
+## Conditional cold-boot power trial
+
+The running Mac exposed an active Intel accelerator, the physical RP05 PCI
+bridge at 00:1c.4, and an ACPI hotplug device with HID MSHW0153. The GTX-only
+CUDA probe still exited 77 without a GPU command. On this captured firmware,
+SHPS revision 1 function 5 receives a **device-presence indication**, not a
+generic "enable GPU" command. On insertion it calls the firmware's guarded
+HGON, notifies the parent PCI bridge, and returns a one-byte acknowledgement.
+The [Linux Surface hotplug driver](https://github.com/linux-surface/surface-hotplug/blob/92b0550e85d0a249ad958e390b8f20c6b400dafa/module/surface_hotplug.c)
+likewise supplies the measured presence as an ACPI integer. It also handles
+runtime IRQs; the separate Orchard experiment deliberately does not.
+
+The [trial SSDT](../gpu/acpi/SSDT-OGPU.dsl) supplies exactly one cold-boot
+insertion notification **only** on Darwin with the expected device and root
+port, presence asserted, power-good deasserted, and the function advertised.
+Presence and power are sampled again immediately before dispatch. It never
+requests removal, overrides latch behavior, forces clocks, directly writes
+GPIO, or retries. The firmware still performs the actual hardware operations.
+There is no guarantee early boot has installed all the required region
+handlers, that hotplug will work, or that detach, sleep, thermals or CUDA work.
+Keep the base attached and the machine on AC for this isolated test.
+
+Two different offline checks were performed. The pinned real DSDT and trial
+table loaded together for a namespace-only inspection (no physical calls).
+The **compiled** trial AML then ran twice in each of 14 synthetic scenarios
+in ACPICA 20241212. These cover identity and OS mismatch, missing or changed
+presence, pre-existing power, invalid firmware replies, no power-good, wrong
+endpoint identity, and one successful request. The successful simulation is
+not a hardware result. The optional package was read back and compared against
+the original visibility-only folder; exactly the new AML and config entry
+differ in the boot payload. No additional OpenCore validator findings; the
+existing baseline findings remain. No USB, ESP, NVRAM or system files changed.
+
+Reproduce with the already pinned ACPICA source under `build/`:
+
+```sh
+make -C build/acpica-20241212/generate/unix -j2 iasl acpiexec
+python3 tools/build_gpu_presence.py private/trial-acpi/0002-DSDT.aml build/gpu-presence-verified
+python3 tools/stage_gpu_presence.py private/efi-2026-11-26/EFI \
+  private/experiments/gpu-visibility build/gpu-presence-verified \
+  build/opencore-1.0.6/Utilities/ocvalidate/ocvalidate private/gpu-power-fallback
+```
+
+Both scripts require a new local output folder. The firmware review is pinned
+to this DSDT's content hash. Do not transplant the pin or the GPIO selectors
+to another model, firmware revision, or macOS configuration.
+
+**Hardware order:** Start with the previously prepared `gpu-visibility` boot
+after Kingston recovery readback. If 10de:1c20 is visible, skip this power trial
+and investigate the compute backend. If the visibility boot succeeds but the
+endpoint is still absent, inspect the bridge and firmware state before choosing
+this separate fallback. Never merge the power trial into the normal EFI. Stop
+on a failed boot or unstable Intel display; there is no automatic second
+attempt. Verify PCI, device-matched execution, and numerical results as
+separate checkpoints.
+
+### First boot: identify the device before choosing a power or driver test
+
+The historical Ubuntu boot log from **this machine** enumerated PCI device
+10de:1c20 at 0000:02:00.0, behind the 00:1c.4 bridge. Its class was 0x030200
+(3D controller), not a VGA display controller. The three memory apertures
+reported were 16, 256 and 32 MiB. These are BAR sizes, **not** measured VRAM,
+and firmware addresses from Linux must not be reused on macOS. The installed
+Windows driver's INF also lists this PCI device with Microsoft subsystem
+0024:1414; a driver match in an INF is not evidence of current GPU execution.
+
+On the normal macOS boot, IORegistry reports the Intel RP05 PCI device at
+00:1c.4, with an IOPCI2PCIBridge child but no enumerated 10de:1c20 endpoint.
+The CUDA probe now searches that physical subtree, never an unrelated adapter.
+A matching device with an unusable BDF is reported as **present**; don't use
+the power fallback in that case. If the bridge cannot be identified, its
+endpoint state is unknown. Only trial-boot evidence can establish which branch
+applies next. Even an empty subtree is not proof of electrical power state.
+
+For the legacy NVIDIA route, the running Mac also has neither CUDA.framework
+nor its Unix library, and no loaded NVIDIA/CUDA kernel component was found.
+The [NVIDIA Mac installation guide](https://docs.nvidia.com/cuda/archive/10.2/cuda-installation-guide-mac-os-x/index.html)
+identifies a separate CUDA kernel extension and explains that the Unix library
+points to the framework. The [OCLP graphics payload](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/opencore_legacy_patcher/sys_patch/patchsets/hardware/graphics/nvidia_webdriver.py)
+lists Pascal graphics drivers, not that CUDA extension or framework. Do not
+install the historical CUDA package into Sequoia to fix an absent PCI device,
+or treat a Web Driver graphics attach as a CUDA result. No vendor software was
+downloaded or installed for this check.
+
+### Kingston ready for the first hardware boot
+
+The reconnected 62 GB DataTraveler was identified by its USB parent, recovery
+helpers, installed Ubuntu volume UUID, backup manifest and rollback pins.
+`tools/usb_gpu_visibility.py` verified all 1,042 backup files and copied only
+the passive GPU trial to a new `/SB2/gpu-visibility` folder on the stick.
+All 380 payload files passed SHA-256 readback. The root `/gpu.cfg` shortcut
+chainloads that folder's OpenCore. The existing GRUB configuration still
+matched the Ubuntu media checksum. The normal internal EFI, USB default
+loader, earlier radio trial, and rollback files were not replaced. The more
+invasive power notification is **not** included.
+
+Save work, leave the base attached and the USB inserted, shut down, and use
+the Surface Volume Down + Power USB boot. At the Ubuntu GRUB menu press
+`c`, enter `configfile /gpu.cfg`, then select the usual macOS volume in
+OpenCore without setting a default. Do not choose the Ubuntu installer or
+change Secure Boot. If the trial fails, power off, unplug the Kingston, and
+start normally. If it boots, confirm the profile and Intel display, then run
+`python3 gpu/cuda_pascal.py` to check the GTX behind RP05. A successful USB
+readback does not prove a successful trial boot, GPU attachment, or training.
+
+### Passive trial boot: PCI confirmed, compute unavailable
+
+On macOS 15.7.7 (24G720) the passive boot enumerated Intel RP05, its PCI
+bridge, and GFX0 at **0000:02:00.0**, NVIDIA 10de:1c20, Microsoft 1414:0024,
+revision A1, class 030200. PCIe link status reported 8 GT/s x4. The first three
+memory BARs are 16, 256 and 32 MiB; none measures installed VRAM. Intel still
+drives the display. The NVIDIA device has a generic framebuffer and power
+management, not an NVIDIA compute accelerator. **Skip the presence/power
+fallback on this boot.** No new power request or GPU reset is needed.
+
+Use `ioreg -a -l -r -p IOService -n RP05`: without `-l`, a named descendant
+without its PCI properties can look like a missing GPU. The GTX-only CUDA
+probe now resolves the BDF and exits 77 because no macOS CUDA driver library
+is installed. The independent GTX-only OpenCL test also returns unavailable.
+No NVIDIA kernel or training step has run.
+
+### Next driver test: identify GP106 through BAR0
+
+[OrchardGP106Identity](../gpu/gp106/OrchardGP106.cpp) is a native x86_64
+IOKit diagnostic, **not a compute driver**. It has its own matching category
+and requires an explicit one-byte trial property, exact PCI identity, BDF
+and revision. If memory decoding is already enabled, the power capability
+reports D0 and BAR0 is 16 MiB, it maps only the first 4 KiB read-only,
+rechecks the PCI conditions, reads PMC_BOOT_0 once, and releases the mapping.
+It exposes no userspace memory access, does not request power or bus mastering,
+and does not implement suspend, detach, DMA, clock changes or submission.
+The identity field follows [Nouveau's GP106 identification](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c).
+Even when all checks pass, an unexpected hardware power loss can make MMIO
+unsafe. Keep the base attached on AC and do not suspend during a trial.
+
+Build with `bash scripts/build_gp106.sh` (Apple macOS 15.2 SDK);
+run `python3 tools/stage_gp106_identity.py /path/to/built/OrchardGP106Identity.kext`
+to prepare or compare the **offline** profile. It preserves the passive
+configuration, adds only the opt-in property and build-bounded kext, and
+introduces no additional OpenCore validator findings. Host identity tests
+passed. All 298 imports appear as global definitions in the installed BootKC;
+this is **not** proof of linkability or runtime attachment. Offline auxiliary
+collection linking was not completed: kmutil requested the matching 24G720
+Kernel Debug Kit, which is not installed. Do not substitute a nearby build.
+
+The 382-file package is **not deployed**. During recovery verification the
+Kingston mount returned an I/O error and would not unmount normally after a
+volume-name collision. No new trial, repair or forced unmount was attempted
+on that USB. Restore a clean read-only mount and verify the recovery manifest,
+rollback pins and existing passive trial before publishing any new entry.
+After an isolated test, `ioreg -r -d 1 -l -c OrchardGP106Identity` should
+report the identity state. Only `GP106-identified` with matching BOOT0 is
+a silicon readback; a missing service or any other state is not a pass.
+Even a correct GP106 read is not a memory transfer, kernel launch or CUDA.
+
+### Compiled training kernel for the physical acceptance test
+
+`python3 gpu/cuda_pascal.py --cubin` now uses the checked-in
+[training cubin](../gpu/step.sm61.cubin) built from [our PTX](../gpu/step.ptx).
+This **does not need a PTX JIT**, but still requires a CUDA driver capable
+of loading the cubin, resolving this PCI endpoint, and executing it. There
+is no automatic fallback. Without the flag the test still uses PTX. A
+successful run must return numerically correct first and last gradient
+updates from device memory. Neither mode has executed on the GTX here.
+
+NVIDIA ptxas 12.4.131 generated 192 bytes of Pascal instructions in a
+2,120-byte CUDA ELF. NVIDIA nvdisasm 12.4.127 reports two global loads,
+FADD, FFMA by 0.25, one global store, and EXIT. Seven registers, no spills.
+Repeated compilations matched SHA-256
+`74d28ea9eb0ed125f4d51ded2ada7b880df199a4394f72564a06dcb95494d2d5`.
+The loader checks both the source and cubin fingerprints. This binary
+contains our kernel, not a redistributed vendor compiler or driver.
+
+To reproduce on a host with both pinned tools in PATH:
+
+```sh
+python3 tools/build_pascal_kernel.py
+```
+
+On this Intel Mac, the assembler and disassembler were run using
+[Blink](https://github.com/jart/blink/tree/f006a4fc6f9b8de9272504fdff0dbbe5ce5dc580).
+Only the *compiler tools* were emulated. No Linux instance executed a GPU
+workload. The local ignored build directory contains a minimal guest root
+with `/ptxas`, `/nvdisasm`, the x86-64 GNU loader in `/lib64` and the
+Ubuntu libc, libm and libpthread runtime libraries in `/lib/x86_64-linux-gnu`.
+The compiler wheel [12.4.131](https://pypi.org/project/nvidia-cuda-nvcc-cu12/12.4.131/)
+matched PyPI SHA-256 `e4c9a35435c3b0e36c6397c5696334c9ea6650e524736cbd1c5d345ea099bb04`;
+the NVIDIA [12.4.1 component manifest](https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.4.1.json)
+pins the disassembler archive to `44018a76ee5977b603b0a1f3176a8398eaa893008dadf23e82d01733c20b5542`.
+To rebuild with these local tools:
+
+```sh
+python3 tools/build_pascal_kernel.py --blink build/pascal-tools/blink/o/blink/blink \
+  --guest-root build/pascal-tools/root
+```
+
+The [NVIDIA Mac network installer](https://developer.download.nvidia.com/compute/cuda/10.2/Prod/network_installers/cuda_10.2.89_mac_network.dmg)
+was inspected read-only, not executed. Its signed application's component
+manifest explicitly disables the CUDA driver above macOS 10.13. Its toolkit
+is a separate 2.4 GB archive and was not installed. A compiled kernel does
+not change this operating-system support boundary.
+
+Read-only inspection of the vendor driver archive matched the checksum in
+that signed manifest. The archive contains a separate CUDA kernel bundle
+(`com.nvidia.CUDA` 1.1.0) with BSD and libkern KPI dependencies but no IOKit
+matching personalities. The framework bundles multiple version-specific
+`libcuda_*_mercury.dylib` libraries and a separate PTX JIT. The kext plist
+alone does not match a Pascal PCI device. This does not establish which
+graphics/user-space combination can run on Sequoia. None of those binaries
+was run, installed, or added to Git. See also the [physical panel wake
+incident](references/DISPLAY-WAKE.md) before considering another boot trial.
+
+## Preparing the native Pascal training launch
+
+`python3 tools/build_pascal_launch.py` constructs a host-only upload fixture
+for the checked-in sm_61 cubin. The first run fetches one checksum-pinned
+[NVIDIA Pascal Compute B definition](https://github.com/NVIDIA/open-gpu-doc/blob/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/classes/compute/clc1c0qmd.h);
+later runs can use the cached header. The fixed-kernel extractor resolves
+the ELF symbol and CUDA attributes, not the file offset of the first apparent
+instruction. NVIDIA nvdisasm independently reported 192 bytes of code,
+seven registers, a 32x1x1 block and a 336-byte CB0. Two 64-bit pointers are
+passed at byte offsets 320 and 328. The cubin mode of the CUDA acceptance test
+now takes its block geometry from those same attributes.
+
+[StepLaunch.hpp](../gpu/gp106/StepLaunch.hpp) builds a version 2.1 queue
+metadata descriptor using NVIDIA's field definitions. Compare the
+[Mesa NAK encoder](https://android.googlesource.com/platform/external/mesa3d/+/224e91e39836d3ca31f80df2e0379e55c70574f8/src/nouveau/compiler/nak/qmd.rs).
+The 32 KiB fixture, `build/pascal-launch/fenced-training-v2.bin`, uses
+**synthetic GPU virtual addresses**; never submit that file to a device.
+Pages 0 and 1 hold code and CB0, pages 2 and 3 hold 24 distinct QMDs,
+pages 4 and 5 hold weights and labels, and pages 6 and 7 hold pushbuffers
+and completion words. Each QMD releases a one-word payload, `runBase+i+1`,
+to its own zero-initialized cache line. Invalid addresses, insufficient
+capacity and wrapping payload ranges are rejected before writing.
+
+Each nine-word pushbuffer sets the program region, invalidates the scheduler
+cache, points PCAS at one aligned QMD, then signals invalidate and schedule.
+The [NVIDIA compute methods](https://github.com/NVIDIA/open-gpu-doc/blob/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/classes/compute/clc1c0.h)
+and [FIFO encoding](https://github.com/NVIDIA/open-gpu-doc/blob/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/classes/host/clc06f.h)
+are the wire references. This assumes compute class C1C0 **already bound
+to subchannel 1**. Tests compare every descriptor and command word and both
+FIFO words for each step, including additional layouts at 4 GiB and 1 TiB
+boundaries. The tests never ring a device doorbell.
+
+A future hardware runner must allocate fresh context-owned GPU memory,
+serialize using the actual mappings, upload once, and make it visible to the
+device. Submit **one step at a time**. Wait with a timeout for its exact
+payload using the mapping's device-to-CPU synchronization; check channel
+faults and stop on timeout or mismatch. Before advancing past steps 1 and 24,
+verify all 32 returned weights as in `gpu/cuda_pascal.py`. Do not reupload
+weights, mark a completion from the CPU, or reuse backing until the channel
+has quiesced. A host fixture or completion word alone is not GPU training.
+
+The installed Ubuntu volume contains all twelve GP106 GR firmware filenames
+listed by [Nouveau's Pascal GR implementation](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gp104.c).
+File presence is not firmware authentication or a running context. None was
+copied or sent to the card. Before hardware submission, confirm physical
+register access; bring up authenticated graphics firmware, GPU VM and a
+compute channel; check cubin driver metadata/workarounds (including
+`.nv.rel.action`), program-region setup, visibility and completion. Do not
+load an unvalidated descriptor into the Intel display or normal boot path.
+
+### Training memory on macOS
+
+`bash scripts/build_gp106.sh memory` compiles [TrainingMemory.cpp](../gpu/gp106/TrainingMemory.cpp)
+for the x86_64 macOS 15.2 kernel SDK and runs the host page-table checks.
+It does not build a loadable personality. The kernel component prepares one
+52 KiB IOKit buffer through a caller-supplied device mapper, taking each bus
+address from a prepared 47-bit IODMACommand. It never translates a CPU pointer
+into a bus address. [Apple's DMA implementation](https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/iokit/Kernel/IODMACommand.cpp)
+is the reference for buffer preparation, synchronization and teardown.
+
+[TrainingVM.hpp](../gpu/gp106/TrainingVM.hpp) builds the five-level Pascal v2
+tree for a fixed VA in a **new** private address space. GP106 selects the
+[GP100 MMU](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mmu/gp100.c);
+the [page-walk format](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mmu/vmmgp100.c)
+distinguishes GPU VAs from the DMA addresses stored in directory and leaf
+entries. Only eight payload pages are GPU-mapped. Code, CB0, labels and
+pushbuffers are read-only; the descriptors, weights and completion page are
+writable. The five translation pages are not themselves mapped as payload.
+The host test checks every directory/leaf slot with discontinuous high DMA
+addresses and rejects aliasing, misalignment and overflow before writing.
+
+The one-time outbound sync happens after the real IOVAs are encoded. Readback
+syncs inbound, checks the exact per-step release, then syncs again before
+reading weights in case a bounce-buffer copy passed the weights before the
+release arrived. A future channel owner must submit one step at a time, check
+faults and numerical results, and stop/unbind the channel and invalidate its
+translations before destroying this allocation. Nothing installs this tree,
+enables PCI bus mastering or exposes a physical address to user space.
+
+On normal macOS the running boot arguments included `dart=0`, and IORegistry
+returned **zero registered IOMapper services**. A direct read of AppleACPIPlatformExpert's
+`ACPI Tables` property returned a length- and checksum-valid DMAR with two
+remapping units on PCI segment zero, one marked include-all. Firmware describing
+a remapper is **not** proof that macOS enabled it or isolated the GTX. The
+private aperture profile also has `dart=0` and `DisableIoMapper=true`; leave
+that register-only test alone. For a later DMA trial, qualify the endpoint's
+mapper and Intel-panel recovery in a separate profile before attempting any
+GPU memory traffic. Do not change these settings on normal boot.
+
+### GP106 graphics initialization tables
+
+The native [GR table decoder](../gpu/gp106/GrTable.hpp) reads the four
+software initialization tables without MMIO. It keeps context registers,
+non-context registers, bundle tokens and class methods distinct. Context
+records retain their middle index word; method records yield a class and a
+byte offset within that class, not a PCI address. See Nouveau's
+[GP106 engine selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2098-L2128),
+[GR firmware selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gp104.c#L73-L90)
+and [table conversion](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk20a.c#L27-L145).
+
+From macOS, with the installed Ubuntu filesystem mounted:
+
+```sh
+python3 tools/check_gp106_tables.py /Volumes/Ubuntu/lib/firmware/nvidia/gp106/gr
+```
+
+The four GP106 paths resolve to packaged GP102 files. On this installation
+all four matched the package's recorded MD5; the checker independently pins
+the exact observed SHA-256 bytes. No firmware is included in the repo.
+All 312 non-context, 518 context, 960 bundle, and 1,536 method records matched
+an independent little-endian decode. Of the method records, eight belong to
+compute class `0xc1c0`. The checks also cover truncated input, unaligned buffers,
+out-of-bounds indexing and invalid class encoding.
+
+The decoder has no hardware writer. These checks do not establish register
+access, vendor firmware authentication, a configured compute channel, or CUDA
+execution. They are not a reason to enable the driver on normal boot.
+
+## Legacy driver check on 24G720
+
+Static inspection of NVIDIA's [387.10.10.10.40.140 web driver](https://www.nvidia.com/en-us/drivers/details/167084/)
+found that its startup personality requires build `17G14042`, not `24G720`.
+Its Pascal HAL matches a nub supplied by NVIDIA's own stack, not a bare
+Surface PCI device. Comparing GeForceWeb's 1,030 imports with symbols in this
+machine's two kernel collections and the package's Resman, Startup and Pascal
+HAL binaries left 96 unresolved. This is a static comparison, not a load test.
+No vendor package, binary patch or signature bypass was installed.
+[NVIDIA's CUDA 10.2 Mac guide](https://docs.nvidia.com/cuda/archive/10.2/cuda-installation-guide-mac-os-x/index.html)
+specifies High Sierra, not Sequoia. Editing a build string therefore does
+not provide the missing graphics stack. The isolated GP106 trial instead
+tests a narrower prerequisite: identifying the powered silicon independently
+of the legacy driver, without making it the display GPU.

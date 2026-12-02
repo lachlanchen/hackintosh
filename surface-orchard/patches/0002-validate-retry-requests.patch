@@ -1,0 +1,28 @@
+diff --git a/Contents/MacOS/MarvellW8897FirmwareProtocol.cpp b/Contents/MacOS/MarvellW8897FirmwareProtocol.cpp
+index effcc97..bf2d1e4 100644
+--- a/Contents/MacOS/MarvellW8897FirmwareProtocol.cpp
++++ b/Contents/MacOS/MarvellW8897FirmwareProtocol.cpp
+@@ -123,6 +123,12 @@ Result upload(Device& device, const uint8_t* image, size_t imageSize)
+             break;
+         }
+         result.lastRequest = request;
++        // Validate before decoding the CRC bit, as mwifiex does. A malformed
++        // odd request must not turn into a DMA resend of the previous block.
++        if (request > kMaxHelperRequest) {
++            result.status = Status::InvalidHelperRequest;
++            return result;
++        }
+ 
+         uint32_t dmaLength = 0;
+         size_t dataLength = 0;
+@@ -139,10 +145,6 @@ Result upload(Device& device, const uint8_t* image, size_t imageSize)
+             dmaLength = previousDmaLength;
+             ++result.retryCount;
+         } else {
+-            if (request > kMaxHelperRequest) {
+-                result.status = Status::InvalidHelperRequest;
+-                return result;
+-            }
+             const size_t remaining = imageSize - result.bytesTransferred;
+             dataLength = remaining < request ? remaining : request;
+             dmaLength = static_cast<uint32_t>(

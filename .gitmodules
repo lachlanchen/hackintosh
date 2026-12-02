@@ -1,0 +1,3 @@
+[submodule "surface-orchard/external/MarvellW8897"]
+	path = surface-orchard/external/MarvellW8897
+	url = https://github.com/samjay22/MarvellW8897.git

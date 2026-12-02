@@ -1,0 +1,4 @@
+# Unified-diff context preserves upstream whitespace, including its leading marker.
+patches/*.patch whitespace=-blank-at-eol,-space-before-tab
+touch/*.patch whitespace=-blank-at-eol,-space-before-tab
+gpu/*.cubin binary

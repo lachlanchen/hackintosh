@@ -1,0 +1,29 @@
+#pragma once
+#include <IOKit/IOTypes.h>
+
+class IOMapper;
+class IODMACommand;
+class IOBufferMemoryDescriptor;
+
+namespace orchard::pascal {
+// Owns unpublished backing. A channel owner must quiesce/unbind before teardown.
+// Sleepable, single-owner operations, never called from interrupt context.
+class TrainingMemory {
+public:
+    TrainingMemory() = default;
+    ~TrainingMemory();
+    TrainingMemory(const TrainingMemory &) = delete;
+    TrainingMemory &operator=(const TrainingMemory &) = delete;
+
+    IOReturn prepare(IOMapper &deviceMapper, uint32_t runBase);
+    uint64_t rootIOVA() const { return root_; }
+    struct Sample { uint32_t token, weightBits[32]; };
+    IOReturn readStep(unsigned index, Sample &out);
+private:
+    void release();
+    IOBufferMemoryDescriptor *memory_ = nullptr;
+    IODMACommand *command_ = nullptr;
+    uint64_t root_ = 0;
+    uint32_t runBase_ = 0;
+};
+}

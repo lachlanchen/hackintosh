@@ -1,0 +1,6 @@
+{
+  "name": "surface-orchard",
+  "description": "A macOS driver lab for Surface Book 2: Marvell wireless, Bluetooth and AirDrop bring-up, and Pascal GPU compute experiments.",
+  "homepage": "https://github.com/lachlanchen/surface-orchard#readme",
+  "topics": ["surface-book-2", "macos", "hackintosh", "opencore", "device-drivers", "marvell", "bluetooth", "airdrop", "gpu-computing", "opencl", "nvidia-pascal", "metal"]
+}

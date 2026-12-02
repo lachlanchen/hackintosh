@@ -1,0 +1,101 @@
+diff --git a/Contents/MacOS/MarvellW8897Controller.cpp b/Contents/MacOS/MarvellW8897Controller.cpp
+index 9cd4b64..b5bd4f1 100644
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -314,6 +314,11 @@ bool MarvellW8897Controller::start(IOService* provider)
+     }
+ 
+     registerService();
++    // Firmware upload enables DMA. Require explicit opt-in on a test boot.
++    if (getProperty("MarvellAutoStart") != kOSBooleanTrue) {
++        IOLog("MarvellW8897: automatic firmware startup disabled; manual root client required\n");
++        return true;
++    }
+     fAutoStartCall = thread_call_allocate(sAutoStart, this);
+     if (fAutoStartCall) {
+         uint64_t deadline = 0;
+diff --git a/Contents/MacOS/MarvellW8897UserClient.cpp b/Contents/MacOS/MarvellW8897UserClient.cpp
+index e9af3b5..0ea2f0f 100644
+--- a/Contents/MacOS/MarvellW8897UserClient.cpp
++++ b/Contents/MacOS/MarvellW8897UserClient.cpp
+@@ -141,6 +141,9 @@ bool MarvellW8897UserClient::initWithTask(task_t owningTask,
+ {
+     if (!super::initWithTask(owningTask, securityID, type, properties))
+         return false;
++    // Raw BAR reads/writes are hardware control, not unprivileged diagnostics.
++    if (clientHasPrivilege(owningTask, kIOClientPrivilegeAdministrator) != kIOReturnSuccess)
++        return false;
+     fTask = owningTask;
+     return true;
+ }
+diff --git a/Contents/info.plist b/Contents/info.plist
+index 84ce7b0..631f66e 100644
+--- a/Contents/info.plist
++++ b/Contents/info.plist
+@@ -48,6 +48,8 @@
+       <!-- Onze C++ class -->
+       <key>IOClass</key>
+       <string>MarvellW8897Controller</string>
++			<key>MarvellAutoStart</key>
++			<false/>
+       
+       <key>IOUserClientClass</key>
+       <string>MarvellW8897UserClient</string>
+diff --git a/MarvellW8897.xcodeproj/project.pbxproj b/MarvellW8897.xcodeproj/project.pbxproj
+index 832f002..45f0976 100644
+--- a/MarvellW8897.xcodeproj/project.pbxproj
++++ b/MarvellW8897.xcodeproj/project.pbxproj
+@@ -304,11 +304,19 @@
+ 					"$(inherited)",
+ 					"-DKERNEL",
+ 					"-DKERNEL_PRIVATE",
++					"-mno-red-zone",
++					"-mno-mmx",
++					"-mno-sse",
++					"-mno-sse2",
+ 				);
+ 				OTHER_CPLUSPLUSFLAGS = (
+ 					"$(inherited)",
+ 					"-DKERNEL",
+ 					"-DKERNEL_PRIVATE",
++					"-mno-red-zone",
++					"-mno-mmx",
++					"-mno-sse",
++					"-mno-sse2",
+ 				);
+ 				OTHER_LDFLAGS = (
+ 					"$(inherited)",
+@@ -355,11 +363,19 @@
+ 					"$(inherited)",
+ 					"-DKERNEL",
+ 					"-DKERNEL_PRIVATE",
++					"-mno-red-zone",
++					"-mno-mmx",
++					"-mno-sse",
++					"-mno-sse2",
+ 				);
+ 				OTHER_CPLUSPLUSFLAGS = (
+ 					"$(inherited)",
+ 					"-DKERNEL",
+ 					"-DKERNEL_PRIVATE",
++					"-mno-red-zone",
++					"-mno-mmx",
++					"-mno-sse",
++					"-mno-sse2",
+ 				);
+ 				OTHER_LDFLAGS = (
+ 					"$(inherited)",
+diff --git a/scripts/build_mlan_core.sh b/scripts/build_mlan_core.sh
+index 34a27e3..c1e22f3 100755
+--- a/scripts/build_mlan_core.sh
++++ b/scripts/build_mlan_core.sh
+@@ -31,7 +31,8 @@ for name in "${sources[@]}"; do
+   "$compiler" \
+     -target x86_64-apple-macos15.4 \
+     -isysroot "$sdk" \
+-    -std=gnu99 -fgnu89-inline -O2 -fno-builtin -fno-stack-protector -fno-common \
++    -std=gnu99 -fgnu89-inline -O2 -mkernel -mno-red-zone \
++    -mno-mmx -mno-sse -mno-sse2 -fno-builtin -fno-stack-protector -fno-common \
+     -Wno-pointer-sign -Wno-address-of-packed-member \
+     -DKERNEL -DMLAN_64BIT -DPCIE -DPCIE8897 -DSTA_SUPPORT -DUAP_SUPPORT \
+     -DDEBUG_LEVEL1 '-Dfallthrough=__attribute__((fallthrough))' \

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>art.lazying.driver.OrchardFrontFrame</string>
+<key>CFBundleExecutable</key><string>OrchardFrontFrame</string>
+<key>CFBundleName</key><string>OrchardFrontFrame</string>
+<key>CFBundleVersion</key><string>0.1.0</string>
+<key>CFBundlePackageType</key><string>KEXT</string>
+<key>OSBundleRequired</key><string>Root</string>
+<key>IOKitPersonalities</key><dict><key>Front camera fixed test frame</key><dict>
+<key>CFBundleIdentifier</key><string>art.lazying.driver.OrchardFrontFrame</string>
+<key>IOClass</key><string>OrchardFrontFrame</string>
+<key>IOProviderClass</key><string>IOPCIDevice</string>
+<key>IOPCIPrimaryMatch</key><string>0x9d328086</string>
+<key>IOProbeScore</key><integer>10000</integer>
+</dict></dict>
+<key>OSBundleLibraries</key><dict>
+<key>com.xavier.VoodooSerial</key><string>1.2</string>
+<key>com.apple.iokit.IOACPIFamily</key><string>1.4</string>
+<key>com.apple.iokit.IOPCIFamily</key><string>2.9</string>
+<key>com.apple.kpi.iokit</key><string>19.0</string>
+<key>com.apple.kpi.libkern</key><string>19.0</string>
+<key>com.apple.kpi.mach</key><string>19.0</string>
+</dict></dict></plist>

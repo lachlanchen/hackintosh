@@ -1,0 +1,137 @@
+# Surface Orchard daily-use checkpoint
+
+macOS 15.7.7 (24G720), Surface Book 2 15-inch. The normal EFI and system radio
+startup pins were **not** modified in this round. No forced reboot, GPU power
+request, key logger, radio reset, or Bluetooth database edits.
+
+## GPU trial versus normal boot
+
+The passive GPU trial intentionally omits the Marvell kext. Orchard's
+"driver not available" is expected there; entering a wireless password or
+restarting the menu cannot load that driver. On this trial the **actual
+internal EFI**, mounted read-only, was compared to the known normal
+installation: the config and entire Marvell bundle matched, including its
+Darwin 24.6.0 bounds. The normal radio launch daemon and startup script also
+matched. The EFI was then unmounted. This is a file check, not a live normal
+boot or connectivity test. After booting normally, check the Orchard driver
+status and association before changing any settings.
+
+## Display wake
+
+On the passive GPU trial, the Intel panel stayed black after display wake
+while UU Remote still worked. With privacy mode off, one app-scoped 60 Hz
+mode cycle restored the physical screen without rebooting. See the
+[tested recovery and evidence](references/DISPLAY-WAKE.md).
+
+## On the radio boot
+
+- **Wi-Fi:** Click **Orchard**, then a nearby name. An unlocked network uses
+  the open join command without a password; there is no automatic downgrade
+  from WPA2. A lock means the network advertised privacy, not necessarily WPA2.
+  For WPA2 Personal, **Remember this network** saves the password in the login
+  Keychain after association. **Forget a Network** removes that credential
+  without disconnecting. For manual entry use **Join Other Network...** and
+  explicitly choose **WPA2 Personal** or **Open (no password)**. There is no
+  enterprise, WPA3-only or Enhanced Open implementation. This is Orchard, not
+  Apple's Wi-Fi item. A captive portal may still need browser sign-in after
+  association. The helper cannot switch away from an active Wi-Fi link.
+- The observed normal driver completed a scan reporting 24 BSS entries, but
+  its ABI cannot return names. It does not fabricate a list from prior profiles.
+  The administrative scan reader returns unsupported on that build. The menu
+  can be used for manual joins now. Native Control Center and AirDrop/AWDL
+  remain unimplemented.
+- **AirPods:** Connect one pair in Bluetooth Settings first, then choose
+  **Orchard > Remember Connected AirPods for Login and Wake**. Grant Bluetooth
+  access if macOS asks. Selection requires exactly one connected, paired device
+  whose name contains AirPods. The selected address stays in the local user's
+  preferences, not this repository. The menu makes one authenticated link
+  request after login or wake, skips another connected Bluetooth audio device,
+  and never switches audio output, disconnects a peer, or repeatedly polls.
+  **Turn Off AirPods Reconnect** forgets the selection without unpairing it.
+  Keep using Apple's Bluetooth settings for pairing and [automatic switching](https://support.apple.com/en-us/104988).
+- On the earlier normal-radio check Bluetooth was on, three AirPods-named entries were saved, none
+  connected, and no Bluetooth audio output was present. No pair was selected
+  on the owner's behalf. A remembered device is not a successful reconnect.
+  Run `python3 tools/audio_status.py` before/after connecting, after sleep,
+  and after login. Confirm audible playback on the intended pair; neither a
+  Bluetooth link nor an available Core Audio endpoint proves audible output.
+  On the subsequent full trial the owner confirmed automatic AirPods reconnect;
+  the connected device and Bluetooth default audio route were also observed.
+
+The menu has no elevated privileges itself. The existing root-owned Marvell
+client receives the Wi-Fi password on a pipe. Scan names are held in memory;
+no network names, peer addresses, or passwords are included in diagnostics.
+No blanket sudo or privacy permission changes are required or installed by
+this update. On another Mac without authorization, the menu reports failure.
+
+### Rejoin a saved network on normal macOS
+
+Open **Orchard** and click the name under **Saved WPA2 Networks**. On a
+disconnected Marvell interface this requests WPA2 using the login Keychain.
+If the secret cannot be read, Orchard opens the WPA2 password field; it does
+not fall back to an open connection. **Forget a Network** removes the local
+credential without disconnecting an active link.
+
+Saved names do **not** mean the AP is in range. Nearby protected rows are
+shown only once, open networks are still offered without a password, and an
+open row sharing a saved protected name is disabled. When there are saved
+choices, opening the menu checks for a cached scan rather than starting a
+radio scan that delays the click. **Scan Nearby** still requests a fresh scan.
+This is the Orchard menu, not Apple's Wi-Fi provider or AirDrop.
+
+## Offline candidates
+
+1. **Wi-Fi names:** `bash scripts/build_marvell.sh scan-list` applies the optional
+   patch to a fresh pinned source tree. The normal build and its verification
+   file remain separate. Both scan-completion paths copy a bounded snapshot of
+   inline SSID bytes and the privacy bit. Selector 17 returns that snapshot to
+   an authorized client. It does not expose BSSIDs, beacon memory, credentials,
+   or a publicly readable IORegistry property. A privacy bit does not identify
+   the authentication suite. Textual names are capped at 96 distinct name/flag
+   pairs; hidden, malformed or non-displayable names are not selectable.
+   Install just the built `orchard_scan_reader` in the root-owned Radio directory
+   beside `marvell_fwupload`. It cannot write a register, start the radio, or join.
+2. **Type Cover:** `bash scripts/build_typecover.sh` builds the pinned BigSurface
+   HID plugin with an override confined to the USB Type Cover class. The live
+   Type Cover has keyboard elements and a 400 ms quiet period. In the inspected
+   upstream code, its keyboard dispatch did not update the last-typing time.
+   The patch records only the time of ordinary key-downs. It blocks a new
+   contact sequence begun in that interval until lift, forwards releases and
+   lets an existing drag finish. Modifier-only shortcuts do not arm it. Host
+   tests cover these boundaries. **Not loaded.** Before promotion, test actual
+   typing, tap-to-click, intentional drags, four-finger gestures, wake, an
+   external mouse, and the unchanged touchscreen on a separate boot.
+3. **GPU:** The offline `gpu-visibility` profile removes the injected GPU-off
+   behavior while preserving the Intel display configuration. No graphics
+   driver is supplied by that change. `python3 gpu/cuda_pascal.py` returned
+   unavailable on the normal boot, before issuing any GPU commands. See
+   [GPU research](NVIDIA-RESEARCH.md) for the transfer and compute acceptance gates.
+
+## Isolated boot and rollback
+
+`tools/stage_experiments.py` takes the private original EFI, matching 1.0.6
+validator, and a new local folder under `private/`. It prepares two **separate**
+OpenCore directories plus a GRUB menu and SHA-256 manifest. No USB or internal
+EFI writes. The Wi-Fi trial keeps GPU power behavior unchanged and enables only
+the optional Marvell kext on Darwin 24.6.0. The GPU trial contains no experimental
+Marvell driver. Neither includes the new Type Cover plugin. The GRUB menu has
+no automatic timeout. [OpenCore's loader](https://github.com/acidanthera/OpenCorePkg/blob/1.0.6/Application/OpenCore/OpenCore.c)
+uses its actual loaded image path for its storage root; this has **not yet been
+boot-tested on this machine's modified loader**.
+
+The prepared folders added no validator findings relative to the private
+baseline; the baseline itself has findings. The Kingston was not present.
+On its return, positively identify the previously boot-tested Ubuntu stick,
+check recovery hashes, copy the kit as a **new** `/SB2/experiments` directory,
+and compare every file against the manifest. Do not replace `EFI/OC`, the
+original GRUB menu, or the normal EFI. Only after readback and saved work,
+choose the isolated trial in GRUB via `configfile /SB2/experiments/menu.cfg`.
+The normal radio startup service must skip the new driver's UUID: qualify it
+manually on the trial boot, never relax that service's checks. Returning to
+normal boot means restarting without this opt-in choice. An EFI fallback is
+not a system-volume backup for graphics root patches.
+
+For a menu-only rollback, pass the previous executable retained in
+`~/Library/Application Support/SurfaceOrchard/Menu/OrchardWiFi.previous-*`
+to `tools/update_menu.py`. This does not require a reboot. Remove the AirPods
+reconnect preference using the menu before switching to an older version.

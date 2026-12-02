@@ -1,0 +1,164 @@
+"""Build an opt-in private boot profile. Never mounts a disk or changes the default boot."""
+import argparse
+import copy
+import os
+import plistlib
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from dataclasses import dataclass
+
+from stage_test_efi import ROOT, validate_pair
+from usb_gpu_visibility import inventory, verify_inputs
+from verify_recovery import digest
+from prepare_live_check import disk
+import gp106_aperture as gpu
+
+BASE = ROOT/"private/normal-radio-verified"
+PIN = "2f2d331d3d856119400226f7251c9aa1ed85ddafde25baab1920a4e937fddf37"
+
+
+@dataclass(frozen=True)
+class Trial:
+    slug: str
+    driver: str
+    comment: str
+
+    @property
+    def profile(self):
+        return ROOT / "private" / ("camera-" + self.slug)
+
+    @property
+    def shortcut(self):
+        return f"if chainloader /SB2/{self.slug}/OpenCore.efi; then\n  boot\nfi\n".encode()
+
+
+ID = Trial("front-id", "FrontID", "Front sensor ID only; manual trigger, no image DMA")
+FRAME = Trial("front-frame", "FrontFrame", "Front test pattern only; manual trigger, private DMA")
+BURST = Trial("front-burst", "FrontFrame", "Front test patterns, six private buffers, manual trigger")
+BATCH = Trial("batch", "FrontFrame", BURST.comment)
+GPU_BUNDLE = ROOT/"private/gp106-aperture/Kexts"/(gpu.NEW+".kext")
+GPU_PINS = {"Contents/Info.plist":"321bfbcfc02df605498996bd4303218ec06acbe08c38619729f7a131e0b4d526",
+            "Contents/MacOS/"+gpu.NEW:"74ba685cfd1b3a7a85c3f37b5963d9db1c5609bdec2aa12a9a478e5cd067ac35"}
+
+
+def batch_config(camera, aperture):
+    # The configs must already agree on every common kernel entry and its order.
+    extras = ["MarvellW8897Kext.kext", "OrchardFrontFrame.kext"]
+    camera_entries = camera["Kernel"]["Add"]
+    gpu_entries = aperture["Kernel"]["Add"]
+    if ([e["BundlePath"] for e in camera_entries[-2:]] != extras or
+            gpu_entries[-1]["BundlePath"] != gpu.NEW+".kext" or
+            camera_entries[:-2] != gpu_entries[:-1]):
+        raise ValueError("Unexpected driver differences between reviewed profiles")
+    cfg=copy.deepcopy(aperture)
+    cfg["Kernel"]["Add"]=copy.deepcopy(camera_entries+[gpu_entries[-1]])
+    return cfg
+
+
+def stage(trial=ID):
+    name = "Orchard" + trial.driver
+    original, bounded = BASE/"EFI/OC", BASE/"normal-radio-bounded.plist"
+    if digest(bounded) != PIN:
+        raise ValueError("Normal boot baseline changed")
+    bundle = ROOT/"build/camera"/(name+".kext")
+    if (bundle/"Contents/Info.plist").read_bytes() != (ROOT/"camera/kext"/(trial.driver+".plist")).read_bytes():
+        raise ValueError("Camera probe Info.plist mismatch")
+    subprocess.run(["codesign","--verify","--strict",bundle],check=True)
+    cfg = plistlib.loads(bounded.read_bytes())
+    entries = cfg["Kernel"]["Add"]
+    entry = dict(next(e for e in entries if e["BundlePath"]=="MarvellW8897Kext.kext"))
+    entry.update(BundlePath=name+".kext",ExecutablePath="Contents/MacOS/"+name,Enabled=True,
+                 Comment=trial.comment,Arch="x86_64",
+                 MinKernel="24.6.0",MaxKernel="24.6.0")
+    entries.append(entry)
+    cfg["Misc"]["Boot"]["Timeout"] = 5
+    if trial in (BURST,BATCH):
+        cfg["Misc"]["Boot"]["LauncherOption"]="Disabled"
+        cfg["Misc"]["Security"]["AllowSetDefault"]=False
+    if trial==BATCH:
+        ref=ROOT/"private/efi-2026-11-26/EFI/OC/config.plist"
+        aperture=gpu.configuration(plistlib.loads(ref.read_bytes()))
+        if (inventory(GPU_BUNDLE)!=GPU_PINS or
+                aperture!=plistlib.loads((GPU_BUNDLE.parents[1]/"config.plist").read_bytes())):
+            raise ValueError("Aperture profile or pinned driver changed")
+        cfg=batch_config(cfg,aperture)
+    with tempfile.TemporaryDirectory(dir=trial.profile.parent) as tmp:
+        dest = Path(tmp)/"profile"
+        dest.mkdir()
+        for n in ("OpenCore.efi","Drivers","Kexts","Tools","ACPI","Resources"):
+            p = original/n
+            if p.is_dir(): shutil.copytree(p,dest/n)
+            else: shutil.copyfile(p,dest/n)
+        shutil.copytree(bundle,dest/"Kexts"/bundle.name)
+        if trial==BATCH: shutil.copytree(GPU_BUNDLE,dest/"Kexts"/GPU_BUNDLE.name)
+        config = dest/"config.plist"
+        config.write_bytes(plistlib.dumps(cfg,sort_keys=False))
+        if not validate_pair(ROOT/"build/opencore-1.0.6/Utilities/ocvalidate/ocvalidate",bounded,config)["no_additional_validation_errors"]:
+            raise ValueError("Trial introduces OpenCore validation errors")
+        expected = inventory(dest)
+        if trial.profile.exists():
+            if inventory(trial.profile)!=expected: raise FileExistsError("Private trial differs; refusing overwrite")
+        else: dest.rename(trial.profile)
+    return expected
+
+
+def publish(usb, installed, expected, trial=ID):
+    name = "Orchard" + trial.driver
+    part, protected, _, baseline = verify_inputs(usb,installed)
+    radio = "Kexts/MarvellW8897Kext.kext/"
+    reference = dict(baseline)
+    reference["config.plist"] = expected["config.plist"]
+    reference.update({radio+k:v for k,v in inventory(usb/"EFI/OC"/radio).items()})
+    reference.update({"Kexts/"+name+".kext/"+k:v for k,v in inventory(ROOT/"build/camera"/(name+".kext")).items()})
+    if trial==BATCH:
+        ap=usb/"SB2/gp106-aperture"
+        review=gpu.configuration(plistlib.loads((usb/"SB2/radio-before.plist").read_bytes()))
+        if (inventory(ap/"Kexts"/GPU_BUNDLE.name)!=GPU_PINS or
+                plistlib.loads((ap/"config.plist").read_bytes())!=review or
+                (usb/"aperture.cfg").read_bytes()!=gpu.ENTRY):
+            raise ValueError("GPU recovery-media reference changed")
+        reference.update({"Kexts/"+GPU_BUNDLE.name+"/"+k:v for k,v in GPU_PINS.items()})
+    if reference != expected or reference.get(radio+"Contents/MacOS/MarvellW8897Kext") != "6b05550ea5250fec86ffb91be5968fb297426c3dcf2c7077b4628dc2d18db6d3":
+        raise ValueError("Trial is not the verified loader plus normal radio and selected camera driver")
+    def identity():
+        current=disk(usb)
+        if (any(current.get(k)!=part.get(k) for k in ("DeviceIdentifier","MountPoint","VolumeUUID")) or
+                os.stat(current["DeviceNode"]).st_rdev != usb.stat().st_dev or
+                any(digest(p)!=h for p,h in protected.items())):
+            raise ValueError("Recovery medium changed")
+    final, shortcut=usb/"SB2"/trial.slug,usb/(trial.slug+".cfg")
+    identity()
+    if final.exists() or shortcut.exists():
+        if not final.is_dir() or inventory(final)!=expected or shortcut.read_bytes()!=trial.shortcut:
+            raise FileExistsError("USB trial differs; no overwrite")
+        return
+    with tempfile.TemporaryDirectory(dir=final.parent) as tmp:
+        dest=Path(tmp)/"profile"
+        shutil.copytree(trial.profile,dest,copy_function=shutil.copyfile)
+        subprocess.run(["/bin/sync"],check=True)
+        if inventory(dest)!=expected: raise ValueError("USB readback failed")
+        identity()
+        if final.exists() or shortcut.exists(): raise FileExistsError("Destination appeared")
+        dest.rename(final)
+        with shortcut.open("xb") as f:
+            f.write(trial.shortcut); f.flush(); os.fsync(f.fileno())
+        subprocess.run(["/bin/sync"],check=True)
+        identity()
+        if inventory(final)!=expected or shortcut.read_bytes()!=trial.shortcut: raise ValueError("Final readback failed")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--usb",nargs=2,type=Path,metavar=("KINGSTON","INSTALLED_UBUNTU"))
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--frame",action="store_true",help="stage the current camera-only burst trial")
+    modes.add_argument("--batch",action="store_true",help="stage camera burst and the limited GP106 identity check")
+    args=parser.parse_args()
+    trial=BATCH if args.batch else BURST if args.frame else ID
+    result=stage(trial)
+    print(f"Private {trial.slug} profile: {len(result)} files; normal boot unchanged.")
+    if args.usb:
+        publish(*(x.resolve(strict=True) for x in args.usb),result,trial)
+        print(f"Kingston readback passed: /{trial.slug}.cfg")

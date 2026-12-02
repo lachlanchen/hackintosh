@@ -1,0 +1,15 @@
+Surface Book 2: one-time Ubuntu USB recovery check
+
+Save your work and shut down. Leave the USB inserted.
+Hold the physical volume-down button and press and release Power.
+Release volume-down when the spinning dots appear.
+
+Choose "Try or Install Ubuntu", then "Try Ubuntu". Do not install.
+At the live desktop press Ctrl+Alt+T and type:
+
+    sudo python3 -B /cdrom/SB2/check.py
+
+Remember PASS, or take a photo if it says STOP. Shut down Ubuntu.
+Remove the USB when prompted (or when powered off) and power on normally.
+Choose macOS in OpenCore. This check does not install drivers or repair disks.
+If the USB doesn't boot, shut down, remove it, and start normally.

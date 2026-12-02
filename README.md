@@ -16,6 +16,12 @@ off-machine EFI backup.
 
 ## Verified Result
 
+The [Surface Orchard driver project](surface-orchard/README.md) on this branch
+targets a **Surface Book 2**, not the OptiPlex described below. Its
+[camera test results](surface-orchard/docs/CAMERA.md) and
+[GTX 1060 investigation](surface-orchard/docs/NVIDIA-RESEARCH.md) distinguish
+hardware observations from work that has only been tested in software.
+
 | Area | Verified state on 2026-08-01 |
 | --- | --- |
 | Recovery OS | Sequoia APFS Recovery; the former Monterey group is removed |

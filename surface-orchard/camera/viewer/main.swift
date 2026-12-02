@@ -1,0 +1,163 @@
+import AppKit
+import AVFoundation
+import IOKit
+
+func devices() -> [AVCaptureDevice] {
+    AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external,
+        .continuityCamera, .deskViewCamera], mediaType: .video, position: .unspecified).devices
+}
+
+func sensors() -> [String] {
+    var it: io_iterator_t = 0
+    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("VoodooI2CDeviceNub"), &it) == 0 else { return [] }
+    defer { IOObjectRelease(it) }
+    var found = Set<String>()
+    while case let entry = IOIteratorNext(it), entry != 0 {
+        defer { IOObjectRelease(entry) }
+        guard let data = IORegistryEntryCreateCFProperty(entry, "compatible" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Data else { continue }
+        for id in data.split(separator: 0) { found.insert(String(decoding: id, as: UTF8.self)) }
+    }
+    return [("INT33BE", "Front RGB · OV5693"), ("INT347A", "Rear RGB · OV8865"),
+            ("INT347E", "Infrared · OV7251")].compactMap { found.contains($0.0) ? $0.1 : nil }
+}
+
+func testBarStrip() -> Data? {
+    let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("OrchardFrontFrame"))
+    guard s != 0 else { return nil }
+    defer { IOObjectRelease(s) }
+    guard let bytes = IORegistryEntryCreateCFProperty(s, "TestBarStripRGB" as CFString, kCFAllocatorDefault, 0)?
+        .takeRetainedValue() as? Data, bytes.count == 48 * 3 else { return nil }
+    return bytes
+}
+
+final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 780,height: 510),
+                          styleMask: [.titled,.closable,.miniaturizable,.resizable],
+                          backing: .buffered, defer: false)
+    let picker = NSPopUpButton(), start = NSButton(), canvas = NSView()
+    let message = NSTextField(labelWithString: ""), footer = NSTextField(wrappingLabelWithString: "")
+    let stripView = NSImageView()
+    let session = AVCaptureSession(), queue = DispatchQueue(label: "art.lazying.camera.preview")
+    lazy var preview = AVCaptureVideoPreviewLayer(session: session)
+    var inputs: [AVCaptureDevice] = []
+    var generation = 0, selected: String?, requested = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let menu = NSMenu(), item = NSMenuItem(), appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit Orchard Camera", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.submenu = appMenu; menu.addItem(item); NSApp.mainMenu = menu
+        window.title = "Orchard Camera"; window.minSize = NSSize(width: 510,height: 360); window.delegate = self
+        picker.target = self; picker.action = #selector(selectCamera)
+        start.target = self; start.action = #selector(toggle); start.bezelStyle = .rounded
+        let refresh = NSButton(image: NSImage(systemSymbolName: "arrow.clockwise",accessibilityDescription: "Refresh cameras")!,
+                               target: self, action: #selector(refreshDevices))
+        refresh.toolTip = "Refresh cameras"
+        let top = NSStackView(views: [picker,start,refresh]); top.spacing = 8
+        let root = window.contentView!
+        let details = NSStackView(views: [stripView, footer])
+        details.orientation = .vertical; details.alignment = .leading
+        stripView.imageScaling = .scaleAxesIndependently
+        stripView.toolTip = "Column averages from the front sensor's colour-bar test"
+        stripView.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        stripView.widthAnchor.constraint(equalTo: details.widthAnchor).isActive = true
+        for v in [top, canvas, details] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
+        canvas.wantsLayer = true; canvas.layer?.backgroundColor = NSColor.black.cgColor
+        preview.videoGravity = .resizeAspect; canvas.layer?.addSublayer(preview)
+        message.alignment = .center; message.textColor = .white; message.translatesAutoresizingMaskIntoConstraints = false
+        canvas.addSubview(message); footer.font = .systemFont(ofSize: 12); footer.textColor = .secondaryLabelColor
+        NSLayoutConstraint.activate([
+            top.leadingAnchor.constraint(equalTo: root.leadingAnchor,constant: 14),top.topAnchor.constraint(equalTo: root.topAnchor,constant: 10),
+            top.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor,constant: -14),
+            canvas.topAnchor.constraint(equalTo: top.bottomAnchor,constant: 10),canvas.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            canvas.trailingAnchor.constraint(equalTo: root.trailingAnchor),canvas.bottomAnchor.constraint(equalTo: details.topAnchor,constant: -10),
+            message.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),message.centerYAnchor.constraint(equalTo: canvas.centerYAnchor),
+            details.leadingAnchor.constraint(equalTo: root.leadingAnchor,constant: 14),details.trailingAnchor.constraint(equalTo: root.trailingAnchor,constant: -14),
+            details.bottomAnchor.constraint(equalTo: root.bottomAnchor,constant: -10)])
+        for n in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
+            NotificationCenter.default.addObserver(self,selector: #selector(deviceChange),name: n,object: nil)
+        }
+        NotificationCenter.default.addObserver(self,selector: #selector(runtimeError),name: AVCaptureSession.runtimeErrorNotification,object: session)
+        refreshDevices(); root.layoutSubtreeIfNeeded(); windowDidResize(notification)
+        window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+    }
+    @objc func deviceChange() { DispatchQueue.main.async { self.refreshDevices() } }
+    @objc func runtimeError() { DispatchQueue.main.async { self.stop(); self.message.stringValue = "Camera interrupted" } }
+    func windowDidResize(_ notification: Notification) { preview.frame = canvas.bounds }
+    func windowWillMiniaturize(_ notification: Notification) { stop() }
+    func windowWillClose(_ notification: Notification) { stop() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    @objc func refreshDevices() {
+        let old = selected
+        inputs = devices(); picker.removeAllItems()
+        for d in inputs {
+            let item = NSMenuItem(title: d.localizedName,action: nil,keyEquivalent: "")
+            item.representedObject = d.uniqueID; picker.menu?.addItem(item)
+        }
+        if let i = inputs.firstIndex(where: { $0.uniqueID == old }) { picker.selectItem(at: i) }
+        else if !inputs.isEmpty { picker.selectItem(at: 0) }
+        if inputs.isEmpty { picker.addItem(withTitle: "No macOS camera"); picker.isEnabled = false }
+        else { picker.isEnabled = true }
+        selected = picker.selectedItem?.representedObject as? String
+        if selected != old || !requested { stop() }
+        let hardware = sensors()
+        footer.stringValue = hardware.isEmpty ? "No Surface sensor detected" : "Surface hardware: " + hardware.joined(separator: "   |   ")
+        stripView.image = testBarStrip().map { rgb in
+            NSImage(size: NSSize(width: 48,height: 1), flipped: false) { _ in
+                for x in 0..<48 {
+                    NSColor(srgbRed: CGFloat(rgb[3*x])/255, green: CGFloat(rgb[3*x+1])/255,
+                            blue: CGFloat(rgb[3*x+2])/255, alpha: 1).setFill()
+                    NSBezierPath(rect: NSRect(x: x,y: 0,width: 1,height: 1)).fill()
+                }
+                return true
+            }
+        }
+        stripView.isHidden = stripView.image == nil
+        if !stripView.isHidden { footer.stringValue += "\nFront camera: measured test-pattern colours" }
+    }
+    @objc func selectCamera() { stop(); selected = picker.selectedItem?.representedObject as? String }
+    func appearance(_ active: Bool) {
+        start.title = active ? "Stop" : "Preview"
+        start.image = NSImage(systemSymbolName: active ? "stop.fill" : "play.fill",accessibilityDescription: nil)
+        start.imagePosition = .imageLeading; start.isEnabled = !inputs.isEmpty
+    }
+    func stop() {
+        generation += 1; requested = false; appearance(false)
+        message.stringValue = inputs.isEmpty ? "No video stream available" : "Preview stopped"
+        queue.async { if self.session.isRunning { self.session.stopRunning() } }
+    }
+    @objc func toggle() {
+        if requested { stop(); return }
+        guard let d = inputs.first(where: { $0.uniqueID == selected }) else { return }
+        requested = true; generation += 1; let ticket = generation
+        appearance(true); message.stringValue = "Opening camera…"
+        AVCaptureDevice.requestAccess(for: .video) { allowed in DispatchQueue.main.async {
+            guard ticket == self.generation else { return }
+            guard allowed else { self.stop(); self.message.stringValue = "Camera access denied in Privacy & Security"; return }
+            self.queue.async {
+                do {
+                    let input = try AVCaptureDeviceInput(device: d)
+                    self.session.beginConfiguration()
+                    for i in self.session.inputs { self.session.removeInput(i) }
+                    let ok = self.session.canAddInput(input)
+                    if ok { self.session.addInput(input) }
+                    self.session.commitConfiguration()
+                    if ok { self.session.startRunning() }
+                    let running = ok && self.session.isRunning
+                    DispatchQueue.main.async { guard ticket == self.generation else { return }
+                        if running { self.message.stringValue = "" } else { self.stop(); self.message.stringValue = "Camera unavailable" } }
+                } catch { DispatchQueue.main.async { guard ticket == self.generation else { return }
+                    self.stop(); self.message.stringValue = "Cannot open this camera" } }
+            }
+        } }
+    }
+}
+
+if CommandLine.arguments.contains("--inventory") {
+    print("macOS video sources: \(devices().count)")
+    for name in sensors() { print("Detected sensor: \(name)") }
+    if testBarStrip() != nil { print("Front camera: measured test-pattern colours available") }
+} else {
+    let app = NSApplication.shared, viewer = Viewer()
+    app.setActivationPolicy(.regular); app.delegate = viewer; app.run()
+}

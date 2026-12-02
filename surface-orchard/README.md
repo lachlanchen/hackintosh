@@ -1,0 +1,142 @@
+[English](README.md) · [العربية](i18n/README.ar.md) · [Español](i18n/README.es.md) · [Français](i18n/README.fr.md) · [日本語](i18n/README.ja.md) · [한국어](i18n/README.ko.md) · [Tiếng Việt](i18n/README.vi.md) · [中文 (简体)](i18n/README.zh-Hans.md) · [中文（繁體）](i18n/README.zh-Hant.md) · [Deutsch](i18n/README.de.md) · [Русский](i18n/README.ru.md)
+
+![Surface Orchard: the Surface Book 2 hinge and an orchard drawn as circuit traces](assets/surface-orchard.jpg)
+
+# Surface Orchard
+
+An independent driver lab for running macOS on the detachable Surface Book 2.
+The question behind each patch: what changed on the actual device, and how do we know?
+
+Target: this Surface Book 2 running macOS 15.7.7 (24G720).
+
+Start with the [hardware results, setup and rollback guide](docs/FIELD-GUIDE.md).
+For the current full trial, see the [hardware acceptance record](docs/ACCEPTANCE.md).
+
+## Objective
+
+Make the built-in Marvell Wi-Fi, Bluetooth, and NVIDIA GPU usable inside macOS,
+including GPU model training. Switching to another OS is outside this project's
+scope. A build or a successful probe is not proof that a driver works.
+
+## Initial findings (2026-11-26)
+
+- PCI Wi-Fi: Marvell 88W8897 / AVASTAR, `11ab:2b38`, originally without an
+  attached driver.
+- Bluetooth: historical hardware logs identify Marvell USB `1286:204c` on port
+  1-6. The device was absent before Marvell firmware startup.
+- Intel integrated graphics has an Apple Kaby Lake accelerator attached.
+  A Metal compute kernel and MPSGraph training test both passed on this machine.
+- Historical hardware logs identify NVIDIA `10de:1c20`. It was absent on the
+  original normal boot and later enumerated on an opt-in macOS trial.
+- A Realtek USB adapter is already providing a separate network interface.
+
+## Development boundaries
+
+Keep experiments outside the installed boot configuration until their behavior
+and rollback are understood. Record source revisions, build commands, and actual
+test outcomes. Preserve a recovery boot path before testing a kernel extension.
+Do not publish credentials, machine serial numbers, complete EFI configurations,
+wireless credentials, or raw personal logs.
+
+## Research sources
+
+- [Experimental Marvell macOS port](https://github.com/samjay22/MarvellW8897)
+- [Surface Book 2 hardware notes](https://github.com/linux-surface/linux-surface/wiki/Surface-Book-2)
+- [NVIDIA's last macOS CUDA installation guide](https://docs.nvidia.com/cuda/archive/10.2/cuda-installation-guide-mac-os-x/index.html)
+- [NVIDIA open kernel module requirements](https://github.com/NVIDIA/open-gpu-kernel-modules#compatible-gpus)
+- [Apple's current PyTorch requirements](https://developer.apple.com/metal/pytorch/)
+
+CUDA 10.2 targeted macOS 10.13; it is not a supported CUDA stack for macOS 15.
+NVIDIA's published open kernel modules target Linux and Turing-or-newer GPUs.
+These are constraints to investigate, not evidence of a completed GPU driver.
+
+## Current checkpoint
+
+| Area | Verified | Not yet achieved |
+| --- | --- | --- |
+| Intel GPU | 4,096 compute outputs checked; 200-step MPSGraph training converges | General-purpose framework compatibility or large-model performance |
+| Built-in Wi-Fi | Full trial shows nearby names; physical WPA2 association, DHCP and HTTPS on Marvell. Installed Orchard supports open joins, Keychain remember and forget | Live open-AP transfer, reconnect after wake, native Control Center |
+| Bluetooth | Owner observed automatic AirPods reconnect; macOS reported the Bluetooth audio output selected | Repeated cold-boot and sleep/wake cycles |
+| Battery | One pack published on macOS; separate charge and full/design readings | Base-pack telemetry and accurate whole-device percentage |
+| Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
+| AirDrop | Requires BLE discovery and Apple's peer-to-peer Wi-Fi | Native peer discovery and a two-way file transfer |
+| Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
+| NVIDIA/CUDA | Passive macOS trial enumerated the Surface GTX 1060 at 02:00.0; the training kernel was assembled for sm_61. Normal boot keeps the GPU-off configuration. | GPU register access, NVIDIA kernel execution and CUDA training on macOS 15 |
+
+The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA
+implementation. Metal reports the spoofed device name `Intel(R) UHD Graphics 617`;
+the boot configuration and historical PCI identity must be considered separately.
+
+## Reproduce
+
+Use the installed Xcode 16.2 at `/Applications/Xcode.app` with its matching SDK.
+The scripts use `DEVELOPER_DIR` locally; they do not change `xcode-select`.
+
+```sh
+git submodule update --init --recursive
+python3 -m unittest discover -s tests -v
+python3 tools/audit_hardware.py --output results/hardware.json
+bash scripts/test_gpu.sh
+bash scripts/test_sgemm.sh --intel-validation
+bash scripts/build_marvell.sh
+```
+
+The Marvell build archives pinned upstream sources to a fresh `build/marvell.*`
+directory, applies our patch there, and compiles the kext and command-line clients.
+It never installs or loads the driver. Consult
+`results/marvell-build-verification.json` for the exact artifact location.
+Even status queries through the patched user client require administrator privilege.
+
+## Saved work
+
+- `patches/0001-controlled-bringup.patch`: kernel compilation flags, opt-in
+  firmware startup, and privilege checks for the experimental Marvell driver.
+- `patches/0002-validate-retry-requests.patch`: reject oversized firmware-helper
+  requests before interpreting the retry bit. Regression and fault-injection
+  tests run with AddressSanitizer and UndefinedBehaviorSanitizer.
+- `patches/0003-firmware-input-descriptor.patch`: accept an exact firmware image from an
+  IOKit out-of-line descriptor, then transfer only the embedded bytes. Raw MMIO
+  methods are disabled during the trial.
+- `gpu/MetalTrainingProbe.swift`: native macOS compute/training test with CPU checks.
+- `gpu/sgemm.hpp`: a host-buffer matrix multiplication API with cuBLAS-style
+  column-major layout and transpose semantics on OpenCL. The default probe
+  requires a GTX 1060; Intel validation is explicit. This is not a CUDA runtime.
+- [GPU investigation](docs/NVIDIA-RESEARCH.md): disassembled power-off table,
+  numerical tests, and the remaining requirements for CUDA execution.
+- [Black panel after wake](docs/references/DISPLAY-WAKE.md): the tested Intel mode
+  recovery, its readback and physical confirmation, and the checks that did not fix it.
+- [USB hardware suite](docs/references/USB-SUITE.md): one opt-in comprehensive
+  boot, Wi-Fi-only and GPU-only alternatives, and a read-only login check.
+- [Daily-use checkpoint](docs/DAILY-USE.md): installed Wi-Fi password window,
+  AirPods reconnect selection, network-list trial, Type Cover typing guard,
+  and two isolated test boot folders. Build results are not hardware passes.
+- `tools/` and `tests/`: allowlisted audit and artifact verification.
+- `docs/INVESTIGATION.md`: evidence, limitations, and test sequence.
+- `results/`: local logs and reports, excluded from Git.
+- `private/efi-2026-11-26/EFI`: private backup of the working boot files,
+  excluded from Git. A backup folder is not a tested recovery USB.
+- `private/marvell-test-efi-2026-11-26`: offline candidate only. It preserves the
+  baseline boot settings, including existing validation findings; not deployed.
+
+The recovery kit has also been copied and checksum-verified at
+`/Volumes/Ubuntu/home/lachlan/SurfaceBook2-Recovery-2026-11-26`. Its checker can
+verify EFI read-only from Ubuntu. The owner reported PASS after a live UEFI boot.
+See [USB trial and AirDrop requirements](docs/HARDWARE-TRIAL.md) for the next test.
+
+Third-party code remains attributed to its upstream authors and retains its
+applicable licenses. This project adapts their Marvell work; it does not claim
+to have independently authored the firmware or NXP MLAN implementation.
+
+GitHub transfers must use HTTPS or SSH via `ssh.github.com:443`. Pull before
+pushing to an existing remote branch. Never publish `private/` or unreviewed logs.
+
+## Support
+
+Support [Lachlan Chen](https://github.com/lachlanchen)'s independent hardware work:
+
+<!-- support:start -->
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsors-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/lachlanchen)
+[![LazyingArt Support](https://img.shields.io/badge/LazyingArt-Support-0EA5E9?style=for-the-badge)](https://chat.lazying.art/donate)
+[![PayPal Support](https://img.shields.io/badge/PayPal-Support-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/RongzhouChen)
+[![Stripe Support](https://img.shields.io/badge/Stripe-Support-635BFF?style=for-the-badge&logo=stripe&logoColor=white)](https://buy.stripe.com/aFadR8gIaflgfQV6T4fw400)
+<!-- support:end -->

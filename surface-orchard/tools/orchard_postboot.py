@@ -1,0 +1,163 @@
+"""Read-only trial observations. No scans, firmware requests, modesets or power changes."""
+import argparse
+import datetime
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+LABEL = "art.lazying.surface-orchard.trial-observer"
+SCAN_UUID = "858EAD68-CA1F-37AD-880B-770E1636FDD7"
+NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
+sys.path.insert(0, str(ROOT / "gpu"))
+from cuda_pascal import surface_endpoint
+
+
+def run(*args):
+    return subprocess.run(args, capture_output=True, timeout=18, check=True).stdout
+
+
+def registry(kind, name, depth=None):
+    args = ["/usr/sbin/ioreg", "-a", "-l", "-r", "-p", "IOService", kind, name]
+    if depth:
+        args.extend(["-d", str(depth)])
+    data = run(*args)
+    return plistlib.loads(data) if data.strip() else []
+
+
+def gpu_state(nodes):
+    if len(nodes) != 1:
+        return "not uniquely attached"
+    state = nodes[0].get("OrchardIdentityState", "unknown")
+    boot0 = nodes[0].get("OrchardBoot0")
+    if state == "GP106-identified" and not (type(boot0) is int and (boot0 >> 20 & 511) == 0x136):
+        return "unconfirmed BOOT0"
+    return state
+
+
+def aperture_state(roots, bdf):
+    out = {"state":"not attached", "silicon_verified":False}
+    if bdf != b"0000:02:00.0":
+        return out
+    children = []
+    todo = list(roots)
+    while todo:
+        node = todo.pop()
+        below = node.get("IORegistryEntryChildren", [])
+        todo.extend(below)
+        if (node.get("IOObjectClass") == "IOPCIDevice" and node.get("pcidebug") == "2:0:0"
+                and node.get("orchard,gp106-aperture-trial") == b"\1" and
+                all(node.get(k) == v.to_bytes(4,"little") for k,v in (
+                    ("vendor-id",0x10de), ("device-id",0x1c20), ("subsystem-vendor-id",0x1414), ("subsystem-id",0x24)))):
+            children.extend(c for c in below if c.get("IOObjectClass") == "OrchardGP106Aperture")
+    if len(children) != 1:
+        return out if not children else out | {"state":"ambiguous attachment"}
+    node, = children
+    state = node.get("OrchardApertureState")
+    if state not in ("GP106-identified","pci-config-unavailable","power-capability-unavailable","not-in-D0",
+                     "not-quiescent","provider-busy","state-changed-on-open","BAR0-not-confirmed",
+                     "state-changed-before-read","decode-already-acquired-elsewhere","decode-not-confirmed",
+                     "unexpected-hardware-id","restore-not-confirmed"):
+        return out | {"state":"unrecognized probe result"}
+    def integer(key, maximum):
+        val = node.get(key)
+        return val if type(val) is int and 0 <= val <= maximum else None
+    cmd = integer("OrchardPCICommand", 0xfffe)
+    power = integer("OrchardPCIDState", 3)
+    boot = integer("OrchardBoot0", 0xfffffffe)
+    changed, restored = (node.get(k) for k in ("OrchardDecodeEnableIssued","OrchardDecodeRestored"))
+    valid = (state == "GP106-identified" and power == 0 and cmd is not None and boot is not None and
+             (boot >> 20 & 511) == 0x136 and
+             ((changed is True and restored is True and cmd in (0,0x400)) or
+              (changed is False and restored is False and bool(cmd & 2))))
+    return {"state":state if state != "GP106-identified" or valid else "inconsistent probe evidence",
+            "pci_command":cmd,"pci_d_state":power,"boot0":f"0x{boot:08x}" if boot is not None else None,
+            "decode_enable_issued":changed if type(changed) is bool else None,
+            "decode_restored":restored if type(restored) is bool else None,"silicon_verified":valid}
+
+
+def camera_trial():
+    result = {}
+    for name, key in (("OrchardFrontID", "sensor_id"), ("OrchardFrontFrame", "test_frame")):
+        nodes = registry("-c", name, 1)
+        if not nodes:
+            continue
+        if len(nodes) != 1 or nodes[0].get("CFBundleIdentifier") != "art.lazying.driver." + name:
+            result[key] = "attachment not confirmed"
+            continue
+        state = nodes[0].get("ProbeResult")
+        result[key] = state if isinstance(state, str) and 0 < len(state) <= 96 else "no driver result"
+    return result
+
+
+def report(only_trial=False):
+    loaded = run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
+    radio = re.search(r"\bbrainworks\.driver\.MarvellW8897\s+\([^)]*\)\s+([0-9A-Fa-f-]{36})", loaded)
+    uuid = radio[1].upper() if radio else ""
+    identity = registry("-c", "OrchardGP106Identity", 1)
+    camera = camera_trial()
+    if (only_trial and uuid != SCAN_UUID and not identity and not camera and
+            not any("art.lazying.driver.OrchardGP106"+name in loaded for name in ("Identity","Aperture"))):
+        return None
+    roots = registry("-n", "RP05")
+    bdf, note = surface_endpoint(roots)
+    def running(suffix):
+        proc = subprocess.run(["/bin/launchctl","print",f"gui/{os.getuid()}/art.lazying.surface-orchard.{suffix}"],
+                              capture_output=True, timeout=6)
+        return proc.returncode == 0 and b"state = running" in proc.stdout
+    usb = registry("-c", "IOUSBHostDevice", 1)
+    return {
+        "observed_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "boot_session": run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip(),
+        "macos_build": run("/usr/bin/sw_vers", "-buildVersion").decode().strip(),
+        "intel_accelerator_attached": bool(registry("-c", "IntelAccelerator", 1)),
+        "gtx_pci": bdf.decode() if bdf else note, "gpu_identity": gpu_state(identity),
+        "gpu_aperture":aperture_state(roots,bdf),
+        "front_camera_trial":camera,
+        "marvell_build": {NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial"}.get(uuid,"absent or unknown"),
+        "marvell_controller_attached": bool(registry("-c","MarvellW8897Controller",1)),
+        "marvell_bluetooth_usb": any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb),
+        "touch_agent_running": running("touch"), "orchard_menu_running": running("wifi-menu"),
+        "ac_power": b"AC Power" in run("/usr/bin/pmset","-g","ps"),
+        "not_tested_by_observer": ["physical display", "Wi-Fi scan/join/traffic", "Bluetooth audio",
+            "touch input", "typing rejection", "system sleep/wake", "camera capture", "CUDA execution"]}
+
+
+def install():
+    if os.getuid() == 0:
+        raise ValueError("Install only for the logged-in user")
+    path = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
+    config = {"Label":LABEL, "ProgramArguments":[sys.executable, str(Path(__file__).resolve()), "--on-login"],
+              "RunAtLoad":True, "ProcessType":"Background"}
+    if path.exists():
+        if path.is_symlink() or plistlib.loads(path.read_bytes()) != config:
+            raise ValueError("Existing different observer; no overwrite")
+    else:
+        with path.open("xb") as f:
+            plistlib.dump(config, f)
+    print("Read-only trial observer installed for the next graphical login")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--install-login-check", action="store_true")
+    group.add_argument("--on-login", action="store_true")
+    args = p.parse_args()
+    if args.install_login_check:
+        install()
+    else:
+        result = report(args.on_login)
+        if result is not None:
+            if args.on_login:
+                folder = ROOT / "private"
+                with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as f:
+                    json.dump(result, f, indent=2)
+                os.replace(f.name, folder / "last-trial-login.json")
+            else:
+                print(json.dumps(result, indent=2))

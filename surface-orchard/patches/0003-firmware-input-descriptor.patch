@@ -1,0 +1,86 @@
+--- /dev/null
++++ b/Contents/MacOS/MarvellW8897FirmwareInput.hpp
+@@ -0,0 +1,27 @@
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++namespace MarvellW8897FirmwareInput {
++// A prepared descriptor is always completed, including on a short final read.
++template<class Descriptor>
++bool matches(Descriptor& descriptor, const uint8_t* expected, size_t size)
++{
++    if (!expected || !size || descriptor.getLength() != size ||
++        descriptor.prepare() != 0) return false;
++    uint8_t chunk[512];
++    bool same = true;
++    for (size_t pos = 0; pos < size; ) {
++        const size_t count = size - pos < sizeof(chunk) ? size - pos : sizeof(chunk);
++        if (descriptor.readBytes(pos, chunk, count) != count ||
++            memcmp(chunk, expected + pos, count) != 0) {
++            same = false;
++            break;
++        }
++        pos += count;
++    }
++    return descriptor.complete() == 0 && same;
++}
++}
+--- a/Contents/MacOS/MarvellW8897UserClient.cpp
++++ b/Contents/MacOS/MarvellW8897UserClient.cpp
+@@ -7,7 +7,10 @@
+ 
+ #include "MarvellW8897UserClient.hpp"
+ #include "MarvellW8897Controller.hpp"
++#include "MarvellW8897FirmwareImage.hpp"
++#include "MarvellW8897FirmwareInput.hpp"
+ #include <IOKit/IOLib.h>
++#include <IOKit/IOMemoryDescriptor.h>
+ 
+ #define super IOUserClient
+ OSDefineMetaClassAndStructors(MarvellW8897UserClient, IOUserClient)
+@@ -79,7 +82,7 @@
+     { // uploadFirmware: exact Surface firmware, root only
+         (IOExternalMethodAction)&MarvellW8897UserClient::sUploadFirmware,
+         0,
+-        kIOUCVariableStructureSize,
++        MarvellW8897FirmwareImage::kSize,
+         6,
+         0
+     },
+@@ -171,6 +174,11 @@
+                                                 void* reference)
+ {
+     if (selector >= kMarvellMethodCount)
++        return kIOReturnUnsupported;
++    // The hardware trial needs status and normal operations, never arbitrary MMIO.
++    if (selector == kMarvellMethodReadReg32FromBar ||
++        selector == kMarvellMethodWriteReg32ToBar ||
++        selector == kMarvellMethodWriteReg32ToBarWithFlush)
+         return kIOReturnUnsupported;
+ 
+     dispatch = (IOExternalMethodDispatch*)&gDispatchTable[selector];
+@@ -335,13 +343,19 @@
+     if (clientHasPrivilege(target->fTask, kIOClientPrivilegeAdministrator) != kIOReturnSuccess) {
+         return kIOReturnNotPrivileged;
+     }
+-    if (!args->structureInput || args->structureInputSize != 723540) {
++    using namespace MarvellW8897FirmwareImage;
++    if (args->structureInputDescriptor) {
++        if (args->structureInputSize != 0 ||
++            !MarvellW8897FirmwareInput::matches(*args->structureInputDescriptor, kEmbedded, kSize))
++            return kIOReturnBadArgument;
++    } else if (!args->structureInput || args->structureInputSize != kSize ||
++               memcmp(args->structureInput, kEmbedded, kSize) != 0) {
+         return kIOReturnBadArgument;
+     }
+ 
+     MarvellW8897FirmwareProtocol::Result result;
+     const IOReturn status = target->fOwner->uploadFirmware(
+-        args->structureInput, args->structureInputSize, result);
++        kEmbedded, kSize, result);
+     if (status != kIOReturnSuccess) return status;
+ 
+     args->scalarOutput[0] = static_cast<uint64_t>(result.status);

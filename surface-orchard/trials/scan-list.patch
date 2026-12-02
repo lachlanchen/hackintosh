@@ -1,0 +1,211 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -66,6 +66,7 @@
+     t_u32 scanResultPhase;
+     t_u32 scanStatus;
+     t_u32 scanCount;
++    OrchardScanList names;
+     IOLock* connectLock;
+     mlan_ioctl_req connectRequest;
+     mlan_ds_sec_cfg connectSecurity;
+@@ -714,6 +715,35 @@
+     host->controller->mlanCoreReady(
+         host->mac, __atomic_load_n(&host->associated, __ATOMIC_ACQUIRE) != 0);
+ }
++// Called under scanLock at completion, before another foreground scan can start.
++// Copy only inline fields; never export beacon pointers, BSSIDs or descriptor padding.
++void snapshotNames(Context* host)
++{
++    auto& list = host->names;
++    bzero(&list, sizeof(list));
++    const auto& resp = host->scanReadData.param.scan_resp;
++    if (resp.num_in_scan_table > 200 /* pinned MLAN: MRVDRV_MAX_BSSID_LIST */ ||
++        (resp.num_in_scan_table && !resp.pscan_table)) return;
++    list.version = 1;
++    const auto* entries = reinterpret_cast<const BSSDescriptor_t*>(resp.pscan_table);
++    for (unsigned i = 0; i < resp.num_in_scan_table && list.count < 96; ++i) {
++        const auto& ap = entries[i];
++        const unsigned n = ap.ssid.ssid_len;
++        if (!n || n > sizeof(OrchardScanRow::ssid)) continue;
++        bool seen = false;
++        for (unsigned j = 0; j < list.count; ++j) {
++            const auto& row = list.rows[j];
++            if (row.length == n && row.privacy == ap.cap_info.privacy &&
++                !memcmp(row.ssid, ap.ssid.ssid, n)) { seen = true; break; }
++        }
++        if (seen) continue;
++        auto& row = list.rows[list.count++];
++        row.length = n;
++        row.privacy = ap.cap_info.privacy;
++        bcopy(ap.ssid.ssid, row.ssid, n);
++    }
++}
++
+ void scanReadCallFired(thread_call_param_t value, thread_call_param_t)
+ {
+     auto* host = static_cast<Context*>(value);
+@@ -742,9 +772,10 @@
+     }
+     IOLockLock(host->scanLock);
+     if (host->scanResultPhase == 1) {
+-        if (status == MLAN_STATUS_SUCCESS)
++        if (status == MLAN_STATUS_SUCCESS) {
+             host->scanCount = host->scanReadData.param.scan_resp.num_in_scan_table;
+-        else
++            snapshotNames(host);
++        } else
+             host->scanStatus = static_cast<t_u32>(status);
+         host->scanResultPhase = 2;
+     }
+@@ -1109,9 +1140,10 @@
+         host->scanPhase = 2;
+         readResults = status == MLAN_STATUS_SUCCESS;
+     } else if (request == &host->scanReadRequest && host->scanResultPhase == 1) {
+-        if (status == MLAN_STATUS_SUCCESS)
++        if (status == MLAN_STATUS_SUCCESS) {
+             host->scanCount = host->scanReadData.param.scan_resp.num_in_scan_table;
+-        else
++            snapshotNames(host);
++        } else
+             host->scanStatus = static_cast<t_u32>(status);
+         host->scanResultPhase = 2;
+         connectAdvanced = true;
+@@ -1503,6 +1535,17 @@
+     return status == MLAN_STATUS_SUCCESS ? 0 : 3;
+ }
+ 
++bool copyNames(Context* host, OrchardScanList* out)
++{
++    if (!host || !host->scanLock || !out) return false;
++    IOLockLock(host->scanLock);
++    const bool ready = host->scanPhase == 2 && host->scanResultPhase == 2 &&
++        host->scanStatus == MLAN_STATUS_SUCCESS && host->names.version == 1;
++    if (ready) bcopy(&host->names, out, sizeof(*out));
++    IOLockUnlock(host->scanLock);
++    return ready;
++}
++
+ bool getScanStatus(Context* host, unsigned long long out[4])
+ {
+     if (!host || !host->scanLock || !out) return false;
+--- a/Contents/MacOS/MarvellW8897MlanHost.hpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.hpp
+@@ -3,6 +3,7 @@
+ #ifndef MARVELL_W8897_MLAN_HOST_HPP
+ #define MARVELL_W8897_MLAN_HOST_HPP
+ #include <sys/kpi_mbuf.h>
++#include "OrchardScan.hpp"
+ 
+ class MarvellW8897Controller;
+ 
+@@ -24,6 +25,7 @@
+ // the number of BSS entries obtained from a separate persistent GET request.
+ unsigned requestScan(Context* context, const unsigned char* ssid, unsigned length);
+ bool getScanStatus(Context* context, unsigned long long out[4]);
++bool copyNames(Context* context, OrchardScanList* out);
+ // Manual open or WPA2-PSK/CCMP association, using the 8897 embedded supplicant.
+ // Passphrase length is 0 for open or 8-63 bytes for WPA2-PSK.
+ unsigned requestConnect(Context* context, const unsigned char* ssid, unsigned ssidLength,
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -748,6 +748,15 @@
+     }
+ }
+ 
++bool MarvellW8897Controller::copyScanNames(OrchardScanList* out)
++{
++    if (!fFirmwareLock) return false;
++    IOLockLock(fFirmwareLock);
++    const bool ok = MarvellW8897MlanHost::copyNames(fMlanContext, out);
++    IOLockUnlock(fFirmwareLock);
++    return ok;
++}
++
+ bool MarvellW8897Controller::getMlanScanStatus(uint64_t out[4])
+ {
+     if (!out || !fFirmwareLock) return false;
+--- a/Contents/MacOS/MarvellW8897Controller.hpp
++++ b/Contents/MacOS/MarvellW8897Controller.hpp
+@@ -78,6 +78,7 @@
+     bool getMlanCoreStatus(uint64_t out[6]);
+     IOReturn requestMlanScan(const uint8_t* ssid, uint32_t length);
+     bool getMlanScanStatus(uint64_t out[4]);
++    bool copyScanNames(struct OrchardScanList* out);
+     IOReturn requestMlanConnect(const uint8_t* ssid, uint32_t ssidLength,
+                                 const uint8_t* passphrase, uint32_t passphraseLength);
+     bool getMlanConnectStatus(uint64_t out[4]);
+--- a/Contents/MacOS/MarvellW8897UserClient.cpp
++++ b/Contents/MacOS/MarvellW8897UserClient.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "MarvellW8897UserClient.hpp"
+ #include "MarvellW8897Controller.hpp"
++#include "OrchardScan.hpp"
+ #include "MarvellW8897FirmwareImage.hpp"
+ #include "MarvellW8897FirmwareInput.hpp"
+ #include <IOKit/IOLib.h>
+@@ -134,8 +135,21 @@
+         0,
+         4,
+         0
+-    }
++    },
++    {(IOExternalMethodAction)&MarvellW8897UserClient::sCopyScanNames,
++        0, 0, 0, sizeof(OrchardScanList)}
+ };
++
++IOReturn MarvellW8897UserClient::sCopyScanNames(MarvellW8897UserClient* target,
++                                                void*, IOExternalMethodArguments* args)
++{
++    if (clientHasPrivilege(target->fTask, kIOClientPrivilegeAdministrator) != kIOReturnSuccess)
++        return kIOReturnNotPrivileged;
++    if (!args->structureOutput || args->structureOutputSize != sizeof(OrchardScanList))
++        return kIOReturnBadArgument;
++    return target->fOwner->copyScanNames(static_cast<OrchardScanList*>(args->structureOutput))
++        ? kIOReturnSuccess : kIOReturnNotReady;
++}
+ 
+ bool MarvellW8897UserClient::initWithTask(task_t owningTask,
+                                           void* securityID,
+--- a/Contents/MacOS/MarvellW8897UserClient.hpp
++++ b/Contents/MacOS/MarvellW8897UserClient.hpp
+@@ -30,6 +30,7 @@
+     kMarvellMethodGetMlanScanStatus = 14,
+     kMarvellMethodRequestMlanConnect = 15,
+     kMarvellMethodGetMlanConnectStatus = 16,
++    kMarvellMethodCopyScanNames = 17,
+     kMarvellMethodCount
+ };
+ 
+@@ -43,6 +44,7 @@
+ 
+ public:
+     bool start(IOService* provider) APPLE_KEXT_OVERRIDE;
++    static IOReturn sCopyScanNames(MarvellW8897UserClient*, void*, IOExternalMethodArguments*);
+     IOReturn clientClose() APPLE_KEXT_OVERRIDE;
+ 
+     bool initWithTask(task_t owningTask,
+--- a/Contents/MacOS/MarvellW8897Regs.hpp
++++ b/Contents/MacOS/MarvellW8897Regs.hpp
+@@ -32,7 +32,7 @@
+     (1ULL << 13) |
+     (1ULL << 14) |
+     (1ULL << 15) |
+-    (1ULL << 16);
++    (1ULL << 16) | (1ULL << 17);
+ 
+ } // namespace MarvellW8897Regs
+ 
+--- /dev/null
++++ b/Contents/MacOS/OrchardScan.hpp
+@@ -0,0 +1,10 @@
++// SPDX-License-Identifier: GPL-2.0
++#pragma once
++struct OrchardScanRow {
++    unsigned char length, privacy, ssid[32];
++};
++struct OrchardScanList {
++    unsigned char version, count;
++    OrchardScanRow rows[96];
++};
++static_assert(sizeof(OrchardScanList) == 3266, "fixed inline user-client ABI");

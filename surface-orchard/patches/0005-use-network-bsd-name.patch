@@ -1,0 +1,19 @@
+--- a/local-test/marvell_fwupload.cpp
++++ b/local-test/marvell_fwupload.cpp
+@@ -3,6 +3,7 @@
+ #include <CommonCrypto/CommonDigest.h>
+ #include <CoreFoundation/CoreFoundation.h>
++#include <IOKit/IOBSD.h>
+ #include <IOKit/IOKitLib.h>
+ #include <fstream>
+ #include <iostream>
+ #include <vector>
+@@ -99,7 +99,7 @@
+     while (!found && (child = IOIteratorNext(children)) != IO_OBJECT_NULL) {
+         if (IOObjectConformsTo(child, "IONetworkInterface")) {
+             CFTypeRef property = IORegistryEntryCreateCFProperty(
+-                child, CFSTR("IOBSDName"), kCFAllocatorDefault, 0);
++                child, CFSTR(kIOBSDNameKey), kCFAllocatorDefault, 0);
+             if (property) {
+                 if (CFGetTypeID(property) == CFStringGetTypeID()) {
+                     char device[32] = {};

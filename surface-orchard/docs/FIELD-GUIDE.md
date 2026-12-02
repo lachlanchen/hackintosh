@@ -1,0 +1,185 @@
+# Surface Book 2 field guide
+
+Test machine: 15-inch Surface Book 2, Intel x86-64, macOS 15.7.7 build
+24G720, Darwin 24.6.0. These are results from one machine, not a universal EFI.
+The earlier [investigation](INVESTIGATION.md) records the state before driver
+attachment. **Use this guide for the subsequent hardware test.**
+
+## What actually happened
+
+| Step | Observation | What it does not prove |
+| --- | --- | --- |
+| Independent recovery | Owner booted Ubuntu live and saw PASS; the checker verified backup files and internal boot files | A full macOS system-volume restore |
+| Marvell PCI | Experimental driver attached to 11ab:2b38; BAR2 mapped, 1 MiB | A connected network |
+| Firmware | Physical card accepted 723,540 bytes in 2,762 blocks, zero retries, ready status 0xfedcba00 | Sleep/wake or long-term stability |
+| Bluetooth | USB 1286:204c appeared after firmware; bluetoothd opened the composite device; macOS reported powered-on USB controller and GATT/HID/audio services | Pairing, working audio, or AirDrop |
+| Wi-Fi | MLAN initialized, found 24 BSS entries, associated using WPA2-Personal on channel 36; DHCP supplied an address | Other security modes or roaming |
+| Data path | Marvell-owned en5: six interface-bound gateway pings returned, zero loss; HTTPS returned 200 with that interface's local address | Speed benchmark, all-day reliability, or automatic reconnect |
+| Touch | Existing BigSurface 1.1.0 / HID 1.0.0 stack plus rebuilt IPTSDaemon connected to panel 045e:0020. First finger report passed through HID; owner confirmed touch worked | Pen tilt, edge accuracy, palm rejection under all conditions |
+| GPU | Intel Metal training passed. No GTX 1060 OpenCL device in this boot | Native NVIDIA execution or CUDA |
+
+No credentials, BSS names, peer names, IP/MAC addresses or firmware table dumps
+are needed to reproduce these checks. Never send Wi-Fi passwords in a support
+thread. The local join prompt and menu do not save the passphrase.
+
+At the end of the session a second interface-bound HTTPS request also returned
+200. macOS had selected the Marvell interface as its default IPv4 route after
+association; no network service order was manually edited. USB rollback
+contents and the normal EFI passed readback. Rollback logic was unit-tested;
+the destructive restore was deliberately not run on the newly installed EFI.
+
+## Installed components
+
+| Location | Purpose |
+| --- | --- |
+| Internal ESP: EFI/OC/Kexts/MarvellW8897Kext.kext and EFI/OC/config.plist | Verified normal-boot radio bundle and one Darwin-limited OpenCore entry |
+| /Library/Application Support/SurfaceOrchard/Radio | Root-owned admin client, pinned firmware, one-shot startup script |
+| /Library/LaunchDaemons/art.lazying.surface-orchard.radio.plist | Run the startup check once; already-registered core is left alone |
+| ~/Library/Application Support/SurfaceOrchard/{Touch,Menu} | User-mode touch processor and native menu utility |
+| ~/Library/LaunchAgents/art.lazying.surface-orchard.{touch,wifi-menu}.plist | Start those two user jobs at login, no crash loop |
+| Kingston: SB2/{undo.py,radio-before.plist,radio-rollback.json} | Guarded recovery command, original private plist, checksums |
+
+The normal EFI was installed, read back, and unmounted. A subsequent normal
+boot is not yet recorded here. No OS upgrade, Bluetooth injector, GPU power
+override, input-monitoring permission change, or keystroke logger was installed.
+To stop automatic firmware startup without changing EFI, boot out the radio
+launch daemon and move its plist out of /Library/LaunchDaemons; this does not
+undo firmware already running. To disable driver injection use the USB rollback.
+
+For maintainers, the normal-boot tools take the following inputs. BUNDLE and
+VALIDATOR must be the tested kext and matching OpenCore validator. BACKUP
+is the private known-good EFI directory; STAGE is a new private directory.
+Use identifiers from the actual machine's recovery manifest, not from another
+owner. This project's installer intentionally rejects a different driver hash.
+
+```sh
+python3 tools/stage_test_efi.py --backup "$BACKUP" --kext "$BUNDLE" \
+  --validator "$VALIDATOR" --output "$STAGE"
+python3 tools/enable_normal_radio.py prepare "$USB" "$BACKUP" "$STAGE/EFI" \
+  "$VALIDATOR" "$ESP" "$PARTUUID"
+# Only after a live trial, verified rollback, and explicit owner approval:
+sudo python3 -B tools/enable_normal_radio.py install "$USB" "$BACKUP" "$STAGE/EFI" \
+  "$VALIDATOR" "$ESP" "$PARTUUID"
+```
+
+The system radio service uses the reviewed files under `radio/`. Install its
+script, the tested marvell_fwupload client and the pinned firmware in the
+root-owned Radio directory above (root:wheel, directory and executables 0755,
+firmware 0644). Install the plist in /Library/LaunchDaemons as root:wheel 0644,
+then bootstrap it in the system launchd domain. Verify its exit status and
+/var/log/surface-orchard-radio.log. With a running core, it must exit without
+a second hardware request. Never run a persistent root daemon out of a Git
+checkout, user-writable Homebrew path, or the USB.
+
+## Reproduce in stages
+
+1. Inspect the hardware and keep a separate, actually booted recovery route.
+   Use [the USB preparation notes](SETUP-CHECKPOINT.md) and [trial instructions](HARDWARE-TRIAL.md).
+   Do not copy another machine's OpenCore config, identifiers or raw EFI.
+2. Build with `bash scripts/build_marvell.sh`. The build does not install
+   anything. Trial-start the exact artifact; confirm PCI attachment first.
+   `unsupported / no-grounded-reset-semantic` is an attach-time annotation;
+   do not issue register resets or infer firmware state from it. Check the live
+   client's result instead.
+3. With work saved, request a single firmware upload using the built
+   `marvell_fwupload` and the hash-checked project firmware. Inspect Bluetooth
+   **before** starting MLAN. A repeat while firmware is resident should say
+   already-ready, with no second transfer. Use the client's `--start-core`,
+   `--status`, `--scan`, and `--scan-status` for separate milestones.
+4. Join a WPA2-Personal network you may use. On this installation the Orchard
+   menu provides **Join WPA2 Network** and **Scan Nearby**. Alternatively:
+   `python3 tools/join_local.py "/Library/Application Support/SurfaceOrchard/Radio/marvell_fwupload"`.
+   Wait for `--connect-status` to report associated, then resolve the interface
+   **from this controller** with `--interface`. It is not always en5.
+5. On macOS, substitute the returned name for IF in these commands. Leave
+   the fallback network attached:
+
+   ```sh
+   IF=$("/Library/Application Support/SurfaceOrchard/Radio/marvell_fwupload" --interface)
+   ipconfig getifaddr "$IF"
+   ping -n -q -b "$IF" -S "$(ipconfig getifaddr "$IF")" -c 6 "$(ipconfig getoption "$IF" router)"
+   curl -4 --noproxy '*' --interface "if!$IF" --max-time 12 -so /dev/null \
+     -w 'HTTP %{http_code}; local %{local_ip}\n' https://www.apple.com/library/test/success.html
+   ```
+
+6. Native Wi-Fi menus and AWDL are **not** implemented. The radio currently
+   exposes an Ethernet-style interface. The Orchard menu is a separate AppKit
+   status item, not a modification of Control Center. It reads its own
+   controller and requests scans/joins via a fixed local admin client. On a
+   machine without noninteractive authorization those actions fail; **do not
+   grant blanket passwordless sudo** to make this work.
+
+## Touch and input
+
+The original companion was disabled and linked to a missing Homebrew fmt 9
+library. `bash scripts/build_touch.sh` builds the upstream
+[IPTSDaemon v1.4](https://github.com/Xiashangning/IPTSDaemon/tree/v1.4)
+from pinned sources; GSL, spdlog and inih do not need separate runtime installs.
+Existing Surface model presets under /usr/local/iptsd are required. The build
+rejects dependencies outside Apple's system libraries. Our changes cap finger
+reports, reject incomplete/flat frames, and report the first accepted finger
+once without logging coordinates. The user's old system service remains disabled.
+
+Test the resulting OrchardTouch executable under the logged-in user, tap a
+blank area, then stop the test before running
+`python3 tools/install_touch.py /path/to/OrchardTouch`. Never run two touch
+processors at once. The installer also handles OrchardWiFi for a first install.
+Use `bash scripts/build_menu.sh` for the current menu, then
+`python3 tools/update_menu.py build/OrchardWiFi` for an existing installation.
+See the subsequent [daily-use checkpoint](DAILY-USE.md).
+
+Both run as login agents, not root. To stop one, use
+`launchctl bootout gui/$(id -u)/art.lazying.surface-orchard.touch` or substitute
+`wifi-menu` for `touch`. Move its matching plist out of ~/Library/LaunchAgents
+to prevent the next login launch. No global event tap, touchpad click filtering,
+mouse-axis reversal, or gesture remapping was installed by this work.
+
+## Recovery and upgrades
+
+The wireless installer uses two explicit phases: **prepare** on the verified
+Kingston, then **install** on the identified internal GPT ESP. It checks the
+baseline, tested kext contents, loader hashes and rollback copy. It adds one
+Kernel.Add entry and one kext, not a whole replacement EFI. The normal entry is
+limited to Darwin 24.6.0. The one-shot radio launch daemon also checks build
+24G720 and the loaded driver UUID; it does not repeatedly retry, join a network,
+select a default route, or install a kext. Another build or host requires
+separate qualification, not editing out the checks.
+
+**Rollback:** Boot the prepared Kingston via Volume Down + Power, choose
+**Try Ubuntu**, open a terminal, and run:
+
+```sh
+sudo python3 -B /cdrom/SB2/undo.py
+```
+
+It identifies the internal FAT ESP by PARTUUID and verifies the known loaders
+and before/after config hashes. It restores **only** the old plist; the unlisted
+kext is then inert. It refuses an unrelated configuration. Shut down, remove the
+USB, and boot normally. The earlier read-only recovery checker expects the old
+config; a mismatch after intentional installation is expected until rollback.
+This is **not** a rollback for a macOS OS update. Keep the USB private: it
+contains a machine-specific config. A normal cold boot and sleep/wake are
+separate acceptance tests from EFI readback.
+
+Before an OS upgrade, retain a verified data/system backup and recovery boot,
+and restore or disable experimental injections. Test a separate volume/boot
+copy first. Repeat firmware, Wi-Fi traffic, Bluetooth pairing, finger input,
+palm/typing, sleep/wake, Intel compute and default-route tests. Do not enable
+the new build automatically. Apple silicon instruction translation does not
+supply an Intel kernel, a Surface firmware interface or a Pascal GPU driver.
+
+On this machine two mounted volumes both called Ubuntu shadowed each other.
+Always verify bus type, device and GPT identity, not just the name. The installer
+stopped before writing when the path resolved to the wrong disk. Do not force
+unmount a busy recovery drive or publish a raw disk image.
+
+In this session only Spotlight had open handles on the shadowing Linux
+volume. Its indexing was disabled, the indexing worker was gracefully
+restarted, and the volume was unmounted without force and subsequently mounted
+at /Volumes/Surface-Installed-Ubuntu. The USB remained /Volumes/ubuntu.
+No change was made to indexing on the macOS system or data volume.
+
+See [Apple's explanation of Rosetta](https://developer.apple.com/documentation/apple-silicon/about-the-rosetta-translation-environment):
+the translator runs Intel applications on Apple silicon and excludes kernel
+extensions. A future Apple-silicon-only OS on this Intel hardware is a different
+virtualization or emulation project, not an upgrade this driver enables.

@@ -1,0 +1,185 @@
+# Surface Book 2 cameras on macOS (Orchard Camera)
+
+Status: **bring-up in progress**. Milestones are reported separately:
+
+| Milestone | State |
+|---|---|
+| Hardware map from ACPI | done (below) |
+| `OrchardCamera.kext` builds, links against 24G720 | done |
+| Original v1 kext in auxiliary collection | installed, attached to CIO2 on normal boot |
+| Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
+| Orchard Camera viewer | installed; identifies all three firmware-described sensors, zero AVFoundation video sources on normal boot |
+| Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
+| CSI-2 frames received by CIO2 DMA | first receiver trial ran twice; slot 0 returned zero bytes both times, no usable frame |
+| Image processing to a usable picture | ISP host-tested only |
+| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | not started |
+
+## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
+
+| Camera | Sensor | ACPI | I2C | CSI-2 | Power control |
+|---|---|---|---|---|---|
+| Front | OV5693 (`INT33BE`, CAMF) | `\_SB.PCI0.I2C2.CAMF` | I2C2 @ 0x36, 400 kHz | CIO2 port 1, 2 lanes | INT3472 `SKC1`, discrete GPIO |
+| Rear | OV8865 (`INT347A`, CAMR) | `\_SB.PCI0.I2C3.CAMR` | I2C3 | see SSDB | INT3472 |
+| IR | OV7251 (`INT347E`, CAM3) | `\_SB.PCI0.I2C3.CAM3` | I2C3 | see SSDB | INT3472 |
+
+Front camera details:
+
+* SSDB: link 1, lanes 2, `mclkspeed` 19.2 MHz, `degree` 1 (module mounted 180°), privacy LED present.
+* `SKC1._DSM(79234640-…)`: `0x0100540C` clock enable on pin 0x54, `0x01004D00` reset on pin 0x4D,
+  `0x0100160D` privacy LED on pin 0x16; all "on" when driven high.
+* ACPI pin = group × 24 + index on Sunrise Point-LP (`GNUM`): 0x54 = **GPP_D12**, 0x4D = **GPP_D5**,
+  0x16 = **GPP_A22**. Pad DW0 registers: community 1 `0xFDAE0520`, `0xFDAE04E8`; community 0 `0xFDAF04B0`.
+* Camera rails are always on: `CAMP._ON/_OFF` only print debug strings.
+* CIO2: PCI 00:14.3, `8086:9d32`, BAR0 64 KiB, legacy IRQ 16 (shared; we keep INTx disabled and poll).
+* I2C2 (`8086:9d62`) is owned by VoodooSerial (BigSurface), which publishes an idle nub for the sensor.
+
+## Architecture
+
+```
+OrchardFrontID.kext       optional USB trial: one fixed front chip-ID read using VoodooSerial;
+                          no CIO2 mapping, image DMA, IR control, or general register interface
+OrchardCamera.kext v2     development build only: CIO2, camera GPIO, DMA and teardown;
+                          front CCI transactions through the existing VoodooSerial owner
+camera/core/*.c           user-space capture: GPIO power sequence, sensor setup,
+                          OV5693 init (Linux ov5693 tables), CIO2 FBPT/LOP DMA (Linux ipu3-cio2),
+                          software ISP (IPU3 RAW10 unpack, demosaic, AWB, AE, CCM, sRGB)
+Orchard Camera.app        native preview for video devices already published to AVFoundation
+(next) camera daemon + CoreMediaIO camera extension so every app sees "Surface Front Camera"
+```
+
+Do not use v1 to poll the live I2C controller: BigSurface already owns it.
+The v2 CLI checks the service ABI before opening it. V2 also separates frame
+ring descriptors from payload buffers and rejects incomplete payloads. Its host
+tests do not establish that the real CIO2 received a frame.
+
+## Build and install
+
+```sh
+bash scripts/build_camera.sh all       # development capture kext and clients, no install
+bash scripts/build_camera.sh sensor-id # dedicated front-ID kext
+bash scripts/build_camera.sh viewer    # native app
+bash scripts/build_camera.sh test      # CCI and CIO2 ring tests, no hardware access
+```
+
+Installed state (2026-12-02):
+
+* `/Library/Extensions/OrchardCamera.kext` (binary sha256 `b62614db5cd45334…`)
+* auxiliary kernel collection rebuilt with `kmutil load -z -p /Library/Extensions/OrchardCamera.kext`
+* approval row `art.lazying.driver.OrchardCamera` in `/var/db/SystemPolicyConfiguration/KextPolicy`
+* The original driver remains installed. V2 was built but not installed. Neither
+  the internal EFI nor the default removable boot path was modified for these tests.
+
+Note: the rebuild also includes `com.apple.nke.rvi` and Nutstore's `net.nutstore.kext.fsmonk`,
+both listed in the existing user-approved kext list (`UAKL.plist`, January 2026 migration).
+
+## First hardware test: front sensor identity only
+
+On 2026-12-02 the Kingston copy of the 385-file camera profile and its GRUB
+shortcut passed readback, including verification of the independent recovery
+backup (1,042 files). It retains the normal radio and Intel display settings.
+It does not power the camera at startup. Do not test the GPU on the same boot.
+
+1. Save work and shut down. With the Kingston and keyboard base attached,
+   hold Volume Down, press Power and release Volume Down at the Surface logo.
+2. At **Ubuntu GRUB on the Kingston**, press `c`, enter `configfile /front-id.cfg`,
+   and select the usual macOS volume in OpenCore. Do not set a new default.
+3. After login, from the project directory:
+
+```sh
+build/camera/front-id            # service status only; 77 means trial not attached
+sudo build/camera/front-id --probe
+```
+
+The probe checks the three camera GPIOs before enabling the privacy LED, clock
+and sensor. It requests exactly two ID bytes and asserts reset and stops the
+clock before turning off the LED. Only `OV5693 ID 0x5690` and exit zero count as
+a responding sensor. Stop on failure; do not force pin mux or ownership. A
+passing ID test does not prove imaging. The next milestone is a complete
+sensor-generated colour-bar frame in a separate capture trial, before any
+real photograph or system-wide camera publication. Rear RGB and IR need their
+own power and capture verification; this does not implement Face ID.
+
+## Front test-frame trial
+
+The ID-only USB boot returned `OV5693 ID 0x5690` and exit 0 on 2026-12-02.
+The dedicated second driver is **not** part of that boot. It competes for the
+normal CIO2 driver slot instead of opening the v1 raw register client. On
+request it configures only the front OV5693 for its static colour bars, reads
+back the mode and geometry, and polls CIO2 for a complete 1296 x 972 IPU3
+RAW10 payload (1664 bytes/line). Its user interface reports status only.
+It refuses pre-existing bus mastering and locks out further tests on
+unconfirmed shutdown. This test does not provide a webcam or certify the
+colour order. See the [upstream receiver](https://github.com/torvalds/linux/blob/v6.12/drivers/media/pci/intel/ipu3/ipu3-cio2.c)
+and [sensor](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov5693.c).
+
+```sh
+bash scripts/build_camera.sh front-frame
+bash scripts/build_camera.sh tools
+bash scripts/build_camera.sh test
+python3 tools/stage_front_id.py --frame        # private profile only
+python3 tools/front_frame_on_mount.py --arm   # optional: publish once both verified disks are mounted
+cat private/front-burst-usb-status.json         # when arming the current camera-only trial
+```
+
+On 2026-12-02 the mount-triggered job published the front-frame trial to the
+Kingston. A separate run verified the 385 files, shortcut and 1,042 recovery
+files. The existing 382-file GP106 profile also matched its reviewed build.
+These checks were made on the front-ID boot; neither a captured image nor a
+GTX computation was observed. There is no need to republish these entries
+unless the media or reviewed build changes.
+
+The read-only login observer records front-ID and front-frame attachment and
+the driver's reported state in `private/last-trial-login.json`. An `idle`
+entry means the driver attached but the test has not run. Reading the state
+does not trigger the probe, and a boot-time snapshot will not update itself
+after a later manual test; run `python3 tools/orchard_postboot.py` for the
+current state.
+
+### Zero-byte capture and combined trial
+
+On the original `/front-frame.cfg` boot, both explicit probes read back the
+sensor's mode and both failed. Slot 0 reported 0 of 1,617,408 bytes. The
+owner saw the white LED. Both runs recorded port-1 IRQCTRL 0x80 (frame sync),
+EXT_IE 0x8000, EXT_OE 1 and CDMAC0 0xcc000201. Neither reported a shutdown
+or PCI restore failure. Slot 1 was never inspected by that build. This is
+not evidence that slot 1 succeeded, or proof of the underlying hardware fault.
+
+The revised driver observes six distinct buffers without recycling incomplete
+ones. It accepts only an exact payload with descriptor ownership returned
+to software, then samples only after DMA stops. On failure it logs every slot's
+line, frame number, control and byte count. Both binned 1296 x 972 and unbinned
+640 x 480 test modes are available in one boot. A successful nonuniform
+frame publishes 48 measured RGB column averages to Orchard Camera (refresh
+the viewer to see the strip). It does not publish a photo or an AVFoundation
+video source. The test modes never select the rear sensor or the IR emitter.
+
+The opt-in `/batch.cfg` combines this driver and the bounded GP106 aperture
+probe. It retains the normal Marvell driver, uses a five-second picker, and
+disables launcher registration and default changes. The GPU probe tests PCI
+identity and restoration, not graphics acceleration. The separate camera-only
+entry for this revision is `/front-burst.cfg`; the older USB entries remain
+intact. Keep AC and the keyboard base connected. Save work before selecting
+a trial: an earlier GPU-visibility boot lost its physical display.
+
+Use Kingston GRUB (not the internal picker): press `c`, enter
+`configfile /batch.cfg`, then select normal macOS. Once the physical desktop
+is visible, one foreground command runs the eligible checks:
+
+```sh
+python3 tools/run_surface_batch.py --test
+```
+
+It verifies the running driver's UUID and build, Intel attachment, AC and
+idle status. Only a clean missing/flat frame enables the alternative test
+mode; unconfirmed shutdown stops the sequence. CUDA is tried only if the
+GPU probe verified silicon identity. Results stay in
+`private/last-camera-gpu-batch.json`. Without `--test` it only observes.
+No camera probe starts at login. Staging and host tests are not hardware passes.
+
+**Rollback:** Shut down, remove the Kingston and power on normally. No kext
+uninstall or EFI restore is needed to leave this trial. To inspect sources
+without starting a preview, run:
+
+```sh
+"$HOME/Applications/Orchard Camera.app/Contents/MacOS/OrchardCameraViewer" --inventory
+```

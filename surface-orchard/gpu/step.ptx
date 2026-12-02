@@ -1,0 +1,24 @@
+.version 6.0
+.target sm_61
+.address_size 64
+
+// One block, one warp: fit one coefficient per lane against its own label.
+.visible .entry step(.param .u64 weights, .param .u64 labels)
+.reqntid 32, 1, 1
+{
+    .reg .u32 i;
+    .reg .u64 w, y, off;
+    .reg .f32 a, b, e;
+    mov.u32 i, %tid.x;
+    mul.wide.u32 off, i, 4;
+    ld.param.u64 w, [weights];
+    ld.param.u64 y, [labels];
+    add.u64 w, w, off;
+    add.u64 y, y, off;
+    ld.global.f32 a, [w];
+    ld.global.f32 b, [y];
+    sub.rn.f32 e, b, a;
+    fma.rn.f32 a, e, 0f3e800000, a;
+    st.global.f32 [w], a;
+    ret;
+}

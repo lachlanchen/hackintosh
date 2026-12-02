@@ -1,0 +1,83 @@
+#!/bin/bash
+# Build Orchard Camera components. Build only: never loads, installs or reboots.
+#   scripts/build_camera.sh kext    -> build/camera/OrchardCamera.kext
+#   scripts/build_camera.sh tools   -> build/camera/orchard-cam
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+sdk=$(xcrun --sdk macosx --show-sdk-path)
+out=build/camera
+mkdir -p "$out"
+what=${1:-all}
+
+build_kext() {
+  local deps=${ORCHARD_SENSOR_DEPS:-}
+  if [[ -z "$deps" ]]; then
+    for d in "$PWD"/build/typecover.*/Dependencies; do
+      if [[ -f "$d/VoodooSerial/VoodooSerial/Info.plist" && -f "$d/VoodooGPIO/VoodooGPIO/VoodooGPIO.hpp" ]]; then deps="$d"; break; fi
+    done
+  fi
+  [[ -n "$deps" && $(git -C "$deps/VoodooSerial" rev-parse HEAD) == 71e459e2dae79593808dc968f7e4c8e5bbb56163 &&
+     $(git -C "$deps/VoodooGPIO" rev-parse HEAD) == d9bf9fdd15c32004c21df6090cc58e868b279dab ]] || {
+    echo "Provide the pinned BigSurface dependencies via ORCHARD_SENSOR_DEPS (see build_typecover.sh)" >&2; return 1;
+  }
+  local obj; obj=$(mktemp -d "$PWD/build/camera/obj.XXXXXX")
+  local kflags=(-target x86_64-apple-macos15.2 -isysroot "$sdk" -mkernel -Os -DKERNEL -DKERNEL_PRIVATE=0
+    -nostdinc -isystem "$sdk/System/Library/Frameworks/Kernel.framework/Headers"
+    -isystem "$deps" -Icamera/include -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -fno-builtin -fno-common)
+  local name=OrchardCamera src=OrchardCamera info=Info
+  local extra=()
+  if [[ $what == front-frame ]]; then
+    name=OrchardFrontFrame; src=FrontFrame; info=FrontFrame; kflags+=(-DORCHARD_FIXED_FRAME -Icamera/core)
+    xcrun clang "${kflags[@]}" -std=c11 -Wall -Werror -c camera/core/oc_cio2.c -o "$obj/cio2.o"
+    xcrun clang++ "${kflags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wno-deprecated-declarations -c camera/kext/FrameMemory.cpp -o "$obj/memory.o"
+    extra+=("$obj/cio2.o" "$obj/memory.o")
+  fi
+  if [[ $what == sensor-id ]]; then name=OrchardFrontID; src=FrontID; info=FrontID; kflags+=(-DORCHARD_ID_ONLY); fi
+  xcrun clang "${kflags[@]}" -c camera/kext/Module.c -o "$obj/module.o"
+  xcrun clang++ "${kflags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+    -Wno-deprecated-declarations -Wno-unused-parameter -c "camera/kext/$src.cpp" -o "$obj/camera.o"
+  local b="$out/$name.kext/Contents"
+  mkdir -p "$b/MacOS"
+  xcrun clang++ -target x86_64-apple-macos15.2 -isysroot "$sdk" -nostdlib -Wl,-kext -Wl,-reproducible \
+    "$obj/module.o" "$obj/camera.o" ${extra[@]+"${extra[@]}"} -lkmodc++ -lkmod -lcc_kext -o "$b/MacOS/$name"
+  cp "camera/kext/$info.plist" "$b/Info.plist"
+  plutil -lint "$b/Info.plist" >/dev/null
+  codesign -s - -f "$out/$name.kext" >/dev/null 2>&1
+  rm -rf "$obj"
+  echo "built $out/$name.kext ($(shasum -a 256 "$b/MacOS/$name" | cut -c1-16))"
+}
+
+build_tools() {
+  xcrun clang -std=c11 -DORCHARD_FIXED_FRAME -O2 -Wall -Wextra -Werror camera/tools/front_id.c \
+    -framework IOKit -framework CoreFoundation -o "$out/front-frame"
+  xcrun clang -std=c11 -O2 -Wall -Wextra -Werror camera/tools/front_id.c -framework IOKit \
+    -framework CoreFoundation -o "$out/front-id"
+  xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Icamera/include -Icamera/core \
+    camera/tools/orchard_cam.c camera/core/*.c -framework IOKit -framework CoreFoundation -o "$out/orchard-cam"
+  echo "built $out/orchard-cam"
+}
+
+case $what in
+  test)
+    xcrun clang -std=c11 -Wall -Wextra -Werror tests/camera_front_cci.c -o "$out/test-front-cci"
+    "$out/test-front-cci"
+    xcrun clang -std=c11 -Wall -Wextra -Werror -Icamera/include -Icamera/core tests/camera_ring.c \
+      camera/core/oc_hw.c -framework IOKit -framework CoreFoundation -o "$out/test-ring"
+    "$out/test-ring"
+    echo "Front CCI and frame ring host tests passed (partial frame rejected)."
+    ;;
+  viewer)
+    b="$out/Orchard Camera.app/Contents"
+    mkdir -p "$b/MacOS"
+    xcrun swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -sdk "$sdk" \
+      camera/viewer/main.swift -o "$b/MacOS/OrchardCameraViewer"
+    cp camera/viewer/Info.plist "$b/"
+    codesign -s - -f "${b%/Contents}"
+    codesign --verify --strict "${b%/Contents}"
+    ;;
+  kext|sensor-id|front-frame) build_kext ;;
+  tools) build_tools ;;
+  all) build_kext; build_tools ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|tools|viewer|test|all]" >&2; exit 2 ;;
+esac

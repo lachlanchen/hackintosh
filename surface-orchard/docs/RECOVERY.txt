@@ -1,0 +1,33 @@
+Surface Book 2 recovery kit
+
+This is a private backup, not an installer. Do not publish it.
+It contains the working EFI files and a SHA-256 manifest. It is not bootable
+simply because this folder exists. No disk has been formatted or changed.
+
+VERIFY FROM INSTALLED UBUNTU
+
+Open Terminal and run (adjust the folder if this kit was copied elsewhere):
+
+  sudo python3 /home/lachlan/SurfaceBook2-Recovery-2026-11-26/verify_recovery.py --check-efi
+
+The checker verifies every backup file, locates the recorded EFI partition by
+PARTUUID rather than assuming a Linux device name, mounts it read-only, compares
+the critical boot files, unmounts it, and writes recovery-check.json beside this
+file. It does not restore or change EFI, boot order, or drivers.
+
+From an Ubuntu live USB, first mount the installed Ubuntu data filesystem using
+Files or Disks. Run the same script with its path on that mounted filesystem.
+Do not select Install Ubuntu, format a disk, or replace an existing bootloader.
+
+After a successful check, return to macOS and report the result. An installed
+Ubuntu boot reached only through OpenCore does not prove that a broken OpenCore
+can be bypassed. Verify that Ubuntu or the live USB can boot directly via UEFI.
+
+IF AN EXPERIMENT FAILS LATER
+
+Do not reinstall an operating system or format any partition. Boot Ubuntu
+directly or use the Ubuntu live USB. Keep the failed EFI as evidence. The backup
+contains EFI/OC/config.plist and the original OpenCore files. Recovery normally
+requires undoing only the particular experimental change, not replacing the
+Microsoft or Ubuntu boot directories. Get a reviewed restoration command for the
+identified partition; this kit deliberately contains no automatic restore action.

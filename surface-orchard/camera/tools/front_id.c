@@ -1,0 +1,43 @@
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#ifdef ORCHARD_FIXED_FRAME
+#define TRIAL_CLASS "OrchardFrontFrame"
+#define TRIAL_ACTION "TestFrontFrame"
+#define TRIAL_SUCCESS "complete nonuniform test-mode frame"
+#else
+#define TRIAL_CLASS "OrchardFrontID"
+#define TRIAL_ACTION "ReadFrontID"
+#define TRIAL_SUCCESS "OV5693 ID 0x5690"
+#endif
+
+int main(int argc, char **argv)
+{
+    int probe = argc == 2 && !strcmp(argv[1], "--probe");
+    CFStringRef action=CFSTR(TRIAL_ACTION);
+#ifdef ORCHARD_FIXED_FRAME
+    if (argc==2 && !strcmp(argv[1],"--crop")) { probe=1; action=CFSTR("TestFrontCrop"); }
+#endif
+    if (argc != 1 && !probe) return 2;
+    io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching(TRIAL_CLASS));
+    if (!s) { puts(TRIAL_CLASS " not attached; sensor not powered."); return 77; }
+    int result = 0;
+    if (probe) {
+        if (geteuid()) { IOObjectRelease(s); puts("Test requires local administrator access."); return 1; }
+        kern_return_t rc = IORegistryEntrySetCFProperty(s,action,kCFBooleanTrue);
+        if (rc != KERN_SUCCESS) result = 1;
+    }
+    CFTypeRef state = IORegistryEntryCreateCFProperty(s,CFSTR("ProbeResult"),kCFAllocatorDefault,0);
+    char status[128];
+    if (state && CFGetTypeID(state)==CFStringGetTypeID() &&
+        CFStringGetCString((CFStringRef)state,status,sizeof(status),kCFStringEncodingUTF8)) {
+        puts(status);
+        if (probe && strcmp(status,TRIAL_SUCCESS)) result=1;
+    } else result=1;
+    if (state) CFRelease(state);
+    IOObjectRelease(s);
+    return result;
+}

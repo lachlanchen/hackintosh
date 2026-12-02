@@ -1,0 +1,495 @@
+import AppKit
+import IOKit
+import Security
+
+private let client = "/Library/Application Support/SurfaceOrchard/Radio/marvell_fwupload"
+
+struct Link {
+    var present = false
+    var active = false
+    var channel = 0
+    var interface = ""
+
+    static func read() -> Link {
+        var result = Link()
+        let dev = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("MarvellW8897Controller"))
+        guard dev != IO_OBJECT_NULL else { return result }
+        defer { IOObjectRelease(dev) }
+        func number(_ key: String) -> Int {
+            (IORegistryEntryCreateCFProperty(dev, key as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? NSNumber)?.intValue ?? 0
+        }
+        result.present = true
+        result.active = number("IOLinkStatus") & 2 != 0
+        result.channel = number("MarvellAssociatedChannel")
+        var iterator: io_iterator_t = 0
+        if IORegistryEntryGetChildIterator(dev, kIOServicePlane, &iterator) == KERN_SUCCESS {
+            defer { IOObjectRelease(iterator) }
+            while case let child = IOIteratorNext(iterator), child != 0 {
+                defer { IOObjectRelease(child) }
+                if IOObjectConformsTo(child, "IONetworkInterface") != 0 {
+                    result.interface = IORegistryEntryCreateCFProperty(child, "BSD Name" as CFString,
+                        kCFAllocatorDefault, 0)?.takeRetainedValue() as? String ?? ""
+                }
+            }
+        }
+        return result
+    }
+}
+
+struct Network {
+    let name: String
+    let protected: Bool
+
+    static func canJoinOpen(_ name: String, rows: [Network], saved: [String]) -> Bool {
+        let bytes = Data(name.utf8)
+        return !rows.contains { $0.protected && Data($0.name.utf8) == bytes } &&
+            !saved.contains { Data($0.utf8) == bytes }
+    }
+
+    static func savedNotListed(_ names: [String], nearby: [Network]) -> [String] {
+        let listed = Set(nearby.filter { $0.protected }.map { Data($0.name.utf8) })
+        return names.filter { !listed.contains(Data($0.utf8)) }
+    }
+
+    static func decode(_ data: Data) -> [Network]? {
+        let bytes = [UInt8](data)
+        guard bytes.count == 3266, bytes[0] == 1, bytes[1] <= 96 else { return nil }
+        var result = [Network]()
+        for i in 0..<Int(bytes[1]) {
+            let start = 2 + 34*i, length = Int(bytes[start]), flag = bytes[start+1]
+            guard (1...32).contains(length), flag <= 1 else { return nil }
+            let field = bytes[(start+2)..<(start+2+length)]
+            guard let name = String(bytes: field, encoding: .utf8),
+                  name.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+                  else { continue }
+            result.append(Network(name: name, protected: flag == 1))
+        }
+        return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}
+
+final class JoinPanel: NSObject, NSWindowDelegate {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 362, height: 228),
+                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    let name = NSTextField(frame: NSRect(x: 112,y: 180,width: 230,height: 24))
+    let mode = NSPopUpButton(frame: NSRect(x: 110,y: 142,width: 234,height: 28), pullsDown: false)
+    let secret = NSSecureTextField(frame: NSRect(x: 112,y: 104,width: 230,height: 24))
+    let remember = NSButton(checkboxWithTitle: "Remember this network", target: nil, action: nil)
+    let feedback = NSTextField(labelWithString: "")
+    var submit: ((String, String?, Bool) -> String?)?
+    override init() {
+        super.init()
+        window.title = "Join Wi-Fi"
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        window.level = .floating
+        window.delegate = self
+        let view = window.contentView!
+        mode.addItems(withTitles: ["WPA2 Personal", "Open (no password)"])
+        mode.target = self; mode.action = #selector(modeChanged)
+        let securityLabel = NSTextField(labelWithString: "Security")
+        securityLabel.frame = NSRect(x: 16,y: 147,width: 94,height: 19)
+        mode.setAccessibilityLabel("Security")
+        view.addSubview(securityLabel); view.addSubview(mode)
+        for (label, field) in [("Network name",name),("Password",secret)] {
+            let text = NSTextField(labelWithString: label)
+            text.frame = NSRect(x: 16,y: field.frame.minY+3,width: 94,height: 19)
+            field.setAccessibilityLabel(label)
+            view.addSubview(text); view.addSubview(field)
+        }
+        feedback.font = .systemFont(ofSize: 11)
+        remember.frame = NSRect(x: 112,y: 76,width: 230,height: 22)
+        view.addSubview(remember)
+        feedback.frame = NSRect(x: 16,y: 47,width: 330,height: 22)
+        view.addSubview(feedback)
+        for (label, action, x, key) in [("Cancel",#selector(cancel),176,"\u{1b}"),
+                                         ("Join",#selector(join),263,"\r")] {
+            let b = NSButton(title: label, target: self, action: action)
+            b.bezelStyle = .rounded; b.keyEquivalent = key
+            b.frame = NSRect(x: x,y: 10,width: 82,height: 32)
+            view.addSubview(b)
+        }
+        name.nextKeyView = secret
+    }
+    @objc func modeChanged() {
+        let secured = mode.indexOfSelectedItem == 0
+        secret.stringValue = ""; secret.isEnabled = secured
+        remember.isEnabled = secured; remember.state = secured ? .on : .off
+        feedback.stringValue = ""
+    }
+    func show(_ network: String?) {
+        if !window.isVisible || network != nil || !name.isEditable {
+            name.stringValue = network ?? ""; secret.stringValue = ""; feedback.stringValue = ""
+            mode.selectItem(at: 0); modeChanged()
+        }
+        name.isEditable = network == nil
+        mode.isEnabled = network == nil
+        window.center()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil); window.orderFrontRegardless()
+        window.makeFirstResponder(name.stringValue.isEmpty ? name : secret)
+    }
+    @objc func cancel() { window.close() }
+    func windowWillClose(_ notification: Notification) { secret.stringValue = "" }
+    @objc func join() {
+        let n = name.stringValue, p = secret.stringValue
+        let secured = mode.indexOfSelectedItem == 0
+        guard (1...32).contains(n.utf8.count), (!secured || (8...63).contains(p.utf8.count)),
+              ![n,p].contains(where: { $0.utf8.contains(0) || $0.contains("\n") || $0.contains("\r") })
+              else { feedback.stringValue = secured ? "Name: 1-32 bytes. Password: 8-63 bytes." : "Name: 1-32 bytes."; return }
+        if let error = submit?(n,secured ? p : nil,remember.state == .on) { feedback.stringValue = error; return }
+        window.close()
+    }
+}
+
+final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var item: NSStatusItem!
+    private let menu = NSMenu(), panel = JoinPanel()
+    private let pods = AirPods()
+    private var scanning = false, joining = false, note = "", networks = [Network]()
+    private var lastScan = Date.distantPast
+    private var lastSnapshot = Date.distantPast
+    private let keychain = WiFiKeychain()
+    private var saved = [String]()
+    private var pending: (name: String, pass: Data?, remove: Bool)?
+    private var timer: Timer?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.title = " Orchard"
+        item.button?.imagePosition = .imageLeading
+        menu.delegate = self; menu.autoenablesItems = false
+        rebuild(); item.menu = menu
+        pods.notify = { [weak self] text in self?.note = text; self?.rebuild() }
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(woke), name: NSWorkspace.didWakeNotification, object: nil)
+        center.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.willSleepNotification, object: nil)
+        let testingChoice = CommandLine.arguments.contains("--test-choice")
+        let testingSaved = CommandLine.arguments.contains("--test-saved-menu")
+        if !CommandLine.arguments.contains("--test-ui") && !testingChoice && !testingSaved { pods.schedule(12) }
+        panel.submit = { [weak self] n,p,remember in
+            guard let self = self, Link.read().present else { return "Marvell driver unavailable." }
+            guard !self.joining else { return "A join is in progress." }
+            guard !self.scanning else { return "Scan in progress. Try Join in a moment." }
+            guard !Link.read().active else { return "Marvell already has an active connection." }
+            if let p = p { self.connect(n,Data(p.utf8),remember: remember) }
+            else {
+                guard let names = self.keychain.namesIfAvailable() else { return "Cannot check saved networks. Unlock your login Keychain." }
+                guard Network.canJoinOpen(n,rows: self.networks,saved: names) else {
+                    return "This name is also protected. Select WPA2 Personal."
+                }
+                self.connect(n,nil,remember: nil)
+            }
+            return nil
+        }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(showJoin),
+            name: .init("art.lazying.surface-orchard.show-join"), object: nil)
+        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.icon(Link.read()) }
+        timer?.tolerance = 5
+        if testingSaved {
+            saved = ["Remembered", "Visible", "Open collision"]
+            networks = [Network(name: "Visible", protected: true), Network(name: "Open collision", protected: false)]
+            rebuild()
+            let known = menu.items.filter { $0.action == #selector(joinSaved(_:)) }.map { $0.title }
+            let open = menu.items.first { ($0.representedObject as? Network)?.protected == false }
+            precondition(known == ["Remembered", "Open collision"] && open?.isEnabled == false)
+            precondition(menu.items.first { $0.title == "Forget a Network" }?.submenu?.numberOfItems == 3)
+            print("PASS: saved WPA2 joins, no duplicate secured rows, scoped forget, no open downgrade")
+            exit(0)
+        }
+        if testingChoice {
+            networks = [Network(name: "Orchard test network", protected: true)]
+            rebuild()
+            guard let index = menu.items.firstIndex(where: { $0.action == #selector(choose(_:)) })
+                else { exit(1) }
+            menu.performActionForItem(at: index)
+            verifyPanel("selected SSID opens secure password input") {
+                self.panel.window.isVisible && self.panel.name.stringValue == "Orchard test network"
+                    && !self.panel.name.isEditable && self.panel.secret.currentEditor() != nil
+                    && self.panel.secret.stringValue.isEmpty
+            }
+        }
+        if CommandLine.arguments.contains("--test-ui") {
+            guard let row = menu.items.firstIndex(where: { $0.action == #selector(showJoin) }) else { exit(1) }
+            menu.performActionForItem(at: row)
+            verifyPanel("visible join form with focused SSID and secure password field") {
+                self.panel.window.isVisible && self.panel.name.currentEditor() != nil &&
+                    !self.panel.secret.isHidden && self.panel.secret.frame.width >= 200
+            }
+        }
+    }
+    private func verifyPanel(_ description: String, ready: @escaping () -> Bool) {
+        let deadline = DispatchTime.now() + .seconds(5)
+        func check() {
+            let passed = ready()
+            if !passed && DispatchTime.now() < deadline {
+                DispatchQueue.main.asyncAfter(deadline: .now()+0.1) { check() }
+                return
+            }
+            panel.cancel()
+            print((passed ? "PASS: " : "FAIL: ") + description)
+            exit(passed ? 0 : 1)
+        }
+        DispatchQueue.main.async { check() }
+    }
+    private func icon(_ link: Link) {
+        let label = "Orchard Wi-Fi: " + (link.active ? "Connected" : "Not connected")
+        let image = NSImage(systemSymbolName: link.active ? "wifi" : "wifi.slash", accessibilityDescription: label)
+        image?.isTemplate = true; item.button?.image = image; item.button?.toolTip = label
+    }
+    func menuNeedsUpdate(_ sender: NSMenu) { rebuild() }
+    func menuWillOpen(_ sender: NSMenu) {
+        let link = Link.read()
+        saved = keychain.names()
+        rebuild()
+        if link.present && (link.active || !saved.isEmpty) && !joining && !scanning && Date().timeIntervalSince(lastSnapshot) > 30 {
+            lastSnapshot = Date()
+            run([], reader: true) { code, data in
+                if !self.scanning && !self.joining && code == 0, let rows = Network.decode(data) {
+                    self.networks = rows; self.rebuild()
+                }
+            }
+        }
+        // A radio scan occupies the join client. Keep saved joins immediately available.
+        if link.present && !link.active && saved.isEmpty && !joining && !scanning && Date().timeIntervalSince(lastScan) > 60 {
+            DispatchQueue.main.async { self.scan() }
+        }
+    }
+    private func rebuild() {
+        let link = Link.read()
+        icon(link); menu.removeAllItems()
+        @discardableResult func row(_ title: String, _ action: Selector? = nil, _ enabled: Bool = true) -> NSMenuItem {
+            let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            entry.target = self; entry.isEnabled = action != nil && enabled
+            return entry
+        }
+        row(link.active ? "Connected: \(link.interface), channel \(link.channel)" :
+            (link.present ? "Marvell Wi-Fi: not connected" : "Marvell driver unavailable"))
+        if !note.isEmpty { row(note) }
+        menu.addItem(.separator())
+        for network in networks {
+            let available = network.protected || Network.canJoinOpen(network.name, rows: networks, saved: saved)
+            let entry = row(network.name, #selector(choose(_:)), link.present && !link.active && available && !joining && !scanning)
+            entry.representedObject = network
+            entry.image = NSImage(systemSymbolName: network.protected ? "lock" : "wifi", accessibilityDescription: nil)
+            entry.toolTip = network.protected ? "Join with a WPA2-Personal password" :
+                (available ? "Join open network without a password" : "This name is also protected")
+        }
+        let known = Network.savedNotListed(saved, nearby: networks)
+        if !known.isEmpty {
+            row("Saved WPA2 Networks")
+            for name in known {
+                let entry = row(name, #selector(joinSaved(_:)), link.present && !link.active && !joining && !scanning)
+                entry.representedObject = name
+                entry.image = NSImage(systemSymbolName: "lock", accessibilityDescription: nil)
+                entry.toolTip = "Join with the password in your login Keychain"
+            }
+        }
+        row("Join Other Network...",#selector(showJoin),!joining)
+        row("Scan Nearby",#selector(scan),link.present && !scanning && !joining)
+        if !saved.isEmpty {
+            let parent = row("Forget a Network")
+            parent.isEnabled = !joining
+            let sub = NSMenu()
+            for name in saved {
+                let choice = sub.addItem(withTitle: name, action: #selector(forgetNetwork(_:)), keyEquivalent: "")
+                choice.target = self; choice.representedObject = name
+            }
+            parent.submenu = sub
+        }
+        menu.addItem(.separator())
+        row("Bluetooth Settings...",#selector(bluetooth))
+        if pods.enabled {
+            row("Reconnect Selected AirPods",#selector(reconnect))
+            row("Turn Off AirPods Reconnect",#selector(forget))
+        } else { row("Remember Connected AirPods for Login and Wake",#selector(remember)) }
+    }
+    @objc func remember() { pods.remember() }
+    @objc func forget() { pods.forget() }
+    @objc func reconnect() { pods.connect(manual: true) }
+    @objc func woke() { pods.schedule(8) }
+    @objc func sleeping() { pods.cancelTimer() }
+    @objc func bluetooth() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!)
+    }
+    @objc func choose(_ sender: NSMenuItem) {
+        guard let network = sender.representedObject as? Network else { return }
+        let ssid = network.name
+        DispatchQueue.main.async {
+            if !network.protected {
+                guard let names = self.keychain.namesIfAvailable(), Network.canJoinOpen(ssid,rows: self.networks,saved: names) else {
+                    self.note = "Open join unavailable; check protected or saved networks"; self.rebuild(); return
+                }
+                guard !Link.read().active else { self.note = "Marvell already has an active connection"; self.rebuild(); return }
+                self.connect(ssid,nil,remember: nil)
+            } else if self.saved.contains(where: { Data($0.utf8) == Data(ssid.utf8) }) {
+                self.joinRemembered(ssid)
+            } else { self.panel.show(ssid) }
+        }
+    }
+    @objc func joinSaved(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        DispatchQueue.main.async { self.joinRemembered(name) }
+    }
+    private func joinRemembered(_ name: String) {
+        let link = Link.read()
+        guard link.present && !link.active && !joining && !scanning else { return }
+        if let pass = keychain.password(name) { connect(name,pass,remember: nil) }
+        else { panel.show(name) } // Always WPA2; never reinterpret a missing secret as an open join.
+    }
+    @objc func forgetNetwork(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String, !joining else { return }
+        note = keychain.forget(name) == errSecSuccess ? "Network forgotten" : "Could not remove password from Keychain"
+        saved = keychain.names(); rebuild()
+    }
+    @objc func showJoin() { DispatchQueue.main.async { self.panel.show(nil) } }
+
+    // Only fixed root-installed clients are invoked. Passwords travel on stdin.
+    private func run(_ args: [String], reader: Bool = false, input: Data? = nil,
+                     done: @escaping (Int32,Data) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let p = Process(), out = Pipe(), stdin = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+            p.arguments = ["-n",reader ? "/Library/Application Support/SurfaceOrchard/Radio/orchard_scan_reader" : client] + args
+            p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = stdin
+            var status: Int32 = -1, data = Data()
+            do {
+                try p.run()
+                if let bytes = input { try? stdin.fileHandleForWriting.write(contentsOf: bytes) }
+                try? stdin.fileHandleForWriting.close()
+                data = out.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit(); status = p.terminationStatus
+            } catch { try? stdin.fileHandleForWriting.close() }
+            let result = (status,data)
+            DispatchQueue.main.async { done(result.0,result.1) }
+        }
+    }
+    private func value(_ key: String, _ data: Data) -> Int? {
+        let prefix = key+"="
+        return String(decoding: data, as: UTF8.self).split(whereSeparator: { $0.isWhitespace })
+            .first(where: { $0.hasPrefix(prefix) }).flatMap { Int($0.dropFirst(prefix.count)) }
+    }
+    @objc func scan() {
+        guard !scanning && !joining else { return }
+        lastScan = Date(); scanning = true; note = "Scanning nearby..."; rebuild()
+        run(["--scan"]) { code,_ in
+            if code == 0 { self.pollScan(12) } else { self.scanned("Scan unavailable; check radio and admin access") }
+        }
+    }
+    private func scanned(_ text: String) { scanning = false; note = text; rebuild() }
+    private func pollScan(_ left: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now()+1) {
+            self.run(["--scan-status"]) { code,data in
+                if code == 0 && self.value("resultPhase",data) == 2 && self.value("mlanStatus",data) == 0,
+                   let count = self.value("bssCount",data) {
+                    self.run([],reader: true) { status,payload in
+                        if status == 0, let names = Network.decode(payload) {
+                            self.networks = names
+                            self.scanned(names.isEmpty ? "No named networks found" : "Nearby networks")
+                        } else if status == 3 {
+                            self.scanned("\(count) access points; this driver does not return names")
+                        } else { self.scanned("\(count) access points; network list unavailable") }
+                    }
+                } else if code == 0 && left > 1 { self.pollScan(left-1) }
+                else { self.scanned("No completed scan") }
+            }
+        }
+    }
+    private func connect(_ name: String, _ pass: Data?, remember: Bool?) {
+        guard !joining && !scanning else { return }
+        pending = (name, remember == true ? pass : nil, remember == false)
+        joining = true; note = "Joining..."; rebuild()
+        let request = JoinRequest(name, pass)
+        let open = pass == nil
+        run(request.arguments,input: request.input) { code,_ in
+            if code == 0 { self.pollJoin(50,openNetwork: open) }
+            else { self.joined("Join rejected; check driver and admin access") }
+        }
+    }
+    private func joined(_ text: String) { pending = nil; joining = false; note = text; rebuild() }
+    private func pollJoin(_ left: Int, openNetwork: Bool) {
+        DispatchQueue.main.asyncAfter(deadline: .now()+1) {
+            self.run(["--connect-status"]) { code,data in
+                if code == 0 && self.value("associated",data) == 1 && self.value("connectPhase",data) == 11 {
+                    var message = "Wi-Fi associated"
+                    if let item = self.pending {
+                        let status: OSStatus
+                        if let pass = item.pass { status = self.keychain.save(item.name, pass) }
+                        else if item.remove { status = self.keychain.forget(item.name) }
+                        else { status = errSecSuccess }
+                        if status != errSecSuccess { message = "Wi-Fi associated; Keychain update failed" }
+                    }
+                    self.saved = self.keychain.names()
+                    self.joined(message)
+                } else if code != 0 || self.value("connectPhase",data) == 12 || left <= 1 {
+                    self.joined(openNetwork ? "Open network did not accept the connection" : "Join did not complete; check password and WPA2-Personal mode")
+                } else { self.pollJoin(left-1,openNetwork: openNetwork) }
+            }
+        }
+    }
+}
+
+struct JoinRequest {
+    let arguments: [String]
+    let input: Data?
+    init(_ name: String, _ password: Data?) {
+        arguments = [password == nil ? "--connect-open" : "--connect", name]
+        input = password.map { $0 + Data([10]) }
+    }
+}
+
+if CommandLine.arguments.contains("--test-open") {
+    let open = Network(name: "sample", protected: false), secure = Network(name: "sample", protected: true)
+    precondition(Network.canJoinOpen(open.name, rows: [open], saved: []))
+    precondition(!Network.canJoinOpen(open.name, rows: [open,secure], saved: []))
+    precondition(!Network.canJoinOpen(open.name, rows: [open], saved: [secure.name]))
+    let request = JoinRequest(open.name,nil), secured = JoinRequest(secure.name,Data("test-only".utf8))
+    precondition(request.arguments == ["--connect-open","sample"] && request.input == nil)
+    precondition(secured.arguments == ["--connect","sample"] && secured.input == Data("test-only\n".utf8))
+    print("PASS: explicit open join, no password input, no protected-to-open fallback")
+    exit(0)
+}
+
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--remember-stdin" {
+    var data = FileHandle.standardInput.readData(ofLength: 65)
+    guard data.last == 10 else { exit(2) }
+    data.removeLast()
+    let store = WiFiKeychain(), name = CommandLine.arguments[2]
+    guard store.save(name,data) == errSecSuccess, store.password(name) == data else { exit(1) }
+    print("Saved in login Keychain and verified; no join requested.")
+    exit(0)
+}
+if CommandLine.arguments.contains("--test-keychain") {
+    let store = WiFiKeychain("art.lazying.surface-orchard.test." + UUID().uuidString)
+    let name = "unit-test", a = Data("test-one".utf8), b = Data("test-two".utf8)
+    precondition(store.save(name,a) == errSecSuccess && store.password(name) == a)
+    precondition(store.save(name,b) == errSecSuccess && store.password(name) == b && store.names() == [name])
+    precondition(store.forget(name) == errSecSuccess && store.password(name) == nil && store.names().isEmpty)
+    print("PASS: scoped login Keychain add, update, retrieve, forget")
+    exit(0)
+}
+if CommandLine.arguments.contains("--test-decoder") {
+    var sample = Data(repeating: 0, count: 3266)
+    sample[0] = 1; sample[1] = 2; sample[2] = 3; sample[3] = 1
+    sample.replaceSubrange(4..<7, with: "Lab".utf8)
+    sample[36] = 1; sample[37] = 0; sample[38] = 10
+    let rows = Network.decode(sample)
+    precondition(rows?.count == 1 && rows?.first?.name == "Lab" && rows?.first?.protected == true)
+    sample[2] = 33; precondition(Network.decode(sample) == nil)
+    sample[1] = 97; precondition(Network.decode(sample) == nil)
+    precondition(Network.decode(Data()) == nil)
+    print("PASS: network list boundaries, decoding and non-displayable SSIDs")
+    exit(0)
+}
+if CommandLine.arguments.contains("--show-join") {
+    DistributedNotificationCenter.default().postNotificationName(.init("art.lazying.surface-orchard.show-join"),
+        object: nil, userInfo: nil, deliverImmediately: true)
+    exit(0)
+}
+signal(SIGPIPE,SIG_IGN)
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let delegate = Menu()
+app.delegate = delegate
+app.run()

@@ -1,0 +1,52 @@
+--- a/IPTSDaemon/daemon/touch.cpp
++++ b/IPTSDaemon/daemon/touch.cpp
+@@ -51,6 +51,14 @@
+ {
+ 	TouchDevice &touch = *ctx.devices.touch;
+ 
++    // Emit a release rather than interpreting an incomplete or flat frame.
++    if (!data.dim.width || !data.dim.height || data.dim.z_max <= data.dim.z_min ||
++        data.data.size() != size_t(data.dim.width) * data.dim.height) {
++        report.report_id = IPTS_TOUCH_REPORT_ID;
++        report.report.touch.contact_num = 0;
++        return true;
++    }
++
+ 	// Make sure that all buffers have the correct size
+ 	touch.finder.resize(index2_t {data.dim.width, data.dim.height});
+ 
+@@ -83,6 +91,8 @@
+         // Lift contacts that are blocked by a rejection cone
+         if (ctx.config.touch_check_cone && check_cone(ctx, contact))
+             continue;
++        if (size_t(contact_cnt) == std::size(report.report.touch.fingers))
++            break;
+         IPTSFingerReport &finger = report.report.touch.fingers[contact_cnt];
+         finger.touch = contact.instability < ctx.config.touch_instability_tolerance;
+         finger.contact_id = contact.index;
+--- a/IPTSDaemon/daemon/main.cpp
++++ b/IPTSDaemon/daemon/main.cpp
+@@ -85,5 +85,6 @@
+         spdlog::warn("Stylus is disabled!");
+     
++    bool reported_contact = false;
+     if (!config.touch_disable)
+         parser.on_heatmap = [&](const auto &data) {
+             device.process_end();
+@@ -95,8 +96,15 @@
+             
+             IPTSHIDReport report;
+             memset(&report, 0, sizeof(IPTSHIDReport));
+-            if (iptsd_touch_input(ctx, data, report))
++            if (iptsd_touch_input(ctx, data, report)) {
+                 device.send_hid_report(report);
++                for (unsigned i = 0; !reported_contact && i < report.report.touch.contact_num; ++i) {
++                    if (report.report.touch.fingers[i].touch) {
++                        reported_contact = true;
++                        spdlog::info("First physical finger report accepted by HID");
++                    }
++                }
++            }
+             };
+     else
+         spdlog::warn("Touchscreen is disabled!");

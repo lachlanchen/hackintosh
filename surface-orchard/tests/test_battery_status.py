@@ -1,0 +1,38 @@
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from battery_status import linux_report, mac_report
+
+
+class BatteryTests(unittest.TestCase):
+    def test_mac_scope_and_redaction(self):
+        raw = dict(AppleRawCurrentCapacity=649, AppleRawMaxCapacity=649, DesignCapacity=3064,
+                   CycleCount=251, BatteryInstalled=True, Serial="private")
+        result = mac_report([raw], [{"BatteryCount": 1}])
+        self.assertEqual(result["visible_packs"][0]["reported_full_to_design_pct"], 21.2)
+        self.assertEqual(result["visible_packs"][0]["reported_charge_pct"], 100)
+        self.assertIsNone(result["whole_device_health_pct"])
+        self.assertNotIn("private", str(result))
+        for value in (0, 0xffff, None, True):
+            result = mac_report([raw | {"AppleRawMaxCapacity": value}], [])
+            self.assertIsNone(result["visible_packs"][0]["reported_charge_pct"])
+
+    def test_linux_energy_weighting_and_missing_pack(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            def create(label, props):
+                p = root / label
+                p.mkdir()
+                for key, val in dict(type="Battery", present="1", **props).items():
+                    (p / key).write_text(str(val))
+            create("BAT1", dict(energy_now=0, energy_full=1000000, energy_full_design=2000000))
+            self.assertIsNone(linux_report(root)["whole_device_charge_pct"])
+            create("BAT2", dict(charge_now=500000, charge_full=500000, charge_full_design=500000,
+                                  voltage_min_design=6000000))
+            r = linux_report(root)
+            self.assertEqual((r["whole_device_charge_pct"], r["whole_device_health_pct"]), (75,80))
+            (root / "BAT2/voltage_min_design").unlink()
+            self.assertIsNone(linux_report(root)["whole_device_health_pct"])
