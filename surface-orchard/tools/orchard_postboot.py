@@ -95,12 +95,32 @@ def camera_trial():
     return result
 
 
+def front_scene(nodes, loaded):
+    if not nodes and not loaded:
+        return None
+    if len(nodes) != 1 or not loaded:
+        return "driver or trial marker missing or ambiguous"
+    pci, = nodes
+    if (pci.get("IOObjectClass") != "IOPCIDevice" or pci.get("pcidebug") != "0:20:3" or
+            pci.get("orchard,front-scene-trial") != b"\1" or
+            any(pci.get(k) != v.to_bytes(4,"little") for k,v in (("vendor-id",0x8086),("device-id",0x9d32)))):
+        return "unconfirmed CIO2 identity"
+    children = [c for c in pci.get("IORegistryEntryChildren",[]) if c.get("IOObjectClass") == "OrchardFrontVideo"]
+    if (len(children) != 1 or children[0].get("CFBundleIdentifier") != "art.lazying.driver.OrchardFrontVideo"
+            or type(children[0].get("FrontSceneABI")) is not int or children[0]["FrontSceneABI"] != 1):
+        return "scene service not confirmed"
+    return "attached; capture not tested"
+
+
 def report(only_trial=False):
     loaded = run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
     radio = re.search(r"\bbrainworks\.driver\.MarvellW8897\s+\([^)]*\)\s+([0-9A-Fa-f-]{36})", loaded)
     uuid = radio[1].upper() if radio else ""
     identity = registry("-c", "OrchardGP106Identity", 1)
     camera = camera_trial()
+    scene = front_scene(registry("-k","orchard,front-scene-trial",2),
+                        bool(re.search(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\(",loaded)))
+    if scene is not None: camera["front_scene"] = scene
     if (only_trial and uuid != SCAN_UUID and not identity and not camera and
             not any("art.lazying.driver.OrchardGP106"+name in loaded for name in ("Identity","Aperture"))):
         return None

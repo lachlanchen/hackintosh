@@ -403,3 +403,45 @@ open the **/Applications** viewer and use **Preview** on Surface Front Camera.
 Camera permission, first physical scene frame, LED during preview, and shutdown
 on Stop remain hardware tests. Remove the Kingston and start normally to leave
 the trial. Rear and IR are not implemented by this driver.
+
+### Preparing an ordinary restart
+
+On the running diagnostic boot macOS reported the system extension **activated
+and enabled**. The release process was running as the camera-service user; its
+dynamic code signature was valid, hardened and not debugged. Launch Services
+resolved the viewer to `/Applications/Orchard Camera.app`. These are runtime
+checks on the extension, not an image: AVFoundation still listed zero cameras.
+
+`tools/normal_front.py prepare ESP KINGSTON INSTALLED_UBUNTU` expects the
+previously identified internal EFI **mounted read-only** and two distinct
+verified recovery mounts. It rebuilds the team-bound driver, compares the USB
+trial against it, checks the enabled notarized extension and the existing
+normal configuration, and prepares an independent copy of the normal loader.
+On this machine 1,042 recovery files and the **382-file** normal-rescue profile
+passed readback. Replacing the proposed config with the backup on a disposable
+copy reproduced the exact original hash. This is not a firmware boot test of
+the new rescue shortcut. The existing Ubuntu and camera-trial entries remain.
+
+- **No internal change in prepare mode.** Without a separate install, an ordinary
+  internal restart still selects the original config. `/front-scene.cfg` remains
+  available on the Kingston as an opt-in first hardware test.
+- **Normal installation:** after accepting the first-boot risk, use the same
+  tool and paths with `install` instead of `prepare` and a writable mount
+  of the same internal ESP. It checks the rescue again, verifies the new
+  kext before referencing it, then atomically replaces only the normal config.
+  The sole configuration differences are one CIO2 marker and the front camera
+  entry bounded to Darwin 24.6.0. The five-second picker, Intel display, GPU
+  power policy, radios, touch input and other OS entries keep their existing
+  settings. No firmware boot-order variable, kernel collection or default OS
+  is changed. Neither mode restarts the machine. Requalify after macOS updates.
+- **After installation:** an ordinary boot **through the internal OpenCore**
+  should attach the driver without the USB menu. The login observer records
+  the exact marked PCI device and scene ABI without opening the camera.
+  Only a physical preview and LED/Stop test establishes working capture.
+- **Recovery if installed internally:** removing the Kingston no longer undoes
+  an internal change. Boot the Kingston with Volume Down + Power. In its GRUB
+  console use `configfile /normal.cfg` for the independent pre-camera normal
+  macOS loader. For permanent rollback choose **Try Ubuntu** on the Kingston
+  and run `sudo python3 /cdrom/SB2/undo_front.py`. It checks the recorded
+  partition and loader hashes and restores only the camera config, preserving
+  the normal radio. It refuses to overwrite unrelated changes.

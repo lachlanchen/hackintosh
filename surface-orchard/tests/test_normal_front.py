@@ -1,0 +1,111 @@
+from copy import deepcopy
+from contextlib import ExitStack
+from hashlib import sha256
+import json
+from pathlib import Path
+import plistlib
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
+import orchard_postboot as observer
+import normal_front as normal
+import undo_front as undo
+
+
+class NormalFrontTests(unittest.TestCase):
+    def test_only_camera_added_and_unknown_config_rejected(self):
+        cfg = {"Kernel":{"Add":[{"BundlePath":"normal-radio"}]}, "DeviceProperties":{"Add":{"display":1}},
+               "Misc":{"Boot":{"Timeout":5}}, "ACPI":{"Add":["normal-display"]}, "NVRAM":{"Add":{"keep":True}}}
+        before = plistlib.dumps(cfg,sort_keys=False)
+        with patch.object(undo,"NORMAL",sha256(before).hexdigest()):
+            after = undo.candidate(before)
+            result = plistlib.loads(after)
+            driver = result["Kernel"]["Add"].pop()
+            self.assertEqual((driver["BundlePath"],driver["MinKernel"],driver["MaxKernel"]),
+                             (undo.BUNDLE,"24.6.0","24.6.0"))
+            self.assertEqual(result["DeviceProperties"]["Add"].pop(undo.CIO2),{"orchard,front-scene-trial":b"\1"})
+            self.assertEqual(result,cfg)
+            with self.assertRaises(ValueError): undo.candidate(after)
+            with tempfile.TemporaryDirectory() as d:
+                root=Path(d); rescue=root/"rescue"; rescue.mkdir()
+                (rescue/"config.plist").write_bytes(before)
+                loaders={}
+                for n in ("EFI/OC/OpenCore.efi","EFI/BOOT/bootx64.efi"):
+                    f=root/n; f.parent.mkdir(parents=True); f.write_bytes(n.encode())
+                    loaders[n]=sha256(n.encode()).hexdigest()
+                pin={"after":undo.NORMAL,"loaders":loaders}
+                f=root/"EFI/OC/config.plist"
+                self.assertEqual(undo.state(root,rescue,pin),"missing")
+                for data,status in ((before,"normal"),(after,"camera")):
+                    f.write_bytes(data);self.assertEqual(undo.state(root,rescue,pin),status)
+                f.write_bytes(b"independent update")
+                with self.assertRaises(ValueError): undo.state(root,rescue,pin)
+                f.write_bytes(after); (root/"EFI/OC/OpenCore.efi").write_bytes(b"changed")
+                with self.assertRaises(ValueError): undo.state(root,rescue,pin)
+
+    def test_observer_distinguishes_attachment_from_capture(self):
+        pci={"IOObjectClass":"IOPCIDevice","pcidebug":"0:20:3","orchard,front-scene-trial":b"\1",
+             "vendor-id":(0x8086).to_bytes(4,"little"),"device-id":(0x9d32).to_bytes(4,"little"),
+             "IORegistryEntryChildren":[{"IOObjectClass":"OrchardFrontVideo","FrontSceneABI":1,
+                "CFBundleIdentifier":"art.lazying.driver.OrchardFrontVideo"}]}
+        self.assertIsNone(observer.front_scene([],False))
+        attached = "attached; capture not tested"
+        self.assertEqual(observer.front_scene([pci],True),attached)
+        for inp,loaded in (([],True),([pci],False),([pci,pci],True),([pci|{"pcidebug":"0:20:0"}],True),
+                           ([pci|{"IORegistryEntryChildren":[]}],True)):
+            self.assertNotEqual(observer.front_scene(inp,loaded),attached)
+        invalid=deepcopy(pci);invalid["IORegistryEntryChildren"][0]["FrontSceneABI"]=True
+        self.assertNotEqual(observer.front_scene([invalid],True),attached)
+
+    def test_prepare_install_and_refuse_damaged_rescue(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as st:
+            root=Path(tmp); esp=root/"disk"; usb=root/"usb"; kit=usb/"SB2"; installed=root/"ubuntu"
+            pinpath=root/"private/normal-radio-verified/normal-radio-bounded.plist"
+            pinpath.parent.mkdir(parents=True); installed.mkdir()
+            orig=plistlib.dumps({"Kernel":{"Add":[]},"DeviceProperties":{"Add":{}},
+                                 "Misc":{"Boot":{"Timeout":5}}},sort_keys=False)
+            pinpath.write_bytes(orig)
+            h=sha256(orig).hexdigest()
+            st.enter_context(patch.object(undo,"NORMAL",h)); st.enter_context(patch.object(normal,"NORMAL",h))
+            st.enter_context(patch.object(normal,"ROOT",root))
+            scene=SimpleNamespace(slug="front-scene",shortcut=b"boot-test",profile=kit/"front-scene")
+            st.enter_context(patch.object(normal,"SCENE",scene))
+            oc=esp/"EFI/OC"; (oc/"Kexts").mkdir(parents=True)
+            (esp/"EFI/BOOT").mkdir()
+            loaders={}
+            for n in ("EFI/OC/OpenCore.efi","EFI/BOOT/bootx64.efi"):
+                (esp/n).write_bytes(n.encode());loaders[n]=sha256(n.encode()).hexdigest()
+            cfg=oc/"config.plist";cfg.write_bytes(orig)
+            bundle=scene.profile/"Kexts"/undo.BUNDLE;bundle.mkdir(parents=True)
+            (bundle/"file").write_bytes(b"tested")
+            (scene.profile/"OpenCore.efi").write_bytes((oc/"OpenCore.efi").read_bytes())
+            (scene.profile/"config.plist").write_bytes(undo.candidate(orig))
+            (usb/"front-scene.cfg").write_bytes(scene.shortcut)
+            pin={"partuuid":"part","loaders":loaders,"after":h}
+            (kit/"radio-rollback.json").write_text(json.dumps(pin))
+            dev={"Content":"EFI","DiskUUID":"part","WritableVolume":False}
+            for name,value in (("disk",dev),("mounted",dev),("verify_inputs",({}, {}, None, None)),
+                               ("verify","TEAM"),("verify_release",None),
+                               ("stage_scene",normal.inventory(scene.profile)),
+                               ("validate_pair",{"no_additional_validation_errors":True})):
+                st.enter_context(patch.object(normal,name,return_value=value))
+            st.enter_context(patch.object(normal.subprocess,"check_output",side_effect=lambda args,**kw:
+                "24G720" if args[0]=="sw_vers" else "* * TEAM "+normal.IDENTIFIER+" (1/1) Camera [activated enabled]"))
+            st.enter_context(patch.object(normal.subprocess,"run"))
+            normal.run(esp,usb,installed,False)
+            self.assertEqual(cfg.read_bytes(),orig)
+            self.assertFalse((oc/"Kexts"/undo.BUNDLE).exists())
+            dev["WritableVolume"]=True
+            shortcut=usb/"normal.cfg";shortcut.write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError,"Rescue readback"): normal.run(esp,usb,installed,True)
+            self.assertEqual(cfg.read_bytes(),orig)
+            self.assertFalse((oc/"Kexts"/undo.BUNDLE).exists())
+            shortcut.write_bytes(normal.RESCUE_ENTRY)
+            normal.run(esp,usb,installed,True)
+            self.assertEqual(cfg.read_bytes(),undo.candidate(orig))
+            self.assertEqual((oc/"Kexts"/undo.BUNDLE/"file").read_bytes(),b"tested")
+            self.assertEqual(undo.state(esp,kit/"normal-rescue",pin),"camera")
