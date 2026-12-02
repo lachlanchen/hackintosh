@@ -1,0 +1,8 @@
+#pragma once
+#import "FrontInput.h"
+#import <CoreMediaIO/CMIOExtensionProvider.h>
+
+@interface OrchardFrontProvider : NSObject <CMIOExtensionProviderSource>
+- (instancetype)initWithInput:(id<OCFrameInput>)input queue:(dispatch_queue_t)queue;
+@property(nonatomic,readonly) CMIOExtensionProvider *provider;
+@end

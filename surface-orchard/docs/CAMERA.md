@@ -10,9 +10,9 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
 | Orchard Camera viewer | installed; identifies all three firmware-described sensors, zero AVFoundation video sources on normal boot |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
-| CSI-2 frames received by CIO2 DMA | first receiver trial ran twice; slot 0 returned zero bytes both times, no usable frame |
+| CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | ISP host-tested only |
-| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | not started |
+| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | provider builds and passes offline stream tests; no scene-frame kernel service or activated extension; zero AVFoundation video sources on the tested boot |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 
@@ -44,7 +44,7 @@ camera/core/*.c           user-space capture: GPIO power sequence, sensor setup,
                           OV5693 init (Linux ov5693 tables), CIO2 FBPT/LOP DMA (Linux ipu3-cio2),
                           software ISP (IPU3 RAW10 unpack, demosaic, AWB, AE, CCM, sRGB)
 Orchard Camera.app        native preview for video devices already published to AVFoundation
-(next) camera daemon + CoreMediaIO camera extension so every app sees "Surface Front Camera"
+camera/cmio               uninstalled Core Media I/O provider for a protected front scene source
 ```
 
 Do not use v1 to poll the live I2C controller: BigSurface already owns it.
@@ -58,7 +58,8 @@ tests do not establish that the real CIO2 received a frame.
 bash scripts/build_camera.sh all       # development capture kext and clients, no install
 bash scripts/build_camera.sh sensor-id # dedicated front-ID kext
 bash scripts/build_camera.sh viewer    # native app
-bash scripts/build_camera.sh test      # CCI and CIO2 ring tests, no hardware access
+bash scripts/build_camera.sh cmio      # unprovisioned camera extension, never installs
+bash scripts/build_camera.sh test      # CCI, ring, conversion and stream tests, no camera access
 ```
 
 Installed state (2026-12-02):
@@ -203,3 +204,47 @@ to three outstanding samples. The test uses synthetic input; the measured
 a permission-controlled live frame transport, followed by a signed and
 provisioned [Core Media I/O camera extension](https://developer.apple.com/documentation/coremediaio/creating-a-camera-extension-with-core-media-i-o).
 Neither is installed by the converter test.
+
+### Front camera extension: tested boundary
+
+`camera/cmio/` implements one native CMIO source stream, not a virtual test
+pattern. Discovery checks the unique service, ABI, bundle, PCI ID and bus
+location without opening the sensor. The installed diagnostic driver is not
+a scene source. In its absence the provider publishes **zero** devices.
+The inventory command below only checks the registry:
+
+```sh
+build/camera/art.lazying.orchard-camera-viewer.front.systemextension/Contents/MacOS/OrchardFrontExtension --inventory
+```
+
+The proposed kernel contract is in `camera/include/OrchardFrontVideo.h`.
+One fixed read returns a complete packed RAW10 crop with a capture timestamp
+in host uptime nanoseconds and an increasing sequence. The first and last
+CMIO stream starts/stops own a single connection. A read or validation error
+closes it and disarms the timer; short frames, test-pattern frames, duplicates,
+old-session frames and future timestamps are never sent. Conversion produces
+320 x 240 BGRA samples. The initial interval is **two seconds per exposure**,
+not a measured frame rate. The offline tests exercise CMIO device and format
+objects, overlapping starts/stops, bad inputs and IOSurface backpressure;
+they never register a system extension or photograph the room.
+
+Two release gates remain:
+
+1. Implement and test a separate CIO2 producer for **scene** exposures. Keep
+   the physical LED asserted while capturing, check that the sensor's test
+   pattern is off, verify the full descriptor and shutdown, and return the
+   frame only to the authorized extension. Do not export images through
+   IORegistry, grant a generic root camera helper access, or map raw DMA to apps.
+2. Provision the macOS host and extension with matching signing identities
+   and the required entitlements. The checked-in plist/entitlements use
+   Xcode placeholders. The standalone development bundle is **not** an
+   installable signed release. Verify access to the narrowly scoped IOKit
+   service from the actual sandbox, then verify macOS camera permission
+   denial/grant, LED, preview and teardown on hardware. Do not disable
+   sandboxing or camera privacy to perform that test. See Apple's
+   [camera extension setup](https://developer.apple.com/documentation/coremediaio/creating-a-camera-extension-with-core-media-i-o).
+
+On the tested 24G720 boot the extension inventory reported no scene transport.
+The independent installed viewer still found the front, rear and IR firmware
+nodes and **zero** AVFoundation video devices. This work changed no boot entry,
+installed driver, camera privacy setting or camera power state.

@@ -58,7 +58,22 @@ build_tools() {
   echo "built $out/orchard-cam"
 }
 
+compile_stream() {
+  xcrun clang -target x86_64-apple-macos15.0 -isysroot "$sdk" -fobjc-arc -O2 -Wall -Wextra -Werror \
+    -Icamera/core -Icamera/cmio "$1" camera/cmio/{FrontProvider,FrontInput,FrontPump,FrontSamples}.m \
+    camera/core/oc_isp.c -framework Foundation -framework IOKit -framework CoreMediaIO \
+    -framework CoreMedia -framework CoreVideo -o "$2"
+}
+
 case $what in
+  cmio)
+    b="$out/art.lazying.orchard-camera-viewer.front.systemextension/Contents"
+    mkdir -p "$b/MacOS"
+    compile_stream camera/cmio/main.m "$b/MacOS/OrchardFrontExtension"
+    cp camera/cmio/Info.plist "$b/Info.plist"
+    plutil -lint "$b/Info.plist" camera/cmio/Front.entitlements
+    echo "Built unprovisioned development bundle. No activation or installation."
+    ;;
   test)
     xcrun clang -std=c11 -Wall -Wextra -Werror tests/camera_front_cci.c -o "$out/test-front-cci"
     "$out/test-front-cci"
@@ -69,6 +84,8 @@ case $what in
       camera/cmio/FrontSamples.m camera/core/oc_isp.c -framework Foundation -framework CoreVideo \
       -framework CoreMedia -o "$out/test-front-samples"
     "$out/test-front-samples"
+    compile_stream tests/camera_front_stream.m "$out/test-front-stream"
+    "$out/test-front-stream"
     echo "Front camera BGRA sample, timestamp and pool tests passed."
     echo "Front CCI and frame ring host tests passed (partial frame rejected)."
     ;;
@@ -84,5 +101,5 @@ case $what in
   kext|sensor-id|front-frame) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|tools|viewer|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

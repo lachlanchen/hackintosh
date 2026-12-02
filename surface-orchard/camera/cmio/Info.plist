@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>art.lazying.orchard-camera-viewer.front</string>
+  <key>CFBundleExecutable</key><string>OrchardFrontExtension</string>
+  <key>CFBundleName</key><string>Orchard Front Camera</string>
+  <key>CFBundlePackageType</key><string>SYSX</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>NSSystemExtensionUsageDescription</key><string>Provide video from the Surface front camera to authorized camera apps.</string>
+  <key>CMIOExtension</key><dict>
+    <key>CMIOExtensionMachServiceName</key><string>$(TeamIdentifierPrefix)art.lazying.orchard-camera-viewer.front</string>
+  </dict>
+</dict></plist>
