@@ -141,6 +141,12 @@ static BOOL result(IOReturn status,NSError **error) {
     }
     return YES;
 }
+- (void)hardwareChanged {
+    dispatch_async(_provider.clientQueue, ^{
+        NSError *error=nil;
+        if (![self refresh:&error]) NSLog(@"Front camera discovery failed: %ld",(long)error.code);
+    });
+}
 - (BOOL)connectClient:(CMIOExtensionClient *)client error:(NSError **)error { return [self refresh:error]; }
 - (void)disconnectClient:(CMIOExtensionClient *)client {}
 - (NSSet *)availableProperties { return [NSSet setWithObject:CMIOExtensionPropertyProviderManufacturer]; }

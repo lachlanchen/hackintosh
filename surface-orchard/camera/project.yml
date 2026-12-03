@@ -41,7 +41,7 @@ targets:
     type: application
     platform: macOS
     productName: Orchard Camera
-    sources: [viewer/main.swift]
+    sources: [viewer/main.swift, viewer/FirstVideoFrame.swift]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: art.lazying.orchard-camera-viewer

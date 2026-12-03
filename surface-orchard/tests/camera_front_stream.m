@@ -47,6 +47,14 @@ static void publication(void) {
     dispatch_queue_t q=dispatch_queue_create("test.front.provider",DISPATCH_QUEUE_SERIAL);
     OrchardFrontProvider *p=[[OrchardFrontProvider alloc] initWithInput:f queue:q];
     assert(p && !p.provider.devices.count && !f.opens && !f.reads);
+    dispatch_sync(q,^{ assert([p connectClient:(id)f error:NULL]); });
+    f.present=YES;
+    [p hardwareChanged];
+    [p hardwareChanged];
+    dispatch_sync(q,^{ assert(p.provider.devices.count==1 && !f.opens && !f.reads); });
+    f.present=NO;
+    [p hardwareChanged];
+    dispatch_sync(q,^{ assert(!p.provider.devices.count && !f.opens && !f.reads); });
     dispatch_sync(q,^{
         f.present=YES;
         assert([p connectClient:(id)f error:NULL]);

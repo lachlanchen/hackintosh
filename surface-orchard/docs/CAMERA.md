@@ -482,3 +482,36 @@ without capturing its output. It does not open a camera on incomplete data.
 The actual launch agent was rerun on this boot: it recorded the current boot
 session, reported the missing scene driver, and consumed the one-shot request.
 No reboot or boot configuration change was needed for this repair.
+
+### Ordinary restart and live-source discovery (2026-12-04)
+
+The scheduled restart actually happened. The kernel log identifies the original
+`OrchardCamera` driver attaching to CIO2. The physical `8086:9d32` device is at
+`PciRoot(0x0)/Pci(0x14,0x3)`, as configured. Neither that device nor the EFI
+device-property buffer contained the scene marker. The notarized CMIO extension
+was enabled, but the AVFoundation viewer found zero video devices. Selecting the
+internal APFS **volume** for one boot did not establish that the camera profile
+was used. The current OpenCore settings do not expose the loader path; this is
+not evidence that an identified loader rejected the kext.
+
+**Target for the hardware check:** boot the Kingston's Ubuntu GRUB menu, press
+`c`, and enter `configfile /front-scene.cfg`. Let OpenCore start macOS and log
+in. Do not choose `normal.cfg` (recovery) or `batch.cfg` (diagnostics). Both
+shortcuts and all 385 scene and 382 recovery files were verified on the stick
+after this restart. macOS had mounted two volumes at case-colliding paths;
+hashes were checked on copies read from the identified FAT partition, not the
+other volume. Neither disk was force-unmounted or modified. The next-login
+observer was armed. With the signed viewer, choose **Surface Front Camera >
+Preview** and confirm a real image, not merely the indicator or sensor list.
+
+Build 2 also addresses a separate discovery bug: a client already connected
+when the driver appeared could keep an empty device list. The provider now
+subscribes to IOKit service arrival and termination and rechecks availability
+on its serial CMIO queue. Monitoring does not open the sensor. The viewer now
+waits for a valid image sample and stops after 15 seconds without the first
+frame; no picture is saved. The fixture tests cover arrival/removal with an
+existing client, repeated events, and rejection of an invalid sample. The
+development extension successfully registered both notifications on this Mac
+using `--check-discovery`. The build 2 archive was signed locally; it did not
+replace the installed notarized build 1. Neither these tests nor the archive
+demonstrate a physical scene frame.

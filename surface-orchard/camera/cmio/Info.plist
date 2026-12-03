@@ -7,7 +7,7 @@
   <key>CFBundlePackageType</key><string>SYSX</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSSystemExtensionUsageDescription</key><string>Provide video from the Surface front camera to authorized camera apps.</string>
   <key>CMIOExtension</key><dict>

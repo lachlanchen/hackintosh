@@ -43,6 +43,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     lazy var preview = AVCaptureVideoPreviewLayer(session: session)
     var inputs: [AVCaptureDevice] = []
     var generation = 0, selected: String?, requested = false
+    private var waitingForFrame = false
+    private var witness: FirstVideoFrame? // Access only on the session queue.
     let extensionID = "art.lazying.orchard-camera-viewer.front"
     var activation: OSSystemExtensionRequest?
 
@@ -154,9 +156,12 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         start.imagePosition = .imageLeading; start.isEnabled = !inputs.isEmpty
     }
     func stop() {
-        generation += 1; requested = false; appearance(false)
+        generation += 1; requested = false; waitingForFrame = false; appearance(false)
         message.stringValue = inputs.isEmpty ? "No video stream available" : "Preview stopped"
-        queue.async { if self.session.isRunning { self.session.stopRunning() } }
+        queue.async {
+            if self.session.isRunning { self.session.stopRunning() }
+            self.witness = nil
+        }
     }
     @objc func toggle() {
         if requested { stop(); return }
@@ -166,18 +171,37 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         AVCaptureDevice.requestAccess(for: .video) { allowed in DispatchQueue.main.async {
             guard ticket == self.generation else { return }
             guard allowed else { self.stop(); self.message.stringValue = "Camera access denied in Privacy & Security"; return }
+            self.waitingForFrame = true
+            self.message.stringValue = "Waiting for the first video frame"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                guard let self, self.generation == ticket, self.waitingForFrame else { return }
+                self.stop()
+                self.message.stringValue = "No video frame arrived. Preview stopped."
+            }
             self.queue.async {
                 do {
                     let input = try AVCaptureDeviceInput(device: d)
+                    let output = AVCaptureVideoDataOutput()
+                    output.alwaysDiscardsLateVideoFrames = true
+                    let witness = FirstVideoFrame { [weak self] in DispatchQueue.main.async {
+                        guard let self, self.generation == ticket else { return }
+                        self.waitingForFrame = false; self.message.stringValue = ""
+                    } }
                     self.session.beginConfiguration()
+                    for o in self.session.outputs { self.session.removeOutput(o) }
                     for i in self.session.inputs { self.session.removeInput(i) }
-                    let ok = self.session.canAddInput(input)
-                    if ok { self.session.addInput(input) }
+                    if self.session.canAddInput(input) { self.session.addInput(input) }
+                    let ok = !self.session.inputs.isEmpty && self.session.canAddOutput(output)
+                    if ok {
+                        self.witness = witness
+                        output.setSampleBufferDelegate(witness, queue: self.queue)
+                        self.session.addOutput(output)
+                    }
                     self.session.commitConfiguration()
                     if ok { self.session.startRunning() }
                     let running = ok && self.session.isRunning
                     DispatchQueue.main.async { guard ticket == self.generation else { return }
-                        if running { self.message.stringValue = "" } else { self.stop(); self.message.stringValue = "Camera unavailable" } }
+                        if !running { self.stop(); self.message.stringValue = "Camera unavailable" } }
                 } catch { DispatchQueue.main.async { guard ticket == self.generation else { return }
                     self.stop(); self.message.stringValue = "Cannot open this camera" } }
             }

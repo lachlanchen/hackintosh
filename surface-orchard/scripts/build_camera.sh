@@ -97,6 +97,9 @@ case $what in
     "$out/test-front-samples"
     compile_stream tests/camera_front_stream.m "$out/test-front-stream"
     "$out/test-front-stream"
+    xcrun swiftc -swift-version 5 -target x86_64-apple-macos15.0 -sdk "$sdk" \
+      camera/viewer/FirstVideoFrame.swift tests/camera_viewer_frame.swift -o "$out/test-viewer-frame"
+    "$out/test-viewer-frame"
     echo "Front camera BGRA sample, timestamp and pool tests passed."
     echo "Front CCI and frame ring host tests passed (partial frame rejected)."
     ;;
@@ -104,7 +107,7 @@ case $what in
     b="$out/Orchard Camera.app/Contents"
     mkdir -p "$b/MacOS"
     xcrun swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -sdk "$sdk" \
-      camera/viewer/main.swift -o "$b/MacOS/OrchardCameraViewer"
+      camera/viewer/{main,FirstVideoFrame}.swift -o "$b/MacOS/OrchardCameraViewer"
     cp camera/viewer/Info.plist "$b/"
     codesign -s - -f "${b%/Contents}"
     codesign --verify --strict "${b%/Contents}"
