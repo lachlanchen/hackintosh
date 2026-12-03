@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import plistlib
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -17,6 +18,29 @@ import undo_front as undo
 
 
 class NormalFrontTests(unittest.TestCase):
+    def test_login_timeout_does_not_leave_a_stale_success_or_open_camera(self):
+        current="20260000-0000-4000-8000-000000000002"
+        with tempfile.TemporaryDirectory() as d, patch.object(observer,"run",return_value=current.encode()), \
+             patch.object(observer,"report",side_effect=subprocess.TimeoutExpired(["/usr/bin/kmutil"],18)) as probe, \
+             patch.object(observer.time,"sleep"),patch.object(observer,"open_when_ready") as launch:
+            folder=Path(d);request=folder/"request";request.write_text("20260000-0000-4000-8000-000000000001")
+            observer.save_report(folder,{"observation_status":"complete","boot_session":"old"})
+            self.assertEqual(observer.login_check(request),1)
+            data=json.loads((folder/"last-trial-login.json").read_bytes())
+            self.assertEqual((data["boot_session"],data["observation_status"],data["failed_tool"]),
+                             (current,"incomplete","kmutil"))
+            self.assertEqual(probe.call_count,2)
+            self.assertFalse(request.exists()); launch.assert_not_called()
+
+    def test_login_recovers_from_a_transient_failure(self):
+        current="20260000-0000-4000-8000-000000000002"
+        with tempfile.TemporaryDirectory() as d, patch.object(observer,"run",return_value=current.encode()), \
+             patch.object(observer,"report",side_effect=[subprocess.CalledProcessError(1,["kmutil"]),
+                              {"boot_session":current,"front_camera_trial":{}}]),patch.object(observer.time,"sleep"):
+            self.assertEqual(observer.login_check(Path(d)/"request"),0)
+            data=json.loads((Path(d)/"last-trial-login.json").read_bytes())
+            self.assertEqual((data["observation_attempts"],data["observation_status"]),(2,"complete"))
+
     def test_frame_build_is_not_a_guessed_boot_path(self):
         row="art.lazying.driver.OrchardFrontFrame (0.1.0) "
         old=row+"A04018C9-C20F-337D-80CC-E8EFC03A7F55"

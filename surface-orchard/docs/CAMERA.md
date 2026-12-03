@@ -471,3 +471,14 @@ permission, capture images, or restart. No new app or boot entry is needed.
 Normally let the internal macOS picker count down. If the Kingston's Ubuntu
 GRUB menu appears instead, press `c` and enter `configfile /front-scene.cfg`
 for the already-prepared live driver, not the test-pattern profiles.
+
+On the subsequent `normal.cfg` recovery boot, macOS loaded the legacy
+`OrchardCamera` kext, not `OrchardFrontVideo`. The signed extension remained
+enabled and the viewer enumerated zero video sources. The login agent had
+exited 1 before replacing its previous-boot report; its original failing
+subcommand was not recorded. The observer now records incomplete armed
+attempts, retries transient command failures once, and records the tool/error
+without capturing its output. It does not open a camera on incomplete data.
+The actual launch agent was rerun on this boot: it recorded the current boot
+session, reported the missing scene driver, and consumed the one-shot request.
+No reboot or boot configuration change was needed for this repair.

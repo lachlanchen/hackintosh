@@ -98,7 +98,9 @@ Even status queries through the patched user client require administrator privil
 - `patches/0003-firmware-input-descriptor.patch`: accept an exact firmware image from an
   IOKit out-of-line descriptor, then transfer only the embedded bytes. Raw MMIO
   methods are disabled during the trial.
-- `gpu/MetalTrainingProbe.swift`: native macOS compute/training test with CPU checks.
+- [Train a local dataset with Metal](docs/METAL-TRAINING.md): fit and export a
+  linear regression model, or run the native GPU self-test. Verified on the
+  Intel GPU; not GTX 1060 training or CUDA.
 - `gpu/sgemm.hpp`: a host-buffer matrix multiplication API with cuBLAS-style
   column-major layout and transpose semantics on OpenCL. The default probe
   requires a GTX 1060; Intel validation is explicit. This is not a CUDA runtime.

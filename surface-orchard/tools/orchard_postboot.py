@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +19,6 @@ NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
 VIEWER = Path("/Applications/Orchard Camera.app")
 SCENE_ATTACHED = "attached; capture not tested"
 sys.path.insert(0, str(ROOT / "gpu"))
-from cuda_pascal import surface_endpoint
 
 
 def run(*args):
@@ -124,6 +124,7 @@ def front_scene(nodes, loaded):
 
 
 def report(only_trial=False):
+    from cuda_pascal import surface_endpoint
     loaded = run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
     radio = re.search(r"\bbrainworks\.driver\.MarvellW8897\s+\([^)]*\)\s+([0-9A-Fa-f-]{36})", loaded)
     uuid = radio[1].upper() if radio else ""
@@ -151,6 +152,7 @@ def report(only_trial=False):
         "gtx_pci": bdf.decode() if bdf else note, "gpu_identity": gpu_state(identity),
         "gpu_aperture":aperture_state(roots,bdf),
         "front_camera_trial":camera,
+        "legacy_camera_kext_loaded":bool(re.search(r"\bart\.lazying\.driver\.OrchardCamera\s+\(",loaded)),
         "marvell_build": {NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial"}.get(uuid,"absent or unknown"),
         "marvell_controller_attached": bool(registry("-c","MarvellW8897Controller",1)),
         "marvell_bluetooth_usb": any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb),
@@ -214,6 +216,52 @@ def open_when_ready(path, result):
     result["viewer_handoff"] = "opened Orchard Camera; Preview and capture not tested"
 
 
+def save_report(folder, data):
+    with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as f:
+        json.dump(data, f, indent=2)
+    os.replace(f.name, folder/"last-trial-login.json")
+
+
+def login_check(request):
+    # Login probes can fail before a driver or OS service is ready. Never leave
+    # yesterday's successful report as the only evidence of today's attempt.
+    failure = {"observed_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),
+               "boot_session":None, "observation_status":"incomplete"}
+    try:
+        failure["boot_session"] = str(UUID(run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip())).upper()
+        armed = request.exists()
+        if armed:
+            save_report(request.parent, failure)
+        for attempt in (1,2):
+            try:
+                result = report(only_trial=not armed)
+                break
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+                if attempt == 2: raise
+                time.sleep(3)
+        if result is not None:
+            result["observation_status"] = "complete"
+            result["observation_attempts"] = attempt
+            open_when_ready(request,result)
+            save_report(request.parent,result)
+        return 0
+    except (OSError,ValueError,plistlib.InvalidFileException,subprocess.SubprocessError) as e:
+        failure["observation_error"] = type(e).__name__
+        if isinstance(e,(subprocess.CalledProcessError,subprocess.TimeoutExpired)) and isinstance(e.cmd,(tuple,list)):
+            failure["failed_tool"] = Path(e.cmd[0]).name
+        if isinstance(e,subprocess.CalledProcessError):
+            failure["tool_exit"] = e.returncode
+        if failure["boot_session"]:
+            # Consume an older one-shot even on failure; never open on partial data.
+            try:
+                if UUID(request.read_text().strip()) != UUID(failure["boot_session"]):
+                    request.unlink()
+                    failure["viewer_handoff"] = "not opened: boot checks incomplete"
+            except (FileNotFoundError,ValueError): pass
+        save_report(request.parent,failure)
+        return 1
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     group = p.add_mutually_exclusive_group()
@@ -228,14 +276,7 @@ if __name__ == "__main__":
         install()
         arm_viewer(request)
         print("Next-boot check armed; no camera access or automatic restart.")
+    elif args.on_login:
+        raise SystemExit(login_check(request))
     else:
-        result = report(args.on_login and not request.exists())
-        if result is not None:
-            if args.on_login:
-                open_when_ready(request,result)
-                folder = ROOT / "private"
-                with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as f:
-                    json.dump(result, f, indent=2)
-                os.replace(f.name, folder / "last-trial-login.json")
-            else:
-                print(json.dumps(result, indent=2))
+        print(json.dumps(report(), indent=2))
