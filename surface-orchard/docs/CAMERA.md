@@ -453,3 +453,21 @@ the new rescue shortcut. The existing Ubuntu and camera-trial entries remain.
   and run `sudo python3 /cdrom/SB2/undo_front.py`. It checks the recorded
   partition and loader hashes and restores only the camera config, preserving
   the normal radio. It refuses to overwrite unrelated changes.
+
+**Post-restart check (24G720):** one subsequent boot had the Marvell and Intel
+drivers but zero AVFoundation cameras. The live front-frame kext UUID matched
+the Kingston's `front-frame.cfg` binary, not the different binary shared by
+`batch.cfg` and `front-burst.cfg`. This identifies the loaded build, not the
+firmware boot order. A read-only mount of the internal ESP still matched the
+expected live-camera configuration and kext. Reinstalling would not fix a
+boot into the diagnostic driver.
+
+To prepare a single login check, run `python3 tools/orchard_postboot.py --arm-viewer`
+before restarting. The existing login observer saves the next boot report to
+`private/last-trial-login.json`, including when the scene driver is missing.
+Only an unambiguous scene attachment and enabled, verified extension cause it
+to open **Orchard Camera**, idle. It does not click Preview, request camera
+permission, capture images, or restart. No new app or boot entry is needed.
+Normally let the internal macOS picker count down. If the Kingston's Ubuntu
+GRUB menu appears instead, press `c` and enter `configfile /front-scene.cfg`
+for the already-prepared live driver, not the test-pattern profiles.

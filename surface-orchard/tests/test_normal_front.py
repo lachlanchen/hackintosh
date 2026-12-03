@@ -17,6 +17,34 @@ import undo_front as undo
 
 
 class NormalFrontTests(unittest.TestCase):
+    def test_frame_build_is_not_a_guessed_boot_path(self):
+        row="art.lazying.driver.OrchardFrontFrame (0.1.0) "
+        old=row+"A04018C9-C20F-337D-80CC-E8EFC03A7F55"
+        burst=row+"EFCC9F2E-005A-3B75-8601-D2AA4EE22126"
+        self.assertEqual(observer.frame_build(old),"front-frame.cfg")
+        self.assertIn("same camera binary",observer.frame_build(burst))
+        self.assertIn("ambiguous",observer.frame_build(old+"\n"+burst))
+
+    def test_next_boot_opens_only_ready_viewer_once(self):
+        before="20260000-0000-4000-8000-000000000001"
+        after="20260000-0000-4000-8000-000000000002"
+        ready={"front_scene":observer.SCENE_ATTACHED}
+        with tempfile.TemporaryDirectory() as d, patch("front_camera_identity.verify",return_value="TEAM"), \
+             patch("front_camera_identity.verify_release"), patch.object(observer,"run") as call:
+            marker=Path(d)/"request"; marker.write_text(before)
+            def observe(session,state):
+                r={"boot_session":session,"front_camera_trial":state}
+                observer.open_when_ready(marker,r);return r.get("viewer_handoff")
+            self.assertIsNone(observe(before,ready)); self.assertTrue(marker.exists())
+            self.assertIn("not opened",observe(after,{"test_frame":"idle"}));call.assert_not_called()
+            marker.write_text(before)
+            call.return_value=b"* * TEAM art.lazying.orchard-camera-viewer.front (0.1/1) Camera [activated enabled]"
+            self.assertIn("opened Orchard Camera",observe(after,ready))
+            call.assert_called_with("/usr/bin/open",str(observer.VIEWER))
+            call.reset_mock(); self.assertIsNone(observe(after,ready));call.assert_not_called()
+            marker.write_text(before);call.return_value=b""
+            self.assertIn("not enabled",observe(after,ready));self.assertEqual(call.call_count,1)
+
     def test_only_camera_added_and_unknown_config_rejected(self):
         cfg = {"Kernel":{"Add":[{"BundlePath":"normal-radio"}]}, "DeviceProperties":{"Add":{"display":1}},
                "Misc":{"Boot":{"Timeout":5}}, "ACPI":{"Add":["normal-display"]}, "NVRAM":{"Add":{"keep":True}}}

@@ -1,4 +1,4 @@
-"""Read-only trial observations. No scans, firmware requests, modesets or power changes."""
+"""Observe trials without hardware commands; optionally open the idle viewer once after reboot."""
 import argparse
 import datetime
 import json
@@ -9,11 +9,14 @@ import re
 import subprocess
 import sys
 import tempfile
+from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = "art.lazying.surface-orchard.trial-observer"
 SCAN_UUID = "858EAD68-CA1F-37AD-880B-770E1636FDD7"
 NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
+VIEWER = Path("/Applications/Orchard Camera.app")
+SCENE_ATTACHED = "attached; capture not tested"
 sys.path.insert(0, str(ROOT / "gpu"))
 from cuda_pascal import surface_endpoint
 
@@ -95,6 +98,14 @@ def camera_trial():
     return result
 
 
+def frame_build(loaded):
+    ids = re.findall(r"\bart\.lazying\.driver\.OrchardFrontFrame\s+\([^)]*\)\s+([\da-fA-F-]{36})\b",loaded)
+    if len(ids) != 1: return "unknown or ambiguous test-pattern build"
+    return {"A04018C9-C20F-337D-80CC-E8EFC03A7F55":"front-frame.cfg",
+            "EFCC9F2E-005A-3B75-8601-D2AA4EE22126":"front-burst.cfg / batch.cfg (same camera binary)"
+            }.get(ids[0].upper(),"unknown test-pattern build")
+
+
 def front_scene(nodes, loaded):
     if not nodes and not loaded:
         return None
@@ -109,7 +120,7 @@ def front_scene(nodes, loaded):
     if (len(children) != 1 or children[0].get("CFBundleIdentifier") != "art.lazying.driver.OrchardFrontVideo"
             or type(children[0].get("FrontSceneABI")) is not int or children[0]["FrontSceneABI"] != 1):
         return "scene service not confirmed"
-    return "attached; capture not tested"
+    return SCENE_ATTACHED
 
 
 def report(only_trial=False):
@@ -118,6 +129,7 @@ def report(only_trial=False):
     uuid = radio[1].upper() if radio else ""
     identity = registry("-c", "OrchardGP106Identity", 1)
     camera = camera_trial()
+    if "test_frame" in camera: camera["matching_test_build"] = frame_build(loaded)
     scene = front_scene(registry("-k","orchard,front-scene-trial",2),
                         bool(re.search(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\(",loaded)))
     if scene is not None: camera["front_scene"] = scene
@@ -163,18 +175,64 @@ def install():
     print("Read-only trial observer installed for the next graphical login")
 
 
+def arm_viewer(path):
+    from front_camera_identity import IDENTIFIER, verify, verify_release
+    ext = VIEWER/"Contents/Library/SystemExtensions"/(IDENTIFIER+".systemextension")
+    verify_release(ext,verify(ext))
+    session = str(UUID(run("/usr/sbin/sysctl","-n","kern.bootsessionuuid").decode().strip()))
+    with tempfile.NamedTemporaryFile("w",dir=path.parent,delete=False) as f:
+        f.write(session+"\n")
+    os.replace(f.name,path)
+
+
+def open_when_ready(path, result):
+    try: armed = UUID(path.read_text().strip())
+    except FileNotFoundError: return
+    except (OSError,ValueError):
+        result["viewer_handoff"] = "not opened: invalid next-boot request"
+        return
+    if armed == UUID(result["boot_session"]): return
+    try: path.unlink()  # Consume even when this is another diagnostic boot.
+    except FileNotFoundError: return
+    camera = result["front_camera_trial"]
+    if camera.get("front_scene") != SCENE_ATTACHED or "test_frame" in camera or "sensor_id" in camera:
+        result["viewer_handoff"] = "not opened: live front-camera driver not confirmed"
+        return
+    from front_camera_identity import IDENTIFIER, verify, verify_release
+    ext = VIEWER/"Contents/Library/SystemExtensions"/(IDENTIFIER+".systemextension")
+    try:
+        team = verify(ext)
+        verify_release(ext,team)
+        lines = run("/usr/bin/systemextensionsctl","list").decode().splitlines()
+        if not any(l.split()[:4]==["*","*",team,IDENTIFIER] and l.endswith("[activated enabled]") for l in lines):
+            result["viewer_handoff"] = "not opened: camera extension not enabled"
+            return
+        run("/usr/bin/open",str(VIEWER))
+    except (ValueError,OSError,plistlib.InvalidFileException,subprocess.SubprocessError) as e:
+        result["viewer_handoff"] = "not opened: release or launch check failed ("+type(e).__name__+")"
+        return
+    result["viewer_handoff"] = "opened Orchard Camera; Preview and capture not tested"
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     group = p.add_mutually_exclusive_group()
     group.add_argument("--install-login-check", action="store_true")
     group.add_argument("--on-login", action="store_true")
+    group.add_argument("--arm-viewer", action="store_true", help="open Orchard Camera once on the next boot only if the scene driver is ready")
     args = p.parse_args()
+    request = ROOT/"private/open-viewer-next-boot"
     if args.install_login_check:
         install()
+    elif args.arm_viewer:
+        install()
+        arm_viewer(request)
+        print("Next-boot check armed; no camera access or automatic restart.")
     else:
-        result = report(args.on_login)
+        result = report(args.on_login and not request.exists())
         if result is not None:
             if args.on_login:
+                open_when_ready(request,result)
                 folder = ROOT / "private"
                 with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as f:
                     json.dump(result, f, indent=2)
