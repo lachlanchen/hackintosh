@@ -76,6 +76,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     actions=p.add_mutually_exclusive_group()
     actions.add_argument("--test",action="store_true",help="run camera fixtures without loading a driver")
+    actions.add_argument("--check-startup", action="store_true", help="audit normal startup without mounting EFI or testing devices")
     actions.add_argument("--preview",action="store_true",help="open the signed viewer idle")
     for flag in ("check-front","repair-front","rollback-front","enable-stream","restore-warmup"):
         actions.add_argument("--"+flag, type=Path, nargs=3,metavar=("ESP","KINGSTON","INSTALLED_UBUNTU"))
@@ -99,7 +100,11 @@ def main():
         lines=subprocess.check_output(["/usr/bin/systemextensionsctl","list"],text=True,timeout=10).splitlines()
     except (OSError,subprocess.SubprocessError):
         lines=[]
-    describe(data,version,"awdl0" in links,active_extension(lines))
+    active = active_extension(lines)
+    describe(data,version,"awdl0" in links,active)
+    if args.check_startup:
+        from check_startup import audit
+        return audit(data, version, active)
     if args.preview:
         from normal_front import EXT, verify, verify_release
         if data["front_camera_trial"].get("front_scene")!=SCENE_ATTACHED:

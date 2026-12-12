@@ -4,6 +4,25 @@ macOS 15.7.7 (24G720), Surface Book 2 15-inch. The normal EFI and system radio
 startup pins were **not** modified in this round. No forced reboot, GPU power
 request, key logger, radio reset, or Bluetooth database edits.
 
+## Check startup without mounting EFI
+
+On the recorded installation, log in and run
+`python3 tools/surface_orchard.py --check-startup` as the GUI user.
+This reads the running drivers, current front field, active extension, radio
+and camera startup files, launch configuration, disabled overrides and job
+status. It expects the radio and field selectors to have exited successfully
+and the per-user touch and menu jobs to be running. A **CHECK** line and
+exit status 1 indicate a mismatch or missing evidence. A deliberate trial
+or a locally rebuilt radio binary may differ. Do not reinstall on this
+result alone.
+
+All nine checks matched in the 2026-12-12 session after staging continuous
+normal startup. The tested USB and internal profiles can use identical
+drivers; this audit cannot identify the bootloader path. It does not read
+Keychain passwords, mount a disk, request firmware, enable a sensor or test
+audio. After a normal boot, separately check a moving picture and clean
+Stop, touchscreen input, actual Marvell traffic and Bluetooth playback.
+
 ## GPU trial versus normal boot
 
 The passive GPU trial intentionally omits the Marvell kext. Orchard's

@@ -35,6 +35,7 @@ From the Surface Orchard directory on Intel macOS, with Python 3.10+:
 
 ```sh
 python3 tools/surface_orchard.py            # read-only: camera, radio, touch, GPU and AWDL
+python3 tools/surface_orchard.py --check-startup  # daily driver and login checks, no EFI mount
 python3 tools/surface_orchard.py --test     # Xcode host fixtures, no hardware capture
 python3 tools/surface_orchard.py --preview  # open the verified installed app idle
 ```

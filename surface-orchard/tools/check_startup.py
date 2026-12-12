@@ -1,0 +1,119 @@
+"""Read-only check for the recorded 24G720 daily configuration, not a boot-device detector."""
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+
+from normal_camera_warmup import FIELD_DIR, FIELD_JOB, ROOT, verify_field_setup
+from orchard_postboot import SCENE_ATTACHED
+from verify_recovery import digest
+
+PREFIX = "art.lazying.surface-orchard."
+RADIO = FIELD_DIR.parent / "Radio"
+RADIO_JOB = FIELD_JOB.with_name(PREFIX + "radio.plist")
+RADIO_PINS = {
+    "marvell_fwupload": "3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
+    "orchard_scan_reader": "3b0fb204be75bc69b02dc22509659f127a565d4dcd69c5440703f664cfaa8f0d",
+    "pcie8897_uapsta.bin": "cf4f51f41bd7ef4d7fe65fb76b8a2a0897bc70a0742bc4aea13d93b03fffd03a",
+}
+
+
+def job_matches(cfg, path, args, loaded, overrides, *, oneshot):
+    if (not isinstance(cfg, dict) or cfg.get("Label") != path.stem or cfg.get("ProgramArguments") != args or
+            cfg.get("RunAtLoad") is not True or cfg.get("Disabled") or "Program" in cfg or
+            "disabled services = {" not in overrides):
+        return False
+    for line in overrides.splitlines():
+        if f'"{path.stem}"' in line and line.strip() != f'"{path.stem}" => enabled':
+            return False
+    # Nested launchctl sections also have 'state' and 'path'. Use the job's own fields.
+    if loaded.splitlines().count("\targuments = {") != 1 or (
+            "\targuments = {\n\t\t" + "\n\t\t".join(args) + "\n\t}\n" not in loaded):
+        return False
+    fields = dict(re.findall(r"^\t([^\s=][^=\n]*?) = ([^\n]+)$", loaded, re.MULTILINE))
+    if (fields.get("path") != str(path) or fields.get("program") != args[0] or
+            "runatload" not in fields.get("properties", "").split(" | ") or
+            not re.fullmatch("[1-9][0-9]*", fields.get("runs", ""))):
+        return False
+    if oneshot:
+        return fields.get("state") == "not running" and fields.get("last exit code") == "0"
+    return fields.get("state") == "running"
+
+
+def check_job(path, args, *, oneshot):
+    domain = "system" if oneshot else f"gui/{os.getuid()}"
+    def launchctl(command, target):
+        return subprocess.check_output(["/bin/launchctl", command, target], text=True,
+                                       stderr=subprocess.DEVNULL, timeout=8)
+    if path.is_symlink() or path.stat().st_uid != (0 if oneshot else os.getuid()):
+        return False
+    return job_matches(plistlib.loads(path.read_bytes()), path, args,
+                       launchctl("print", domain + "/" + path.stem),
+                       launchctl("print-disabled", domain), oneshot=oneshot)
+
+
+def camera_job():
+    verify_field_setup()
+    return check_job(FIELD_JOB, ["/bin/sh", str(FIELD_DIR / "start-standard.sh")], oneshot=True)
+
+
+def radio_job():
+    files = {RADIO / name: sha for name, sha in RADIO_PINS.items()}
+    for path in (RADIO_JOB, RADIO / "start-trial.sh"):
+        files[path] = digest(ROOT / "radio" / path.name)
+    for path, sha in files.items():
+        if any(p.is_symlink() or p.stat().st_uid or p.stat().st_mode & 0o6022
+               for p in (path, *path.parents)):
+            return False
+        if not path.is_file() or digest(path) != sha:
+            return False
+    return check_job(RADIO_JOB, ["/bin/sh", str(RADIO / "start-trial.sh")], oneshot=True)
+
+
+def agent(suffix, folder, executable):
+    library = Path.home() / "Library"
+    path = library / "LaunchAgents" / (PREFIX + suffix + ".plist")
+    exe = library / "Application Support/SurfaceOrchard" / folder / executable
+    if exe.is_symlink() or exe.stat().st_uid != os.getuid() or not os.access(exe, os.X_OK):
+        return False
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", exe],
+                   capture_output=True, check=True, timeout=10)
+    return check_job(path, [str(exe)], oneshot=False)
+
+
+def runtime(data, host, active):
+    camera = data.get("front_camera_trial") or {}
+    return {
+        "Qualified OS and Intel acceleration": data.get("macos_build") == "24G720"
+            and data.get("intel_accelerator_attached") is True,
+        "Normal front driver and standard field": data.get("legacy_camera_kext_loaded") is False
+            and camera.get("front_scene") == SCENE_ATTACHED
+            and camera.get("scene_build") == "continuous video trial"
+            and camera.get("front_field") == "standard"
+            and camera.get("driver_status") in ("idle", "streaming", "stream stopped",
+                                                 "stream stopped for power transition"),
+        "Viewer and active extension build 4": host == active == "4",
+        "Normal Marvell driver attached": data.get("marvell_build") == "normal-count-only"
+            and data.get("marvell_controller_attached") is True,
+        "Bluetooth USB device visible": data.get("marvell_bluetooth_usb") is True,
+    }
+
+
+def audit(data, host, active):
+    checks = runtime(data, host, active)
+    for name, check in (
+        ("Standard-field startup files and last exit", camera_job),
+        ("Radio startup files and last exit", radio_job),
+        ("Touch login job", lambda: agent("touch", "Touch", "OrchardTouch")),
+        ("Orchard menu login job", lambda: agent("wifi-menu", "Menu", "OrchardWiFi")),
+    ):
+        try:
+            checks[name] = check()
+        except (OSError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError):
+            checks[name] = False
+    print("Daily startup checks (matching drivers do not identify the boot disk):")
+    for name, ok in checks.items():
+        print("  " + ("OK" if ok else "CHECK") + ": " + name)
+    print("No hardware test: check preview, touch, Wi-Fi traffic and Bluetooth audio separately.")
+    return 0 if all(checks.values()) else 1

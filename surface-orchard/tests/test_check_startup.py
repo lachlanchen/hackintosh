@@ -1,0 +1,69 @@
+import contextlib
+import io
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import check_startup as check
+
+
+class StartupTests(unittest.TestCase):
+    def setUp(self):
+        self.path = Path("/Library/LaunchDaemons/example.plist")
+        self.args = ["/bin/sh", "/Library/Test Job/start.sh"]
+        self.cfg = {"Label": "example", "ProgramArguments": self.args, "RunAtLoad": True}
+        self.disabled = '\tdisabled services = {\n\t\t"example-other" => disabled\n\t}'
+        self.job = ("\tstate = not running\n\truns = 1\n\tlast exit code = 0\n"
+                    "\tprogram = /bin/sh\n\targuments = {\n\t\t/bin/sh\n\t\t/Library/Test Job/start.sh\n\t}\n"
+                    "\tpath = /Library/LaunchDaemons/example.plist\n\tproperties = runatload | system service\n"
+                    "\t\tstate = running\n")
+        self.data = dict(macos_build="24G720", intel_accelerator_attached=True, legacy_camera_kext_loaded=False,
+                         marvell_build="normal-count-only", marvell_controller_attached=True,
+                         marvell_bluetooth_usb=True, front_camera_trial={
+                             "front_scene": check.SCENE_ATTACHED, "scene_build": "continuous video trial",
+                             "driver_status": "idle", "front_field": "standard"})
+
+    def match(self, *, loaded=None, overrides=None, oneshot=True, **cfg):
+        return check.job_matches(self.cfg | cfg, self.path, self.args, self.job if loaded is None else loaded,
+                                 self.disabled if overrides is None else overrides, oneshot=oneshot)
+
+    def test_one_shot_is_not_a_long_running_agent(self):
+        self.assertTrue(self.match())
+        self.assertFalse(self.match(oneshot=False))
+        self.assertTrue(self.match(oneshot=False, loaded=self.job.replace("not running", "running")))
+        for k, v in (("runs = 1", "runs = 0"), ("exit code = 0", "exit code = 1"),
+                     ("start.sh", "other.sh"), ("example.plist", "other.plist"), ("runatload", "keepalive")):
+            with self.subTest(k=k):
+                self.assertFalse(self.match(loaded=self.job.replace(k, v)))
+
+    def test_disabled_override_and_config_drift(self):
+        for cfg in (dict(RunAtLoad=False), dict(Label="other"), dict(Program="/other"),
+                    dict(ProgramArguments=self.args + ["other"]), dict(Disabled=True)):
+            self.assertFalse(self.match(**cfg))
+        self.assertFalse(self.match(overrides=""))
+        disabled = self.disabled.replace("example-other", "example")
+        self.assertFalse(self.match(overrides=disabled))
+        self.assertTrue(self.match(overrides=disabled.replace("=> disabled", "=> enabled")))
+
+    def test_trial_hardware_or_fault_does_not_pass_for_daily_build(self):
+        self.assertTrue(all(check.runtime(self.data, "4", "4").values()))
+        self.assertFalse(all(check.runtime(self.data, "4", "3").values()))
+        for patch_data in (dict(macos_build="other"), dict(legacy_camera_kext_loaded=True),
+                           dict(marvell_build="scan-list-trial"), dict(marvell_controller_attached=False),
+                           dict(marvell_bluetooth_usb=False), dict(intel_accelerator_attached=False)):
+            self.assertFalse(all(check.runtime(self.data | patch_data, "4", "4").values()))
+        for patch_data in (dict(scene_build="unbinned video trial"), dict(front_field="wide"),
+                           dict(driver_status="stream descriptor fault"), dict(driver_status="shutdown unconfirmed")):
+            data = self.data | {"front_camera_trial": self.data["front_camera_trial"] | patch_data}
+            self.assertFalse(all(check.runtime(data, "4", "4").values()))
+
+    def test_job_failure_is_scoped_and_does_not_print_raw_diagnostics(self):
+        with patch.object(check, "camera_job", side_effect=OSError("private path")), \
+             patch.object(check, "radio_job", return_value=True), patch.object(check, "agent", return_value=True), \
+             contextlib.redirect_stdout(io.StringIO()) as text:
+            self.assertEqual(check.audit(self.data, "4", "4"), 1)
+        self.assertIn("CHECK: Standard-field", text.getvalue())
+        self.assertIn("OK: Touch", text.getvalue())
+        self.assertNotIn("private path", text.getvalue())
