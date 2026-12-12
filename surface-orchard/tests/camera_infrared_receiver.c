@@ -1,6 +1,7 @@
 /* In-memory receiver and Y10 tests only. No sensor, illumination or IOKit. */
 #include "camera_receiver_fake.h"
 #include "oc_isp.h"
+#include "oc_ir_timing.h"
 #include <math.h>
 
 static unsigned value(unsigned x, unsigned y) {
@@ -50,11 +51,19 @@ static void decode(const oc_cio2_frame *frame) {
     free(out);
 }
 
-int main(void) {
+static void receiver(unsigned nominal, unsigned period, unsigned blank) {
+    assert(!allocations && !master);
+    failAt = UINT_MAX;
+    memset(regs, 0, sizeof(regs));
+    oc_ir_timing timing = {0};
+    assert(oc_ir_timing_for_mode(19200000, 319200000, 1, nominal, &timing));
+    assert(timing.frame_ns == period && timing.blank_lines == blank);
+    assert(timing.frame_lines == blank + OCIRHeight && timing.max_exposure_lines + 20 == timing.frame_lines);
+    assert(timing.line_clocks == 928 && timing.pixel_hz == 48000000);
     oc_dev device = {0};
     device.reg[kOCRegionCIO2] = regs;
     oc_cio2 ring;
-    assert(!oc_cio2_setup(&ring, &device, 2, 1, 319200000, OCIRWidth, OCIRHeight, 4));
+    assert(!oc_cio2_setup(&ring, &device, 2, 1, timing.link_hz, OCIRWidth, OCIRHeight, 4));
     assert(ring.bpl == OCIRStride && ring.frame_bytes == OCIRBytes && ring.pages == 98);
     unsigned count = allocations;
     assert(!oc_cio2_start(&ring) && master);
@@ -82,8 +91,21 @@ int main(void) {
     oc_cio2_release(&ring);
     assert(!allocations);
     for (failAt = 0; failAt < count; ++failAt) {
-        assert(oc_cio2_setup(&ring, &device, 2, 1, 319200000, OCIRWidth, OCIRHeight, 4) < 0);
+        assert(oc_cio2_setup(&ring, &device, 2, 1, timing.link_hz, OCIRWidth, OCIRHeight, 4) < 0);
         assert(!master && !allocations);
     }
-    printf("IR simulation: one lane, 307200 Y10 samples, %u allocation failures; no camera access.\n", count);
+    printf("IR model: %u ns, 307200 Y10 samples, %u allocation failures; no camera access.\n", period, count);
+}
+
+int main(void) {
+    oc_ir_timing timing = {.frame_ns = 777};
+    assert(!oc_ir_timing_for_mode(19200000, 319200000, 1, 30, NULL));
+    assert(!oc_ir_timing_for_mode(24000000, 319200000, 1, 30, &timing));
+    assert(!oc_ir_timing_for_mode(19200000, 240000000, 1, 30, &timing));
+    assert(!oc_ir_timing_for_mode(19200000, 319200000, 2, 30, &timing));
+    assert(!oc_ir_timing_for_mode(19200000, 319200000, 1, 24, &timing));
+    assert(timing.frame_ns == 777);
+    receiver(30, 33330667, 1244);
+    receiver(60, 16626667, 380);
+    receiver(90, 11058667, 92);
 }

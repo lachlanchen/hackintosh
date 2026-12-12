@@ -1360,6 +1360,40 @@ The simulation passed with ASan and UBSan. No real black level, physical
 orientation, privacy indication, illumination or IR exposure is inferred.
 Do not expose a virtual IR camera on the basis of a synthetic picture.
 
+#### IR clock verification
+
+Do **not** reuse the earlier Linux clock table unchanged. A
+[Surface Book 2 patch report](https://lkml.iu.edu/2611.1/17156.html)
+describes three relevant problems. The only link in the firmware list is
+entry 1 in the driver table, [not entry 0](https://lists.openwall.net/linux-kernel/2026/11/13/500).
+The old [PLL1 ordering](https://lists.openwall.net/linux-kernel/2026/11/13/595)
+gives the right final link but an out-of-range oscillator. The
+[pixel array clock](https://lists.openwall.net/linux-kernel/2026/11/13/269)
+is separate from CSI-2 bandwidth. Blanking must also follow the selected
+frame interval. These are independent reports, not measurements on this unit.
+
+The [timing model](../camera/core/oc_ir_timing.h) uses a 19.2 MHz input,
+638.4 MHz intermediate oscillator, 319.2 MHz link and 48 MHz array clock
+with 928 clocks per line. The receiver fixture repeats all buffer checks
+at each mode. The [reference test](../tests/ov7251_reference.c) compares
+both the timing and the sensor data against the pinned Linux v6.12 tables
+and detects the three old clock discrepancies. It compiles declarations
+and data only in a temporary directory, without producing a register script.
+
+```sh
+python3 tools/ov7251_profile.py "$LINUX_6_12/drivers/media/i2c/ov7251.c"
+```
+
+| Modeled fps | Frame lines | Blank lines | Exposure limit, lines |
+|---:|---:|---:|---:|
+| 30.0024 | 1,724 | 1,244 | 1,704 |
+| 60.1443 | 860 | 380 | 840 |
+| 90.4268 | 572 | 92 | 552 |
+
+This is not a stream or a choice of safe exposure. The reported IR
+emitter connection is not a visible camera-use indicator. The emitter,
+capture and public camera endpoint remain disabled for IR.
+
 For comparison the rear OV8865 uses [automatic sizing, binning and subsampling](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1120-L1151)
 for its 800 x 600 output. The output width alone does not imply a centered
 800-column sensor crop. Check the real framing, orientation and colour with
