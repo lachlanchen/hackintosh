@@ -22,6 +22,63 @@ PINS = {
     IMAGE:"cf4f51f41bd7ef4d7fe65fb76b8a2a0897bc70a0742bc4aea13d93b03fffd03a",
 }
 
+CAMERAS = {
+    2: {"CAMF": (b"INT33BE\0", 0x36)},
+    3: {"CAMR": (b"INT347A\0", 0x10), "CAM3": (b"INT347E\0", 0x60)},
+}
+
+
+def camera_bus(bus, nodes):
+    """Check the exact Surface controller tree without opening either camera bus."""
+    if bus not in CAMERAS or not isinstance(nodes, list) or len(nodes) != 1:
+        return False
+    root = nodes[0]
+    if (not isinstance(root, dict) or root.get("IOObjectClass") != "IOPCIDevice" or
+            root.get("IORegistryEntryName") != f"I2C{bus}" or
+            root.get("acpi-path") != f"IOACPIPlane:/_SB/PCI0@0/I2C{bus}@15000{bus}" or
+            root.get("vendor-id") != (0x8086).to_bytes(4, "little") or
+            root.get("device-id") != (0x9d60 + bus).to_bytes(4, "little")):
+        return False
+    for layer in ("VoodooI2CPCIController", "VoodooI2CControllerNub", "VoodooI2CControllerDriver"):
+        children = root.get("IORegistryEntryChildren")
+        if not isinstance(children, list) or len(children) != 1:
+            return False
+        root = children[0]
+        if not isinstance(root, dict) or root.get("IOObjectClass") != layer:
+            return False
+    nubs = root.get("IORegistryEntryChildren")
+    expected = CAMERAS[bus]
+    if not isinstance(nubs, list) or len(nubs) != 2 * len(expected):
+        return False
+    pending = set(expected)
+    for nub in nubs:
+        if (not isinstance(nub, dict) or nub.get("IOObjectClass") != "VoodooI2CDeviceNub" or
+                type(nub.get("_STA")) is not int or nub["_STA"] != 15):
+            return False
+        if nub.get("compatible") == b"INT3472\0" and "i2cAddress" not in nub:
+            continue
+        name = nub.get("IORegistryEntryName")
+        if not isinstance(name, str) or name not in pending:
+            return False
+        compatible, address = expected[name]
+        if nub.get("compatible") != compatible or any(
+                type(nub.get(key)) is not int or nub[key] != value
+                for key, value in (("i2cAddress", address), ("addrWidth", 7), ("sclHz", 400000))):
+            return False
+        pending.remove(name)
+    return not pending
+
+
+def camera_wiring():
+    for bus, expected in CAMERAS.items():
+        if not camera_bus(bus, registry("-n", f"I2C{bus}", 5)):
+            print(f"I2C{bus} camera wiring not confirmed. No sensor identity inferred.")
+            return False
+        print(f"I2C{bus} camera endpoints:", ", ".join(expected), "(bus registration only)")
+    gpio = registry("-c", "VoodooGPIOSunrisePointLP", 1)
+    return (len(gpio) == 1 and isinstance(gpio[0], dict) and
+            gpio[0].get("IOObjectClass") == "VoodooGPIOSunrisePointLP")
+
 
 def ready(data):
     cam=data.get("front_camera_trial") or {}
@@ -68,6 +125,9 @@ def main():
     print("IR identification:",data["front_camera_trial"].get("infrared_id","not available"))
     print("Radio:",data["marvell_build"],"gate:",data["native_gate"] or "absent")
     print("Controller:",data["marvell_controller_attached"],"port:",data["marvell_interface_published"])
+    if action in ("status", "infrared") and not camera_wiring():
+        print("Cannot confirm the camera controllers. No hardware request.")
+        return 77
     if action=="status":
         return 0
     args=request(data,action,registry("-c","MarvellW8897Controller",1))

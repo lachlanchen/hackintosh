@@ -13,6 +13,32 @@ from verify_native_imports import check_symbols
 
 
 class NativeTests(unittest.TestCase):
+    def test_shared_camera_bus_before_infrared_request(self):
+        def controller(nubs):
+            children = nubs
+            for layer in ("VoodooI2CControllerDriver", "VoodooI2CControllerNub", "VoodooI2CPCIController"):
+                children = [dict(IOObjectClass=layer, IORegistryEntryChildren=children)]
+            return {"IOObjectClass":"IOPCIDevice", "IORegistryEntryName":"I2C3",
+                    "acpi-path":"IOACPIPlane:/_SB/PCI0@0/I2C3@150003",
+                    "vendor-id":bytes.fromhex("86800000"), "device-id":bytes.fromhex("639d0000"),
+                    "IORegistryEntryChildren":children}
+        line = dict(IOObjectClass="VoodooI2CDeviceNub", _STA=15)
+        io = line | dict(compatible=b"INT3472\0")
+        sensor = line | dict(addrWidth=7, sclHz=400000)
+        rear = sensor | dict(IORegistryEntryName="CAMR", compatible=b"INT347A\0", i2cAddress=0x10)
+        ir = sensor | dict(IORegistryEntryName="CAM3", compatible=b"INT347E\0", i2cAddress=0x60)
+        good = controller([rear, io, ir, io])
+        self.assertTrue(trial.camera_bus(3, [good]))
+        self.assertFalse(trial.camera_bus(2, [good]))
+        for bad in (None, [], [None], [good, good], [good | {"device-id":bytes.fromhex("629d0000")}],
+                    [good | {"acpi-path":"different"}], [controller([rear, io, ir])],
+                    [controller([rear, ir, io, ir])], [controller([ir, io, ir, io])],
+                    [controller([rear, io, ir, io | dict(i2cAddress=0x60)])]):
+            self.assertFalse(trial.camera_bus(3, bad))
+        for change in (dict(addrWidth=10), dict(_STA=15.0), dict(sclHz=100000),
+                       dict(i2cAddress=0x10), dict(compatible=b"INT347A\0"), dict(IORegistryEntryName="CAMF")):
+            self.assertFalse(trial.camera_bus(3, [controller([rear, io, ir | change, io])]))
+
     def test_one_request_per_attended_step(self):
         camera=dict(front_scene=boot.SCENE_ATTACHED,scene_build=boot.DUAL_VIDEO,infrared_id="idle",
                     driver_status="stream stopped",rear_capture="idle")

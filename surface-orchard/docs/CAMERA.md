@@ -1305,6 +1305,25 @@ No image DMA, emitter, exposure, stream writes or arbitrary I2C request.
 Attempt reset and clock shutdown on all powered paths, and block the device
 on unconfirmed shutdown. Sharing a bus does not make the RGB light valid for IR.
 
+The read-only `python3 tools/trial_devices.py` check found a single Intel
+I2C2 controller (9d62) with CAMF at 0x36, and I2C3 (9d63) with CAMR at
+0x10 and CAM3 at 0x60, all 7-bit at 400 kHz. This checks the registered
+VoodooI2C paths and control nodes, **not** a sensor response. The infrared
+request refuses changed topology or ambiguous GPIO controllers before
+calling the helper. The kernel checks device and pad state independently.
+
+The matching Windows OV7251 MSHW0152 INF distinguishes a flash setting
+from the sensor pipeline. It does not establish visible indication.
+The [INT3472 GPIO definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/platform/x86/intel/int3472/common.h#L17-L21)
+identify 0x0c as clock and 0x00 as reset; SKC2 has no 0x0d privacy output.
+Do not drive a flash as a substitute for the [Surface privacy light](https://support.microsoft.com/en-us/surface/camera/take-photos-and-videos-with-surface).
+Similarly, the rear sensor's focus motor is separate from the stream.
+This trial neither moves it nor makes camera registration depend on it.
+An [IPU3 report on a 13-inch SB2](https://github.com/linux-surface/linux-surface/issues/2223)
+describes a nonresponding motor blocking other cameras. That report is not
+evidence that this 15-inch unit has a defective lens. Test focus using a
+near and far object separately from image orientation and frame rate.
+
 Set the signed-extension and pinned OV8865 variables as in the dual build;
 unset `ORCHARD_CAMERA_OUT`, then run `bash scripts/build_camera.sh device-video`.
 The standby simulator passed 11 injected failures. Rear simulation passed
