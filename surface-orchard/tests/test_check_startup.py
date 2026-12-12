@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import check_startup as check
+from orchard_postboot import marvell_interface
 
 
 class StartupTests(unittest.TestCase):
@@ -21,6 +22,7 @@ class StartupTests(unittest.TestCase):
                     "\t\tstate = running\n")
         self.data = dict(macos_build="24G720", intel_accelerator_attached=True, legacy_camera_kext_loaded=False,
                          marvell_build="normal-count-only", marvell_controller_attached=True,
+                         marvell_interface_published=True,
                          marvell_bluetooth_usb=True, front_camera_trial={
                              "front_scene": check.SCENE_ATTACHED, "scene_build": "continuous video trial",
                              "driver_status": "idle", "front_field": "standard"})
@@ -47,11 +49,25 @@ class StartupTests(unittest.TestCase):
         self.assertFalse(self.match(overrides=disabled))
         self.assertTrue(self.match(overrides=disabled.replace("=> disabled", "=> enabled")))
 
+    def test_port_must_belong_to_one_initialized_marvell(self):
+        port = {"IOObjectClass":"IOEthernetInterface", "IOInterfaceType":6, "BSD Name":"en12"}
+        controller = {"IOObjectClass":"MarvellW8897Controller", "MarvellFirmwareBands":127,
+                      "IORegistryEntryChildren":[port, {"IOObjectClass":"UnrelatedClient"}]}
+        self.assertTrue(marvell_interface([controller]))
+        for nodes in ([], [port], [controller, controller], [controller | {"IOObjectClass":"Other"}]):
+            self.assertFalse(marvell_interface(nodes))
+        for bands in (None, True, -1, 0, 65536, "127"):
+            self.assertFalse(marvell_interface([controller | {"MarvellFirmwareBands":bands}]))
+        for children in (None, [], [port, port], [port | {"IOInterfaceType":71}],
+                         [port | {"BSD Name":"en"}], [port | {"BSD Name":"en1 extra"}]):
+            self.assertFalse(marvell_interface([controller | {"IORegistryEntryChildren":children}]))
+
     def test_trial_hardware_or_fault_does_not_pass_for_daily_build(self):
         self.assertTrue(all(check.runtime(self.data, "4", "4").values()))
         self.assertFalse(all(check.runtime(self.data, "4", "3").values()))
         for patch_data in (dict(macos_build="other"), dict(legacy_camera_kext_loaded=True),
                            dict(marvell_build="scan-list-trial"), dict(marvell_controller_attached=False),
+                           dict(marvell_interface_published=False), dict(marvell_interface_published=1),
                            dict(marvell_bluetooth_usb=False), dict(intel_accelerator_attached=False)):
             self.assertFalse(all(check.runtime(self.data | patch_data, "4", "4").values()))
         for patch_data in (dict(scene_build="unbinned video trial"), dict(front_field="wide"),

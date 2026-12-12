@@ -96,6 +96,7 @@ def runtime(data, host, active):
         "Viewer and active extension build 4": host == active == "4",
         "Normal Marvell driver attached": data.get("marvell_build") == "normal-count-only"
             and data.get("marvell_controller_attached") is True,
+        "Marvell firmware bands and network port published": data.get("marvell_interface_published") is True,
         "Bluetooth USB device visible": data.get("marvell_bluetooth_usb") is True,
     }
 

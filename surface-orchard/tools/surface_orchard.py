@@ -68,6 +68,8 @@ def describe(data, version, awdl, active=None):
         else:
             print("Warmup active. Confirm a visible picture in Orchard Camera before promotion.")
     print("Marvell driver:",data.get("marvell_build","unknown"))
+    print("Marvell firmware and port:", "published (traffic not tested)"
+          if data.get("marvell_interface_published") is True else "not confirmed")
     print("Bluetooth controller visible:",bool(data.get("marvell_bluetooth_usb")))
     print("Touch service running:",bool(data.get("touch_agent_running")))
     print("GTX PCI:",data.get("gtx_pci","unknown"),"(not a CUDA test)")

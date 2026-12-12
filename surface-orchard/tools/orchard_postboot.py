@@ -176,6 +176,24 @@ def scene_build(nodes, loaded):
     return {"scene_build":"unknown or inconsistent"}
 
 
+def marvell_interface(controllers):
+    # Firmware publishes its bands before mlanCoreReady attaches the Ethernet
+    # child. Neither an unrelated network port nor a loaded kext is sufficient.
+    if len(controllers) != 1 or not isinstance(controllers[0], dict):
+        return False
+    node = controllers[0]
+    bands = node.get("MarvellFirmwareBands")
+    children = node.get("IORegistryEntryChildren")
+    if (node.get("IOObjectClass") != "MarvellW8897Controller" or type(bands) is not int or
+            not 0 < bands <= 0xffff or not isinstance(children, list)):
+        return False
+    ports = [c for c in children if isinstance(c, dict) and c.get("IOObjectClass") == "IOEthernetInterface"]
+    if len(ports) != 1 or ports[0].get("IOInterfaceType") != 6:
+        return False
+    name = ports[0].get("BSD Name")
+    return isinstance(name, str) and re.fullmatch(r"en[0-9]+", name) is not None
+
+
 def report(only_trial=False):
     from cuda_pascal import surface_endpoint, surface_ports
     loaded = run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
@@ -198,6 +216,7 @@ def report(only_trial=False):
                               capture_output=True, timeout=6)
         return proc.returncode == 0 and b"state = running" in proc.stdout
     usb = registry("-c", "IOUSBHostDevice", 1)
+    controllers = registry("-c", "MarvellW8897Controller", 2)
     return {
         "observed_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "boot_session": run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip(),
@@ -208,7 +227,8 @@ def report(only_trial=False):
         "front_camera_trial":camera,
         "legacy_camera_kext_loaded":bool(re.search(r"\bart\.lazying\.driver\.OrchardCamera\s+\(",loaded)),
         "marvell_build": {NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial"}.get(uuid,"absent or unknown"),
-        "marvell_controller_attached": bool(registry("-c","MarvellW8897Controller",1)),
+        "marvell_controller_attached": len(controllers)==1,
+        "marvell_interface_published": marvell_interface(controllers),
         "marvell_bluetooth_usb": any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb),
         "touch_agent_running": running("touch"), "orchard_menu_running": running("wifi-menu"),
         "ac_power": b"AC Power" in run("/usr/bin/pmset","-g","ps"),

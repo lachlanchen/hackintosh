@@ -1,8 +1,9 @@
 # Surface Orchard daily-use checkpoint
 
-macOS 15.7.7 (24G720), Surface Book 2 15-inch. The normal EFI and system radio
-startup pins were **not** modified in this round. No forced reboot, GPU power
-request, key logger, radio reset, or Bluetooth database edits.
+macOS 15.7.7 (24G720), Surface Book 2 15-inch. The [normal front camera
+update](CAMERA.md#normal-continuous-startup) replaced the camera executable
+and added a standard-field startup selector. The radio pins, five-second
+picker and other EFI drivers were preserved.
 
 ## Check startup without mounting EFI
 
@@ -16,9 +17,17 @@ exit status 1 indicate a mismatch or missing evidence. A deliberate trial
 or a locally rebuilt radio binary may differ. Do not reinstall on this
 result alone.
 
-All nine checks matched in the 2026-12-12 session after staging continuous
-normal startup. The tested USB and internal profiles can use identical
-drivers; this audit cannot identify the bootloader path. It does not read
+All ten checks matched in the 2026-12-12 session after staging continuous
+normal startup. A separate check requires nonzero firmware bands and a
+single named Ethernet port directly below the Marvell controller. This
+doesn't use a fixed interface number or the default route. An unrelated
+working USB adapter cannot satisfy the check. Published properties do not
+guarantee a current association or a working radio after sleep.
+
+The tested USB and internal profiles can use identical drivers. The chosen
+device and file paths observed here describe the NVMe macOS volume and
+Apple's `boot.efi`, not the OpenCore image that started it. This audit cannot
+identify the bootloader path. It does not read
 Keychain passwords, mount a disk, request firmware, enable a sensor or test
 audio. After a normal boot, separately check a moving picture and clean
 Stop, touchscreen input, actual Marvell traffic and Bluetooth playback.
