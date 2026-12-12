@@ -55,6 +55,7 @@ class NativeTests(unittest.TestCase):
         for changes in (dict(macos_build="future"),dict(ac_power=False),dict(marvell_interface_published=True),
                         dict(native_gate="matching"),dict(marvell_build="normal-count-only"),
                         dict(marvell_build="native-threaded-trial"),dict(marvell_build="native-threaded-superseded"),
+                        dict(marvell_build="native-binding-superseded"),
                         dict(front_camera_trial=ir["front_camera_trial"]),
                         dict(front_camera_trial=camera|dict(rear_capture="streaming"))):
             with self.assertRaises(ValueError): trial.request(data|changes,"attach",[])
@@ -102,6 +103,8 @@ class NativeTests(unittest.TestCase):
         gate["OrchardNativeRevision"]="threaded-1"
         self.assertEqual(boot.gate_state([gate]),"unverified")
         gate["OrchardNativeRevision"]="binding-2"
+        self.assertEqual(boot.gate_state([gate]),"unverified")
+        gate["OrchardNativeRevision"]="binding-3"
         self.assertEqual(boot.gate_state([gate]),"waiting")
         for bad in ([],[gate,gate],[{}],[gate|dict(OrchardClassMismatch="IO80211Controller")]):
             self.assertNotEqual(boot.gate_state(bad),"waiting")

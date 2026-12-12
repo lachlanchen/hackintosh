@@ -13,10 +13,10 @@ from verify_recovery import digest
 RADIO = Path("/Library/Application Support/SurfaceOrchard/Radio")
 TOOL = RADIO/"marvell_fwupload"
 IMAGE = RADIO/"pcie8897_uapsta.bin"
-ATTACH = ROOT/"build/attach-native"
+ATTACH = ROOT/"build/attach-station-v3"
 IR = ROOT/"build/device-video/ir-id"
 PINS = {
-    ATTACH:"74df7be97e430a8d20f3c2bf765012b4dbd038d429c1a73a1f5844243125c3e9",
+    ATTACH:"2a268e2477e699dd3f6561a9be40b4c531758b509326167aa3e91cf7e5b105aa",
     IR:"6db344b1b0dce6ad601ce30461fdbf0003758c13829357c9afdd1b43bae89fc6",
     TOOL:"3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     IMAGE:"cf4f51f41bd7ef4d7fe65fb76b8a2a0897bc70a0742bc4aea13d93b03fffd03a",

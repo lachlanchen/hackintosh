@@ -27,10 +27,14 @@ bool copyBeacon(Context *host, unsigned index, orchard::wifi::Beacon &out, unsig
 // a completed, post-authorization RSSI command from this connection generation.
 int beaconSignal(Context *host, bool query)
 {
-    if (!host || !host->adapter || isShuttingDown(host) ||
-        !__atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) ||
-        !__atomic_load_n(&host->authorized,__ATOMIC_ACQUIRE)) return 0;
+    if (!host || !host->adapter || !host->connectLock || isShuttingDown(host)) return 0;
+    IOLockLock(host->connectLock);
+    const bool ready=host->connectPhase==11 && !host->connectPending &&
+        __atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&host->authorized,__ATOMIC_ACQUIRE);
     const unsigned generation=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
+    IOLockUnlock(host->connectLock);
+    if (!ready) return 0;
     const unsigned phase=__atomic_load_n(&host->signalPhase,__ATOMIC_ACQUIRE);
     if (phase==1) return 0;
     if (phase) {
@@ -60,7 +64,8 @@ bool publishLink(Context *host, const unsigned char* bssid)
 {
     if (!host || !host->connectLock || isShuttingDown(host)) return false;
     IOLockLock(host->connectLock);
-    const bool ok=bssid && host->connectPhase==11 && !memcmp(host->fixedBssid,bssid,6) &&
+    const bool ok=bssid && host->connectPhase==11 && !host->connectPending &&
+        !memcmp(host->fixedBssid,bssid,6) &&
         __atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) &&
         __atomic_load_n(&host->authorized,__ATOMIC_ACQUIRE);
     __atomic_store_n(&host->published,ok ? 1U : 0U,__ATOMIC_RELEASE);
@@ -69,10 +74,34 @@ bool publishLink(Context *host, const unsigned char* bssid)
     return ok;
 }
 
+void cancelBeforeAssociation(Context *host)
+{
+    if (!host || !host->connectLock || isShuttingDown(host)) return;
+    IOLockLock(host->connectLock);
+    // Once BSS_START has been submitted it may still connect. Keep waiting for
+    // that result so the station can disassociate without publishing it.
+    const unsigned phase=host->connectPhase;
+    if ((phase>=1 && phase<9) || (phase==9 && !host->connectPending)) {
+        host->connectPhase=12;
+        host->connectStatus=MLAN_STATUS_FAILURE;
+        bzero(host->connectPassphrase,sizeof(host->connectPassphrase));
+        if (!host->connectPending) bzero(&host->connectSecurity,sizeof(host->connectSecurity));
+    }
+    IOLockUnlock(host->connectLock);
+}
+
 unsigned requestPower(Context *host,bool on)
 {
-    if (!host || !host->adapter || isShuttingDown(host)) return 2;
-    if (__atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) ||
+    if (!host || !host->adapter || !host->connectLock || !host->scanLock || isShuttingDown(host)) return 2;
+    IOLockLock(host->scanLock);
+    const bool scanning=host->scanPhase==1 || host->scanResultPhase==1 ||
+        (host->scanPhase==2 && !host->scanResultPhase && host->scanStatus==MLAN_STATUS_SUCCESS);
+    IOLockUnlock(host->scanLock);
+    if (scanning) return 1;
+    IOLockLock(host->connectLock);
+    const bool joining=host->connectPending || (host->connectPhase>=1 && host->connectPhase<=10);
+    IOLockUnlock(host->connectLock);
+    if (joining || __atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) ||
         __atomic_load_n(&host->leavePending,__ATOMIC_ACQUIRE) ||
         __atomic_load_n(&host->powerPhase,__ATOMIC_ACQUIRE)) return 1;
     auto &req=host->powerRequest;

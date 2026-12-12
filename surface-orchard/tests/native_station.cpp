@@ -32,9 +32,9 @@ static void IOLockUnlock(bool *v) { assert(*v); *v=false; }
 struct Radio {
     Beacon ap{};
     uint64_t scan[4]{},join[4]{};
-    unsigned count=1,starts=0,leaves=0,visible=0,signal=0;
+    unsigned count=1,starts=0,leaves=0,visible=0,signal=0,cancels=0;
     int rssi=0,reply=-1,power=-1;
-    bool unavailable=false;
+    bool unavailable=false, leaveBusy=false;
     bool valid=true;
 };
 namespace MarvellW8897MlanHost {
@@ -58,7 +58,7 @@ unsigned requestConnect(Radio *r,const uint8_t *ssid,unsigned n,const uint8_t *,
     r->join[0]=1;
     return 0;
 }
-unsigned disconnect(Radio *r) { assert(r->join[3]); ++r->leaves; return 0; }
+unsigned disconnect(Radio *r) { assert(r->join[3]); ++r->leaves; return r->leaveBusy ? 1 : 0; }
 unsigned requestPower(Radio *r,bool on) {
     assert(!r->join[3]);
     if (r->unavailable) return 1;
@@ -66,6 +66,7 @@ unsigned requestPower(Radio *r,bool on) {
     return 0;
 }
 int powerResult(Radio *r) { return r->reply; }
+void cancelBeforeAssociation(Radio *r) { ++r->cancels; }
 int beaconSignal(Radio *r,bool query) { r->signal+=query; return r->rssi; }
 bool publishLink(Radio *r,const uint8_t *a) {
     assert(!memcmp(a,r->ap.meta.bssid,6) && r->join[3] && r->rssi<0);
@@ -140,6 +141,44 @@ struct Fixture {
 };
 
 int main() {
+    for (bool cancel:{false,true}) {
+        Fixture f;
+        assert(!f.sta.handle(Cmd::join,f.join));
+        if (cancel) assert(!f.sta.handle(Cmd::cancel,nullptr));
+        assert(f.radio.cancels==unsigned(cancel));
+        f.radio.join[0]=11; f.radio.join[2]=1; f.radio.join[3]=1;
+        f.radio.rssi=-48;
+        f.sta.step();
+        assert(!f.radio.visible && !f.radio.signal && !f.radio.leaves && !f.sta.up);
+        f.radio.join[2]=0;
+        f.radio.leaveBusy=true;
+        f.sta.step();
+        if (cancel) {
+            assert(f.sta.phase==Phase::canceling && !f.radio.visible && f.radio.leaves==1);
+            f.radio.leaveBusy=false;
+            f.sta.step();
+            assert(f.sta.phase==Phase::leaving && f.radio.leaves==2 && !f.radio.visible);
+            f.radio.join[3]=0;
+            f.sta.step();
+            assert(f.sta.phase==Phase::idle && !f.sta.up);
+        } else {
+            assert(f.sta.up && f.radio.visible==1);
+            f.timer.fail=true;
+            assert(f.sta.handle(Cmd::leave,nullptr)==kIOReturnNoResources);
+            assert(f.sta.phase==Phase::idle && !f.radio.leaves && f.sta.up);
+            f.timer.fail=false;
+            assert(f.sta.handle(Cmd::leave,nullptr)==kIOReturnBusy);
+            assert(f.sta.phase==Phase::idle && f.radio.leaves==1 && f.sta.up);
+        }
+    }
+    {
+        Fixture f;
+        f.associate();
+        assert(!f.sta.handle(Cmd::cancel,nullptr));
+        f.radio.leaveBusy=true;
+        f.sta.step(46000);
+        assert(f.sta.phase==Phase::failed && f.controller.failed && !f.sta.up && !f.radio.visible);
+    }
     {
         Fixture f;
         auto &s=f.sta;

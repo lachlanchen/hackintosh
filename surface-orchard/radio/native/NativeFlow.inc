@@ -222,6 +222,9 @@ void OrchardInfra::completeJoin(IOReturn rc) {
 void OrchardInfra::drain() {
     // A submitted MLAN ioctl owns its storage until the completion callback.
     // Suppress any late success and disassociate it before allowing a new join.
+    IOLockLock(card->fFirmwareLock);
+    MarvellW8897MlanHost::cancelBeforeAssociation(card->fMlanContext);
+    IOLockUnlock(card->fFirmwareLock);
     phase=Phase::canceling;
     deadline=afterMS(45000);
     if (!schedule()) phase=Phase::failed;
@@ -235,13 +238,15 @@ IOReturn OrchardInfra::leave(bool lateAssociation) {
     if (phase==Phase::scanning) completeScan(kIOReturnAborted);
     if (stopped) return kIOReturnNotReady;
     if (phase==Phase::leaving || (!lateAssociation && !up)) return kIOReturnSuccess;
+    const auto previous=phase;
+    phase=Phase::leaving;
+    if (!schedule()) { phase=previous; return kIOReturnNoResources; }
     IOLockLock(card->fFirmwareLock);
     auto rc=mlanResult(MarvellW8897MlanHost::disconnect(card->fMlanContext));
     IOLockUnlock(card->fFirmwareLock);
-    if (rc) return rc;
-    phase=Phase::leaving;
+    if (rc) { phase=previous; return rc; }
     deadline=afterMS(6000);
-    return schedule() ? kIOReturnSuccess : kIOReturnNoResources;
+    return kIOReturnSuccess;
 }
 
 bool OrchardInfra::schedule() {
@@ -283,8 +288,9 @@ void OrchardInfra::poll() {
             if (up) link(false);
             phase=Phase::failed;
         } else if (phase==Phase::canceling) {
-            if (state[3]) {
-                if (leave(true)!=kIOReturnSuccess) phase=Phase::failed;
+            if (state[3] && !state[2]) {
+                auto rc=leave(true);
+                if (rc && (rc!=kIOReturnBusy || now>=deadline)) phase=Phase::failed;
             } else if (!state[2] && (state[0]==0 || state[0]==12)) phase=Phase::idle;
             else if (now>=deadline) phase=Phase::failed;
         } else if (phase==Phase::leaving) {
@@ -308,7 +314,7 @@ void OrchardInfra::poll() {
             completeJoin(state[0]==12 ? kIOReturnError : kIOReturnTimeout);
         } else if (up && !state[3]) {
             link(false);
-        } else if (state[0]==11 && !state[1] && state[3]) {
+        } else if (state[0]==11 && !state[1] && !state[2] && state[3]) {
             const bool query=now>=nextSignal;
             if (query) nextSignal=afterMS(up ? 5000 : 400);
             IOLockLock(card->fFirmwareLock);

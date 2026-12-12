@@ -151,13 +151,17 @@ static void pump() {
     Host::connectCallFired(&host,nullptr);
 }
 
-static void join(bool secure,unsigned failPhase=0,bool changed=false) {
+static void join(bool secure,unsigned failPhase=0,bool changed=false,unsigned cancelAt=0) {
     checkHost(!Host::requestConnect(&host,ssid,sizeof(ssid),secure?pmk:nullptr,
                                     secure?sizeof(pmk):0,bssid));
     checkHost(host.scanData.sub_command==MLAN_OID_SCAN_SPECIFIC_SSID);
+    if (cancelAt==1) {
+        Host::cancelBeforeAssociation(&host);
+        checkHost(Host::requestPower(&host,false)==1);
+    }
     completeScan(secure!=changed);
     const uint8_t zero[sizeof(pmk)]{};
-    if (changed) {
+    if (changed || cancelAt==1) {
         pump();
         checkHost(!submitted && host.connectPhase==12 && !host.associated);
         checkHost(!memcmp(zero,host.connectPassphrase,sizeof(zero)));
@@ -201,8 +205,27 @@ static void join(bool secure,unsigned failPhase=0,bool changed=false) {
             else checkHost(peer.channel==36);
             break;
         }
+        if (phase==cancelAt) {
+            Host::cancelBeforeAssociation(&host);
+            checkHost(host.connectPending && host.connectPhase==12 && !host.published);
+            checkHost(!memcmp(host.connectPassphrase,zero,sizeof(zero)));
+            checkHost(Host::requestConnect(&host,ssid,sizeof(ssid),nullptr,0,bssid)==1);
+            checkHost(Host::requestPower(&host,false)==1);
+            if (phase==5) checkHost(!memcmp(sec.param.passphrase.psk.pmk.pmk,pmk,sizeof(pmk)));
+            finish(host.connectRequest);
+            checkHost(!host.connectPending && host.connectPhase==12 && !connectJob.queued);
+            checkHost(!memcmp(sec.param.passphrase.psk.pmk.pmk,zero,sizeof(zero)));
+            return;
+        }
         if (phase==9 && !failPhase) return;
         finish(host.connectRequest,phase==failPhase ? MLAN_STATUS_FAILURE : MLAN_STATUS_SUCCESS);
+        if (phase==8 && cancelAt==9) {
+            checkHost(host.connectPhase==9 && !host.connectPending);
+            Host::cancelBeforeAssociation(&host);
+            pump();
+            checkHost(host.connectPhase==12 && !submitted && !host.associated);
+            return;
+        }
         if (phase>=5 || phase==failPhase) {
             checkHost(!memcmp(host.connectPassphrase,zero,sizeof(zero)));
             checkHost(!memcmp(sec.param.passphrase.psk.pmk.pmk,zero,sizeof(zero)));
@@ -238,6 +261,30 @@ static void disconnect() {
     checkHost(Host::requestPower(&host,false)==1);
     finish(host.leaveRequest);
     checkHost(!host.leavePending);
+}
+
+static void eventBeforeReturn(bool secure,bool same,bool drop,bool success) {
+    join(secure);
+    Host::cancelBeforeAssociation(&host);
+    checkHost(host.connectPhase==9 && host.connectPending);
+    event(MLAN_EVENT_ID_DRV_CONNECTED,same);
+    if (secure) event(MLAN_EVENT_ID_FW_PORT_RELEASE);
+    checkHost(host.associated && host.connectPending && !host.published);
+    checkHost(!Host::publishLink(&host,bssid));
+    checkHost(!Host::beaconSignal(&host,true));
+    if (drop) {
+        event(MLAN_EVENT_ID_FW_DISCONNECTED);
+        checkHost(!host.associated && host.connectPending);
+        checkHost(Host::requestConnect(&host,ssid,sizeof(ssid),nullptr,0,bssid)==1);
+        checkHost(Host::requestPower(&host,false)==1);
+    }
+    checkHost(submitted==&host.connectRequest && host.connectRequestPhase==9);
+    finish(host.connectRequest,success ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE);
+    checkHost(!host.connectPending && !host.published);
+    const bool ok=same && success && !drop;
+    checkHost(host.connectPhase==(ok ? 11u : 12u));
+    checkHost(Host::publishLink(&host,bssid)==ok);
+    if (!drop) disconnect();
 }
 
 static void staleSignal() {
@@ -276,6 +323,14 @@ static void power() {
 
 int main() {
     reset();
+    for (unsigned mask=0;mask<16;++mask) {
+        eventBeforeReturn(mask&1,mask&2,mask&4,mask&8);
+        reset();
+    }
+    for (unsigned phase=1;phase<=9;++phase) {
+        join(true,0,false,phase);
+        if (phase!=5 && phase!=7) join(false,0,false,phase);
+    }
     scan();
     join(true);
     connected(true,true);
@@ -305,7 +360,7 @@ int main() {
     finish(host.connectRequest);
     Host::connectTimeoutFired(&host,nullptr);
     checkHost(host.connectPhase==12 && !host.published && !host.associated);
-    puts("MLAN host fixture: scan, secure/open handoff, stale signal, changed peer, power,"
-         " timeout and 14 phase failures verified. No radio.");
+    puts("MLAN host fixture: 16 early events, 16 canceled phases, 14 phase failures, secure/open"
+         " handoff, scan, stale signal, changed peer, power and timeout verified. No radio.");
     return 0;
 }

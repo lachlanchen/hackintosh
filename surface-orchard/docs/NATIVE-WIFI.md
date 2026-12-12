@@ -38,9 +38,9 @@ with a known recovery path, not normal startup. No system security changes.
 
 ## Station binding candidate
 
-**Built twice, staged privately, not on the USB and not booted.** Neither
-the retired radio nor the intermediate threaded build can pass the current
-operator check. The current `binding-2` gate is for a separate, attended
+**Private development candidate, not on the USB and not booted.** Neither
+the retired radio, the intermediate threaded build nor binding-2 can pass
+the current operator check. The `binding-3` gate is for a separate, attended
 trial with the dual color camera build from `video.cfg`. It does not expect
 an IR-capable driver. There is no automatic activation or DMA upload.
 
@@ -66,11 +66,37 @@ Builds from different temporary directories compared byte for byte including
 Info.plist. The native build omits absolute STABS paths, not the Mach-O
 symbols used by the checker. The normal driver build flags did not change.
 
-| Binding-2 pin | Value |
+| Binding-3 pin | Value |
 | --- | --- |
-| Mach-O UUID | `770A797A-50BD-3CF3-9695-878C52CFCCDD` |
-| Executable SHA-256 | `b29f9acb949662b0a3d08565798aa43ebe265ebb7887630b03d9a25564a46faa` |
+| Mach-O UUID | `8E44602C-C6F6-31AF-88F2-2002BCF086A5` |
+| Executable SHA-256 | `d8de6a8add2d535430563bea898d8a8d9094ef4e22b24251f977c8dacad8327b` |
 | Info.plist SHA-256 | `460d7ca899e3254422852b3ff770bb1457949492a80b66eed9637f0f89d94765` |
+| Manual helper SHA-256 | `2a268e2477e699dd3f6561a9be40b4c531758b509326167aa3e91cf7e5b105aa` |
+
+### Join lifetime
+
+Binding-2 (`770A797A-50BD-3CF3-9695-878C52CFCCDD`) remains an offline
+reference. The [MLAN event](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_join.c#L2170-L2195)
+is delivered inside the [response handler](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cmdevt.c#L2761-L2829),
+before [command completion](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cmdevt.c#L2345-L2367).
+Replaying that sequence on the previous host cleared the outstanding bit
+too soon. This was a separate offline finding, not the root cause of the
+physical attach panic above.
+
+Only the command completion now releases the join request. An early
+connection, wrong peer or disconnect cannot release it. No signal query,
+published link, replacement join or power change is allowed while it is
+outstanding. Cancellation stops queued setup before association, clears
+the saved input and leaves in-flight command storage untouched until
+completion. A submitted association still drains; a late success is
+disconnected without publication. The station must arm a timer before it
+submits a disconnect. Retry a busy late disconnect only up to the deadline.
+
+The [host regression](../tests/native_host.cpp) runs 16 early-event
+combinations, 16 cancellation points and 14 phase errors on the actual
+patched host with simulated firmware. The [station fixture](../tests/native_station.cpp)
+checks late completion, a busy disconnect and timer failure. These results
+do not verify real association, CoreWLAN, Bluetooth, AWDL or AirDrop.
 
 See [rebuild](#rebuild) below. On the original Surface only, after
 verification, the offline-only preparation command is:
@@ -79,8 +105,9 @@ verification, the offline-only preparation command is:
 python3 tools/stage_station.py "$WIFI" --prepare-private "$KINGSTON" "$INSTALLED_UBUNTU"
 ```
 
-Readback verified 1,042 recovery files, the five-second OpenCore picker
-and 385 private profile files. Only the radio executable, radio Info.plist
+Binding-3 readback verified 1,042 recovery files, the five-second OpenCore
+picker and 385 files under `private/camera-station-3`. The original private
+candidate remains separate. Only the radio executable, radio Info.plist
 and config.plist differ from `video.cfg`. The script has no media publication
 mode. There is no `station.cfg` to select on the stick. Do not substitute
 `devices.cfg`, start the retired gate or switch the default network.
@@ -224,7 +251,7 @@ git -C build/wcl-83c423ec checkout --detach 83c423ec5e9791d4f0a5a42cc97e98133642
 bash scripts/build_marvell.sh native
 # Set WIFI to the kext path printed by this build:
 ./orchard verify-station "$WIFI"
-xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-native
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-station-v3
 python3 -m unittest discover -s tests
 ```
 
