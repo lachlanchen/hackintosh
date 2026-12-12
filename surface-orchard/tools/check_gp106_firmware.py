@@ -118,6 +118,7 @@ def check(folder):
     print(f"Planned footprint: {used} bytes in {bank} byte bank, {total} including shadow")
     print(f"Compared all {bank} in-memory bytes, including original signatures and relative loader records")
     print("Four synthetic placements match, including six 64-bit fields above 4 GiB; seven invalid regions rejected")
+    print("Staged 16 load/unload address combinations in RAM; 200 invalid inputs left output unchanged")
     print("Offline only: no GPU access, signature authentication or CUDA execution")
 
 

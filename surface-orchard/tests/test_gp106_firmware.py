@@ -25,8 +25,12 @@ class FirmwareTests(unittest.TestCase):
             words(i, 0, 0x10de, 1, length, 256, 512, length - 512)
         for boot, tag, start, size in ((0, 253, 10496, 4096), (2, 256, 2560, 256)):
             words(boot, 256, tag, 0, 0, 512, 512, 256)
-            words(boot + 1, 256, 288, 16, 304, 16, 0, 0, 328, 36)
-            words(boot + 1, 328, 0, 256, start, size, 1, 256, start - 256)
+            words(boot + 1, 256, 288, 16, 304, 16, 320, 324, 328, 36)
+            location = 2560 if boot else 14368
+            words(boot + 1, 320, location, 0, 0, 256, start, size, 1, 256, start - 256, 256, 0)
+            words(boot + 1, 288, *([0x12345678] * 4))
+            words(boot + 1, 512 + location, 0, 0, 0, 0)
+        words(1, 512 + 10496 + 528, *([0] * 18))
         words(4, 0, 656, 25344, 2, 22859582)
         words(4, 80, 0, 402, 64768, 64768, 512, 109056, 0, 1280, 0, 1280, 8624, 21248, 21620, 14, 15)
         words(4, 652, 0)
@@ -118,6 +122,13 @@ class FirmwareTests(unittest.TestCase):
             frames = b"".join(struct.pack("<I", len(f)) + f for f in files)
             bank = fw.reference_bank(files, fw.reference(files))
             subprocess.run([exe, "layout"], input=frames + bank, capture_output=True, check=True)
+            for image in (1, 3):
+                incomplete = bytearray(frames)
+                start = sum(len(f)+4 for f in files[:image]) + 4
+                struct.pack_into("<2I", incomplete, start+272, 0, 0)
+                result = subprocess.run([exe, "layout"], input=incomplete + bank, capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b"")
             for offset in (0, 72, 768, 4096, 113684, 113696, 113708, 113744, 114944, 138276, 154944, 262143):
                 changed = bytearray(bank)
                 changed[offset] ^= 1

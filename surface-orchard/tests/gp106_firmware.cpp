@@ -35,6 +35,102 @@ static void selftest() {
     assert(!plan(images, p) && p.slots[2].loaderData == 154880);
 }
 
+#ifdef ORCHARD_HS_REFERENCE
+extern "C" void orchard_hs_reference(const uint8_t *boot, const uint8_t *image, unsigned unload,
+                                      uint64_t va, uint64_t shadow, uint8_t *pages, uint8_t *loader,
+                                      uint8_t *record, uint32_t *start);
+#endif
+
+static void verifyBootstrap(const Components &c, BankPlacement region) {
+    const uint64_t top = UINT64_C(1) << 40, high = UINT64_C(1) << 32;
+    const BootstrapMapping mappings[] = {
+        {4096, 24576}, {high-4096, high+16384}, {high+4096, high}, {top-24576, top-4096}
+    };
+    Bootstrap out{};
+    for (BootstrapMapping m : mappings) {
+        std::memset(&out, 0x7a, sizeof(out));
+        assert(stageBootstrap(c, region, m, out));
+        assert(out.sec2Start==0xfd00 && out.pmuStart==0x10000);
+        assert(!std::memcmp(out.sec2Boot, c.loadBoot.p+512, 512));
+        assert(!std::memcmp(out.pmuBoot, c.unloadBoot.p+512, 512));
+        assert(!std::memcmp(out.loadPages+14368, c.load.p+304, 16));
+        assert(!std::memcmp(out.unloadPages+2560, c.unload.p+304, 16));
+        assert((Bytes{out.loadPages,sizeof(out.loadPages)}.is(10496+544,(region.shadowStart+262144)>>8)));
+        assert((Bytes{out.loadPages,sizeof(out.loadPages)}.is(10496+568,region.shadowStart>>8)));
+#ifdef ORCHARD_HS_REFERENCE
+        Bootstrap expected{};
+        orchard_hs_reference(c.loadBoot.p, c.load.p, 0, m.loadVA, region.shadowStart,
+                             expected.loadPages, expected.sec2Boot, expected.sec2Dmem, &expected.sec2Start);
+        orchard_hs_reference(c.unloadBoot.p, c.unload.p, 1, m.unloadVA, region.shadowStart,
+                             expected.unloadPages, expected.pmuBoot, expected.pmuDmem, &expected.pmuStart);
+        assert(!std::memcmp(&out, &expected, sizeof(expected)));
+#endif
+    }
+}
+
+static void rejectBootstrap(Bytes (&files)[15]) {
+    const uint64_t top = UINT64_C(1) << 40;
+    const BankPlacement region{0x40000, 0x80000, 0x100000};
+    const BootstrapMapping good{4096, 24576};
+    const BootstrapMapping invalid[] = {
+        {0,32768}, {4096,0}, {4097,32768}, {4096,32767}, {4096,4096}, {4096,20480},
+        {top-16384,4096}, {4096,top}, {UINT64_MAX-4095,4096}, {4096,UINT64_MAX-4095}
+    };
+    Bootstrap out{};
+    std::memset(&out, 0x6a, sizeof(out));
+    Bootstrap original=out;
+    unsigned rejected = 0;
+    auto reject = [&](const Components &c, BankPlacement r, BootstrapMapping m) {
+        assert(!stageBootstrap(c, r, m, out));
+        assert(!std::memcmp(&out, &original, sizeof(out)));
+        ++rejected;
+    };
+    const Components base = inputs(files);
+    for (auto m : invalid) reject(base,region,m);
+    reject(base, {0, 0x80000, top}, good);
+    reject(base, {0x40000, 0x80000, 0xbffff}, good);
+    reject(base, {top-0x80000, 0x80000, top}, good);
+    for (Bytes &f : files) {
+        const Bytes saved=f;
+        f.p=out.loadPages;
+        reject(inputs(files),region,good);
+        f=saved;
+        --f.size;
+        reject(inputs(files),region,good);
+        f=saved;
+    }
+    for (unsigned i : {1u,3u}) {
+        const Bytes saved=files[i];
+        std::vector<uint8_t> copy(saved.p,saved.p+saved.size);
+        files[i].p=copy.data();
+        for (unsigned start : {272u,320u,356u,512u+(i==1 ? 14368u : 2560u)}) {
+            const unsigned n=start>512 ? 16 : 8;
+            for (unsigned j=start; j<start+n; ++j) {
+                copy[j]^=1;
+                reject(inputs(files),region,good);
+                copy[j]^=1;
+            }
+        }
+        std::memset(copy.data()+304,0,16);
+        reject(inputs(files),region,good);
+        std::memcpy(copy.data()+304,copy.data()+288,16);
+        reject(inputs(files),region,good);
+        files[i]=saved;
+    }
+    auto overlap=base;
+    overlap.load.p=reinterpret_cast<const uint8_t *>(&out)+sizeof(out)-1;
+    reject(overlap,region,good);
+    std::vector<uint8_t> copy(base.load.p,base.load.p+base.load.size);
+    overlap.load.p=copy.data();
+    for (unsigned i=0;i<72;++i) {
+        auto &v=copy[512+10496+528+i];
+        v^=1;
+        reject(overlap,region,good);
+        v^=1;
+    }
+    assert(rejected==200);
+}
+
 static bool placements(const Components &c, const Plan &p, const std::vector<uint8_t> &relative) {
     const uint64_t boundary = UINT64_C(1) << 32;
     const uint64_t top = UINT64_C(1) << 40;
@@ -52,6 +148,7 @@ static bool placements(const Components &c, const Plan &p, const std::vector<uin
     const uint64_t starts[] = {p.perCopy, boundary-p.perCopy, boundary, top-p.total-p.perCopy};
     for (uint64_t shadow : starts) {
         const BankPlacement region = {shadow, p.total, shadow+p.total};
+        verifyBootstrap(c, region);
         if (!stagePlacedBank(c, region, out, p.perCopy)) return false;
         // Derive the expected 64-bit fields from the independent Python
         // reference. No other bytes (including signatures) may change.
@@ -117,6 +214,11 @@ int main(int argc, char **) {
     if (!stageBank(inputs(files), out, p.perCopy) || scratch.front() != 0xa5 || scratch.back() != 0xa5 ||
         std::memcmp(out, expected.data(), p.perCopy)) return 4;
     if (!placements(inputs(files),p,expected)) return 5;
+    rejectBootstrap(files);
+#ifdef ORCHARD_HS_REFERENCE
+    std::puts("Matched 25760 bytes against upstream SEC2 load + PMU unload at 16 placement pairs.");
+    std::puts("Rejected 200 invalid HS input, buffer, signature-slot or placement cases without output changes.");
+#endif
     for (const Slot &s : p.slots)
         std::printf("%u %u %u\n", s.header, s.image, s.loaderData);
     std::printf("%u %u %u\n", p.used, p.perCopy, p.total);

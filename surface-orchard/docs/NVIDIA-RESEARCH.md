@@ -711,7 +711,7 @@ python3 tools/check_gp106_firmware.py "$GP106"
 bash scripts/build_gp106.sh firmware
 ```
 
-The [reference tool](../tools/check_gp106_loaders.py) pins all six source
+The [reference tool](../tools/check_gp106_loaders.py) now pins twelve source
 hashes before compiling only the descriptor and loader arithmetic with
 an in-memory backend. The three relative and three relocated 256-byte
 records matched, and flipping a byte in each made its comparison fail.
@@ -722,6 +722,35 @@ All four synthetic placements matched the entire reference bank;
 seven invalid intervals left output untouched. ASan/UBSan also passed
 on the verified 15-file set. No measured VRAM extent, device allocation,
 firmware upload, authentication or CUDA work is implied.
+
+### High-security image preparation
+
+The same three commands above cover the two ACR programs separately from
+the low-security bank. [GP102's selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gp102.c#L190-L241)
+uses SEC2 for load and PMU for unload. In the
+[staging code](../gpu/gp106/FirmwareBank.cpp) the two page ranges are
+independent GPU **virtual** addresses within a conservative 40-bit limit.
+Only the load image carries the physical region description, including
+the shadow start and the exclusive end. The
+[packed loader records](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gm200.c#L225-L242)
+are 76 bytes each. The 512-byte boot programs are not part of the WPR.
+
+For the reviewed files the [Falcon parser](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/falcon/fw.c#L213-L298)
+uses indirect signature offsets. Only the supplied production record is
+copied into the previously empty slot of a temporary image. There is no
+debug selection, signature generation, device access or firmware export.
+As with the relative bank, use only the digest-checked file set; the
+native layout checks alone do not identify or authenticate arbitrary input.
+
+The [memory-only reference](../tools/gp106_hs_reference.c) runs the
+original pinned routines for parsing, signature placement and both
+descriptors, without hardware operations. Under ASan/UBSan the
+[native test](../tests/gp106_firmware.cpp) matched all 25,760 bytes for
+each of 16 combinations of virtual and physical placement, including
+4 GiB crossings, padding and both start tags. Another 200 invalid inputs
+were rejected with the output unchanged. No controller has run these
+programs. GPU authentication, protected-region readback and the ability
+to unload safely remain unverified.
 
 ### Device mapper qualification on the combined trial (2026-12-02)
 

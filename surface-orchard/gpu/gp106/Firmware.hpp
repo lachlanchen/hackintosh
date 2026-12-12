@@ -45,10 +45,13 @@ inline bool acr(Bytes boot, Bytes ucode, bool unload) {
            boot.is(260, 0) && boot.is(264, 0) && boot.is(268, 512) &&
            boot.is(272, 512) && boot.is(276, 256) && header(ucode, payload) &&
            ucode.is(256, 288) && ucode.is(260, 16) && ucode.is(264, 304) &&
-           ucode.is(268, 16) && ucode.is(280, 328) && ucode.is(284, 36) &&
+           ucode.is(268, 16) && ucode.is(272, 320) && ucode.is(276, 324) &&
+           ucode.is(280, 328) && ucode.is(284, 36) &&
+           ucode.is(320, unload ? 2560 : 14368) && ucode.is(324, 0) &&
            ucode.is(328, 0) && ucode.is(332, 256) && ucode.is(336, dataAt) &&
            ucode.is(340, dataSize) && ucode.is(344, 1) &&
-           ucode.is(348, 256) && ucode.is(352, dataAt - 256);
+           ucode.is(348, 256) && ucode.is(352, dataAt - 256) &&
+           ucode.is(356, 256) && ucode.is(360, 0);
 }
 
 // SEC2 interface 1 only. The field at +4 does not describe the complete

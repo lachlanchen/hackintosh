@@ -1,4 +1,4 @@
-"""Compare three offline GP106 loader records with upstream Linux v6.12."""
+"""Compare GP106 loader records and high-security staging with Linux v6.12 in memory."""
 import argparse
 from hashlib import sha256
 from pathlib import Path
@@ -15,7 +15,13 @@ SOURCES = {
     "include/nvkm/engine/falcon.h": "f6bc13c54ad465439f6a52fc9960f2aa65a3a6cd24e772e1c612080cb4c1e4bd",
     "include/nvfw/ls.h": "f1611627263b9911a57d80efd905c13327c687ba8642c638d66161dfed5b44b2",
     "include/nvfw/flcn.h": "d3c894670485f624a0efed951e2fe16546c976158b034ada566dcf33eb0273fb",
-    "nvkm/subdev/acr/lsfw.c": "6003b059c360f223a726d6ad4d1f525a19d0407ecf812491081d0136f5c1a5ae"
+    "nvkm/subdev/acr/lsfw.c": "6003b059c360f223a726d6ad4d1f525a19d0407ecf812491081d0136f5c1a5ae",
+    "nvkm/falcon/fw.c": "4b03f824b75668002389a6ee3e208160c9b3b3eb459cc40460bbed0f6898d667",
+    "nvkm/subdev/acr/gp102.c": "9f7c39455b8656e99223c736056bbb84bc8bb0691cf87b6053168cd9bf3c5811",
+    "nvkm/subdev/acr/gm200.c": "e3eb342d116930173c65db020da642eca92e4953fd012976676b98c19af34c62",
+    "include/nvfw/hs.h": "d9d2e5d09de9af6f943a9a7a997a571585c63285a2cc7e43c77c8c41b2449580",
+    "include/nvfw/fw.h": "29524e3b1586a674924d5019a2f694b5eb47737032e75c91b4ba2c443cf5e27a",
+    "include/nvfw/acr.h": "8673936f9cbff523f125a7fddb1190e186559739fc35fab5e7385ff6d4da62ac",
 }
 
 
@@ -43,7 +49,19 @@ def sections(folder):
            block("nvkm/engine/sec2/gp102.c", "void\ngp102_sec2_acr_bld_patch_1(") +
            block("nvkm/engine/gr/gm200.c", "static void\ngm200_gr_acr_bld_write(") +
            block("nvkm/engine/gr/gm200.c", "static void\ngm200_gr_acr_bld_patch("))
-    return fields, ops
+    hs_fields = (block("include/nvfw/fw.h", "struct nvfw_bin_hdr {") +
+                 block("include/nvfw/fw.h", "struct nvfw_bl_desc {") +
+                 block("include/nvfw/hs.h", "struct nvfw_hs_header {") +
+                 block("include/nvfw/hs.h", "struct nvfw_hs_load_header {") +
+                 block("include/nvfw/acr.h", "struct flcn_acr_desc_v1 {") +
+                 block("include/nvkm/engine/falcon.h", "enum nvkm_falcon_dmaidx {") +
+                 block("include/nvfw/flcn.h", "struct flcn_bl_dmem_desc_v1 {"))
+    hs_ops = (block("nvkm/falcon/fw.c", "int\nnvkm_falcon_fw_sign(") +
+              block("nvkm/falcon/fw.c", "int\nnvkm_falcon_fw_ctor_hs(") +
+              block("nvkm/falcon/fw.c", "int\nnvkm_falcon_fw_patch(") +
+              block("nvkm/subdev/acr/gp102.c", "int\ngp102_acr_load_setup(") +
+              block("nvkm/subdev/acr/gm200.c", "int\ngm200_acr_hsfw_load_bld("))
+    return fields, ops, hs_fields, hs_ops
 
 
 def records(files):
@@ -61,7 +79,7 @@ def records(files):
 
 
 def check(source, firmware):
-    fields, ops = sections(source)
+    fields, ops, hs_fields, hs_ops = sections(source)
     files = [fw.read_checked(firmware/name, size, digest) for name, size, digest in fw.FILES]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -77,6 +95,22 @@ def check(source, firmware):
             changed[656+256*i+36] ^= 1
             if subprocess.run([exe], input=changed, timeout=5).returncode != 10+i:
                 raise ValueError("Reference verifier did not isolate a corrupt record")
+        (root/"hs_fields.h").write_text(hs_fields)
+        (root/"hs_ops.h").write_text(hs_ops)
+        flags = ["-O1", "-Wall", "-Wextra", "-Werror", "-fno-omit-frame-pointer",
+                 "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+        obj = root/"hs.o"
+        subprocess.run(["/usr/bin/clang", "-std=c11", *flags, "-I", root, "-c",
+                        Path(__file__).with_name("gp106_hs_reference.c"), "-o", obj], check=True, timeout=30)
+        test = root/"hs"
+        subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags, "-DORCHARD_HS_REFERENCE",
+                        fw.ROOT/"tests/gp106_firmware.cpp", fw.ROOT/"gpu/gp106/FirmwareBank.cpp",
+                        obj, "-o", test], check=True, timeout=60)
+        bank = fw.reference_bank(files, fw.reference(files))
+        if sha256(bank).hexdigest() != fw.BANK_SHA256:
+            raise ValueError("Unexpected input firmware bank")
+        frames = b"".join(struct.pack("<I", len(component)) + component for component in files)
+        subprocess.run([test, "layout"], input=frames + bank, check=True, timeout=20)
     print("Matched all six upstream records and rejected each injected error. Host memory only.")
 
 

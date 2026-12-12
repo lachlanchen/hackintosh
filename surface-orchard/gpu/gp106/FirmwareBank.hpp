@@ -22,5 +22,20 @@ struct BankPlacement {
 };
 bool stagePlacedBank(const Components &c, BankPlacement region, uint8_t *out, size_t bytes);
 
+// Host-only representations. Neither the descriptors nor the IMEM loaders
+// belong in the two WPR banks. The pages use separate virtual addresses.
+struct BootstrapMapping {
+    uint64_t loadVA, unloadVA;
+};
+struct Bootstrap {
+    uint8_t loadPages[5*4096], unloadPages[4096];
+    uint8_t sec2Boot[512], pmuBoot[512];
+    uint8_t sec2Dmem[76], pmuDmem[76];
+    uint32_t sec2Start, pmuStart;
+};
+static_assert(sizeof(Bootstrap) == 25760, "offline GP106 HS layout");
+bool stageBootstrap(const Components &c, BankPlacement region, BootstrapMapping mapping,
+                    Bootstrap &output);
+
 } // namespace firmware
 } // namespace orchard
