@@ -965,7 +965,7 @@ rear scene source to the signed extension.
 
 **2026-12-12, built and simulated only.** The optional `rear-bars` target
 adds a one-use rear diagnostic to a separate unbinned trial build. Neither
-the installed driver nor the Kingston profile was replaced. Neither normal
+the installed driver nor the Kingston front-scene profile was replaced. Neither normal
 startup nor the viewer can request this test. There is no rear scene video,
 IR access, actuator command, arbitrary register interface or image export.
 
@@ -1014,3 +1014,66 @@ fixture. The test build passed signature verification and the two existing
 continuous front variants rebuilt to their recorded hashes. **Not tested:**
 real rear register acceptance, MIPI data, physical lamp and shutdown,
 subsequent front-camera use, or sustained rear capture.
+
+### Combined camera trial
+
+The Kingston now also contains **`configfile /camera.cfg`**. This is an
+optional entry, not a new default or a rename of `front-scene.cfg`. The
+trial uses the unbinned sensor windows described above, the signed build
+4 viewer/extension, a faster integer RAW10 reducer and the manual rear
+colour-bar diagnostic. The GPU remains hidden. No camera starts at boot.
+
+**Readback, 2026-12-12:** all 385 profile files matched the original scene
+profile except the one camera executable (UUID
+`2A54B276-7D3B-3659-9E05-35F0C3D373B1`). A second verification checked
+the new folder, the preexisting unbinned profile, normal rescue and 1,042
+recovery files. The five-second picker and Intel and Marvell configuration
+match the camera baseline. The internal camera installer rejects the new
+executable. No hardware result for this profile yet.
+
+With work saved, AC connected, a cool machine, the independent recovery
+path and a person at the Surface, the intended order for **one** trial boot is:
+
+1. Boot the Kingston, enter `configfile /camera.cfg` in GRUB and select macOS.
+   Run `python3 tools/surface_orchard.py`. Look for `packed video and rear
+   bars trial`, `wide`, active extension 4 and an idle rear pattern.
+2. Open Orchard Camera and briefly preview Surface Front Camera. Confirm
+   the white light, background in view and a moving image. Check actual
+   frame rate, Stop, indicator off and `stream stopped`. There is no
+   physical success implied by an advertised 24 fps.
+3. **Only after clean Stop**, `sudo build/front-live/front-field full`
+   selects the 2560 x 1920 sensor window. `wide` selects 1280 x 960 and
+   `standard` the known framing of 640 x 480. Each is a new preview, not
+   a restart. See the [helper build](#unbinned-field-trial). If the light
+   stays on or shutdown is unconfirmed, shut down and do not retry.
+4. With all camera apps closed, the rear tool without arguments reads
+   status. Only for an attended hardware test, on the confirmed trial,
+   `sudo build/rear-bars/rear-bars --probe` requests a **single** short
+   sensor colour-bar check. Check the physical rear indicator and shutdown.
+   Never treat a failed test as permission to bypass the light or frame
+   validation. After a clean pass, recheck the front preview. No images
+   are returned to the helper.
+5. Restart normally to leave this profile. `configfile /normal.cfg` remains
+   the separate rescue entry. The normal camera mode is still standard.
+
+The packed reducer reads four adjacent 10-bit sites at once, removes each
+32-byte block's six padding bits and accumulates the two Bayer phases
+separately. Twenty complete test packets, including white, black and
+random padding, matched the reference byte-for-byte. Sanitizer checks
+passed. At around 2.4 GHz the host comparison measured 5.91 to 2.19 ms
+for wide and 10.98 to 5.92 ms for full. A much slower sample under load
+measured 94.15 to 43.60 ms for full, over the 41.67 ms frame budget even
+before display processing. See [CPU limits](references/STALLS.md).
+These CPU timings measure neither DMA nor delivered video rate.
+
+Maintainer commands after the [rear build](#rear-pattern-build), with the
+exact installed signing identity and verified distinct mounts. No argument
+other than explicit `--usb` writes to the stick. Existing entries are never
+overwritten; use `--check` for the prepared one.
+
+```sh
+BUNDLE=build/rear-bars/OrchardFrontVideo.kext
+python3 tools/stage_calibration.py "$BUNDLE"
+python3 tools/stage_calibration.py "$BUNDLE" --usb "$KINGSTON" "$INSTALLED_UBUNTU"
+python3 tools/stage_calibration.py "$BUNDLE" --check "$KINGSTON" "$INSTALLED_UBUNTU"
+```

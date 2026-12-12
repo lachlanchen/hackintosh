@@ -32,6 +32,8 @@ def describe(data, version, awdl, active=None):
     print("Front camera:", scene or camera.get("front_scene","no scene transport"))
     print("Last capture:",camera.get("driver_status","not reported"))
     print("Rear identity:",camera.get("rear_id","no probe on this boot"))
+    if "rear_pattern" in camera:
+        print("Rear pattern:",camera["rear_pattern"],"(not scene video)")
     print("Viewer on disk:",version or "not installed")
     print("Active camera extension:", active or "not confirmed")
     if active and version and active != version:
@@ -42,7 +44,7 @@ def describe(data, version, awdl, active=None):
         print("Original black-frame candidate. Test the warmup USB profile before normal repair.")
     elif camera.get("driver_status")=="empty raw payload":
         print("Zero RAW data. Stop preview; do not promote this trial.")
-    elif scene in ("continuous video trial","unbinned video trial"):
+    elif scene in ("continuous video trial","unbinned video trial","packed video and rear bars trial"):
         field=camera.get("front_field","unknown")
         print("Sensor window:",field)
         dimensions={"standard":"640 x 480","wide":"1280 x 960","full":"2560 x 1920"}

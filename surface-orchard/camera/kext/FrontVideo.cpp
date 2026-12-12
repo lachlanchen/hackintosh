@@ -196,6 +196,9 @@ public:
 #ifdef ORCHARD_REAR_BARS
         if (!setProperty("RearPatternStatus","idle")) return false;
 #endif
+#ifdef ORCHARD_PACKED_FIELD
+        if (!setProperty("FrontPackedField",kOSBooleanTrue)) return false;
+#endif
 #ifdef ORCHARD_SCENE_WARMUP
         if (!setProperty("FrontSceneWarmup",ORCHARD_SCENE_WARMUP,32) ||
             !setProperty("FrontCaptureStatus","idle")) return false;

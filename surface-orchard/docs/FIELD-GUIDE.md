@@ -18,8 +18,8 @@ neither rear nor IR delivered video.
 
 **Later the same day:** [Build 4 and the continuous USB trial](CAMERA.md#continuous-front-trial)
 supersede the four-frame experiment on the Kingston. The existing warmup
-driver still ran at 2 fps after the app update. A normal reboot does not
-select the new driver. The trial retains the same GRUB shortcut and is
+driver still ran at 2 fps after the app update. At that point normal
+startup still used warmup. The trial retained the same GRUB shortcut and was
 not a GPU test. After the trial boot, the standard centre crop delivered
 278 frames in a short check at around 24 fps. Both larger binned modes
 reported descriptor faults. The subsequent [unbinned field trial](CAMERA.md#unbinned-field-trial)
@@ -31,6 +31,12 @@ was subsequently installed on the internal ESP. The tested one-shot job
 selects the working crop only on the matching driver. The USB-only wider
 build is excluded. Five-second picker, radio and Intel display settings
 were unchanged. Readback passed; normal-boot verification remains pending.
+
+**Combined camera candidate:** the separate [camera.cfg entry](CAMERA.md#combined-camera-trial)
+on Kingston keeps the original `front-scene.cfg` and `normal.cfg` intact.
+It combines unbinned front windows, a bit-exact faster reducer and one
+explicit rear pattern diagnostic. Readback and offline checks passed.
+No physical sensor test on this build yet. Not a GPU or radio experiment.
 
 The Windows device installation history included PCI 10de:1c20. On this
 macOS camera boot the device was absent under the base bridge, so the CUDA

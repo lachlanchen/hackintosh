@@ -137,6 +137,17 @@ def scene_build(nodes, loaded):
             return value if isinstance(value,str) and 0 < len(value) <= 96 else "unavailable"
         if driver.get("FrontSceneWarmup") == 3:
             info = {"scene_build":"warmup, fourth complete frame", "driver_status":status("FrontCaptureStatus")}
+            if ("FrontPackedField" in driver or "RearPatternStatus" in driver or
+                    uuid=="2A54B276-7D3B-3659-9E05-35F0C3D373B1"):
+                if (uuid=="2A54B276-7D3B-3659-9E05-35F0C3D373B1" and
+                        driver.get("FrontPackedField") is True and driver.get("FrontNativeField") is True and
+                        "RearIDStatus" in driver and "RearPatternStatus" in driver and
+                        driver.get("FrontContinuousRate")==24 and driver.get("FrontBurstCount")==4 and
+                        driver.get("FrontField") in ("full","wide","standard")):
+                    return info | {"scene_build":"packed video and rear bars trial",
+                                   "rear_id":status("RearIDStatus"), "rear_pattern":status("RearPatternStatus"),
+                                   "front_field":status("FrontField")}
+                return {"scene_build":"unknown or inconsistent"}
             native = uuid=="C14EA850-1C34-3AC5-942A-0D1E05895ACD" and driver.get("FrontNativeField") is True
             initial = uuid=="4989D642-1E83-37B3-AF6D-7C3FF1922B4C" and "FrontNativeField" not in driver
             if ((native or initial) and "RearIDStatus" in driver and

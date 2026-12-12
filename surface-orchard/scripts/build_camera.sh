@@ -38,7 +38,8 @@ build_kext() {
     "$out/test-rear-calibration"
     xcrun clang -std=c11 -DORCHARD_REAR_BARS -O2 -Wall -Wextra -Werror \
       camera/tools/front_id.c -framework IOKit -framework CoreFoundation -o "$out/rear-bars"
-    kflags+=(-DORCHARD_REAR_BARS -I"$obj")
+    test_packed
+    kflags+=(-DORCHARD_REAR_BARS -DORCHARD_PACKED_FIELD -I"$obj")
     local ORCHARD_SCENE_WARMUP=3 ORCHARD_REAR_ID=1 ORCHARD_VIDEO_LIVE=1
     local ORCHARD_VIDEO_BURST=1 ORCHARD_NATIVE_FIELD=1 what=front-video
   fi
@@ -100,6 +101,13 @@ build_tools() {
   echo "built $out/orchard-cam"
 }
 
+test_packed() {
+  xcrun clang++ -arch x86_64 -std=c++17 -Os -Wall -Wextra -Werror -DORCHARD_NATIVE_FIELD \
+    -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -fno-builtin -Icamera/include \
+    tests/camera_packed.cpp -o "$out/test-packed"
+  "$out/test-packed"
+}
+
 compile_stream() {
   xcrun clang -target x86_64-apple-macos15.0 -isysroot "$sdk" -fobjc-arc -O2 -Wall -Wextra -Werror \
     -Icamera/core -Icamera/cmio "$1" camera/cmio/{FrontProvider,FrontInput,FrontPump,FrontSamples}.m \
@@ -145,6 +153,7 @@ case $what in
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Os -DORCHARD_NATIVE_FIELD -Icamera/include \
       tests/camera_field.cpp -o "$out/test-native-field"
     "$out/test-native-field"
+    test_packed
     xcrun clang -std=c11 -Wall -Wextra -Werror -DORCHARD_VIDEO_LIVE -DORCHARD_NATIVE_FIELD \
       -Icamera/include -Icamera/core tests/camera_native_ring.c -o "$out/test-native-ring"
     "$out/test-native-ring"

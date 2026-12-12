@@ -1,6 +1,9 @@
 #pragma once
 #include "FrontContinuous.h"
 #include "FrontField.hpp"
+#ifdef ORCHARD_PACKED_FIELD
+#include "FrontPacked.hpp"
+#endif
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOMessage.h>
@@ -107,13 +110,24 @@ struct LiveDevice {
                     dma->synchronize(kIODirectionIn)!=kIOReturnSuccess) return "native input sync failed";
                 parts[i]=part.va;
             }
+#ifdef ORCHARD_PACKED_FIELD
+            copied=orchard::packed::reduce<4>(parts,frame.bytes,ring.bpl,packet,seq,frame.t_us);
+#else
             copied=orchard::reduceFull(parts,frame.bytes,ring.bpl,packet,seq,frame.t_us);
+#endif
         } else {
             auto dma=static_cast<IODMACommand *>(ring.buf[frame.buf].command);
             if (!dma || dma->synchronize(kIODirectionIn)!=kIOReturnSuccess) return "input sync failed";
+#ifdef ORCHARD_PACKED_FIELD
+            if (ring.width==1280) {
+                const uint8_t *part[]={frame.data};
+                copied=orchard::packed::reduce<2>(part,frame.bytes,ring.bpl,packet,seq,frame.t_us);
+            } else copied=frontScenePacket(packet,frame.data,ring.width,ring.height,ring.bpl,frame.bytes,seq,frame.t_us);
+#else
             copied=ring.width==1280 ?
                 orchard::downsample(frame.data,frame.bytes,ring.bpl,packet,seq,frame.t_us) :
                 frontScenePacket(packet,frame.data,ring.width,ring.height,ring.bpl,frame.bytes,seq,frame.t_us);
+#endif
         }
         if (!light()) return "indicator lost";
 #else

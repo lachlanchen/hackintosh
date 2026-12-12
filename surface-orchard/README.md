@@ -27,10 +27,11 @@ Readback passed; a physical normal-boot preview is pending.
 not the whole front sensor. Both binned wider modes failed before delivery.
 The [unbinned USB trial](docs/CAMERA.md#unbinned-field-trial) starts with a
 1280 x 960 sensor window and adds a 2560 x 1920 option, both pending hardware
-verification. The rear OV8865 returned its ID. The
-[rear diagnostic](docs/CAMERA.md#rear-pattern-build) now builds a separate
-macOS kernel test for sensor-generated bars. It is not installed and has
-not yet delivered physical frames.
+verification. On the recorded Kingston, the [combined camera trial](docs/CAMERA.md#combined-camera-trial)
+is `configfile /camera.cfg`. It includes the faster conversion and a separate
+manual [rear diagnostic](docs/CAMERA.md#rear-pattern-build). Check front
+video and clean Stop first. Only the rear ID has been verified physically;
+this is not a second camera source or an infrared stream.
 
 From the Surface Orchard directory on Intel macOS, with Python 3.10+:
 

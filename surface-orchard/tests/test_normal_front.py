@@ -132,6 +132,13 @@ class NormalFrontTests(unittest.TestCase):
         self.assertIn("unknown",observer.scene_build([trial],native)["scene_build"])
         trial["IORegistryEntryChildren"][0].update(FrontNativeField=True, FrontField="wide")
         self.assertEqual(observer.scene_build([trial],native)["scene_build"],"unbinned video trial")
+        packed=prefix+"2A54B276-7D3B-3659-9E05-35F0C3D373B1"
+        self.assertIn("unknown",observer.scene_build([trial],packed)["scene_build"])
+        combo=deepcopy(trial)
+        combo["IORegistryEntryChildren"][0].update(FrontPackedField=True,RearPatternStatus="idle")
+        self.assertEqual(observer.scene_build([combo],packed)["rear_pattern"],"idle")
+        self.assertIn("unknown",observer.scene_build([combo],native)["scene_build"])
+        self.assertIn("unknown",observer.scene_build([combo],live)["scene_build"])
         self.assertIn("unknown",observer.scene_build([trial],live)["scene_build"])
         self.assertIn("unknown",observer.scene_build([trial],warm)["scene_build"])
         for line in (original,warm+"\n"+original,""):

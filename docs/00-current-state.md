@@ -12,6 +12,12 @@ installed the first continuous executable together with a root-owned,
 one-shot standard field selector. The helper ran once and exited cleanly.
 Readback confirmed the exact tested executable and unchanged five-second
 picker configuration. A normal-boot preview check remains pending.
+The Kingston also has an independent [combined camera profile](../surface-orchard/docs/CAMERA.md#combined-camera-trial)
+at `/camera.cfg`. The faster front reducer and manual rear colour-bar
+probe passed software tests only. Readback confirmed this optional profile,
+the existing unbinned entry and normal rescue. The nine [daily startup checks](../surface-orchard/docs/DAILY-USE.md#check-startup-without-mounting-efi)
+passed in the current session. [CPU-limit observations](../surface-orchard/docs/references/STALLS.md)
+include a transient drop to 402 MHz; no thermal safeguard was changed.
 
 Status date: 2026-09-09 (KVM recovery update; physical-host facts retain their
 previous verification dates)

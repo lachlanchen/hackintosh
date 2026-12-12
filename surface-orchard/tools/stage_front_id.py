@@ -40,6 +40,8 @@ FRAME = Trial("front-frame", "FrontFrame", "Front test pattern only; manual trig
 BURST = Trial("front-burst", "FrontFrame", "Front test patterns, six private buffers, manual trigger")
 BATCH = Trial("batch", "FrontFrame", BURST.comment)
 SCENE = Trial("front-scene", "FrontVideo", "Front OV5693 scene only via approved CMIO extension")
+CAMERA = Trial("camera", SCENE.driver, SCENE.comment)
+CALIBRATION_SHA = "a1ab59c52e89c9e3c2e0625eced79c022179e79c186c2da2b0b57df61f5e5e9c"
 CIO2 = "PciRoot(0x0)/Pci(0x14,0x3)"
 GPU_BUNDLE = ROOT/"private/gp106-aperture/Kexts"/(gpu.NEW+".kext")
 GPU_PINS = {"Contents/Info.plist":"321bfbcfc02df605498996bd4303218ec06acbe08c38619729f7a131e0b4d526",
@@ -69,19 +71,25 @@ def enable_scene(cfg):
     props[CIO2] = {"orchard,front-scene-trial": b"\x01"}
 
 
+def trial_bundle(trial, scene_bundle):
+    if (trial in (SCENE,CAMERA)) != (scene_bundle is not None):
+        raise ValueError("Scene staging requires a matching team-bound kernel build")
+    if trial == CAMERA and digest(scene_bundle/"Contents/MacOS/OrchardFrontVideo") != CALIBRATION_SHA:
+        raise ValueError("Unrecognized packed front / rear bars build")
+    return scene_bundle if scene_bundle else ROOT/"build/camera"/("Orchard"+trial.driver+".kext")
+
+
 def stage(trial=ID, *, scene_bundle=None):
     name = "Orchard" + trial.driver
     original, bounded = BASE/"EFI/OC", BASE/"normal-radio-bounded.plist"
     if digest(bounded) != PIN:
         raise ValueError("Normal boot baseline changed")
-    if (trial == SCENE) != (scene_bundle is not None):
-        raise ValueError("Scene staging requires a fresh team-bound kernel build")
-    bundle = scene_bundle if trial == SCENE else ROOT/"build/camera"/(name+".kext")
+    bundle = trial_bundle(trial,scene_bundle)
     if (bundle/"Contents/Info.plist").read_bytes() != (ROOT/"camera/kext"/(trial.driver+".plist")).read_bytes():
         raise ValueError("Camera probe Info.plist mismatch")
     subprocess.run(["codesign","--verify","--strict",bundle],check=True)
     cfg = plistlib.loads(bounded.read_bytes())
-    if trial == SCENE: enable_scene(cfg)
+    if trial in (SCENE,CAMERA): enable_scene(cfg)
     entries = cfg["Kernel"]["Add"]
     entry = dict(next(e for e in entries if e["BundlePath"]=="MarvellW8897Kext.kext"))
     entry.update(BundlePath=name+".kext",ExecutablePath="Contents/MacOS/"+name,Enabled=True,
@@ -89,7 +97,7 @@ def stage(trial=ID, *, scene_bundle=None):
                  MinKernel="24.6.0",MaxKernel="24.6.0")
     entries.append(entry)
     cfg["Misc"]["Boot"]["Timeout"] = 5
-    if trial in (BURST,BATCH,SCENE):
+    if trial in (BURST,BATCH,SCENE,CAMERA):
         cfg["Misc"]["Boot"]["LauncherOption"]="Disabled"
         cfg["Misc"]["Security"]["AllowSetDefault"]=False
     if trial==BATCH:
@@ -126,9 +134,7 @@ def publish(usb, installed, expected, trial=ID, *, scene_bundle=None):
     reference = dict(baseline)
     reference["config.plist"] = expected["config.plist"]
     reference.update({radio+k:v for k,v in inventory(usb/"EFI/OC"/radio).items()})
-    if (trial == SCENE) != (scene_bundle is not None):
-        raise ValueError("Scene publication requires the matching kernel build")
-    bundle = scene_bundle if trial == SCENE else ROOT/"build/camera"/(name+".kext")
+    bundle = trial_bundle(trial,scene_bundle)
     reference.update({"Kexts/"+name+".kext/"+k:v for k,v in inventory(bundle).items()})
     if trial==BATCH:
         ap=usb/"SB2/gp106-aperture"
