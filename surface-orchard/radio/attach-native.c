@@ -27,14 +27,18 @@ int main(int argc, char **argv) {
         return 77;
     }
     CFTypeRef state=IORegistryEntryCreateCFProperty(gate,CFSTR("OrchardNativeState"),NULL,0);
-    const int ready=state && CFEqual(state,CFSTR("waiting"));
+    CFTypeRef revision=IORegistryEntryCreateCFProperty(gate,CFSTR("OrchardNativeRevision"),NULL,0);
+    const int valid=revision && CFEqual(revision,CFSTR("threaded-1"));
+    if (revision) CFRelease(revision);
+    const int ready=valid && state && CFEqual(state,CFSTR("waiting"));
     if (state) CFRelease(state);
     int status=ready ? 0 : 77;
-    if (!ready) puts("Not waiting for a request. Check the loaded profile and class sizes.");
+    if (!valid) puts("Retired or unknown radio build. Attach blocked. No device request.");
+    else if (!ready) puts("Not waiting for a request. Check the loaded profile and class sizes.");
     else if (!activate) puts("Native trial waiting. No device request.");
     else if (geteuid()) { puts("Local administrator required."); status=1; }
     else {
-        kern_return_t rc=IORegistryEntrySetCFProperty(gate,CFSTR("AttachNativeStation"),kCFBooleanTrue);
+        kern_return_t rc=IORegistryEntrySetCFProperty(gate,CFSTR("AttachThreadedStation"),kCFBooleanTrue);
         if (rc!=KERN_SUCCESS) { fprintf(stderr,"Match request refused: 0x%x\n",rc); status=1; }
         else puts("Requested matching. Controller and firmware not yet confirmed.");
     }

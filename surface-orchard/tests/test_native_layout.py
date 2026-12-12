@@ -57,4 +57,11 @@ class LayoutTests(unittest.TestCase):
         with patch.object(driver, "bindings", return_value=links), self.assertRaisesRegex(ValueError, "OrchardPort virtual method 2"):
             layout.check_methods(kernel, driver)
         layout.check_sizes(kernel, driver)
-        self.assertEqual(layout.check_methods(kernel, driver), (228, 1230))
+        layout.check_workers(driver)
+        _, slots = table("MarvellW8897Controller",463)
+        for index in (209,306,395,397):
+            broken=list(slots)
+            broken[index]=0
+            with patch.object(driver, "table", return_value=(0,broken)), self.assertRaisesRegex(ValueError, "worker"):
+                layout.check_workers(driver)
+        self.assertEqual(layout.check_methods(kernel, driver), (229, 1229))

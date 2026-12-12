@@ -1,12 +1,50 @@
 # Surface Book 2: camera and native Wi-Fi trial
 
-**2026-12-12, Intel macOS 15.7.7 build 24G720 only.** Separate USB test,
+**Do not activate the original devices.cfg Wi-Fi driver. It panicked
+during attach.** Keep the independent network adapter connected. Use the
+internal boot for the previously tested daily radio or the separate
+`video.cfg` profile for dual cameras with the older radio.
+
+## Startup panic
+
+On 2026-12-12, macOS 15.7.7 build 24G720 panicked while starting the
+native station controller (UUID `98A29D6C-5DE2-3413-82A5-40EC6997B469`).
+The driver frame symbolicated to the superclass start call, before opening
+the PCI device or uploading firmware. The exact kernel collection resolved
+the subsequent frames to IO80211Controller::start, IONetworkController::start,
+ml_thread_policy and a mutex lock. The fault address was 0x648. The camera
+and GPU drivers were not in the backtrace.
+
+The direct PCI provider does not supply our Wi-Fi queue. In this case
+[Apple's controller code](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkController.cpp#L310-L331)
+uses the returned loop's thread for scheduling policy. On this build
+IO80211WorkQueue::getThread returns null unconditionally. Sharing a base
+class and matching a virtual slot did not imply the same thread semantics.
+
+The [new worker code](../radio/native/NativeWorkers.inc) keeps a dedicated
+IOWorkLoop for the network controller, a separate IO80211WorkQueue for
+station callbacks, and the existing independent MLAN interrupt loop. It
+requires a real networking thread before entering the superclass. The
+controller now overrides all four create/get methods. Tests reject aliasing,
+unavailable workers and thread loss. The corrected build matched nine class
+sizes, 229 local and 1,229 inherited slots and 929 imports. The new check
+rejects the archived binary at slot 306. **No successful new attach yet.**
+
+The historical UUID is blocked by the operator tool. The new gate and
+helper use a separate revision and property. Retire all older helper
+binaries too: software safeguards in the repository do not modify the
+already loaded driver. Only consider an independent, attended USB test
+with a known recovery path, not normal startup. No system security changes.
+
+## Historical trial
+
+**Intel macOS 15.7.7 build 24G720 only.** Separate USB test,
 not a daily replacement. The control path is built and simulated; the Apple
 Wi-Fi menu, actual association and IP traffic on this build are not proven.
 Do not take a working network down to try this. This entry replaces the
 USB profile's Marvell kext, not the normal connection on the internal disk.
 
-## One attended boot
+### Historical steps (do not run the original radio)
 
 Save work. Stay with the physical Surface, on AC, with the independent
 network adapter connected. The tested recovery medium is a particular
@@ -31,19 +69,14 @@ Kingston stick. Do not infer a boot order from its presence.
    one camera can run at a time. Confirm the light is off before changing
    devices. If an indicator fails or stays lit, stop testing. Do not record
    personal scenes in the repository. See [camera evidence](CAMERA.md#devices-trial).
-4. With no camera clients and the lights off, the optional `infrared` request
-   checks a fixed identification value and standby state, never scene video.
-   The `attach` request allows Wi-Fi matching, not firmware upload. Review the
-   controller and independent route before the separate `start` request.
-   Each hardware request is manual; never run these as a batch or at login.
-   PCI initialization can hang the machine. Local admin approval is required
-   for each helper; the wrapper uses noninteractive sudo and stores no password.
+4. The one-shot infrared request returned the expected ID in standby.
+   Do not repeat it for inventory. The first native Wi-Fi attach panicked.
+   Do not try the firmware step on the affected boot.
 
 | Explicit action | Expected observation |
 | --- | --- |
 | `python3 tools/trial_devices.py infrared` | OV7251 ID 0x7750 in standby, both outputs idle. Not an IR image. |
-| `python3 tools/trial_devices.py attach` | Matching requested, then OrchardNativeController. No firmware requested. |
-| `python3 tools/trial_devices.py start` | Firmware starts once, then OrchardNativePort. No network selected by this tool. |
+| Native station attach / start | Both blocked on the original profile. |
 | `python3 tools/surface_orchard.py --check-airdrop` | Exact Marvell BSD name, SystemConfiguration type, CoreWLAN registration and power, Bluetooth power, system and Marvell AWDL, AppKit eligibility. Exit 77 for missing local prerequisites. |
 
 Use macOS Wi-Fi controls to scan, join a permitted open or WPA2-Personal
@@ -140,7 +173,7 @@ git clone --filter=blob:none --sparse https://github.com/laobamac/itlwm.git buil
 git -C build/wcl-83c423ec sparse-checkout set include/Airport AirportItlwm/WCL
 git -C build/wcl-83c423ec checkout --detach 83c423ec5e9791d4f0a5a42cc97e98133642230a
 bash scripts/build_marvell.sh native
-xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-native
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-native
 python3 -m unittest discover -s tests
 ```
 
@@ -153,9 +186,9 @@ python3 tools/stage_devices.py "$CAM" "$WIFI"
 python3 tools/stage_devices.py "$CAM" "$WIFI" --check "$KINGSTON" "$INSTALLED_UBUNTU"
 ```
 
-`--check` verifies a previously prepared stick. Initial publication instead
-uses `--usb` **once**, only after the previous verified dual-video stage,
-stopped chart calibration boot, signed app checks, AC and independent network.
+`--check` verifies the archived profile using the original exact inputs.
+Publication with `--usb` is now blocked. Do not substitute the new binary
+in the old profile or relax its recorded digest.
 The four changed files are the camera executable, Wi-Fi executable and plist,
 and the trial's config. Refuse to overwrite any existing entry. Do not
 redistribute firmware, EFI directories, provisioning material or camera data.

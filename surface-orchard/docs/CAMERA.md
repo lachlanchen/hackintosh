@@ -8,13 +8,13 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | `OrchardCamera.kext` builds, links against 24G720 | done |
 | Legacy auxiliary kext | attached on the recovery boot, absent on the measured front-scene boot |
 | Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
-| Orchard Camera viewer | installed; three firmware nodes, one AVFoundation source on front-scene (front only) |
+| Orchard Camera viewer | installed build 5; two AVFoundation sources on devices.cfg |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
 | macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | build 5 activated, front rediscovered; picture confirmed in Orchard on build 4, other apps unverified |
-| Rear OV8865 | physical ID, RAW10 bars and shutdown passed; [video.cfg](#dual-video-trial) prepared, live scene not yet verified |
-| Infrared OV7251 | [offline receiver and Y10 conversion](#infrared-receiver-simulation); standby ID staged, no verified indicator or physical stream |
+| Rear OV8865 | physical ID, RAW10 bars and shutdown passed; owner confirmed live scene on devices.cfg |
+| Infrared OV7251 | physical standby ID 0x7750 passed; [offline receiver and Y10 conversion](#infrared-receiver-simulation), no verified indicator or physical stream |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 
@@ -1288,11 +1288,14 @@ must qualify their own profiles. Do not weaken the checks.
 
 ## Devices trial
 
-The [optional devices.cfg profile](NATIVE-WIFI.md) retains both signed
-video transports from the dual build. It also exposes a separate, one-shot
-**standby identification** request for CAM3. Physical rear scene and IR
-identity are unverified until their respective tests pass. This is not
-an infrared preview or a Face ID implementation.
+On 2026-12-12 the owner confirmed live front and rear views on devices.cfg,
+but reported poor image quality. AVFoundation advertised 640 x 480 front
+and 800 x 600 rear BGRA at 24 fps. Both drivers reported `stream stopped`
+with the full front field selected. This is not a rate measurement. A
+single attended CAM3 standby request returned `OV7251 ID 0x7750 in standby`.
+No emitter or IR image was requested. The subsequent [radio startup
+panic](NATIVE-WIFI.md#startup-panic) retires that radio build. Use the
+separate video profile for camera work with the previous radio.
 
 Firmware SKC2 supplies clock D13 and reset F10, not a verified indicator.
 The third 64 KiB GPIO resource is COM3 at 0xfdac0000, **not** COM2.

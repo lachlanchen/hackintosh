@@ -1,13 +1,14 @@
 # Current State
 
 **Surface Book 2, separate from the Dell below (2026-12-12):**
-The [devices.cfg trial](../surface-orchard/docs/NATIVE-WIFI.md) passed
-two USB checks. It combines dual-camera video, a manually triggered infrared
-standby identification request and a gated native Marvell Wi-Fi controller
-on 24G720. Keep the independent network adapter connected: no Marvell firmware
-starts automatically in this trial. Normal boot and the Intel display settings
-are unchanged. Native Wi-Fi hardware operation, IR identity and AirDrop are
-unverified. The installed [LocalSend sharing extension](../surface-orchard/docs/NATIVE-WIFI.md#iphone-sharing)
+**Do not start native Wi-Fi on the original [devices.cfg trial](../surface-orchard/docs/NATIVE-WIFI.md).**
+Manual attach panicked macOS 24G720 during controller startup, before PCI
+or radio firmware initialization. The replacement worker and startup gate
+have passed offline checks only. Keep the separate network adapter connected
+on that trial. Normal boot and the Intel display settings are unchanged.
+The owner confirmed live front and rear pictures. The infrared sensor
+returned ID 0x7750 in standby, not an image. Native Wi-Fi and AirDrop
+remain unverified. The installed [LocalSend sharing extension](../surface-orchard/docs/NATIVE-WIFI.md#iphone-sharing)
 is available for files and text. This is a LAN option, not Universal Clipboard.
 
 [Surface Orchard front camera repair](../surface-orchard/docs/CAMERA.md#normal-front-repair)
@@ -30,8 +31,8 @@ front picture at `wide` (1280 x 960 input). After switching to
 `full` (2560 x 1920) the owner reported nearly the full upper body in view.
 The rear OV8865 passed the attended 800 x 600 colour-bar test. Notarized
 build 5 is installed and active. The separate [dual video entry](../surface-orchard/docs/CAMERA.md#dual-video-trial)
-at `/video.cfg` passed USB readback; rear scene video and the full-window
-frame rate are still unverified. The [matching Windows profile](../surface-orchard/docs/CAMERA.md#windows-reference)
+at `/video.cfg` passed USB readback; the full-window frame rate has not
+been measured. The [matching Windows profile](../surface-orchard/docs/CAMERA.md#windows-reference)
 suggests nearly full-width sensor input even at 640 x 480 output.
 Readback confirmed this optional profile,
 the existing unbinned entry and normal rescue. The ten [daily startup checks](../surface-orchard/docs/DAILY-USE.md#check-startup-without-mounting-efi)

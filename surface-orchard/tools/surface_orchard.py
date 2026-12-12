@@ -99,7 +99,9 @@ def describe(data, version, awdl, active=None):
         else:
             print("Warmup active. Confirm a visible picture in Orchard Camera before promotion.")
     print("Marvell driver:",data.get("marvell_build","unknown"))
-    if data.get("native_gate") is not None:
+    if data.get("marvell_build")=="native-attach-blocked":
+        print("Radio attach blocked: kernel panic in original USB trial. Do not start this build.")
+    elif data.get("native_gate") is not None:
         print("Native Wi-Fi gate:",data["native_gate"])
     print("Marvell firmware and port:", "published (traffic not tested)"
           if data.get("marvell_interface_published") is True else "not confirmed")

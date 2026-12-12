@@ -64,6 +64,7 @@ public:
         if (!surfaceRadio(device) || device->getProperty("orchard,native-wifi-ready") ||
             !IOService::start(provider)) return false;
         const char *mismatch=differentClass();
+        if (!setProperty("OrchardNativeRevision","threaded-1")) return false;
         setProperty("OrchardNativeState",mismatch ? "incompatible" : "waiting");
         if (mismatch) setProperty("OrchardClassMismatch",mismatch);
         registerService();
@@ -74,7 +75,7 @@ public:
             IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)!=kIOReturnSuccess)
             return kIOReturnNotPrivileged;
         auto d=OSDynamicCast(OSDictionary,value);
-        if (!d || d->getCount()!=1 || d->getObject("AttachNativeStation")!=kOSBooleanTrue)
+        if (!d || d->getCount()!=1 || d->getObject("AttachThreadedStation")!=kOSBooleanTrue)
             return kIOReturnBadArgument;
         auto device=OSDynamicCast(IOPCIDevice,getProvider());
         if (isInactive() || !surfaceRadio(device) || device->isOpen() || differentClass() ||

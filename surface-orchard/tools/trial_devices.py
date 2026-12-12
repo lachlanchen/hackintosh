@@ -16,7 +16,7 @@ IMAGE = RADIO/"pcie8897_uapsta.bin"
 ATTACH = ROOT/"build/attach-native"
 IR = ROOT/"build/device-video/ir-id"
 PINS = {
-    ATTACH:"0f8541d1b4735670dba43e5402a3924fe03f5801b59c1a2b9bb2e98777b40ebb",
+    ATTACH:"1506461fb78dde861937afcfc0d52ab71b931ecc688f69cce4ecc187dc0b01d9",
     IR:"6db344b1b0dce6ad601ce30461fdbf0003758c13829357c9afdd1b43bae89fc6",
     TOOL:"3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     IMAGE:"cf4f51f41bd7ef4d7fe65fb76b8a2a0897bc70a0742bc4aea13d93b03fffd03a",
@@ -97,7 +97,9 @@ def request(data,action,controllers):
         if cam["infrared_id"]!="idle":
             raise ValueError("IR ID already checked")
         return [IR,"--probe"]
-    if data.get("marvell_build")!="native-station-trial" or data.get("marvell_interface_published") is not False:
+    if data.get("marvell_build") in ("native-station-trial","native-attach-blocked"):
+        raise ValueError("Retired Marvell build: attach caused a kernel panic. No radio request.")
+    if data.get("marvell_build")!="native-threaded-trial" or data.get("marvell_interface_published") is not False:
         raise ValueError("Not an idle native Wi-Fi trial")
     if action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
         return [ATTACH,"--attach"]
@@ -124,6 +126,8 @@ def main():
     print("Camera build:",data["front_camera_trial"].get("scene_build","unknown"))
     print("IR identification:",data["front_camera_trial"].get("infrared_id","not available"))
     print("Radio:",data["marvell_build"],"gate:",data["native_gate"] or "absent")
+    if data["marvell_build"]=="native-attach-blocked":
+        print("Do not attach: the original devices.cfg radio caused a startup panic.")
     print("Controller:",data["marvell_controller_attached"],"port:",data["marvell_interface_published"])
     if action in ("status", "infrared") and not camera_wiring():
         print("Cannot confirm the camera controllers. No hardware request.")

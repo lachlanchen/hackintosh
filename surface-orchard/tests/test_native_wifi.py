@@ -43,7 +43,7 @@ class NativeTests(unittest.TestCase):
         camera=dict(front_scene=boot.SCENE_ATTACHED,scene_build=boot.DUAL_VIDEO,infrared_id="idle",
                     driver_status="stream stopped",rear_capture="idle")
         data=dict(macos_build="24G720",ac_power=True,legacy_camera_kext_loaded=False,
-                  front_camera_trial=camera,marvell_build="native-station-trial",
+                  front_camera_trial=camera,marvell_build="native-threaded-trial",
                   marvell_interface_published=False,native_gate="waiting")
         self.assertEqual(trial.request(data,"infrared",[]),[trial.IR,"--probe"])
         self.assertEqual(trial.request(data,"attach",[]),[trial.ATTACH,"--attach"])
@@ -56,6 +56,11 @@ class NativeTests(unittest.TestCase):
                   MarvellBringupStage="unsupported",MarvellBringupReason="no-grounded-reset-semantic",
                   MarvellBAR0MapStatus="indexed-resource",MarvellBAR2MapStatus="indexed-resource")
         matching=data|dict(native_gate="matching")
+        for retired in ("native-station-trial","native-attach-blocked"):
+            with self.assertRaisesRegex(ValueError,"Retired"):
+                trial.request(data|dict(marvell_build=retired),"attach",[])
+            with self.assertRaisesRegex(ValueError,"Retired"):
+                trial.request(matching|dict(marvell_build=retired),"start",[card])
         self.assertEqual(trial.request(matching,"start",[card]),[trial.TOOL,"--start-core",trial.IMAGE])
         for nodes in ([],[card,card],[card|dict(MarvellFirmwareBands=1)],[card|dict(MarvellAutoStart=True)],
                       [card|dict(OrchardNativeController=1)],[card|dict(MarvellBringupStage="failed")]):
@@ -86,6 +91,8 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(ValueError): build(IOPCIPrimaryMatch="0xffffffff")
         gate=dict(IOObjectClass="OrchardNativeGate",CFBundleIdentifier=card["CFBundleIdentifier"],
                   OrchardNativeState="waiting")
+        self.assertEqual(boot.gate_state([gate]),"unverified")
+        gate["OrchardNativeRevision"]="threaded-1"
         self.assertEqual(boot.gate_state([gate]),"waiting")
         for bad in ([],[gate,gate],[{}],[gate|dict(OrchardClassMismatch="IO80211Controller")]):
             self.assertNotEqual(boot.gate_state(bad),"waiting")

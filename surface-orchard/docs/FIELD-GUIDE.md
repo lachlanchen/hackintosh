@@ -7,6 +7,12 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
+**2026-12-12 update:** the owner confirmed front and rear video on the
+devices trial. CAM3 returned the OV7251 standby ID; no IR image was taken.
+The original native station panicked at controller startup.
+[Do not attach that radio](NATIVE-WIFI.md#startup-panic). The earlier
+Ethernet-style daily radio and its startup jobs have not been replaced.
+
 **2026-12-12, camera boot:** [Orchard Camera](CAMERA.md#normal-front-repair)
 delivered a real front picture after sensor warmup. The installed
 [signed viewer and extension build 3](CAMERA.md#installed-build-3) produced

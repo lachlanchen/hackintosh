@@ -135,6 +135,8 @@ def main():
     for option in ("usb","check"):
         group.add_argument("--"+option,nargs=2,type=Path,metavar=("KINGSTON","INSTALLED_UBUNTU"))
     args=parser.parse_args()
+    if args.usb:
+        parser.error("The original native Wi-Fi build panicked at attach. Use --check for readback only.")
     if os.getuid()==0 or subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip()!="24G720":
         raise ValueError("Run unprivileged on the verified 24G720 build")
     verify_stream_release(("5",))

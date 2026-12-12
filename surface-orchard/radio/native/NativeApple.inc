@@ -8,13 +8,12 @@ OSDefineMetaClassAndStructors(OrchardInfra,IO80211InfraProtocol)
 OSDefineMetaClassAndStructors(OrchardPort,IOEthernetInterface)
 
 bool MarvellW8897Controller::init(OSDictionary *properties) {
-    wifiQueue=IO80211WorkQueue::workQueue();
-    return wifiQueue && IO80211Controller::init(properties);
+    return acquireWorkers() && IO80211Controller::init(properties);
 }
 
 bool MarvellW8897Controller::prepareWifi() {
     // The Wi-Fi family requires a logger and a fault reporter during start.
-    if (!wifiQueue || logs || snapshots) return false;
+    if (!workersReady() || logs || snapshots) return false;
     constexpr char bundle[]="brainworks.driver.MarvellW8897";
     CCPipeOptions p{};
     p.log_data_type=1;
@@ -57,7 +56,7 @@ void MarvellW8897Controller::free() {
     if (logsStarted) logs->CCPipe::stopPipe();
     OSSafeReleaseNULL(snapshots);
     OSSafeReleaseNULL(logs);
-    OSSafeReleaseNULL(wifiQueue);
+    releaseWorkers();
     IO80211Controller::free();
 }
 

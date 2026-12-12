@@ -4,7 +4,6 @@ private:
     friend class OrchardInfra;
     orchard::wifi::ChannelPlan countryPlan{};
     int radioState=-1;
-    IO80211WorkQueue *wifiQueue=nullptr;
     OrchardInfra *wifi=nullptr;
     bool wifiAttached=false, wifiBound=false, wifiStarted=false;
     CCPipe *logs=nullptr,*snapshots=nullptr;
@@ -19,9 +18,7 @@ private:
 public:
     bool init(OSDictionary *) override;
     void free() override;
-    bool createWorkQueue() override { return wifiQueue!=nullptr; }
-    IO80211WorkQueue *getWorkQueue() const override { return wifiQueue; }
-    IOWorkLoop *getWorkLoop() const override { return wifiQueue; }
+#include "NativeWorkers.inc"
     IONetworkInterface *createInterface() override;
     bool isCommandProhibited(int) override { return __atomic_load_n(&fStopping,__ATOMIC_ACQUIRE); }
     SInt32 handleCardSpecific(IO80211SkywalkInterface *,unsigned long,void *,bool) override {

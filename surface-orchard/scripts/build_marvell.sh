@@ -63,7 +63,7 @@ if [[ ${1:-baseline} == native ]]; then
     -Xclang -ast-dump=json -Xclang -ast-dump-filter=IO80211InfraProtocol \
     wcl/include/Airport/Apple80211.h | python3 "$root/tools/native_wifi_abi.py" \
     orchard/NativeABI.inc --plist Contents/info.plist
-  for test in native_wifi native_station; do
+  for test in native_wifi native_station native_workers; do
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -D__IO80211_TARGET=150200 -D__MAC_15_2=150200 \
       -Iorchard -Iwcl/AirportItlwm -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
       "$root/tests/$test.cpp" -o "$test"

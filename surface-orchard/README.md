@@ -32,21 +32,18 @@ the owner saw a wider picture at `wide` (1280 x 960), then nearly the full
 upper body after selecting `full` (2560 x 1920, 98.8% of active width).
 All modes deliver a 640 x 480 preview. The full-window rate is not measured.
 
-**Rear camera:** the physical OV8865 produced a complete 800 x 600 test
-pattern and shut down cleanly. The notarized build 5 app and extension are
-active. For a **live scene**, use the separate [dual video trial](docs/CAMERA.md#dual-video-trial)
-on the prepared Kingston: `configfile /video.cfg`. It includes the full-width
-front mode. Both sensors share one receiver; use one at a time. The rear
-scene still needs physical verification. No service starts capture at login.
+**Rear camera:** the owner saw both live cameras with notarized build 5 on
+the devices trial. AVFoundation advertised 800 x 600 rear and 640 x 480
+front, both at 24 fps. Both stopped cleanly. The physical infrared sensor
+answered with ID 0x7750 in standby; this is not an IR image. See
+[camera evidence](docs/CAMERA.md#devices-trial).
 
-**One optional boot for camera and Apple Wi-Fi development:** on the verified
-Kingston only, [devices.cfg](docs/NATIVE-WIFI.md) adds an idle infrared
-identity probe and a manual native Wi-Fi trial to dual video. The existing
-Marvell connection is **not** available in that entry until the native
-driver is tested. Keep the independent USB network connected. Use
-`video.cfg` for cameras with the proven Wi-Fi driver. Neither changes the
-internal default. For iPhone files and text there is a [LAN sharing
-alternative](docs/NATIVE-WIFI.md#iphone-sharing); it is not AWDL.
+**Do not attach the original devices.cfg radio.** That build caused a
+[kernel panic during startup](docs/NATIVE-WIFI.md#startup-panic).
+The reader and helper now block it. For cameras with the existing radio,
+the independent [video.cfg profile](docs/CAMERA.md#dual-video-trial)
+on this Kingston keeps the older Wi-Fi driver. The internal default is
+unchanged. Apple Wi-Fi menu operation and AirDrop remain unverified.
 
 From the Surface Orchard directory on Intel macOS, with Python 3.10+:
 

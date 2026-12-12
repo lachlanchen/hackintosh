@@ -179,11 +179,21 @@ def check_methods(kernel, driver):
     return local, inherited
 
 
+def check_workers(driver):
+    # A valid inherited createWorkLoop can delegate to a threadless Wi-Fi
+    # queue. Require local dispatch of both pairs on this exact controller.
+    _, slots = driver.table("MarvellW8897Controller", 463)
+    for index in (209, 306, 395, 397):
+        require(slots[index], f"Missing dedicated worker override at slot {index}")
+    require(slots[209] != slots[397], "Network and Wi-Fi getter alias")
+
+
 def verify_layout(binary):
     try:
         kernel = Image(KERNEL, 12)
         driver = Image(binary, 11)
         check_sizes(kernel, driver)
+        check_workers(driver)
         return check_methods(kernel, driver)
     except (KeyError, struct.error) as exc:
         raise ValueError("Incomplete native layout records") from exc
