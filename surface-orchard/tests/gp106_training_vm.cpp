@@ -29,15 +29,31 @@ int main() {
     }
     assert(std::all_of(image.begin(),image.end(),[](uint8_t x){return x==0xbd;}));
     assert(build() && image.back()==0xbd);
-    assert(v::initialSamples(image.data(),v::extent));
-    assert(!v::initialSamples(nullptr,v::extent) && !v::initialSamples(image.data(),v::extent-1));
+    const auto expected=image;
+    auto matches=[&]{return v::initialImage(image.data(),v::extent,expected.data());};
+    assert(matches());
+    assert(!v::initialImage(nullptr,v::extent,expected.data()));
+    assert(!v::initialImage(image.data(),v::extent,nullptr));
+    assert(!v::initialImage(image.data(),v::extent,image.data()));
+    assert(!v::initialImage(image.data(),v::extent-1,expected.data()));
     auto corrupt=[&](size_t offset) {
         image[offset]^=0x80;
-        assert(!v::initialSamples(image.data(),v::extent));
+        assert(!matches());
         image[offset]^=0x80;
     };
     corrupt(191); corrupt(5*4096+127); corrupt(4*4096+127);
-    for (unsigned i=0;i<24;++i) corrupt(7*4096+i*64+3);
+    corrupt(4096+320);
+    for (unsigned i=0;i<24;++i) {
+        corrupt(2*4096+i*256+12);
+        corrupt(6*4096+i*64+31);
+        corrupt(7*4096+i*64+3);
+    }
+    for (unsigned i=8;i<13;++i) {
+        corrupt(i*4096);
+        corrupt((i+1)*4096-1);
+    }
+    corrupt(12*4096+3*8);
+    assert(matches());
     // Independent five-level walk of VA 0x633dc03000 plus each page offset.
     // Verify every unused slot, both halves of PDE0, permissions and scatter order.
     unsigned nonzero=0;

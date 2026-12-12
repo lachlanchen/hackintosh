@@ -19,10 +19,12 @@ public:
     IOReturn checkInitialImage();
     // Only for unpublished backing or a channel already stopped and unbound.
     IOReturn discard();
-    uint64_t rootIOVA() const { return root_; }
+    uint64_t rootIOVA() const { return reference_ ? 0 : root_; }
     struct Sample { uint32_t token, weightBits[32]; };
     IOReturn readStep(unsigned index, Sample &out);
 private:
+    void clearReference();
+    uint8_t *reference_ = nullptr;
     IOBufferMemoryDescriptor *memory_ = nullptr;
     IODMACommand *command_ = nullptr;
     bool prepared_ = false;

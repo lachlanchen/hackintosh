@@ -2,15 +2,23 @@
 #include "TrainingVM.hpp"
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODMACommand.h>
+#include <IOKit/IOLib.h>
 #include <libkern/OSByteOrder.h>
 #include <mach/task.h>
 
 namespace orchard::pascal {
 TrainingMemory::~TrainingMemory() { discard(); }
+void TrainingMemory::clearReference() {
+    if (!reference_) return;
+    bzero(reference_,vm::extent);
+    IOFree(reference_,vm::extent);
+    reference_=nullptr;
+}
 IOReturn TrainingMemory::discard() {
     IOReturn rc=kIOReturnSuccess;
     root_=0;
     runBase_=0;
+    clearReference();
     if (command_) {
         // clearMemoryDescriptor(true) discards complete()'s unmap result.
         if (prepared_) rc=command_->complete();
@@ -51,7 +59,10 @@ IOReturn TrainingMemory::prepare(IOMapper &mapper, uint32_t tag) {
         if (n!=1 || seg.fLength!=page || offset!=(i+1)*page) return fail(kIOReturnNotAligned);
         dma[i]=seg.fIOVMAddr;
     }
-    if (!vm::build(dma,tag,dst,vm::extent)) return fail(kIOReturnBadArgument);
+    reference_=static_cast<uint8_t *>(IOMalloc(vm::extent));
+    if (!reference_) return fail(kIOReturnNoMemory);
+    if (!vm::build(dma,tag,reference_,vm::extent)) return fail(kIOReturnBadArgument);
+    bcopy(reference_,dst,vm::extent);
     rc=command_->synchronize(kIODirectionOut);
     if (rc!=kIOReturnSuccess) return fail(rc);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -60,15 +71,17 @@ IOReturn TrainingMemory::prepare(IOMapper &mapper, uint32_t tag) {
     return kIOReturnSuccess;
 }
 IOReturn TrainingMemory::checkInitialImage() {
-    if (!root_) return kIOReturnNotReady;
+    if (!root_ || !reference_) return kIOReturnNotReady;
     IOReturn rc=command_->synchronize(kIODirectionIn);
     if (rc!=kIOReturnSuccess) return rc;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     auto dst=static_cast<const uint8_t *>(memory_->getBytesNoCopy());
-    return vm::initialSamples(dst,memory_->getLength()) ? kIOReturnSuccess : kIOReturnIOError;
+    if (!vm::initialImage(dst,memory_->getLength(),reference_)) return kIOReturnIOError;
+    clearReference();
+    return kIOReturnSuccess;
 }
 IOReturn TrainingMemory::readStep(unsigned index, Sample &out) {
-    if (!root_) return kIOReturnNotReady;
+    if (!rootIOVA()) return kIOReturnNotReady;
     if (index>=steps) return kIOReturnBadArgument;
     IOReturn rc=command_->synchronize(kIODirectionIn);
     if (rc!=kIOReturnSuccess) return rc;

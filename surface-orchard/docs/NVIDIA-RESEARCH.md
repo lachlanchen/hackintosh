@@ -471,20 +471,28 @@ root or any bus address to hardware, enables bus mastering, opens a channel,
 or offers a user client.
 
 On a qualified boot the test allocates 13 mapped pages, builds the real
-training payload and VM tables, synchronizes outbound and inbound, checks the
-code, labels, initially zero weights and 24 empty completion words, then
-unmaps. `OrchardTrainingMemoryState` must be
+training payload and VM tables, synchronizes outbound and inbound, verifies
+the image, then unmaps. `OrchardTrainingMemoryState` must be
 `training-memory-prepared-and-released` with status zero before proceeding.
 The unmap result comes from an explicit `IODMACommand::complete()`: XNU's
 [clearMemoryDescriptor](https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/iokit/Kernel/IODMACommand.cpp)
 does not propagate that status when it implicitly completes.
 **Built and host-tested only.** On 24G720, `kmutil libraries` resolved all
-309 imports against the bundle's declared libraries; the aperture probe also
+309 imports of the original trial against the bundle's declared libraries; the aperture probe also
 rebuilt byte-for-byte identically to the hardware-tested binary. The separate
 CUDA cubin test again returned 77 (no CUDA driver library). No mapper-enabled boot, device mapping, GPU
 transfer, kernel launch or CUDA training has passed. An isolated VT-d boot
 must first preserve Intel display and connectivity; do not edit the internal
 EFI, delete the display reservation, or replace normal boot's NVRAM values.
+
+On the 2026-12-12 camera boot the endpoint was absent under the Surface
+bridge. No GPU commands were issued. The revised offline mapper test keeps
+a temporary, unmapped CPU reference and compares all 53,248 bytes after
+the inbound sync, including command buffers, launch descriptors, all five
+VM tables and unused entries. The backing object cannot return a nonzero
+root address or read a step until this check succeeds. It clears and frees
+the reference on success or discard. Host corruption fixtures do not
+establish that the hardware can map, execute or train.
 
 ## Legacy driver check on 24G720
 

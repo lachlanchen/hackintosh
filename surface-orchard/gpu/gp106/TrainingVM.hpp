@@ -11,14 +11,11 @@ static_assert(dataPages == 8 && (arena.gpuBase>>21) == ((arena.gpuBase+bytes-1)>
               "single 4 KiB leaf table");
 using DmaPages = uint64_t[pages];
 
-// Check the known inputs and outstanding releases after the first inbound sync.
-inline bool initialSamples(const uint8_t *image, size_t size) {
-    if (!image || size!=extent) return false;
-    for (unsigned i=0;i<sizeof(step::code);++i) if (image[code+i]!=step::code[i]) return false;
-    for (unsigned i=0;i<sizeof(step::targets);++i) if (image[labels+i]!=step::targets[i]) return false;
-    for (unsigned i=0;i<32*4;++i) if (image[weights+i]) return false;
-    for (unsigned i=0;i<steps;++i)
-        for (unsigned j=0;j<4;++j) if (image[completion+i*rowStride+j]) return false;
+// Compare all 13 pages, including otherwise unused directory entries. The
+// reference must be private CPU memory, not a view of the mapped allocation.
+inline bool initialImage(const uint8_t *image, size_t size, const uint8_t *reference) {
+    if (!image || !reference || image==reference || size!=extent) return false;
+    for (unsigned i=0;i<extent;++i) if (image[i]!=reference[i]) return false;
     return true;
 }
 
