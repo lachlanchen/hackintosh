@@ -58,6 +58,29 @@ does not automatically downgrade the extension. Do not delete system
 extension files; use the macOS extension controls and a matching signed
 release. For a picture-quality issue, use **Original** or change **Mirror**.
 
+## Orchard menu
+
+On an Intel Mac already provisioned with Orchard Wi-Fi, the login agent,
+its radio helpers and Xcode, inspect this checkout and run as the desktop user:
+
+```sh
+./orchard install-menu
+```
+
+This builds the menu locally with Swift, runs five offline policy tests,
+checks the existing launch path and both executable identifiers, keeps a
+verified previous copy and atomically swaps the menu for **next launch**.
+It does not restart the agent, join a network, request a password, open
+Bluetooth, create a privileged helper or enable a driver. Local ad hoc
+signatures check integrity, not publisher identity. Use only reviewed
+source. For immediate activation or rollback, see [daily use](DAILY-USE.md#auto-join-after-login-or-wake).
+
+`./orchard audio` reports the controller state, connected and disconnected
+AirPods-name counts, Bluetooth audio output count and whether the default
+output is Bluetooth. These are separate observations. No device names or
+addresses are printed. This does not play audio or prove the selected pair
+owns the output. No powered controller means the menu cannot reconnect it.
+
 ## Boot checks
 
 `./orchard startup` compares the running services and drivers with the recorded

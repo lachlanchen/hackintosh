@@ -3,7 +3,7 @@ import CryptoKit
 import IOKit.kext
 
 enum RadioBuild {
-    case normal, scanList, unknown
+    case normal, scanList, retired, nativeTrial, unknown
     enum Refresh { case none, snapshot, scan }
 
     static func identify(build: String, uuid: Data) -> RadioBuild {
@@ -11,6 +11,8 @@ enum RadioBuild {
         switch uuid.map({ String(format: "%02x", $0) }).joined() {
         case "8c830d72379c38129b3a9b0b2d24f733": return .normal
         case "858ead68ca1f37ad880b770e1636fdd7": return .scanList
+        case "98a29d6c5de2341382a540ec6997b469": return .retired
+        case "8e5efa3035a7308f95216984e761f71b": return .nativeTrial
         default: return .unknown
         }
     }
@@ -26,9 +28,28 @@ enum RadioBuild {
         return identify(build: String(cString: build), uuid: uuid)
     }
 
+    func ready(_ link: Link) -> Bool {
+        (self == .normal || self == .scanList) && link.present && link.validPort
+    }
+
+    func title(_ link: Link) -> String {
+        switch self {
+        case .retired: return "Wi-Fi paused: retired driver after a kernel panic"
+        case .nativeTrial: return "Apple Wi-Fi trial: Orchard joins disabled"
+        case .unknown: return link.present ? "Unsupported Marvell driver" : "Marvell driver unavailable"
+        default: break
+        }
+        guard link.present else { return "Marvell controller unavailable" }
+        guard ready(link) else {
+            return self == .scanList ? "Wi-Fi trial: waiting for radio startup" : "Marvell Wi-Fi: port not ready"
+        }
+        if !link.active { return "Marvell Wi-Fi: not connected" }
+        return "Connected: \(link.interface)" + (link.channel > 0 ? ", channel \(link.channel)" : "")
+    }
+
     // The normal driver cannot return names. Its count-only scan would block a manual join.
     func onOpen(link: Link, saved: Bool, busy: Bool) -> Refresh {
-        guard self == .scanList, link.present, !busy else { return .none }
+        guard self == .scanList, ready(link), !busy else { return .none }
         return link.active || saved ? .snapshot : .scan
     }
 }
@@ -78,7 +99,7 @@ final class AutoJoin {
     enum Decision: Equatable { case stop, wait, check }
     func decision(_ ticket: Int, link: Link, busy: Bool) -> Decision {
         guard current(ticket), !busy, !link.active else { return .stop }
-        return link.present && !link.interface.isEmpty ? .check : .wait
+        return link.present && link.validPort ? .check : .wait
     }
     func credentials(_ names: [String], read: (String) -> Data?) -> (String, Data)? {
         guard let name = names.first(where: selected), (1...32).contains(name.utf8.count),

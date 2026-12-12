@@ -19,7 +19,11 @@ def report(data):
                                             for d in audio)}
 
 
-if __name__ == "__main__":
+def observe():
     data = subprocess.check_output(["/usr/sbin/system_profiler", "-json", "SPBluetoothDataType",
                                     "SPAudioDataType"], timeout=25)
     print(json.dumps(report(json.loads(data)), indent=2))
+
+
+if __name__ == "__main__":
+    observe()

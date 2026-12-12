@@ -1,4 +1,4 @@
-"""Check Surface Orchard hardware or install the pinned camera app. No boot changes."""
+"""Check Surface Orchard devices or update the camera app or menu. No boot changes."""
 import argparse
 import os
 from pathlib import Path
@@ -11,10 +11,12 @@ import tempfile
 from zipfile import BadZipFile
 
 import camera_release as release
+import audio_status
 from check_restart import camera_state
 from orchard_postboot import report
 import surface_orchard
 import update_camera_app as update
+import update_menu
 
 SHA256 = "8d2fa7552009d1a5e209dda940a149b5588a839ea2320438571afca18f6fc3ea"
 QUARANTINE = "com.apple.quarantine"
@@ -124,6 +126,8 @@ def main(argv=None):
               "gpu": ["--check-gpu"], "airdrop": ["--check-airdrop"]}
     for action in checks:
         commands.add_parser(action, help=f"read-only {action} checks")
+    commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
+    commands.add_parser("install-menu", help="build, test and stage an existing Orchard menu for next login")
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
     video.add_argument("kingston", type=Path)
     video.add_argument("installed_ubuntu", type=Path)
@@ -131,6 +135,12 @@ def main(argv=None):
         cmd = commands.add_parser(action)
         cmd.add_argument("archive", type=Path, nargs="?")
     args = p.parse_args(argv)
+    if args.action == "audio":
+        audio_status.observe()
+        return 0
+    if args.action == "install-menu":
+        update_menu.build_and_stage()
+        return 0
     if args.action == "check-video-boot":
         return surface_orchard.main(["--check-video-boot", str(args.kingston), str(args.installed_ubuntu)])
     if args.action is None or args.action in checks:

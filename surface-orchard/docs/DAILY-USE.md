@@ -119,15 +119,19 @@ mode cycle restored the physical screen without rebooting. See the
   **Orchard > Remember Connected AirPods for Login and Wake**. Grant Bluetooth
   access if macOS asks. Selection requires exactly one connected, paired device
   whose name contains AirPods. The selected address stays in the local user's
-  preferences, not this repository. The menu makes one authenticated link
-  request after login or wake, skips another connected Bluetooth audio device,
-  and never switches audio output, disconnects a peer, or repeatedly polls.
+  preferences, not this repository. With prior Bluetooth authorization, the
+  menu checks controller power after 12 seconds on launch or 8 on wake,
+  then at most twice more, four seconds apart, if not ready. It makes at
+  most one authenticated link request, skips a different connected Bluetooth
+  audio device, and never switches audio output or disconnects a peer. A
+  manual reconnect checks once. Sleep, changing the selection or turning
+  reconnect off cancels pending checks, not a link command already issued.
   **Turn Off AirPods Reconnect** forgets the selection without unpairing it.
   Keep using Apple's Bluetooth settings for pairing and [automatic switching](https://support.apple.com/en-us/104988).
 - On the earlier normal-radio check Bluetooth was on, three AirPods-named entries were saved, none
   connected, and no Bluetooth audio output was present. No pair was selected
   on the owner's behalf. A remembered device is not a successful reconnect.
-  Run `python3 tools/audio_status.py` before/after connecting, after sleep,
+  Run `./orchard audio` before/after connecting, after sleep,
   and after login. Confirm audible playback on the intended pair; neither a
   Bluetooth link nor an available Core Audio endpoint proves audible output.
   On the subsequent full trial the owner confirmed automatic AirPods reconnect;
@@ -165,6 +169,15 @@ profiles, or a cached snapshot when connected or with saved profiles.
 build starts a new scan while connected or the join window is open. This
 is the Orchard menu, not Apple's Wi-Fi provider or AirDrop.
 
+The menu now requires one initialized, recognized Marvell Ethernet port.
+Join, password replacement and scan stay disabled on unknown, retired,
+native or unstarted trials. Saved credentials can still be forgotten.
+`build/OrchardWiFi --radio-status` prints the reason and returns 77 if not
+ready. Sleep clears pending joins, scans, form secrets and nearby names;
+late client results cannot update Keychain on wake. Association also
+requires an active link on the port where the request started. The older
+helper reports phase and association, not a verified SSID or Internet access.
+
 ### Auto-Join after login or wake
 
 Choose **Orchard > Auto-Join >** a saved WPA2 name. The check mark selects
@@ -192,6 +205,8 @@ one random test-service entry):
 ```sh
 bash scripts/build_menu.sh
 build/OrchardWiFi --test-refresh
+build/OrchardWiFi --test-radio-menu
+build/OrchardWiFi --test-airpods
 build/OrchardWiFi --test-new-password
 build/OrchardWiFi --test-autojoin
 build/OrchardWiFi --test-saved-menu
@@ -199,11 +214,19 @@ build/OrchardWiFi --test-keychain
 build/OrchardWiFi --test-open
 build/OrchardWiFi --test-decoder
 codesign --verify --strict build/OrchardWiFi
-# Existing per-user installation only, while no join or scan is pending:
+# Stage for next launch on an existing per-user installation:
 python3 tools/update_menu.py build/OrchardWiFi
 ```
 
-On the test Surface, the refresh policy, synthetic Keychain and three join-window
+Or use `./orchard install-menu` for build, non-UI tests and staging together.
+For immediate replacement append `--restart` to the Python command **at
+install time**, while idle. A byte-identical install does not restart.
+On this Surface the staged build passed ten policy and window tests, matched
+the executable on disk and left the running menu PID unchanged. The original
+`devices.cfg` reported a retired Wi-Fi build and no powered Bluetooth
+controller. No on-air reconnect was attempted on that boot.
+
+On the earlier normal boot, the refresh policy, synthetic Keychain and three join-window
 checks passed. The installed binary matched the tested one, the login agent
 was running and the Auto-Join, new password and Forget submenus were visible.
 The normal menu opened with the scan phase still zero and the default route

@@ -28,7 +28,9 @@ settings on a dual-video boot. [Install, verification and rollback](docs/DISTRIB
 This is the signed camera app and extension, **not** an EFI installer.
 It cannot add an absent sensor driver, NVIDIA support or Apple peer Wi-Fi.
 
-Read-only checks: `./orchard startup` (normal profile), `./orchard gpu`
+Already have the per-user Orchard menu? `./orchard install-menu` builds
+and stages the [menu update](docs/DISTRIBUTION.md#orchard-menu) for next login.
+Read-only checks: `./orchard startup` (normal profile), `./orchard audio`, `./orchard gpu`
 and `./orchard airdrop`. See [checking the independent video fallback](docs/DISTRIBUTION.md#boot-checks).
 The [combined camera and Wi-Fi names profile](docs/DAILY-USE.md#dual-video-with-network-names)
 is a private, offline candidate only.
