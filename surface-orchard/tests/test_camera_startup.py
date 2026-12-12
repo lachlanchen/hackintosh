@@ -28,6 +28,7 @@ class BootFieldTests(unittest.TestCase):
             field.write_text('#!/bin/sh\nif [ "$#" = 0 ]; then echo "$MODE"; else echo "set:$*"; fi\n')
             field.chmod(0o700)
             script=script.replace(str(normal.FIELD_DIR/"front-field"),str(field))
+            script=script.replace("/bin/sleep",":")
             script=script.replace("/usr/bin/sw_vers -buildVersion",'echo "$BUILD"')
             script=script.replace("/usr/bin/kmutil showloaded --list-only",'''printf "%s\\n" "$LOADED"''')
             def simulate(row,build="24G720",mode="full"):
@@ -40,6 +41,42 @@ class BootFieldTests(unittest.TestCase):
                       simulate(row.replace("4989D642","C14EA850")),simulate(""),simulate(row+"\n"+row)]:
                 self.assertEqual((r.returncode,r.stdout),(0,""))
             self.assertNotEqual(simulate(row,mode="unknown").returncode,0)
+
+    def test_late_startup_only_retries_absence_not_writes(self):
+        script=(ROOT/"camera/start-standard.sh").read_text()
+        script=script.replace("/usr/bin/sw_vers -buildVersion","echo 24G720")
+        script=script.replace("/bin/sleep",":")
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            field=root/"field"
+            field.write_text("""#!/bin/sh
+if [ "$#" = 1 ]; then
+    echo "$1" >>writes
+    exit "$WRITE"
+fi
+echo read >>reads
+if [ "$(/usr/bin/wc -l <reads)" -le "$LATE" ]; then exit "$ERROR"; fi
+echo full
+""")
+            field.chmod(0o700)
+            script=script.replace(str(normal.FIELD_DIR/"front-field"),str(field))
+            script=script.replace("/usr/bin/kmutil showloaded --list-only", """{
+                echo load >>polls
+                if [ "$(/usr/bin/wc -l <polls)" -ge 2 ]; then
+                    echo "86 0 addr 1 1 art.lazying.driver.OrchardFrontVideo (0.1.0) 4989D642-1E83-37B3-AF6D-7C3FF1922B4C"
+                fi
+            }""")
+            def simulate(late,error=77,write=0):
+                for name in ("polls","reads","writes"):
+                    (root/name).write_text("")
+                result=subprocess.run(["/bin/sh","-c",script],cwd=root,timeout=3,
+                    env={"LATE":str(late),"ERROR":str(error),"WRITE":str(write)})
+                self.assertEqual(len((root/"polls").read_text().splitlines()),2)
+                return result.returncode,len((root/"reads").read_text().splitlines()),(root/"writes").read_text()
+            self.assertEqual(simulate(3),(0,4,"standard\n"))
+            self.assertEqual(simulate(4),(1,4,""))
+            self.assertEqual(simulate(2,error=1),(1,1,""))
+            self.assertEqual(simulate(0,write=5),(5,1,"standard\n"))
 
     def test_previous_capture_required_on_exact_driver_and_field(self):
         camera={"front_scene":normal.SCENE_ATTACHED,"scene_build":"continuous video trial",

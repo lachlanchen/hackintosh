@@ -9,12 +9,16 @@ framing. Both wider binned modes failed. The [next USB trial](../surface-orchard
 uses larger unbinned windows. It passed readback, not a physical capture test.
 The [normal startup update](../surface-orchard/docs/CAMERA.md#normal-continuous-startup)
 installed the first continuous executable together with a root-owned,
-one-shot standard field selector. The helper ran once and exited cleanly.
+one-shot standard field selector. The selector now allows bounded waits for
+late service publication and never retries a write. Both the initial launch
+and the subsequent idle recheck exited cleanly with the sensor stopped.
 Readback confirmed the exact tested executable and unchanged five-second
 picker configuration. A normal-boot preview check remains pending.
 The Kingston also has an independent [combined camera profile](../surface-orchard/docs/CAMERA.md#combined-camera-trial)
 at `/camera.cfg`. The faster front reducer and manual rear colour-bar
-probe passed software tests only. Readback confirmed this optional profile,
+probe passed software tests only. The [matching Windows profile](../surface-orchard/docs/CAMERA.md#windows-reference)
+suggests nearly full-width sensor input even at 640 x 480 output.
+Readback confirmed this optional profile,
 the existing unbinned entry and normal rescue. The nine [daily startup checks](../surface-orchard/docs/DAILY-USE.md#check-startup-without-mounting-efi)
 passed in the current session. [CPU-limit observations](../surface-orchard/docs/references/STALLS.md)
 include a transient drop to 402 MHz; no thermal safeguard was changed.

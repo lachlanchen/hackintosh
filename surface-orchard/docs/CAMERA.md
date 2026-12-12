@@ -831,6 +831,18 @@ matched, all 1,042 recovery files passed, the normal rescue profile was
 intact and the OpenCore config hash was unchanged. No new validator findings.
 **These checks are not a normal-boot preview test.**
 
+The installed selector also tolerates late startup. It checks for the
+injected driver up to three times (at most three seconds of deliberate
+waiting), then on a unique matching build it reads the current field up
+to four times (at most six further seconds). Only "not published" (77)
+is retried. A different or ambiguous UUID, an unexpected value or a failed
+setting change cannot trigger another write. There is no background polling
+after the one-shot job exits. The delayed-service and failure paths were
+tested with fixtures. On this Mac the previous script was backed up and
+only the root-owned script was replaced. The second launch exited zero,
+with `standard`, `stream stopped`, no open camera client and all nine
+startup checks passing.
+
 On the next ordinary internal boot, check the camera in Orchard. Confirm
 `continuous video trial` (the driver's build name), `standard`, active
 extension 4, an actual moving picture near 24 fps, and clean Stop. Do not
