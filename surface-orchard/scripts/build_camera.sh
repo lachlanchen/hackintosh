@@ -206,14 +206,25 @@ case $what in
     xcrun clang -std=c11 -O3 -Wall -Wextra -Werror -Icamera/core tests/camera_chroma.c \
       camera/core/{oc_isp,oc_enhance}.c -o "$out/test-chroma"
     "$out/test-chroma"
+    xcrun clang -std=c11 -O3 -Wall -Wextra -Werror -Icamera/core tests/camera_balance.c \
+      camera/core/{oc_isp,oc_enhance}.c -o "$out/test-balance"
+    "$out/test-balance"
+    xcrun clang -std=c11 -O3 -Wall -Wextra -Werror -Icamera/core tests/camera_lens.c \
+      camera/core/{oc_isp,oc_enhance}.c -o "$out/test-lens"
+    "$out/test-lens"
     xcrun clang -std=c11 -Os -Wall -Wextra -Werror -Icamera/core tests/camera_enhanced.c \
       camera/core/{oc_isp,oc_enhance}.c -o "$out/test-enhanced-small"
+    xcrun clang -std=c11 -O3 -DOC_ISP_SCALAR -Wall -Wextra -Werror -Icamera/core tests/camera_enhanced.c \
+      camera/core/{oc_isp,oc_enhance}.c -o "$out/test-enhanced-scalar"
     compare_quality() {
       "$1" --comparison-frames | /usr/bin/shasum -a 256
     }
     speed=$(compare_quality "$out/test-enhanced")
     small=$(compare_quality "$out/test-enhanced-small")
     [[ "$speed" == "$small" ]] || { echo "Different RAW output at -O3 and -Os" >&2; exit 1; }
+    scalar=$(compare_quality "$out/test-enhanced-scalar")
+    [[ "$speed" == "$scalar" ]] || { echo "Different scalar and SIMD RAW output" >&2; exit 1; }
+    echo "Matched 3232 synthetic conversions at -O3, -Os and scalar."
     xcrun clang -fobjc-arc -Wall -Wextra -Werror -Icamera/core -Icamera/cmio tests/camera_samples.m \
       camera/cmio/FrontSamples.m camera/core/{oc_isp,oc_enhance}.c -framework Foundation -framework CoreVideo \
       -framework CoreMedia -o "$out/test-front-samples"

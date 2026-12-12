@@ -13,7 +13,7 @@ DUAL_UUID = "7D4645E7-A8F8-3ED7-A649-345469FB6241"
 DEVICES_CAMERA_UUID = "E28089BE-288E-3DF9-99D1-8B9575D7BDBF"
 EXT = VIEWER/"Contents/Library/SystemExtensions"/(IDENTIFIER+".systemextension")
 PACKED = "packed video and rear bars trial"
-DUAL_RELEASES = ("5", "6", "7", "8", "9")
+DUAL_RELEASES = ("5", "6", "7", "8", "9", "10")
 STREAM_RELEASES = ("4", *DUAL_RELEASES)
 
 

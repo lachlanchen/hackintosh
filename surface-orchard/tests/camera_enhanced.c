@@ -186,20 +186,25 @@ static void rear_texture(void)
 static void comparison_frames(void)
 {
     uint32_t seed=0x7251;
-    for (unsigned order=0; order<4; ++order) {
-        oc_isp_balance gains={0};
-        for (unsigned n=0; n<3; ++n) {
-            unsigned w=n==0 ? 640 : n==1 ? 800 : 46, h=w/4*3 & ~1u;
-            unsigned bpl=(w+24)/25*32+3;
-            uint8_t *src=malloc(bpl*h), *dst=malloc(w*h*4);
+    // All supported widths, including scalar tails, then both video formats.
+    // Hash the state and unaligned output (including padding) in the caller.
+    for (unsigned rear=0; rear<2; ++rear) for (unsigned order=0; order<4; ++order) {
+        for (unsigned n=rear ? 8 : 4; n<=812; n+=2) {
+            unsigned w=n<=800 ? n : (n%4 ? 640 : 800);
+            unsigned h=n<=800 ? 8+(n%10) : w/4*3;
+            unsigned bpl=(w+24)/25*32+3, stride=4*w+n%7;
+            oc_isp_balance gains={1.6f,1.7f,1,.63f};
+            uint8_t *src=malloc(bpl*h+1), *dst=malloc(stride*h+2);
             assert(src && dst);
+            memset(dst,0xa7,stride*h+2);
             for (unsigned i=0; i<bpl*h; ++i) {
                 seed=seed*1664525+1013904223u;
-                src[i]=(uint8_t)(seed>>24);
+                src[i+1]=(uint8_t)(seed>>24);
             }
-            assert((w==800 ? oc_isp_rear_enhanced_bgra : oc_isp_enhanced_bgra)
-                   (src,bpl*h,bpl,w,h,order,&gains,dst,w*h*4,w*4));
-            assert(fwrite(dst,4,w*h,stdout)==w*h);
+            assert((rear ? oc_isp_rear_enhanced_bgra : oc_isp_enhanced_bgra)
+                   (src+1,bpl*h,bpl,w,h,order,&gains,dst+1,stride*h,stride));
+            assert(fwrite(dst,1,stride*h+2,stdout)==stride*h+2);
+            assert(fwrite(&gains,1,sizeof gains,stdout)==sizeof gains);
             free(dst); free(src);
         }
     }

@@ -5,6 +5,10 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__SSE2__) && defined(__clang__) && !defined(OC_ISP_SCALAR)
+#include <emmintrin.h>
+#define OC_FOUR_PIXELS 1
+#endif
 
 enum { MaxWidth = 800, MaxHeight = 600, Black = 64, Range = 1023 - Black };
 static uint8_t tone[8192];
@@ -38,39 +42,100 @@ static float update(float previous, float target)
     return previous + clamp((target - previous) * .08f, -.018f, .018f);
 }
 
-static oc_isp_balance metering(const uint8_t *raw, size_t bpl, unsigned w, unsigned h,
-                               unsigned blue, oc_isp_balance previous)
+enum { Bins = 68, Step = 12, MaxSamples = ((MaxWidth+Step-1)/Step)*((MaxHeight+Step-1)/Step) };
+typedef struct { float r, g, b; } Neutral;
+_Static_assert(MaxSamples <= UINT16_MAX, "Metering histogram overflow");
+
+static float median(const uint16_t bins[Bins], unsigned count)
 {
-    float rsum = 0, gsum = 0, bsum = 0, light = 0;
-    unsigned n = 0, neutrals = 0;
-    for (unsigned y = 0; y < h; y += 12) {
+    unsigned sum = 0;
+    for (unsigned i = 0; i < Bins; ++i) {
+        sum += bins[i];
+        if (sum > count/2) return (i+.5f)/64;
+    }
+    return 0;
+}
+
+// Squared distance in half-widths on the 800 x 600 OV8865 mode only.
+static float radius2(float x, float y)
+{
+    float u = (x-400.f)/400.f, v = (y-300.f)/400.f;
+    return u*u + v*v;
+}
+
+typedef struct { float inner, outer; unsigned inside, outside; } Quadrant;
+
+static float falloff_strength(const Quadrant quadrant[4])
+{
+    float strength = 1.f;
+    for (unsigned i = 0; i < 4; ++i) {
+        Quadrant q = quadrant[i];
+        if (q.inside < 32 || q.outside < 32) return 0;
+        float near = q.inner/q.inside, far = q.outer/q.outside;
+        if (near < 70 || near > 720 || far < 24) return 0;
+        strength = fminf(strength, clamp((.85f - far/near)*3.5f, 0, 1));
+    }
+    return strength;
+}
+
+static oc_isp_balance metering(const uint8_t *raw, size_t bpl, unsigned w, unsigned h,
+                               unsigned blue, oc_isp_balance previous, Neutral *sites, bool rear)
+{
+    const bool lens = rear && w == 800 && h == 600;
+    Quadrant sectors[4] = {0};
+    float light = 0;
+    unsigned n = 0, count = 0;
+    uint16_t redBins[Bins] = {0}, blueBins[Bins] = {0};
+    for (unsigned y = 0; y < h; y += Step) {
         const uint8_t *a = raw + y * bpl, *b = a + bpl;
-        for (unsigned x = 0; x < w; x += 12) {
+        for (unsigned x = 0; x < w; x += Step) {
             unsigned c[4] = {sample(a, x), sample(a, x+1), sample(b, x), sample(b, x+1)};
             float r = (float)c[blue ^ 3] - Black, bl = (float)c[blue] - Black;
             float g1 = (float)c[blue ^ 1] - Black, g2 = (float)c[blue ^ 2] - Black;
             float g = (g1 + g2) * .5f;
             ++n;
             light += fmaxf(0, g);
-            // Do not neutralize saturated objects, deep shadows or high-contrast edges.
-            if (g < 45 || g > 810 || fabsf(g1 - g2) > g * .12f + 5 ||
-                r < g * .43f || r > g * .88f || bl < g * .43f || bl > g * .88f) continue;
-            rsum += r;
-            gsum += g;
-            bsum += bl;
-            ++neutrals;
+            if (lens) {
+                Quadrant *q = &sectors[(x>=400) + 2*(y>=300)];
+                float d = radius2(x+1, y+1);
+                if (d < .15f) { q->inner += g; ++q->inside; }
+                if (d > .62f) { q->outer += g; ++q->outside; }
+            }
+            if (g < 45 || g > 810 || fabsf(g1 - g2) > g * .12f + 5) continue;
+            // Bound the joint R/G, B/G region instead of clipping each gain
+            // to daylight. Warm illuminants raise R/G as B/G falls.
+            float rg = r/g, bg = bl/g;
+            if (rg < .45f || rg > 1.04f || bg < .335f || bg > .76f ||
+                rg+bg < .99f || rg+bg > 1.45f || .5f*rg+bg > 1.015f) continue;
+            ++redBins[(unsigned)(rg*64)];
+            ++blueBins[(unsigned)(bg*64)];
+            sites[count++] = (Neutral){r,g,bl};
         }
     }
-    float red = 1.6f, blueGain = 1.6f;
-    if (neutrals >= 8 && neutrals * 16 >= n) {
-        red = clamp(gsum / rsum, 1.28f, 2.06f);
-        blueGain = clamp(gsum / bsum, 1.28f, 2.06f);
+    float red = previous.exposure ? previous.red : 1.6f;
+    float blueGain = previous.exposure ? previous.blue : 1.6f;
+    if (count >= 8 && count * 16 >= n) {
+        float mr = median(redBins,count), mb = median(blueBins,count);
+        unsigned used = 0;
+        Neutral total = {0};
+        for (unsigned i = 0; i < count; ++i) {
+            Neutral s = sites[i];
+            float limit = .055f*s.g + 3;
+            if (fabsf(s.r - mr*s.g) > limit || fabsf(s.b - mb*s.g) > limit) continue;
+            total.r += s.r; total.g += s.g; total.b += s.b;
+            ++used;
+        }
+        if (used >= 8 && used * 16 >= n && 2*used > count) {
+            red = clamp(total.g / total.r, 1.0f, 2.15f);
+            blueGain = clamp(total.g / total.b, 1.28f, 2.72f);
+        }
     }
     // Bounded midtone lift; avoid trying to turn a dark scene into daylight.
     float exposure = clamp(1 + (.23f - light / (n * Range)) * 2, .90f, 1.38f);
-    if (previous.exposure == 0) return (oc_isp_balance){red, blueGain, exposure};
+    float falloff = lens ? falloff_strength(sectors) : 0;
+    if (previous.exposure == 0) return (oc_isp_balance){red, blueGain, exposure, falloff};
     return (oc_isp_balance){update(previous.red, red), update(previous.blue, blueGain),
-                            update(previous.exposure, exposure)};
+                            update(previous.exposure, exposure), lens ? update(previous.falloff, falloff) : 0};
 }
 
 typedef struct {
@@ -80,6 +145,10 @@ typedef struct {
     float chroma[5][MaxWidth+4];
     float filtered[3][MaxWidth+2];
 } Lines;
+
+// Metering is finished before the first mosaic row is unpacked.
+typedef union { Lines lines; Neutral sites[MaxSamples]; } Scratch;
+_Static_assert(sizeof(Scratch) == sizeof(Lines), "Unexpected video scratch growth");
 
 static void load_row(Lines *rows, const uint8_t *src, unsigned w, unsigned y, unsigned blue,
                      oc_isp_balance gains)
@@ -177,8 +246,36 @@ static const float *differences(const Lines *rows, unsigned y, bool rear)
     return rear ? rows->filtered[y % 3] + 1 : rows->chroma[y % 5] + 2;
 }
 
+#ifdef OC_FOUR_PIXELS
+typedef int Indices __attribute__((vector_size(16)));
+
+static inline Indices tone_indices(__m128 v)
+{
+    __m128 value = v*4.f + .5f;
+    value = _mm_min_ps(_mm_max_ps(value,_mm_setzero_ps()),_mm_set1_ps(sizeof(tone)-1));
+    return (Indices)_mm_cvttps_epi32(value);
+}
+
+// Only alternating differences exist on each row. Load the three real
+// sites (including the reflected border) rather than reading empty lanes.
+static inline __m128 across(const float *m, int first)
+{
+    float a=m[-first], b=m[2-first], c=m[4-first];
+    float ab=(a+b)*.5f, bc=(b+c)*.5f;
+    return first ? (__m128){ab,b,bc,c} : (__m128){a,ab,b,bc};
+}
+
+static inline __m128 between(const float *u, const float *d, int first)
+{
+    u -= 1-first; d -= 1-first;
+    float ab=(u[0]+u[2]+d[0]+d[2])*.25f, bc=(u[2]+u[4]+d[2]+d[4])*.25f;
+    float m=(u[2]+d[2])*.5f;
+    return first ? (__m128){(u[0]+d[0])*.5f,ab,m,bc} : (__m128){ab,m,bc,(u[4]+d[4])*.5f};
+}
+#endif
+
 static void render(const Lines *rows, unsigned w, int h, int y, unsigned blue,
-                   float gain, uint8_t *out, bool rear)
+                   oc_isp_balance gains, uint8_t *out, bool rear)
 {
     const float *u = differences(rows, reflect(y-1,h), rear);
     const float *m = differences(rows, y, rear);
@@ -186,12 +283,41 @@ static void render(const Lines *rows, unsigned w, int h, int y, unsigned blue,
     const float *g = rows->green[y % 5] + 2;
     const bool redRow = (y ^ (blue >> 1)) & 1;
     const int first = (redRow ^ blue) & 1;
-    for (int x = 0; x < (int)w; x++, out += 4) {
+    int x = 0;
+#ifdef OC_FOUR_PIXELS
+    for (; x+4 <= (int)w; x+=4, out+=16) {
+        __m128 a=across(m+x,first), b=between(u+x,d+x,first);
+        __m128 r=redRow ? a : b, bl=redRow ? b : a;
+        __m128 green=_mm_loadu_ps(g+x), gain=_mm_set1_ps(gains.exposure);
+        if (gains.falloff>0) {
+            __m128 dx=(_mm_set1_ps(x)+(__m128){.5f,1.5f,2.5f,3.5f}-400.f)/400.f;
+            float dy=(y+.5f-300)/400.f;
+            __m128 signal=_mm_min_ps(_mm_max_ps((green-16.f)/56.f,_mm_setzero_ps()),_mm_set1_ps(1));
+            gain *= 1.f + (.32f*gains.falloff)*(dx*dx+dy*dy)*signal;
+        }
+        Indices ir=tone_indices(gain*(green+1.32f*r-.10f*bl));
+        Indices ig=tone_indices(gain*(green-.16f*r-.12f*bl));
+        Indices ib=tone_indices(gain*(green-.04f*r+1.34f*bl));
+        for (unsigned lane=0; lane<4; ++lane) {
+            out[4*lane]=tone[ib[lane]];
+            out[4*lane+1]=tone[ig[lane]];
+            out[4*lane+2]=tone[ir[lane]];
+            out[4*lane+3]=255;
+        }
+    }
+#endif
+    for (; x < (int)w; x++, out += 4) {
         // Interpolate colour differences rather than smoothing detail in RGB.
         bool site = (x & 1) == first;
         float a = site ? m[x] : (m[x-1] + m[x+1]) * .5f;
         float b = site ? (u[x-1] + u[x+1] + d[x-1] + d[x+1]) * .25f : (u[x] + d[x]) * .5f;
         float r = redRow ? a : b, bl = redRow ? b : a;
+        float gain = gains.exposure;
+        if (gains.falloff > 0) {
+            // Achromatic, bounded to 1.5x in the corners. Do not lift the noise floor.
+            float signal = clamp((g[x]-16.f)/56.f, 0, 1);
+            gain *= 1 + .32f*gains.falloff*radius2(x+.5f, y+.5f)*signal;
+        }
         // Gentler chroma matrix than Original; equal-channel fields stay neutral.
         out[2] = encode(gain * (g[x] + 1.32f*r - .10f*bl));
         out[1] = encode(gain * (g[x] - .16f*r - .12f*bl));
@@ -212,12 +338,14 @@ static bool enhance(const uint8_t *raw, size_t bytes, unsigned bpl,
     if (bytes > UINTPTR_MAX-src || stride*h > UINTPTR_MAX-dst ||
         (dst >= src ? dst-src < bytes : src-dst < stride*h)) return false;
     if (balance->exposure != 0 && !(balance->exposure >= .90f && balance->exposure <= 1.38f &&
-        balance->red >= 1.28f && balance->red <= 2.06f && balance->blue >= 1.28f && balance->blue <= 2.06f))
+        balance->red >= 1.0f && balance->red <= 2.15f && balance->blue >= 1.28f && balance->blue <= 2.72f &&
+        balance->falloff >= 0 && balance->falloff <= 1))
         return false;
-    Lines *rows = malloc(sizeof(*rows));
-    if (!rows) return false;
+    Scratch *scratch = malloc(sizeof(*scratch));
+    if (!scratch) return false;
     pthread_once(&tone_once, make_tone);
-    oc_isp_balance gains = metering(raw, bpl, w, h, order, *balance);
+    oc_isp_balance gains = metering(raw, bpl, w, h, order, *balance, scratch->sites, rear);
+    Lines *rows = &scratch->lines;
     // Two rows for green, two more for rear chroma, one for interpolation.
     const unsigned delay = rear ? 5 : 3;
     for (unsigned y = 0; y < h+delay; ++y) {
@@ -225,10 +353,10 @@ static bool enhance(const uint8_t *raw, size_t bytes, unsigned bpl,
         if (y >= 2 && y-2 < h) reconstruct(rows, w, h, y-2, order);
         if (rear && y >= 4 && y-4 < h) filter_chroma(rows, w, h, y-4, order);
         if (y >= delay)
-            render(rows, w, h, y-delay, order, gains.exposure, out + (y-delay)*stride, rear);
+            render(rows, w, h, y-delay, order, gains, out + (y-delay)*stride, rear);
     }
-    memset_s(rows, sizeof(*rows), 0, sizeof(*rows));
-    free(rows);
+    memset_s(scratch, sizeof(*scratch), 0, sizeof(*scratch));
+    free(scratch);
     if (rear && !oc_isp_rear_detail(out, capacity, stride, w, h)) return false;
     *balance = gains;
     return true;

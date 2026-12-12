@@ -1,5 +1,5 @@
 """Read the three qualified SB2 SKY profiles in place. No driver or image I/O."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from math import atan, degrees, hypot
 import struct
@@ -21,6 +21,7 @@ class Optics:
     pitch_um: float
     shading: tuple
     lights: tuple
+    grids: bytes = field(repr=False)
 
     def fov(self, span):
         if len(span) != 2 or any(not 0 < v <= maximum for v, maximum in zip(span, self.size)):
@@ -91,7 +92,7 @@ def parse(blob, pin, geometry, infrared):
                 raise ValueError("Inconsistent chromaticity or matrix scale")
             # Q8 sensor ratios and Q16 row sums are inferred for these profiles only.
             lights.append((rg/256, bg/256))
-    return Optics(geometry, focal/100, horizontal/100, (count, cols, lines), tuple(lights))
+    return Optics(geometry, focal/100, horizontal/100, (count, cols, lines), tuple(lights), lsc[8:])
 
 
 def profiles(root):

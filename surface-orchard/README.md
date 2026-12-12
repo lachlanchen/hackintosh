@@ -16,7 +16,7 @@ For the current full trial, see the [hardware acceptance record](docs/ACCEPTANCE
 
 From this directory run `./orchard` for a read-only hardware check.
 For a Surface with the qualified Orchard camera driver already active,
-place the verified `OrchardCamera-9.zip` in Downloads, then run:
+place the verified `OrchardCamera-10.zip` in Downloads, then run:
 
 ```sh
 ./orchard install-camera
@@ -70,8 +70,9 @@ front, both at 24 fps. Both stopped cleanly. The physical infrared sensor
 answered with ID 0x7750 in standby; this is not an IR image. See
 [camera evidence](docs/CAMERA.md#devices-trial).
 
-**Processing for video calls:** [Orchard Camera 8](docs/CAMERA.md#camera-processing)
-starts both cameras in Enhanced. **Mirror** defaults to off on the front
+**Processing for video calls:** [Orchard Camera 10](docs/CAMERA.md#camera-processing)
+starts both cameras in Enhanced, with adaptive white balance, rear colour
+noise reduction and rear edge-brightness correction. **Mirror** defaults to off on the front
 and on for the rear. Use Original / Enhanced or uncheck Mirror for readable
 documents. The extension processes RAW10 before sending video to any client.
 In Zoom or Tencent Meeting choose

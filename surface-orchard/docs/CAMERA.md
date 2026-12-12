@@ -8,7 +8,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | `OrchardCamera.kext` builds, links against 24G720 | done |
 | Legacy auxiliary kext | attached on the recovery boot, absent on the measured front-scene boot |
 | Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
-| Orchard Camera viewer | build 8 activated on devices.cfg; notarized build 9 available for verified upgrades |
+| Orchard Camera viewer | build 8 activated on devices.cfg; notarized build 10 available for verified upgrades |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
@@ -1436,6 +1436,57 @@ the attended rear preview; a test pattern cannot validate optics.
 
 ### Camera processing
 
+**Build 10.** Enhanced now meters white balance over a wider range of
+lighting on both sensors. It rejects high gradients and implausible pairs
+of red/green and blue/green ratios, requires a majority near the two medians,
+and holds the previous balance if too few patches agree. A single coloured
+surface can still bias it. Rear Enhanced also looks for consistent darkening
+towards the edges in all four quadrants of the 800 x 600 image. The
+correction scales all three channels together in linear light, up to 1.5x
+at the corners. It backs off in deep shadows. No extra frames are queued.
+Original, Mirror, capture resolution, focus and field of view do not change.
+
+To reproduce the offline checks with Xcode selected:
+
+```sh
+bash scripts/build_camera.sh test
+python3 tools/check_camera_lighting.py /Volumes/Windows
+```
+
+The second command reads the [six pinned local profiles](#optical-estimates).
+It synthesizes noisy RAW10 patches for six reference lights per colour
+camera, then measures the R-G and B-G errors on neutral areas of the
+8-bit image. The mixed chart gives a quarter of its patches a competing
+colour. The result is RMS error in output levels across the four Bayer
+phases, not a perceptual colour score or a test of physical skin tones.
+
+| Neutral error | Build 9 | Build 10 |
+|---|---:|---:|
+| Front | 24.25 | 1.56 |
+| Front, mixed chart | 30.65 | 1.59 |
+| Rear | 21.56 | 0.95 |
+| Rear, mixed chart | 25.71 | 0.96 |
+
+The five rear [shading grids](https://github.com/intel/ipu6-camera-bins/blob/main/include/ipu6/ia_imaging/ia_cmc_types.h#L420-L444)
+have four planes with a centre of 4096. The fixture assumes Q12 gains,
+averages the planes without assuming a channel order, then simulates a
+flat field with inverse shading. Centre-to-corner differences fell from
+54.9-61.0 to 37.2-44.0 levels, down 28-32% on matched charts. The local
+rear profile requests 0x16 for ISP control 0, without the [lens bit](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L410-L416).
+That is not a sensor readback. Neither the grids nor the Windows driver
+are inputs to the running app. Check the real result under even lighting
+and compare with Original; a dark background can also resemble falloff.
+
+The Intel four-pixel render path matched the scalar output and state
+byte for byte over 3,232 synthetic conversions at -O3 and -Os. The
+sanitized build also passed. In five alternating host runs the median
+rear conversion time was 16.1 ms versus 19.0 ms with the same filters
+in scalar code. This is processing time, not measured camera frame rate.
+The notarized [build 10 archive](DISTRIBUTION.md) passed distribution
+checks before and after extraction and a direct upgrade dry run from
+build 8. Preflight declined to replace the open viewer. Build 10 has
+not yet been evaluated in a live call.
+
 **Build 9.** Rear Enhanced now suppresses colour noise before it is spread
 to other pixels by interpolation. It compares the eight nearest samples
 of the same colour in a 5 x 5 area, reducing the weight across changes
@@ -1529,7 +1580,8 @@ samples. It balances the Bayer mosaic in linear light, interpolates green
 along both axes with gradient-weighted second-order correction, interpolates
 R-G and B-G differences, and rolls off highlights before sRGB encoding.
 This is a bounded CPU filter, not neural reconstruction or lens autofocus.
-Only three gain values survive between frames. A mode change, discontinuity
+Through build 9 only three gain values survive between frames; build 10
+also tracks the strength of the rear correction. A mode change, discontinuity
 or stop resets them. The original output size, rear rotation, timestamps,
 camera permissions and kernel protocol do not change.
 

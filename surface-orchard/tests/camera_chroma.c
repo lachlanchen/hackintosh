@@ -56,7 +56,7 @@ static void process(unsigned blue)
 {
     memset(previous,0xac,sizeof(previous));
     memset(current,0xac,sizeof(current));
-    oc_isp_balance a={1.6f,1.6f,1}, b=a;
+    oc_isp_balance a={1.6f,1.6f,1,0}, b=a;
     assert(oc_isp_enhanced_bgra(*raw,sizeof(raw),BPL,W,H,blue,&a,*previous,sizeof(previous),Stride));
     assert(oc_isp_rear_detail(*previous,sizeof(previous),Stride,W,H));
     assert(oc_isp_rear_enhanced_bgra(*raw,sizeof(raw),BPL,W,H,blue,&b,*current,sizeof(current),Stride));

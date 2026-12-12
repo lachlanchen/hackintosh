@@ -47,7 +47,7 @@ void oc_isp_awb(oc_isp_params *p, const oc_isp_stats *s, float smoothing);
 
 /* Zero on stream start, format change, discontinuity and stop. No frame history. */
 typedef struct oc_isp_balance {
-    float red, blue, exposure;
+    float red, blue, exposure, falloff;
 } oc_isp_balance;
 
 /* Opt-in, full-frame, even RAW10 video up to the rear video format. */

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 import struct
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import camera_calibration as c
+import check_camera_lighting as lighting
 import orchard_setup
 
 
@@ -48,6 +50,26 @@ class CalibrationTests(unittest.TestCase):
         for size in [(0, 800), (1000, 801), (-2, 10), (1000,)]:
             with self.assertRaises(ValueError):
                 profile.fov(size)
+
+    def test_rear_shading_planes_and_scale(self):
+        sites = 51 * 39
+        grid = bytearray(8 + 8 * sites)
+        for plane in range(4):
+            start = 8 + 2 * plane * sites
+            grid[start:start+2*sites] = struct.pack("<H", 4096) * sites
+            struct.pack_into("<H", grid, start, 4096 * (plane + 1))
+        rear = replace(inspect(bundle()), shading=(5, 51, 39), grids=bytes(grid) * 5)
+        self.assertEqual(list(lighting.gains(rear)), ([2.5] + [1.] * (sites - 1)) * 5)
+        for invalid in (replace(rear, shading=(5, 39, 51)),
+                        replace(rear, grids=rear.grids[:-1]),
+                        replace(rear, grids=rear.grids + bytes(8))):
+            with self.assertRaises(ValueError):
+                list(lighting.gains(invalid))
+        for site, value in ((sites // 2, 4097), (sites - 1, 16385), (0, 3071)):
+            broken = bytearray(rear.grids)
+            struct.pack_into("<H", broken, len(broken) - 2 * (sites - site), value)
+            with self.assertRaisesRegex(ValueError, "scale"):
+                list(lighting.gains(replace(rear, grids=bytes(broken))))
 
     def test_invalid_or_ambiguous_profiles(self):
         good = bundle()
