@@ -60,6 +60,9 @@ On the recorded Kingston [camera.cfg](docs/CAMERA.md#combined-camera-trial),
 the owner saw a wider picture at `wide` (1280 x 960), then nearly the full
 upper body after selecting `full` (2560 x 1920, 98.8% of active width).
 All modes deliver a 640 x 480 preview. The full-window rate is not measured.
+With the original Windows volume already mounted, run
+`./orchard optics /Volumes/Windows` to compare [estimated lens coverage](docs/CAMERA.md#optical-estimates)
+without opening a camera.
 
 **Rear camera:** the owner saw both live cameras with notarized build 5 on
 the devices trial. AVFoundation advertised 800 x 600 rear and 640 x 480

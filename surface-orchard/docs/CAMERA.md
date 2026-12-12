@@ -994,6 +994,41 @@ candidate is `full`, pending physical capture. To compare, keep the screen
 position and distance fixed and compare the same objects at the left and
 right edges of the preview. There is no need to record or share a picture.
 
+### Optical estimates
+
+On this Surface, `./orchard optics /Volumes/Windows` independently checked
+the three known SKY pipe profiles and the matching CPFF files in DriverStore.
+The [reader](../tools/camera_calibration.py) uses only those six local files.
+It checks hashes, container lengths, unique module records, geometry,
+RAW10 range and shading-grid sizes. No Windows code runs, no camera starts,
+and the driver files are neither copied nor included in a build.
+
+[Intel's optics definitions](https://github.com/intel/ipu6-camera-bins/blob/main/include/ipu6/ia_imaging/ia_cmc_types.h#L480-L495)
+give the units. Unlike a [newer IPU6 example](https://jetm.github.io/blog/posts/ipu6-aiqb-calibration/#the-aiqb-binary-format),
+the three SKY files here start the AIQB record chain at byte 56 and have
+a separate HALB section. The focal length and pixel pitch, together with
+the maximum array dimensions, yield these **rectilinear estimates**:
+
+| Sensor | Focal length / pitch | Profile H x V | Orchard H x V |
+|---|---|---|---|
+| OV5693 | 2.67 mm / 1.40 um | 68.4 x 54.0 | 67.7 x 53.4 degrees at full |
+| OV8865 | 3.57 mm / 1.40 um | 65.5 x 51.6 | 64.2 x 50.4 degrees nominal |
+| OV7251 | 1.24 mm / 3.00 um | 76.2 x 61.1 | No live video |
+
+The angle is twice the arctangent of the half-span divided by focal length,
+using the same units. Front standard is about 19.0 degrees horizontally,
+wide 37.1, full 67.7. The rear profile includes 3,280 columns; relative to
+the **3,264 active columns**, the 3,200-column nominal span is about one
+degree narrower. These are not physical measurements. Distortion, sensor
+boundaries and meeting-app cropping can change the view.
+
+Each color profile has five lens shading grids and six
+[lighting references](https://github.com/intel/ipu6-camera-bins/blob/main/include/ipu6/ia_imaging/ia_cmc_types.h#L568-L586).
+The reader checks both matrices per reference for unit row sums, allowing
+one Q16 step. The Q8 ratio interpretation is inferred, not a measurement
+of the raw feed. No shading grid, focus command, illumination or sensor
+configuration is applied by this check.
+
 ### Rear receiver test
 
 Run `python3 tools/surface_orchard.py --test` on macOS. The rear fixture
