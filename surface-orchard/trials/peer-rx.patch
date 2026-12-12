@@ -1,0 +1,47 @@
+--- a/nxp-mwifiex/mlan/mlan_txrx.c
++++ b/nxp-mwifiex/mlan/mlan_txrx.c
+@@ -83,3 +83,7 @@
+-	if (!priv)
+-		priv = wlan_get_priv(pmadapter, MLAN_BSS_ROLE_ANY);
+-	if (!priv) {
++	/* Orchard PCIe: never route unmatched traffic to an unrelated BSS.
++	 * The RX worker does not release a buffer rejected at this layer. */
++	if (!priv || priv->bss_index >= pmadapter->priv_num ||
++	    priv->bss_index >= MLAN_MAX_BSS_NUM ||
++	    pmadapter->priv[priv->bss_index] != priv ||
++	    !priv->ops.process_rx_packet) {
++		pmadapter->ops.data_complete(pmadapter, pmbuf, MLAN_STATUS_FAILURE);
+--- a/nxp-mwifiex/mlan/mlan_cmdevt.c
++++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
+@@ -2077,2 +2077,15 @@
+-	if (!priv)
+-		priv = wlan_get_priv(pmadapter, MLAN_BSS_ROLE_ANY);
++	if (!priv) {
++		switch (eventcause & EVENT_ID_MASK) {
++		case EVENT_LINK_SENSED:
++		case EVENT_DEAUTHENTICATED:
++		case EVENT_DISASSOCIATED:
++		case EVENT_LINK_LOST:
++		case EVENT_PORT_RELEASE:
++			ret = MLAN_STATUS_FAILURE;
++			goto done;
++		default:
++			/* Preserve adapter-level events such as power and regulatory work. */
++			priv = wlan_get_priv(pmadapter, MLAN_BSS_ROLE_ANY);
++			break;
++		}
++	}
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -26,2 +26,3 @@
+ #include "mlan.h"
++#include "PeerEvents.h"
+ }
+@@ -665,2 +665,3 @@
+     if (!host || !host->controller || !packet || !packet->pbuf ||
++        packet->bss_index != 0 ||
+         packet->data_len < 14 || packet->data_len > 4096 ||
+@@ -1118,2 +1120,3 @@
+     if (!host || !event || isShuttingDown(host)) return MLAN_STATUS_FAILURE;
++    if (!orchard_station_event(event->bss_index, event->event_id)) return MLAN_STATUS_SUCCESS;
+     __atomic_store_n(&host->lastEventId, static_cast<t_u32>(event->event_id), __ATOMIC_RELAXED);

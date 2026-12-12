@@ -238,6 +238,47 @@ not hardware measurements. The USB binary has no peer callbacks, channel
 switching, peer traffic or BLE changes. Keep them off until the actual
 firmware can satisfy the address, timing and station-isolation requirements.
 
+### Peer interface isolation experiment
+
+This is **not part of devices.cfg**. The [offline checker](../tools/check_peer_build.py)
+compares the Sequoia peer declarations in a pinned
+[GPL-2.0 source tree](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/tree/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/include/Airport/macOS15)
+with this machine's 24G720 collection. Clang matched all 63 added method
+names and encoded argument types, and the concrete family has a separate
+address slot. This does not establish the layouts of the pointed-to records,
+the return types, or the lifetime of a peer interface. No peer class is
+instantiated, no borrowed Intel binary is loaded, and no capabilities are
+advertised.
+
+The stock [MLAN receive dispatcher](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_txrx.c#L67-L99)
+can fall back to any interface if the firmware label is unmatched.
+The [experimental PCIe patch](../trials/peer-rx.patch) instead completes a
+rejected buffer exactly once. The host rejects non-station traffic on the
+Ethernet path. Five link events require a matching firmware interface, and
+the host will not authorize, connect or disconnect the station from a
+second interface's notification. Common adapter work still runs. This is
+only the receive side; command responses, concurrent addressing, channel
+timing and a real peer data path remain unqualified. Wi-Fi Direct types
+being available at compile time do not establish AWDL.
+
+On this Intel Mac start with the native build's printed source directory
+as `NATIVE_SOURCE`. The checker copies three pinned files to a temporary
+folder and patches only that copy. It does not sign or produce a kext.
+
+```sh
+git clone --sparse --filter=blob:none --no-checkout https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh.git build/peer-35299f91
+git -C build/peer-35299f91 sparse-checkout set --no-cone /LICENSE /driver/AirportItlwm/LICENSE /driver/AirportItlwm/include/Airport/macOS15/IO80211AWDLProtocol.h /driver/AirportItlwm/include/Airport/macOS15/IO80211VirtualInterface.h
+git -C build/peer-35299f91 checkout --detach 35299f918fd70b8e95880bdcf2995dc48642a38e
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer python3 tools/check_peer_build.py "$NATIVE_SOURCE" build/peer-35299f91
+```
+
+The 27 C units and C++ host passed a syntax comparison (606 diagnostic
+instances in each build, no new warning categories or message counts).
+The [ASan/UBSan fixture](../tests/peer_rx.c) linked the actual C receive
+and event handlers with simulated callbacks. It passed 131,072 packet
+identities, four invalid bindings, 20,480 link-event combinations and a
+shared wake event. No traffic was sent or received over the air.
+
 ### Same-LAN alternative
 
 An optional workaround uses [LocalSend](https://localsend.org/) on both
