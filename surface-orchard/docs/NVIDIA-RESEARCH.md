@@ -487,6 +487,51 @@ implements this interface yet. The runner is not linked into the mapper
 trial; its rebuilt kext compared byte-for-byte equal to the reviewed bundle.
 No firmware, context or training workload was submitted to the GPU.
 
+### GP106 command channel layout
+
+The offline [channel builder](../gpu/gp106/ChannelImage.cpp) adds a
+separate 14th, read-only host page for a 256-entry GPFIFO and an initial
+`SET_OBJECT` for C1C0. It references all 24 existing nine-word step
+pushbuffers but leaves USERD GET and PUT zero. No entry is submitted.
+The original 13-page mapper test has not been changed or given queue access.
+The new objects are not linked to any loadable personality.
+
+GP106 selects the [GP100 FIFO](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gp100.c#L110-L132).
+The [instance](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c#L82-L119)
+and USERD pool are modeled with distinct, bounded synthetic VRAM offsets.
+The queue has a GPU virtual address; the [v2 page directory](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mmu/vmmgp100.c#L568-L577)
+and leaves use explicitly owned, coherent host IOVAs. The group and channel
+are two distinct runlist entries. The simulation assumes a single device,
+no fault replay and an unprivileged channel; it does not discover real
+channel IDs, engines or allocation availability.
+
+```sh
+bash scripts/build_gp106.sh memory
+python3 tools/check_gp106_channel.py "$LINUX_6_12/drivers/gpu/drm/nouveau" "$NVIDIA_OPEN_GPU_DOC"
+```
+
+The second command needs [open-gpu-doc at 9fdf5c4](https://github.com/NVIDIA/open-gpu-doc/tree/9fdf5c4062007929d9f4e6cbad9c9771fe61b880)
+and Linux v6.12 locally. It verifies five source and three header hashes
+before compiling the original memory writers against in-process arrays.
+The [reference fixture](../tests/gp106_channel_reference.c) compares all
+bytes of the instance, USERD, group, channel and queue with the independent
+implementation. ASan and UBSan passed 16 placements, 38 invalid inputs and
+144 targeted reference mismatches on 24G720.
+
+The [address walker](../gpu/gp106/ChannelTrace.cpp) checks the starting
+state and each chain from the channel to the FIFO, pushbuffer, QMD, code,
+CB0, weights, labels and release word. It follows only owned pages, checks
+write permissions, and rejected 3,968 injected faults and all 16 input swaps.
+This is not a complete content verifier or instruction emulator. It does not
+simulate successful GPU arithmetic.
+
+The [GR context pointer](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c#L134-L174)
+is deliberately zero. The static image is **not runnable**: verified
+device isolation, real allocation, GR initialization and context generation,
+binding, synchronization, scheduling, completion and recovery still require
+a qualified backend. On the current camera boot `./orchard gpu` found no
+GP106 PCI endpoint or IOMapper, with `dart=0` still active.
+
 ### GP106 graphics initialization tables
 
 The native [GR table decoder](../gpu/gp106/GrTable.hpp) reads the four

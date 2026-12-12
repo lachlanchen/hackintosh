@@ -26,6 +26,17 @@ case ${1:-identity} in
     python3 tools/build_pascal_launch.py
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch tests/gp106_training_vm.cpp -o "$out/vm-test"
     "$out/vm-test"
+    if [[ $1 == memory ]]; then
+      xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -Ibuild/pascal-launch \
+        -fsanitize=address,undefined -fno-sanitize-recover=all \
+        tests/gp106_channel.cpp gpu/gp106/ChannelImage.cpp gpu/gp106/ChannelTrace.cpp -o "$out/channel-test"
+      "$out/channel-test"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Ibuild/pascal-launch -c gpu/gp106/ChannelImage.cpp -o "$out/ChannelImage.o"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Ibuild/pascal-launch -c gpu/gp106/ChannelTrace.cpp -o "$out/ChannelTrace.o"
+      file "$out/ChannelImage.o" "$out/ChannelTrace.o"
+    fi
     mkdir -p "$out/fixture"/{IOKit,libkern,mach}
     for header in IOKit/{IOTypes,IOBufferMemoryDescriptor,IODMACommand,IOLib}.h libkern/OSByteOrder.h mach/task.h; do
       ln -s "$PWD/tests/gp106_dma_fixture.hpp" "$out/fixture/$header"
