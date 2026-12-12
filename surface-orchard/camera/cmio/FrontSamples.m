@@ -8,6 +8,7 @@
     CMVideoFormatDescriptionRef _format;
     NSDictionary *_limits;
     oc_isp_params _isp;
+    oc_isp_balance _balance;
     unsigned _width, _height, _rawStride;
     BOOL _rear;
 }
@@ -33,6 +34,11 @@
     return self;
 }
 - (CMVideoFormatDescriptionRef)format { return _format; }
+- (void)resetBalance { _balance=(oc_isp_balance){0}; }
+- (void)setEnhanced:(BOOL)value {
+    if (_enhanced!=value) [self resetBalance];
+    _enhanced=value;
+}
 - (void)dealloc { if (_format) CFRelease(_format); if (_pool) CVPixelBufferPoolRelease(_pool); }
 - (CMSampleBufferRef)copySample:(const void *)frame length:(size_t)length atTime:(CMTime)pts {
     if (!frame || length!=_rawStride*_height || !CMTIME_IS_NUMERIC(pts) || pts.value<0) return NULL;
@@ -47,8 +53,12 @@
                 (!_rear || (!((uintptr_t)base%_Alignof(uint32_t)) && !(stride%sizeof(uint32_t))));
         if (ok) {
             memset(base,0,stride*_height);
-            ok=oc_isp_bilinear_bgra(frame,_rawStride,_width,_height,&_isp,
-                                    0,0,_width,_height,base,stride);
+            if (_enhanced)
+                ok=oc_isp_enhanced_bgra(frame,length,_rawStride,_width,_height,_isp.order,
+                                        &_balance,base,CVPixelBufferGetDataSize(pixel),stride);
+            else
+                ok=oc_isp_bilinear_bgra(frame,_rawStride,_width,_height,&_isp,
+                                        0,0,_width,_height,base,stride);
             // CAMR reports a 180-degree mount. Rotate after demosaicing to keep Bayer phase.
             if (ok && _rear) for (unsigned y=0;y<_height/2;++y) {
                 uint32_t *top=(uint32_t *)((uint8_t *)base+y*stride);

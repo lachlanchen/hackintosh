@@ -95,9 +95,14 @@ static void bayer_layout(oc_bayer o, int *ri, int *bi)
 void oc_isp_stats_raw(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
                       oc_isp_stats *s)
 {
+    if (!s) return;
+    memset(s, 0, sizeof(*s));
+    if (!raw || !p || w < 2 || h < 2 || w > 2592 || h > 1944 ||
+        bpl < (w+24)/25*32 || !(p->black >= 0 && p->black < 1023)) return;
     int ri, bi;
     bayer_layout(p->order, &ri, &bi);
     uint16_t *l0 = malloc(sizeof(uint16_t) * (w + 32)), *l1 = malloc(sizeof(uint16_t) * (w + 32));
+    if (!l0 || !l1) { free(l0); free(l1); return; }
     double sr = 0, sg = 0, sb = 0, sl = 0, wl = 0;
     uint32_t n = 0, clip = 0;
     const float range = 1023.0f - p->black;

@@ -21,6 +21,7 @@ targets:
       - path: cmio
         excludes: [Info.plist, Front.entitlements]
       - core/oc_isp.c
+      - core/oc_enhance.c
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: art.lazying.orchard-camera-viewer.front
@@ -41,7 +42,7 @@ targets:
     type: application
     platform: macOS
     productName: Orchard Camera
-    sources: [viewer/main.swift, viewer/FirstVideoFrame.swift, viewer/OrchardCamera.icns]
+    sources: [viewer/main.swift, viewer/FirstVideoFrame.swift, viewer/CameraQuality.swift, viewer/OrchardCamera.icns]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: art.lazying.orchard-camera-viewer

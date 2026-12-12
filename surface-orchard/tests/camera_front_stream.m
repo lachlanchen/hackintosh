@@ -143,6 +143,18 @@ static CMIOExtensionStream *streamNamed(OrchardFrontProvider *p,NSString *name) 
         if ([d.localizedName isEqual:name] && d.streams.count==1) return d.streams.firstObject;
     return nil;
 }
+static NSString *mode(id<CMIOExtensionDeviceSource> d) {
+    NSString *key=@"4cc_oisp_glob_0000";
+    assert([d.availableProperties containsObject:key]);
+    CMIOExtensionDeviceProperties *p=[d devicePropertiesForProperties:[NSSet setWithObject:key] error:NULL];
+    assert(p.propertiesDictionary.count==1);
+    return p.propertiesDictionary[key].value;
+}
+static BOOL setMode(id<CMIOExtensionDeviceSource> d,id value) {
+    CMIOExtensionDeviceProperties *p=[CMIOExtensionDeviceProperties devicePropertiesWithDictionary:@{
+        @"4cc_oisp_glob_0000":[CMIOExtensionPropertyState propertyStateWithValue:value]}];
+    return [d setDeviceProperties:p error:NULL];
+}
 static void switching(OrchardFrontProvider *p,dispatch_queue_t q,Fixture *f,RearFixture *r) {
     assert(![[OrchardFrontProvider alloc] initWithInput:f rear:(id)f queue:q]);
     // Keep timer delivery off this serial queue until every stream is closed.
@@ -154,12 +166,24 @@ static void switching(OrchardFrontProvider *p,dispatch_queue_t q,Fixture *f,Rear
         CMIOExtensionStream *front=streamNamed(p,@"Surface Front Camera");
         CMIOExtensionStream *rear=streamNamed(p,@"Surface Rear Camera");
         assert(front && rear && ![front.streamID isEqual:rear.streamID]);
+        id<CMIOExtensionDeviceSource> fd=nil, rd=nil;
+        for (CMIOExtensionDevice *device in p.provider.devices) {
+            if (device.streams.firstObject==front) fd=device.source;
+            if (device.streams.firstObject==rear) rd=device.source;
+        }
+        assert(fd && rd);
+        assert([mode(fd) isEqual:@"original"] && [mode(rd) isEqual:@"original"]);
+        assert(!setMode(fd,@"other") && !setMode(fd,@1));
+        assert(setMode(rd,@"enhanced") && [mode(rd) isEqual:@"enhanced"]);
+        assert([mode(fd) isEqual:@"original"] && !r.opens && !f.opens);
         id<CMIOExtensionStreamSource> a=front.source, b=rear.source;
         CMIOExtensionStreamFormat *fmt=b.formats.firstObject;
         CMVideoDimensions d=CMVideoFormatDescriptionGetDimensions(fmt.formatDescription);
         assert(d.width==800 && d.height==600 && CMTimeCompare(fmt.minFrameDuration,CMTimeMake(1,24))==0);
         NSError *error=nil;
         assert([a startStreamAndReturnError:NULL] && [a startStreamAndReturnError:NULL]);
+        assert(setMode(fd,@"enhanced") && [mode(fd) isEqual:@"enhanced"]);
+        assert(setMode(fd,@"original") && [mode(fd) isEqual:@"original"] && !f.closes);
         assert(f.opens==1 && ![b startStreamAndReturnError:&error] && error.code==kIOReturnBusy);
         assert([a stopStreamAndReturnError:NULL] && !f.closes && ![b startStreamAndReturnError:NULL]);
         assert([a stopStreamAndReturnError:NULL] && f.closes==1 && !r.opens);
@@ -211,9 +235,12 @@ static void delivery(SourceFixture<OCSceneSource> *f) {
     for (int i=0;i<4;i++) assert(![pump tick]);
     assert(delivered==3 && last==CMIOExtensionStreamDiscontinuityFlagNone);
     [held removeAllObjects];
+    assert(!pump.enhanced);
+    pump.enhanced=YES;
     assert(![pump tick] && delivered==4 && last==CMIOExtensionStreamDiscontinuityFlagSampleDropped);
     f.sequence++;
     assert(![pump tick] && delivered==5 && last==CMIOExtensionStreamDiscontinuityFlagSampleDropped);
+    pump.enhanced=NO;
     assert(![pump tick] && delivered==6 && last==CMIOExtensionStreamDiscontinuityFlagNone);
     [pump stop]; assert(!f.closes);
     [pump stop]; [pump stop]; assert(f.closes==1 && [pump tick]==kIOReturnNotOpen);

@@ -56,8 +56,8 @@ def confirmed_stream(result):
 def release_build(extension):
     builds = [plistlib.loads((p/"Contents/Info.plist").read_bytes()).get("CFBundleVersion")
               for p in (extension, extension.parents[3])]
-    if builds[0] != builds[1] or builds[0] not in ("4", "5"):
-        raise ValueError("Require a matched viewer and extension release (4 or 5)")
+    if builds[0] != builds[1] or builds[0] not in ("4", "5", "6"):
+        raise ValueError("Require a matched viewer and extension release (4, 5 or 6)")
     return builds[0]
 
 

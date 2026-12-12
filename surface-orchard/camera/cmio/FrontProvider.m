@@ -3,6 +3,9 @@
 #import <CoreMediaIO/CMIOExtensionDevice.h>
 #import <IOKit/audio/IOAudioTypes.h>
 
+// Core Media IO custom device property: 'oisp', global, main element.
+static CMIOExtensionProperty const OCQuality = @"4cc_oisp_glob_0000";
+
 static BOOL result(IOReturn status,NSError **error) {
     if (status && error) *error=[NSError errorWithDomain:NSMachErrorDomain code:status userInfo:nil];
     return status==kIOReturnSuccess;
@@ -20,6 +23,7 @@ static BOOL result(IOReturn status,NSError **error) {
 - (instancetype)initWithInput:(id<OCSceneSource>)input queue:(dispatch_queue_t)queue receiver:(OCReceiver *)receiver;
 - (void)invalidate;
 @property(nonatomic,readonly) CMIOExtensionStream *stream;
+@property(nonatomic) BOOL enhanced;
 @end
 
 @implementation OCFrontStream {
@@ -53,6 +57,8 @@ static BOOL result(IOReturn status,NSError **error) {
     return _stream && _format ? self : nil;
 }
 - (NSArray *)formats { return @[_format]; }
+- (BOOL)enhanced { return _pump.enhanced; }
+- (void)setEnhanced:(BOOL)value { _pump.enhanced=value; }
 - (NSSet *)availableProperties {
     return [NSSet setWithObjects:CMIOExtensionPropertyStreamActiveFormatIndex,
                                  CMIOExtensionPropertyStreamFrameDuration,nil];
@@ -126,17 +132,34 @@ static BOOL result(IOReturn status,NSError **error) {
     return _video && [_device addStream:_video.stream error:NULL] ? self : nil;
 }
 - (NSSet *)availableProperties {
-    return [NSSet setWithObjects:CMIOExtensionPropertyDeviceTransportType,CMIOExtensionPropertyDeviceModel,nil];
+    return [NSSet setWithObjects:CMIOExtensionPropertyDeviceTransportType,CMIOExtensionPropertyDeviceModel,
+                                 OCQuality,nil];
+}
+- (CMIOExtensionPropertyState *)qualityState {
+    return [CMIOExtensionPropertyState propertyStateWithValue:(_video.enhanced ? @"enhanced" : @"original")];
 }
 - (CMIOExtensionDeviceProperties *)devicePropertiesForProperties:(NSSet *)keys error:(NSError **)error {
     CMIOExtensionDeviceProperties *p=[CMIOExtensionDeviceProperties devicePropertiesWithDictionary:@{}];
     if ([keys containsObject:CMIOExtensionPropertyDeviceTransportType]) p.transportType=@(kIOAudioDeviceTransportTypeBuiltIn);
     if ([keys containsObject:CMIOExtensionPropertyDeviceModel])
         p.model=_rear ? @"Surface Book 2 OV8865" : @"Surface Book 2 OV5693";
+    if ([keys containsObject:OCQuality]) [p setPropertyState:self.qualityState forProperty:OCQuality];
     return p;
 }
 - (BOOL)setDeviceProperties:(CMIOExtensionDeviceProperties *)p error:(NSError **)error {
-    return result(p.propertiesDictionary.count ? kIOReturnUnsupported : kIOReturnSuccess,error);
+    NSDictionary *changes=p.propertiesDictionary;
+    if (!changes.count) return YES;
+    CMIOExtensionPropertyState *state=changes[OCQuality];
+    if (changes.count!=1 || !state) return result(kIOReturnUnsupported,error);
+    id value=state.value;
+    if (![value isKindOfClass:NSString.class] ||
+        !([value isEqual:@"original"] || [value isEqual:@"enhanced"])) return result(kIOReturnBadArgument,error);
+    BOOL enhanced=[value isEqual:@"enhanced"];
+    if (_video.enhanced!=enhanced) {
+        _video.enhanced=enhanced;
+        [_device notifyPropertiesChanged:@{OCQuality:self.qualityState}];
+    }
+    return YES;
 }
 @end
 

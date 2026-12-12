@@ -1,6 +1,41 @@
 import AVFoundation
 
+private final class FakeQuality: QualityControl {
+    var live: CameraQuality? = .original
+    var accepts = true, confirms = true, writes = 0
+    func read() -> CameraQuality? { live }
+    func set(_ mode: CameraQuality) -> Bool {
+        writes += 1
+        if accepts && confirms { live = mode }
+        return accepts
+    }
+}
+
 @main struct ViewerFrameTest {
+    static func quality() {
+        let suite = "art.lazying.orchard.test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let front = QualitySelection(sensor: .front, defaults: defaults)
+        let rear = QualitySelection(sensor: .rear, defaults: defaults)
+        let device = FakeQuality()
+        precondition(SurfaceQualityControl(deviceID: "USB") == nil)
+        precondition(front.apply(nil, to: device) == .original && device.writes == 0)
+        device.accepts = false
+        precondition(front.apply(.enhanced, to: device) == .original)
+        device.accepts = true
+        device.confirms = false
+        precondition(front.apply(.enhanced, to: device) == .original)
+        device.confirms = true
+        precondition(front.apply(nil, to: device) == .original && device.writes == 2)
+        precondition(front.apply(.enhanced, to: device) == .enhanced)
+        device.live = .original
+        precondition(rear.apply(nil, to: device) == .original && device.writes == 3)
+        precondition(front.apply(nil, to: device) == .enhanced)
+        precondition(front.apply(.original, to: device) == .original && device.writes == 5)
+        device.live = nil
+        precondition(front.apply(.enhanced, to: device) == nil && device.writes == 5)
+    }
     static func sample() -> CMSampleBuffer {
         var image: CVPixelBuffer?
         precondition(CVPixelBufferCreate(nil, 4, 4, kCVPixelFormatType_32BGRA, nil, &image) == 0)
@@ -15,6 +50,7 @@ import AVFoundation
         return result!
     }
     static func main() {
+        quality()
 #if ORCHARD_FORMAT_TEST
         func valid(_ sensor: SurfaceVideo, _ w: Int, _ h: Int,
                    _ min: Double = 24, _ max: Double = 24, _ codec: FourCharCode = kCVPixelFormatType_32BGRA) -> Bool {

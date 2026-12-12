@@ -40,6 +40,8 @@
     return _input && _sink && _samples && _packet ? self : nil;
 }
 - (CMVideoFormatDescriptionRef)format { return _samples.format; }
+- (BOOL)enhanced { return _samples.enhanced; }
+- (void)setEnhanced:(BOOL)value { _samples.enhanced=value; }
 - (void)prefetch {
     // At most one in-flight read. Only consume its memory after group completion.
     _reading=YES;
@@ -64,6 +66,7 @@
     ++_users; return kIOReturnSuccess;
 }
 - (void)endInput {
+    [_samples resetBalance];
     if (_reading) { dispatch_group_wait(_flight,DISPATCH_TIME_FOREVER); _reading=NO; }
     if (_opened) { [_input close]; _opened=NO; }
     if (_pending) memset_s(_pending,sizeof(*_pending),0,sizeof(*_pending));
@@ -103,6 +106,7 @@
     OCFrontHeader h=_rear ? _rear->header : _packet->header;
     if (_flight && _position==2) [self prefetch];
     BOOL gap=_lastSeq && h.sequence!=_lastSeq+1;
+    if (gap || (_lastSeq && h.hostNS-_lastNS>NSEC_PER_SEC)) [_samples resetBalance];
     CMSampleBufferRef frame=[_samples copySample:(_rear ? _rear->raw : _packet->raw) length:h.payloadBytes
                                          atTime:CMTimeMake((int64_t)h.hostNS,1000000000)];
     if (_rear) memset_s(_rear,sizeof(*_rear),0,sizeof(*_rear));

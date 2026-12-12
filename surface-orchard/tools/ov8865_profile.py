@@ -33,7 +33,32 @@ def record(path):
         return subprocess.check_output([exe], timeout=5)
 
 
-def header(trace):
+def framing(steps):
+    """Nominal sample-pitch coverage, not the sensor's auto-selected crop origin."""
+    values, known = {}, {}
+    for address, mask, bits in steps:
+        values[address] = (values.get(address, 0) & ~mask) | bits
+        known[address] = known.get(address, 0) | mask
+
+    def field(address, mask=0xff):
+        if known.get(address, 0) & mask != mask:
+            raise ValueError("Incomplete OV8865 framing registers")
+        return values[address] & mask
+
+    if (field(0x3841, 0x3f) != 0x3f or field(0x3846) != 0x88 or
+            not field(0x5002, 0x04)):
+        raise ValueError("OV8865 auto-size, margins or Variopixel changed")
+    width = (field(0x3808) << 8) | field(0x3809)
+    height = (field(0x380a) << 8) | field(0x380b)
+    # One Bayer pair takes an odd step and an even step before subsampling.
+    x_pair = (field(0x3814) + field(0x3815)) * (1 + (field(0x5901, 12) >> 2))
+    y_pair = (field(0x382a) + field(0x382b)) * (1 + field(0x5901, 3))
+    if (width, height, x_pair, y_pair) != (800, 600, 8, 8):
+        raise ValueError("OV8865 output size or Bayer-pair pitch changed")
+    return width * x_pair // 2, height * y_pair // 2
+
+
+def verified_steps(trace):
     if sha256(trace).hexdigest() != TRACE:
         raise ValueError("Unrecognized OV8865 register sequence")
     steps = [tuple(int(v, 16) for v in line.split()) for line in trace.splitlines()]
@@ -43,6 +68,12 @@ def header(trace):
         if (reg >> 8 not in {3, 0x30, 0x31, 0x35, 0x36, 0x37, 0x38, 0x3f, 0x40,
                             0x45, 0x46, 0x48, 0x50, 0x59, 0x5e} or not mask or bits & ~mask):
             raise ValueError("Unexpected sensor register or mask")
+    return steps
+
+
+def header(trace):
+    steps = verified_steps(trace)
+    framing(steps)
     return ("// Generated from Linux v6.12 ov8865.c (GPL-2.0-or-later). Do not edit.\n" +
             "".join("    {0x%04x,0x%02x,0x%02x},\n" % step for step in steps))
 
@@ -50,8 +81,16 @@ def header(trace):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
-    parser.add_argument("directory", type=Path)
+    parser.add_argument("directory", type=Path, nargs="?")
+    parser.add_argument("--check", action="store_true", help="report framing without writing a profile")
     args = parser.parse_args()
-    text = header(record(args.reference))
-    (args.directory / "OV8865Profile.inc").write_text(text, encoding="ascii")
+    if args.check == bool(args.directory):
+        parser.error("provide an output directory or --check")
+    trace = record(args.reference)
+    if args.check:
+        x, y = framing(verified_steps(trace))
+        print(f"OV8865: 800x600; nominal pitch span {x}x{y} on 3264x2448 active "
+              f"({100*x/3264:.2f}% x {100*y/2448:.2f}%). Optical edges unmeasured.")
+        raise SystemExit(0)
+    (args.directory / "OV8865Profile.inc").write_text(header(trace), encoding="ascii")
     print("Verified OV8865 SVGA register profile:", TRACE[:16])

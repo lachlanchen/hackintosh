@@ -31,7 +31,7 @@ def check_cameras(data, version, active):
     scene = camera.get("scene_build")
     if (data.get("macos_build") != "24G720" or data.get("legacy_camera_kext_loaded") is not False
             or camera.get("front_scene") != SCENE_ATTACHED or version != active
-            or version not in ("4", "5") or (scene == DUAL_VIDEO and version != "5")
+            or version not in ("4", "5", "6") or (scene == DUAL_VIDEO and version == "4")
             or scene not in ("continuous video trial", "unbinned video trial",
                              "packed video and rear bars trial", DUAL_VIDEO)):
         print("No qualified continuous driver and matching camera extension on this boot.")
@@ -39,7 +39,9 @@ def check_cameras(data, version, active):
     camera_dir = Path(__file__).resolve().parents[1]/"camera"
     with tempfile.TemporaryDirectory() as tmp:
         program = Path(tmp)/"camera-formats"
+        controls = ["-DORCHARD_CONTROL_TEST", camera_dir/"viewer/CameraQuality.swift"] if version == "6" else []
         subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-parse-as-library",
+                        *controls,
                         camera_dir/"viewer/FirstVideoFrame.swift", camera_dir/"tools/PublishedVideo.swift",
                         "-o", program], check=True, timeout=90)
         return subprocess.run([program, "dual" if scene == DUAL_VIDEO else "front"], timeout=20).returncode
@@ -55,10 +57,11 @@ def describe(data, version, awdl, active=None):
         print("Rear video:",camera.get("rear_capture","unconfirmed"))
         if "infrared_id" in camera:
             print("Infrared sensor:",camera["infrared_id"],"(identity only; no IR stream)")
-        if version == active == "5":
+        if version == active and active in ("5", "6"):
             print("Rear transport: 800 x 600, target 24 fps. Only one camera can stream at a time.")
+            print("Nominal rear sampling span: 3200 x 2400 (98.0% per axis); optical edges not measured.")
         else:
-            print("Rear preview requires both the viewer and active extension build 5.")
+            print("Rear preview requires matched viewer and active extension build 5 or 6.")
     else:
         print("Rear identity:",camera.get("rear_id","no probe on this boot"))
     if "rear_pattern" in camera:
@@ -83,18 +86,18 @@ def describe(data, version, awdl, active=None):
                 print("Selected setting only. A stopped stream does not confirm a frame in this mode.")
         if scene=="continuous video trial" and field in ("wide","full"):
             print("Binned mode failed on the first trial. Stop preview before selecting standard.")
-        if active in ("4","5"):
+        if active in ("4","5","6") and active == version:
             print("Continuous mode available. Target: 24 fps. Check the viewer title for actual rate.")
         else:
-            print("Continuous mode needs active camera extension 4 or 5.")
+            print("Continuous mode needs matching active camera extension 4, 5 or 6.")
     elif scene=="four-frame video trial":
         print("Sensor window:",camera.get("front_field","unknown"))
         if active=="1":
             print("The original extension cannot request frame groups.")
-        elif active in ("3","4","5"):
+        elif active in ("3","4","5","6"):
             print("Frame groups available. Target: 8 fps. Check the viewer title for actual rate.")
     elif scene=="warmup, fourth complete frame":
-        if active in ("3","4","5"):
+        if active in ("3","4","5","6"):
             print("Single-frame mode. Target: 2 fps. Check the viewer title for actual rate.")
         else:
             print("Warmup active. Confirm a visible picture in Orchard Camera before promotion.")

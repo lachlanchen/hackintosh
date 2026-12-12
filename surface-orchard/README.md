@@ -38,6 +38,13 @@ front, both at 24 fps. Both stopped cleanly. The physical infrared sensor
 answered with ID 0x7750 in standby; this is not an IR image. See
 [camera evidence](docs/CAMERA.md#devices-trial).
 
+**Processing for video calls:** [Orchard Camera 6](docs/CAMERA.md#camera-processing)
+adds Original / Enhanced for each Surface camera. The extension processes
+RAW10 before sending video to any client. In Zoom or Tencent Meeting choose
+**Surface Front Camera** or **Surface Rear Camera**; the viewer can stay
+stopped. Run `python3 tools/surface_orchard.py --check-cameras` to read
+both modes and video formats without starting a capture.
+
 **Do not attach the original devices.cfg radio.** That build caused a
 [kernel panic during startup](docs/NATIVE-WIFI.md#startup-panic).
 The reader and helper now block it. For cameras with the existing radio,

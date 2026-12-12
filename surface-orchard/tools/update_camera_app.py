@@ -1,4 +1,4 @@
-"""Verify Orchard Camera 5 and optionally exchange it for an idle, verified build 4."""
+"""Verify a one-build Orchard Camera update. Installation never activates an extension."""
 import argparse
 import ctypes
 import os
@@ -40,13 +40,21 @@ def swap(left, right):
         raise OSError(error, os.strerror(error))
 
 
+def upgrade_from(build):
+    if build not in ("4", "5"):
+        raise ValueError("Require an existing supported predecessor, no downgrade or reinstall")
+    return {"4": "5", "5": "6"}[build]
+
+
 def install(source, apply):
     if os.getuid() == 0 or subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"],
                                                    text=True).strip() != "24G720":
         raise ValueError("Use the recorded desktop on 24G720 without sudo")
-    team = verify_stream_release()
-    old = check(VIEWER, team, "4")
-    new = check(source, team, "5")
+    previous = release_build(EXT)
+    target = upgrade_from(previous)
+    team = verify_stream_release((previous,))
+    old = check(VIEWER, team, previous)
+    new = check(source, team, target)
     if not apply:
         print("Verified both releases. No changes.")
         return
@@ -55,28 +63,30 @@ def install(source, apply):
     if (root.resolve(strict=True) != root or root.stat().st_uid != os.getuid()
             or root.stat().st_mode & 0o077 or root.stat().st_dev != VIEWER.stat().st_dev):
         raise ValueError("Require a private backup directory on the application volume")
-    dest = Path(tempfile.mkdtemp(dir=root, prefix="camera-4-"))
-    archive = dest / "OrchardCamera4.zip"
+    dest = Path(tempfile.mkdtemp(dir=root, prefix=f"camera-{previous}-"))
+    archive = dest / f"OrchardCamera{previous}.zip"
     stage = dest / VIEWER.name
     def ditto(*args):
         subprocess.run(["/usr/bin/ditto", *args], check=True, timeout=90)
     ditto("-c", "-k", "--sequesterRsrc", "--keepParent", VIEWER, archive)
     with tempfile.TemporaryDirectory(dir=dest) as tmp:
         ditto("-x", "-k", archive, tmp)
-        if check(Path(tmp)/VIEWER.name, team, "4") != old:
+        if check(Path(tmp)/VIEWER.name, team, previous) != old:
             raise ValueError("Rollback archive did not restore cleanly")
     ditto(source, stage)
-    if check(stage, team, "5") != new or inventory(VIEWER) != old:
+    if check(stage, team, target) != new or inventory(VIEWER) != old:
         raise ValueError("Application changed during staging")
+    if verify_stream_release((previous,)) != team:
+        raise ValueError("Active extension changed during staging")
     idle()
     swap(VIEWER, stage)
     try:
-        if inventory(stage) != old or check(VIEWER, team, "5") != new:
+        if inventory(stage) != old or check(VIEWER, team, target) != new:
             raise ValueError("Unexpected application readback")
     except BaseException:
         swap(VIEWER, stage)
         raise
-    print("Installed build 5; previous app and rollback archive:", dest)
+    print(f"Installed build {target}; previous app and rollback archive:", dest)
     print("Activation is separate. No camera was requested.")
 
 

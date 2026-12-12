@@ -8,6 +8,7 @@ typedef void (^OCFrameSink)(CMSampleBufferRef sample,CMIOExtensionStreamDisconti
 - (instancetype)initWithInput:(id<OCSceneSource>)input sink:(OCFrameSink)sink;
 @property(nonatomic,readonly) CMVideoFormatDescriptionRef format;
 @property(nonatomic,readonly) unsigned videoRate;
+@property(nonatomic) BOOL enhanced;
 - (IOReturn)start;
 - (void)stop;
 - (IOReturn)tick;

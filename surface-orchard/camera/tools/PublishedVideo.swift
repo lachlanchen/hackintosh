@@ -54,6 +54,22 @@ extension PublishedVideo {
 #if !ORCHARD_FORMAT_TEST
 @main
 struct CameraDiscovery {
+#if ORCHARD_CONTROL_TEST
+    static func controls(_ devices: [AVCaptureDevice]) -> Bool {
+        var mapped = Set<UInt32>()
+        for d in devices {
+            guard let sensor = SurfaceVideo(deviceID: d.uniqueID) else { continue }
+            guard let control = SurfaceQualityControl(deviceID: d.uniqueID),
+                  mapped.insert(control.controlDevice).inserted, let mode = control.read() else {
+                print("Missing, duplicate or unreadable Surface processing control.")
+                return false
+            }
+            print(sensor == .rear ? "Rear" : "Front", "processing:", mode.rawValue)
+        }
+        return !mapped.isEmpty
+    }
+#endif
+
     static func main() {
         let args = CommandLine.arguments.dropFirst()
         guard args.count == 1, let mode = args.first, mode == "front" || mode == "dual" else { exit(2) }
@@ -63,6 +79,9 @@ struct CameraDiscovery {
         let front = PublishedVideo.check(devices, .front, required: true)
         let rear = PublishedVideo.check(devices, .rear, required: mode == "dual")
         print("No preview, frame, light or actual frame rate tested.")
+#if ORCHARD_CONTROL_TEST
+        guard front && rear && controls(inventory.devices) else { exit(77) }
+#endif
         exit(front && rear ? 0 : 77)
     }
 }

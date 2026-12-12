@@ -1365,7 +1365,66 @@ for its 800 x 600 output. The output width alone does not imply a centered
 800-column sensor crop. Check the real framing, orientation and colour with
 the attended rear preview; a test pattern cannot validate optics.
 
-### Lower CPU cost for the next camera extension
+### Camera processing
+
+Notarized build 6 added **Original / Enhanced** in Orchard Camera. Pick the
+Surface camera in the viewer. You can change the mode without pressing
+Preview. Select that same device in the meeting app. Settings apply to the
+device, not a window or a virtual copy. A conferencing service may still
+crop, apply effects or compress the stream. No call in Zoom or Tencent
+Meeting was used to qualify this build.
+
+The [extension](../camera/cmio/FrontProvider.m) exposes one read/write
+string via Apple's [custom Core Media IO property bridge](https://developer.apple.com/videos/play/wwdc2022/10022/?time=1665).
+The [viewer](../camera/viewer/CameraQuality.swift) accepts only the two known
+Surface IDs, queries the global `oisp` selector, reads the value back and
+remembers successful choices separately. Build 6 starts with Original in
+a fresh provider until the viewer sends a preference. Selecting Original
+leaves the previous bilinear image path intact.
+
+[Enhanced](../camera/core/oc_enhance.c) meters near-neutral, unclipped
+samples. It balances the Bayer mosaic in linear light, interpolates green
+along both axes with gradient-weighted second-order correction, interpolates
+R-G and B-G differences, and rolls off highlights before sRGB encoding.
+This is a bounded CPU filter, not neural reconstruction or lens autofocus.
+Only three gain values survive between frames. A mode change, discontinuity
+or stop resets them. The original output size, rear rotation, timestamps,
+camera permissions and kernel protocol do not change.
+
+The instrumented dual camera trial had an idle viewer and no clients. The
+installer verified both signed releases, restored and checked a private ZIP,
+then exchanged the app bundles. **Enable Surface Cameras** activated build 6
+without restarting macOS. Reopen the viewer after replacement; Refresh alone
+can retain the previous property inventory. Build 5 may be listed as
+terminated pending removal. The active build is the one marked activated
+and enabled. Both distinct devices reported Enhanced through
+`python3 tools/surface_orchard.py --check-cameras`. The owner saw an
+improvement on the front and a smaller difference at the rear.
+
+The [synthetic detail test](../tests/camera_enhanced.c) measures error in
+8-bit RGB levels against a known monochrome target. On this Intel system
+at -O2, over 32 runs:
+
+| Size | Original / Enhanced RMSE | CPU ms per conversion |
+|---|---:|---:|
+| 640 x 480 | 15.20 / 3.67 | 2.42 / 6.11 |
+| 800 x 600 | 13.70 / 3.29 | 3.95 / 10.18 |
+
+These numbers measure one chart, not optical resolution, skin colour,
+sensor cadence, meeting quality or end-to-end latency. The C and CMIO tests
+also passed ASan and UBSan. Run `bash scripts/build_camera.sh test`, then
+`build/camera/test-enhanced --time` (adjust for `ORCHARD_CAMERA_OUT`).
+
+For rear framing, use `python3 tools/ov8865_profile.py /path/to/ov8865.c --check`
+with the pinned Linux v6.12 file. The [SVGA profile](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1120-L1151)
+uses automatic boundaries, a 3/1 horizontal step pair with 2x subsampling
+and a 5/3 vertical pair. Each output pair spans eight site pitches per
+axis. The nominal span is 3200 x 2400 versus 3264 x 2448 active, about
+98.04% on each axis. This is not a measured optical field of view. The
+viewer fits the complete frame; it does not establish the exact sensor
+crop origin or whether another mode could include more at the edges.
+
+### Lower CPU cost in build 6
 
 The [user-space ISP](../camera/core/oc_isp.c) now unpacks the first 24
 sites in each 25-site IPU3 block in groups of four. The last site never
@@ -1373,7 +1432,7 @@ consumes the six padding bits. On Intel/Clang, the interior of each Bayer
 row uses four-wide floating-point operations. The same reflected scalar
 edges, white balance, black level, matrix, gamma and output geometry remain.
 This does not change the kext, sensor controls, orientation or camera ABI.
-The installed signed extension 5 still has the original conversion.
+The signed extension 5 had the original conversion.
 
 Run `bash scripts/build_camera.sh test` and then
 `build/camera/test-isp-rows --time` (adjust for `ORCHARD_CAMERA_OUT`).

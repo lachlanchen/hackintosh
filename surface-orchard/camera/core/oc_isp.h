@@ -45,4 +45,14 @@ bool oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned
 /* Gray-world AWB update (smoothed). */
 void oc_isp_awb(oc_isp_params *p, const oc_isp_stats *s, float smoothing);
 
+/* Zero on stream start, format change, discontinuity and stop. No frame history. */
+typedef struct oc_isp_balance {
+    float red, blue, exposure;
+} oc_isp_balance;
+
+/* Opt-in, full-frame, even RAW10 video up to the rear video format. */
+bool oc_isp_enhanced_bgra(const uint8_t *raw, size_t bytes, unsigned bpl,
+                          unsigned w, unsigned h, oc_bayer order, oc_isp_balance *balance,
+                          uint8_t *out, size_t capacity, size_t stride);
+
 #endif

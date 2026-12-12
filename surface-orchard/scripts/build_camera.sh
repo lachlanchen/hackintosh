@@ -138,7 +138,7 @@ test_packed() {
 compile_stream() {
   xcrun clang -target x86_64-apple-macos15.0 -isysroot "$sdk" -fobjc-arc -O2 -Wall -Wextra -Werror \
     -Icamera/core -Icamera/cmio "$1" camera/cmio/{FrontProvider,FrontInput,FrontPump,FrontSamples}.m \
-    camera/core/oc_isp.c -framework Foundation -framework IOKit -framework CoreMediaIO \
+    camera/core/{oc_isp,oc_enhance}.c -framework Foundation -framework IOKit -framework CoreMediaIO \
     -framework CoreMedia -framework CoreVideo -framework Security -o "$2"
 }
 
@@ -200,15 +200,18 @@ case $what in
     "$out/test-camera-isp"
     xcrun clang -std=c11 -O2 -Wall -Wextra -Werror tests/camera_isp_rows.c -o "$out/test-isp-rows"
     "$out/test-isp-rows"
+    xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Icamera/core tests/camera_enhanced.c \
+      camera/core/{oc_isp,oc_enhance}.c -o "$out/test-enhanced"
+    "$out/test-enhanced"
     xcrun clang -fobjc-arc -Wall -Wextra -Werror -Icamera/core -Icamera/cmio tests/camera_samples.m \
-      camera/cmio/FrontSamples.m camera/core/oc_isp.c -framework Foundation -framework CoreVideo \
+      camera/cmio/FrontSamples.m camera/core/{oc_isp,oc_enhance}.c -framework Foundation -framework CoreVideo \
       -framework CoreMedia -o "$out/test-front-samples"
     "$out/test-front-samples"
     compile_stream tests/camera_front_stream.m "$out/test-front-stream"
     "$out/test-front-stream"
     xcrun swiftc -swift-version 5 -target x86_64-apple-macos15.0 -sdk "$sdk" \
       -DORCHARD_FORMAT_TEST camera/tools/PublishedVideo.swift \
-      camera/viewer/FirstVideoFrame.swift tests/camera_viewer_frame.swift -o "$out/test-viewer-frame"
+      camera/viewer/{FirstVideoFrame,CameraQuality}.swift tests/camera_viewer_frame.swift -o "$out/test-viewer-frame"
     "$out/test-viewer-frame"
     echo "Front camera BGRA sample, timestamp and pool tests passed."
     echo "Front CCI and frame ring host tests passed (partial frame rejected)."
@@ -217,7 +220,7 @@ case $what in
     b="$out/Orchard Camera.app/Contents"
     mkdir -p "$b/MacOS"
     xcrun swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -sdk "$sdk" \
-      camera/viewer/{main,FirstVideoFrame}.swift -o "$b/MacOS/OrchardCameraViewer"
+      camera/viewer/{main,FirstVideoFrame,CameraQuality}.swift -o "$b/MacOS/OrchardCameraViewer"
     cp camera/viewer/Info.plist "$b/"
     mkdir -p "$b/Resources"
     cp camera/viewer/OrchardCamera.icns "$b/Resources/"
