@@ -40,6 +40,15 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIsNone(app.active_extension([live,live]))
         self.assertIsNone(app.active_extension([live.replace(app.IDENTIFIER,"other")]))
 
+    def test_continuous_needs_matching_active_extension(self):
+        data={"front_camera_trial":{"front_scene":app.SCENE_ATTACHED,"scene_build":"continuous video trial",
+                                   "front_field":"full"}}
+        for active in ("3","4",None):
+            with contextlib.redirect_stdout(io.StringIO()) as text:
+                app.describe(data,"4",False,active)
+            self.assertIn("Sensor window: full",text.getvalue())
+            self.assertEqual("Target: 24 fps" in text.getvalue(),active=="4")
+
     def test_no_rate_inferred_from_app_alone_or_failed_capture(self):
         trial={"front_scene":app.SCENE_ATTACHED,"scene_build":"four-frame video trial"}
         with contextlib.redirect_stdout(io.StringIO()) as text:

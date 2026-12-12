@@ -42,14 +42,20 @@ def describe(data, version, awdl, active=None):
         print("Original black-frame candidate. Test the warmup USB profile before normal repair.")
     elif camera.get("driver_status")=="empty raw payload":
         print("Zero RAW data. Stop preview; do not promote this trial.")
+    elif scene=="continuous video trial":
+        print("Sensor window:",camera.get("front_field","unknown"))
+        if active=="4":
+            print("Continuous mode available. Target: 24 fps. Check the viewer title for actual rate.")
+        else:
+            print("Continuous mode needs the active build 4 camera extension.")
     elif scene=="four-frame video trial":
         print("Sensor window:",camera.get("front_field","unknown"))
         if active=="1":
             print("The original extension cannot request frame groups.")
-        elif active=="3":
+        elif active in ("3","4"):
             print("Frame groups available. Target: 8 fps. Check the viewer title for actual rate.")
     elif scene=="warmup, fourth complete frame":
-        if active=="3":
+        if active in ("3","4"):
             print("Single-frame mode. Target: 2 fps. Check the viewer title for actual rate.")
         else:
             print("Warmup active. Confirm a visible picture in Orchard Camera before promotion.")

@@ -38,6 +38,7 @@ static io_service_t findSource(void) {
 @implementation OrchardFrontInput {
     io_connect_t _connection;
     SecCodeRef _code;
+    BOOL _continuous;
 }
 - (BOOL)available {
     io_service_t s=findSource();
@@ -50,7 +51,9 @@ static io_service_t findSource(void) {
     if (!s) return 0;
     BOOL warmed=[prop(s,@"FrontSceneWarmup") isEqual:@3];
     BOOL burst=[prop(s,@"FrontBurstCount") isEqual:@(OCFrontCount)];
+    BOOL live=[prop(s,@"FrontContinuousRate") isEqual:@(OCFrontLiveRate)];
     IOObjectRelease(s);
+    if (warmed && live) return OCFrontLiveRate;
     return warmed ? (burst ? OCFrontRate : 2) : 0;
 }
 - (IOReturn)open {
@@ -58,6 +61,8 @@ static io_service_t findSource(void) {
     io_service_t s=findSource();
     if (!s) return kIOReturnNoDevice;
     SecRequirementRef requirement=NULL;
+    _continuous=[prop(s,@"FrontSceneWarmup") isEqual:@3] &&
+                [prop(s,@"FrontContinuousRate") isEqual:@(OCFrontLiveRate)];
     IOReturn rc=kIOReturnNotPrivileged;
     if (SecCodeCopySelf(kSecCSDefaultFlags,&_code)==errSecSuccess &&
         SecRequirementCreateWithString(CFSTR("anchor apple generic and identifier \"art.lazying.orchard-camera-viewer.front\""),
@@ -73,7 +78,7 @@ static io_service_t findSource(void) {
     if (!_connection) return kIOReturnNotOpen;
     if (!packet || !length || *length!=sizeof(*packet)) return kIOReturnBadArgument;
     if (!productionCode(_code)) return kIOReturnNotPrivileged;
-    return IOConnectCallStructMethod(_connection,OCFrontReadScene,NULL,0,packet,length);
+    return IOConnectCallStructMethod(_connection,_continuous?OCFrontReadLive:OCFrontReadScene,NULL,0,packet,length);
 }
 - (IOReturn)readBurst:(OCFrontBurst *)burst length:(size_t *)length {
     if (!_connection) return kIOReturnNotOpen;
@@ -82,6 +87,7 @@ static io_service_t findSource(void) {
     return IOConnectCallStructMethod(_connection,OCFrontReadBurst,NULL,0,burst,length);
 }
 - (void)close {
+    _continuous=NO;
     if (_connection) IOServiceClose(_connection);
     _connection=IO_OBJECT_NULL;
     if (_code) { CFRelease(_code); _code=NULL; }

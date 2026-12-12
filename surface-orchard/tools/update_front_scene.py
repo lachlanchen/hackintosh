@@ -20,8 +20,10 @@ ORIGINAL = "24e2ca4e0693f7c2b6bef953adf27461f7f183510e341d8c1036f3c990d8dbae"
 SETTLED = "43a18567f8ee8ff1ca6e40f41bdc23305a35f0eb427125a69eea310c88a44138"
 REAR = "9d61413c444e4510f07d100d186d72b6541ca68d6531c35b7260c34a7a68ec29"
 VIDEO = "6100d08ef60b9bda1097fa41eeaf24b2481764efa300b6ecce4bf43313e61cf2"
+LIVE = "eeb3b0197556db9a44a1d04a679cb52441443da2b54dbac1dd24d0af8bba7149"
 BUILDS = {ORIGINAL:"original", SETTLED:"warmup", REAR:"warmup with manual rear ID",
-          VIDEO:"four-frame video trial with optional wide mode"}
+          VIDEO:"four-frame video trial with optional wide mode",
+          LIVE:"continuous front trial with full, wide and standard fields"}
 
 
 def checked_state(usb, base):
@@ -81,7 +83,8 @@ def run(action, usb, installed):
     signature(SCENE.profile/PREFIX)
     before = checked_state(usb, base)
     signature(trial/PREFIX)
-    after = {"check":before, "install":SETTLED, "rear-id":REAR, "video":VIDEO, "rollback":ORIGINAL}[action]
+    after = {"check":before, "install":SETTLED, "rear-id":REAR, "video":VIDEO,
+             "live":LIVE, "rollback":ORIGINAL}[action]
     if before == after:
         return before
 
@@ -92,8 +95,9 @@ def run(action, usb, installed):
             if stage_scene(EXT, None) != base:
                 raise ValueError("Original does not reproduce")
             env = dict(os.environ, ORCHARD_CAMERA_OUT=tmp, ORCHARD_SCENE_WARMUP="3",
-                       ORCHARD_REAR_ID="1" if after in (REAR,VIDEO) else "0",
-                       ORCHARD_VIDEO_BURST="1" if after == VIDEO else "0",
+                       ORCHARD_REAR_ID="1" if after in (REAR,VIDEO,LIVE) else "0",
+                       ORCHARD_VIDEO_BURST="1" if after in (VIDEO,LIVE) else "0",
+                       ORCHARD_VIDEO_LIVE="1" if after == LIVE else "0",
                        ORCHARD_CAMERA_SIGNED_EXTENSION=str(EXT))
             subprocess.run(["bash", ROOT/"scripts/build_camera.sh", "front-video"],
                            env=env, cwd=ROOT, check=True)
@@ -124,7 +128,7 @@ def run(action, usb, installed):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "install", "rear-id", "video", "rollback"))
+    parser.add_argument("action", choices=("check", "install", "rear-id", "video", "live", "rollback"))
     parser.add_argument("kingston", type=Path)
     parser.add_argument("installed_ubuntu", type=Path)
     args = parser.parse_args()

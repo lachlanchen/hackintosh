@@ -155,8 +155,25 @@ static void bursts(void) {
     f.videoRate=2;
     assert([p start]==kIOReturnNotReady && f.opens==3);
 }
+static void continuous(void) {
+    Fixture *f=[Fixture new]; f.present=YES; f.videoRate=OCFrontLiveRate;
+    __block unsigned count=0;
+    OrchardFrontPump *p=[[OrchardFrontPump alloc] initWithInput:f sink:^(CMSampleBufferRef image,
+        CMIOExtensionStreamDiscontinuityFlags flags,uint64_t timestamp) {
+        assert(timestamp && !flags && CMSampleBufferDataIsReady(image)); ++count;
+    }];
+    assert(p.videoRate==24 && ![p start]);
+    for (unsigned i=0;i<48;++i) { @autoreleasepool { assert(![p tick]); } }
+    assert(f.opens==1 && f.reads==48 && !f.closes && count==48);
+    f.mode=IOError;
+    assert([p tick]==kIOReturnIOError && f.closes==1 && [p tick]==kIOReturnNotOpen);
+    [p stop]; f.mode=Good;
+    assert(![p start] && ![p tick]);
+    [p stop];
+    assert(count==49 && f.opens==2 && f.closes==2);
+}
 int main(void) {
-    @autoreleasepool { publication(); delivery(); bursts(); }
+    @autoreleasepool { publication(); delivery(); bursts(); continuous(); }
     puts("Front CMIO publication, format negotiation, packet validation and stream lifecycle passed (fixtures only).");
     return 0;
 }

@@ -3,13 +3,13 @@
 #include "../camera/include/OrchardBarStrip.h"
 int main(void)
 {
-    uint8_t table[4096]={0}, frames[6][32];
-    uint64_t dummy=4096, scatter[6]={8192,12288,16384,20480,24576,28672};
+    uint8_t table[4096]={0}, frames[8][32];
+    uint64_t dummy=4096, scatter[8]={8192,12288,16384,20480,24576,28672,32768,36864};
     oc_cio2 c={0};
     c.nbuf=6; c.pages=1; c.lops=1; c.frame_bytes=32; c.fbpt.va=table; c.dummy_lop.pa=&dummy;
-    for (unsigned i=0;i<c.nbuf;++i) {
+    for (unsigned i=0;i<8;++i) {
         c.lop[i][0].pa=&scatter[i]; c.buf[i].va=frames[i];
-        arm_slot(&c,i);
+        if (i<c.nbuf) arm_slot(&c,i);
     }
     assert(!slot_entries(&c,6)[0].first.ctrl);
     for (unsigned pass=0;pass<12;++pass) {
@@ -85,6 +85,50 @@ int main(void)
     for (unsigned i=0;i<4;++i) assert(group[i].slot==i+4 && group[i].bytes==c.frame_bytes);
     slot_entries(&c,6)[1].second.num_of_bytes++;
     assert(inspect_video(&c,group,&used,24)==-1);
+#endif
+#ifdef ORCHARD_VIDEO_LIVE
+    uint32_t regs[65536/4]={0};
+    oc_dev dev={0};
+    dev.reg[kOCRegionCIO2]=regs;
+    c.dev=&dev; c.running=true; c.nbuf=8; c.next_slot=0;
+    c.pages=1; c.frame_bytes=32;
+    regs[CDMAC0(0)/4]=CDMAC0_DMA_EN;
+    unsigned warmup=3;
+    for (unsigned i=0;i<8;++i) arm_slot(&c,i);
+    assert(oc_cio2_live(&c,&f,&warmup,2)==0 && warmup==3);
+    for (unsigned i=0;i<5;++i) {
+        fbpt_entry *s=slot_entries(&c,i);
+        s[0].first.ctrl=0;
+        s[1].second.num_of_bytes=i?32:0;
+    }
+    assert(oc_cio2_live(&c,&f,&warmup,10)==1 && f.slot==4 && !warmup);
+    oc_cio2_requeue(&c,&f);
+    for (unsigned pass=0;pass<512;++pass) {
+        unsigned pending=pass%3+1, chosen=(c.next_slot+pending-1)%8;
+        for (unsigned i=0;i<pending;++i) {
+            fbpt_entry *s=slot_entries(&c,(c.next_slot+i)%8);
+            assert(s[0].first.ctrl&FBPT_CTRL_VALID);
+            s[0].first.ctrl=0;
+            s[1].second.num_of_bytes=32;
+        }
+        assert(oc_cio2_live(&c,&f,&warmup,10)==1 && f.slot==chosen && f.data==frames[chosen]);
+        assert(!(slot_entries(&c,chosen)[0].first.ctrl&FBPT_CTRL_VALID));
+        oc_cio2_requeue(&c,&f);
+    }
+    fbpt_entry *bad=slot_entries(&c,c.next_slot);
+    bad[0].first.ctrl=0;
+    bad[1].second.num_of_bytes=31;
+    assert(!oc_cio2_live(&c,&f,&warmup,2));
+    bad[1].second.num_of_bytes=33;
+    assert(oc_cio2_live(&c,&f,&warmup,2)==-1);
+    for (unsigned i=0;i<8;++i) {
+        slot_entries(&c,i)[0].first.ctrl=0;
+        slot_entries(&c,i)[1].second.num_of_bytes=32;
+    }
+    assert(oc_cio2_live(&c,&f,&warmup,2)==-1);
+    arm_slot(&c,(c.next_slot+7)%8);
+    regs[CDMAC0(0)/4]|=CDMAC0_DMA_HALTED;
+    assert(oc_cio2_live(&c,&f,&warmup,2)==-1);
 #endif
     uint8_t raw[128*24]={0}, strip[OC_BAR_COLUMNS*3];
     assert(!oc_bar_strip(raw,sizeof(raw),96,24,128,strip));

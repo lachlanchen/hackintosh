@@ -5,6 +5,9 @@
 #include "RearID.hpp"
 #endif
 #include <IOKit/IODMACommand.h>
+#ifdef ORCHARD_VIDEO_LIVE
+#include "FrontLive.hpp"
+#endif
 #include <sys/kauth.h>
 
 extern "C" const char orchardFrontTeam[];
@@ -83,7 +86,88 @@ class OrchardFrontVideo : public IOService {
 #ifdef ORCHARD_VIDEO_BURST
     bool wide=false;
 #endif
+#ifdef ORCHARD_VIDEO_LIVE
+    LiveDevice live;
+    orchard::Field field=orchard::Field::full;
+    IOUserClient *streamOwner=nullptr;
+    IOWorkLoop *loop=nullptr;
+    IOTimerEventSource *timer=nullptr;
+    IONotifier *power=nullptr;
+    uint64_t expires=0;
+    bool sleeping=false,attached=false;
+
+    void finish(const char *status) {
+        if (!live.end(this)) { offline=true; status="stream shutdown unconfirmed"; }
+        expires=0;
+        setProperty("FrontCaptureStatus",status);
+    }
+    static void expire(OSObject *owner,IOTimerEventSource *timer) {
+        auto s=static_cast<OrchardFrontVideo *>(owner);
+        IOLockLock(s->lock);
+        if (s->expires) {
+            if (oc_now_us()>=s->expires || timer->setTimeoutMS(100)!=kIOReturnSuccess)
+                s->finish("stream idle timeout");
+        }
+        IOLockUnlock(s->lock);
+    }
+    static IOReturn powerChange(void *target,void *,UInt32 msg,IOService *,void *,vm_size_t) {
+        auto s=static_cast<OrchardFrontVideo *>(target);
+        IOLockLock(s->lock);
+        if (msg==kIOMessageSystemWillSleep || msg==kIOMessageSystemWillPowerOff ||
+            msg==kIOMessageSystemWillRestart) {
+            s->sleeping=true;
+            if (s->live.pci) s->finish("stream stopped for power transition");
+        } else if (msg==kIOMessageSystemHasPoweredOn || msg==kIOMessageSystemWillNotSleep)
+            s->sleeping=false;
+        IOLockUnlock(s->lock);
+        return kIOReturnSuccess;
+    }
+    void detachObservers() {
+        if (power) { power->remove(); power=nullptr; }
+        if (attached) {
+            timer->cancelTimeout();
+            loop->removeEventSource(timer);
+            attached=false;
+        }
+        OSSafeReleaseNULL(timer);
+        OSSafeReleaseNULL(loop);
+    }
+#endif
 public:
+#ifdef ORCHARD_VIDEO_LIVE
+    IOReturn readLive(IOUserClient *client,OCFrontPacket &packet) {
+        if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+        IOReturn rc=kIOReturnNotReady;
+        if (!offline && !sleeping && !isInactive() && isOpen(client) && sequence<UINT64_MAX &&
+            (!streamOwner || (streamOwner==client && expires))) {
+            const char *error=nullptr;
+            if (!streamOwner) {
+                streamOwner=client;
+                error=live.begin(this,OSDynamicCast(IOPCIDevice,getProvider()),field);
+            } else if (oc_now_us()>=expires) error="stream idle timeout";
+            if (!error) error=live.next(packet,sequence+1);
+            if (!error && !expires && timer->setTimeoutMS(100)!=kIOReturnSuccess)
+                error="watchdog unavailable";
+            if (error) finish(error);
+            else {
+                if (!expires) setProperty("FrontCaptureStatus","streaming");
+                expires=oc_now_us()+300000;
+                ++sequence;
+                rc=kIOReturnSuccess;
+            }
+        }
+        IOLockUnlock(lock);
+        return rc;
+    }
+    void endClient(IOUserClient *client) {
+        IOLockLock(lock);
+        if (streamOwner==client) {
+            if (live.pci) finish("stream stopped");
+            streamOwner=nullptr;
+        }
+        IOLockUnlock(lock);
+    }
+#endif
     bool start(IOService *provider) override {
         auto pci=OSDynamicCast(IOPCIDevice,provider);
         const UInt8 one=1;
@@ -103,6 +187,15 @@ public:
         if (!setProperty("FrontSceneWarmup",ORCHARD_SCENE_WARMUP,32) ||
             !setProperty("FrontCaptureStatus","idle")) return false;
 #endif
+#ifdef ORCHARD_VIDEO_LIVE
+        if (!setProperty("FrontContinuousRate",OCFrontLiveRate,32) || !setProperty("FrontField","full"))
+            return false;
+        loop=IOWorkLoop::workLoop();
+        timer=IOTimerEventSource::timerEventSource(this,expire);
+        if (loop && timer) attached=loop->addEventSource(timer)==kIOReturnSuccess;
+        if (attached) power=registerPrioritySleepWakeInterest(powerChange,this);
+        if (!power) { detachObservers(); return false; }
+#endif
         registerService();
         return true;
     }
@@ -115,6 +208,9 @@ public:
 #endif
         IOReturn rc=kIOReturnNotReady;
         if (!IOLockTryLock(lock)) return kIOReturnBusy;
+#ifdef ORCHARD_VIDEO_LIVE
+        if (sleeping || streamOwner) { IOLockUnlock(lock); return kIOReturnBusy; }
+#endif
         auto pci=OSDynamicCast(IOPCIDevice,getProvider());
         if (!offline && !isInactive() && isOpen(client) && sequence<=UINT64_MAX-count &&
             pci && !pci->isInactive() && pci->open(this)) {
@@ -144,6 +240,19 @@ public:
         if (kauth_getuid()!=0 || IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)
                 !=kIOReturnSuccess) return kIOReturnNotPrivileged;
         auto d=OSDynamicCast(OSDictionary,request);
+#ifdef ORCHARD_VIDEO_LIVE
+        if (d && d->getCount()==1 && d->getObject("FrontFull")==kOSBooleanTrue) {
+            if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+            IOReturn rc=kIOReturnBusy;
+            if (!offline && !isInactive() && !isOpen() && setProperty("FrontField","full")) {
+                field=orchard::Field::full;
+                wide=false;
+                rc=kIOReturnSuccess;
+            }
+            IOLockUnlock(lock);
+            return rc;
+        }
+#endif
 #ifdef ORCHARD_VIDEO_BURST
         if (d && d->getCount()==1 && d->getObject("FrontWide")) {
             auto mode=d->getObject("FrontWide");
@@ -153,6 +262,9 @@ public:
             if (!offline && !isInactive() && !isOpen() &&
                 setProperty("FrontField",mode==kOSBooleanTrue ? "wide" : "standard")) {
                 wide=mode==kOSBooleanTrue; rc=kIOReturnSuccess;
+#ifdef ORCHARD_VIDEO_LIVE
+                field=wide ? orchard::Field::wide : orchard::Field::standard;
+#endif
             }
             IOLockUnlock(lock); return rc;
         }
@@ -161,6 +273,10 @@ public:
         if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
         IOReturn rc=kIOReturnNotReady;
         if (!offline && !rearBlocked && !isInactive()) {
+#ifdef ORCHARD_VIDEO_LIVE
+            if (sleeping) rc=kIOReturnNotReady;
+            else
+#endif
             if (isOpen()) rc=kIOReturnBusy;
             else {
                 const char *state="rear not ready";
@@ -175,6 +291,16 @@ public:
     IOReturn setProperties(OSObject *) override { return kIOReturnUnsupported; }
 #endif
     void stop(IOService *p) override {
+#ifdef ORCHARD_VIDEO_LIVE
+        if (lock) {
+            IOLockLock(lock);
+            offline=true;
+            if (live.pci) finish("service stopped");
+            streamOwner=nullptr;
+            IOLockUnlock(lock);
+        }
+        detachObservers();
+#endif
         if (lock) { IOLockLock(lock); offline=true; removeProperty("FrontSceneABI"); IOLockUnlock(lock); }
         IOService::stop(p);
     }
@@ -201,7 +327,11 @@ public:
         if (!signedCamera(owner)) return kIOReturnNotPrivileged;
 #ifdef ORCHARD_VIDEO_BURST
         const bool burst=selector==OCFrontReadBurst;
+#ifdef ORCHARD_VIDEO_LIVE
+        if (selector!=OCFrontReadScene && !burst && selector!=OCFrontReadLive) return kIOReturnBadArgument;
+#else
         if (selector!=OCFrontReadScene && !burst) return kIOReturnBadArgument;
+#endif
         const uint32_t bytes=burst ? sizeof(OCFrontBurst) : sizeof(OCFrontPacket);
 #else
         if (selector!=OCFrontReadScene) return kIOReturnBadArgument;
@@ -223,6 +353,10 @@ public:
         IOReturn rc=output->prepare(kIODirectionIn);
         if (rc==kIOReturnSuccess) {
 #ifdef ORCHARD_VIDEO_BURST
+#ifdef ORCHARD_VIDEO_LIVE
+            if (selector==OCFrontReadLive) rc=camera->readLive(this,*packet);
+            else
+#endif
             rc=camera->readScene(this,*packet,burst ? reinterpret_cast<OCFrontBurst *>(packet) : nullptr);
 #else
             rc=camera->readScene(this,*packet);
@@ -237,8 +371,21 @@ public:
         bzero(packet,bytes); IOFree(packet,bytes);
         return rc;
     }
+#ifdef ORCHARD_VIDEO_LIVE
+    IOReturn clientClose() override {
+        if (auto camera=OSDynamicCast(OrchardFrontVideo,getProvider())) camera->endClient(this);
+        terminate();
+        return kIOReturnSuccess;
+    }
+    void stop(IOService *p) override {
+        if (auto camera=OSDynamicCast(OrchardFrontVideo,p)) camera->endClient(this);
+        if (p->isOpen(this)) p->close(this);
+        IOUserClient::stop(p);
+    }
+#else
     IOReturn clientClose() override { terminate(); return kIOReturnSuccess; }
     void stop(IOService *p) override { if (p->isOpen(this)) p->close(this); IOUserClient::stop(p); }
+#endif
     void free() override { if (owner) task_deallocate(owner); IOUserClient::free(); }
 };
 OSDefineMetaClassAndStructors(OrchardFrontVideoClient,IOUserClient)

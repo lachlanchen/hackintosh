@@ -488,6 +488,47 @@ void oc_cio2_requeue(oc_cio2 *c, const oc_cio2_frame *f)
     c->next_slot = (f->slot + 1) % c->nbuf;
 }
 
+#ifdef ORCHARD_VIDEO_LIVE
+// A cleared valid bit alone is insufficient: the IPU can still be writing
+// the count. A later completed slot can prove an empty startup slot is past.
+int oc_cio2_live(oc_cio2 *c, oc_cio2_frame *f, unsigned *warmup, unsigned timeout_ms)
+{
+    if (!c || !c->running || !f || !warmup || *warmup>3 || c->nbuf!=8 ||
+        c->next_slot>=8 || !timeout_ms || timeout_ms>600) return -1;
+    const uint64_t deadline=oc_now_us()+timeout_ms*1000ull;
+    while (oc_now_us()<deadline) {
+        const uint32_t status=rd(c,CDMAC0(DMA_CHAN));
+        if (status==UINT32_MAX || !(status&CDMAC0_DMA_EN) || (status&CDMAC0_DMA_HALTED))
+            return -1;
+        const unsigned i=c->next_slot;
+        volatile fbpt_entry *e=slot_entries(c,i);
+        volatile fbpt_entry *later=slot_entries(c,(i+1)%8);
+        volatile fbpt_entry *last=slot_entries(c,(i+7)%8);
+        if (!(e[0].first.ctrl&FBPT_CTRL_VALID)) {
+            atomic_thread_fence(memory_order_acquire);
+            uint32_t count=e[1].second.num_of_bytes;
+            if (count>c->frame_bytes) return -1;
+            bool ahead=!(later[0].first.ctrl&FBPT_CTRL_VALID);
+            atomic_thread_fence(memory_order_acquire);
+            ahead=ahead && later[1].second.num_of_bytes==c->frame_bytes;
+            if (count==c->frame_bytes || ahead) {
+                // Refuse a drained ring instead of racing a hardware restart.
+                if (!(last[0].first.ctrl&FBPT_CTRL_VALID) ||
+                    (!*warmup && count!=c->frame_bytes)) return -1;
+                *f=(oc_cio2_frame){.slot=i,.buf=i,.bytes=count,
+                    .frame_num=e[0].first.frame_num,.t_us=oc_now_us(),.data=c->buf[i].va};
+                if (!*warmup && !ahead) { c->frames++; return 1; }
+                if (*warmup && count==c->frame_bytes) --*warmup;
+                oc_cio2_requeue(c,f);
+                continue;
+            }
+        }
+        oc_sleep_us(1000);
+    }
+    return 0;
+}
+#endif
+
 void oc_cio2_stop(oc_cio2 *c)
 {
     if (!c->dev || !c->running)

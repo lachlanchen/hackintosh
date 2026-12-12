@@ -47,6 +47,9 @@ int oc_cio2_setup(oc_cio2 *c, oc_dev *d, unsigned port, unsigned lanes, long lon
 int oc_cio2_start(oc_cio2 *c);
 /* 1 = frame ready, 0 = timeout, -1 = DMA error/halt. */
 int oc_cio2_wait_frame(oc_cio2 *c, oc_cio2_frame *f, unsigned timeout_ms);
+#ifdef ORCHARD_VIDEO_LIVE
+int oc_cio2_live(oc_cio2 *c, oc_cio2_frame *f, unsigned *warmup, unsigned timeout_ms);
+#endif
 /* One-shot burst: never rearm a descriptor. An empty startup slot cannot block later slots. */
 int oc_cio2_wait_burst(oc_cio2 *c, oc_cio2_frame *f, unsigned timeout_ms);
 #ifdef ORCHARD_VIDEO_BURST

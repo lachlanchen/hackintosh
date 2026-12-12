@@ -55,7 +55,7 @@ class SceneUpdateTests(unittest.TestCase):
         for pin in (update.ORIGINAL,update.SETTLED):
             with patch.object(normal,"inventory",return_value=old | {update.EXE:pin}):
                 self.assertEqual(normal.normal_build(self.trial,base),pin)
-        for changed in ({update.EXE:update.REAR}, {update.EXE:update.VIDEO},
+        for changed in ({update.EXE:update.REAR}, {update.EXE:update.VIDEO}, {update.EXE:update.LIVE},
                         {"extra":"unexpected"}, {"plist":"different"}):
             with patch.object(normal,"inventory",return_value=old | changed), self.assertRaises(ValueError):
                 normal.normal_build(self.trial,base)
@@ -88,6 +88,7 @@ class SceneUpdateTests(unittest.TestCase):
         self.assertEqual(check({**base, update.KEY:update.SETTLED}), update.SETTLED)
         self.assertEqual(check({**base, update.KEY:update.REAR}), update.REAR)
         self.assertEqual(check({**base, update.KEY:update.VIDEO}), update.VIDEO)
+        self.assertEqual(check({**base, update.KEY:update.LIVE}), update.LIVE)
         with self.assertRaises(ValueError):
             check({**base, update.KEY:"unknown"})
         with self.assertRaises(ValueError):

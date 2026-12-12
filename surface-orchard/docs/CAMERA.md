@@ -12,7 +12,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | visible OV5693 scene on warmup USB trial; build 3 measured 640 x 480 at 2.0 fps |
-| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized build 3 active; picture confirmed in Orchard, not yet tested in these other apps |
+| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized build 4 active; picture confirmed in Orchard, not yet tested in these other apps |
 | Rear OV8865 | physical sensor ID read and shutdown confirmed, no video yet |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
@@ -698,7 +698,85 @@ tests. For rollback, restoring an older host alone does not downgrade an
 active system extension; keep the matching pair and use the supported
 extension management flow.
 
+## Continuous front trial
+
+**2026-12-12, 24G720.** The Surface has three sensor nodes. Only CAMF
+(OV5693 front colour) has a macOS video source. Opening the viewer does
+not select the rear OV8865 or the infrared OV7251. The viewer fits the
+frame proportionally. The narrow view comes from the driver's centre
+crop, not the window size. See the [OV5693 active-area dimensions](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov5693.c#L92-L97)
+and [sensor crop and binning controls](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov5693.c#L523-L574).
+
+| Sensor field | Input window | RAW10 to CIO2 | Output |
+|---|---|---|---|
+| `full` (new USB default) | 2560 x 1920 of 2592 x 1944 active | 1280 x 960 | 640 x 480 |
+| `wide` | 1280 x 960 | 640 x 480 | 640 x 480 |
+| `standard` (original framing) | 640 x 480 | 640 x 480 | 640 x 480 |
+
+Full mode uses the same centre, bins on the sensor and averages like-colour
+Bayer sites before sending the existing packet format. This is a new mode,
+not a claim of matching the Windows field of view. An earlier **1296 x 972**
+binned transport failed, so check full mode before relying on it.
+
+The signed extension requests selector 2 only when the new driver advertises
+its continuous mode. The sensor starts once per preview session. The
+receiver skips three complete startup frames and returns fresh frames from
+eight private DMA slots. It leaves busy descriptors alone, skips stale
+frames and re-arms a delivered slot only after copying it. See the
+[CIO2 completion protocol](https://github.com/torvalds/linux/blob/v6.12/drivers/media/pci/intel/ipu3/ipu3-cio2.c#L540-L586).
+The driver checks the indicator during capture. Client close, service stop,
+sleep, a capture error or a missed 300 ms read deadline ends the session.
+The watchdog checks every 100 ms after the first read. Unconfirmed hardware
+shutdown blocks further use. Keep the system awake during first testing.
+
+**Tests completed:** the simulated ring passed 512 delivery cycles, startup
+gaps, delayed completions, timeout, oversized payload, drained ring and
+halt cases. A synthetic full-field frame matched all 307,200 output sites.
+CMIO fixtures covered one connection across 48 frames, an error and restart.
+Apple notarized build 4. The host and extension were verified before and
+after installation; the earlier host was backed up privately. The activated
+extension delivered a nonblack 640 x 480 frame at a displayed 2.0 fps using
+the older warmup driver. No image was saved. The new USB executable
+(`4989D642-1E83-37B3-AF6D-7C3FF1922B4C`) and recovery files passed readback.
+**Continuous video, observed rate, full field, LED and teardown have not
+yet passed on hardware.** The internal boot profile is unchanged.
+
+For the recorded machine only, with the verified Kingston and recovery path:
+
+1. Save work, stay at the Surface and keep AC power connected. Boot the
+   Kingston using Volume Down and Power. At its GRUB prompt enter
+   `configfile /front-scene.cfg`, then select macOS. No default change.
+2. Run `python3 tools/surface_orchard.py`. Require continuous video trial,
+   field full, and **active extension 4**. A report of single-frame mode
+   means the running driver is still the older one.
+3. In Orchard Camera, choose Surface Front Camera and press Preview. Check
+   for the white indicator, visible background, smooth movement and the
+   measured window-title rate. Stop after a short sample. Confirm that
+   the indicator goes out. If it stays on or shutdown is unconfirmed,
+   stop testing and shut down. Do not retry a hardware shutdown fault.
+4. For a framing or mode issue after a clean stop, use the commands below
+   while idle. No restart is required to switch between these three fields.
+   Boot normally to leave the experiment; `configfile /normal.cfg` is the
+   separate rescue path.
+
+```sh
+ORCHARD_CAMERA_OUT=build/front-live bash scripts/build_camera.sh tools
+build/front-live/front-field
+sudo build/front-live/front-field wide
+# Other choices: standard or full. Try one at a time.
+```
+
+For maintainers, run `python3 tools/surface_orchard.py --test` before
+changing media. `tools/update_front_scene.py live` verifies the original
+profile and exact replacement before swapping only the USB executable.
+Use `check` for readback and `rear-id` to restore the known warmup trial.
+All three actions require the verified Kingston and installed Ubuntu mount
+paths. The normal installer rejects the live binary.
+
 ## Video trial
+
+Historical four-frame experiment, superseded on the USB by the continuous
+trial above. Grouped snapshots are not continuous video.
 
 Build 3 adds an embedded Dock icon, measured frame-rate display, and separates
 selectable cameras from firmware-only sensors. A second ad-hoc viewer in the

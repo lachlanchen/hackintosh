@@ -1,6 +1,7 @@
 #pragma once
 #import "FrontSamples.h"
 #include "../include/FrontVideoBurst.h"
+#include "../include/FrontContinuous.h"
 #import <IOKit/IOKitLib.h>
 
 // Registry inspection and opening the connection must not power the camera.

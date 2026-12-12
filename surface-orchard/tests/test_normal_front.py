@@ -123,6 +123,11 @@ class NormalFrontTests(unittest.TestCase):
         self.assertIn("unknown",observer.scene_build([trial],video)["scene_build"])
         trial["IORegistryEntryChildren"][0].update(FrontBurstCount=4, FrontField="standard")
         self.assertEqual(observer.scene_build([trial],video)["front_field"],"standard")
+        live=prefix+"4989D642-1E83-37B3-AF6D-7C3FF1922B4C"
+        self.assertIn("unknown",observer.scene_build([trial],live)["scene_build"])
+        trial["IORegistryEntryChildren"][0].update(FrontContinuousRate=24, FrontField="full")
+        self.assertEqual(observer.scene_build([trial],live)["scene_build"],"continuous video trial")
+        self.assertIn("unknown",observer.scene_build([trial],video)["scene_build"])
         self.assertIn("unknown",observer.scene_build([trial],warm)["scene_build"])
         for line in (original,warm+"\n"+original,""):
             self.assertIn("unknown",observer.scene_build([trial],line)["scene_build"])

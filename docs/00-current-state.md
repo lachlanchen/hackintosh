@@ -4,7 +4,9 @@
 [Surface Orchard front camera repair](../surface-orchard/docs/CAMERA.md#normal-front-repair)
 produced a live picture on USB. The internal front-only driver was installed
 and read back, pending a normal boot. The rear sensor returned its ID only.
-The higher-rate experiment remains on USB.
+The [continuous capture and full-field trial](../surface-orchard/docs/CAMERA.md#continuous-front-trial)
+replaces the burst experiment on USB only. Build 4 is installed and active;
+the older warmup driver still delivered 2.0 fps. The 24 fps target is unverified.
 
 Status date: 2026-09-09 (KVM recovery update; physical-host facts retain their
 previous verification dates)

@@ -10,7 +10,7 @@ from orchard_postboot import SCENE_ATTACHED, report
 from prepare_live_check import disk
 from stage_front_id import ROOT, SCENE
 from undo_front import BUNDLE, state
-from update_front_scene import (EXE, KEY, ORIGINAL, PREFIX, REAR, SETTLED, VIDEO, checked_state,
+from update_front_scene import (EXE, KEY, ORIGINAL, PREFIX, REAR, SETTLED, VIDEO, LIVE, checked_state,
                                 replace, signature)
 from usb_gpu_visibility import inventory, verify_inputs
 from verify_recovery import digest
@@ -57,7 +57,7 @@ def run(action, esp, usb, installed):
                 or state(esp, kit/"normal-rescue", pin) != "camera"):
             raise ValueError("Recovery media or boot configuration changed")
     media()
-    if checked_state(usb, base) not in (SETTLED, REAR, VIDEO):
+    if checked_state(usb, base) not in (SETTLED, REAR, VIDEO, LIVE):
         raise ValueError("Missing independent warmup profile")
     if any(digest(root/name) != h for name,h in base.items()
            if name != "config.plist" and not name.startswith(PREFIX)):
@@ -86,7 +86,7 @@ def run(action, esp, usb, installed):
         if not any(l.split()[:4]==["*","*",team,IDENTIFIER] and l.endswith("[activated enabled]") for l in lines):
             raise ValueError("Camera extension is not active")
     media()
-    if normal_build(root,base) != before or checked_state(usb,base) not in (SETTLED, REAR, VIDEO):
+    if normal_build(root,base) != before or checked_state(usb,base) not in (SETTLED, REAR, VIDEO, LIVE):
         raise ValueError("Driver or recovery changed before replacement")
     try:
         replace(root, sources[after]/EXE, before, after, media)

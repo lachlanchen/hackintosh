@@ -137,6 +137,11 @@ def scene_build(nodes, loaded):
             return value if isinstance(value,str) and 0 < len(value) <= 96 else "unavailable"
         if driver.get("FrontSceneWarmup") == 3:
             info = {"scene_build":"warmup, fourth complete frame", "driver_status":status("FrontCaptureStatus")}
+            if (uuid == "4989D642-1E83-37B3-AF6D-7C3FF1922B4C" and "RearIDStatus" in driver and
+                    driver.get("FrontContinuousRate")==24 and driver.get("FrontBurstCount")==4 and
+                    driver.get("FrontField") in ("full","wide","standard")):
+                return info | {"scene_build":"continuous video trial", "rear_id":status("RearIDStatus"),
+                               "front_field":status("FrontField")}
             if uuid == "3B31F4E4-9879-3DA1-B5D3-3ADE2E6E1D24" and "RearIDStatus" not in driver:
                 return info
             if (uuid == "EF9F4FB6-88D6-3B60-B832-8ECC5CA1B730" and "RearIDStatus" in driver and

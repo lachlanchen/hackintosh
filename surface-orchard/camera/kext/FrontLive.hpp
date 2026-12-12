@@ -1,0 +1,133 @@
+#pragma once
+#include "FrontContinuous.h"
+#include "FrontField.hpp"
+#include <IOKit/IOTimerEventSource.h>
+#include <IOKit/IOWorkLoop.h>
+#include <IOKit/IOMessage.h>
+#include <IOKit/pwr_mgt/RootDomain.h>
+
+namespace {
+// All operations are serialized by the service lock. The buffers are never
+// mapped to a user task. The session owns the camera until end() completes.
+struct LiveDevice {
+    oc_dev dev{};
+    oc_cio2 ring{};
+    Pads pads;
+    IOPCIDevice *pci=nullptr;
+    IOMemoryMap *map=nullptr;
+    Nub *sensor=nullptr;
+    UInt8 cap=0;
+    UInt16 pm=0,cmd=0;
+    uint32_t idle=0;
+    unsigned warmup=3;
+    bool powered=false,pins=false,resumed=false;
+
+    bool light() const {
+        uint32_t value=0;
+        return pads.output(Pads::led,value) && (value&1);
+    }
+    bool setWindow(orchard::Window f) {
+        if (!configure(sensor,0)) return false;
+        struct Setting { uint16_t reg; unsigned size,value; };
+        const Setting mode[]={
+            {0x3800,2,f.x},{0x3802,2,f.y},{0x3804,2,f.x+f.w},{0x3806,2,f.y+f.h},
+            {0x3814,1,f.bin?0x31u:0x11u},{0x3815,1,f.bin?0x31u:0x11u},
+            {0x3820,1,f.bin?0x43u:0x42u},{0x3821,1,f.bin?0x1fu:0x1eu},
+            {0x3808,2,f.width()},{0x380a,2,f.height()}
+        };
+        for (auto &s:mode) if (!writeReg(sensor,s.reg,s.size,s.value)) return false;
+        for (auto &s:mode) if (!expect(sensor,s.reg,s.size,s.value)) return false;
+        return expect(sensor,0x0100,1,0) && expect(sensor,0x5e00,1,0);
+    }
+    const char *begin(IOService *service,IOPCIDevice *device,orchard::Field field) {
+        if (pci || dev.quarantine || !device || device->isInactive() ||
+            device->configRead32(0)!=0x9d328086 || !device->open(service)) return "receiver busy";
+        pci=device;
+        auto n=front();
+        if (!n || n->isOpen() || !n->open(service)) {
+            OSSafeReleaseNULL(n);
+            return "front sensor busy";
+        }
+        sensor=n;
+        if (!pci->findPCICapability(1,&cap) || cap<0x40 || cap>0xf8) return "PCI capability missing";
+        pm=pci->configRead16(cap+4); cmd=pci->configRead16(4);
+        if (pm==0xffff || cmd==0xffff || (cmd&4)) return "PCI not idle";
+        auto bar=pci->getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);
+        if (!bar || bar->getLength()!=65536 || !(map=bar->map()) || map->getLength()!=65536)
+            return "CIO2 mapping unavailable";
+        dev.pci=pci;
+        dev.reg[0]=reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress());
+        powered=true;
+        if (pm&3) { pci->configWrite16(cap+4,pm&~0x8003u); IOSleep(10); }
+        if (pci->configRead16(cap+4)&3) return "CIO2 not in D0";
+        pci->configWrite16(4,cmd|0x402);
+        if (pci->configRead16(4)!=(cmd|0x402)) return "PCI command refused";
+        for (unsigned i=0;i<20;++i)
+            if (oc_rd(&dev,0,OC_CIO2_CDMAC0(i))&OC_CIO2_CDMAC0_DMA_EN) return "DMA active";
+        for (unsigned i=0;i<4;++i)
+            if (oc_rd(&dev,0,OC_CIO2_PIPE_BASE(i)+OC_CIO2_CSIRX_ENABLE)) return "receiver unavailable";
+        if (!pads.map() || !pads.idle(Pads::rst) || !pads.idle(Pads::clk) || !pads.idle(Pads::led))
+            return "GPIO not idle";
+        auto f=orchard::window(field);
+        if (oc_cio2_setup(&ring,&dev,1,2,419200000,f.width(),f.height(),8)) return "buffer allocation failed";
+        pins=true;
+        if (!pads.put(Pads::led,true) || !pads.put(Pads::clk,true)) return "indicator or clock failed";
+        IOSleep(2);
+        if (!pads.put(Pads::rst,true)) return "front reset failed";
+        IOSleep(10);
+        if (!light() || !setWindow(f) || !light()) return "sensor window refused";
+        idle=oc_rd(&dev,0,0x1408);
+        if (idle==UINT32_MAX) return "receiver inaccessible";
+        oc_wr(&dev,0,0x1408,8); resumed=true; IOSleep(1);
+        if (oc_rd(&dev,0,OC_CIO2_CDMAC0(0))==UINT32_MAX || oc_cio2_start(&ring))
+            return "receiver start failed";
+        warmup=3;
+        return writeReg(sensor,0x0100,1,1) ? nullptr : "stream start failed";
+    }
+    const char *next(OCFrontPacket &packet,uint64_t seq) {
+        if (!ring.running || !sensor || sensor->isInactive() || !light()) return "indicator or sensor lost";
+        oc_cio2_frame frame{};
+        int rc=oc_cio2_live(&ring,&frame,&warmup,warmup?600:140);
+        if (rc!=1) return rc==0 ? "stream frame timeout" : "stream descriptor fault";
+        if (frame.buf>=ring.nbuf || frame.data!=ring.buf[frame.buf].va || !light())
+            return "invalid stream frame";
+        auto dma=static_cast<IODMACommand *>(ring.buf[frame.buf].command);
+        if (!dma || dma->synchronize(kIODirectionIn)!=kIOReturnSuccess) return "input sync failed";
+        bool copied=ring.width==1280 ?
+            orchard::downsample(frame.data,frame.bytes,ring.bpl,packet,seq,frame.t_us) :
+            frontScenePacket(packet,frame.data,ring.width,ring.height,ring.bpl,frame.bytes,seq,frame.t_us);
+        if (!copied || !frontHasPayload(packet)) return "empty raw payload";
+        oc_cio2_requeue(&ring,&frame);
+        return nullptr;
+    }
+    bool end(IOService *service) {
+        if (!pci) return true;
+        bool safe=true;
+        if (pins) {
+            if (ring.running && !sensor->isInactive()) (void)writeReg(sensor,0x0100,1,0);
+            const bool reset=pads.put(Pads::rst,false);
+            IOSleep(1);
+            const bool clock=pads.put(Pads::clk,false);
+            safe=reset && clock && pads.put(Pads::led,false);
+        }
+        if (ring.running) oc_cio2_stop(&ring);
+        else if (dev.master) { bool halted=false; oc_stop_cio2(&dev,&halted); }
+        if (resumed && !dev.quarantine) {
+            oc_wr(&dev,0,0x1500,0);
+            if (idle&4) oc_wr(&dev,0,0x1408,4);
+        }
+        oc_cio2_release(&ring);
+        if (powered) {
+            pci->configWrite16(4,cmd);
+            if (pm&3) pci->configWrite16(cap+4,pm&~0x8000u);
+            if (pci->configRead16(4)!=cmd || (pci->configRead16(cap+4)&3)!=(pm&3)) safe=false;
+        }
+        for (auto &m:pads.maps) OSSafeReleaseNULL(m);
+        OSSafeReleaseNULL(map);
+        if (sensor) { sensor->close(service); OSSafeReleaseNULL(sensor); }
+        pci->close(service); pci=nullptr;
+        powered=pins=resumed=false;
+        return safe && !dev.master && !dev.quarantine;
+    }
+};
+}
