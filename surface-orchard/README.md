@@ -18,7 +18,9 @@ For the current full trial, see the [hardware acceptance record](docs/ACCEPTANCE
 waiting for the fourth complete sensor frame after each power-up produced
 a visible scene. The owner confirmed it in Orchard Camera. The first verified
 release is a **slow preview** (320 x 240, one sample every two seconds).
-It is not a real-time webcam. Rear OV8865 identification passed, not video.
+It is not a real-time webcam. The rear OV8865 returned its ID. The
+[rear receiver test](docs/CAMERA.md#rear-receiver-test) uses simulated
+colour bars, not a live rear video stream.
 
 From the Surface Orchard directory on Intel macOS, with Python 3.10+:
 

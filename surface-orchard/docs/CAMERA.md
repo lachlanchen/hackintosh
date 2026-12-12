@@ -721,3 +721,23 @@ The three sensor INF packages reported 30.18305.6.5127. These identify the
 matching family of firmware tables, not interchangeable macOS drivers. No
 OEM packages, calibration blobs, personal logs or signing material are part
 of the repository. Do not enable the IR illuminator as part of RGB testing.
+
+### Rear receiver test
+
+Run `python3 tools/surface_orchard.py --test` on macOS. The rear fixture
+uses memory in place of the PCI registers and DMA buffers. It exercises the
+actual CIO2 receiver code on port 0, four lanes, with the
+[OV8865 SVGA mode](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1054-L1100)
+and [360 MHz link and static colour bars](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1249-L1268)
+as reference settings. An 800 x 600 RAW10 frame fits in 150 pages at
+1,024 bytes per line. A 1,632 x 1,224 frame would exceed the 2 MiB limit
+in `FrameMemory.cpp`; the test does not raise that limit.
+
+The fixture covers the fourth completed slot, short transfers, stop,
+mirrored bars, a damaged sample and a black frame. The validator samples
+eight distinct, horizontally uniform bars at twelve heights; it returns
+only a Boolean, not an image. The host test and address/undefined-behaviour
+sanitizers passed. This code is **not connected to a live rear sensor**.
+The installed probe still reads the ID only. A verified OV8865 initialization,
+pattern readback, physical capture and shutdown are needed before adding a
+rear scene source to the signed extension.

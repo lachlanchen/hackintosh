@@ -100,6 +100,9 @@ case $what in
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Icamera/include tests/camera_rear_id.cpp \
       -o "$out/test-rear-id"
     "$out/test-rear-id"
+    xcrun clang -std=c11 -Wall -Wextra -Werror -DORCHARD_SCENE_WARMUP=3 \
+      -Icamera/include -Icamera/core tests/camera_rear_pattern.c -o "$out/test-rear-pattern"
+    "$out/test-rear-pattern"
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Icamera/include tests/camera_scene_packet.cpp \
       -o "$out/test-scene-packet"
     "$out/test-scene-packet"
