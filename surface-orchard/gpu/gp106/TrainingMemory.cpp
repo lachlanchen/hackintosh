@@ -1,5 +1,6 @@
 #include "TrainingMemory.hpp"
 #include "TrainingVM.hpp"
+#include "OrchardExpectedWeights.hpp"
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODMACommand.h>
 #include <IOKit/IOLib.h>
@@ -7,6 +8,7 @@
 #include <mach/task.h>
 
 namespace orchard::pascal {
+static_assert(sizeof(step::expected)==steps*sizeof(TrainingMemory::Sample::weightBits));
 TrainingMemory::~TrainingMemory() { discard(); }
 void TrainingMemory::clearReference() {
     if (!reference_) return;
@@ -15,9 +17,11 @@ void TrainingMemory::clearReference() {
     reference_=nullptr;
 }
 IOReturn TrainingMemory::discard() {
+    if (!memory_) return failed_ ? kIOReturnNotReady : kIOReturnSuccess;
     IOReturn rc=kIOReturnSuccess;
     root_=0;
     runBase_=0;
+    next_=0;
     clearReference();
     if (command_) {
         // clearMemoryDescriptor(true) discards complete()'s unmap result.
@@ -31,15 +35,18 @@ IOReturn TrainingMemory::discard() {
         command_=nullptr;
     }
     if (memory_) { memory_->release(); memory_=nullptr; }
+    failed_=rc!=kIOReturnSuccess;
     return rc;
 }
-IOReturn TrainingMemory::prepare(IOMapper &mapper, uint32_t tag) {
+IOReturn TrainingMemory::prepare(IOMapper &mapper, uint32_t tag, IOReturn &cleanup) {
+    cleanup=kIOReturnSuccess;
+    if (failed_) return kIOReturnNotReady;
     if (memory_) return kIOReturnBusy;
     if (!tag || tag>UINT32_MAX-steps) return kIOReturnBadArgument;
     memory_=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut,
                                                          vm::extent,page);
     if (!memory_) return kIOReturnNoMemory;
-    auto fail = [&](IOReturn rc) { discard(); return rc; };
+    auto fail = [&](IOReturn rc) { cleanup=discard(); return rc; };
     auto dst=static_cast<uint8_t *>(memory_->getBytesNoCopy());
     if (!dst || memory_->getLength()!=vm::extent) return fail(kIOReturnNoMemory);
     bzero(dst,vm::extent);
@@ -71,33 +78,48 @@ IOReturn TrainingMemory::prepare(IOMapper &mapper, uint32_t tag) {
     return kIOReturnSuccess;
 }
 IOReturn TrainingMemory::checkInitialImage() {
-    if (!root_ || !reference_) return kIOReturnNotReady;
+    if (!root_ || !reference_ || failed_) return kIOReturnNotReady;
     IOReturn rc=command_->synchronize(kIODirectionIn);
-    if (rc!=kIOReturnSuccess) return rc;
+    if (rc!=kIOReturnSuccess) return fault(rc);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     auto dst=static_cast<const uint8_t *>(memory_->getBytesNoCopy());
-    if (!vm::initialImage(dst,memory_->getLength(),reference_)) return kIOReturnIOError;
+    if (!vm::initialImage(dst,memory_->getLength(),reference_)) return fault(kIOReturnIOError);
     clearReference();
     return kIOReturnSuccess;
 }
 IOReturn TrainingMemory::readStep(unsigned index, Sample &out) {
     if (!rootIOVA()) return kIOReturnNotReady;
-    if (index>=steps) return kIOReturnBadArgument;
+    if (index!=next_ || index>=steps) return kIOReturnBadArgument;
     IOReturn rc=command_->synchronize(kIODirectionIn);
-    if (rc!=kIOReturnSuccess) return rc;
+    if (rc!=kIOReturnSuccess) return fault(rc);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     auto dst=memory_->getBytesNoCopy();
+    if (!dst || memory_->getLength()!=vm::extent) return fault(kIOReturnIOError);
     const auto slot=completion+index*rowStride;
     const uint32_t token=OSReadLittleInt32(dst,slot);
+    // No later work should have been queued, even if the current token is absent.
+    for (unsigned i=index+1;i<steps;++i)
+        if (OSReadLittleInt32(dst,completion+i*rowStride)) return fault(kIOReturnIOError);
     if (!token) return kIOReturnNotReady;
-    if (token!=runBase_+index+1) return kIOReturnIOError;
+    if (token!=runBase_+index+1) return fault(kIOReturnIOError);
     // A bounce-buffer copy could have passed the weights before the release arrived.
     // Refresh after the exact token; the caller must not have queued the next step.
     rc=command_->synchronize(kIODirectionIn);
-    if (rc!=kIOReturnSuccess) return rc;
+    if (rc!=kIOReturnSuccess) return fault(rc);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (OSReadLittleInt32(dst,slot)!=token) return kIOReturnIOError;
-    out.token=token;
-    for (unsigned i=0;i<32;++i) out.weightBits[i]=OSReadLittleInt32(dst,weights+4*i);
+    Sample verified{};
+    verified.token=token;
+    for (unsigned i=0;i<32;++i) {
+        const uint32_t bits=OSReadLittleInt32(dst,weights+4*i);
+        if (bits!=step::expected[index][i]) return fault(kIOReturnIOError);
+        verified.weightBits[i]=bits;
+    }
+    for (unsigned i=0;i<steps;++i) {
+        const uint32_t expected=i<=index ? runBase_+i+1 : 0;
+        if (OSReadLittleInt32(dst,completion+i*rowStride)!=expected) return fault(kIOReturnIOError);
+    }
+    out=verified;
+    ++next_;
     return kIOReturnSuccess;
 }
 }

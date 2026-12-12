@@ -4,6 +4,20 @@ import hashlib
 import struct
 
 CUBIN_HASH = "74d28ea9eb0ed125f4d51ded2ada7b880df199a4394f72564a06dcb95494d2d5"
+TARGETS = tuple((i-15)/8 for i in range(32))
+
+
+def step_results():
+    """Exact little-endian binary32 results for the fixed sub.rn / fma.rn sequence."""
+    def rounded(x):
+        return struct.unpack("<f", struct.pack("<f", x))[0]
+
+    weights = [0.0] * len(TARGETS)
+    for _ in range(24):
+        # With these bounded dyadic inputs scaling by 1/4 and the sum are exact
+        # in binary64. Only the explicit binary32 rounding points affect the result.
+        weights = [rounded(w + 0.25 * rounded(y - w)) for w, y in zip(weights, TARGETS)]
+        yield struct.pack("<32f", *weights)
 
 
 @dataclass(frozen=True)
@@ -18,7 +32,7 @@ class Step:
         def array(name, data):
             rows = [", ".join(f"0x{b:02x}" for b in data[i:i+16]) for i in range(0,len(data),16)]
             return f"constexpr unsigned char {name}[] = {{\n    " + ",\n    ".join(rows) + "\n};\n"
-        targets = struct.pack("<32f", *((i-15)/8 for i in range(32)))
+        targets = struct.pack("<32f", *TARGETS)
         return ("#pragma once\nnamespace orchard { namespace step {\n" +
                 array("code",self.text) + array("targets",targets) +
                 f"constexpr unsigned constants = {len(self.constants)}, registers = {self.registers};\n" +

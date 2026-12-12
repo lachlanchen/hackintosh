@@ -18,6 +18,13 @@ case ${1:-identity} in
     python3 tools/build_pascal_launch.py
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch tests/gp106_training_vm.cpp -o "$out/vm-test"
     "$out/vm-test"
+    mkdir -p "$out/fixture"/{IOKit,libkern,mach}
+    for header in IOKit/{IOTypes,IOBufferMemoryDescriptor,IODMACommand,IOLib}.h libkern/OSByteOrder.h mach/task.h; do
+      ln -s "$PWD/tests/gp106_dma_fixture.hpp" "$out/fixture/$header"
+    done
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -I"$out/fixture" -Ibuild/pascal-launch \
+      tests/gp106_training_memory.cpp gpu/gp106/TrainingMemory.cpp -o "$out/memory-test"
+    "$out/memory-test"
     xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
       -Wno-deprecated-declarations -Ibuild/pascal-launch -c gpu/gp106/TrainingMemory.cpp -o "$out/TrainingMemory.o"
     file "$out/TrainingMemory.o"

@@ -112,7 +112,7 @@ that result.
    requires compute capability 6.1, and loads a small
    [PTX](https://docs.nvidia.com/cuda/archive/10.2/parallel-thread-execution/index.html)
    training kernel. It requests 24 gradient updates and compares 32 parameters
-   with a CPU oracle at the first and last steps. CPU is verification only.
+   with a CPU reference after every step. CPU is verification only.
    Exit 77 means prerequisites missing, not success. The real PTX path has not
    executed on this system; passing it would be a small compute milestone,
    not PyTorch support or good training throughput.
@@ -279,8 +279,8 @@ Even a correct GP106 read is not a memory transfer, kernel launch or CUDA.
 This **does not need a PTX JIT**, but still requires a CUDA driver capable
 of loading the cubin, resolving this PCI endpoint, and executing it. There
 is no automatic fallback. Without the flag the test still uses PTX. A
-successful run must return numerically correct first and last gradient
-updates from device memory. Neither mode has executed on the GTX here.
+successful run must return all 24 gradient updates from device memory,
+with each binary32 coefficient matching. Neither mode has executed on the GTX here.
 
 NVIDIA ptxas 12.4.131 generated 192 bytes of Pascal instructions in a
 2,120-byte CUDA ELF. NVIDIA nvdisasm 12.4.127 reports two global loads,
@@ -365,7 +365,7 @@ A future hardware runner must allocate fresh context-owned GPU memory,
 serialize using the actual mappings, upload once, and make it visible to the
 device. Submit **one step at a time**. Wait with a timeout for its exact
 payload using the mapping's device-to-CPU synchronization; check channel
-faults and stop on timeout or mismatch. Before advancing past steps 1 and 24,
+faults and stop on timeout or mismatch. Before advancing past each step,
 verify all 32 returned weights as in `gpu/cuda_pascal.py`. Do not reupload
 weights, mark a completion from the CPU, or reuse backing until the channel
 has quiesced. A host fixture or completion word alone is not GPU training.
@@ -407,6 +407,35 @@ release arrived. A future channel owner must submit one step at a time, check
 faults and numerical results, and stop/unbind the channel and invalidate its
 translations before destroying this allocation. Nothing installs this tree,
 enables PCI bus mastering or exposes a physical address to user space.
+
+### Training readback checks (2026-12-12)
+
+The [kernel reader](../gpu/gp106/TrainingMemory.cpp) rejects skipped and repeated
+steps. It checks for a release in a future slot, resynchronizes after the
+current release, then verifies the 32 weights and all 24 completion slots
+before returning any new data. A missing release is retryable under the
+caller's timeout; corruption or a synchronization error invalidates the run.
+A preparation failure also reports a separate teardown result, so a failed
+unmap is not hidden behind the original error.
+
+The host generates the reference bits for the fixed, hash-checked
+[PTX](../gpu/step.ptx) using its separate rounded subtraction and
+[fused multiply-add](https://docs.nvidia.com/cuda/archive/10.2/parallel-thread-execution/index.html#floating-point-instructions-fma).
+The kernel uses integer comparisons only. These values are not part of the
+mapped GPU image. The CUDA API test copies device weights back after each
+launch and uses the same reference. There is no CPU training fallback.
+
+`bash scripts/build_gp106.sh mapper` also builds the production memory
+source against [simulated IOKit calls](../tests/gp106_dma_fixture.hpp) for a
+[host-only test](../tests/gp106_training_memory.cpp). The independent C++
+float/FMA sequence matched all 768 values. Single-bit corruptions in each
+result, altered completion slots, failed synchronization, and map failures
+at each of 13 pages with simultaneous teardown errors were rejected. The
+fixture passed AddressSanitizer and UndefinedBehaviorSanitizer. The x86_64
+kernel build uses the real headers, not the fixture. On 24G720 all 313 imports
+of the rebuilt trial resolved to its declared libraries. It was not installed
+or loaded. The actual cubin acceptance test stopped at exit 77: no enumerated
+GTX. There is still no running GPU context or compute submission here.
 
 On normal macOS the running boot arguments included `dart=0`, and IORegistry
 returned **zero registered IOMapper services**. A direct read of AppleACPIPlatformExpert's

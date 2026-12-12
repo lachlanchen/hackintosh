@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from pascal_step_image import CUBIN_HASH, extract
+from pascal_step_image import CUBIN_HASH, TARGETS, extract, step_results
 
 
 def surface_ports(roots):
@@ -51,7 +51,7 @@ def surface_endpoint(roots):
 
 
 # Fit 32 independent coefficients against 32 observations, x=1, squared loss.
-# The CPU checks the closed-form update; it never writes the weights after init.
+# The CPU checks each update; it never writes device weights after init.
 PTX = Path(__file__).with_name("step.ptx").read_bytes()
 PTX_HASH = "8814f23e814a83eda0db784774e4e16f0ec208fbe4fb9769463981e0a5f423a0"
 
@@ -88,7 +88,7 @@ def train(lib, bdf, image, image_kind):
     if (major.value, minor.value) != (6, 1):
         raise RuntimeError("PCI location did not resolve to a Pascal 6.1 device")
     ctx, mod, kernel = v(), v(), v()
-    targets = (C.c_float * 32)(*((k-15)/8 for k in range(32)))
+    targets = (C.c_float * 32)(*TARGETS)
     weights = (C.c_float * 32)()
     size = C.sizeof(weights)
     with ExitStack() as cleanup:
@@ -108,14 +108,13 @@ def train(lib, bdf, image, image_kind):
             buffers.append(device)
         params = (v * 2)(*(C.addressof(x) for x in buffers))
         launch = api("cuLaunchKernel", v, u, u, u, u, u, u, u, v, C.POINTER(v), C.POINTER(v))
-        for step in range(1, 25):
+        for step, expected in enumerate(step_results(), 1):
             launch(kernel, 1, 1, 1, *block, 0, None, params, None)
-            if step in (1, 24):
-                api("cuCtxSynchronize")()
-                api("cuMemcpyDtoH_v2", v, p, z)(weights, buffers[0], size)
-                if not all(abs(w - y*(1-0.75**step)) <= 2e-6 for w,y in zip(weights,targets)):
-                    raise RuntimeError(f"numerical mismatch at step {step}")
-    print(f"PASS: GTX 1060 CUDA {image_kind}, 24 updates, 32 coefficients checked at steps 1 and 24")
+            api("cuCtxSynchronize")()
+            api("cuMemcpyDtoH_v2", v, p, z)(weights, buffers[0], size)
+            if bytes(weights) != expected:
+                raise RuntimeError(f"numerical mismatch at step {step}")
+    print(f"PASS: GTX 1060 CUDA {image_kind}, 32 coefficients verified at each of 24 updates")
 
 
 def main():

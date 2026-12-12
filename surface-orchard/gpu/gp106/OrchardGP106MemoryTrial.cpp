@@ -41,7 +41,9 @@ struct Session {
     }
     const char *exercise() {
         orchard::pascal::TrainingMemory memory;
-        status=memory.prepare(*mapper,1);
+        IOReturn cleanup=kIOReturnSuccess;
+        status=memory.prepare(*mapper,1,cleanup);
+        if (cleanup!=kIOReturnSuccess) { status=cleanup; return "unmap-not-confirmed"; }
         if (status!=kIOReturnSuccess) return "training-map-failed";
         status=memory.checkInitialImage();
         IOReturn unmap=memory.discard();
