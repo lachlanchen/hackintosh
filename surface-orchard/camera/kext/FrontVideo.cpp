@@ -8,6 +8,9 @@
 #ifdef ORCHARD_VIDEO_LIVE
 #include "FrontLive.hpp"
 #endif
+#ifdef ORCHARD_REAR_BARS
+#include "RearBars.hpp"
+#endif
 #include <sys/kauth.h>
 
 extern "C" const char orchardFrontTeam[];
@@ -82,6 +85,9 @@ class OrchardFrontVideo : public IOService {
     uint64_t sequence=0;
 #ifdef ORCHARD_REAR_ID
     bool rearBlocked=false;
+#endif
+#ifdef ORCHARD_REAR_BARS
+    bool patternUsed=false;
 #endif
 #ifdef ORCHARD_VIDEO_BURST
     bool wide=false;
@@ -187,6 +193,9 @@ public:
 #ifdef ORCHARD_REAR_ID
         if (!setProperty("RearIDStatus","idle")) return false;
 #endif
+#ifdef ORCHARD_REAR_BARS
+        if (!setProperty("RearPatternStatus","idle")) return false;
+#endif
 #ifdef ORCHARD_SCENE_WARMUP
         if (!setProperty("FrontSceneWarmup",ORCHARD_SCENE_WARMUP,32) ||
             !setProperty("FrontCaptureStatus","idle")) return false;
@@ -249,6 +258,23 @@ public:
         if (kauth_getuid()!=0 || IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)
                 !=kIOReturnSuccess) return kIOReturnNotPrivileged;
         auto d=OSDynamicCast(OSDictionary,request);
+#ifdef ORCHARD_REAR_BARS
+        if (d && d->getCount()==1 && d->getObject("TestRearBars")==kOSBooleanTrue) {
+            if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+            IOReturn rc=kIOReturnNotReady;
+            if (!offline && !sleeping && !isInactive() && !rearBlocked && !patternUsed) {
+                if (isOpen() || streamOwner || live.pci) rc=kIOReturnBusy;
+                else {
+                    patternUsed=true;
+                    const char *state="rear unavailable";
+                    rc=testRearBars(this,OSDynamicCast(IOPCIDevice,getProvider()),state,offline);
+                    if (!setProperty("RearPatternStatus",state)) rc=kIOReturnNoMemory;
+                }
+            }
+            IOLockUnlock(lock);
+            return rc;
+        }
+#endif
 #ifdef ORCHARD_VIDEO_LIVE
         if (d && d->getCount()==1 && d->getObject("FrontFull")==kOSBooleanTrue) {
             if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;

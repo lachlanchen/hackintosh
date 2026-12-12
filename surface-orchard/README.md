@@ -28,8 +28,9 @@ not the whole front sensor. Both binned wider modes failed before delivery.
 The [unbinned USB trial](docs/CAMERA.md#unbinned-field-trial) starts with a
 1280 x 960 sensor window and adds a 2560 x 1920 option, both pending hardware
 verification. The rear OV8865 returned its ID. The
-[rear receiver test](docs/CAMERA.md#rear-receiver-test) uses simulated
-colour bars, not a live rear video stream.
+[rear diagnostic](docs/CAMERA.md#rear-pattern-build) now builds a separate
+macOS kernel test for sensor-generated bars. It is not installed and has
+not yet delivered physical frames.
 
 From the Surface Orchard directory on Intel macOS, with Python 3.10+:
 

@@ -960,3 +960,57 @@ sanitizers passed. This code is **not connected to a live rear sensor**.
 The installed probe still reads the ID only. A verified OV8865 initialization,
 pattern readback, physical capture and shutdown are needed before adding a
 rear scene source to the signed extension.
+
+### Rear pattern build
+
+**2026-12-12, built and simulated only.** The optional `rear-bars` target
+adds a one-use rear diagnostic to a separate unbinned trial build. Neither
+the installed driver nor the Kingston profile was replaced. Neither normal
+startup nor the viewer can request this test. There is no rear scene video,
+IR access, actuator command, arbitrary register interface or image export.
+
+The host recorder uses the [Linux v6.12 OV8865 driver](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c)
+(Bootlin, GPL-2.0-or-later) for register data and calculations. The source
+and generated table stay in the ignored build tree. The recorder verifies
+the source hash before compilation and substitutes a recording bus for Linux
+I/O. It selects the 19.2 MHz external clock, four lanes, 360 MHz link and
+800 x 600 RAW10. It preserves masked updates. Both the hash of the 274-step
+trace and the static pattern setting are checked before building the kext.
+Changing the reference, output format or mode requires a new review.
+
+From the project directory, with the pinned Voodoo dependencies and signed
+camera extension already available, this builds and tests **without installing**:
+
+```sh
+mkdir -p build/rear-research
+curl -fsSL -H 'Accept: application/vnd.github.raw+json' \
+  'https://api.github.com/repos/torvalds/linux/contents/drivers/media/i2c/ov8865.c?ref=v6.12' \
+  --output build/rear-research/ov8865.c
+export ORCHARD_OV8865_SOURCE=build/rear-research/ov8865.c
+export ORCHARD_CAMERA_SIGNED_EXTENSION="/Applications/Orchard Camera.app/Contents/Library/SystemExtensions/art.lazying.orchard-camera-viewer.front.systemextension"
+ORCHARD_CAMERA_OUT=build/rear-bars bash scripts/build_camera.sh rear-bars
+codesign --verify --strict build/rear-bars/OrchardFrontVideo.kext
+build/rear-bars/rear-bars  # read-only, exit 77 on the regular driver
+```
+
+The gated driver requires one explicit administrator action while awake,
+with the front stream closed and all capture resources idle. It checks the
+indicator before releasing reset, validates the exact sensor before any
+register write and again after reset, and reads back the mode in standby.
+Only after verifying static bars does it request a six-slot receiver and
+one short stream. It polls for the fourth complete frame, checks the
+indicator and pattern again, stops, and verifies eight solid bars only
+after DMA has halted. It does not return frame bytes or save a photo.
+Unconfirmed reset or clock shutdown leaves the indicator requested on.
+Unconfirmed shutdown blocks further captures. A physical trial still
+requires the independent verified recovery path, saved work and an operator
+at the machine; no diagnostic is run by the build or at boot.
+
+The simulated sensor test injected failures across 304 bus operations and
+575 indicator checks, including lost write acknowledgements. Wrong sensor
+IDs, mismatched readbacks, receiver errors and shutdown faults were also
+rejected. Address and undefined-behaviour sanitizers passed on the host
+fixture. The test build passed signature verification and the two existing
+continuous front variants rebuilt to their recorded hashes. **Not tested:**
+real rear register acceptance, MIPI data, physical lamp and shutdown,
+subsequent front-camera use, or sustained rear capture.

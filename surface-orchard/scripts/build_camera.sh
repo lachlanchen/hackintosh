@@ -6,9 +6,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 sdk=$(xcrun --sdk macosx --show-sdk-path)
-out=${ORCHARD_CAMERA_OUT:-build/camera}
-mkdir -p "$out"
 what=${1:-all}
+out=${ORCHARD_CAMERA_OUT:-build/camera}
+if [[ $what == rear-bars ]]; then out=${ORCHARD_CAMERA_OUT:-build/rear-bars}; fi
+mkdir -p "$out"
 
 build_kext() {
   local deps=${ORCHARD_SENSOR_DEPS:-}
@@ -27,6 +28,20 @@ build_kext() {
     -isystem "$deps" -Icamera/include -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -fno-builtin -fno-common)
   local name=OrchardCamera src=OrchardCamera info=Info
   local extra=()
+  if [[ $what == rear-bars ]]; then
+    [[ -n ${ORCHARD_CAMERA_SIGNED_EXTENSION:-} && -n ${ORCHARD_OV8865_SOURCE:-} ]] || {
+      echo "Require the signed extension and pinned OV8865 source for the offline rear build" >&2; return 1;
+    }
+    python3 tools/ov8865_profile.py "$ORCHARD_OV8865_SOURCE" "$obj"
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Icamera/include -I"$obj" \
+      tests/camera_rear_calibration.cpp -o "$out/test-rear-calibration"
+    "$out/test-rear-calibration"
+    xcrun clang -std=c11 -DORCHARD_REAR_BARS -O2 -Wall -Wextra -Werror \
+      camera/tools/front_id.c -framework IOKit -framework CoreFoundation -o "$out/rear-bars"
+    kflags+=(-DORCHARD_REAR_BARS -I"$obj")
+    local ORCHARD_SCENE_WARMUP=3 ORCHARD_REAR_ID=1 ORCHARD_VIDEO_LIVE=1
+    local ORCHARD_VIDEO_BURST=1 ORCHARD_NATIVE_FIELD=1 what=front-video
+  fi
   if [[ $what == front-frame || $what == front-video ]]; then
     name=OrchardFrontFrame; src=FrontFrame; info=FrontFrame; kflags+=(-DORCHARD_FIXED_FRAME -Icamera/core)
     if [[ $what == front-video ]]; then
@@ -165,8 +180,8 @@ case $what in
     codesign -s - -f "${b%/Contents}"
     codesign --verify --strict "${b%/Contents}"
     ;;
-  kext|sensor-id|front-frame|front-video) build_kext ;;
+  kext|sensor-id|front-frame|front-video|rear-bars) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac
