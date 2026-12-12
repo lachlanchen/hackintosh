@@ -37,6 +37,7 @@ public:
         last=now;
         latest=now+b.maxStartUs;
         lengthUs=duration*1000;
+        returnUs=b.maxReturnUs;
         home=b.home;
         peer=b.peer;
         phase=Pending;
@@ -71,23 +72,44 @@ public:
     // Cancel on scan, reassociation, sleep, disconnect or elapsed dwell.
     // Expiration cannot imply that the AP channel has been restored.
     void cancel(uint64_t token,uint64_t at) {
-        if (token==serial && phase!=Idle) {
-            if (at>last) last=at;
+        if (token!=serial || phase==Idle || phase==Missed) return;
+        if (at>last) last=at;
+        if (phase!=Returning) {
+            // The owner must act by the end of the planned phase, even
+            // when the timer runs late. A second cancel cannot buy time.
+            const uint64_t bound=phase==Pending ? latest : end;
+            returnBy=(last<bound ? last : bound)+returnUs;
             phase=Returning;
         }
+        if (last>returnBy) phase=Missed;
     }
     bool restored(uint64_t token,uint8_t channel,uint64_t at) {
-        if (phase!=Returning || token!=serial || channel!=home || at<last) return false;
+        if (phase!=Returning || token!=serial || at<last) return false;
         last=at;
+        if (at>returnBy) { phase=Missed; return false; }
+        if (channel!=home) return false;
         phase=Idle;
         return true;
     }
 
+    // A caller needs a timer even if the firmware never sends another
+    // event. No recovery or new peer lease after a missed return bound.
+    bool tick(uint64_t token,uint64_t at) {
+        if (token!=serial || phase==Idle || phase==Missed) return false;
+        if (at<last) { phase=Missed; return false; }
+        last=at;
+        if ((phase==Pending && at>latest) || (phase==Active && at>=end) || phase==Returning)
+            cancel(token,at);
+        return phase!=Missed;
+    }
+    bool returning() const { return phase==Returning; }
+    bool missed() const { return phase==Missed; }
+
 private:
-    enum Phase { Idle, Pending, Active, Returning };
+    enum Phase { Idle, Pending, Active, Returning, Missed };
     Phase phase=Idle;
-    uint64_t serial=0, last=0, latest=0, end=0;
-    uint32_t lengthUs=0;
+    uint64_t serial=0, last=0, latest=0, end=0, returnBy=0;
+    uint32_t lengthUs=0, returnUs=0;
     uint8_t home=0, peer=0;
 };
 }

@@ -1,0 +1,23 @@
+--- a/nxp-mwifiex/mlan/mlan_cmdevt.c
++++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
+@@ -38 +38,2 @@
+-#include "PeerAddress.h"
++#include "PeerAddress.h"
++#include "PeerDwell.h"
+@@ -7659,2 +7660,7 @@
+-	HostCmd_DS_REMAIN_ON_CHANNEL *remain_channel =
+-		&cmd->params.remain_on_chan;
++	if (!cmd || cmd_action != HostCmd_ACT_GEN_SET ||
++	    !orchard_dwell_allowed(pmpriv, (const mlan_ds_remain_chan *)pdata_buf))
++		return MLAN_STATUS_FAILURE;
++	HostCmd_DS_REMAIN_ON_CHANNEL *remain_channel =
++		&cmd->params.remain_on_chan;
++	/* Removal does not inherit the previous command's channel or timer. */
++	*remain_channel = (HostCmd_DS_REMAIN_ON_CHANNEL){0};
+@@ -7701,2 +7707,4 @@
+-	HostCmd_DS_REMAIN_ON_CHANNEL *remain_channel =
+-		&resp->params.remain_on_chan;
++	if (!orchard_dwell_reply(pmpriv, resp, pioctl_buf))
++		return MLAN_STATUS_FAILURE;
++	HostCmd_DS_REMAIN_ON_CHANNEL *remain_channel =
++		&resp->params.remain_on_chan;

@@ -483,6 +483,41 @@ RX checked 65,536 address pairs and the address test rejected late replies
 after reinitialization. No new compiler diagnostics. The second port still
 exists only in tests; the station candidate has no peer transport.
 
+### Peer channel commands and return deadlines
+
+The [fourth experiment](../trials/peer-dwell.patch) is only applied by
+`tools/check_peer_build.py`. The original [MLAN response routine](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cmdevt.c#L7682-L7709)
+changes a shared adapter flag for non-removal responses. Calling just
+that routine in the [test](../tests/peer_dwell.c) reproduced a set flag
+on both a nonzero status and a mismatched GET. This does not mean the
+Surface issued either request, or that the radio actually changed channel.
+
+The experimental [dwell checks](../radio/peer/PeerDwell.h) require a
+separate live peer port and an associated, authorized station. The
+test subset covers 20 MHz on channels 6, 44 and 149, for 1-16 ms. It
+is not regulatory authorization. The external scheduler still needs the
+firmware channel plan, real transition bounds and an idle station. The
+[PCIe command check](../radio/peer/PeerCommand.h) compares the pending
+operation, sent and received buffers, command tags and interface lifetimes.
+The requested duration, channel and band must also agree. A zeroed removal
+can still be acknowledged after the station loses its link. Real hardware
+may not echo all fields; no looser response has been qualified.
+
+Two independent builds matched under ASan/UBSan. The tests covered
+4,608 channel/duration pairs, 48 visits and removals, and 131,705 rejected
+replies with unchanged adapter flag and request data. All 27 MLAN units
+and the C++ host compiled without new diagnostics. No DMA or frame
+transmission was involved.
+
+Of 32,768 scheduler cases, 15,786 could fit a full millisecond plus
+both transition budgets. A late timer or repeated cancellation cannot
+extend the return deadline. It is anchored to the interrupted phase
+or the earlier cancellation, not to the eventual callback. A missed
+return prevents new visits for that scheduler instance. Expiry is not
+evidence of a return. The caller must service the clock even in silence,
+drain pending work before reuse and independently requalify the radio.
+This is not a working AWDL interface or a tested AirDrop transfer.
+
 ### Same-LAN alternative
 
 An optional workaround uses [LocalSend](https://localsend.org/) on both

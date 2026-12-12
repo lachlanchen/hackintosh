@@ -113,6 +113,7 @@ static void address_replies(mlan_private *priv, mlan_private *other)
     REJECT(tx.length, 0);
     REJECT(rx.length, 0);
     REJECT(tx.cmd.command, 0);
+    REJECT(tx.cmd.result, 1);
     REJECT(tx.cmd.seq_num, 1);
     REJECT(rx.cmd.size, 0);
     REJECT(rx.cmd.result, 1);

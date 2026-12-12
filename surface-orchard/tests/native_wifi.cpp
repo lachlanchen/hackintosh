@@ -196,6 +196,7 @@ static void testPeerWindow() {
     assert(clock.begin(p,b,3300,l) && clock.arrived(l.token,6,3400));
     assert(!clock.active(l.token,6,3399) && !clock.active(l.token,6,3401));
 
+    unsigned exercised=0;
     for (unsigned offset=0;offset<PeerWindow::slotUs;++offset) {
         const uint64_t now=b.slotStartUs+offset, start=now+b.maxStartUs;
         for (uint64_t due : {uint64_t(8500),uint64_t(20000)}) {
@@ -211,9 +212,42 @@ static void testPeerWindow() {
             assert(test.arrived(l.token,6,start) && test.active(l.token,6,end-1));
             assert(!test.active(l.token,6,end) && !test.begin(p,b,end,l));
             assert(test.restored(l.token,36,end+b.maxReturnUs));
+            ++exercised;
+            PeerWindow late, early, silent;
+            assert(late.begin(p,b,now,l) && late.arrived(l.token,6,start));
+            assert(!late.tick(l.token+1,UINT64_MAX) && late.tick(l.token,end));
+            assert(late.returning() && !late.missed());
+            late.cancel(l.token,end+1);
+            assert(!late.restored(l.token,36,end+b.maxReturnUs+1) && late.missed());
+            assert(!late.restored(l.token,36,end) && !late.active(l.token,6,end-1));
+            auto future=b;
+            future.slotStartUs=slotEnd;
+            future.homeDueUs=slotEnd+PeerWindow::slotUs;
+            assert(!late.begin(p,future,slotEnd+1,l));
+            assert(early.begin(p,b,now,l) && early.arrived(l.token,6,now));
+            const auto earlyEnd=now+l.durationMs*1000;
+            assert(!early.tick(l.token,earlyEnd+b.maxReturnUs+1) && early.missed());
+            assert(silent.begin(p,b,now,l) && silent.tick(l.token,start) && !silent.returning());
+            assert(silent.tick(l.token,start+1) && silent.returning());
+            assert(!silent.tick(l.token,start+b.maxReturnUs+1) && silent.missed());
         }
     }
-    puts("Peer window: 32768 timing cases, stale events and station preemption passed.");
+    PeerWindow interrupted, backwards;
+    assert(interrupted.begin(p,b,100,l) && interrupted.arrived(l.token,6,200));
+    interrupted.cancel(l.token,201);
+    assert(!interrupted.restored(l.token,6,300) && !interrupted.restored(l.token,36,299));
+    assert(interrupted.restored(l.token,36,201+b.maxReturnUs));
+    assert(backwards.begin(p,b,100,l) && backwards.tick(l.token,120));
+    assert(!backwards.tick(l.token,119) && backwards.missed());
+    PeerWindow edge;
+    b.slotStartUs=UINT64_MAX-PeerWindow::slotUs;
+    b.homeDueUs=UINT64_MAX;
+    b.maxReturnUs=PeerWindow::slotUs-b.maxStartUs-12000;
+    assert(edge.begin(p,b,b.slotStartUs,l) && l.durationMs==12);
+    assert(edge.arrived(l.token,6,b.slotStartUs+b.maxStartUs));
+    assert(edge.tick(l.token,UINT64_MAX) && edge.returning());
+    assert(edge.restored(l.token,36,UINT64_MAX));
+    printf("Peer window: 32768 timing cases, %u bounded leases with late, early and silent events.\n",exercised);
 }
 
 int main() {

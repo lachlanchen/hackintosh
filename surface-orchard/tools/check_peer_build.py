@@ -1,4 +1,4 @@
-"""Compile isolated peer receive, address and transmit tests. Never build or install a kext."""
+"""Check isolated peer data, address and channel paths. Never build or install a kext."""
 import argparse
 from collections import Counter
 from hashlib import sha256
@@ -88,7 +88,7 @@ def check(source, reference, tmp):
             shutil.copyfile(source / path, tmp / path)
     for name, digest in PEER.items():
         copy_checked(reference / HEADERS / name, tmp / name, digest)
-    for patch in ("peer-rx.patch", "peer-tx.patch", "peer-lifetime.patch"):
+    for patch in ("peer-rx.patch", "peer-tx.patch", "peer-lifetime.patch", "peer-dwell.patch"):
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                        cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
 
@@ -143,11 +143,13 @@ def check(source, reference, tmp):
           f" {sum(trial.values())} experimental.", flush=True)
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
-    for direction, units in (("lifetime", ["init"]), ("tx", ["shim", "txrx", "sta_tx"]),
-                             ("rx", ["txrx", "cmdevt"])):
-        test = tmp / f"peer-{direction}"
-        clang([*core, *direct, "-I", tmp / MLAN, "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
-               "-fno-sanitize-recover=all", "-flto", *[tmp / MLAN / f"mlan_{u}.c" for u in units],
+    for direction, units, tree in (("dwell", ["cmdevt"], source), ("dwell", ["cmdevt"], tmp),
+                                   ("lifetime", ["init"], tmp), ("tx", ["shim", "txrx", "sta_tx"], tmp),
+                                   ("rx", ["txrx", "cmdevt"], tmp)):
+        stock = ["-DORCHARD_STOCK_DWELL"] if tree == source else []
+        test = tmp / (f"peer-{direction}-stock" if stock else f"peer-{direction}")
+        clang([*core, *direct, *stock, "-I", tree / MLAN, "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
+               "-fno-sanitize-recover=all", "-flto", *[tree / MLAN / f"mlan_{u}.c" for u in units],
                ROOT / f"tests/peer_{direction}.c", "-o", test])
         subprocess.run([test], cwd=tmp, timeout=15, check=True)
     print("No device access, peer registration, address assignment or AWDL transport.")
