@@ -5,6 +5,8 @@ import plistlib
 import re
 import subprocess
 
+from native_layout import verify_layout
+
 
 def check_symbols(required, report, libraries):
     found = {}
@@ -53,11 +55,14 @@ def verify(bundle):
     required=set(subprocess.check_output(["/usr/bin/xcrun","nm","-ju",binary],text=True).splitlines())
     raw=subprocess.check_output(["/usr/bin/kmutil","libraries","-a","x86_64","-p",bundle],
                                 text=True,stderr=subprocess.STDOUT,timeout=300)
-    return check_symbols(required,raw,info["OSBundleLibraries"])
+    count = check_symbols(required,raw,info["OSBundleLibraries"])
+    local, inherited = verify_layout(binary)
+    print(f"Matched nine class sizes, {local} local and {inherited} inherited virtual slots.")
+    return count
 
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle",type=Path)
     count=verify(parser.parse_args().bundle)
-    print(f"Matched all {count} native Wi-Fi imports. Class layout and hardware not tested.")
+    print(f"Matched all {count} native Wi-Fi imports. No runtime or hardware test.")

@@ -109,8 +109,8 @@ The compiler extracts 190 pure method signatures from the pinned open-source
 [Sequoia headers](https://github.com/laobamac/itlwm/tree/83c423ec5e9791d4f0a5a42cc97e98133642230a).
 Fifteen station methods have explicit handlers; other required slots return
 unsupported. Additional controller methods handle identity, country, power
-and capabilities. These are private interfaces: resolved symbols and matching
-class sizes do not prove ABI compatibility, including vtable order or ownership.
+and capabilities. These are private interfaces. Matching imports, class sizes
+and method slots cannot establish structure contents, lifetime or ownership.
 The normal driver already uses one private thread-call shutdown fence. Do not
 widen the kernel bounds on a newer macOS build.
 
@@ -163,7 +163,28 @@ redistribute firmware, EFI directories, provisioning material or camera data.
 ## Recorded results
 
 The guarded build resolved all 930 imports against this machine's kernel
-collections. The firmware protocol tests and 27 MLAN object checks passed.
+collections. The [layout check](../tools/native_layout.py) also matched the
+nine sizes in the compiled gate to the installed kernel collection's
+[OSMetaClass registrations](https://github.com/apple-oss-distributions/xnu/blob/main/libkern/libkern/c%2B%2B/OSMetaClass.h).
+The three linked virtual tables (controller 463, station 655, port 340)
+matched 1,230 inherited slots by external symbol and 228 local slots by
+encoded method signature. Abstract methods use named concrete Wi-Fi
+implementations at the corresponding slot for comparison. These checks
+read the installed files, not running kernel memory. No Apple code is
+loaded, changed or bundled by the checker. A different kernel collection
+requires review, even if the OS version is similar. On the recorded Mac:
+
+```sh
+python3 tools/verify_native_imports.py "$WIFI"
+ORCHARD_NATIVE_BINARY="$WIFI/Contents/MacOS/MarvellW8897Kext" python3 -m unittest discover -s tests -p test_native_layout.py
+```
+
+In-memory test doubles for a swapped handler, a wrong size and an inherited
+method substitution were rejected. The original driver still passed. This
+does not verify in-kernel dispatch, argument contents, return types, or the
+data structures shared with Skywalk. Keep the manual runtime gate.
+
+The firmware protocol tests and 27 MLAN object checks passed.
 Address and undefined-behavior sanitizers exercised synthetic beacons,
 open/WPA2 selection, invalid input, cancellation, power and timeout paths.
 The USB readback preserved 4,999 prior SB2 files and 12 root shortcuts;

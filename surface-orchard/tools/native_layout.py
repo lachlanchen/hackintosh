@@ -1,0 +1,189 @@
+"""Build-time Wi-Fi ABI comparison for the recorded 24G720 files only."""
+from collections import defaultdict
+from hashlib import sha256
+from pathlib import Path
+import re
+import struct
+
+KERNEL = Path("/System/Library/KernelCollections/BootKernelExtensions.kc")
+KERNEL_HASH = "56cdedb7f188d70f819761121579615340bb1890bc9ce955b41f26a515548ab6"
+CLASSES = ("IO80211Controller", "IO80211InfraProtocol", "IO80211InfraInterface",
+           "IO80211SkywalkInterface", "IOSkywalkInterface", "IOSkywalkNetworkInterface",
+           "IOSkywalkEthernetInterface", "IO80211WorkQueue", "IOEthernetInterface")
+TABLES = (("IO80211Controller", "MarvellW8897Controller", "AppleBCMWLANCore", 463),
+          ("IO80211InfraProtocol", "OrchardInfra", "AppleBCMWLANInfraProtocol", 655),
+          ("IOEthernetInterface", "OrchardPort", None, 340))
+PROVIDERS = {"com.apple.kernel", "com.apple.driver.AppleBCMWLANCoreMac", "com.apple.iokit.IO80211Family",
+             "com.apple.iokit.IONetworkingFamily", "com.apple.iokit.IOSkywalkFamily"}
+
+
+def load_commands(data, header):
+    count, size = struct.unpack_from("<II", data, header + 16)
+    off = header + 32
+    for _ in range(count):
+        cmd, length = struct.unpack_from("<II", data, off)
+        require(8 <= length <= len(data) - off, "Truncated load command")
+        yield cmd, off
+        off += length
+    require(off == header + 32 + size, "Incomplete Mach-O image")
+
+
+def require(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+class Image:
+    """Read only the thin x86_64 files emitted by the trial build and this OS."""
+    def __init__(self, path, kind):
+        data = self.data = path.read_bytes()
+        if kind == 12:
+            require(sha256(data).hexdigest() == KERNEL_HASH, "Unqualified kernel collection")
+        magic, arch, _, filetype = struct.unpack_from("<4I", data)
+        require((magic, arch, filetype) == (0xfeedfacf, 0x1000007, kind), "Wrong Mach-O format")
+        self.segments = []
+        self.commands = {}
+        entries = {}
+        for cmd, off in load_commands(data, 0):
+            if cmd == 0x19:  # LC_SEGMENT_64
+                addr, _, start, span = struct.unpack_from("<4Q", data, off + 24)
+                if span:
+                    self.segments.append((addr, start, span))
+            elif cmd in (2, 11):  # LC_SYMTAB, LC_DYSYMTAB
+                self.commands[cmd] = off
+            elif kind == 12 and cmd == 0x80000035:  # LC_FILESET_ENTRY
+                header, name = struct.unpack_from("<QI", data, off + 16)
+                key = data[off + name:data.index(b"\0", off + name)].decode("ascii")
+                if key in PROVIDERS:
+                    entries[key] = header
+        require(self.segments and (kind != 12 or entries.keys() == PROVIDERS), "Incomplete Mach-O image")
+        self.base = min(seg[0] for seg in self.segments)
+        self.symbols = {}
+        self.names = defaultdict(set)
+        # Xcode 16 nm does not enumerate nested filesets. Only read the five
+        # provider tables from the pinned collection and our driver symbols.
+        for header in entries.values() if kind == 12 else (0,):
+            symtab = dict(load_commands(data, header))[2]
+            table, count, strings, size = struct.unpack_from("<4I", data, symtab + 8)
+            require(table + 16 * count <= len(data) and strings + size <= len(data), "Bad symbol table")
+            for index, flags, addr in struct.iter_unpack("<IB3xQ", data[table:table + 16 * count]):
+                if (flags & 0xee) != 0x0e or not index:  # Non-debug N_SECT definitions only
+                    continue
+                start = strings + index
+                symbol = data[start:data.index(b"\0", start, strings + size)].decode("ascii")
+                self.symbols[symbol] = addr
+                self.names[addr].add(symbol)
+
+    def read(self, address, length):
+        for base, start, span in self.segments:
+            if base <= address and address + length <= base + span:
+                off = start + address - base
+                require(off + length <= len(self.data), "Invalid segment")
+                return self.data[off:off + length]
+        raise ValueError("Missing Mach-O data")
+
+    def bindings(self):
+        # Only external, unsigned, 64-bit pointer relocations of our own kext.
+        table, count, strings, size = struct.unpack_from("<4I", self.data, self.commands[2] + 8)
+        rel, total = struct.unpack_from("<II", self.data, self.commands[11] + 64)
+        require(rel + total * 8 <= len(self.data) and strings + size <= len(self.data), "Bad link tables")
+        result = {}
+        for address, info in struct.iter_unpack("<II", self.data[rel:rel + total * 8]):
+            if info >> 24 != 0x0e:
+                continue
+            index = info & 0xffffff
+            require(index < count and address not in result, "Unexpected external relocation")
+            offset, = struct.unpack_from("<I", self.data, table + index * 16)
+            start = strings + offset
+            end = self.data.find(b"\0", start, strings + size)
+            require(end > start, "Missing external name")
+            result[address] = self.data[start:end].decode("ascii")
+        return result
+
+    def table(self, name, count, exact=True):
+        key = str(len(name)) + name
+        start = self.symbols["__ZTV" + key]
+        if exact:
+            end = self.symbols["__ZTVN" + key + "9MetaClassE"]
+            require(end - start == (count + 3) * 8 and self.read(end - 8, 8) == bytes(8),
+                    f"Unexpected {name} table length")
+        require(self.read(start, 16) == bytes(16), "Unexpected C++ table prefix")
+        return start + 16, struct.unpack(f"<{count}Q", self.read(start + 16, count * 8))
+
+    def family_names(self, entry):
+        # dyld_chained_ptr_64_kernel_cache_rebase, unauthenticated, cache level 0.
+        require(entry and not entry & 0x8007ffffc0000000, "Unexpected kernel pointer format")
+        names = self.names.get(self.base + (entry & 0x3fffffff))
+        require(names, "Missing Wi-Fi family method name")
+        return names
+
+
+def check_sizes(kernel, driver):
+    base = driver.symbols["__ZZN12_GLOBAL__N_114differentClassEvE7classes"]
+    for i, name in enumerate(CLASSES):
+        pointer, expected = struct.unpack("<QI4x", driver.read(base + 16 * i, 16))
+        # This build's registration constructor passes (name, superclass, sizeof(T))
+        # to OSMetaClass. Check both the referenced class name and call destination.
+        entry = kernel.symbols[f"__ZN{len(name)}{name}9MetaClassC1Ev"]
+        code = kernel.read(entry, 33)
+        literal = entry + 16 + struct.unpack_from("<i", code, 12)[0]
+        actual, delta = struct.unpack_from("<Ixi", code, 24)
+        text = name.encode("ascii") + b"\0"
+        require(code[23] == 0xb9 and code[28] == 0xe8 and
+                entry + 33 + delta == kernel.symbols["__ZN11OSMetaClassC2EPKcPKS_j"] and
+                kernel.read(literal, len(text)) == driver.read(pointer, len(text)) == text and
+                actual == expected, "Class size or registration mismatch: " + name)
+
+
+def signature(symbol):
+    # Compare the encoded method, qualifiers and argument types, ignoring
+    # only the declaring class. IOService::probe uses its own type as S_.
+    if symbol == "__ZN9IOService5probeEPS_Pi":
+        return "5probeEP9IOServicePi"
+    match = re.match(r"__ZN(K?)([0-9]+)", symbol)
+    if not match:
+        return None
+    return match[1] + symbol[match.end() + int(match[2]):]
+
+
+def match_slot(base, concrete, overrides, imported):
+    if imported is not None:
+        return not overrides and imported in base and imported != "___cxa_pure_virtual"
+    if "___cxa_pure_virtual" in base:
+        base = concrete
+    return bool(({signature(s) for s in base} & {signature(s) for s in overrides}) - {None, ""})
+
+
+def check_methods(kernel, driver):
+    external = driver.bindings()
+    local = inherited = 0
+    for family, subclass, fallback, count in TABLES:
+        _, original = kernel.table(family, count)
+        start, built = driver.table(subclass, count)
+        reference = kernel.table(fallback, count, exact=False)[1] if fallback else ()
+        for index, value in enumerate(built):
+            base = kernel.family_names(original[index])
+            concrete = set()
+            if "___cxa_pure_virtual" in base and fallback:
+                concrete = kernel.family_names(reference[index])
+                # The concrete station leaves setMacAddress to its Skywalk implementation.
+                if family == "IO80211InfraProtocol" and index == 415:
+                    skywalk = kernel.table("AppleBCMWLANSkywalkInterface", count, exact=False)[1]
+                    concrete = kernel.family_names(skywalk[index])
+            link = external.get(start + index * 8)
+            own = {s for s in driver.names.get(value, ()) if re.match(rf"__ZNK?{len(subclass)}{subclass}", s)}
+            require(bool(value) == (link is None) and match_slot(base, concrete, own, link),
+                    f"Unverified {subclass} virtual method {index}")
+            local += int(bool(value))
+            inherited += int(not value)
+    return local, inherited
+
+
+def verify_layout(binary):
+    try:
+        kernel = Image(KERNEL, 12)
+        driver = Image(binary, 11)
+        check_sizes(kernel, driver)
+        return check_methods(kernel, driver)
+    except (KeyError, struct.error) as exc:
+        raise ValueError("Incomplete native layout records") from exc

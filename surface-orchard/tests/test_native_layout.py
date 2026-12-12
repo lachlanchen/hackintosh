@@ -1,0 +1,60 @@
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import native_layout as layout
+
+
+class LayoutTests(unittest.TestCase):
+    def test_pure_slots_require_the_concrete_method_and_parameter_types(self):
+        pure = {"___cxa_pure_virtual"}
+        real = {"__ZN25AppleBCMWLANInfraProtocol10getCHANNELEP23apple80211_channel_data"}
+        ours = "__ZN12OrchardInfra10getCHANNELEP23apple80211_channel_data"
+        self.assertTrue(layout.match_slot(pure, real, {ours}, None))
+        for bad in (ours.replace("CHANNEL", "POWERSAVE"), ours.replace("EP23", "ER23"),
+                    ours.replace("__ZN", "__ZNK"), "unknown"):
+            self.assertFalse(layout.match_slot(pure, real, {bad}, None))
+        self.assertFalse(layout.match_slot(pure, set(), {ours}, None))
+        self.assertFalse(layout.match_slot(pure, real, set(), "___cxa_pure_virtual"))
+
+    def test_inherited_slots_require_exact_links(self):
+        method = "__ZN9IOService5probeEPS_Pi"
+        override = "__ZN22MarvellW8897Controller5probeEP9IOServicePi"
+        self.assertTrue(layout.match_slot({method}, set(), {override}, None))
+        self.assertTrue(layout.match_slot({method}, set(), set(), method))
+        self.assertFalse(layout.match_slot({method}, set(), set(), override))
+        self.assertFalse(layout.match_slot({method}, set(), {override}, method))
+        self.assertFalse(layout.match_slot({"unknown"}, set(), {"other"}, None))
+
+    @unittest.skipUnless(os.getenv("ORCHARD_NATIVE_BINARY"), "needs local 24G720 and compiled Marvell executable")
+    def test_exact_files_and_bad_in_memory_readbacks(self):
+        kernel = layout.Image(layout.KERNEL, 12)
+        driver = layout.Image(Path(os.environ["ORCHARD_NATIVE_BINARY"]), 11)
+        table, read = driver.table, driver.read
+        base = driver.symbols["__ZZN12_GLOBAL__N_114differentClassEvE7classes"]
+
+        def swapped(name, count, exact=True):
+            start, slots = table(name, count, exact)
+            if name == "OrchardInfra":
+                slots = list(slots)
+                slots[465], slots[466] = slots[466], slots[465]
+            return start, slots
+
+        def wrong_size(where, size):
+            value = read(where, size)
+            return value[:8] + bytes(8) if where == base and size == 16 else value
+
+        with patch.object(driver, "table", side_effect=swapped), self.assertRaisesRegex(ValueError, "method 465"):
+            layout.check_methods(kernel, driver)
+        with patch.object(driver, "read", side_effect=wrong_size), self.assertRaisesRegex(ValueError, "IO80211Controller"):
+            layout.check_sizes(kernel, driver)
+        links = driver.bindings()
+        location = driver.symbols["__ZTV11OrchardPort"] + 32
+        links[location] = links[location + 8]
+        with patch.object(driver, "bindings", return_value=links), self.assertRaisesRegex(ValueError, "OrchardPort virtual method 2"):
+            layout.check_methods(kernel, driver)
+        layout.check_sizes(kernel, driver)
+        self.assertEqual(layout.check_methods(kernel, driver), (228, 1230))
