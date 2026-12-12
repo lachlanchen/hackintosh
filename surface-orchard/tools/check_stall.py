@@ -1,6 +1,36 @@
-"""Summarize bounded Intel powermetrics samples without writing a log or changing power settings."""
+"""Check system file headroom and Intel power limits without logging or changing settings."""
+import errno
 import re
 import subprocess
+
+
+def file_pressure():
+    # Read aggregate counters only. Listing every open path can be costly
+    # during a stall and would expose unrelated user activity.
+    try:
+        result = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.num_files", "kern.maxfiles",
+                                 "kern.maxfilesperproc"], capture_output=True, timeout=5)
+    except OSError as exc:
+        if exc.errno != errno.ENFILE:
+            raise
+        print("System file table full (ENFILE). Cannot start the counter reader.")
+        return 2
+    fields = result.stdout.splitlines()
+    if result.returncode or len(fields) != 3 or any(not n.isdigit() or len(n) > 10 for n in fields):
+        raise ValueError("Incomplete file counters; no conclusion")
+    used, maximum, per_process = map(int, fields)
+    if not 0 < min(used, maximum, per_process) or max(used, maximum, per_process) > 0x7fffffff:
+        raise ValueError("Invalid file counters; no conclusion")
+    available = max(0, maximum - used)
+    print(f"System files: {used} of {maximum}; {available} slots available. Per-process ceiling: {per_process}.")
+    if used >= maximum:
+        print("System file limit reached. New opens can fail even in apps below their own limits.")
+        return 2
+    if used * 10 >= maximum * 9 or available < 256:
+        print("Low system file headroom. Pause large builds and check for a custom startup limit.")
+        return 2
+    print("No system file pressure in this sample. This does not rule out an earlier peak.")
+    return 0
 
 
 def summarize(output):

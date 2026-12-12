@@ -20,6 +20,7 @@ def main(argv=None):
     for action in checks:
         commands.add_parser(action, help=f"read-only {action} checks")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
+    commands.add_parser("pressure", help="check system file headroom without admin access")
     commands.add_parser("install-menu", help="build, test and stage an existing Orchard menu for next login")
     station = commands.add_parser("verify-station", help="verify a locally built native Wi-Fi trial without loading it")
     station.add_argument("bundle", type=Path)
@@ -44,6 +45,9 @@ def main(argv=None):
     if args.action == "audio":
         audio_status.observe()
         return 0
+    if args.action == "pressure":
+        from check_stall import file_pressure
+        return file_pressure()
     if args.action == "install-menu":
         update_menu.build_and_stage()
         return 0

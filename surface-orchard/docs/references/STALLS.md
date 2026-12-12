@@ -60,7 +60,40 @@ existing files under [iCloud Desktop and Documents](https://support.apple.com/en
 can affect other devices. No sync process was restarted, no project was
 moved and no cloud setting was changed.
 
-## Read-only check
+## System file pressure
+
+Run `./orchard pressure` as the desktop user. It reads three kernel counters;
+it does not enumerate documents, processes or network connections. Exit 2
+means at least 90% used, fewer than 256 free slots, or system-wide ENFILE.
+Those are warning thresholds, not evidence of a leak. Exit 1 means no
+reliable sample; 0 means adequate headroom at that instant.
+
+**2026-12-13 local time, 24G720.** A local file read failed with **ENFILE**.
+Two immediate samples showed 10,216 then 10,233 in use out of 10,240 total.
+A pre-existing 2019 `limit.maxfiles` startup job ran once successfully with
+both arguments set to 10,240. Hours later, usage had already fallen to
+about 7,600 before intervention. No single app was established as the cause.
+This is separate from the thermal observations above and the
+[native Wi-Fi startup panic](../NATIVE-WIFI.md#startup-panic).
+
+Apple's corresponding XNU source checks the
+[system limit before allocating a descriptor](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/kern_descrip.c#L1266-L1276).
+The 64-bit [initial value](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/conf/param.c#L102-L106)
+is three times [OPEN_MAX](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/sys/syslimits.h#L101).
+These source values are **not** a recommendation to lower another Mac's limits.
+
+On this host only, `sudo sysctl -w kern.maxfiles=30720` changed the
+system-wide ceiling **for this boot**. Readback: 30,720 system-wide,
+10,240 per process, launchd limits unchanged. An open/close check with
+256 temporary handles passed. A separate four-second CPU sample measured
+52-53 C with no THERMAL or PROCHOT flag. Neither proves future peaks are gone.
+The installer never changes these settings. No login job was added, removed,
+or edited. An ordinary restart reapplies the existing startup policy. For
+an immediate rollback on this machine only, first verify usage is well
+below 10,240 and the current limit is still the trial value, then use
+`sudo sysctl -w kern.maxfiles=10240`. Recheck with `./orchard pressure`.
+
+## Read-only thermal check
 
 During a stall, run from the checkout as the logged-in user:
 
