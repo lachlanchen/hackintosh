@@ -40,6 +40,7 @@ From the Surface Orchard directory on Intel macOS, with Python 3.10+:
 ```sh
 python3 tools/surface_orchard.py            # read-only: camera, radio, touch, GPU and AWDL
 python3 tools/surface_orchard.py --check-startup  # daily driver and login checks, no EFI mount
+python3 tools/surface_orchard.py --check-restart "$KINGSTON" "$INSTALLED_UBUNTU"  # read only, never restarts
 python3 tools/surface_orchard.py --check-gpu  # read-only mapper evidence, 77 expected on normal boots
 python3 tools/surface_orchard.py --check-framing /Volumes/Windows  # optional, matching mounted Windows installation
 python3 tools/surface_orchard.py --check-stall 5  # five short frequency/limit samples (admin)

@@ -81,6 +81,8 @@ def main():
     actions=p.add_mutually_exclusive_group()
     actions.add_argument("--test",action="store_true",help="run camera fixtures without loading a driver")
     actions.add_argument("--check-startup", action="store_true", help="audit normal startup without mounting EFI or testing devices")
+    actions.add_argument("--check-restart", type=Path, nargs=2, metavar=("KINGSTON", "INSTALLED_UBUNTU"),
+                         help="inspect remote access and camera trial boot evidence; never restart")
     actions.add_argument("--check-gpu", action="store_true", help="inspect the GP106 memory trial without powering or probing the GPU")
     actions.add_argument("--check-framing", type=Path, metavar="WINDOWS_VOLUME",
                          help="compare the camera windows to recorded Windows pipeline dimensions")
@@ -127,6 +129,9 @@ def main():
     if args.check_startup:
         from check_startup import audit
         return audit(data, version, active)
+    if args.check_restart:
+        from check_restart import audit
+        return audit(data, version, active, *args.check_restart)
     if args.preview:
         from normal_front import EXT, verify, verify_release
         if data["front_camera_trial"].get("front_scene")!=SCENE_ATTACHED:

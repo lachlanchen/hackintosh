@@ -1,0 +1,129 @@
+"""Read-only evidence for the attended Kingston camera boot, not a restart command."""
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+
+from normal_camera_warmup import verify_stream_release
+from orchard_postboot import SCENE_ATTACHED
+from stage_calibration import compare, inspect
+from stage_front_id import CAMERA, SCENE
+from usb_gpu_visibility import inventory
+from verify_recovery import digest
+
+
+# Only describe the menu whose actual default and timeout we inspected.
+BOOT_FILES = {
+    "EFI/boot/bootx64.efi": "6fe6e1bcbe6cf6baec8e056d40361ca1aa715cc04ddcc2855351de060b84350b",
+    "EFI/boot/grubx64.efi": "1f24ea5de841e14577a729b6dc29a6763ebffaee4f3df1d34c5408bff6e985e8",
+    "boot/grub/grub.cfg": "779e1859a274a4d6a7ed7cd6a55db371a361076b6f33afb341b8ae3ba137ad0c",
+}
+UU_DIR = "/Applications/UURemote.app/Contents/MacOS/"
+PACKED = "packed video and rear bars trial"
+
+
+def check_picker(config):
+    boot = config.get("Misc", {}).get("Boot", {})
+    quirks = config.get("UEFI", {}).get("Quirks", {})
+    if (boot.get("ShowPicker") is not True or type(boot.get("Timeout")) is not int
+            or boot["Timeout"] != 5 or quirks.get("RequestBootVarRouting") is not True):
+        raise ValueError("Unrecognized camera picker, timeout or firmware routing")
+
+
+def verify_media(usb, installed):
+    verify_stream_release()
+    base, staged = inventory(SCENE.profile), inventory(CAMERA.profile)
+    compare(base, staged)
+    inspect(usb, installed, base, staged, ready=True)
+    for file, pin in BOOT_FILES.items():
+        if (usb/file).is_symlink() or digest(usb/file) != pin:
+            raise ValueError("Different USB loader or GRUB menu; do not assume a default")
+    check_picker(plistlib.loads((usb/"SB2"/CAMERA.slug/"config.plist").read_bytes()))
+
+
+def running(text, path):
+    # Ignore nested launchctl sections, which also contain a state and a path.
+    return (re.findall(r"^\tstate = (.*)$", text, re.MULTILINE) == ["running"] and
+            re.findall(r"^\tprogram = (.*)$", text, re.MULTILINE) == [path])
+
+
+def remote_agent(plist):
+    sessions = plist.get("LimitLoadToSessionType")
+    return (plist.get("Label") == "com.netease.uuremote.agent" and
+            plist.get("ProgramArguments") == [UU_DIR+"UURemoteService", "-agent"] and
+            "Program" not in plist and not plist.get("Disabled") and
+            plist.get("RunAtLoad") is True and isinstance(sessions, list) and
+            "LoginWindow" in sessions and "Aqua" in sessions)
+
+
+def query(*command):
+    return subprocess.check_output(command, text=True, stderr=subprocess.DEVNULL, timeout=8)
+
+
+def uu_present():
+    config = Path("/Library/LaunchAgents/com.netease.uuremote.agent.plist")
+    return (remote_agent(plistlib.loads(config.read_bytes())) and
+            running(query("/bin/launchctl", "print", "system/com.netease.uuremote.daemon"),
+                    UU_DIR+"UURemoteDaemon") and
+            running(query("/bin/launchctl", "print", f"gui/{os.getuid()}/com.netease.uuremote.agent"),
+                    UU_DIR+"UURemoteService"))
+
+
+def route_present():
+    text = query("/sbin/route", "-n", "get", "default")
+    return bool(re.search(r"^\s*interface:\s+en1$", text, re.MULTILINE) and
+                re.search(r"^\s*status: active$", query("/sbin/ifconfig", "en1"), re.MULTILINE))
+
+
+def application_count():
+    # Ask Workspace, not the apps. Never query titles, documents or UI contents.
+    result = query("/usr/bin/osascript", "-l", "JavaScript", "-e", """
+        ObjC.import("AppKit");
+        const keep = ["com.apple.Terminal", "com.apple.finder", "com.netease.uuremote"];
+        $.NSWorkspace.sharedWorkspace.runningApplications.js.filter(app =>
+            app.activationPolicy === 0 && !keep.includes(ObjC.unwrap(app.bundleIdentifier))
+        ).length
+    """).strip()
+    if not re.fullmatch(r"[0-9]+", result):
+        raise ValueError("Could not count foreground applications")
+    return int(result)
+
+
+def camera_state(data, viewer, extension):
+    camera = data.get("front_camera_trial") or {}
+    build = camera.get("scene_build")
+    if (data.get("legacy_camera_kext_loaded") is not False or viewer != "4" or extension != "4"
+            or camera.get("front_scene") != SCENE_ATTACHED
+            or build not in (PACKED, "continuous video trial", "unbinned video trial")
+            or camera.get("front_field") not in ("wide", "full", "standard")
+            or camera.get("rear_id") != "idle"
+            or camera.get("driver_status") not in ("idle", "stream stopped")
+            or (build == PACKED and camera.get("rear_pattern") not in ("idle", "OV8865 bars verified"))):
+        raise ValueError("Camera is busy, faulted or unverified. Check status before any restart.")
+    return build
+
+
+def audit(data, viewer, extension, usb, installed):
+    if os.getuid() == 0 or data.get("macos_build") != "24G720":
+        raise ValueError("Run from the recorded 24G720 desktop, without sudo")
+    print("Remote camera restart check: observation only. No restart or automatic login.")
+    for label, probe in (("UU services running and LoginWindow agent configured", uu_present),
+                         ("Recorded en1 default route and active link", route_present),
+                         ("AC connected", lambda: data.get("ac_power") is True)):
+        try:
+            ok = probe()
+        except (OSError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError):
+            ok = False
+        print(("  Present: " if ok else "  Not confirmed: ") + label)
+    print("  Other regular apps (excluding UU, Terminal, Finder):", application_count())
+    print("These observations cannot verify saved work or predict remote reconnection.")
+    if camera_state(data, viewer, extension) == PACKED:
+        print("The packed camera driver is already active. No restart for this driver.")
+        return 0
+    verify_media(usb.resolve(strict=True), installed.resolve(strict=True))
+    print("Verified camera.cfg and rescue. The running system does not confirm the target driver.")
+    print("Kingston GRUB defaults to Ubuntu after 30 s; the 5 s OpenCore picker comes later.")
+    print("Firmware order unknown. Keep UU online. No unattended restart.")
+    print("When physically present: Kingston GRUB > c > configfile /camera.cfg")
+    return 77

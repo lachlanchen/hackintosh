@@ -32,6 +32,52 @@ Keychain passwords, mount a disk, request firmware, enable a sensor or test
 audio. After a normal boot, separately check a moving picture and clean
 Stop, touchscreen input, actual Marvell traffic and Bluetooth playback.
 
+## Remote restart check
+
+For the [combined camera trial](CAMERA.md#combined-camera-trial) on the
+recorded Surface, run as the desktop user. Supply the actual distinct mount
+paths, not two guesses based on the word Ubuntu. The removable Kingston is
+FAT; the installed Ubuntu volume is on the internal SSD.
+
+```sh
+python3 tools/surface_orchard.py --check-restart "$KINGSTON" "$INSTALLED_UBUNTU"
+```
+
+- **0:** the packed camera build is already attached with matching viewer
+  and extension, and the sensor is idle. This says nothing about the disk
+  that launched it or actual image quality.
+- **77:** the Kingston camera profile, original Ubuntu menu and recovery
+  files match. The running driver is different. This is **not** a restart
+  authorization or a failed install. Leave the desktop connected while away.
+- **1:** incomplete evidence, unsupported setup, busy camera or fault.
+  Investigate before proceeding. Do not force logout or retry a failed stop.
+
+UU process status, its LoginWindow agent, the normal en1 link, AC and a
+count of other regular apps are observations only. They never certify that
+documents are saved or remote access will survive a restart. Close apps
+normally before a supervised restart, resolve any save prompts locally
+and keep Terminal and UU until the end. The check neither quits apps nor
+changes EFI, NVRAM, login, passwords or sleep policy. No account password,
+document name, network address or session ID is needed in the repository.
+
+On 2026-12-12 this check returned **77**. The installed OS was on the
+internal SSD. That does not select the USB loader. The recorded Kingston
+GRUB menu selects Ubuntu after 30 seconds. Its `camera.cfg` is a GRUB script
+that starts a separate OpenCore image; the **five-second** picker comes
+after this step. The profiles request
+[boot variable routing](https://github.com/acidanthera/OpenCorePkg/blob/1.0.6/Docs/Configuration.tex#L8410-L8430).
+OpenCore also [rejects an already active bootstrap](https://github.com/acidanthera/OpenCorePkg/blob/1.0.6/Application/OpenCore/OpenCore.c#L280-L291).
+Neither a macOS APFS selection nor nesting OpenCore is proof of firmware
+selection. See the [earlier restart result](CAMERA.md#ordinary-restart-and-live-source-discovery-2026-12-04).
+
+With someone at the Surface, use the [Surface USB boot procedure](https://support.microsoft.com/en-us/surface/drivers-firmware/boot-surface-from-a-usb-device).
+At Kingston GRUB press `c`, enter `configfile /camera.cfg`, then start macOS.
+Verify the reported driver after login. A login-window remote agent cannot
+operate GRUB. [Automatic login](https://support.apple.com/en-us/guide/mac-help/mchlp1158/mac)
+would not solve that and would expose the desktop to someone with physical
+access. The installed login observer reads driver state; it does not log in
+or resume an interactive coding session.
+
 ## GPU trial versus normal boot
 
 The passive GPU trial intentionally omits the Marvell kext. Orchard's
