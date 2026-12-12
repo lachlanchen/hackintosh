@@ -43,11 +43,10 @@ def gpu_state(nodes):
     return state
 
 
-def aperture_state(roots, bdf):
-    out = {"state":"not attached", "silicon_verified":False}
+def aperture_devices(roots, bdf):
     if bdf != b"0000:02:00.0":
-        return out
-    children = []
+        return []
+    devices = []
     todo = list(roots)
     while todo:
         node = todo.pop()
@@ -57,7 +56,17 @@ def aperture_state(roots, bdf):
                 and node.get("orchard,gp106-aperture-trial") == b"\1" and
                 all(node.get(k) == v.to_bytes(4,"little") for k,v in (
                     ("vendor-id",0x10de), ("device-id",0x1c20), ("subsystem-vendor-id",0x1414), ("subsystem-id",0x24)))):
-            children.extend(c for c in below if c.get("IOObjectClass") == "OrchardGP106Aperture")
+            devices.append(node)
+    return devices
+
+
+def aperture_state(roots, bdf):
+    out = {"state":"not attached", "silicon_verified":False}
+    devices = aperture_devices(roots, bdf)
+    if len(devices) > 1:
+        return out | {"state":"ambiguous attachment"}
+    children = [c for dev in devices for c in dev.get("IORegistryEntryChildren", [])
+                if c.get("IOObjectClass") == "OrchardGP106Aperture"]
     if len(children) != 1:
         return out if not children else out | {"state":"ambiguous attachment"}
     node, = children
@@ -168,7 +177,7 @@ def scene_build(nodes, loaded):
 
 
 def report(only_trial=False):
-    from cuda_pascal import surface_endpoint
+    from cuda_pascal import surface_endpoint, surface_ports
     loaded = run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
     radio = re.search(r"\bbrainworks\.driver\.MarvellW8897\s+\([^)]*\)\s+([0-9A-Fa-f-]{36})", loaded)
     uuid = radio[1].upper() if radio else ""
@@ -195,7 +204,7 @@ def report(only_trial=False):
         "macos_build": run("/usr/bin/sw_vers", "-buildVersion").decode().strip(),
         "intel_accelerator_attached": bool(registry("-c", "IntelAccelerator", 1)),
         "gtx_pci": bdf.decode() if bdf else note, "gpu_identity": gpu_state(identity),
-        "gpu_aperture":aperture_state(roots,bdf),
+        "gpu_aperture":aperture_state(surface_ports(roots),bdf),
         "front_camera_trial":camera,
         "legacy_camera_kext_loaded":bool(re.search(r"\bart\.lazying\.driver\.OrchardCamera\s+\(",loaded)),
         "marvell_build": {NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial"}.get(uuid,"absent or unknown"),

@@ -494,6 +494,34 @@ root address or read a step until this check succeeds. It clears and frees
 the reference on success or discard. Host corruption fixtures do not
 establish that the hardware can map, execute or train.
 
+### Read-only memory trial audit
+
+Run as a regular user. Build the optional reader once so the audit can query
+the live ACPI property without exporting an AML file. Without the reader it
+reports firmware as unknown and still inspects the registry.
+
+```sh
+mkdir -p build
+xcrun clang -fobjc-arc -framework Foundation -framework IOKit tools/read_acpi.m -o build/gpu-read-dmar
+python3 tools/surface_orchard.py --check-gpu
+```
+
+On the 24G720 camera boot this matched the original two remapping units and
+the Intel display reservation, but found `dart=0`, no IOMapper and no
+enumerated GTX below RP05. **Exit 77 is expected on daily boots**. The audit
+does not print boot arguments or table bytes, read PCI registers, call any
+power method, load a driver, change firmware or submit work. An unknown or
+different [DMAR layout](https://github.com/torvalds/linux/blob/v6.12/include/acpi/actbl1.h#L738-L818)
+is not a reason to edit it. In particular, do not change
+[OpenCore mapper options](https://github.com/acidanthera/OpenCorePkg/blob/1.0.6/Docs/Configuration.tex#L2498-L2525)
+on a working machine to make this check pass.
+
+Exit 0 requires the recorded firmware layout, no `dart=0`, an IOMapper,
+the expected RP05 endpoint and subsystem, the tested BOOT0 and restored PCI
+decode, and exactly one successful memory trial with integer status zero
+beneath that device's aperture driver. Even that is evidence of a mapping
+exercise only. It is neither a CUDA check nor permission to enable bus mastering.
+
 ## Legacy driver check on 24G720
 
 Static inspection of NVIDIA's [387.10.10.10.40.140 web driver](https://www.nvidia.com/en-us/drivers/details/167084/)

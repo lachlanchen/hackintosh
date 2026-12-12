@@ -12,11 +12,15 @@ import sys
 from pascal_step_image import CUBIN_HASH, extract
 
 
-def surface_endpoint(roots):
-    ports = [r for r in roots if r.get("IOObjectClass") == "IOPCIDevice"
+def surface_ports(roots):
+    return [r for r in roots if r.get("IOObjectClass") == "IOPCIDevice"
              and r.get("IORegistryEntryName") == "RP05"
              and r.get("vendor-id") == (0x8086).to_bytes(4, "little")
              and re.fullmatch(r"0:28:4(?:\(\d+:\d+\))?", r.get("pcidebug") or "")]
+
+
+def surface_endpoint(roots):
+    ports = surface_ports(roots)
     if len(ports) != 1:
         return None, "cannot identify the Surface base PCI bridge; GPU presence unknown"
     nodes = list(ports[0].get("IORegistryEntryChildren", []))
