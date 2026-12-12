@@ -88,7 +88,11 @@ class OrchardFrontVideo : public IOService {
 #endif
 #ifdef ORCHARD_VIDEO_LIVE
     LiveDevice live;
+#ifdef ORCHARD_NATIVE_FIELD
+    orchard::Field field=orchard::Field::wide;
+#else
     orchard::Field field=orchard::Field::full;
+#endif
     IOUserClient *streamOwner=nullptr;
     IOWorkLoop *loop=nullptr;
     IOTimerEventSource *timer=nullptr;
@@ -188,7 +192,12 @@ public:
             !setProperty("FrontCaptureStatus","idle")) return false;
 #endif
 #ifdef ORCHARD_VIDEO_LIVE
+#ifdef ORCHARD_NATIVE_FIELD
+        if (!setProperty("FrontContinuousRate",OCFrontLiveRate,32) ||
+            !setProperty("FrontNativeField",kOSBooleanTrue) || !setProperty("FrontField","wide"))
+#else
         if (!setProperty("FrontContinuousRate",OCFrontLiveRate,32) || !setProperty("FrontField","full"))
+#endif
             return false;
         loop=IOWorkLoop::workLoop();
         timer=IOTimerEventSource::timerEventSource(this,expire);

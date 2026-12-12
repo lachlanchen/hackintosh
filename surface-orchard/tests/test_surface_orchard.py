@@ -57,3 +57,12 @@ class DiagnosticsTests(unittest.TestCase):
             app.describe({"front_camera_trial":trial},"3",False,"3")
         self.assertIn("Zero RAW data",text.getvalue())
         self.assertNotIn("8 fps",text.getvalue())
+
+    def test_native_window_is_not_reported_as_preview_size(self):
+        data={"front_camera_trial":{"front_scene":app.SCENE_ATTACHED,"scene_build":"unbinned video trial",
+                                   "front_field":"wide"}}
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            app.describe(data,"4",False,"4")
+        self.assertIn("1280 x 960",text.getvalue())
+        self.assertIn("preview: 640 x 480",text.getvalue())
+        self.assertNotIn("Binned mode failed",text.getvalue())

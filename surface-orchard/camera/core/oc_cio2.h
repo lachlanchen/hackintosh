@@ -12,6 +12,9 @@
 #define OC_CIO2_SLOTS     32u  /* CIO2_MAX_BUFFERS: FBPT ring length */
 #define OC_CIO2_MAX_LOPS  8u
 #define OC_CIO2_MAX_BUFS  8u
+#ifdef ORCHARD_NATIVE_FIELD
+enum { OCFullParts=4, OCPartPages=390, OCPartBytes=OCPartPages*4096 };
+#endif
 
 typedef struct oc_cio2_frame {
     unsigned slot;
@@ -33,6 +36,13 @@ typedef struct oc_cio2 {
     unsigned nbuf;
     oc_dma fbpt, dummy_page, dummy_lop;
     oc_dma buf[OC_CIO2_MAX_BUFS];
+#ifdef ORCHARD_NATIVE_FIELD
+    // For the 2560x1920 mode buf holds rows 0..479 only; the other
+    // three 480-row parts have separate maps, all inside the 2 MiB limit.
+    oc_dma tail[OC_CIO2_MAX_BUFS][OCFullParts-1];
+    bool segmented;
+    const char *live_error;
+#endif
     oc_dma lop[OC_CIO2_MAX_BUFS][OC_CIO2_MAX_LOPS];
     unsigned next_slot;
     bool running;

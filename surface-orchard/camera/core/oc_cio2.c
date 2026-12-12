@@ -218,6 +218,14 @@ int oc_cio2_setup(oc_cio2 *c, oc_dev *d, unsigned port, unsigned lanes, long lon
     c->pages = (unsigned)((c->frame_bytes + 4095) / 4096);
     c->lops = (c->pages + 1 + LOP_ENTRIES - 1) / LOP_ENTRIES;
     c->nbuf = nbuf < 2 ? 2 : (nbuf > OC_CIO2_MAX_BUFS ? OC_CIO2_MAX_BUFS : nbuf);
+#ifdef ORCHARD_NATIVE_FIELD
+    if (c->frame_bytes>2*1024*1024) {
+        if (port!=1 || lanes!=2 || width!=2560 || height!=1920 || nbuf!=8 ||
+            c->frame_bytes!=OCFullParts*OCPartBytes || c->pages!=OCFullParts*OCPartPages ||
+            c->lops!=2) return -1;
+        c->segmented=true;
+    }
+#endif
     if (port >= NUM_PORTS || lanes < 1 || lanes > 4 || c->lops > OC_CIO2_MAX_LOPS) {
         fprintf(stderr, "cio2: bad geometry\n");
         return -1;
@@ -229,6 +237,15 @@ int oc_cio2_setup(oc_cio2 *c, oc_dev *d, unsigned port, unsigned lanes, long lon
     for (unsigned i = 0; i < LOP_ENTRIES; i++)
         dl[i] = pfn(c->dummy_page.pa[0]);
     for (unsigned b = 0; b < c->nbuf; b++) {
+#ifdef ORCHARD_NATIVE_FIELD
+        if (c->segmented) {
+            for (unsigned part=0;part<OCFullParts;++part) {
+                oc_dma *mem=part ? &c->tail[b][part-1] : &c->buf[b];
+                if (oc_dma_alloc(d,OCPartBytes,mem) || !mem->valid || mem->pages!=OCPartPages)
+                    goto fail;
+            }
+        } else
+#endif
         if (oc_dma_alloc(d, c->frame_bytes, &c->buf[b]))
             goto fail;
         for (unsigned l = 0; l < c->lops; l++) {
@@ -237,6 +254,14 @@ int oc_cio2_setup(oc_cio2 *c, oc_dev *d, unsigned port, unsigned lanes, long lon
             uint32_t *lop = (uint32_t *)(void *)c->lop[b][l].va;
             for (unsigned j = 0; j < LOP_ENTRIES; j++) {
                 unsigned page = l * LOP_ENTRIES + j;
+#ifdef ORCHARD_NATIVE_FIELD
+                if (c->segmented && page<c->pages) {
+                    const unsigned part=page/OCPartPages;
+                    const oc_dma *mem=part ? &c->tail[b][part-1] : &c->buf[b];
+                    lop[j]=pfn(mem->pa[page%OCPartPages]);
+                    continue;
+                }
+#endif
                 lop[j] = pfn(page < c->pages ? c->buf[b].pa[page] : c->dummy_page.pa[0]);
             }
         }
@@ -391,6 +416,9 @@ static int inspect_burst(oc_cio2 *c, oc_cio2_frame *f)
 
 int oc_cio2_wait_burst(oc_cio2 *c, oc_cio2_frame *f, unsigned timeout_ms)
 {
+#ifdef ORCHARD_NATIVE_FIELD
+    if (c->segmented) return -1;
+#endif
     uint64_t deadline=oc_now_us()+(uint64_t)timeout_ms*1000;
     do {
         int r=inspect_burst(c,f);
@@ -430,6 +458,9 @@ static int inspect_video(oc_cio2 *c, oc_cio2_frame out[OCFrontCount], unsigned *
 
 int oc_cio2_wait_video(oc_cio2 *c, oc_cio2_frame out[OCFrontCount], unsigned timeout_ms)
 {
+#ifdef ORCHARD_NATIVE_FIELD
+    if (c->segmented) return -1;
+#endif
     unsigned used=0;
     uint64_t deadline=oc_now_us()+(uint64_t)timeout_ms*1000;
     do {
@@ -445,6 +476,9 @@ int oc_cio2_wait_video(oc_cio2 *c, oc_cio2_frame out[OCFrontCount], unsigned tim
 
 int oc_cio2_wait_frame(oc_cio2 *c, oc_cio2_frame *f, unsigned timeout_ms)
 {
+#ifdef ORCHARD_NATIVE_FIELD
+    if (c->segmented) return -1;
+#endif
     uint64_t deadline = oc_now_us() + (uint64_t)timeout_ms * 1000;
     for (;;) {
         volatile fbpt_entry *e = slot_entries(c, c->next_slot);
@@ -496,10 +530,22 @@ int oc_cio2_live(oc_cio2 *c, oc_cio2_frame *f, unsigned *warmup, unsigned timeou
     if (!c || !c->running || !f || !warmup || *warmup>3 || c->nbuf!=8 ||
         c->next_slot>=8 || !timeout_ms || timeout_ms>600) return -1;
     const uint64_t deadline=oc_now_us()+timeout_ms*1000ull;
+#ifdef ORCHARD_NATIVE_FIELD
+    c->live_error=NULL;
+#endif
     while (oc_now_us()<deadline) {
         const uint32_t status=rd(c,CDMAC0(DMA_CHAN));
+#ifdef ORCHARD_NATIVE_FIELD
+        if (status==UINT32_MAX || !(status&CDMAC0_DMA_EN)) {
+            c->live_error="receiver disabled"; return -1;
+        }
+        if (status&CDMAC0_DMA_HALTED) {
+            c->live_error="receiver halted"; return -1;
+        }
+#else
         if (status==UINT32_MAX || !(status&CDMAC0_DMA_EN) || (status&CDMAC0_DMA_HALTED))
             return -1;
+#endif
         const unsigned i=c->next_slot;
         volatile fbpt_entry *e=slot_entries(c,i);
         volatile fbpt_entry *later=slot_entries(c,(i+1)%8);
@@ -507,14 +553,27 @@ int oc_cio2_live(oc_cio2 *c, oc_cio2_frame *f, unsigned *warmup, unsigned timeou
         if (!(e[0].first.ctrl&FBPT_CTRL_VALID)) {
             atomic_thread_fence(memory_order_acquire);
             uint32_t count=e[1].second.num_of_bytes;
+#ifdef ORCHARD_NATIVE_FIELD
+            if (count>c->frame_bytes) { c->live_error="oversized frame"; return -1; }
+#else
             if (count>c->frame_bytes) return -1;
+#endif
             bool ahead=!(later[0].first.ctrl&FBPT_CTRL_VALID);
             atomic_thread_fence(memory_order_acquire);
             ahead=ahead && later[1].second.num_of_bytes==c->frame_bytes;
             if (count==c->frame_bytes || ahead) {
                 // Refuse a drained ring instead of racing a hardware restart.
+#ifdef ORCHARD_NATIVE_FIELD
+                if (!(last[0].first.ctrl&FBPT_CTRL_VALID)) {
+                    c->live_error="stream ring drained"; return -1;
+                }
+                if (!*warmup && count!=c->frame_bytes) {
+                    c->live_error="short frame after warmup"; return -1;
+                }
+#else
                 if (!(last[0].first.ctrl&FBPT_CTRL_VALID) ||
                     (!*warmup && count!=c->frame_bytes)) return -1;
+#endif
                 *f=(oc_cio2_frame){.slot=i,.buf=i,.bytes=count,
                     .frame_num=e[0].first.frame_num,.t_us=oc_now_us(),.data=c->buf[i].va};
                 if (!*warmup && !ahead) { c->frames++; return 1; }
@@ -565,6 +624,10 @@ void oc_cio2_release(oc_cio2 *c)
         for (unsigned l = 0; l < OC_CIO2_MAX_LOPS; l++)
             oc_dma_free(c->dev, &c->lop[b][l]);
         oc_dma_free(c->dev, &c->buf[b]);
+#ifdef ORCHARD_NATIVE_FIELD
+        if (c->segmented) for (unsigned part=1;part<OCFullParts;++part)
+            oc_dma_free(c->dev,&c->tail[b][part-1]);
+#endif
     }
     oc_dma_free(c->dev, &c->dummy_lop);
     oc_dma_free(c->dev, &c->dummy_page);

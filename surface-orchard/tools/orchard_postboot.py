@@ -137,10 +137,13 @@ def scene_build(nodes, loaded):
             return value if isinstance(value,str) and 0 < len(value) <= 96 else "unavailable"
         if driver.get("FrontSceneWarmup") == 3:
             info = {"scene_build":"warmup, fourth complete frame", "driver_status":status("FrontCaptureStatus")}
-            if (uuid == "4989D642-1E83-37B3-AF6D-7C3FF1922B4C" and "RearIDStatus" in driver and
+            native = uuid=="C14EA850-1C34-3AC5-942A-0D1E05895ACD" and driver.get("FrontNativeField") is True
+            initial = uuid=="4989D642-1E83-37B3-AF6D-7C3FF1922B4C" and "FrontNativeField" not in driver
+            if ((native or initial) and "RearIDStatus" in driver and
                     driver.get("FrontContinuousRate")==24 and driver.get("FrontBurstCount")==4 and
                     driver.get("FrontField") in ("full","wide","standard")):
-                return info | {"scene_build":"continuous video trial", "rear_id":status("RearIDStatus"),
+                return info | {"scene_build":"unbinned video trial" if native else "continuous video trial",
+                               "rear_id":status("RearIDStatus"),
                                "front_field":status("FrontField")}
             if uuid == "3B31F4E4-9879-3DA1-B5D3-3ADE2E6E1D24" and "RearIDStatus" not in driver:
                 return info

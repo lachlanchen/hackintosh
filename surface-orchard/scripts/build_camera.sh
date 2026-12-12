@@ -37,6 +37,7 @@ build_kext() {
         if [[ ${ORCHARD_VIDEO_LIVE:-0} == 1 ]]; then
           [[ ${ORCHARD_VIDEO_BURST:-0} == 1 ]] || { echo "Live trial requires the video profile" >&2; return 1; }
           kflags+=(-DORCHARD_VIDEO_LIVE)
+          if [[ ${ORCHARD_NATIVE_FIELD:-0} == 1 ]]; then kflags+=(-DORCHARD_NATIVE_FIELD); fi
         fi
         if [[ ${ORCHARD_VIDEO_BURST:-0} == 1 ]]; then
           [[ ${ORCHARD_REAR_ID:-0} == 1 ]] || { echo "Video trial requires the combined profile" >&2; return 1; }
@@ -120,8 +121,14 @@ case $what in
     "$out/test-settled-ring"
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Icamera/include tests/camera_field.cpp -o "$out/test-field"
     "$out/test-field"
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Os -DORCHARD_NATIVE_FIELD -Icamera/include \
+      tests/camera_field.cpp -o "$out/test-native-field"
+    "$out/test-native-field"
+    xcrun clang -std=c11 -Wall -Wextra -Werror -DORCHARD_VIDEO_LIVE -DORCHARD_NATIVE_FIELD \
+      -Icamera/include -Icamera/core tests/camera_native_ring.c -o "$out/test-native-ring"
+    "$out/test-native-ring"
     xcrun clang -std=c11 -Wall -Wextra -Werror -DORCHARD_SCENE_WARMUP=3 -DORCHARD_VIDEO_BURST -DORCHARD_VIDEO_LIVE \
-      -Icamera/include -Icamera/core tests/camera_ring.c camera/core/oc_hw.c -framework IOKit \
+      -DORCHARD_NATIVE_FIELD -Icamera/include -Icamera/core tests/camera_ring.c camera/core/oc_hw.c -framework IOKit \
       -framework CoreFoundation -o "$out/test-video-ring"
     "$out/test-video-ring"
     xcrun clang -std=c11 -Wall -Wextra -Werror -Icamera/include -Icamera/core tests/camera_isp_test.c \

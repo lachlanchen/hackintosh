@@ -21,9 +21,11 @@ SETTLED = "43a18567f8ee8ff1ca6e40f41bdc23305a35f0eb427125a69eea310c88a44138"
 REAR = "9d61413c444e4510f07d100d186d72b6541ca68d6531c35b7260c34a7a68ec29"
 VIDEO = "6100d08ef60b9bda1097fa41eeaf24b2481764efa300b6ecce4bf43313e61cf2"
 LIVE = "eeb3b0197556db9a44a1d04a679cb52441443da2b54dbac1dd24d0af8bba7149"
+NATIVE = "1751861918ce192848d41700bd88689e8b4556fb452459e1a47b1497ad5530a4"
 BUILDS = {ORIGINAL:"original", SETTLED:"warmup", REAR:"warmup with manual rear ID",
           VIDEO:"four-frame video trial with optional wide mode",
-          LIVE:"continuous front trial with full, wide and standard fields"}
+          LIVE:"first continuous trial (standard field verified)",
+          NATIVE:"continuous unbinned trial, wide by default, optional full or standard"}
 
 
 def checked_state(usb, base):
@@ -84,7 +86,7 @@ def run(action, usb, installed):
     before = checked_state(usb, base)
     signature(trial/PREFIX)
     after = {"check":before, "install":SETTLED, "rear-id":REAR, "video":VIDEO,
-             "live":LIVE, "rollback":ORIGINAL}[action]
+             "live":LIVE, "native":NATIVE, "rollback":ORIGINAL}[action]
     if before == after:
         return before
 
@@ -95,9 +97,10 @@ def run(action, usb, installed):
             if stage_scene(EXT, None) != base:
                 raise ValueError("Original does not reproduce")
             env = dict(os.environ, ORCHARD_CAMERA_OUT=tmp, ORCHARD_SCENE_WARMUP="3",
-                       ORCHARD_REAR_ID="1" if after in (REAR,VIDEO,LIVE) else "0",
-                       ORCHARD_VIDEO_BURST="1" if after in (VIDEO,LIVE) else "0",
-                       ORCHARD_VIDEO_LIVE="1" if after == LIVE else "0",
+                       ORCHARD_REAR_ID="1" if after in (REAR,VIDEO,LIVE,NATIVE) else "0",
+                       ORCHARD_VIDEO_BURST="1" if after in (VIDEO,LIVE,NATIVE) else "0",
+                       ORCHARD_VIDEO_LIVE="1" if after in (LIVE,NATIVE) else "0",
+                       ORCHARD_NATIVE_FIELD="1" if after == NATIVE else "0",
                        ORCHARD_CAMERA_SIGNED_EXTENSION=str(EXT))
             subprocess.run(["bash", ROOT/"scripts/build_camera.sh", "front-video"],
                            env=env, cwd=ROOT, check=True)
@@ -128,7 +131,7 @@ def run(action, usb, installed):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "install", "rear-id", "video", "live", "rollback"))
+    parser.add_argument("action", choices=("check", "install", "rear-id", "video", "live", "native", "rollback"))
     parser.add_argument("kingston", type=Path)
     parser.add_argument("installed_ubuntu", type=Path)
     args = parser.parse_args()

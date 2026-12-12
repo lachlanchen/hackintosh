@@ -88,14 +88,41 @@ struct LiveDevice {
         if (!ring.running || !sensor || sensor->isInactive() || !light()) return "indicator or sensor lost";
         oc_cio2_frame frame{};
         int rc=oc_cio2_live(&ring,&frame,&warmup,warmup?600:140);
+#ifdef ORCHARD_NATIVE_FIELD
+        if (rc<0 && ring.live_error) return ring.live_error;
+#endif
         if (rc!=1) return rc==0 ? "stream frame timeout" : "stream descriptor fault";
         if (frame.buf>=ring.nbuf || frame.data!=ring.buf[frame.buf].va || !light())
             return "invalid stream frame";
+#ifdef ORCHARD_NATIVE_FIELD
+        bool copied=false;
+        if (ring.segmented) {
+            if (ring.width!=2560 || ring.height!=1920 || frame.bytes!=OCPartBytes*OCFullParts)
+                return "invalid native geometry";
+            const uint8_t *parts[OCFullParts]={};
+            for (unsigned i=0;i<OCFullParts;++i) {
+                const auto &part=i ? ring.tail[frame.buf][i-1] : ring.buf[frame.buf];
+                auto dma=static_cast<IODMACommand *>(part.command);
+                if (!part.valid || !part.va || part.bytes!=OCPartBytes || !dma ||
+                    dma->synchronize(kIODirectionIn)!=kIOReturnSuccess) return "native input sync failed";
+                parts[i]=part.va;
+            }
+            copied=orchard::reduceFull(parts,frame.bytes,ring.bpl,packet,seq,frame.t_us);
+        } else {
+            auto dma=static_cast<IODMACommand *>(ring.buf[frame.buf].command);
+            if (!dma || dma->synchronize(kIODirectionIn)!=kIOReturnSuccess) return "input sync failed";
+            copied=ring.width==1280 ?
+                orchard::downsample(frame.data,frame.bytes,ring.bpl,packet,seq,frame.t_us) :
+                frontScenePacket(packet,frame.data,ring.width,ring.height,ring.bpl,frame.bytes,seq,frame.t_us);
+        }
+        if (!light()) return "indicator lost";
+#else
         auto dma=static_cast<IODMACommand *>(ring.buf[frame.buf].command);
         if (!dma || dma->synchronize(kIODirectionIn)!=kIOReturnSuccess) return "input sync failed";
         bool copied=ring.width==1280 ?
             orchard::downsample(frame.data,frame.bytes,ring.bpl,packet,seq,frame.t_us) :
             frontScenePacket(packet,frame.data,ring.width,ring.height,ring.bpl,frame.bytes,seq,frame.t_us);
+#endif
         if (!copied || !frontHasPayload(packet)) return "empty raw payload";
         oc_cio2_requeue(&ring,&frame);
         return nullptr;

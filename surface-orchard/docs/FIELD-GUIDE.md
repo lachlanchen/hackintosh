@@ -20,7 +20,11 @@ neither rear nor IR delivered video.
 supersede the four-frame experiment on the Kingston. The existing warmup
 driver still ran at 2 fps after the app update. A normal reboot does not
 select the new driver. The trial retains the same GRUB shortcut and is
-not a GPU test.
+not a GPU test. After the trial boot, the standard centre crop delivered
+278 frames in a short check at around 24 fps. Both larger binned modes
+reported descriptor faults. The subsequent [unbinned field trial](CAMERA.md#unbinned-field-trial)
+is staged on USB, not tested on the sensor. The GTX was absent from PCI,
+and the Marvell service still appeared as Ethernet with no AWDL interface.
 
 The Windows device installation history included PCI 10de:1c20. On this
 macOS camera boot the device was absent under the base bridge, so the CUDA

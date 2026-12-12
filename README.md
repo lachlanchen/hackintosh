@@ -29,9 +29,10 @@ for a black preview with the front LED on. Start with the read-only check:
 python3 surface-orchard/tools/surface_orchard.py
 ```
 
-Orchard Camera delivered live front images at 640 x 480 and 2.0 fps on
-the warmup boot. [Build 4 and the continuous USB trial](surface-orchard/docs/CAMERA.md#continuous-front-trial)
-address the small centre crop and repeated snapshots; physical verification is pending.
+Orchard Camera build 4 delivered continuous 640 x 480 video at about
+24 fps using the centre crop on USB. Both wider binned modes failed.
+The [unbinned field trial](surface-orchard/docs/CAMERA.md#unbinned-field-trial)
+is staged on the Kingston and still needs testing with the physical camera.
 Normal boot still needs a test. The rear sensor responded, but rear and
 infrared video are not available yet.
 

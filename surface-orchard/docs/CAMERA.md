@@ -11,7 +11,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Orchard Camera viewer | installed; three firmware nodes, one AVFoundation source on front-scene (front only) |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
-| Image processing to a usable picture | visible OV5693 scene on warmup USB trial; build 3 measured 640 x 480 at 2.0 fps |
+| Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
 | macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized build 4 active; picture confirmed in Orchard, not yet tested in these other apps |
 | Rear OV8865 | physical sensor ID read and shutdown confirmed, no video yet |
 
@@ -709,14 +709,12 @@ and [sensor crop and binning controls](https://github.com/torvalds/linux/blob/v6
 
 | Sensor field | Input window | RAW10 to CIO2 | Output |
 |---|---|---|---|
-| `full` (new USB default) | 2560 x 1920 of 2592 x 1944 active | 1280 x 960 | 640 x 480 |
+| `full` (first continuous trial default) | 2560 x 1920 of 2592 x 1944 active | 1280 x 960 | 640 x 480 |
 | `wide` | 1280 x 960 | 640 x 480 | 640 x 480 |
 | `standard` (original framing) | 640 x 480 | 640 x 480 | 640 x 480 |
 
-Full mode uses the same centre, bins on the sensor and averages like-colour
-Bayer sites before sending the existing packet format. This is a new mode,
-not a claim of matching the Windows field of view. An earlier **1296 x 972**
-binned transport failed, so check full mode before relying on it.
+In this first trial, both wider modes used sensor binning. Neither worked
+on the physical Surface. See below for their unbinned replacements.
 
 The signed extension requests selector 2 only when the new driver advertises
 its continuous mode. The sensor starts once per preview session. The
@@ -738,16 +736,55 @@ after installation; the earlier host was backed up privately. The activated
 extension delivered a nonblack 640 x 480 frame at a displayed 2.0 fps using
 the older warmup driver. No image was saved. The new USB executable
 (`4989D642-1E83-37B3-AF6D-7C3FF1922B4C`) and recovery files passed readback.
-**Continuous video, observed rate, full field, LED and teardown have not
-yet passed on hardware.** The internal boot profile is unchanged.
+
+**Physical results, 2026-12-12:** the owner saw smooth movement on the front
+OV5693. With `standard`, the first check delivered 86 frames. A second
+preview reached frame 278. Title readings after the initial estimate were
+24.0, 23.9, 24.0 and 24.1 fps. The driver reported `streaming` with a
+client, then `stream stopped` without one. No images were stored. These
+short checks do not verify long sessions, sleep, or LED behaviour on a crash.
+Both `wide` and `full` reported `stream descriptor fault` before the first
+frame. The full-mode fault reproduced on retry. The original error did not
+distinguish a halted receiver from a descriptor count problem. Binning is
+common to the failures, not a proven cause.
+
+## Unbinned field trial
+
+This **USB-only** successor uses the same signed build 4 extension, packet
+size and 24 fps target. It keeps the successful 1:1 sensor sampling settings
+and changes the sensor area before reducing the Bayer data in software.
+The preview size alone cannot tell you how much of the scene is visible.
+
+| Mode | Requested sensor area | Bytes per RAW10 frame | Preview |
+|---|---|---:|---|
+| `standard` | 640 x 480 | 399,360 | 640 x 480 |
+| `wide` (USB default) | 1280 x 960 | 1,597,440 | 640 x 480 |
+| `full` (optional) | 2560 x 1920 | 6,389,760 | 640 x 480 |
+
+Full mode uses four separately mapped, page-aligned 480-row sections per
+slot, each below the original 2 MiB allocation cap. Two lists route all
+1,560 pages per slot. The eight payload slots together use 48.75 MiB.
+Only the continuous reader accepts this layout. Every section must be
+present and synchronized before reducing the 16 same-colour sites in
+each Bayer phase. The receiver distinguishes a halt, disabled channel,
+drained ring, oversized payload and short frame after warmup.
+
+Tests verified all 12,480 data pages and padding, cleanup at all 51
+allocation failure points, missing sections, and all 307,200 output
+values against a synthetic image. Address and undefined-behaviour checks
+passed. Conversion alone averaged 9.41 ms per synthetic frame in a host
+build on this Mac. That excludes DMA, the viewer and physical sensor timing.
+The new build (`C14EA850-1C34-3AC5-942A-0D1E05895ACD`) and all
+1,042 recovery files passed USB readback. **No physical results for
+this new driver yet.** The internal boot profile is unchanged.
 
 For the recorded machine only, with the verified Kingston and recovery path:
 
 1. Save work, stay at the Surface and keep AC power connected. Boot the
    Kingston using Volume Down and Power. At its GRUB prompt enter
    `configfile /front-scene.cfg`, then select macOS. No default change.
-2. Run `python3 tools/surface_orchard.py`. Require continuous video trial,
-   field full, and **active extension 4**. A report of single-frame mode
+2. Run `python3 tools/surface_orchard.py`. Require unbinned video trial,
+   field wide, and **active extension 4**. A report of single-frame mode
    means the running driver is still the older one.
 3. In Orchard Camera, choose Surface Front Camera and press Preview. Check
    for the white indicator, visible background, smooth movement and the
@@ -762,16 +799,17 @@ For the recorded machine only, with the verified Kingston and recovery path:
 ```sh
 ORCHARD_CAMERA_OUT=build/front-live bash scripts/build_camera.sh tools
 build/front-live/front-field
-sudo build/front-live/front-field wide
-# Other choices: standard or full. Try one at a time.
+sudo build/front-live/front-field standard  # restore the centre crop if needed
+# After a clean Stop: use full to test the largest area, wide for the default.
 ```
 
 For maintainers, run `python3 tools/surface_orchard.py --test` before
-changing media. `tools/update_front_scene.py live` verifies the original
+changing media. `tools/update_front_scene.py native` verifies the original
 profile and exact replacement before swapping only the USB executable.
-Use `check` for readback and `rear-id` to restore the known warmup trial.
-All three actions require the verified Kingston and installed Ubuntu mount
-paths. The normal installer rejects the live binary.
+Use `check` for readback, `live` for the first continuous trial (select
+`standard` before Preview), or `rear-id` to restore the known warmup trial.
+All actions require the verified Kingston and installed Ubuntu mount paths.
+The normal installer rejects both continuous binaries.
 
 ## Video trial
 

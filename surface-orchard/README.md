@@ -16,15 +16,15 @@ For the current full trial, see the [hardware acceptance record](docs/ACCEPTANCE
 
 **Front camera LED flashes but the picture is black?** On the tested OV5693,
 waiting for the fourth complete sensor frame after each power-up produced
-a visible scene. The owner confirmed it in Orchard Camera. The installed,
-notarized [build 3](docs/CAMERA.md#installed-build-3) delivered **640 x 480
-at 2.0 fps** on the warmup USB boot, up from 320 x 240 at 0.5 fps. This is
-still a slow preview, not a real-time webcam.
+a visible scene. The owner confirmed it in Orchard Camera. Notarized
+[build 4 with the continuous USB driver](docs/CAMERA.md#continuous-front-trial)
+delivered **640 x 480 at 23.9 to 24.1 fps** after settling, in the standard
+centre crop. Normal boot still has the older 2 fps warmup driver.
 
 **Only your face is visible?** The earlier driver read a small centre window,
-not the whole front sensor. [Build 4 and the continuous USB trial](docs/CAMERA.md#continuous-front-trial)
-target a near-full field and 24 fps. The signed update works with the older
-driver at 2 fps. The new sensor mode and sustained cadence need hardware
+not the whole front sensor. Both binned wider modes failed before delivery.
+The [unbinned USB trial](docs/CAMERA.md#unbinned-field-trial) starts with a
+1280 x 960 sensor window and adds a 2560 x 1920 option, both pending hardware
 verification. The rear OV8865 returned its ID. The
 [rear receiver test](docs/CAMERA.md#rear-receiver-test) uses simulated
 colour bars, not a live rear video stream.
@@ -94,7 +94,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed | Native peer transfer and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
-| [Internal cameras](docs/CAMERA.md) | Build 4 active; front scene visible on warmup USB; front-only warmup driver read back for normal boot; rear ID 0x008865 | Normal restart verification, continuous video and full-field USB test, rear and IR video |
+| [Internal cameras](docs/CAMERA.md) | Build 4 active; continuous front video at 24 fps on standard USB crop; front-only warmup driver read back for normal boot; rear ID 0x008865 | Normal restart verification, wider unbinned capture, rear and IR video |
 | NVIDIA/CUDA | The combined trial read GP106 silicon ID and restored PCI memory decode. Normal boot retains the GPU-off configuration. | GPU command completion, NVIDIA kernel execution and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA

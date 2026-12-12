@@ -42,8 +42,14 @@ def describe(data, version, awdl, active=None):
         print("Original black-frame candidate. Test the warmup USB profile before normal repair.")
     elif camera.get("driver_status")=="empty raw payload":
         print("Zero RAW data. Stop preview; do not promote this trial.")
-    elif scene=="continuous video trial":
-        print("Sensor window:",camera.get("front_field","unknown"))
+    elif scene in ("continuous video trial","unbinned video trial"):
+        field=camera.get("front_field","unknown")
+        print("Sensor window:",field)
+        dimensions={"standard":"640 x 480","wide":"1280 x 960","full":"2560 x 1920"}
+        if field in dimensions:
+            print("Requested sensor area:",dimensions[field],"; preview: 640 x 480")
+        if scene=="continuous video trial" and field in ("wide","full"):
+            print("Binned mode failed on the first trial. Stop preview before selecting standard.")
         if active=="4":
             print("Continuous mode available. Target: 24 fps. Check the viewer title for actual rate.")
         else:

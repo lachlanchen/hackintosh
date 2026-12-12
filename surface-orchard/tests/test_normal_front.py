@@ -128,6 +128,11 @@ class NormalFrontTests(unittest.TestCase):
         trial["IORegistryEntryChildren"][0].update(FrontContinuousRate=24, FrontField="full")
         self.assertEqual(observer.scene_build([trial],live)["scene_build"],"continuous video trial")
         self.assertIn("unknown",observer.scene_build([trial],video)["scene_build"])
+        native=prefix+"C14EA850-1C34-3AC5-942A-0D1E05895ACD"
+        self.assertIn("unknown",observer.scene_build([trial],native)["scene_build"])
+        trial["IORegistryEntryChildren"][0].update(FrontNativeField=True, FrontField="wide")
+        self.assertEqual(observer.scene_build([trial],native)["scene_build"],"unbinned video trial")
+        self.assertIn("unknown",observer.scene_build([trial],live)["scene_build"])
         self.assertIn("unknown",observer.scene_build([trial],warm)["scene_build"])
         for line in (original,warm+"\n"+original,""):
             self.assertIn("unknown",observer.scene_build([trial],line)["scene_build"])
