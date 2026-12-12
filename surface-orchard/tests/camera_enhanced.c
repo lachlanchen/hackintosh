@@ -30,6 +30,10 @@ static void flat(unsigned w, unsigned h, oc_bayer blue)
     }
     oc_isp_balance b = {0};
     assert(oc_isp_enhanced_bgra(src+1,bytes,bpl,w,h,blue,&b,dst+1,size,stride));
+    if (w >= 8 && h >= 8)
+        assert(oc_isp_rear_enhanced_bgra(src+1,bytes,bpl,w,h,blue,&b,dst+1,size,stride));
+    else
+        assert(!oc_isp_rear_enhanced_bgra(src+1,bytes,bpl,w,h,blue,&b,dst+1,size,stride));
     assert(dst[0] == 0x5a && dst[1] > 110 && dst[1] < 150);
     for (unsigned y=0; y<h; y++) for (unsigned x=0; x<stride; x++) {
         unsigned want = x >= w*4 ? 0x5a : (x%4 == 3) ? 255 : dst[1];
@@ -113,8 +117,8 @@ static void detail(unsigned w, unsigned h, oc_bayer order, unsigned count)
         assert(oc_isp_bilinear_bgra(raw,bpl,w,h,&p,0,0,w,h,a,stride));
         elapsed[0] += clock()-t;
         t = clock();
-        assert(oc_isp_enhanced_bgra(raw,bytes,bpl,w,h,order,&gains,b,size,stride));
-        if (w==800) assert(oc_isp_rear_detail(b,size,stride,w,h));
+        assert((w==800 ? oc_isp_rear_enhanced_bgra : oc_isp_enhanced_bgra)
+               (raw,bytes,bpl,w,h,order,&gains,b,size,stride));
         elapsed[1] += clock()-t;
     }
     for (unsigned y=0; y<h; y++) for (unsigned x=0; x<w; x++) {
@@ -193,8 +197,8 @@ static void comparison_frames(void)
                 seed=seed*1664525+1013904223u;
                 src[i]=(uint8_t)(seed>>24);
             }
-            assert(oc_isp_enhanced_bgra(src,bpl*h,bpl,w,h,order,&gains,dst,w*h*4,w*4));
-            if (w==800) assert(oc_isp_rear_detail(dst,w*h*4,w*4,w,h));
+            assert((w==800 ? oc_isp_rear_enhanced_bgra : oc_isp_enhanced_bgra)
+                   (src,bpl*h,bpl,w,h,order,&gains,dst,w*h*4,w*4));
             assert(fwrite(dst,4,w*h,stdout)==w*h);
             free(dst); free(src);
         }

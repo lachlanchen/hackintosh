@@ -16,7 +16,7 @@ For the current full trial, see the [hardware acceptance record](docs/ACCEPTANCE
 
 From this directory run `./orchard` for a read-only hardware check.
 For a Surface with the qualified Orchard camera driver already active,
-place the verified `OrchardCamera-8.zip` in Downloads, then run:
+place the verified `OrchardCamera-9.zip` in Downloads, then run:
 
 ```sh
 ./orchard install-camera

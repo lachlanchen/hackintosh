@@ -11,9 +11,9 @@ import subprocess
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from update_camera_app import EXT, VIEWER, check, verify
+from update_camera_app import EXT, STREAM_RELEASES, VIEWER, check, verify
 
-BUILD = "8"
+BUILD = STREAM_RELEASES[-1]
 NAME = f"OrchardCamera-{BUILD}.zip"
 MAX_BYTES = 32 * 1024 * 1024
 EXT_PATH = EXT.relative_to(VIEWER)

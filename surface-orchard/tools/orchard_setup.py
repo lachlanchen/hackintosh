@@ -1,5 +1,6 @@
 """Check Surface Orchard devices or update the camera app or menu. No boot changes."""
 import argparse
+from hashlib import sha256
 import os
 from pathlib import Path
 import platform
@@ -18,7 +19,8 @@ import surface_orchard
 import update_camera_app as update
 import update_menu
 
-SHA256 = "8d2fa7552009d1a5e209dda940a149b5588a839ea2320438571afca18f6fc3ea"
+SHA256 = "16df0cc4b2b0355c8dc18ab0ecd40571935fad11a9e5a8c29bcb25a7fc4e70f4"
+ARCHIVED = {"8d2fa7552009d1a5e209dda940a149b5588a839ea2320438571afca18f6fc3ea": "8"}
 QUARANTINE = "com.apple.quarantine"
 
 
@@ -93,15 +95,20 @@ def install_camera(path, apply):
     if apply:
         require_camera(report())
     data, quarantine = read_package(path)
+    digest = sha256(data).hexdigest()
+    previous = ARCHIVED.get(digest)
+    if previous and apply:
+        raise ValueError(f"Build {previous} is verification-only. Use {release.NAME} for installation.")
+    build = previous or release.BUILD
     with tempfile.TemporaryDirectory() as temp:
-        app = release.unpack(data, Path(temp).resolve(), SHA256)
+        app = release.unpack(data, Path(temp).resolve(), digest if previous else SHA256)
         if quarantine is not None:
             subprocess.run(["/usr/bin/xattr", "-wx", QUARANTINE, quarantine.hex(), app],
                            check=True, timeout=10)
         team = update.verify(app / release.EXT_PATH)
-        files = update.check(app, team, release.BUILD)
+        files = update.check(app, team, build)
         if not apply:
-            print("Verified release digest, signed app and stapled notarization. No installation.")
+            print(f"Verified build {build} digest, signed app and stapled notarization. No installation.")
             return
         if update.VIEWER.is_symlink():
             raise ValueError("Cannot replace an application symlink")

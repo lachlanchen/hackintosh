@@ -15,12 +15,12 @@ and run `./orchard` first. A stock machine without the sensor driver cannot
 use the app alone. Never enable the [retired network trial](NATIVE-WIFI.md#startup-panic).
 
 1. From the `surface-orchard` project directory, put the release ZIP in
-   `~/Downloads/OrchardCamera-8.zip`. The source checkout does not include
+   `~/Downloads/OrchardCamera-9.zip`. The source checkout does not include
    an Apple-signed app. A maintainer may supply the archive separately.
 2. Quit Orchard Camera and stop clients of the two cameras.
 3. Run `./orchard install-camera`. For another location, append the path
    to the ZIP. Use `./orchard verify-camera` instead for verification only.
-   A local `build/releases/OrchardCamera-8.zip` takes precedence over Downloads.
+   A local `build/releases/OrchardCamera-9.zip` takes precedence over Downloads.
 4. Open `/Applications/Orchard Camera.app` and use **Enable Surface Cameras**
    in its application menu. Approve only the intended extension in macOS.
    Reopen the viewer after the new version activates. Older entries marked
@@ -29,8 +29,8 @@ use the app alone. Never enable the [retired network trial](NATIVE-WIFI.md#start
    choices and orientations. This does not start preview. The expected
    defaults are Enhanced on both, normal front and mirrored rear.
 
-Exact build 8 archive SHA-256:
-`8d2fa7552009d1a5e209dda940a149b5588a839ea2320438571afca18f6fc3ea`.
+Exact build 9 archive SHA-256:
+`16df0cc4b2b0355c8dc18ab0ecd40571935fad11a9e5a8c29bcb25a7fc4e70f4`.
 The installer compares this before extraction, rejects unexpected members,
 checks both Apple signatures, the extension identity and entitlements,
 the stapled ticket and system policy. A different signed build or even
@@ -38,11 +38,16 @@ a repacked ZIP will not match. Do not disable security to make a check pass.
 
 ## Recovery
 
-Existing recognized builds 4 through 7 need a matching active extension.
+Existing recognized builds 4 through 8 need a matching active extension.
 An upgrade restores and verifies a separate private backup before an
 atomic app exchange. A failed verification during the exchange puts the
 old app back. An identical release is not reinstalled. An existing app
 with a different signing team or unknown version is not replaced.
+
+To verify an earlier build 8 ZIP, run `./orchard verify-camera /path/to/OrchardCamera-8.zip`.
+The exact previous archive SHA-256 is
+`8d2fa7552009d1a5e209dda940a149b5588a839ea2320438571afca18f6fc3ea`.
+This is for verification only. Renaming that ZIP does not enable a downgrade.
 
 On a first install, a failed final policy check removes only the unchanged
 app just installed. A concurrent replacement or modified app is left for

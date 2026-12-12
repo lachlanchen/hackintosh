@@ -76,8 +76,9 @@ static oc_isp_balance metering(const uint8_t *raw, size_t bpl, unsigned w, unsig
 typedef struct {
     uint16_t unpacked[MaxWidth];
     float mosaic[5][MaxWidth+4];
-    float green[3][MaxWidth];
-    float chroma[3][MaxWidth+2];
+    float green[5][MaxWidth+4];
+    float chroma[5][MaxWidth+4];
+    float filtered[3][MaxWidth+2];
 } Lines;
 
 static void load_row(Lines *rows, const uint8_t *src, unsigned w, unsigned y, unsigned blue,
@@ -114,7 +115,7 @@ static void reconstruct(Lines *rows, unsigned w, int h, int y, unsigned blue)
     const float *m  = rows->mosaic[y % 5] + 2;
     const float *d  = rows->mosaic[reflect(y+1,h) % 5] + 2;
     const float *d2 = rows->mosaic[reflect(y+2,h) % 5] + 2;
-    float *g = rows->green[y % 3], *delta = rows->chroma[y % 3] + 1;
+    float *g = rows->green[y % 5] + 2, *delta = rows->chroma[y % 5] + 2;
     const int first = (y ^ (blue >> 1) ^ blue) & 1;
     // Blend two Hamilton-Adams style estimates. Steep changes downweight
     // interpolation across the edge. A noise floor avoids hard direction flips.
@@ -125,11 +126,45 @@ static void reconstruct(Lines *rows, unsigned w, int h, int y, unsigned blue)
         float dy = 12 + fabsf(u[x]-d[x]) + fabsf(cy);
         float wx = dy*dy / (dx*dx + dy*dy);
         g[x] = gy + wx * (gx - gy);
-        g[x^1] = m[x^1];
+        g[x+1-2*first] = m[x+1-2*first];
         delta[x] = m[x] - g[x];
     }
-    if (first) delta[-1] = delta[1];
-    else delta[w] = delta[w-2];
+    g[-2] = g[2]; g[-1] = g[1];
+    g[w] = g[w-2]; g[w+1] = g[w-3];
+    if (first) { delta[-1] = delta[1]; delta[w+1] = delta[w-3]; }
+    else { delta[-2] = delta[2]; delta[w] = delta[w-2]; }
+}
+
+// Keep red-minus-green and blue-minus-green independent. Reject both
+// chromatic edges and luminance edges, even when one difference is zero.
+static void filter_chroma(Lines *rows, int w, int h, int y, unsigned blue)
+{
+    const int first = (y ^ (blue >> 1) ^ blue) & 1;
+    const float *chroma[3], *green[3];
+    for (int i = 0; i < 3; ++i) {
+        unsigned row = reflect(y+2*i-2,h) % 5;
+        chroma[i] = rows->chroma[row] + 2;
+        green[i] = rows->green[row] + 2;
+    }
+    const float *m = chroma[1], *g = green[1];
+    float *restrict dst = rows->filtered[y % 3] + 1;
+    for (ptrdiff_t x = first; x < w; x += 2) {
+        float sum = 0, total = 1.25f;
+        const float inverse = 1 / (2304 + .8f*fmaxf(0, g[x]));
+        for (int i = 0; i < 3; ++i) {
+            const float *c = chroma[i], *l = green[i];
+            for (int dx = -2; dx <= 2; dx += 2) {
+                if (!dx && i == 1) continue;
+                float dc = c[x+dx]-m[x], dg = l[x+dx]-g[x];
+                float t = fmaxf(0, 1 - (dc*dc + .18f*dg*dg)*inverse);
+                sum += t*t*dc;
+                total += t*t;
+            }
+        }
+        dst[x] = m[x] + sum / total;
+    }
+    if (first) dst[-1] = dst[1];
+    else dst[w] = dst[w-2];
 }
 
 static uint8_t encode(float v)
@@ -137,13 +172,18 @@ static uint8_t encode(float v)
     return tone[(unsigned)clamp(4*v+.5f, 0, (float)(sizeof(tone)-1))];
 }
 
-static void render(const Lines *rows, unsigned w, int h, int y, unsigned blue,
-                   float gain, uint8_t *out)
+static const float *differences(const Lines *rows, unsigned y, bool rear)
 {
-    const float *u = rows->chroma[reflect(y-1,h) % 3] + 1;
-    const float *m = rows->chroma[y % 3] + 1;
-    const float *d = rows->chroma[reflect(y+1,h) % 3] + 1;
-    const float *g = rows->green[y % 3];
+    return rear ? rows->filtered[y % 3] + 1 : rows->chroma[y % 5] + 2;
+}
+
+static void render(const Lines *rows, unsigned w, int h, int y, unsigned blue,
+                   float gain, uint8_t *out, bool rear)
+{
+    const float *u = differences(rows, reflect(y-1,h), rear);
+    const float *m = differences(rows, y, rear);
+    const float *d = differences(rows, reflect(y+1,h), rear);
+    const float *g = rows->green[y % 5] + 2;
     const bool redRow = (y ^ (blue >> 1)) & 1;
     const int first = (redRow ^ blue) & 1;
     for (int x = 0; x < (int)w; x++, out += 4) {
@@ -160,10 +200,11 @@ static void render(const Lines *rows, unsigned w, int h, int y, unsigned blue,
     }
 }
 
-bool oc_isp_enhanced_bgra(const uint8_t *raw, size_t bytes, unsigned bpl,
-                          unsigned w, unsigned h, oc_bayer order, oc_isp_balance *balance,
-                          uint8_t *out, size_t capacity, size_t stride)
+static bool enhance(const uint8_t *raw, size_t bytes, unsigned bpl,
+                    unsigned w, unsigned h, oc_bayer order, oc_isp_balance *balance,
+                    uint8_t *out, size_t capacity, size_t stride, bool rear)
 {
+    if (rear && (w < 8 || h < 8)) return false;
     if (!raw || !balance || !out || w < 4 || h < 4 || w > MaxWidth || h > MaxHeight ||
         ((w|h) & 1) || (unsigned)order > OC_BAYER_RGGB || bpl < (w+24)/25*32 ||
         bytes != (size_t)bpl*h || stride < 4*w || stride > capacity/h) return false;
@@ -177,16 +218,34 @@ bool oc_isp_enhanced_bgra(const uint8_t *raw, size_t bytes, unsigned bpl,
     if (!rows) return false;
     pthread_once(&tone_once, make_tone);
     oc_isp_balance gains = metering(raw, bpl, w, h, order, *balance);
-    // Two rows lookahead for green, then one more for red and blue.
-    for (unsigned y = 0; y < h+3; ++y) {
+    // Two rows for green, two more for rear chroma, one for interpolation.
+    const unsigned delay = rear ? 5 : 3;
+    for (unsigned y = 0; y < h+delay; ++y) {
         if (y < h) load_row(rows, raw + (size_t)y*bpl, w, y, order, gains);
         if (y >= 2 && y-2 < h) reconstruct(rows, w, h, y-2, order);
-        if (y >= 3) render(rows, w, h, y-3, order, gains.exposure, out + (y-3)*stride);
+        if (rear && y >= 4 && y-4 < h) filter_chroma(rows, w, h, y-4, order);
+        if (y >= delay)
+            render(rows, w, h, y-delay, order, gains.exposure, out + (y-delay)*stride, rear);
     }
-    *balance = gains;
     memset_s(rows, sizeof(*rows), 0, sizeof(*rows));
     free(rows);
+    if (rear && !oc_isp_rear_detail(out, capacity, stride, w, h)) return false;
+    *balance = gains;
     return true;
+}
+
+bool oc_isp_enhanced_bgra(const uint8_t *raw, size_t bytes, unsigned bpl,
+                          unsigned w, unsigned h, oc_bayer order, oc_isp_balance *balance,
+                          uint8_t *out, size_t capacity, size_t stride)
+{
+    return enhance(raw, bytes, bpl, w, h, order, balance, out, capacity, stride, false);
+}
+
+bool oc_isp_rear_enhanced_bgra(const uint8_t *raw, size_t bytes, unsigned bpl,
+                               unsigned w, unsigned h, oc_bayer order, oc_isp_balance *balance,
+                               uint8_t *out, size_t capacity, size_t stride)
+{
+    return enhance(raw, bytes, bpl, w, h, order, balance, out, capacity, stride, true);
 }
 
 enum { Radius = 3, Span = Radius*2+1 };

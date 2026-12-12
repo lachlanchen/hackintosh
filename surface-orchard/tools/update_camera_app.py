@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 from front_camera_identity import verify, verify_release
-from normal_camera_warmup import EXT, ROOT, release_build, verify_stream_release
+from normal_camera_warmup import EXT, ROOT, STREAM_RELEASES, release_build, verify_stream_release
 from orchard_postboot import VIEWER, registry
 from usb_gpu_visibility import inventory
 
@@ -41,10 +41,9 @@ def exchange(left, right, *, exclusive=False):
 
 
 def upgrade_from(build):
-    targets = {"4": "5", "5": "6", "6": "7", "7": "8"}
-    if build not in targets:
+    if build not in STREAM_RELEASES[:-1]:
         raise ValueError("Require an existing supported predecessor, no downgrade or reinstall")
-    return targets[build]
+    return STREAM_RELEASES[STREAM_RELEASES.index(build) + 1]
 
 
 def install(source, apply, *, release=None):
@@ -54,7 +53,7 @@ def install(source, apply, *, release=None):
     previous = release_build(EXT)
     target = upgrade_from(previous)
     if release is not None:
-        if release != "8" or previous not in ("4", "5", "6", "7"):
+        if release != STREAM_RELEASES[-1]:
             raise ValueError("Unsupported full-release upgrade")
         target = release
     team = verify_stream_release((previous,))

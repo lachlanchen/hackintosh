@@ -20,6 +20,30 @@ class DistributionTests(unittest.TestCase):
         self.data = release.archive(self.files)
         self.pin = sha256(self.data).hexdigest()
 
+    def test_source_and_installer_target_the_same_release(self):
+        for component in ("cmio", "viewer"):
+            info = setup.update.ROOT/"camera"/component/"Info.plist"
+            self.assertEqual(setup.plistlib.loads(info.read_bytes())["CFBundleVersion"],release.BUILD)
+        self.assertRegex(setup.SHA256,r"^[0-9a-f]{64}$")
+        self.assertNotIn(setup.SHA256,setup.ARCHIVED)
+
+    def test_previous_release_can_only_be_verified(self):
+        with patch.object(setup.os, "getuid", return_value=501), \
+             patch.object(setup.platform, "system", return_value="Darwin"), \
+             patch.object(setup.platform, "machine", return_value="x86_64"), \
+             patch.object(setup, "read_package", return_value=(self.data, None)), \
+             patch.object(setup, "ARCHIVED", {self.pin: "8"}), \
+             patch.object(setup, "report"), patch.object(setup, "require_camera"), \
+             patch.object(setup.update, "verify"), patch.object(setup.update, "check") as check, \
+             patch.object(setup.update, "install") as install, patch.object(setup, "first_install") as first:
+            setup.install_camera(Path("arbitrary-name.zip"), False)
+            self.assertEqual(check.call_args.args[2], "8")
+            with self.assertRaisesRegex(ValueError, "verification-only"):
+                setup.install_camera(Path(release.NAME), True)
+            check.assert_called_once()
+            first.assert_not_called()
+            install.assert_not_called()
+
     def test_archive_restores_only_the_app(self):
         self.assertEqual(self.data, release.archive(dict(reversed(list(self.files.items())))))
         with tempfile.TemporaryDirectory() as directory:

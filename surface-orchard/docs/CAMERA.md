@@ -8,7 +8,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | `OrchardCamera.kext` builds, links against 24G720 | done |
 | Legacy auxiliary kext | attached on the recovery boot, absent on the measured front-scene boot |
 | Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
-| Orchard Camera viewer | notarized build 8 installed and activated; two AVFoundation sources on devices.cfg |
+| Orchard Camera viewer | build 8 activated on devices.cfg; notarized build 9 available for verified upgrades |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
@@ -1401,7 +1401,32 @@ the attended rear preview; a test pattern cannot validate optics.
 
 ### Camera processing
 
-**Build 8 (current).** Both devices now have a Mirror checkbox. The
+**Build 9.** Rear Enhanced now suppresses colour noise before it is spread
+to other pixels by interpolation. It compares the eight nearest samples
+of the same colour in a 5 x 5 area, reducing the weight across changes
+in either green or the colour difference. The previous luminance pass
+still runs after tone mapping. The filter uses five rows of lookahead,
+not five frames. It cannot restore clipped highlights or change lens
+focus. Rear Original, both front modes, orientation, framing, exposure
+and the camera driver are unchanged.
+
+The [RAW10 comparison](../tests/camera_chroma.c) uses four Bayer layouts,
+the same exposure and white balance, and the previous Enhanced pipeline
+as its baseline. With simulated independent noise, RMS colour-difference
+error relative to the noise-free baseline fell 46-48% in shadows, 43-46%
+on a tinted field and 38-39% in the colour-step region. Hard colour steps
+without noise were unchanged; one- and two-pixel stroke contrast remained
+within 0.5%. In one 32-frame chart run, rear conversion used about
+14.6 ms CPU per frame at -O3. These are fixture results, not a measurement
+of the sensor, real video cadence or a live call. The deterministic front
+test frames matched build 8 byte for byte. Apple notarization, the
+stapled-ticket and distribution checks on the exported and restored
+applications, and an upgrade dry run from active build 8 passed. The
+[installation guide](DISTRIBUTION.md) includes the exact ZIP digest.
+The open build 8 viewer was left alone. A build 9 conference call and
+physical image comparison are not verified.
+
+**Build 8.** Both devices now have a Mirror checkbox. The
 front defaults to off, rear on. The setting affects the outgoing video;
 the two cameras remember separate overrides in the viewer. After
 [installing from the verified ZIP](DISTRIBUTION.md), the active provider

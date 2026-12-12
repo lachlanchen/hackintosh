@@ -55,14 +55,15 @@
                 (!(_rear || _mirrored) || (!((uintptr_t)base%_Alignof(uint32_t)) && !(stride%sizeof(uint32_t))));
         if (ok) {
             memset(base,0,stride*_height);
-            if (_enhanced)
+            if (_rear && _enhanced)
+                ok=oc_isp_rear_enhanced_bgra(frame,length,_rawStride,_width,_height,_isp.order,
+                                             &_balance,base,CVPixelBufferGetDataSize(pixel),stride);
+            else if (_enhanced)
                 ok=oc_isp_enhanced_bgra(frame,length,_rawStride,_width,_height,_isp.order,
                                         &_balance,base,CVPixelBufferGetDataSize(pixel),stride);
             else
                 ok=oc_isp_bilinear_bgra(frame,_rawStride,_width,_height,&_isp,
                                         0,0,_width,_height,base,stride);
-            if (ok && _rear && _enhanced)
-                ok=oc_isp_rear_detail(base,CVPixelBufferGetDataSize(pixel),stride,_width,_height);
             if (ok && !_rear && _mirrored) for (unsigned y=0;y<_height;++y) {
                 uint32_t *row=(uint32_t *)((uint8_t *)base+y*stride);
                 for (unsigned x=0;x<_width/2;++x) {

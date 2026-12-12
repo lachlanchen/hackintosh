@@ -203,6 +203,9 @@ case $what in
     xcrun clang -std=c11 -O3 -Wall -Wextra -Werror -Icamera/core tests/camera_enhanced.c \
       camera/core/{oc_isp,oc_enhance}.c -o "$out/test-enhanced"
     "$out/test-enhanced"
+    xcrun clang -std=c11 -O3 -Wall -Wextra -Werror -Icamera/core tests/camera_chroma.c \
+      camera/core/{oc_isp,oc_enhance}.c -o "$out/test-chroma"
+    "$out/test-chroma"
     xcrun clang -std=c11 -Os -Wall -Wextra -Werror -Icamera/core tests/camera_enhanced.c \
       camera/core/{oc_isp,oc_enhance}.c -o "$out/test-enhanced-small"
     compare_quality() {

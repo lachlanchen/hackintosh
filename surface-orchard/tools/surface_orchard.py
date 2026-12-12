@@ -41,10 +41,10 @@ def check_cameras(data, version, active):
     with tempfile.TemporaryDirectory() as tmp:
         program = Path(tmp)/"camera-formats"
         controls = (["-DORCHARD_CONTROL_TEST", camera_dir/"viewer/CameraQuality.swift"]
-                    if version in ("6", "7", "8") else [])
-        if version in ("7", "8"):
+                    if int(version) >= 6 else [])
+        if int(version) >= 7:
             controls.append("-DORCHARD_MIRROR_TEST")
-        if version == "8":
+        if int(version) >= 8:
             controls.append("-DORCHARD_FRONT_MIRROR")
         subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-parse-as-library",
                         *controls,
@@ -67,7 +67,7 @@ def describe(data, version, awdl, active=None):
             print("Rear transport: 800 x 600, target 24 fps. Only one camera can stream at a time.")
             print("Nominal rear sampling span: 3200 x 2400 (98.0% per axis); optical edges not measured.")
         else:
-            print("Rear preview requires matched viewer and active extension build 5 through 8.")
+            print(f"Rear preview requires matched viewer and active extension build 5 through {DUAL_RELEASES[-1]}.")
     else:
         print("Rear identity:",camera.get("rear_id","no probe on this boot"))
     if "rear_pattern" in camera:
@@ -95,7 +95,7 @@ def describe(data, version, awdl, active=None):
         if active in STREAM_RELEASES and active == version:
             print("Continuous mode available. Target: 24 fps. Check the viewer title for actual rate.")
         else:
-            print("Continuous mode needs matching active camera extension 4 through 8.")
+            print(f"Continuous mode needs matching active camera extension 4 through {STREAM_RELEASES[-1]}.")
     elif scene=="four-frame video trial":
         print("Sensor window:",camera.get("front_field","unknown"))
         if active=="1":
