@@ -31,13 +31,15 @@ case ${1:-identity} in
       ln -s "$PWD/tests/gp106_dma_fixture.hpp" "$out/fixture/$header"
     done
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -I"$out/fixture" -Ibuild/pascal-launch \
-      tests/gp106_training_memory.cpp gpu/gp106/TrainingMemory.cpp -o "$out/memory-test"
+      tests/gp106_training_memory.cpp gpu/gp106/TrainingMemory.cpp gpu/gp106/TrainingRun.cpp -o "$out/memory-test"
     "$out/memory-test"
     xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
       -Wno-deprecated-declarations -Ibuild/pascal-launch -c gpu/gp106/TrainingMemory.cpp -o "$out/TrainingMemory.o"
-    file "$out/TrainingMemory.o"
+    xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+      -Wno-deprecated-declarations -Ibuild/pascal-launch -c gpu/gp106/TrainingRun.cpp -o "$out/TrainingRun.o"
+    file "$out/TrainingMemory.o" "$out/TrainingRun.o"
     if [[ $1 == memory ]]; then
-      echo 'Training VM host tests passed; built kernel object only. No device mapping or submission.'
+      echo 'Training VM host tests passed; built kernel objects only. No device mapping or submission.'
       exit 0
     fi
     xcrun clang -fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible -framework Foundation -framework IOKit \

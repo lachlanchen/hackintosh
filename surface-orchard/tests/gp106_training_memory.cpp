@@ -1,8 +1,10 @@
-// Link this against the real TrainingMemory.cpp with only its IOKit dependencies replaced.
+// Link the real memory and run code with only IOKit and the channel replaced.
 #include "../gpu/gp106/TrainingMemory.hpp"
+#include "../gpu/gp106/TrainingRun.hpp"
 #include "../gpu/gp106/TrainingVM.hpp"
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 
 using namespace orchard::pascal;
 using fixture::bus;
@@ -111,6 +113,191 @@ static void failures() {
         clean();
     }
 }
+using State=TrainingRun::State;
+using Result=TrainingRun::Result;
+using Release=TrainingRun::Release;
+struct SimulatedChannel final : TrainingChannel {
+    TrainingMemory memory;
+    uint64_t now=100, root=0;
+    unsigned submitted=0, stops=0, held=0;
+    bool claimed=false, failBind=false, bad=false, failSubmit=false, stopFails=false;
+    uint64_t delayUs=0;
+    SimulatedChannel() {
+        IOReturn cleanup;
+        assert(memory.prepare(mapper,tag,cleanup)==kIOReturnSuccess);
+    }
+    uint64_t monotonicUs() const override { return now; }
+    TrainingMemory &backing() override { return memory; }
+    bool claimFreshBacking() override {
+        bool fresh=!claimed;
+        claimed=true;
+        return fresh;
+    }
+    bool bindVerifiedContext(uint64_t r) override {
+        assert(claimed && r && r==memory.rootIOVA() && !root && !held);
+        root=r;
+        return !failBind;
+    }
+    bool healthy(uint64_t r) const override { return root && root==r && !bad && !held; }
+    bool submitOne(FifoEntry entry) override {
+        FifoEntry expected{};
+        assert(healthy(memory.rootIOVA()) && fifoEntry(vm::arena,submitted,expected));
+        assert(entry.lo==expected.lo && entry.hi==expected.hi);
+        assert(!OSReadLittleInt32(bus.bytes,completion+submitted*rowStride));
+        if (submitted) assert(OSReadLittleInt32(bus.bytes,completion+(submitted-1)*rowStride)==tag+submitted);
+        ++submitted;
+        now+=delayUs;
+        return !failSubmit;
+    }
+    bool quiesceAndUnbind() override {
+        assert(++stops==1 && root && !held && bus.bytes && !bus.releases);
+        if (stopFails) return false;
+        root=0;
+        return true;
+    }
+    void quarantine() override {
+        assert(++held==1 && root && !bus.releases && bus.bytes);
+    }
+    void simulateRecovery() {
+        assert(held && bus.bytes && !bus.releases);
+        root=0; // Test-only external reset, not an operation exposed to the runner.
+        assert(memory.discard()==kIOReturnSuccess);
+    }
+};
+
+static void completeRun(bool stopFails, bool mapFails) {
+    SimulatedChannel c;
+    c.stopFails=stopFails;
+    bus.failComplete=mapFails;
+    TrainingRun run(c);
+    run.advance();
+    TrainingRun second(c);
+    second.advance();
+    assert(second.result()==Result::busy && second.release()==Release::unclaimed && !c.stops && bus.bytes);
+    for (unsigned i=0;i<steps;++i) {
+        assert(run.state()==State::ready && run.verifiedSteps()==i);
+        run.advance();
+        assert(run.state()==State::waiting && c.submitted==i+1);
+        c.now+=100;
+        run.advance();
+        assert(run.state()==State::waiting && c.submitted==i+1);
+        deliver(i);
+        run.advance();
+        assert(run.verifiedSteps()==i+1);
+    }
+    run.advance();
+    run.cancel();
+    assert(run.result()==Result::weightsVerified && run.state()==State::finished && c.stops==1);
+    assert(run.passed()==(!stopFails && !mapFails));
+    assert(run.release()==(stopFails ? Release::quarantined : mapFails ? Release::mappingFailed : Release::released));
+    if (stopFails) c.simulateRecovery();
+    clean();
+}
+
+static void interrupted(Result expected, bool stopFails) {
+    SimulatedChannel c;
+    c.stopFails=stopFails;
+    TrainingRun run(c);
+    if (expected==Result::initialImage) bus.failRead=1;
+    c.failBind=expected==Result::binding;
+    run.advance();
+    if (run.state()==State::ready) {
+        if (expected==Result::stale) deliver(0);
+        c.failSubmit=expected==Result::submission;
+        run.advance();
+    }
+    if (run.state()==State::waiting) {
+        if (expected==Result::cancelled) run.cancel();
+        if (expected==Result::timeout) c.now+=TrainingRun::stepUs;
+        if (expected==Result::channelFault) c.bad=true;
+        if (expected==Result::clockFault) --c.now;
+        if (expected==Result::readback) bus.failRead=bus.reads+1;
+        run.advance();
+    }
+    unsigned sent=c.submitted;
+    run.advance();
+    run.cancel();
+    assert(run.result()==expected && run.state()==State::finished && !run.passed());
+    assert(!run.verifiedSteps() && sent==c.submitted && sent<=1);
+    assert(sent==(expected==Result::initialImage || expected==Result::binding || expected==Result::stale ? 0u : 1u));
+    assert(c.stops==(expected==Result::initialImage ? 0u : 1u));
+    if (stopFails && c.stops) {
+        assert(run.release()==Release::quarantined);
+        c.simulateRecovery();
+    } else assert(run.release()==Release::released);
+    clean();
+}
+
+static void runBounds() {
+    {
+        SimulatedChannel c;
+        TrainingRun run(c);
+        run.cancel();
+        run.advance();
+        assert(run.result()==Result::cancelled && run.release()==Release::unclaimed);
+        assert(!c.claimed && !c.stops && c.memory.discard()==kIOReturnSuccess);
+        clean();
+    }
+    {
+        SimulatedChannel c;
+        { TrainingRun run(c); run.advance(); run.advance(); }
+        assert(c.held==1 && c.submitted==1 && !c.stops);
+        c.simulateRecovery();
+        clean();
+    }
+    {
+        SimulatedChannel c;
+        TrainingRun run(c);
+        run.advance();
+        c.now+=TrainingRun::totalUs;
+        run.advance();
+        assert(run.result()==Result::timeout && !c.submitted && c.stops==1);
+        clean();
+    }
+    {
+        SimulatedChannel c;
+        c.now=UINT64_MAX;
+        TrainingRun run(c);
+        run.advance();
+        assert(run.state()==State::ready);
+        c.now=0;
+        run.advance();
+        assert(run.result()==Result::clockFault && !c.submitted && c.stops==1);
+        clean();
+    }
+    {
+        SimulatedChannel c;
+        TrainingRun run(c);
+        c.delayUs=TrainingRun::stepUs;
+        run.advance();
+        run.advance();
+        assert(run.result()==Result::timeout && c.submitted==1 && c.stops==1);
+        clean();
+    }
+    {
+        SimulatedChannel c;
+        TrainingRun run(c);
+        run.advance();
+        run.advance();
+        for (unsigned i=1;i<TrainingRun::maxPolls;++i) run.advance();
+        assert(run.state()==State::waiting);
+        run.advance();
+        assert(run.result()==Result::timeout && c.submitted==1 && c.stops==1);
+        clean();
+    }
+    {
+        SimulatedChannel c;
+        TrainingRun run(c);
+        run.advance();
+        run.advance();
+        deliver(0);
+        c.now+=TrainingRun::stepUs;
+        run.advance();
+        assert(run.result()==Result::timeout && !run.verifiedSteps() && c.stops==1);
+        clean();
+    }
+}
+
 int main() {
     normal();
     failures();
@@ -122,4 +309,15 @@ int main() {
         if (i+1<steps) corrupt(i,completion+(i+1)*rowStride);
     }
     std::puts("PASS: host training memory lifecycle, 768 binary32 values, corruptions and cleanup failures.");
+    completeRun(false,false);
+    completeRun(false,true);
+    completeRun(true,false);
+    for (Result r : {Result::initialImage, Result::binding, Result::stale, Result::submission,
+                     Result::cancelled, Result::timeout, Result::channelFault, Result::clockFault,
+                     Result::readback}) {
+        interrupted(r,false);
+        interrupted(r,true);
+    }
+    runBounds();
+    std::puts("PASS: simulated training channel, 24 serialized steps, deadlines, exclusive ownership and quarantine.");
 }

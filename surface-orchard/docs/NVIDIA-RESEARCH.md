@@ -460,6 +460,33 @@ that register-only test alone. For a later DMA trial, qualify the endpoint's
 mapper and Intel-panel recovery in a separate profile before attempting any
 GPU memory traffic. Do not change these settings on normal boot.
 
+### Serialized training controller (host tested only)
+
+[TrainingRun](../gpu/gp106/TrainingRun.cpp) advances one event at a time on
+a single sleepable worker. A [channel owner](../gpu/gp106/TrainingRun.hpp)
+must outlive the run and reserve fresh, unpublished backing exclusively.
+The controller checks the image before binding, rejects early completions,
+submits at most one FIFO entry, and cannot advance until the reader verifies
+the exact token and all 32 weight bits. A step expires at 150 ms or 2,048
+pending polls; the overall deadline is five seconds. These are software
+limits evaluated on calls, not a hardware watchdog. A real channel still
+needs bounded methods, fault reporting and independently scheduled timeouts.
+
+Even a failed bind or submission requires a confirmed stop, unbind and
+translation invalidation before releasing memory. Failure to prove this, or
+abandoning the owner mid-run, requires the channel to retain itself and its
+backing for separate recovery. The result and cleanup status are independent;
+verified weights with a failed cleanup do not count as a pass.
+
+`bash scripts/build_gp106.sh memory` compiles the real x86_64 kernel objects
+and runs a **simulated** channel. The host test passed under ASan and UBSan,
+including second-owner rejection, stale and late results, timer wrap, frozen
+clock, cancellation, channel faults, failed stops and lost ownership. Only
+the test fixture writes completion tokens from the CPU. No hardware channel
+implements this interface yet. The runner is not linked into the mapper
+trial; its rebuilt kext compared byte-for-byte equal to the reviewed bundle.
+No firmware, context or training workload was submitted to the GPU.
+
 ### GP106 graphics initialization tables
 
 The native [GR table decoder](../gpu/gp106/GrTable.hpp) reads the four
