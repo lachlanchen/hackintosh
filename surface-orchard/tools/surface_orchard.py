@@ -45,11 +45,11 @@ def describe(data, version, awdl, active=None):
     elif camera.get("driver_status")=="empty raw payload":
         print("Zero RAW data. Stop preview; do not promote this trial.")
     elif scene in ("continuous video trial","unbinned video trial","packed video and rear bars trial"):
+        from camera_framing import WINDOWS, size
         field=camera.get("front_field","unknown")
         print("Sensor window:",field)
-        dimensions={"standard":"640 x 480","wide":"1280 x 960","full":"2560 x 1920"}
-        if field in dimensions:
-            print("Requested sensor area:",dimensions[field],"; preview: 640 x 480")
+        if field in WINDOWS:
+            print("Requested sensor area:",size(WINDOWS[field]),"; preview: 640 x 480")
         if scene=="continuous video trial" and field in ("wide","full"):
             print("Binned mode failed on the first trial. Stop preview before selecting standard.")
         if active=="4":
@@ -80,6 +80,10 @@ def main():
     actions.add_argument("--test",action="store_true",help="run camera fixtures without loading a driver")
     actions.add_argument("--check-startup", action="store_true", help="audit normal startup without mounting EFI or testing devices")
     actions.add_argument("--check-gpu", action="store_true", help="inspect the GP106 memory trial without powering or probing the GPU")
+    actions.add_argument("--check-framing", type=Path, metavar="WINDOWS_VOLUME",
+                         help="compare the camera windows to recorded Windows pipeline dimensions")
+    actions.add_argument("--set-field", choices=("standard", "wide", "full"),
+                         help="change idle camera framing for this boot only (wider fields require a native USB trial)")
     actions.add_argument("--check-stall", type=int, metavar="SECONDS", help="sample CPU frequency and limit flags for 1-15 seconds")
     actions.add_argument("--preview",action="store_true",help="open the signed viewer idle")
     for flag in ("check-front","repair-front","rollback-front","enable-stream","restore-warmup"):
@@ -93,6 +97,9 @@ def main():
     if args.check_gpu:
         from check_gpu import observe
         return observe()
+    if args.check_framing:
+        from camera_framing import compare
+        return compare(args.check_framing.resolve(strict=True))
     if args.test:
         script=Path(__file__).resolve().parents[1]/"scripts/build_camera.sh"
         return subprocess.run(["/bin/bash",script,"test"]).returncode
@@ -103,6 +110,9 @@ def main():
             run(action,*(item.resolve(strict=True) for item in paths))
             return 0
     data=report()
+    if args.set_field:
+        from camera_framing import select
+        return select(data, args.set_field)
     info=VIEWER/"Contents/Info.plist"
     version=plistlib.loads(info.read_bytes()).get("CFBundleVersion") if info.is_file() else None
     links=subprocess.check_output(["/sbin/ifconfig","-l"],text=True,timeout=10).split()

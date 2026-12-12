@@ -23,8 +23,10 @@ centre crop. [Normal startup](docs/CAMERA.md#normal-continuous-startup)
 now has that same executable and a one-time standard-field selector.
 Readback passed; a physical normal-boot preview is pending.
 
-**Only your face is visible?** The earlier driver read a small centre window,
-not the whole front sensor. Both binned wider modes failed before delivery.
+**Only your face is visible?** The verified crop uses just **24.7% of the
+front sensor width**. The matching [Windows profile](docs/CAMERA.md#windows-reference)
+suggests nearly the full width even for a 640 x 480 output. Both binned
+wider modes failed before delivery.
 The [unbinned USB trial](docs/CAMERA.md#unbinned-field-trial) starts with a
 1280 x 960 sensor window and adds a 2560 x 1920 option, both pending hardware
 verification. On the recorded Kingston, the [combined camera trial](docs/CAMERA.md#combined-camera-trial)
@@ -39,6 +41,7 @@ From the Surface Orchard directory on Intel macOS, with Python 3.10+:
 python3 tools/surface_orchard.py            # read-only: camera, radio, touch, GPU and AWDL
 python3 tools/surface_orchard.py --check-startup  # daily driver and login checks, no EFI mount
 python3 tools/surface_orchard.py --check-gpu  # read-only mapper evidence, 77 expected on normal boots
+python3 tools/surface_orchard.py --check-framing /Volumes/Windows  # optional, matching mounted Windows installation
 python3 tools/surface_orchard.py --check-stall 5  # five short frequency/limit samples (admin)
 python3 tools/surface_orchard.py --test     # Xcode host fixtures, no hardware capture
 python3 tools/surface_orchard.py --preview  # open the verified installed app idle

@@ -941,6 +941,34 @@ matching family of firmware tables, not interchangeable macOS drivers. No
 OEM packages, calibration blobs, personal logs or signing material are part
 of the repository. Do not enable the IR illuminator as part of RGB testing.
 
+**Why the close-up?** On this machine the current `standard` field covers
+640 of the 2,592 active front columns (24.7%). The trial fields cover 1,280
+(49.4%) and 2,560 (98.8%). The difference is in the source window, not
+the preview window. These percentages are sensor widths, **not angles**.
+The [CIO2 line layout](https://github.com/torvalds/linux/blob/v6.12/drivers/media/pci/intel/ipu3/ipu3-cio2.c#L94-L101)
+rounds 50-pixel groups up to 64 bytes each. In unbinned mode those three
+windows need 832, 1,664 and 3,328 bytes per input row.
+
+Run `python3 tools/surface_orchard.py --check-framing /Volumes/Windows`
+with the matching Windows volume already mounted. This reads three pinned
+SKY pipe configuration files from DriverStore, without executing them,
+loading a driver, changing the boot path or opening a camera. No raw data
+is saved. The [reader](../tools/camera_framing.py) checks the fingerprint,
+record count, layout and repeated output sizes. Unknown profiles are refused.
+
+| Module | Repeated sensor dimensions | Source pairs in standalone 640 x 480 entries |
+| --- | --- | --- |
+| Front OV5693 | 2592 x 1944 | 2542 x 1922 (8), 2550 x 1938 (8) |
+| Rear OV8865 | 3280 x 2464 | 3232 x 2432 (8), 3276 x 2450 (8) |
+| Infrared OV7251 | 648 x 488 | 648 x 488 (8) |
+
+These field meanings are **inferred** from the three files, not a documented
+Intel ABI. They suggest a much wider Windows front view; they do not identify
+the live pipeline chosen by a Windows application. The closest Orchard
+candidate is `full`, pending physical capture. To compare, keep the screen
+position and distance fixed and compare the same objects at the left and
+right edges of the preview. There is no need to record or share a picture.
+
 ### Rear receiver test
 
 Run `python3 tools/surface_orchard.py --test` on macOS. The rear fixture
@@ -1041,11 +1069,15 @@ path and a person at the Surface, the intended order for **one** trial boot is:
    the white light, background in view and a moving image. Check actual
    frame rate, Stop, indicator off and `stream stopped`. There is no
    physical success implied by an advertised 24 fps.
-3. **Only after clean Stop**, `sudo build/front-live/front-field full`
-   selects the 2560 x 1920 sensor window. `wide` selects 1280 x 960 and
+3. **Only after clean Stop** on this installation, run `sudo -v` in the
+   local terminal, then `python3 tools/surface_orchard.py --set-field full`
+   to select the 2560 x 1920 sensor window. `wide` selects 1280 x 960 and
    `standard` the known framing of 640 x 480. Each is a new preview, not
-   a restart. See the [helper build](#unbinned-field-trial). If the light
-   stays on or shutdown is unconfirmed, shut down and do not retry.
+   a restart. The command uses the verified daily selector for this boot
+   only. It checks the driver, AC power, idle state and field readback.
+   It does not open the camera, verify the LED or prove the last preview
+   used a particular field. If the light stays on or shutdown is
+   unconfirmed, shut down and do not retry.
 4. With all camera apps closed, the rear tool without arguments reads
    status. Only for an attended hardware test, on the confirmed trial,
    `sudo build/rear-bars/rear-bars --probe` requests a **single** short
