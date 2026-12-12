@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "NativeScan.hpp"
+#include "PeerWindow.hpp"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 
 using namespace orchard::wifi;
 static const uint8_t addr[]={2,0,0,0,0,1};
@@ -151,8 +153,72 @@ static void testWire() {
     puts("WCL scan/join bounds, candidate filtering and auth separation passed.");
 }
 
+static void testPeerWindow() {
+    ChannelPlan p{};
+    p.country[0]='U'; p.country[1]='S';
+    p.channels[6]=p.channels[36]=1;
+    p.channels[52]=5; p.channels[149]=3;
+    PeerWindow clock;
+    PeerWindow::Budget b{100,20000,2000,1500,36,6,true,true,true};
+    PeerWindow::Lease l{42,1};
+    auto reject=[&](PeerWindow::Budget bad) {
+        assert(!clock.begin(p,bad,bad.slotStartUs,l) && l.token==42 && l.durationMs==1);
+    };
+    auto bad=b; bad.stationIdle=false; reject(bad);
+    bad=b; bad.separateAddressVerified=false; reject(bad);
+    bad=b; bad.timedArrivalVerified=false; reject(bad);
+    bad=b; bad.homeDueUs=4599; reject(bad);
+    bad=b; bad.homeDueUs=0; reject(bad);
+    bad=b; bad.maxStartUs=UINT32_MAX; reject(bad);
+    bad=b; bad.slotStartUs=UINT64_MAX-1; bad.homeDueUs=UINT64_MAX; reject(bad);
+    bad=b; bad.maxReturnUs=0; reject(bad);
+    bad=b; bad.peer=52; reject(bad);
+    bad=b; bad.peer=149; reject(bad);
+    bad=b; bad.peer=36; reject(bad);
+    bad=b; bad.peer=255; reject(bad);
+    p.country[0]=0; reject(b); p.country[0]='U';
+    assert(!clock.begin(p,b,99,l));
+    assert(clock.begin(p,b,100,l) && l.durationMs==12);
+    assert(!clock.active(l.token,6,101) && !clock.arrived(l.token+1,6,101));
+    assert(!clock.arrived(l.token,6,2101)); // One microsecond too late.
+    assert(!clock.restored(l.token,36,2100) && !clock.begin(p,b,2200,l));
+    assert(clock.restored(l.token,36,2200));
+    const uint64_t stale=l.token;
+    assert(clock.begin(p,b,2300,l) && !clock.arrived(stale,6,2350));
+    assert(!clock.arrived(l.token,36,2500));
+    assert(clock.restored(l.token,36,2700));
+    assert(clock.begin(p,b,2800,l) && clock.arrived(l.token,6,3000));
+    clock.cancel(stale,3100);
+    assert(clock.active(l.token,6,3200));
+    clock.cancel(l.token,3201);
+    assert(!clock.active(l.token,6,3202) && !clock.restored(l.token,6,3202));
+    assert(clock.restored(l.token,36,3300));
+    assert(clock.begin(p,b,3300,l) && clock.arrived(l.token,6,3400));
+    assert(!clock.active(l.token,6,3399) && !clock.active(l.token,6,3401));
+
+    for (unsigned offset=0;offset<PeerWindow::slotUs;++offset) {
+        const uint64_t now=b.slotStartUs+offset, start=now+b.maxStartUs;
+        for (uint64_t due : {uint64_t(8500),uint64_t(20000)}) {
+            PeerWindow test;
+            b.homeDueUs=due;
+            const uint64_t slotEnd=b.slotStartUs+PeerWindow::slotUs;
+            const uint64_t limit=due<slotEnd ? due : slotEnd;
+            const bool fits=start+1000+b.maxReturnUs<=limit;
+            assert(test.begin(p,b,now,l)==fits);
+            if (!fits) continue;
+            const uint64_t end=start+l.durationMs*1000;
+            assert(end+b.maxReturnUs<=limit && end+b.maxReturnUs+1000>limit);
+            assert(test.arrived(l.token,6,start) && test.active(l.token,6,end-1));
+            assert(!test.active(l.token,6,end) && !test.begin(p,b,end,l));
+            assert(test.restored(l.token,36,end+b.maxReturnUs));
+        }
+    }
+    puts("Peer window: 32768 timing cases, stale events and station preemption passed.");
+}
+
 int main() {
     testBeacons();
     testChannels();
     testWire();
+    testPeerWindow();
 }

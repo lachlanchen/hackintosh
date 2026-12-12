@@ -47,9 +47,12 @@ int main(int argc, const char **argv) {
             if ([target isEqualToString:(__bridge NSString *)SCNetworkInterfaceGetBSDName(iface)])
                 type = (__bridge NSString *)SCNetworkInterfaceGetInterfaceType(iface);
         }
-        NSArray *names = [[CWWiFiClient sharedWiFiClient] interfaceNames];
+        CWWiFiClient *client = [CWWiFiClient sharedWiFiClient];
+        NSArray *names = [client interfaceNames];
         BOOL wifi = [type isEqualToString:(__bridge NSString *)kSCNetworkInterfaceTypeIEEE80211];
-        BOOL registered = [names containsObject:target];
+        CWInterface *station = [names containsObject:target] ? [client interfaceWithName:target] : nil;
+        BOOL registered = [station.interfaceName isEqualToString:target];
+        BOOL powered = registered && [station powerOn];
         BOOL peer = peerLink();
         NSSharingService *share = [NSSharingService sharingServiceNamed:NSSharingServiceNameSendViaAirDrop];
         // Only test item eligibility for a stock OS file. Never perform the service.
@@ -59,6 +62,9 @@ int main(int argc, const char **argv) {
         printf("SystemConfiguration type: %s\n", type ? type.UTF8String : "not published");
         printf("Marvell BSD interface in CoreWLAN: %s\n",
                !names ? "interface list unavailable" : registered ? "yes" : "no");
+        if (registered)
+            printf("CoreWLAN radio power: %s; network service: %s\n",
+                   powered ? "on" : "not confirmed", [station serviceActive] ? "active" : "not confirmed");
         printf("System awdl0: %s\n", peer ? "up with link-local IPv6" :
                if_nametoindex("awdl0") ? "present, no active link-local IPv6" : "absent");
         printf("AppKit AirDrop action: %s\n", !share ? "not offered" :
@@ -66,7 +72,7 @@ int main(int argc, const char **argv) {
         printf("LocalSend Share action (LAN alternative): file %s, text %s\n",
                localFile ? "offered" : "not seen", localText ? "offered" : "not seen");
         puts("Local capabilities only. No peer discovery, transfer or clipboard test.");
-        return wifi && registered && peer && offered ? 0 : 77;
+        return wifi && powered && peer && offered ? 0 : 77;
     }
     return 0;
 }

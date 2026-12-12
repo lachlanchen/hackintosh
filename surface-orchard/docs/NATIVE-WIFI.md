@@ -38,7 +38,7 @@ Kingston stick. Do not infer a boot order from its presence.
 | `python3 tools/trial_devices.py infrared` | OV7251 ID 0x7750 in standby, both outputs idle. Not an IR image. |
 | `python3 tools/trial_devices.py attach` | Matching requested, then OrchardNativeController. No firmware requested. |
 | `python3 tools/trial_devices.py start` | Firmware starts once, then OrchardNativePort. No network selected by this tool. |
-| `python3 tools/surface_orchard.py --check-airdrop` | Exact Marvell BSD name, SystemConfiguration type, CoreWLAN membership, system AWDL, AppKit eligibility. Exit 77 for missing local prerequisites. |
+| `python3 tools/surface_orchard.py --check-airdrop` | Exact Marvell BSD name, SystemConfiguration type, CoreWLAN registration and power, Bluetooth power, system and Marvell AWDL, AppKit eligibility. Exit 77 for missing local prerequisites. |
 
 Use macOS Wi-Fi controls to scan, join a permitted open or WPA2-Personal
 CCMP network, and forget it. Do not enter credentials in a shell or diagnostic
@@ -142,6 +142,45 @@ uses Bluetooth discovery and peer-to-peer Wi-Fi. This station-only trial
 does not advertise AWDL. Do not fabricate a peer interface, disable signing
 checks or treat working AirPods as evidence of AirDrop. See the
 [two-direction transfer test](HARDWARE-TRIAL.md#airdrop-acceptance).
+
+The local probe now requires an active link-local IPv6 address on the peer
+interface **and** one recognized peer service under the exact Marvell
+controller. An unrelated system interface cannot qualify the card. It also
+checks the built-in Bluetooth HCI transport and USB controller power, not
+Bluetooth advertising or a nearby iPhone. It emits no paired-device names
+or addresses. A missing registry association is inconclusive; even exit 0
+means only that these prerequisites were observed.
+
+### Marvell peer timing
+
+[NXP lists concurrent station and Wi-Fi Direct operation](https://www.nxp.com/docs/en/fact-sheet/88W8897-FACT-SHEET.pdf)
+for 88W8897. That is not [Apple peer Wi-Fi](https://developer.apple.com/documentation/technotes/tn3111-ios-wifi-api-overview).
+An [Intel AX210 implementation](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/main/docs/porting-to-other-wifi-chips.md)
+identifies the additional timing and hardware-address requirements. Its
+chip-specific control path and reported transfer rates do not apply here.
+Our MLAN host registers one STA at index 0 with Ethernet II framing. No peer
+MAC address has been verified on this firmware while associated to an AP.
+
+NXP's [remain period is in whole milliseconds](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_ioctl.h#L1569-L1581).
+The [command reply](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cmdevt.c#L7682-L7709)
+reports status and channel parameters, not a measured start time. An
+[expiry event](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_event.c#L1348-L1371)
+does not confirm that the AP is reachable again.
+
+[PeerWindow.hpp](../radio/native/PeerWindow.hpp) is an **offline**,
+single-radio timing component, not an AWDL transport. It budgets a 16 TU
+window against an earlier AP deadline, reserves both transition bounds,
+rounds the remaining dwell down and rejects passive or disabled channels.
+An acknowledged request is never enough to enter active state. A fresh
+arrival at the requested channel and a confirmed return to the AP are
+required. The [sanitizer fixture](../tests/native_wifi.cpp) covered 32,768
+time offsets/deadlines plus stale tokens, missed arrivals, cancellation,
+regulatory restrictions and time overflow. Bounds in the test are synthetic,
+not hardware measurements. The USB binary has no peer callbacks, channel
+switching, peer traffic or BLE changes. Keep them off until the actual
+firmware can satisfy the address, timing and station-isolation requirements.
+
+### Same-LAN alternative
 
 An optional workaround uses [LocalSend](https://localsend.org/) on both
 devices on the same trusted LAN. On this Mac, the notarized 1.19.0 app was
