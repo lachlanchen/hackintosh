@@ -6,6 +6,7 @@ import plistlib
 import stat
 import subprocess
 
+from camera_runtime import DUAL_RELEASES, STREAM_RELEASES, release_build, verify_stream_release
 from front_camera_identity import IDENTIFIER, verify, verify_release
 from normal_front import EXT, mounted
 from orchard_postboot import SCENE_ATTACHED, report
@@ -51,31 +52,6 @@ def confirmed_stream(result):
             and camera.get("scene_build")=="continuous video trial"
             and camera.get("driver_status")=="stream stopped"
             and camera.get("front_field")=="standard")
-
-
-DUAL_RELEASES = ("5", "6", "7", "8", "9")
-STREAM_RELEASES = ("4", *DUAL_RELEASES)
-
-
-def release_build(extension):
-    builds = [plistlib.loads((p/"Contents/Info.plist").read_bytes()).get("CFBundleVersion")
-              for p in (extension, extension.parents[3])]
-    if builds[0] != builds[1] or builds[0] not in STREAM_RELEASES:
-        raise ValueError(f"Require a matched viewer and extension release (4 through {STREAM_RELEASES[-1]})")
-    return builds[0]
-
-
-def verify_stream_release(allowed=("4",)):
-    team=verify(EXT)
-    verify_release(EXT,team)
-    build=release_build(EXT)
-    if build not in allowed:
-        raise ValueError("Camera release not qualified for this operation")
-    lines = subprocess.check_output(["systemextensionsctl","list"],text=True,timeout=15).splitlines()
-    active=[l.split()[:5] for l in lines if l.split()[3:4]==[IDENTIFIER] and l.endswith("[activated enabled]")]
-    if active!=[["*","*",team,IDENTIFIER,f"(0.1/{build})"]]:
-        raise ValueError("Require the matching active camera extension")
-    return team
 
 
 def confirmed(result):

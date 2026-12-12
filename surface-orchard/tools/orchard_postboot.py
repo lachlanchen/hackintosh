@@ -12,6 +12,9 @@ import tempfile
 import time
 from uuid import UUID
 
+from camera_runtime import (DEVICES_CAMERA_UUID, DUAL_UUID, DUAL_VIDEO, SCENE_ATTACHED, VIEWER,
+                            front_scene, legacy_loaded, registry, run, scene_build, scene_status)
+
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = "art.lazying.surface-orchard.trial-observer"
 SCAN_UUID = "858EAD68-CA1F-37AD-880B-770E1636FDD7"
@@ -19,24 +22,7 @@ NATIVE_UUID = "98A29D6C-5DE2-3413-82A5-40EC6997B469"
 THREADED_UUID = "8E5EFA30-35A7-308F-9521-6984E761F71B"
 BINDING_UUID = "770A797A-50BD-3CF3-9695-878C52CFCCDD"
 NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
-VIEWER = Path("/Applications/Orchard Camera.app")
-SCENE_ATTACHED = "attached; capture not tested"
-DUAL_VIDEO = "front and rear video trial"
-DUAL_UUID = "7D4645E7-A8F8-3ED7-A649-345469FB6241"
-DEVICES_CAMERA_UUID = "E28089BE-288E-3DF9-99D1-8B9575D7BDBF"
 sys.path.insert(0, str(ROOT / "gpu"))
-
-
-def run(*args):
-    return subprocess.run(args, capture_output=True, timeout=18, check=True).stdout
-
-
-def registry(kind, name, depth=None):
-    args = ["/usr/sbin/ioreg", "-a", "-l", "-r", "-p", "IOService", kind, name]
-    if depth:
-        args.extend(["-d", str(depth)])
-    data = run(*args)
-    return plistlib.loads(data) if data.strip() else []
 
 
 def gpu_state(nodes):
@@ -121,85 +107,6 @@ def frame_build(loaded):
             }.get(ids[0].upper(),"unknown test-pattern build")
 
 
-def front_scene(nodes, loaded):
-    if not nodes and not loaded:
-        return None
-    if len(nodes) != 1 or not loaded:
-        return "driver or trial marker missing or ambiguous"
-    pci, = nodes
-    if (pci.get("IOObjectClass") != "IOPCIDevice" or pci.get("pcidebug") != "0:20:3" or
-            pci.get("orchard,front-scene-trial") != b"\1" or
-            any(pci.get(k) != v.to_bytes(4,"little") for k,v in (("vendor-id",0x8086),("device-id",0x9d32)))):
-        return "unconfirmed CIO2 identity"
-    children = [c for c in pci.get("IORegistryEntryChildren",[]) if c.get("IOObjectClass") == "OrchardFrontVideo"]
-    if (len(children) != 1 or children[0].get("CFBundleIdentifier") != "art.lazying.driver.OrchardFrontVideo"
-            or type(children[0].get("FrontSceneABI")) is not int or children[0]["FrontSceneABI"] != 1):
-        return "scene service not confirmed"
-    return SCENE_ATTACHED
-
-
-def scene_build(nodes, loaded):
-    """After front_scene verifies the binding, distinguish approved USB builds."""
-    driver = next(c for c in nodes[0]["IORegistryEntryChildren"]
-                  if c.get("IOObjectClass") == "OrchardFrontVideo")
-    ids = re.findall(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\([^)]*\)\s+([\da-fA-F-]{36})\b", loaded)
-    if len(ids) == 1:
-        uuid = ids[0].upper()
-        # Do not classify a partial scene interface as a known calibration build.
-        if uuid in (DUAL_UUID, DEVICES_CAMERA_UUID) or any(k in driver for k in
-                ("RearSceneABI", "RearContinuousRate", "RearCaptureStatus", "InfraredIDStatus")):
-            numbers = {"RearSceneABI":1, "RearContinuousRate":24, "FrontContinuousRate":24,
-                       "FrontSceneWarmup":3, "FrontBurstCount":4}
-            ir = driver.get("InfraredIDStatus")
-            verified = ((uuid == DUAL_UUID and "InfraredIDStatus" not in driver) or
-                        (uuid == DEVICES_CAMERA_UUID and isinstance(ir, str) and 0 < len(ir) <= 96))
-            if (verified and all(type(driver.get(k)) is int and driver[k] == n for k,n in numbers.items())
-                    and driver.get("FrontPackedField") is True and driver.get("FrontNativeField") is True
-                    and "RearPatternStatus" not in driver and "RearIDStatus" not in driver
-                    and driver.get("FrontField") in ("full", "wide", "standard")
-                    and all(isinstance(driver.get(k),str) and 0 < len(driver[k]) <= 96
-                            for k in ("FrontCaptureStatus", "RearCaptureStatus"))):
-                return {"scene_build":DUAL_VIDEO, "driver_status":driver["FrontCaptureStatus"],
-                        "rear_capture":driver["RearCaptureStatus"], "front_field":driver["FrontField"],
-                        **({"infrared_id":ir} if ir else {})}
-            return {"scene_build":"unknown or inconsistent"}
-        if uuid == "73AB5213-A3DB-3931-8F28-66DDE59188FB" and "FrontSceneWarmup" not in driver:
-            return {"scene_build":"original, first complete frame"}
-        def status(key):
-            value = driver.get(key)
-            return value if isinstance(value,str) and 0 < len(value) <= 96 else "unavailable"
-        if driver.get("FrontSceneWarmup") == 3:
-            info = {"scene_build":"warmup, fourth complete frame", "driver_status":status("FrontCaptureStatus")}
-            if ("FrontPackedField" in driver or "RearPatternStatus" in driver or
-                    uuid=="2A54B276-7D3B-3659-9E05-35F0C3D373B1"):
-                if (uuid=="2A54B276-7D3B-3659-9E05-35F0C3D373B1" and
-                        driver.get("FrontPackedField") is True and driver.get("FrontNativeField") is True and
-                        "RearIDStatus" in driver and "RearPatternStatus" in driver and
-                        driver.get("FrontContinuousRate")==24 and driver.get("FrontBurstCount")==4 and
-                        driver.get("FrontField") in ("full","wide","standard")):
-                    return info | {"scene_build":"packed video and rear bars trial",
-                                   "rear_id":status("RearIDStatus"), "rear_pattern":status("RearPatternStatus"),
-                                   "front_field":status("FrontField")}
-                return {"scene_build":"unknown or inconsistent"}
-            native = uuid=="C14EA850-1C34-3AC5-942A-0D1E05895ACD" and driver.get("FrontNativeField") is True
-            initial = uuid=="4989D642-1E83-37B3-AF6D-7C3FF1922B4C" and "FrontNativeField" not in driver
-            if ((native or initial) and "RearIDStatus" in driver and
-                    driver.get("FrontContinuousRate")==24 and driver.get("FrontBurstCount")==4 and
-                    driver.get("FrontField") in ("full","wide","standard")):
-                return info | {"scene_build":"unbinned video trial" if native else "continuous video trial",
-                               "rear_id":status("RearIDStatus"),
-                               "front_field":status("FrontField")}
-            if uuid == "3B31F4E4-9879-3DA1-B5D3-3ADE2E6E1D24" and "RearIDStatus" not in driver:
-                return info
-            if (uuid == "EF9F4FB6-88D6-3B60-B832-8ECC5CA1B730" and "RearIDStatus" in driver and
-                    driver.get("FrontBurstCount")==4 and driver.get("FrontField") in ("wide","standard")):
-                return info | {"scene_build":"four-frame video trial", "rear_id":status("RearIDStatus"),
-                               "front_field":status("FrontField")}
-            if uuid == "0EFA643C-8C92-3226-891F-C54C6B94619C" and "RearIDStatus" in driver:
-                return info | {"rear_id":status("RearIDStatus")}
-    return {"scene_build":"unknown or inconsistent"}
-
-
 def gate_state(gates):
     if len(gates)!=1 or not isinstance(gates[0],dict):
         return "absent or ambiguous"
@@ -247,9 +154,7 @@ def report(only_trial=False):
     camera = camera_trial()
     if "test_frame" in camera: camera["matching_test_build"] = frame_build(loaded)
     nodes = registry("-k","orchard,front-scene-trial",2)
-    scene = front_scene(nodes, bool(re.search(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\(",loaded)))
-    if scene is not None: camera["front_scene"] = scene
-    if scene == SCENE_ATTACHED: camera.update(scene_build(nodes, loaded))
+    camera.update(scene_status(nodes, loaded))
     if (only_trial and uuid not in (SCAN_UUID,NATIVE_UUID,THREADED_UUID,BINDING_UUID) and not identity and not camera and
             not any("art.lazying.driver.OrchardGP106"+name in loaded for name in ("Identity","Aperture"))):
         return None
@@ -269,7 +174,7 @@ def report(only_trial=False):
         "gtx_pci": bdf.decode() if bdf else note, "gpu_identity": gpu_state(identity),
         "gpu_aperture":aperture_state(surface_ports(roots),bdf),
         "front_camera_trial":camera,
-        "legacy_camera_kext_loaded":bool(re.search(r"\bart\.lazying\.driver\.OrchardCamera\s+\(",loaded)),
+        "legacy_camera_kext_loaded":legacy_loaded(loaded),
         "marvell_build": {NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial",
                           NATIVE_UUID:"native-attach-blocked",
                           THREADED_UUID:"native-threaded-superseded",

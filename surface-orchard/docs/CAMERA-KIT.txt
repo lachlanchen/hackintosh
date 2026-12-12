@@ -1,0 +1,35 @@
+Orchard Camera for Intel Surface Book 2
+=======================================
+
+Use the outer ZIP only after verifying its SHA-256 with the sender. The
+app and its extension are notarized, not the surrounding scripts. Inspect
+the scripts before running them. Never bypass macOS security checks.
+
+Requirements: Intel macOS 15.7.7 build 24G720, Apple command line tools
+with Python 3.9+ and stapler, a writable Applications folder and an
+already qualified Orchard camera driver. Rear video needs the dual driver.
+The kit cannot make cameras appear on a machine missing the driver.
+
+Extract once. Keep the inner OrchardCamera ZIP intact. In Terminal, from
+this folder, as your normal desktop user:
+
+  ./install-camera              Check readiness; do not install
+  ./install-camera --verify     Verify only the included app
+  ./install-camera --install    Install or update after checking again
+
+Stop video calls and quit Orchard Camera before installing. On an update
+keep the folder on the Applications volume. The old app and its recovery
+ZIP are retained under private/ here. Keep the folder after installation.
+Do not resend an extracted folder. Send only the original verified kit.
+
+Open Orchard Camera in Applications. Select Enable Surface Cameras if
+needed. Approve the expected extension in macOS, then reopen the viewer.
+Select Surface Front Camera or Surface Rear Camera in your meeting app.
+Enhanced starts on for both. Mirror starts off in front, on in back.
+Check your meeting app for its own local preview mirroring setting.
+
+No driver installation, automatic camera activation, login change,
+firmware, bootloader modification or restart. If a check fails, keep your
+working version and read the recovery guide before trying again:
+
+https://github.com/lachlanchen/hackintosh/blob/surface-book2-drivers/surface-orchard/docs/DISTRIBUTION.md

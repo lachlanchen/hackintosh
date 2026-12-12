@@ -5,8 +5,8 @@ import plistlib
 import re
 import subprocess
 
-from normal_camera_warmup import DUAL_RELEASES, STREAM_RELEASES, verify_stream_release
-from orchard_postboot import DUAL_VIDEO, SCENE_ATTACHED
+from camera_runtime import (DUAL_RELEASES, DUAL_VIDEO, PACKED, SCENE_ATTACHED, STREAM_RELEASES,
+                            camera_state, verify_stream_release)
 from stage_calibration import compare, inspect
 from stage_front_id import CAMERA, DUAL, SCENE
 from usb_gpu_visibility import inventory
@@ -20,7 +20,6 @@ BOOT_FILES = {
     "boot/grub/grub.cfg": "779e1859a274a4d6a7ed7cd6a55db371a361076b6f33afb341b8ae3ba137ad0c",
 }
 UU_DIR = "/Applications/UURemote.app/Contents/MacOS/"
-PACKED = "packed video and rear bars trial"
 
 
 def check_picker(config):
@@ -110,22 +109,6 @@ def application_count():
     if not re.fullmatch(r"[0-9]+", result):
         raise ValueError("Could not count foreground applications")
     return int(result)
-
-
-def camera_state(data, viewer, extension):
-    camera = data.get("front_camera_trial") or {}
-    build = camera.get("scene_build")
-    if (data.get("legacy_camera_kext_loaded") is not False or viewer != extension or viewer not in STREAM_RELEASES
-            or camera.get("front_scene") != SCENE_ATTACHED
-            or build not in (DUAL_VIDEO, PACKED, "continuous video trial", "unbinned video trial")
-            or camera.get("front_field") not in ("wide", "full", "standard")
-            or (build != DUAL_VIDEO and camera.get("rear_id") != "idle")
-            or (build == DUAL_VIDEO and (viewer not in DUAL_RELEASES or
-                                         camera.get("rear_capture") not in ("idle","stream stopped")))
-            or camera.get("driver_status") not in ("idle", "stream stopped")
-            or (build == PACKED and camera.get("rear_pattern") not in ("idle", "OV8865 bars verified"))):
-        raise ValueError("Camera is busy, faulted or unverified. Check status before any restart.")
-    return build
 
 
 def audit(data, viewer, extension, usb, installed):

@@ -1,5 +1,6 @@
+from contextlib import redirect_stderr
 from hashlib import sha256
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 import subprocess
 import sys
@@ -11,7 +12,8 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import camera_release as release
 from orchard_postboot import DUAL_VIDEO, SCENE_ATTACHED
-import orchard_setup as setup
+import camera_setup as setup
+import orchard_setup
 
 
 class DistributionTests(unittest.TestCase):
@@ -49,11 +51,11 @@ class DistributionTests(unittest.TestCase):
     def test_preflight_never_selects_apply(self):
         with patch.object(setup, "install_camera") as install:
             for args in (["--check", "candidate.zip"], ["candidate.zip", "--check"]):
-                self.assertEqual(setup.main(["install-camera", *args]), 0)
+                self.assertEqual(orchard_setup.main(["install-camera", *args]), 0)
                 install.assert_called_with(Path("candidate.zip"), False, preflight=True)
-            setup.main(["verify-camera", "candidate.zip"])
+            orchard_setup.main(["verify-camera", "candidate.zip"])
             install.assert_called_with(Path("candidate.zip"), False, preflight=False)
-            setup.main(["install-camera", "candidate.zip"])
+            orchard_setup.main(["install-camera", "candidate.zip"])
             install.assert_called_with(Path("candidate.zip"), True, preflight=False)
         with self.assertRaisesRegex(ValueError, "cannot install"):
             setup.install_camera(Path("candidate.zip"), True, preflight=True)
@@ -211,11 +213,23 @@ class DistributionTests(unittest.TestCase):
                                (["cameras"],["--check-cameras"]),
                                (["check-video-boot","/stick","/Ubuntu 1"],
                                 ["--check-video-boot","/stick","/Ubuntu 1"])):
-            with patch.object(setup.surface_orchard,"main",return_value=77) as inspect, \
+            with patch.object(orchard_setup.surface_orchard,"main",return_value=77) as inspect, \
                  patch.object(setup,"install_camera") as install:
-                self.assertEqual(setup.main(argv),77)
+                self.assertEqual(orchard_setup.main(argv),77)
                 inspect.assert_called_once_with(expected)
                 install.assert_not_called()
+
+    def test_camera_only_entry_requires_explicit_install(self):
+        with patch.object(setup, "install_camera") as install:
+            for args, apply, check in (([],False,True), (["--check"],False,True),
+                                       (["--verify"],False,False), (["--install"],True,False)):
+                self.assertEqual(setup.main(args),0)
+                install.assert_called_with(setup.update.ROOT/release.NAME,apply,preflight=check)
+            install.reset_mock()
+            for args in (["--i"], ["--install","--check"], ["--verify","--install"], ["--unknown"]):
+                with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                    setup.main(args)
+            install.assert_not_called()
 
     def test_installer_requires_the_same_team_and_one_local_identity(self):
         identity = "Developer ID Installer: Test (1234567890)"

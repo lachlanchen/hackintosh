@@ -48,6 +48,30 @@ An already matching app is a no-op, not proof of activation. An actual
 installation repeats the checks and verifies the staged copy; filesystem
 permissions, available storage and active clients can change after preflight.
 
+## Camera-only kit
+
+A maintainer can provide `OrchardCameraKit-9.zip` instead of asking the
+recipient to clone this project. It has the same system and driver
+requirements. **Only the inner app and extension are signed and notarized.**
+Check the outer SHA-256 with the sender over a trusted channel before
+running any script. Do not treat a checksum from inside the ZIP as proof
+of its origin. Extract it once to a writable folder on the Applications
+volume and review the scripts. Leave the inner ZIP intact.
+
+```sh
+cd ~/Downloads/OrchardCameraKit-9
+shasum -a 256 -c SHA256SUMS
+./install-camera
+./install-camera --install
+```
+
+The first invocation only checks readiness; `--verify` checks only the app.
+Only the exact `--install` option requests installation. Follow steps 4 and
+5 above (step 5 needs the source checkout). Keep the extracted folder after
+an upgrade: it contains the private rollback copy. Never redistribute that
+folder, only the original ZIP. If macOS blocks a script, keep security
+settings intact and use the reviewed checkout instead.
+
 ## Recovery
 
 Existing recognized builds 4 through 8 need a matching active extension.
@@ -140,6 +164,19 @@ Only the 11 expected app files are included. Extraction must restore
 identical hashes and pass distribution checks. The archive is never
 overwritten. Publish the reviewed hash with the installer source. Rebuilding
 with a different signature or timestamp creates a different release.
+
+After committing the exact release pin and installer sources, use the
+following from a reviewed checkout to make the camera-only kit:
+
+```sh
+python3 -BEs tools/camera_kit.py build/releases/OrchardCamera-9.zip build/releases
+```
+
+This reads seven named files from the current Git commit, checks local
+copies against those blobs, verifies the exact signed application and
+stores those bytes with a file list. No recursive checkout copy, Git
+history, trial profiles, firmware, login agents or developer credentials.
+Compare the outer SHA-256 from an independent build before distribution.
 
 For a future app-only installer, a maintainer authorized to use **both**
 a local Developer ID Installer identity for the app team and a preconfigured

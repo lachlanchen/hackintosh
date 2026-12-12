@@ -12,6 +12,20 @@ import update_camera_app as update
 
 
 class CameraUpdateTests(unittest.TestCase):
+    def test_inventory_rejects_links_and_special_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            app = Path(temp)/"viewer.app"
+            app.mkdir()
+            entry = app/"Contents"
+            for target in (Path(temp), Path(temp)/"missing"):
+                entry.symlink_to(target)
+                with self.assertRaisesRegex(ValueError, "non-regular"):
+                    update.inventory(app)
+                entry.unlink()
+            update.os.mkfifo(entry)
+            with self.assertRaisesRegex(ValueError, "non-regular"):
+                update.inventory(app)
+
     def test_matched_pair_only(self):
         with tempfile.TemporaryDirectory() as d:
             host = Path(d)/"viewer.app"

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
+from camera_runtime import EXT
 from front_camera_identity import IDENTIFIER, verify, verify_release
 from prepare_live_check import disk
 from stage_front_id import SCENE, stage_scene
@@ -20,7 +21,6 @@ from verify_recovery import digest
 
 RESCUE_ENTRY = b"if chainloader /SB2/normal-rescue/OpenCore.efi; then\n  boot\nfi\n"
 HELPER = ROOT/"tools/undo_front.py"
-EXT = Path("/Applications/Orchard Camera.app/Contents/Library/SystemExtensions")/(IDENTIFIER+".systemextension")
 
 
 def mounted(path, identity, internal):

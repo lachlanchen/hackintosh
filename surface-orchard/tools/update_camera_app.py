@@ -1,15 +1,48 @@
 """Verify a one-build Orchard Camera update. Installation never activates an extension."""
 import argparse
 import ctypes
+from hashlib import sha256
 import os
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 
+from camera_runtime import EXT, STREAM_RELEASES, VIEWER, registry, release_build, verify_stream_release
 from front_camera_identity import verify, verify_release
-from normal_camera_warmup import EXT, ROOT, STREAM_RELEASES, release_build, verify_stream_release
-from orchard_postboot import VIEWER, registry
-from usb_gpu_visibility import inventory
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def inventory(root):
+    """Hash complete bundles relative to open directories, never following links."""
+    result = {}
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    def walk(folder, prefix):
+        for name in os.listdir(folder):
+            info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            is_dir = stat.S_ISDIR(info.st_mode)
+            if not is_dir and not stat.S_ISREG(info.st_mode):
+                raise ValueError("Unexpected non-regular file in camera application")
+            fd = os.open(name, flags | (os.O_DIRECTORY if is_dir else 0), dir_fd=folder)
+            try:
+                if not os.path.samestat(info, os.fstat(fd)):
+                    raise ValueError("Camera application changed during verification")
+                if is_dir:
+                    walk(fd, prefix + name + "/")
+                else:
+                    digest = sha256()
+                    for chunk in iter(lambda: os.read(fd, 1024 * 1024), b""):
+                        digest.update(chunk)
+                    result[prefix + name] = digest.hexdigest()
+            finally:
+                os.close(fd)
+    fd = os.open(root, flags | os.O_DIRECTORY)
+    try:
+        walk(fd, "")
+    finally:
+        os.close(fd)
+    return result
 
 
 def check(app, team, build):

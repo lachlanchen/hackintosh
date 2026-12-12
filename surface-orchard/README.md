@@ -24,6 +24,8 @@ place the verified `OrchardCamera-9.zip` in Downloads, then run:
 
 Use `./orchard install-camera --check` to test readiness without installing.
 To check the ZIP alone, even without a camera driver, use `./orchard verify-camera`.
+The separate [camera-only kit](docs/DISTRIBUTION.md#camera-only-kit) includes
+the app and `./install-camera --install` for owners without a source checkout.
 
 Open **Orchard Camera > Enable Surface Cameras**. After macOS activation,
 quit and reopen the viewer. Run `./orchard cameras` to confirm both
