@@ -121,6 +121,8 @@ def main():
     actions.add_argument("--check-gpu-firmware", type=Path, metavar="GP106_DIR",
                          help="compare the installed GP106 firmware set and memory layout offline")
     actions.add_argument("--check-airdrop", action="store_true", help="check local AirDrop prerequisites without sharing")
+    actions.add_argument("--test-wifi-https", action="store_true",
+                         help="send one IPv4 HTTPS test to Apple's success page via the Marvell port only")
     actions.add_argument("--check-framing", type=Path, metavar="WINDOWS_VOLUME",
                          help="compare the camera windows to recorded Windows pipeline dimensions")
     actions.add_argument("--set-field", choices=("standard", "wide", "full"),
@@ -144,6 +146,9 @@ def main():
     if args.check_airdrop:
         from check_airdrop import observe
         return observe()
+    if args.test_wifi_https:
+        from check_station import verify
+        return verify()
     if args.check_framing:
         from camera_framing import compare
         return compare(args.check_framing.resolve(strict=True))

@@ -62,6 +62,37 @@ firmware defaults, Apple trust settings, the existing radio startup job or
 the original recovery entries. The GTX remains off as on normal boot;
 [GPU memory qualification](NVIDIA-RESEARCH.md) is separate.
 
+## Verify station traffic
+
+Only after joining a network, optionally run:
+
+```sh
+python3 tools/surface_orchard.py --test-wifi-https
+```
+
+This is **not** part of any local-only probe. It resolves the unique Marvell
+controller and port, requires a non-link-local IPv4 address, and requests
+[Apple's success page](https://www.apple.com/library/test/success.html).
+The [libcurl socket callback](https://curl.se/libcurl/c/CURLOPT_SOCKOPTFUNCTION.html)
+sets and reads back Darwin's `IP_BOUND_IF` before each TCP connection. The
+request uses TLS verification with no proxy, credentials or redirects.
+A pass needs HTTP 200, 1-4096 response bytes, the same local IPv4 address
+on exactly one active port, and unchanged registry identities through the
+test. No addresses or body are logged. DNS uses the system resolver; this
+does not verify DNS over Marvell. A VPN, blocked endpoint, IPv6-only network
+or captive portal may prevent a pass. Leave the independent route connected.
+
+On the calibration boot the CLI stopped at the unaddressed Marvell port
+(77, no request); an explicit **control** run of the C probe on the separate
+adapter returned 200. That control is not a Marvell result. Driver changes,
+reused interface names and address changes are covered by host tests.
+An unconnected loopback socket can test the binding without sending traffic:
+
+```sh
+xcrun clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/station_https.c -lcurl -o build/test-station
+build/test-station
+```
+
 ## What changed
 
 [Apple's configd](https://github.com/apple-oss-distributions/configd/blob/main/SystemConfiguration.fproj/SCNetworkInterface.c#L1671-L1679)

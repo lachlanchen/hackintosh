@@ -65,6 +65,10 @@ python3 tools/surface_orchard.py --test     # Xcode host fixtures, no hardware c
 python3 tools/surface_orchard.py --preview  # open the verified installed app idle
 ```
 
+After joining a network, `python3 tools/surface_orchard.py --test-wifi-https`
+optionally sends a [Marvell-bound IPv4 test](docs/NATIVE-WIFI.md#verify-station-traffic)
+to Apple. A working USB adapter alone cannot satisfy it.
+
 **Already have the original Orchard camera driver?** See the
 [guarded normal-boot repair and rollback](docs/CAMERA.md#normal-front-repair).
 The repair is for the recorded installation, not an EFI installer. New machines

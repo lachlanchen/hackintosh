@@ -155,7 +155,10 @@ checkout, user-writable Homebrew path, or the USB.
      -w 'HTTP %{http_code}; local %{local_ip}\n' https://www.apple.com/library/test/success.html
    ```
 
-6. Native Wi-Fi menus and AWDL are **not** implemented. The radio currently
+   The optional [port-bound HTTPS probe](NATIVE-WIFI.md#verify-station-traffic)
+   performs the interface checks without printing local addresses. It also
+   works with the separate native trial, which has no legacy menu client.
+6. Native Wi-Fi menus and AWDL are **not** part of this daily driver. The radio currently
    exposes an Ethernet-style interface. The Orchard menu is a separate AppKit
    status item, not a modification of Control Center. It reads its own
    controller and requests scans/joins via a fixed local admin client. On a
