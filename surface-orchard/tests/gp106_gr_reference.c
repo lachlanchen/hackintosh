@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Pinned Linux v6.12 NVKM routines operate on bounded host buffers only.
 #include <assert.h>
+#include <stdbool.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +56,56 @@ static void nvkm_wo32(struct nvkm_gpuobj *m,u32 offset,u32 value) {
 #pragma clang diagnostic ignored "-Wunused-parameter"
 #include "gr_operations.h"
 #pragma clang diagnostic pop
+
+enum nvkm_memory_target { NVKM_MEM_TARGET_VRAM, NVKM_MEM_TARGET_HOST, NVKM_MEM_TARGET_NCOH };
+enum { NVKM_ENGINE_SW, NVKM_ENGINE_GR, NVKM_ENGINE_SEC, NVKM_ENGINE_MSPDEC, NVKM_ENGINE_MSPPP,
+       NVKM_ENGINE_MSVLD, NVKM_ENGINE_VIC, NVKM_ENGINE_MSENC, NVKM_ENGINE_NVDEC, NVKM_ENGINE_NVENC };
+struct nvkm_chan { struct nvkm_gpuobj *inst; };
+struct nvkm_vctx { struct vma *vma; };
+struct nvkm_cctx { struct nvkm_vctx *vctx; };
+struct engine { struct { int type,inst; } subdev; };
+struct nvkm_engn { struct engine *engine; };
+struct nvkm_vmm;
+struct nvkm_mmu_pt { struct nvkm_gpuobj *memory; u64 addr; };
+struct nvkm_vmm_map { u64 type,ctag,next; };
+#define WARN_ON(x) assert(!(x))
+#define nvkm_memory_target(m) NVKM_MEM_TARGET_VRAM
+#define BIT(x) (1u<<(x))
+#define BIT_ULL(x) (1ULL<<(x))
+static void store64(struct nvkm_gpuobj *obj,unsigned at,u64 value) {
+    nvkm_wo32(obj,at,lower_32_bits(value));
+    nvkm_wo32(obj,at+4,upper_32_bits(value));
+}
+#define VMM_WO064(pt,vmm,offset,value) ((void)(vmm),store64((pt)->memory,offset,value))
+#include "gr_mappings.h"
+
+void reference_mapping(u64 fb,u64 contextVA,unsigned pages,unsigned tables,
+                       uint8_t *instance,uint8_t *pd0,uint8_t *leaves) {
+    struct nvkm_gpuobj obj={instance,4096}, directory={pd0,4096};
+    struct nvkm_chan chan={&obj};
+    struct vma gr={contextVA};
+    struct nvkm_vctx vctx={&gr};
+    struct nvkm_cctx cctx={&vctx};
+    struct engine grEngine={{NVKM_ENGINE_GR,0}};
+    struct nvkm_engn engn={&grEngine};
+    gk104_ectx_bind(&engn,&cctx,&chan);
+    struct nvkm_vmm_map map={.next=4096>>4};
+    flags(&map,gf100_vmm_aper(NVKM_MEM_TARGET_VRAM),0,1,0,0);
+    u64 va=fb+tables*4096;
+    for (unsigned i=0;i<tables;i++) {
+        struct nvkm_gpuobj memory={leaves+i*4096,4096};
+        struct nvkm_mmu_pt pt={&memory,fb+i*4096};
+        const u32 n=min(pages,512u);
+        u64 descriptor=0;
+        assert(n && gp100_vmm_pde(&pt,&descriptor));
+        store64(&directory,i*16+8,descriptor);
+        memset(memory.memory,0,4096);
+        gp100_vmm_pgt_pte(NULL,&pt,0,n,&map,va);
+        va+=n*4096;
+        pages-=n;
+    }
+    assert(!pages);
+}
 
 void reference_gr(unsigned gpcs, const unsigned count[6], const unsigned mask[6][3],
                   const u64 addresses[4], const u32 *source, unsigned bytes,

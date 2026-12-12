@@ -559,8 +559,9 @@ bash scripts/build_gp106.sh memory
 python3 tools/check_gp106_context.py "$LINUX_6_12/drivers/gpu/drm/nouveau"
 ```
 
-The [reference checker](../tools/check_gp106_context.py) hashes nine source
-files, the NVIDIA QMD header and the pinned training image before comparing
+The [reference checker](../tools/check_gp106_context.py) hashes nine GR and
+device sources, four FIFO/MMU sources, the NVIDIA QMD header and the
+pinned training image before comparing
 the original functions in a memory-only [C fixture](../tests/gp106_gr_reference.c).
 See [attribution](../gpu/gp106/NOTICE). On 24G720 all 6,138 **synthetic**
 layouts matched the reference capacity, complete patch page and every
@@ -569,6 +570,30 @@ including a bit flip in each of the 4,096 patch bytes. The kernel object
 imported stack protection only. The loadable memory-test bundle compared
 identically with the previous build. No BAR access, GPU execution or CUDA
 training is implied by any of these results.
+
+### Privileged GR workspace
+
+The [workspace serializer](../gpu/gp106/GrWorkspace.cpp) now prepares two
+**alternative** channel pages and a separate CPU mirror of a hypothetical
+contiguous framebuffer reservation. The baseline training image, its coherent
+host mappings and the empty submission counters remain unchanged. The new
+instance uses the [GR channel pointer format](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c#L134-L186).
+The alternative PD0 uses only low-numbered, previously empty entries of
+the same address space. [Pascal VRAM mappings](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mmu/vmmgp100.c)
+use the small-page half and privileged linear leaves. No leaf points to
+its own table. The context, pool, bundle, attribute buffer and patch page
+are distinct. The reservation cannot overlap the modeled USERD pool or
+the channel instance. There is **no actual VRAM allocator** here.
+
+The same commands above build [workspace tests](../tests/gp106_workspace.cpp)
+and compare the alternative instance, directory and leaf bytes with the
+pinned Linux routines. Five synthetic placements included the 4 GiB physical
+boundary and a four-byte increase that needed a second page table. ASan and
+UBSan passed with 2,726 rejected cases across layouts using one, two and
+fourteen tables. The checker validates a frozen image, not a live DMA
+mapping or all instruction semantics. The test does not generate an
+authenticated context on the GTX, upload data, schedule the FIFO or
+measure computation. The memory-only driver remained byte-identical.
 
 ### GP106 graphics initialization tables
 

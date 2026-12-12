@@ -150,9 +150,12 @@ static void negative() {
     assert(verify(t,m,records));
 }
 
+void workspaceTests();
+
 int main() {
     topologies();
     negative();
+    workspaceTests();
 #ifdef ORCHARD_GR_ORACLE
     puts("Matched pinned Linux context patch, sizes and all output bytes.");
 #endif

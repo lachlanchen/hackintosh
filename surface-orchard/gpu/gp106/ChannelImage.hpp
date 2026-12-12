@@ -29,6 +29,7 @@ struct Image {
     uint8_t runlist[16];
 };
 
+bool validSlots(const Slots &slots);
 bool build(const Slots &slots, const Mappings &maps, uint32_t runBase, Image &out);
 // Verify initial address reachability, not execution or hardware ownership.
 bool trace(const Mappings &maps, uint32_t runBase, const Image &image);

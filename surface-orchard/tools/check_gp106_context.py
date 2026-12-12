@@ -5,7 +5,7 @@ import re
 import subprocess
 import tempfile
 
-from check_gp106_channel import pinned, launch
+from check_gp106_channel import pinned, launch, ROUTINES as CHANNEL_PINS
 
 PINS = {
     "gr/ctxgp104.c": "fc31ddccb006d204f499ea0bea9ba13ae7493dcc9366ae7baf43e1a0bf38f237",
@@ -56,10 +56,32 @@ def reference(nouveau):
     return "\n".join(parts)
 
 
+def mappings(nouveau):
+    routines = {"engine/fifo/gk104.c": ("gk104_ectx_bind",),
+                "subdev/mmu/vmmgf100.c": ("gf100_vmm_aper",),
+                "subdev/mmu/vmmgp100.c": ("gp100_vmm_pde", "gp100_vmm_pgt_pte")}
+    parts = []
+    fifo = pinned(nouveau/"nvkm/engine/fifo/gp100.c", CHANNEL_PINS["engine/fifo/gp100.c"][0])
+    if b"&gk104_engn," not in fifo:
+        raise ValueError("Unexpected Pascal FIFO engine")
+    for name, symbols in routines.items():
+        source = pinned(nouveau/"nvkm"/name, CHANNEL_PINS[name][0]).decode()
+        for symbol in symbols:
+            at = source.index("\n"+symbol+"(")
+            parts.append(source[source.rindex("\n", 0, at):source.index("\n}", at)+2])
+        if name.endswith("vmmgp100.c"):
+            at = source.index("\n\tmap->type |= BIT(0);", source.index("\ngp100_vmm_valid("))
+            flags = source[at:source.index("\n\treturn 0;", at)]
+            parts.append("static void flags(struct nvkm_vmm_map *map, int aper, int vol, int priv,"
+                         " int ro, int kind) {" + flags + "\n}\n")
+    return "\n".join(parts)
+
+
 def check(nouveau):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work/"gr_operations.h").write_text(reference(nouveau))
+        (work/"gr_mappings.h").write_text(mappings(nouveau))
         data, _ = launch.training_image(launch.ROOT/"gpu/step.sm61.cubin")
         (work/"OrchardStepImage.hpp").write_text(launch.extract(data).header(), encoding="ascii")
         header = launch.ROOT/"build/pascal-launch/clc1c0qmd.h"
@@ -70,8 +92,10 @@ def check(nouveau):
         subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c",
                         launch.ROOT/"tests/gp106_gr_reference.c", "-o", obj], check=True, timeout=30)
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE",
-                        launch.ROOT/"tests/gp106_context.cpp",
-                        launch.ROOT/"gpu/gp106/GrContext.cpp", obj, "-o", exe], check=True, timeout=45)
+                        launch.ROOT/"tests/gp106_context.cpp", launch.ROOT/"tests/gp106_workspace.cpp",
+                        *(launch.ROOT/"gpu/gp106"/f for f in ("GrContext.cpp", "GrWorkspace.cpp",
+                                                            "ChannelImage.cpp", "ChannelTrace.cpp")),
+                        obj, "-o", exe], check=True, timeout=45)
         subprocess.run([exe], check=True, timeout=45)
 
 

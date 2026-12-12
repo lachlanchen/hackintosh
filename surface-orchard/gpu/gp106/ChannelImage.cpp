@@ -2,7 +2,7 @@
 #include "ChannelImage.hpp"
 
 namespace orchard::pascal::channel {
-static bool validSlots(const Slots &s) {
+bool validSlots(const Slots &s) {
     // Bound the experiment to the low 12-bit subset of the hardware IDs.
     if (!s.capacity || s.capacity > 4096 || s.channel >= s.capacity ||
         s.group >= s.capacity || s.runQueue > 1 || !s.vramBytes ||
