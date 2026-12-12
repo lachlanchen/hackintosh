@@ -9,6 +9,7 @@ from cuda_pascal import surface_endpoint, surface_ports
 READER = ROOT / "build/gpu-read-dmar"
 SUCCESS = "training-memory-prepared-and-released"
 FAILURES = {
+    "checking", "waiting-for-local-request", "state-changed-during-map",
     "identity-not-confirmed", "device-not-quiescent", "provider-busy", "state-changed-on-open",
     "no-device-specific-mapper", "state-changed-before-map", "final-state-not-confirmed",
     "training-map-failed", "unmap-not-confirmed", "initial-image-check-failed",

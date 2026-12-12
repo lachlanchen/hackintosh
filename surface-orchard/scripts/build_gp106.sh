@@ -32,6 +32,8 @@ case ${1:-identity} in
       echo 'Training VM host tests passed; built kernel object only. No device mapping or submission.'
       exit 0
     fi
+    xcrun clang -fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible -framework Foundation -framework IOKit \
+      gpu/gp106/request_memory.m -o "$out/request-memory"
     name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
     test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL); extra+=("$out/TrainingMemory.o") ;;
   *) echo "Usage: $0 [identity|aperture|memory|mapper]" >&2; exit 2 ;;

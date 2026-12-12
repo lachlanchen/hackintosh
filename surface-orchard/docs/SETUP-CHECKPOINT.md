@@ -48,6 +48,18 @@ does not make the complete config fully validated. Neither custom keys nor SIP
 settings were removed, normalized, or deployed. The existing machine already
 reports a custom, disabled SIP configuration; this project has not changed it.
 
+**2026-12-12 provenance update.** The embedded build ID led to
+[OpenCore-Mod 1.0.6_79ea932f](https://github.com/wjz304/OpenCore_Patch_Build/releases/tag/1.0.6_79ea932f).
+The 10,412,739-byte release ZIP matched the SHA-256 from GitHub's release
+metadata (`a354b0e6ad39b2f8a998477984b47ba5435e40bf93bb9b0fb75d1515a217d89d`).
+The private GPU profile's loader and 11 bundled drivers matched this archive
+byte for byte, including OpenRuntime. HfsPlus is a separate file. The
+stock November 1.0.6 OpenCore and OpenRuntime are not identical to the
+installed August MOD pair. This establishes a release match, not a
+security audit or independent source reproducibility. No downloaded code
+was executed. [Offline checks](NVIDIA-RESEARCH.md#manual-mapper-gate-and-boot-review-2026-12-12)
+use the previously reviewed local validator, not the executable in the ZIP.
+
 `kmutil inspect` was used only to inspect collections. Its successful exit is
 not counted as successful linking, loading, or approval of the development kext.
 

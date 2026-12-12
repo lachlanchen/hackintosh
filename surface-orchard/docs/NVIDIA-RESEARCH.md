@@ -590,6 +590,62 @@ decode, and exactly one successful memory trial with integer status zero
 beneath that device's aperture driver. Even that is evidence of a mapping
 exercise only. It is neither a CUDA check nor permission to enable bus mastering.
 
+### Manual mapper gate and boot review (2026-12-12)
+
+The new [memory trial](../gpu/gp106/OrchardGP106MemoryTrial.cpp) waits after
+attachment. This change is **not installed**. Attaching this child no longer
+opens PCI or maps any pages. Its existing aperture provider would still need
+to perform its independent, earlier identity read. No change to that probe,
+the USB, boot order or the working Intel display.
+
+Build with `bash scripts/build_gp106.sh mapper`. Keep the printed build
+directory as `BUILD`. The [local request tool](../gpu/gp106/request_memory.m)
+is read-only without arguments. On the camera boot it matched the exact
+DMAR checksum and SHA-256, then refused the request path (77). Verify the
+display, independent connectivity, AC, attached base and recovery first.
+**Do not try to activate this from the camera or devices profile.**
+
+In a future independently qualified, attended mapper trial, the helper
+requires 24G720, no `dart=` override, AC, IOMapper, the recorded DMAR and
+exactly one waiting service. Its only active mode is an explicit local
+administrator `--map-and-release` request. The driver independently requires
+the exact OS, two opt-in markers, restored aperture, BOOT0 `0x136000a1`,
+PCI identity, D0 and a dedicated device mapper. It consumes at most one
+attempt per instance, even after failure. Check quiescence before and after
+the mapping and again after close. No user-supplied address, image, kernel
+or data buffers. Stop on any discrepancy. The read-only audit must report
+`training-memory-prepared-and-released` with status zero. Never infer a
+running GPU from a clean map/unmap.
+
+Both builds produced identical x86_64 kext bytes. All 323 imports resolved
+on this Mac against declared providers. Host fixtures exercised the launch
+layout, 24 training steps, 768 expected values, cleanup, one-shot gate and
+intermediate PCI state changes. These are **not** GPU results.
+
+**Why the old GPU USB entries don't qualify:** both the plist quirk and
+persisted `dart=0` disable remapping. OpenCore's variable Add operation does
+not normally replace existing values. Do not delete boot arguments, change
+normal NVRAM, disable protections or remove the Intel display reservation.
+The [offline review](../tools/review_gpu_mapper.py) instead constructs a
+temporary candidate for the [in-memory variable driver](https://github.com/acidanthera/OpenCorePkg/blob/79ea932f19509df9ebde7c5612b8919a57695897/Docs/Configuration.tex)
+from the [matching modified release](https://github.com/wjz304/OpenCore_Patch_Build/releases/tag/1.0.6_79ea932f).
+It requires the original private backup, the existing private aperture
+profile, and the reviewed build, not an arbitrary EFI.
+
+```sh
+python3 tools/review_gpu_mapper.py "$MOD_ARCHIVE" "$BUILD"
+```
+
+Only the candidate omits `dart=0`, enables mapper initialization, sets
+the variable and runtime drivers to load early in that order, disables
+flash writes for additions and hides Reset NVRAM. The legacy variable
+allowlist contains only boot arguments. No import file, logout hook,
+variable deletion, ACPI change or USB entry is created. The stock
+validator reproduced the three pre-existing findings. No new findings
+does **not** establish that the modified loader isolates variables or
+that the panel and network survive VT-d. The temporary candidate is
+discarded even on failure. See [boot provenance](SETUP-CHECKPOINT.md#boot-validation-findings).
+
 ## Legacy driver check on 24G720
 
 Static inspection of NVIDIA's [387.10.10.10.40.140 web driver](https://www.nvidia.com/en-us/drivers/details/167084/)
