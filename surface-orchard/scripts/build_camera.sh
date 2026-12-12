@@ -158,6 +158,13 @@ case $what in
     codesign --verify --strict "$out/front-field-normal"
     ;;
   test)
+    xcrun clang++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -Icamera/include \
+      tests/camera_infrared_id.cpp -o "$out/test-ir-id"
+    "$out/test-ir-id"
+    xcrun clang -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+      -DORCHARD_SCENE_WARMUP=3 -Icamera/include -Icamera/core tests/camera_infrared_receiver.c \
+      camera/core/oc_isp.c -o "$out/test-ir-receiver"
+    "$out/test-ir-receiver"
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Icamera/include tests/camera_rear_id.cpp \
       -o "$out/test-rear-id"
     "$out/test-rear-id"

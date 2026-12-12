@@ -29,6 +29,10 @@ typedef struct oc_isp_stats {
 
 void oc_isp_defaults(oc_isp_params *p);
 void oc_isp_unpack_line(const uint8_t *src, uint16_t *dst, unsigned width);
+/* OV7251 VGA only, not Bayer. No streaming or sensor operations. */
+enum { OCIRWidth = 640, OCIRHeight = 480, OCIRStride = 832, OCIRBytes = OCIRHeight * OCIRStride };
+bool oc_isp_ov7251_bgra(const uint8_t *raw, size_t bytes,
+                        uint8_t *out, size_t out_size, size_t out_stride);
 /* Stats over the raw frame (sub-sampled). */
 void oc_isp_stats_raw(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
                       oc_isp_stats *s);

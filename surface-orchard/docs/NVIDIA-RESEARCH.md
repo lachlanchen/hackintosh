@@ -454,8 +454,8 @@ software initialization tables without MMIO. It keeps context registers,
 non-context registers, bundle tokens and class methods distinct. Context
 records retain their middle index word; method records yield a class and a
 byte offset within that class, not a PCI address. See Nouveau's
-[GP106 engine selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2098-L2128),
-[GR firmware selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gp104.c#L73-L90)
+[GP106 engine selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2177-L2207),
+[GR firmware selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gp104.c#L78-L95)
 and [table conversion](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk20a.c#L27-L145).
 
 From macOS, with the installed Ubuntu filesystem mounted:
@@ -490,18 +490,18 @@ Both GR bootloaders resolve through GP102 to GM200, but the data and
 signatures are GP106-specific. Do not substitute a whole GP102 directory.
 Nothing is copied into the repository or a boot profile.
 
-The GP106 uses [GP102 ACR and SEC2](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2098-L2128).
-[SEC2 revision 1 takes priority](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp102.c#L261-L288);
+The GP106 uses [GP102 ACR and SEC2](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2177-L2207).
+[SEC2 revision 1 takes priority](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp102.c#L283-L310);
 the checker rejects revision 0 and mixed sets. Do not size the payload from
 the descriptor's 25,344-byte field: the 402-byte loader rounds to 512 and
 the application occupies 109,056 bytes. See the
-[descriptor conversion](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/lsfw.c#L113-L129)
-and [separate GR sections](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/lsfw.c#L251-L290).
+[descriptor conversion](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/lsfw.c#L120-L138)
+and [separate GR sections](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/lsfw.c#L270-L313).
 Only the loader code from the GR wrapper is counted; the separate instruction
 and data files are rounded independently.
 
 For the fixed order below, the two decoders agreed on these relative byte
-offsets following the [GP102 layout rules](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gp102.c#L111-L149):
+offsets following the [GP102 layout rules](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gp102.c#L119-L159):
 
 | Component | Header | Image | Loader data |
 | --- | ---: | ---: | ---: |

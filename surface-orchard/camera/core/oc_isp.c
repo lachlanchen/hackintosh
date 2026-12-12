@@ -54,6 +54,29 @@ void oc_isp_unpack_line(const uint8_t *src, uint16_t *dst, unsigned width)
     }
 }
 
+/* Y10 uses one luminance per pixel. Preserve native row order and map
+ * the full range linearly until an optical black level has been measured. */
+bool oc_isp_ov7251_bgra(const uint8_t *raw, size_t bytes,
+                        uint8_t *out, size_t out_size, size_t stride)
+{
+    if (!raw || !out || bytes != OCIRBytes || stride < OCIRWidth * 4 ||
+        stride > out_size / OCIRHeight) return false;
+    const uintptr_t src = (uintptr_t)raw, dst = (uintptr_t)out;
+    if (bytes > UINTPTR_MAX - src || stride * OCIRHeight > UINTPTR_MAX - dst) return false;
+    if (dst >= src ? dst - src < bytes : src - dst < stride * OCIRHeight) return false;
+    uint16_t line[OCIRWidth];
+    for (unsigned y = 0; y < OCIRHeight; ++y) {
+        oc_isp_unpack_line(raw + y * OCIRStride, line, OCIRWidth);
+        uint8_t *pixel = out + y * stride;
+        for (unsigned x = 0; x < OCIRWidth; ++x, pixel += 4) {
+            const uint8_t level = (uint8_t)((line[x] * 255u + 511u) / 1023u);
+            pixel[0] = pixel[1] = pixel[2] = level;
+            pixel[3] = 255;
+        }
+    }
+    return true;
+}
+
 /* Position of each colour within a 2x2 cell: index = (y&1)*2 + (x&1). */
 static void bayer_layout(oc_bayer o, int *ri, int *bi)
 {

@@ -1,0 +1,89 @@
+/* In-memory receiver and Y10 tests only. No sensor, illumination or IOKit. */
+#include "camera_receiver_fake.h"
+#include "oc_isp.h"
+#include <math.h>
+
+static unsigned value(unsigned x, unsigned y) {
+    return (x + y * OCIRWidth) % 1024;
+}
+
+static void gradient(uint8_t *raw) {
+    // Start with nonzero padding in every 25-pixel group and the tail.
+    memset(raw, 0xff, OCIRBytes);
+    for (unsigned y = 0; y < OCIRHeight; ++y) {
+        for (unsigned x = 0; x < OCIRWidth; ++x) {
+            uint8_t *group = raw + y * OCIRStride + x / 25 * 32;
+            for (unsigned bit = 0; bit < 10; ++bit) {
+                unsigned n = x % 25 * 10 + bit;
+                if (!(value(x, y) & (1u << bit)))
+                    group[n / 8] &= (uint8_t)~(1u << (n % 8));
+            }
+        }
+    }
+}
+
+static void decode(const oc_cio2_frame *frame) {
+    const size_t stride = OCIRWidth * 4 + 17, capacity = stride * OCIRHeight;
+    uint8_t *out = malloc(capacity);
+    assert(out && frame->bytes == OCIRBytes);
+    memset(out, 0xa5, capacity);
+    const uint8_t *raw = frame->data;
+    assert(!oc_isp_ov7251_bgra(NULL, OCIRBytes, out, capacity, stride));
+    assert(!oc_isp_ov7251_bgra(raw, OCIRBytes - 1, out, capacity, stride));
+    assert(!oc_isp_ov7251_bgra(raw, OCIRBytes + 1, out, capacity, stride));
+    assert(!oc_isp_ov7251_bgra(raw, OCIRBytes, out, capacity - 1, stride));
+    assert(!oc_isp_ov7251_bgra(raw, OCIRBytes, out, capacity, OCIRWidth * 4 - 1));
+    assert(!oc_isp_ov7251_bgra(raw, OCIRBytes, out, SIZE_MAX, SIZE_MAX));
+    assert(!oc_isp_ov7251_bgra(out + 1, OCIRBytes, out, capacity, stride));
+    assert(!oc_isp_ov7251_bgra(out, OCIRBytes, out + 1, capacity, stride));
+    for (size_t i = 0; i < capacity; ++i) assert(out[i] == 0xa5);
+    assert(oc_isp_ov7251_bgra(raw, OCIRBytes, out, capacity, stride));
+    for (unsigned y = 0; y < OCIRHeight; ++y) {
+        const uint8_t *row = out + y * stride;
+        for (unsigned x = 0; x < OCIRWidth; ++x) {
+            uint8_t expected = (uint8_t)lround(value(x, y) * 255.0 / 1023.0);
+            assert(row[x * 4] == expected && row[x * 4 + 1] == expected);
+            assert(row[x * 4 + 2] == expected && row[x * 4 + 3] == 255);
+        }
+        for (size_t i = OCIRWidth * 4; i < stride; ++i) assert(row[i] == 0xa5);
+    }
+    free(out);
+}
+
+int main(void) {
+    oc_dev device = {0};
+    device.reg[kOCRegionCIO2] = regs;
+    oc_cio2 ring;
+    assert(!oc_cio2_setup(&ring, &device, 2, 1, 319200000, OCIRWidth, OCIRHeight, 4));
+    assert(ring.bpl == OCIRStride && ring.frame_bytes == OCIRBytes && ring.pages == 98);
+    unsigned count = allocations;
+    assert(!oc_cio2_start(&ring) && master);
+    const unsigned q = PIPE_BASE(2);
+    assert(regs[(q + CSIRX_ENABLE) / 4] && regs[(q + CSIRX_NOF_ENABLED_LANES) / 4] == 1);
+    assert(regs[(q + CSIRX_DLY_CNT_SETTLE(0)) / 4] && !regs[(q + CSIRX_DLY_CNT_SETTLE(1)) / 4]);
+    assert(!regs[CSIRX_ENABLE / 4] && !regs[(PIPE_BASE(1) + CSIRX_ENABLE) / 4]);
+    for (unsigned i = 0; i < 4; ++i) {
+        fbpt_entry *slot = slot_entries(&ring, i);
+        slot[0].first.ctrl = 0;
+        slot[1].second.num_of_bytes = OCIRBytes;
+    }
+    oc_cio2_frame frame = {0};
+    fbpt_entry *last = slot_entries(&ring, 3);
+    last[1].second.num_of_bytes = OCIRBytes - 1;
+    assert(oc_cio2_wait_burst(&ring, &frame, 3) == 0);
+    last[1].second.num_of_bytes = OCIRBytes + 1;
+    assert(oc_cio2_wait_burst(&ring, &frame, 3) == -1);
+    last[1].second.num_of_bytes = OCIRBytes;
+    gradient(ring.buf[3].va);
+    assert(oc_cio2_wait_burst(&ring, &frame, 3) == 1 && frame.slot == 3);
+    oc_cio2_stop(&ring);
+    assert(!master && !regs[(q + CSIRX_ENABLE) / 4]);
+    decode(&frame);
+    oc_cio2_release(&ring);
+    assert(!allocations);
+    for (failAt = 0; failAt < count; ++failAt) {
+        assert(oc_cio2_setup(&ring, &device, 2, 1, 319200000, OCIRWidth, OCIRHeight, 4) < 0);
+        assert(!master && !allocations);
+    }
+    printf("IR simulation: one lane, 307200 Y10 samples, %u allocation failures; no camera access.\n", count);
+}

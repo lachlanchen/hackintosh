@@ -14,7 +14,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
 | macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | build 5 activated, front rediscovered; picture confirmed in Orchard on build 4, other apps unverified |
 | Rear OV8865 | physical ID, RAW10 bars and shutdown passed; [video.cfg](#dual-video-trial) prepared, live scene not yet verified |
-| Infrared OV7251 | firmware mapping only; no indicator path verified, no stream |
+| Infrared OV7251 | [offline receiver and Y10 conversion](#infrared-receiver-simulation); standby ID staged, no verified indicator or physical stream |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 
@@ -999,8 +999,8 @@ right edges of the preview. There is no need to record or share a picture.
 Run `python3 tools/surface_orchard.py --test` on macOS. The rear fixture
 uses memory in place of the PCI registers and DMA buffers. It exercises the
 actual CIO2 receiver code on port 0, four lanes, with the
-[OV8865 SVGA mode](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1054-L1100)
-and [360 MHz link and static colour bars](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1249-L1268)
+[OV8865 SVGA mode](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1120-L1180)
+and [360 MHz link and static colour bars](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1320-L1333)
 as reference settings. An 800 x 600 RAW10 frame fits in 150 pages at
 1,024 bytes per line. A 1,632 x 1,224 frame would exceed the 2 MiB limit
 in `FrameMemory.cpp`; the test does not raise that limit.
@@ -1299,7 +1299,7 @@ The third 64 KiB GPIO resource is COM3 at 0xfdac0000, **not** COM2.
 [Sunrise Point LP pin numbering](https://github.com/torvalds/linux/blob/v6.12/drivers/pinctrl/intel/pinctrl-sunrisepoint.c)
 puts GPIO 130 in the I2C5_SDA-capable pad. If ownership, GPIO function,
 direction, lock, idle level, provider, busy state or address differs, do
-not repurpose that pad. The fixed [OV7251 identification](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov7251.c#L26-L29)
+not repurpose that pad. The fixed [OV7251 identification](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov7251.c#L30-L33)
 is 0x77 and 0x50 at 0x300a/b. Read the standby register only on a match.
 No image DMA, emitter, exposure, stream writes or arbitrary I2C request.
 Attempt reset and clock shutdown on all powered paths, and block the device
@@ -1310,3 +1310,35 @@ unset `ORCHARD_CAMERA_OUT`, then run `bash scripts/build_camera.sh device-video`
 The standby simulator passed 11 injected failures. Rear simulation passed
 48 frames, 320 bus faults and 589 indicator faults. The kext resolved
 376 imports on 24G720. No live image or sensor operation ran during build.
+
+### Infrared receiver simulation
+
+`python3 tools/surface_orchard.py --test` now exercises both the standby-ID
+fault cases and a [one-lane receiver fixture](../tests/camera_infrared_receiver.c).
+It links the CIO2 code to simulated registers and buffers instead of the
+IOKit client. No hardware activation, changes to the signed extension,
+additional boot or image files. Kernel access on `devices.cfg` remains
+limited to the standby check for this sensor.
+
+The [INT347E bridge entry](https://github.com/torvalds/linux/blob/v6.12/drivers/media/pci/intel/ipu-bridge.c#L64-L66)
+uses a 319.2 MHz link. The [sensor timings](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov7251.c#L626-L681)
+include the board's 19.2 MHz clock and 640 x 480 output. The bus format is
+[monochrome Y10](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov7251.c#L1085-L1099),
+not front or rear Bayer. Do not assume the 648 x 488 dimensions found in
+Windows profiles are the transmitted frame size. At 832 bytes per packed
+line, the fixture receives 399,360 bytes in 98 pages on port 2. It leaves
+the other ports disabled, rejects incomplete and oversized descriptors,
+stops before decoding and releases every allocation under 11 injected faults.
+
+The [ISP](../camera/core/oc_isp.c) unpacks full-scale luminance directly to
+BGRA, preserving row order. The test checked all 307,200 pixels against
+independent rounding for all 1,024 intensities with nonzero padding and
+unaligned output rows. Overlap and invalid sizes failed before writing.
+The simulation passed with ASan and UBSan. No real black level, physical
+orientation, privacy indication, illumination or IR exposure is inferred.
+Do not expose a virtual IR camera on the basis of a synthetic picture.
+
+For comparison the rear OV8865 uses [automatic sizing, binning and subsampling](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1120-L1151)
+for its 800 x 600 output. The output width alone does not imply a centered
+800-column sensor crop. Check the real framing, orientation and colour with
+the attended rear preview; a test pattern cannot validate optics.
