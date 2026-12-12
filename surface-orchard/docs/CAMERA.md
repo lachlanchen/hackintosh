@@ -11,8 +11,8 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Orchard Camera viewer | installed; three firmware nodes, one AVFoundation source on front-scene (front only) |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
-| Image processing to a usable picture | visible OV5693 scene on warmup USB trial; slow 320 x 240 preview |
-| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized build 1 active; picture confirmed in Orchard, not yet tested in these other apps |
+| Image processing to a usable picture | visible OV5693 scene on warmup USB trial; build 3 measured 640 x 480 at 2.0 fps |
+| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized build 3 active; picture confirmed in Orchard, not yet tested in these other apps |
 | Rear OV8865 | physical sensor ID read and shutdown confirmed, no video yet |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
@@ -668,6 +668,36 @@ python3 tools/surface_orchard.py --repair-front "$ESP" "$KINGSTON" "$INSTALLED_U
    restores the pre-camera configuration; it is not the same as replacing
    the executable. The tools never change firmware boot order or reboot.
 
+## Installed build 3
+
+**2026-12-12, macOS 24G720.** With approval, Xcode uploaded one new
+Developer ID build for notarization. The first status check reported
+processing. Repeating only the notarized export succeeded without a second
+submission. The host and extension matched the existing team, and code
+signatures, stapled ticket, Gatekeeper and distribution checks passed both
+before and after installation. The old bundle and a verified rollback ZIP
+were kept privately outside Applications.
+
+The idle app was replaced by an atomic exchange. After **Enable Surface
+Front Camera**, macOS activated extension 3 immediately and marked extension
+1 terminated pending removal on a future restart. Only one Orchard Camera
+Dock item was present. If the viewer that submitted the update still shows
+no devices, quit it and reopen the installed app. On this machine Refresh
+alone did not rediscover the camera. Use `python3 tools/surface_orchard.py`
+to compare the viewer and active extension builds, then check the window
+title during preview for actual dimensions and cadence.
+
+The existing USB warmup driver delivered frames 3, 7 and 12 with mean
+brightness 106, 118 and 115. The viewer measured 640 x 480 at 2.0 fps on
+two consecutive readings, then showed Preview stopped. No photos were
+saved. This was a short preview, not a sustained streaming test. The
+standard field of view did not change. The rear and infrared menu entries
+are disabled until they publish real video. No boot change was required
+for the signed app update. Normal boot and faster USB mode are separate
+tests. For rollback, restoring an older host alone does not downgrade an
+active system extension; keep the matching pair and use the supported
+extension management flow.
+
 ## Video trial
 
 Build 3 adds an embedded Dock icon, measured frame-rate display, and separates
@@ -694,9 +724,8 @@ most one group and clears buffered frames on Stop. Bursts are not continuous
 sensor readout; inter-burst gaps and motion cadence need a live test.
 
 The video profile passed USB readback. A reboot alone does **not** upgrade
-the installed extension. The archive is a development artifact until signed
-for distribution, notarized, installed and activated. With the video trial
-loaded and all preview clients stopped:
+the installed extension. Confirm the activated build separately as above.
+With the video trial loaded and all preview clients stopped:
 
 ```sh
 ORCHARD_CAMERA_OUT=build/front-video-trial bash scripts/build_camera.sh tools

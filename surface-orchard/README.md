@@ -16,9 +16,10 @@ For the current full trial, see the [hardware acceptance record](docs/ACCEPTANCE
 
 **Front camera LED flashes but the picture is black?** On the tested OV5693,
 waiting for the fourth complete sensor frame after each power-up produced
-a visible scene. The owner confirmed it in Orchard Camera. The first verified
-release is a **slow preview** (320 x 240, one sample every two seconds).
-It is not a real-time webcam. The rear OV8865 returned its ID. The
+a visible scene. The owner confirmed it in Orchard Camera. The installed,
+notarized [build 3](docs/CAMERA.md#installed-build-3) delivered **640 x 480
+at 2.0 fps** on the warmup USB boot, up from 320 x 240 at 0.5 fps. This is
+still a slow preview, not a real-time webcam. The rear OV8865 returned its ID. The
 [rear receiver test](docs/CAMERA.md#rear-receiver-test) uses simulated
 colour bars, not a live rear video stream.
 

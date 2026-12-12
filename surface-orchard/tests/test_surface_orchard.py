@@ -27,6 +27,24 @@ class DiagnosticsTests(unittest.TestCase):
         trial={"front_scene":app.SCENE_ATTACHED,"scene_build":"four-frame video trial",
                "front_field":"wide","rear_id":"idle"}
         with contextlib.redirect_stdout(io.StringIO()) as text:
-            app.describe({"front_camera_trial":trial},"1",True)
+            app.describe({"front_camera_trial":trial},"3",True,"1")
+        self.assertIn("builds differ",text.getvalue())
         self.assertIn("cannot request frame groups",text.getvalue())
         self.assertIn("transfer not tested",text.getvalue())
+
+    def test_only_one_activated_build_counts(self):
+        old=f"TEAM {app.IDENTIFIER} (0.1/1) Orchard Front Camera [terminated waiting to uninstall on reboot]"
+        live=f"*\t*\tTEAM {app.IDENTIFIER} (0.1/3) Orchard Front Camera [activated enabled]"
+        self.assertEqual(app.active_extension([old,live]),"3")
+        self.assertIsNone(app.active_extension([old]))
+        self.assertIsNone(app.active_extension([live,live]))
+        self.assertIsNone(app.active_extension([live.replace(app.IDENTIFIER,"other")]))
+
+    def test_no_rate_inferred_from_app_alone_or_failed_capture(self):
+        trial={"front_scene":app.SCENE_ATTACHED,"scene_build":"four-frame video trial"}
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            app.describe({"front_camera_trial":trial},"3",False)
+            trial["driver_status"]="empty raw payload"
+            app.describe({"front_camera_trial":trial},"3",False,"3")
+        self.assertIn("Zero RAW data",text.getvalue())
+        self.assertNotIn("8 fps",text.getvalue())

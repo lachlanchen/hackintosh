@@ -8,7 +8,9 @@ attachment. **Use this guide for the subsequent hardware test.**
 ## What actually happened
 
 **2026-12-12, camera boot:** [Orchard Camera](CAMERA.md#normal-front-repair)
-delivered a real front picture after sensor warmup. The owner also confirmed
+delivered a real front picture after sensor warmup. The installed
+[signed viewer and extension build 3](CAMERA.md#installed-build-3) produced
+640 x 480 at 2.0 fps on the existing USB boot. The owner also confirmed
 Wi-Fi, Bluetooth and touch input. No radio, touch, GPU, Windows or display
 configuration was changed by the front executable update. A normal boot
 still needs a preview check. The physical rear sensor returned its ID;

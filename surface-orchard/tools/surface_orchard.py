@@ -3,13 +3,29 @@ import argparse
 from pathlib import Path
 import platform
 import plistlib
+import re
 import subprocess
 import sys
 
+from front_camera_identity import IDENTIFIER
 from orchard_postboot import report, SCENE_ATTACHED, VIEWER
 
 
-def describe(data, version, awdl):
+def active_extension(lines):
+    builds = []
+    for line in lines:
+        fields = line.split()
+        if (len(fields) < 7 or fields[:2] != ["*", "*"] or fields[3] != IDENTIFIER
+                or fields[-2:] != ["[activated", "enabled]"]):
+            continue
+        build = re.fullmatch(r"\([^/]+/([0-9.]+)\)", fields[4])
+        if not build:
+            return None
+        builds.append(build[1])
+    return builds[0] if len(builds) == 1 else None
+
+
+def describe(data, version, awdl, active=None):
     camera = data.get("front_camera_trial") or {}
     scene = camera.get("scene_build")
     print("macOS build:", data.get("macos_build","unknown"))
@@ -17,18 +33,26 @@ def describe(data, version, awdl):
     print("Last capture:",camera.get("driver_status","not reported"))
     print("Rear identity:",camera.get("rear_id","no probe on this boot"))
     print("Viewer on disk:",version or "not installed")
+    print("Active camera extension:", active or "not confirmed")
+    if active and version and active != version:
+        print("App and extension builds differ. Check Camera Extensions before changing boot files.")
     if camera.get("front_scene") != SCENE_ATTACHED:
         print("No live front camera confirmed. Check docs/CAMERA.md before changing any boot files.")
     elif scene=="original, first complete frame":
         print("Original black-frame candidate. Test the warmup USB profile before normal repair.")
-    elif scene=="four-frame video trial":
-        print("Sensor window:",camera.get("front_field","unknown"))
-        if version != "3":
-            print("Trial present. The original extension cannot request frame groups.")
     elif camera.get("driver_status")=="empty raw payload":
         print("Zero RAW data. Stop preview; do not promote this trial.")
+    elif scene=="four-frame video trial":
+        print("Sensor window:",camera.get("front_field","unknown"))
+        if active=="1":
+            print("The original extension cannot request frame groups.")
+        elif active=="3":
+            print("Frame groups available. Target: 8 fps. Check the viewer title for actual rate.")
     elif scene=="warmup, fourth complete frame":
-        print("Warmup active. Confirm a visible picture in Orchard Camera before promotion.")
+        if active=="3":
+            print("Single-frame mode. Target: 2 fps. Check the viewer title for actual rate.")
+        else:
+            print("Warmup active. Confirm a visible picture in Orchard Camera before promotion.")
     print("Marvell driver:",data.get("marvell_build","unknown"))
     print("Bluetooth controller visible:",bool(data.get("marvell_bluetooth_usb")))
     print("Touch service running:",bool(data.get("touch_agent_running")))
@@ -58,7 +82,11 @@ def main():
     info=VIEWER/"Contents/Info.plist"
     version=plistlib.loads(info.read_bytes()).get("CFBundleVersion") if info.is_file() else None
     links=subprocess.check_output(["/sbin/ifconfig","-l"],text=True,timeout=10).split()
-    describe(data,version,"awdl0" in links)
+    try:
+        lines=subprocess.check_output(["/usr/bin/systemextensionsctl","list"],text=True,timeout=10).splitlines()
+    except (OSError,subprocess.SubprocessError):
+        lines=[]
+    describe(data,version,"awdl0" in links,active_extension(lines))
     if args.preview:
         from normal_front import EXT, verify, verify_release
         if data["front_camera_trial"].get("front_scene")!=SCENE_ATTACHED:

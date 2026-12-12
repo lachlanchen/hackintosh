@@ -29,9 +29,10 @@ for a black preview with the front LED on. Start with the read-only check:
 python3 surface-orchard/tools/surface_orchard.py
 ```
 
-Live front images were confirmed on the trial boot. The normal boot fix
-still needs a boot test. The rear sensor responded, but rear and infrared
-video are not available yet.
+[Orchard Camera build 3](surface-orchard/docs/CAMERA.md#installed-build-3)
+delivered live front images at 640 x 480 and 2.0 fps on the trial boot.
+Normal boot still needs a test. The rear sensor responded, but rear and
+infrared video are not available yet.
 
 | Area | Verified state on 2026-08-01 |
 | --- | --- |
