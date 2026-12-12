@@ -17,6 +17,7 @@ LABEL = "art.lazying.surface-orchard.trial-observer"
 SCAN_UUID = "858EAD68-CA1F-37AD-880B-770E1636FDD7"
 NATIVE_UUID = "98A29D6C-5DE2-3413-82A5-40EC6997B469"
 THREADED_UUID = "8E5EFA30-35A7-308F-9521-6984E761F71B"
+BINDING_UUID = "770A797A-50BD-3CF3-9695-878C52CFCCDD"
 NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
 VIEWER = Path("/Applications/Orchard Camera.app")
 SCENE_ATTACHED = "attached; capture not tested"
@@ -205,7 +206,7 @@ def gate_state(gates):
     gate=gates[0]
     if (gate.get("IOObjectClass")!="OrchardNativeGate" or
             gate.get("CFBundleIdentifier")!="brainworks.driver.MarvellW8897" or
-            gate.get("OrchardNativeRevision")!="threaded-1"):
+            gate.get("OrchardNativeRevision")!="binding-2"):
         return "unverified"
     if "OrchardClassMismatch" in gate:
         name=gate["OrchardClassMismatch"]
@@ -249,7 +250,7 @@ def report(only_trial=False):
     scene = front_scene(nodes, bool(re.search(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\(",loaded)))
     if scene is not None: camera["front_scene"] = scene
     if scene == SCENE_ATTACHED: camera.update(scene_build(nodes, loaded))
-    if (only_trial and uuid not in (SCAN_UUID,NATIVE_UUID,THREADED_UUID) and not identity and not camera and
+    if (only_trial and uuid not in (SCAN_UUID,NATIVE_UUID,THREADED_UUID,BINDING_UUID) and not identity and not camera and
             not any("art.lazying.driver.OrchardGP106"+name in loaded for name in ("Identity","Aperture"))):
         return None
     roots = registry("-n", "RP05")
@@ -271,8 +272,9 @@ def report(only_trial=False):
         "legacy_camera_kext_loaded":bool(re.search(r"\bart\.lazying\.driver\.OrchardCamera\s+\(",loaded)),
         "marvell_build": {NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial",
                           NATIVE_UUID:"native-attach-blocked",
-                          THREADED_UUID:"native-threaded-trial"}.get(uuid,"absent or unknown"),
-        "native_gate":gate_state(registry("-c","OrchardNativeGate",1)) if uuid==THREADED_UUID else None,
+                          THREADED_UUID:"native-threaded-superseded",
+                          BINDING_UUID:"native-binding-trial"}.get(uuid,"absent or unknown"),
+        "native_gate":gate_state(registry("-c","OrchardNativeGate",1)) if uuid==BINDING_UUID else None,
         "marvell_controller_attached": len(controllers)==1,
         "marvell_interface_published": marvell_interface(controllers),
         "marvell_bluetooth_usb": any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb),

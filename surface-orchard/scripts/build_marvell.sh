@@ -63,7 +63,7 @@ if [[ ${1:-baseline} == native ]]; then
     -Xclang -ast-dump=json -Xclang -ast-dump-filter=IO80211InfraProtocol \
     wcl/include/Airport/Apple80211.h | python3 "$root/tools/native_wifi_abi.py" \
     orchard/NativeABI.inc --plist Contents/info.plist
-  for test in native_wifi native_station native_workers; do
+  for test in native_wifi native_station native_workers native_binding; do
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -D__IO80211_TARGET=150200 -D__MAC_15_2=150200 \
       -Iorchard -Iwcl/AirportItlwm -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
       "$root/tests/$test.cpp" -o "$test"
@@ -78,7 +78,10 @@ if [[ ${1:-baseline} == native ]]; then
     -isystem wcl/AirportItlwm -isystem wcl/include/Airport/macOS15 -isystem nxp-mwifiex/mlan \
     -isystem Contents/MacOS -isystem orchard -Wl,-dead_strip "$root/tests/native_host.cpp" -o native_host
   ./native_host
-  args+=(-jobs 1 'HEADER_SEARCH_PATHS=$(inherited) "$(PROJECT_DIR)/orchard" "$(PROJECT_DIR)/wcl/include" "$(PROJECT_DIR)/wcl/include/Airport" "$(PROJECT_DIR)/wcl/AirportItlwm"'
+  # Omit absolute build paths from the native trial's STABS debug map.
+  # Keep normal Mach-O symbols for the ABI and stack trace checks.
+  args+=(-jobs 1 GCC_GENERATE_DEBUGGING_SYMBOLS=NO 'OTHER_LDFLAGS=$(inherited) -Wl,-reproducible'
+        'HEADER_SEARCH_PATHS=$(inherited) "$(PROJECT_DIR)/orchard" "$(PROJECT_DIR)/wcl/include" "$(PROJECT_DIR)/wcl/include/Airport" "$(PROJECT_DIR)/wcl/AirportItlwm"'
         'OTHER_CPLUSPLUSFLAGS=$(inherited) -Wno-inconsistent-missing-override -Wno-deprecated-anon-enum-enum-conversion')
 fi
 xcodebuild "${args[@]}" \

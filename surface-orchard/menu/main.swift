@@ -676,7 +676,8 @@ if CommandLine.arguments.contains("--test-refresh") {
     precondition(identify("24G999", daily) == .unknown && identify("24G999", trial) == .unknown)
     precondition(RadioBuild.identify(build: "24G720", uuid: Data()) == .unknown)
     precondition(identify("24G720","98A29D6C-5DE2-3413-82A5-40EC6997B469") == .retired)
-    precondition(identify("24G720","8E5EFA30-35A7-308F-9521-6984E761F71B") == .nativeTrial)
+    precondition(identify("24G720","8E5EFA30-35A7-308F-9521-6984E761F71B") == .unknown)
+    precondition(identify("24G720","770A797A-50BD-3CF3-9695-878C52CFCCDD") == .nativeTrial)
     let idle = Link(present: true, interface: "en5"), online = Link(present: true, active: true, interface: "en5")
     for build in [RadioBuild.normal, .unknown, .scanList, .retired, .nativeTrial] {
         for name in ["", "en", "en-1", "awdl0", "en0\n", "en999999999999999"] {

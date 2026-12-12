@@ -64,4 +64,11 @@ class LayoutTests(unittest.TestCase):
             broken[index]=0
             with patch.object(driver, "table", return_value=(0,broken)), self.assertRaisesRegex(ValueError, "worker"):
                 layout.check_workers(driver)
-        self.assertEqual(layout.check_methods(kernel, driver), (229, 1229))
+        layout.check_binding(driver)
+        _, port = table("OrchardPort", 340)
+        for index in (208, 270, 308, 309):
+            broken = list(port)
+            broken[index] = int(not port[index])
+            with patch.object(driver, "table", return_value=(0, broken)), self.assertRaises(ValueError):
+                layout.check_binding(driver)
+        self.assertEqual(layout.check_methods(kernel, driver), (231, 1227))

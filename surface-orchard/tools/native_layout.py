@@ -188,12 +188,20 @@ def check_workers(driver):
     require(slots[209] != slots[397], "Network and Wi-Fi getter alias")
 
 
+def check_binding(driver):
+    _, slots = driver.table("OrchardPort", 340)
+    for index in (208, 308, 309):
+        require(slots[index], f"Missing port binding override at slot {index}")
+    require(not slots[270], "Port must keep IONetworkInterface's stored controller")
+
+
 def verify_layout(binary):
     try:
         kernel = Image(KERNEL, 12)
         driver = Image(binary, 11)
         check_sizes(kernel, driver)
         check_workers(driver)
+        check_binding(driver)
         return check_methods(kernel, driver)
     except (KeyError, struct.error) as exc:
         raise ValueError("Incomplete native layout records") from exc

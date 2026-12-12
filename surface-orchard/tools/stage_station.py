@@ -1,0 +1,98 @@
+"""Verify a pinned station driver or stage it privately. Never write boot media."""
+import argparse
+from hashlib import sha256
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import tempfile
+from uuid import UUID
+
+from check_restart import verify_media
+from check_startup import radio_job
+from native_layout import Image, load_commands
+from orchard_postboot import BINDING_UUID
+from stage_daily import VIDEO_TREE, fingerprint
+from stage_devices import BASE_PINS, WIFI_BIN, WIFI_INFO, settings, validate
+from stage_front_id import DUAL, Trial
+from trial_devices import ATTACH, PINS
+from update_camera_app import exchange
+from usb_gpu_visibility import inventory
+from verify_native_imports import verify
+from verify_recovery import digest
+
+STATION = Trial("station", DUAL.driver, "Color cameras and manual station binding")
+STATION_FILES = {
+    WIFI_BIN: "b29f9acb949662b0a3d08565798aa43ebe265ebb7887630b03d9a25564a46faa",
+    WIFI_INFO: "460d7ca899e3254422852b3ff770bb1457949492a80b66eed9637f0f89d94765",
+}
+SOURCES = {path: path.split(".kext/")[1] for path in STATION_FILES}
+
+
+def expected(video, config):
+    if (len(video) != 385 or fingerprint(video) != VIDEO_TREE or
+            any(video.get(key) != pin for key, pin in BASE_PINS.items()) or
+            sha256(config).hexdigest() != video["config.plist"]):
+        raise ValueError("Unqualified dual color profile")
+    encoded = settings(plistlib.loads(config), include_ir=False)
+    files = video | STATION_FILES | {"config.plist": sha256(encoded).hexdigest()}
+    return encoded, files
+
+
+def verify_build(bundle):
+    if (bundle.resolve(strict=True) != bundle or
+            inventory(bundle) != {path: STATION_FILES[key] for key, path in SOURCES.items()}):
+        raise ValueError("Expected the exact 24G720 station build and property list")
+    image = Image(bundle/SOURCES[WIFI_BIN], 11)
+    ids = [str(UUID(bytes=image.data[p+8:p+24])).upper()
+           for cmd, p in load_commands(image.data, 0) if cmd == 0x1b]
+    if (ids != [BINDING_UUID] or b"/Users/" in image.data or
+            any(image.data.count(s+b"\0") != 1 for s in (b"binding-2", b"AttachBoundStation"))):
+        raise ValueError("Unexpected native UUID, debug paths or activation revision")
+    if verify(bundle) != 929:
+        raise ValueError("Native imports changed")
+    print("Station binary, plist, manual gate and 929 imports verified. No radio access.")
+
+
+def stage(bundle, kingston, installed):
+    folder = STATION.profile
+    parent = folder.parent
+    if (os.getuid() == 0 or parent.resolve(strict=True) != parent or parent.stat().st_uid != os.getuid() or
+            parent.stat().st_mode & 0o077 or DUAL.profile.is_symlink() or folder.is_symlink()):
+        raise ValueError("Need the original private staging tree as the desktop user")
+    if not radio_job() or ATTACH.is_symlink() or digest(ATTACH) != PINS[ATTACH]:
+        raise ValueError("Unexpected normal radio job or manual helper")
+    verify_build(bundle)
+    verify_media(kingston, installed, DUAL)
+    video = inventory(DUAL.profile)
+    encoded, files = expected(video, (DUAL.profile/"config.plist").read_bytes())
+    if not folder.exists():
+        with tempfile.TemporaryDirectory(dir=parent) as temp:
+            new = Path(temp)/"station"
+            shutil.copytree(DUAL.profile, new, symlinks=True, copy_function=shutil.copyfile)
+            if inventory(new) != video:
+                raise ValueError("Color profile changed during staging")
+            for key, path in SOURCES.items():
+                shutil.copyfile(bundle/path, new/key, follow_symlinks=False)
+            (new/"config.plist").write_bytes(encoded)
+            validate(new, files)
+            exchange(new, folder, exclusive=True)
+    validate(folder, files)
+    print("Private station candidate: 385 files, only two radio files and config changed.")
+    print("No IR probe, GPU change, USB write, activation or reboot.")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("wifi", type=Path)
+    p.add_argument("--prepare-private", nargs=2, type=Path, metavar=("KINGSTON", "INSTALLED_UBUNTU"))
+    args = p.parse_args()
+    try:
+        source = args.wifi.absolute()
+        if args.prepare_private:
+            stage(source, *(v.resolve(strict=True) for v in args.prepare_private))
+        else:
+            verify_build(source)
+    except (ValueError, OSError, subprocess.SubprocessError, plistlib.InvalidFileException) as exc:
+        raise SystemExit("Stopped: " + str(exc))

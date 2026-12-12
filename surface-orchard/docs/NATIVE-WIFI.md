@@ -36,6 +36,55 @@ binaries too: software safeguards in the repository do not modify the
 already loaded driver. Only consider an independent, attended USB test
 with a known recovery path, not normal startup. No system security changes.
 
+## Station binding candidate
+
+**Built twice, staged privately, not on the USB and not booted.** Neither
+the retired radio nor the intermediate threaded build can pass the current
+operator check. The current `binding-2` gate is for a separate, attended
+trial with the dual color camera build from `video.cfg`. It does not expect
+an IR-capable driver. There is no automatic activation or DMA upload.
+
+The [port binding](../radio/native/NativeBinding.inc) keeps separate
+identities for the registered controller and the active Skywalk station.
+Apple's [stored controller](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkInterface.cpp#L383-L386)
+does not change. As in the [Sequoia reference port](https://github.com/laobamac/itlwm/blob/83c423ec5e9791d4f0a5a42cc97e98133642230a/AirportItlwm/AirportItlwmEthernetInterface.cpp#L29-L107),
+the runtime provider changes to the retained station only on successful
+BSD preparation. Require a live controller, the station's own gated queue
+and the exact returned ifnet. Partial failure or detach finalizes only the
+same handle; a different interface is left alone. The 24G720 checker
+requires local overrides at port slots 208, 308 and 309 and the inherited
+controller accessor at 270. This is a compatibility hypothesis, **not**
+evidence that macOS successfully registered a Wi-Fi service.
+
+The [lifecycle fixture](../tests/native_binding.cpp) compiles this same
+binding code and exercised 50 success, allocation, registration, teardown
+and interruption scenarios under ASan/UBSan. Its synthetic objects count
+allocations and references. It cannot test actual IOKit ownership or
+thread scheduling. Both clean Xcode 16.2 (16C5032a) builds matched all
+929 imports, nine sizes, 231 local and 1,227 inherited virtual slots.
+Builds from different temporary directories compared byte for byte including
+Info.plist. The native build omits absolute STABS paths, not the Mach-O
+symbols used by the checker. The normal driver build flags did not change.
+
+| Binding-2 pin | Value |
+| --- | --- |
+| Mach-O UUID | `770A797A-50BD-3CF3-9695-878C52CFCCDD` |
+| Executable SHA-256 | `b29f9acb949662b0a3d08565798aa43ebe265ebb7887630b03d9a25564a46faa` |
+| Info.plist SHA-256 | `460d7ca899e3254422852b3ff770bb1457949492a80b66eed9637f0f89d94765` |
+
+See [rebuild](#rebuild) below. On the original Surface only, after
+verification, the offline-only preparation command is:
+
+```sh
+python3 tools/stage_station.py "$WIFI" --prepare-private "$KINGSTON" "$INSTALLED_UBUNTU"
+```
+
+Readback verified 1,042 recovery files, the five-second OpenCore picker
+and 385 private profile files. Only the radio executable, radio Info.plist
+and config.plist differ from `video.cfg`. The script has no media publication
+mode. There is no `station.cfg` to select on the stick. Do not substitute
+`devices.cfg`, start the retired gate or switch the default network.
+
 ## Historical trial
 
 **Intel macOS 15.7.7 build 24G720 only.** Separate USB test,
@@ -173,17 +222,18 @@ git clone --filter=blob:none --sparse https://github.com/laobamac/itlwm.git buil
 git -C build/wcl-83c423ec sparse-checkout set include/Airport AirportItlwm/WCL
 git -C build/wcl-83c423ec checkout --detach 83c423ec5e9791d4f0a5a42cc97e98133642230a
 bash scripts/build_marvell.sh native
+# Set WIFI to the kext path printed by this build:
+./orchard verify-station "$WIFI"
 xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-native
 python3 -m unittest discover -s tests
 ```
 
-Use the camera build instructions for `device-video`. For this recorded
-machine only, let `WIFI` be the absolute kext path from the native build,
-`CAM` be `build/device-video/OrchardFrontVideo.kext`, and use:
+The following is **historical readback only**. It requires the original
+archived `device-video` camera and retired wireless build, not the current
+`WIFI` candidate. It cannot recreate or publish `devices.cfg`.
 
 ```sh
-python3 tools/stage_devices.py "$CAM" "$WIFI"
-python3 tools/stage_devices.py "$CAM" "$WIFI" --check "$KINGSTON" "$INSTALLED_UBUNTU"
+python3 tools/stage_devices.py "$ARCHIVED_CAM" "$ARCHIVED_WIFI" --check "$KINGSTON" "$INSTALLED_UBUNTU"
 ```
 
 `--check` verifies the archived profile using the original exact inputs.

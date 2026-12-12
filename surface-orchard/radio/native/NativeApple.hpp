@@ -21,6 +21,7 @@ class MarvellW8897Controller;
 // One infrastructure interface, one BSD port. Never publish a second network device.
 class OrchardInfra final : public IO80211InfraProtocol {
     OSDeclareDefaultStructors(OrchardInfra)
+    friend class OrchardPort;
 #include "NativeState.inc"
 public:
     bool configure(MarvellW8897Controller *);
@@ -35,8 +36,11 @@ public:
 class OrchardPort final : public IOEthernetInterface {
     OSDeclareDefaultStructors(OrchardPort)
     OrchardInfra *wifi=nullptr;
+    bool bound=false;
 public:
     bool configure(IONetworkController *,OrchardInfra *);
+    IOService *getProvider() const override;
     IOReturn attachToDataLinkLayer(IOOptionBits,void *) override;
+    void detachFromDataLinkLayer(IOOptionBits,void *) override;
     void free() override;
 };

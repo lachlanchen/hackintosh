@@ -1,4 +1,4 @@
-"""Check devices.cfg or make one explicitly chosen, bounded local request."""
+"""Observe devices or make one bounded request on a qualified, attended trial."""
 import argparse
 import os
 from pathlib import Path
@@ -16,7 +16,7 @@ IMAGE = RADIO/"pcie8897_uapsta.bin"
 ATTACH = ROOT/"build/attach-native"
 IR = ROOT/"build/device-video/ir-id"
 PINS = {
-    ATTACH:"1506461fb78dde861937afcfc0d52ab71b931ecc688f69cce4ecc187dc0b01d9",
+    ATTACH:"74df7be97e430a8d20f3c2bf765012b4dbd038d429c1a73a1f5844243125c3e9",
     IR:"6db344b1b0dce6ad601ce30461fdbf0003758c13829357c9afdd1b43bae89fc6",
     TOOL:"3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     IMAGE:"cf4f51f41bd7ef4d7fe65fb76b8a2a0897bc70a0742bc4aea13d93b03fffd03a",
@@ -85,21 +85,21 @@ def ready(data):
     if (data.get("macos_build")!="24G720" or data.get("ac_power") is not True or
             data.get("legacy_camera_kext_loaded") is not False or
             cam.get("front_scene")!=SCENE_ATTACHED or cam.get("scene_build")!=DUAL_VIDEO or
-            cam.get("infrared_id") not in ("idle","OV7251 ID 0x7750 in standby") or
             any(cam.get(k) not in ("idle","stream stopped") for k in ("driver_status","rear_capture"))):
-        raise ValueError("Require devices.cfg, idle cameras and the recorded macOS build on AC")
+        raise ValueError("Require both idle color cameras and the recorded macOS build on AC")
     return cam
 
 
 def request(data,action,controllers):
     cam=ready(data)
     if action=="infrared":
-        if cam["infrared_id"]!="idle":
-            raise ValueError("IR ID already checked")
+        if cam.get("infrared_id")!="idle" or data.get("marvell_build")!="native-attach-blocked":
+            raise ValueError("IR ID not available on this profile or already checked")
         return [IR,"--probe"]
     if data.get("marvell_build") in ("native-station-trial","native-attach-blocked"):
         raise ValueError("Retired Marvell build: attach caused a kernel panic. No radio request.")
-    if data.get("marvell_build")!="native-threaded-trial" or data.get("marvell_interface_published") is not False:
+    if (data.get("marvell_build")!="native-binding-trial" or "infrared_id" in cam or
+            data.get("marvell_interface_published") is not False):
         raise ValueError("Not an idle native Wi-Fi trial")
     if action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
         return [ATTACH,"--attach"]

@@ -78,6 +78,9 @@ The reader and helper now block it. For cameras with the existing radio,
 the independent [video.cfg profile](docs/CAMERA.md#dual-video-trial)
 on this Kingston keeps the older Wi-Fi driver. The internal default is
 unchanged. Apple Wi-Fi menu operation and AirDrop remain unverified.
+The [reproducible station candidate](docs/NATIVE-WIFI.md#station-binding-candidate)
+is a separate offline build. `./orchard verify-station "$WIFI"` checks a
+locally built kext without loading it or publishing a boot entry.
 
 From the Surface Orchard directory on Intel macOS, with Python 3.10+:
 

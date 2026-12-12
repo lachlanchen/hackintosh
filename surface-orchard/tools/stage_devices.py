@@ -1,24 +1,21 @@
-"""Build/check the optional devices.cfg payload. Never overwrite a profile or default."""
+"""Read back the retired devices.cfg only. Never stage, publish or activate it."""
 import argparse
 import copy
 import hashlib
 import os
 from pathlib import Path
 import plistlib
-import shutil
 import subprocess
-import tempfile
 
-from check_restart import check_picker, route_present, verify_media
+from check_restart import check_picker, verify_media
 from normal_camera_warmup import DUAL_RELEASES, verify_stream_release
-from orchard_postboot import ROOT, report
-from stage_calibration import compare, require_calibration
-from stage_front_id import DUAL, DUAL_SHA, SCENE, Trial, publish_verified
+from orchard_postboot import ROOT
+from stage_calibration import compare
+from stage_front_id import DUAL, DUAL_SHA, SCENE, Trial
 from stage_test_efi import validate_pair
 from update_front_scene import KEY, signature
-from usb_gpu_visibility import inventory, verify_inputs
+from usb_gpu_visibility import inventory
 from verify_recovery import digest
-from verify_native_imports import verify as verify_imports
 
 DEVICES = Trial("devices", DUAL.driver, "Surface RGB video and manual infrared ID")
 WLAN = "PciRoot(0x0)/Pci(0x1C,0x0)/Pci(0x0,0x0)"
@@ -39,7 +36,7 @@ REPLACE = {
 }
 
 
-def settings(original):
+def settings(original, *, include_ir=True):
     check_picker(original)
     cfg=copy.deepcopy(original)
     props=cfg["DeviceProperties"]["Add"]
@@ -55,7 +52,8 @@ def settings(original):
         raise ValueError("Unexpected wireless, display, driver or boot configuration")
     props[WLAN]={"orchard,native-wifi-trial":b"\x01"}
     radio["Comment"]="Marvell Wi-Fi 24G720: manual class check, attach and firmware"
-    camera["Comment"]=DEVICES.comment
+    if include_ir:
+        camera["Comment"]=DEVICES.comment
     return plistlib.dumps(cfg,sort_keys=False)
 
 
@@ -66,8 +64,8 @@ def expected(base,encoded):
 
 
 def validate(folder,files):
-    if inventory(folder)!=files:
-        raise ValueError("Payload differs outside the four approved files")
+    if folder.is_symlink() or inventory(folder)!=files:
+        raise ValueError("Unexpected device profile contents")
     signature(folder/APP)
     check=validate_pair(ROOT/"build/opencore-1.0.6/Utilities/ocvalidate/ocvalidate",
                         DUAL.profile/"config.plist",folder/"config.plist")
@@ -75,7 +73,7 @@ def validate(folder,files):
         raise ValueError("New OpenCore validation findings")
 
 
-def stage(camera,wifi):
+def archived(camera,wifi):
     base=inventory(DUAL.profile)
     compare(inventory(SCENE.profile),base,DUAL)
     encoded=settings(plistlib.loads((DUAL.profile/"config.plist").read_bytes()))
@@ -86,41 +84,14 @@ def stage(camera,wifi):
         if source.is_symlink() or digest(source)!=REPLACE[key]:
             raise ValueError("Unrecognized build: "+key)
     signature(camera)
-    if not DEVICES.profile.exists():
-        count=verify_imports(wifi)
-        print("Matched Wi-Fi imports:",count,flush=True)
-        with tempfile.TemporaryDirectory(dir=DEVICES.profile.parent) as tmp:
-            candidate=Path(tmp)/"devices"
-            shutil.copytree(DUAL.profile,candidate,copy_function=shutil.copyfile)
-            for key,source in paths.items():
-                shutil.copyfile(source,candidate/key)
-            (candidate/"config.plist").write_bytes(encoded)
-            validate(candidate,files)
-            if DEVICES.profile.exists(): raise FileExistsError("Profile appeared")
-            candidate.rename(DEVICES.profile)
     validate(DEVICES.profile,files)
     return files
 
 
-def media(usb,installed,files,write):
+def media(usb,installed,files):
     verify_media(usb,installed,DUAL)
     folder=usb/"SB2"/DEVICES.slug
     shortcut=usb/(DEVICES.slug+".cfg")
-    if write:
-        if folder.exists() or shortcut.exists():
-            raise FileExistsError("Use --check; never overwrite devices.cfg")
-        part,protected,_,_=verify_inputs(usb,installed)
-        before=inventory(usb/"SB2")
-        scripts={f:digest(f) for f in usb.glob("*.cfg")}
-        require_calibration(report())
-        if not route_present():
-            raise ValueError("Independent en1 connection not confirmed")
-        publish_verified(usb,part,protected,DEVICES,files)
-        after=inventory(usb/"SB2")
-        if (after!={**before,**{"devices/"+k:v for k,v in files.items()}}
-                or {f:digest(f) for f in usb.glob("*.cfg")}!={**scripts,shortcut:digest(shortcut)}):
-            raise ValueError("Recovery inventory changed")
-        print(f"Preserved all {len(before)} previous SB2 files and {len(scripts)} shortcuts.")
     if shortcut.read_bytes()!=DEVICES.shortcut:
         raise ValueError("Unexpected devices shortcut")
     validate(folder,files)
@@ -140,11 +111,11 @@ def main():
     if os.getuid()==0 or subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip()!="24G720":
         raise ValueError("Run unprivileged on the verified 24G720 build")
     verify_stream_release(DUAL_RELEASES)
-    files=stage(args.camera.resolve(strict=True),args.wifi.resolve(strict=True))
-    print("Private devices trial verified: four approved changes, unchanged Intel display and 5 s picker.")
-    if args.usb or args.check:
-        paths=[p.resolve(strict=True) for p in (args.usb or args.check)]
-        media(*paths,files,bool(args.usb))
+    files=archived(args.camera.resolve(strict=True),args.wifi.resolve(strict=True))
+    print("Historical inventory matched. Do not start this radio.")
+    if args.check:
+        paths=[p.resolve(strict=True) for p in args.check]
+        media(*paths,files)
 
 
 if __name__=="__main__":

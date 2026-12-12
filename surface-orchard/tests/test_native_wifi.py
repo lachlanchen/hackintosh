@@ -1,13 +1,16 @@
 from copy import deepcopy
+from hashlib import sha256
 import plistlib
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import native_wifi_abi as gen
 import orchard_postboot as boot
 import stage_devices as stage
+import stage_station as station
 import trial_devices as trial
 from verify_native_imports import check_symbols
 
@@ -40,15 +43,19 @@ class NativeTests(unittest.TestCase):
             self.assertFalse(trial.camera_bus(3, [controller([rear, io, ir | change, io])]))
 
     def test_one_request_per_attended_step(self):
-        camera=dict(front_scene=boot.SCENE_ATTACHED,scene_build=boot.DUAL_VIDEO,infrared_id="idle",
+        camera=dict(front_scene=boot.SCENE_ATTACHED,scene_build=boot.DUAL_VIDEO,
                     driver_status="stream stopped",rear_capture="idle")
         data=dict(macos_build="24G720",ac_power=True,legacy_camera_kext_loaded=False,
-                  front_camera_trial=camera,marvell_build="native-threaded-trial",
+                  front_camera_trial=camera,marvell_build="native-binding-trial",
                   marvell_interface_published=False,native_gate="waiting")
-        self.assertEqual(trial.request(data,"infrared",[]),[trial.IR,"--probe"])
+        ir=data|dict(marvell_build="native-attach-blocked",front_camera_trial=camera|dict(infrared_id="idle"))
+        self.assertEqual(trial.request(ir,"infrared",[]),[trial.IR,"--probe"])
+        with self.assertRaises(ValueError): trial.request(data,"infrared",[])
         self.assertEqual(trial.request(data,"attach",[]),[trial.ATTACH,"--attach"])
         for changes in (dict(macos_build="future"),dict(ac_power=False),dict(marvell_interface_published=True),
                         dict(native_gate="matching"),dict(marvell_build="normal-count-only"),
+                        dict(marvell_build="native-threaded-trial"),dict(marvell_build="native-threaded-superseded"),
+                        dict(front_camera_trial=ir["front_camera_trial"]),
                         dict(front_camera_trial=camera|dict(rear_capture="streaming"))):
             with self.assertRaises(ValueError): trial.request(data|changes,"attach",[])
         card=dict(IOObjectClass="MarvellW8897Controller",CFBundleIdentifier="brainworks.driver.MarvellW8897",
@@ -93,6 +100,8 @@ class NativeTests(unittest.TestCase):
                   OrchardNativeState="waiting")
         self.assertEqual(boot.gate_state([gate]),"unverified")
         gate["OrchardNativeRevision"]="threaded-1"
+        self.assertEqual(boot.gate_state([gate]),"unverified")
+        gate["OrchardNativeRevision"]="binding-2"
         self.assertEqual(boot.gate_state([gate]),"waiting")
         for bad in ([],[gate,gate],[{}],[gate|dict(OrchardClassMismatch="IO80211Controller")]):
             self.assertNotEqual(boot.gate_state(bad),"waiting")
@@ -122,6 +131,20 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(cfg,original)
         for key in ("Misc","UEFI","ACPI"): self.assertEqual(target[key],cfg[key])
         self.assertEqual(target["DeviceProperties"]["Add"],{stage.WLAN:{"orchard,native-wifi-trial":b"\1"}})
+        station_target=plistlib.loads(stage.settings(cfg,include_ir=False))
+        self.assertEqual(station_target["Kernel"]["Add"][-1],original["Kernel"]["Add"][-1])
+        self.assertEqual(station_target["DeviceProperties"],target["DeviceProperties"])
+        encoded=plistlib.dumps(original)
+        pins=stage.BASE_PINS|{"config.plist":sha256(encoded).hexdigest()}
+        items={str(i):"original" for i in range(381)}|pins
+        with patch.object(station,"VIDEO_TREE",station.fingerprint(items)), patch.object(station,"BASE_PINS",pins):
+            result, manifest=station.expected(items,encoded)
+            self.assertEqual(plistlib.loads(result),station_target)
+            self.assertEqual({k for k in manifest if manifest[k]!=items[k]},
+                             {stage.WIFI_BIN,stage.WIFI_INFO,"config.plist"})
+            for change in ({"0":"unknown"},stage.REPLACE,{"extra":"entry"}):
+                with self.assertRaises(ValueError): station.expected(items|change,encoded)
+            with self.assertRaises(ValueError): station.expected(items,encoded+b"\n")
         with self.assertRaises(ValueError): stage.settings(target)
         cfg["ACPI"]["Add"][0]["Enabled"]=False
         with self.assertRaises(ValueError): stage.settings(cfg)
