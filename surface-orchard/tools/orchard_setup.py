@@ -21,6 +21,7 @@ def main(argv=None):
         commands.add_parser(action, help=f"read-only {action} checks")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
     commands.add_parser("pressure", help="check system file headroom without admin access")
+    commands.add_parser("typing", help="check the Type Cover layout and driver guard without input capture")
     optics = commands.add_parser("optics", help="estimate camera coverage from qualified local Windows profiles")
     optics.add_argument("windows", type=Path, help="already mounted Windows volume")
     commands.add_parser("install-menu", help="build, test and stage an existing Orchard menu for next login")
@@ -50,6 +51,9 @@ def main(argv=None):
     if args.action == "pressure":
         from check_stall import file_pressure
         return file_pressure()
+    if args.action == "typing":
+        from typing_status import check
+        return check()
     if args.action == "optics":
         from camera_calibration import compare
         return compare(args.windows)

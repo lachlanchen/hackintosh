@@ -35,7 +35,7 @@ It cannot add an absent sensor driver, NVIDIA support or Apple peer Wi-Fi.
 
 Already have the per-user Orchard menu? `./orchard install-menu` builds
 and stages the [menu update](docs/DISTRIBUTION.md#orchard-menu) for next login.
-Read-only checks: `./orchard startup` (normal profile), [`./orchard pressure`](docs/references/STALLS.md#system-file-pressure), `./orchard audio`, `./orchard gpu`
+Read-only checks: `./orchard startup` (normal profile), [`./orchard pressure`](docs/references/STALLS.md#system-file-pressure), [`./orchard typing`](docs/DAILY-USE.md#type-cover-typing-guard), `./orchard audio`, `./orchard gpu`
 and `./orchard airdrop`. See [checking the independent video fallback](docs/DISTRIBUTION.md#boot-checks).
 The [combined camera and Wi-Fi names profile](docs/DAILY-USE.md#dual-video-with-network-names)
 is a private, offline candidate only.
@@ -167,9 +167,10 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Bluetooth | Owner observed automatic AirPods reconnect; macOS reported the Bluetooth audio output selected | Repeated cold-boot and sleep/wake cycles |
 | [Battery](docs/BATTERY.md) | One pack published on macOS; optional read-only historical Windows two-pack comparison | Live base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
+| [Touchpad while typing](docs/DAILY-USE.md#type-cover-typing-guard) | USB report layout checked; guard built and callbacks replayed with synthetic input | Separate boot and physical typing/drag/wake test; not installed |
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed. LocalSend is offered in Share for files and text | Native peer transfer, end-to-end LAN sharing and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
-| [Internal cameras](docs/CAMERA.md) | Build 5 active; front standard 24 fps with build 4, wider field seen; rear 0x008865 and physical bars verified | Rear live scene, front full-window rate, daily boot qualification and IR video |
+| [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Build 10 notarized and verified offline | Build 10 live calls, front full-window rate, daily boot qualification and IR video |
 | NVIDIA/CUDA | The combined trial read GP106 silicon ID and restored PCI memory decode. Normal boot retains the GPU-off configuration. | GPU command completion, NVIDIA kernel execution and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA

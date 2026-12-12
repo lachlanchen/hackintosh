@@ -9,7 +9,13 @@ mkdir -p "$work/Dependencies"
 fetch() {
   local name=$1 rev=$2 dest="$work/Dependencies/$1"
   git init -q "$dest"
-  git -C "$dest" fetch -q --depth=1 "https://github.com/Xiashangning/$name.git" "$rev"
+  local origin="https://github.com/Xiashangning/$name.git"
+  if [[ -n ${ORCHARD_TYPECOVER_SOURCE:-} ]]; then
+    # Reuse only committed objects, never a previously patched working tree.
+    origin=$(cd "$ORCHARD_TYPECOVER_SOURCE/$name" && pwd -P)
+    [[ -d "$origin/.git" && $(git -C "$origin" rev-parse HEAD) == "$rev" ]]
+  fi
+  git -C "$dest" fetch -q --depth=1 "$origin" "$rev"
   git -C "$dest" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
   [[ $(git -C "$dest" rev-parse HEAD) == "$rev" ]]
 }
@@ -26,7 +32,8 @@ src="$work/Dependencies/BigSurfaceHIDDriver"
 ln -s "$work/Dependencies" "$src/BigSurfaceHIDDriver/Dependencies"
 git -C "$src" apply "$root/trackpad/typecover.patch"
 cp "$root/trackpad/TypingGate.hpp" "$src/BigSurfaceHIDDriver/HIDEventDriver/"
-xcodebuild -project "$src/BigSurfaceHIDDriver.xcodeproj" -target BigSurfaceHIDDriver \
+python3 "$root/tools/replay_typecover.py" "$src/BigSurfaceHIDDriver/HIDEventDriver"
+xcodebuild -jobs 2 -project "$src/BigSurfaceHIDDriver.xcodeproj" -target BigSurfaceHIDDriver \
   -configuration Release SYMROOT="$work/products" OBJROOT="$work/objects" \
   CODE_SIGNING_ALLOWED=NO build > "$work/build.log" 2>&1 || {
     grep 'error:' "$work/build.log" | head -8 >&2; exit 1;

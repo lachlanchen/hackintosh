@@ -272,6 +272,32 @@ login and wake still need verification; do not infer them from a check mark.
    unavailable on the normal boot, before issuing any GPU commands. See
    [GPU research](NVIDIA-RESEARCH.md) for the transfer and compute acceptance gates.
 
+### Type Cover typing guard
+
+`./orchard typing` reads only static I/O Registry properties. Exit 0 means a
+single matching driver explicitly reports the guard enabled. Exit 77 means
+that is unconfirmed. The unmodified driver on this Surface advertises a
+400 ms quiet time **without** a guard marker. This command does not open a
+keyboard, capture input or report identifiers.
+
+On the tested USB 045e:0922 cover, keyboard/consumer reports 1–3 and
+five-contact pad report 4 are separate. The upstream parent can process the
+cached pad state again on keyboard reports. The candidate routes them
+separately and looks at tip and mechanical button state, since a release
+can still carry the previous contact count. It keeps no key identities or
+positions. A missing or out-of-range quiet time, different product or
+unrecognized layout leaves the upstream path intact. The touchscreen,
+external mouse and gesture directions are outside this change.
+
+Build with `bash scripts/build_typecover.sh`. For an offline rebuild,
+set `ORCHARD_TYPECOVER_SOURCE` to the **Dependencies** directory from an
+earlier build; only pinned Git objects are used, not its working files.
+The build runs the patched callbacks and upstream count/power paths with
+synthetic input under ASan/UBSan before compiling the kext. This checks
+768 report routes, 16 fallback layouts, held palms, media keys, releases,
+drag, four-finger input and sleep/wake state. It cannot test actual HID
+timing or gesture recognition. Do not hot-swap the active input driver.
+
 ## Isolated boot and rollback
 
 ### Dual video with network names
