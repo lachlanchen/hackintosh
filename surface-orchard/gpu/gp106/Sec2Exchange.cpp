@@ -106,6 +106,7 @@ bool Exchange::begin(Stamp now, const BootReport &load, BankPlacement placement,
         return fail();
     state_ = State::ready;
     generation_ = now.generation;
+    bank_ = placement;
     last_ = since_ = now.us;
     sequence_ = uint8_t(2*(now.generation & 7));
     return true;
@@ -159,6 +160,14 @@ bool Exchange::consumed(Stamp now, uint32_t newTail) {
     } else {
         state_ = State::complete;
     }
+    return true;
+}
+
+bool Exchange::claim(Stamp now, BankPlacement &bank) {
+    if (state_ != State::complete || now.generation != generation_ ||
+        now.us < last_ || now.us-last_ >= replyUs) return fail();
+    bank = bank_;
+    state_ = State::claimed;
     return true;
 }
 }

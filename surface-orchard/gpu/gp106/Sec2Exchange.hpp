@@ -34,7 +34,7 @@ bool delivery(Queue queue, Cursor cursor, Delivery &out);
 // This codec never accesses a register and cannot mark a GPU operational.
 class Exchange {
 public:
-    enum class State { initial, ready, staged, waiting, consuming, complete, failed };
+    enum class State { initial, ready, staged, waiting, consuming, complete, claimed, failed };
     static constexpr uint64_t replyUs = 1000000, queueUs = 2000000;
     Exchange() = default;
     Exchange(const Exchange &) = delete;
@@ -45,6 +45,8 @@ public:
     bool published(Stamp now, uint32_t newHead);
     bool response(Stamp now, Cursor message, uint32_t address, Bytes reply, uint32_t &newTail);
     bool consumed(Stamp now, uint32_t newTail);
+    // The completed pair is good for one handoff on this generation only.
+    bool claim(Stamp now, BankPlacement &bank);
     bool tick(Stamp now);
     void cancel();
     State state() const { return state_; }
@@ -55,6 +57,7 @@ private:
     bool check(Stamp now, State expected);
     State state_ = State::initial;
     Queues queues_{};
+    BankPlacement bank_{};
     uint64_t generation_ = 0, last_ = 0, since_ = 0;
     uint32_t head_ = 0, tail_ = 0;
     uint8_t sequence_ = 0;

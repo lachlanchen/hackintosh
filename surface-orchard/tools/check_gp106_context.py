@@ -77,11 +77,43 @@ def mappings(nouveau):
     return "\n".join(parts)
 
 
+def fecs_methods(nouveau):
+    path = nouveau / "nvkm/engine/gr"
+    gr = pinned(path / "gf100.c", PINS["gr/gf100.c"]).decode()
+    ctx = pinned(path / "ctxgf100.c", PINS["gr/ctxgf100.c"]).decode()
+    methods = []
+    for name in ("set_watchdog_timeout", "discover_image_size", "discover_zcull_image_size",
+                 "discover_pm_image_size", "bind_pointer", "wfi_golden_save"):
+        at = gr.index("\ngf100_gr_fecs_" + name + "(")
+        methods.append(gr[gr.rindex("\n", 0, at):gr.index("\n}", at) + 2])
+    # Only mailbox methods, context pointer and acknowledgments. No reset
+    # or GR configuration code from either routine enters the fixture.
+    start = gr.index("\tgf100_gr_fecs_set_watchdog_timeout(gr,", gr.index("\ngf100_gr_init_ctxctl_ext("))
+    sequence = gr[start:gr.index("\n\t/*XXX:", start)]
+    methods.append("static int discover(struct gf100_gr *gr) {\nint ret;\n" + sequence + "\nreturn 0;\n}")
+    start = ctx.index("#define CB_RESERVED ")
+    methods.append(ctx[start:ctx.index("\n", start)])
+    setup = ctx.index("\tnvkm_kmap(inst);", ctx.index("\ngf100_grctx_generate("))
+    bind = ctx[setup:ctx.index("\n\t\tnvkm_kmap(data);", setup)]
+    save = ctx.index("\t\tret = gf100_gr_fecs_wfi_golden_save(", setup)
+    methods.append("""static int capture(struct gf100_gr *gr, struct nvkm_gpuobj *inst,
+                           const struct nvkm_vma *ctx) {
+    int ret = -EINVAL;
+    u64 addr;
+""" + bind + ctx[save:ctx.index("\n\t\tnvkm_mask", save)] + """
+    }
+done_inst:
+    return ret;
+}""")
+    return "\n".join(methods)
+
+
 def check(nouveau):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work/"gr_operations.h").write_text(reference(nouveau))
         (work/"gr_mappings.h").write_text(mappings(nouveau))
+        (work/"gr_fecs.h").write_text(fecs_methods(nouveau))
         data, _ = launch.training_image(launch.ROOT/"gpu/step.sm61.cubin")
         (work/"OrchardStepImage.hpp").write_text(launch.extract(data).header(), encoding="ascii")
         header = launch.ROOT/"build/pascal-launch/clc1c0qmd.h"
@@ -95,6 +127,15 @@ def check(nouveau):
                         launch.ROOT/"tests/gp106_context.cpp", launch.ROOT/"tests/gp106_workspace.cpp",
                         *(launch.ROOT/"gpu/gp106"/f for f in ("GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
                                                             "ChannelImage.cpp", "ChannelTrace.cpp")),
+                        obj, "-o", exe], check=True, timeout=45)
+        subprocess.run([exe], check=True, timeout=45)
+        subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c",
+                        launch.ROOT/"tests/gp106_fecs_reference.c", "-o", obj], check=True, timeout=30)
+        subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE",
+                        launch.ROOT/"tests/gp106_fecs.cpp",
+                        *(launch.ROOT/"gpu/gp106"/f for f in ("FecsExchange.cpp", "Sec2Exchange.cpp",
+                          "GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
+                          "ChannelImage.cpp", "ChannelTrace.cpp")),
                         obj, "-o", exe], check=True, timeout=45)
         subprocess.run([exe], check=True, timeout=45)
 

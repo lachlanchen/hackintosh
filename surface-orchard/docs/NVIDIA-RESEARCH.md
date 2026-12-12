@@ -823,6 +823,52 @@ produces separate x86_64 objects, **not** a live transport. The physical
 queue geometry, actual boot replies, authentication and GPU operation
 remain unknown. These checks do not qualify an unattended boot.
 
+### FECS context handoff
+
+The [host exchange](../gpu/gp106/FecsExchange.cpp) connects the two SEC2
+acknowledgments to the GR workspace. It consumes one completed boot
+exchange, including the original firmware reservation, within one second
+on the same generation. The owner would still have to perform and confirm
+the [actual controller startup](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c#L1750-L1813).
+The host tag is not a hardware sequence number. It cannot establish that
+an untagged observation came from this GPU or this request.
+
+The watchdog request does not expect a reply. Three size queries must
+complete before binding. Only the main context is consumed; depth-culling
+and performance-monitor sizes are recorded separately. This experiment
+caps every reply at 16 MiB, requires word alignment, and refuses a main
+image shorter than a page. The [bind and save replies](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c#L814-L849)
+use different bit pairs, with failure taking priority. Acknowledging
+publication requires the preceding masked clear. Each phase has a two
+second limit; repeated empty polls do not extend it.
+
+The [temporary context pointer](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/ctxgf100.c#L1433-L1556)
+skips 512 KiB of scratch space. The fixture keeps this in a different
+virtual directory branch and checks the framebuffer ranges for both
+firmware banks, instance, USERD, scratch and workspace. After save it
+requires a cleared pointer and two disjoint, matching reads before
+providing a borrowed template to the same channel. The owner must keep
+those buffers immutable through inspection. Matching reads do not prove
+that firmware generated a valid image.
+
+```sh
+bash scripts/build_gp106.sh firmware
+bash scripts/build_gp106.sh memory
+python3 tools/check_gp106_context.py "$LINUX_6_12/drivers/gpu/drm/nouveau"
+```
+
+The [reference test](../tests/gp106_fecs_reference.c) executes the pinned
+v6.12 mailbox functions and the selected pointer and method sequences
+on host arrays. All six requests and both halves of the pointer matched.
+The [fixture](../tests/gp106_fecs.cpp) checked 512 status combinations,
+rejected 5,344 faults and carried eight simulated captures through the
+channel walker, including the 40-bit VA ceiling and a partial final page.
+ASan and UBSan passed. The x86_64 kernel object imports four local
+validation or handoff functions only; the mapper kext stayed byte-identical.
+There is **no hardware transport** here. Reset, real allocation and mapping,
+initial graphics state generation, synchronization, recovery and a real
+GPU launch remain unverified. No command was issued to the Surface.
+
 ### Device mapper qualification on the combined trial (2026-12-02)
 
 The combined boot read GP106 BOOT0 `0x136000a1` and restored PCI command
