@@ -57,8 +57,10 @@ byte for byte, including OpenRuntime. HfsPlus is a separate file. The
 stock November 1.0.6 OpenCore and OpenRuntime are not identical to the
 installed August MOD pair. This establishes a release match, not a
 security audit or independent source reproducibility. No downloaded code
-was executed. [Offline checks](NVIDIA-RESEARCH.md#manual-mapper-gate-and-boot-review-2026-12-12)
+was executed during that comparison. [Offline checks](NVIDIA-RESEARCH.md#manual-mapper-gate-and-boot-review-2026-12-12)
 use the previously reviewed local validator, not the executable in the ZIP.
+The subsequent [virtual boot regression](NVIDIA-RESEARCH.md#virtual-boot-regression)
+ran selected EFI components from the hash-matched ZIP in a disposable guest.
 
 `kmutil inspect` was used only to inspect collections. Its successful exit is
 not counted as successful linking, loading, or approval of the development kext.

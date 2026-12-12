@@ -1,6 +1,8 @@
 import copy
 import hashlib
 from pathlib import Path
+import plistlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -8,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import review_gpu_mapper as review
+import check_mapper_vm as vm
 
 
 class MapperReviewTests(unittest.TestCase):
@@ -17,7 +20,7 @@ class MapperReviewTests(unittest.TestCase):
                      "Security": {"AllowSetDefault": False}},
             "NVRAM": {"Add": {review.APPLE: {"boot-args": "-v dart=0 debug=0", "other": b"keep"}},
                       "Delete": {}, "LegacySchema": {}, "LegacyOverwrite": False, "WriteFlash": True},
-            "UEFI": {"Quirks": {"RequestBootVarRouting": True},
+            "UEFI": {"Quirks": {"RequestBootVarRouting": True, "ForceOcWriteFlash": False},
                      "Drivers": [dict(Path=p, Enabled=True, LoadEarly=False, Arguments="")
                                  for p in ("OpenRuntime.efi", "ResetNvramEntry.efi")]},
             "Kernel": {"Quirks": {"DisableIoMapper": True, "DisableIoMapperMapping": False},
@@ -37,7 +40,7 @@ class MapperReviewTests(unittest.TestCase):
         self.assertFalse(nv["WriteFlash"])
         self.assertEqual(nv["Add"][review.APPLE], {"boot-args": "-v debug=0", "other": b"keep"})
         self.assertEqual(nv["Delete"], {})
-        self.assertEqual(nv["LegacySchema"], {review.APPLE: ["boot-args"]})
+        self.assertEqual(nv["LegacySchema"], {})
         drivers = new["UEFI"]["Drivers"]
         self.assertEqual([d["Path"] for d in drivers if d["LoadEarly"] and d["Enabled"]],
                          [review.VARIABLE, "OpenRuntime.efi"])
@@ -49,6 +52,63 @@ class MapperReviewTests(unittest.TestCase):
         self.assertEqual((trial["MinKernel"], trial["MaxKernel"]), ("24.6.0", "24.6.0"))
         with self.assertRaises(ValueError):
             review.candidate(new)
+
+    def test_guest_strips_hardware_and_uses_the_candidate_policy(self):
+        sample = copy.deepcopy(self.config)
+        for name in ("ACPI", "Booter"):
+            sample[name] = {"Quirks": {"EnableForAll": False}}
+        sample["Misc"]["Boot"]["SkipCustomEntryCheck"] = True
+        sample["Misc"]["Debug"] = {}
+        sample["PlatformInfo"] = {}
+        sample["UEFI"]["Drivers"].append({"Path": "PrivateDriver.efi"})
+        for emulate in (False, True):
+            result = plistlib.loads(vm.profile(plistlib.dumps(sample), emulate))
+            nv = result["NVRAM"]
+            self.assertEqual(nv["Add"], {review.APPLE: {"boot-args": "orchard-vm-test=1"}})
+            self.assertEqual(nv["Delete"], {})
+            self.assertEqual(nv["LegacySchema"], {})
+            self.assertFalse(nv["WriteFlash"])
+            self.assertEqual(result["Kernel"]["Add"], [])
+            self.assertEqual(result["DeviceProperties"], {"Add": {}, "Delete": {}})
+            self.assertFalse(result["PlatformInfo"]["UpdateNVRAM"])
+            drivers = [(d["Path"], d["LoadEarly"]) for d in result["UEFI"]["Drivers"]]
+            self.assertEqual(drivers, ([(review.VARIABLE, True)] if emulate else []) +
+                             [("OpenRuntime.efi", emulate), ("After.efi", False)])
+
+    def test_only_the_blank_template_accepts_the_synthetic_record(self):
+        with self.assertRaises(ValueError):
+            vm.seeded(bytes(540672))
+        blank = bytes(100) + b"\xff" * 4096
+        with patch.object(vm, "STORE", hashlib.sha256(blank).hexdigest()):
+            after = vm.seeded(blank)
+            self.assertEqual(len(after), len(blank))
+            self.assertEqual(after[:100], blank[:100])
+            self.assertEqual(after[160:180], "boot-args\0".encode("utf-16-le"))
+            self.assertEqual(after[180:205], b"orchard-vm-test=1 dart=0\0")
+            self.assertEqual(after[205:], blank[205:])
+            with self.assertRaises(ValueError):
+                vm.seeded(after)
+
+    def test_guest_cannot_pass_on_missing_exit_or_stale_observation(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(vm.subprocess, "run") as launch:
+            work = Path(d)
+            args = (Path("qemu"), Path("roms"), work)
+            with self.assertRaises(ValueError):
+                vm.guest(*args, work / "unexpected.img")
+            launch.assert_not_called()
+            old = work / "result.txt"
+            old.write_bytes(b"after:new:ram\n")
+            launch.return_value = subprocess.CompletedProcess([], 67)
+            with self.assertRaises(ValueError):
+                vm.guest(*args, work / "control.img")
+            self.assertFalse(old.exists())
+            command = launch.call_args.args[0]
+            self.assertIn("pc,accel=tcg", command)
+            self.assertEqual(command[command.index("-nic") + 1], "none")
+            self.assertFalse(any("host_device" in str(arg) for arg in command))
+            launch.side_effect = subprocess.TimeoutExpired("qemu", 45)
+            with self.assertRaisesRegex(ValueError, "timed out"):
+                vm.guest(*args, work / "emulated.img")
 
     def test_ambiguous_changes_rejected(self):
         for path, value in (
@@ -62,6 +122,7 @@ class MapperReviewTests(unittest.TestCase):
             (("Kernel", "Quirks", "DisableIoMapperMapping"), True),
             (("DeviceProperties", "Add", review.GPU, review.OPT_IN), True),
             (("UEFI", "Quirks", "RequestBootVarRouting"), False),
+            (("UEFI", "Quirks", "ForceOcWriteFlash"), True),
             (("UEFI", "Drivers", 0, "LoadEarly"), True),
             (("UEFI", "Drivers", 1, "Path"), "OpenRuntime.efi"),
         ):

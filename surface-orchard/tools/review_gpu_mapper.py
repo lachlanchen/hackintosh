@@ -59,8 +59,8 @@ def release(archive, folder):
             raise ValueError("No matching in-memory variable driver")
 
 
-def candidate(original):
-    out = copy.deepcopy(original)
+def configure_variables(out):
+    """Change a private copy or the synthetic VM fixture, never system variables."""
     nv = out["NVRAM"]
     args = nv["Add"][APPLE]["boot-args"].split()
     if (any(nv["Delete"].values()) or nv["LegacySchema"] or nv["LegacyOverwrite"] is not False
@@ -68,8 +68,33 @@ def candidate(original):
         raise ValueError("Unrecognized boot arguments or variable settings")
     if (out["Misc"]["Boot"]["LauncherOption"] != "Disabled" or out["Misc"]["Boot"]["Timeout"] != 5
             or out["Misc"]["Security"]["AllowSetDefault"] is not False
-            or out["UEFI"]["Quirks"]["RequestBootVarRouting"] is not True):
+            or out["UEFI"]["Quirks"]["RequestBootVarRouting"] is not True
+            or out["UEFI"]["Quirks"]["ForceOcWriteFlash"] is not False):
         raise ValueError("Unexpected boot selection or routing")
+    drivers = out["UEFI"]["Drivers"]
+    runtime = [i for i, d in enumerate(drivers) if d["Path"] == "OpenRuntime.efi"]
+    if (len(runtime) != 1 or any(d["LoadEarly"] or d["Path"] == VARIABLE for d in drivers)
+            or drivers[runtime[0]]["Enabled"] is not True or drivers[runtime[0]]["Arguments"]):
+        raise ValueError("Unexpected boot runtime or early load order")
+
+    # Never remove a real variable. If emulation fails, the persisted dart=0
+    # can still win; a matching plist is not proof of live IOMMU coverage.
+    nv["WriteFlash"] = False
+    # No imports. A stale nvram.plist or nvram.fallback is processed before
+    # Add, so allowing boot-args to load can silently restore dart=0.
+    nv["LegacySchema"] = {}
+    nv["Add"][APPLE]["boot-args"] = " ".join(s for s in args if s != "dart=0")
+    drivers[runtime[0]]["LoadEarly"] = True
+    drivers.insert(runtime[0], dict(Path=VARIABLE, Arguments="", Enabled=True, LoadEarly=True,
+                                    Comment="Private review only: in-memory variables"))
+    for driver in drivers:
+        if driver["Path"] == "ResetNvramEntry.efi":
+            driver["Enabled"] = False
+
+
+def candidate(original):
+    out = copy.deepcopy(original)
+    configure_variables(out)
     quirks = out["Kernel"]["Quirks"]
     if quirks["DisableIoMapper"] is not True or quirks["DisableIoMapperMapping"] is not False:
         raise ValueError("Unknown initial mapper settings")
@@ -80,23 +105,6 @@ def candidate(original):
             or kernel[-1]["MinKernel"] != "24.6.0" or kernel[-1]["MaxKernel"] != "24.6.0"
             or any(MEMORY in k["BundlePath"] for k in kernel)):
         raise ValueError("Unknown aperture probe or duplicate trial")
-    drivers = out["UEFI"]["Drivers"]
-    runtime = [i for i, d in enumerate(drivers) if d["Path"] == "OpenRuntime.efi"]
-    if (len(runtime) != 1 or any(d["LoadEarly"] or d["Path"] == VARIABLE for d in drivers)
-            or drivers[runtime[0]]["Enabled"] is not True or drivers[runtime[0]]["Arguments"]):
-        raise ValueError("Unexpected boot runtime or early load order")
-
-    # Never remove a real variable. If emulation fails, the persisted dart=0
-    # can still win; a matching plist is not proof of live IOMMU coverage.
-    nv["WriteFlash"] = False
-    nv["LegacySchema"] = {APPLE: ["boot-args"]}
-    nv["Add"][APPLE]["boot-args"] = " ".join(s for s in args if s != "dart=0")
-    drivers[runtime[0]]["LoadEarly"] = True
-    drivers.insert(runtime[0], dict(Path=VARIABLE, Arguments="", Enabled=True, LoadEarly=True,
-                                    Comment="Private review only: in-memory variables"))
-    for driver in drivers:
-        if driver["Path"] == "ResetNvramEntry.efi":
-            driver["Enabled"] = False
     quirks["DisableIoMapper"] = False
     props[TRIAL] = b"\1"
     kernel.append(dict(kernel[-1], BundlePath=MEMORY+".kext", ExecutablePath="Contents/MacOS/"+MEMORY,

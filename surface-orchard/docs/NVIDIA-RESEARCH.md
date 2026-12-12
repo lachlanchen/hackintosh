@@ -992,13 +992,67 @@ python3 tools/review_gpu_mapper.py "$MOD_ARCHIVE" "$BUILD"
 
 Only the candidate omits `dart=0`, enables mapper initialization, sets
 the variable and runtime drivers to load early in that order, disables
-flash writes for additions and hides Reset NVRAM. The legacy variable
-allowlist contains only boot arguments. No import file, logout hook,
+flash writes for additions and hides Reset NVRAM. It now leaves the
+legacy import allowlist **empty**. No import file, logout hook,
 variable deletion, ACPI change or USB entry is created. The stock
 validator reproduced the three pre-existing findings. No new findings
-does **not** establish that the modified loader isolates variables or
-that the panel and network survive VT-d. The temporary candidate is
+does **not** establish that the panel and network survive VT-d or that
+the real firmware behaves like the virtual test. The temporary candidate is
 discarded even on failure. See [boot provenance](SETUP-CHECKPOINT.md#boot-validation-findings).
+
+### Virtual boot regression
+
+The earlier profile allowed `boot-args` in `LegacySchema`. The
+[OpenCore variable loader](https://github.com/acidanthera/OpenCorePkg/blob/79ea932f19509df9ebde7c5612b8919a57695897/Library/OcMainLib/OpenCoreNvram.c)
+imports saved variables before applying additions. In a disposable guest
+both a saved `/NVRAM/nvram.plist` **and** a lone `/NVRAM/nvram.fallback`
+reintroduced `dart=0`. Simply removing it from the new configuration
+was insufficient. With the revised, empty schema neither file supplied
+the argument. ForceOcWriteFlash must also be false. No production variable
+deletion or firmware reset is needed for this experiment.
+
+The [VM fixture](../tools/check_mapper_vm.py) uses the same variable policy
+as the private review. It writes one synthetic record into an exact, empty
+[EDK II variable store](https://github.com/tianocore/edk2/blob/edk2-stable202505/MdeModulePkg/Include/Guid/VariableFormat.h)
+in a temporary directory. The August Mod loader, OpenRuntime and
+OpenVariableRuntimeDxe run under TCG with an isolated FAT16 disk, no
+network and no device passthrough. A [read-only observer](../tests/oc_vm_observer.c)
+runs as an ordinary driver [after the NVRAM phase](https://github.com/acidanthera/OpenCorePkg/blob/79ea932f19509df9ebde7c5612b8919a57695897/Application/OpenCore/OpenCore.c#L136-L149).
+It recognizes three synthetic values, reports the variable attributes and
+exits the VM before OS selection. It cannot set a variable.
+
+| Virtual boot | Observed `boot-args` source | Nonvolatile attribute |
+|---|---|---|
+| Control, no emulation | Original synthetic value with `dart=0` | Yes |
+| Revised candidate, no import file | Configuration without `dart=0` | No |
+| Old allowlist, primary then fallback (two boots) | Distinct file value with `dart=0` | Yes |
+| Empty allowlist, primary then fallback (two boots) | Configuration without `dart=0` | No |
+| Return without emulation | Original synthetic value with `dart=0` | Yes |
+
+All seven boots shared the virtual variable store; each fresh sample
+configuration passed stock ocvalidate. This is **not** the Surface plist.
+The variable driver created an empty root `/NVRAM` directory when absent.
+The regression pre-creates it and requires the FAT image to remain
+byte-identical after each run. This is not proof that the entire firmware
+store is unchanged. Only the tested argument was checked on return.
+
+Reproduce as a regular user with [QEMU 11.1.4](https://www.qemu.org/download/)
+(x86_64 system emulation with TCG, its matching `pc-bios` directory),
+the pinned Mod archive above, LLVM 17 clang and lld-link, and stock 1.0.6
+ocvalidate at `build/opencore-1.0.6/Utilities/ocvalidate/ocvalidate`.
+The script checks the archive, validator and decompressed firmware hashes.
+Use trusted local tools. No physical disk paths or private EFI are inputs.
+
+```sh
+python3 -m venv build/mapper-vm
+build/mapper-vm/bin/python -m pip install --only-binary=:all: setuptools==80.9.0 pyfatfs==1.1.0
+build/mapper-vm/bin/python -Es tools/check_mapper_vm.py \
+  "$QEMU_SYSTEM_X86_64" "$QEMU_PC_BIOS" "$MOD_ARCHIVE" "$LLVM_BIN"
+```
+
+The experiment does not exercise the Kingston GRUB path, the Surface
+firmware, XNU, the mapper itself, the display or the NVIDIA card. A VM
+pass is not authorization to make this the default boot.
 
 ## Legacy driver check on 24G720
 
