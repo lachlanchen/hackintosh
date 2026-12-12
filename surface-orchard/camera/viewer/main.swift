@@ -112,7 +112,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         quality.setAccessibilityLabel("Camera processing")
         quality.toolTip = "Camera processing for all video apps"
         mirror.isHidden = true; mirror.target = self; mirror.action = #selector(changeMirror)
-        mirror.toolTip = "Flip rear video horizontally for all video apps"
+        mirror.toolTip = "Flip this camera horizontally for all video apps"
         picker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         picker.cell?.lineBreakMode = .byTruncatingTail
         let top = NSStackView(views: [picker,start,refresh,quality,mirror]); top.spacing = 8
@@ -209,7 +209,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     @objc private func changeMirror() {
         updateQuality(orientation: mirror.state == .on ? .mirrored : .normal)
     }
-    private func updateQuality(_ choice: CameraQuality? = nil, orientation: RearMirror? = nil) {
+    private func updateQuality(_ choice: CameraQuality? = nil, orientation: CameraMirror? = nil) {
         qualityRequest += 1
         let ticket = qualityRequest
         quality.isEnabled = false; mirror.isEnabled = false
@@ -348,7 +348,7 @@ if CommandLine.arguments.contains("--quality-status") {
     for d in devices() where SurfaceVideo(deviceID: d.uniqueID) != nil {
         print(d.localizedName + ": " + (SurfaceQualityControl(deviceID: d.uniqueID)?.read()?.rawValue ?? "unavailable"))
         if let direction = SurfaceMirrorControl(deviceID: d.uniqueID)?.read() {
-            print("Rear orientation: " + direction.rawValue)
+            print(d.localizedName + " orientation: " + direction.rawValue)
         }
     }
 } else if CommandLine.arguments.contains("--inventory") {

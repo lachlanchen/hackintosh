@@ -66,13 +66,18 @@ struct CameraDiscovery {
             }
             print(sensor == .rear ? "Rear" : "Front", "processing:", mode.rawValue)
 #if ORCHARD_MIRROR_TEST
-            if sensor == .rear {
+#if ORCHARD_FRONT_MIRROR
+            let checkMirror = true
+#else
+            let checkMirror = sensor == .rear
+#endif
+            if checkMirror {
                 guard let mirror = SurfaceMirrorControl(deviceID: d.uniqueID),
                       mirror.controlDevice == control.controlDevice, let state = mirror.read() else {
-                    print("Rear mirror control unavailable.")
+                    print(sensor == .rear ? "Rear" : "Front", "mirror control unavailable.")
                     return false
                 }
-                print("Rear orientation:", state.rawValue)
+                print(sensor == .rear ? "Rear" : "Front", "orientation:", state.rawValue)
             }
 #endif
         }

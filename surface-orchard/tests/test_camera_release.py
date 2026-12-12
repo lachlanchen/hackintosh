@@ -1,0 +1,112 @@
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
+import camera_release as release
+from orchard_postboot import DUAL_VIDEO, SCENE_ATTACHED
+import orchard_setup as setup
+
+
+class DistributionTests(unittest.TestCase):
+    def setUp(self):
+        self.files = {p: ("test " + p).encode() for p in release.FILES}
+        self.data = release.archive(self.files)
+        self.pin = sha256(self.data).hexdigest()
+
+    def test_archive_restores_only_the_app(self):
+        self.assertEqual(self.data, release.archive(dict(reversed(list(self.files.items())))))
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            root = release.unpack(self.data, parent, self.pin)
+            self.assertEqual(setup.update.inventory(root).keys(), self.files.keys())
+            for key, value in self.files.items():
+                self.assertEqual((root/key).read_bytes(), value)
+                self.assertEqual(bool((root/key).stat().st_mode & 0o111), "/MacOS/" in key)
+            with self.assertRaises(FileExistsError):
+                release.unpack(self.data, parent, self.pin)
+
+    def test_untrusted_archives_cannot_create_paths(self):
+        for bad in ("../escape", "EFI/OC/config.plist", "Contents/camera.raw"):
+            with self.assertRaises(ValueError):
+                release.archive(self.files | {bad: b"unexpected"})
+            data = BytesIO(self.data)
+            with ZipFile(data, "a") as zipfile:
+                zipfile.writestr(bad, b"extra")
+            archive = data.getvalue()
+            with tempfile.TemporaryDirectory() as temp:
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    release.unpack(archive, Path(temp), self.pin)
+                with self.assertRaisesRegex(ValueError, "member"):
+                    release.unpack(archive, Path(temp), sha256(archive).hexdigest())
+                self.assertFalse(any(Path(temp).iterdir()))
+
+    def test_install_refuses_unmatched_or_busy_driver(self):
+        cam = dict(front_scene=SCENE_ATTACHED, scene_build=DUAL_VIDEO, front_field="full",
+                   driver_status="stream stopped", rear_capture="idle")
+        good = dict(macos_build="24G720", legacy_camera_kext_loaded=False, front_camera_trial=cam)
+        self.assertEqual(setup.require_camera(good), DUAL_VIDEO)
+        for data in ({}, good | dict(macos_build="different"), good | dict(legacy_camera_kext_loaded=True),
+                     good | dict(front_camera_trial=cam | dict(driver_status="streaming")),
+                     good | dict(front_camera_trial=cam | dict(rear_capture="streaming")),
+                     good | dict(front_camera_trial=cam | dict(scene_build="other"))):
+            with self.assertRaises(ValueError):
+                setup.require_camera(data)
+
+    @unittest.skipUnless(sys.platform == "darwin", "uses macOS metadata and atomic rename")
+    def test_quarantine_and_exclusive_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve()
+            package = folder / release.NAME
+            package.write_bytes(self.data)
+            self.assertEqual(setup.read_package(package), (self.data, None))
+            tag = b"0081;00000000;OrchardTest;"
+            subprocess.run(["/usr/bin/xattr","-wx",setup.QUARANTINE,tag.hex(),package],check=True)
+            data, status = setup.read_package(package)
+            self.assertEqual(data, self.data)
+            self.assertTrue(status.startswith(tag[:4]) and b"OrchardTest" in status)
+            alias = folder/"alias"
+            alias.symlink_to(package)
+            with self.assertRaises(ValueError):
+                setup.read_package(alias)
+            stage, dest = folder/"stage", folder/"exists"
+            stage.mkdir()
+            dest.mkdir()
+            with self.assertRaises(FileExistsError):
+                setup.update.exchange(stage, dest, exclusive=True)
+            self.assertTrue(stage.is_dir() and dest.is_dir())
+
+    def test_verify_never_installs_or_activates(self):
+        with patch.object(setup.os,"getuid",return_value=501), \
+             patch.object(setup.platform,"system",return_value="Darwin"), \
+             patch.object(setup.platform,"machine",return_value="x86_64"), \
+             patch.object(setup,"read_package",return_value=(self.data,None)), \
+             patch.object(setup,"SHA256",self.pin), patch.object(setup.update,"verify"), \
+             patch.object(setup.update,"check"), patch.object(setup,"report") as report, \
+             patch.object(setup.update,"exchange") as write, patch.object(setup,"first_install") as copy:
+            setup.install_camera(Path("fixture"),False)
+            report.assert_not_called()
+            write.assert_not_called()
+            copy.assert_not_called()
+
+    def test_installer_requires_the_same_team_and_one_local_identity(self):
+        identity = "Developer ID Installer: Test (1234567890)"
+        with patch.object(release, "verify",return_value="1234567890"), \
+             patch.object(release.subprocess,"check_output") as calls, \
+             patch.object(release.subprocess,"run") as process:
+            for invalid in ("Developer ID Application: Test (1234567890)", "Developer ID Installer: Test (9876543210)"):
+                with self.assertRaises(ValueError):
+                    release.signed_installer(Path("test.app"), Path("out"), invalid, "test")
+            calls.assert_not_called()
+            for output in ("", ('"' + identity + '"\n')*2):
+                calls.return_value=output
+                with self.assertRaisesRegex(ValueError, "No unique"):
+                    release.signed_installer(Path("test.app"), Path("out"), identity, "test")
+                self.assertEqual(calls.call_args.args[0][0], "/usr/bin/security")
+            process.assert_not_called()

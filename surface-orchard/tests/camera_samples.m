@@ -15,6 +15,28 @@ static void make_fixture(uint8_t *frame) {
     }
 }
 
+static void checkMirror(OrchardFrontSamples *source,const uint8_t *raw,CMTime pts,BOOL enhanced) {
+    source.enhanced=enhanced;
+    source.mirrored=NO;
+    CMSampleBufferRef normal=[source copySample:raw length:OCFrontBytes atTime:pts];
+    source.mirrored=YES;
+    CMSampleBufferRef mirror=[source copySample:raw length:OCFrontBytes atTime:pts];
+    assert(normal && mirror);
+    CVPixelBufferRef a=CMSampleBufferGetImageBuffer(normal), b=CMSampleBufferGetImageBuffer(mirror);
+    assert(CVPixelBufferLockBaseAddress(a,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
+    assert(CVPixelBufferLockBaseAddress(b,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
+    for (unsigned y=0; y<OCVideoHeight; ++y) {
+        const uint8_t *left=(uint8_t *)CVPixelBufferGetBaseAddress(a)+y*CVPixelBufferGetBytesPerRow(a);
+        const uint8_t *right=(uint8_t *)CVPixelBufferGetBaseAddress(b)+y*CVPixelBufferGetBytesPerRow(b);
+        for (unsigned x=0; x<OCVideoWidth; ++x)
+            assert(!memcmp(left+4*x,right+4*(OCVideoWidth-1-x),4));
+    }
+    assert(CVPixelBufferUnlockBaseAddress(a,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
+    assert(CVPixelBufferUnlockBaseAddress(b,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
+    CFRelease(mirror);
+    CFRelease(normal);
+}
+
 int main(void) {
     @autoreleasepool {
         OrchardFrontSamples *source=[OrchardFrontSamples new];
@@ -38,7 +60,6 @@ int main(void) {
         CFRelease(samples[2]);
         samples[2]=[source copySample:raw length:OCFrontBytes atTime:pts];
         assert(samples[2]);
-        free(raw);
         assert(CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(samples[0]),pts)==0);
         CVPixelBufferRef img=CMSampleBufferGetImageBuffer(samples[0]);
         assert(img && CVPixelBufferGetIOSurface(img));
@@ -57,6 +78,11 @@ int main(void) {
         }
         assert(CVPixelBufferUnlockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
         for (unsigned i=0; i<3; ++i) CFRelease(samples[i]);
+        // Vary rows so that an unintended vertical flip cannot pass.
+        memset(raw,0x65,OCFrontStride*36);
+        checkMirror(source,raw,pts,NO);
+        checkMirror(source,raw,pts,YES);
+        free(raw);
     }
     return 0;
 }

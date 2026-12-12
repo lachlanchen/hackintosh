@@ -15,7 +15,7 @@ class DiagnosticsTests(unittest.TestCase):
         data = {"front_camera_trial": camera, "macos_build": "24G720", "legacy_camera_kext_loaded": False}
         with patch.object(app.subprocess, "run") as runner, contextlib.redirect_stdout(io.StringIO()):
             for version, active in (("5", "4"), ("4", "4"), ("5", None), ("6", "5"),
-                                    ("5", "6"), ("6", "7"), ("7", "6"), ("8", "8")):
+                                    ("5", "6"), ("6", "7"), ("7", "6"), ("7", "8"), ("8", "7"), ("9", "9")):
                 self.assertEqual(app.check_cameras(data, version, active), 77)
             self.assertEqual(app.check_cameras(data | {"macos_build": "next"}, "5", "5"), 77)
             runner.assert_not_called()
@@ -27,6 +27,9 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertNotIn("-DORCHARD_MIRROR_TEST", runner.call_args_list[-2].args[0])
             self.assertEqual(app.check_cameras(data, "7", "7"), 77)
             self.assertIn("-DORCHARD_MIRROR_TEST", runner.call_args_list[-2].args[0])
+            self.assertNotIn("-DORCHARD_FRONT_MIRROR", runner.call_args_list[-2].args[0])
+            self.assertEqual(app.check_cameras(data, "8", "8"), 77)
+            self.assertIn("-DORCHARD_FRONT_MIRROR", runner.call_args_list[-2].args[0])
             self.assertEqual(runner.call_args.args[0][-1], "dual")
             camera["scene_build"] = "packed video and rear bars trial"
             runner.return_value.returncode = 0

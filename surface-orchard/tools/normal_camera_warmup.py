@@ -53,7 +53,7 @@ def confirmed_stream(result):
             and camera.get("front_field")=="standard")
 
 
-DUAL_RELEASES = ("5", "6", "7")
+DUAL_RELEASES = ("5", "6", "7", "8")
 STREAM_RELEASES = ("4", *DUAL_RELEASES)
 
 
@@ -61,7 +61,7 @@ def release_build(extension):
     builds = [plistlib.loads((p/"Contents/Info.plist").read_bytes()).get("CFBundleVersion")
               for p in (extension, extension.parents[3])]
     if builds[0] != builds[1] or builds[0] not in STREAM_RELEASES:
-        raise ValueError("Require a matched viewer and extension release (4, 5, 6 or 7)")
+        raise ValueError("Require a matched viewer and extension release (4 through 8)")
     return builds[0]
 
 

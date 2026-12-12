@@ -52,7 +52,7 @@
         size_t stride=CVPixelBufferGetBytesPerRow(pixel);
         void *base=CVPixelBufferGetBaseAddress(pixel);
         bool ok=base && stride>=_width*4 && CVPixelBufferGetDataSize(pixel)/stride>=_height &&
-                (!_rear || (!((uintptr_t)base%_Alignof(uint32_t)) && !(stride%sizeof(uint32_t))));
+                (!(_rear || _mirrored) || (!((uintptr_t)base%_Alignof(uint32_t)) && !(stride%sizeof(uint32_t))));
         if (ok) {
             memset(base,0,stride*_height);
             if (_enhanced)
@@ -63,6 +63,14 @@
                                         0,0,_width,_height,base,stride);
             if (ok && _rear && _enhanced)
                 ok=oc_isp_rear_detail(base,CVPixelBufferGetDataSize(pixel),stride,_width,_height);
+            if (ok && !_rear && _mirrored) for (unsigned y=0;y<_height;++y) {
+                uint32_t *row=(uint32_t *)((uint8_t *)base+y*stride);
+                for (unsigned x=0;x<_width/2;++x) {
+                    uint32_t swap=row[x];
+                    row[x]=row[_width-1-x];
+                    row[_width-1-x]=swap;
+                }
+            }
             // CAMR is mounted at 180 degrees. A horizontal mirror after that
             // rotation is just a row reversal. Keep both operations after ISP.
             if (ok && _rear) for (unsigned y=0;y<_height/2;++y) {

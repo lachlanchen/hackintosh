@@ -20,10 +20,15 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
         let front = CameraSelection(sensor: .front, defaults: defaults)
         let rear = CameraSelection(sensor: .rear, defaults: defaults)
         let device = FakeControl(CameraQuality.original)
-        let mirror = FakeControl(RearMirror.mirrored)
-        precondition(SurfaceMirrorControl(deviceID: SurfaceVideo.front.rawValue) == nil)
-        precondition(front.apply(.normal, to: mirror) == nil && mirror.writes == 0)
+        let mirror = FakeControl(CameraMirror.mirrored)
+        let selfie = FakeControl(CameraMirror.normal)
+        precondition(SurfaceMirrorControl(deviceID: "unrelated") == nil)
+        precondition(front.apply(nil, to: selfie) == .normal && selfie.writes == 0)
+        precondition(front.apply(.mirrored, to: selfie) == .mirrored && selfie.writes == 1)
+        precondition(rear.apply(nil, to: mirror) == .mirrored && mirror.writes == 0)
         precondition(rear.apply(.normal, to: mirror) == .normal && mirror.writes == 1)
+        selfie.live = .normal
+        precondition(front.apply(nil, to: selfie) == .mirrored && selfie.writes == 2)
         mirror.live = .mirrored
         precondition(rear.apply(nil, to: mirror) == .normal && mirror.writes == 2)
         precondition(SurfaceQualityControl(deviceID: "USB") == nil)

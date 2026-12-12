@@ -8,7 +8,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | `OrchardCamera.kext` builds, links against 24G720 | done |
 | Legacy auxiliary kext | attached on the recovery boot, absent on the measured front-scene boot |
 | Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
-| Orchard Camera viewer | notarized build 7 installed and activated; two AVFoundation sources on devices.cfg |
+| Orchard Camera viewer | notarized build 8 installed and activated; two AVFoundation sources on devices.cfg |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
@@ -1367,7 +1367,16 @@ the attended rear preview; a test pattern cannot validate optics.
 
 ### Camera processing
 
-**Build 7 (current).** A fresh extension starts both Surface cameras in
+**Build 8 (current).** Both devices now have a Mirror checkbox. The
+front defaults to off, rear on. The setting affects the outgoing video;
+the two cameras remember separate overrides in the viewer. After
+[installing from the verified ZIP](DISTRIBUTION.md), the active provider
+reported Enhanced with normal front and mirrored rear while the viewer
+was closed. No reboot. The fixture compared all 307,200 front pixels
+with their reflected positions in both quality modes. No change to the
+sensor, front demosaic or rear processing.
+
+**Build 7.** A fresh extension starts both Surface cameras in
 Enhanced, even if the first client is a conference app. The rear also
 starts with Mirror on. To change it, select Surface Rear Camera in
 Orchard Camera and uncheck **Mirror**. This changes the outgoing image

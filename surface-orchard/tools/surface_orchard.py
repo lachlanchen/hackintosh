@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from front_camera_identity import IDENTIFIER
+from normal_camera_warmup import DUAL_RELEASES, STREAM_RELEASES
 from orchard_postboot import report, DUAL_VIDEO, SCENE_ATTACHED, VIEWER
 
 
@@ -31,7 +32,7 @@ def check_cameras(data, version, active):
     scene = camera.get("scene_build")
     if (data.get("macos_build") != "24G720" or data.get("legacy_camera_kext_loaded") is not False
             or camera.get("front_scene") != SCENE_ATTACHED or version != active
-            or version not in ("4", "5", "6", "7") or (scene == DUAL_VIDEO and version == "4")
+            or version not in STREAM_RELEASES or (scene == DUAL_VIDEO and version not in DUAL_RELEASES)
             or scene not in ("continuous video trial", "unbinned video trial",
                              "packed video and rear bars trial", DUAL_VIDEO)):
         print("No qualified continuous driver and matching camera extension on this boot.")
@@ -40,9 +41,11 @@ def check_cameras(data, version, active):
     with tempfile.TemporaryDirectory() as tmp:
         program = Path(tmp)/"camera-formats"
         controls = (["-DORCHARD_CONTROL_TEST", camera_dir/"viewer/CameraQuality.swift"]
-                    if version in ("6", "7") else [])
-        if version == "7":
+                    if version in ("6", "7", "8") else [])
+        if version in ("7", "8"):
             controls.append("-DORCHARD_MIRROR_TEST")
+        if version == "8":
+            controls.append("-DORCHARD_FRONT_MIRROR")
         subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-parse-as-library",
                         *controls,
                         camera_dir/"viewer/FirstVideoFrame.swift", camera_dir/"tools/PublishedVideo.swift",
@@ -60,11 +63,11 @@ def describe(data, version, awdl, active=None):
         print("Rear video:",camera.get("rear_capture","unconfirmed"))
         if "infrared_id" in camera:
             print("Infrared sensor:",camera["infrared_id"],"(identity only; no IR stream)")
-        if version == active and active in ("5", "6", "7"):
+        if version == active and active in DUAL_RELEASES:
             print("Rear transport: 800 x 600, target 24 fps. Only one camera can stream at a time.")
             print("Nominal rear sampling span: 3200 x 2400 (98.0% per axis); optical edges not measured.")
         else:
-            print("Rear preview requires matched viewer and active extension build 5, 6 or 7.")
+            print("Rear preview requires matched viewer and active extension build 5 through 8.")
     else:
         print("Rear identity:",camera.get("rear_id","no probe on this boot"))
     if "rear_pattern" in camera:
@@ -89,18 +92,18 @@ def describe(data, version, awdl, active=None):
                 print("Selected setting only. A stopped stream does not confirm a frame in this mode.")
         if scene=="continuous video trial" and field in ("wide","full"):
             print("Binned mode failed on the first trial. Stop preview before selecting standard.")
-        if active in ("4","5","6","7") and active == version:
+        if active in STREAM_RELEASES and active == version:
             print("Continuous mode available. Target: 24 fps. Check the viewer title for actual rate.")
         else:
-            print("Continuous mode needs matching active camera extension 4, 5, 6 or 7.")
+            print("Continuous mode needs matching active camera extension 4 through 8.")
     elif scene=="four-frame video trial":
         print("Sensor window:",camera.get("front_field","unknown"))
         if active=="1":
             print("The original extension cannot request frame groups.")
-        elif active in ("3","4","5","6","7"):
+        elif active == "3" or active in STREAM_RELEASES:
             print("Frame groups available. Target: 8 fps. Check the viewer title for actual rate.")
     elif scene=="warmup, fourth complete frame":
-        if active in ("3","4","5","6","7"):
+        if active == "3" or active in STREAM_RELEASES:
             print("Single-frame mode. Target: 2 fps. Check the viewer title for actual rate.")
         else:
             print("Warmup active. Confirm a visible picture in Orchard Camera before promotion.")

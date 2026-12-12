@@ -136,9 +136,8 @@ static BOOL result(IOReturn status,NSError **error) {
     return _video && [_device addStream:_video.stream error:NULL] ? self : nil;
 }
 - (NSSet *)availableProperties {
-    NSSet *base=[NSSet setWithObjects:CMIOExtensionPropertyDeviceTransportType,
-                                      CMIOExtensionPropertyDeviceModel,OCQuality,nil];
-    return _rear ? [base setByAddingObject:OCMirror] : base;
+    return [NSSet setWithObjects:CMIOExtensionPropertyDeviceTransportType,
+                                 CMIOExtensionPropertyDeviceModel,OCQuality,OCMirror,nil];
 }
 - (CMIOExtensionPropertyState *)qualityState {
     return [CMIOExtensionPropertyState propertyStateWithValue:(_video.enhanced ? @"enhanced" : @"original")];
@@ -152,13 +151,13 @@ static BOOL result(IOReturn status,NSError **error) {
     if ([keys containsObject:CMIOExtensionPropertyDeviceModel])
         p.model=_rear ? @"Surface Book 2 OV8865" : @"Surface Book 2 OV5693";
     if ([keys containsObject:OCQuality]) [p setPropertyState:self.qualityState forProperty:OCQuality];
-    if (_rear && [keys containsObject:OCMirror]) [p setPropertyState:self.mirrorState forProperty:OCMirror];
+    if ([keys containsObject:OCMirror]) [p setPropertyState:self.mirrorState forProperty:OCMirror];
     return p;
 }
 - (BOOL)setDeviceProperties:(CMIOExtensionDeviceProperties *)p error:(NSError **)error {
     NSDictionary *changes=p.propertiesDictionary;
     if (!changes.count) return YES;
-    CMIOExtensionPropertyState *quality=changes[OCQuality], *mirror=_rear ? changes[OCMirror] : nil;
+    CMIOExtensionPropertyState *quality=changes[OCQuality], *mirror=changes[OCMirror];
     if (changes.count!=(NSUInteger)(quality!=nil)+(NSUInteger)(mirror!=nil))
         return result(kIOReturnUnsupported,error);
     if ((quality && (![quality.value isKindOfClass:NSString.class] ||

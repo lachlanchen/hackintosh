@@ -175,16 +175,23 @@ static void switching(OrchardFrontProvider *p,dispatch_queue_t q,Fixture *f,Rear
         assert([mode(fd) isEqual:@"enhanced"] && [mode(rd) isEqual:@"enhanced"]);
         assert(!setMode(fd,@"other") && !setMode(fd,@1));
         NSString *mirror=@"4cc_omir_glob_0000";
-        assert(![fd.availableProperties containsObject:mirror] && [rd.availableProperties containsObject:mirror]);
+        assert([fd.availableProperties containsObject:mirror] && [rd.availableProperties containsObject:mirror]);
+        NSSet *key=[NSSet setWithObject:mirror];
+        assert([[fd devicePropertiesForProperties:key error:NULL].propertiesDictionary[mirror].value
+                isEqual:@"normal"]);
         CMIOExtensionDeviceProperties *edit=[rd devicePropertiesForProperties:[NSSet setWithObject:mirror] error:NULL];
         assert([edit.propertiesDictionary[mirror].value isEqual:@"mirrored"]);
-        assert(![fd setDeviceProperties:edit error:NULL]);
+        assert([fd setDeviceProperties:edit error:NULL]);
+        assert([[fd devicePropertiesForProperties:key error:NULL].propertiesDictionary[mirror].value
+                isEqual:@"mirrored"]);
         [edit setPropertyState:[CMIOExtensionPropertyState propertyStateWithValue:@"bad"] forProperty:mirror];
         [edit setPropertyState:[CMIOExtensionPropertyState propertyStateWithValue:@"original"]
                    forProperty:@"4cc_oisp_glob_0000"];
         assert(![rd setDeviceProperties:edit error:NULL] && [mode(rd) isEqual:@"enhanced"]);
         [edit setPropertyState:[CMIOExtensionPropertyState propertyStateWithValue:@"normal"] forProperty:mirror];
         assert([rd setDeviceProperties:edit error:NULL] && [mode(rd) isEqual:@"original"]);
+        assert([[fd devicePropertiesForProperties:key error:NULL].propertiesDictionary[mirror].value
+                isEqual:@"mirrored"]);
         assert([mode(fd) isEqual:@"enhanced"] && !r.opens && !f.opens);
         id<CMIOExtensionStreamSource> a=front.source, b=rear.source;
         CMIOExtensionStreamFormat *fmt=b.formats.firstObject;
@@ -244,7 +251,8 @@ static void delivery(SourceFixture<OCSceneSource> *f) {
     }];
     assert(pump && pump.mirrored==rear && pump.enhanced);
     pump.mirrored=YES;
-    assert(pump.mirrored==rear);
+    assert(pump.mirrored);
+    pump.mirrored=rear;
     pump.enhanced=NO;
     assert([pump tick]==kIOReturnNotOpen && ![pump start] && ![pump start]);
     assert(f.opens==1 && f.reads==0);

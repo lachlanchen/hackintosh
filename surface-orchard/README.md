@@ -12,6 +12,22 @@ Target: this Surface Book 2 running macOS 15.7.7 (24G720).
 Start with the [hardware results, setup and rollback guide](docs/FIELD-GUIDE.md).
 For the current full trial, see the [hardware acceptance record](docs/ACCEPTANCE.md).
 
+## Quick start
+
+From this directory run `./orchard` for a read-only hardware check.
+For a Surface with the qualified Orchard camera driver already active,
+place the verified `OrchardCamera-8.zip` in Downloads, then run:
+
+```sh
+./orchard install-camera
+```
+
+Open **Orchard Camera > Enable Surface Cameras**. After macOS activation,
+quit and reopen the viewer. Run `./orchard cameras` to confirm both
+settings on a dual-video boot. [Install, verification and rollback](docs/DISTRIBUTION.md).
+This is the signed camera app and extension, **not** an EFI installer.
+It cannot add an absent sensor driver, NVIDIA support or Apple peer Wi-Fi.
+
 ## Surface Book 2 camera fix
 
 **Front camera LED flashes but the picture is black?** On the tested OV5693,
@@ -38,9 +54,9 @@ front, both at 24 fps. Both stopped cleanly. The physical infrared sensor
 answered with ID 0x7750 in standby; this is not an IR image. See
 [camera evidence](docs/CAMERA.md#devices-trial).
 
-**Processing for video calls:** [Orchard Camera 7](docs/CAMERA.md#camera-processing)
-starts both cameras in Enhanced and mirrors rear video horizontally.
-Use Original / Enhanced or uncheck **Mirror** on the rear for readable
+**Processing for video calls:** [Orchard Camera 8](docs/CAMERA.md#camera-processing)
+starts both cameras in Enhanced. **Mirror** defaults to off on the front
+and on for the rear. Use Original / Enhanced or uncheck Mirror for readable
 documents. The extension processes RAW10 before sending video to any client.
 In Zoom or Tencent Meeting choose
 **Surface Front Camera** or **Surface Rear Camera**; the viewer can stay

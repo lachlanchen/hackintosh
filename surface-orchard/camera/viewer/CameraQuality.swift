@@ -5,21 +5,18 @@ import Foundation
 protocol CameraChoice: RawRepresentable, Equatable where RawValue == String {
     static var selector: UInt32 { get }
     static var keyPrefix: String { get }
-    static func supports(_ sensor: SurfaceVideo) -> Bool
 }
 
 enum CameraQuality: String, CaseIterable, CameraChoice {
     case original, enhanced
     static let selector: UInt32 = 0x6f697370 // 'oisp'
     static let keyPrefix = "OrchardQuality."
-    static func supports(_ sensor: SurfaceVideo) -> Bool { true }
 }
 
-enum RearMirror: String, CameraChoice {
+enum CameraMirror: String, CameraChoice {
     case normal, mirrored
     static let selector: UInt32 = 0x6f6d6972 // 'omir'
     static let keyPrefix = "OrchardMirror."
-    static func supports(_ sensor: SurfaceVideo) -> Bool { sensor == .rear }
 }
 
 protocol CameraControl {
@@ -33,7 +30,7 @@ struct CameraSelection {
     let sensor: SurfaceVideo
     let defaults: UserDefaults
     func apply<C: CameraControl>(_ requested: C.Choice?, to control: C) -> C.Choice? {
-        guard C.Choice.supports(sensor), let current = control.read() else { return nil }
+        guard let current = control.read() else { return nil }
         let key = C.Choice.keyPrefix + sensor.rawValue
         let saved = defaults.string(forKey: key).flatMap(C.Choice.init(rawValue:))
         guard let target = requested ?? saved else { return current }
@@ -45,7 +42,7 @@ struct CameraSelection {
 }
 
 typealias SurfaceQualityControl = SurfaceControl<CameraQuality>
-typealias SurfaceMirrorControl = SurfaceControl<RearMirror>
+typealias SurfaceMirrorControl = SurfaceControl<CameraMirror>
 
 struct SurfaceControl<Choice: CameraChoice>: CameraControl {
     private let device: CMIODeviceID
@@ -56,7 +53,7 @@ struct SurfaceControl<Choice: CameraChoice>: CameraControl {
     private static var stringSize: UInt32 { UInt32(MemoryLayout<Unmanaged<CFString>?>.size) }
 
     init?(deviceID: String) {
-        guard let sensor = SurfaceVideo(deviceID: deviceID), Choice.supports(sensor) else { return nil }
+        guard SurfaceVideo(deviceID: deviceID) != nil else { return nil }
         var address = CMIOObjectPropertyAddress(mSelector: UInt32(kCMIOHardwarePropertyDeviceForUID),
                                                 mScope: UInt32(kCMIOObjectPropertyScopeGlobal),
                                                 mElement: UInt32(kCMIOObjectPropertyElementMain))

@@ -100,9 +100,9 @@ class DualVideoTests(unittest.TestCase):
         cam = self.classify(self.driver) | {"front_scene":boot.SCENE_ATTACHED}
         data = self.data | {"front_camera_trial":cam}
         self.assertEqual(camera_framing.allowed(data,"standard"),"full")
-        for build in ("5", "6", "7"):
+        for build in ("5", "6", "7", "8"):
             self.assertEqual(check_restart.camera_state(data,build,build),boot.DUAL_VIDEO)
-        for pair in (("4","4"), ("6","7"), ("7","6"), ("8","8")):
+        for pair in (("4","4"), ("6","7"), ("7","6"), ("7","8"), ("8","7"), ("9","9")):
             with self.assertRaises(ValueError):
                 check_restart.camera_state(data,*pair)
         for active in ("4","5"):
