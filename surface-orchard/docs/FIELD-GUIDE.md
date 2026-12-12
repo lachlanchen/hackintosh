@@ -36,7 +36,10 @@ were unchanged. Readback passed; normal-boot verification remains pending.
 on Kingston keeps the original `front-scene.cfg` and `normal.cfg` intact.
 It combines unbinned front windows, a bit-exact faster reducer and one
 explicit rear pattern diagnostic. Readback and offline checks passed.
-No physical sensor test on this build yet. Not a GPU or radio experiment.
+The owner later booted this profile, saw a wider picture and stopped the
+preview. Both the login observation and the idle driver reported `wide`.
+The idle driver then accepted `full` for this boot; inspect live delivery
+separately. Not a GPU or radio experiment.
 
 The Windows device installation history included PCI 10de:1c20. On this
 macOS camera boot the device was absent under the base bridge, so the CUDA

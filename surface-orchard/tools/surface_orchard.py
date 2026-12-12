@@ -45,11 +45,13 @@ def describe(data, version, awdl, active=None):
     elif camera.get("driver_status")=="empty raw payload":
         print("Zero RAW data. Stop preview; do not promote this trial.")
     elif scene in ("continuous video trial","unbinned video trial","packed video and rear bars trial"):
-        from camera_framing import WINDOWS, size
+        from camera_framing import WINDOWS, describe_window
         field=camera.get("front_field","unknown")
         print("Sensor window:",field)
         if field in WINDOWS:
-            print("Requested sensor area:",size(WINDOWS[field]),"; preview: 640 x 480")
+            print(f"Requested sensor area: {describe_window(field)}; preview: 640 x 480")
+            if camera.get("driver_status") != "streaming":
+                print("Selected setting only. A stopped stream does not confirm a frame in this mode.")
         if scene=="continuous video trial" and field in ("wide","full"):
             print("Binned mode failed on the first trial. Stop preview before selecting standard.")
         if active=="4":

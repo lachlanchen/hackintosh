@@ -1082,7 +1082,21 @@ profile except the one camera executable (UUID
 the new folder, the preexisting unbinned profile, normal rescue and 1,042
 recovery files. The five-second picker and Intel and Marvell configuration
 match the camera baseline. The internal camera installer rejects the new
-executable. No hardware result for this profile yet.
+executable.
+
+**Physical check, 2026-12-12:** the same-boot login observer identified
+the packed driver and `wide`. The owner saw a wider picture in Orchard
+Camera. Build 4 was active and the driver reported `stream stopped`,
+with both rear diagnostics idle. The guarded selector then switched to
+`full` while the camera was closed. Independent IORegistry readback
+confirmed the new setting on this boot. No internal boot file changed.
+
+The 640 x 480 viewer title describes the delivered image in every mode.
+`python3 tools/surface_orchard.py` now shows the requested sensor window
+and its percentage of the 2592 active columns. That ratio is not an
+angular measurement. The previous stopped state survives a field change:
+it cannot confirm delivery, colour, frame rate or shutdown for the newly
+selected mode. A fresh preview in that mode is necessary.
 
 With work saved, AC connected, a cool machine, the independent recovery
 path and a person at the Surface, the intended order for **one** trial boot is:

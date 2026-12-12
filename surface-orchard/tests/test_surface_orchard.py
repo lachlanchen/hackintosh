@@ -66,3 +66,14 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("1280 x 960",text.getvalue())
         self.assertIn("preview: 640 x 480",text.getvalue())
         self.assertNotIn("Binned mode failed",text.getvalue())
+
+    def test_packed_selection_is_not_a_live_framing_result(self):
+        for mode,percent in (("standard","24.7%"),("wide","49.4%"),("full","98.8%")):
+            for status in ("stream stopped","streaming"):
+                camera={"front_scene":app.SCENE_ATTACHED,"scene_build":"packed video and rear bars trial",
+                        "front_field":mode,"driver_status":status}
+                with contextlib.redirect_stdout(io.StringIO()) as text:
+                    app.describe({"front_camera_trial":camera},"4",False,"4")
+                self.assertIn(percent+" of active sensor width",text.getvalue())
+                self.assertIn("preview: 640 x 480",text.getvalue())
+                self.assertEqual("Selected setting only" in text.getvalue(),status!="streaming")

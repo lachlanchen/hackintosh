@@ -7,6 +7,7 @@ import subprocess
 from orchard_postboot import SCENE_ATTACHED, registry, report
 
 WINDOWS = {"standard": (640, 480), "wide": (1280, 960), "full": (2560, 1920)}
+FRONT_ACTIVE = (2592, 1944)  # OV5693 on this Surface; verified against the pinned Windows profile.
 NATIVE = ("unbinned video trial", "packed video and rear bars trial")
 PROFILES = (
     ("Front", "OV5693", "MSHW0150", "e280940358a128d79a79f6fb8fc844565a198e888a95b6322924cb95db0b3aaf"),
@@ -17,6 +18,11 @@ PROFILES = (
 
 def size(pair):
     return f"{pair[0]} x {pair[1]}"
+
+
+def describe_window(mode):
+    window = WINDOWS[mode]
+    return f"{size(window)} ({window[0]/FRONT_ACTIVE[0]:.1%} of active sensor width)"
 
 
 def dimensions(blob, pin):
@@ -60,8 +66,10 @@ def compare(root):
         sources = ", ".join(f"{size(pair)} ({n} entries)" for pair, n in sorted(counts.items()))
         print(f"  {name} {sensor}: {size(active)}; standalone 640 x 480 source pairs: {sources}")
         if name == "Front":
-            for mode, (width, height) in WINDOWS.items():
-                print(f"    {mode}: {width} x {height}, {100*width/active[0]:.1f}% of the active width")
+            if active != FRONT_ACTIVE:
+                raise ValueError("Front sensor geometry differs from the expected OV5693")
+            for mode in WINDOWS:
+                print(f"    {mode}: {describe_window(mode)}")
     print("All front modes target 640 x 480 output. Wider fields require the unbinned trial.")
     return 0
 

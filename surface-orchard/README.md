@@ -27,10 +27,12 @@ Readback passed; a physical normal-boot preview is pending.
 front sensor width**. The matching [Windows profile](docs/CAMERA.md#windows-reference)
 suggests nearly the full width even for a 640 x 480 output. Both binned
 wider modes failed before delivery.
-The [unbinned USB trial](docs/CAMERA.md#unbinned-field-trial) starts with a
-1280 x 960 sensor window and adds a 2560 x 1920 option, both pending hardware
-verification. On the recorded Kingston, the [combined camera trial](docs/CAMERA.md#combined-camera-trial)
-is `configfile /camera.cfg`. It includes the faster conversion and a separate
+On the recorded Kingston the [combined camera trial](docs/CAMERA.md#combined-camera-trial)
+is `configfile /camera.cfg`. The owner confirmed a wider view on this
+build at `wide` (1280 x 960, 49.4% of active sensor width). After Stop,
+the driver accepted `full` (2560 x 1920, 98.8%) without a reboot. Selection
+is not proof of live delivery. The preview stays 640 x 480 in all three
+modes. This USB profile includes the faster conversion and a separate
 manual [rear diagnostic](docs/CAMERA.md#rear-pattern-build). Check front
 video and clean Stop first. Only the rear ID has been verified physically;
 this is not a second camera source or an infrared stream.
@@ -105,7 +107,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed | Native peer transfer and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
-| [Internal cameras](docs/CAMERA.md) | Build 4 active; continuous front video at 24 fps on standard USB crop; identical driver read back for normal boot; rear ID 0x008865 | Normal restart verification, wider unbinned capture, rear and IR video |
+| [Internal cameras](docs/CAMERA.md) | Build 4 active; 24 fps on standard USB crop; wider picture confirmed on packed USB trial; rear ID 0x008865 | Normal restart verification, full-window delivery and frame rate, rear and IR video |
 | NVIDIA/CUDA | The combined trial read GP106 silicon ID and restored PCI memory decode. Normal boot retains the GPU-off configuration. | GPU command completion, NVIDIA kernel execution and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA

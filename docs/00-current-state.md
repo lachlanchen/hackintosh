@@ -15,12 +15,14 @@ and the subsequent idle recheck exited cleanly with the sensor stopped.
 Readback confirmed the exact tested executable and unchanged five-second
 picker configuration. A normal-boot preview check remains pending.
 The Kingston also has an independent [combined camera profile](../surface-orchard/docs/CAMERA.md#combined-camera-trial)
-at `/camera.cfg`. The faster front reducer and manual rear colour-bar
-probe passed software tests only. The [matching Windows profile](../surface-orchard/docs/CAMERA.md#windows-reference)
+at `/camera.cfg`. This profile booted and the owner confirmed a wider
+front picture at `wide` (1280 x 960 input). After Stop the driver accepted
+`full` (2560 x 1920) for this boot. Live full-window delivery and the
+manual rear colour-bar probe remain unverified. The [matching Windows profile](../surface-orchard/docs/CAMERA.md#windows-reference)
 suggests nearly full-width sensor input even at 640 x 480 output.
 Readback confirmed this optional profile,
-the existing unbinned entry and normal rescue. The nine [daily startup checks](../surface-orchard/docs/DAILY-USE.md#check-startup-without-mounting-efi)
-passed in the current session. [CPU-limit observations](../surface-orchard/docs/references/STALLS.md)
+the existing unbinned entry and normal rescue. The ten [daily startup checks](../surface-orchard/docs/DAILY-USE.md#check-startup-without-mounting-efi)
+passed on the preceding standard-field boot. [CPU-limit observations](../surface-orchard/docs/references/STALLS.md)
 include a transient drop to 402 MHz; no thermal safeguard was changed.
 
 Status date: 2026-09-09 (KVM recovery update; physical-host facts retain their
