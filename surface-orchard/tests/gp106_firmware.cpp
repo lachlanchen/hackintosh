@@ -1,18 +1,16 @@
-#include "../gpu/gp106/Firmware.hpp"
+#include "../gpu/gp106/FirmwareBank.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <utility>
 #include <vector>
 
 using namespace orchard::firmware;
 
-static bool layout(const Bytes *b, Plan &p) {
-    Image images[3]{};
-    return acr(b[0], b[1], false) && acr(b[2], b[3], true) &&
-        sec2(b[4], b[5], b[6], images[0]) &&
-        graphics(Falcon::fecs, b[7], b[8], b[9], b[10], images[1]) &&
-        graphics(Falcon::gpccs, b[11], b[12], b[13], b[14], images[2]) &&
-        plan(images, p);
+static Components inputs(const Bytes (&b)[15]) {
+    return {b[0], b[1], b[2], b[3], b[4], b[5], b[6],
+            {b[7], b[8], b[9], b[10]}, {b[11], b[12], b[13], b[14]}};
 }
 
 static void selftest() {
@@ -54,18 +52,35 @@ int main(int argc, char **) {
         files[i] = {payloads[i].data(), size};
     }
     Plan p{};
-    if (std::getchar() != EOF || std::ferror(stdin) || !layout(files, p)) return 2;
+    Image images[3]{};
+    if (!layout(inputs(files), images, p)) return 2;
+    std::vector<uint8_t> expected(p.perCopy);
+    if (std::fread(expected.data(), 1, expected.size(), stdin) != expected.size() ||
+        std::getchar() != EOF || std::ferror(stdin)) return 2;
+    std::vector<uint8_t> scratch(p.perCopy + 2, 0xa5);
+    uint8_t *out = scratch.data() + 1;
+    auto rejected = [&](const Components &c, size_t bytes) {
+        return !stageBank(c, out, bytes) &&
+               std::all_of(scratch.begin(), scratch.end(), [](uint8_t x){ return x == 0xa5; });
+    };
+    if (!rejected(inputs(files), p.perCopy - 1) || !rejected(inputs(files), p.perCopy + 1) ||
+        stageBank(inputs(files), nullptr, p.perCopy)) return 3;
+    auto overlap = inputs(files);
+    overlap.sec2Image.p = out + 256;
+    if (!rejected(overlap, p.perCopy)) return 3;
     for (Bytes &file : files) {
         --file.size;
-        if (layout(files, p)) return 3;
+        if (!rejected(inputs(files), p.perCopy)) return 3;
         ++file.size;
     }
     for (const auto &pair : {std::make_pair(0, 2), std::make_pair(7, 11),
                              std::make_pair(10, 14), std::make_pair(6, 10)}) {
         std::swap(files[pair.first], files[pair.second]);
-        if (layout(files, p)) return 3;
+        if (!rejected(inputs(files), p.perCopy)) return 3;
         std::swap(files[pair.first], files[pair.second]);
     }
+    if (!stageBank(inputs(files), out, p.perCopy) || scratch.front() != 0xa5 || scratch.back() != 0xa5 ||
+        std::memcmp(out, expected.data(), p.perCopy)) return 4;
     for (const Slot &s : p.slots)
         std::printf("%u %u %u\n", s.header, s.image, s.loaderData);
     std::printf("%u %u %u\n", p.used, p.perCopy, p.total);

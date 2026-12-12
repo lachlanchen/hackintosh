@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+BANK_SHA256 = "78d09c2862e812f8ccd3eb9fe6a1ca632350a30276b2f1317cd0ac1215c08c18"
 # Order is also the byte-stream ABI of tests/gp106_firmware.cpp.
 FILES = (
     ("acr/bl.bin", 1280, "01326cc997716bebb0eab9fe1f463fffa0ee586079e4ca0e5bb096ab6fcfedab"),
@@ -60,15 +61,53 @@ def reference(files):
     return plan + [(cursor, bank, bank * 2)]
 
 
+def reference_bank(files, plan):
+    """Host-side packed-wire reference for comparison, not a relocatable GPU image."""
+    buf = bytearray(plan[-1][1])
+    for i, (owner, signature) in enumerate(((7, 6), (2, 10), (3, 14))):
+        header, image, loader = plan[i]
+        version, = struct.unpack_from("<I", files[signature], 80)
+        struct.pack_into("<6I", buf, i * 24, owner, header, 7, int(owner != 7), version, 1)
+        buf[header:header + 192] = files[signature]
+        if owner == 7:
+            imem, _, boot, length, _, entry, _, offset, code, split, data = struct.unpack_from("<11I", files[4], 88)
+            buf[image:loader] = files[5]
+            app = image + boot
+            struct.pack_into("<IIQIIIQIQII", buf, loader, 0, 6, app, length, code, entry,
+                             app + split, data, app, 1, 0x01000000)
+        else:
+            bl, inst, values = files[signature - 3:signature]
+            tag, _, _, boot = struct.unpack_from("<4I", bl, 32)
+            imem, offset = tag << 8, 0
+            app = image + boot
+            code = split = (len(inst) + 255) & ~255
+            data = (len(values) + 255) & ~255
+            buf[image:app] = bl[64:64 + boot]
+            buf[app:app + len(inst)] = inst
+            buf[app + split:app + split + len(values)] = values
+            struct.pack_into("<32xIQ5IQI", buf, loader, 0, app, 0, code, 0, 0, 0, app + split, data)
+        tail = (image, boot + split, loader - app - split, boot, imem, loader, 256,
+                boot + offset, code, boot + split, data, 8 if owner == 3 else 0)
+        struct.pack_into("<12I", buf, header + 192, *tail)
+    struct.pack_into("<I", buf, 72, 0xffffffff)
+    if len(buf) != plan[-1][1]:
+        raise ValueError("Inconsistent GP106 component extent")
+    return bytes(buf)
+
+
 def check(folder):
     files = [read_checked(folder / name, size, digest) for name, size, digest in FILES]
     expected = reference(files)
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / "gp106-metadata"
         subprocess.run(["c++", "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                        ROOT / "tests/gp106_firmware.cpp", "-o", exe], check=True)
+                        ROOT / "tests/gp106_firmware.cpp", ROOT / "gpu/gp106/FirmwareBank.cpp",
+                        "-o", exe], check=True)
         frames = b"".join(struct.pack("<I", len(data)) + data for data in files)
-        result = subprocess.run([exe, "layout"], input=frames, stdout=subprocess.PIPE, check=True)
+        packed = reference_bank(files, expected)
+        if hashlib.sha256(packed).hexdigest() != BANK_SHA256:
+            raise ValueError("Relative firmware bank does not match reviewed layout")
+        result = subprocess.run([exe, "layout"], input=frames + packed, stdout=subprocess.PIPE, check=True)
         actual = [tuple(map(int, line.split())) for line in result.stdout.splitlines()]
         if actual != expected:
             raise ValueError("Native GP106 layout disagrees with host decoder")
@@ -77,6 +116,7 @@ def check(folder):
         print(f"{name}: relative header {header}, image {image}, loader data {loader}")
     used, bank, total = actual[-1]
     print(f"Planned footprint: {used} bytes in {bank} byte bank, {total} including shadow")
+    print(f"Compared all {bank} in-memory bytes, including original signatures and relative loader records")
     print("Offline only: no GPU access, signature authentication or CUDA execution")
 
 

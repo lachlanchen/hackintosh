@@ -525,8 +525,38 @@ offsets following the [GP102 layout rules](https://github.com/torvalds/linux/blo
 155,136 bytes used; 262,144 bytes per bank, 524,288 with the shadow.
 The checker also rejects truncated inputs, swapped components and overflows.
 These are planning offsets, **not** VRAM addresses or a complete WPR.
-Matching package bytes is not GPU signature authentication. No allocation,
+Matching package bytes is not GPU signature authentication. No GPU allocation,
 power, PCI command, firmware execution, DMA, NVIDIA driver or CUDA is involved.
+
+### GP106 relative firmware bank
+
+`bash scripts/build_gp106.sh firmware` builds a separate x86_64 kernel
+object and runs host layout tests. No kext is installed or loaded. The
+[builder](../gpu/gp106/FirmwareBank.cpp) takes already checked components
+and a disjoint caller-owned buffer. It prepares one zero-padded 256 KiB bank
+in ordinary host memory. The ACR load and unload files are checked separately,
+not concatenated into the bank. No flash, physical addresses, device memory
+or GPU operation. The result is **not** a bootable or authenticated image.
+
+The [GP102 builder](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gp102.c#L58-L108)
+uses the original 192-byte signatures with
+[version-one header fields](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/include/nvfw/acr.h#L18-L34).
+SEC2 is the bootstrap owner. Its [relative loader record](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp102.c#L82-L99)
+starts at the application base, with entry point 1,280 and resident lengths
+8,624 and 21,620. For the two graphics controllers, [GP104 selects the GM200 loaders](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gp104.c#L85-L88).
+The [two packed layouts](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/include/nvfw/flcn.h)
+are not interchangeable. The C++ builder avoids unaligned pointer casts.
+It does not authenticate signatures, alter them, or set validation-success status.
+
+The firmware check above compared the C++ bank with a separate Python
+encoder, including all headers, payloads, padding and relative loader fields.
+All 262,144 bytes matched on the pinned set (SHA-256
+`78d09c2862e812f8ccd3eb9fe6a1ca632350a30276b2f1317cd0ac1215c08c18`).
+Only offsets and counts are printed. The sanitizer run rejected truncation,
+overlap, swapped inputs and changed comparison bytes. Offline tests use
+synthetic data. A real driver still needs owned, isolated GPU memory, correct
+address relocation, the card's authentication and startup protocol, a
+working graphics context and verified computation. Do not submit this bank.
 
 ### Device mapper qualification on the combined trial (2026-12-02)
 

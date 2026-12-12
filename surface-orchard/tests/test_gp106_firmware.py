@@ -11,6 +11,44 @@ import check_gp106_firmware as fw
 
 
 class FirmwareTests(unittest.TestCase):
+    @staticmethod
+    def components():
+        # No vendor code or key material. Distinct fills make padding and copy lengths visible.
+        blobs = [bytearray([i + 1]) * size for i, (_, size, _) in enumerate(fw.FILES)]
+
+        def words(index, offset, *values):
+            struct.pack_into(f"<{len(values)}I", blobs[index], offset, *values)
+
+        for i in range(4):
+            length = len(blobs[i])
+            words(i, 0, 0x10de, 1, length, 256, 512, length - 512)
+        for boot, tag, start, size in ((0, 253, 10496, 4096), (2, 256, 2560, 256)):
+            words(boot, 256, tag, 0, 0, 512, 512, 256)
+            words(boot + 1, 256, 288, 16, 304, 16, 0, 0, 328, 36)
+            words(boot + 1, 328, 0, 256, start, size, 1, 256, start - 256)
+        words(4, 0, 656, 25344, 2, 22859582)
+        words(4, 80, 0, 402, 64768, 64768, 512, 109056, 0, 1280, 0, 1280, 8624, 21248, 21620, 14, 15)
+        words(4, 652, 0)
+        for sig, engine, version, dependencies in ((6, 7, 1, 7), (10, 2, 2, 0), (14, 3, 2, 0)):
+            words(sig, 64, 1, 0, engine, 1, version, dependencies)
+        for i, tag in ((7, 92), (11, 52)):
+            words(i, 0, 0x3b1d14f0, 1, 0, 32, 64, 512)
+            words(i, 32, tag, 0, 0, 256, 256, 256)
+        return blobs
+
+    def test_relative_bank(self):
+        files = self.components()
+        bank = fw.reference_bank(files, fw.reference(files))
+        self.assertEqual(len(bank), 262144)
+        self.assertEqual(struct.unpack_from("<6I", bank), (7, 768, 7, 0, 1, 1))
+        self.assertEqual(struct.unpack_from("<I", bank, 72)[0], 0xffffffff)
+        self.assertEqual(bank[768:960], files[6])
+        self.assertEqual(struct.unpack_from("<IQ", bank, 113664 + 24), (1280, 25856))
+        self.assertEqual(struct.unpack_from("<Q", bank, 138240 + 36)[0], 114944)
+        self.assertEqual(bank[114944 + 20927:114944 + 20992], bytes(65))
+        self.assertEqual(bank[155136:], bytes(262144 - 155136))
+        self.assertNotEqual(hashlib.sha256(bank).hexdigest(), fw.BANK_SHA256)
+
     def test_checked_read(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "component"
@@ -42,10 +80,21 @@ class FirmwareTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "gp106-metadata"
             subprocess.run(["c++", "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                            fw.ROOT / "tests/gp106_firmware.cpp", "-o", exe], check=True)
+                            fw.ROOT / "tests/gp106_firmware.cpp", fw.ROOT / "gpu/gp106/FirmwareBank.cpp",
+                            "-o", exe], check=True)
             subprocess.run([exe], check=True)
             for bad in (b"", struct.pack("<I", 0xffffffff), struct.pack("<I", 257) + bytes(256),
                         b"".join(struct.pack("<I", size) + bytes(size) for _, size, _ in fw.FILES)):
                 result = subprocess.run([exe, "layout"], input=bad, capture_output=True)
                 self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b"")
+            files = self.components()
+            frames = b"".join(struct.pack("<I", len(f)) + f for f in files)
+            bank = fw.reference_bank(files, fw.reference(files))
+            subprocess.run([exe, "layout"], input=frames + bank, capture_output=True, check=True)
+            for offset in (0, 72, 768, 4096, 113684, 114944, 138276, 154944, 262143):
+                changed = bytearray(bank)
+                changed[offset] ^= 1
+                result = subprocess.run([exe, "layout"], input=frames + changed, capture_output=True)
+                self.assertEqual(result.returncode, 4)
                 self.assertEqual(result.stdout, b"")

@@ -12,6 +12,14 @@ flags=(-target x86_64-apple-macos15.2 -isysroot "$sdk" -mkernel -Os -DKERNEL
        -fno-builtin -fno-common)
 extra=()
 case ${1:-identity} in
+  firmware)
+    xcrun clang++ -std=c++11 -Wall -Wextra -Werror tests/gp106_firmware.cpp gpu/gp106/FirmwareBank.cpp -o "$out/firmware-test"
+    "$out/firmware-test"
+    xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+      -c gpu/gp106/FirmwareBank.cpp -o "$out/FirmwareBank.o"
+    file "$out/FirmwareBank.o"
+    echo 'Firmware layout tests passed. Kernel object only, no input files, GPU or PCI access.'
+    exit 0 ;;
   identity) name=OrchardGP106Identity; source=gpu/gp106/OrchardGP106.cpp; test=tests/gp106_identity.cpp; define=() ;;
   aperture) name=OrchardGP106Aperture; source=gpu/gp106/OrchardGP106Aperture.cpp; test=tests/gp106_aperture.cpp; define=(-DORCHARD_APERTURE) ;;
   memory|mapper)
@@ -36,7 +44,7 @@ case ${1:-identity} in
       gpu/gp106/request_memory.m -o "$out/request-memory"
     name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
     test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL); extra+=("$out/TrainingMemory.o") ;;
-  *) echo "Usage: $0 [identity|aperture|memory|mapper]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
