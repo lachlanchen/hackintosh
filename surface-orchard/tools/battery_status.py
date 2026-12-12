@@ -1,7 +1,10 @@
 """Read published SB2 battery telemetry, without serials, adapter IDs or hardware writes."""
+import argparse
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import plistlib
+import struct
 import subprocess
 import sys
 import time
@@ -15,6 +18,69 @@ def number(value, *, smbus=False):
 
 def percent(a, b):
     return None if a is None or not b else round(100 * a / b, 1)
+
+
+def windows_reference(rows, now):
+    """Summarize the last recorded two-pack day. Do not mix these totals into live telemetry."""
+    latest = None
+    values = []
+    for index, row in enumerate(rows):
+        if index >= 500_000:
+            raise ValueError("Windows battery history exceeds the reader limit")
+        raw = [row.get(key) for key in ("BatteryCount", "DesignedCapacity", "FullChargedCapacity",
+                                        "EventTimestamp", "TimeStamp")]
+        if not all(isinstance(v, int) and type(v) is not bool for v in raw):
+            continue
+        count, design, full, ticks, ole = map(int, raw)
+        if (count != 2 or not 0 < design < 0x7fffffff or not 0 < full < 0x7fffffff
+                or not 10**17 < ticks < 2**58 or not 0 < ole < 2**63):
+            continue
+        # EventTimestamp is a FILETIME; the database write uses a later OLE date
+        # encoded as the bits of a double. Don't reinterpret another schema as this one.
+        days, = struct.unpack("<d", struct.pack("<q", ole))
+        if not 36000 < days < 80000:
+            continue
+        when = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=ticks//10)
+        written = datetime(1899, 12, 30, tzinfo=timezone.utc) + timedelta(days=days)
+        if when > now or abs(when - written) > timedelta(days=2):
+            continue
+        day = when.date()
+        if latest is None or day > latest:
+            latest = day
+            values.clear()
+        if day == latest:
+            values.append((design, full))
+    if not values:
+        raise ValueError("No usable two-pack Windows samples")
+    if len({design for design, _ in values}) != 1:
+        raise ValueError("Inconsistent Windows design capacity on the last day")
+    design = values[0][0]
+    low, high = min(v for _, v in values), max(v for _, v in values)
+    return {"source": "Windows SRUM energy usage", "day_utc": latest.isoformat(),
+            "battery_count": 2, "samples": len(values), "reported_design": design,
+            "reported_full_range": [low, high],
+            "full_to_design_pct_range": [percent(low, design), percent(high, design)],
+            "note": "Historical combined capacities only. Not live charge or a current health measurement."}
+
+
+def read_windows(volume):
+    try:
+        from dissect.esedb import EseDB
+        from dissect.esedb.exceptions import Error as EseError
+    except ImportError:
+        raise ValueError("Optional Windows reader needs dissect.esedb; see docs/BATTERY.md") from None
+    root = volume.resolve(strict=True)
+    path = root / "Windows/System32/sru/SRUDB.dat"
+    if (path.resolve(strict=True) != path or not path.is_file()
+            or not 0 < path.stat().st_size <= 512*1024*1024):
+        raise ValueError("Expected a local, regular Windows energy database")
+    with path.open("rb") as handle:
+        # Never resolve application/user identifiers, open the ID map, or export rows.
+        try:
+            table = EseDB(handle).table("{FEE4E14F-02A9-4550-B5CE-5FA2DA202E37}")
+            return windows_reference(table.records(), datetime.now(timezone.utc))
+        except (EseError, EOFError, IndexError, KeyError, struct.error):
+            raise ValueError("Unreadable or unsupported Windows energy table") from None
 
 
 def hub_snapshot(hubs, uptime_ns):
@@ -127,6 +193,9 @@ def linux_report(root):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--windows-volume", type=Path, help="also show separate historical two-pack totals")
+    args = parser.parse_args()
     if sys.platform == "darwin":
         def nodes(cls):
             data = subprocess.check_output(["/usr/sbin/ioreg", "-arc", cls, "-d", "1"], timeout=10)
@@ -136,4 +205,9 @@ if __name__ == "__main__":
         result = linux_report(Path("/sys/class/power_supply"))
     else:
         raise SystemExit("Run on macOS, or on this Surface's Ubuntu as a reference")
+    if args.windows_volume:
+        try:
+            result["historical_windows"] = read_windows(args.windows_volume)
+        except (OSError, ValueError, KeyError, struct.error) as exc:
+            raise SystemExit(f"Windows comparison unavailable: {exc}") from None
     print(json.dumps(result, indent=2, allow_nan=False))

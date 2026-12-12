@@ -1,13 +1,48 @@
+from datetime import datetime, timezone
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from battery_status import hub_snapshot, linux_report, mac_report
+from battery_status import hub_snapshot, linux_report, mac_report, windows_reference
 
 
 class BatteryTests(unittest.TestCase):
+    def test_separate_historical_energy_only(self):
+        now = datetime(2025, 1, 4, tzinfo=timezone.utc)
+        def record(day, full):
+            event = datetime(2025, 1, day, tzinfo=timezone.utc)
+            ticks = (event-datetime(1601, 1, 1, tzinfo=timezone.utc)).days * 864_000_000_000
+            days = (event-datetime(1899, 12, 30, tzinfo=timezone.utc)).days
+            written, = struct.unpack("<q", struct.pack("<d", days + 1/24))
+            return dict(TimeStamp=written, EventTimestamp=ticks, BatteryCount=2, DesignedCapacity=80000,
+                        FullChargedCapacity=full, AppId="private", UserId="private")
+        current = record(2, 35000)
+        class Limited(dict):
+            def get(self, key):
+                if key in ("AppId", "UserId"):
+                    raise AssertionError("unnecessary identity query")
+                return self[key]
+        invalid = [current | {field: value} for field, value in (
+            ("BatteryCount", 1), ("DesignedCapacity", 0), ("FullChargedCapacity", 0xffffffff),
+            ("FullChargedCapacity", -1), ("DesignedCapacity", False), ("TimeStamp", 2**63),
+            ("TimeStamp", 0x7ff8000000000000), ("EventTimestamp", 2**63-1),
+            ("TimeStamp", record(6, 100)["TimeStamp"]))]
+        invalid.append(record(5, 38000))
+        with self.assertRaises(ValueError):
+            windows_reference(invalid, now)
+        with self.assertRaises(ValueError):
+            windows_reference([current, current | {"DesignedCapacity": 79000}], now)
+        rows = [record(1, 48000), current, record(1, 47000), record(2, 36000)] + invalid
+        history = windows_reference(map(Limited, rows), now)
+        self.assertEqual(history["day_utc"], "2025-01-02")
+        self.assertEqual(history["samples"], 2)
+        self.assertEqual(history["full_to_design_pct_range"], [43.8, 45.0])
+        self.assertNotIn("whole_device_health_pct", history)
+        self.assertNotIn("private", str(history))
+
     def test_native_snapshot_units_freshness_and_slots(self):
         a = dict(Instance=1, Present=True, Unit=0, Remaining=1000, Full=2000, Design=3000, State=2)
         b = dict(Instance=2, Present=True, Unit=1, DesignMV=8000, Remaining=500, Full=500, Design=1000, State=0)

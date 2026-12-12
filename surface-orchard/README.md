@@ -100,7 +100,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Intel GPU | 4,096 compute outputs checked; 200-step MPSGraph training converges | General-purpose framework compatibility or large-model performance |
 | Built-in Wi-Fi | Full trial shows nearby names; physical WPA2 association, DHCP and HTTPS on Marvell. Normal Orchard supports saved WPA2, password changes, [opt-in Auto-Join](docs/DAILY-USE.md#auto-join-after-login-or-wake), forget and manual open joins | Nearby names on normal boot, live open-AP transfer, reconnect after wake, native Control Center |
 | Bluetooth | Owner observed automatic AirPods reconnect; macOS reported the Bluetooth audio output selected | Repeated cold-boot and sleep/wake cycles |
-| Battery | One pack published on macOS; separate charge and full/design readings | Base-pack telemetry and accurate whole-device percentage |
+| [Battery](docs/BATTERY.md) | One pack published on macOS; optional read-only historical Windows two-pack comparison | Live base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed | Native peer transfer and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |

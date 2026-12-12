@@ -5,6 +5,38 @@ the gauge and power decisions reflect both physical packs without changing
 how the embedded controller charges them. First obtain independently
 checkable readings; do not publish an estimate as a system battery.
 
+## Compare with Windows without rebooting
+
+`python3 tools/battery_status.py` reports the live macOS view without
+changing charging. **100% charged is not 100% health**: the former compares
+remaining to reported full capacity. A full pack can have a small fraction
+of its original capacity. Don't use one pack's ratio for the whole device.
+
+On a machine with its own trusted Windows system volume already mounted,
+the optional reader can check older **combined** full/design readings:
+
+```sh
+python3 -m venv build/pack-check
+build/pack-check/bin/python -m pip install --only-binary=:all: dissect.esedb==3.18
+build/pack-check/bin/python -I tools/battery_status.py --windows-volume /Volumes/Windows
+```
+
+It opens the Windows SRUM database read-only and queries the
+[energy usage table](https://github.com/libyal/esedb-kb/blob/main/documentation/System%20Resource%20Usage%20Monitor%20%28SRUM%29.asciidoc#L213-L233)
+using an optional [ESE parser](https://pypi.org/project/dissect.esedb/).
+Only rows explicitly reporting two batteries with consistent timestamps
+and positive capacities qualify. It summarizes the latest such UTC day,
+rejects mixed design capacities, does not resolve app or user IDs, and
+doesn't export raw rows. Keep the database private.
+
+On the recorded Surface, 25 two-pack samples were available from July 2026,
+while macOS published just one pack in December. The historical range stays
+under `historical_windows`, never in the live totals. It cannot determine the
+present charge, the more worn pack, or the reason for a low reading. See
+[Microsoft's capacity fields](https://learn.microsoft.com/en-us/windows/win32/power/battery-information)
+and [battery report instructions](https://support.microsoft.com/en-us/windows/experience/power-battery/caring-for-your-battery-in-windows)
+for a fresh independent comparison next time Windows is running.
+
 ## What the reader does
 
 The Surface's own BAT1/BAT2 firmware methods send read commands to target
