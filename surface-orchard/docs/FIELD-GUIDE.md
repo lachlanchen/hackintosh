@@ -38,8 +38,12 @@ It combines unbinned front windows, a bit-exact faster reducer and one
 explicit rear pattern diagnostic. Readback and offline checks passed.
 The owner later booted this profile, saw a wider picture and stopped the
 preview. Both the login observation and the idle driver reported `wide`.
-The idle driver then accepted `full` for this boot; inspect live delivery
-separately. Not a GPU or radio experiment.
+At `full` the owner subsequently saw nearly the whole upper body. The rear
+OV8865 passed the physical test pattern with clean shutdown. The active
+notarized viewer and extension are now both build 5. The next
+[video.cfg trial](CAMERA.md#dual-video-trial) has full front and rear live
+interfaces, one at a time. A chart is **not** proof of a rear scene. No
+GPU or radio experiment is included in that entry.
 
 The Windows device installation history included PCI 10de:1c20. On this
 macOS camera boot the device was absent under the base bridge, so the CUDA

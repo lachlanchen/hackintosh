@@ -64,6 +64,23 @@ struct RearSensor {
     }
 };
 
+#if defined(ORCHARD_REAR_BARS) || defined(ORCHARD_REAR_LIVE)
+struct CalibrationSensor : RearSensor {
+    uint64_t deadline;
+    bool lit() const {
+        return oc_now_us()<deadline && !nub->isInactive() && RearSensor::lit();
+    }
+    bool writeByte(uint16_t addr,uint8_t val) const {
+        return !nub->isInactive() && writeReg(nub,addr,1,val);
+    }
+    bool readByte(uint16_t addr,uint8_t &val) const {
+        UInt8 reg[]={UInt8(addr>>8),UInt8(addr)};
+        return !nub->isInactive() && nub->writeReadI2C(reg,2,&val,1)==kIOReturnSuccess;
+    }
+};
+#endif
+
+#ifndef ORCHARD_REAR_LIVE
 IOReturn probeRear(IOService *owner,const char *&state,bool &blocked) {
     using orchard::rear::Result;
     auto nub=copyRear();
@@ -87,4 +104,5 @@ IOReturn probeRear(IOService *owner,const char *&state,bool &blocked) {
     }
     return kIOReturnIOError;
 }
+#endif
 }

@@ -41,7 +41,10 @@ BURST = Trial("front-burst", "FrontFrame", "Front test patterns, six private buf
 BATCH = Trial("batch", "FrontFrame", BURST.comment)
 SCENE = Trial("front-scene", "FrontVideo", "Front OV5693 scene only via approved CMIO extension")
 CAMERA = Trial("camera", SCENE.driver, SCENE.comment)
+DUAL = Trial("video", SCENE.driver, SCENE.comment)
+SCENES = (SCENE, CAMERA, DUAL)
 CALIBRATION_SHA = "a1ab59c52e89c9e3c2e0625eced79c022179e79c186c2da2b0b57df61f5e5e9c"
+DUAL_SHA = "140d27eb34895cc7ce4a17cf1f22c5fc24d514f3e7260ca5e0c3bd81e7b81481"
 CIO2 = "PciRoot(0x0)/Pci(0x14,0x3)"
 GPU_BUNDLE = ROOT/"private/gp106-aperture/Kexts"/(gpu.NEW+".kext")
 GPU_PINS = {"Contents/Info.plist":"321bfbcfc02df605498996bd4303218ec06acbe08c38619729f7a131e0b4d526",
@@ -72,10 +75,12 @@ def enable_scene(cfg):
 
 
 def trial_bundle(trial, scene_bundle):
-    if (trial in (SCENE,CAMERA)) != (scene_bundle is not None):
+    if (trial in SCENES) != (scene_bundle is not None):
         raise ValueError("Scene staging requires a matching team-bound kernel build")
     if trial == CAMERA and digest(scene_bundle/"Contents/MacOS/OrchardFrontVideo") != CALIBRATION_SHA:
         raise ValueError("Unrecognized packed front / rear bars build")
+    if trial == DUAL and digest(scene_bundle/"Contents/MacOS/OrchardFrontVideo") != DUAL_SHA:
+        raise ValueError("Unrecognized dual video build")
     return scene_bundle if scene_bundle else ROOT/"build/camera"/("Orchard"+trial.driver+".kext")
 
 
@@ -89,7 +94,7 @@ def stage(trial=ID, *, scene_bundle=None):
         raise ValueError("Camera probe Info.plist mismatch")
     subprocess.run(["codesign","--verify","--strict",bundle],check=True)
     cfg = plistlib.loads(bounded.read_bytes())
-    if trial in (SCENE,CAMERA): enable_scene(cfg)
+    if trial in SCENES: enable_scene(cfg)
     entries = cfg["Kernel"]["Add"]
     entry = dict(next(e for e in entries if e["BundlePath"]=="MarvellW8897Kext.kext"))
     entry.update(BundlePath=name+".kext",ExecutablePath="Contents/MacOS/"+name,Enabled=True,
@@ -97,7 +102,7 @@ def stage(trial=ID, *, scene_bundle=None):
                  MinKernel="24.6.0",MaxKernel="24.6.0")
     entries.append(entry)
     cfg["Misc"]["Boot"]["Timeout"] = 5
-    if trial in (BURST,BATCH,SCENE,CAMERA):
+    if trial in (BURST,BATCH,*SCENES):
         cfg["Misc"]["Boot"]["LauncherOption"]="Disabled"
         cfg["Misc"]["Security"]["AllowSetDefault"]=False
     if trial==BATCH:

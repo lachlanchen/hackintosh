@@ -53,16 +53,25 @@ def confirmed_stream(result):
             and camera.get("front_field")=="standard")
 
 
-def verify_stream_release():
+def release_build(extension):
+    builds = [plistlib.loads((p/"Contents/Info.plist").read_bytes()).get("CFBundleVersion")
+              for p in (extension, extension.parents[3])]
+    if builds[0] != builds[1] or builds[0] not in ("4", "5"):
+        raise ValueError("Require a matched viewer and extension release (4 or 5)")
+    return builds[0]
+
+
+def verify_stream_release(allowed=("4",)):
     team=verify(EXT)
     verify_release(EXT,team)
-    for path in (EXT, EXT.parents[3]):
-        if plistlib.loads((path/"Contents/Info.plist").read_bytes()).get("CFBundleVersion")!="4":
-            raise ValueError("Require the tested camera host and extension build 4")
+    build=release_build(EXT)
+    if build not in allowed:
+        raise ValueError("Camera release not qualified for this operation")
     lines = subprocess.check_output(["systemextensionsctl","list"],text=True,timeout=15).splitlines()
     active=[l.split()[:5] for l in lines if l.split()[3:4]==[IDENTIFIER] and l.endswith("[activated enabled]")]
-    if active!=[["*","*",team,IDENTIFIER,"(0.1/4)"]]:
-        raise ValueError("Require the enabled build 4 extension")
+    if active!=[["*","*",team,IDENTIFIER,f"(0.1/{build})"]]:
+        raise ValueError("Require the matching active camera extension")
+    return team
 
 
 def confirmed(result):
@@ -120,7 +129,7 @@ def run(action, esp, usb, installed):
     if action == "check":
         if before == LIVE:
             verify_field_setup()
-            verify_stream_release()
+            verify_stream_release(("4","5"))
         print("Verified internal front camera:", {LIVE:"continuous, standard at startup",
               SETTLED:"warmup",ORIGINAL:"original"}[before])
         return

@@ -2,10 +2,11 @@
 
 **Surface Book 2, separate from the Dell below (2026-12-12):**
 [Surface Orchard front camera repair](../surface-orchard/docs/CAMERA.md#normal-front-repair)
-produced a live picture on USB. The rear sensor returned its ID only.
+produced a live picture on USB. The rear sensor returned its ID and a
+complete test pattern, with shutdown verified by the driver.
 The [continuous capture trial](../surface-orchard/docs/CAMERA.md#continuous-front-trial)
 delivered 278 frames in a short preview and settled near 24 fps with standard
-framing. Both wider binned modes failed. The [next USB trial](../surface-orchard/docs/CAMERA.md#unbinned-field-trial)
+framing. Both wider binned modes failed. The [unbinned USB trial](../surface-orchard/docs/CAMERA.md#unbinned-field-trial)
 uses larger unbinned windows. It passed readback, not a physical capture test.
 The [normal startup update](../surface-orchard/docs/CAMERA.md#normal-continuous-startup)
 installed the first continuous executable together with a root-owned,
@@ -16,9 +17,12 @@ Readback confirmed the exact tested executable and unchanged five-second
 picker configuration. A normal-boot preview check remains pending.
 The Kingston also has an independent [combined camera profile](../surface-orchard/docs/CAMERA.md#combined-camera-trial)
 at `/camera.cfg`. This profile booted and the owner confirmed a wider
-front picture at `wide` (1280 x 960 input). After Stop the driver accepted
-`full` (2560 x 1920) for this boot. Live full-window delivery and the
-manual rear colour-bar probe remain unverified. The [matching Windows profile](../surface-orchard/docs/CAMERA.md#windows-reference)
+front picture at `wide` (1280 x 960 input). After switching to
+`full` (2560 x 1920) the owner reported nearly the full upper body in view.
+The rear OV8865 passed the attended 800 x 600 colour-bar test. Notarized
+build 5 is installed and active. The separate [dual video entry](../surface-orchard/docs/CAMERA.md#dual-video-trial)
+at `/video.cfg` passed USB readback; rear scene video and the full-window
+frame rate are still unverified. The [matching Windows profile](../surface-orchard/docs/CAMERA.md#windows-reference)
 suggests nearly full-width sensor input even at 640 x 480 output.
 Readback confirmed this optional profile,
 the existing unbinned entry and normal rescue. The ten [daily startup checks](../surface-orchard/docs/DAILY-USE.md#check-startup-without-mounting-efi)

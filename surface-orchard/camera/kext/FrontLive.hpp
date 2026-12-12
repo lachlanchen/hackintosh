@@ -1,6 +1,12 @@
 #pragma once
 #include "FrontContinuous.h"
 #include "FrontField.hpp"
+#ifdef ORCHARD_REAR_LIVE
+#include "RearVideoControl.hpp"
+#if !defined(ORCHARD_PACKED_FIELD) || !defined(ORCHARD_REAR_ID) || defined(ORCHARD_REAR_BARS)
+#error Rear video is isolated from the one-shot colour-bar trial.
+#endif
+#endif
 #ifdef ORCHARD_PACKED_FIELD
 #include "FrontPacked.hpp"
 #endif
@@ -26,6 +32,48 @@ struct LiveDevice {
     uint32_t idle=0;
     unsigned warmup=3;
     bool powered=false,pins=false,resumed=false;
+#ifdef ORCHARD_REAR_LIVE
+    bool rearMode=false;
+    CalibrationSensor rear{};
+
+    const char *setupRear() {
+        using orchard::rear::Pin;
+        rear.nub=sensor;
+        if (!rearMatches(sensor) || !rear.pads.map() || !rear.idle(Pin::led) ||
+            !rear.idle(Pin::clock) || !rear.idle(Pin::reset)) return "rear GPIO not idle";
+        if (oc_cio2_setup(&ring,&dev,0,4,360000000,OCRearVideoWidth,OCRearVideoHeight,8))
+            return "rear buffer allocation failed";
+        rear.deadline=oc_now_us()+2000000;
+        pins=true;
+        if (!rear.set(Pin::led,true) || !rear.lit() || !rear.set(Pin::clock,true))
+            return "rear indicator or clock failed";
+        rear.wait(2);
+        if (!rear.lit() || !rear.set(Pin::reset,true)) return "rear reset failed";
+        rear.wait(12);
+        return orchard::rear::prepareScene(rear);
+    }
+    const char *next(OCRearPacket &out,uint64_t seq) {
+        if (!rearMode || !ring.running || !sensor || rear.nub!=sensor || sensor->isInactive())
+            return "rear sensor unavailable";
+        rear.deadline=oc_now_us()+(warmup ? 700000 : 220000);
+        if (!rear.lit()) return "rear indicator lost";
+        oc_cio2_frame frame{};
+        int rc=oc_cio2_live(&ring,&frame,&warmup,warmup ? 600 : 140);
+        if (rc!=1) return ring.live_error ? ring.live_error : "rear frame timeout";
+        if (!rear.lit() || ring.segmented || frame.buf>=ring.nbuf || frame.slot!=frame.buf ||
+            ring.port!=0 || ring.lanes!=4 || ring.link_freq!=360000000 || !frame.data)
+            return "invalid rear receiver state";
+        auto &buffer=ring.buf[frame.buf];
+        auto dma=static_cast<IODMACommand *>(buffer.command);
+        if (!buffer.valid || buffer.va!=frame.data || buffer.bytes!=frame.bytes ||
+            !dma || dma->synchronize(kIODirectionIn)!=kIOReturnSuccess) return "rear sync failed";
+        if (!orchard::rear::packet(out,frame.data,ring.width,ring.height,ring.bpl,frame.bytes,seq,frame.t_us))
+            return "invalid rear frame";
+        if (!rear.lit()) return "rear indicator lost";
+        oc_cio2_requeue(&ring,&frame);
+        return nullptr;
+    }
+#endif
 
     bool light() const {
         uint32_t value=0;
@@ -48,9 +96,16 @@ struct LiveDevice {
         if (pci || dev.quarantine || !device || device->isInactive() ||
             device->configRead32(0)!=0x9d328086 || !device->open(service)) return "receiver busy";
         pci=device;
+#ifdef ORCHARD_REAR_LIVE
+        auto n=rearMode ? copyRear() : front();
+#else
         auto n=front();
+#endif
         if (!n || n->isOpen() || !n->open(service)) {
             OSSafeReleaseNULL(n);
+#ifdef ORCHARD_REAR_LIVE
+            if (rearMode) return "rear sensor busy";
+#endif
             return "front sensor busy";
         }
         sensor=n;
@@ -71,25 +126,39 @@ struct LiveDevice {
             if (oc_rd(&dev,0,OC_CIO2_CDMAC0(i))&OC_CIO2_CDMAC0_DMA_EN) return "DMA active";
         for (unsigned i=0;i<4;++i)
             if (oc_rd(&dev,0,OC_CIO2_PIPE_BASE(i)+OC_CIO2_CSIRX_ENABLE)) return "receiver unavailable";
-        if (!pads.map() || !pads.idle(Pads::rst) || !pads.idle(Pads::clk) || !pads.idle(Pads::led))
-            return "GPIO not idle";
-        auto f=orchard::window(field);
-        if (oc_cio2_setup(&ring,&dev,1,2,419200000,f.width(),f.height(),8)) return "buffer allocation failed";
-        pins=true;
-        if (!pads.put(Pads::led,true) || !pads.put(Pads::clk,true)) return "indicator or clock failed";
-        IOSleep(2);
-        if (!pads.put(Pads::rst,true)) return "front reset failed";
-        IOSleep(10);
-        if (!light() || !setWindow(f) || !light()) return "sensor window refused";
+#ifdef ORCHARD_REAR_LIVE
+        if (rearMode) {
+            if (const char *error=setupRear()) return error;
+        } else
+#endif
+        {
+            if (!pads.map() || !pads.idle(Pads::rst) || !pads.idle(Pads::clk) || !pads.idle(Pads::led))
+                return "GPIO not idle";
+            auto f=orchard::window(field);
+            if (oc_cio2_setup(&ring,&dev,1,2,419200000,f.width(),f.height(),8)) return "buffer allocation failed";
+            pins=true;
+            if (!pads.put(Pads::led,true) || !pads.put(Pads::clk,true)) return "indicator or clock failed";
+            IOSleep(2);
+            if (!pads.put(Pads::rst,true)) return "front reset failed";
+            IOSleep(10);
+            if (!light() || !setWindow(f) || !light()) return "sensor window refused";
+        }
         idle=oc_rd(&dev,0,0x1408);
         if (idle==UINT32_MAX) return "receiver inaccessible";
         oc_wr(&dev,0,0x1408,8); resumed=true; IOSleep(1);
         if (oc_rd(&dev,0,OC_CIO2_CDMAC0(0))==UINT32_MAX || oc_cio2_start(&ring))
             return "receiver start failed";
         warmup=3;
+#ifdef ORCHARD_REAR_LIVE
+        if (rearMode && (!orchard::rear::selected(rear,0x5e00,0) || !rear.lit()))
+            return "rear pattern or indicator unsafe";
+#endif
         return writeReg(sensor,0x0100,1,1) ? nullptr : "stream start failed";
     }
     const char *next(OCFrontPacket &packet,uint64_t seq) {
+#ifdef ORCHARD_REAR_LIVE
+        if (rearMode) return "wrong camera connection";
+#endif
         if (!ring.running || !sensor || sensor->isInactive() || !light()) return "indicator or sensor lost";
         oc_cio2_frame frame{};
         int rc=oc_cio2_live(&ring,&frame,&warmup,warmup?600:140);
@@ -146,6 +215,16 @@ struct LiveDevice {
     bool end(IOService *service) {
         if (!pci) return true;
         bool safe=true;
+#ifdef ORCHARD_REAR_LIVE
+        if (rearMode && pins) {
+            using orchard::rear::Pin;
+            const bool standby=!ring.running || rear.writeByte(0x0100,0);
+            const bool reset=rear.set(Pin::reset,false);
+            rear.wait(1);
+            const bool clock=rear.set(Pin::clock,false);
+            safe=reset && clock && rear.set(Pin::led,false) && standby;
+        } else
+#endif
         if (pins) {
             if (ring.running && !sensor->isInactive()) (void)writeReg(sensor,0x0100,1,0);
             const bool reset=pads.put(Pads::rst,false);
@@ -166,6 +245,10 @@ struct LiveDevice {
             if (pci->configRead16(4)!=cmd || (pci->configRead16(cap+4)&3)!=(pm&3)) safe=false;
         }
         for (auto &m:pads.maps) OSSafeReleaseNULL(m);
+#ifdef ORCHARD_REAR_LIVE
+        for (auto &m:rear.pads.maps) OSSafeReleaseNULL(m);
+        rear.nub=nullptr;
+#endif
         OSSafeReleaseNULL(map);
         if (sensor) { sensor->close(service); OSSafeReleaseNULL(sensor); }
         pci->close(service); pci=nullptr;

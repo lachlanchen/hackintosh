@@ -4,11 +4,11 @@ from hashlib import sha256
 import struct
 import subprocess
 
-from orchard_postboot import SCENE_ATTACHED, registry, report
+from orchard_postboot import DUAL_VIDEO, SCENE_ATTACHED, registry, report
 
 WINDOWS = {"standard": (640, 480), "wide": (1280, 960), "full": (2560, 1920)}
 FRONT_ACTIVE = (2592, 1944)  # OV5693 on this Surface; verified against the pinned Windows profile.
-NATIVE = ("unbinned video trial", "packed video and rear bars trial")
+NATIVE = ("unbinned video trial", "packed video and rear bars trial", DUAL_VIDEO)
 PROFILES = (
     ("Front", "OV5693", "MSHW0150", "e280940358a128d79a79f6fb8fc844565a198e888a95b6322924cb95db0b3aaf"),
     ("Rear", "OV8865", "MSHW0151", "4e7cc963d40e3f996df474cd4b7217d948cca885a98d81663197b02622203464"),
@@ -82,7 +82,9 @@ def allowed(data, target):
     if (data.get("macos_build") != "24G720" or data.get("legacy_camera_kext_loaded") is not False
             or not data.get("boot_session") or camera.get("front_scene") != SCENE_ATTACHED
             or build not in (*NATIVE, "continuous video trial") or current not in WINDOWS
-            or target not in WINDOWS or camera.get("rear_id") != "idle"
+            or target not in WINDOWS
+            or (build == DUAL_VIDEO and camera.get("rear_capture") not in ("idle","stream stopped"))
+            or (build != DUAL_VIDEO and camera.get("rear_id") != "idle")
             or (build == NATIVE[1] and camera.get("rear_pattern") not in ("idle", "OV8865 bars verified"))):
         raise ValueError("Unconfirmed camera build or rear status; no field change")
     if target != "standard" and build not in NATIVE:

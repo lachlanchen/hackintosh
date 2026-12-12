@@ -289,6 +289,17 @@ static void continuous(void) {
 }
 int main(void) {
     @autoreleasepool {
+        assert(OCRearSourceSupported(@1,@24,@YES,nil));
+        assert(!OCRearSourceSupported(@1,@24,@YES,@"OV8865 bars verified"));
+        assert(!OCRearSourceSupported(nil,nil,@YES,@"idle"));
+        assert(!OCRearSourceSupported(@1,@24,@1,nil));
+        assert(!OCRearSourceSupported(@YES,@24,@YES,nil));
+        assert(!OCRearSourceSupported(@1,@24.0,@YES,nil));
+        assert(!OCRearSourceSupported(@1,@30,@YES,nil));
+        assert(!OCRearSourceSupported(@"1",@24,@YES,nil));
+        OrchardRearInput *rear=[OrchardRearInput new];
+        assert(![rear conformsToProtocol:@protocol(OCFrameInput)]);
+        assert([rear readRearPacket:NULL length:NULL]==kIOReturnNotOpen);
         publication(); delivery([Fixture new]); delivery([RearFixture new]);
         bursts(); continuous();
     }

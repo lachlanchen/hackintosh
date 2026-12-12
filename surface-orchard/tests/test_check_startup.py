@@ -64,6 +64,8 @@ class StartupTests(unittest.TestCase):
 
     def test_trial_hardware_or_fault_does_not_pass_for_daily_build(self):
         self.assertTrue(all(check.runtime(self.data, "4", "4").values()))
+        self.assertTrue(all(check.runtime(self.data, "5", "5").values()))
+        self.assertFalse(all(check.runtime(self.data, "5", "4").values()))
         self.assertFalse(all(check.runtime(self.data, "4", "3").values()))
         for patch_data in (dict(macos_build="other"), dict(legacy_camera_kext_loaded=True),
                            dict(marvell_build="scan-list-trial"), dict(marvell_controller_attached=False),

@@ -8,7 +8,7 @@ export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 what=${1:-all}
 out=${ORCHARD_CAMERA_OUT:-build/camera}
-if [[ $what == rear-bars ]]; then out=${ORCHARD_CAMERA_OUT:-build/rear-bars}; fi
+if [[ $what == rear-bars || $what == dual-video ]]; then out=${ORCHARD_CAMERA_OUT:-build/$what}; fi
 mkdir -p "$out"
 
 build_kext() {
@@ -28,7 +28,7 @@ build_kext() {
     -isystem "$deps" -Icamera/include -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -fno-builtin -fno-common)
   local name=OrchardCamera src=OrchardCamera info=Info
   local extra=()
-  if [[ $what == rear-bars ]]; then
+  if [[ $what == rear-bars || $what == dual-video ]]; then
     [[ -n ${ORCHARD_CAMERA_SIGNED_EXTENSION:-} && -n ${ORCHARD_OV8865_SOURCE:-} ]] || {
       echo "Require the signed extension and pinned OV8865 source for the offline rear build" >&2; return 1;
     }
@@ -36,10 +36,22 @@ build_kext() {
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Icamera/include -I"$obj" \
       tests/camera_rear_calibration.cpp -o "$out/test-rear-calibration"
     "$out/test-rear-calibration"
-    xcrun clang -std=c11 -DORCHARD_REAR_BARS -O2 -Wall -Wextra -Werror \
-      camera/tools/front_id.c -framework IOKit -framework CoreFoundation -o "$out/rear-bars"
+    if [[ $what == rear-bars ]]; then
+      xcrun clang -std=c11 -DORCHARD_REAR_BARS -O2 -Wall -Wextra -Werror \
+        camera/tools/front_id.c -framework IOKit -framework CoreFoundation -o "$out/rear-bars"
+      kflags+=(-DORCHARD_REAR_BARS)
+    else
+      kflags+=(-DORCHARD_REAR_LIVE)
+    fi
     test_packed
-    kflags+=(-DORCHARD_REAR_BARS -DORCHARD_PACKED_FIELD -I"$obj")
+    if [[ $what == dual-video ]]; then
+      xcrun clang++ -arch x86_64 -std=c++17 -Os -Wall -Wextra -Werror -DORCHARD_FIXED_FRAME \
+        -DORCHARD_SCENE_WARMUP=3 -DORCHARD_VIDEO_BURST -DORCHARD_VIDEO_LIVE -DORCHARD_NATIVE_FIELD \
+        -DORCHARD_PACKED_FIELD -DORCHARD_REAR_ID -DORCHARD_REAR_LIVE -Icamera/include -Icamera/core -I"$obj" \
+        tests/camera_live.cpp "$out/live-io.o" -o "$out/test-dual-live"
+      "$out/test-dual-live"
+    fi
+    kflags+=(-DORCHARD_PACKED_FIELD -I"$obj")
     local ORCHARD_SCENE_WARMUP=3 ORCHARD_REAR_ID=1 ORCHARD_VIDEO_LIVE=1
     local ORCHARD_VIDEO_BURST=1 ORCHARD_NATIVE_FIELD=1 what=front-video
   fi
@@ -195,8 +207,8 @@ case $what in
     codesign -s - -f "${b%/Contents}"
     codesign --verify --strict "${b%/Contents}"
     ;;
-  kext|sensor-id|front-frame|front-video|rear-bars) build_kext ;;
+  kext|sensor-id|front-frame|front-video|rear-bars|dual-video) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|dual-video|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

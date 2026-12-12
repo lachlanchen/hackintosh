@@ -64,7 +64,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     let extensionID = "art.lazying.orchard-camera-viewer.front"
     var activation: OSSystemExtensionRequest?
 
-    @objc func enableFrontCamera() {
+    @objc func enableSurfaceCameras() {
         guard activation == nil else { return }
         let req = OSSystemExtensionRequest.activationRequest(forExtensionWithIdentifier: extensionID, queue: .main)
         activation = req; req.delegate = self
@@ -91,7 +91,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         let embedded = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/SystemExtensions")
             .appendingPathComponent(extensionID + ".systemextension")
         if FileManager.default.fileExists(atPath: embedded.path) {
-            let enable = appMenu.addItem(withTitle: "Enable Surface Front Camera", action: #selector(enableFrontCamera),
+            let enable = appMenu.addItem(withTitle: "Enable Surface Cameras", action: #selector(enableSurfaceCameras),
                                          keyEquivalent: "")
             enable.target = self; appMenu.addItem(.separator())
         }

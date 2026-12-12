@@ -47,17 +47,20 @@ fail:
 int main(int argc,const char **argv) {
     @autoreleasepool {
         OrchardFrontInput *input=[OrchardFrontInput new];
+        OrchardRearInput *rear=[OrchardRearInput new];
         // This mode never constructs a CMIO provider, opens a user client or starts capture.
         if (argc==2 && !strcmp(argv[1],"--inventory")) {
             puts(input.available ? "Front scene transport: present (not opened)"
-                                 : "Front scene transport: absent; no camera to publish");
+                                 : "Front scene transport: absent");
+            puts(rear.available ? "Rear scene transport: present (not opened)"
+                                : "Rear scene transport: absent");
             return 0;
         }
         BOOL check=argc==2 && !strcmp(argv[1],"--check-discovery");
         if (argc!=1 && !check) return 2;
         dispatch_queue_t queue=dispatch_queue_create("art.lazying.orchard.front",DISPATCH_QUEUE_SERIAL);
         __attribute__((objc_precise_lifetime)) OrchardFrontProvider *source=
-            [[OrchardFrontProvider alloc] initWithInput:input queue:queue];
+            [[OrchardFrontProvider alloc] initWithInput:input rear:rear queue:queue];
         if (!source) return 1;
         OCFrontWatch watch={0};
         BOOL watching=beginWatch(&watch,source);

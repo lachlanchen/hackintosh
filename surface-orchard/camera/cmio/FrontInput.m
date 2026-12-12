@@ -15,7 +15,16 @@ static BOOL productionCode(SecCodeRef code) {
 static id prop(io_object_t node,NSString *key) {
     return CFBridgingRelease(IORegistryEntryCreateCFProperty(node,(__bridge CFStringRef)key,NULL,0));
 }
-static io_service_t findSource(void) {
+static BOOL number(id value,unsigned expected) {
+    return [value isKindOfClass:NSNumber.class] &&
+           CFGetTypeID((__bridge CFTypeRef)value)==CFNumberGetTypeID() &&
+           !CFNumberIsFloatType((__bridge CFNumberRef)value) && [value isEqual:@(expected)];
+}
+BOOL OCRearSourceSupported(id abi,id rate,id packed,id pattern) {
+    return number(abi,OC_REAR_VERSION) && number(rate,OCRearRate) &&
+           packed==(__bridge id)kCFBooleanTrue && !pattern;
+}
+static io_service_t findSource(BOOL rear) {
     io_iterator_t it=IO_OBJECT_NULL;
     if (IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching(OC_FRONT_SERVICE),&it))
         return IO_OBJECT_NULL;
@@ -24,31 +33,38 @@ static io_service_t findSource(void) {
     io_registry_entry_t pci=IO_OBJECT_NULL;
     uint32_t vendor=0x8086, device=0x9d32;
     BOOL ok=s && !second && [prop(s,@"CFBundleIdentifier") isEqual:@OC_FRONT_BUNDLE] &&
-        [prop(s,@"FrontSceneABI") isEqual:@(OC_FRONT_VERSION)] &&
+        number(prop(s,@"FrontSceneABI"),OC_FRONT_VERSION) &&
         !IORegistryEntryGetParentEntry(s,kIOServicePlane,&pci) && IOObjectConformsTo(pci,"IOPCIDevice") &&
         [prop(pci,@"vendor-id") isEqual:[NSData dataWithBytes:&vendor length:4]] &&
         [prop(pci,@"device-id") isEqual:[NSData dataWithBytes:&device length:4]] &&
         [prop(pci,@"pcidebug") isEqual:@"0:20:3"];
+    if (ok && rear) {
+        ok=OCRearSourceSupported(prop(s,@"RearSceneABI"),prop(s,@"RearContinuousRate"),
+                                 prop(s,@"FrontPackedField"),prop(s,@"RearPatternStatus"));
+    }
     if (pci) IOObjectRelease(pci);
     if (second) IOObjectRelease(second);
     if (!ok && s) { IOObjectRelease(s); s=IO_OBJECT_NULL; }
     return s;
 }
 
-@implementation OrchardFrontInput {
+@implementation OrchardSceneInput {
+@protected
     io_connect_t _connection;
     SecCodeRef _code;
     BOOL _continuous;
 }
+- (BOOL)rear { return [self conformsToProtocol:@protocol(OCRearFrameInput)]; }
 - (BOOL)available {
-    io_service_t s=findSource();
+    io_service_t s=findSource(self.rear);
     if (!s) return NO;
     IOObjectRelease(s);
     return YES;
 }
 - (unsigned)videoRate {
-    io_service_t s=findSource();
+    io_service_t s=findSource(self.rear);
     if (!s) return 0;
+    if (self.rear) { IOObjectRelease(s); return OCRearRate; }
     BOOL warmed=[prop(s,@"FrontSceneWarmup") isEqual:@3];
     BOOL burst=[prop(s,@"FrontBurstCount") isEqual:@(OCFrontCount)];
     BOOL live=[prop(s,@"FrontContinuousRate") isEqual:@(OCFrontLiveRate)];
@@ -58,7 +74,7 @@ static io_service_t findSource(void) {
 }
 - (IOReturn)open {
     if (_connection) return kIOReturnBusy;
-    io_service_t s=findSource();
+    io_service_t s=findSource(self.rear);
     if (!s) return kIOReturnNoDevice;
     SecRequirementRef requirement=NULL;
     _continuous=[prop(s,@"FrontSceneWarmup") isEqual:@3] &&
@@ -68,12 +84,22 @@ static io_service_t findSource(void) {
         SecRequirementCreateWithString(CFSTR("anchor apple generic and identifier \"art.lazying.orchard-camera-viewer.front\""),
                                        kSecCSDefaultFlags,&requirement)==errSecSuccess &&
         SecCodeCheckValidity(_code,kSecCSDefaultFlags,requirement)==errSecSuccess && productionCode(_code))
-        rc=IOServiceOpen(s,mach_task_self(),0,&_connection);
+        rc=IOServiceOpen(s,mach_task_self(),self.rear ? OCRearConnection : 0,&_connection);
     if (requirement) CFRelease(requirement);
     IOObjectRelease(s);
     if (rc) [self close];
     return rc;
 }
+- (void)close {
+    _continuous=NO;
+    if (_connection) IOServiceClose(_connection);
+    _connection=IO_OBJECT_NULL;
+    if (_code) { CFRelease(_code); _code=NULL; }
+}
+- (void)dealloc { [self close]; }
+@end
+
+@implementation OrchardFrontInput
 - (IOReturn)readPacket:(OCFrontPacket *)packet length:(size_t *)length {
     if (!_connection) return kIOReturnNotOpen;
     if (!packet || !length || *length!=sizeof(*packet)) return kIOReturnBadArgument;
@@ -86,11 +112,13 @@ static io_service_t findSource(void) {
     if (!productionCode(_code)) return kIOReturnNotPrivileged;
     return IOConnectCallStructMethod(_connection,OCFrontReadBurst,NULL,0,burst,length);
 }
-- (void)close {
-    _continuous=NO;
-    if (_connection) IOServiceClose(_connection);
-    _connection=IO_OBJECT_NULL;
-    if (_code) { CFRelease(_code); _code=NULL; }
+@end
+
+@implementation OrchardRearInput
+- (IOReturn)readRearPacket:(OCRearPacket *)packet length:(size_t *)length {
+    if (!_connection) return kIOReturnNotOpen;
+    if (!packet || !length || *length!=sizeof(*packet)) return kIOReturnBadArgument;
+    if (!productionCode(_code)) return kIOReturnNotPrivileged;
+    return IOConnectCallStructMethod(_connection,OCRearReadLive,NULL,0,packet,length);
 }
-- (void)dealloc { [self close]; }
 @end

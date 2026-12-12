@@ -22,6 +22,9 @@ def boot(**changes):
     camera = {"scene_build": framing.NATIVE[1], "front_scene": framing.SCENE_ATTACHED,
               "driver_status": "stream stopped", "front_field": "wide", "rear_pattern": "idle",
               "rear_id": "idle"}
+    if changes.get("scene_build") == framing.DUAL_VIDEO:
+        del camera["rear_pattern"], camera["rear_id"]
+        camera["rear_capture"] = "idle"
     return {"macos_build": "24G720", "ac_power": True, "legacy_camera_kext_loaded": False,
             "boot_session": "this-boot", "front_camera_trial": camera | changes}
 

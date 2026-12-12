@@ -19,5 +19,10 @@
 @protocol OCRearFrameInput <OCSceneSource>
 - (IOReturn)readRearPacket:(OCRearPacket *)packet length:(size_t *)length;
 @end
-@interface OrchardFrontInput : NSObject <OCFrameInput>
+BOOL OCRearSourceSupported(id abi,id rate,id packed,id pattern);
+@interface OrchardSceneInput : NSObject <OCSceneSource>
+@end
+@interface OrchardFrontInput : OrchardSceneInput <OCFrameInput>
+@end
+@interface OrchardRearInput : OrchardSceneInput <OCRearFrameInput>
 @end

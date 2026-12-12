@@ -12,8 +12,8 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
-| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized build 4 active; picture confirmed in Orchard, not yet tested in these other apps |
-| Rear OV8865 | physical sensor ID read and shutdown confirmed, no video yet |
+| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | build 5 activated, front rediscovered; picture confirmed in Orchard on build 4, other apps unverified |
+| Rear OV8865 | physical ID, RAW10 bars and shutdown passed; [video.cfg](#dual-video-trial) prepared, live scene not yet verified |
 | Infrared OV7251 | firmware mapping only; no indicator path verified, no stream |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
@@ -1160,12 +1160,11 @@ python3 tools/stage_calibration.py "$BUNDLE" --usb "$KINGSTON" "$INSTALLED_UBUNT
 python3 tools/stage_calibration.py "$BUNDLE" --check "$KINGSTON" "$INSTALLED_UBUNTU"
 ```
 
-### Rear preview development
+### Rear preview development before build 5
 
-**Offline only.** The released extension and the current production entry
-point use only the front source. Neither the rear ID command nor the pattern
-probe returns a scene. The combined USB boot cannot add a rear video device
-by itself. Only a future verified scene reader may supply the second input.
+**Build 4 and earlier.** The released extension used only the front source.
+Neither the rear ID command nor the pattern probe returns a scene. The
+combined calibration boot cannot add a rear video device by itself.
 
 The in-process CMIO fixture exercises one provider with separate persistent
 device and stream IDs. Clients of the same camera share a connection. The
@@ -1181,7 +1180,7 @@ The development viewer identifies each Surface source by UUID, limits the
 format by sensor and fits the complete delivered image. One pending frame
 per preview replaces outdated work when the UI is busy. Stop discards it.
 There is one inactivity timer, not ten seconds of queued per-frame callbacks.
-The installed notarized build 4 has not been replaced by this test build.
+This fixture did not replace the installed notarized build 4.
 
 ```sh
 export ORCHARD_CAMERA_OUT=build/rear-cmio
@@ -1190,7 +1189,99 @@ bash scripts/build_camera.sh cmio
 bash scripts/build_camera.sh viewer
 ```
 
-These commands do not start a service or activate a device. Remaining gates
-are a real pattern with the rear indicator and shutdown confirmed, isolated
-scene capture with cleanup on every exit, and a newly signed extension and
-viewer tested with camera consent, Stop, switching and disconnect.
+These commands do not start a service or activate a device.
+
+## Dual video trial
+
+**2026-12-12, 24G720, Surface Book 2 15-inch.** On the calibration boot the
+owner reported the wider picture, then nearly the full upper body after
+selecting `full`. No independent frame-rate measurement for that window.
+With the front stopped and no clients, a single attended rear pattern probe
+reported **OV8865 bars verified**. The driver checked the fourth complete
+800 x 600 frame, the eight bars, the indicator GPIO and teardown. The
+helper received no scene or image. GPIO readback does not substitute for
+checking the actual light.
+
+**Software on the Surface.** The local development archive was rejected by
+taskgated. The Developer ID export of that archive passed notarization,
+stapler, designated requirements, Gatekeeper and distribution checks. The
+previous build 4 app and a tested rollback ZIP are in a private directory.
+Build 5 activated without restart. Relaunching the viewer after activation
+restored front discovery. On this **calibration** boot the new extension's
+inventory still reports no rear scene source, as intended.
+
+**One attended trial boot.** The Kingston now has a new, optional
+`configfile /video.cfg` on its GRUB command line. Do not select
+`camera.cfg` for rear video. Save work, keep AC and the base attached and
+remain at the Surface. This profile uses the Intel panel, the existing
+radio and a five-second OpenCore picker. USB GRUB has a separate Ubuntu
+default. No boot order, internal EFI or security policy was changed.
+
+1. Select macOS. In this repo, run `python3 tools/surface_orchard.py`.
+   Require `front and rear video trial`, full field, both camera states
+   idle and viewer and extension 5. Use the signed viewer only.
+2. Choose **Surface Rear Camera** in Orchard Camera, then Preview. Check
+   the physical indicator, motion, orientation, brightness and the 800 x 600
+   title and rate. Stop; check the indicator goes out, rear status becomes
+   `stream stopped` and no client remains. Do not retry on a stuck light or
+   unconfirmed shutdown. Shut down instead.
+3. Only after a clean Stop, select **Surface Front Camera** in the same
+   app. Check the full view, motion and Stop. Only one camera may stream.
+   Selecting another camera stops the current preview. There is no IR
+   capture, background camera or image upload. For rollback use the normal
+   internal boot without the Kingston; the USB `normal.cfg` rescue also remains.
+
+### What is different
+
+The USB executable is SHA-256
+`140d27eb34895cc7ce4a17cf1f22c5fc24d514f3e7260ca5e0c3bd81e7b81481`
+(UUID `7D4645E7-A8F8-3ED7-A649-345469FB6241`). Only that file
+differs from the 385-file scene baseline, so the old front-only OpenCore
+comment is unchanged. The 1,042 recovery files, earlier camera entries
+and normal rescue passed readback. An independent before/after inventory
+of 4,625 existing SB2 files and root shortcuts matched. No existing entry
+was replaced. This is **not** a normal-boot promotion.
+
+The rear client uses connection 1, selector 3 and a distinct 614,448-byte
+packet. The front client remains on connection 0, selector 2. Both use
+the same signed sandboxed CMIO extension and exclusive controller. No rear
+diagnostic commands are exposed on this boot. The receiver uses port 0,
+four lanes and eight slots. While in standby the driver verifies the sensor
+and the proven setup, disables the pattern and checks readback. For the
+[OV8865 SVGA timing](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c)
+the requested frame length is 2,400 lines at 1,250 clocks/line and 72 MHz.
+The **target** is 24 fps, with fixed 20 ms exposure and 2x analog gain,
+not automatic exposure or a measured video rate. The first three complete
+frames are discarded. Indicator loss, bad DMA sync, invalid geometry or a
+failed watchdog stop the stream. A failed shutdown blocks further capture.
+
+The host simulation passed 48 rear frames, switch to full front, 320 bus
+failure cases and 589 indicator failure cases. Native and CMIO fixtures
+also passed AddressSanitizer and UndefinedBehaviorSanitizer. Two independent
+kernel builds matched, 376 imports resolved and the earlier calibration
+and daily drivers still built to their prior hashes. None of that verifies
+actual rear scene delivery, the physical light, disconnect or sleep.
+
+### Reproducing this trial
+
+Use the [signing procedure](#installed-notarized-viewer-and-scene-trial-2026-12-03)
+with an authorized team and the pinned OV8865 source above. On the recorded
+installation only, `python3 tools/update_camera_app.py "$release/Orchard Camera.app"`
+checks the active build 4 and candidate build 5 without installing. Add
+`--install` only with all camera clients closed. It verifies a restored
+ZIP and atomically swaps bundles. Choose **Enable Surface Cameras** in the
+app menu, then quit and reopen it. Do not reinstall an already active build.
+
+```sh
+export ORCHARD_OV8865_SOURCE=build/rear-research/ov8865.c
+export ORCHARD_CAMERA_SIGNED_EXTENSION="/Applications/Orchard Camera.app/Contents/Library/SystemExtensions/art.lazying.orchard-camera-viewer.front.systemextension"
+export ORCHARD_CAMERA_OUT=build/dual-video
+bash scripts/build_camera.sh dual-video
+BUNDLE="$ORCHARD_CAMERA_OUT/OrchardFrontVideo.kext"
+python3 tools/stage_calibration.py "$BUNDLE" --dual
+python3 tools/stage_calibration.py "$BUNDLE" --dual --check "$KINGSTON" "$INSTALLED_UBUNTU"
+```
+
+On a new verified stick only, replace `--check` with `--usb` once from the
+stopped, verified calibration boot. Other machines, teams or OS builds
+must qualify their own profiles. Do not weaken the checks.

@@ -6,9 +6,9 @@ import re
 import subprocess
 
 from normal_camera_warmup import verify_stream_release
-from orchard_postboot import SCENE_ATTACHED
+from orchard_postboot import DUAL_VIDEO, SCENE_ATTACHED
 from stage_calibration import compare, inspect
-from stage_front_id import CAMERA, SCENE
+from stage_front_id import CAMERA, DUAL, SCENE
 from usb_gpu_visibility import inventory
 from verify_recovery import digest
 
@@ -31,15 +31,15 @@ def check_picker(config):
         raise ValueError("Unrecognized camera picker, timeout or firmware routing")
 
 
-def verify_media(usb, installed):
-    verify_stream_release()
-    base, staged = inventory(SCENE.profile), inventory(CAMERA.profile)
-    compare(base, staged)
-    inspect(usb, installed, base, staged, ready=True)
+def verify_media(usb, installed, trial=CAMERA):
+    verify_stream_release(("5",) if trial == DUAL else ("4","5"))
+    base, staged = inventory(SCENE.profile), inventory(trial.profile)
+    compare(base, staged, trial)
+    inspect(usb, installed, base, staged, ready=True, trial=trial)
     for file, pin in BOOT_FILES.items():
         if (usb/file).is_symlink() or digest(usb/file) != pin:
             raise ValueError("Different USB loader or GRUB menu; do not assume a default")
-    check_picker(plistlib.loads((usb/"SB2"/CAMERA.slug/"config.plist").read_bytes()))
+    check_picker(plistlib.loads((usb/"SB2"/trial.slug/"config.plist").read_bytes()))
 
 
 def running(text, path):
@@ -93,11 +93,12 @@ def application_count():
 def camera_state(data, viewer, extension):
     camera = data.get("front_camera_trial") or {}
     build = camera.get("scene_build")
-    if (data.get("legacy_camera_kext_loaded") is not False or viewer != "4" or extension != "4"
+    if (data.get("legacy_camera_kext_loaded") is not False or viewer != extension or viewer not in ("4","5")
             or camera.get("front_scene") != SCENE_ATTACHED
-            or build not in (PACKED, "continuous video trial", "unbinned video trial")
+            or build not in (DUAL_VIDEO, PACKED, "continuous video trial", "unbinned video trial")
             or camera.get("front_field") not in ("wide", "full", "standard")
-            or camera.get("rear_id") != "idle"
+            or (build != DUAL_VIDEO and camera.get("rear_id") != "idle")
+            or (build == DUAL_VIDEO and (viewer != "5" or camera.get("rear_capture") not in ("idle","stream stopped")))
             or camera.get("driver_status") not in ("idle", "stream stopped")
             or (build == PACKED and camera.get("rear_pattern") not in ("idle", "OV8865 bars verified"))):
         raise ValueError("Camera is busy, faulted or unverified. Check status before any restart.")
@@ -118,12 +119,17 @@ def audit(data, viewer, extension, usb, installed):
         print(("  Present: " if ok else "  Not confirmed: ") + label)
     print("  Other regular apps (excluding UU, Terminal, Finder):", application_count())
     print("These observations cannot verify saved work or predict remote reconnection.")
-    if camera_state(data, viewer, extension) == PACKED:
+    current = camera_state(data, viewer, extension)
+    if current == DUAL_VIDEO:
+        print("Dual video driver already active. No restart for this driver.")
+        return 0
+    target = DUAL if viewer == "5" and (usb/"video.cfg").is_file() else CAMERA
+    if current == PACKED and target == CAMERA:
         print("The packed camera driver is already active. No restart for this driver.")
         return 0
-    verify_media(usb.resolve(strict=True), installed.resolve(strict=True))
-    print("Verified camera.cfg and rescue. The running system does not confirm the target driver.")
+    verify_media(usb.resolve(strict=True), installed.resolve(strict=True), target)
+    print(f"Verified {target.slug}.cfg and rescue. The running system does not confirm the target driver.")
     print("Kingston GRUB defaults to Ubuntu after 30 s; the 5 s OpenCore picker comes later.")
     print("Firmware order unknown. Keep UU online. No unattended restart.")
-    print("When physically present: Kingston GRUB > c > configfile /camera.cfg")
+    print(f"When physically present: Kingston GRUB > c > configfile /{target.slug}.cfg")
     return 77

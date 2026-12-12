@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from front_camera_identity import IDENTIFIER
-from orchard_postboot import report, SCENE_ATTACHED, VIEWER
+from orchard_postboot import report, DUAL_VIDEO, SCENE_ATTACHED, VIEWER
 
 
 def active_extension(lines):
@@ -31,7 +31,14 @@ def describe(data, version, awdl, active=None):
     print("macOS build:", data.get("macos_build","unknown"))
     print("Front camera:", scene or camera.get("front_scene","no scene transport"))
     print("Last capture:",camera.get("driver_status","not reported"))
-    print("Rear identity:",camera.get("rear_id","no probe on this boot"))
+    if scene == DUAL_VIDEO:
+        print("Rear video:",camera.get("rear_capture","unconfirmed"))
+        if version == active == "5":
+            print("Rear transport: 800 x 600, target 24 fps. Only one camera can stream at a time.")
+        else:
+            print("Rear preview requires both the viewer and active extension build 5.")
+    else:
+        print("Rear identity:",camera.get("rear_id","no probe on this boot"))
     if "rear_pattern" in camera:
         print("Rear pattern:",camera["rear_pattern"],"(not scene video)")
     print("Viewer on disk:",version or "not installed")
@@ -44,7 +51,7 @@ def describe(data, version, awdl, active=None):
         print("Original black-frame candidate. Test the warmup USB profile before normal repair.")
     elif camera.get("driver_status")=="empty raw payload":
         print("Zero RAW data. Stop preview; do not promote this trial.")
-    elif scene in ("continuous video trial","unbinned video trial","packed video and rear bars trial"):
+    elif scene in ("continuous video trial","unbinned video trial","packed video and rear bars trial",DUAL_VIDEO):
         from camera_framing import WINDOWS, describe_window
         field=camera.get("front_field","unknown")
         print("Sensor window:",field)
@@ -54,18 +61,18 @@ def describe(data, version, awdl, active=None):
                 print("Selected setting only. A stopped stream does not confirm a frame in this mode.")
         if scene=="continuous video trial" and field in ("wide","full"):
             print("Binned mode failed on the first trial. Stop preview before selecting standard.")
-        if active=="4":
+        if active in ("4","5"):
             print("Continuous mode available. Target: 24 fps. Check the viewer title for actual rate.")
         else:
-            print("Continuous mode needs the active build 4 camera extension.")
+            print("Continuous mode needs active camera extension 4 or 5.")
     elif scene=="four-frame video trial":
         print("Sensor window:",camera.get("front_field","unknown"))
         if active=="1":
             print("The original extension cannot request frame groups.")
-        elif active in ("3","4"):
+        elif active in ("3","4","5"):
             print("Frame groups available. Target: 8 fps. Check the viewer title for actual rate.")
     elif scene=="warmup, fourth complete frame":
-        if active in ("3","4"):
+        if active in ("3","4","5"):
             print("Single-frame mode. Target: 2 fps. Check the viewer title for actual rate.")
         else:
             print("Warmup active. Confirm a visible picture in Orchard Camera before promotion.")

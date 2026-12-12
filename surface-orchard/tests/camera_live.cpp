@@ -91,6 +91,43 @@ static bool expect(Nub *n,uint16_t reg,unsigned size,unsigned v) {
     assert(n->busy && (size==1 || size==2));
     return ++n->step!=n->failAt && n->values[reg]==v;
 }
+#ifdef ORCHARD_REAR_LIVE
+#include "RearIdentity.hpp"
+static Nub back;
+static Nub *copyRear() { assert(!back.retained); back.retained=true; return &back; }
+static bool rearMatches(Nub *n) { return n==&back && back.busy; }
+struct CalibrationSensor {
+    using Pin=orchard::rear::Pin;
+    Nub *nub=nullptr;
+    Pads pads;
+    uint64_t deadline=0;
+    unsigned corrupt=0,checks=0,darkAt=0;
+    bool idle(Pin pin) const { return pads.idle(Pads::Pin(pin)); }
+    bool set(Pin pin,bool high) { return pads.put(Pads::Pin(pin),high); }
+    bool lit() {
+        return pads.pins[Pads::led] && oc_now_us()<deadline && ++checks!=darkAt;
+    }
+    void wait(unsigned ms) { IOSleep(ms); }
+    bool readID(uint8_t (&id)[3]) {
+        assert(rearMatches(nub) && pads.pins[Pads::led] && pads.pins[Pads::rst]);
+        id[0]=0; id[1]=0x88; id[2]=0x65;
+        return ++nub->step!=nub->failAt;
+    }
+    bool readByte(uint16_t addr,uint8_t &v) {
+        assert(rearMatches(nub) && pads.pins[Pads::led]);
+        v=nub->values[addr] ^ (corrupt==addr);
+        return ++nub->step!=nub->failAt;
+    }
+    bool writeByte(uint16_t addr,uint8_t v) {
+        assert(rearMatches(nub) && (addr==0x0100 || pads.pins[Pads::led]));
+        assert(addr!=0x0100 || !v);
+        if (addr==0x0103) memset(nub->values,0,sizeof(nub->values));
+        // Even on a lost acknowledgement the sensor may have accepted the write.
+        nub->values[addr]=v;
+        return ++nub->step!=nub->failAt;
+    }
+};
+#endif
 #include "../camera/kext/FrontLive.hpp"
 
 struct Trial {
@@ -99,6 +136,9 @@ struct Trial {
     IODMACommand dma;
     LiveDevice live;
     const char *start(orchard::Field mode,unsigned failAt=0) {
+#ifdef ORCHARD_REAR_LIVE
+        live.rearMode=false;
+#endif
         assert(live_released() && !sensor.busy && !sensor.retained);
         memset(live_regs(),0,65536);
         sensor.step=0; sensor.failAt=failAt;
@@ -126,6 +166,32 @@ struct Trial {
         assert(!sensor.retained && !sensor.busy && live_released() && !live.dev.master);
         assert(live.light()!=ok && !live.ring.running && !live.pci && !live.map);
     }
+#ifdef ORCHARD_REAR_LIVE
+    const char *rearStart(unsigned fault=0,unsigned dark=0) {
+        assert(live_released() && !back.retained && !back.busy && !sensor.retained && !sensor.busy);
+        live.rearMode=true;
+        memset(live_regs(),0,65536);
+        live.rear.checks=0; live.rear.darkAt=dark;
+        back.step=0; back.failAt=fault;
+        dma.synced=dma.failAt=0;
+        auto result=live.begin(&service,&pci,orchard::Field::full);
+        if (result) return result;
+        auto &c=live.ring;
+        assert(live.rear.nub==&back && !live.light() && back.busy && c.running && c.dev->master);
+        assert(c.port==0 && c.lanes==4 && c.link_freq==360000000 && c.nbuf==8);
+        assert(c.width==800 && c.height==600 && c.frame_bytes==614400 && !c.segmented);
+        for (auto &mem:c.buf) mem.command=&dma;
+        assert(back.values[0x0100]==1 && !back.values[0x5e00] && !sensor.busy);
+        assert(back.values[0x380e]==9 && back.values[0x380f]==0x60 && back.values[0x3501]==0x48);
+        return nullptr;
+    }
+    void rearEnd(bool ok=true) {
+        assert(live.end(&service)==ok);
+        assert(!pci.busy && !pci.bar.active && pci.power==3 && !pci.command);
+        assert(!back.retained && !back.busy && !live.rear.nub && live_released() && !live.dev.master);
+        assert(live.rear.pads.pins[Pads::led]!=ok && !live.ring.running && !live.pci && !live.map);
+    }
+#endif
 };
 
 static OCFrontPacket packet;
@@ -159,6 +225,60 @@ static unsigned stream(Trial &t,orchard::Field mode,unsigned w,unsigned h) {
     return steps;
 }
 
+#ifdef ORCHARD_REAR_LIVE
+static void rearStream(Trial &t) {
+    static OCRearPacket rear;
+    assert(!t.rearStart());
+    const unsigned steps=back.step,checks=t.live.rear.checks;
+    assert(steps>300 && checks>575);
+    assert(!strcmp(t.live.next(packet,1),"wrong camera connection"));
+    for (unsigned i=0;i<3;++i) t.complete(i,true);
+    uint64_t stamp=0;
+    for (unsigned i=1;i<=48;++i) {
+        t.complete(i==1 ? 3 : 0);
+        assert(!t.live.next(rear,i) && t.dma.synced==i);
+        assert(oc_rear_valid(&rear,sizeof(rear),oc_now_us()*1000,i-1,stamp));
+        assert(rear.raw[0]==255 && rear.raw[OCRearBytes-1]==255);
+        stamp=rear.header.hostNS;
+    }
+    t.rearEnd();
+    assert(!back.values[0x0100]);
+    stream(t,orchard::Field::full,2560,1920);
+    assert(!strcmp(t.live.next(rear,49),"rear sensor unavailable"));
+    for (unsigned i=1;i<=steps;++i) {
+        assert(t.rearStart(i) && back.step>=i);
+        t.rearEnd();
+    }
+    for (unsigned i=1;i<=checks;++i) {
+        assert(t.rearStart(0,i));
+        t.rearEnd();
+    }
+    const unsigned regs[]={0x5e00,0x380e,0x380f,0x3500,0x3501,0x3502,0x3508,0x3509};
+    for (auto reg:regs) {
+        t.live.rear.corrupt=reg;
+        assert(t.rearStart());
+        t.rearEnd();
+    }
+    t.live.rear.corrupt=0;
+    for (unsigned i=0;i<6;++i) {
+        assert(!t.rearStart());
+        for (unsigned j=0;j<4;++j) t.complete(j,i==0);
+        if (i==1) t.dma.failAt=1;
+        if (i==2) t.live.rear.darkAt=t.live.rear.checks+1;
+        if (i==3) t.live.rear.darkAt=t.live.rear.checks+3;
+        if (i==4) t.live.ring.lanes=2;
+        if (i==5) t.live.ring.buf[3].bytes--;
+        assert(t.live.next(rear,1));
+        t.rearEnd();
+    }
+    assert(!t.rearStart());
+    t.live.rear.pads.badReset=true;
+    t.rearEnd(false);
+    printf("Rear simulation: 48 frames, full front switch, %u bus faults, %u light faults, "
+           "readback, geometry, sync and shutdown checks passed.\n",steps,checks);
+}
+#endif
+
 int main() {
     using orchard::Field;
     Trial t;
@@ -190,6 +310,10 @@ int main() {
     assert(!t.start(Field::wide));
     t.live.pads.badReset=true;
     t.finish(false);
+#ifdef ORCHARD_REAR_LIVE
+    Trial dual;
+    rearStream(dual);
+#endif
     printf("Simulated live capture: three unbinned modes, %u setup faults, four sync faults, "
            "empty/oversized frames, indicator loss and unconfirmed shutdown passed.\n",steps);
 }

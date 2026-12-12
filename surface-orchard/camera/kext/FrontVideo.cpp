@@ -83,7 +83,7 @@ class OrchardFrontVideo : public IOService {
     IOLock *lock=nullptr;
     bool offline=false;
     uint64_t sequence=0;
-#ifdef ORCHARD_REAR_ID
+#if defined(ORCHARD_REAR_ID) && !defined(ORCHARD_REAR_LIVE)
     bool rearBlocked=false;
 #endif
 #ifdef ORCHARD_REAR_BARS
@@ -94,7 +94,7 @@ class OrchardFrontVideo : public IOService {
 #endif
 #ifdef ORCHARD_VIDEO_LIVE
     LiveDevice live;
-#ifdef ORCHARD_NATIVE_FIELD
+#if defined(ORCHARD_NATIVE_FIELD) && !defined(ORCHARD_REAR_LIVE)
     orchard::Field field=orchard::Field::wide;
 #else
     orchard::Field field=orchard::Field::full;
@@ -106,10 +106,17 @@ class OrchardFrontVideo : public IOService {
     uint64_t expires=0;
     bool sleeping=false,attached=false;
 
+    const char *captureKey() const {
+#ifdef ORCHARD_REAR_LIVE
+        if (live.rearMode) return "RearCaptureStatus";
+#endif
+        return "FrontCaptureStatus";
+    }
+
     void finish(const char *status) {
         if (!live.end(this)) { offline=true; status="stream shutdown unconfirmed"; }
         expires=0;
-        setProperty("FrontCaptureStatus",status);
+        setProperty(captureKey(),status);
     }
     static void expire(OSObject *owner,IOTimerEventSource *timer) {
         auto s=static_cast<OrchardFrontVideo *>(owner);
@@ -145,7 +152,14 @@ class OrchardFrontVideo : public IOService {
 #endif
 public:
 #ifdef ORCHARD_VIDEO_LIVE
+#ifdef ORCHARD_REAR_LIVE
+    template<class Packet>
+    IOReturn readLive(IOUserClient *client,Packet &packet) {
+        constexpr bool rear=__is_same(Packet,OCRearPacket);
+        static_assert(rear || __is_same(Packet,OCFrontPacket), "unexpected scene packet");
+#else
     IOReturn readLive(IOUserClient *client,OCFrontPacket &packet) {
+#endif
         if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
         IOReturn rc=kIOReturnNotReady;
         if (!offline && !sleeping && !isInactive() && isOpen(client) && sequence<UINT64_MAX &&
@@ -153,6 +167,9 @@ public:
             const char *error=nullptr;
             if (!streamOwner) {
                 streamOwner=client;
+#ifdef ORCHARD_REAR_LIVE
+                live.rearMode=rear;
+#endif
                 error=live.begin(this,OSDynamicCast(IOPCIDevice,getProvider()),field);
             } else if (oc_now_us()>=expires) error="stream idle timeout";
             if (!error) error=live.next(packet,sequence+1);
@@ -160,7 +177,7 @@ public:
                 error="watchdog unavailable";
             if (error) finish(error);
             else {
-                if (!expires) setProperty("FrontCaptureStatus","streaming");
+                if (!expires) setProperty(captureKey(),"streaming");
                 expires=oc_now_us()+300000;
                 ++sequence;
                 rc=kIOReturnSuccess;
@@ -190,7 +207,7 @@ public:
 #ifdef ORCHARD_VIDEO_BURST
         if (!setProperty("FrontBurstCount",OCFrontCount,32) || !setProperty("FrontField","standard")) return false;
 #endif
-#ifdef ORCHARD_REAR_ID
+#if defined(ORCHARD_REAR_ID) && !defined(ORCHARD_REAR_LIVE)
         if (!setProperty("RearIDStatus","idle")) return false;
 #endif
 #ifdef ORCHARD_REAR_BARS
@@ -204,7 +221,12 @@ public:
             !setProperty("FrontCaptureStatus","idle")) return false;
 #endif
 #ifdef ORCHARD_VIDEO_LIVE
-#ifdef ORCHARD_NATIVE_FIELD
+#ifdef ORCHARD_REAR_LIVE
+        if (!setProperty("RearSceneABI",OC_REAR_VERSION,32) ||
+            !setProperty("RearContinuousRate",OCRearRate,32) || !setProperty("RearCaptureStatus","idle") ||
+            !setProperty("FrontContinuousRate",OCFrontLiveRate,32) ||
+            !setProperty("FrontNativeField",kOSBooleanTrue) || !setProperty("FrontField","full"))
+#elif defined(ORCHARD_NATIVE_FIELD)
         if (!setProperty("FrontContinuousRate",OCFrontLiveRate,32) ||
             !setProperty("FrontNativeField",kOSBooleanTrue) || !setProperty("FrontField","wide"))
 #else
@@ -307,6 +329,10 @@ public:
             IOLockUnlock(lock); return rc;
         }
 #endif
+#ifdef ORCHARD_REAR_LIVE
+        // No diagnostic sensor operations in the scene build.
+        return kIOReturnUnsupported;
+#else
         if (!d || d->getCount()!=1 || d->getObject("ReadRearID")!=kOSBooleanTrue) return kIOReturnBadArgument;
         if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
         IOReturn rc=kIOReturnNotReady;
@@ -324,6 +350,7 @@ public:
         }
         IOLockUnlock(lock);
         return rc;
+#endif
     }
 #else
     IOReturn setProperties(OSObject *) override { return kIOReturnUnsupported; }
@@ -349,9 +376,18 @@ OSDefineMetaClassAndStructors(OrchardFrontVideo,IOService)
 class OrchardFrontVideoClient : public IOUserClient {
     OSDeclareDefaultStructors(OrchardFrontVideoClient)
     task_t owner=nullptr;
+#ifdef ORCHARD_REAR_LIVE
+    bool rear=false;
+#endif
 public:
     bool initWithTask(task_t task,void *token,UInt32 type,OSDictionary *props) override {
+#ifdef ORCHARD_REAR_LIVE
+        if (type!=0 && type!=OCRearConnection) return false;
+        rear=type==OCRearConnection;
+        if (!signedCamera(task) || !IOUserClient::initWithTask(task,token,type)) return false;
+#else
         if (type || !signedCamera(task) || !IOUserClient::initWithTask(task,token,type)) return false;
+#endif
         task_reference(task); owner=task;
         return setProperty(kIOUserClientEntitlementsKey,"com.apple.security.app-sandbox") &&
                setProperty(kIOUserClientDefaultLockingKey,kOSBooleanTrue) &&
@@ -363,7 +399,12 @@ public:
     IOReturn externalMethod(uint32_t selector,IOExternalMethodArguments *a,
                             IOExternalMethodDispatch *,OSObject *,void *) override {
         if (!signedCamera(owner)) return kIOReturnNotPrivileged;
-#ifdef ORCHARD_VIDEO_BURST
+#ifdef ORCHARD_REAR_LIVE
+        // The two live selectors cannot be exchanged, even on a shared task.
+        if (selector!=(rear ? uint32_t(OCRearReadLive) : uint32_t(OCFrontReadLive)))
+            return kIOReturnBadArgument;
+        const uint32_t bytes=rear ? sizeof(OCRearPacket) : sizeof(OCFrontPacket);
+#elif defined(ORCHARD_VIDEO_BURST)
         const bool burst=selector==OCFrontReadBurst;
 #ifdef ORCHARD_VIDEO_LIVE
         if (selector!=OCFrontReadScene && !burst && selector!=OCFrontReadLive) return kIOReturnBadArgument;
@@ -390,7 +431,10 @@ public:
         if (!packet) return kIOReturnNoMemory;
         IOReturn rc=output->prepare(kIODirectionIn);
         if (rc==kIOReturnSuccess) {
-#ifdef ORCHARD_VIDEO_BURST
+#ifdef ORCHARD_REAR_LIVE
+            rc=rear ? camera->readLive(this,*reinterpret_cast<OCRearPacket *>(packet)) :
+                      camera->readLive(this,*packet);
+#elif defined(ORCHARD_VIDEO_BURST)
 #ifdef ORCHARD_VIDEO_LIVE
             if (selector==OCFrontReadLive) rc=camera->readLive(this,*packet);
             else

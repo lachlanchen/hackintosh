@@ -93,7 +93,7 @@ def runtime(data, host, active):
             and camera.get("front_field") == "standard"
             and camera.get("driver_status") in ("idle", "streaming", "stream stopped",
                                                  "stream stopped for power transition"),
-        "Viewer and active extension build 4": host == active == "4",
+        "Matching viewer and active extension (4 or 5)": host == active and active in ("4", "5"),
         "Normal Marvell driver attached": data.get("marvell_build") == "normal-count-only"
             and data.get("marvell_controller_attached") is True,
         "Marvell firmware bands and network port published": data.get("marvell_interface_published") is True,

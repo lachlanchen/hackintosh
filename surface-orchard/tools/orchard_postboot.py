@@ -18,6 +18,8 @@ SCAN_UUID = "858EAD68-CA1F-37AD-880B-770E1636FDD7"
 NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
 VIEWER = Path("/Applications/Orchard Camera.app")
 SCENE_ATTACHED = "attached; capture not tested"
+DUAL_VIDEO = "front and rear video trial"
+DUAL_UUID = "7D4645E7-A8F8-3ED7-A649-345469FB6241"
 sys.path.insert(0, str(ROOT / "gpu"))
 
 
@@ -139,6 +141,19 @@ def scene_build(nodes, loaded):
     ids = re.findall(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\([^)]*\)\s+([\da-fA-F-]{36})\b", loaded)
     if len(ids) == 1:
         uuid = ids[0].upper()
+        # Do not classify a partial scene interface as a known calibration build.
+        if uuid == DUAL_UUID or any(k in driver for k in ("RearSceneABI", "RearContinuousRate", "RearCaptureStatus")):
+            numbers = {"RearSceneABI":1, "RearContinuousRate":24, "FrontContinuousRate":24,
+                       "FrontSceneWarmup":3, "FrontBurstCount":4}
+            if (uuid == DUAL_UUID and all(type(driver.get(k)) is int and driver[k] == n for k,n in numbers.items())
+                    and driver.get("FrontPackedField") is True and driver.get("FrontNativeField") is True
+                    and "RearPatternStatus" not in driver and "RearIDStatus" not in driver
+                    and driver.get("FrontField") in ("full", "wide", "standard")
+                    and all(isinstance(driver.get(k),str) and 0 < len(driver[k]) <= 96
+                            for k in ("FrontCaptureStatus", "RearCaptureStatus"))):
+                return {"scene_build":DUAL_VIDEO, "driver_status":driver["FrontCaptureStatus"],
+                        "rear_capture":driver["RearCaptureStatus"], "front_field":driver["FrontField"]}
+            return {"scene_build":"unknown or inconsistent"}
         if uuid == "73AB5213-A3DB-3931-8F28-66DDE59188FB" and "FrontSceneWarmup" not in driver:
             return {"scene_build":"original, first complete frame"}
         def status(key):

@@ -9,20 +9,6 @@
 namespace {
 using orchard::rear::Bars;
 
-struct CalibrationSensor : RearSensor {
-    uint64_t deadline;
-    bool lit() const {
-        return oc_now_us()<deadline && !nub->isInactive() && RearSensor::lit();
-    }
-    bool writeByte(uint16_t addr,uint8_t val) const {
-        return !nub->isInactive() && writeReg(nub,addr,1,val);
-    }
-    bool readByte(uint16_t addr,uint8_t &val) const {
-        UInt8 reg[]={UInt8(addr>>8),UInt8(addr)};
-        return !nub->isInactive() && nub->writeReadI2C(reg,2,&val,1)==kIOReturnSuccess;
-    }
-};
-
 struct PatternReceiver {
     oc_dev &dev;
     oc_cio2 &ring;

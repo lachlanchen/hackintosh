@@ -1,0 +1,61 @@
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+import plistlib
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
+import update_camera_app as update
+
+
+class CameraUpdateTests(unittest.TestCase):
+    def test_matched_pair_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            host = Path(d)/"viewer.app"
+            ext = host/update.EXT.relative_to(update.VIEWER)
+            (ext/"Contents").mkdir(parents=True)
+            for x,y in (("4","4"), ("5","5"), ("5","4"), (5,5), ("3","3"), ("6","6")):
+                for path,value in ((host,x), (ext,y)):
+                    (path/"Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleVersion":value}))
+                if x == y and x in ("4","5"):
+                    self.assertEqual(update.release_build(ext),x)
+                else:
+                    with self.assertRaises(ValueError):
+                        update.release_build(ext)
+
+    def test_busy_refused(self):
+        for code,clients in ((0,[]), (1,[{}]), (2,[])):
+            with patch.object(update.subprocess,"run") as probe, patch.object(update,"registry",return_value=clients):
+                probe.return_value.returncode = code
+                with self.assertRaises(ValueError):
+                    update.idle()
+
+    @unittest.skipUnless(sys.platform=="darwin", "uses macOS ditto and atomic directory exchange")
+    def test_broken_final_readback_rolls_back_real_swap(self):
+        if not update.os.getuid():
+            self.skipTest("the installer refuses root")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            (root/"private").mkdir(mode=0o700)
+            source = root/"candidate"/update.VIEWER.name
+            old = root/"installed"/update.VIEWER.name
+            for path,version in ((old,"4"), (source,"5")):
+                path.mkdir(parents=True)
+                (path/"build").write_text(version)
+            def check(path,team,version):
+                self.assertEqual((path/"build").read_text(),version)
+                if path == old and version == "5":
+                    raise ValueError("simulated verification failure")
+                return update.inventory(path)
+            with patch.object(update,"ROOT",root), patch.object(update,"VIEWER",old), \
+                 patch.object(update,"verify_stream_release"), patch.object(update,"idle"), \
+                 patch.object(update.subprocess,"check_output",return_value="24G720"), \
+                 patch.object(update,"check",side_effect=check), redirect_stdout(StringIO()):
+                with self.assertRaisesRegex(ValueError,"simulated verification failure"):
+                    update.install(source,True)
+            self.assertEqual((old/"build").read_text(),"4")
+            self.assertEqual((source/"build").read_text(),"5")
+            self.assertEqual(len(list((root/"private").glob("*/OrchardCamera4.zip"))),1)
