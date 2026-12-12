@@ -595,6 +595,44 @@ mapping or all instruction semantics. The test does not generate an
 authenticated context on the GTX, upload data, schedule the FIFO or
 measure computation. The memory-only driver remained byte-identical.
 
+### GP106 work distribution
+
+The [routing serializer](../gpu/gp106/GrDistribution.cpp) now gates both
+composition and readback of the training workspace. The hardware owner
+must provide consecutive, identical, complete topology records from the
+expected device generation and the recorded GP106 revision. There is no
+register reader or writer in this module. Two identical arrays do **not**
+authenticate their source, or prove the engine is quiescent.
+
+The [GP104-family selector](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gp104.c#L28-L55)
+uses [cluster and partition counts](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c#L2008-L2032).
+Keep the physical partition masks for the distribution skip table, even
+when logical processing-unit IDs are contiguous. The [inverse table](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/ctxgp100.c#L106-L124)
+has a six-cluster stride for local ID four, not a stride based on the
+number of clusters seen. The [tile selector](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gm200.c#L137-L181)
+also has three special cases. Reject layouts with a negative running
+accumulator or a rotation that cannot assign exactly the observed count
+to each cluster. No silent redistribution. This is deliberately a subset
+of synthetic GP104-family inputs, not a claim about physical GP106 fuses.
+
+```sh
+bash scripts/build_gp106.sh memory
+python3 tools/check_gp106_distribution.py "$LINUX_6_12/drivers/gpu/drm/nouveau"
+python3 tools/check_gp106_context.py "$LINUX_6_12/drivers/gpu/drm/nouveau"
+```
+
+The [comparison fixture](../tests/gp106_distribution_reference.c) runs
+the pinned Linux v6.12 functions with in-memory inputs and outputs only.
+All 19,530 count combinations were checked. The 2,302 accepted layouts
+matched every output field. For 17,228 others the reference tile histogram
+or length did not agree with the input counts. All 1,023 nonempty
+single-cluster physical mask assignments matched. Another 10,994 damaged
+or stale records failed. The workspace fixture now rejects 2,741 fault
+cases. The new x86_64 object compiled under a 2 KiB frame warning limit
+and is not linked into the mapper trial. Neither a physical topology nor
+an authenticated context has been obtained. No change to the display,
+firmware, PCI configuration, EFI or CUDA runtime.
+
 ### GP106 graphics initialization tables
 
 The native [GR table decoder](../gpu/gp106/GrTable.hpp) reads the four

@@ -93,7 +93,7 @@ def check(nouveau):
                         launch.ROOT/"tests/gp106_gr_reference.c", "-o", obj], check=True, timeout=30)
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE",
                         launch.ROOT/"tests/gp106_context.cpp", launch.ROOT/"tests/gp106_workspace.cpp",
-                        *(launch.ROOT/"gpu/gp106"/f for f in ("GrContext.cpp", "GrWorkspace.cpp",
+                        *(launch.ROOT/"gpu/gp106"/f for f in ("GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
                                                             "ChannelImage.cpp", "ChannelTrace.cpp")),
                         obj, "-o", exe], check=True, timeout=45)
         subprocess.run([exe], check=True, timeout=45)

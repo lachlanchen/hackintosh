@@ -19,7 +19,10 @@ bool validate(const Input &in, const channel::Image &base, const Overlay &overla
               const uint8_t *memory, size_t capacity, Workspace &w) {
     const auto &s = in.slots;
     const auto r = in.reservation;
-    if (!workspace(in.topology, in.golden.discoveredBytes, w) ||
+    const auto *route=in.routing;
+    if (!route || in.generation!=route->image.generation ||
+        !consistent(route->first,route->second,route->image) ||
+        !workspace(route->image.topology, in.golden.discoveredBytes, w) ||
         !in.golden.data || in.golden.bytes != in.golden.discoveredBytes ||
         !channel::validSlots(s) || !memory || capacity < w.bytes || !r.offset ||
         (r.offset & (page-1)) || r.bytes != w.bytes || r.offset >= s.vramBytes ||
@@ -27,9 +30,9 @@ bool validate(const Input &in, const channel::Image &base, const Overlay &overla
         !distinct(r.offset,r.bytes,s.userdPoolVram,s.capacity*channel::userdBytes)) return false;
     const uintptr_t addr[] = {reinterpret_cast<uintptr_t>(&in), reinterpret_cast<uintptr_t>(&base),
                               reinterpret_cast<uintptr_t>(&overlay), reinterpret_cast<uintptr_t>(memory),
-                              reinterpret_cast<uintptr_t>(in.golden.data)};
-    const size_t sizes[] = {sizeof(in), sizeof(base), sizeof(overlay), w.bytes, in.golden.bytes};
-    for (unsigned i=0; i<5; ++i)
+                              reinterpret_cast<uintptr_t>(in.golden.data), reinterpret_cast<uintptr_t>(route)};
+    const size_t sizes[] = {sizeof(in), sizeof(base), sizeof(overlay), w.bytes, in.golden.bytes, sizeof(*route)};
+    for (unsigned i=0; i<sizeof(addr)/sizeof(*addr); ++i)
         for (unsigned j=0; j<i; ++j)
             if (!distinct(addr[i],sizes[i],addr[j],sizes[j])) return false;
     return true;
@@ -60,8 +63,9 @@ bool compose(const Input &in, channel::Image &base, Overlay &out, uint8_t *memor
         !channel::build(in.slots,in.maps,in.tag,base)) return false;
     for (size_t i=0; i<w.bytes; ++i) memory[i]=0;
     auto &patch=*reinterpret_cast<PatchPage *>(memory+offset(w,w.buffers.patch.va));
-    if (!encode(in.topology,w.buffers,patch) ||
-        !specialize(in.topology,w.buffers,patch,in.golden,memory+offset(w,w.context.va),w.context.extent))
+    const auto &topology=in.routing->image.topology;
+    if (!encode(topology,w.buffers,patch) ||
+        !specialize(topology,w.buffers,patch,in.golden,memory+offset(w,w.context.va),w.context.extent))
         return false;
     for (unsigned i=0; i<page; ++i) {
         out.instance[i]=base.instance[i];
@@ -87,7 +91,7 @@ uint64_t read(const uint8_t *data) {
 
 bool verifyTemplate(const Input &in,const Workspace &w,const uint8_t *image) {
     Requirements req;
-    if (!requirements(in.topology,req)) return false;
+    if (!requirements(in.routing->image.topology,req)) return false;
     bool nonzero=false, nonFF=false;
     for (unsigned i=0; i<in.golden.bytes; i+=4) {
         uint8_t value[4];
@@ -146,6 +150,7 @@ bool inspect(const Input &in, const channel::Image &base, const Overlay &out,
     const size_t start=offset(w,w.buffers.patch.va);
     for (size_t i=w.tables*page; i<start; ++i) if (memory[i]) return false;
     const auto &patch=*reinterpret_cast<const PatchPage *>(memory+start);
-    return verify(in.topology,w.buffers,patch) && verifyTemplate(in,w,memory+offset(w,w.context.va));
+    return verify(in.routing->image.topology,w.buffers,patch) &&
+           verifyTemplate(in,w,memory+offset(w,w.context.va));
 }
 }

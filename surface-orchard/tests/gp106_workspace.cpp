@@ -20,7 +20,18 @@ static void test(Topology t, size_t n, unsigned tables, uint64_t placement, bool
     Workspace w{};
     assert(workspace(t,n,w) && w.tables==tables);
     std::vector<uint8_t> data(n,0x76), memory(w.bytes+page,0xa5);
-    Input input{t,{6ULL<<30,0x100000,0x400000,4096,47,7,1},{},2048,
+    Routing route{};
+    auto &a=route.first;
+    a={15,4,0x136000a1,1,{{0x409604,t.gpcs}}};
+    for (unsigned g=0;g<t.gpcs;++g) {
+        unsigned start=0x500000+0x8000*g;
+        a.fields[a.count++]={start+0x2608,t.count[g]};
+        for (unsigned p=0;p<ppcs;++p) a.fields[a.count++]={start+0xc30+4*p,t.mask[g][p]};
+    }
+    route.second=a;
+    ++route.second.ordinal;
+    assert(distribution(a,route.second,route.image));
+    Input input{&route,15,{6ULL<<30,0x100000,0x400000,4096,47,7,1},{},2048,
                 {placement,w.bytes},{data.data(),n,n}};
     for (unsigned i=0; i<vm::pages; i++) input.maps.training[i]=0x400000000ULL+i*page*13;
     input.maps.fifoIOVA=0x4f0000000ULL;
@@ -95,6 +106,21 @@ static void test(Topology t, size_t n, unsigned tables, uint64_t placement, bool
     v=input; v.golden.data=memory.data()+page; invalid(v);
     v=input; v.golden.data=nullptr; invalid(v);
     v=input; v.slots.capacity=0; invalid(v);
+    v=input; v.routing=nullptr; invalid(v);
+    v=input; ++v.generation; invalid(v);
+    Routing changed=route;
+    v=input; v.routing=&changed;
+    ++changed.first.ordinal;
+    invalid(v);
+    changed=route;
+    changed.image.topology.mask[0][0]^=2;
+    invalid(v);
+    changed=route;
+    changed.image.fields[2].value^=1;
+    invalid(v);
+    assert(!inspect(v,base,overlay,memory.data(),memory.size()));
+    assert(!compose(input,base,overlay,reinterpret_cast<uint8_t *>(&route),w.bytes));
+    assert(valid());
     assert(!compose(input,base,overlay,memory.data(),w.bytes-1));
     assert(!compose(input,base,overlay,base.training,memory.size()));
     assert(!inspect(input,base,overlay,memory.data(),w.bytes-1));

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "GrContext.hpp"
+#include "GrDistribution.hpp"
 
 namespace orchard::pascal::gr {
 // One explicitly reserved framebuffer extent, never a CPU or GPU VA.
@@ -11,8 +11,14 @@ struct Workspace {
     unsigned tables;
     size_t bytes;
 };
+// Keep this evidence frozen and outside the buffers used for construction.
+struct Routing {
+    Sample first, second;
+    Distribution image;
+};
 struct Input {
-    Topology topology;
+    const Routing *routing;
+    uint64_t generation;
     channel::Slots slots;
     channel::Mappings maps;
     uint32_t tag;

@@ -41,14 +41,22 @@ case ${1:-identity} in
         -Ibuild/pascal-launch -c gpu/gp106/ChannelTrace.cpp -o "$out/ChannelTrace.o"
       xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -Ibuild/pascal-launch \
         -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
-        tests/gp106_context.cpp tests/gp106_workspace.cpp gpu/gp106/GrContext.cpp gpu/gp106/GrWorkspace.cpp \
+        tests/gp106_context.cpp tests/gp106_workspace.cpp gpu/gp106/GrContext.cpp \
+        gpu/gp106/GrDistribution.cpp gpu/gp106/GrWorkspace.cpp \
         gpu/gp106/ChannelImage.cpp gpu/gp106/ChannelTrace.cpp -o "$out/gr-context-test"
       "$out/gr-context-test"
+      xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -Ibuild/pascal-launch \
+        -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
+        tests/gp106_distribution.cpp gpu/gp106/GrContext.cpp gpu/gp106/GrDistribution.cpp \
+        -o "$out/distribution-test"
+      "$out/distribution-test"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Ibuild/pascal-launch -c gpu/gp106/GrContext.cpp -o "$out/GrContext.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Ibuild/pascal-launch -c gpu/gp106/GrWorkspace.cpp -o "$out/GrWorkspace.o"
-      file "$out/ChannelImage.o" "$out/ChannelTrace.o" "$out/GrContext.o" "$out/GrWorkspace.o"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/GrDistribution.cpp -o "$out/GrDistribution.o"
+      file "$out/ChannelImage.o" "$out/ChannelTrace.o" "$out/GrContext.o" "$out/GrWorkspace.o" "$out/GrDistribution.o"
     fi
     mkdir -p "$out/fixture"/{IOKit,libkern,mach}
     for header in IOKit/{IOTypes,IOBufferMemoryDescriptor,IODMACommand,IOLib}.h libkern/OSByteOrder.h mach/task.h; do
