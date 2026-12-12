@@ -77,7 +77,7 @@ def main():
     actions=p.add_mutually_exclusive_group()
     actions.add_argument("--test",action="store_true",help="run camera fixtures without loading a driver")
     actions.add_argument("--preview",action="store_true",help="open the signed viewer idle")
-    for flag in ("check-front","repair-front","rollback-front"):
+    for flag in ("check-front","repair-front","rollback-front","enable-stream","restore-warmup"):
         actions.add_argument("--"+flag, type=Path, nargs=3,metavar=("ESP","KINGSTON","INSTALLED_UBUNTU"))
     args=p.parse_args()
     if platform.system()!="Darwin" or platform.machine()!="x86_64":
@@ -85,7 +85,8 @@ def main():
     if args.test:
         script=Path(__file__).resolve().parents[1]/"scripts/build_camera.sh"
         return subprocess.run(["/bin/bash",script,"test"]).returncode
-    for paths,action in ((args.check_front,"check"),(args.repair_front,"install"),(args.rollback_front,"rollback")):
+    for paths,action in ((args.check_front,"check"),(args.repair_front,"install"),(args.rollback_front,"rollback"),
+                         (args.enable_stream,"stream"),(args.restore_warmup,"restore-warmup")):
         if paths:
             from normal_camera_warmup import run
             run(action,*(item.resolve(strict=True) for item in paths))

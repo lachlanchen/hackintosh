@@ -101,6 +101,12 @@ case $what in
     plutil -lint "$b/Info.plist" camera/cmio/Front.entitlements
     echo "Built unprovisioned development bundle. No activation or installation."
     ;;
+  normal-field)
+    xcrun clang -arch x86_64 -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible \
+      camera/tools/front_field.c -framework IOKit -framework CoreFoundation -o "$out/front-field-normal"
+    codesign -f -s - --identifier art.lazying.surface-orchard.front-field "$out/front-field-normal"
+    codesign --verify --strict "$out/front-field-normal"
+    ;;
   test)
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Icamera/include tests/camera_rear_id.cpp \
       -o "$out/test-rear-id"
@@ -162,5 +168,5 @@ case $what in
   kext|sensor-id|front-frame|front-video) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

@@ -26,6 +26,12 @@ reported descriptor faults. The subsequent [unbinned field trial](CAMERA.md#unbi
 is staged on USB, not tested on the sensor. The GTX was absent from PCI,
 and the Marvell service still appeared as Ethernet with no AWDL interface.
 
+**Normal startup update:** the [continuous camera executable](CAMERA.md#normal-continuous-startup)
+was subsequently installed on the internal ESP. The tested one-shot job
+selects the working crop only on the matching driver. The USB-only wider
+build is excluded. Five-second picker, radio and Intel display settings
+were unchanged. Readback passed; normal-boot verification remains pending.
+
 The Windows device installation history included PCI 10de:1c20. On this
 macOS camera boot the device was absent under the base bridge, so the CUDA
 probe did not submit GPU commands. The Marvell service appeared as Ethernet
@@ -69,6 +75,8 @@ the destructive restore was deliberately not run on the newly installed EFI.
 | Internal ESP: EFI/OC/Kexts/MarvellW8897Kext.kext and EFI/OC/config.plist | Verified normal-boot radio bundle and one Darwin-limited OpenCore entry |
 | /Library/Application Support/SurfaceOrchard/Radio | Root-owned admin client, pinned firmware, one-shot startup script |
 | /Library/LaunchDaemons/art.lazying.surface-orchard.radio.plist | Run the startup check once; already-registered core is left alone |
+| /Library/LaunchDaemons/art.lazying.surface-orchard.camera-field.plist | Set the approved front camera field once on the exact continuous build; no capture |
+| /Library/Application Support/SurfaceOrchard/Camera | Root-owned field selector and build check |
 | ~/Library/Application Support/SurfaceOrchard/{Touch,Menu} | User-mode touch processor and native menu utility |
 | ~/Library/LaunchAgents/art.lazying.surface-orchard.{touch,wifi-menu}.plist | Start those two user jobs at login, no crash loop |
 | Kingston: SB2/{undo.py,radio-before.plist,radio-rollback.json} | Guarded recovery command, original private plist, checksums |

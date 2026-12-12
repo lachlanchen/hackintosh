@@ -809,7 +809,81 @@ profile and exact replacement before swapping only the USB executable.
 Use `check` for readback, `live` for the first continuous trial (select
 `standard` before Preview), or `rear-id` to restore the known warmup trial.
 All actions require the verified Kingston and installed Ubuntu mount paths.
-The normal installer rejects both continuous binaries.
+The original warmup repair cannot promote either continuous build. The
+separate guarded operation below accepts only the tested first build.
+
+## Normal continuous startup
+
+**2026-12-12, macOS 24G720.** Normal boot now references the exact
+continuous executable tested on USB (`eeb3b0197556db9a...`), not the new
+unbinned experiment. Its initial binned full mode failed. A root-owned
+one-shot selector switches this particular build to `standard` before
+login. It does not power the sensor or open a video client. It skips a
+different system build, a missing or ambiguous driver, and any other UUID.
+It cannot override the new USB trial's `wide` setting.
+
+The previous warmup bundle and config were backed up privately and compared
+before installation. Two independent builds matched the working USB driver.
+The selector was tested by changing an idle driver from `full` to `standard`:
+one launch, exit 0, status still `stream stopped`. The installer changed
+only the camera executable. After a read-only remount the executable
+matched, all 1,042 recovery files passed, the normal rescue profile was
+intact and the OpenCore config hash was unchanged. No new validator findings.
+**These checks are not a normal-boot preview test.**
+
+On the next ordinary internal boot, check the camera in Orchard. Confirm
+`continuous video trial` (the driver's build name), `standard`, active
+extension 4, an actual moving picture near 24 fps, and clean Stop. Do not
+substitute the presence of the driver for a camera test.
+
+```sh
+python3 tools/surface_orchard.py
+launchctl print system/art.lazying.surface-orchard.camera-field
+```
+
+### Maintainer procedure
+
+This is a record of the existing qualified machine, not an installer for
+unrelated systems. First confirm a live preview on the exact USB driver
+in standard mode, then Stop. Keep the tested independent recovery media
+and original warmup build. For this build only:
+
+```sh
+export ORCHARD_CAMERA_SIGNED_EXTENSION="/Applications/Orchard Camera.app/Contents/Library/SystemExtensions/art.lazying.orchard-camera-viewer.front.systemextension"
+export ORCHARD_CAMERA_OUT=build/front-verified-live
+ORCHARD_SCENE_WARMUP=3 ORCHARD_REAR_ID=1 ORCHARD_VIDEO_BURST=1 \
+  ORCHARD_VIDEO_LIVE=1 ORCHARD_NATIVE_FIELD=0 bash scripts/build_camera.sh front-video
+bash scripts/build_camera.sh normal-field
+```
+
+The startup files must sit under root-owned, non-writable-by-others
+directories. Check that there is no existing job or destination before
+installing. Under `/Library/Application Support/SurfaceOrchard/Camera`
+install the verified `front-field-normal` as `front-field` (root:wheel
+0755) and `camera/start-standard.sh` as `start-standard.sh` (root:wheel
+0644). The script is invoked by `/bin/sh` from
+`camera/art.lazying.surface-orchard.camera-field.plist`. Install that file
+under `/Library/LaunchDaemons` (root:wheel 0644), bootstrap the single
+job in the system domain, verify its exit and recheck the field. Never
+run a system job directly from a checkout or USB.
+
+Use distinct, verified mounts as in [normal front repair](#normal-front-repair).
+The following operations never mount a partition, install a job, or restart:
+
+```sh
+# Recorded internal ESP read-only. Verify before, and again after a read-only remount.
+python3 tools/surface_orchard.py --check-front "$ESP" "$KINGSTON" "$INSTALLED_UBUNTU"
+# Only while the same verified ESP is writable, on AC, after a successful trial:
+python3 tools/surface_orchard.py --enable-stream "$ESP" "$KINGSTON" "$INSTALLED_UBUNTU"
+# Rollback only, under the same writable mount conditions:
+python3 tools/surface_orchard.py --restore-warmup "$ESP" "$KINGSTON" "$INSTALLED_UBUNTU"
+```
+
+After rollback, the field job ignores the warmup driver. It can also be
+booted out and removed independently after rollback. Removing just that job
+while using the first continuous driver would leave the failed binned mode
+selected on startup. For boot failure use the separate `configfile /normal.cfg`
+or the Ubuntu rollback procedure. Never replace another machine's EFI.
 
 ## Video trial
 

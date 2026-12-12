@@ -33,8 +33,10 @@ Orchard Camera build 4 delivered continuous 640 x 480 video at about
 24 fps using the centre crop on USB. Both wider binned modes failed.
 The [unbinned field trial](surface-orchard/docs/CAMERA.md#unbinned-field-trial)
 is staged on the Kingston and still needs testing with the physical camera.
-Normal boot still needs a test. The rear sensor responded, but rear and
-infrared video are not available yet.
+[Normal boot](surface-orchard/docs/CAMERA.md#normal-continuous-startup)
+now carries the tested 24 fps executable and selects standard framing.
+Readback passed, pending a normal restart. Rear and infrared video are
+not available yet.
 
 | Area | Verified state on 2026-08-01 |
 | --- | --- |

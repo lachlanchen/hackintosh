@@ -19,7 +19,9 @@ waiting for the fourth complete sensor frame after each power-up produced
 a visible scene. The owner confirmed it in Orchard Camera. Notarized
 [build 4 with the continuous USB driver](docs/CAMERA.md#continuous-front-trial)
 delivered **640 x 480 at 23.9 to 24.1 fps** after settling, in the standard
-centre crop. Normal boot still has the older 2 fps warmup driver.
+centre crop. [Normal startup](docs/CAMERA.md#normal-continuous-startup)
+now has that same executable and a one-time standard-field selector.
+Readback passed; a physical normal-boot preview is pending.
 
 **Only your face is visible?** The earlier driver read a small centre window,
 not the whole front sensor. Both binned wider modes failed before delivery.
@@ -42,8 +44,8 @@ python3 tools/surface_orchard.py --preview  # open the verified installed app id
 The repair is for the recorded installation, not an EFI installer. New machines
 need their own verified recovery media, wiring, signed camera extension and
 trial. Do not substitute someone else's boot files or disable camera privacy.
-The [video trial](docs/CAMERA.md#video-trial) preserves the standard view
-and adds an optional wider field. No complete EFI or OEM driver is distributed.
+The wider experiment remains USB-only. No complete EFI or OEM driver is
+distributed.
 
 ## Objective
 
@@ -94,7 +96,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed | Native peer transfer and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
-| [Internal cameras](docs/CAMERA.md) | Build 4 active; continuous front video at 24 fps on standard USB crop; front-only warmup driver read back for normal boot; rear ID 0x008865 | Normal restart verification, wider unbinned capture, rear and IR video |
+| [Internal cameras](docs/CAMERA.md) | Build 4 active; continuous front video at 24 fps on standard USB crop; identical driver read back for normal boot; rear ID 0x008865 | Normal restart verification, wider unbinned capture, rear and IR video |
 | NVIDIA/CUDA | The combined trial read GP106 silicon ID and restored PCI memory decode. Normal boot retains the GPU-off configuration. | GPU command completion, NVIDIA kernel execution and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA

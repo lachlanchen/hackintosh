@@ -2,12 +2,16 @@
 
 **Surface Book 2, separate from the Dell below (2026-12-12):**
 [Surface Orchard front camera repair](../surface-orchard/docs/CAMERA.md#normal-front-repair)
-produced a live picture on USB. The internal front-only driver was installed
-and read back, pending a normal boot. The rear sensor returned its ID only.
+produced a live picture on USB. The rear sensor returned its ID only.
 The [continuous capture trial](../surface-orchard/docs/CAMERA.md#continuous-front-trial)
 delivered 278 frames in a short preview and settled near 24 fps with standard
 framing. Both wider binned modes failed. The [next USB trial](../surface-orchard/docs/CAMERA.md#unbinned-field-trial)
 uses larger unbinned windows. It passed readback, not a physical capture test.
+The [normal startup update](../surface-orchard/docs/CAMERA.md#normal-continuous-startup)
+installed the first continuous executable together with a root-owned,
+one-shot standard field selector. The helper ran once and exited cleanly.
+Readback confirmed the exact tested executable and unchanged five-second
+picker configuration. A normal-boot preview check remains pending.
 
 Status date: 2026-09-09 (KVM recovery update; physical-host facts retain their
 previous verification dates)
