@@ -43,6 +43,23 @@ UFSD_EXTFS4 and the expected size before running
 `mdutil -s "$CONFIRMED_INTERNAL_UBUNTU_MOUNT"`. Never use the all-volumes
 switch. See [Apple's Spotlight disk settings](https://support.apple.com/guide/mac-help/mchl1bb43b84/mac).
 
+## Independent sync activity
+
+After the PDF work drained, `fileproviderd` still used more than one logical
+core. Two short, in-memory filesystem samples contained 381 and 351 distinct
+paths, with just four in common. In a separate sample, 455 of 459 paths
+were under development `node_modules` inside synced Documents. These counts
+are consistent with traversal of a large dependency tree, not proof of a
+loop, an upload, or the cause of the 402 MHz clock drop. The corresponding
+four-second thermal check showed 79-81 C with no THERMAL or PROCHOT flag.
+No filenames, file contents or cloud database were saved.
+
+Keep future high-churn checkouts and build products outside synced folders
+(the driver checkout already uses `~/Local/Projects`). Moving or deleting
+existing files under [iCloud Desktop and Documents](https://support.apple.com/en-euro/109344)
+can affect other devices. No sync process was restarted, no project was
+moved and no cloud setting was changed.
+
 ## Read-only check
 
 During a stall, run from the checkout as the logged-in user:
