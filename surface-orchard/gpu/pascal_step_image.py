@@ -5,6 +5,7 @@ import struct
 
 CUBIN_HASH = "74d28ea9eb0ed125f4d51ded2ada7b880df199a4394f72564a06dcb95494d2d5"
 TARGETS = tuple((i-15)/8 for i in range(32))
+ACTION_HASH = "f2ddd5db887b37b008c87a626c13ae9d5079cfa8feafd192603f0eab2c4def89"
 
 
 def step_results():
@@ -21,12 +22,41 @@ def step_results():
 
 
 @dataclass(frozen=True)
+class DriverNotes:
+    api: int
+    exit_offset: int
+    workarounds: tuple
+    relocation_actions: bytes
+
+
+def driver_notes(global_attrs, attrs, symbol, text, actions):
+    """Check the nvdisasm 12.4.127 metadata for our one kernel, not a linker."""
+    # Both minimum-stack records are present. Do not hide conflicts in a dict.
+    expected = [(0x2f, 7), (0x12, 0), (0x11, 0), (0x12, 0)]
+    if global_attrs != [(key, struct.pack("<II", symbol, value)) for key, value in expected]:
+        raise ValueError("Unexpected register count, stack or frame size")
+    if [key for key, _ in attrs] != [0x37, 0x30, 0x2a, 0x0a, 0x19, 0x17, 0x17, 0x1b, 0x1c, 0x10]:
+        raise ValueError("Unreviewed entry metadata")
+    meta = dict(attrs)
+    if (meta[0x37] != struct.pack("<I", 124) or meta[0x1b] != struct.pack("<H", 255) or
+            meta[0x30] != bytes(2) or meta[0x2a] != bytes(2)):
+        raise ValueError("Unexpected compiler attributes")
+    if (meta[0x1c] != struct.pack("<I", 144) or
+            text[144:152] != struct.pack("<Q", 0xe30000000007000f)):
+        raise ValueError("Exit offset disagrees with the reviewed instruction")
+    if len(actions) != 16 or hashlib.sha256(actions).hexdigest() != ACTION_HASH:
+        raise ValueError("Unreviewed NVIDIA driver actions")
+    return DriverNotes(124, 144, ("SW2393858", "SW1850030"), actions)
+
+
+@dataclass(frozen=True)
 class Step:
     text: bytes
     constants: bytes
     registers: int
     threads: tuple
     parameters: tuple
+    driver: DriverNotes
 
     def header(self):
         def array(name, data):
@@ -44,7 +74,8 @@ def extract(data):
     if len(data) != 2120 or hashlib.sha256(data).hexdigest() != CUBIN_HASH:
         raise ValueError("Only the reviewed sm_61 step cubin is accepted")
     elf = struct.unpack_from("<16sHHIQQQIHHHHHH",data)
-    if elf[0][:6] != b"\x7fELF\x02\x01" or elf[1:3] != (2,190) or elf[7]&255 != 61 or elf[11] != 64:
+    if (elf[0][:6] != b"\x7fELF\x02\x01" or elf[1:4] != (2,190,124)
+            or elf[7] != 0x3d053d or elf[11] != 64):
         raise ValueError("Not the expected little-endian CUDA executable")
     headers = list(struct.iter_unpack("<IIQQQQIIQQ",data[elf[6]:elf[6]+64*elf[12]]))
     def payload(h):
@@ -75,6 +106,12 @@ def extract(data):
             else:
                 raise ValueError("Unexpected CUDA attribute")
     attrs = list(attributes(sections[".nv.info.step"]))
+    actions = sections[".nv.rel.action"]
+    if (actions[1] != 0x7000000b or actions[8:] != (8, 8) or
+            any(h[1] in (4, 9) for h in headers) or sections[".nv.info.step"][7] != section):
+        raise ValueError("Unreviewed CUDA relocation or code-section link")
+    notes = driver_notes(list(attributes(sections[".nv.info"])), attrs, text[7] & 0xffffff,
+                         payload(text), payload(actions))
     one = dict(attrs)
     cb_sym, base, count = struct.unpack("<IHH",one[0x0a])
     params = [struct.unpack("<IHHI",value) for key,value in attrs if key == 0x17]
@@ -83,7 +120,8 @@ def extract(data):
     threads = struct.unpack("<III",one[0x10])
     if (headers[syms[cb_sym][3]] != cb or cb[7] != section or cb[5] != base+count or
             (base,count,slots) != (0x140,16,(0x140,0x148)) or
-            sorted(p[1] for p in params) != [0,1] or threads != (32,1,1) or registers != 7 or
+            sorted(params) != [(0, 0, 0, 0x21f000), (0, 1, 8, 0x21f000)] or
+            threads != (32,1,1) or registers != 7 or
             one[0x19] != struct.pack("<H",count) or any(payload(cb))):
         raise ValueError("Unsupported step launch ABI")
-    return Step(payload(text),payload(cb),registers,threads,slots)
+    return Step(payload(text),payload(cb),registers,threads,slots,notes)

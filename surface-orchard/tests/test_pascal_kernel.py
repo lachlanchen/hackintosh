@@ -19,8 +19,21 @@ class PascalKernelTests(unittest.TestCase):
         self.assertEqual(sha256(step.text).hexdigest(),"66ff4ee564ca04efef87bc16f5596da316beb05aa68d93b53689c9447f54defb")
         self.assertEqual((step.constants,step.registers,step.threads,step.parameters),
                          (bytes(336),7,(32,1,1),(320,328)))
+        self.assertEqual((step.driver.api,step.driver.exit_offset),(124,144))
+        self.assertEqual(step.driver.workarounds, ("SW2393858", "SW1850030"))
+        self.assertEqual(len(step.driver.relocation_actions),16)
         with self.assertRaises(ValueError):
             extract(blob[:1120]+bytes(192)+blob[1312:])
+
+    def test_metadata_checks_are_independent_of_file_digest(self):
+        from hashlib import sha256
+        blob = (GPU/"step.sm61.cubin").read_bytes()
+        # Simulate a future rebuild under review. No mutated image is persisted or loaded.
+        for at in (572, 576, 612, 620, 625, 629, 660, 676, 680, 688, 744, 759, 1120+144):
+            changed = blob[:at] + bytes([blob[at] ^ 1]) + blob[at+1:]
+            with self.subTest(offset=at), patch("pascal_step_image.CUBIN_HASH", sha256(changed).hexdigest()):
+                with self.assertRaises(ValueError):
+                    extract(changed)
 
     def test_reviewed_binary_and_ptx_are_separate_paths(self):
         ptx, label = cuda.training_image(None)

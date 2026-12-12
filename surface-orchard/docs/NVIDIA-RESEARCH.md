@@ -290,6 +290,19 @@ Repeated compilations matched SHA-256
 The loader checks both the source and cubin fingerprints. This binary
 contains our kernel, not a redistributed vendor compiler or driver.
 
+The [image reader](../gpu/pascal_step_image.py) and the full
+[nvdisasm](https://docs.nvidia.com/cuda/archive/12.4.1/cuda-binary-utilities/index.html)
+listing are checked separately. For this specific module the API field is
+124, the frame and both minimum-stack entries are zero, and the reported
+exit byte offset (144) addresses the actual EXIT instruction. The compiler's
+register limit of 255 is distinct from the seven registers used. Both
+64-bit parameters, the two workaround attributes (SW2393858 and SW1850030)
+and all 16 bytes of NVIDIA relocation information are pinned. There are
+no standard ELF REL/RELA sections. This does **not** show that a loader may
+ignore the vendor actions. The host launch fixture does not implement them;
+the CUDA test passes the **entire** cubin to the driver. Changes to the
+compiler, architecture or entry require a fresh review.
+
 To reproduce on a host with both pinned tools in PATH:
 
 ```sh

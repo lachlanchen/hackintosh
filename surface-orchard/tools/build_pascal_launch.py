@@ -37,6 +37,10 @@ def build(supplied):
         raise ValueError("Vendor QMD header checksum mismatch")
     data,_ = training_image(ROOT/"gpu/step.sm61.cubin")
     step = extract(data)
+    notes = step.driver
+    print(f"CUDA metadata API field {notes.api}, exit +{notes.exit_offset},"
+          f" {', '.join(notes.workarounds)}, {len(notes.relocation_actions)} relocation-info bytes."
+          " Native driver actions not applied.")
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work = Path(tmp)
         (work/cached.name).write_bytes(header)

@@ -9,6 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "gpu"))
 from cuda_pascal import CUBIN_HASH, PTX, training_image
+from pascal_step_image import extract
 
 
 def build(blink=None, guest=None):
@@ -39,10 +40,18 @@ def build(blink=None, guest=None):
             return "/" + work.name + "/" + name if guest is not None else name
         if "V12.4.131" not in run("ptxas", "--version"):
             raise ValueError("Expected NVIDIA ptxas V12.4.131")
+        if "V12.4.127" not in run("nvdisasm", "--version"):
+            raise ValueError("Expected NVIDIA nvdisasm V12.4.127")
         ptx, cubin = "step.ptx", "step.cubin"
         (work / ptx).write_bytes(PTX)
         run("ptxas", "-arch=sm_61", "-O3", "-o", toolpath(cubin), toolpath(ptx))
         data, _ = training_image(work / cubin)
+        notes = extract(data).driver
+        metadata = run("nvdisasm", "-ndf", toolpath(cubin))
+        if (metadata.count("EIATTR_MIN_STACK_SIZE") != 2 or
+                any(metadata.count("EIATTR_"+name+"_WAR") != 1 for name in notes.workarounds) or
+                "SHT_CUDA_RELOCINFO" not in metadata or "EIATTR_EXIT_INSTR_OFFSETS" not in metadata):
+            raise ValueError("Driver metadata does not match the disassembler")
         sass = run("nvdisasm", "-ndf", "-c", toolpath(cubin))
         if not all(term in sass for term in ("EF_CUDA_SM61", ".text.step", "LDG.E", "FFMA",
                                               "0.25", "STG.E", "EXIT")):
