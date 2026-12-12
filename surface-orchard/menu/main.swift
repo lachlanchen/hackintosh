@@ -147,6 +147,9 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var item: NSStatusItem!
     private let menu = NSMenu(), panel = JoinPanel()
     private let pods = AirPods()
+    private let testing = CommandLine.arguments.contains { $0.hasPrefix("--test-") }
+    private lazy var autoJoin = AutoJoin(UserDefaults(suiteName: testing ? "test." + UUID().uuidString :
+        "art.lazying.surface-orchard.wifi")!)
     private var scanning = false, joining = false, note = "", networks = [Network]()
     private var lastScan = Date.distantPast
     private var lastSnapshot = Date.distantPast
@@ -167,7 +170,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         center.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.willSleepNotification, object: nil)
         let testingChoice = CommandLine.arguments.contains("--test-choice")
         let testingSaved = CommandLine.arguments.contains("--test-saved-menu")
-        if !CommandLine.arguments.contains("--test-ui") && !testingChoice && !testingSaved { pods.schedule(12) }
+        if !testing { pods.schedule(12); scheduleAutoJoin(10) }
         panel.submit = { [weak self] n,p,remember in
             guard let self = self, Link.read().present else { return "Marvell driver unavailable." }
             guard !self.joining else { return "A join is in progress." }
@@ -195,7 +198,14 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let open = menu.items.first { ($0.representedObject as? Network)?.protected == false }
             precondition(known == ["Remembered", "Open collision"] && open?.isEnabled == false)
             precondition(menu.items.first { $0.title == "Forget a Network" }?.submenu?.numberOfItems == 3)
-            print("PASS: saved WPA2 joins, no duplicate secured rows, scoped forget, no open downgrade")
+            let choices = menu.items.first { $0.title == "Auto-Join" }!.submenu!
+            precondition(choices.numberOfItems == 5 && choices.items[0].state == .on)
+            choices.performActionForItem(at: 2)
+            let updated = menu.items.first { $0.title == "Auto-Join" }!.submenu!
+            precondition(autoJoin.selected("Remembered") && updated.items[2].state == .on && updated.items[0].state == .off)
+            updated.performActionForItem(at: 0)
+            precondition(!autoJoin.enabled)
+            print("PASS: saved WPA2 joins, scoped forget, no open downgrade, opt-in auto-join and off")
             exit(0)
         }
         if testingChoice {
@@ -288,6 +298,25 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         row("Join Other Network...",#selector(showJoin),!joining)
         row("Scan Nearby",#selector(scan),link.present && !scanning && !joining)
+        if !saved.isEmpty || autoJoin.enabled {
+            let parent = row("Auto-Join")
+            parent.isEnabled = !joining
+            let sub = NSMenu()
+            let off = sub.addItem(withTitle: "Off", action: #selector(selectAutoJoin(_:)), keyEquivalent: "")
+            off.target = self; off.state = autoJoin.enabled ? .off : .on
+            if autoJoin.enabled && !saved.contains(where: autoJoin.selected) {
+                let missing = sub.addItem(withTitle: "Saved network unavailable", action: nil, keyEquivalent: "")
+                missing.state = .on
+            }
+            if !saved.isEmpty { sub.addItem(.separator()) }
+            for name in saved {
+                let choice = sub.addItem(withTitle: name, action: #selector(selectAutoJoin(_:)), keyEquivalent: "")
+                choice.target = self; choice.representedObject = name
+                choice.state = autoJoin.selected(name) ? .on : .off
+                choice.image = NSImage(systemSymbolName: "lock", accessibilityDescription: "WPA2")
+            }
+            parent.submenu = sub
+        }
         if !saved.isEmpty {
             let parent = row("Forget a Network")
             parent.isEnabled = !joining
@@ -308,13 +337,52 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func remember() { pods.remember() }
     @objc func forget() { pods.forget() }
     @objc func reconnect() { pods.connect(manual: true) }
-    @objc func woke() { pods.schedule(8) }
-    @objc func sleeping() { pods.cancelTimer() }
+    @objc func woke() { if !testing { pods.schedule(8); scheduleAutoJoin(8) } }
+    @objc func sleeping() { pods.cancelTimer(); autoJoin.cancel() }
+    @objc func selectAutoJoin(_ sender: NSMenuItem) {
+        guard !joining else { return }
+        let choice = sender.representedObject as? String
+        if let name = choice, !saved.contains(where: { $0.utf8.elementsEqual(name.utf8) }) { return }
+        autoJoin.select(choice)
+        note = choice == nil ? "Auto-Join off" : "Auto-Join enabled for login and wake"
+        rebuild()
+    }
+    private func scheduleAutoJoin(_ delay: TimeInterval) {
+        autoJoin.schedule(delay) { [weak self] in self?.tryAutoJoin($0, $1) }
+    }
+    private func tryAutoJoin(_ ticket: Int, _ left: Int) {
+        func decision() -> AutoJoin.Decision {
+            autoJoin.decision(ticket, link: Link.read(), busy: joining || scanning || panel.window.isVisible)
+        }
+        func retryReadiness() {
+            autoJoin.after(5, ticket, left - 1) { [weak self] in self?.tryAutoJoin($0, $1) }
+        }
+        switch decision() {
+        case .stop: return
+        case .wait: retryReadiness(); return
+        case .check: break
+        }
+        guard AutoJoin.supportedDriver() else { return }
+        run(["--status"]) { code, data in
+            guard decision() == .check else { return }
+            guard code == 0, self.value("registered", data) == 1, self.value("initComplete", data) == 1,
+                  self.value("initStatus", data) == 0, self.value("hwSpecStatus", data) == 0
+                else { retryReadiness(); return }
+            guard let (name, pass) = self.autoJoin.credentials(self.keychain.names(), read: {
+                self.keychain.password($0, interactive: false)
+            }) else {
+                self.note = "Auto-Join needs a manual connection"; self.rebuild(); return
+            }
+            guard decision() == .check else { return }
+            self.connect(name, pass, remember: nil)
+        }
+    }
     @objc func bluetooth() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!)
     }
     @objc func choose(_ sender: NSMenuItem) {
         guard let network = sender.representedObject as? Network else { return }
+        autoJoin.cancel()
         let ssid = network.name
         DispatchQueue.main.async {
             if !network.protected {
@@ -330,6 +398,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func joinSaved(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String else { return }
+        autoJoin.cancel()
         DispatchQueue.main.async { self.joinRemembered(name) }
     }
     private func joinRemembered(_ name: String) {
@@ -340,10 +409,14 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func forgetNetwork(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String, !joining else { return }
-        note = keychain.forget(name) == errSecSuccess ? "Network forgotten" : "Could not remove password from Keychain"
+        autoJoin.cancel()
+        if keychain.forget(name) == errSecSuccess {
+            autoJoin.forgot(name)
+            note = "Network forgotten"
+        } else { note = "Could not remove password from Keychain" }
         saved = keychain.names(); rebuild()
     }
-    @objc func showJoin() { DispatchQueue.main.async { self.panel.show(nil) } }
+    @objc func showJoin() { autoJoin.cancel(); DispatchQueue.main.async { self.panel.show(nil) } }
 
     // Only fixed root-installed clients are invoked. Passwords travel on stdin.
     private func run(_ args: [String], reader: Bool = false, input: Data? = nil,
@@ -372,6 +445,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func scan() {
         guard !scanning && !joining else { return }
+        autoJoin.cancel()
         lastScan = Date(); scanning = true; note = "Scanning nearby..."; rebuild()
         run(["--scan"]) { code,_ in
             if code == 0 { self.pollScan(12) } else { self.scanned("Scan unavailable; check radio and admin access") }
@@ -397,7 +471,8 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
     private func connect(_ name: String, _ pass: Data?, remember: Bool?) {
-        guard !joining && !scanning else { return }
+        guard !joining && !scanning && !Link.read().active else { return }
+        autoJoin.cancel()
         pending = (name, remember == true ? pass : nil, remember == false)
         joining = true; note = "Joining..."; rebuild()
         let request = JoinRequest(name, pass)
@@ -416,7 +491,10 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     if let item = self.pending {
                         let status: OSStatus
                         if let pass = item.pass { status = self.keychain.save(item.name, pass) }
-                        else if item.remove { status = self.keychain.forget(item.name) }
+                        else if item.remove {
+                            status = self.keychain.forget(item.name)
+                            self.autoJoin.forgot(item.name)
+                        }
                         else { status = errSecSuccess }
                         if status != errSecSuccess { message = "Wi-Fi associated; Keychain update failed" }
                     }
@@ -437,6 +515,53 @@ struct JoinRequest {
         arguments = [password == nil ? "--connect-open" : "--connect", name]
         input = password.map { $0 + Data([10]) }
     }
+}
+
+if CommandLine.arguments.contains("--test-autojoin") {
+    let domain = "art.lazying.surface-orchard.test." + UUID().uuidString
+    let prefs = UserDefaults(suiteName: domain)!
+    let policy = AutoJoin(prefs)
+    let name = "Caf\u{e9}", other = "Cafe\u{301}", pass = Data("demo-passphrase".utf8)
+    precondition(!policy.enabled && name == other)
+    policy.select(name)
+    precondition(AutoJoin(prefs).selected(name) && !policy.selected(other))
+    precondition(policy.credentials([other]) { _ in preconditionFailure() } == nil)
+    precondition(policy.credentials([name]) { _ in nil } == nil)
+    precondition(policy.credentials([name]) { _ in Data() } == nil)
+    precondition(policy.credentials([name]) { _ in pass + Data([10]) } == nil)
+    let secure = policy.credentials([other, name]) { _ in pass }!
+    let request = JoinRequest(secure.0, secure.1)
+    precondition(request.arguments[0] == "--connect" && request.arguments[1].utf8.elementsEqual(name.utf8))
+    precondition(request.input == pass + Data([10]) && !request.arguments.contains("demo-passphrase"))
+    policy.forgot(other)
+    precondition(policy.enabled)
+    let ready = Link(present: true, interface: "en9")
+    var active = ready; active.active = true
+    policy.schedule(0) { _, _ in preconditionFailure("cancelled timer fired") }
+    policy.cancel()
+    var checks = 0
+    func attempt(_ ticket: Int, _ left: Int) {
+        checks += 1
+        precondition(policy.decision(ticket, link: ready, busy: false) == .check)
+        precondition(policy.decision(ticket, link: Link(), busy: false) == .wait)
+        precondition(policy.decision(ticket, link: Link(present: true), busy: false) == .wait)
+        precondition(policy.decision(ticket, link: ready, busy: true) == .stop)
+        precondition(policy.decision(ticket, link: active, busy: false) == .stop)
+        policy.after(0, ticket, left - 1, attempt)
+        if left == 1 {
+            precondition(checks == 3)
+            policy.forgot(name)
+            precondition(!policy.enabled && policy.decision(ticket, link: ready, busy: false) == .stop)
+            policy.schedule(0) { _, _ in preconditionFailure("timer enabled after forget") }
+            prefs.removePersistentDomain(forName: domain)
+            print("PASS: exact WPA2 identity, missing secret, cancellation, busy/active guards, three checks, forget")
+            print(AutoJoin.supportedDriver() ? "Driver matches normal pins" : "Driver not approved for auto-join")
+            exit(0)
+        }
+    }
+    policy.schedule(0, attempt: attempt)
+    RunLoop.main.run(until: Date().addingTimeInterval(3))
+    exit(1)
 }
 
 if CommandLine.arguments.contains("--test-open") {
@@ -465,6 +590,7 @@ if CommandLine.arguments.contains("--test-keychain") {
     let name = "unit-test", a = Data("test-one".utf8), b = Data("test-two".utf8)
     precondition(store.save(name,a) == errSecSuccess && store.password(name) == a)
     precondition(store.save(name,b) == errSecSuccess && store.password(name) == b && store.names() == [name])
+    precondition(store.password(name, interactive: false) == b)
     precondition(store.forget(name) == errSecSuccess && store.password(name) == nil && store.names().isEmpty)
     print("PASS: scoped login Keychain add, update, retrieve, forget")
     exit(0)

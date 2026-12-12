@@ -10,15 +10,26 @@ struct WiFiKeychain {
         if let ssid = ssid { q[kSecAttrAccount as String] = Data(ssid.utf8).base64EncodedString() }
         return q
     }
+    private func quietCopy(_ query: [String: Any], _ result: inout CFTypeRef?) -> OSStatus {
+        // Existing Orchard items use the file-based login Keychain. Its access
+        // dialogs predate LAContext. Keep this switch scoped to a main-thread lookup.
+        precondition(Thread.isMainThread)
+        var q = query
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        q[kSecUseAuthenticationContext as String] = context
+        var allowed = DarwinBoolean(false)
+        guard SecKeychainGetUserInteractionAllowed(&allowed) == errSecSuccess,
+              SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { return errSecInteractionNotAllowed }
+        defer { SecKeychainSetUserInteractionAllowed(allowed.boolValue) }
+        return SecItemCopyMatching(q as CFDictionary, &result)
+    }
     func namesIfAvailable() -> [String]? {
         var q = query()
         q[kSecReturnAttributes as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitAll
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        q[kSecUseAuthenticationContext as String] = context
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        let status = quietCopy(q, &result)
         if status == errSecItemNotFound { return [] }
         guard status == errSecSuccess, let rows = result as? [[String: Any]] else { return nil }
         return rows.compactMap { row -> String? in
@@ -28,11 +39,12 @@ struct WiFiKeychain {
         }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
     func names() -> [String] { namesIfAvailable() ?? [] }
-    func password(_ ssid: String) -> Data? {
+    func password(_ ssid: String, interactive: Bool = true) -> Data? {
         var q = query(ssid)
         q[kSecReturnData as String] = true
         var result: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess else { return nil }
+        let status = interactive ? SecItemCopyMatching(q as CFDictionary, &result) : quietCopy(q, &result)
+        guard status == errSecSuccess else { return nil }
         return result as? Data
     }
     func save(_ ssid: String, _ secret: Data) -> OSStatus {

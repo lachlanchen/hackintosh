@@ -79,6 +79,48 @@ choices, opening the menu checks for a cached scan rather than starting a
 radio scan that delays the click. **Scan Nearby** still requests a fresh scan.
 This is the Orchard menu, not Apple's Wi-Fi provider or AirDrop.
 
+### Auto-Join after login or wake
+
+Choose **Orchard > Auto-Join >** a saved WPA2 name. The check mark selects
+one network for the next login or wake. This does not connect immediately.
+Choose **Off** to keep the password but stop automatic attempts. Forgetting
+that network also clears the selection. Upgrading the menu leaves this off
+by default; saving a password does not silently opt in.
+
+The login item waits 10 seconds on launch or 8 seconds on wake, with at most
+two more readiness checks five seconds apart. It accepts only the normal
+24G720 radio build pinned in `radio/start-trial.sh` and an initialized core.
+There is at most one WPA2 join request per event. An active Marvell link,
+manual join, scan, open form or sleep cancels the pending attempt. There is
+no automatic open join, retry loop, service-order change or firmware upload.
+
+Only a SHA-256 identifier of the exact network name bytes goes into user
+preferences. This is not a secret or protection against guessing an SSID.
+The password stays in the login Keychain. An updated executable might need
+Keychain approval on a **manual** join. If unattended access is unavailable,
+click the saved network instead. The menu never falls back to open security.
+
+Build and verify without connecting (the Keychain check creates and removes
+one random test-service entry):
+
+```sh
+bash scripts/build_menu.sh
+build/OrchardWiFi --test-autojoin
+build/OrchardWiFi --test-saved-menu
+build/OrchardWiFi --test-keychain
+build/OrchardWiFi --test-open
+build/OrchardWiFi --test-decoder
+codesign --verify --strict build/OrchardWiFi
+# Existing per-user installation only, while no join or scan is pending:
+python3 tools/update_menu.py build/OrchardWiFi
+```
+
+On the test Surface, the policy, synthetic Keychain and two join-window
+checks passed. The installed binary matched the tested one, the login agent
+was running and the Auto-Join and Forget submenus were visible. No network
+was selected on the owner's behalf. Real association, DHCP and traffic after
+login and wake still need verification; do not infer them from a check mark.
+
 ## Offline candidates
 
 1. **Wi-Fi names:** `bash scripts/build_marvell.sh scan-list` applies the optional
@@ -133,5 +175,5 @@ not a system-volume backup for graphics root patches.
 
 For a menu-only rollback, pass the previous executable retained in
 `~/Library/Application Support/SurfaceOrchard/Menu/OrchardWiFi.previous-*`
-to `tools/update_menu.py`. This does not require a reboot. Remove the AirPods
-reconnect preference using the menu before switching to an older version.
+to `tools/update_menu.py`. This does not require a reboot. Turn off Auto-Join
+and AirPods reconnect in the menu before switching to an older version.
