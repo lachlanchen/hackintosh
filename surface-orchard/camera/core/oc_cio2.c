@@ -1,6 +1,6 @@
 #include "oc_cio2.h"
 
-#ifdef ORCHARD_FIXED_FRAME
+#if defined(ORCHARD_FIXED_FRAME) && defined(KERNEL)
 #include <libkern/libkern.h>
 #define atomic_thread_fence(order) __atomic_thread_fence(order)
 #define memory_order_release __ATOMIC_RELEASE

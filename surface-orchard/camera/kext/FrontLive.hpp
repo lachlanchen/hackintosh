@@ -4,10 +4,12 @@
 #ifdef ORCHARD_PACKED_FIELD
 #include "FrontPacked.hpp"
 #endif
+#ifdef KERNEL
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOMessage.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
+#endif
 
 namespace {
 // All operations are serialized by the service lock. The buffers are never

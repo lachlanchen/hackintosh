@@ -106,6 +106,12 @@ test_packed() {
     -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -fno-builtin -Icamera/include \
     tests/camera_packed.cpp -o "$out/test-packed"
   "$out/test-packed"
+  local flags=(-arch x86_64 -Os -Wall -Wextra -Werror -DORCHARD_FIXED_FRAME -DORCHARD_SCENE_WARMUP=3
+    -DORCHARD_VIDEO_BURST -DORCHARD_VIDEO_LIVE -DORCHARD_NATIVE_FIELD -DORCHARD_PACKED_FIELD
+    -Icamera/include -Icamera/core)
+  xcrun clang -std=c11 "${flags[@]}" -c tests/camera_live_io.c -o "$out/live-io.o"
+  xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_live.cpp "$out/live-io.o" -o "$out/test-live"
+  "$out/test-live"
 }
 
 compile_stream() {

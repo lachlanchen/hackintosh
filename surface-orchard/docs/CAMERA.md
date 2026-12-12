@@ -1123,6 +1123,17 @@ measured 94.15 to 43.60 ms for full, over the 41.67 ms frame budget even
 before display processing. See [CPU limits](references/STALLS.md).
 These CPU timings measure neither DMA nor delivered video rate.
 
+The offline test and combined build also compile the production
+`LiveDevice` start/read/stop path and receiver against in-memory PCI,
+sensor, GPIO and DMA models. The same instance runs ten deliveries in
+each mode, crossing the eight-slot boundary. The test checks the selected
+window, warmup, band placement, timestamps and resource release, then
+injects 24 setup failures and four input-sync failures. Empty and oversized
+frames, light loss and a failed reset are rejected. A simulated failed
+reset leaves the indicator asserted and reports unsuccessful shutdown.
+This covers software handling, not actual sensor register acceptance,
+electrical behaviour, DMA timing or physical indicator operation.
+
 Maintainer commands after the [rear build](#rear-pattern-build), with the
 exact installed signing identity and verified distinct mounts. No argument
 other than explicit `--usb` writes to the stick. Existing entries are never

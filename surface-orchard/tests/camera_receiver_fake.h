@@ -16,6 +16,9 @@ void oc_sleep_us(uint64_t delay) {
 int oc_bus_master(oc_dev *d,bool enable) {
     assert(d->reg[kOCRegionCIO2]==regs);
     master=enable;
+#ifdef ORCHARD_FIXED_FRAME
+    d->master=enable;
+#endif
     return 0;
 }
 int oc_stop_cio2(oc_dev *d,bool *halted) {
