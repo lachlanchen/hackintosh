@@ -39,13 +39,11 @@ and no AWDL interface was present. No AirDrop or Universal Clipboard transfer
 was verified. Check [Apple's Universal Clipboard requirements](https://support.apple.com/en-gb/102430)
 separately from Bluetooth audio or a working Internet connection.
 
-Short stalls remain undiagnosed. The machine reported no thermal or performance
-warning at the sample time. Resource reports showed repeated high CPU use by
-the macOS file provider, including 90 CPU seconds in a 105-second interval.
-This does not identify the cause of an individual stall. No sync database,
-file-provider setting or kernel extension was removed or disabled. Compare
-resource usage during the next stall with the same workload when responsive.
-Keep diagnostic reports local.
+**Intermittent stalls:** a later slowdown coincided with four samples at
+402 MHz with PROCHOT reported. A normal-looking `pmset -g therm` did not
+rule this out. See the [measurements, Spotlight change and reversal](references/STALLS.md).
+The particular component responsible for the limit is unknown. No firmware
+or thermal protection change was made.
 
 | Step | Observation | What it does not prove |
 | --- | --- | --- |

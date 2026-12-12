@@ -77,12 +77,16 @@ def main():
     actions=p.add_mutually_exclusive_group()
     actions.add_argument("--test",action="store_true",help="run camera fixtures without loading a driver")
     actions.add_argument("--check-startup", action="store_true", help="audit normal startup without mounting EFI or testing devices")
+    actions.add_argument("--check-stall", type=int, metavar="SECONDS", help="sample CPU frequency and limit flags for 1-15 seconds")
     actions.add_argument("--preview",action="store_true",help="open the signed viewer idle")
     for flag in ("check-front","repair-front","rollback-front","enable-stream","restore-warmup"):
         actions.add_argument("--"+flag, type=Path, nargs=3,metavar=("ESP","KINGSTON","INSTALLED_UBUNTU"))
     args=p.parse_args()
     if platform.system()!="Darwin" or platform.machine()!="x86_64":
         p.error("This project targets Intel macOS on Surface Book 2")
+    if args.check_stall is not None:
+        from check_stall import observe
+        return observe(args.check_stall)
     if args.test:
         script=Path(__file__).resolve().parents[1]/"scripts/build_camera.sh"
         return subprocess.run(["/bin/bash",script,"test"]).returncode
