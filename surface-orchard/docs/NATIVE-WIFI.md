@@ -191,6 +191,28 @@ The USB readback preserved 4,999 prior SB2 files and 12 root shortcuts;
 1,042 recovery files and rollback helpers verified. These are build,
 simulation and media checks, **not** a native hardware association.
 
+The native build also runs a [host callback fixture](../tests/native_host.cpp)
+under ASan and UBSan. It includes the actual patched Marvell host translation
+unit and uses the same kernel and MLAN headers as the driver. The test supplies
+its own locks, clock, task queue, beacon storage and synthetic firmware replies.
+Unused hardware paths are excluded by the linker. It does not open the card.
+
+The test follows the channel request through scan readback, changes from
+WPA2-Personal to an open network on the same simulated adapter, checks
+key-buffer clearing, and rejects a changed security type or access point.
+It covers both orders of the association event and command completion, a
+protected-port delay, a stale signal response across reconnect, disconnection
+before command completion, a failed power change, an association timeout
+and 14 injected command failures. This checks the host's ordering, not
+firmware behavior, parallel execution, or macOS menu integration.
+
+A new build with this fixture and the staged native executable had the
+same Mach-O UUID. Comparing the two original binaries showed differences
+only in 13 occurrences of their temporary build paths in source and object
+names. Their SHA-256 hashes **do differ**. This is a comparison of two
+local builds, not a rule for accepting a different file. Keep the original
+exact digest for deployment and recovery; do not normalize either file on disk.
+
 ## iPhone sharing
 
 The daily radio still reports Ethernet. CoreWLAN did not return an interface

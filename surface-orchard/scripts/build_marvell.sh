@@ -69,6 +69,15 @@ if [[ ${1:-baseline} == native ]]; then
       "$root/tests/$test.cpp" -o "$test"
     "./$test"
   done
+  # Compile the actual host callbacks, replacing only the fixture's kernel
+  # services and firmware boundary. Dead-strip unused PCI and DMA functions.
+  xcrun clang++ -target x86_64-apple-macos15.4 -O1 -std=gnu++20 -nostdinc -fno-rtti -fno-exceptions \
+    -DKERNEL -DKERNEL_PRIVATE -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -Wall -Wextra -Werror -Wno-deprecated-anon-enum-enum-conversion -Wno-inconsistent-missing-override \
+    -isystem MacKernelSDK/Headers -isystem wcl/include -isystem wcl/include/Airport \
+    -isystem wcl/AirportItlwm -isystem wcl/include/Airport/macOS15 -isystem nxp-mwifiex/mlan \
+    -isystem Contents/MacOS -isystem orchard -Wl,-dead_strip "$root/tests/native_host.cpp" -o native_host
+  ./native_host
   args+=(-jobs 1 'HEADER_SEARCH_PATHS=$(inherited) "$(PROJECT_DIR)/orchard" "$(PROJECT_DIR)/wcl/include" "$(PROJECT_DIR)/wcl/include/Airport" "$(PROJECT_DIR)/wcl/AirportItlwm"'
         'OTHER_CPLUSPLUSFLAGS=$(inherited) -Wno-inconsistent-missing-override -Wno-deprecated-anon-enum-enum-conversion')
 fi
