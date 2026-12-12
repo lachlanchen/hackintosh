@@ -108,7 +108,8 @@ its radio helpers and Xcode, inspect this checkout and run as the desktop user:
 ./orchard install-menu
 ```
 
-This builds the menu locally with Swift, runs five offline policy tests,
+This builds the menu locally with Swift, runs six offline policy tests
+(including a delayed Keychain simulation),
 checks the existing launch path and both executable identifiers, keeps a
 verified previous copy and atomically swaps the menu for **next launch**.
 It does not restart the agent, join a network, request a password, open

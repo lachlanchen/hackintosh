@@ -97,7 +97,7 @@ def build_and_stage():
     subprocess.run(["/bin/bash", ROOT/"scripts/build_menu.sh"], check=True, cwd=ROOT, timeout=240)
     source = ROOT/"build/OrchardWiFi"
     verify(source)
-    for name in ("refresh", "airpods", "open", "decoder", "autojoin"):
+    for name in ("refresh", "airpods", "open", "decoder", "autojoin", "keychain-queue"):
         subprocess.run([source, "--test-" + name], check=True, timeout=15)
     install(source)
 

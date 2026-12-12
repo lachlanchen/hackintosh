@@ -2,6 +2,37 @@ import Foundation
 import LocalAuthentication
 import Security
 
+// The menu serializes quiet and interactive operations. Never wait on this
+// queue from AppKit. A canceled wake session drops both queued work and late results.
+final class MenuKeychain {
+    private let io = DispatchQueue(label: "art.lazying.surface-orchard.saved", qos: .utility)
+    private let store = WiFiKeychain()
+    private var refresh: DispatchWorkItem?
+
+    func submit<T>(_ awake: DispatchWorkItem, latestOnly: Bool = false,
+                   _ body: @escaping (WiFiKeychain) -> T, done: @escaping (T) -> Void) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let ticket = DispatchWorkItem {}
+        if latestOnly {
+            refresh?.cancel()
+            refresh = ticket
+        }
+        io.async { [store] in
+            guard !awake.isCancelled, !ticket.isCancelled else { return }
+            let result = body(store)
+            DispatchQueue.main.async {
+                if !awake.isCancelled && !ticket.isCancelled { done(result) }
+            }
+        }
+    }
+
+    func cancelRefresh() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        refresh?.cancel()
+        refresh = nil
+    }
+}
+
 struct WiFiKeychain {
     let service: String
     init(_ service: String = "art.lazying.surface-orchard.wifi.wpa2") { self.service = service }
@@ -12,8 +43,8 @@ struct WiFiKeychain {
     }
     private func quietCopy(_ query: [String: Any], _ result: inout CFTypeRef?) -> OSStatus {
         // Existing Orchard items use the file-based login Keychain. Its access
-        // dialogs predate LAContext. Keep this switch scoped to a main-thread lookup.
-        precondition(Thread.isMainThread)
+        // dialogs predate LAContext. MenuKeychain serializes all menu operations;
+        // standalone CLI checks run synchronously in their own process.
         var q = query
         let context = LAContext()
         context.interactionNotAllowed = true

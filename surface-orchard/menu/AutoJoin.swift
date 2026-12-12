@@ -101,10 +101,13 @@ final class AutoJoin {
         guard current(ticket), !busy, !link.active else { return .stop }
         return link.present && link.validPort ? .check : .wait
     }
-    func credentials(_ names: [String], read: (String) -> Data?) -> (String, Data)? {
+    func candidate(_ names: [String]) -> String? {
         guard let name = names.first(where: selected), (1...32).contains(name.utf8.count),
-              !name.utf8.contains(where: { [0, 10, 13].contains($0) }),
-              let pass = read(name), (8...63).contains(pass.count),
+              !name.utf8.contains(where: { [0, 10, 13].contains($0) }) else { return nil }
+        return name
+    }
+    func credentials(_ names: [String], read: (String) -> Data?) -> (String, Data)? {
+        guard let name = candidate(names), let pass = read(name), (8...63).contains(pass.count),
               !pass.contains(where: { [0, 10, 13].contains($0) }) else { return nil }
         return (name, pass)
     }

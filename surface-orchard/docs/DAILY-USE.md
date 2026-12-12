@@ -178,6 +178,14 @@ late client results cannot update Keychain on wake. Association also
 requires an active link on the port where the request started. The older
 helper reports phase and association, not a verified SSID or Internet access.
 
+The menu reads and writes the login Keychain on a serial background queue.
+A newer list refresh replaces an older one. Closing or editing the open
+network form cancels that pending choice. Scans and joins check the driver
+build, BSD interface name **and** registry entry ID, so reusing a port name
+after sleep does not transfer a pending join or a cached list. A delayed
+password update rechecks the active port before starting. Sleep drops queued
+work and ignores late results; it cannot undo a system call already underway.
+
 ### Auto-Join after login or wake
 
 Choose **Orchard > Auto-Join >** a saved WPA2 name. The check mark selects
@@ -199,8 +207,8 @@ The password stays in the login Keychain. An updated executable might need
 Keychain approval on a **manual** join. If unattended access is unavailable,
 click the saved network instead. The menu never falls back to open security.
 
-Build and verify without connecting (the Keychain check creates and removes
-one random test-service entry):
+Build and verify without connecting. The queue test uses a simulated delay,
+not the real Keychain:
 
 ```sh
 bash scripts/build_menu.sh
@@ -210,7 +218,7 @@ build/OrchardWiFi --test-airpods
 build/OrchardWiFi --test-new-password
 build/OrchardWiFi --test-autojoin
 build/OrchardWiFi --test-saved-menu
-build/OrchardWiFi --test-keychain
+build/OrchardWiFi --test-keychain-queue
 build/OrchardWiFi --test-open
 build/OrchardWiFi --test-decoder
 codesign --verify --strict build/OrchardWiFi
@@ -218,10 +226,12 @@ codesign --verify --strict build/OrchardWiFi
 python3 tools/update_menu.py build/OrchardWiFi
 ```
 
+The separate optional `--test-keychain` creates and removes a random
+test-service entry. It is **not** run by the installer.
 Or use `./orchard install-menu` for build, non-UI tests and staging together.
 For immediate replacement append `--restart` to the Python command **at
 install time**, while idle. A byte-identical install does not restart.
-On this Surface the staged build passed ten policy and window tests, matched
+On this Surface the staged build passed eight offline policy and menu tests, matched
 the executable on disk and left the running menu PID unchanged. The original
 `devices.cfg` reported a retired Wi-Fi build and no powered Bluetooth
 controller. No on-air reconnect was attempted on that boot.

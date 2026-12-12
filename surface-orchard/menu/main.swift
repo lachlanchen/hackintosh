@@ -5,13 +5,22 @@ import Security
 private let client = "/Library/Application Support/SurfaceOrchard/Radio/marvell_fwupload"
 
 struct Link {
+    struct Port: Equatable {
+        let driver: RadioBuild
+        let name: String
+        let entry: UInt64
+    }
     var present = false
     var active = false
     var channel = 0
     var interface = ""
+    var entry: UInt64 = 0
+    func port(_ driver: RadioBuild) -> Port? {
+        driver.ready(self) ? Port(driver: driver, name: interface, entry: entry) : nil
+    }
     var validPort: Bool {
         let bytes = interface.utf8
-        return (3...15).contains(bytes.count) && bytes.starts(with: "en".utf8) &&
+        return present && entry != 0 && (3...15).contains(bytes.count) && bytes.starts(with: "en".utf8) &&
             bytes.dropFirst(2).allSatisfy { (48...57).contains($0) }
     }
 
@@ -45,7 +54,8 @@ struct Link {
                     count += 1
                     let kind = IORegistryEntryCreateCFProperty(child, "IOInterfaceType" as CFString,
                         kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber
-                    guard IOObjectConformsTo(child, "IOEthernetInterface") != 0, kind?.intValue == 6 else {
+                    guard IOObjectConformsTo(child, "IOEthernetInterface") != 0, kind?.intValue == 6,
+                          IORegistryEntryGetRegistryEntryID(child, &result.entry) == KERN_SUCCESS else {
                         return Link(present: true)
                     }
                     result.interface = IORegistryEntryCreateCFProperty(child, "BSD Name" as CFString,
@@ -66,6 +76,10 @@ struct Network {
         let bytes = Data(name.utf8)
         return !rows.contains { $0.protected && Data($0.name.utf8) == bytes } &&
             !saved.contains { Data($0.utf8) == bytes }
+    }
+
+    static func stillOpen(_ name: String, visible: Bool, selectedMode: Int, field: String) -> Bool {
+        visible && selectedMode == 1 && field.utf8.elementsEqual(name.utf8)
     }
 
     static func savedNotListed(_ names: [String], nearby: [Network]) -> [String] {
@@ -171,20 +185,24 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let testing = CommandLine.arguments.contains { $0.hasPrefix("--test-") }
     private lazy var autoJoin = AutoJoin(UserDefaults(suiteName: testing ? "test." + UUID().uuidString :
         "art.lazying.surface-orchard.wifi")!)
-    private var scanning = false, joining = false, note = "", networks = [Network]()
+    private var scanPort: Link.Port?
+    private var listPort: Link.Port?
+    private var scanning: Bool { scanPort != nil }
+    private var joining = false, note = "", networks = [Network]()
     private var lastScan = Date.distantPast
     private var lastSnapshot = Date.distantPast
     private var radio = RadioBuild.unknown
-    private let keychain = WiFiKeychain()
+    private let keychain = MenuKeychain()
+    private var menuPresented = false
     private var saved = [String]()
-    private var pending: (name: String, pass: Data?, remove: Bool, port: String)?
+    private var pending: (name: String, pass: Data?, remove: Bool, port: Link.Port)?
     // Never overlap calls to the driver's single client. A command already in
     // the kernel can finish on wake, but its result must not change Keychain.
     private let commands = DispatchQueue(label: "art.lazying.surface-orchard.radio", qos: .utility)
     private var awake = DispatchWorkItem {}
     private var timer: Timer?
     private func linkState() -> Link {
-        testing ? Link(present: true, interface: "en7") : Link.read()
+        testing ? Link(present: true, interface: "en7", entry: 42) : Link.read()
     }
     private func joinable(_ link: Link) -> Bool {
         !awake.isCancelled && radio.ready(link) && !link.active && !joining && !scanning
@@ -208,21 +226,21 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         center.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.willSleepNotification, object: nil)
         let testingChoice = CommandLine.arguments.contains("--test-choice")
         let testingSaved = CommandLine.arguments.contains("--test-saved-menu")
-        if !testing { pods.schedule(12); scheduleAutoJoin(10) }
+        if !testing { pods.schedule(12); scheduleAutoJoin(10); refreshSaved() }
         panel.submit = { [weak self] n,p,remember in
             guard let self = self, !self.testing, !self.awake.isCancelled else { return "No connection requested." }
             let link = self.linkState()
-            guard self.radio.ready(link) else { return self.radio.title(link) }
+            guard let port = link.port(self.radio) else { return self.radio.title(link) }
             guard !self.joining else { return "A join is in progress." }
             guard !self.scanning else { return "Scan in progress. Try Join in a moment." }
             guard !link.active else { return "Marvell already has an active connection." }
-            if let p = p { self.connect(n,Data(p.utf8),remember: remember) }
+            if let p = p { self.connect(n,Data(p.utf8),remember: remember, on: port) }
             else {
-                guard let names = self.keychain.namesIfAvailable() else { return "Cannot check saved networks. Unlock your login Keychain." }
-                guard Network.canJoinOpen(n,rows: self.networks,saved: names) else {
+                guard Network.canJoinOpen(n,rows: self.networks,saved: self.saved) else {
                     return "This name is also protected. Select WPA2 Personal."
                 }
-                self.connect(n,nil,remember: nil)
+                self.checkOpen(n, fromPanel: true)
+                return "Checking saved networks..."
             }
             return nil
         }
@@ -249,8 +267,13 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 precondition(item.button?.image != nil && item.button?.toolTip == "Orchard: " + radio.title(linkState()))
             }
             radio = .scanList
+            rebuild()
+            networks = [Network(name: "Old list", protected: false)]
+            listPort = Link.Port(driver: .scanList, name: "en7", entry: 41)
+            rebuild()
+            precondition(networks.isEmpty && listPort == linkState().port(.scanList))
             networks = [Network(name: "Synthetic", protected: true)]
-            joining = true; pending = ("Synthetic", Data([1]), true, "en7")
+            joining = true; pending = ("Synthetic", Data([1]), true, linkState().port(radio)!)
             lastScan = Date(); lastSnapshot = Date()
             later { preconditionFailure("previous wake callback escaped") }
             sleeping()
@@ -338,29 +361,47 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         image?.isTemplate = true; item.button?.image = image; item.button?.toolTip = label
     }
     func menuNeedsUpdate(_ sender: NSMenu) { rebuild() }
+    func menuDidClose(_ sender: NSMenu) { menuPresented = false }
     func menuWillOpen(_ sender: NSMenu) {
         guard !testing, !awake.isCancelled else { return }
-        let link = linkState()
-        radio = RadioBuild.running()
-        if !radio.ready(link) { networks.removeAll() }
-        saved = keychain.names()
-        rebuild()
-        let refresh = radio.onOpen(link: link, saved: !saved.isEmpty, busy: joining || scanning || panel.window.isVisible)
-        if refresh == .snapshot && Date().timeIntervalSince(lastSnapshot) > 30 {
+        menuPresented = true
+        refreshSaved()
+    }
+    private func refreshSaved() {
+        keychain.submit(awake, latestOnly: true, { store in
+            (store.namesIfAvailable(), RadioBuild.running())
+        }) { [weak self] result in
+            guard let self = self else { return }
+            self.saved = result.0 ?? []
+            self.radio = result.1
+            let link = self.linkState()
+            self.rebuild()
+            if self.menuPresented { self.refreshNearby(link, unknown: result.0 == nil) }
+        }
+    }
+    private func refreshNearby(_ link: Link, unknown: Bool) {
+        let refresh = radio.onOpen(link: link, saved: unknown || !saved.isEmpty,
+                                   busy: joining || scanning || panel.window.isVisible)
+        if refresh == .snapshot, let port = link.port(radio), Date().timeIntervalSince(lastSnapshot) > 30 {
             lastSnapshot = Date()
-            run([], reader: true) { code, data in
-                if !self.scanning && !self.joining && code == 0, let rows = Network.decode(data) {
+            run([], reader: true, on: port) { code, data in
+                if self.listPort == port, !self.scanning && !self.joining && code == 0, let rows = Network.decode(data) {
                     self.networks = rows; self.rebuild()
                 }
             }
         }
         // A radio scan occupies the join client. Keep saved joins immediately available.
         if refresh == .scan && Date().timeIntervalSince(lastScan) > 60 {
-            later { self.scan() }
+            later { if self.menuPresented { self.scan() } }
         }
     }
     private func rebuild() {
         let link = linkState()
+        if listPort != link.port(radio) {
+            networks.removeAll()
+            lastScan = .distantPast; lastSnapshot = .distantPast
+            listPort = link.port(radio)
+        }
         let canJoin = joinable(link)
         icon(link); menu.removeAllItems()
         @discardableResult func row(_ title: String, _ action: Selector? = nil, _ enabled: Bool = true) -> NSMenuItem {
@@ -442,14 +483,16 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !awake.isCancelled { sleeping() }
         awake = DispatchWorkItem {}
         radio = testing ? .scanList : RadioBuild.running()
-        if !testing { pods.schedule(8); scheduleAutoJoin(8) }
+        if !testing { pods.schedule(8); scheduleAutoJoin(8); refreshSaved() }
     }
     @objc func sleeping() {
         awake.cancel()
+        menuPresented = false
+        keychain.cancelRefresh()
         pods.cancelTimer(); autoJoin.cancel()
         if panel.window.isVisible { panel.cancel() }
-        pending = nil; joining = false; scanning = false; note = ""
-        networks.removeAll(); lastScan = .distantPast; lastSnapshot = .distantPast
+        pending = nil; joining = false; scanPort = nil; note = ""
+        listPort = nil; networks.removeAll(); lastScan = .distantPast; lastSnapshot = .distantPast
     }
     @objc func selectAutoJoin(_ sender: NSMenuItem) {
         guard !joining else { return }
@@ -475,19 +518,25 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .wait: retryReadiness(); return
         case .check: break
         }
-        guard RadioBuild.running() == .normal else { return }
-        run(["--status"]) { code, data in
-            guard decision() == .check else { return }
+        guard radio == .normal, let port = linkState().port(radio) else { return }
+        run(["--status"], on: port) { code, data in
+            guard decision() == .check, self.linkState().port(self.radio) == port else { return }
             guard code == 0, self.value("registered", data) == 1, self.value("initComplete", data) == 1,
                   self.value("initStatus", data) == 0, self.value("hwSpecStatus", data) == 0
                 else { retryReadiness(); return }
-            guard let (name, pass) = self.autoJoin.credentials(self.keychain.names(), read: {
-                self.keychain.password($0, interactive: false)
-            }) else {
-                self.note = "Auto-Join needs a manual connection"; self.rebuild(); return
+            self.keychain.submit(self.awake, { $0.names() }) { names in
+                guard decision() == .check, self.linkState().port(self.radio) == port else { return }
+                guard let name = self.autoJoin.candidate(names) else {
+                    self.note = "Auto-Join needs a manual connection"; self.rebuild(); return
+                }
+                self.keychain.submit(self.awake, { $0.password(name, interactive: false) }) { secret in
+                    guard decision() == .check, self.linkState().port(self.radio) == port else { return }
+                    guard let (_, pass) = self.autoJoin.credentials([name], read: { _ in secret }) else {
+                        self.note = "Auto-Join needs a manual connection"; self.rebuild(); return
+                    }
+                    self.connect(name, pass, remember: nil, on: port)
+                }
             }
-            guard decision() == .check else { return }
-            self.connect(name, pass, remember: nil)
         }
     }
     @objc func bluetooth() {
@@ -495,17 +544,15 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!)
     }
     @objc func choose(_ sender: NSMenuItem) {
-        guard let network = sender.representedObject as? Network else { return }
+        guard let network = sender.representedObject as? Network, let port = listPort else { return }
         autoJoin.cancel()
         let ssid = network.name
         later {
-            guard self.joinable(self.linkState()) else { self.rebuild(); return }
+            let link = self.linkState()
+            guard self.joinable(link), link.port(self.radio) == port else { self.rebuild(); return }
             if !network.protected {
                 guard !self.testing else { return }
-                guard let names = self.keychain.namesIfAvailable(), Network.canJoinOpen(ssid,rows: self.networks,saved: names) else {
-                    self.note = "Open join unavailable; check protected or saved networks"; self.rebuild(); return
-                }
-                self.connect(ssid,nil,remember: nil)
+                self.checkOpen(ssid)
             } else if self.saved.contains(where: { Data($0.utf8) == Data(ssid.utf8) }) {
                 self.joinRemembered(ssid)
             } else { self.panel.show(ssid) }
@@ -525,19 +572,60 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.panel.show(name)
         }
     }
+    private func lookup<T>(_ read: @escaping (WiFiKeychain) -> T, done: @escaping (T, Link.Port) -> Void) {
+        let before = linkState()
+        guard !testing, joinable(before), let port = before.port(radio) else { return }
+        autoJoin.cancel()
+        keychain.cancelRefresh()
+        joining = true; note = "Checking saved networks..."; rebuild()
+        keychain.submit(awake, { (read($0), RadioBuild.running()) }) { result in
+            self.joining = false; self.note = ""
+            let link = self.linkState()
+            guard self.joinable(link), result.1 == self.radio, link.port(self.radio) == port else {
+                self.note = "Wi-Fi changed; try again"
+                if self.panel.window.isVisible { self.panel.feedback.stringValue = self.note }
+                self.rebuild(); return
+            }
+            done(result.0,port)
+            self.rebuild()
+        }
+    }
+    private func checkOpen(_ name: String, fromPanel: Bool = false) {
+        lookup({ $0.namesIfAvailable() }) { names,port in
+            if fromPanel {
+                self.panel.feedback.stringValue = ""
+                guard Network.stillOpen(name, visible: self.panel.window.isVisible,
+                                        selectedMode: self.panel.mode.indexOfSelectedItem,
+                                        field: self.panel.name.stringValue) else { return }
+            }
+            self.saved = names ?? []
+            guard let names = names, Network.canJoinOpen(name,rows: self.networks,saved: names) else {
+                self.note = names == nil ? "Unlock the login Keychain first" : "This name is protected. Use WPA2 Personal."
+                if fromPanel { self.panel.feedback.stringValue = self.note }
+                return
+            }
+            if fromPanel { self.panel.cancel() }
+            self.connect(name,nil,remember: nil, on: port)
+        }
+    }
     private func joinRemembered(_ name: String) {
-        guard !testing && joinable(linkState()) else { return }
-        if let pass = keychain.password(name) { connect(name,pass,remember: nil) }
-        else { panel.show(name) } // Always WPA2; never reinterpret a missing secret as an open join.
+        lookup({ $0.password(name) }) { pass,port in
+            if let pass = pass { self.connect(name,pass,remember: nil, on: port) }
+            else { self.panel.show(name) } // Never reinterpret a missing secret as an open join.
+        }
     }
     @objc func forgetNetwork(_ sender: NSMenuItem) {
         guard !testing, !awake.isCancelled, let name = sender.representedObject as? String, !joining else { return }
         autoJoin.cancel()
-        if keychain.forget(name) == errSecSuccess {
-            autoJoin.forgot(name)
-            note = "Network forgotten"
-        } else { note = "Could not remove password from Keychain" }
-        saved = keychain.names(); rebuild()
+        keychain.cancelRefresh()
+        joining = true; note = "Forgetting network..."; rebuild()
+        keychain.submit(awake, { store in (store.forget(name),store.names()) }) { status, names in
+            self.saved = names
+            if status == errSecSuccess {
+                self.autoJoin.forgot(name)
+                self.joined("Network forgotten")
+            } else { self.joined("Could not remove password from Keychain") }
+        }
     }
     @objc func showJoin() {
         autoJoin.cancel()
@@ -549,11 +637,21 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Only fixed root-installed clients are invoked. Passwords travel on stdin.
     private func run(_ args: [String], reader: Bool = false, input: Data? = nil,
+                     on expected: Link.Port? = nil,
                      done: @escaping (Int32,Data) -> Void) {
-        guard !testing, !awake.isCancelled, radio.ready(linkState()), !reader || radio == .scanList else {
+        guard !testing, !awake.isCancelled, let port = linkState().port(radio),
+              !reader || radio == .scanList, expected == nil || expected == port,
+              pending == nil || pending?.port == port, scanPort == nil || scanPort == port else {
             done(-1, Data()); return
         }
         commands.async { [awake] in
+            guard !awake.isCancelled else { return }
+            let driver = RadioBuild.running(), link = Link.read()
+            let joining = args.first == "--connect" || args.first == "--connect-open"
+            guard link.port(driver) == port, !joining || !link.active else {
+                DispatchQueue.main.async { if !awake.isCancelled { done(-1,Data()) } }
+                return
+            }
             guard !awake.isCancelled else { return }
             let p = Process(), out = Pipe(), stdin = Pipe()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
@@ -568,7 +666,11 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 p.waitUntilExit(); status = p.terminationStatus
             } catch { try? stdin.fileHandleForWriting.close() }
             let result = (status,data)
-            DispatchQueue.main.async { if !awake.isCancelled { done(result.0,result.1) } }
+            DispatchQueue.main.async {
+                guard !awake.isCancelled else { return }
+                guard self.linkState().port(self.radio) == port else { done(-1,Data()); return }
+                done(result.0,result.1)
+            }
         }
     }
     private func value(_ key: String, _ data: Data) -> Int? {
@@ -577,14 +679,15 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .first(where: { $0.hasPrefix(prefix) }).flatMap { Int($0.dropFirst(prefix.count)) }
     }
     @objc func scan() {
-        guard !testing, joinable(linkState()), !panel.window.isVisible else { return }
+        let link = linkState()
+        guard !testing, joinable(link), let port = link.port(radio), !panel.window.isVisible else { return }
         autoJoin.cancel()
-        lastScan = Date(); scanning = true; note = "Scanning nearby..."; rebuild()
+        lastScan = Date(); scanPort = port; note = "Scanning nearby..."; rebuild()
         run(["--scan"]) { code,_ in
             if code == 0 { self.pollScan(12) } else { self.scanned("Scan unavailable; check radio and admin access") }
         }
     }
-    private func scanned(_ text: String) { scanning = false; note = text; rebuild() }
+    private func scanned(_ text: String) { scanPort = nil; note = text; rebuild() }
     private func pollScan(_ left: Int) {
         later(1) {
             self.run(["--scan-status"]) { code,data in
@@ -607,11 +710,13 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
     }
-    private func connect(_ name: String, _ pass: Data?, remember: Bool?) {
+    private func connect(_ name: String, _ pass: Data?, remember: Bool?, on port: Link.Port) {
         let link = linkState()
-        guard !testing && joinable(link) else { return }
+        guard !testing, joinable(link), link.port(radio) == port else {
+            note = "Wi-Fi changed; try again"; rebuild(); return
+        }
         autoJoin.cancel()
-        pending = (name, remember == true ? pass : nil, remember == false, link.interface)
+        pending = (name, remember == true ? pass : nil, remember == false, port)
         joining = true; note = "Joining..."; rebuild()
         let request = JoinRequest(name, pass)
         let open = pass == nil
@@ -625,23 +730,30 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         later(1) {
             self.run(["--connect-status"]) { code,data in
                 let link = self.linkState()
-                guard self.radio.ready(link), link.interface == self.pending?.port else {
+                guard let port = self.pending?.port, link.port(self.radio) == port else {
                     self.joined("Wi-Fi port changed; password unchanged"); return
                 }
                 if code == 0 && link.active && self.value("associated",data) == 1 && self.value("connectPhase",data) == 11 {
-                    var message = "Wi-Fi associated"
-                    if let item = self.pending {
-                        let status: OSStatus
-                        if let pass = item.pass { status = self.keychain.save(item.name, pass) }
-                        else if item.remove {
-                            status = self.keychain.forget(item.name)
-                            self.autoJoin.forgot(item.name)
-                        }
-                        else { status = errSecSuccess }
-                        if status != errSecSuccess { message = "Wi-Fi associated; Keychain update failed" }
+                    guard let item = self.pending, item.pass != nil || item.remove else {
+                        self.joined("Wi-Fi associated"); return
                     }
-                    self.saved = self.keychain.names()
-                    self.joined(message)
+                    self.pending = nil
+                    self.keychain.cancelRefresh()
+                    self.note = "Wi-Fi associated; updating Keychain..."; self.rebuild()
+                    let awake = self.awake
+                    self.keychain.submit(awake, { store -> (OSStatus, [String])? in
+                        let driver = RadioBuild.running(), active = Link.read()
+                        guard active.active, active.port(driver) == item.port, !awake.isCancelled else { return nil }
+                        let status = item.pass.map { store.save(item.name,$0) } ?? store.forget(item.name)
+                        return (status,store.names())
+                    }) { result in
+                        guard let (status,names) = result else {
+                            self.joined("Wi-Fi port changed; password unchanged"); return
+                        }
+                        if item.remove && status == errSecSuccess { self.autoJoin.forgot(item.name) }
+                        self.saved = names
+                        self.joined(status == errSecSuccess ? "Wi-Fi associated" : "Wi-Fi associated; Keychain update failed")
+                    }
                 } else if code != 0 || self.value("connectPhase",data) == 12 || left <= 1 {
                     self.joined(openNetwork ? "Open network did not accept the connection" : "Join did not complete; check password and WPA2-Personal mode")
                 } else { self.pollJoin(left-1,openNetwork: openNetwork) }
@@ -679,10 +791,16 @@ if CommandLine.arguments.contains("--test-refresh") {
     precondition(identify("24G720","8E5EFA30-35A7-308F-9521-6984E761F71B") == .unknown)
     precondition(identify("24G720","770A797A-50BD-3CF3-9695-878C52CFCCDD") == .unknown)
     precondition(identify("24G720","8E44602C-C6F6-31AF-88F2-2002BCF086A5") == .nativeTrial)
-    let idle = Link(present: true, interface: "en5"), online = Link(present: true, active: true, interface: "en5")
+    let idle = Link(present: true, interface: "en5", entry: 18)
+    let online = Link(present: true, active: true, interface: "en5", entry: 18)
+    let port = idle.port(.normal)!
+    precondition(port == online.port(.normal) && port != idle.port(.scanList))
+    precondition(port != Link(present: true, interface: "en5", entry: 19).port(.normal))
+    precondition(port != Link(present: true, interface: "en7", entry: 18).port(.normal))
+    precondition(Link(present: true, interface: "en5").port(.normal) == nil)
     for build in [RadioBuild.normal, .unknown, .scanList, .retired, .nativeTrial] {
         for name in ["", "en", "en-1", "awdl0", "en0\n", "en999999999999999"] {
-            precondition(!build.ready(Link(present: true, interface: name)))
+            precondition(!build.ready(Link(present: true, interface: name, entry: 18)))
         }
         precondition(build.ready(idle) == (build == .normal || build == .scanList))
         for saved in [true, false] {
@@ -697,6 +815,36 @@ if CommandLine.arguments.contains("--test-refresh") {
     }
     print("PASS: no scans on count-only or unknown builds, safe list refresh, saved and active link guards")
     exit(0)
+}
+
+if CommandLine.arguments.contains("--test-keychain-queue") {
+    // All work is synthetic; never call the supplied Keychain store.
+    let worker = MenuKeychain()
+    let old = DispatchWorkItem {}, next = DispatchWorkItem {}
+    let gate = DispatchSemaphore(value: 0)
+    worker.submit(old, { _ in
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        DispatchQueue.main.async {
+            old.cancel()
+            worker.submit(next, latestOnly: true, { _ in 0 }) { _ in
+                preconditionFailure("stale list delivered")
+            }
+            worker.submit(next, latestOnly: true, { _ in 1 }) { value in
+                dispatchPrecondition(condition: .onQueue(.main))
+                precondition(value == 1)
+                print("PASS: main queue responsive, sleep and stale saved-network results suppressed")
+                exit(0)
+            }
+            gate.signal()
+        }
+        precondition(gate.wait(timeout: .now()+4) == .success)
+        return 42
+    }) { _ in preconditionFailure("previous wake result delivered") }
+    worker.submit(old, { _ -> Int in preconditionFailure("queued operation ran after sleep") }) { _ in
+        preconditionFailure("queued operation delivered after sleep")
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now()+6) { exit(1) }
+    dispatchMain()
 }
 
 if CommandLine.arguments.contains("--test-airpods") {
@@ -747,7 +895,7 @@ if CommandLine.arguments.contains("--test-autojoin") {
     precondition(request.input == pass + Data([10]) && !request.arguments.contains("demo-passphrase"))
     policy.forgot(other)
     precondition(policy.enabled)
-    let ready = Link(present: true, interface: "en9")
+    let ready = Link(present: true, interface: "en9", entry: 42)
     var active = ready; active.active = true
     policy.schedule(0) { _, _ in preconditionFailure("cancelled timer fired") }
     policy.cancel()
@@ -778,6 +926,14 @@ if CommandLine.arguments.contains("--test-autojoin") {
 }
 
 if CommandLine.arguments.contains("--test-open") {
+    for visible in [false,true] {
+        for mode in [0,1] {
+            for value in ["test","Test","test ","tes"] {
+                precondition(Network.stillOpen("test",visible:visible,selectedMode:mode,field:value) ==
+                             (visible && mode == 1 && value == "test"))
+            }
+        }
+    }
     let open = Network(name: "sample", protected: false), secure = Network(name: "sample", protected: true)
     precondition(Network.canJoinOpen(open.name, rows: [open], saved: []))
     precondition(!Network.canJoinOpen(open.name, rows: [open,secure], saved: []))
