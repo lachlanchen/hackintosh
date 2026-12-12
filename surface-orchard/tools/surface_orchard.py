@@ -97,6 +97,8 @@ def main():
     actions.add_argument("--check-restart", type=Path, nargs=2, metavar=("KINGSTON", "INSTALLED_UBUNTU"),
                          help="inspect remote access and camera trial boot evidence; never restart")
     actions.add_argument("--check-gpu", action="store_true", help="inspect the GP106 memory trial without powering or probing the GPU")
+    actions.add_argument("--check-gpu-firmware", type=Path, metavar="GP106_DIR",
+                         help="compare the installed GP106 firmware set and memory layout offline")
     actions.add_argument("--check-airdrop", action="store_true", help="check local AirDrop prerequisites without sharing")
     actions.add_argument("--check-framing", type=Path, metavar="WINDOWS_VOLUME",
                          help="compare the camera windows to recorded Windows pipeline dimensions")
@@ -115,6 +117,9 @@ def main():
     if args.check_gpu:
         from check_gpu import observe
         return observe()
+    if args.check_gpu_firmware:
+        from check_gp106_firmware import observe
+        return observe(args.check_gpu_firmware)
     if args.check_airdrop:
         from check_airdrop import observe
         return observe()

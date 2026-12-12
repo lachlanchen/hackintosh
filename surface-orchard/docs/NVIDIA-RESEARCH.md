@@ -476,6 +476,45 @@ The decoder has no hardware writer. These checks do not establish register
 access, vendor firmware authentication, a configured compute channel, or CUDA
 execution. They are not a reason to enable the driver on normal boot.
 
+### Offline GP106 firmware layout (2026-12-12)
+
+```sh
+python3 tools/surface_orchard.py --check-gpu-firmware /Volumes/Ubuntu/lib/firmware/nvidia/gp106
+```
+
+This optional step reads an already mounted installation, never a GPU.
+The [host checker](../tools/check_gp106_firmware.py) pins 15 complete SHA-256
+hashes and passes the same bounded buffers to a [native metadata decoder](../gpu/gp106/Firmware.hpp).
+On this machine all 15 files also matched Ubuntu's local package checksums.
+Both GR bootloaders resolve through GP102 to GM200, but the data and
+signatures are GP106-specific. Do not substitute a whole GP102 directory.
+Nothing is copied into the repository or a boot profile.
+
+The GP106 uses [GP102 ACR and SEC2](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2098-L2128).
+[SEC2 revision 1 takes priority](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp102.c#L261-L288);
+the checker rejects revision 0 and mixed sets. Do not size the payload from
+the descriptor's 25,344-byte field: the 402-byte loader rounds to 512 and
+the application occupies 109,056 bytes. See the
+[descriptor conversion](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/lsfw.c#L113-L129)
+and [separate GR sections](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/lsfw.c#L251-L290).
+Only the loader code from the GR wrapper is counted; the separate instruction
+and data files are rounded independently.
+
+For the fixed order below, the two decoders agreed on these relative byte
+offsets following the [GP102 layout rules](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gp102.c#L111-L149):
+
+| Component | Header | Image | Loader data |
+| --- | ---: | ---: | ---: |
+| SEC2 | 768 | 4096 | 113664 |
+| FECS | 113920 | 114688 | 138240 |
+| GPCCS | 138496 | 139264 | 154880 |
+
+155,136 bytes used; 262,144 bytes per bank, 524,288 with the shadow.
+The checker also rejects truncated inputs, swapped components and overflows.
+These are planning offsets, **not** VRAM addresses or a complete WPR.
+Matching package bytes is not GPU signature authentication. No allocation,
+power, PCI command, firmware execution, DMA, NVIDIA driver or CUDA is involved.
+
 ### Device mapper qualification on the combined trial (2026-12-02)
 
 The combined boot read GP106 BOOT0 `0x136000a1` and restored PCI command

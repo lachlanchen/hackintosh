@@ -55,6 +55,7 @@ python3 tools/surface_orchard.py            # read-only: camera, radio, touch, G
 python3 tools/surface_orchard.py --check-startup  # daily driver and login checks, no EFI mount
 python3 tools/surface_orchard.py --check-restart "$KINGSTON" "$INSTALLED_UBUNTU"  # read only, never restarts
 python3 tools/surface_orchard.py --check-gpu  # read-only mapper evidence, 77 expected on normal boots
+python3 tools/surface_orchard.py --check-gpu-firmware /Volumes/Ubuntu/lib/firmware/nvidia/gp106  # offline, no GPU access
 python3 tools/surface_orchard.py --check-airdrop  # local Wi-Fi, AWDL and Share menu; no transfer
 python3 tools/trial_devices.py               # gate and sensor status only
 python3 tools/surface_orchard.py --check-framing /Volumes/Windows  # optional, matching mounted Windows installation
