@@ -35,7 +35,13 @@ case ${1:-identity} in
         -Ibuild/pascal-launch -c gpu/gp106/ChannelImage.cpp -o "$out/ChannelImage.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Ibuild/pascal-launch -c gpu/gp106/ChannelTrace.cpp -o "$out/ChannelTrace.o"
-      file "$out/ChannelImage.o" "$out/ChannelTrace.o"
+      xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -Ibuild/pascal-launch \
+        -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
+        tests/gp106_context.cpp gpu/gp106/GrContext.cpp -o "$out/gr-context-test"
+      "$out/gr-context-test"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Ibuild/pascal-launch -c gpu/gp106/GrContext.cpp -o "$out/GrContext.o"
+      file "$out/ChannelImage.o" "$out/ChannelTrace.o" "$out/GrContext.o"
     fi
     mkdir -p "$out/fixture"/{IOKit,libkern,mach}
     for header in IOKit/{IOTypes,IOBufferMemoryDescriptor,IODMACommand,IOLib}.h libkern/OSByteOrder.h mach/task.h; do

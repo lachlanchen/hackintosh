@@ -532,6 +532,44 @@ binding, synchronization, scheduling, completion and recovery still require
 a qualified backend. On the current camera boot `./orchard gpu` found no
 GP106 PCI endpoint or IOMapper, with `dart=0` still active.
 
+### GR context patch list
+
+The [context serializer](../gpu/gp106/GrContext.cpp) is built as a separate
+macOS kernel object, not linked into a driver. GP106 selects
+[GP104 GR](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gp104.c),
+whose [context descriptor](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/ctxgp104.c)
+uses the GP100 page pool, GM107 bundle and GP102 attribute layout. Do not
+use GP100's attribute size formula or infer topology from the PCI ID.
+The local counts and masks must agree and no TPC can belong to two PPCs.
+Attribute capacity reserves all partition slots at the peak width while
+offsets advance only for populated slots. The output is a **memory image**,
+not a list of operations to issue directly to a device.
+
+The external-firmware [binding routine](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c#L317-L353)
+needs a device-generated context template, the FECS-discovered size and a
+separate patch page. The serializer rejects missing, short, uniformly erased
+or overlapping input and changes only nine words of its private copy. It
+does not establish firmware provenance or generate the golden context.
+It rejects VA overlap with the training leaf, misalignment and addresses
+outside the chosen 40-bit VA range. Actual engine measurements, VRAM and
+privileged GPU page mappings are not supplied by this routine.
+
+```sh
+bash scripts/build_gp106.sh memory
+python3 tools/check_gp106_context.py "$LINUX_6_12/drivers/gpu/drm/nouveau"
+```
+
+The [reference checker](../tools/check_gp106_context.py) hashes nine source
+files, the NVIDIA QMD header and the pinned training image before comparing
+the original functions in a memory-only [C fixture](../tests/gp106_gr_reference.c).
+See [attribution](../gpu/gp106/NOTICE). On 24G720 all 6,138 **synthetic**
+layouts matched the reference capacity, complete patch page and every
+context byte. ASan and UBSan checks also rejected 4,154 malformed inputs
+including a bit flip in each of the 4,096 patch bytes. The kernel object
+imported stack protection only. The loadable memory-test bundle compared
+identically with the previous build. No BAR access, GPU execution or CUDA
+training is implied by any of these results.
+
 ### GP106 graphics initialization tables
 
 The native [GR table decoder](../gpu/gp106/GrTable.hpp) reads the four

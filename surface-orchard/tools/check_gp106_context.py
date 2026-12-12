@@ -1,0 +1,81 @@
+"""Compare the offline Pascal context writers with the corresponding Linux v6.12 functions."""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+from check_gp106_channel import pinned, launch
+
+PINS = {
+    "gr/ctxgp104.c": "fc31ddccb006d204f499ea0bea9ba13ae7493dcc9366ae7baf43e1a0bf38f237",
+    "gr/gp104.c": "9465bfed4d64a00d20eb5f27a0b03fa4109256c5a3e07f8f4c1ffa42ec71aa45",
+    "gr/ctxgp102.c": "7c91270691f0967a691f2166dca0d36d353d987eb915d36366e5f532a9061d4f",
+    "gr/ctxgp100.c": "c76ab47b0ad6862bb87f587908ceacda334737d990a9385833bf369faba44b0b",
+    "gr/ctxgm107.c": "fa39406ede888ade53875c9f9cd1388d442d4f5197b9bc6cdab43836097feb7f",
+    "gr/ctxgf100.c": "f22a88255ddcaf1089965903a172f79dee6103a1650b431c355d402689c71b6f",
+    "gr/gf100.c": "bf6f0d5d5578ba2c0eafeb7d57864f124624f5e34978fc9eb82f181e84b73e2d",
+    "gr/gf100.h": "513d4fc9b4b63b7b6cf9b6780a5135cd8d757bd1339755c58e548054ffc353c0",
+    "device/base.c": "ac7eb1bbffb41b43b336cc59eaca86b7317632a0b353805b4359af78b70ef7ab",
+}
+ROUTINES = {
+    "ctxgf100.c": ("gf100_grctx_patch_wr32", "gf100_grctx_generate_attrib_cb"),
+    "ctxgm107.c": ("gm107_grctx_generate_bundle", "gm107_grctx_generate_attrib_cb"),
+    "ctxgp100.c": ("gp100_grctx_generate_pagepool", "gp100_grctx_generate_attrib_cb"),
+    "ctxgp102.c": ("gp102_grctx_generate_attrib_cb_size", "gp102_grctx_generate_attrib"),
+    "gf100.c": ("gf100_gr_chan_bind",),
+}
+
+
+def reference(nouveau):
+    files = {Path(name).name: pinned(nouveau/"nvkm/engine"/name, pin).decode()
+             for name, pin in PINS.items()}
+    chip = files["base.c"].split("nv136_chipset = {", 1)[1].split("\n};", 1)[0]
+    if '"GP106"' not in chip or "gp104_gr_new" not in chip or "&gp104_grctx" not in files["gp104.c"]:
+        raise ValueError("Unexpected GP106 engine")
+    parts = [line for line in files["gf100.h"].splitlines()
+             if line.startswith(("#define GPC_UNIT(", "#define PPC_UNIT("))]
+    for filename, symbols in ROUTINES.items():
+        source = files[filename]
+        for symbol in symbols:
+            at = source.index("\n"+symbol+"(")
+            parts.append(source[source.rindex("\n", 0, at):source.index("\n}", at)+2])
+    # Use the selected GP104 constants and callbacks, in the original order.
+    ctx = files["ctxgp104.c"]
+    desc = ctx[ctx.index("\t.bundle ="):ctx.index("\t.sm_id =")]
+    parts.append("static const struct gf100_grctx_func config = {\n"+desc+"};")
+    counts = re.findall(r"\.(?:gpc_nr|tpc_nr|ppc_nr) = [0-9]+,", files["gp104.c"])
+    if len(counts) != 3:
+        raise ValueError("Missing GP104 topology limits")
+    parts.append("static const struct gf100_gr_func engine = { " + " ".join(counts) + " .grctx=&config };")
+    gr = files["gf100.c"]
+    start = gr.index("\tgr->func->grctx->pagepool(chan,")
+    block = gr[start:gr.index("\tif (gr->func->grctx->patch_ltc)", start)]
+    parts.append("static void generate(struct gf100_gr_chan *chan) {\n"
+                 "    struct gf100_gr *gr=chan->gr;\n"+block+"}\n")
+    return "\n".join(parts)
+
+
+def check(nouveau):
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work/"gr_operations.h").write_text(reference(nouveau))
+        data, _ = launch.training_image(launch.ROOT/"gpu/step.sm61.cubin")
+        (work/"OrchardStepImage.hpp").write_text(launch.extract(data).header(), encoding="ascii")
+        header = launch.ROOT/"build/pascal-launch/clc1c0qmd.h"
+        (work/header.name).write_bytes(pinned(header, launch.HEADER_HASH))
+        opts = ["-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-I", work]
+        obj, exe = work/"oracle.o", work/"test"
+        subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c",
+                        launch.ROOT/"tests/gp106_gr_reference.c", "-o", obj], check=True, timeout=30)
+        subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE",
+                        launch.ROOT/"tests/gp106_context.cpp",
+                        launch.ROOT/"gpu/gp106/GrContext.cpp", obj, "-o", exe], check=True, timeout=45)
+        subprocess.run([exe], check=True, timeout=45)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("nouveau", type=Path)
+    check(p.parse_args().nouveau)
