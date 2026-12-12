@@ -1,4 +1,4 @@
-"""Compile the isolated peer receive and address experiment. Never build or install a kext."""
+"""Compile isolated peer receive, address and transmit tests. Never build or install a kext."""
 import argparse
 from collections import Counter
 from hashlib import sha256
@@ -20,7 +20,13 @@ INPUTS = {
     MLAN / "mlan_cmdevt.c": "3026770d587bb748504add15841c3bd83c48a1094a87f408826f2f0a5bd85cb7",
     WIFI / "MarvellW8897MlanHost.cpp": "4919e02bcbe1e56b9d93edbf5635048d633c4e38aa79e79a5a94b92c6ab17f31",
 }
-ADDRESS_PATH = {
+PROTOCOL_INPUTS = {
+    "mlan_pcie.h": "c1493405c5c0283b9644de89314918f58bb9d8f110e966ada99b54d7b4961be8",
+    "mlan_shim.c": "2dc4e07e778dccbedbba947b3730889cf6cd8b82bb1111953e8d5ffd0c3c1204",
+    "mlan_sta_tx.c": "f2c48048545a6ac72f5316add3c98d81540ef040ee9d2c737f958e49e679c20f",
+    "mlan_wmm.h": "4e055908f22e03df37c7e895f592b1f70ab4a306d660737d1e6d550361f0d310",
+    "mlan_util.h": "0affb7f33f55a541f49a91237f70193c1cabaa2b051679d24215f49fc8c11af3",
+    "mlan.h": "0338602a3a99ceb9c03168eec666065c4c6520103c084488c1cd3b4f39f9080a",
     "mlan_pcie.c": "9cecc0988692e07d5dbfe7d6509ffb12ab2a916b482f948fe93ce891bbcf3851",
     "mlan_sta_cmd.c": "deed7da8691830bd8c2cf1f9d0cb1ed5416e4aab808c57ffab9a905ae16b5f2e",
     "mlan_sta_cmdresp.c": "5757fd40f010e619a9cff151c8da87ef3f5bc3636ff733c4a1eea2c649cd9899",
@@ -65,13 +71,13 @@ def copy_checked(src, dest, digest):
 
 
 def check(source, reference, tmp):
-    for name, digest in ADDRESS_PATH.items():
+    for name, digest in PROTOCOL_INPUTS.items():
         copy_checked(source / MLAN / name, tmp / MLAN / name, digest)
     for path, digest in INPUTS.items():
         copy_checked(source / path, tmp / path, digest)
     # All translation units must resolve the patched command prototype.
     for path in (source / MLAN).glob("*.h"):
-        if path.name not in ADDRESS_PATH:
+        if path.name not in PROTOCOL_INPUTS:
             require(not path.is_symlink(), f"Unexpected symlink: {path.name}")
             shutil.copyfile(path, tmp / MLAN / path.name)
     for unit in UNITS:
@@ -81,8 +87,9 @@ def check(source, reference, tmp):
             shutil.copyfile(source / path, tmp / path)
     for name, digest in PEER.items():
         copy_checked(reference / HEADERS / name, tmp / name, digest)
-    subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-rx.patch"],
-                   cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
+    for patch in ("peer-rx.patch", "peer-tx.patch"):
+        subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
+                       cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
 
     def clang(args, cxx=False):
         return subprocess.check_output(["/usr/bin/xcrun", "clang++" if cxx else "clang", *args],
@@ -135,10 +142,12 @@ def check(source, reference, tmp):
           f" {sum(trial.values())} experimental.", flush=True)
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
-    clang([*core, *direct, "-I", tmp / MLAN, "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
-           "-fno-sanitize-recover=all", "-flto", tmp / MLAN / "mlan_txrx.c",
-           tmp / MLAN / "mlan_cmdevt.c", ROOT / "tests/peer_rx.c", "-o", tmp / "peer-test"])
-    subprocess.run([tmp / "peer-test"], cwd=tmp, timeout=15, check=True)
+    for direction, units in (("tx", ["shim", "txrx", "sta_tx"]), ("rx", ["txrx", "cmdevt"])):
+        test = tmp / f"peer-{direction}"
+        clang([*core, *direct, "-I", tmp / MLAN, "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
+               "-fno-sanitize-recover=all", "-flto", *[tmp / MLAN / f"mlan_{u}.c" for u in units],
+               ROOT / f"tests/peer_{direction}.c", "-o", test])
+        subprocess.run([test], cwd=tmp, timeout=15, check=True)
     print("No device access, peer registration, address assignment or AWDL transport.")
 
 

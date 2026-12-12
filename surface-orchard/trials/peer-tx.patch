@@ -1,0 +1,77 @@
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -38 +38,2 @@
+-#include "mlan_wmm.h"
++#include "mlan_wmm.h"
++#include "PeerTransmit.h"
+@@ -1872 +1873,2 @@
+-	MASSERT(pmbuf->bss_index < pmadapter->priv_num);
++	if (!orchard_tx_route(pmadapter, pmbuf, MNULL))
++		return MLAN_STATUS_FAILURE;
+--- a/nxp-mwifiex/mlan/mlan_txrx.c
++++ b/nxp-mwifiex/mlan/mlan_txrx.c
+@@ -38 +38,2 @@
+-#include "mlan_wmm.h"
++#include "mlan_wmm.h"
++#include "PeerTransmit.h"
+@@ -209,2 +210,9 @@
+-	head_ptr = (t_u8 *)priv->ops.process_txpd(priv, pmbuf);
+-	if (!head_ptr) {
++	if (pmbuf->flags & MLAN_BUF_FLAG_MOAL_TX_BUF) {
++		if (!orchard_tx_route(pmadapter, pmbuf, priv)) {
++			ret = MLAN_STATUS_FAILURE;
++			goto done;
++		}
++	}
++	head_ptr = (t_u8 *)priv->ops.process_txpd(priv, pmbuf);
++	if (!head_ptr || ((pmbuf->flags & MLAN_BUF_FLAG_MOAL_TX_BUF) &&
++	    !orchard_tx_descriptor(priv, pmbuf, head_ptr))) {
+@@ -527,3 +535,2 @@
+-					status = wlan_process_tx(
+-						pmadapter->priv[pmbuf->bss_index],
+-						pmbuf, &tx_param);
++					status = wlan_process_tx(priv, pmbuf,
++								 &tx_param);
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -27 +27,2 @@
+-#include "PeerEvents.h"
++#include "PeerEvents.h"
++#include "PeerPacket.h"
+@@ -654,7 +655,9 @@
+-mlan_status completionPacket(t_void* value, pmlan_buffer packet, mlan_status)
++mlan_status completionPacket(t_void* value, pmlan_buffer packet, mlan_status status)
+ {
+-    auto* host = static_cast<Context*>(value);
+-    if (!host || !packet || packet->pdesc != host) return MLAN_STATUS_FAILURE;
++    if (!orchard_tx_owned(value, packet)) return MLAN_STATUS_FAILURE;
++    t_u32 port;
++    const auto result = orchard_tx_finish(value, packet, status, &port);
+     deallocate(packet);
+-    return MLAN_STATUS_SUCCESS;
++    // No peer port is registered in this host.
++    return !port ? result : MLAN_STATUS_FAILURE;
+ }
+@@ -1560,12 +1563,12 @@
+-    const size_t allocation = sizeof(mlan_buffer) + kAlignment + kHeadroom + length;
+-    auto* packet = static_cast<pmlan_buffer>(allocate(allocation));
+-    if (!packet) return false;
+-    uintptr_t start = reinterpret_cast<uintptr_t>(packet + 1);
++    const size_t allocation = sizeof(orchard_tx_packet) + kAlignment + kHeadroom + length;
++    auto* tx = static_cast<orchard_tx_packet*>(allocate(allocation));
++    if (!tx) return false;
++    auto* packet = &tx->packet;
++    uintptr_t start = reinterpret_cast<uintptr_t>(tx + 1);
+     start = (start + kAlignment - 1) & ~(static_cast<uintptr_t>(kAlignment) - 1);
+-    packet->pbuf = reinterpret_cast<t_u8*>(start);
+-    packet->data_offset = kHeadroom;
+-    packet->data_len = length;
+-    packet->buf_type = MLAN_BUF_TYPE_DATA;
+-    packet->bss_index = 0;
+-    packet->pdesc = host;
++    if (!orchard_tx_init(tx, host, 0, reinterpret_cast<t_u8*>(start),
++                         kHeadroom + length, length)) {
++        deallocate(packet);
++        return false;
++    }
+     if (mbuf_copydata(source, 0, length, packet->pbuf + packet->data_offset) != 0) {

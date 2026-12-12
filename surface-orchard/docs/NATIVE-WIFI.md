@@ -379,7 +379,7 @@ Other command families, concurrent addressing, channel timing and a real
 peer data path remain unqualified.
 
 On this Intel Mac start with the native build's printed source directory
-as `NATIVE_SOURCE`. The checker pins all six patched inputs and five
+as `NATIVE_SOURCE`. The checker pins all seven patched inputs and ten
 additional command, PCIe and layout dependencies. It patches only copies
 in a temporary folder and does not sign or produce a kext.
 
@@ -391,7 +391,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer python3 tools/check_pee
 ```
 
 The 27 C units and C++ host passed a syntax comparison (606 diagnostic
-instances in each build, no new warning categories or message counts).
+instances in the station tree, 605 in the experiment, no new warnings).
 The [ASan/UBSan fixture](../tests/peer_rx.c) linked the actual C receive
 and event handlers, MAC IOCTL entry, builder and reply handler with
 simulated callbacks. The test build uses LLVM link-time optimization
@@ -402,6 +402,30 @@ shared wake event. All 131,072 address reply tags across two interfaces
 were checked, plus startup, failed submission, SET echo, cancellation, stale ownership,
 truncated buffers and invalid addresses. No traffic was sent or received
 over the air.
+
+### Peer transmit ownership
+
+The [second test-only patch](../trials/peer-tx.patch) keeps the
+[original allocation and port](../radio/peer/PeerPacket.h) outside the
+mutable packet. [Route checks](../radio/peer/PeerTransmit.h) validate
+the original and current binding before and after queuing, then compare
+the serialized TxPD type, number, offset and length with the Ethernet
+frame **before** passing it to the bus. The priority queue must use its
+own interface. A completion can release its original allocation without
+looking up a new interface after detach. The C++ host still submits only
+station frames. Only the fixture creates the second binding.
+
+The [transmit fixture](../tests/peer_tx.c) links the real MLAN send,
+priority queue, descriptor builder, PCIe enqueue and completion routines
+with a test queue in place of WMM scheduling and callbacks in place of
+hardware. The peer input is synthetic Ethernet data tagged with the
+IPv6 EtherType, not an Apple peer protocol implementation. ASan and
+UBSan passed 3,002 descriptor lengths across two ports, reverse-order
+host completions, 131,070 wrong type/number combinations, 20 stale or
+changed packets, six station priority outcomes, and 4,096 simulated
+PCIe transfers across 128 ring wraps. There is no DMA or real traffic.
+The test does not qualify firmware concurrency, aggregation, pointer
+reuse across interface generations, AP continuity, AWDL or AirDrop.
 
 ### Same-LAN alternative
 

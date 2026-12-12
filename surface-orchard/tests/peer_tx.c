@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Simulate the MOAL and scheduling boundaries. No device I/O or over-the-air data.
+#include <assert.h>
+#include <stdio.h>
+#include "mlan.h"
+#include "mlan_join.h"
+#include "mlan_util.h"
+#include "mlan_fw.h"
+#include "mlan_main.h"
+#include "mlan_wmm.h"
+#include "PeerTransmit.h"
+
+static mlan_adapter a;
+static mlan_private ports[2], replacement;
+static orchard_tx_packet frames[2];
+static t_u8 storage[2][MLAN_MIN_DATA_HEADER_LEN+1536] __attribute__((aligned(DMA_ALIGNMENT)));
+static pmlan_buffer queue[2], pending[2];
+static unsigned handed, completed[2], succeeded[2];
+static mlan_status transport = MLAN_STATUS_PENDING;
+
+// TDLS, rate overrides and power-save commands are outside this fixture.
+sta_node *wlan_get_station_entry(mlan_private *p, t_u8 *mac)
+{
+    (void)p; (void)mac; assert(0); return NULL;
+}
+t_u8 wlan_ieee_rateid_to_mrvl_rateid(mlan_private *p, t_u16 rate, t_u8 *mac)
+{
+    (void)p; (void)rate; (void)mac; assert(0); return 0;
+}
+void wlan_request_cmd_lock(mlan_adapter *adapter) { (void)adapter; assert(0); }
+void wlan_release_cmd_lock(mlan_adapter *adapter) { (void)adapter; assert(0); }
+
+void wlan_wmm_add_buf_txqueue(pmlan_adapter adapter, pmlan_buffer p)
+{
+    assert(adapter==&a && p->bss_index<2 && !queue[p->bss_index]);
+    queue[p->bss_index]=p;
+}
+
+t_u8 wlan_wmm_compute_driver_packet_delay(pmlan_private priv, const pmlan_buffer p)
+{
+    assert(priv==&ports[p->bss_index]);
+    return 0;
+}
+int wlan_wmm_lists_empty(pmlan_adapter adapter) { (void)adapter; return 1; }
+void wlan_free_mlan_buffer(pmlan_adapter adapter, pmlan_buffer p)
+{
+    (void)adapter; (void)p;
+    assert(0 && "MOAL packet freed by wrong allocator");
+}
+static t_void *fill(t_void *host, t_void *p, t_u8 byte, t_u32 n)
+{
+    assert(host==ports);
+    return __builtin_memset(p,byte,n);
+}
+static t_void *copy(t_void *host, t_void *dst, const t_void *src, t_u32 n)
+{
+    assert(host==ports);
+    return __builtin_memcpy(dst,src,n);
+}
+static t_u16 read16(const void *src)
+{
+    t_u16 value;
+    __builtin_memcpy(&value,src,sizeof(value));
+    return value;
+}
+
+static mlan_status complete(t_void *owner, pmlan_buffer p, mlan_status status)
+{
+    assert(orchard_tx_owned(owner,p) && !orchard_tx_owned(&a,p));
+    t_u32 port = 42;
+    mlan_status result = orchard_tx_finish(owner,p,status,&port);
+    assert(port<2 && p==&frames[port].packet && !orchard_tx_owned(owner,p));
+    assert(orchard_tx_finish(owner,p,status,&port)==MLAN_STATUS_FAILURE);
+    ++completed[port];
+    succeeded[port] += result==MLAN_STATUS_SUCCESS;
+    return result;
+}
+
+static mlan_status handoff(pmlan_private priv, t_u8 type, pmlan_buffer p, mlan_tx_param *param)
+{
+    unsigned i=p->bss_index;
+    assert(i<2 && priv==&ports[i] && type==MLAN_TYPE_DATA && param);
+    assert(!pending[i]);
+    orchard_tx_packet *tx=&frames[i];
+    assert(p==&tx->packet);
+    const t_u8 *head=p->pbuf+p->data_offset;
+    const TxPD *pd=(const TxPD *)(head+PCIE_INTF_HEADER_LEN);
+    assert(pd->bss_num==0 && pd->bss_type==(i ? 2 : 0));
+    assert(pd->tx_pkt_length==tx->length);
+    assert((const t_u8 *)pd+pd->tx_pkt_offset==storage[i]+MLAN_MIN_DATA_HEADER_LEN);
+    if (transport==MLAN_STATUS_PENDING) pending[i]=p;
+    ++handed;
+    return transport;
+}
+
+static pmlan_buffer prepare(unsigned port, unsigned length)
+{
+    orchard_tx_packet *tx=&frames[port];
+    assert(!tx->owner && !pending[port] && !queue[port]);
+    __builtin_memset(tx,0,sizeof(*tx));
+    assert(orchard_tx_init(tx,ports,port,storage[port],sizeof(storage[port]),length));
+    t_u8 *frame=tx->base+tx->offset;
+    __builtin_memset(frame,0,length);
+    frame[0]=2;
+    __builtin_memcpy(frame+6,ports[port].curr_addr,6);
+    frame[12]=0x86;
+    frame[13]=0xdd;
+    return &tx->packet;
+}
+
+static mlan_status dispatch(unsigned port)
+{
+    pmlan_buffer p=queue[port];
+    assert(p);
+    queue[port]=NULL;
+    mlan_tx_param next={0};
+    return wlan_process_tx(&ports[port],p,&next);
+}
+
+static void finish(unsigned port, mlan_status status)
+{
+    pmlan_buffer p=pending[port];
+    assert(p);
+    pending[port]=NULL;
+    assert(wlan_write_data_complete(&a,p,status)==MLAN_STATUS_SUCCESS);
+}
+
+static void pair(unsigned length)
+{
+    for (unsigned i=0;i<2;++i) {
+        pmlan_buffer p=prepare(i,length);
+        assert(mlan_send_packet(&a,p)==MLAN_STATUS_PENDING && queue[i]==p);
+        assert(mlan_send_packet(&a,p)==MLAN_STATUS_FAILURE);
+        assert(dispatch(i)==MLAN_STATUS_PENDING);
+    }
+    // Release in reverse order, after the second interface has gone away.
+    a.priv_num=1;
+    a.priv[1]=NULL;
+    finish(1,MLAN_STATUS_SUCCESS);
+    finish(0,MLAN_STATUS_SUCCESS);
+    a.priv[1]=&ports[1];
+    a.priv_num=2;
+}
+
+// Exercise each decision boundary independently of another port's live queue.
+static void before_queue(unsigned i)
+{
+    pmlan_buffer p=prepare(i,128);
+    t_u8 *frame=p->pbuf+p->data_offset;
+#define DENY(field, bad) do { \
+    __typeof__(field) saved=(field); (field)=(bad); \
+    assert(mlan_send_packet(&a,p)==MLAN_STATUS_FAILURE && !p->flags && !frames[i].binding); \
+    (field)=saved; \
+} while(0)
+    DENY(p->bss_index,2);
+    DENY(p->bss_index,1-i);
+    DENY(p->bss_index,~(t_u32)0);
+    DENY(a.priv_num,i);
+    DENY(a.priv_num,3);
+    DENY(a.priv[i],NULL);
+    DENY(a.priv[i],&ports[1-i]);
+    DENY(ports[i].bss_index,1-i);
+    DENY(ports[i].adapter,NULL);
+    DENY(ports[i].bss_role,MLAN_BSS_ROLE_UAP);
+    DENY(ports[i].frame_type,0xff);
+    DENY(ports[i].intf_hr_len,0);
+    DENY(ports[i].ops.process_txpd,NULL);
+    DENY(p->pdesc,NULL);
+    DENY(p->buf_type,MLAN_BUF_TYPE_RAW_DATA);
+    DENY(p->pbuf,NULL);
+    DENY(p->data_offset,0);
+    DENY(p->data_len,1515);
+    DENY(frame[6],1);
+    if (i) {
+        DENY(a.priv[0],NULL);
+        DENY(frame[12],0x08);
+        DENY(ports[0].curr_addr[0],1);
+        DENY(ports[0].curr_addr[5],2);
+        ports[0].curr_addr[0]=0;
+        DENY(ports[0].curr_addr[5],0);
+        ports[0].curr_addr[0]=2;
+    }
+    for (unsigned kind=0;kind<256;++kind) {
+        if (kind!=ports[i].bss_type) DENY(ports[i].bss_type,kind);
+        for (unsigned number=1;number<256;++number) {
+            t_u8 old=ports[i].bss_type;
+            ports[i].bss_type=kind;
+            DENY(ports[i].bss_num,number);
+            ports[i].bss_type=old;
+        }
+    }
+#undef DENY
+    assert(!queue[0] && !queue[1] && mlan_send_packet(&a,p)==MLAN_STATUS_PENDING);
+    assert(dispatch(i)==MLAN_STATUS_PENDING);
+    finish(i,MLAN_STATUS_SUCCESS);
+}
+
+enum fault { WrongOwner, ChangedAddress, Replaced, Moved, WrongRole, WrongLength,
+             WrongDestination, WrongType, WrongSize, WrongOffset, Faults };
+static enum fault inject;
+
+static t_void *modify(t_void *priv, pmlan_buffer p)
+{
+    t_u8 *head=wlan_ops_sta_process_txpd(priv,p);
+    assert(head);
+    TxPD *pd=(TxPD *)(head+PCIE_INTF_HEADER_LEN);
+    switch (inject) {
+    case WrongDestination: ++pd->bss_num; break;
+    case WrongType: pd->bss_type ^= 2; break;
+    case WrongSize: ++pd->tx_pkt_length; break;
+    case WrongOffset: ++pd->tx_pkt_offset; break;
+    default: assert(0);
+    }
+    return head;
+}
+
+static void after_queue(unsigned i)
+{
+    for (inject=WrongOwner;inject<Faults;++inject) {
+        unsigned prior=completed[i], passed=succeeded[i], sent=handed;
+        pmlan_buffer p=prepare(i,128);
+        assert(mlan_send_packet(&a,p)==MLAN_STATUS_PENDING);
+        replacement=ports[i];
+        switch (inject) {
+        case WrongOwner: p->bss_index=1-i; break;
+        case ChangedAddress: ports[i].curr_addr[5]+=2; break;
+        case Replaced: a.priv[i]=&replacement; break;
+        case Moved: ++p->data_offset; break;
+        case WrongRole: ports[i].bss_role=MLAN_BSS_ROLE_UAP; break;
+        case WrongLength: ++p->data_len; break;
+        default: ports[i].ops.process_txpd=modify;
+        }
+        assert(dispatch(i)==MLAN_STATUS_FAILURE);
+        assert(handed==sent && completed[i]==prior+1 && succeeded[i]==passed);
+        ports[i]=replacement;
+        a.priv[i]=&ports[i];
+    }
+}
+
+// Pull in the file-local 8897 PCIe operations. The "bus" below is a pair
+// of counters and two fixed, non-address tokens. Nothing is DMA-mapped.
+#include "mlan_pcie.c"
+static mlan_pcie_card card;
+static mlan_pcie_data_buf ring[MAX_TXRX_BD];
+static t_u32 pushed, consumed;
+static t_bool mapped[2], locked, counter_lock;
+static unsigned transfers;
+
+static void write16(void *dst, t_u16 value) { __builtin_memcpy(dst,&value,2); }
+
+static mlan_status lock(t_void *handle, t_void *obj)
+{
+    t_bool *held=obj==&a.bypass_pkt_count ? &counter_lock : &locked;
+    assert(handle==ports && !*held);
+    *held=MTRUE;
+    return MLAN_STATUS_SUCCESS;
+}
+static mlan_status unlock(t_void *handle, t_void *obj)
+{
+    t_bool *held=obj==&a.bypass_pkt_count ? &counter_lock : &locked;
+    assert(handle==ports && *held);
+    *held=MFALSE;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status map(t_void *handle, t_u8 *base, t_u64 *token, t_u32 length, t_u32 direction)
+{
+    assert(handle==ports && direction==PCI_DMA_TODEVICE);
+    unsigned i=base==storage[0]+frames[0].packet.data_offset ? 0 : 1;
+    assert(base==storage[i]+frames[i].packet.data_offset && !mapped[i]);
+    assert(read16(base)==length && read16(base+2)==MLAN_TYPE_DATA);
+    assert(length==frames[i].packet.data_len);
+    *token=41+i;
+    mapped[i]=MTRUE;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status unmap(t_void *handle, t_u8 *base, t_u64 token, t_u32 length, t_u32 direction)
+{
+    assert(handle==ports && direction==PCI_DMA_TODEVICE && token>=41 && token<=42);
+    unsigned i=(unsigned)(token-41);
+    assert(mapped[i] && length==frames[i].packet.data_len);
+    assert(base==storage[i]+frames[i].packet.data_offset);
+    mapped[i]=MFALSE;
+    ++transfers;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status publish(t_void *handle, t_u32 reg, t_u32 value)
+{
+    assert(handle==ports && reg==card.reg->reg_txbd_wrptr && locked);
+    assert((value&0xffff)==card.rxbd_wrptr);
+    pushed=value>>TXBD_RW_PTR_START;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status observe(t_void *handle, t_u32 reg, t_u32 *value)
+{
+    assert(handle==ports && reg==card.reg->reg_txbd_rdptr);
+    *value=(consumed<<TXBD_RW_PTR_START)|0x1b;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status pci_send(pmlan_private priv, t_u8 type, pmlan_buffer p, mlan_tx_param *next)
+{
+    assert(priv==&ports[p->bss_index] && type==MLAN_TYPE_DATA);
+    return wlan_pcie_send_data(&a,type,p,next);
+}
+
+static unsigned pointer(unsigned count)
+{
+    return count%MAX_TXRX_BD | (((count/MAX_TXRX_BD)&1)<<10);
+}
+
+static void station_priority(void)
+{
+    a.callbacks.moal_spin_lock=lock;
+    a.callbacks.moal_spin_unlock=unlock;
+    a.bypass_pkt_count.plock=&a.bypass_pkt_count;
+    enum { Sent, Pending, Fail, Cancel, MovedToPeer, Denied };
+    for (int mode=Sent;mode<=Denied;++mode) {
+        unsigned before=completed[0], passed=succeeded[0], peer=completed[1], sent=handed;
+        pmlan_buffer peer_frame=prepare(1,80);
+        assert(mlan_send_packet(&a,peer_frame)==MLAN_STATUS_PENDING);
+        pmlan_buffer p=prepare(0,80);
+        t_u8 *arp=p->pbuf+p->data_offset;
+        arp[12]=8; arp[13]=6;
+        assert(mlan_send_packet(&a,p)==MLAN_STATUS_PENDING);
+        assert(!queue[0] && queue[1]==peer_frame && !wlan_bypass_tx_list_empty(&a));
+        if (mode==MovedToPeer) p->bss_index=1;
+        if (mode==Denied) ports[0].curr_addr[5]=3;
+        transport=mode==Sent ? MLAN_STATUS_SUCCESS :
+                  mode==Fail ? MLAN_STATUS_FAILURE : MLAN_STATUS_PENDING;
+        if (mode==Cancel) wlan_cleanup_bypass_txq(&ports[0]);
+        else wlan_process_bypass_tx(&a);
+        if (mode==Pending) finish(0,MLAN_STATUS_SUCCESS);
+        ports[0].curr_addr[5]=1;
+        assert(wlan_bypass_tx_list_empty(&a) && !locked && !counter_lock);
+        assert(completed[0]==before+1 && succeeded[0]==passed+(mode<=Pending));
+        assert(handed==sent+(mode<=Fail) && queue[1]==peer_frame && completed[1]==peer);
+        transport=MLAN_STATUS_PENDING;
+        assert(dispatch(1)==MLAN_STATUS_PENDING);
+        finish(1,MLAN_STATUS_FAILURE);
+        assert(completed[1]==peer+1);
+    }
+}
+
+static void exercise_ring(void)
+{
+    card.reg=&mlan_reg_pcie8897;
+    a.card_type=CARD_TYPE_PCIE8897;
+    a.pcard_pcie=&card;
+    card.rxbd_wrptr=0x415;
+    card.txrx_bd_size=MAX_TXRX_BD;
+    for (unsigned i=0;i<MAX_TXRX_BD;++i)
+        card.txbd_ring[i]=&ring[i];
+    a.ops.host_to_card=pci_send;
+    a.callbacks.moal_unaligned_access.moal_write_u16=write16;
+    a.callbacks.moal_map_memory=map;
+    a.callbacks.moal_unmap_memory=unmap;
+    a.callbacks.moal_write_reg=publish;
+    a.callbacks.moal_read_reg=observe;
+    a.callbacks.moal_spin_lock=lock;
+    a.callbacks.moal_spin_unlock=unlock;
+    for (unsigned n=0;n<4096;n+=2) {
+        unsigned before[2]={succeeded[0],succeeded[1]};
+        unsigned first=(n>>1)&1;
+        for (unsigned j=0;j<2;++j) {
+            unsigned i=first^j, slot=(n+j)%MAX_TXRX_BD;
+            pmlan_buffer p=prepare(i,14+(n+j)%1501);
+            assert(mlan_send_packet(&a,p)==MLAN_STATUS_PENDING);
+            assert(dispatch(i)==MLAN_STATUS_PENDING);
+            assert(pushed==pointer(n+j+1) && card.txbd_pending==j+1);
+            assert(card.tx_buf_list[slot]==p && !locked);
+            assert(ring[slot].paddr==41+i && ring[slot].len==p->data_len);
+            assert(ring[slot].flags==(MLAN_BD_FLAG_SOP|MLAN_BD_FLAG_EOP));
+        }
+        assert(wlan_pcie_send_data_complete(&a)==MLAN_STATUS_SUCCESS);
+        assert(transfers==n && card.txbd_pending==2 && mapped[0] && mapped[1]);
+        if (n%4) {
+            consumed=pointer(n+1);
+            assert(wlan_pcie_send_data_complete(&a)==MLAN_STATUS_SUCCESS);
+            assert(transfers==n+1 && card.txbd_pending==1 && !mapped[first] && mapped[1-first]);
+            assert(succeeded[first]==before[first]+1 && succeeded[1-first]==before[1-first]);
+        }
+        consumed=pushed;
+        assert(wlan_pcie_send_data_complete(&a)==MLAN_STATUS_SUCCESS);
+        assert(!card.txbd_pending && transfers==n+2 && !mapped[0] && !mapped[1]);
+        assert(succeeded[0]==before[0]+1 && succeeded[1]==before[1]+1);
+        assert(card.txbd_rdptr==pushed && !locked && !a.data_sent);
+        for (unsigned j=0;j<2;++j) {
+            unsigned slot=(n+j)%MAX_TXRX_BD;
+            assert(!card.tx_buf_list[slot] && !ring[slot].paddr && !ring[slot].len);
+        }
+    }
+}
+
+int main(void)
+{
+    a.priv_num=2;
+    a.pmoal_handle=ports;
+    a.callbacks.moal_memset=fill;
+    a.callbacks.moal_memcpy=copy;
+    a.callbacks.moal_unaligned_access.moal_read_u16=read16;
+    a.callbacks.moal_send_packet_complete=complete;
+    a.ops.host_to_card=handoff;
+    for (unsigned i=0;i<2;++i) {
+        mlan_private *p=a.priv[i]=&ports[i];
+        p->adapter=&a;
+        p->bss_index=i;
+        p->bss_type=i ? MLAN_BSS_TYPE_WIFIDIRECT : MLAN_BSS_TYPE_STA;
+        p->bss_role=MLAN_BSS_ROLE_STA;
+        p->frame_type=MLAN_DATA_FRAME_TYPE_ETH_II;
+        p->intf_hr_len=PCIE_INTF_HEADER_LEN;
+        p->ops.process_txpd=wlan_ops_sta_process_txpd;
+        p->curr_addr[0]=2;
+        p->curr_addr[5]=i+1;
+        util_init_list_head(ports,&p->bypass_txq,MFALSE,NULL);
+    }
+    for (unsigned n=14;n<=1514;++n) pair(n);
+    assert(handed==3002 && completed[0]==1501 && completed[1]==1501);
+    assert(succeeded[0]==1501 && succeeded[1]==1501);
+    puts("Passed: 3002 host TX descriptors, reversed completions and peer detach.");
+    for (unsigned i=0;i<2;++i) {
+        before_queue(i);
+        after_queue(i);
+    }
+    puts("Passed: 131070 wrong BSS identities and 20 stale or changed TX packets before handoff.");
+    station_priority();
+    puts("Passed: six station priority-queue outcomes with an independent peer packet.");
+    exercise_ring();
+    puts("Passed: 4096 simulated PCIe transfers, 128 wraps, partial and coalesced completions.");
+}
