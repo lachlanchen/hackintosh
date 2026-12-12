@@ -311,14 +311,27 @@ The [experimental PCIe patch](../trials/peer-rx.patch) instead completes a
 rejected buffer exactly once. The host rejects non-station traffic on the
 Ethernet path. Five link events require a matching firmware interface, and
 the host will not authorize, connect or disconnect the station from a
-second interface's notification. Common adapter work still runs. This is
-only the receive side; command responses, concurrent addressing, channel
-timing and a real peer data path remain unqualified. Wi-Fi Direct types
-being available at compile time do not establish AWDL.
+second interface's notification. Common adapter work still runs.
+
+The [MAC reply check](../radio/peer/PeerAddress.h) binds the normalized
+response to the exact in-flight interface, PCIe buffers, IOCTL and original
+16-bit command tag, including the BSS type and number. A later global
+sequence counter is not a substitute. An internal GET without an IOCTL is
+permitted only for the [secondary interface's initialization](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_cmd.c#L4371-L4380).
+SET is built from the pending request without modifying the active address.
+The [original caller](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_ioctl.c#L672-L683)
+writes the cache before sending. The patch instead requires the sent,
+pending and acknowledged unicast addresses to agree before a cache update.
+This cannot resolve a delayed identical reply across a full counter wrap
+or prove that two distinct addresses are active. No command reaches the
+card, no interface is created and the installed radio is unchanged.
+Other command families, concurrent addressing, channel timing and a real
+peer data path remain unqualified.
 
 On this Intel Mac start with the native build's printed source directory
-as `NATIVE_SOURCE`. The checker copies three pinned files to a temporary
-folder and patches only that copy. It does not sign or produce a kext.
+as `NATIVE_SOURCE`. The checker pins all six patched inputs and five
+additional command, PCIe and layout dependencies. It patches only copies
+in a temporary folder and does not sign or produce a kext.
 
 ```sh
 git clone --sparse --filter=blob:none --no-checkout https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh.git build/peer-35299f91
@@ -330,9 +343,15 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer python3 tools/check_pee
 The 27 C units and C++ host passed a syntax comparison (606 diagnostic
 instances in each build, no new warning categories or message counts).
 The [ASan/UBSan fixture](../tests/peer_rx.c) linked the actual C receive
-and event handlers with simulated callbacks. It passed 131,072 packet
+and event handlers, MAC IOCTL entry, builder and reply handler with
+simulated callbacks. The test build uses LLVM link-time optimization
+instead of Mach-O dead stripping to preserve the UBSan type prefixes.
+It passed 131,072 packet
 identities, four invalid bindings, 20,480 link-event combinations and a
-shared wake event. No traffic was sent or received over the air.
+shared wake event. All 131,072 address reply tags across two interfaces
+were checked, plus startup, failed submission, SET echo, cancellation, stale ownership,
+truncated buffers and invalid addresses. No traffic was sent or received
+over the air.
 
 ### Same-LAN alternative
 

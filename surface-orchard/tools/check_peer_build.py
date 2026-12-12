@@ -1,4 +1,4 @@
-"""Compile the isolated Marvell peer receive experiment. Never build or install a kext."""
+"""Compile the isolated peer receive and address experiment. Never build or install a kext."""
 import argparse
 from collections import Counter
 from hashlib import sha256
@@ -19,6 +19,16 @@ INPUTS = {
     MLAN / "mlan_txrx.c": "c9ced8299b149ce1aabbeef27bb7db55925f4dd5a8c03a04b961aac06db6ce55",
     MLAN / "mlan_cmdevt.c": "3026770d587bb748504add15841c3bd83c48a1094a87f408826f2f0a5bd85cb7",
     WIFI / "MarvellW8897MlanHost.cpp": "4919e02bcbe1e56b9d93edbf5635048d633c4e38aa79e79a5a94b92c6ab17f31",
+}
+ADDRESS_PATH = {
+    "mlan_pcie.c": "9cecc0988692e07d5dbfe7d6509ffb12ab2a916b482f948fe93ce891bbcf3851",
+    "mlan_sta_cmd.c": "deed7da8691830bd8c2cf1f9d0cb1ed5416e4aab808c57ffab9a905ae16b5f2e",
+    "mlan_sta_cmdresp.c": "5757fd40f010e619a9cff151c8da87ef3f5bc3636ff733c4a1eea2c649cd9899",
+    "mlan_sta_ioctl.c": "868afc00cd50667c7fa1260a0bc1bc230d6584fd0dd1137c2c61637c91c32697",
+    "mlan_fw.h": "d3c9ba15aeca18adb0a4c4ae1cac7e96f735c76e262a9666be1ef83338a1ca95",
+    "mlan_main.h": "015d32c60e2bfb792b1ecbe8ae2b25529a5c2723a8475f06eb5b6ef46760bf93",
+    "mlan_decl.h": "4e8441586d54240ce3c402ae106415c400a9db433ad8527e11de69a71a7aefc2",
+    "mlan_ioctl.h": "7e04a2d406a10bb1a426f39238f3c6e3eceed52dc437eb11e860611e16da2e5d",
 }
 PEER = {
     "IO80211AWDLProtocol.h": "ba02a5a2fd4b0aa37030be93a350d675e5f8468292c8f6aa5c9941b4588de823",
@@ -55,8 +65,20 @@ def copy_checked(src, dest, digest):
 
 
 def check(source, reference, tmp):
+    for name, digest in ADDRESS_PATH.items():
+        copy_checked(source / MLAN / name, tmp / MLAN / name, digest)
     for path, digest in INPUTS.items():
         copy_checked(source / path, tmp / path, digest)
+    # All translation units must resolve the patched command prototype.
+    for path in (source / MLAN).glob("*.h"):
+        if path.name not in ADDRESS_PATH:
+            require(not path.is_symlink(), f"Unexpected symlink: {path.name}")
+            shutil.copyfile(path, tmp / MLAN / path.name)
+    for unit in UNITS:
+        path = MLAN / f"mlan_{unit}.c"
+        if not (tmp / path).exists():
+            require(not (source / path).is_symlink(), f"Unexpected symlink: {path.name}")
+            shutil.copyfile(source / path, tmp / path)
     for name, digest in PEER.items():
         copy_checked(reference / HEADERS / name, tmp / name, digest)
     subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-rx.patch"],
@@ -72,7 +94,7 @@ def check(source, reference, tmp):
            "-fno-exceptions", "-fno-rtti", "-DKERNEL", "-DKERNEL_PRIVATE", "-fsyntax-only",
            "-Wno-deprecated-anon-enum-enum-conversion", "-Wno-inconsistent-missing-override",
            *[flag for path in paths for flag in ("-isystem", path)],
-           "-I", source / MLAN, "-I", source / WIFI, "-I", source / "orchard", "-I", ROOT / "radio/peer"]
+           "-I", source / WIFI, "-I", source / "orchard", "-I", ROOT / "radio/peer"]
     ast = clang([*cpp, "-include", "NativeApple.hpp", "-include", tmp / "IO80211AWDLProtocol.h",
                  "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter=IO80211AWDLProtocol",
                  "-x", "c++", "/dev/null"], cxx=True)
@@ -81,17 +103,18 @@ def check(source, reference, tmp):
 
     core = ["-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign", "-Wno-address-of-packed-member",
             "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897", "-DSTA_SUPPORT", "-DUAP_SUPPORT",
-            "-Dfallthrough=__attribute__((fallthrough))", "-I", source / MLAN, "-I", ROOT / "radio/peer"]
+            "-Dfallthrough=__attribute__((fallthrough))", "-I", ROOT / "radio/peer"]
 
     def diagnostics(base, flags):
         warnings = Counter()
-        units = [(base if name in ("txrx", "cmdevt") else source) / MLAN / f"mlan_{name}.c" for name in UNITS]
+        units = [base / MLAN / f"mlan_{name}.c" for name in UNITS]
         for compiler, args in (
             ("clang", [*core, "-target", "x86_64-apple-macos15.4", "-mkernel", "-DKERNEL",
                        "-DDEBUG_LEVEL1", "-fsyntax-only", *units]),
             ("clang++", [*cpp, base / WIFI / "MarvellW8897MlanHost.cpp"]),
         ):
-            result = subprocess.run(["/usr/bin/xcrun", compiler, "-fno-caret-diagnostics", *flags, *args],
+            result = subprocess.run(["/usr/bin/xcrun", compiler, "-fno-caret-diagnostics",
+                                     "-I", base / MLAN, *flags, *args],
                                     cwd=tmp, timeout=120, capture_output=True, text=True)
             for line in result.stderr.splitlines():
                 if "error:" in line:
@@ -110,8 +133,10 @@ def check(source, reference, tmp):
     require(not trial - baseline, "New compiler diagnostics in the peer experiment")
     print(f"Syntax checked {len(UNITS)} MLAN units + C++ host. Warnings: {sum(baseline.values())} normal,"
           f" {sum(trial.values())} experimental.", flush=True)
-    clang([*core, *direct, "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
-           "-fno-sanitize-recover=all", "-Wl,-dead_strip", tmp / MLAN / "mlan_txrx.c",
+    # Drop unused transport routines in LLVM, before emitting UBSan callback
+    # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
+    clang([*core, *direct, "-I", tmp / MLAN, "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
+           "-fno-sanitize-recover=all", "-flto", tmp / MLAN / "mlan_txrx.c",
            tmp / MLAN / "mlan_cmdevt.c", ROOT / "tests/peer_rx.c", "-o", tmp / "peer-test"])
     subprocess.run([tmp / "peer-test"], cwd=tmp, timeout=15, check=True)
     print("No device access, peer registration, address assignment or AWDL transport.")
