@@ -406,8 +406,9 @@ Other command families, concurrent addressing, channel timing and a real
 peer data path remain unqualified.
 
 On this Intel Mac start with the native build's printed source directory
-as `NATIVE_SOURCE`. The checker pins all seven patched inputs and ten
-additional command, PCIe and layout dependencies. It patches only copies
+as `NATIVE_SOURCE`. Use the binding-3 host; the checker rejects older
+sources. It pins the ten patched inputs and eight additional command,
+PCIe and layout dependencies. It patches only copies
 in a temporary folder and does not sign or produce a kext.
 
 ```sh
@@ -448,11 +449,39 @@ with a test queue in place of WMM scheduling and callbacks in place of
 hardware. The peer input is synthetic Ethernet data tagged with the
 IPv6 EtherType, not an Apple peer protocol implementation. ASan and
 UBSan passed 3,002 descriptor lengths across two ports, reverse-order
-host completions, 131,070 wrong type/number combinations, 20 stale or
+host completions, 131,070 wrong type/number combinations, 22 stale or
 changed packets, six station priority outcomes, and 4,096 simulated
 PCIe transfers across 128 ring wraps. There is no DMA or real traffic.
-The test does not qualify firmware concurrency, aggregation, pointer
-reuse across interface generations, AP continuity, AWDL or AirDrop.
+The test does not qualify firmware concurrency, aggregation, AP continuity,
+AWDL or AirDrop.
+
+### Peer lifetime across reset
+
+The [third patch](../trials/peer-lifetime.patch) is **only** for the offline
+peer checker. It changes internal MLAN structures; do not mix these objects
+with a station driver. [Interface lifetimes](../radio/peer/PeerLifetime.h)
+belong to two slots on a single adapter, outside private memory reused by
+MLAN. Initialize only after priority allocation succeeds and retire before
+queue cleanup. Retiring the station closes both slots. Retiring the peer
+leaves the original station active.
+
+Host TX, queued PCIe RX and MAC command replies must still match their
+original lifetime. Address queries during setup are permitted; peer data
+needs distinct nonzero unicast addresses on both ports. This check does
+not prove that firmware is listening on both. A lifetime is not a lock:
+MLAN must serialize init/free, retain the adapter and drain hardware work
+before reuse. There is no tag for packets still on the card or for a
+different adapter instance.
+
+Two independent binding-3 source builds gave identical results under
+ASan/UBSan. The [lifecycle fixture](../tests/peer_lifetime.c) called the
+actual MLAN private initialization, priority list and free routines for
+1,024 rounds with failed allocations, 3,072 frees and a separate counter
+exhaustion check. Test callbacks replace transport and regulatory setup.
+TX and RX each repeated 2,048 resets with identical pointers and addresses.
+RX checked 65,536 address pairs and the address test rejected late replies
+after reinitialization. No new compiler diagnostics. The second port still
+exists only in tests; the station candidate has no peer transport.
 
 ### Same-LAN alternative
 

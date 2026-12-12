@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#include "PeerLifetime.h"
 // PCIe-only experiment. MLAN strips the return bit before dispatching a
 // command. Match its original per-command tag, not the adapter's latest
 // counter, which can also advance during the power-management handshake.
@@ -36,10 +37,9 @@ static inline int orchard_address_reply(const mlan_private *priv,
     const cmd_ctrl_node *node = adapter ? adapter->curr_cmd : MNULL;
     const unsigned size = S_DS_GEN + sizeof(HostCmd_DS_802_11_MAC_ADDRESS);
     if (!node || !reply || node->pioctl_buf != request || node->priv != priv ||
+        !orchard_current(adapter, priv, node->orchard_cmd) ||
         node->cmd_no != HostCmd_CMD_802_11_MAC_ADDRESS ||
-        (node->cmd_flag & (CMD_F_CANCELED | CMD_F_HOSTCMD)) ||
-        adapter->priv_num > MLAN_MAX_BSS_NUM ||
-        priv->bss_index >= adapter->priv_num || adapter->priv[priv->bss_index] != priv)
+        (node->cmd_flag & (CMD_F_CANCELED | CMD_F_HOSTCMD)))
         return 0;
 
     t_u16 action = HostCmd_ACT_GEN_GET;

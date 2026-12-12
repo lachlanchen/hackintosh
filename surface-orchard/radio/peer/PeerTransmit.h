@@ -2,6 +2,7 @@
 #ifndef ORCHARD_PEER_TRANSMIT_H
 #define ORCHARD_PEER_TRANSMIT_H
 #include "PeerPacket.h"
+#include "PeerLifetime.h"
 
 /* Only the two fixture bindings are qualified. No peer submission path
  * exists in the driver. Wi-Fi Direct here identifies a firmware BSS, not AWDL. */
@@ -15,36 +16,28 @@ static inline t_bool orchard_tx_route(pmlan_adapter a, pmlan_buffer p, pmlan_pri
         tx->offset != MLAN_MIN_DATA_HEADER_LEN || tx->length < 14 || tx->length > 1514)
         return MFALSE;
     pmlan_private priv = a->priv[tx->port];
-    if (!priv || priv->adapter != a || priv->bss_index != tx->port ||
-        priv->bss_num != 0 || priv->bss_role != MLAN_BSS_ROLE_STA ||
-        priv->bss_type != (tx->port ? MLAN_BSS_TYPE_WIFIDIRECT : MLAN_BSS_TYPE_STA) ||
-        priv->frame_type != MLAN_DATA_FRAME_TYPE_ETH_II ||
+    if (!orchard_port(a, priv, tx->port) ||
         priv->intf_hr_len != PCIE_INTF_HEADER_LEN || !priv->ops.process_txpd ||
         (priv->curr_addr[0] & 1))
         return MFALSE;
     const t_u8 *frame = tx->base + tx->offset;
-    t_u8 nonzero = 0, primary = 0, distinct = 0;
-    if (tx->port && (!a->priv[0] || a->priv[0]->adapter != a ||
-        a->priv[0]->bss_type != MLAN_BSS_TYPE_STA || a->priv[0]->bss_index != 0 ||
-        a->priv[0]->bss_num || a->priv[0]->bss_role != MLAN_BSS_ROLE_STA ||
-        (a->priv[0]->curr_addr[0] & 1) ||
-        frame[12] != 0x86 || frame[13] != 0xdd))
+    t_u8 nonzero = 0;
+    if (tx->port && (frame[12] != 0x86 || frame[13] != 0xdd))
         return MFALSE;
     for (unsigned i = 0; i < MLAN_MAC_ADDR_LENGTH; ++i) {
         if (priv->curr_addr[i] != frame[MLAN_MAC_ADDR_LENGTH+i])
             return MFALSE;
         nonzero |= priv->curr_addr[i];
-        if (tx->port) {
-            primary |= a->priv[0]->curr_addr[i];
-            distinct |= priv->curr_addr[i] ^ a->priv[0]->curr_addr[i];
-        }
     }
-    if (!nonzero || (tx->port && (!primary || !distinct)))
+    if (!nonzero)
         return MFALSE;
     if (expected)
-        return priv == expected && tx->binding == priv &&
+        return priv == expected && tx->binding == priv && orchard_data_current(a, priv, tx->epoch) &&
                (p->flags & MLAN_BUF_FLAG_MOAL_TX_BUF) != 0;
     if (tx->binding || p->flags)
+        return MFALSE;
+    orchard_stamp(a, tx->epoch);
+    if (!orchard_data_current(a, priv, tx->epoch))
         return MFALSE;
     tx->binding = priv;
     return MTRUE;
@@ -56,6 +49,7 @@ static inline t_bool orchard_tx_descriptor(pmlan_private priv, pmlan_buffer p, c
 {
     orchard_tx_packet *tx = orchard_tx_owned(priv->adapter->pmoal_handle, p);
     if (!tx || tx->binding != priv || tx->port != p->bss_index ||
+        !orchard_data_current(priv->adapter, priv, tx->epoch) ||
         priv->bss_index != tx->port || p->pbuf != tx->base ||
         p->data_offset > tx->offset || tx->offset - p->data_offset <
             PCIE_INTF_HEADER_LEN + Tx_PD_SIZEOF(priv->adapter) ||

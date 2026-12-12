@@ -8,6 +8,7 @@ typedef struct {
     mlan_buffer packet;
     t_void *owner;
     const t_void *binding;
+    t_u64 epoch[2];
     t_u8 *base;
     t_u32 offset, length, port;
 } orchard_tx_packet;

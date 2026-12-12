@@ -8,6 +8,7 @@
 #include "mlan_fw.h"
 #include "mlan_main.h"
 #include "PeerEvents.h"
+#include "PeerLifetime.h"
 
 static mlan_adapter adapter;
 static mlan_private station, second;
@@ -59,6 +60,7 @@ static void address_replies(mlan_private *priv, mlan_private *other)
     adapter.callbacks.moal_memcpy_ext = copy_checked;
     adapter.hw_status = WlanHardwareStatusReady;
     priv->adapter = other->adapter = &adapter;
+    orchard_stamp(&adapter, node.orchard_cmd);
     // Use MLAN's own request builder, followed by the PCIe envelope. As in
     // wlan_process_cmdresp the reply command has already had RET_BIT removed.
     queued = &tx.cmd;
@@ -90,6 +92,8 @@ static void address_replies(mlan_private *priv, mlan_private *other)
     REJECT(adapter.priv[priv->bss_index], other);
     REJECT(adapter.priv_num, 0);
     REJECT(node.priv, other);
+    REJECT(node.orchard_cmd[0], node.orchard_cmd[0] + 2);
+    if (priv->bss_index) REJECT(node.orchard_cmd[1], node.orchard_cmd[1] + 2);
     REJECT(node.cmd_flag, CMD_F_CANCELED);
     REJECT(node.cmd_flag, CMD_F_HOSTCMD);
     REJECT(node.pmbuf, &recv);
@@ -154,6 +158,11 @@ static void address_replies(mlan_private *priv, mlan_private *other)
     copies = 0;
     REJECT(rx.cmd.params.mac_addr.mac_addr[5], 99);
     REJECT(desired[5], 8);
+    orchard_retire(priv);
+    assert(orchard_publish(priv));
+    if (!priv->bss_index) assert(orchard_publish(other));
+    assert(wlan_ret_802_11_mac_address(priv, &rx.cmd, &req) == MLAN_STATUS_FAILURE);
+    orchard_stamp(&adapter, node.orchard_cmd);
     REJECT(node.cmd_flag, CMD_F_CANCELED);
     REJECT(rx.cmd.result, 1);
     assert(!copies && !__builtin_memcmp(priv->curr_addr, addr, sizeof(addr)));
@@ -265,9 +274,14 @@ int main(void)
     second.bss_index = 1;
     second.bss_type = MLAN_BSS_TYPE_WIFIDIRECT;
     second.ops.process_rx_packet = receive;
+    station.adapter = second.adapter = &adapter;
+    station.curr_addr[0] = 2;
+    second.curr_addr[0] = 6;
     for (int dual = 0; dual <= 1; ++dual) {
         adapter.priv_num = 1 + dual;
         adapter.priv[1] = dual ? &second : NULL;
+        assert(orchard_publish(dual ? &second : &station));
+        orchard_stamp(&adapter, packet.orchard_rx);
         for (unsigned type = 0; type <= 255; ++type)
             for (unsigned id = 0; id <= 255; ++id) {
                 int dest = -1;
@@ -279,8 +293,30 @@ int main(void)
             }
     }
     events();
+    for (unsigned sta = 0; sta < 256; ++sta) {
+        station.curr_addr[0] = sta;
+        for (unsigned peer = 0; peer < 256; ++peer) {
+            second.curr_addr[0] = peer;
+            int valid = sta && peer && sta != peer && !((sta | peer) & 1);
+            test(second.bss_type, 0, valid ? 1 : -1);
+            test(station.bss_type, 0, 0);
+        }
+    }
+    puts("Passed: 65536 address pairs isolate peer traffic without blocking station receives.");
     address_replies(&station, &second);
     address_replies(&second, &station);
+    station.curr_addr[0] = 2;
+    second.curr_addr[0] = 6;
+    for (int i = 0; i < 2048; ++i) {
+        orchard_stamp(&adapter, packet.orchard_rx);
+        orchard_retire(i % 2 ? &second : &station);
+        if (!(i % 2)) assert(orchard_publish(&station));
+        assert(orchard_publish(&second));
+        test(second.bss_type, 0, -1);
+        test(station.bss_type, 0, i % 2 ? 0 : -1);
+    }
+    orchard_stamp(&adapter, packet.orchard_rx);
+    puts("Passed: 2048 same-slot resets invalidate stale receives, preserving the continuing station.");
     puts("Passed: 131072 MAC reply tags, startup, SET echo and rejected mismatches before copy.");
     second.bss_index = 0;
     test(second.bss_type, 0, -1);

@@ -134,12 +134,39 @@ static void pair(unsigned length)
         assert(dispatch(i)==MLAN_STATUS_PENDING);
     }
     // Release in reverse order, after the second interface has gone away.
+    orchard_retire(&ports[1]);
     a.priv_num=1;
     a.priv[1]=NULL;
     finish(1,MLAN_STATUS_SUCCESS);
     finish(0,MLAN_STATUS_SUCCESS);
     a.priv[1]=&ports[1];
     a.priv_num=2;
+    assert(orchard_publish(&ports[1]));
+}
+
+// Recycle the same pointer with the same MAC and BSS number. Closing
+// only the peer must not disturb the station's queue.
+static void rebind(unsigned slot)
+{
+    orchard_retire(&ports[slot]);
+    if (!slot) assert(orchard_publish(&ports[0]));
+    assert(orchard_publish(&ports[1]));
+}
+
+static void recycle_queued(void)
+{
+    for (unsigned i=0;i<2048;++i) {
+        for (unsigned j=0;j<2;++j)
+            assert(mlan_send_packet(&a,prepare(j,128))==MLAN_STATUS_PENDING);
+        unsigned before=handed, station=completed[0], peer=completed[1];
+        rebind(i%2);
+        assert(dispatch(1)==MLAN_STATUS_FAILURE);
+        if (i%2) {
+            assert(dispatch(0)==MLAN_STATUS_PENDING);
+            finish(0,MLAN_STATUS_SUCCESS);
+        } else assert(dispatch(0)==MLAN_STATUS_FAILURE);
+        assert(handed==before+(i%2) && completed[0]==station+1 && completed[1]==peer+1);
+    }
 }
 
 // Exercise each decision boundary independently of another port's live queue.
@@ -195,7 +222,7 @@ static void before_queue(unsigned i)
     finish(i,MLAN_STATUS_SUCCESS);
 }
 
-enum fault { WrongOwner, ChangedAddress, Replaced, Moved, WrongRole, WrongLength,
+enum fault { WrongOwner, ChangedAddress, Replaced, Moved, WrongRole, WrongLength, Rebound,
              WrongDestination, WrongType, WrongSize, WrongOffset, Faults };
 static enum fault inject;
 
@@ -205,6 +232,7 @@ static t_void *modify(t_void *priv, pmlan_buffer p)
     assert(head);
     TxPD *pd=(TxPD *)(head+PCIE_INTF_HEADER_LEN);
     switch (inject) {
+    case Rebound: rebind(p->bss_index); break;
     case WrongDestination: ++pd->bss_num; break;
     case WrongType: pd->bss_type ^= 2; break;
     case WrongSize: ++pd->tx_pkt_length; break;
@@ -416,6 +444,7 @@ int main(void)
         p->curr_addr[0]=2;
         p->curr_addr[5]=i+1;
         util_init_list_head(ports,&p->bypass_txq,MFALSE,NULL);
+        assert(orchard_publish(p));
     }
     for (unsigned n=14;n<=1514;++n) pair(n);
     assert(handed==3002 && completed[0]==1501 && completed[1]==1501);
@@ -425,7 +454,9 @@ int main(void)
         before_queue(i);
         after_queue(i);
     }
-    puts("Passed: 131070 wrong BSS identities and 20 stale or changed TX packets before handoff.");
+    puts("Passed: 131070 wrong BSS identities and 22 stale or changed TX packets before handoff.");
+    recycle_queued();
+    puts("Passed: 2048 same-pointer interface resets, peer invalidation and station queue continuity.");
     station_priority();
     puts("Passed: six station priority-queue outcomes with an independent peer packet.");
     exercise_ring();

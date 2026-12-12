@@ -18,9 +18,10 @@ HEADERS = Path("driver/AirportItlwm/include/Airport/macOS15")
 INPUTS = {
     MLAN / "mlan_txrx.c": "c9ced8299b149ce1aabbeef27bb7db55925f4dd5a8c03a04b961aac06db6ce55",
     MLAN / "mlan_cmdevt.c": "3026770d587bb748504add15841c3bd83c48a1094a87f408826f2f0a5bd85cb7",
-    WIFI / "MarvellW8897MlanHost.cpp": "4919e02bcbe1e56b9d93edbf5635048d633c4e38aa79e79a5a94b92c6ab17f31",
+    WIFI / "MarvellW8897MlanHost.cpp": "a43e7a819a5ddb0c9329041e1ffc2ce9126be9fd509b73378cef0ac8b3d4e5d0",
 }
 PROTOCOL_INPUTS = {
+    "mlan_init.c": "f74b0041dbec2acd01bcbfa04b0437d4cdf035a56b04ed19b004414273b47efa",
     "mlan_pcie.h": "c1493405c5c0283b9644de89314918f58bb9d8f110e966ada99b54d7b4961be8",
     "mlan_shim.c": "2dc4e07e778dccbedbba947b3730889cf6cd8b82bb1111953e8d5ffd0c3c1204",
     "mlan_sta_tx.c": "f2c48048545a6ac72f5316add3c98d81540ef040ee9d2c737f958e49e679c20f",
@@ -87,7 +88,7 @@ def check(source, reference, tmp):
             shutil.copyfile(source / path, tmp / path)
     for name, digest in PEER.items():
         copy_checked(reference / HEADERS / name, tmp / name, digest)
-    for patch in ("peer-rx.patch", "peer-tx.patch"):
+    for patch in ("peer-rx.patch", "peer-tx.patch", "peer-lifetime.patch"):
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                        cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
 
@@ -142,7 +143,8 @@ def check(source, reference, tmp):
           f" {sum(trial.values())} experimental.", flush=True)
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
-    for direction, units in (("tx", ["shim", "txrx", "sta_tx"]), ("rx", ["txrx", "cmdevt"])):
+    for direction, units in (("lifetime", ["init"]), ("tx", ["shim", "txrx", "sta_tx"]),
+                             ("rx", ["txrx", "cmdevt"])):
         test = tmp / f"peer-{direction}"
         clang([*core, *direct, "-I", tmp / MLAN, "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
                "-fno-sanitize-recover=all", "-flto", *[tmp / MLAN / f"mlan_{u}.c" for u in units],
