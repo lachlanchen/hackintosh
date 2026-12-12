@@ -10,6 +10,22 @@ import surface_orchard as app
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_format_probe_matches_release_and_detected_boot(self):
+        camera = {"front_scene": app.SCENE_ATTACHED, "scene_build": app.DUAL_VIDEO}
+        data = {"front_camera_trial": camera, "macos_build": "24G720", "legacy_camera_kext_loaded": False}
+        with patch.object(app.subprocess, "run") as runner, contextlib.redirect_stdout(io.StringIO()):
+            for version, active in (("5", "4"), ("4", "4"), ("5", None)):
+                self.assertEqual(app.check_cameras(data, version, active), 77)
+            self.assertEqual(app.check_cameras(data | {"macos_build": "next"}, "5", "5"), 77)
+            runner.assert_not_called()
+            runner.return_value.returncode = 77
+            self.assertEqual(app.check_cameras(data, "5", "5"), 77)
+            self.assertEqual(runner.call_args.args[0][-1], "dual")
+            camera["scene_build"] = "packed video and rear bars trial"
+            runner.return_value.returncode = 0
+            self.assertEqual(app.check_cameras(data, "5", "5"), 0)
+            self.assertEqual(runner.call_args.args[0][-1], "front")
+
     def test_no_arguments_never_install_or_launch(self):
         with patch.object(sys,"argv",["surface_orchard.py"]), patch.object(app,"report",return_value={}), \
              patch.object(app.platform,"system",return_value="Darwin"), \

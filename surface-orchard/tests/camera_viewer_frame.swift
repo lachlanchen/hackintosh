@@ -15,6 +15,26 @@ import AVFoundation
         return result!
     }
     static func main() {
+#if ORCHARD_FORMAT_TEST
+        func valid(_ sensor: SurfaceVideo, _ w: Int, _ h: Int,
+                   _ min: Double = 24, _ max: Double = 24, _ codec: FourCharCode = kCVPixelFormatType_32BGRA) -> Bool {
+            PublishedVideo.valid(sensor, width: w, height: h, subtype: codec, minimum: min, maximum: max)
+        }
+        precondition(valid(.front, 640, 480) && valid(.rear, 800, 600))
+        precondition(!valid(.front, 320, 240) && !valid(.rear, 640, 480))
+        precondition(!valid(.front, 800, 600) && !valid(.rear, 800, 600, 1, 24))
+        precondition(!valid(.front, 640, 480, 24, 60) && !valid(.rear, 800, 600, 24, 24, 0))
+        let frontDevice = PublishedVideo(sensor: .front, connected: true, expectedName: true, format: true)
+        let rearDevice = PublishedVideo(sensor: .rear, connected: true, expectedName: true, format: true)
+        print("Synthetic format checks, including intentional negative cases:")
+        precondition(PublishedVideo.check([frontDevice, rearDevice], .rear, required: true))
+        precondition(PublishedVideo.check([frontDevice], .rear, required: false))
+        precondition(!PublishedVideo.check([frontDevice], .rear, required: true))
+        precondition(!PublishedVideo.check([rearDevice, rearDevice], .rear, required: true))
+        precondition(!PublishedVideo.check([rearDevice], .rear, required: false))
+        let disconnected = PublishedVideo(sensor: .front, connected: false, expectedName: true, format: true)
+        precondition(!PublishedVideo.check([disconnected], .front, required: true))
+#endif
         precondition(SurfaceFrame(CMSampleBufferGetImageBuffer(sample())!, from: .front) == nil)
         precondition(SurfaceVideo(deviceID: "Surface Rear Camera") == nil)
         precondition(SurfaceVideo(deviceID: "0a359d7e-f6bf-4793-922c-4ec2a896fbe0") == .front)

@@ -6,6 +6,7 @@ import plistlib
 import re
 import subprocess
 import sys
+import tempfile
 
 from front_camera_identity import IDENTIFIER
 from orchard_postboot import report, DUAL_VIDEO, SCENE_ATTACHED, VIEWER
@@ -23,6 +24,25 @@ def active_extension(lines):
             return None
         builds.append(build[1])
     return builds[0] if len(builds) == 1 else None
+
+
+def check_cameras(data, version, active):
+    camera = data.get("front_camera_trial") or {}
+    scene = camera.get("scene_build")
+    if (data.get("macos_build") != "24G720" or data.get("legacy_camera_kext_loaded") is not False
+            or camera.get("front_scene") != SCENE_ATTACHED or version != active
+            or version not in ("4", "5") or (scene == DUAL_VIDEO and version != "5")
+            or scene not in ("continuous video trial", "unbinned video trial",
+                             "packed video and rear bars trial", DUAL_VIDEO)):
+        print("No qualified continuous driver and matching camera extension on this boot.")
+        return 77
+    camera_dir = Path(__file__).resolve().parents[1]/"camera"
+    with tempfile.TemporaryDirectory() as tmp:
+        program = Path(tmp)/"camera-formats"
+        subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-parse-as-library",
+                        camera_dir/"viewer/FirstVideoFrame.swift", camera_dir/"tools/PublishedVideo.swift",
+                        "-o", program], check=True, timeout=90)
+        return subprocess.run([program, "dual" if scene == DUAL_VIDEO else "front"], timeout=20).returncode
 
 
 def describe(data, version, awdl, active=None):
@@ -94,6 +114,7 @@ def main():
     actions=p.add_mutually_exclusive_group()
     actions.add_argument("--test",action="store_true",help="run camera fixtures without loading a driver")
     actions.add_argument("--check-startup", action="store_true", help="audit normal startup without mounting EFI or testing devices")
+    actions.add_argument("--check-cameras", action="store_true", help="check AVFoundation video formats without opening a preview")
     actions.add_argument("--check-restart", type=Path, nargs=2, metavar=("KINGSTON", "INSTALLED_UBUNTU"),
                          help="inspect remote access and camera trial boot evidence; never restart")
     actions.add_argument("--check-gpu", action="store_true", help="inspect the GP106 memory trial without powering or probing the GPU")
@@ -147,6 +168,8 @@ def main():
     except (OSError,subprocess.SubprocessError):
         lines=[]
     active = active_extension(lines)
+    if args.check_cameras:
+        return check_cameras(data, version, active)
     describe(data,version,"awdl0" in links,active)
     if args.check_startup:
         from check_startup import audit

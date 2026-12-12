@@ -20,6 +20,12 @@ Kingston stick. Do not infer a boot order from its presence.
    `python3 tools/trial_devices.py`. Both are observations only. Expect
    viewer and extension 5, front full, rear idle, IR ID idle and the native
    gate waiting. If a class mismatch is reported, stop before Wi-Fi attach.
+   Run `python3 tools/surface_orchard.py --check-cameras` to confirm that
+   AVFoundation actually publishes both Surface devices. Require front
+   640 x 480 and rear 800 x 600, each BGRA at a fixed advertised 24 fps.
+   This does not open a camera. A missing or duplicate device, incorrect
+   name, incompatible format or mismatched extension returns 77.
+   Older single-camera boots require only front and no rear publication.
 3. In Orchard Camera, select **Surface Rear Camera** and Preview. Check the
    physical indicator, motion, orientation, color, frame rate and Stop. Only
    one camera can run at a time. Confirm the light is off before changing

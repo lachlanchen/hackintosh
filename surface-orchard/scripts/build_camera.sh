@@ -205,6 +205,7 @@ case $what in
     compile_stream tests/camera_front_stream.m "$out/test-front-stream"
     "$out/test-front-stream"
     xcrun swiftc -swift-version 5 -target x86_64-apple-macos15.0 -sdk "$sdk" \
+      -DORCHARD_FORMAT_TEST camera/tools/PublishedVideo.swift \
       camera/viewer/FirstVideoFrame.swift tests/camera_viewer_frame.swift -o "$out/test-viewer-frame"
     "$out/test-viewer-frame"
     echo "Front camera BGRA sample, timestamp and pool tests passed."

@@ -1,0 +1,69 @@
+import AVFoundation
+
+// Only read the public device inventory. Never create a capture session, open
+// a camera, request permission or print names/IDs for other people's devices.
+struct PublishedVideo {
+    let sensor: SurfaceVideo
+    let connected, expectedName, format: Bool
+}
+
+extension PublishedVideo {
+    init?(device: AVCaptureDevice) {
+        guard let kind = SurfaceVideo(deviceID: device.uniqueID) else { return nil }
+        sensor = kind
+        connected = device.isConnected
+        expectedName = device.localizedName == (kind == .rear ? "Surface Rear Camera" : "Surface Front Camera")
+        guard device.formats.count == 1, let f = device.formats.first,
+              f.videoSupportedFrameRateRanges.count == 1,
+              let range = f.videoSupportedFrameRateRanges.first else {
+            format = false
+            return
+        }
+        let size = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+        format = Self.valid(kind, width: Int(size.width), height: Int(size.height),
+                            subtype: CMFormatDescriptionGetMediaSubType(f.formatDescription),
+                            minimum: range.minFrameRate, maximum: range.maxFrameRate)
+    }
+
+    static func valid(_ kind: SurfaceVideo, width: Int, height: Int, subtype: FourCharCode,
+                      minimum: Double, maximum: Double) -> Bool {
+        kind.supports(width: width, height: height) && width >= 640 &&
+            subtype == kCVPixelFormatType_32BGRA && minimum == 24 && maximum == 24
+    }
+
+    static func check(_ devices: [PublishedVideo], _ kind: SurfaceVideo, required: Bool) -> Bool {
+        let matches = devices.filter { $0.sensor == kind }
+        let title = kind == .rear ? "Rear" : "Front"
+        guard required else {
+            print(title, matches.isEmpty ? "not published (expected on this boot)" : "unexpectedly published")
+            return matches.isEmpty
+        }
+        guard matches.count == 1, let device = matches.first else {
+            print(title, matches.isEmpty ? "missing" : "ambiguous")
+            return false
+        }
+        guard device.connected, device.expectedName, device.format else {
+            print(title, "device disconnected or format/name mismatch")
+            return false
+        }
+        print(title, kind == .rear ? "800 x 600" : "640 x 480", "BGRA, 24 fps advertised")
+        return true
+    }
+}
+
+#if !ORCHARD_FORMAT_TEST
+@main
+struct CameraDiscovery {
+    static func main() {
+        let args = CommandLine.arguments.dropFirst()
+        guard args.count == 1, let mode = args.first, mode == "front" || mode == "dual" else { exit(2) }
+        let inventory = AVCaptureDevice.DiscoverySession(deviceTypes: [.external],
+                                                         mediaType: .video, position: .unspecified)
+        let devices = inventory.devices.compactMap(PublishedVideo.init)
+        let front = PublishedVideo.check(devices, .front, required: true)
+        let rear = PublishedVideo.check(devices, .rear, required: mode == "dual")
+        print("No preview, frame, light or actual frame rate tested.")
+        exit(front && rear ? 0 : 77)
+    }
+}
+#endif
