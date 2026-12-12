@@ -17,7 +17,12 @@ public:
     struct Lease {
         uint64_t token;
         uint32_t durationMs;
+        uint8_t channel=0;
     };
+
+    PeerWindow() = default;
+    PeerWindow(const PeerWindow &)=delete;
+    PeerWindow &operator=(const PeerWindow &)=delete;
 
     bool begin(const ChannelPlan &plan, const Budget &b, uint64_t now, Lease &out) {
         if (phase!=Idle || serial==UINT64_MAX || now<last || now<b.slotStartUs ||
@@ -25,6 +30,7 @@ public:
             !b.separateAddressVerified || !b.timedArrivalVerified ||
             !plan.known() || !plan.allowed(b.home) || !plan.allowed(b.peer) ||
             plan.passive(b.home) || plan.passive(b.peer) || b.home==b.peer ||
+            (b.peer!=6 && b.peer!=44 && b.peer!=149) ||
             !b.maxStartUs || !b.maxReturnUs) return false;
 
         const uint64_t slotEnd=b.slotStartUs+slotUs;
@@ -40,8 +46,22 @@ public:
         returnUs=b.maxReturnUs;
         home=b.home;
         peer=b.peer;
+        completed=accepted=false;
         phase=Pending;
-        out={++serial,duration};
+        out={++serial,duration,peer};
+        return true;
+    }
+
+    // Only the SET completion releases the request. Even a successful
+    // completion after cancellation must drain before reusing the radio.
+    bool settled(const Lease &l,bool success,uint64_t at) {
+        if (l.token!=serial || completed || !tick(l.token,at)) return false;
+        completed=true;
+        if (!success || l.channel!=peer || l.durationMs!=lengthUs/1000 || phase==Returning) {
+            cancel(l.token,at);
+            return false;
+        }
+        accepted=true;
         return true;
     }
 
@@ -66,7 +86,12 @@ public:
             return false;
         }
         last=at;
-        return true;
+        return accepted;
+    }
+
+    // Worst case includes queueing, transmission, retries and clock error.
+    bool fits(uint64_t token,uint8_t channel,uint64_t at,uint32_t worstUs) {
+        return active(token,channel,at) && worstUs && worstUs<=end-at;
     }
 
     // Cancel on scan, reassociation, sleep, disconnect or elapsed dwell.
@@ -87,7 +112,7 @@ public:
         if (phase!=Returning || token!=serial || at<last) return false;
         last=at;
         if (at>returnBy) { phase=Missed; return false; }
-        if (channel!=home) return false;
+        if (channel!=home || !completed) return false;
         phase=Idle;
         return true;
     }
@@ -111,5 +136,6 @@ private:
     uint64_t serial=0, last=0, latest=0, end=0, returnBy=0;
     uint32_t lengthUs=0, returnUs=0;
     uint8_t home=0, peer=0;
+    bool completed=false, accepted=false;
 };
 }

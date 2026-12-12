@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "PeerVisit.hpp"
+#include <cassert>
+#include <cstdio>
+#include <initializer_list>
+
+using orchard::wifi::ChannelPlan;
+using orchard::wifi::PeerVisit;
+using orchard::wifi::PeerWindow;
+using Op=PeerVisit::Operation;
+
+extern "C" mlan_status test_dwell(mlan_ioctl_req *, unsigned);
+
+static void visits(const ChannelPlan &p) {
+    PeerVisit v;
+    Op previous{};
+    unsigned count=0;
+    uint64_t slot=100;
+    for (uint8_t ch : {6,44,149}) for (unsigned ms=1;ms<=16;++ms)
+        for (unsigned order=0;order<2;++order) for (unsigned cancel=0;cancel<3;++cancel) {
+            const PeerWindow::Budget b{slot,slot+200+1000*ms,100,100,36,ch,true,true,true};
+            Op set{},remove{};
+            assert(v.begin(p,b,slot,set));
+            const auto id=set.token;
+            assert(v.waiting() && id && !v.begin(p,b,slot,remove));
+            auto cfg=reinterpret_cast<const mlan_ds_radio_cfg *>(set.request->pbuf);
+            assert(cfg->param.remain_chan.channel==ch && cfg->param.remain_chan.remain_period==ms);
+            assert(!v.complete(set,MLAN_STATUS_PENDING,slot) && v.waiting());
+            if (count) {
+                assert(set.request==previous.request && set.token!=previous.token);
+                assert(!v.complete(previous,MLAN_STATUS_SUCCESS,slot) && v.waiting());
+            }
+            assert(!v.remove(id,slot,remove));
+            if (order) assert(v.arrived(id,ch,slot+1));
+            assert(!v.fits(id,ch,slot+2,1));
+            if (cancel==1) {
+                v.cancel(id,slot+3);
+                assert(v.returning() && !v.restored(id,36,slot+4));
+            }
+            const auto result=test_dwell(set.request,0);
+            assert(result==MLAN_STATUS_SUCCESS);
+            assert(v.complete(set,result,slot+5)==(cancel!=1));
+            assert(!v.complete(set,result,slot+6) && !v.waiting());
+            if (!order) {
+                assert(!v.fits(id,ch,slot+6,1));
+                assert(v.arrived(id,ch,slot+7)==(cancel!=1));
+            }
+            if (cancel==2) v.cancel(id,slot+8);
+            const uint32_t left=ms*1000+(order?1:7)-9;
+            assert(v.fits(id,ch,slot+9,left)==!cancel);
+            assert(!v.fits(id,ch,slot+9,left+1));
+            assert(v.remove(id,slot+10,remove) && v.returning());
+            assert(cfg->param.remain_chan.remove==1 && cfg->param.remain_chan.channel==0 &&
+                   cfg->param.remain_chan.remain_period==0 &&
+                   *reinterpret_cast<const t_u8 *>(&cfg->param.remain_chan.bandcfg)==0);
+            assert(!v.fits(id,ch,slot+11,1));
+            assert(!v.complete(set,result,slot+12) && v.waiting());
+            assert(!v.restored(id,36,slot+13));
+            assert(v.complete(remove,test_dwell(remove.request,0),slot+14));
+            assert(!v.remove(id,slot+15,remove) && !v.restored(id,ch,slot+16));
+            assert(v.restored(id,36,slot+17));
+            previous=set;
+            ++count;
+            slot+=PeerWindow::slotUs;
+        }
+    std::printf("Peer handoff: %u serialized SET/remove pairs, both arrival orders and cancellation.\n",count);
+}
+
+extern "C" void test_visit(void) {
+    ChannelPlan plan{};
+    plan.country[0]='U'; plan.country[1]='S';
+    plan.channels[6]=plan.channels[36]=plan.channels[44]=plan.channels[149]=1;
+    visits(plan);
+    const PeerWindow::Budget b{0,16000,1000,2000,36,6,true,true,true};
+    for (unsigned err=0;err<13;++err) {
+        PeerVisit v;
+        Op set{},remove{};
+        assert(v.begin(plan,b,1,set) && v.arrived(set.token,6,2));
+        auto &req=*set.request;
+        auto &data=*reinterpret_cast<mlan_ds_radio_cfg *>(req.pbuf);
+        auto status=test_dwell(&req,!err);
+        assert((status==MLAN_STATUS_SUCCESS)==bool(err));
+        switch (err) {
+        case 1: ++req.status_code; break;
+        case 2: --req.buf_len; break;
+        case 3: req.pbuf=nullptr; break;
+        case 4: ++req.reserved_1; break;
+        case 5: --req.data_read_written; break;
+        case 6: ++data.param.remain_chan.channel; break;
+        case 7: ++data.param.remain_chan.remain_period; break;
+        case 8: data.param.remain_chan.remove=1; break;
+        case 9: ++data.param.remain_chan.status; break;
+        case 10: req.bss_index=0; break;
+        case 11: data.param.remain_chan.bandcfg.chanWidth=1; break;
+        case 12: ++data.sub_command; break;
+        }
+        assert(!v.complete(set,status,3) && v.returning() && !v.waiting());
+        assert(!v.fits(set.token,6,4,1));
+        if (err) {
+            assert(v.remove(set.token,5,remove));
+            assert(v.complete(remove,test_dwell(remove.request,0),6));
+        }
+        assert(v.restored(set.token,36,7));
+    }
+    PeerVisit delayed;
+    Op op{};
+    assert(delayed.begin(plan,b,1,op));
+    assert(!delayed.tick(op.token,3002) && delayed.missed() && delayed.waiting());
+    assert(!delayed.complete(op,test_dwell(op.request,1),3003) && !delayed.waiting());
+    assert(!delayed.begin(plan,b,3004,op));
+    std::puts("Passed: 13 failed/changed completions and a missing arrival; no lease after timeout.");
+}

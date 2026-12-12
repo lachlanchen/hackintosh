@@ -518,6 +518,33 @@ evidence of a return. The caller must service the clock even in silence,
 drain pending work before reuse and independently requalify the radio.
 This is not a working AWDL interface or a tested AirDrop transfer.
 
+### Channel ownership across callbacks
+
+The [C++ owner](../radio/peer/PeerVisit.hpp) now creates real MLAN
+radio request structures. Keep it alive and serialized for the whole
+adapter lifetime. Do not reuse its memory until transport callbacks drain.
+The transport must retain the token and operation by value: reading an
+identifier back from a recycled request pointer would identify the next
+request. Cancellation does not release a pending SET. A subsequent removal
+starts with the whole union cleared. The first mixed C/C++ test caught
+a reused channel and duration after C++ aggregate assignment only cleared
+the first union member. A dirty removal is now explicitly tested.
+
+Both a validated SET completion and an independently timed radio arrival
+are required in either order. A frame must fit, including worst-case
+queueing, retries and clock uncertainty. Time begins with the actual
+arrival, not the later of those two events. The home channel must be
+observed again after outstanding commands drain. It is up to the station
+owner to invalidate a changed association, even on the same channel.
+No independent arrival measurement source is implemented for this firmware yet.
+
+The [integrated test](../tests/peer_visit.cpp) links the owner to the real
+MLAN builder and reply routine on the host. Two independent source builds
+gave identical ASan/UBSan results: 288 SET/remove pairs with cancellation
+and both orders, 13 failed or modified completions, and a silent arrival
+timeout. The same header also passed the native kernel syntax check.
+No new entry points were added to the running or staged station driver.
+
 ### Same-LAN alternative
 
 An optional workaround uses [LocalSend](https://localsend.org/) on both

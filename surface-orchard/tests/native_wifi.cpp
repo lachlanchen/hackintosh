@@ -179,6 +179,7 @@ static void testPeerWindow() {
     p.country[0]=0; reject(b); p.country[0]='U';
     assert(!clock.begin(p,b,99,l));
     assert(clock.begin(p,b,100,l) && l.durationMs==12);
+    assert(clock.settled(l,true,100));
     assert(!clock.active(l.token,6,101) && !clock.arrived(l.token+1,6,101));
     assert(!clock.arrived(l.token,6,2101)); // One microsecond too late.
     assert(!clock.restored(l.token,36,2100) && !clock.begin(p,b,2200,l));
@@ -186,14 +187,18 @@ static void testPeerWindow() {
     const uint64_t stale=l.token;
     assert(clock.begin(p,b,2300,l) && !clock.arrived(stale,6,2350));
     assert(!clock.arrived(l.token,36,2500));
+    assert(!clock.restored(l.token,36,2501));
+    assert(!clock.settled(l,true,2502) && clock.returning());
     assert(clock.restored(l.token,36,2700));
     assert(clock.begin(p,b,2800,l) && clock.arrived(l.token,6,3000));
+    assert(!clock.active(l.token,6,3001) && clock.settled(l,true,3002));
     clock.cancel(stale,3100);
     assert(clock.active(l.token,6,3200));
     clock.cancel(l.token,3201);
     assert(!clock.active(l.token,6,3202) && !clock.restored(l.token,6,3202));
     assert(clock.restored(l.token,36,3300));
     assert(clock.begin(p,b,3300,l) && clock.arrived(l.token,6,3400));
+    assert(clock.settled(l,true,3400));
     assert(!clock.active(l.token,6,3399) && !clock.active(l.token,6,3401));
 
     unsigned exercised=0;
@@ -209,7 +214,9 @@ static void testPeerWindow() {
             if (!fits) continue;
             const uint64_t end=start+l.durationMs*1000;
             assert(end+b.maxReturnUs<=limit && end+b.maxReturnUs+1000>limit);
-            assert(test.arrived(l.token,6,start) && test.active(l.token,6,end-1));
+            assert(test.settled(l,true,now) && test.arrived(l.token,6,start));
+            assert(!test.fits(l.token,6,start,0) && test.fits(l.token,6,start,l.durationMs*1000));
+            assert(!test.fits(l.token,6,end-1,2) && test.fits(l.token,6,end-1,1));
             assert(!test.active(l.token,6,end) && !test.begin(p,b,end,l));
             assert(test.restored(l.token,36,end+b.maxReturnUs));
             ++exercised;
@@ -234,6 +241,7 @@ static void testPeerWindow() {
     }
     PeerWindow interrupted, backwards;
     assert(interrupted.begin(p,b,100,l) && interrupted.arrived(l.token,6,200));
+    assert(interrupted.settled(l,true,200));
     interrupted.cancel(l.token,201);
     assert(!interrupted.restored(l.token,6,300) && !interrupted.restored(l.token,36,299));
     assert(interrupted.restored(l.token,36,201+b.maxReturnUs));
@@ -244,6 +252,7 @@ static void testPeerWindow() {
     b.homeDueUs=UINT64_MAX;
     b.maxReturnUs=PeerWindow::slotUs-b.maxStartUs-12000;
     assert(edge.begin(p,b,b.slotStartUs,l) && l.durationMs==12);
+    assert(edge.settled(l,true,b.slotStartUs));
     assert(edge.arrived(l.token,6,b.slotStartUs+b.maxStartUs));
     assert(edge.tick(l.token,UINT64_MAX) && edge.returning());
     assert(edge.restored(l.token,36,UINT64_MAX));

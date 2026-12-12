@@ -22,25 +22,23 @@ static struct wire {
     HostCmd_DS_COMMAND cmd;
 } tx, rx;
 
-static void command(unsigned ch, unsigned ms, int remove)
+static void packet(mlan_ioctl_req *request)
 {
-    a.remain_on_channel=remove;
     node=(cmd_ctrl_node){.priv=&peer, .cmd_no=HostCmd_CMD_802_11_REMAIN_ON_CHANNEL,
-                         .cmdbuf=&send, .pmbuf=&send, .respbuf=&recv, .pioctl_buf=&req};
+                         .cmdbuf=&send, .pmbuf=&send, .respbuf=&recv, .pioctl_buf=request};
     a.curr_cmd=&node;
-    radio=(mlan_ds_radio_cfg){.sub_command=MLAN_OID_REMAIN_CHAN_CFG};
-    mlan_ds_remain_chan *cfg=&radio.param.remain_chan;
-    cfg->remove=remove;
-    cfg->channel=ch;
-    cfg->remain_period=ms;
-    cfg->bandcfg.chanBand=ch>14 ? BAND_5GHZ : BAND_2GHZ;
-    req=(mlan_ioctl_req){.req_id=MLAN_IOCTL_RADIO_CFG,.action=MLAN_ACT_SET,.bss_index=1,
-                         .pbuf=(t_u8 *)&radio,.buf_len=sizeof(radio)};
+    mlan_ds_radio_cfg *r=(mlan_ds_radio_cfg *)request->pbuf;
+    mlan_ds_remain_chan *cfg=&r->param.remain_chan;
 #ifndef ORCHARD_STOCK_DWELL
     orchard_stamp(&a,node.orchard_cmd);
     __builtin_memset(&tx.cmd.params.remain_on_chan,0xab,sizeof(HostCmd_DS_REMAIN_ON_CHANNEL));
 #endif
-    assert(wlan_cmd_remain_on_channel(&peer,&tx.cmd,HostCmd_ACT_GEN_SET,cfg)==MLAN_STATUS_SUCCESS);
+    const mlan_status result=wlan_cmd_remain_on_channel(&peer,&tx.cmd,HostCmd_ACT_GEN_SET,cfg);
+    if (result!=MLAN_STATUS_SUCCESS)
+        fprintf(stderr,"C bridge: id=%llu remove=%u ch=%u ms=%u status=%u band=%u active=%u link=%u port=%u\n",
+                (unsigned long long)request->reserved_1,cfg->remove,cfg->channel,cfg->remain_period,
+                cfg->status,*(t_u8 *)&cfg->bandcfg,a.remain_on_channel,sta.media_connected,sta.port_open);
+    assert(result==MLAN_STATUS_SUCCESS);
     tx.cmd.seq_num=HostCmd_SET_SEQ_NO_BSS_INFO(17,peer.bss_num,peer.bss_type);
     tx.type=MLAN_TYPE_CMD;
     tx.length=tx.cmd.size+PCIE_INTF_HEADER_LEN;
@@ -50,12 +48,34 @@ static void command(unsigned ch, unsigned ms, int remove)
                        .data_len=rx.cmd.size,.total_pcie_buf_len=sizeof(rx)};
 }
 
+static void command(unsigned ch, unsigned ms, int remove)
+{
+    a.remain_on_channel=remove;
+    radio=(mlan_ds_radio_cfg){.sub_command=MLAN_OID_REMAIN_CHAN_CFG};
+    mlan_ds_remain_chan *cfg=&radio.param.remain_chan;
+    cfg->remove=remove;
+    cfg->channel=ch;
+    cfg->remain_period=ms;
+    cfg->bandcfg.chanBand=ch>14 ? BAND_5GHZ : BAND_2GHZ;
+    req=(mlan_ioctl_req){.req_id=MLAN_IOCTL_RADIO_CFG,.action=MLAN_ACT_SET,.bss_index=1,
+                         .pbuf=(t_u8 *)&radio,.buf_len=sizeof(radio)};
+    packet(&req);
+}
+
 static mlan_status complete(void)
 {
     return wlan_ret_remain_on_channel(&peer,&rx.cmd,&req);
 }
 
 #ifndef ORCHARD_STOCK_DWELL
+extern void test_visit(void);
+mlan_status test_dwell(mlan_ioctl_req *request, unsigned damage)
+{
+    packet(request);
+    if (damage) rx.cmd.params.remain_on_chan.status=1;
+    return wlan_ret_remain_on_channel(&peer,&rx.cmd,request);
+}
+
 static unsigned faults;
 static void reject(void)
 {
@@ -172,6 +192,7 @@ int main(void)
     damaged(0);
     damaged(1);
     visits();
+    test_visit();
     printf("Passed: %u rejected dwell replies, 4608 request pairs, 48 visits with removal after link loss.\n",faults);
 #endif
     return 0;

@@ -134,6 +134,10 @@ def check(source, reference, tmp):
         return warnings
 
     direct = ["-DWIFI_DIRECT_SUPPORT"]
+    clang(["-I", ROOT/"radio/native", *cpp, *direct, "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
+           "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-DDEBUG_LEVEL1", "-isystem", tmp/MLAN,
+           "-Wall", "-Wextra", "-Werror", "-include", "NativeApple.hpp", "-include", "PeerVisit.hpp",
+           "-x", "c++", "/dev/null"], cxx=True)
     baseline = diagnostics(source, [])
     trial = diagnostics(tmp, direct)
     for warning, count in (trial - baseline).items():
@@ -143,13 +147,22 @@ def check(source, reference, tmp):
           f" {sum(trial.values())} experimental.", flush=True)
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
+    sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
+                "-fno-sanitize-recover=all", "-flto"]
+    visit = tmp/"visit.o"
+    clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
+           "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897", "-DSTA_SUPPORT", "-DUAP_SUPPORT", *direct,
+           "-D__IO80211_TARGET=150200", "-D__MAC_15_2=150200", "-isystem", tmp/MLAN,
+           "-I", source/"wcl/AirportItlwm", "-I", ROOT/"radio/native", "-I", ROOT/"radio/peer",
+           *sanitize, "-c", ROOT/"tests/peer_visit.cpp", "-o", visit], cxx=True)
     for direction, units, tree in (("dwell", ["cmdevt"], source), ("dwell", ["cmdevt"], tmp),
                                    ("lifetime", ["init"], tmp), ("tx", ["shim", "txrx", "sta_tx"], tmp),
                                    ("rx", ["txrx", "cmdevt"], tmp)):
         stock = ["-DORCHARD_STOCK_DWELL"] if tree == source else []
         test = tmp / (f"peer-{direction}-stock" if stock else f"peer-{direction}")
-        clang([*core, *direct, *stock, "-I", tree / MLAN, "-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
-               "-fno-sanitize-recover=all", "-flto", *[tree / MLAN / f"mlan_{u}.c" for u in units],
+        objects = [visit] if direction == "dwell" and not stock else []
+        clang([*core, *direct, *stock, "-I", tree / MLAN, *sanitize, *objects,
+               *[tree / MLAN / f"mlan_{u}.c" for u in units],
                ROOT / f"tests/peer_{direction}.c", "-o", test])
         subprocess.run([test], cwd=tmp, timeout=15, check=True)
     print("No device access, peer registration, address assignment or AWDL transport.")
