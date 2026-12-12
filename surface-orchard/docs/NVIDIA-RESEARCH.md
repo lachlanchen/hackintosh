@@ -752,6 +752,39 @@ were rejected with the output unchanged. No controller has run these
 programs. GPU authentication, protected-region readback and the ability
 to unload safely remain unverified.
 
+### SEC2 graphics startup exchange
+
+The [nonblocking exchange](../gpu/gp106/Sec2Exchange.cpp) decodes observations
+from a prospective single-owner transport, never MMIO. The load mailbox has
+to report the expected halt and result. The
+[protected-region readback](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gm200.c#L53-L62)
+has a different upper-bound representation from the prepared descriptor.
+Both converted bounds must match the exact two-bank placement.
+
+This first profile accepts only index zero on each queue, a supplied
+bounded memory window, an initially empty pair and one producer. It
+parses the [GP102 SEC2 initial message](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp102.c#L123-L153)
+and prepares a FECS request, then GPCCS. Command publication and reply
+consumption each need separate confirmation. Missing acknowledgments,
+stale generations, sequence or controller mismatches and timeouts fail
+the exchange. The caller must provide monotonic time, fresh device
+generations and a drained queue; four-bit sequence numbers alone cannot
+rule out reuse. No polling loop is run in the driver.
+
+```sh
+bash scripts/build_gp106.sh firmware
+python3 tools/check_gp106_sec2.py "$LINUX/drivers/gpu/drm/nouveau"
+```
+
+The [reference test](../tools/check_gp106_sec2.py) pins seven source
+files and exercises the original queue arithmetic with synthetic counters.
+It passed 87,517 aligned cursor pairs and 33,280 two-command exchanges
+under ASan/UBSan. The [fixture](../tests/gp106_sec2.cpp) also rejects
+96 altered replies and 14 inconsistent sequences. The firmware build
+produces separate x86_64 objects, **not** a live transport. The physical
+queue geometry, actual boot replies, authentication and GPU operation
+remain unknown. These checks do not qualify an unattended boot.
+
 ### Device mapper qualification on the combined trial (2026-12-02)
 
 The combined boot read GP106 BOOT0 `0x136000a1` and restored PCI command

@@ -71,14 +71,6 @@ inline void component(const Components &inputs, const Image &im, const Slot &s,
         words(loader + 32, config);
     }
 }
-// Even the exclusive end has to fit in 32 bits of 256-byte units.
-static bool fits(BankPlacement r, const Plan &p) {
-    const uint64_t maxEnd = uint64_t(UINT32_MAX) << 8;
-    return r.shadowStart && r.shadowStart % p.perCopy == 0 &&
-           r.allocationBytes == p.total && r.shadowStart <= maxEnd - p.total &&
-           r.shadowStart + p.total <= r.memoryLimit;
-}
-
 static bool disjoint(const Components &c, const uint8_t *out, size_t bytes) {
     const Bytes sources[] = {
         {reinterpret_cast<const uint8_t *>(&c), sizeof(c)}, c.loadBoot, c.load, c.unloadBoot, c.unload,
@@ -93,7 +85,7 @@ static bool build(const Components &c, const BankPlacement *region, uint8_t *out
     Image images[3]{};
     Plan p{};
     if (!out || !bank::disjoint(c, out, bytes) || !layout(c, images, p) || bytes != p.perCopy ||
-        (region && !bank::fits(*region, p))) return false;
+        (region && !region->valid())) return false;
     const uint64_t base = region ? region->shadowStart + p.perCopy : 0;
     __builtin_memset(out, 0, bytes);
     for (size_t i = 0; i < 3; ++i) bank::component(c, images[i], p.slots[i], i, base, out);
@@ -146,7 +138,7 @@ bool stageBootstrap(const Components &c, BankPlacement r, BootstrapMapping m, Bo
     constexpr size_t loadSig = 14368, unloadSig = 2560;
     constexpr size_t dmem = 10496, regionId = 528;
     if (!bank::disjoint(c, reinterpret_cast<const uint8_t *>(&out), sizeof(out)) ||
-        !layout(c, images, p) || !bank::fits(r, p) ||
+        !layout(c, images, p) || !r.valid() ||
         !m.loadVA || !m.unloadVA || m.loadVA % 4096 || m.unloadVA % 4096 ||
         m.loadVA > limit - sizeof(out.loadPages) || m.unloadVA > limit - sizeof(out.unloadPages) ||
         !(m.loadVA + sizeof(out.loadPages) <= m.unloadVA ||

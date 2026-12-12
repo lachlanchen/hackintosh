@@ -89,6 +89,7 @@ struct Slot {
     uint32_t header, image, loaderData;
 };
 struct Plan {
+    static constexpr uint32_t bankBytes = 0x40000;
     Slot slots[3];
     uint32_t used, perCopy, total;
 };
@@ -96,7 +97,7 @@ struct Plan {
 // Relative offsets only, in SEC2/FECS/GPCCS order. Keep the calculation within
 // one 256 KiB bank; GP106 also needs an equally sized shadow, unlike GM200.
 inline bool plan(const Image (&images)[3], Plan &out) {
-    constexpr uint32_t bank = 0x40000;
+    constexpr uint32_t bank = Plan::bankBytes;
     const Falcon owners[] = {Falcon::sec2, Falcon::fecs, Falcon::gpccs};
     Plan next{};
     uint32_t cursor = 768;  // Eleven 24-byte headers rounded to 256, plus shared headers.

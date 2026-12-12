@@ -19,6 +19,13 @@ bool stageBank(const Components &c, uint8_t *out, size_t bytes);
 // caller's interval is not proof of ownership, VRAM size or hardware access.
 struct BankPlacement {
     uint64_t shadowStart, allocationBytes, memoryLimit;
+    bool valid() const {
+        // Even the exclusive end must fit in 32 bits of 256-byte units.
+        constexpr uint64_t maxEnd = uint64_t(UINT32_MAX) << 8;
+        return shadowStart && shadowStart % Plan::bankBytes == 0 &&
+               allocationBytes == 2*Plan::bankBytes && shadowStart <= maxEnd - allocationBytes &&
+               shadowStart + allocationBytes <= memoryLimit;
+    }
 };
 bool stagePlacedBank(const Components &c, BankPlacement region, uint8_t *out, size_t bytes);
 
