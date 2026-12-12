@@ -6,13 +6,13 @@ Status: **bring-up in progress**. Milestones are reported separately:
 |---|---|
 | Hardware map from ACPI | done (below) |
 | `OrchardCamera.kext` builds, links against 24G720 | done |
-| Original v1 kext in auxiliary collection | installed, attached to CIO2 on normal boot |
+| Legacy auxiliary kext | attached on the recovery boot, absent on the measured front-scene boot |
 | Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
-| Orchard Camera viewer | installed; identifies all three firmware-described sensors, zero AVFoundation video sources on normal boot |
+| Orchard Camera viewer | installed; three firmware nodes, one AVFoundation source on front-scene (front only) |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
-| Image processing to a usable picture | ISP host-tested only |
-| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized host installed in /Applications; activation requested. The diagnostic boot still has no scene driver or native video source; no live preview verified. |
+| Image processing to a usable picture | black output on original front-scene; warmup change not yet tested on hardware |
+| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized build 1 activated; AVFoundation delivers samples, no usable scene verified |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 
@@ -44,7 +44,7 @@ camera/core/*.c           user-space capture: GPIO power sequence, sensor setup,
                           OV5693 init (Linux ov5693 tables), CIO2 FBPT/LOP DMA (Linux ipu3-cio2),
                           software ISP (IPU3 RAW10 unpack, demosaic, AWB, AE, CCM, sRGB)
 Orchard Camera.app        native preview for video devices already published to AVFoundation
-camera/cmio               uninstalled Core Media I/O provider for a protected front scene source
+camera/cmio               Core Media I/O provider for a protected front scene source
 ```
 
 Do not use v1 to poll the live I2C controller: BigSurface already owns it.
@@ -515,3 +515,58 @@ development extension successfully registered both notifications on this Mac
 using `--check-discovery`. The build 2 archive was signed locally; it did not
 replace the installed notarized build 1. Neither these tests nor the archive
 demonstrate a physical scene frame.
+
+### Black preview on front-scene (2026-12-12, 24G720)
+
+The original scene driver (UUID `73AB5213-A3DB-3931-8F28-66DDE59188FB`)
+attached to the marked CIO2 device. The signed extension opened the client
+and published **Surface Front Camera** at 320 x 240 BGRA, one sample every
+two seconds. The owner saw the white light pulse and a black preview. Each
+request starts and stops the sensor, so a pulse is not evidence of an image.
+The separate development viewer received seven AVFoundation frames. Frames
+3 and 7 both had minimum and maximum computed brightness of zero before
+display. Stop closed the driver client. No images were saved. This rules out
+a preview-layer-only problem but does not locate where the signal was lost.
+
+The first-frame policy may be selecting a blank startup exposure on every
+power cycle. Three skipped frames are a test parameter, not a measured sensor
+requirement (compare the OV5693 [mode tables](https://android.googlesource.com/kernel/x86/+/android-x86-grant-3.10-marshmallow-mr1-wear-release/drivers/external_drivers/camera/drivers/media/i2c/ov5693/ov5693.h)).
+The opt-in `ORCHARD_SCENE_WARMUP=3` build selects the fourth distinct,
+complete returned slot from the same six private buffers, within the original
+600 ms limit. No recycling, automatic retries, exposure-control changes, new
+client privileges or changes to the signed extension. The USB-only executable
+has UUID `3B31F4E4-9879-3DA1-B5D3-3ADE2E6E1D24`. It passed host fixtures and
+USB readback, **not** a live camera test. Internal EFI was not changed.
+
+1. Save work. At the next planned Kingston GRUB boot, press `c` and enter
+   `configfile /front-scene.cfg`. Leave `normal.cfg` for recovery.
+2. After login, run `python3 tools/orchard_postboot.py`. Look for the
+   **warmup, fourth complete frame** build. The optional one-shot viewer
+   handoff opens the signed app idle; it never starts capture.
+3. Select **Surface Front Camera > Preview** in normal light. Check for an
+   actual moving scene, then press **Stop** and verify that the LED goes out.
+   Repeat the read-only report. `empty raw payload` means all valid RAW10
+   bits were zero after DMA sync, excluding padding. `complete scene` means a
+   nonzero RAW payload, not necessarily a visible image: the ISP subtracts
+   black level 64. A burst timeout is a different fault. No raw values are
+   exposed in the registry. The rear and IR sensors remain untested.
+
+The local development viewer (`bash scripts/build_camera.sh viewer`) uses a
+different bundle ID from the installed notarized host. It keeps one image for
+display between frames and reports brightness on hover. Other cameras use
+the native preview layer. Do not replace the signed host with this build.
+
+The updater requires the recorded private original and verified Kingston
+and installed Ubuntu mounts, which must be distinct. Pass the actual mount
+paths, not just the volume labels. Example with this boot's mount paths:
+
+```sh
+python3 tools/update_front_scene.py check /Volumes/ubuntu "/Volumes/Ubuntu 1"
+python3 tools/update_front_scene.py rollback /Volumes/ubuntu "/Volumes/Ubuntu 1"
+```
+
+`rollback` returns **only the USB trial** to its first-frame executable;
+`install` reproduces both approved builds before switching to warmup. The
+normal staging and promotion tools intentionally still require the original
+hash. Unknown profiles, changed recovery files and other OS builds must not
+be promoted or overwritten. No reboot is performed by these commands.

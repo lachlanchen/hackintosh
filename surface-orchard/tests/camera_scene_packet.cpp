@@ -21,4 +21,16 @@ int main() {
     assert(oc_front_valid(&out,sizeof(out),123456789001,6,123456788999));
     assert(!oc_front_valid(&out,sizeof(out),123456789001,7,123456788999));
     assert(!std::memcmp(raw.data(),out.raw,raw.size()));
+    assert(frontHasPayload(out));
+    std::memset(out.raw,0,sizeof(out.raw));
+    assert(!frontHasPayload(out));
+    out.raw[31]=0xfc;
+    out.raw[25*32+18]=0xc0;
+    out.raw[OCFrontBytes-1]=255;
+    assert(!frontHasPayload(out));
+    out.raw[OCFrontBytes-32+18]=0x20;
+    assert(frontHasPayload(out));
+    out.raw[OCFrontBytes-32+18]=0;
+    out.raw[31]=2;
+    assert(frontHasPayload(out));
 }

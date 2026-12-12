@@ -123,6 +123,22 @@ def front_scene(nodes, loaded):
     return SCENE_ATTACHED
 
 
+def scene_build(nodes, loaded):
+    """After front_scene verifies the binding, distinguish the two USB builds."""
+    driver = next(c for c in nodes[0]["IORegistryEntryChildren"]
+                  if c.get("IOObjectClass") == "OrchardFrontVideo")
+    ids = re.findall(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\([^)]*\)\s+([\da-fA-F-]{36})\b", loaded)
+    if len(ids) == 1:
+        uuid = ids[0].upper()
+        if uuid == "73AB5213-A3DB-3931-8F28-66DDE59188FB" and "FrontSceneWarmup" not in driver:
+            return {"scene_build":"original, first complete frame"}
+        if uuid == "3B31F4E4-9879-3DA1-B5D3-3ADE2E6E1D24" and driver.get("FrontSceneWarmup") == 3:
+            status = driver.get("FrontCaptureStatus")
+            return {"scene_build":"warmup, fourth complete frame",
+                    "driver_status":status if isinstance(status,str) and 0 < len(status) <= 96 else "unavailable"}
+    return {"scene_build":"unknown or inconsistent"}
+
+
 def report(only_trial=False):
     from cuda_pascal import surface_endpoint
     loaded = run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
@@ -131,9 +147,10 @@ def report(only_trial=False):
     identity = registry("-c", "OrchardGP106Identity", 1)
     camera = camera_trial()
     if "test_frame" in camera: camera["matching_test_build"] = frame_build(loaded)
-    scene = front_scene(registry("-k","orchard,front-scene-trial",2),
-                        bool(re.search(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\(",loaded)))
+    nodes = registry("-k","orchard,front-scene-trial",2)
+    scene = front_scene(nodes, bool(re.search(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\(",loaded)))
     if scene is not None: camera["front_scene"] = scene
+    if scene == SCENE_ATTACHED: camera.update(scene_build(nodes, loaded))
     if (only_trial and uuid != SCAN_UUID and not identity and not camera and
             not any("art.lazying.driver.OrchardGP106"+name in loaded for name in ("Identity","Aperture"))):
         return None

@@ -39,9 +39,31 @@ int main(void)
     e[0].first.ctrl=0; e[1].second.num_of_bytes=0;
     fbpt_entry *later=slot_entries(&c,1);
     later[1].second.num_of_bytes=(uint32_t)c.frame_bytes;
+#ifdef ORCHARD_SCENE_WARMUP
+    assert(inspect_burst(&c,&f)==-1); // two slots cannot provide a fourth frame
+    c.nbuf=6;
+    for (unsigned i=0;i<c.nbuf;++i) {
+        arm_slot(&c,i);
+        fbpt_entry *slot=slot_entries(&c,i);
+        slot[1].second.num_of_bytes=(uint32_t)c.frame_bytes;
+    }
+    // Empty and short startup slots never count. A busy slot can already have a byte count.
+    for (unsigned i=0;i<5;++i) slot_entries(&c,i)[0].first.ctrl=0;
+    e[1].second.num_of_bytes=0;
+    later[1].second.num_of_bytes--;
+    for (int i=0;i<12;++i) assert(inspect_burst(&c,&f)==0);
+    slot_entries(&c,5)[0].first.ctrl=0;
+    assert(inspect_burst(&c,&f)==1 && f.slot==5 && f.data==frames[5]);
+    e[1].second.num_of_bytes=later[1].second.num_of_bytes=(uint32_t)c.frame_bytes;
+    assert(inspect_burst(&c,&f)==1 && f.slot==3 && f.data==frames[3]);
+    slot_entries(&c,5)[1].second.num_of_bytes++;
+    assert(inspect_burst(&c,&f)==-1); // reject oversized completions even after a valid choice
+    slot_entries(&c,5)[1].second.num_of_bytes--;
+#else
     assert(inspect_burst(&c,&f)==0); // still hardware-owned
     later[0].first.ctrl=0;
     assert(inspect_burst(&c,&f)==1 && f.slot==1 && f.data==frames[1]);
+#endif
     e[1].second.num_of_bytes=(uint32_t)c.frame_bytes+1;
     assert(inspect_burst(&c,&f)==-1);
     uint8_t raw[128*24]={0}, strip[OC_BAR_COLUMNS*3];

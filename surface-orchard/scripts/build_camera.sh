@@ -31,6 +31,11 @@ build_kext() {
     name=OrchardFrontFrame; src=FrontFrame; info=FrontFrame; kflags+=(-DORCHARD_FIXED_FRAME -Icamera/core)
     if [[ $what == front-video ]]; then
       name=OrchardFrontVideo; src=FrontVideo; info=FrontVideo; kflags+=(-DORCHARD_SCENE_FRAME)
+      if [[ ${ORCHARD_SCENE_WARMUP:-0} == 3 ]]; then
+        kflags+=(-DORCHARD_SCENE_WARMUP=3)
+      elif [[ ${ORCHARD_SCENE_WARMUP:-0} != 0 ]]; then
+        echo "Unsupported scene warmup" >&2; return 1
+      fi
       if [[ -n ${ORCHARD_CAMERA_SIGNED_EXTENSION:-} ]]; then
         local team
         team=$(python3 tools/front_camera_identity.py "$ORCHARD_CAMERA_SIGNED_EXTENSION")
@@ -91,6 +96,9 @@ case $what in
     xcrun clang -std=c11 -Wall -Wextra -Werror -Icamera/include -Icamera/core tests/camera_ring.c \
       camera/core/oc_hw.c -framework IOKit -framework CoreFoundation -o "$out/test-ring"
     "$out/test-ring"
+    xcrun clang -std=c11 -Wall -Wextra -Werror -DORCHARD_SCENE_WARMUP=3 -Icamera/include -Icamera/core \
+      tests/camera_ring.c camera/core/oc_hw.c -framework IOKit -framework CoreFoundation -o "$out/test-settled-ring"
+    "$out/test-settled-ring"
     xcrun clang -fobjc-arc -Wall -Wextra -Werror -Icamera/core -Icamera/cmio tests/camera_samples.m \
       camera/cmio/FrontSamples.m camera/core/oc_isp.c -framework Foundation -framework CoreVideo \
       -framework CoreMedia -o "$out/test-front-samples"
@@ -109,6 +117,8 @@ case $what in
     xcrun swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -sdk "$sdk" \
       camera/viewer/{main,FirstVideoFrame}.swift -o "$b/MacOS/OrchardCameraViewer"
     cp camera/viewer/Info.plist "$b/"
+    # The standalone viewer must not claim the installed extension host's identity.
+    plutil -replace CFBundleIdentifier -string art.lazying.orchard-camera-preview "$b/Info.plist"
     codesign -s - -f "${b%/Contents}"
     codesign --verify --strict "${b%/Contents}"
     ;;

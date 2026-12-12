@@ -173,7 +173,8 @@ def stage_scene(extension, mounts):
     team=verify_extension(extension)
     if mounts: verify_release(extension,team)
     with tempfile.TemporaryDirectory(prefix="camera-scene-",dir=ROOT/"build") as tmp:
-        env=dict(os.environ, ORCHARD_CAMERA_OUT=tmp, ORCHARD_CAMERA_SIGNED_EXTENSION=str(extension))
+        env=dict(os.environ, ORCHARD_CAMERA_OUT=tmp, ORCHARD_CAMERA_SIGNED_EXTENSION=str(extension),
+                 ORCHARD_SCENE_WARMUP="0")
         subprocess.run(["bash",ROOT/"scripts/build_camera.sh","front-video"],cwd=ROOT,env=env,check=True)
         bundle=Path(tmp)/"OrchardFrontVideo.kext"
         if verify_extension(extension)!=team:

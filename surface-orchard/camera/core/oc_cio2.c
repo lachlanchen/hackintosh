@@ -362,6 +362,12 @@ void oc_cio2_dump(const oc_cio2 *c, const char *when)
 static int inspect_burst(oc_cio2 *c, oc_cio2_frame *f)
 {
     int ready = -1;
+#ifdef ORCHARD_SCENE_WARMUP
+    /* One-shot ring: only distinct, complete, software-owned slots count.
+     * Recount from zero on every poll; no slot is ever rearmed here. */
+    unsigned skip = ORCHARD_SCENE_WARMUP;
+    if (c->nbuf <= skip || c->nbuf > OC_CIO2_MAX_BUFS) return -1;
+#endif
     for (unsigned i=0;i<c->nbuf;++i) {
         volatile fbpt_entry *e=slot_entries(c,i);
         uint32_t ctrl=e[0].first.ctrl;
@@ -369,6 +375,9 @@ static int inspect_burst(oc_cio2 *c, oc_cio2_frame *f)
         atomic_thread_fence(memory_order_acquire);
         uint32_t bytes=e[1].second.num_of_bytes;
         if (bytes>c->frame_bytes) return -1;
+#ifdef ORCHARD_SCENE_WARMUP
+        if (skip && bytes==c->frame_bytes) { --skip; continue; }
+#endif
         if (ready<0 && bytes==c->frame_bytes) ready=(int)i;
     }
     if (ready<0) return 0;

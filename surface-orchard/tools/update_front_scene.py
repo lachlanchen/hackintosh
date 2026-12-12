@@ -1,0 +1,123 @@
+"""Check or switch only the approved Kingston front-scene executable on 24G720."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from front_camera_identity import verify, verify_release
+from normal_front import EXT, HELPER, RESCUE_ENTRY, mounted
+from stage_front_id import ROOT, SCENE, stage_scene
+from undo_front import BUNDLE, NORMAL
+from usb_gpu_visibility import inventory, verify_inputs
+from verify_recovery import digest
+
+
+PREFIX = f"Kexts/{BUNDLE}/"
+EXE = "Contents/MacOS/OrchardFrontVideo"
+KEY = PREFIX + EXE
+ORIGINAL = "24e2ca4e0693f7c2b6bef953adf27461f7f183510e341d8c1036f3c990d8dbae"
+SETTLED = "43a18567f8ee8ff1ca6e40f41bdc23305a35f0eb427125a69eea310c88a44138"
+
+
+def checked_state(usb, base):
+    kit = usb/"SB2"
+    rescue = {k:v for k,v in base.items() if not k.startswith(PREFIX)}
+    rescue["config.plist"] = NORMAL
+    if (len(base) != 385 or base.get(KEY) != ORIGINAL or len(rescue) != 382 or
+            (usb/"normal.cfg").read_bytes() != RESCUE_ENTRY or
+            (usb/"front-scene.cfg").read_bytes() != SCENE.shortcut or
+            digest(kit/"undo_front.py") != digest(HELPER) or
+            inventory(kit/"normal-rescue") != rescue):
+        raise ValueError("Private original, shortcuts or rescue tree changed")
+    current = inventory(kit/SCENE.slug)
+    if current == base:
+        return ORIGINAL
+    if current == {**base, KEY:SETTLED}:
+        return SETTLED
+    raise ValueError("Unknown USB scene profile; refusing replacement")
+
+
+def replace(trial, source, before, after, media):
+    # Keep the temporary copy outside the boot profile but on the same volume.
+    target = trial/KEY
+    media()
+    with tempfile.TemporaryDirectory(dir=trial.parent) as tmp:
+        scratch = Path(tmp)/"driver"
+        with scratch.open("xb") as f:
+            f.write(source.read_bytes())
+            f.flush()
+            os.fsync(f.fileno())
+        media()
+        if digest(scratch) != after or digest(target) != before:
+            raise ValueError("Executable changed during staging")
+        os.replace(scratch, target)
+    subprocess.run(["/bin/sync"], check=True)
+    media()
+    if digest(target) != after:
+        raise ValueError("USB readback mismatch")
+
+
+def signature(bundle):
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", bundle], check=True)
+
+
+def run(action, usb, installed):
+    if subprocess.check_output(["sw_vers", "-buildVersion"], text=True).strip() != "24G720":
+        raise ValueError("Unqualified macOS build")
+    part, protected, _, _ = verify_inputs(usb, installed)
+    def media():
+        mounted(usb, part, False)
+        if any(digest(p) != h for p,h in protected.items()):
+            raise ValueError("Recovery media changed")
+
+    media()
+    base = inventory(SCENE.profile)
+    original = SCENE.profile/KEY
+    trial = usb/"SB2"/SCENE.slug
+    signature(SCENE.profile/PREFIX)
+    before = checked_state(usb, base)
+    signature(trial/PREFIX)
+    after = {"check":before, "install":SETTLED, "rollback":ORIGINAL}[action]
+    if before == after:
+        return before
+
+    with tempfile.TemporaryDirectory(dir=ROOT/"build") as tmp:
+        source = original
+        if action == "install":
+            verify_release(EXT, verify(EXT))
+            if stage_scene(EXT, None) != base:
+                raise ValueError("Original does not reproduce")
+            env = dict(os.environ, ORCHARD_CAMERA_OUT=tmp, ORCHARD_SCENE_WARMUP="3",
+                       ORCHARD_CAMERA_SIGNED_EXTENSION=str(EXT))
+            subprocess.run(["bash", ROOT/"scripts/build_camera.sh", "front-video"],
+                           env=env, cwd=ROOT, check=True)
+            bundle = Path(tmp)/BUNDLE
+            signature(bundle)
+            if inventory(bundle) != {**inventory(SCENE.profile/PREFIX), EXE:SETTLED}:
+                raise ValueError("Unexpected warmup build")
+            source = bundle/EXE
+        media()
+        if checked_state(usb, base) != before:
+            raise ValueError("Trial changed during build")
+        try:
+            replace(trial, source, before, after, media)
+            if checked_state(usb, base) != after:
+                raise ValueError("Unexpected profile after replacement")
+            signature(trial/PREFIX)
+        except Exception:
+            media()
+            if action == "install" and digest(trial/KEY) == SETTLED:
+                replace(trial, original, SETTLED, ORIGINAL, media)
+            raise
+    return after
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("check", "install", "rollback"))
+    parser.add_argument("kingston", type=Path)
+    parser.add_argument("installed_ubuntu", type=Path)
+    args = parser.parse_args()
+    result = run(args.action, args.kingston.resolve(strict=True), args.installed_ubuntu.resolve(strict=True))
+    print("Verified front-scene.cfg:", "warmup" if result == SETTLED else "original")

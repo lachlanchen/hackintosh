@@ -46,6 +46,9 @@ struct Scene {
         auto dma=static_cast<IODMACommand *>(ring.buf[f.buf].command);
         if (!dma || dma->synchronize(kIODirectionIn)!=kIOReturnSuccess) return "input sync failed";
         good=frontScenePacket(packet,f.data,w,h,ring.bpl,f.bytes,seq,f.t_us);
+#ifdef ORCHARD_SCENE_WARMUP
+        if (good && !frontHasPayload(packet)) return "empty raw payload";
+#endif
         return good ? "complete scene" : "invalid frame geometry or time";
     }
 };
@@ -66,6 +69,10 @@ public:
             pci->configRead32(0)!=0x9d328086 || !IOService::start(pci)) return false;
         lock=IOLockAlloc();
         if (!lock || !setProperty("FrontSceneABI",OC_FRONT_VERSION,32)) return false;
+#ifdef ORCHARD_SCENE_WARMUP
+        if (!setProperty("FrontSceneWarmup",ORCHARD_SCENE_WARMUP,32) ||
+            !setProperty("FrontCaptureStatus","idle")) return false;
+#endif
         registerService();
         return true;
     }
@@ -78,7 +85,13 @@ public:
             auto n=front();
             if (n) {
                 Scene out{packet,sequence+1};
+#ifdef ORCHARD_SCENE_WARMUP
+                const char *status=captureFront(pci,n,true,offline,out);
+                // Publish only the fixed driver status, never image data or camera parameters.
+                setProperty("FrontCaptureStatus",status);
+#else
                 captureFront(pci,n,true,offline,out);
+#endif
                 if (out.good && !offline) { ++sequence; rc=kIOReturnSuccess; }
                 n->release();
             }

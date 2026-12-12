@@ -107,6 +107,16 @@ class NormalFrontTests(unittest.TestCase):
         self.assertIsNone(observer.front_scene([],False))
         attached = "attached; capture not tested"
         self.assertEqual(observer.front_scene([pci],True),attached)
+        prefix = "art.lazying.driver.OrchardFrontVideo (1.0) "
+        original = prefix+"73AB5213-A3DB-3931-8F28-66DDE59188FB"
+        warm = prefix+"3B31F4E4-9879-3DA1-B5D3-3ADE2E6E1D24"
+        self.assertIn("original",observer.scene_build([pci],original)["scene_build"])
+        self.assertIn("unknown",observer.scene_build([pci],warm)["scene_build"])
+        trial = deepcopy(pci)
+        trial["IORegistryEntryChildren"][0].update(FrontSceneWarmup=3, FrontCaptureStatus="empty raw payload")
+        self.assertEqual(observer.scene_build([trial],warm)["driver_status"],"empty raw payload")
+        for line in (original,warm+"\n"+original,""):
+            self.assertIn("unknown",observer.scene_build([trial],line)["scene_build"])
         for inp,loaded in (([],True),([pci],False),([pci,pci],True),([pci|{"pcidebug":"0:20:0"}],True),
                            ([pci|{"IORegistryEntryChildren":[]}],True)):
             self.assertNotEqual(observer.front_scene(inp,loaded),attached)

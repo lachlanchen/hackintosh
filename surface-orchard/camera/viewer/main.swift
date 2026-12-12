@@ -39,6 +39,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     let picker = NSPopUpButton(), start = NSButton(), canvas = NSView()
     let message = NSTextField(labelWithString: ""), footer = NSTextField(wrappingLabelWithString: "")
     let stripView = NSImageView()
+    let frontView = NSImageView()
+    private var frameCount = 0
     let session = AVCaptureSession(), queue = DispatchQueue(label: "art.lazying.camera.preview")
     lazy var preview = AVCaptureVideoPreviewLayer(session: session)
     var inputs: [AVCaptureDevice] = []
@@ -98,6 +100,11 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         for v in [top, canvas, details] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
         canvas.wantsLayer = true; canvas.layer?.backgroundColor = NSColor.black.cgColor
         preview.videoGravity = .resizeAspect; canvas.layer?.addSublayer(preview)
+        frontView.imageScaling = .scaleProportionallyUpOrDown
+        frontView.frame = canvas.bounds
+        frontView.autoresizingMask = [.width, .height]
+        frontView.isHidden = true
+        canvas.addSubview(frontView)
         message.alignment = .center; message.textColor = .white; message.translatesAutoresizingMaskIntoConstraints = false
         canvas.addSubview(message); footer.font = .systemFont(ofSize: 12); footer.textColor = .secondaryLabelColor
         NSLayoutConstraint.activate([
@@ -157,6 +164,9 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     }
     func stop() {
         generation += 1; requested = false; waitingForFrame = false; appearance(false)
+        frontView.image = nil; frontView.isHidden = true; frameCount = 0
+        frontView.toolTip = nil
+        window.title = "Orchard Camera"
         message.stringValue = inputs.isEmpty ? "No video stream available" : "Preview stopped"
         queue.async {
             if self.session.isRunning { self.session.stopRunning() }
@@ -166,6 +176,10 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     @objc func toggle() {
         if requested { stop(); return }
         guard let d = inputs.first(where: { $0.uniqueID == selected }) else { return }
+        let surface = d.uniqueID.uppercased() == SurfaceFrame.deviceID
+        preview.session = surface ? nil : session
+        preview.isHidden = surface
+        frontView.isHidden = !surface
         requested = true; generation += 1; let ticket = generation
         appearance(true); message.stringValue = "Opening camera…"
         AVCaptureDevice.requestAccess(for: .video) { allowed in DispatchQueue.main.async {
@@ -183,10 +197,32 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                     let input = try AVCaptureDeviceInput(device: d)
                     let output = AVCaptureVideoDataOutput()
                     output.alwaysDiscardsLateVideoFrames = true
+                    if surface {
+                        output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+                    }
                     let witness = FirstVideoFrame { [weak self] in DispatchQueue.main.async {
                         guard let self, self.generation == ticket else { return }
                         self.waitingForFrame = false; self.message.stringValue = ""
                     } }
+                    if surface {
+                        witness.surfaceDisplay = { [weak self] frame in
+                            DispatchQueue.main.async {
+                                guard let self, self.generation == ticket else { return }
+                                self.waitingForFrame = false
+                                self.frameCount += 1
+                                let count = self.frameCount
+                                self.frontView.image = NSImage(cgImage: frame.image, size: .zero)
+                                self.message.stringValue = frame.maximum == 0 ? "Black frame received" : ""
+                                self.window.title = "Orchard Camera (\(count))"
+                                self.frontView.toolTip = "Frame \(count): brightness \(frame.average), range \(frame.minimum)...\(frame.maximum)"
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                                    guard let self, self.generation == ticket, self.frameCount == count else { return }
+                                    self.stop()
+                                    self.message.stringValue = "Camera stopped sending frames"
+                                }
+                            }
+                        }
+                    }
                     self.session.beginConfiguration()
                     for o in self.session.outputs { self.session.removeOutput(o) }
                     for i in self.session.inputs { self.session.removeInput(i) }
