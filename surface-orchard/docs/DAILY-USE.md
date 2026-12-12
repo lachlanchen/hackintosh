@@ -241,6 +241,46 @@ login and wake still need verification; do not infer them from a check mark.
 
 ## Isolated boot and rollback
 
+### Dual video with network names
+
+**Status: private build, not installed or booted.** For this exact 24G720
+Surface, one optional profile combines both color cameras with the earlier
+scan-list radio. It keeps the five-second OpenCore timer, Intel display,
+GPU-off policy, startup jobs and recovery profiles. It does not include
+the retired native attach path or IR. This remains an Ethernet-style port
+with Orchard's menu, not Apple's peer-to-peer Wi-Fi.
+
+From a regular desktop on the original Surface, with its recorded Kingston,
+Ubuntu recovery volume and private build trees:
+
+```sh
+python3 tools/stage_daily.py "$KINGSTON_MOUNT" "$INSTALLED_UBUNTU_MOUNT"
+```
+
+The default command reads the Kingston but writes only under the local
+`private/` directory. The 385-file video and 382-file Wi-Fi inventories
+are pinned. Independent readback found exactly one change relative to
+`video.cfg`: Marvell executable UUID `858EAD68-CA1F-37AD-880B-770E1636FDD7`.
+No profile, firmware, recovery manifest or hardware identity is distributed.
+
+Only after review with the operator present, saved work, AC and an
+independent network, `--add-reviewed-usb` on the same command can publish
+an additional `/SB2/daily` directory and `/daily.cfg`. Use `--check-usb`
+for readback. Neither action changes the boot order or restarts macOS.
+Do not select this profile before successful readback. No such USB
+publication was performed during preparation.
+
+When qualified, the attended GRUB command is `configfile /daily.cfg`.
+The existing radio startup job intentionally skips this UUID. Verify the
+loaded scan-list driver, unstarted firmware and both idle cameras first.
+The initial radio test is **manual**; the full joint boot, traffic,
+Bluetooth power, AirPods audio and camera switching are not confirmed.
+Return via the separate `video.cfg` for color cameras and count-only radio
+or the regular internal boot for the previous normal setup. Never select
+`devices.cfg` to recover Wi-Fi.
+
+### Earlier isolated candidates
+
 `tools/stage_experiments.py` takes the private original EFI, matching 1.0.6
 validator, and a new local folder under `private/`. It prepares two **separate**
 OpenCore directories plus a GRUB menu and SHA-256 manifest. No USB or internal

@@ -1,0 +1,103 @@
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
+import stage_daily as daily
+
+
+class DailyTests(unittest.TestCase):
+    def test_only_reviewed_radio_replaces_count_build(self):
+        video = {f"x{i}": "stub" for i in range(381)} | daily.BASE_PINS
+        names = {f"y{i}": "stub" for i in range(380)} | {
+            daily.WIFI_BIN: daily.SCAN, daily.WIFI_INFO: video[daily.WIFI_INFO]}
+        with patch.object(daily, "VIDEO_TREE", daily.fingerprint(video)), \
+             patch.object(daily, "NAMES_TREE", daily.fingerprint(names)):
+            self.assertEqual(daily.expected(video, names), video | {daily.WIFI_BIN: daily.SCAN})
+            for key in video:
+                with self.assertRaises(ValueError):
+                    daily.expected(video | {key: "other"}, names)
+            for key in names:
+                with self.assertRaises(ValueError):
+                    daily.expected(video, names | {key: "other"})
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.root = root = Path(td.name).resolve()
+        self.usb, self.installed = root/"usb", root/"installed"
+        self.usb.mkdir()
+        self.installed.mkdir()
+        self.kit = self.usb/"SB2"
+        self.kit.mkdir()
+        self.video, self.names = root/"video", root/"names"
+        for base, payload in ((self.video, b"daily radio"), (self.names, b"names")):
+            p = base/daily.WIFI_BIN
+            p.parent.mkdir(parents=True)
+            p.write_bytes(payload)
+        (self.video/"config.plist").write_bytes(b"same configuration")
+        (self.kit/"recovery").write_bytes(b"rescue")
+        self.files = daily.inventory(self.video) | daily.inventory(self.names)
+
+    def test_prepare_never_overwrites_or_repairs_unknown_target(self):
+        dest = self.root/"daily"
+        original = daily.inventory(self.video)
+        with patch.object(daily, "BASE_PINS", original), patch.object(daily, "validate") as validate:
+            def verify(p, files):
+                if daily.inventory(p) != files:
+                    raise ValueError("bad inventory")
+            validate.side_effect = verify
+            for _ in range(2):
+                daily.prepare(self.video, self.names, dest, self.files)
+            self.assertEqual(daily.inventory(dest), self.files)
+            self.assertEqual(daily.inventory(self.video), original)
+            (dest/"unrelated").write_bytes(b"retain")
+            with self.assertRaises(ValueError):
+                daily.prepare(self.video, self.names, dest, self.files)
+            self.assertTrue((dest/"unrelated").is_file())
+
+    def test_default_is_private_only(self):
+        import types
+        if not daily.os.getuid():
+            self.skipTest("private profile build refuses root")
+        with patch.object(daily, "DAILY", types.SimpleNamespace(profile=self.root/"daily")), \
+             patch.object(daily, "DUAL", types.SimpleNamespace(profile=self.video)), \
+             patch.object(daily, "NAMES", self.names), \
+             patch.object(daily.subprocess, "check_output", return_value="24G720"), \
+             patch.object(daily, "verify_media") as verify, patch.object(daily, "radio_job", return_value=True), \
+             patch.object(daily, "inventory", return_value={}), patch.object(daily, "expected", return_value=self.files), \
+             patch.object(daily, "prepare") as prepare, patch.object(daily, "publish_verified") as publish, \
+             redirect_stdout(StringIO()):
+            daily.run(self.usb, self.installed)
+            prepare.assert_called_once()
+            verify.side_effect = ValueError("changed recovery")
+            with self.assertRaises(ValueError):
+                daily.run(self.usb, self.installed, publish=True)
+            publish.assert_not_called()
+
+    def test_explicit_add_is_bounded(self):
+        with patch.object(daily, "validate"), patch.object(daily, "route_present", return_value=True) as route, \
+             patch.object(daily, "verify_inputs", return_value=({}, {}, None, None)), \
+             patch.object(daily, "report", return_value={"ac_power": True}), \
+             patch.object(daily, "publish_verified") as publish:
+            entry = self.usb/"daily.cfg"
+            entry.write_bytes(b"prior")
+            with self.assertRaises(FileExistsError):
+                daily.add_reviewed(self.usb, self.installed, self.files)
+            self.assertEqual(entry.read_bytes(), b"prior")
+            entry.unlink()
+            route.return_value = False
+            with self.assertRaises(ValueError):
+                daily.add_reviewed(self.usb, self.installed, self.files)
+            publish.assert_not_called()
+            route.return_value = True
+            def changed(*args):
+                entry.write_bytes(daily.DAILY.shortcut)
+                (self.kit/"recovery").write_bytes(b"wrong")
+            publish.side_effect = changed
+            with self.assertRaisesRegex(ValueError, "inventory change"):
+                daily.add_reviewed(self.usb, self.installed, {})

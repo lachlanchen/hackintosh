@@ -1,0 +1,129 @@
+"""Prepare daily.cfg from two recorded color-camera and scan-list profiles. No default changes."""
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import tempfile
+
+from check_restart import check_picker, route_present, verify_media
+from check_startup import radio_job
+from orchard_postboot import report
+from stage_devices import APP, BASE_PINS, DUAL, ROOT, WIFI_BIN, WIFI_INFO, WLAN
+from stage_front_id import Trial, publish_verified
+from update_front_scene import signature
+from usb_gpu_visibility import inventory, verify_inputs
+from verify_recovery import digest
+
+DAILY = Trial("daily", DUAL.driver, "Color cameras and manual scan-list radio")
+NAMES = ROOT/"private/experiments/wifi-names"
+SCAN = "5da5950a1c2caa024d2990ffc84d3a9eaa3a76181bd9bd165a1420cdbf00652c"
+VIDEO_TREE = "51e5eb311fb5a919acebcd15e12631340a9b5f9890561778757afbe9ffd11663"
+NAMES_TREE = "d1f6cceb09027823e1318bda3d5ce834a110c546ed1a366d57acbc46f1b576e9"
+
+
+def fingerprint(files):
+    return sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def expected(video, names):
+    if (len(video) != 385 or fingerprint(video) != VIDEO_TREE or
+            any(video.get(k) != pin for k, pin in BASE_PINS.items()) or
+            len(names) != 382 or fingerprint(names) != NAMES_TREE or
+            names.get(WIFI_BIN) != SCAN or names.get(WIFI_INFO) != video[WIFI_INFO]):
+        raise ValueError("Expected the original video and Wi-Fi names inventories")
+    return video | {WIFI_BIN: SCAN}
+
+
+def validate(folder, files):
+    if folder.is_symlink() or inventory(folder) != files:
+        raise ValueError("Daily profile differs beyond the scan-list executable")
+    config = plistlib.loads((folder/"config.plist").read_bytes())
+    check_picker(config)
+    info = plistlib.loads((folder/WIFI_INFO).read_bytes())
+    radio = info["IOKitPersonalities"]["MarvellW8897-PCIe"]
+    if (radio.get("MarvellAutoStart") is not False or
+            WLAN in config["DeviceProperties"]["Add"] or
+            config["Misc"]["Security"]["AllowSetDefault"] is not False):
+        raise ValueError("Unexpected firmware activation, native Wi-Fi marker or default policy")
+    signature(folder/APP)
+
+
+def prepare(video, names, target, files):
+    if target.is_symlink():
+        raise ValueError("Refuse a linked destination")
+    if not target.exists():
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            ready = Path(tmp)/"profile"
+            shutil.copytree(video, ready, symlinks=True, copy_function=shutil.copyfile)
+            if inventory(ready) != files | {WIFI_BIN: BASE_PINS[WIFI_BIN]}:
+                raise ValueError("Video source changed while staging")
+            shutil.copyfile(names/WIFI_BIN, ready/WIFI_BIN, follow_symlinks=False)
+            validate(ready, files)
+            if target.exists() or target.is_symlink():
+                raise FileExistsError("Destination appeared during staging")
+            ready.rename(target)
+    validate(target, files)
+
+
+def add_reviewed(usb, installed, files):
+    # Opt-in, additive only. Never replace a boot entry or set a default.
+    part, protected, _, _ = verify_inputs(usb, installed)
+    kit, shortcut = usb/"SB2", usb/"daily.cfg"
+    if shortcut.exists() or (kit/"daily").exists():
+        raise FileExistsError("Daily entry exists. Use --check-usb instead.")
+    validate(DAILY.profile, files)
+    before = inventory(kit)
+    shortcuts = {p: digest(p) for p in usb.glob("*.cfg")}
+    if report().get("ac_power") is not True or not route_present():
+        raise ValueError("Need AC power and the independent en1 connection")
+    publish_verified(usb, part, protected, DAILY, files)
+    if (inventory(kit) != before | {"daily/"+k: v for k, v in files.items()} or
+            {p: digest(p) for p in usb.glob("*.cfg")} != shortcuts | {shortcut: digest(shortcut)}):
+        raise ValueError("Unexpected recovery inventory change. Do not boot the entry.")
+
+
+def run(usb, installed, *, publish=False, check=False):
+    if (os.getuid() == 0 or (publish and check) or
+            subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"], text=True).strip() != "24G720"):
+        raise ValueError("Use a single action on the recorded desktop without sudo")
+    parent = DAILY.profile.parent
+    if (parent.resolve(strict=True) != parent or parent.stat().st_uid != os.getuid() or
+            parent.stat().st_mode & 0o077 or DUAL.profile.is_symlink() or NAMES.resolve(strict=True) != NAMES):
+        raise ValueError("Require the original private, user-owned staging tree")
+    verify_media(usb, installed, DUAL)
+    video, names = inventory(DUAL.profile), inventory(NAMES)
+    files = expected(video, names)
+    if not radio_job() or inventory(usb/"SB2/orchard/wifi") != names:
+        raise ValueError("Unrecognized startup policy or USB scan-list source")
+    if not (publish or check):
+        prepare(DUAL.profile, NAMES, DAILY.profile, files)
+        print("Prepared 385 private files. Only the radio executable differs from video.cfg.")
+        print("No USB or internal boot changes, firmware start or reboot.")
+        return
+    if publish:
+        add_reviewed(usb, installed, files)
+        verify_media(usb, installed, DUAL)
+    if (usb/"daily.cfg").read_bytes() != DAILY.shortcut:
+        raise ValueError("Unexpected daily shortcut")
+    validate(usb/"SB2/daily", files)
+    print("Verified optional daily.cfg. Radio start remains manual. Nothing activated.")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("kingston", type=Path)
+    p.add_argument("installed_ubuntu", type=Path)
+    actions = p.add_mutually_exclusive_group()
+    actions.add_argument("--add-reviewed-usb", action="store_true",
+                         help="only after private preparation and review, add the optional Kingston entry")
+    actions.add_argument("--check-usb", action="store_true", help="verify an existing entry, read-only")
+    args = p.parse_args()
+    try:
+        run(args.kingston.resolve(strict=True), args.installed_ubuntu.resolve(strict=True),
+            publish=args.add_reviewed_usb, check=args.check_usb)
+    except (ValueError, OSError, subprocess.SubprocessError, plistlib.InvalidFileException) as exc:
+        raise SystemExit("Stopped: " + str(exc))

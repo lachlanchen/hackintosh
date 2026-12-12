@@ -30,6 +30,8 @@ It cannot add an absent sensor driver, NVIDIA support or Apple peer Wi-Fi.
 
 Read-only checks: `./orchard startup` (normal profile), `./orchard gpu`
 and `./orchard airdrop`. See [checking the independent video fallback](docs/DISTRIBUTION.md#boot-checks).
+The [combined camera and Wi-Fi names profile](docs/DAILY-USE.md#dual-video-with-network-names)
+is a private, offline candidate only.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 
 ## Surface Book 2 camera fix
