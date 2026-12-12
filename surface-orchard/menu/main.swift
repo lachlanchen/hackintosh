@@ -153,12 +153,14 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var scanning = false, joining = false, note = "", networks = [Network]()
     private var lastScan = Date.distantPast
     private var lastSnapshot = Date.distantPast
+    private var radio = RadioBuild.unknown
     private let keychain = WiFiKeychain()
     private var saved = [String]()
     private var pending: (name: String, pass: Data?, remove: Bool)?
     private var timer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        radio = RadioBuild.running()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = " Orchard"
         item.button?.imagePosition = .imageLeading
@@ -220,6 +222,21 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     && self.panel.secret.stringValue.isEmpty
             }
         }
+        if CommandLine.arguments.contains("--test-new-password") {
+            saved = ["Orchard test network"]
+            radio = .normal
+            rebuild()
+            precondition(menu.items.first { $0.title == "Count Nearby Networks" } != nil)
+            let change = menu.items.first { $0.title == "Join with New Password..." }!.submenu!
+            precondition(change.numberOfItems == 1 && change.items[0].title == saved[0])
+            change.performActionForItem(at: 0)
+            verifyPanel("saved password replacement starts blank, locked to WPA2 and the selected network") {
+                self.panel.window.isVisible && self.panel.name.stringValue == self.saved[0] &&
+                    !self.panel.name.isEditable && !self.panel.mode.isEnabled &&
+                    self.panel.mode.indexOfSelectedItem == 0 && self.panel.remember.state == .on &&
+                    self.panel.secret.stringValue.isEmpty && self.panel.secret.currentEditor() != nil
+            }
+        }
         if CommandLine.arguments.contains("--test-ui") {
             guard let row = menu.items.firstIndex(where: { $0.action == #selector(showJoin) }) else { exit(1) }
             menu.performActionForItem(at: row)
@@ -251,9 +268,11 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ sender: NSMenu) { rebuild() }
     func menuWillOpen(_ sender: NSMenu) {
         let link = Link.read()
+        if radio == .unknown && link.present { radio = RadioBuild.running() }
         saved = keychain.names()
         rebuild()
-        if link.present && (link.active || !saved.isEmpty) && !joining && !scanning && Date().timeIntervalSince(lastSnapshot) > 30 {
+        let refresh = radio.onOpen(link: link, saved: !saved.isEmpty, busy: joining || scanning || panel.window.isVisible)
+        if refresh == .snapshot && Date().timeIntervalSince(lastSnapshot) > 30 {
             lastSnapshot = Date()
             run([], reader: true) { code, data in
                 if !self.scanning && !self.joining && code == 0, let rows = Network.decode(data) {
@@ -262,7 +281,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         // A radio scan occupies the join client. Keep saved joins immediately available.
-        if link.present && !link.active && saved.isEmpty && !joining && !scanning && Date().timeIntervalSince(lastScan) > 60 {
+        if refresh == .scan && Date().timeIntervalSince(lastScan) > 60 {
             DispatchQueue.main.async { self.scan() }
         }
     }
@@ -297,7 +316,8 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         row("Join Other Network...",#selector(showJoin),!joining)
-        row("Scan Nearby",#selector(scan),link.present && !scanning && !joining)
+        row(radio == .normal ? "Count Nearby Networks" : "Scan Nearby", #selector(scan),
+            link.present && !link.active && !scanning && !joining)
         if !saved.isEmpty || autoJoin.enabled {
             let parent = row("Auto-Join")
             parent.isEnabled = !joining
@@ -318,6 +338,14 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             parent.submenu = sub
         }
         if !saved.isEmpty {
+            let retry = row("Join with New Password...")
+            retry.isEnabled = link.present && !link.active && !scanning && !joining
+            let edit = NSMenu()
+            for name in saved {
+                let choice = edit.addItem(withTitle: name, action: #selector(newPassword(_:)), keyEquivalent: "")
+                choice.target = self; choice.representedObject = name
+            }
+            retry.submenu = edit
             let parent = row("Forget a Network")
             parent.isEnabled = !joining
             let sub = NSMenu()
@@ -362,7 +390,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .wait: retryReadiness(); return
         case .check: break
         }
-        guard AutoJoin.supportedDriver() else { return }
+        guard RadioBuild.running() == .normal else { return }
         run(["--status"]) { code, data in
             guard decision() == .check else { return }
             guard code == 0, self.value("registered", data) == 1, self.value("initComplete", data) == 1,
@@ -400,6 +428,16 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let name = sender.representedObject as? String else { return }
         autoJoin.cancel()
         DispatchQueue.main.async { self.joinRemembered(name) }
+    }
+    @objc func newPassword(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              saved.contains(where: { $0.utf8.elementsEqual(name.utf8) }) else { return }
+        autoJoin.cancel()
+        DispatchQueue.main.async {
+            let link = Link.read()
+            guard link.present && !link.active && !self.joining && !self.scanning else { return }
+            self.panel.show(name)
+        }
     }
     private func joinRemembered(_ name: String) {
         let link = Link.read()
@@ -444,7 +482,8 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .first(where: { $0.hasPrefix(prefix) }).flatMap { Int($0.dropFirst(prefix.count)) }
     }
     @objc func scan() {
-        guard !scanning && !joining else { return }
+        let link = Link.read()
+        guard link.present && !link.active && !scanning && !joining && !panel.window.isVisible else { return }
         autoJoin.cancel()
         lastScan = Date(); scanning = true; note = "Scanning nearby..."; rebuild()
         run(["--scan"]) { code,_ in
@@ -517,6 +556,32 @@ struct JoinRequest {
     }
 }
 
+if CommandLine.arguments.contains("--test-refresh") {
+    func identify(_ build: String, _ id: String) -> RadioBuild {
+        var uuid = UUID(uuidString: id)!.uuid
+        return RadioBuild.identify(build: build, uuid: Data(bytes: &uuid, count: 16))
+    }
+    let daily = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
+    let trial = "858EAD68-CA1F-37AD-880B-770E1636FDD7"
+    precondition(identify("24G720", daily) == .normal && identify("24G720", trial) == .scanList)
+    precondition(identify("24G999", daily) == .unknown && identify("24G999", trial) == .unknown)
+    precondition(RadioBuild.identify(build: "24G720", uuid: Data()) == .unknown)
+    let idle = Link(present: true), online = Link(present: true, active: true)
+    for build in [RadioBuild.normal, .unknown, .scanList] {
+        for saved in [true, false] {
+            for link in [idle, online, Link()] {
+                precondition(build.onOpen(link: link, saved: saved, busy: true) == .none)
+                let value = build.onOpen(link: link, saved: saved, busy: false)
+                if build == .scanList && link.present {
+                    precondition(value == (link.active || saved ? .snapshot : .scan))
+                } else { precondition(value == .none) }
+            }
+        }
+    }
+    print("PASS: no scans on count-only or unknown builds, safe list refresh, saved and active link guards")
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--test-autojoin") {
     let domain = "art.lazying.surface-orchard.test." + UUID().uuidString
     let prefs = UserDefaults(suiteName: domain)!
@@ -555,7 +620,7 @@ if CommandLine.arguments.contains("--test-autojoin") {
             policy.schedule(0) { _, _ in preconditionFailure("timer enabled after forget") }
             prefs.removePersistentDomain(forName: domain)
             print("PASS: exact WPA2 identity, missing secret, cancellation, busy/active guards, three checks, forget")
-            print(AutoJoin.supportedDriver() ? "Driver matches normal pins" : "Driver not approved for auto-join")
+            print(RadioBuild.running() == .normal ? "Driver matches normal pins" : "Driver not approved for auto-join")
             exit(0)
         }
     }

@@ -2,6 +2,37 @@ import Foundation
 import CryptoKit
 import IOKit.kext
 
+enum RadioBuild {
+    case normal, scanList, unknown
+    enum Refresh { case none, snapshot, scan }
+
+    static func identify(build: String, uuid: Data) -> RadioBuild {
+        guard build == "24G720" else { return .unknown }
+        switch uuid.map({ String(format: "%02x", $0) }).joined() {
+        case "8c830d72379c38129b3a9b0b2d24f733": return .normal
+        case "858ead68ca1f37ad880b770e1636fdd7": return .scanList
+        default: return .unknown
+        }
+    }
+
+    static func running() -> RadioBuild {
+        var build = [CChar](repeating: 0, count: 64)
+        var size = build.count
+        let id = "brainworks.driver.MarvellW8897"
+        guard sysctlbyname("kern.osversion", &build, &size, nil, 0) == 0,
+              let info = KextManagerCopyLoadedKextInfo([id] as CFArray, ["OSBundleUUID"] as CFArray)?
+                .takeRetainedValue() as? [String: [String: Any]],
+              let uuid = info[id]?["OSBundleUUID"] as? Data else { return .unknown }
+        return identify(build: String(cString: build), uuid: uuid)
+    }
+
+    // The normal driver cannot return names. Its count-only scan would block a manual join.
+    func onOpen(link: Link, saved: Bool, busy: Bool) -> Refresh {
+        guard self == .scanList, link.present, !busy else { return .none }
+        return link.active || saved ? .snapshot : .scan
+    }
+}
+
 // Main-thread policy. One saved WPA2 network, one attempt per login or wake.
 final class AutoJoin {
     private let prefs: UserDefaults
@@ -20,19 +51,6 @@ final class AutoJoin {
         else { prefs.removeObject(forKey: key) }
     }
     func forgot(_ name: String) { if selected(name) { select(nil) } }
-
-    // Match the normal radio service pins. Never join on an unqualified USB driver.
-    static func supportedDriver() -> Bool {
-        var build = [CChar](repeating: 0, count: 64)
-        var size = build.count
-        let id = "brainworks.driver.MarvellW8897"
-        guard sysctlbyname("kern.osversion", &build, &size, nil, 0) == 0,
-              String(cString: build) == "24G720",
-              let info = KextManagerCopyLoadedKextInfo([id] as CFArray, ["OSBundleUUID"] as CFArray)?
-                .takeRetainedValue() as? [String: [String: Any]],
-              let uuid = info[id]?["OSBundleUUID"] as? Data else { return false }
-        return uuid.map { String(format: "%02x", $0) }.joined() == "8c830d72379c38129b3a9b0b2d24f733"
-    }
 
     func cancel() {
         generation &+= 1

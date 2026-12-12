@@ -44,7 +44,8 @@ mode cycle restored the physical screen without rebooting. See the
 
 ## On the radio boot
 
-- **Wi-Fi:** Click **Orchard**, then a nearby name. An unlocked network uses
+- **Wi-Fi:** Click **Orchard**, then a saved WPA2 name. The scan-list trial
+  also lets you click a nearby name. An unlocked network uses
   the open join command without a password; there is no automatic downgrade
   from WPA2. A lock means the network advertised privacy, not necessarily WPA2.
   For WPA2 Personal, **Remember this network** saves the password in the login
@@ -91,12 +92,23 @@ If the secret cannot be read, Orchard opens the WPA2 password field; it does
 not fall back to an open connection. **Forget a Network** removes the local
 credential without disconnecting an active link.
 
+If the password changed, choose **Orchard > Join with New Password...**
+and select the saved name while disconnected. This opens a blank password
+field locked to that name and WPA2 Personal. Leave **Remember this network**
+checked to update Keychain after association. Cancel or a failed join does
+not erase the old entry. Unchecking Remember removes the stored password
+and Auto-Join selection only on success.
+
 Saved names do **not** mean the AP is in range. Nearby protected rows are
 shown only once, open networks are still offered without a password, and an
-open row sharing a saved protected name is disabled. When there are saved
-choices, opening the menu checks for a cached scan rather than starting a
-radio scan that delays the click. **Scan Nearby** still requests a fresh scan.
-This is the Orchard menu, not Apple's Wi-Fi provider or AirDrop.
+open row sharing a saved protected name is disabled. On the normal driver
+opening the menu no longer requests a scan or a cached list. **Count Nearby
+Networks** is a manual count, not a list. On the exact 24G720 scan-list
+trial, opening the menu can request a fresh scan while idle with no saved
+profiles, or a cached snapshot when connected or with saved profiles.
+**Scan Nearby** manually refreshes the list when disconnected. Neither
+build starts a new scan while connected or the join window is open. This
+is the Orchard menu, not Apple's Wi-Fi provider or AirDrop.
 
 ### Auto-Join after login or wake
 
@@ -124,6 +136,8 @@ one random test-service entry):
 
 ```sh
 bash scripts/build_menu.sh
+build/OrchardWiFi --test-refresh
+build/OrchardWiFi --test-new-password
 build/OrchardWiFi --test-autojoin
 build/OrchardWiFi --test-saved-menu
 build/OrchardWiFi --test-keychain
@@ -134,9 +148,11 @@ codesign --verify --strict build/OrchardWiFi
 python3 tools/update_menu.py build/OrchardWiFi
 ```
 
-On the test Surface, the policy, synthetic Keychain and two join-window
+On the test Surface, the refresh policy, synthetic Keychain and three join-window
 checks passed. The installed binary matched the tested one, the login agent
-was running and the Auto-Join and Forget submenus were visible. No network
+was running and the Auto-Join, new password and Forget submenus were visible.
+The normal menu opened with the scan phase still zero and the default route
+unchanged. No network
 was selected on the owner's behalf. Real association, DHCP and traffic after
 login and wake still need verification; do not infer them from a check mark.
 

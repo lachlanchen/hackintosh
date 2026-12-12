@@ -98,7 +98,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Area | Verified | Not yet achieved |
 | --- | --- | --- |
 | Intel GPU | 4,096 compute outputs checked; 200-step MPSGraph training converges | General-purpose framework compatibility or large-model performance |
-| Built-in Wi-Fi | Full trial shows nearby names; physical WPA2 association, DHCP and HTTPS on Marvell. Normal Orchard supports saved WPA2, [opt-in Auto-Join](docs/DAILY-USE.md#auto-join-after-login-or-wake), forget and manual open joins | Live open-AP transfer, reconnect after wake, native Control Center |
+| Built-in Wi-Fi | Full trial shows nearby names; physical WPA2 association, DHCP and HTTPS on Marvell. Normal Orchard supports saved WPA2, password changes, [opt-in Auto-Join](docs/DAILY-USE.md#auto-join-after-login-or-wake), forget and manual open joins | Nearby names on normal boot, live open-AP transfer, reconnect after wake, native Control Center |
 | Bluetooth | Owner observed automatic AirPods reconnect; macOS reported the Bluetooth audio output selected | Repeated cold-boot and sleep/wake cycles |
 | Battery | One pack published on macOS; separate charge and full/design readings | Base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
