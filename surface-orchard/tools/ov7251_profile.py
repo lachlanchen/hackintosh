@@ -1,4 +1,4 @@
-"""Check SB2 IR timing against local Linux v6.12 data. No driver, device or sensor writes."""
+"""Check SB2 IR timing and passive readbacks against Linux v6.12 data. No device I/O."""
 import argparse
 from hashlib import sha256
 from pathlib import Path

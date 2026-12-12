@@ -165,6 +165,9 @@ case $what in
       -DORCHARD_SCENE_WARMUP=3 -Icamera/include -Icamera/core tests/camera_infrared_receiver.c \
       camera/core/oc_isp.c -o "$out/test-ir-receiver"
     "$out/test-ir-receiver"
+    if [[ -n ${ORCHARD_OV7251_SOURCE:-} ]]; then
+      python3 tools/ov7251_profile.py "$ORCHARD_OV7251_SOURCE"
+    fi
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Icamera/include tests/camera_rear_id.cpp \
       -o "$out/test-rear-id"
     "$out/test-rear-id"

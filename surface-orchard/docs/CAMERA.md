@@ -1429,6 +1429,33 @@ This is not a stream or a choice of safe exposure. The reported IR
 emitter connection is not a visible camera-use indicator. The emitter,
 capture and public camera endpoint remain disabled for IR.
 
+#### Passive IR readback
+
+The matching MSHW0152 Windows driver references an IR flash, not a
+dedicated indicator GPIO. The Surface Book 2 [strobe report](https://lists.openwall.net/linux-kernel/2026/11/13/270)
+connects that emitter to the sensor output controlled by SC_REG5. The
+three reference modes start with the output pads disabled. Their nonzero
+frame pattern alone does **not** mean that a light is on. Follow
+[Microsoft's indicator guidance](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/camera-privacy-controls):
+identify and verify a visible indicator independently before trying a
+physical stream. Do not assume that the front RGB light covers CAM3.
+
+The [readback checker](../camera/core/oc_ir_readback.h) compares a fixed
+33-byte sequence of observations: identity, disabled pads on either side
+of mode selection, both PLLs, output dimensions, line and frame lengths,
+exposure and the reference strobe defaults. It repeats the mode and pad
+checks at the end. The shorter output check is separate from full mode
+qualification. Neither operation writes a register or accepts a list of
+user-supplied addresses. Only a synthetic reader exists; a matching
+snapshot cannot establish actual illumination or uninterrupted protection.
+
+Use the reference command above or set `ORCHARD_OV7251_SOURCE` to the
+same file for `bash scripts/build_camera.sh test`. ASan/UBSan passed
+18 synthetic cases (three rates, three exposures, standby/stream)
+and rejected 5,346 missing or single-bit-corrupt reads at every position.
+The old PLL ordering and wrong stream state failed separately. The
+standby-only kernel adapter has not been extended to read these registers.
+
 For comparison the rear OV8865 uses [automatic sizing, binning and subsampling](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1120-L1151)
 for its 800 x 600 output. The output width alone does not imply a centered
 800-column sensor crop. Check the real framing, orientation and colour with
