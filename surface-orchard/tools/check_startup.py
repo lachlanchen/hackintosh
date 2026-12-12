@@ -5,8 +5,8 @@ import plistlib
 import re
 import subprocess
 
-from normal_camera_warmup import FIELD_DIR, FIELD_JOB, ROOT, verify_field_setup
-from orchard_postboot import SCENE_ATTACHED
+from normal_camera_warmup import DUAL_RELEASES, FIELD_DIR, FIELD_JOB, ROOT, STREAM_RELEASES, verify_field_setup
+from orchard_postboot import DUAL_VIDEO, SCENE_ATTACHED
 from verify_recovery import digest
 
 PREFIX = "art.lazying.surface-orchard."
@@ -82,18 +82,24 @@ def agent(suffix, folder, executable):
     return check_job(path, [str(exe)], oneshot=False)
 
 
-def runtime(data, host, active):
+def runtime(data, host, active, *, dual=False):
     camera = data.get("front_camera_trial") or {}
+    states = ("idle", "streaming", "stream stopped", "stream stopped for power transition")
+    if dual:
+        camera_label = "Dual color driver, full front field and no IR trial"
+        match = (camera.get("scene_build") == DUAL_VIDEO and "infrared_id" not in camera
+                 and camera.get("front_field") == "full" and camera.get("rear_capture") in states
+                 and not (camera.get("rear_capture") == camera.get("driver_status") == "streaming"))
+    else:
+        camera_label = "Normal front driver and standard field"
+        match = (camera.get("scene_build") == "continuous video trial"
+                 and camera.get("front_field") == "standard")
     return {
         "Qualified OS and Intel acceleration": data.get("macos_build") == "24G720"
             and data.get("intel_accelerator_attached") is True,
-        "Normal front driver and standard field": data.get("legacy_camera_kext_loaded") is False
-            and camera.get("front_scene") == SCENE_ATTACHED
-            and camera.get("scene_build") == "continuous video trial"
-            and camera.get("front_field") == "standard"
-            and camera.get("driver_status") in ("idle", "streaming", "stream stopped",
-                                                 "stream stopped for power transition"),
-        "Matching viewer and active extension (4 or 5)": host == active and active in ("4", "5"),
+        camera_label: data.get("legacy_camera_kext_loaded") is False and match
+            and camera.get("front_scene") == SCENE_ATTACHED and camera.get("driver_status") in states,
+        "Matching viewer and active extension": host == active and active in (DUAL_RELEASES if dual else STREAM_RELEASES),
         "Normal Marvell driver attached": data.get("marvell_build") == "normal-count-only"
             and data.get("marvell_controller_attached") is True,
         "Marvell firmware bands and network port published": data.get("marvell_interface_published") is True,
@@ -101,8 +107,8 @@ def runtime(data, host, active):
     }
 
 
-def audit(data, host, active):
-    checks = runtime(data, host, active)
+def audit(data, host, active, *, dual=False):
+    checks = runtime(data, host, active, dual=dual)
     for name, check in (
         ("Standard-field startup files and last exit", camera_job),
         ("Radio startup files and last exit", radio_job),
@@ -113,7 +119,7 @@ def audit(data, host, active):
             checks[name] = check()
         except (OSError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError):
             checks[name] = False
-    print("Daily startup checks (matching drivers do not identify the boot disk):")
+    print(("Dual video" if dual else "Daily") + " startup checks (matching drivers do not identify the boot disk):")
     for name, ok in checks.items():
         print("  " + ("OK" if ok else "CHECK") + ": " + name)
     print("No hardware test: check preview, touch, Wi-Fi traffic and Bluetooth audio separately.")

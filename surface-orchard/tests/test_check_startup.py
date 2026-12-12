@@ -85,3 +85,20 @@ class StartupTests(unittest.TestCase):
         self.assertIn("CHECK: Standard-field", text.getvalue())
         self.assertIn("OK: Touch", text.getvalue())
         self.assertNotIn("private path", text.getvalue())
+
+    def test_viewer_versions_and_dual_driver_cannot_mask_another_boot(self):
+        for release in ("4", "5", "6", "7", "8"):
+            self.assertTrue(all(check.runtime(self.data, release, release).values()))
+        for release in (None, "3", "9"):
+            self.assertFalse(all(check.runtime(self.data, release, release).values()))
+        camera = self.data["front_camera_trial"] | dict(scene_build=check.DUAL_VIDEO, front_field="full",
+                                                        rear_capture="stream stopped")
+        data = self.data | dict(front_camera_trial=camera)
+        self.assertFalse(all(check.runtime(data, "8", "8").values()))
+        self.assertTrue(all(check.runtime(data, "8", "8", dual=True).values()))
+        self.assertFalse(all(check.runtime(data, "4", "4", dual=True).values()))
+        for change in (dict(infrared_id="idle"), dict(front_field="standard"),
+                       dict(rear_capture="shutdown unconfirmed"), dict(scene_build="continuous video trial"),
+                       dict(driver_status="streaming", rear_capture="streaming")):
+            trial = data | dict(front_camera_trial=camera | change)
+            self.assertFalse(all(check.runtime(trial, "8", "8", dual=True).values()))

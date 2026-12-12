@@ -44,6 +44,10 @@ atomic app exchange. A failed verification during the exchange puts the
 old app back. An identical release is not reinstalled. An existing app
 with a different signing team or unknown version is not replaced.
 
+On a first install, a failed final policy check removes only the unchanged
+app just installed. A concurrent replacement or modified app is left for
+review. Quarantine metadata from the downloaded archive is preserved.
+
 App installation does not activate the system extension, start capture,
 write EFI, replace a kernel driver, change login items or restart macOS.
 If activation is pending, compare the active and installed versions in
@@ -53,6 +57,35 @@ restored in Finder with the viewer closed. After activation an older host
 does not automatically downgrade the extension. Do not delete system
 extension files; use the macOS extension controls and a matching signed
 release. For a picture-quality issue, use **Original** or change **Mirror**.
+
+## Boot checks
+
+`./orchard startup` compares the running services and drivers with the recorded
+front-only normal boot. `./orchard gpu` and `./orchard airdrop` check local
+prerequisites, without a GPU launch or a file transfer. They provide
+diagnostics, not installations.
+
+Only on the original test Surface, with its previously provisioned Kingston,
+mounted internal Ubuntu volume, local driver profiles and recovery manifest:
+
+```sh
+./orchard check-video-boot "$KINGSTON_MOUNT" "$INSTALLED_UBUNTU_MOUNT"
+```
+
+This is read-only. It verifies the independent `video.cfg`, GRUB, the recovery
+files, the OpenCore settings and the exact color camera and normal radio
+builds. It then checks the **running** desktop separately. Exit 77 means
+the media passed but at least one running component differs; exit 1 means
+the check itself failed. Exit 0 cannot prove the boot disk, physical video,
+radio traffic or AirPods audio. Do not substitute the original `devices.cfg`,
+which includes the [retired radio trial](NATIVE-WIFI.md#startup-panic).
+
+This fallback pairs the dual color driver (no IR probe) with the previously
+tested, count-only Marvell firmware path. It does not add network names or
+Apple Wi-Fi. The recorded configuration passed readback, not a combined
+runtime test. Kingston GRUB defaults to Ubuntu after 30 seconds, **before**
+OpenCore's five-second picker. Do not assume an unattended reboot will
+reach macOS. The public package does not include private profiles or firmware.
 
 ## Maintainers
 

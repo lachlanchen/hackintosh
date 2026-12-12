@@ -78,3 +78,31 @@ class RestartTests(unittest.TestCase):
                 check.check_picker(config | {"Misc":{"Boot":boot | mismatch}})
         with self.assertRaises(ValueError):
             check.check_picker(config | {"UEFI":{}})
+
+    def test_verified_fallback_is_not_evidence_of_running_drivers(self):
+        import stage_devices as devices
+        import check_startup
+        root = Path.cwd().resolve()
+        files = {root/"SB2"/check.DUAL.slug/name: pin for name, pin in devices.BASE_PINS.items()}
+        with patch.object(check.os, "getuid", return_value=501), patch.object(check, "verify_media") as media, \
+             patch.object(check, "digest", side_effect=files.__getitem__), \
+             patch.object(check_startup, "audit", return_value=1) as startup, \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            data = self.data | dict(marvell_build="native-attach-blocked")
+            args = (data, "8", "8", root, root.parent)
+            self.assertEqual(check.video_profile(*args), 77)
+            self.assertIn("Do not attach", out.getvalue())
+            self.assertIn("configfile /video.cfg", out.getvalue())
+            media.assert_called_once_with(root, root.parent, check.DUAL)
+            startup.assert_called_once_with(data, "8", "8", dual=True)
+            startup.return_value = 0
+            self.assertEqual(check.video_profile(*args), 0)
+            for key in files:
+                pin, files[key] = files[key], "changed"
+                with self.assertRaises(ValueError):
+                    check.video_profile(*args)
+                files[key] = pin
+            media.side_effect = ValueError("changed rescue")
+            with self.assertRaises(ValueError):
+                check.video_profile(*args)
+            self.assertEqual(startup.call_count, 2)

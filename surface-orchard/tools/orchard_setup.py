@@ -5,7 +5,8 @@ from pathlib import Path
 import platform
 import stat
 import subprocess
-import sys
+import plistlib
+import shutil
 import tempfile
 from zipfile import BadZipFile
 
@@ -62,9 +63,26 @@ def first_install(source, team, files):
             raise ValueError("Staged camera app differs from signed archive")
         require_camera(report())
         update.idle()
+        staged = stage.lstat()
         update.exchange(stage, dest, exclusive=True)
-        if update.check(dest, team, release.BUILD) != files:
-            raise ValueError("Post-install verification failed; leave the extension disabled")
+        try:
+            if (not os.path.samestat(staged, dest.lstat())
+                    or update.check(dest, team, release.BUILD) != files):
+                raise ValueError("Post-install verification failed; leave the extension disabled")
+        except BaseException:
+            # A concurrent replacement belongs to someone else. Never swap
+            # it into a temporary directory that will be deleted on exit.
+            if not os.path.samestat(staged, dest.lstat()) or update.inventory(dest) != files:
+                raise ValueError("Application changed after install. Review it before activation.")
+            # The name may also change during the rename. Recheck in a
+            # private holding folder outside the automatically cleaned stage.
+            holding = Path(tempfile.mkdtemp(dir=dest.parent, prefix=".orchard-review-"))
+            recovered = holding / dest.name
+            update.exchange(dest, recovered, exclusive=True)
+            if not os.path.samestat(staged, recovered.lstat()) or update.inventory(recovered) != files:
+                raise ValueError("Concurrent application change. Review the retained copy at " + str(recovered))
+            shutil.rmtree(holding)
+            raise
 
 
 def install_camera(path, apply):
@@ -99,17 +117,24 @@ def install_camera(path, apply):
     print("Check with ./orchard cameras. No preview, EFI edit, driver load or reboot.")
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser(prog="./orchard", description=__doc__)
-    p.add_argument("action", nargs="?", choices=["doctor", "cameras", "verify-camera", "install-camera"],
-                   default="doctor")
-    p.add_argument("archive", type=Path, nargs="?")
-    args = p.parse_args()
-    if args.action in ("doctor", "cameras"):
-        if args.archive:
-            p.error("an archive is only valid for verify-camera or install-camera")
-        sys.argv = [p.prog] + (["--check-cameras"] if args.action == "cameras" else [])
-        return surface_orchard.main()
+    commands = p.add_subparsers(dest="action")
+    checks = {"doctor": [], "cameras": ["--check-cameras"], "startup": ["--check-startup"],
+              "gpu": ["--check-gpu"], "airdrop": ["--check-airdrop"]}
+    for action in checks:
+        commands.add_parser(action, help=f"read-only {action} checks")
+    video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
+    video.add_argument("kingston", type=Path)
+    video.add_argument("installed_ubuntu", type=Path)
+    for action in ("verify-camera", "install-camera"):
+        cmd = commands.add_parser(action)
+        cmd.add_argument("archive", type=Path, nargs="?")
+    args = p.parse_args(argv)
+    if args.action == "check-video-boot":
+        return surface_orchard.main(["--check-video-boot", str(args.kingston), str(args.installed_ubuntu)])
+    if args.action is None or args.action in checks:
+        return surface_orchard.main(checks[args.action or "doctor"])
     local = update.ROOT/"build"/"releases"/release.NAME
     package = args.archive or (local if local.exists() else Path.home()/"Downloads"/release.NAME)
     install_camera(package, args.action == "install-camera")
@@ -119,5 +144,5 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (ValueError, OSError, BadZipFile, subprocess.SubprocessError) as exc:
+    except (ValueError, OSError, BadZipFile, plistlib.InvalidFileException, subprocess.SubprocessError) as exc:
         raise SystemExit("Surface Orchard: " + str(exc))

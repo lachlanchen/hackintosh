@@ -120,7 +120,7 @@ def describe(data, version, awdl, active=None):
     print("AWDL interface:", "present, transfer not tested" if awdl else "absent")
 
 
-def main():
+def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     actions=p.add_mutually_exclusive_group()
     actions.add_argument("--test",action="store_true",help="run camera fixtures without loading a driver")
@@ -128,6 +128,8 @@ def main():
     actions.add_argument("--check-cameras", action="store_true", help="check AVFoundation video formats without opening a preview")
     actions.add_argument("--check-restart", type=Path, nargs=2, metavar=("KINGSTON", "INSTALLED_UBUNTU"),
                          help="inspect remote access and camera trial boot evidence; never restart")
+    actions.add_argument("--check-video-boot", type=Path, nargs=2, metavar=("KINGSTON", "INSTALLED_UBUNTU"),
+                         help="read back the dual camera and normal radio fallback; never restart")
     actions.add_argument("--check-gpu", action="store_true", help="inspect the GP106 memory trial without powering or probing the GPU")
     actions.add_argument("--check-gpu-firmware", type=Path, metavar="GP106_DIR",
                          help="compare the installed GP106 firmware set and memory layout offline")
@@ -142,7 +144,7 @@ def main():
     actions.add_argument("--preview",action="store_true",help="open the signed viewer idle")
     for flag in ("check-front","repair-front","rollback-front","enable-stream","restore-warmup"):
         actions.add_argument("--"+flag, type=Path, nargs=3,metavar=("ESP","KINGSTON","INSTALLED_UBUNTU"))
-    args=p.parse_args()
+    args=p.parse_args(argv)
     if platform.system()!="Darwin" or platform.machine()!="x86_64":
         p.error("This project targets Intel macOS on Surface Book 2")
     if args.check_stall is not None:
@@ -190,6 +192,9 @@ def main():
     if args.check_startup:
         from check_startup import audit
         return audit(data, version, active)
+    if args.check_video_boot:
+        from check_restart import video_profile
+        return video_profile(data, version, active, *args.check_video_boot)
     if args.check_restart:
         from check_restart import audit
         return audit(data, version, active, *args.check_restart)

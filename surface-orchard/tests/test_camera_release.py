@@ -95,6 +95,55 @@ class DistributionTests(unittest.TestCase):
             write.assert_not_called()
             copy.assert_not_called()
 
+    @unittest.skipUnless(sys.platform == "darwin", "uses ditto, extended attributes and exclusive rename")
+    def test_first_install_rollback_preserves_a_concurrent_app(self):
+        for scenario in ("success", "failed", "replaced", "modified"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                source = release.unpack(self.data, root, self.pin)
+                dest = root/"Applications"/source.name
+                dest.parent.mkdir()
+                tag = b"0081;00000000;OrchardTest;"
+                subprocess.run(["/usr/bin/xattr","-wx",setup.QUARANTINE,tag.hex(),source],check=True)
+                files = setup.update.inventory(source)
+                def verify(app, team, build):
+                    if app == dest and scenario != "success":
+                        if scenario == "replaced":
+                            app.rename(root/"moved")
+                            app.mkdir()
+                        if scenario != "failed":
+                            (app/"unrelated").write_text("retain")
+                        raise ValueError("simulated policy failure")
+                    return setup.update.inventory(app)
+                with patch.object(setup.update,"VIEWER",dest), patch.object(setup.update,"idle"), \
+                     patch.object(setup.update,"check",side_effect=verify), patch.object(setup,"report"), \
+                     patch.object(setup,"require_camera"):
+                    if scenario == "success":
+                        setup.first_install(source, "test", files)
+                        self.assertEqual(setup.update.inventory(dest),files)
+                        attrs = subprocess.check_output(["/usr/bin/xattr","-p",setup.QUARANTINE,dest])
+                        self.assertIn(b"OrchardTest",attrs)
+                    else:
+                        with self.assertRaises(ValueError):
+                            setup.first_install(source, "test", files)
+                        if scenario == "failed":
+                            self.assertFalse(dest.exists())
+                        else:
+                            self.assertEqual((dest/"unrelated").read_text(),"retain")
+                self.assertEqual(list(dest.parent.glob(".orchard-*")),[])
+
+    def test_read_only_commands_do_not_invoke_install(self):
+        for argv, expected in (([], []), (["startup"],["--check-startup"]),
+                               (["gpu"],["--check-gpu"]), (["airdrop"],["--check-airdrop"]),
+                               (["cameras"],["--check-cameras"]),
+                               (["check-video-boot","/stick","/Ubuntu 1"],
+                                ["--check-video-boot","/stick","/Ubuntu 1"])):
+            with patch.object(setup.surface_orchard,"main",return_value=77) as inspect, \
+                 patch.object(setup,"install_camera") as install:
+                self.assertEqual(setup.main(argv),77)
+                inspect.assert_called_once_with(expected)
+                install.assert_not_called()
+
     def test_installer_requires_the_same_team_and_one_local_identity(self):
         identity = "Developer ID Installer: Test (1234567890)"
         with patch.object(release, "verify",return_value="1234567890"), \

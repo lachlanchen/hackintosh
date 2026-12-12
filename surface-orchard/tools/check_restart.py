@@ -42,6 +42,28 @@ def verify_media(usb, installed, trial=CAMERA):
     check_picker(plistlib.loads((usb/"SB2"/trial.slug/"config.plist").read_bytes()))
 
 
+def video_profile(data, viewer, extension, usb, installed):
+    """Read back the camera + normal-radio fallback even on another dual-video boot."""
+    from check_startup import audit as startup
+    from stage_devices import BASE_PINS
+    if os.getuid() == 0 or data.get("macos_build") != "24G720":
+        raise ValueError("Use the qualified 24G720 desktop, without sudo")
+    usb, installed = usb.resolve(strict=True), installed.resolve(strict=True)
+    verify_media(usb, installed, DUAL)
+    folder = usb/"SB2"/DUAL.slug
+    if any(digest(folder/name) != pin for name, pin in BASE_PINS.items()):
+        raise ValueError("Unrecognized video.cfg camera, radio or OpenCore configuration")
+    print("Verified Kingston video.cfg: both color cameras, count-only Marvell, five-second OpenCore picker.")
+    print("The earlier GRUB menu defaults to Ubuntu. No restart, device activation or boot changes.")
+    if startup(data, viewer, extension, dual=True):
+        print("The running desktop does not meet all video.cfg checks. Media verification is separate.")
+        if data.get("marvell_build") == "native-attach-blocked":
+            print("Retired radio trial detected. Do not attach it or select devices.cfg.")
+        print("For a future attended test only: Kingston GRUB > c > configfile /video.cfg")
+        return 77
+    return 0
+
+
 def running(text, path):
     # Ignore nested launchctl sections, which also contain a state and a path.
     return (re.findall(r"^\tstate = (.*)$", text, re.MULTILINE) == ["running"] and

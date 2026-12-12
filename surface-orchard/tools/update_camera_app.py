@@ -84,11 +84,15 @@ def install(source, apply, *, release=None):
     if verify_stream_release((previous,)) != team:
         raise ValueError("Active extension changed during staging")
     idle()
+    before, staged = VIEWER.lstat(), stage.lstat()
     exchange(VIEWER, stage)
     try:
-        if inventory(stage) != old or check(VIEWER, team, target) != new:
+        if (not os.path.samestat(before, stage.lstat()) or not os.path.samestat(staged, VIEWER.lstat())
+                or inventory(stage) != old or check(VIEWER, team, target) != new):
             raise ValueError("Unexpected application readback")
     except BaseException:
+        if not os.path.samestat(before, stage.lstat()) or not os.path.samestat(staged, VIEWER.lstat()):
+            raise ValueError("Applications changed during update. Inspect the backup at " + str(dest))
         exchange(VIEWER, stage)
         raise
     print(f"Installed build {target}; previous app and rollback archive:", dest)

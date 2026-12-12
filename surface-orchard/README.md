@@ -28,6 +28,10 @@ settings on a dual-video boot. [Install, verification and rollback](docs/DISTRIB
 This is the signed camera app and extension, **not** an EFI installer.
 It cannot add an absent sensor driver, NVIDIA support or Apple peer Wi-Fi.
 
+Read-only checks: `./orchard startup` (normal profile), `./orchard gpu`
+and `./orchard airdrop`. See [checking the independent video fallback](docs/DISTRIBUTION.md#boot-checks).
+The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
+
 ## Surface Book 2 camera fix
 
 **Front camera LED flashes but the picture is black?** On the tested OV5693,
