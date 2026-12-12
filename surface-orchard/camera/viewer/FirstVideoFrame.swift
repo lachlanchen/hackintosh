@@ -1,16 +1,28 @@
 import AVFoundation
 import CoreGraphics
 
-// The Surface extension delivers isolated BGRA exposures, not a continuous video clock.
+enum SurfaceVideo: String {
+    case front = "0A359D7E-F6BF-4793-922C-4EC2A896FBE0"
+    case rear = "2E2DC61F-35A3-42DF-AE78-34A0D06559B7"
+
+    init?(deviceID: String) { self.init(rawValue: deviceID.uppercased()) }
+
+    func supports(width: Int, height: Int) -> Bool {
+        switch self {
+        case .front: return (width == 320 && height == 240) || (width == 640 && height == 480)
+        case .rear: return width == 800 && height == 600
+        }
+    }
+}
+
 // Keep an owned copy for display so we don't retain a slot in the CMIO buffer pool.
 struct SurfaceFrame {
-    static let deviceID = "0A359D7E-F6BF-4793-922C-4EC2A896FBE0"
     let image: CGImage
     let minimum, maximum, average: Int
 
-    init?(_ pixel: CVPixelBuffer) {
+    init?(_ pixel: CVPixelBuffer, from sensor: SurfaceVideo) {
         let w = CVPixelBufferGetWidth(pixel), h = CVPixelBufferGetHeight(pixel)
-        guard (w == 320 && h == 240) || (w == 640 && h == 480),
+        guard sensor.supports(width: w, height: h),
               CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_32BGRA,
               CVPixelBufferLockBaseAddress(pixel, .readOnly) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
@@ -37,11 +49,44 @@ struct SurfaceFrame {
     }
 }
 
+// AVFoundation's late-frame discard does not bound work already queued on the UI.
+// Each preview gets its own mailbox, including when switching sensors.
+final class PreviewMailbox {
+    private let lock = NSLock()
+    private var latest: SurfaceFrame?
+    private var stopped = false
+
+    // Only the transition from empty to full needs a main-queue callback.
+    func offer(_ frame: SurfaceFrame) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !stopped else { return false }
+        let schedule = latest == nil
+        latest = frame
+        return schedule
+    }
+
+    func take() -> SurfaceFrame? {
+        lock.lock(); defer { lock.unlock() }
+        defer { latest = nil }
+        return latest
+    }
+
+    func stop() {
+        lock.lock(); defer { lock.unlock() }
+        stopped = true
+        latest = nil
+    }
+}
+
 // Other cameras use the preview layer and need only a one-time delivery check.
 final class FirstVideoFrame: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var received: (() -> Void)?
+    private let sensor: SurfaceVideo?
     var surfaceDisplay: ((SurfaceFrame) -> Void)?
-    init(_ received: @escaping () -> Void) { self.received = received }
+    init(sensor: SurfaceVideo? = nil, _ received: @escaping () -> Void) {
+        self.sensor = sensor
+        self.received = received
+    }
 
     func accept(_ sample: CMSampleBuffer, disableOutput: () -> Void) {
         guard let received, CMSampleBufferIsValid(sample), CMSampleBufferDataIsReady(sample),
@@ -54,11 +99,11 @@ final class FirstVideoFrame: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
-        if let surfaceDisplay {
-            guard CMSampleBufferIsValid(sampleBuffer), CMSampleBufferDataIsReady(sampleBuffer),
+        if let sensor {
+            guard let surfaceDisplay, CMSampleBufferIsValid(sampleBuffer), CMSampleBufferDataIsReady(sampleBuffer),
                   CMSampleBufferGetNumSamples(sampleBuffer) == 1,
                   let pixel = CMSampleBufferGetImageBuffer(sampleBuffer),
-                  let frame = SurfaceFrame(pixel) else { return }
+                  let frame = SurfaceFrame(pixel, from: sensor) else { return }
             surfaceDisplay(frame)
         } else {
             accept(sampleBuffer) { connection.isEnabled = false }

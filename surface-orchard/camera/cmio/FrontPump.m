@@ -3,10 +3,11 @@
 #include <string.h>
 
 @implementation OrchardFrontPump {
-    id<OCFrameInput> _input;
+    id<OCSceneSource> _input;
     OCFrameSink _sink;
     OrchardFrontSamples *_samples;
     OCFrontPacket *_packet;
+    OCRearPacket *_rear;
     OCFrontBurst *_pending, *_ready;
     dispatch_queue_t _capture;
     dispatch_group_t _flight;
@@ -17,10 +18,17 @@
     NSUInteger _users;
     BOOL _dropped, _opened;
 }
-- (instancetype)initWithInput:(id<OCFrameInput>)input sink:(OCFrameSink)sink {
+- (instancetype)initWithInput:(id<OCSceneSource>)input sink:(OCFrameSink)sink {
     if (!(self=[super init])) return nil;
-    _input=input; _sink=[sink copy]; _samples=[OrchardFrontSamples new];
+    BOOL rear=[input conformsToProtocol:@protocol(OCRearFrameInput)];
+    if (rear==[input conformsToProtocol:@protocol(OCFrameInput)]) return nil;
+    _input=input; _sink=[sink copy]; _samples=[[OrchardFrontSamples alloc] initForRear:rear];
     _videoRate=[input videoRate];
+    if (rear) {
+        if (_videoRate!=OCRearRate) return nil;
+        _rear=calloc(1,sizeof(*_rear));
+        return _sink && _samples && _rear ? self : nil;
+    }
     if (_videoRate==OCFrontRate) {
         _ready=calloc(1,sizeof(*_ready));
         _pending=calloc(1,sizeof(*_pending));
@@ -38,7 +46,7 @@
     dispatch_group_enter(_flight);
     dispatch_async(_capture,^{
         size_t n=sizeof(*self->_pending);
-        IOReturn rc=[self->_input readBurst:self->_pending length:&n];
+        IOReturn rc=[(id<OCFrameInput>)self->_input readBurst:self->_pending length:&n];
         if (!rc && !oc_front_burst_valid(self->_pending,n,clock_gettime_nsec_np(CLOCK_UPTIME_RAW)))
             rc=kIOReturnBadMessageID;
         self->_readStatus=rc;
@@ -61,13 +69,14 @@
     if (_pending) memset_s(_pending,sizeof(*_pending),0,sizeof(*_pending));
     if (_ready) memset_s(_ready,sizeof(*_ready),0,sizeof(*_ready));
     if (_packet) memset_s(_packet,sizeof(*_packet),0,sizeof(*_packet));
+    if (_rear) memset_s(_rear,sizeof(*_rear),0,sizeof(*_rear));
 }
 - (void)stop { if (_users && !--_users) [self endInput]; }
 - (void)invalidate { _users=0; [self endInput]; }
-- (void)dealloc { [self invalidate]; free(_packet); free(_ready); free(_pending); }
+- (void)dealloc { [self invalidate]; free(_packet); free(_rear); free(_ready); free(_pending); }
 - (IOReturn)tick {
     if (!_opened || !_users) return kIOReturnNotOpen;
-    size_t n=sizeof(*_packet);
+    size_t n=_rear ? sizeof(*_rear) : sizeof(*_packet);
     IOReturn rc=kIOReturnSuccess;
     if (_flight) {
         if (_position==OCFrontCount) {
@@ -83,17 +92,21 @@
         OCFrontPacket *next=&_ready->frames[_position++];
         memcpy(_packet,next,n);
         memset_s(next,n,0,n);
-    } else rc=[_input readPacket:_packet length:&n];
-    if (rc || !oc_front_valid(_packet,n,clock_gettime_nsec_np(CLOCK_UPTIME_RAW),_lastSeq,_lastNS)) {
+    } else if (_rear) rc=[(id<OCRearFrameInput>)_input readRearPacket:_rear length:&n];
+    else rc=[(id<OCFrameInput>)_input readPacket:_packet length:&n];
+    uint64_t now=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (rc || !(_rear ? oc_rear_valid(_rear,n,now,_lastSeq,_lastNS) :
+                         oc_front_valid(_packet,n,now,_lastSeq,_lastNS))) {
         [self endInput]; // Never retry an uncertain sensor shutdown or deliver stale bytes.
         return rc ? rc : kIOReturnBadMessageID;
     }
-    OCFrontHeader h=_packet->header;
+    OCFrontHeader h=_rear ? _rear->header : _packet->header;
     if (_flight && _position==2) [self prefetch];
     BOOL gap=_lastSeq && h.sequence!=_lastSeq+1;
-    CMSampleBufferRef frame=[_samples copySample:_packet->raw length:OCFrontBytes
+    CMSampleBufferRef frame=[_samples copySample:(_rear ? _rear->raw : _packet->raw) length:h.payloadBytes
                                          atTime:CMTimeMake((int64_t)h.hostNS,1000000000)];
-    memset_s(_packet,sizeof(*_packet),0,sizeof(*_packet));
+    if (_rear) memset_s(_rear,sizeof(*_rear),0,sizeof(*_rear));
+    else memset_s(_packet,sizeof(*_packet),0,sizeof(*_packet));
     _lastSeq=h.sequence; _lastNS=h.hostNS;
     if (!frame) { _dropped=YES; return kIOReturnSuccess; }
     _sink(frame,(_dropped || gap) ? CMIOExtensionStreamDiscontinuityFlagSampleDropped :

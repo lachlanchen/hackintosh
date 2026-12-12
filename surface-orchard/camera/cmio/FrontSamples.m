@@ -8,25 +8,34 @@
     CMVideoFormatDescriptionRef _format;
     NSDictionary *_limits;
     oc_isp_params _isp;
+    unsigned _width, _height, _rawStride;
+    BOOL _rear;
 }
 - (instancetype)init {
+    return [self initForRear:NO];
+}
+- (instancetype)initForRear:(BOOL)rear {
     if (!(self=[super init])) return nil;
+    _rear=rear;
+    _width=rear ? OCRearVideoWidth : OCVideoWidth;
+    _height=rear ? OCRearVideoHeight : OCVideoHeight;
+    _rawStride=rear ? OCRearStride : OCFrontStride;
     oc_isp_defaults(&_isp);
-    NSDictionary *attrs=@{(id)kCVPixelBufferWidthKey:@(OCVideoWidth),
-                          (id)kCVPixelBufferHeightKey:@(OCVideoHeight),
+    NSDictionary *attrs=@{(id)kCVPixelBufferWidthKey:@(_width),
+                          (id)kCVPixelBufferHeightKey:@(_height),
                           (id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
                           (id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
     _limits=@{(id)kCVPixelBufferPoolAllocationThresholdKey:@3};
     if (CVPixelBufferPoolCreate(NULL,NULL,(__bridge CFDictionaryRef)attrs,&_pool)!=kCVReturnSuccess)
         return nil;
-    if (CMVideoFormatDescriptionCreate(NULL,kCVPixelFormatType_32BGRA,OCVideoWidth,OCVideoHeight,
+    if (CMVideoFormatDescriptionCreate(NULL,kCVPixelFormatType_32BGRA,_width,_height,
                                        NULL,&_format)!=noErr) return nil;
     return self;
 }
 - (CMVideoFormatDescriptionRef)format { return _format; }
 - (void)dealloc { if (_format) CFRelease(_format); if (_pool) CVPixelBufferPoolRelease(_pool); }
 - (CMSampleBufferRef)copySample:(const void *)frame length:(size_t)length atTime:(CMTime)pts {
-    if (!frame || length!=OCFrontBytes || !CMTIME_IS_NUMERIC(pts) || pts.value<0) return NULL;
+    if (!frame || length!=_rawStride*_height || !CMTIME_IS_NUMERIC(pts) || pts.value<0) return NULL;
     CVPixelBufferRef pixel=NULL;
     if (CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(NULL,_pool,(__bridge CFDictionaryRef)_limits,
                                                            &pixel)!=kCVReturnSuccess) return NULL;
@@ -34,11 +43,22 @@
     if (CVPixelBufferLockBaseAddress(pixel,0)==kCVReturnSuccess) {
         size_t stride=CVPixelBufferGetBytesPerRow(pixel);
         void *base=CVPixelBufferGetBaseAddress(pixel);
-        bool ok=base && stride>=OCVideoWidth*4 && CVPixelBufferGetDataSize(pixel)>=stride*OCVideoHeight;
+        bool ok=base && stride>=_width*4 && CVPixelBufferGetDataSize(pixel)/stride>=_height &&
+                (!_rear || (!((uintptr_t)base%_Alignof(uint32_t)) && !(stride%sizeof(uint32_t))));
         if (ok) {
-            memset(base,0,stride*OCVideoHeight);
-            ok=oc_isp_bilinear_bgra(frame,OCFrontStride,OCFrontWidth,OCFrontHeight,&_isp,
-                                    0,0,OCVideoWidth,OCVideoHeight,base,stride);
+            memset(base,0,stride*_height);
+            ok=oc_isp_bilinear_bgra(frame,_rawStride,_width,_height,&_isp,
+                                    0,0,_width,_height,base,stride);
+            // CAMR reports a 180-degree mount. Rotate after demosaicing to keep Bayer phase.
+            if (ok && _rear) for (unsigned y=0;y<_height/2;++y) {
+                uint32_t *top=(uint32_t *)((uint8_t *)base+y*stride);
+                uint32_t *bottom=(uint32_t *)((uint8_t *)base+(_height-y-1)*stride);
+                for (unsigned x=0;x<_width;++x) {
+                    uint32_t swap=top[x];
+                    top[x]=bottom[_width-1-x];
+                    bottom[_width-1-x]=swap;
+                }
+            }
         }
         if (CVPixelBufferUnlockBaseAddress(pixel,0)!=kCVReturnSuccess) ok=false;
         if (ok) {

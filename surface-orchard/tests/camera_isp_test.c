@@ -62,7 +62,8 @@ int main(void)
     assert(Rr[0] > Rr[1] && Rr[1] > Rr[2]); /* blue > green > red */
     unsigned bw = 600, bh = 400;
     uint8_t *img2 = malloc((size_t)bw * bh * 4);
-    oc_isp_bilinear_bgra(raw, bpl, w, h, &p, 10, 10, bw, bh, img2, (size_t)bw * 4);
+    assert(!oc_isp_bilinear_bgra(raw, bpl, w, h, NULL, 10, 10, bw, bh, img2, (size_t)bw * 4));
+    assert(oc_isp_bilinear_bgra(raw, bpl, w, h, &p, 10, 10, bw, bh, img2, (size_t)bw * 4));
     uint8_t *P = img2 + (size_t)200 * bw * 4 + 100 * 4;
     printf("bilinear left BGRA %u %u %u\n", P[0], P[1], P[2]);
     assert(P[2] > P[1] && P[1] > P[0]);

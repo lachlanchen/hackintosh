@@ -6,8 +6,9 @@
 #include <unistd.h>
 
 // Linked only into the test binary. Nothing here opens hardware or starts a CMIO service.
-typedef enum { Good, Short, TestBars, Repeat, Future, Old, WrongStride, IOError, BeforeOpen } PacketMode;
-@interface Fixture : NSObject <OCFrameInput>
+typedef enum { Good, Short, TestBars, Repeat, Future, Old, WrongStride, IOError, BeforeOpen,
+               CrossCamera, WrongPayload, PaddingOnly, WrongHeight, WrongVersion } PacketMode;
+@interface SourceFixture : NSObject <OCSceneSource>
 @property BOOL present;
 @property NSUInteger opens, reads, closes;
 @property uint64_t sequence;
@@ -16,33 +17,46 @@ typedef enum { Good, Short, TestBars, Repeat, Future, Old, WrongStride, IOError,
 @property unsigned videoRate;
 @property BOOL broken;
 @end
-@implementation Fixture
+@implementation SourceFixture
 - (BOOL)available { return self.present; }
 - (IOReturn)open {
     self.opens++; self.openedAt=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     return self.present ? kIOReturnSuccess : kIOReturnNoDevice;
 }
-- (IOReturn)readPacket:(OCFrontPacket *)p length:(size_t *)n {
+- (IOReturn)finish:(OCFrontHeader *)h length:(size_t *)n {
     self.reads++;
-    assert(*n==sizeof(*p));
-    uint64_t now=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (self.mode!=Repeat) self.sequence++;
-    p->header=(OCFrontHeader){OC_FRONT_MAGIC,OC_FRONT_VERSION,sizeof(p->header),OCFrontWidth,
-        OCFrontHeight,OCFrontStride,OCFrontBytes,1,self.sequence,now};
-    memset(p->raw,0x42,sizeof(p->raw));
+    h->sequence=self.sequence;
+    h->hostNS=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     switch (self.mode) {
     case Short: --*n; break;
-    case TestBars: p->header.scene=0; break;
-    case Future: p->header.hostNS=now+1000000000ull; break;
-    case Old: p->header.hostNS=now-3000000001ull; break;
-    case BeforeOpen: p->header.hostNS=self.openedAt-1; break;
-    case WrongStride: ++p->header.stride; break;
+    case TestBars: h->scene=0; break;
+    case Future: h->hostNS+=1000000000ull; break;
+    case Old: h->hostNS-=3000000001ull; break;
+    case BeforeOpen: h->hostNS=self.openedAt-1; break;
+    case WrongStride: ++h->stride; break;
+    case CrossCamera: h->magic=h->magic==OC_FRONT_MAGIC ? OC_REAR_MAGIC : OC_FRONT_MAGIC; break;
+    case WrongPayload: --h->payloadBytes; break;
+    case WrongHeight: --h->height; break;
+    case WrongVersion: ++h->version; break;
     case IOError: return kIOReturnIOError;
     default: break;
     }
     return kIOReturnSuccess;
 }
 - (void)close { self.closes++; }
+@end
+
+@interface Fixture : SourceFixture <OCFrameInput>
+@end
+@implementation Fixture
+- (IOReturn)readPacket:(OCFrontPacket *)p length:(size_t *)n {
+    assert(*n==sizeof(*p));
+    p->header=(OCFrontHeader){OC_FRONT_MAGIC,OC_FRONT_VERSION,sizeof(p->header),OCFrontWidth,
+        OCFrontHeight,OCFrontStride,OCFrontBytes,1,0,0};
+    memset(p->raw,0x42,sizeof(p->raw));
+    return [self finish:&p->header length:n];
+}
 - (IOReturn)readBurst:(OCFrontBurst *)burst length:(size_t *)n {
     assert(*n==sizeof(*burst));
     for (unsigned i=0;i<OCFrontCount;++i) {
@@ -55,10 +69,42 @@ typedef enum { Good, Short, TestBars, Repeat, Future, Old, WrongStride, IOError,
 }
 @end
 
+@interface RearFixture : SourceFixture <OCRearFrameInput>
+@end
+@implementation RearFixture
+- (instancetype)init {
+    if ((self=[super init])) self.videoRate=OCRearRate;
+    return self;
+}
+- (IOReturn)readRearPacket:(OCRearPacket *)p length:(size_t *)n {
+    assert(*n==sizeof(*p));
+    p->header=(OCFrontHeader){OC_REAR_MAGIC,OC_REAR_VERSION,sizeof(p->header),OCRearVideoWidth,
+        OCRearVideoHeight,OCRearStride,OCRearBytes,1,0,0};
+    // Unrotated BGGR: only the bottom-right quadrant is red.
+    static uint8_t pixels[OCRearBytes];
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        for (unsigned y=0;y<OCRearVideoHeight;++y) for (unsigned x=0;x<OCRearVideoWidth;++x) {
+            unsigned raw=(x>=400 && y>=300 && (x&1) && (y&1)) ? 1023 : 64;
+            unsigned bit=x/25*256+x%25*10;
+            for (unsigned i=0;i<10;++i)
+                if (raw&(1u<<i)) pixels[y*OCRearStride+(bit+i)/8]|=1u<<((bit+i)%8);
+        }
+    });
+    if (self.mode==PaddingOnly) {
+        memset(p->raw,0,OCRearBytes);
+        for (unsigned i=31;i<OCRearBytes;i+=32) p->raw[i]=0xfc;
+    } else memcpy(p->raw,pixels,OCRearBytes);
+    return [self finish:&p->header length:n];
+}
+@end
+
+static void switching(OrchardFrontProvider *p,dispatch_queue_t q,Fixture *f,RearFixture *r);
 static void publication(void) {
     Fixture *f=[Fixture new];
+    RearFixture *r=[RearFixture new];
     dispatch_queue_t q=dispatch_queue_create("test.front.provider",DISPATCH_QUEUE_SERIAL);
-    OrchardFrontProvider *p=[[OrchardFrontProvider alloc] initWithInput:f queue:q];
+    OrchardFrontProvider *p=[[OrchardFrontProvider alloc] initWithInput:f rear:r queue:q];
     assert(p && !p.provider.devices.count && !f.opens && !f.reads);
     dispatch_sync(q,^{ assert([p connectClient:(id)f error:NULL]); });
     f.present=YES;
@@ -89,10 +135,64 @@ static void publication(void) {
         assert(![s authorizedToStartStreamForClient:(id)f] && ![s startStreamAndReturnError:NULL]);
         assert(!f.reads && !f.opens && !f.closes);
     });
+    switching(p,q,f,r);
 }
 
-static void delivery(void) {
-    Fixture *f=[Fixture new];
+static CMIOExtensionStream *streamNamed(OrchardFrontProvider *p,NSString *name) {
+    for (CMIOExtensionDevice *d in p.provider.devices)
+        if ([d.localizedName isEqual:name] && d.streams.count==1) return d.streams.firstObject;
+    return nil;
+}
+static void switching(OrchardFrontProvider *p,dispatch_queue_t q,Fixture *f,RearFixture *r) {
+    assert(![[OrchardFrontProvider alloc] initWithInput:f rear:(id)f queue:q]);
+    // Keep timer delivery off this serial queue until every stream is closed.
+    dispatch_sync(q,^{
+        f.present=YES; f.videoRate=OCFrontLiveRate;
+        assert([p connectClient:(id)f error:NULL] && p.provider.devices.count==1 && !f.opens && !r.opens);
+        r.present=YES;
+        assert([p connectClient:(id)f error:NULL] && p.provider.devices.count==2);
+        CMIOExtensionStream *front=streamNamed(p,@"Surface Front Camera");
+        CMIOExtensionStream *rear=streamNamed(p,@"Surface Rear Camera");
+        assert(front && rear && ![front.streamID isEqual:rear.streamID]);
+        id<CMIOExtensionStreamSource> a=front.source, b=rear.source;
+        CMIOExtensionStreamFormat *fmt=b.formats.firstObject;
+        CMVideoDimensions d=CMVideoFormatDescriptionGetDimensions(fmt.formatDescription);
+        assert(d.width==800 && d.height==600 && CMTimeCompare(fmt.minFrameDuration,CMTimeMake(1,24))==0);
+        NSError *error=nil;
+        assert([a startStreamAndReturnError:NULL] && [a startStreamAndReturnError:NULL]);
+        assert(f.opens==1 && ![b startStreamAndReturnError:&error] && error.code==kIOReturnBusy);
+        assert([a stopStreamAndReturnError:NULL] && !f.closes && ![b startStreamAndReturnError:NULL]);
+        assert([a stopStreamAndReturnError:NULL] && f.closes==1 && !r.opens);
+        assert([b startStreamAndReturnError:NULL] && ![a startStreamAndReturnError:NULL]);
+        r.present=NO;
+        assert([p connectClient:(id)f error:NULL] && p.provider.devices.count==1 && r.closes==1);
+        assert(![b startStreamAndReturnError:&error] && error.code==kIOReturnNoDevice);
+        assert([a startStreamAndReturnError:NULL] && f.opens==2);
+        r.present=YES;
+        assert([p connectClient:(id)f error:NULL] && p.provider.devices.count==2);
+        CMIOExtensionStream *again=streamNamed(p,@"Surface Rear Camera");
+        assert(again!=rear && [again.streamID isEqual:rear.streamID]);
+        assert([b stopStreamAndReturnError:NULL] && ![again.source startStreamAndReturnError:NULL]);
+        r.present=NO;
+        assert([p connectClient:(id)f error:NULL] && f.closes==1 && r.closes==1);
+        assert([a stopStreamAndReturnError:NULL] && f.closes==2);
+        assert(!f.reads && !r.reads);
+    });
+}
+
+static void checkRearImage(CVPixelBufferRef img) {
+    assert(CVPixelBufferGetWidth(img)==800 && CVPixelBufferGetHeight(img)==600);
+    assert(CVPixelBufferGetPixelFormatType(img)==kCVPixelFormatType_32BGRA);
+    assert(CVPixelBufferLockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
+    const uint8_t black[]={0,0,0,255}, red[]={0,0,255,255};
+    const uint8_t *row=CVPixelBufferGetBaseAddress(img);
+    assert(!memcmp(row,red,4) && !memcmp(row+799*4,black,4));
+    row+=599*CVPixelBufferGetBytesPerRow(img);
+    assert(!memcmp(row,black,4) && !memcmp(row+799*4,black,4));
+    assert(CVPixelBufferUnlockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
+}
+static void delivery(SourceFixture<OCSceneSource> *f) {
+    BOOL rear=[f conformsToProtocol:@protocol(OCRearFrameInput)];
     f.present=YES;
     NSMutableArray *held=[NSMutableArray new];
     __block unsigned delivered=0;
@@ -102,8 +202,10 @@ static void delivery(void) {
         assert(CMSampleBufferDataIsReady(sample));
         assert(CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(sample),CMTimeMake(ns,1000000000))==0);
         assert(CVPixelBufferGetIOSurface(CMSampleBufferGetImageBuffer(sample)));
+        if (rear) checkRearImage(CMSampleBufferGetImageBuffer(sample));
         [held addObject:(__bridge id)sample]; last=flags; ++delivered;
     }];
+    assert(pump);
     assert([pump tick]==kIOReturnNotOpen && ![pump start] && ![pump start]);
     assert(f.opens==1 && f.reads==0);
     for (int i=0;i<4;i++) assert(![pump tick]);
@@ -116,7 +218,8 @@ static void delivery(void) {
     [pump stop]; assert(!f.closes);
     [pump stop]; [pump stop]; assert(f.closes==1 && [pump tick]==kIOReturnNotOpen);
     [held removeAllObjects];
-    for (PacketMode mode=Short; mode<=IOError; mode++) {
+    for (PacketMode mode=Short; mode<=WrongVersion; mode++) {
+        if (!rear && mode==PaddingOnly) continue;
         NSUInteger closes=f.closes;
         f.mode=Good; assert(![pump start] && ![pump tick]);
         [held removeAllObjects]; unsigned before=delivered;
@@ -125,10 +228,22 @@ static void delivery(void) {
         assert([pump tick]==kIOReturnNotOpen && reads==f.reads && [pump start]==kIOReturnNotReady);
         [pump stop]; assert(f.closes==closes+1);
     }
-    f.mode=BeforeOpen;
-    assert(![pump start] && [pump tick]!=kIOReturnSuccess);
-    [pump stop];
+    f.mode=Good;
+    assert(![pump start]);
+    for (unsigned i=0;i<24;++i) {
+        unsigned before=delivered;
+        assert(![pump tick] && delivered==before+1 && !last);
+        [held removeAllObjects];
+    }
     [pump invalidate]; assert(f.opens==f.closes);
+    if (rear) {
+        f.videoRate=1;
+        assert([pump start]==kIOReturnNotReady);
+        assert(![[OrchardFrontPump alloc] initWithInput:f sink:^(CMSampleBufferRef image,
+            CMIOExtensionStreamDiscontinuityFlags flags,uint64_t timestamp) {
+            (void)image; (void)flags; (void)timestamp; assert(0);
+        }]);
+    }
 }
 static void bursts(void) {
     Fixture *f=[Fixture new]; f.present=YES; f.videoRate=OCFrontRate;
@@ -173,7 +288,10 @@ static void continuous(void) {
     assert(count==49 && f.opens==2 && f.closes==2);
 }
 int main(void) {
-    @autoreleasepool { publication(); delivery(); bursts(); continuous(); }
-    puts("Front CMIO publication, format negotiation, packet validation and stream lifecycle passed (fixtures only).");
+    @autoreleasepool {
+        publication(); delivery([Fixture new]); delivery([RearFixture new]);
+        bursts(); continuous();
+    }
+    puts("Front and rear CMIO publication, switching, packet validation and streaming passed (fixtures only).");
     return 0;
 }

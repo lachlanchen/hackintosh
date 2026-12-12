@@ -168,10 +168,10 @@ bool oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned
                           unsigned x0, unsigned y0, unsigned cw, unsigned ch, uint8_t *out, size_t stride)
 {
     int ri, bi;
-    bayer_layout(p->order, &ri, &bi);
     if (!raw || !out || !p || w<2 || h<2 || w>2592 || h>1944 ||
         bpl<(w+24)/25*32 || !cw || !ch || x0>=w || y0>=h ||
         cw>w-x0 || ch>h-y0 || stride<(size_t)cw*4) return false;
+    bayer_layout(p->order, &ri, &bi);
     uint16_t *lines = malloc(sizeof(uint16_t)*w*3);
     if (!lines) return false;
     uint16_t *ln[3]={lines,lines+w,lines+2*w};

@@ -10,10 +10,11 @@ func devices() -> [AVCaptureDevice] {
 
 struct SurfaceSensor {
     let id, name, label: String
+    let video: SurfaceVideo?
     static let all = [
-        SurfaceSensor(id: "INT33BE", name: "Surface Front Camera", label: "Front RGB · OV5693"),
-        SurfaceSensor(id: "INT347A", name: "Surface Rear Camera", label: "Rear RGB · OV8865"),
-        SurfaceSensor(id: "INT347E", name: "Surface Infrared Camera", label: "Infrared · OV7251")
+        SurfaceSensor(id: "INT33BE", name: "Surface Front Camera", label: "Front RGB · OV5693", video: .front),
+        SurfaceSensor(id: "INT347A", name: "Surface Rear Camera", label: "Rear RGB · OV8865", video: .rear),
+        SurfaceSensor(id: "INT347E", name: "Surface Infrared Camera", label: "Infrared · OV7251", video: nil)
     ]
 }
 
@@ -48,7 +49,9 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     let picker = NSPopUpButton(), start = NSButton(), canvas = NSView()
     let message = NSTextField(labelWithString: ""), footer = NSTextField(wrappingLabelWithString: "")
     let stripView = NSImageView()
-    let frontView = NSImageView()
+    let surfaceView = NSImageView()
+    private var mailbox: PreviewMailbox?
+    private var frameTimeout: DispatchSourceTimer?
     private var frameCount = 0
     private var rateStart: TimeInterval = 0
     private var rateFrame = 0
@@ -112,11 +115,11 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         for v in [top, canvas, details] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
         canvas.wantsLayer = true; canvas.layer?.backgroundColor = NSColor.black.cgColor
         preview.videoGravity = .resizeAspect; canvas.layer?.addSublayer(preview)
-        frontView.imageScaling = .scaleProportionallyUpOrDown
-        frontView.frame = canvas.bounds
-        frontView.autoresizingMask = [.width, .height]
-        frontView.isHidden = true
-        canvas.addSubview(frontView)
+        surfaceView.imageScaling = .scaleProportionallyUpOrDown
+        surfaceView.frame = canvas.bounds
+        surfaceView.autoresizingMask = [.width, .height]
+        surfaceView.isHidden = true
+        canvas.addSubview(surfaceView)
         message.alignment = .center; message.textColor = .white; message.translatesAutoresizingMaskIntoConstraints = false
         canvas.addSubview(message); footer.font = .systemFont(ofSize: 12); footer.textColor = .secondaryLabelColor
         NSLayoutConstraint.activate([
@@ -154,7 +157,11 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         selected = picker.selectedItem?.representedObject as? String
         if selected != old || !requested { stop() }
         let detected = detectedSensors()
-        let unavailable = detected.filter { sensor in !inputs.contains { $0.localizedName == sensor.name } }
+        let active = Set(inputs.compactMap { SurfaceVideo(deviceID: $0.uniqueID) })
+        let unavailable = detected.filter { sensor in
+            guard let video = sensor.video else { return true }
+            return !active.contains(video)
+        }
         if !unavailable.isEmpty {
             picker.menu?.addItem(.separator())
             for sensor in unavailable {
@@ -186,8 +193,10 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     }
     func stop() {
         generation += 1; requested = false; waitingForFrame = false; appearance(false)
-        frontView.image = nil; frontView.isHidden = true; frameCount = 0
-        frontView.toolTip = nil
+        frameTimeout?.cancel(); frameTimeout = nil
+        mailbox?.stop(); mailbox = nil
+        surfaceView.image = nil; surfaceView.isHidden = true; frameCount = 0
+        surfaceView.toolTip = nil
         window.title = "Orchard Camera"
         message.stringValue = inputs.isEmpty ? "No video stream available" : "Preview stopped"
         queue.async {
@@ -198,10 +207,10 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     @objc func toggle() {
         if requested { stop(); return }
         guard let d = inputs.first(where: { $0.uniqueID == selected }) else { return }
-        let surface = d.uniqueID.uppercased() == SurfaceFrame.deviceID
-        preview.session = surface ? nil : session
-        preview.isHidden = surface
-        frontView.isHidden = !surface
+        let sensor = SurfaceVideo(deviceID: d.uniqueID)
+        preview.session = sensor == nil ? session : nil
+        preview.isHidden = sensor != nil
+        surfaceView.isHidden = sensor == nil
         requested = true; generation += 1; let ticket = generation
         appearance(true); message.stringValue = "Opening camera…"
         AVCaptureDevice.requestAccess(for: .video) { allowed in DispatchQueue.main.async {
@@ -209,31 +218,41 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
             guard allowed else { self.stop(); self.message.stringValue = "Camera access denied in Privacy & Security"; return }
             self.waitingForFrame = true
             self.message.stringValue = "Waiting for the first video frame"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
-                guard let self, self.generation == ticket, self.waitingForFrame else { return }
+            let box = sensor == nil ? nil : PreviewMailbox()
+            self.mailbox = box
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            self.frameTimeout = timer
+            timer.setEventHandler { [weak self] in
+                guard let self, self.generation == ticket else { return }
+                let first = self.waitingForFrame
                 self.stop()
-                self.message.stringValue = "No video frame arrived. Preview stopped."
+                self.message.stringValue = first ? "No video frame arrived. Preview stopped." : "Camera stopped sending frames"
             }
+            timer.schedule(deadline: .now() + 15)
+            timer.activate()
             self.queue.async {
                 do {
                     let input = try AVCaptureDeviceInput(device: d)
                     let output = AVCaptureVideoDataOutput()
                     output.alwaysDiscardsLateVideoFrames = true
-                    if surface {
+                    if sensor != nil {
                         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
                     }
-                    let witness = FirstVideoFrame { [weak self] in DispatchQueue.main.async {
+                    let witness = FirstVideoFrame(sensor: sensor) { [weak self] in DispatchQueue.main.async {
                         guard let self, self.generation == ticket else { return }
+                        self.frameTimeout?.cancel(); self.frameTimeout = nil
                         self.waitingForFrame = false; self.message.stringValue = ""
                     } }
-                    if surface {
+                    if let box {
                         witness.surfaceDisplay = { [weak self] frame in
+                            guard box.offer(frame) else { return }
                             DispatchQueue.main.async {
-                                guard let self, self.generation == ticket else { return }
+                                guard let self, self.generation == ticket, let frame = box.take() else { return }
+                                self.frameTimeout?.schedule(deadline: .now() + 10)
                                 self.waitingForFrame = false
                                 self.frameCount += 1
                                 let count = self.frameCount
-                                self.frontView.image = NSImage(cgImage: frame.image, size: .zero)
+                                self.surfaceView.image = NSImage(cgImage: frame.image, size: .zero)
                                 self.message.stringValue = frame.maximum == 0 ? "Black frame received" : ""
                                 let now = ProcessInfo.processInfo.systemUptime
                                 let size = "\(frame.image.width) x \(frame.image.height)"
@@ -245,12 +264,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                                     self.window.title = "Orchard Camera (\(size), " + String(format: "%.1f fps)", fps)
                                     self.rateStart = now; self.rateFrame = count
                                 }
-                                self.frontView.toolTip = "Frame \(count): brightness \(frame.average), range \(frame.minimum)...\(frame.maximum)"
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-                                    guard let self, self.generation == ticket, self.frameCount == count else { return }
-                                    self.stop()
-                                    self.message.stringValue = "Camera stopped sending frames"
-                                }
+                                self.surfaceView.toolTip = "Frame \(count): brightness \(frame.average), range \(frame.minimum)...\(frame.maximum)"
                             }
                         }
                     }

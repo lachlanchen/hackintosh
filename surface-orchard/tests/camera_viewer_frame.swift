@@ -15,7 +15,10 @@ import AVFoundation
         return result!
     }
     static func main() {
-        precondition(SurfaceFrame(CMSampleBufferGetImageBuffer(sample())!) == nil)
+        precondition(SurfaceFrame(CMSampleBufferGetImageBuffer(sample())!, from: .front) == nil)
+        precondition(SurfaceVideo(deviceID: "Surface Rear Camera") == nil)
+        precondition(SurfaceVideo(deviceID: "0a359d7e-f6bf-4793-922c-4ec2a896fbe0") == .front)
+        precondition(SurfaceVideo(deviceID: "2e2dc61f-35a3-42df-ae78-34a0d06559b7") == .rear)
         var image: CVPixelBuffer?
         let options = [kCVPixelBufferBytesPerRowAlignmentKey as String: 512] as CFDictionary
         precondition(CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_32BGRA, options, &image) == 0)
@@ -32,16 +35,31 @@ import AVFoundation
             precondition(CVPixelBufferUnlockBaseAddress(pixel, []) == 0)
         }
         paint(0)
-        let black = SurfaceFrame(pixel)!
+        let black = SurfaceFrame(pixel, from: .front)!
         precondition(black.maximum == 0 && black.average == 0)
         paint(255)
-        let split = SurfaceFrame(pixel)!
+        let split = SurfaceFrame(pixel, from: .front)!
         precondition(split.minimum == 0 && split.maximum == 255 && split.average == 127)
         precondition(CFDataGetBytePtr(black.image.dataProvider!.data!)[640] == 0)
         precondition(CFDataGetBytePtr(split.image.dataProvider!.data!)[640] == 255)
         var full: CVPixelBuffer?
         precondition(CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_32BGRA, nil, &full) == 0)
-        precondition(SurfaceFrame(full!)?.image.width == 640)
+        precondition(SurfaceFrame(full!, from: .front)?.image.width == 640)
+        precondition(SurfaceFrame(full!, from: .rear) == nil)
+        var rear: CVPixelBuffer?
+        precondition(CVPixelBufferCreate(nil, 800, 600, kCVPixelFormatType_32BGRA, options, &rear) == 0)
+        precondition(SurfaceFrame(rear!, from: .front) == nil)
+        let frame = SurfaceFrame(rear!, from: .rear)!
+        precondition(frame.image.width == 800 && frame.image.height == 600)
+        let box = PreviewMailbox()
+        precondition(box.offer(black))
+        for _ in 0..<240 { precondition(!box.offer(black)) }
+        precondition(!box.offer(split) && box.take()?.average == 127 && box.take() == nil)
+        precondition(box.offer(black))
+        box.stop()
+        precondition(box.take() == nil && !box.offer(split))
+        let next = PreviewMailbox()
+        precondition(next.offer(frame) && next.take()?.image.height == 600)
         var reported = 0, disabled = 0
         let witness = FirstVideoFrame { reported += 1 }
         let bad = sample()
@@ -50,6 +68,6 @@ import AVFoundation
         precondition(reported == 0 && disabled == 0)
         for _ in 0..<2 { witness.accept(sample()) { disabled += 1 } }
         precondition(reported == 1 && disabled == 1)
-        print("Preview waits for one valid image sample (fixture only).")
+        print("Preview format, newest-frame delivery and stop isolation passed (fixtures only).")
     }
 }

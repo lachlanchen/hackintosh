@@ -2,8 +2,10 @@
 #import <CoreMedia/CoreMedia.h>
 #import <Foundation/Foundation.h>
 #include "../include/OrchardFrontVideo.h"
+#include "../include/OrchardRearVideo.h"
 
 @interface OrchardFrontSamples : NSObject
+- (instancetype)initForRear:(BOOL)rear;
 @property(nonatomic, readonly) CMVideoFormatDescriptionRef format;
 // pts is the capture time on the host clock, not the time conversion finished.
 - (CMSampleBufferRef)copySample:(const void *)frame length:(size_t)length

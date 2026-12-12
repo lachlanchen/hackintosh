@@ -14,6 +14,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
 | macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized build 4 active; picture confirmed in Orchard, not yet tested in these other apps |
 | Rear OV8865 | physical sensor ID read and shutdown confirmed, no video yet |
+| Infrared OV7251 | firmware mapping only; no indicator path verified, no stream |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 
@@ -33,6 +34,18 @@ Front camera details:
 * Camera rails are always on: `CAMP._ON/_OFF` only print debug strings.
 * CIO2: PCI 00:14.3, `8086:9d32`, BAR0 64 KiB, legacy IRQ 16 (shared; we keep INTx disabled and poll).
 * I2C2 (`8086:9d62`) is owned by VoodooSerial (BigSurface), which publishes an idle nub for the sensor.
+
+Rear and infrared are separate sensors on the same I2C controller, not
+alternate modes of CAMF. CAMR reports a 180-degree mount. CAM3 reports
+19.2 MHz, degree 0 and privacy LED byte 0 in the
+[SSDB layout](https://github.com/torvalds/linux/blob/v6.12/include/media/ipu-bridge.h#L63-L89).
+`SKC2._DSM` returns only two outputs: clock enable (pin 0x55) and reset
+(pin 0x82). Neither is a verified privacy light. Compare the
+[rotation decoding](https://github.com/torvalds/linux/blob/v6.12/drivers/media/pci/intel/ipu-bridge.c#L228-L242)
+and [GPIO mapping](https://github.com/torvalds/linux/blob/v6.12/drivers/platform/x86/intel/int3472/discrete.c).
+This is **not** proof that a physical indicator is absent. Do not reuse
+an RGB indicator, drive the IR illuminator or expose an infrared source
+on that evidence. No IR transaction was issued.
 
 ## Architecture
 
@@ -1121,3 +1134,38 @@ python3 tools/stage_calibration.py "$BUNDLE"
 python3 tools/stage_calibration.py "$BUNDLE" --usb "$KINGSTON" "$INSTALLED_UBUNTU"
 python3 tools/stage_calibration.py "$BUNDLE" --check "$KINGSTON" "$INSTALLED_UBUNTU"
 ```
+
+### Rear preview development
+
+**Offline only.** The released extension and the current production entry
+point use only the front source. Neither the rear ID command nor the pattern
+probe returns a scene. The combined USB boot cannot add a rear video device
+by itself. Only a future verified scene reader may supply the second input.
+
+The in-process CMIO fixture exercises one provider with separate persistent
+device and stream IDs. Clients of the same camera share a connection. The
+second camera gets busy until the first has closed. Removing one source
+retires its stream without closing the other. The proposed rear scene packet
+is 800 x 600, 1024 bytes per row of IPU3 RAW10, with a separate magic,
+ordered host timestamps and a 300 ms freshness limit. Padding-only packets,
+test patterns and front packets are rejected. The nominal 24 fps is a
+fixture schedule, not a measurement. A synthetic red quadrant checks BGGR
+and the 180-degree rotation after demosaicing, not physical colour accuracy.
+
+The development viewer identifies each Surface source by UUID, limits the
+format by sensor and fits the complete delivered image. One pending frame
+per preview replaces outdated work when the UI is busy. Stop discards it.
+There is one inactivity timer, not ten seconds of queued per-frame callbacks.
+The installed notarized build 4 has not been replaced by this test build.
+
+```sh
+export ORCHARD_CAMERA_OUT=build/rear-cmio
+python3 tools/surface_orchard.py --test
+bash scripts/build_camera.sh cmio
+bash scripts/build_camera.sh viewer
+```
+
+These commands do not start a service or activate a device. Remaining gates
+are a real pattern with the rear indicator and shutdown confirmed, isolated
+scene capture with cleanup on every exit, and a newly signed extension and
+viewer tested with camera consent, Stop, switching and disconnect.
