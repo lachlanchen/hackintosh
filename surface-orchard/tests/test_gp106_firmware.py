@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import check_gp106_firmware as fw
+import check_gp106_loaders as loader
 
 
 class FirmwareTests(unittest.TestCase):
@@ -43,7 +44,13 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<6I", bank), (7, 768, 7, 0, 1, 1))
         self.assertEqual(struct.unpack_from("<I", bank, 72)[0], 0xffffffff)
         self.assertEqual(bank[768:960], files[6])
-        self.assertEqual(struct.unpack_from("<IQ", bank, 113664 + 24), (1280, 25856))
+        # Revision 1 firmware selects the *v2* DMEM structure, not loader_config_v1.
+        sec = memoryview(bank)[113664:113664+256]
+        self.assertEqual(sec[:32], bytes(32))
+        self.assertEqual(struct.unpack_from("<IQ", sec, 32), (6, 4608))
+        self.assertEqual(struct.unpack_from("<5I", sec, 44), (1280, 8624, 0, 0, 1280))
+        self.assertEqual(struct.unpack_from("<Q3I", sec, 64), (25856, 21620, 1, 0x01000000))
+        self.assertEqual(sec[84:], bytes(256-84))
         self.assertEqual(struct.unpack_from("<Q", bank, 138240 + 36)[0], 114944)
         self.assertEqual(bank[114944 + 20927:114944 + 20992], bytes(65))
         self.assertEqual(bank[155136:], bytes(262144 - 155136))
@@ -61,6 +68,25 @@ class FirmwareTests(unittest.TestCase):
                     fw.read_checked(path, 4, digest)
             path.write_bytes(b"good")
             self.assertEqual(fw.read_checked(path, 4, digest), b"good")
+
+    def test_unreviewed_source_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp)/next(iter(loader.SOURCES))
+            first.parent.mkdir(parents=True)
+            first.write_bytes(b"untrusted source")
+            with self.assertRaisesRegex(ValueError, "pinned"):
+                loader.sections(Path(tmp))
+
+    def test_only_loader_address_words_change(self):
+        records = loader.records(self.components())
+        self.assertEqual(len(records), 656+6*256)
+        for i in range(3):
+            off = 656+i*512
+            before, after = records[off:off+256], records[off+256:off+512]
+            self.assertEqual([n for n in range(256) if before[n]!=after[n]], [40, 68])
+            for base in (36,64):
+                self.assertEqual(struct.unpack_from("<Q",after,base)[0] -
+                                 struct.unpack_from("<Q",before,base)[0], 1<<32)
 
     def test_distinct_revision_and_extent(self):
         self.assertEqual(len(set(p for p, _, _ in fw.FILES)), 15)
@@ -92,7 +118,7 @@ class FirmwareTests(unittest.TestCase):
             frames = b"".join(struct.pack("<I", len(f)) + f for f in files)
             bank = fw.reference_bank(files, fw.reference(files))
             subprocess.run([exe, "layout"], input=frames + bank, capture_output=True, check=True)
-            for offset in (0, 72, 768, 4096, 113684, 114944, 138276, 154944, 262143):
+            for offset in (0, 72, 768, 4096, 113684, 113696, 113708, 113744, 114944, 138276, 154944, 262143):
                 changed = bytearray(bank)
                 changed[offset] ^= 1
                 result = subprocess.run([exe, "layout"], input=frames + changed, capture_output=True)

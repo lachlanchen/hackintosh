@@ -29,7 +29,7 @@ inline void words(uint8_t *p, const uint32_t (&values)[N]) {
 }
 
 inline void component(const Components &inputs, const Image &im, const Slot &s,
-                      size_t index, uint8_t *out) {
+                      size_t index, uint64_t base, uint8_t *out) {
     const bool sec = im.owner == Falcon::sec2;
     const bool gp = im.owner == Falcon::gpccs;
     const auto &gr = gp ? inputs.gpccs : inputs.fecs;
@@ -50,36 +50,60 @@ inline void component(const Components &inputs, const Image &im, const Slot &s,
                              residentData, gp ? 8u : 0u};
     words(out + s.header + 192, tail);
     uint8_t *loader = out + s.loaderData;
+    const uint64_t codeBase = base + app, dataBase = base + data;
     if (sec) {
         __builtin_memcpy(out + s.image, inputs.sec2Image.p, inputs.sec2Image.size);
-        // SEC2 loader_config_v1: all three 64-bit bases are bank-relative.
-        const uint32_t config[] = {0, 6, app, 0, im.code + im.data, residentCode, 1280,
-                                   data, 0, residentData, app, 0, 1, 0x01000000};
-        words(loader, config);
+        // The -1 files select gp102_sec2_acr_1 (flcn_bl_dmem_desc_v2).
+        // The older loader_config_v1 has a third, overlay base. This one does not.
+        const uint32_t config[] = {6, uint32_t(codeBase), uint32_t(codeBase >> 32),
+                                   1280, residentCode, 0, 0, 1280, uint32_t(dataBase),
+                                   uint32_t(dataBase >> 32), residentData, 1, 0x01000000};
+        static_assert(32 + sizeof(config) == 84, "SEC2 v2 loader size");
+        words(loader + 32, config);
     } else {
         __builtin_memcpy(out + s.image, gr.boot.p + 64, im.boot);
         __builtin_memcpy(out + app, gr.code.p, gr.code.size);
         __builtin_memcpy(out + data, gr.data.p, gr.data.size);
         // GR flcn_bl_dmem_desc_v1 after the 32 reserved/signature bytes.
-        const uint32_t config[] = {0, app, 0, 0, residentCode, 0, 0, 0, data, 0, residentData};
+        const uint32_t config[] = {0, uint32_t(codeBase), uint32_t(codeBase >> 32),
+                                   0, residentCode, 0, 0, 0, uint32_t(dataBase),
+                                   uint32_t(dataBase >> 32), residentData};
         words(loader + 32, config);
     }
 }
 } // namespace bank
 
-bool stageBank(const Components &c, uint8_t *out, size_t bytes) {
+static bool build(const Components &c, const BankPlacement *region, uint8_t *out, size_t bytes) {
     Image images[3]{};
     Plan p{};
     if (!out || !layout(c, images, p) || bytes != p.perCopy) return false;
+    uint64_t base = 0;
+    if (region) {
+        // GP102 ACR stores even the exclusive end in 32 bits of 256-byte
+        // units. Place the shadow first; only the second bank addresses code.
+        const uint64_t maxEnd = uint64_t(UINT32_MAX) << 8;
+        if (!region->shadowStart || region->shadowStart % p.perCopy ||
+            region->allocationBytes != p.total || region->shadowStart > maxEnd - p.total ||
+            region->shadowStart + p.total > region->memoryLimit) return false;
+        base = region->shadowStart + p.perCopy;
+    }
     const Bytes sources[] = {
         {reinterpret_cast<const uint8_t *>(&c), sizeof(c)}, c.loadBoot, c.load, c.unloadBoot, c.unload,
         c.descriptor, c.sec2Image, c.sec2Signature, c.fecs.boot, c.fecs.code, c.fecs.data,
         c.fecs.signature, c.gpccs.boot, c.gpccs.code, c.gpccs.data, c.gpccs.signature};
     for (Bytes b : sources) if (!bank::separate(out, bytes, b)) return false;
     __builtin_memset(out, 0, bytes);
-    for (size_t i = 0; i < 3; ++i) bank::component(c, images[i], p.slots[i], i, out);
+    for (size_t i = 0; i < 3; ++i) bank::component(c, images[i], p.slots[i], i, base, out);
     bank::word(out + 3 * 24, UINT32_MAX);
     return true;
+}
+
+bool stageBank(const Components &c, uint8_t *out, size_t bytes) {
+    return build(c, nullptr, out, bytes);
+}
+
+bool stagePlacedBank(const Components &c, BankPlacement region, uint8_t *out, size_t bytes) {
+    return build(c, &region, out, bytes);
 }
 } // namespace firmware
 } // namespace orchard

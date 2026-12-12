@@ -15,5 +15,12 @@ struct Components {
 bool layout(const Components &c, Image (&images)[3], Plan &p);
 bool stageBank(const Components &c, uint8_t *out, size_t bytes);
 
+// Pure address arithmetic for an offline two-bank allocation model. The
+// caller's interval is not proof of ownership, VRAM size or hardware access.
+struct BankPlacement {
+    uint64_t shadowStart, allocationBytes, memoryLimit;
+};
+bool stagePlacedBank(const Components &c, BankPlacement region, uint8_t *out, size_t bytes);
+
 } // namespace firmware
 } // namespace orchard

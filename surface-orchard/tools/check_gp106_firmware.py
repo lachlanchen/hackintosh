@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BANK_SHA256 = "78d09c2862e812f8ccd3eb9fe6a1ca632350a30276b2f1317cd0ac1215c08c18"
+BANK_SHA256 = "bb45e931d276221267d0c1cd9c6654e573bb8763cc0108be4497e896f662b815"
 # Order is also the byte-stream ABI of tests/gp106_firmware.cpp.
 FILES = (
     ("acr/bl.bin", 1280, "01326cc997716bebb0eab9fe1f463fffa0ee586079e4ca0e5bb096ab6fcfedab"),
@@ -70,11 +70,11 @@ def reference_bank(files, plan):
         struct.pack_into("<6I", buf, i * 24, owner, header, 7, int(owner != 7), version, 1)
         buf[header:header + 192] = files[signature]
         if owner == 7:
-            imem, _, boot, length, _, entry, _, offset, code, split, data = struct.unpack_from("<11I", files[4], 88)
+            imem, _, boot, _, _, entry, _, offset, code, split, data = struct.unpack_from("<11I", files[4], 88)
             buf[image:loader] = files[5]
             app = image + boot
-            struct.pack_into("<IIQIIIQIQII", buf, loader, 0, 6, app, length, code, entry,
-                             app + split, data, app, 1, 0x01000000)
+            struct.pack_into("<32xIQ5IQ3I", buf, loader, 6, app, offset, code, 0, 0, entry,
+                             app + split, data, 1, 0x01000000)
         else:
             bl, inst, values = files[signature - 3:signature]
             tag, _, _, boot = struct.unpack_from("<4I", bl, 32)
@@ -117,6 +117,7 @@ def check(folder):
     used, bank, total = actual[-1]
     print(f"Planned footprint: {used} bytes in {bank} byte bank, {total} including shadow")
     print(f"Compared all {bank} in-memory bytes, including original signatures and relative loader records")
+    print("Four synthetic placements match, including six 64-bit fields above 4 GiB; seven invalid regions rejected")
     print("Offline only: no GPU access, signature authentication or CUDA execution")
 
 

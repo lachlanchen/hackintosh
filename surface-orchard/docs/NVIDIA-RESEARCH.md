@@ -568,8 +568,8 @@ or GPU operation. The result is **not** a bootable or authenticated image.
 The [GP102 builder](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gp102.c#L58-L108)
 uses the original 192-byte signatures with
 [version-one header fields](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/include/nvfw/acr.h#L18-L34).
-SEC2 is the bootstrap owner. Its [relative loader record](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp102.c#L82-L99)
-starts at the application base, with entry point 1,280 and resident lengths
+SEC2 is the bootstrap owner. Its [revision 1 loader record](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp102.c#L241-L277)
+uses the application base, entry point 1,280 and resident lengths
 8,624 and 21,620. For the two graphics controllers, [GP104 selects the GM200 loaders](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gp104.c#L85-L88).
 The [two packed layouts](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/include/nvfw/flcn.h)
 are not interchangeable. The C++ builder avoids unaligned pointer casts.
@@ -578,12 +578,42 @@ It does not authenticate signatures, alter them, or set validation-success statu
 The firmware check above compared the C++ bank with a separate Python
 encoder, including all headers, payloads, padding and relative loader fields.
 All 262,144 bytes matched on the pinned set (SHA-256
-`78d09c2862e812f8ccd3eb9fe6a1ca632350a30276b2f1317cd0ac1215c08c18`).
+`bb45e931d276221267d0c1cd9c6654e573bb8763cc0108be4497e896f662b815`).
 Only offsets and counts are printed. The sanitizer run rejected truncation,
 overlap, swapped inputs and changed comparison bytes. Offline tests use
-synthetic data. A real driver still needs owned, isolated GPU memory, correct
-address relocation, the card's authentication and startup protocol, a
+synthetic data. A real driver still needs owned, isolated GPU memory,
+validated hardware addresses, the card's authentication and startup protocol, a
 working graphics context and verified computation. Do not submit this bank.
+
+### Revision correction and placement
+
+**Retire the earlier layout** whose digest begins `78d09c28`. The two
+original encoders matched each other but both used the revision 0
+`loader_config_v1`. GP106's `sec2/*-1.bin` family selects
+[`gp102_sec2_acr_1`](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp102.c#L301-L307).
+It requires the [84-byte packed v2 record](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/include/nvfw/flcn.h#L79-L93),
+with non-secure code offset 1,280, not a third overlay address.
+
+For an independent check, use an unmodified Linux v6.12 source tree and
+the exact hash-matched GP106 firmware directory, both read-only:
+
+```sh
+python3 tools/check_gp106_loaders.py "$LINUX/drivers/gpu/drm/nouveau" "$GP106"
+python3 tools/check_gp106_firmware.py "$GP106"
+bash scripts/build_gp106.sh firmware
+```
+
+The [reference tool](../tools/check_gp106_loaders.py) pins all six source
+hashes before compiling only the descriptor and loader arithmetic with
+an in-memory backend. The three relative and three relocated 256-byte
+records matched, and flipping a byte in each made its comparison fail.
+The new C++ placement path follows the [two-bank ordering](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gp102.c#L116-L131):
+address the second bank, not the shadow. Check alignment, both extents
+and the 32-bit end field in 256-byte units before touching output.
+All four synthetic placements matched the entire reference bank;
+seven invalid intervals left output untouched. ASan/UBSan also passed
+on the verified 15-file set. No measured VRAM extent, device allocation,
+firmware upload, authentication or CUDA work is implied.
 
 ### Device mapper qualification on the combined trial (2026-12-02)
 

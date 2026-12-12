@@ -35,6 +35,41 @@ static void selftest() {
     assert(!plan(images, p) && p.slots[2].loaderData == 154880);
 }
 
+static bool placements(const Components &c, const Plan &p, const std::vector<uint8_t> &relative) {
+    const uint64_t boundary = UINT64_C(1) << 32;
+    const uint64_t top = UINT64_C(1) << 40;
+    std::vector<uint8_t> scratch(p.perCopy + 2, 0x5a);
+    uint8_t *out = scratch.data() + 1;
+    const BankPlacement invalid[] = {
+        {0, p.total, boundary}, {1, p.total, boundary}, {p.perCopy, p.total-1, boundary},
+        {p.perCopy, p.total+1, boundary}, {p.perCopy, p.total, p.perCopy+p.total-1},
+        {top-p.total, p.total, top}, {UINT64_MAX-p.perCopy+1, p.total, UINT64_MAX}
+    };
+    for (auto region : invalid) {
+        if (stagePlacedBank(c, region, out, p.perCopy) ||
+            !std::all_of(scratch.begin(),scratch.end(),[](uint8_t x){return x==0x5a;})) return false;
+    }
+    const uint64_t starts[] = {p.perCopy, boundary-p.perCopy, boundary, top-p.total-p.perCopy};
+    for (uint64_t shadow : starts) {
+        const BankPlacement region = {shadow, p.total, shadow+p.total};
+        if (!stagePlacedBank(c, region, out, p.perCopy)) return false;
+        // Derive the expected 64-bit fields from the independent Python
+        // reference. No other bytes (including signatures) may change.
+        std::vector<uint8_t> expected(relative);
+        for (const Slot &s : p.slots) for (unsigned offset : {36u,64u}) {
+            uint8_t *target = expected.data()+s.loaderData+offset;
+            uint64_t value;
+            std::memcpy(&value, target, sizeof(value));
+            if (value < s.image || value >= s.loaderData) return false;
+            value += region.memoryLimit - p.perCopy;
+            std::memcpy(target, &value, sizeof(value));
+        }
+        if (std::memcmp(out,expected.data(),p.perCopy) ||
+            scratch.front()!=0x5a || scratch.back()!=0x5a) return false;
+    }
+    return true;
+}
+
 int main(int argc, char **) {
     selftest();
     if (argc == 1) return 0;
@@ -81,6 +116,7 @@ int main(int argc, char **) {
     }
     if (!stageBank(inputs(files), out, p.perCopy) || scratch.front() != 0xa5 || scratch.back() != 0xa5 ||
         std::memcmp(out, expected.data(), p.perCopy)) return 4;
+    if (!placements(inputs(files),p,expected)) return 5;
     for (const Slot &s : p.slots)
         std::printf("%u %u %u\n", s.header, s.image, s.loaderData);
     std::printf("%u %u %u\n", p.used, p.perCopy, p.total);
