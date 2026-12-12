@@ -46,7 +46,32 @@ def upgrade_from(build):
     return STREAM_RELEASES[STREAM_RELEASES.index(build) + 1]
 
 
-def install(source, apply, *, release=None):
+def check_destination():
+    parent = VIEWER.parent
+    if parent.resolve(strict=True) != parent or not os.access(parent, os.W_OK | os.X_OK):
+        raise ValueError("Require a writable Applications directory without symlinks")
+    idle()
+
+
+def backup_root(*, create):
+    root = ROOT / "private"
+    if root.is_symlink():
+        raise ValueError("Cannot use a backup directory symlink")
+    if create:
+        root.mkdir(mode=0o700, exist_ok=True)
+    directory = root if create or root.exists() else ROOT
+    if (directory.resolve(strict=True) != directory or not directory.is_dir()
+            or directory.stat().st_dev != VIEWER.stat().st_dev
+            or not os.access(directory, os.W_OK | os.X_OK)
+            or (directory == root and (root.stat().st_uid != os.getuid()
+                                       or root.stat().st_mode & 0o077))):
+        raise ValueError("Require a writable private backup directory on the application volume")
+    return root
+
+
+def install(source, apply, *, release=None, preflight=False):
+    if preflight and apply:
+        raise ValueError("Preflight cannot install")
     if os.getuid() == 0 or subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"],
                                                    text=True).strip() != "24G720":
         raise ValueError("Use the recorded desktop on 24G720 without sudo")
@@ -59,14 +84,14 @@ def install(source, apply, *, release=None):
     team = verify_stream_release((previous,))
     old = check(VIEWER, team, previous)
     new = check(source, team, target)
-    if not apply:
+    if not apply and not preflight:
         print("Verified both releases. No changes.")
         return
-    idle()
-    root = ROOT / "private"
-    if (root.resolve(strict=True) != root or root.stat().st_uid != os.getuid()
-            or root.stat().st_mode & 0o077 or root.stat().st_dev != VIEWER.stat().st_dev):
-        raise ValueError("Require a private backup directory on the application volume")
+    check_destination()
+    root = backup_root(create=apply)
+    if preflight:
+        print(f"Ready to upgrade build {previous} to {target}. No changes.")
+        return
     dest = Path(tempfile.mkdtemp(dir=root, prefix=f"camera-{previous}-"))
     archive = dest / f"OrchardCamera{previous}.zip"
     stage = dest / VIEWER.name

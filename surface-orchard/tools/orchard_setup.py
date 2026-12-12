@@ -55,11 +55,12 @@ def read_package(path):
         return stream.read(release.MAX_BYTES+1), quarantine
 
 
-def first_install(source, team, files):
+def first_install(source, team, files, *, preflight=False):
     dest = update.VIEWER
-    if dest.parent.resolve(strict=True) != dest.parent:
-        raise ValueError("Unexpected Applications directory")
-    update.idle()
+    update.check_destination()
+    if preflight:
+        print(f"Ready for first install of build {release.BUILD}. No changes.")
+        return
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".orchard-") as folder:
         stage = Path(folder) / dest.name
         subprocess.run(["/usr/bin/ditto", source, stage], check=True, timeout=90)
@@ -89,15 +90,17 @@ def first_install(source, team, files):
             raise
 
 
-def install_camera(path, apply):
+def install_camera(path, apply, *, preflight=False):
+    if preflight and apply:
+        raise ValueError("Preflight cannot install")
     if os.getuid() == 0 or platform.system() != "Darwin" or platform.machine() != "x86_64":
         raise ValueError("Use the Intel macOS desktop without sudo")
-    if apply:
+    if apply or preflight:
         require_camera(report())
     data, quarantine = read_package(path)
     digest = sha256(data).hexdigest()
     previous = ARCHIVED.get(digest)
-    if previous and apply:
+    if previous and (apply or preflight):
         raise ValueError(f"Build {previous} is verification-only. Use {release.NAME} for installation.")
     build = previous or release.BUILD
     with tempfile.TemporaryDirectory() as temp:
@@ -107,21 +110,22 @@ def install_camera(path, apply):
                            check=True, timeout=10)
         team = update.verify(app / release.EXT_PATH)
         files = update.check(app, team, build)
-        if not apply:
+        if not apply and not preflight:
             print(f"Verified build {build} digest, signed app and stapled notarization. No installation.")
             return
         if update.VIEWER.is_symlink():
             raise ValueError("Cannot replace an application symlink")
         if not update.VIEWER.exists():
-            first_install(app, team, files)
+            first_install(app, team, files, preflight=preflight)
         elif update.release_build(update.EXT) == release.BUILD:
             if update.check(update.VIEWER, team, release.BUILD) != files:
                 raise ValueError("Installed app differs at the same build number")
             print("Matching app already installed. No changes.")
         else:
-            (update.ROOT/"private").mkdir(mode=0o700, exist_ok=True)
             require_camera(report())
-            update.install(app, True, release=release.BUILD)
+            update.install(app, apply, release=release.BUILD, preflight=preflight)
+    if preflight:
+        return
     print("Open /Applications/Orchard Camera.app and choose Enable Surface Cameras if not yet active.")
     print("Check with ./orchard cameras. No preview, EFI edit, driver load or reboot.")
 
@@ -140,9 +144,16 @@ def main(argv=None):
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
     video.add_argument("kingston", type=Path)
     video.add_argument("installed_ubuntu", type=Path)
-    for action in ("verify-camera", "install-camera"):
-        cmd = commands.add_parser(action)
-        cmd.add_argument("archive", type=Path, nargs="?")
+    for action, description in (
+        ("verify-camera", "verify a notarized camera ZIP without checking local drivers"),
+        ("install-camera", "install or update the camera app; use --check to test readiness only"),
+    ):
+        cmd = commands.add_parser(action, help=description, description=description)
+        cmd.add_argument("archive", type=Path, nargs="?",
+                         help=f"{release.NAME} (default: build/releases, then Downloads)")
+        if action == "install-camera":
+            cmd.add_argument("--check", action="store_true",
+                             help="check the archive, idle driver and installation prerequisites without installing")
     args = p.parse_args(argv)
     if args.action == "verify-station":
         from stage_station import verify_build
@@ -160,7 +171,8 @@ def main(argv=None):
         return surface_orchard.main(checks[args.action or "doctor"])
     local = update.ROOT/"build"/"releases"/release.NAME
     package = args.archive or (local if local.exists() else Path.home()/"Downloads"/release.NAME)
-    install_camera(package, args.action == "install-camera")
+    preflight = args.action == "install-camera" and args.check
+    install_camera(package, args.action == "install-camera" and not preflight, preflight=preflight)
     return 0
 
 

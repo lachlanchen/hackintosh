@@ -38,6 +38,32 @@ class CameraUpdateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 update.upgrade_from(build)
 
+    def test_preflight_checks_backup_without_creating_one(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            folder = root/"private"
+            app = root/update.VIEWER.name
+            app.mkdir()
+            with patch.object(update, "ROOT", root), patch.object(update, "VIEWER", app):
+                self.assertEqual(update.backup_root(create=False),folder)
+                self.assertFalse(folder.exists())
+                folder.symlink_to(root/"gone")
+                for create in (False,True):
+                    with self.assertRaisesRegex(ValueError,"symlink"):
+                        update.backup_root(create=create)
+                folder.unlink()
+                folder.mkdir()
+                folder.chmod(0o755)
+                with self.assertRaisesRegex(ValueError, "private backup"):
+                    update.backup_root(create=False)
+                folder.chmod(0o700)
+                self.assertEqual(update.backup_root(create=False),folder)
+                with patch.object(update.os,"access",return_value=False):
+                    with self.assertRaisesRegex(ValueError,"private backup"):
+                        update.backup_root(create=False)
+                    with self.assertRaisesRegex(ValueError,"Applications"):
+                        update.check_destination()
+
     def test_busy_refused(self):
         for code,clients in ((0,[]), (1,[{}]), (2,[])):
             with patch.object(update.subprocess,"run") as probe, patch.object(update,"registry",return_value=clients):

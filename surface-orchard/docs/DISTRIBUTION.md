@@ -17,7 +17,8 @@ use the app alone. Never enable the [retired network trial](NATIVE-WIFI.md#start
 1. From the `surface-orchard` project directory, put the release ZIP in
    `~/Downloads/OrchardCamera-9.zip`. The source checkout does not include
    an Apple-signed app. A maintainer may supply the archive separately.
-2. Quit Orchard Camera and stop clients of the two cameras.
+2. Quit Orchard Camera and stop clients of the two cameras. Optionally
+   run `./orchard install-camera --check` for a preflight without installing.
 3. Run `./orchard install-camera`. For another location, append the path
    to the ZIP. Use `./orchard verify-camera` instead for verification only.
    A local `build/releases/OrchardCamera-9.zip` takes precedence over Downloads.
@@ -35,6 +36,17 @@ The installer compares this before extraction, rejects unexpected members,
 checks both Apple signatures, the extension identity and entitlements,
 the stapled ticket and system policy. A different signed build or even
 a repacked ZIP will not match. Do not disable security to make a check pass.
+
+The three commands accept the same optional ZIP path. `verify-camera`
+checks only the archive and macOS policy. `install-camera --check` also
+requires the qualified idle sensor driver. For a new installation or
+upgrade it checks the destination and running clients. For an upgrade
+it verifies the old app and active extension, then checks the private
+backup location without creating it. The checks use temporary extraction
+only. They do not copy to Applications, quit apps or activate an extension.
+An already matching app is a no-op, not proof of activation. An actual
+installation repeats the checks and verifies the staged copy; filesystem
+permissions, available storage and active clients can change after preflight.
 
 ## Recovery
 

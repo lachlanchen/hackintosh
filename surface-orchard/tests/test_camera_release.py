@@ -40,9 +40,58 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(check.call_args.args[2], "8")
             with self.assertRaisesRegex(ValueError, "verification-only"):
                 setup.install_camera(Path(release.NAME), True)
+            with self.assertRaisesRegex(ValueError, "verification-only"):
+                setup.install_camera(Path(release.NAME), False, preflight=True)
             check.assert_called_once()
             first.assert_not_called()
             install.assert_not_called()
+
+    def test_preflight_never_selects_apply(self):
+        with patch.object(setup, "install_camera") as install:
+            for args in (["--check", "candidate.zip"], ["candidate.zip", "--check"]):
+                self.assertEqual(setup.main(["install-camera", *args]), 0)
+                install.assert_called_with(Path("candidate.zip"), False, preflight=True)
+            setup.main(["verify-camera", "candidate.zip"])
+            install.assert_called_with(Path("candidate.zip"), False, preflight=False)
+            setup.main(["install-camera", "candidate.zip"])
+            install.assert_called_with(Path("candidate.zip"), True, preflight=False)
+        with self.assertRaisesRegex(ValueError, "cannot install"):
+            setup.install_camera(Path("candidate.zip"), True, preflight=True)
+
+    def test_preflight_first_install_and_upgrade_leave_no_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            viewer = root/setup.update.VIEWER.name
+            package = root/"candidate.zip"
+            with patch.object(setup.os,"getuid",return_value=501), \
+                 patch.object(setup.platform,"system",return_value="Darwin"), \
+                 patch.object(setup.platform,"machine",return_value="x86_64"), \
+                 patch.object(setup, "read_package", return_value=(self.data, None)), \
+                 patch.object(setup, "SHA256", self.pin), patch.object(setup, "report"), \
+                 patch.object(setup, "require_camera") as driver, \
+                 patch.object(setup.update, "ROOT", root), patch.object(setup.update, "VIEWER", viewer), \
+                 patch.object(setup.update, "verify"), patch.object(setup.update, "check") as signed, \
+                 patch.object(setup.update, "verify_stream_release") as active, \
+                 patch.object(setup.update, "release_build", return_value="8") as version, \
+                 patch.object(setup.update.subprocess, "check_output", return_value="24G720"), \
+                 patch.object(setup.update, "idle") as idle, patch.object(setup.update, "exchange") as write:
+                setup.install_camera(package, False, preflight=True)
+                driver.assert_called_once()
+                idle.assert_called_once()
+                active.assert_not_called()
+                self.assertFalse(list(root.iterdir()))
+                viewer.mkdir()
+                setup.install_camera(package, False, preflight=True)
+                active.assert_called_once_with(("8",))
+                self.assertEqual(idle.call_count,2)
+                idle.side_effect = ValueError("busy")
+                with self.assertRaisesRegex(ValueError, "busy"):
+                    setup.install_camera(package, False, preflight=True)
+                version.return_value = release.BUILD
+                setup.install_camera(package, False, preflight=True)
+                self.assertEqual(signed.call_args.args[0],viewer)
+                self.assertEqual(list(root.iterdir()),[viewer])
+                write.assert_not_called()
 
     def test_archive_restores_only_the_app(self):
         self.assertEqual(self.data, release.archive(dict(reversed(list(self.files.items())))))
