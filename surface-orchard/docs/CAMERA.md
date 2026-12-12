@@ -1361,3 +1361,31 @@ For comparison the rear OV8865 uses [automatic sizing, binning and subsampling](
 for its 800 x 600 output. The output width alone does not imply a centered
 800-column sensor crop. Check the real framing, orientation and colour with
 the attended rear preview; a test pattern cannot validate optics.
+
+### Lower CPU cost for the next camera extension
+
+The [user-space ISP](../camera/core/oc_isp.c) now unpacks the first 24
+sites in each 25-site IPU3 block in groups of four. The last site never
+consumes the six padding bits. On Intel/Clang, the interior of each Bayer
+row uses four-wide floating-point operations. The same reflected scalar
+edges, white balance, black level, matrix, gamma and output geometry remain.
+This does not change the kext, sensor controls, orientation or camera ABI.
+The installed signed extension 5 still has the original conversion.
+
+Run `bash scripts/build_camera.sh test` and then
+`build/camera/test-isp-rows --time` (adjust for `ORCHARD_CAMERA_OUT`).
+The [fixture](../tests/camera_isp_rows.c) checks a separate bit reader
+at every width 1 through 2,592, then compares scalar and batched processing
+on four Bayer layouts, tiny crops, offset buffers, padded rows and both
+video sizes. Both timed paths in the fixture use the new unpacker. Results
+matched byte for byte at -O2, -Os and under ASan/UBSan. The monochrome
+receiver, CMIO and viewer simulations also passed.
+
+A separate -O2 comparison linked the earlier unpacker **and** earlier
+interpolation under renamed symbols. In three runs of 32 alternating pairs
+on this SB2, median process CPU time per synthetic front frame went from
+10.22 to 2.77 ms and rear from 15.87 to 4.22 ms. All output bytes matched.
+This measurement excludes camera access, rotation, scheduling and display.
+It establishes neither live FPS nor an effect on the already installed app.
+Use a separately signed and tested extension update, not a binary change
+inside the installed bundle.

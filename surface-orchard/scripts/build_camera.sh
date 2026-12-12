@@ -198,6 +198,8 @@ case $what in
     xcrun clang -std=c11 -Wall -Wextra -Werror -Icamera/include -Icamera/core tests/camera_isp_test.c \
       camera/core/oc_isp.c -o "$out/test-camera-isp"
     "$out/test-camera-isp"
+    xcrun clang -std=c11 -O2 -Wall -Wextra -Werror tests/camera_isp_rows.c -o "$out/test-isp-rows"
+    "$out/test-isp-rows"
     xcrun clang -fobjc-arc -Wall -Wextra -Werror -Icamera/core -Icamera/cmio tests/camera_samples.m \
       camera/cmio/FrontSamples.m camera/core/oc_isp.c -framework Foundation -framework CoreVideo \
       -framework CoreMedia -o "$out/test-front-samples"

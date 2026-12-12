@@ -38,19 +38,23 @@ void oc_isp_defaults(oc_isp_params *p)
 /* 25 pixels of 10 bits in each 32-byte block, little-endian, 6 pad bits. */
 void oc_isp_unpack_line(const uint8_t *src, uint16_t *dst, unsigned width)
 {
-    unsigned x = 0;
-    while (x < width) {
-        uint64_t w[5];
-        memcpy(w, src, 32);
-        w[4] = 0;
-        for (unsigned i = 0; i < 25 && x < width; i++, x++) {
-            unsigned bit = i * 10, word = bit >> 6, sh = bit & 63;
-            uint64_t v = w[word] >> sh;
-            if (sh > 54)
-                v |= w[word + 1] << (64 - sh);
-            dst[x] = (uint16_t)(v & 0x3ff);
+    for (; width >= 25; width -= 25, src += 32, dst += 25) {
+        // Six byte-aligned groups of four sites, then one site and six pad bits.
+        for (unsigned i = 0; i < 6; ++i) {
+            const uint8_t *s = src + 5*i;
+            uint32_t word;
+            memcpy(&word,s,sizeof(word));
+            dst[4*i]   = word & 1023;
+            dst[4*i+1] = (word >> 10) & 1023;
+            dst[4*i+2] = (word >> 20) & 1023;
+            dst[4*i+3] = (word >> 30) | (s[4] << 2);
         }
-        src += 32;
+        dst[24] = src[30] | ((src[31] & 3) << 8);
+    }
+    for (unsigned i = 0; i < width; ++i) {
+        const unsigned bit = 10*i, offset = bit/8;
+        const unsigned pair = src[offset] | (src[offset+1] << 8);
+        dst[i] = (pair >> (bit%8)) & 1023;
     }
 }
 
@@ -187,9 +191,65 @@ bool oc_isp_quad_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, 
     return true;
 }
 
-bool oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
-                          unsigned x0, unsigned y0, unsigned cw, unsigned ch, uint8_t *out, size_t stride)
+#if defined(__clang__) && defined(__SSE2__)
+typedef float sites4 __attribute__((ext_vector_type(4)));
+typedef int index4 __attribute__((ext_vector_type(4)));
+
+static inline sites4 load_sites(const uint16_t *line)
 {
+    typedef uint16_t raw4 __attribute__((ext_vector_type(4)));
+    raw4 v;
+    memcpy(&v,line,sizeof(v));
+    return __builtin_convertvector(v,sites4);
+}
+
+static inline sites4 interleave(sites4 colour, sites4 green, bool green_first)
+{
+    return green_first ? __builtin_shufflevector(green,colour,0,5,2,7)
+                       : __builtin_shufflevector(colour,green,0,5,2,7);
+}
+
+static inline index4 gamma_indices(sites4 linear)
+{
+    index4 raw=__builtin_convertvector(linear*4095.0f,index4);
+    return __builtin_elementwise_min(__builtin_elementwise_max(raw,(index4)0),(index4)4095);
+}
+
+// Four interior sites alternate between green and the same row colour.
+// Keep the scalar sequence of operations, including truncation before gamma.
+static inline void four_pixels(const uint16_t *u, const uint16_t *c, const uint16_t *d,
+                               int idx, int ri, int bi, float inv, const oc_isp_params *p, uint8_t *o)
+{
+    const bool green_first=idx!=ri && idx!=bi;
+    const bool red_row=(idx>>1)==(ri>>1);
+    const sites4 mid=load_sites(c);
+    const sites4 horizontal=(load_sites(c-1)+load_sites(c+1))*0.5f;
+    const sites4 vertical=(load_sites(u)+load_sites(d))*0.5f;
+    const sites4 cross=(horizontal+vertical)*0.5f;
+    const sites4 diag=(load_sites(u-1)+load_sites(u+1)+load_sites(d-1)+load_sites(d+1))*0.25f;
+    const sites4 row=interleave(mid,horizontal,green_first);
+    const sites4 other=interleave(diag,vertical,green_first);
+    sites4 r=(((red_row ? row : other)-p->black)*inv)*(p->wb_r*p->digital_gain);
+    sites4 g=((interleave(cross,mid,green_first)-p->black)*inv)*(p->wb_g*p->digital_gain);
+    sites4 b=(((red_row ? other : row)-p->black)*inv)*(p->wb_b*p->digital_gain);
+    const float *m=p->ccm;
+    index4 ir=gamma_indices(m[0]*r+m[1]*g+m[2]*b);
+    index4 ig=gamma_indices(m[3]*r+m[4]*g+m[5]*b);
+    index4 ib=gamma_indices(m[6]*r+m[7]*g+m[8]*b);
+    for (unsigned i=0;i<4;++i) {
+        o[4*i]=g_gamma[ib[i]];
+        o[4*i+1]=g_gamma[ig[i]];
+        o[4*i+2]=g_gamma[ir[i]];
+        o[4*i+3]=255;
+    }
+}
+#endif
+
+static bool bilinear(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
+                     unsigned x0, unsigned y0, unsigned cw, unsigned ch, uint8_t *out, size_t stride,
+                     bool batch)
+{
+    (void)batch;
     int ri, bi;
     if (!raw || !out || !p || w<2 || h<2 || w>2592 || h>1944 ||
         bpl<(w+24)/25*32 || !cw || !ch || x0>=w || y0>=h ||
@@ -207,9 +267,17 @@ bool oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned
         oc_isp_unpack_line(raw + (size_t)(y+1<h ? y+1 : h-2) * bpl, ln[2], w);
         const uint16_t *u = ln[0], *c = ln[1], *d = ln[2];
         uint8_t *o = out + (size_t)yy * stride;
-        for (unsigned xx = 0; xx < cw; xx++, o += 4) {
+        for (unsigned xx = 0; xx < cw;) {
             unsigned x = x0 + xx;
             int idx = (int)((y & 1) * 2 + (x & 1));
+#if defined(__clang__) && defined(__SSE2__)
+            if (batch && x && x+4<w && xx+4<=cw) {
+                four_pixels(u+x,c+x,d+x,idx,ri,bi,inv,p,o);
+                xx+=4;
+                o+=16;
+                continue;
+            }
+#endif
             float R, G, B;
             unsigned l=x ? x-1 : 1, r=x+1<w ? x+1 : w-2;
             float cross = (u[x] + d[x] + c[l] + c[r]) * 0.25f;
@@ -227,6 +295,8 @@ bool oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned
                 B = red_row ? vert : horiz;
             }
             emit(p, (R - blk) * inv, (G - blk) * inv, (B - blk) * inv, o);
+            ++xx;
+            o+=4;
         }
         uint16_t *t = ln[0];
         ln[0] = ln[1];
@@ -235,4 +305,10 @@ bool oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned
     }
     free(lines);
     return true;
+}
+
+bool oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
+                          unsigned x0, unsigned y0, unsigned cw, unsigned ch, uint8_t *out, size_t stride)
+{
+    return bilinear(raw,bpl,w,h,p,x0,y0,cw,ch,out,stride,true);
 }
