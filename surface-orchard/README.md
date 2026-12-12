@@ -12,6 +12,30 @@ Target: this Surface Book 2 running macOS 15.7.7 (24G720).
 Start with the [hardware results, setup and rollback guide](docs/FIELD-GUIDE.md).
 For the current full trial, see the [hardware acceptance record](docs/ACCEPTANCE.md).
 
+## Surface Book 2 camera fix
+
+**Front camera LED flashes but the picture is black?** On the tested OV5693,
+waiting for the fourth complete sensor frame after each power-up produced
+a visible scene. The owner confirmed it in Orchard Camera. The first verified
+release is a **slow preview** (320 x 240, one sample every two seconds).
+It is not a real-time webcam. Rear OV8865 identification passed, not video.
+
+From the Surface Orchard directory on Intel macOS, with Python 3.10+:
+
+```sh
+python3 tools/surface_orchard.py            # read-only: camera, radio, touch, GPU and AWDL
+python3 tools/surface_orchard.py --test     # Xcode host fixtures, no hardware capture
+python3 tools/surface_orchard.py --preview  # open the verified installed app idle
+```
+
+**Already have the original Orchard camera driver?** See the
+[guarded normal-boot repair and rollback](docs/CAMERA.md#normal-front-repair).
+The repair is for the recorded installation, not an EFI installer. New machines
+need their own verified recovery media, wiring, signed camera extension and
+trial. Do not substitute someone else's boot files or disable camera privacy.
+The [video trial](docs/CAMERA.md#video-trial) preserves the standard view
+and adds an optional wider field. No complete EFI or OEM driver is distributed.
+
 ## Objective
 
 Make the built-in Marvell Wi-Fi, Bluetooth, and NVIDIA GPU usable inside macOS,
@@ -59,9 +83,9 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Bluetooth | Owner observed automatic AirPods reconnect; macOS reported the Bluetooth audio output selected | Repeated cold-boot and sleep/wake cycles |
 | Battery | One pack published on macOS; separate charge and full/design readings | Base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
-| AirDrop | Requires BLE discovery and Apple's peer-to-peer Wi-Fi | Native peer discovery and a two-way file transfer |
+| AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed | Native peer transfer and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
-| [Internal cameras](docs/CAMERA.md) | Front sensor delivered a complete 640 x 480 hardware test frame. The scene driver builds; the viewer and Core Media I/O extension build together. | Signed activation, physical scene capture and preview, rear and IR capture |
+| [Internal cameras](docs/CAMERA.md) | Signed extension active; front scene visible on USB; front-only warmup driver installed and read back for normal boot; rear ID 0x008865 | Normal restart verification, smooth video, wide-mode hardware test, rear and IR video |
 | NVIDIA/CUDA | The combined trial read GP106 silicon ID and restored PCI memory decode. Normal boot retains the GPU-off configuration. | GPU command completion, NVIDIA kernel execution and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA

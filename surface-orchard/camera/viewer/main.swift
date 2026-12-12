@@ -8,7 +8,16 @@ func devices() -> [AVCaptureDevice] {
         .continuityCamera, .deskViewCamera], mediaType: .video, position: .unspecified).devices
 }
 
-func sensors() -> [String] {
+struct SurfaceSensor {
+    let id, name, label: String
+    static let all = [
+        SurfaceSensor(id: "INT33BE", name: "Surface Front Camera", label: "Front RGB · OV5693"),
+        SurfaceSensor(id: "INT347A", name: "Surface Rear Camera", label: "Rear RGB · OV8865"),
+        SurfaceSensor(id: "INT347E", name: "Surface Infrared Camera", label: "Infrared · OV7251")
+    ]
+}
+
+func detectedSensors() -> [SurfaceSensor] {
     var it: io_iterator_t = 0
     guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("VoodooI2CDeviceNub"), &it) == 0 else { return [] }
     defer { IOObjectRelease(it) }
@@ -19,10 +28,10 @@ func sensors() -> [String] {
             .takeRetainedValue() as? Data else { continue }
         for id in data.split(separator: 0) { found.insert(String(decoding: id, as: UTF8.self)) }
     }
-    return [("INT33BE", "Front RGB · OV5693"), ("INT347A", "Rear RGB · OV8865"),
-            ("INT347E", "Infrared · OV7251")].compactMap { found.contains($0.0) ? $0.1 : nil }
+    return SurfaceSensor.all.filter { found.contains($0.id) }
 }
 
+func sensors() -> [String] { detectedSensors().map { $0.label } }
 func testBarStrip() -> Data? {
     let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("OrchardFrontFrame"))
     guard s != 0 else { return nil }
@@ -41,6 +50,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     let stripView = NSImageView()
     let frontView = NSImageView()
     private var frameCount = 0
+    private var rateStart: TimeInterval = 0
+    private var rateFrame = 0
     let session = AVCaptureSession(), queue = DispatchQueue(label: "art.lazying.camera.preview")
     lazy var preview = AVCaptureVideoPreviewLayer(session: session)
     var inputs: [AVCaptureDevice] = []
@@ -85,6 +96,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         item.submenu = appMenu; menu.addItem(item); NSApp.mainMenu = menu
         window.title = "Orchard Camera"; window.minSize = NSSize(width: 510,height: 360); window.delegate = self
         picker.target = self; picker.action = #selector(selectCamera)
+        picker.menu?.autoenablesItems = false
         start.target = self; start.action = #selector(toggle); start.bezelStyle = .rounded
         let refresh = NSButton(image: NSImage(systemSymbolName: "arrow.clockwise",accessibilityDescription: "Refresh cameras")!,
                                target: self, action: #selector(refreshDevices))
@@ -141,7 +153,17 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         else { picker.isEnabled = true }
         selected = picker.selectedItem?.representedObject as? String
         if selected != old || !requested { stop() }
-        let hardware = sensors()
+        let detected = detectedSensors()
+        let unavailable = detected.filter { sensor in !inputs.contains { $0.localizedName == sensor.name } }
+        if !unavailable.isEmpty {
+            picker.menu?.addItem(.separator())
+            for sensor in unavailable {
+                let item = NSMenuItem(title: sensor.name + " (no video)", action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                picker.menu?.addItem(item)
+            }
+        }
+        let hardware = detected.map { $0.label }
         footer.stringValue = hardware.isEmpty ? "No Surface sensor detected" : "Surface hardware: " + hardware.joined(separator: "   |   ")
         stripView.image = testBarStrip().map { rgb in
             NSImage(size: NSSize(width: 48,height: 1), flipped: false) { _ in
@@ -213,7 +235,16 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                                 let count = self.frameCount
                                 self.frontView.image = NSImage(cgImage: frame.image, size: .zero)
                                 self.message.stringValue = frame.maximum == 0 ? "Black frame received" : ""
-                                self.window.title = "Orchard Camera (\(count))"
+                                let now = ProcessInfo.processInfo.systemUptime
+                                let size = "\(frame.image.width) x \(frame.image.height)"
+                                if count == 1 {
+                                    self.rateStart = now; self.rateFrame = count
+                                    self.window.title = "Orchard Camera (\(size))"
+                                } else if now - self.rateStart >= 1.5 {
+                                    let fps = Double(count - self.rateFrame) / (now - self.rateStart)
+                                    self.window.title = "Orchard Camera (\(size), " + String(format: "%.1f fps)", fps)
+                                    self.rateStart = now; self.rateFrame = count
+                                }
                                 self.frontView.toolTip = "Frame \(count): brightness \(frame.average), range \(frame.minimum)...\(frame.maximum)"
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
                                     guard let self, self.generation == ticket, self.frameCount == count else { return }

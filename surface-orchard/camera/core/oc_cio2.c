@@ -402,6 +402,47 @@ int oc_cio2_wait_burst(oc_cio2 *c, oc_cio2_frame *f, unsigned timeout_ms)
     return 0;
 }
 
+#ifdef ORCHARD_VIDEO_BURST
+// One-shot ring: once a slot is returned it stays CPU-owned. Never count
+// an in-progress descriptor twice, even when the poll spans multiple frames.
+static int inspect_video(oc_cio2 *c, oc_cio2_frame out[OCFrontCount], unsigned *used, uint64_t now)
+{
+    if (c->nbuf!=OC_CIO2_MAX_BUFS || *used>OCFrontCount || !now) return -1;
+    unsigned skip=ORCHARD_SCENE_WARMUP;
+    for (unsigned i=0;i<c->nbuf;++i) {
+        volatile fbpt_entry *e=slot_entries(c,i);
+        uint32_t ctrl=e[0].first.ctrl;
+        if (ctrl & FBPT_CTRL_VALID) continue;
+        atomic_thread_fence(memory_order_acquire);
+        uint32_t bytes=e[1].second.num_of_bytes;
+        if (bytes>c->frame_bytes) return -1;
+        if (bytes!=c->frame_bytes) continue;
+        if (skip) { --skip; continue; }
+        if (*used==OCFrontCount || (*used && i<=out[*used-1].slot)) continue;
+        // A timestamp belongs to one observation only. Wait for a fresh
+        // observation if the scheduler missed several completions.
+        if (*used && now<=out[*used-1].t_us) continue;
+        out[(*used)++]=(oc_cio2_frame){.slot=i,.buf=i,.ctrl=ctrl,.bytes=bytes,
+            .frame_num=e[0].first.frame_num,.t_us=now,.data=c->buf[i].va};
+    }
+    return *used==OCFrontCount;
+}
+
+int oc_cio2_wait_video(oc_cio2 *c, oc_cio2_frame out[OCFrontCount], unsigned timeout_ms)
+{
+    unsigned used=0;
+    uint64_t deadline=oc_now_us()+(uint64_t)timeout_ms*1000;
+    do {
+        int rc=inspect_video(c,out,&used,oc_now_us());
+        if (rc) return rc;
+        uint32_t status=rd(c,CDMAC0(DMA_CHAN));
+        if (status==UINT32_MAX || !(status & CDMAC0_DMA_EN)) return -1;
+        oc_sleep_us(1000);
+    } while (oc_now_us()<deadline);
+    return 0;
+}
+#endif
+
 int oc_cio2_wait_frame(oc_cio2 *c, oc_cio2_frame *f, unsigned timeout_ms)
 {
     uint64_t deadline = oc_now_us() + (uint64_t)timeout_ms * 1000;

@@ -66,6 +66,26 @@ int main(void)
 #endif
     e[1].second.num_of_bytes=(uint32_t)c.frame_bytes+1;
     assert(inspect_burst(&c,&f)==-1);
+#ifdef ORCHARD_VIDEO_BURST
+    oc_cio2_frame group[OCFrontCount]={0};
+    unsigned used=0;
+    c.nbuf=OC_CIO2_MAX_BUFS;
+    for (unsigned i=0;i<c.nbuf;++i) {
+        fbpt_entry *s=slot_entries(&c,i);
+        s[0].first.ctrl=i<5 ? 0 : FBPT_CTRL_VALID;
+        s[1].second.num_of_bytes=i==1 ? 0 : (uint32_t)c.frame_bytes;
+    }
+    for (unsigned i=1;i<=20;++i) assert(inspect_video(&c,group,&used,i)==0);
+    assert(used==1 && group[0].slot==4);
+    for (unsigned i=5;i<c.nbuf;++i) slot_entries(&c,i)[0].first.ctrl=0;
+    assert(inspect_video(&c,group,&used,21)==0 && used==2);
+    assert(inspect_video(&c,group,&used,21)==0 && used==2);
+    assert(inspect_video(&c,group,&used,22)==0 && used==3);
+    assert(inspect_video(&c,group,&used,23)==1 && used==4);
+    for (unsigned i=0;i<4;++i) assert(group[i].slot==i+4 && group[i].bytes==c.frame_bytes);
+    slot_entries(&c,6)[1].second.num_of_bytes++;
+    assert(inspect_video(&c,group,&used,24)==-1);
+#endif
     uint8_t raw[128*24]={0}, strip[OC_BAR_COLUMNS*3];
     assert(!oc_bar_strip(raw,sizeof(raw),96,24,128,strip));
     for (unsigned y=0;y<24;y++) for (unsigned x=48;x<96;x++) {

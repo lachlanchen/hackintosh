@@ -10,7 +10,7 @@ struct SurfaceFrame {
 
     init?(_ pixel: CVPixelBuffer) {
         let w = CVPixelBufferGetWidth(pixel), h = CVPixelBufferGetHeight(pixel)
-        guard w == 320, h == 240,
+        guard (w == 320 && h == 240) || (w == 640 && h == 480),
               CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_32BGRA,
               CVPixelBufferLockBaseAddress(pixel, .readOnly) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }

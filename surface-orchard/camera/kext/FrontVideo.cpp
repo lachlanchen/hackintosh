@@ -44,6 +44,21 @@ struct Scene {
     OCFrontPacket &packet;
     uint64_t seq;
     bool good=false;
+#ifdef ORCHARD_VIDEO_BURST
+    bool wide=false;
+    OCFrontBurst *burst=nullptr;
+    const char *collectBatch(const oc_cio2_frame *frames,const oc_cio2 &ring,unsigned w,unsigned h) {
+        for (unsigned i=0;i<OCFrontCount;++i) {
+            if (i && (frames[i].slot<=frames[i-1].slot || frames[i].t_us<=frames[i-1].t_us))
+                return "invalid burst order";
+            Scene part{burst->frames[i],seq+i};
+            const char *state=part.collect(frames[i],ring,w,h);
+            if (!part.good || !frontHasPayload(part.packet)) return state;
+        }
+        good=true;
+        return "complete burst";
+    }
+#endif
     const char *collect(const oc_cio2_frame &f,const oc_cio2 &ring,unsigned w,unsigned h) {
         if (f.buf>=ring.nbuf || f.data!=ring.buf[f.buf].va) return "invalid completed buffer";
         auto dma=static_cast<IODMACommand *>(ring.buf[f.buf].command);
@@ -65,6 +80,9 @@ class OrchardFrontVideo : public IOService {
 #ifdef ORCHARD_REAR_ID
     bool rearBlocked=false;
 #endif
+#ifdef ORCHARD_VIDEO_BURST
+    bool wide=false;
+#endif
 public:
     bool start(IOService *provider) override {
         auto pci=OSDynamicCast(IOPCIDevice,provider);
@@ -75,6 +93,9 @@ public:
             pci->configRead32(0)!=0x9d328086 || !IOService::start(pci)) return false;
         lock=IOLockAlloc();
         if (!lock || !setProperty("FrontSceneABI",OC_FRONT_VERSION,32)) return false;
+#ifdef ORCHARD_VIDEO_BURST
+        if (!setProperty("FrontBurstCount",OCFrontCount,32) || !setProperty("FrontField","standard")) return false;
+#endif
 #ifdef ORCHARD_REAR_ID
         if (!setProperty("RearIDStatus","idle")) return false;
 #endif
@@ -85,15 +106,24 @@ public:
         registerService();
         return true;
     }
+#ifdef ORCHARD_VIDEO_BURST
+    IOReturn readScene(IOUserClient *client,OCFrontPacket &packet,OCFrontBurst *burst) {
+        const unsigned count=burst ? OCFrontCount : 1;
+#else
     IOReturn readScene(IOUserClient *client,OCFrontPacket &packet) {
+        constexpr unsigned count=1;
+#endif
         IOReturn rc=kIOReturnNotReady;
         if (!IOLockTryLock(lock)) return kIOReturnBusy;
         auto pci=OSDynamicCast(IOPCIDevice,getProvider());
-        if (!offline && !isInactive() && isOpen(client) && sequence!=UINT64_MAX &&
+        if (!offline && !isInactive() && isOpen(client) && sequence<=UINT64_MAX-count &&
             pci && !pci->isInactive() && pci->open(this)) {
             auto n=front();
             if (n) {
                 Scene out{packet,sequence+1};
+#ifdef ORCHARD_VIDEO_BURST
+                out.burst=burst; out.wide=wide;
+#endif
 #ifdef ORCHARD_SCENE_WARMUP
                 const char *status=captureFront(pci,n,true,offline,out);
                 // Publish only the fixed driver status, never image data or camera parameters.
@@ -101,7 +131,7 @@ public:
 #else
                 captureFront(pci,n,true,offline,out);
 #endif
-                if (out.good && !offline) { ++sequence; rc=kIOReturnSuccess; }
+                if (out.good && !offline) { sequence+=count; rc=kIOReturnSuccess; }
                 n->release();
             }
             pci->close(this);
@@ -114,6 +144,19 @@ public:
         if (kauth_getuid()!=0 || IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)
                 !=kIOReturnSuccess) return kIOReturnNotPrivileged;
         auto d=OSDynamicCast(OSDictionary,request);
+#ifdef ORCHARD_VIDEO_BURST
+        if (d && d->getCount()==1 && d->getObject("FrontWide")) {
+            auto mode=d->getObject("FrontWide");
+            if (mode!=kOSBooleanTrue && mode!=kOSBooleanFalse) return kIOReturnBadArgument;
+            if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+            IOReturn rc=kIOReturnBusy;
+            if (!offline && !isInactive() && !isOpen() &&
+                setProperty("FrontField",mode==kOSBooleanTrue ? "wide" : "standard")) {
+                wide=mode==kOSBooleanTrue; rc=kIOReturnSuccess;
+            }
+            IOLockUnlock(lock); return rc;
+        }
+#endif
         if (!d || d->getCount()!=1 || d->getObject("ReadRearID")!=kOSBooleanTrue) return kIOReturnBadArgument;
         if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
         IOReturn rc=kIOReturnNotReady;
@@ -156,30 +199,42 @@ public:
     IOReturn externalMethod(uint32_t selector,IOExternalMethodArguments *a,
                             IOExternalMethodDispatch *,OSObject *,void *) override {
         if (!signedCamera(owner)) return kIOReturnNotPrivileged;
-        if (!a || selector!=OCFrontReadScene || a->selector!=selector ||
+#ifdef ORCHARD_VIDEO_BURST
+        const bool burst=selector==OCFrontReadBurst;
+        if (selector!=OCFrontReadScene && !burst) return kIOReturnBadArgument;
+        const uint32_t bytes=burst ? sizeof(OCFrontBurst) : sizeof(OCFrontPacket);
+#else
+        if (selector!=OCFrontReadScene) return kIOReturnBadArgument;
+        constexpr size_t bytes=sizeof(OCFrontPacket);
+#endif
+        if (!a || a->selector!=selector ||
             a->asyncWakePort || a->asyncReferenceCount || a->scalarInputCount || a->scalarOutputCount ||
             a->structureInputSize || a->structureInputDescriptor || a->structureOutputSize ||
             a->structureVariableOutputData || !a->structureOutputDescriptor ||
-            a->structureOutputDescriptorSize!=sizeof(OCFrontPacket)) return kIOReturnBadArgument;
+            a->structureOutputDescriptorSize!=bytes) return kIOReturnBadArgument;
         a->structureOutputDescriptorSize=0;
         auto output=a->structureOutputDescriptor;
-        if (output->getLength()!=sizeof(OCFrontPacket) || output->getDirection()!=kIODirectionIn)
+        if (output->getLength()!=bytes || output->getDirection()!=kIODirectionIn)
             return kIOReturnBadArgument;
         auto camera=OSDynamicCast(OrchardFrontVideo,getProvider());
         if (!camera || isInactive()) return kIOReturnNotOpen;
-        auto packet=static_cast<OCFrontPacket *>(IOMallocZero(sizeof(OCFrontPacket)));
+        auto packet=static_cast<OCFrontPacket *>(IOMallocZero(bytes));
         if (!packet) return kIOReturnNoMemory;
         IOReturn rc=output->prepare(kIODirectionIn);
         if (rc==kIOReturnSuccess) {
+#ifdef ORCHARD_VIDEO_BURST
+            rc=camera->readScene(this,*packet,burst ? reinterpret_cast<OCFrontBurst *>(packet) : nullptr);
+#else
             rc=camera->readScene(this,*packet);
+#endif
             if (rc==kIOReturnSuccess && (!signedCamera(owner) || isInactive())) rc=kIOReturnNotPrivileged;
-            if (rc==kIOReturnSuccess && output->writeBytes(0,packet,sizeof(*packet))!=sizeof(*packet))
+            if (rc==kIOReturnSuccess && output->writeBytes(0,packet,bytes)!=bytes)
                 rc=kIOReturnUnderrun;
             IOReturn done=output->complete(kIODirectionIn);
             if (rc==kIOReturnSuccess) rc=done;
-            if (rc==kIOReturnSuccess) a->structureOutputDescriptorSize=sizeof(*packet);
+            if (rc==kIOReturnSuccess) a->structureOutputDescriptorSize=bytes;
         }
-        bzero(packet,sizeof(*packet)); IOFree(packet,sizeof(*packet));
+        bzero(packet,bytes); IOFree(packet,bytes);
         return rc;
     }
     IOReturn clientClose() override { terminate(); return kIOReturnSuccess; }

@@ -11,8 +11,9 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Orchard Camera viewer | installed; three firmware nodes, one AVFoundation source on front-scene (front only) |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
-| Image processing to a usable picture | black output on original front-scene; warmup change not yet tested on hardware |
-| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized build 1 activated; AVFoundation delivers samples, no usable scene verified |
+| Image processing to a usable picture | visible OV5693 scene on warmup USB trial; slow 320 x 240 preview |
+| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | notarized build 1 active; picture confirmed in Orchard, not yet tested in these other apps |
+| Rear OV8865 | physical sensor ID read and shutdown confirmed, no video yet |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 
@@ -613,3 +614,110 @@ The USB updater's `rear-id` action selects the combined build, `install`
 selects front warmup alone, `rollback` selects the original. None targets
 the internal boot disk. The combined build and simulated I2C, power and
 shutdown error paths passed host tests; no sensor was activated by them.
+
+## Normal front repair
+
+**2026-12-12, 24G720.** After the combined trial actually loaded, the
+driver reported `complete scene` and the owner saw a face in Orchard. The
+development viewer received seven AVFoundation samples. Frames 3, 5 and 7
+had luma ranges of 0..254 and mean values of 133, 134 and 133, respectively.
+Stop closed the camera client. No photos were saved. With preview stopped,
+the manual rear probe returned **OV8865 ID 0x008865**, exit zero, including
+the indicator and shutdown checks. It did not enable a rear stream.
+
+The active trial had a rear diagnostic, but the warmup-only binary was
+installed for normal boot. The recorded internal ESP already had the correct
+CIO2 marker and driver entry. After unmounting and remounting read-only, the
+front executable SHA-256 began `43a18567f8ee8ff1` and the config hash was
+unchanged. The independent rescue profile and 1,042 recovery files passed.
+This is **disk readback, not confirmation of the next normal boot**.
+
+For the original qualified installation only:
+
+1. Use the independent USB and confirm a real, nonblack picture. Stop preview.
+   A valid exposure status alone cannot establish a usable image. Keep AC
+   connected, save work and retain the tested recovery stick.
+2. Rebuild the approved front-only executable with the original toolchain,
+   pinned dependencies and installed signed release. The repair never downloads
+   a driver or mounts a partition. Check that the three paths refer to separate
+   volumes: recorded internal ESP, external Kingston FAT and installed Ubuntu.
+   Volume labels can differ only by case. Run the check with the ESP read-only.
+
+```sh
+export ORCHARD_CAMERA_SIGNED_EXTENSION="/Applications/Orchard Camera.app/Contents/Library/SystemExtensions/art.lazying.orchard-camera-viewer.front.systemextension"
+ORCHARD_CAMERA_OUT=build/front-warmup ORCHARD_SCENE_WARMUP=3 ORCHARD_REAR_ID=0 \
+  ORCHARD_VIDEO_BURST=0 bash scripts/build_camera.sh front-video
+python3 tools/surface_orchard.py --check-front "$ESP" "$KINGSTON" "$INSTALLED_UBUNTU"
+```
+
+3. Only after checking identity and recovery, remount the same ESP writable
+   and recheck the paths. The explicit action below replaces just the camera
+   executable. It requires the recorded original private backup, current
+   approved warmup trial, enabled release, matching hashes and recovery files.
+   No general installation on a new machine is supported.
+
+```sh
+python3 tools/surface_orchard.py --repair-front "$ESP" "$KINGSTON" "$INSTALLED_UBUNTU"
+```
+
+4. Remount the ESP read-only and repeat the check, then unmount. On a later
+   normal boot verify preview and Stop. To restore the original executable,
+   use `--rollback-front` with the same three paths on a writable ESP. To
+   bypass camera loading entirely, boot the Kingston via
+   `configfile /normal.cfg`. The independent Ubuntu undo procedure above
+   restores the pre-camera configuration; it is not the same as replacing
+   the executable. The tools never change firmware boot order or reboot.
+
+## Video trial
+
+Build 3 adds an embedded Dock icon, measured frame-rate display, and separates
+selectable cameras from firmware-only sensors. A second ad-hoc viewer in the
+user Applications directory was backed up outside Applications. Keep the
+signed host in `/Applications`; do not add a Finder custom icon to the bundle.
+On a disposable copy that change invalidated strict signature verification.
+
+The new converter reconstructs a 640 x 480 BGRA image from the 640 x 480
+RAW10 Bayer buffer instead of reducing each 2 x 2 cell to a single pixel.
+It reflects boundaries to preserve Bayer phase. This adds output samples,
+not extra sensor field of view. The original driver policy requests one
+sample every two seconds. The new **extension** requests two per second
+with the warmup driver and targets eight per second only with the new
+four-frame driver. These are scheduling targets, not measured throughput.
+
+The USB video trial (`EF9F4FB6-88D6-3B60-B832-8ECC5CA1B730`) is still
+`configfile /front-scene.cfg`. It retains single-image reads and the
+manual rear ID probe. The signed extension alone can request four complete
+frames after three startup frames from eight non-recycled slots. The
+existing timeout, indicator, DMA halt and PCI restoration checks apply
+before copyout. The extension rejects inconsistent batches, prefetches at
+most one group and clears buffered frames on Stop. Bursts are not continuous
+sensor readout; inter-burst gaps and motion cadence need a live test.
+
+The video profile passed USB readback. A reboot alone does **not** upgrade
+the installed extension. The archive is a development artifact until signed
+for distribution, notarized, installed and activated. With the video trial
+loaded and all preview clients stopped:
+
+```sh
+ORCHARD_CAMERA_OUT=build/front-video-trial bash scripts/build_camera.sh tools
+build/front-video-trial/front-field
+sudo build/front-video-trial/front-field wide
+sudo build/front-video-trial/front-field standard
+```
+
+Use one mode at a time, then open Preview. Standard is the verified 640 x 480
+center window. Wide is an experimental centered 1280 x 960 window with
+two-to-one binning and the same transport size. The switch only selects a
+fixed mode; it does not power the camera. It resets on boot. If wide fails,
+stop and select standard. `tools/update_front_scene.py video` stages this
+USB variant, and `rear-id` restores the earlier confirmed combined profile.
+Both require the verified Kingston and installed Ubuntu paths.
+
+### Windows reference
+
+Read-only inspection of this unit's Windows SetupAPI records identified
+MSHW0150 (OV5693), MSHW0151 (OV8865), MSHW0152 (OV7251) and PCI 10de:1c20.
+The three sensor INF packages reported 30.18305.6.5127. These identify the
+matching family of firmware tables, not interchangeable macOS drivers. No
+OEM packages, calibration blobs, personal logs or signing material are part
+of the repository. Do not enable the IR illuminator as part of RGB testing.

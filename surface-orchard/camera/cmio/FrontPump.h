@@ -7,6 +7,7 @@ typedef void (^OCFrameSink)(CMSampleBufferRef sample,CMIOExtensionStreamDisconti
 @interface OrchardFrontPump : NSObject
 - (instancetype)initWithInput:(id<OCFrameInput>)input sink:(OCFrameSink)sink;
 @property(nonatomic,readonly) CMVideoFormatDescriptionRef format;
+@property(nonatomic,readonly) unsigned videoRate;
 - (IOReturn)start;
 - (void)stop;
 - (IOReturn)tick;

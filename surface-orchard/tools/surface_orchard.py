@@ -1,0 +1,76 @@
+"""Surface Orchard diagnostics and guarded front-camera repair. No automatic mount or reboot."""
+import argparse
+from pathlib import Path
+import platform
+import plistlib
+import subprocess
+import sys
+
+from orchard_postboot import report, SCENE_ATTACHED, VIEWER
+
+
+def describe(data, version, awdl):
+    camera = data.get("front_camera_trial") or {}
+    scene = camera.get("scene_build")
+    print("macOS build:", data.get("macos_build","unknown"))
+    print("Front camera:", scene or camera.get("front_scene","no scene transport"))
+    print("Last capture:",camera.get("driver_status","not reported"))
+    print("Rear identity:",camera.get("rear_id","no probe on this boot"))
+    print("Viewer on disk:",version or "not installed")
+    if camera.get("front_scene") != SCENE_ATTACHED:
+        print("No live front camera confirmed. Check docs/CAMERA.md before changing any boot files.")
+    elif scene=="original, first complete frame":
+        print("Original black-frame candidate. Test the warmup USB profile before normal repair.")
+    elif scene=="four-frame video trial":
+        print("Sensor window:",camera.get("front_field","unknown"))
+        if version != "3":
+            print("Trial present. The original extension cannot request frame groups.")
+    elif camera.get("driver_status")=="empty raw payload":
+        print("Zero RAW data. Stop preview; do not promote this trial.")
+    elif scene=="warmup, fourth complete frame":
+        print("Warmup active. Confirm a visible picture in Orchard Camera before promotion.")
+    print("Marvell driver:",data.get("marvell_build","unknown"))
+    print("Bluetooth controller visible:",bool(data.get("marvell_bluetooth_usb")))
+    print("Touch service running:",bool(data.get("touch_agent_running")))
+    print("GTX PCI:",data.get("gtx_pci","unknown"),"(not a CUDA test)")
+    print("AWDL interface:", "present, transfer not tested" if awdl else "absent")
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    actions=p.add_mutually_exclusive_group()
+    actions.add_argument("--test",action="store_true",help="run camera fixtures without loading a driver")
+    actions.add_argument("--preview",action="store_true",help="open the signed viewer idle")
+    for flag in ("check-front","repair-front","rollback-front"):
+        actions.add_argument("--"+flag, type=Path, nargs=3,metavar=("ESP","KINGSTON","INSTALLED_UBUNTU"))
+    args=p.parse_args()
+    if platform.system()!="Darwin" or platform.machine()!="x86_64":
+        p.error("This project targets Intel macOS on Surface Book 2")
+    if args.test:
+        script=Path(__file__).resolve().parents[1]/"scripts/build_camera.sh"
+        return subprocess.run(["/bin/bash",script,"test"]).returncode
+    for paths,action in ((args.check_front,"check"),(args.repair_front,"install"),(args.rollback_front,"rollback")):
+        if paths:
+            from normal_camera_warmup import run
+            run(action,*(item.resolve(strict=True) for item in paths))
+            return 0
+    data=report()
+    info=VIEWER/"Contents/Info.plist"
+    version=plistlib.loads(info.read_bytes()).get("CFBundleVersion") if info.is_file() else None
+    links=subprocess.check_output(["/sbin/ifconfig","-l"],text=True,timeout=10).split()
+    describe(data,version,"awdl0" in links)
+    if args.preview:
+        from normal_front import EXT, verify, verify_release
+        if data["front_camera_trial"].get("front_scene")!=SCENE_ATTACHED:
+            raise ValueError("Front camera driver not attached")
+        verify_release(EXT,verify(EXT))
+        subprocess.run(["/usr/bin/open",VIEWER],check=True)
+    return 0
+
+
+if __name__=="__main__":
+    try:
+        sys.exit(main())
+    except (ValueError,OSError,subprocess.SubprocessError,plistlib.InvalidFileException) as exc:
+        print("Stopped:",exc,file=sys.stderr)
+        sys.exit(1)

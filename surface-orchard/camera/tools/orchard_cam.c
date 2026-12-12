@@ -211,7 +211,12 @@ static int cmd_capture(oc_dev *d, int argc, char **argv)
         free(img);
         unsigned bw = c.width - 4, bh = c.height - 4;
         img = malloc((size_t)bw * bh * 4);
-        oc_isp_bilinear_bgra(last, c.bpl, c.width, c.height, &isp, 2, 2, bw, bh, img, (size_t)bw * 4);
+        if (!oc_isp_bilinear_bgra(last, c.bpl, c.width, c.height, &isp, 2, 2, bw, bh, img, (size_t)bw * 4)) {
+            free(img);
+            fprintf(stderr,"Demosaic failed\n");
+            free(last);
+            goto release;
+        }
         snprintf(path, sizeof(path), "%s-full.ppm", prefix);
         write_ppm(path, img, bw, bh, (size_t)bw * 4);
         free(img);

@@ -34,6 +34,10 @@ build_kext() {
       if [[ ${ORCHARD_SCENE_WARMUP:-0} == 3 ]]; then
         kflags+=(-DORCHARD_SCENE_WARMUP=3)
         if [[ ${ORCHARD_REAR_ID:-0} == 1 ]]; then kflags+=(-DORCHARD_REAR_ID); fi
+        if [[ ${ORCHARD_VIDEO_BURST:-0} == 1 ]]; then
+          [[ ${ORCHARD_REAR_ID:-0} == 1 ]] || { echo "Video trial requires the combined profile" >&2; return 1; }
+          kflags+=(-DORCHARD_VIDEO_BURST)
+        fi
       elif [[ ${ORCHARD_SCENE_WARMUP:-0} != 0 ]]; then
         echo "Unsupported scene warmup" >&2; return 1
       fi
@@ -63,6 +67,8 @@ build_kext() {
 }
 
 build_tools() {
+  xcrun clang -std=c11 -O2 -Wall -Wextra -Werror camera/tools/front_field.c \
+    -framework IOKit -framework CoreFoundation -o "$out/front-field"
   xcrun clang -std=c11 -DORCHARD_REAR_ID -O2 -Wall -Wextra -Werror camera/tools/front_id.c \
     -framework IOKit -framework CoreFoundation -o "$out/rear-id"
   xcrun clang -std=c11 -DORCHARD_FIXED_FRAME -O2 -Wall -Wextra -Werror camera/tools/front_id.c \
@@ -105,6 +111,13 @@ case $what in
     xcrun clang -std=c11 -Wall -Wextra -Werror -DORCHARD_SCENE_WARMUP=3 -Icamera/include -Icamera/core \
       tests/camera_ring.c camera/core/oc_hw.c -framework IOKit -framework CoreFoundation -o "$out/test-settled-ring"
     "$out/test-settled-ring"
+    xcrun clang -std=c11 -Wall -Wextra -Werror -DORCHARD_SCENE_WARMUP=3 -DORCHARD_VIDEO_BURST \
+      -Icamera/include -Icamera/core tests/camera_ring.c camera/core/oc_hw.c -framework IOKit \
+      -framework CoreFoundation -o "$out/test-video-ring"
+    "$out/test-video-ring"
+    xcrun clang -std=c11 -Wall -Wextra -Werror -Icamera/include -Icamera/core tests/camera_isp_test.c \
+      camera/core/oc_isp.c -o "$out/test-camera-isp"
+    "$out/test-camera-isp"
     xcrun clang -fobjc-arc -Wall -Wextra -Werror -Icamera/core -Icamera/cmio tests/camera_samples.m \
       camera/cmio/FrontSamples.m camera/core/oc_isp.c -framework Foundation -framework CoreVideo \
       -framework CoreMedia -o "$out/test-front-samples"
@@ -123,6 +136,8 @@ case $what in
     xcrun swiftc -O -swift-version 5 -target x86_64-apple-macos15.0 -sdk "$sdk" \
       camera/viewer/{main,FirstVideoFrame}.swift -o "$b/MacOS/OrchardCameraViewer"
     cp camera/viewer/Info.plist "$b/"
+    mkdir -p "$b/Resources"
+    cp camera/viewer/OrchardCamera.icns "$b/Resources/"
     # The standalone viewer must not claim the installed extension host's identity.
     plutil -replace CFBundleIdentifier -string art.lazying.orchard-camera-preview "$b/Info.plist"
     codesign -s - -f "${b%/Contents}"

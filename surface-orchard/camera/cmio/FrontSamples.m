@@ -37,7 +37,8 @@
         bool ok=base && stride>=OCVideoWidth*4 && CVPixelBufferGetDataSize(pixel)>=stride*OCVideoHeight;
         if (ok) {
             memset(base,0,stride*OCVideoHeight);
-            ok=oc_isp_quad_bgra(frame,OCFrontStride,OCFrontWidth,OCFrontHeight,&_isp,base,stride);
+            ok=oc_isp_bilinear_bgra(frame,OCFrontStride,OCFrontWidth,OCFrontHeight,&_isp,
+                                    0,0,OCVideoWidth,OCVideoHeight,base,stride);
         }
         if (CVPixelBufferUnlockBaseAddress(pixel,0)!=kCVReturnSuccess) ok=false;
         if (ok) {

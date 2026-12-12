@@ -119,6 +119,10 @@ class NormalFrontTests(unittest.TestCase):
         self.assertIn("unknown",observer.scene_build([trial],rear)["scene_build"])
         trial["IORegistryEntryChildren"][0]["RearIDStatus"]="idle"
         self.assertEqual(observer.scene_build([trial],rear)["rear_id"],"idle")
+        video = prefix+"EF9F4FB6-88D6-3B60-B832-8ECC5CA1B730"
+        self.assertIn("unknown",observer.scene_build([trial],video)["scene_build"])
+        trial["IORegistryEntryChildren"][0].update(FrontBurstCount=4, FrontField="standard")
+        self.assertEqual(observer.scene_build([trial],video)["front_field"],"standard")
         self.assertIn("unknown",observer.scene_build([trial],warm)["scene_build"])
         for line in (original,warm+"\n"+original,""):
             self.assertIn("unknown",observer.scene_build([trial],line)["scene_build"])

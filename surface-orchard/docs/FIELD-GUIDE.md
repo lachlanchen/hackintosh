@@ -7,6 +7,28 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
+**2026-12-12, camera boot:** [Orchard Camera](CAMERA.md#normal-front-repair)
+delivered a real front picture after sensor warmup. The owner also confirmed
+Wi-Fi, Bluetooth and touch input. No radio, touch, GPU, Windows or display
+configuration was changed by the front executable update. A normal boot
+still needs a preview check. The physical rear sensor returned its ID;
+neither rear nor IR delivered video.
+
+The Windows device installation history included PCI 10de:1c20. On this
+macOS camera boot the device was absent under the base bridge, so the CUDA
+probe did not submit GPU commands. The Marvell service appeared as Ethernet
+and no AWDL interface was present. No AirDrop or Universal Clipboard transfer
+was verified. Check [Apple's Universal Clipboard requirements](https://support.apple.com/en-gb/102430)
+separately from Bluetooth audio or a working Internet connection.
+
+Short stalls remain undiagnosed. The machine reported no thermal or performance
+warning at the sample time. Resource reports showed repeated high CPU use by
+the macOS file provider, including 90 CPU seconds in a 105-second interval.
+This does not identify the cause of an individual stall. No sync database,
+file-provider setting or kernel extension was removed or disabled. Compare
+resource usage during the next stall with the same workload when responsive.
+Keep diagnostic reports local.
+
 | Step | Observation | What it does not prove |
 | --- | --- | --- |
 | Independent recovery | Owner booted Ubuntu live and saw PASS; the checker verified backup files and internal boot files | A full macOS system-volume restore |

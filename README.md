@@ -22,6 +22,17 @@ targets a **Surface Book 2**, not the OptiPlex described below. Its
 [GTX 1060 investigation](surface-orchard/docs/NVIDIA-RESEARCH.md) distinguish
 hardware observations from work that has only been tested in software.
 
+**[Surface Book 2 camera fix and setup](surface-orchard/README.md#surface-book-2-camera-fix)**
+for a black preview with the front LED on. Start with the read-only check:
+
+```sh
+python3 surface-orchard/tools/surface_orchard.py
+```
+
+Live front images were confirmed on the trial boot. The normal boot fix
+still needs a boot test. The rear sensor responded, but rear and infrared
+video are not available yet.
+
 | Area | Verified state on 2026-08-01 |
 | --- | --- |
 | Recovery OS | Sequoia APFS Recovery; the former Monterey group is removed |

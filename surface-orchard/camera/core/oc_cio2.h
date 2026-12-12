@@ -49,6 +49,10 @@ int oc_cio2_start(oc_cio2 *c);
 int oc_cio2_wait_frame(oc_cio2 *c, oc_cio2_frame *f, unsigned timeout_ms);
 /* One-shot burst: never rearm a descriptor. An empty startup slot cannot block later slots. */
 int oc_cio2_wait_burst(oc_cio2 *c, oc_cio2_frame *f, unsigned timeout_ms);
+#ifdef ORCHARD_VIDEO_BURST
+#include "FrontVideoBurst.h"
+int oc_cio2_wait_video(oc_cio2 *c, oc_cio2_frame out[OCFrontCount], unsigned timeout_ms);
+#endif
 void oc_cio2_requeue(oc_cio2 *c, const oc_cio2_frame *f);
 void oc_cio2_stop(oc_cio2 *c);
 void oc_cio2_release(oc_cio2 *c);

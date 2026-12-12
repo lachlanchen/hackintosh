@@ -39,6 +39,9 @@ import AVFoundation
         precondition(split.minimum == 0 && split.maximum == 255 && split.average == 127)
         precondition(CFDataGetBytePtr(black.image.dataProvider!.data!)[640] == 0)
         precondition(CFDataGetBytePtr(split.image.dataProvider!.data!)[640] == 255)
+        var full: CVPixelBuffer?
+        precondition(CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_32BGRA, nil, &full) == 0)
+        precondition(SurfaceFrame(full!)?.image.width == 640)
         var reported = 0, disabled = 0
         let witness = FirstVideoFrame { reported += 1 }
         let bad = sample()

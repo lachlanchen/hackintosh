@@ -45,6 +45,14 @@ static io_service_t findSource(void) {
     IOObjectRelease(s);
     return YES;
 }
+- (unsigned)videoRate {
+    io_service_t s=findSource();
+    if (!s) return 0;
+    BOOL warmed=[prop(s,@"FrontSceneWarmup") isEqual:@3];
+    BOOL burst=[prop(s,@"FrontBurstCount") isEqual:@(OCFrontCount)];
+    IOObjectRelease(s);
+    return warmed ? (burst ? OCFrontRate : 2) : 0;
+}
 - (IOReturn)open {
     if (_connection) return kIOReturnBusy;
     io_service_t s=findSource();
@@ -66,6 +74,12 @@ static io_service_t findSource(void) {
     if (!packet || !length || *length!=sizeof(*packet)) return kIOReturnBadArgument;
     if (!productionCode(_code)) return kIOReturnNotPrivileged;
     return IOConnectCallStructMethod(_connection,OCFrontReadScene,NULL,0,packet,length);
+}
+- (IOReturn)readBurst:(OCFrontBurst *)burst length:(size_t *)length {
+    if (!_connection) return kIOReturnNotOpen;
+    if (!burst || !length || *length!=sizeof(*burst)) return kIOReturnBadArgument;
+    if (!productionCode(_code)) return kIOReturnNotPrivileged;
+    return IOConnectCallStructMethod(_connection,OCFrontReadBurst,NULL,0,burst,length);
 }
 - (void)close {
     if (_connection) IOServiceClose(_connection);

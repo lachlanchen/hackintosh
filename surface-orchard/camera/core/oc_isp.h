@@ -36,7 +36,7 @@ void oc_isp_stats_raw(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, 
 bool oc_isp_quad_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
                       uint8_t *out, size_t out_stride);
 /* Full-resolution bilinear demosaic of a crop (x0,y0,cw,ch) in sensor pixels, even offsets. */
-void oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
+bool oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
                           unsigned x0, unsigned y0, unsigned cw, unsigned ch, uint8_t *out, size_t out_stride);
 /* Gray-world AWB update (smoothed). */
 void oc_isp_awb(oc_isp_params *p, const oc_isp_stats *s, float smoothing);

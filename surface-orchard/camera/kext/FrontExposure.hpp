@@ -81,6 +81,9 @@ const char *captureFront(IOPCIDevice *pci,Nub *n,bool crop,bool &offline,Output 
     Pads pads; bool pins=false, receiver=false, resumed=false;
     uint32_t idleState=0;
     oc_cio2_frame frame{};
+#ifdef ORCHARD_VIDEO_BURST
+    oc_cio2_frame extra[OCFrontCount]{};
+#endif
     bool complete=false;
     const unsigned w=crop?640:width, h=crop?480:height;
     if (pm&3) { pci->configWrite16(cap+4,pm & ~0x8003u); IOSleep(10); }
@@ -98,7 +101,11 @@ const char *captureFront(IOPCIDevice *pci,Nub *n,bool crop,bool &offline,Output 
         result="camera GPIO not idle"; goto done;
     }
     result="private DMA buffers unavailable";
+#ifdef ORCHARD_VIDEO_BURST
+    if (oc_cio2_setup(ring,&d,1,2,419200000,w,h,out.burst?OC_CIO2_MAX_BUFS:6)) goto done;
+#else
     if (oc_cio2_setup(ring,&d,1,2,419200000,w,h,6)) goto done;
+#endif
     pins=true;
     result="sensor power sequence failed";
     if (!pads.put(Pads::led,true) || !pads.put(Pads::clk,true)) goto done;
@@ -107,6 +114,18 @@ const char *captureFront(IOPCIDevice *pci,Nub *n,bool crop,bool &offline,Output 
     IOSleep(10);
     result="sensor ID, mode or test-pattern readback failed";
     if (!configure(n,Output::pattern)) goto done;
+#ifdef ORCHARD_VIDEO_BURST
+    if (crop && out.wide) {
+        // 1280x960 centred window, 2:1 in both axes, same 640x480 transport.
+        if (!writeReg(n,0x3800,2,672) || !writeReg(n,0x3802,2,498) ||
+            !writeReg(n,0x3804,2,1952) || !writeReg(n,0x3806,2,1458) ||
+            !writeReg(n,0x3808,2,w) || !writeReg(n,0x380a,2,h) ||
+            !expect(n,0x3808,2,w) || !expect(n,0x380a,2,h) ||
+            !expect(n,0x3814,1,0x31) || !expect(n,0x3815,1,0x31) ||
+            !expect(n,0x3820,1,0x43) || !expect(n,0x3821,1,0x1f) ||
+            !expect(n,0x5e00,1,Output::pattern)) goto done;
+    } else
+#endif
     if (crop) {
         // Unbinned centre crop with unchanged pixel clock, line and frame periods.
         if (!writeReg(n,0x3800,2,992) || !writeReg(n,0x3802,2,738) ||
@@ -127,7 +146,11 @@ const char *captureFront(IOPCIDevice *pci,Nub *n,bool crop,bool &offline,Output 
     result="sensor stream enable failed";
     if (!writeReg(n,0x0100,1,1)) goto done;
     {
+#ifdef ORCHARD_VIDEO_BURST
+        int r=out.burst ? oc_cio2_wait_video(ring,extra,600) : oc_cio2_wait_burst(ring,&frame,600);
+#else
         int r=oc_cio2_wait_burst(ring,&frame,600);
+#endif
         result=r==0 ? "no full frame in burst" : "invalid burst or receiver stopped";
         uint32_t led=0;
         complete=r==1 && expect(n,0x5e00,1,Output::pattern) && pads.output(Pads::led,led) && (led&1);
@@ -145,6 +168,10 @@ done:
     else if (d.master) { bool halted=false; oc_stop_cio2(&d,&halted); }
     if (receiver && !d.quarantine) oc_wr(&d,0,0x1500,0);
     if (complete && !offline && !d.master && !d.quarantine) {
+#ifdef ORCHARD_VIDEO_BURST
+        if (out.burst) result=out.collectBatch(extra,*ring,w,h);
+        else
+#endif
         result=out.collect(frame,*ring,w,h);
     }
     oc_cio2_release(ring);

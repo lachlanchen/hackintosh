@@ -139,6 +139,10 @@ def scene_build(nodes, loaded):
             info = {"scene_build":"warmup, fourth complete frame", "driver_status":status("FrontCaptureStatus")}
             if uuid == "3B31F4E4-9879-3DA1-B5D3-3ADE2E6E1D24" and "RearIDStatus" not in driver:
                 return info
+            if (uuid == "EF9F4FB6-88D6-3B60-B832-8ECC5CA1B730" and "RearIDStatus" in driver and
+                    driver.get("FrontBurstCount")==4 and driver.get("FrontField") in ("wide","standard")):
+                return info | {"scene_build":"four-frame video trial", "rear_id":status("RearIDStatus"),
+                               "front_field":status("FrontField")}
             if uuid == "0EFA643C-8C92-3226-891F-C54C6B94619C" and "RearIDStatus" in driver:
                 return info | {"rear_id":status("RearIDStatus")}
     return {"scene_build":"unknown or inconsistent"}

@@ -164,41 +164,40 @@ bool oc_isp_quad_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, 
     return true;
 }
 
-void oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
+bool oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned h, const oc_isp_params *p,
                           unsigned x0, unsigned y0, unsigned cw, unsigned ch, uint8_t *out, size_t stride)
 {
     int ri, bi;
     bayer_layout(p->order, &ri, &bi);
-    x0 &= ~1u;
-    y0 &= ~1u;
-    if (x0 < 2) x0 = 2;
-    if (y0 < 2) y0 = 2;
-    if (x0 + cw + 2 > w) cw = w - x0 - 2;
-    if (y0 + ch + 2 > h) ch = h - y0 - 2;
-    uint16_t *ln[3];
-    for (int i = 0; i < 3; i++)
-        ln[i] = malloc(sizeof(uint16_t) * (w + 32));
+    if (!raw || !out || !p || w<2 || h<2 || w>2592 || h>1944 ||
+        bpl<(w+24)/25*32 || !cw || !ch || x0>=w || y0>=h ||
+        cw>w-x0 || ch>h-y0 || stride<(size_t)cw*4) return false;
+    uint16_t *lines = malloc(sizeof(uint16_t)*w*3);
+    if (!lines) return false;
+    uint16_t *ln[3]={lines,lines+w,lines+2*w};
     const float inv = 1.0f / (1023.0f - p->black), blk = p->black;
-    oc_isp_unpack_line(raw + (size_t)(y0 - 1) * bpl, ln[0], w);
+    // Reflect at the boundary to keep the Bayer phase without trimming the image.
+    oc_isp_unpack_line(raw + (size_t)(y0 ? y0-1 : 1) * bpl, ln[0], w);
     oc_isp_unpack_line(raw + (size_t)y0 * bpl, ln[1], w);
     for (unsigned yy = 0; yy < ch; yy++) {
         unsigned y = y0 + yy;
-        oc_isp_unpack_line(raw + (size_t)(y + 1) * bpl, ln[2], w);
+        oc_isp_unpack_line(raw + (size_t)(y+1<h ? y+1 : h-2) * bpl, ln[2], w);
         const uint16_t *u = ln[0], *c = ln[1], *d = ln[2];
         uint8_t *o = out + (size_t)yy * stride;
         for (unsigned xx = 0; xx < cw; xx++, o += 4) {
             unsigned x = x0 + xx;
             int idx = (int)((y & 1) * 2 + (x & 1));
             float R, G, B;
-            float cross = (u[x] + d[x] + c[x - 1] + c[x + 1]) * 0.25f;
-            float diag = (u[x - 1] + u[x + 1] + d[x - 1] + d[x + 1]) * 0.25f;
+            unsigned l=x ? x-1 : 1, r=x+1<w ? x+1 : w-2;
+            float cross = (u[x] + d[x] + c[l] + c[r]) * 0.25f;
+            float diag = (u[l] + u[r] + d[l] + d[r]) * 0.25f;
             if (idx == ri) {
                 R = c[x]; G = cross; B = diag;
             } else if (idx == bi) {
                 B = c[x]; G = cross; R = diag;
             } else {
                 G = c[x];
-                float horiz = (c[x - 1] + c[x + 1]) * 0.5f, vert = (u[x] + d[x]) * 0.5f;
+                float horiz = (c[l] + c[r]) * 0.5f, vert = (u[x] + d[x]) * 0.5f;
                 /* Green on a red row has red neighbours left/right. */
                 bool red_row = ((idx ^ 1) == ri);
                 R = red_row ? horiz : vert;
@@ -211,6 +210,6 @@ void oc_isp_bilinear_bgra(const uint8_t *raw, unsigned bpl, unsigned w, unsigned
         ln[1] = ln[2];
         ln[2] = t;
     }
-    for (int i = 0; i < 3; i++)
-        free(ln[i]);
+    free(lines);
+    return true;
 }

@@ -9,7 +9,7 @@
 #define OC_FRONT_VERSION 1u
 #define OC_FRONT_MAGIC 0x3156464fu
 enum { OCFrontReadScene=0, OCFrontWidth=640, OCFrontHeight=480, OCFrontStride=832,
-       OCFrontBytes=OCFrontHeight*OCFrontStride, OCVideoWidth=320, OCVideoHeight=240 };
+       OCFrontBytes=OCFrontHeight*OCFrontStride, OCVideoWidth=OCFrontWidth, OCVideoHeight=OCFrontHeight };
 typedef struct {
     uint32_t magic, version, headerBytes, width, height, stride, payloadBytes, scene;
     uint64_t sequence, hostNS;

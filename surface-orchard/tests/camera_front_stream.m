@@ -3,6 +3,7 @@
 #import <CoreMediaIO/CMIOExtensionDevice.h>
 #include <assert.h>
 #include <time.h>
+#include <unistd.h>
 
 // Linked only into the test binary. Nothing here opens hardware or starts a CMIO service.
 typedef enum { Good, Short, TestBars, Repeat, Future, Old, WrongStride, IOError, BeforeOpen } PacketMode;
@@ -12,6 +13,8 @@ typedef enum { Good, Short, TestBars, Repeat, Future, Old, WrongStride, IOError,
 @property uint64_t sequence;
 @property uint64_t openedAt;
 @property PacketMode mode;
+@property unsigned videoRate;
+@property BOOL broken;
 @end
 @implementation Fixture
 - (BOOL)available { return self.present; }
@@ -40,6 +43,16 @@ typedef enum { Good, Short, TestBars, Repeat, Future, Old, WrongStride, IOError,
     return kIOReturnSuccess;
 }
 - (void)close { self.closes++; }
+- (IOReturn)readBurst:(OCFrontBurst *)burst length:(size_t *)n {
+    assert(*n==sizeof(*burst));
+    for (unsigned i=0;i<OCFrontCount;++i) {
+        size_t bytes=sizeof(OCFrontPacket);
+        IOReturn rc=[self readPacket:&burst->frames[i] length:&bytes];
+        if (rc) return rc;
+    }
+    if (self.broken) burst->frames[2].header.sequence--;
+    return kIOReturnSuccess;
+}
 @end
 
 static void publication(void) {
@@ -117,8 +130,33 @@ static void delivery(void) {
     [pump stop];
     [pump invalidate]; assert(f.opens==f.closes);
 }
+static void bursts(void) {
+    Fixture *f=[Fixture new]; f.present=YES; f.videoRate=OCFrontRate;
+    __block unsigned count=0;
+    __block uint64_t last=0;
+    OrchardFrontPump *p=[[OrchardFrontPump alloc] initWithInput:f sink:^(CMSampleBufferRef image,
+        CMIOExtensionStreamDiscontinuityFlags flags,uint64_t timestamp) {
+        assert(flags==CMIOExtensionStreamDiscontinuityFlagNone ||
+               flags==CMIOExtensionStreamDiscontinuityFlagSampleDropped);
+        assert(timestamp>last && CMSampleBufferDataIsReady(image)); last=timestamp; ++count;
+    }];
+    assert(p.videoRate==8 && ![p start]);
+    for (unsigned i=0;i<500 && count<10;++i) { assert(![p tick]); usleep(2000); }
+    [p stop];
+    assert(count==10 && f.closes==1 && [p tick]==kIOReturnNotOpen);
+    f.broken=YES;
+    assert(![p start]);
+    IOReturn result=0;
+    for (unsigned i=0;i<500 && !result;++i) { result=[p tick]; usleep(2000); }
+    assert(result==kIOReturnBadMessageID && count==10 && f.closes==2);
+    [p stop]; f.broken=NO;
+    assert(![p start]); [p stop];
+    assert(f.opens==3 && f.closes==3 && count==10);
+    f.videoRate=2;
+    assert([p start]==kIOReturnNotReady && f.opens==3);
+}
 int main(void) {
-    @autoreleasepool { publication(); delivery(); }
+    @autoreleasepool { publication(); delivery(); bursts(); }
     puts("Front CMIO publication, format negotiation, packet validation and stream lifecycle passed (fixtures only).");
     return 0;
 }

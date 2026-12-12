@@ -41,13 +41,18 @@ int main(void) {
         CVPixelBufferRef img=CMSampleBufferGetImageBuffer(samples[0]);
         assert(img && CVPixelBufferGetIOSurface(img));
         assert(CMVideoFormatDescriptionMatchesImageBuffer(source.format,img));
-        assert(CVPixelBufferGetWidth(img)==320 && CVPixelBufferGetHeight(img)==240);
+        assert(CVPixelBufferGetWidth(img)==640 && CVPixelBufferGetHeight(img)==480);
         assert(CVPixelBufferGetPixelFormatType(img)==kCVPixelFormatType_32BGRA);
         assert(CVPixelBufferLockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
-        const uint8_t *row=(uint8_t *)CVPixelBufferGetBaseAddress(img)+37*CVPixelBufferGetBytesPerRow(img);
         const uint8_t black[]={0,0,0,255}, red[]={0,0,255,255};
-        for (unsigned x=0; x<OCVideoWidth; ++x)
-            assert(memcmp(row+4*x, x<OCVideoWidth/2 ? black : red, 4)==0);
+        for (unsigned y=0; y<OCVideoHeight; ++y) {
+            const uint8_t *row=(uint8_t *)CVPixelBufferGetBaseAddress(img)+y*CVPixelBufferGetBytesPerRow(img);
+            for (unsigned x=0; x<OCVideoWidth; ++x) {
+                if (x==OCVideoWidth/2) { // First interpolated red column.
+                    assert(row[4*x+2]>0 && row[4*x+3]==255);
+                } else assert(memcmp(row+4*x, x<OCVideoWidth/2 ? black : red, 4)==0);
+            }
+        }
         assert(CVPixelBufferUnlockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
         for (unsigned i=0; i<3; ++i) CFRelease(samples[i]);
     }

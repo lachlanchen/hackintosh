@@ -1,5 +1,11 @@
 # Current State
 
+**Surface Book 2, separate from the Dell below (2026-12-12):**
+[Surface Orchard front camera repair](../surface-orchard/docs/CAMERA.md#normal-front-repair)
+produced a live picture on USB. The internal front-only driver was installed
+and read back, pending a normal boot. The rear sensor returned its ID only.
+The higher-rate experiment remains on USB.
+
 Status date: 2026-09-09 (KVM recovery update; physical-host facts retain their
 previous verification dates)
 

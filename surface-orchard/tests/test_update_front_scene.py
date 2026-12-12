@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import update_front_scene as update
+import normal_camera_warmup as normal
 
 
 class SceneUpdateTests(unittest.TestCase):
@@ -36,6 +37,29 @@ class SceneUpdateTests(unittest.TestCase):
         self.assertEqual(update.digest(self.exe), self.a)
         self.assertEqual(list(self.kit.iterdir()), [self.trial])
 
+    def test_normal_requires_positive_trial_evidence(self):
+        camera = {"front_scene":normal.SCENE_ATTACHED, "scene_build":"warmup, fourth complete frame",
+                  "driver_status":"complete scene"}
+        report = {"front_camera_trial":camera, "macos_build":"24G720", "legacy_camera_kext_loaded":False}
+        self.assertTrue(normal.confirmed(report))
+        for key in report:
+            self.assertFalse(normal.confirmed(report | {key:None}))
+        for key in camera:
+            self.assertFalse(normal.confirmed(report | {"front_camera_trial":camera | {key:None}}))
+        for status in ("idle","empty raw payload","DMA halt unconfirmed; mappings retained"):
+            self.assertFalse(normal.confirmed(report | {"front_camera_trial":camera | {"driver_status":status}}))
+
+    def test_normal_refuses_rear_probe_and_unfamiliar_bundle(self):
+        old = {update.EXE:update.ORIGINAL, "plist":"plist", "signature":"signature"}
+        base = {update.PREFIX+k:v for k,v in old.items()}
+        for pin in (update.ORIGINAL,update.SETTLED):
+            with patch.object(normal,"inventory",return_value=old | {update.EXE:pin}):
+                self.assertEqual(normal.normal_build(self.trial,base),pin)
+        for changed in ({update.EXE:update.REAR}, {update.EXE:update.VIDEO},
+                        {"extra":"unexpected"}, {"plist":"different"}):
+            with patch.object(normal,"inventory",return_value=old | changed), self.assertRaises(ValueError):
+                normal.normal_build(self.trial,base)
+
     def test_refuse_changed_media_or_bytes(self):
         with self.assertRaises(OSError):
             self.swap(Mock(side_effect=[None, OSError("lost volume")]))
@@ -63,6 +87,7 @@ class SceneUpdateTests(unittest.TestCase):
         self.assertEqual(check(base), update.ORIGINAL)
         self.assertEqual(check({**base, update.KEY:update.SETTLED}), update.SETTLED)
         self.assertEqual(check({**base, update.KEY:update.REAR}), update.REAR)
+        self.assertEqual(check({**base, update.KEY:update.VIDEO}), update.VIDEO)
         with self.assertRaises(ValueError):
             check({**base, update.KEY:"unknown"})
         with self.assertRaises(ValueError):

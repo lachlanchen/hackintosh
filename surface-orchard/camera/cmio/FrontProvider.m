@@ -3,8 +3,6 @@
 #import <CoreMediaIO/CMIOExtensionDevice.h>
 #import <IOKit/audio/IOAudioTypes.h>
 
-static const unsigned intervalSeconds=2;  // Bounded exposures, not a measured video rate.
-static CMTime duration(void) { return CMTimeMake(intervalSeconds,1); }
 static BOOL result(IOReturn status,NSError **error) {
     if (status && error) *error=[NSError errorWithDomain:NSMachErrorDomain code:status userInfo:nil];
     return status==kIOReturnSuccess;
@@ -22,6 +20,7 @@ static BOOL result(IOReturn status,NSError **error) {
     dispatch_source_t _timer;
     OrchardFrontPump *_pump;
     CMIOExtensionStreamFormat *_format;
+    CMTime _duration;
     NSUInteger _starts;
     BOOL _retired;
 }
@@ -34,8 +33,9 @@ static BOOL result(IOReturn status,NSError **error) {
         [weakSelf.stream sendSampleBuffer:sample discontinuity:flags hostTimeInNanoseconds:hostNS];
     }];
     if (!_pump) return nil;
+    _duration=_pump.videoRate ? CMTimeMake(1,_pump.videoRate) : CMTimeMake(2,1);
     _format=[[CMIOExtensionStreamFormat alloc] initWithFormatDescription:_pump.format
-       maxFrameDuration:duration() minFrameDuration:duration() validFrameDurations:nil];
+       maxFrameDuration:_duration minFrameDuration:_duration validFrameDurations:nil];
     _stream=[[CMIOExtensionStream alloc] initWithLocalizedName:@"Surface Front Video"
         streamID:[[NSUUID alloc] initWithUUIDString:@"9B1068D5-E030-4175-A22C-6B9F54F38D87"]
         direction:CMIOExtensionStreamDirectionSource clockType:CMIOExtensionStreamClockTypeHostTime source:self];
@@ -50,7 +50,7 @@ static BOOL result(IOReturn status,NSError **error) {
     CMIOExtensionStreamProperties *p=[CMIOExtensionStreamProperties streamPropertiesWithDictionary:@{}];
     if ([keys containsObject:CMIOExtensionPropertyStreamActiveFormatIndex]) p.activeFormatIndex=@0;
     if ([keys containsObject:CMIOExtensionPropertyStreamFrameDuration])
-        p.frameDuration=CFBridgingRelease(CMTimeCopyAsDictionary(duration(),NULL));
+        p.frameDuration=CFBridgingRelease(CMTimeCopyAsDictionary(_duration,NULL));
     return p;
 }
 - (BOOL)setStreamProperties:(CMIOExtensionStreamProperties *)p error:(NSError **)error {
@@ -58,7 +58,7 @@ static BOOL result(IOReturn status,NSError **error) {
         (p.activeFormatIndex && ![p.activeFormatIndex isEqual:@0])) return result(kIOReturnUnsupportedMode,error);
     if (p.frameDuration) {
         CMTime t=CMTimeMakeFromDictionary((__bridge CFDictionaryRef)p.frameDuration);
-        if (!CMTIME_IS_NUMERIC(t) || CMTimeCompare(t,duration())) return result(kIOReturnUnsupportedMode,error);
+        if (!CMTIME_IS_NUMERIC(t) || CMTimeCompare(t,_duration)) return result(kIOReturnUnsupportedMode,error);
     }
     return YES;
 }
@@ -75,7 +75,8 @@ static BOOL result(IOReturn status,NSError **error) {
         OCFrontStream *s=weakSelf;
         if (s && [s->_pump tick]!=kIOReturnSuccess) [s cancelTimer];
     });
-    dispatch_source_set_timer(_timer,DISPATCH_TIME_NOW,intervalSeconds*NSEC_PER_SEC,20*NSEC_PER_MSEC);
+    uint64_t period=CMTimeConvertScale(_duration,NSEC_PER_SEC,kCMTimeRoundingMethod_Default).value;
+    dispatch_source_set_timer(_timer,DISPATCH_TIME_NOW,period,3*NSEC_PER_MSEC);
     dispatch_activate(_timer);
     return YES;
 }

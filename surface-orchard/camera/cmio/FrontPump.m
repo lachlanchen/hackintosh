@@ -7,6 +7,12 @@
     OCFrameSink _sink;
     OrchardFrontSamples *_samples;
     OCFrontPacket *_packet;
+    OCFrontBurst *_pending, *_ready;
+    dispatch_queue_t _capture;
+    dispatch_group_t _flight;
+    IOReturn _readStatus;
+    unsigned _position;
+    BOOL _reading;
     uint64_t _lastSeq, _lastNS;
     NSUInteger _users;
     BOOL _dropped, _opened;
@@ -14,35 +20,76 @@
 - (instancetype)initWithInput:(id<OCFrameInput>)input sink:(OCFrameSink)sink {
     if (!(self=[super init])) return nil;
     _input=input; _sink=[sink copy]; _samples=[OrchardFrontSamples new];
+    _videoRate=[input videoRate];
+    if (_videoRate==OCFrontRate) {
+        _ready=calloc(1,sizeof(*_ready));
+        _pending=calloc(1,sizeof(*_pending));
+        _flight=dispatch_group_create();
+        _capture=dispatch_queue_create("art.lazying.orchard.front.read",DISPATCH_QUEUE_SERIAL);
+        if (!_ready || !_pending || !_flight || !_capture) return nil;
+    }
     _packet=calloc(1,sizeof(*_packet));
     return _input && _sink && _samples && _packet ? self : nil;
 }
 - (CMVideoFormatDescriptionRef)format { return _samples.format; }
+- (void)prefetch {
+    // At most one in-flight read. Only consume its memory after group completion.
+    _reading=YES;
+    dispatch_group_enter(_flight);
+    dispatch_async(_capture,^{
+        size_t n=sizeof(*self->_pending);
+        IOReturn rc=[self->_input readBurst:self->_pending length:&n];
+        if (!rc && !oc_front_burst_valid(self->_pending,n,clock_gettime_nsec_np(CLOCK_UPTIME_RAW)))
+            rc=kIOReturnBadMessageID;
+        self->_readStatus=rc;
+        dispatch_group_leave(self->_flight);
+    });
+}
 - (IOReturn)start {
     if (!_opened) {
-        if (_users) return kIOReturnNotReady;
+        if (_users || [_input videoRate]!=_videoRate) return kIOReturnNotReady;
         IOReturn rc=[_input open];
         if (rc) return rc;
         _opened=YES; _lastSeq=0; _lastNS=clock_gettime_nsec_np(CLOCK_UPTIME_RAW); _dropped=NO;
+        if (_flight) { _position=OCFrontCount; [self prefetch]; }
     }
     ++_users; return kIOReturnSuccess;
 }
 - (void)endInput {
+    if (_reading) { dispatch_group_wait(_flight,DISPATCH_TIME_FOREVER); _reading=NO; }
     if (_opened) { [_input close]; _opened=NO; }
+    if (_pending) memset_s(_pending,sizeof(*_pending),0,sizeof(*_pending));
+    if (_ready) memset_s(_ready,sizeof(*_ready),0,sizeof(*_ready));
     if (_packet) memset_s(_packet,sizeof(*_packet),0,sizeof(*_packet));
 }
 - (void)stop { if (_users && !--_users) [self endInput]; }
 - (void)invalidate { _users=0; [self endInput]; }
-- (void)dealloc { [self invalidate]; free(_packet); }
+- (void)dealloc { [self invalidate]; free(_packet); free(_ready); free(_pending); }
 - (IOReturn)tick {
     if (!_opened || !_users) return kIOReturnNotOpen;
     size_t n=sizeof(*_packet);
-    IOReturn rc=[_input readPacket:_packet length:&n];
+    IOReturn rc=kIOReturnSuccess;
+    if (_flight) {
+        if (_position==OCFrontCount) {
+            if (dispatch_group_wait(_flight,DISPATCH_TIME_NOW)) {
+                if (_lastSeq) _dropped=YES;
+                return kIOReturnSuccess;
+            }
+            _reading=NO;
+            if (_readStatus) { [self endInput]; return _readStatus; }
+            OCFrontBurst *tmp=_ready; _ready=_pending; _pending=tmp;
+            _position=0;
+        }
+        OCFrontPacket *next=&_ready->frames[_position++];
+        memcpy(_packet,next,n);
+        memset_s(next,n,0,n);
+    } else rc=[_input readPacket:_packet length:&n];
     if (rc || !oc_front_valid(_packet,n,clock_gettime_nsec_np(CLOCK_UPTIME_RAW),_lastSeq,_lastNS)) {
         [self endInput]; // Never retry an uncertain sensor shutdown or deliver stale bytes.
         return rc ? rc : kIOReturnBadMessageID;
     }
     OCFrontHeader h=_packet->header;
+    if (_flight && _position==2) [self prefetch];
     BOOL gap=_lastSeq && h.sequence!=_lastSeq+1;
     CMSampleBufferRef frame=[_samples copySample:_packet->raw length:OCFrontBytes
                                          atTime:CMTimeMake((int64_t)h.hostNS,1000000000)];
