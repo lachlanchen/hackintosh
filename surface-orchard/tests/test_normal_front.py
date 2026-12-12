@@ -115,6 +115,11 @@ class NormalFrontTests(unittest.TestCase):
         trial = deepcopy(pci)
         trial["IORegistryEntryChildren"][0].update(FrontSceneWarmup=3, FrontCaptureStatus="empty raw payload")
         self.assertEqual(observer.scene_build([trial],warm)["driver_status"],"empty raw payload")
+        rear = prefix+"0EFA643C-8C92-3226-891F-C54C6B94619C"
+        self.assertIn("unknown",observer.scene_build([trial],rear)["scene_build"])
+        trial["IORegistryEntryChildren"][0]["RearIDStatus"]="idle"
+        self.assertEqual(observer.scene_build([trial],rear)["rear_id"],"idle")
+        self.assertIn("unknown",observer.scene_build([trial],warm)["scene_build"])
         for line in (original,warm+"\n"+original,""):
             self.assertIn("unknown",observer.scene_build([trial],line)["scene_build"])
         for inp,loaded in (([],True),([pci],False),([pci,pci],True),([pci|{"pcidebug":"0:20:0"}],True),

@@ -124,7 +124,7 @@ def front_scene(nodes, loaded):
 
 
 def scene_build(nodes, loaded):
-    """After front_scene verifies the binding, distinguish the two USB builds."""
+    """After front_scene verifies the binding, distinguish approved USB builds."""
     driver = next(c for c in nodes[0]["IORegistryEntryChildren"]
                   if c.get("IOObjectClass") == "OrchardFrontVideo")
     ids = re.findall(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\([^)]*\)\s+([\da-fA-F-]{36})\b", loaded)
@@ -132,10 +132,15 @@ def scene_build(nodes, loaded):
         uuid = ids[0].upper()
         if uuid == "73AB5213-A3DB-3931-8F28-66DDE59188FB" and "FrontSceneWarmup" not in driver:
             return {"scene_build":"original, first complete frame"}
-        if uuid == "3B31F4E4-9879-3DA1-B5D3-3ADE2E6E1D24" and driver.get("FrontSceneWarmup") == 3:
-            status = driver.get("FrontCaptureStatus")
-            return {"scene_build":"warmup, fourth complete frame",
-                    "driver_status":status if isinstance(status,str) and 0 < len(status) <= 96 else "unavailable"}
+        def status(key):
+            value = driver.get(key)
+            return value if isinstance(value,str) and 0 < len(value) <= 96 else "unavailable"
+        if driver.get("FrontSceneWarmup") == 3:
+            info = {"scene_build":"warmup, fourth complete frame", "driver_status":status("FrontCaptureStatus")}
+            if uuid == "3B31F4E4-9879-3DA1-B5D3-3ADE2E6E1D24" and "RearIDStatus" not in driver:
+                return info
+            if uuid == "0EFA643C-8C92-3226-891F-C54C6B94619C" and "RearIDStatus" in driver:
+                return info | {"rear_id":status("RearIDStatus")}
     return {"scene_build":"unknown or inconsistent"}
 
 

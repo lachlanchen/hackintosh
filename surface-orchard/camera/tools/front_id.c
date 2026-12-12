@@ -4,7 +4,12 @@
 #include <string.h>
 #include <unistd.h>
 
-#ifdef ORCHARD_FIXED_FRAME
+#ifdef ORCHARD_REAR_ID
+#define TRIAL_CLASS "OrchardFrontVideo"
+#define TRIAL_ACTION "ReadRearID"
+#define TRIAL_SUCCESS "OV8865 ID 0x008865"
+#define TRIAL_STATUS "RearIDStatus"
+#elif defined(ORCHARD_FIXED_FRAME)
 #define TRIAL_CLASS "OrchardFrontFrame"
 #define TRIAL_ACTION "TestFrontFrame"
 #define TRIAL_SUCCESS "complete nonuniform test-mode frame"
@@ -12,6 +17,9 @@
 #define TRIAL_CLASS "OrchardFrontID"
 #define TRIAL_ACTION "ReadFrontID"
 #define TRIAL_SUCCESS "OV5693 ID 0x5690"
+#endif
+#ifndef TRIAL_STATUS
+#define TRIAL_STATUS "ProbeResult"
 #endif
 
 int main(int argc, char **argv)
@@ -24,13 +32,18 @@ int main(int argc, char **argv)
     if (argc != 1 && !probe) return 2;
     io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching(TRIAL_CLASS));
     if (!s) { puts(TRIAL_CLASS " not attached; sensor not powered."); return 77; }
+#ifdef ORCHARD_REAR_ID
+    CFTypeRef marker = IORegistryEntryCreateCFProperty(s,CFSTR(TRIAL_STATUS),kCFAllocatorDefault,0);
+    if (!marker) { IOObjectRelease(s); puts("Rear ID trial not loaded."); return 77; }
+    CFRelease(marker);
+#endif
     int result = 0;
     if (probe) {
         if (geteuid()) { IOObjectRelease(s); puts("Test requires local administrator access."); return 1; }
         kern_return_t rc = IORegistryEntrySetCFProperty(s,action,kCFBooleanTrue);
         if (rc != KERN_SUCCESS) result = 1;
     }
-    CFTypeRef state = IORegistryEntryCreateCFProperty(s,CFSTR("ProbeResult"),kCFAllocatorDefault,0);
+    CFTypeRef state = IORegistryEntryCreateCFProperty(s,CFSTR(TRIAL_STATUS),kCFAllocatorDefault,0);
     char status[128];
     if (state && CFGetTypeID(state)==CFStringGetTypeID() &&
         CFStringGetCString((CFStringRef)state,status,sizeof(status),kCFStringEncodingUTF8)) {

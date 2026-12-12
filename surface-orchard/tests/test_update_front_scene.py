@@ -50,7 +50,7 @@ class SceneUpdateTests(unittest.TestCase):
             self.swap(Mock())
         self.assertEqual(self.exe.read_bytes(), b"unfamiliar")
 
-    def test_only_known_pair_and_unchanged_rescue(self):
+    def test_only_known_builds_and_unchanged_rescue(self):
         (self.usb/"normal.cfg").write_bytes(update.RESCUE_ENTRY)
         (self.usb/"front-scene.cfg").write_bytes(update.SCENE.shortcut)
         (self.kit/"undo_front.py").write_bytes(update.HELPER.read_bytes())
@@ -62,6 +62,7 @@ class SceneUpdateTests(unittest.TestCase):
                 return update.checked_state(self.usb, base)
         self.assertEqual(check(base), update.ORIGINAL)
         self.assertEqual(check({**base, update.KEY:update.SETTLED}), update.SETTLED)
+        self.assertEqual(check({**base, update.KEY:update.REAR}), update.REAR)
         with self.assertRaises(ValueError):
             check({**base, update.KEY:"unknown"})
         with self.assertRaises(ValueError):

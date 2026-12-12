@@ -33,6 +33,7 @@ build_kext() {
       name=OrchardFrontVideo; src=FrontVideo; info=FrontVideo; kflags+=(-DORCHARD_SCENE_FRAME)
       if [[ ${ORCHARD_SCENE_WARMUP:-0} == 3 ]]; then
         kflags+=(-DORCHARD_SCENE_WARMUP=3)
+        if [[ ${ORCHARD_REAR_ID:-0} == 1 ]]; then kflags+=(-DORCHARD_REAR_ID); fi
       elif [[ ${ORCHARD_SCENE_WARMUP:-0} != 0 ]]; then
         echo "Unsupported scene warmup" >&2; return 1
       fi
@@ -62,6 +63,8 @@ build_kext() {
 }
 
 build_tools() {
+  xcrun clang -std=c11 -DORCHARD_REAR_ID -O2 -Wall -Wextra -Werror camera/tools/front_id.c \
+    -framework IOKit -framework CoreFoundation -o "$out/rear-id"
   xcrun clang -std=c11 -DORCHARD_FIXED_FRAME -O2 -Wall -Wextra -Werror camera/tools/front_id.c \
     -framework IOKit -framework CoreFoundation -o "$out/front-frame"
   xcrun clang -std=c11 -O2 -Wall -Wextra -Werror camera/tools/front_id.c -framework IOKit \
@@ -88,6 +91,9 @@ case $what in
     echo "Built unprovisioned development bundle. No activation or installation."
     ;;
   test)
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Icamera/include tests/camera_rear_id.cpp \
+      -o "$out/test-rear-id"
+    "$out/test-rear-id"
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Icamera/include tests/camera_scene_packet.cpp \
       -o "$out/test-scene-packet"
     "$out/test-scene-packet"

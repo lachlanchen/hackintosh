@@ -1,6 +1,9 @@
 // One synchronous front-sensor exposure for the provisioned CMIO extension only.
 #include "FrontExposure.hpp"
 #include "FrontScenePacket.hpp"
+#ifdef ORCHARD_REAR_ID
+#include "RearID.hpp"
+#endif
 #include <IOKit/IODMACommand.h>
 #include <sys/kauth.h>
 
@@ -59,6 +62,9 @@ class OrchardFrontVideo : public IOService {
     IOLock *lock=nullptr;
     bool offline=false;
     uint64_t sequence=0;
+#ifdef ORCHARD_REAR_ID
+    bool rearBlocked=false;
+#endif
 public:
     bool start(IOService *provider) override {
         auto pci=OSDynamicCast(IOPCIDevice,provider);
@@ -69,6 +75,9 @@ public:
             pci->configRead32(0)!=0x9d328086 || !IOService::start(pci)) return false;
         lock=IOLockAlloc();
         if (!lock || !setProperty("FrontSceneABI",OC_FRONT_VERSION,32)) return false;
+#ifdef ORCHARD_REAR_ID
+        if (!setProperty("RearIDStatus","idle")) return false;
+#endif
 #ifdef ORCHARD_SCENE_WARMUP
         if (!setProperty("FrontSceneWarmup",ORCHARD_SCENE_WARMUP,32) ||
             !setProperty("FrontCaptureStatus","idle")) return false;
@@ -100,7 +109,28 @@ public:
         IOLockUnlock(lock);
         return rc;
     }
+#ifdef ORCHARD_REAR_ID
+    IOReturn setProperties(OSObject *request) override {
+        if (kauth_getuid()!=0 || IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)
+                !=kIOReturnSuccess) return kIOReturnNotPrivileged;
+        auto d=OSDynamicCast(OSDictionary,request);
+        if (!d || d->getCount()!=1 || d->getObject("ReadRearID")!=kOSBooleanTrue) return kIOReturnBadArgument;
+        if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+        IOReturn rc=kIOReturnNotReady;
+        if (!offline && !rearBlocked && !isInactive()) {
+            if (isOpen()) rc=kIOReturnBusy;
+            else {
+                const char *state="rear not ready";
+                rc=probeRear(this,state,rearBlocked);
+                if (!setProperty("RearIDStatus",state)) rc=kIOReturnNoMemory;
+            }
+        }
+        IOLockUnlock(lock);
+        return rc;
+    }
+#else
     IOReturn setProperties(OSObject *) override { return kIOReturnUnsupported; }
+#endif
     void stop(IOService *p) override {
         if (lock) { IOLockLock(lock); offline=true; removeProperty("FrontSceneABI"); IOLockUnlock(lock); }
         IOService::stop(p);

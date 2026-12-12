@@ -18,6 +18,8 @@ EXE = "Contents/MacOS/OrchardFrontVideo"
 KEY = PREFIX + EXE
 ORIGINAL = "24e2ca4e0693f7c2b6bef953adf27461f7f183510e341d8c1036f3c990d8dbae"
 SETTLED = "43a18567f8ee8ff1ca6e40f41bdc23305a35f0eb427125a69eea310c88a44138"
+REAR = "9d61413c444e4510f07d100d186d72b6541ca68d6531c35b7260c34a7a68ec29"
+BUILDS = {ORIGINAL:"original", SETTLED:"warmup", REAR:"warmup with manual rear ID"}
 
 
 def checked_state(usb, base):
@@ -31,10 +33,9 @@ def checked_state(usb, base):
             inventory(kit/"normal-rescue") != rescue):
         raise ValueError("Private original, shortcuts or rescue tree changed")
     current = inventory(kit/SCENE.slug)
-    if current == base:
-        return ORIGINAL
-    if current == {**base, KEY:SETTLED}:
-        return SETTLED
+    for pin in BUILDS:
+        if current == {**base, KEY:pin}:
+            return pin
     raise ValueError("Unknown USB scene profile; refusing replacement")
 
 
@@ -78,28 +79,33 @@ def run(action, usb, installed):
     signature(SCENE.profile/PREFIX)
     before = checked_state(usb, base)
     signature(trial/PREFIX)
-    after = {"check":before, "install":SETTLED, "rollback":ORIGINAL}[action]
+    after = {"check":before, "install":SETTLED, "rear-id":REAR, "rollback":ORIGINAL}[action]
     if before == after:
         return before
 
     with tempfile.TemporaryDirectory(dir=ROOT/"build") as tmp:
         source = original
-        if action == "install":
+        if after != ORIGINAL:
             verify_release(EXT, verify(EXT))
             if stage_scene(EXT, None) != base:
                 raise ValueError("Original does not reproduce")
             env = dict(os.environ, ORCHARD_CAMERA_OUT=tmp, ORCHARD_SCENE_WARMUP="3",
+                       ORCHARD_REAR_ID="1" if after == REAR else "0",
                        ORCHARD_CAMERA_SIGNED_EXTENSION=str(EXT))
             subprocess.run(["bash", ROOT/"scripts/build_camera.sh", "front-video"],
                            env=env, cwd=ROOT, check=True)
             bundle = Path(tmp)/BUNDLE
             signature(bundle)
-            if inventory(bundle) != {**inventory(SCENE.profile/PREFIX), EXE:SETTLED}:
+            if inventory(bundle) != {**inventory(SCENE.profile/PREFIX), EXE:after}:
                 raise ValueError("Unexpected warmup build")
             source = bundle/EXE
         media()
         if checked_state(usb, base) != before:
             raise ValueError("Trial changed during build")
+        previous = Path(tmp)/"previous"
+        previous.write_bytes((trial/KEY).read_bytes())
+        if digest(previous) != before:
+            raise ValueError("Cannot verify previous executable")
         try:
             replace(trial, source, before, after, media)
             if checked_state(usb, base) != after:
@@ -107,17 +113,17 @@ def run(action, usb, installed):
             signature(trial/PREFIX)
         except Exception:
             media()
-            if action == "install" and digest(trial/KEY) == SETTLED:
-                replace(trial, original, SETTLED, ORIGINAL, media)
+            if digest(trial/KEY) == after:
+                replace(trial, previous, after, before, media)
             raise
     return after
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "install", "rollback"))
+    parser.add_argument("action", choices=("check", "install", "rear-id", "rollback"))
     parser.add_argument("kingston", type=Path)
     parser.add_argument("installed_ubuntu", type=Path)
     args = parser.parse_args()
     result = run(args.action, args.kingston.resolve(strict=True), args.installed_ubuntu.resolve(strict=True))
-    print("Verified front-scene.cfg:", "warmup" if result == SETTLED else "original")
+    print("Verified front-scene.cfg:", BUILDS[result])

@@ -19,8 +19,8 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Camera | Sensor | ACPI | I2C | CSI-2 | Power control |
 |---|---|---|---|---|---|
 | Front | OV5693 (`INT33BE`, CAMF) | `\_SB.PCI0.I2C2.CAMF` | I2C2 @ 0x36, 400 kHz | CIO2 port 1, 2 lanes | INT3472 `SKC1`, discrete GPIO |
-| Rear | OV8865 (`INT347A`, CAMR) | `\_SB.PCI0.I2C3.CAMR` | I2C3 | see SSDB | INT3472 |
-| IR | OV7251 (`INT347E`, CAM3) | `\_SB.PCI0.I2C3.CAM3` | I2C3 | see SSDB | INT3472 |
+| Rear | OV8865 (`INT347A`, CAMR) | `\_SB.PCI0.I2C3.CAMR` | I2C3 @ 0x10, 400 kHz | port 0, 4 lanes | INT3472 SKC0 |
+| IR | OV7251 (`INT347E`, CAM3) | `\_SB.PCI0.I2C3.CAM3` | I2C3 @ 0x60, 400 kHz | port 2, 1 lane | INT3472 SKC2 |
 
 Front camera details:
 
@@ -570,3 +570,46 @@ python3 tools/update_front_scene.py rollback /Volumes/ubuntu "/Volumes/Ubuntu 1"
 normal staging and promotion tools intentionally still require the original
 hash. Unknown profiles, changed recovery files and other OS builds must not
 be promoted or overwritten. No reboot is performed by these commands.
+
+### Combined front warmup and rear identity (2026-12-12)
+
+The current opt-in `front-scene.cfg` revision adds a manual, administrator-only
+rear identity check to the front warmup trial above. It uses the same boot
+command and the same signed front video transport. The combined executable
+UUID is `0EFA643C-8C92-3226-891F-C54C6B94619C`. There is **no rear video
+source yet**. An idle rear status is not evidence of a sensor response.
+
+On this machine `CAMR._CRS` lists two devices, 0x10 and 0x0c. The live
+VoodooI2C nub selects 0x10, 7-bit, 400 kHz under 00:15.3 (8086:9d63).
+The separate IR nub uses 0x60. Only CAMR at 0x10 is eligible; no probing
+alternate addresses. The firmware's SKC0 GPIO order and roles are 0x53
+(clock), 0x4e (reset), 0x11 (privacy LED). The rear SSDB selects four
+lanes on link 0 with a 19.2 MHz clock. See the [SSDB layout](https://github.com/torvalds/linux/blob/v6.12/include/media/ipu-bridge.h#L62-L90)
+and [OV8865 identification registers](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L74-L79).
+
+After the front preview test, press **Stop** and close all camera apps.
+Check `python3 tools/orchard_postboot.py` for the warmup build and
+`"rear_id": "idle"`. The first command below only reads status. The second
+briefly powers the sensor and white indicator. Do not run during sleep,
+display changes or a GPU trial.
+
+```sh
+build/front-rear/rear-id
+sudo build/front-rear/rear-id --probe
+```
+
+Only exit zero with `OV8865 ID 0x008865` counts. The fixed probe shares
+the front capture lock, refuses an open preview or busy nub, verifies the
+LED around three register reads (0x300a..0x300c), and checks reset and
+clock shutdown before switching off the indicator. Unconfirmed shutdown
+blocks further rear requests. There is no rear stream enable, image DMA,
+autofocus command, IR emitter control or user-provided address. The next
+hardware milestone after a clean ID and shutdown is a verified four-lane
+test pattern, before requesting a scene via a signed camera extension.
+
+To reproduce the tools, run
+`ORCHARD_CAMERA_OUT=build/front-rear bash scripts/build_camera.sh tools`.
+The USB updater's `rear-id` action selects the combined build, `install`
+selects front warmup alone, `rollback` selects the original. None targets
+the internal boot disk. The combined build and simulated I2C, power and
+shutdown error paths passed host tests; no sensor was activated by them.
