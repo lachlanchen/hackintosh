@@ -1285,3 +1285,28 @@ python3 tools/stage_calibration.py "$BUNDLE" --dual --check "$KINGSTON" "$INSTAL
 On a new verified stick only, replace `--check` with `--usb` once from the
 stopped, verified calibration boot. Other machines, teams or OS builds
 must qualify their own profiles. Do not weaken the checks.
+
+## Devices trial
+
+The [optional devices.cfg profile](NATIVE-WIFI.md) retains both signed
+video transports from the dual build. It also exposes a separate, one-shot
+**standby identification** request for CAM3. Physical rear scene and IR
+identity are unverified until their respective tests pass. This is not
+an infrared preview or a Face ID implementation.
+
+Firmware SKC2 supplies clock D13 and reset F10, not a verified indicator.
+The third 64 KiB GPIO resource is COM3 at 0xfdac0000, **not** COM2.
+[Sunrise Point LP pin numbering](https://github.com/torvalds/linux/blob/v6.12/drivers/pinctrl/intel/pinctrl-sunrisepoint.c)
+puts GPIO 130 in the I2C5_SDA-capable pad. If ownership, GPIO function,
+direction, lock, idle level, provider, busy state or address differs, do
+not repurpose that pad. The fixed [OV7251 identification](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov7251.c#L26-L29)
+is 0x77 and 0x50 at 0x300a/b. Read the standby register only on a match.
+No image DMA, emitter, exposure, stream writes or arbitrary I2C request.
+Attempt reset and clock shutdown on all powered paths, and block the device
+on unconfirmed shutdown. Sharing a bus does not make the RGB light valid for IR.
+
+Set the signed-extension and pinned OV8865 variables as in the dual build;
+unset `ORCHARD_CAMERA_OUT`, then run `bash scripts/build_camera.sh device-video`.
+The standby simulator passed 11 injected failures. Rear simulation passed
+48 frames, 320 bus faults and 589 indicator faults. The kext resolved
+376 imports on 24G720. No live image or sensor operation ran during build.

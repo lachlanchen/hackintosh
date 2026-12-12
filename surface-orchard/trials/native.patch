@@ -1,0 +1,529 @@
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -150,6 +150,7 @@
+ } // namespace
+
+-#define super IOEthernetController
+-OSDefineMetaClassAndStructors(MarvellW8897Controller, IOEthernetController)
++#include "NativeGate.inc"
++#define super IO80211Controller
++OSDefineMetaClassAndStructors(MarvellW8897Controller, IO80211Controller)
+
+ void MarvellW8897Controller::releaseMappedBars()
+@@ -160,4 +161,8 @@
+ IOService* MarvellW8897Controller::probe(IOService* provider, SInt32* score)
+ {
++    auto device=OSDynamicCast(IOPCIDevice,provider);
++    if (!surfaceRadio(device) || !marked(device,"orchard,native-wifi-ready") || differentClass() ||
++        device->configRead32(0)!=0x2b3811ab || device->configRead32(0x2c)!=0x045e0007)
++        return nullptr;
+     IOService* matched = super::probe(provider, score);
+
+@@ -176,5 +181,5 @@
+ bool MarvellW8897Controller::start(IOService* provider)
+ {
+-    if (!super::start(provider)) {
++    if (!prepareWifi() || !super::start(provider)) {
+         IOLog("MarvellW8897: super::start() failed\n");
+         return false;
+@@ -316,17 +321,5 @@
+     registerService();
+     // Firmware upload enables DMA. Require explicit opt-in on a test boot.
+-    if (getProperty("MarvellAutoStart") != kOSBooleanTrue) {
+-        IOLog("MarvellW8897: automatic firmware startup disabled; manual root client required\n");
+-        return true;
+-    }
+-    fAutoStartCall = thread_call_allocate(sAutoStart, this);
+-    if (fAutoStartCall) {
+-        uint64_t deadline = 0;
+-        clock_interval_to_deadline(5000, kMillisecondScale, &deadline);
+-        thread_call_enter_delayed(fAutoStartCall, deadline);
+-        IOLog("MarvellW8897: embedded firmware startup scheduled\n");
+-    } else {
+-        IOLog("MarvellW8897: could not schedule embedded firmware startup\n");
+-    }
++    setProperty("OrchardNativeController",kOSBooleanTrue);
+     return true;
+ }
+@@ -348,9 +341,11 @@
+         IOLockUnlock(fNetworkLock);
+     }
++    if (wifi) wifi->shutdown();
+     if (interface) {
+         setLinkStatus(kIONetworkLinkValid);
+-        detachInterface(interface, true);
++        IONetworkController::detachInterface(interface, true);
+         interface->release();
+     }
++    detachWifi();
+
+     if (fAutoStartCall) {
+@@ -818,5 +813,5 @@
+ void MarvellW8897Controller::mlanCoreReady(const uint8_t mac[6], bool associated)
+ {
+-    if (!mac || !fNetworkLock) return;
++    if (!orchard::wifi::address(mac) || !fNetworkLock) return;
+     IOLockLock(fNetworkLock);
+     if (__atomic_load_n(&fStopping, __ATOMIC_ACQUIRE)) {
+@@ -839,5 +834,5 @@
+         if (!media || !automatic || !IONetworkMedium::addMedium(media, automatic) ||
+             !publishMediumDictionary(media) ||
+-            !attachInterface(&attached, false)) {
++            !bindWifi(&attached)) {
+             IOLog("MarvellW8897: could not attach network interface\n");
+         } else {
+@@ -848,7 +843,7 @@
+                 // Matching may call enable(), so publish our pointer first.
+                 ethernet->registerService();
+-                IOLog("MarvellW8897: Ethernet-style Wi-Fi interface attached\n");
++                setProperty("OrchardNativePort",kOSBooleanTrue);
+             } else {
+-                detachInterface(attached, false);
++                IONetworkController::detachInterface(attached, false);
+                 attached->release();
+                 IOLog("MarvellW8897: interface has an unexpected class\n");
+@@ -870,4 +865,7 @@
+ }
+
++#undef super
++#include "NativeApple.inc"
++
+ IOReturn MarvellW8897Controller::getHardwareAddress(IOEthernetAddress* address)
+ {
+--- a/Contents/MacOS/MarvellW8897Controller.hpp
++++ b/Contents/MacOS/MarvellW8897Controller.hpp
+@@ -9,5 +9,5 @@
+ #define _MARVELL_W8897_CONTROLLER_HPP
+
+-#include <IOKit/network/IOEthernetController.h>
++#include "NativeApple.hpp"
+ #include <IOKit/network/IOEthernetInterface.h>
+ #include <IOKit/pci/IOPCIDevice.h>
+@@ -24,5 +24,5 @@
+ class IOInterruptEventSource;
+
+-class MarvellW8897Controller : public IOEthernetController
++class MarvellW8897Controller : public IO80211Controller
+ {
+     OSDeclareDefaultStructors(MarvellW8897Controller)
+@@ -54,4 +54,5 @@
+
+     void releaseMappedBars();
++#include "NativeMembers.inc"
+
+ public:
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -3,4 +3,7 @@
+ #include "MarvellW8897MlanHost.hpp"
+ #include "MarvellW8897Controller.hpp"
++#include "NativeScan.hpp"
++extern "C" int orchard_radio_plan(void*, unsigned char*, unsigned char*);
++extern "C" int orchard_scan_arena(void*, const void*, unsigned, const uint8_t**, unsigned*, const uint8_t**);
+ #include <IOKit/IOBufferMemoryDescriptor.h>
+ #include <IOKit/IODMACommand.h>
+@@ -52,4 +55,11 @@
+     t_u32 initComplete;
+     t_u32 associated;
++    t_u32 authorized, published, linkGeneration;
++    mlan_ioctl_req signalRequest;
++    mlan_ds_get_info signalData;
++    t_u32 signalPhase, signalGeneration;
++    mlan_ioctl_req powerRequest;
++    mlan_ds_radio_cfg powerData;
++    t_u32 powerPhase;
+     t_u32 macValid;
+     t_u8 mac[MLAN_MAC_ADDR_LENGTH];
+@@ -61,4 +71,5 @@
+     mlan_ioctl_req scanRequest;
+     mlan_ds_scan scanData;
++    alignas(mlan_ds_scan) uint8_t scanParams[sizeof(mlan_ds_scan)+sizeof(wlan_user_scan_cfg)];
+     mlan_ioctl_req scanReadRequest;
+     mlan_ds_scan scanReadData;
+@@ -68,4 +79,11 @@
+     t_u32 scanCount;
+     OrchardScanList names;
++    orchard::wifi::Beacon sites[orchard::wifi::MaxSites];
++    unsigned siteCount;
++    bool sitesValid;
++    t_u8 fixedBssid[6];
++    mlan_ioctl_req leaveRequest;
++    mlan_ds_bss leaveBss;
++    uint32_t leavePending;
+     IOLock* connectLock;
+     mlan_ioctl_req connectRequest;
+@@ -714,5 +732,5 @@
+     }
+     host->controller->mlanCoreReady(
+-        host->mac, __atomic_load_n(&host->associated, __ATOMIC_ACQUIRE) != 0);
++        host->mac, __atomic_load_n(&host->published, __ATOMIC_ACQUIRE) != 0);
+ }
+ // Called under scanLock at completion, before another foreground scan can start.
+@@ -720,11 +738,26 @@
+ void snapshotNames(Context* host)
+ {
++    using namespace orchard::wifi;
+     auto& list = host->names;
+     bzero(&list, sizeof(list));
++    host->siteCount=0;
++    host->sitesValid=false;
+     const auto& resp = host->scanReadData.param.scan_resp;
+     if (resp.num_in_scan_table > 200 /* pinned MLAN: MRVDRV_MAX_BSSID_LIST */ ||
+         (resp.num_in_scan_table && !resp.pscan_table)) return;
++    const uint8_t *base=nullptr,*end=nullptr;
++    unsigned capacity=0;
++    if (resp.num_in_scan_table && !orchard_scan_arena(host->adapter,resp.pscan_table,
++            resp.num_in_scan_table,&base,&capacity,&end)) return;
++    host->sitesValid=true;
+     list.version = 1;
+     const auto* entries = reinterpret_cast<const BSSDescriptor_t*>(resp.pscan_table);
++    for (unsigned i=0;i<resp.num_in_scan_table && i<MaxSites;++i) {
++        const auto &ap=entries[i];
++        if (!within(base,capacity,end,ap.pbeacon_buf,ap.beacon_buf_size)) continue;
++        const int dbm=ap.rssi>0 ? -ap.rssi : ap.rssi;
++        if (parse(host->sites[host->siteCount],ap.mac_address,ap.ssid.ssid,
++                  ap.ssid.ssid_len,ap.channel,dbm,ap.pbeacon_buf,ap.beacon_buf_size)) ++host->siteCount;
++    }
+     for (unsigned i = 0; i < resp.num_in_scan_table && list.count < 96; ++i) {
+         const auto& ap = entries[i];
+@@ -876,5 +909,23 @@
+             return;
+         }
+-        if (scan[1] != MLAN_STATUS_SUCCESS || scan[3] == 0) {
++        bool valid=true;
++        if (orchard::wifi::address(host->fixedBssid)) {
++            unsigned hits=0;
++            const auto security=host->connectPassphraseLength ?
++                orchard::wifi::Security::wpa2 : orchard::wifi::Security::open;
++            IOLockLock(host->scanLock);
++            if (host->sitesValid) for (unsigned i=0;i<host->siteCount;++i) {
++                const auto &ap=host->sites[i];
++                if (!memcmp(host->fixedBssid,ap.meta.bssid,6)) {
++                    ++hits;
++                    if (ap.meta.ssidLength!=host->connectSsidLength ||
++                        memcmp(ap.meta.ssid,host->connectSsid,host->connectSsidLength) ||
++                        ap.security()!=security) valid=false;
++                }
++            }
++            IOLockUnlock(host->scanLock);
++            valid=valid && hits==1;
++        }
++        if (!valid || scan[1] != MLAN_STATUS_SUCCESS || scan[3] == 0) {
+             host->connectStatus = MLAN_STATUS_FAILURE;
+             host->connectPhase = 12;
+@@ -901,5 +952,5 @@
+     t_u32 fiveGHzCount = 0;
+     t_u32 visibleFiveGHzCount = 0;
+-    if (phase == 8 && host->scanLock) {
++    if (phase == 8 && !orchard::wifi::address(host->fixedBssid) && host->scanLock) {
+         IOLockLock(host->scanLock);
+         const auto& response = host->scanReadData.param.scan_resp;
+@@ -936,4 +987,11 @@
+         IOLockUnlock(host->scanLock);
+     }
++    if (phase == 9 && orchard::wifi::address(host->fixedBssid) &&
++        memcmp(host->fixedBssid,host->connectBss.param.ssid_bssid.bssid,6)) {
++        host->connectPhase=12;
++        host->connectStatus=MLAN_STATUS_FAILURE;
++        IOLockUnlock(host->connectLock);
++        return;
++    }
+     if (phase == 9)
+         foundBss = host->connectBss.param.ssid_bssid;
+@@ -979,8 +1037,14 @@
+             pass.ssid.ssid_len = host->connectSsidLength;
+             bcopy(host->connectSsid, pass.ssid.ssid, host->connectSsidLength);
+-            pass.psk_type = MLAN_PSK_PASSPHRASE;
+-            pass.psk.passphrase.passphrase_len = host->connectPassphraseLength;
+-            bcopy(host->connectPassphrase, pass.psk.passphrase.passphrase,
+-                  host->connectPassphraseLength);
++            if (orchard::wifi::address(host->fixedBssid)) {
++                static_assert(sizeof(pass.psk.pmk.pmk)==32,"MLAN PMK width");
++                pass.psk_type=MLAN_PSK_PMK;
++                bcopy(host->connectPassphrase,pass.psk.pmk.pmk,32);
++            } else {
++                pass.psk_type = MLAN_PSK_PASSPHRASE;
++                pass.psk.passphrase.passphrase_len = host->connectPassphraseLength;
++                bcopy(host->connectPassphrase, pass.psk.passphrase.passphrase,
++                      host->connectPassphraseLength);
++            }
+         } else {
+             sec.sub_command = MLAN_OID_SEC_CFG_EWPA_ENABLED;
+@@ -1000,5 +1064,7 @@
+             bss.ssid.ssid_len = host->connectSsidLength;
+             bcopy(host->connectSsid, bss.ssid.ssid, host->connectSsidLength);
+-            if (phase == 8 && preferredChannel) {
++            if (orchard::wifi::address(host->fixedBssid)) {
++                bcopy(host->fixedBssid,bss.bssid,sizeof(host->fixedBssid));
++            } else if (phase == 8 && preferredChannel) {
+                 bcopy(preferredBssid, bss.bssid, sizeof(preferredBssid));
+                 host->connectPrefer5Attempted = !host->connectPrefer5Disabled;
+@@ -1069,23 +1135,39 @@
+         break;
+     case MLAN_EVENT_ID_DRV_CONNECTED:
+-        __atomic_store_n(&host->associated, 1U, __ATOMIC_RELEASE);
+-        if (host->networkCall) thread_call_enter(host->networkCall);
+         if (host->connectLock) {
+             IOLockLock(host->connectLock);
+-            if (host->connectPhase >= 9 && host->connectPhase <= 12) {
++            __atomic_store_n(&host->published,0U,__ATOMIC_RELEASE);
++            __atomic_store_n(&host->authorized,0U,__ATOMIC_RELEASE);
++            __atomic_add_fetch(&host->linkGeneration,1U,__ATOMIC_ACQ_REL);
++            __atomic_store_n(&host->associated,1U,__ATOMIC_RELEASE);
++            if ((host->connectPhase==9 || host->connectPhase==10) &&
++                event->event_len==6 && !memcmp(host->fixedBssid,event->event_buf,6)) {
+                 host->connectPhase = 11;
+                 host->connectStatus = MLAN_STATUS_SUCCESS;
+-                host->connectPending = 0;
+-                bzero(host->connectPassphrase, sizeof(host->connectPassphrase));
++                if (!host->connectPassphraseLength)
++                    __atomic_store_n(&host->authorized,1U,__ATOMIC_RELEASE);
++            } else {
++                host->connectPhase=12;
++                host->connectStatus=MLAN_STATUS_FAILURE;
+             }
++            host->connectPending=0;
++            bzero(host->connectPassphrase,sizeof(host->connectPassphrase));
+             IOLockUnlock(host->connectLock);
+         }
++        if (host->networkCall) thread_call_enter(host->networkCall);
+         break;
++    case MLAN_EVENT_ID_FW_PORT_RELEASE:
++        if (__atomic_load_n(&host->associated,__ATOMIC_ACQUIRE))
++            __atomic_store_n(&host->authorized,1U,__ATOMIC_RELEASE);
++        break;
+     case MLAN_EVENT_ID_FW_DISCONNECTED:
++        if (host->connectLock) IOLockLock(host->connectLock);
+         __atomic_store_n(&host->associated, 0U, __ATOMIC_RELEASE);
++        __atomic_add_fetch(&host->linkGeneration,1U,__ATOMIC_ACQ_REL);
++        __atomic_store_n(&host->authorized,0U,__ATOMIC_RELEASE);
++        __atomic_store_n(&host->published,0U,__ATOMIC_RELEASE);
+         if (host->networkCall) thread_call_enter(host->networkCall);
+         if (host->connectLock) {
+             bool retryOn2GHz = false;
+-            IOLockLock(host->connectLock);
+             if (host->connectPhase >= 9 && host->connectPhase <= 11) {
+                 host->connectPending = 0;
+@@ -1121,4 +1203,16 @@
+     auto* host = static_cast<Context*>(value);
+     if (!host || !request || !host->scanLock) return MLAN_STATUS_FAILURE;
++    if (request==&host->powerRequest) {
++        __atomic_store_n(&host->powerPhase,status==MLAN_STATUS_SUCCESS ? 2U : 3U,__ATOMIC_RELEASE);
++        return MLAN_STATUS_SUCCESS;
++    }
++    if (request==&host->signalRequest) {
++        __atomic_store_n(&host->signalPhase,status==MLAN_STATUS_SUCCESS ? 2U : 3U,__ATOMIC_RELEASE);
++        return MLAN_STATUS_SUCCESS;
++    }
++    if (request==&host->leaveRequest) {
++        __atomic_store_n(&host->leavePending,0U,__ATOMIC_RELEASE);
++        return MLAN_STATUS_SUCCESS;
++    }
+     if (request == &host->infoRequest) {
+         IOLockLock(host->infoLock);
+@@ -1161,11 +1255,5 @@
+ }
+ mlan_status vdllData(t_void*, t_u32, t_u8*) { return MLAN_STATUS_FAILURE; }
+-void printCallback(t_void*, t_u32, char* format, ...)
+-{
+-    va_list args;
+-    va_start(args, format);
+-    IOLogv(format, args);
+-    va_end(args);
+-}
++void printCallback(t_void*, t_u32, char*, ...) {}
+ void assertCallback(t_void*, t_u32 condition)
+ {
+@@ -1401,4 +1489,7 @@
+     }
+     releaseCachedRxMappings(host);
++    bzero(host->sites,sizeof(host->sites));
++    bzero(host->connectPassphrase,sizeof(host->connectPassphrase));
++    bzero(&host->connectSecurity,sizeof(host->connectSecurity));
+     IOLockFree(host->mappingLock);
+     IOLockFree(host->infoLock);
+@@ -1488,5 +1579,6 @@
+ }
+
+-unsigned requestScan(Context* host, const unsigned char* ssid, unsigned length)
++unsigned requestScan(Context* host, const unsigned char* ssid, unsigned length,
++                     const orchard::wifi::Sweep *sweep)
+ {
+     if (!host || !host->adapter || !host->scanLock || length > MLAN_MAX_SSID_LENGTH ||
+@@ -1497,9 +1589,36 @@
+
+     IOLockLock(host->scanLock);
+-    if (host->scanPhase == 1 || host->scanResultPhase == 1) {
++    if (host->scanPhase == 1 || host->scanResultPhase == 1 ||
++        (host->scanPhase==2 && !host->scanResultPhase && host->scanStatus==MLAN_STATUS_SUCCESS)) {
+         IOLockUnlock(host->scanLock);
+         return 1;
+     }
++    if (sweep) {
++        // Keep a complete, aligned, persistent buffer for MLAN's flexible member.
++        static_assert(offsetof(mlan_ds_scan,param.user_scan.scan_cfg_buf)<=sizeof(mlan_ds_scan));
++        bzero(host->scanParams,sizeof(host->scanParams));
++        auto *user=reinterpret_cast<mlan_ds_scan*>(host->scanParams);
++        user->sub_command=MLAN_OID_SCAN_USER_CONFIG;
++        user->param.user_scan.scan_cfg_len=sizeof(wlan_user_scan_cfg);
++        auto *cfg=reinterpret_cast<wlan_user_scan_cfg*>(host->scanParams+
++            offsetof(mlan_ds_scan,param.user_scan.scan_cfg_buf));
++        cfg->bss_mode=MLAN_SCAN_MODE_BSS;
++        unsigned count=0;
++        for (unsigned ch=1;ch<sizeof(sweep->types);++ch) {
++            if (!sweep->types[ch]) continue;
++            if (count>=WLAN_USER_SCAN_CHAN_MAX-1 || sweep->types[ch]>2 ||
++                !orchard::wifi::supportedBand(ch)) {
++                IOLockUnlock(host->scanLock);
++                return 3;
++            }
++            auto &entry=cfg->chan_list[count++];
++            entry.chan_number=static_cast<t_u8>(ch);
++            entry.radio_type=ch>14 ? 1 : 0;
++            entry.scan_type=sweep->types[ch];
++        }
++        if (!count) { IOLockUnlock(host->scanLock); return 3; }
++    }
+     host->scanPhase = 1;
++    host->sitesValid=false;
+     host->scanResultPhase = 0;
+     host->scanStatus = MLAN_STATUS_PENDING;
+@@ -1517,4 +1636,8 @@
+     host->scanRequest.pbuf = reinterpret_cast<t_u8*>(&host->scanData);
+     host->scanRequest.buf_len = sizeof(host->scanData);
++    if (sweep) {
++        host->scanRequest.pbuf=host->scanParams;
++        host->scanRequest.buf_len=sizeof(host->scanParams);
++    }
+     IOLockUnlock(host->scanLock);
+
+@@ -1560,7 +1683,10 @@
+
+ unsigned requestConnect(Context* host, const unsigned char* ssid, unsigned ssidLength,
+-                        const unsigned char* passphrase, unsigned passphraseLength)
++                        const unsigned char* passphrase, unsigned passphraseLength,
++                        const unsigned char* fixedBssid)
+ {
+     if (!host || !host->adapter || !host->connectLock || !ssid ||
++        (fixedBssid && (!orchard::wifi::address(fixedBssid) ||
++                       (passphraseLength && passphraseLength!=32))) ||
+         ssidLength == 0 || ssidLength > MLAN_MAX_SSID_LENGTH ||
+         (passphraseLength != 0 &&
+@@ -1573,5 +1699,6 @@
+
+     IOLockLock(host->connectLock);
+-    if ((host->connectPhase >= 1 && host->connectPhase <= 10) ||
++    if (__atomic_load_n(&host->leavePending,__ATOMIC_ACQUIRE) ||
++        (host->connectPhase >= 1 && host->connectPhase <= 10) ||
+         __atomic_load_n(&host->associated, __ATOMIC_ACQUIRE) != 0) {
+         IOLockUnlock(host->connectLock);
+@@ -1579,4 +1706,6 @@
+     }
+     bzero(host->connectSsid, sizeof(host->connectSsid));
++    bzero(host->fixedBssid,sizeof(host->fixedBssid));
++    if (fixedBssid) bcopy(fixedBssid,host->fixedBssid,sizeof(host->fixedBssid));
+     bzero(host->connectPassphrase, sizeof(host->connectPassphrase));
+     bcopy(ssid, host->connectSsid, ssidLength);
+@@ -1616,3 +1745,4 @@
+ }
+
++#include "NativeHost.inc"
+ } // namespace MarvellW8897MlanHost
+--- a/Contents/MacOS/MarvellW8897MlanHost.hpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.hpp
+@@ -7,4 +7,5 @@
+
+ class MarvellW8897Controller;
++namespace orchard::wifi { struct Beacon; struct Sweep; }
+
+ namespace MarvellW8897MlanHost {
+@@ -24,11 +25,20 @@
+ // A scan is asynchronous; getScanStatus reports phase, MLAN completion, and
+ // the number of BSS entries obtained from a separate persistent GET request.
+-unsigned requestScan(Context* context, const unsigned char* ssid, unsigned length);
++unsigned requestScan(Context*, const unsigned char* ssid, unsigned length,
++                     const orchard::wifi::Sweep *sweep=nullptr);
+ bool getScanStatus(Context* context, unsigned long long out[4]);
+ bool copyNames(Context* context, OrchardScanList* out);
++bool copyBeacon(Context*, unsigned index, orchard::wifi::Beacon&, unsigned &count);
++int getPlan(Context*, unsigned char (&channels)[166], unsigned char (&country)[2]);
++unsigned disconnect(Context*);
++int beaconSignal(Context*, bool query);
++bool publishLink(Context*, const unsigned char* bssid);
++unsigned requestPower(Context*,bool);
++int powerResult(Context*);
+ // Manual open or WPA2-PSK/CCMP association, using the 8897 embedded supplicant.
+ // Passphrase length is 0 for open or 8-63 bytes for WPA2-PSK.
+ unsigned requestConnect(Context* context, const unsigned char* ssid, unsigned ssidLength,
+-                        const unsigned char* passphrase, unsigned passphraseLength);
++                        const unsigned char* passphrase, unsigned passphraseLength,
++                        const unsigned char* fixedBssid=nullptr);
+ bool getConnectStatus(Context* context, unsigned long long out[4]);
+
+--- a/Contents/MacOS/MarvellW8897UserClient.cpp
++++ b/Contents/MacOS/MarvellW8897UserClient.cpp
+@@ -191,5 +191,9 @@
+         return kIOReturnUnsupported;
+     // The hardware trial needs status and normal operations, never arbitrary MMIO.
+-    if (selector == kMarvellMethodReadReg32FromBar ||
++    // WCL is the sole owner of scans and association in the native trial.
++    if (selector == kMarvellMethodRequestMlanScan ||
++        selector == kMarvellMethodRequestMlanConnect ||
++        selector == kMarvellMethodCopyScanNames ||
++        selector == kMarvellMethodReadReg32FromBar ||
+         selector == kMarvellMethodWriteReg32ToBar ||
+         selector == kMarvellMethodWriteReg32ToBarWithFlush)
+--- a/nxp-mwifiex/mlan/mlan_scan.c
++++ b/nxp-mwifiex/mlan/mlan_scan.c
+@@ -40,4 +40,51 @@
+ #include "mlan_11ax.h"
+ #include "mlan_11h.h"
++
++/* Keep the adapter layout on the C side of the MLAN boundary. */
++int orchard_radio_plan(void *adapter, unsigned char *plan, unsigned char *cc)
++{
++    pmlan_adapter a = (pmlan_adapter)adapter;
++    unsigned i, j;
++    if (!a || !plan || !cc)
++        return -1;
++    cc[0] = a->country_code[0];
++    cc[1] = a->country_code[1];
++    for (i = 0; i < MAX_REGION_CHANNEL_NUM; i++) {
++        const region_chan_t *r = &a->region_channel[i];
++        if (!r->valid || !r->pcfp)
++            continue;
++        for (j = 0; j < r->num_cfp; j++) {
++            const chan_freq_power_t *c = r->pcfp + j;
++            unsigned ch = c->channel, flags = c->dynamic.flags;
++            if (ch == 0 || ch > 165 ||
++                c->freq != (ch == 14 ? 2484U : ch < 14 ? 2407U + 5*ch : 5000U + 5*ch))
++                continue;
++            if ((flags & NXP_CHANNEL_DISABLED) || c->dynamic.blacklist || c->dynamic.dfs_state == 2) {
++                plan[ch] = 0x80;
++                continue;
++            }
++            plan[ch] |= 1;
++            if ((flags & NXP_CHANNEL_PASSIVE) || c->passive_scan_or_radar_detect)
++                plan[ch] |= 2;
++            if ((flags & NXP_CHANNEL_DFS) || (ch > 14 && c->passive_scan_or_radar_detect))
++                plan[ch] |= 6;
++        }
++    }
++    return a->radio_on ? 1 : 0;
++}
++
++int orchard_scan_arena(void *adapter, const void *table, unsigned count,
++                       const unsigned char **base, unsigned *capacity,
++                       const unsigned char **end)
++{
++    pmlan_adapter a = (pmlan_adapter)adapter;
++    if (!a || !table || table != a->pscan_table || count != a->num_in_scan_table ||
++        count > MRVDRV_MAX_BSSID_LIST || !a->bcn_buf || !base || !capacity || !end)
++        return 0;
++    *base = a->bcn_buf;
++    *end = a->pbcn_buf_end;
++    *capacity = a->bcn_buf_size;
++    return 1;
++}
+ /********************************************************
+  * Local Constants

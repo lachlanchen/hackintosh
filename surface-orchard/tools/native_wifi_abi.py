@@ -1,0 +1,74 @@
+"""Generate typed Sequoia Wi-Fi overrides from Clang's AST, not a guessed vtable."""
+import argparse
+import json
+from pathlib import Path
+import plistlib
+import re
+import sys
+
+HANDLERS = frozenset((
+    "getCHANNEL", "getRSSI", "getOP_MODE", "getHW_ADDR", "getSUPPORTED_CHANNELS",
+    "getHW_SUPPORTED_CHANNELS", "getCHANNELS_INFO", "getWCL_CHANNELS_INFO", "getWCL_BSS_INFO",
+    "setWCL_SCAN_REQ", "setWCL_SCAN_ABORT", "setWCL_ASSOCIATE", "setWCL_JOIN_ABORT",
+    "setWCL_LEAVE_NETWORK", "setWCL_LINK_UP_DONE",
+))
+
+
+def declarations(ast):
+    if (ast.get("kind") != "CXXRecordDecl" or ast.get("name") != "IO80211InfraProtocol"
+            or not ast.get("completeDefinition")):
+        raise ValueError("Missing IO80211InfraProtocol definition")
+    names = set()
+    lines = []
+    for decl in ast["inner"]:
+        if not decl.get("pure"):
+            continue
+        name = decl["name"]
+        signature = re.fullmatch(r"IOReturn \(((?:[A-Za-z_][A-Za-z0-9_]*|unsigned int) \*)\)",
+                                 decl["type"]["qualType"])
+        if (decl["kind"] != "CXXMethodDecl" or not decl.get("virtual") or
+                not re.fullmatch(r"(get|set)[A-Z0-9_]+", name) or name in names or not signature):
+            raise ValueError("Unexpected Wi-Fi method: " + name)
+        names.add(name)
+        stem = f"IOReturn {name}({signature[1]}) override"
+        lines.append(stem + (";" if name in HANDLERS else " { return kIOReturnUnsupported; }"))
+    if len(names) != 190 or not HANDLERS <= names:
+        raise ValueError("Unexpected Apple Wi-Fi protocol version")
+    return "\n".join(lines) + "\n"
+
+
+def native_plist(info):
+    card = info["IOKitPersonalities"]["MarvellW8897-PCIe"]
+    if (card["IOPCIPrimaryMatch"] != "0x2b3811ab" or card["MarvellAutoStart"] is not False
+            or card["IOProviderClass"] != "IOPCIDevice" or "IONameMatch" in card):
+        raise ValueError("Not the guarded Marvell station driver")
+    card["IONetworkRootType"] = "airport"
+    card["IOResourceMatch"] = "IOBSD"
+    marker = {"orchard,native-wifi-trial": b"\1"}
+    card["IOPropertyMatch"] = {**marker, "orchard,native-wifi-ready": b"\1"}
+    info["IOKitPersonalities"]["OrchardNativeGate"] = {
+        "CFBundleIdentifier": card["CFBundleIdentifier"],
+        "IOClass": "OrchardNativeGate", "IOProviderClass": "IOPCIDevice",
+        "IOPCIPrimaryMatch": card["IOPCIPrimaryMatch"], "IOPropertyMatch": marker,
+        "IOMatchCategory": "OrchardNativeGate", "IOResourceMatch": "IOBSD",
+    }
+    info["OSBundleLibraries"].update({
+        "com.apple.driver.corecapture": "1.0.0",
+        "com.apple.iokit.IO80211Family": "1200.13.1",
+        "com.apple.iokit.IOSkywalkFamily": "1.0",
+    })
+    return info
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--plist", type=Path)
+    args = parser.parse_args()
+    contents = declarations(json.load(sys.stdin))
+    with args.out.open("x") as output:
+        output.write(contents)
+    if args.plist:
+        source = native_plist(plistlib.loads(args.plist.read_bytes()))
+        args.plist.write_bytes(plistlib.dumps(source))
+    print(f"Sequoia Wi-Fi: {len(HANDLERS)} declared handlers; other requests explicitly unsupported.")

@@ -1,6 +1,15 @@
 # Current State
 
 **Surface Book 2, separate from the Dell below (2026-12-12):**
+The [devices.cfg trial](../surface-orchard/docs/NATIVE-WIFI.md) passed
+two USB checks. It combines dual-camera video, a manually triggered infrared
+standby identification request and a gated native Marvell Wi-Fi controller
+on 24G720. Keep the independent network adapter connected: no Marvell firmware
+starts automatically in this trial. Normal boot and the Intel display settings
+are unchanged. Native Wi-Fi hardware operation, IR identity and AirDrop are
+unverified. The installed [LocalSend sharing extension](../surface-orchard/docs/NATIVE-WIFI.md#iphone-sharing)
+is available for files and text. This is a LAN option, not Universal Clipboard.
+
 [Surface Orchard front camera repair](../surface-orchard/docs/CAMERA.md#normal-front-repair)
 produced a live picture on USB. The rear sensor returned its ID and a
 complete test pattern, with shutdown verified by the driver.

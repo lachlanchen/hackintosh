@@ -39,6 +39,15 @@ on the prepared Kingston: `configfile /video.cfg`. It includes the full-width
 front mode. Both sensors share one receiver; use one at a time. The rear
 scene still needs physical verification. No service starts capture at login.
 
+**One optional boot for camera and Apple Wi-Fi development:** on the verified
+Kingston only, [devices.cfg](docs/NATIVE-WIFI.md) adds an idle infrared
+identity probe and a manual native Wi-Fi trial to dual video. The existing
+Marvell connection is **not** available in that entry until the native
+driver is tested. Keep the independent USB network connected. Use
+`video.cfg` for cameras with the proven Wi-Fi driver. Neither changes the
+internal default. For iPhone files and text there is a [LAN sharing
+alternative](docs/NATIVE-WIFI.md#iphone-sharing); it is not AWDL.
+
 From the Surface Orchard directory on Intel macOS, with Python 3.10+:
 
 ```sh
@@ -46,6 +55,8 @@ python3 tools/surface_orchard.py            # read-only: camera, radio, touch, G
 python3 tools/surface_orchard.py --check-startup  # daily driver and login checks, no EFI mount
 python3 tools/surface_orchard.py --check-restart "$KINGSTON" "$INSTALLED_UBUNTU"  # read only, never restarts
 python3 tools/surface_orchard.py --check-gpu  # read-only mapper evidence, 77 expected on normal boots
+python3 tools/surface_orchard.py --check-airdrop  # local Wi-Fi, AWDL and Share menu; no transfer
+python3 tools/trial_devices.py               # gate and sensor status only
 python3 tools/surface_orchard.py --check-framing /Volumes/Windows  # optional, matching mounted Windows installation
 python3 tools/surface_orchard.py --check-stall 5  # five short frequency/limit samples (admin)
 python3 tools/surface_orchard.py --test     # Xcode host fixtures, no hardware capture
@@ -107,7 +118,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Bluetooth | Owner observed automatic AirPods reconnect; macOS reported the Bluetooth audio output selected | Repeated cold-boot and sleep/wake cycles |
 | [Battery](docs/BATTERY.md) | One pack published on macOS; optional read-only historical Windows two-pack comparison | Live base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
-| AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed | Native peer transfer and cross-device paste |
+| AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed. LocalSend is offered in Share for files and text | Native peer transfer, end-to-end LAN sharing and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
 | [Internal cameras](docs/CAMERA.md) | Build 5 active; front standard 24 fps with build 4, wider field seen; rear 0x008865 and physical bars verified | Rear live scene, front full-window rate, daily boot qualification and IR video |
 | NVIDIA/CUDA | The combined trial read GP106 silicon ID and restored PCI memory decode. Normal boot retains the GPU-off configuration. | GPU command completion, NVIDIA kernel execution and CUDA training on macOS 15 |

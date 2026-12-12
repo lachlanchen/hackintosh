@@ -3,6 +3,12 @@
 #include "FrontScenePacket.hpp"
 #ifdef ORCHARD_REAR_ID
 #include "RearID.hpp"
+#ifdef ORCHARD_IR_ID
+#ifndef ORCHARD_REAR_LIVE
+#error IR identification requires the dual camera build
+#endif
+#include "InfraredID.hpp"
+#endif
 #endif
 #include <IOKit/IODMACommand.h>
 #ifdef ORCHARD_VIDEO_LIVE
@@ -81,6 +87,9 @@ struct Scene {
 class OrchardFrontVideo : public IOService {
     OSDeclareDefaultStructors(OrchardFrontVideo)
     IOLock *lock=nullptr;
+#ifdef ORCHARD_IR_ID
+    bool infraredUsed=false;
+#endif
     bool offline=false;
     uint64_t sequence=0;
 #if defined(ORCHARD_REAR_ID) && !defined(ORCHARD_REAR_LIVE)
@@ -204,6 +213,9 @@ public:
             pci->configRead32(0)!=0x9d328086 || !IOService::start(pci)) return false;
         lock=IOLockAlloc();
         if (!lock || !setProperty("FrontSceneABI",OC_FRONT_VERSION,32)) return false;
+#ifdef ORCHARD_IR_ID
+        if (!setProperty("InfraredIDStatus","idle")) return false;
+#endif
 #ifdef ORCHARD_VIDEO_BURST
         if (!setProperty("FrontBurstCount",OCFrontCount,32) || !setProperty("FrontField","standard")) return false;
 #endif
@@ -283,6 +295,23 @@ public:
         if (kauth_getuid()!=0 || IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)
                 !=kIOReturnSuccess) return kIOReturnNotPrivileged;
         auto d=OSDynamicCast(OSDictionary,request);
+#ifdef ORCHARD_IR_ID
+        if (d && d->getCount()==1 && d->getObject("ReadInfraredID")==kOSBooleanTrue) {
+            if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+            IOReturn rc=kIOReturnNotReady;
+            if (!offline && !sleeping && !isInactive() && !infraredUsed) {
+                if (isOpen() || streamOwner || live.pci) rc=kIOReturnBusy;
+                else {
+                    infraredUsed=true;
+                    const char *state="IR unavailable";
+                    rc=probeInfrared(this,state,offline);
+                    if (!setProperty("InfraredIDStatus",state)) rc=kIOReturnNoMemory;
+                }
+            }
+            IOLockUnlock(lock);
+            return rc;
+        }
+#endif
 #ifdef ORCHARD_REAR_BARS
         if (d && d->getCount()==1 && d->getObject("TestRearBars")==kOSBooleanTrue) {
             if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
@@ -330,7 +359,7 @@ public:
         }
 #endif
 #ifdef ORCHARD_REAR_LIVE
-        // No diagnostic sensor operations in the scene build.
+        // No rear diagnostic sensor operations in the scene build.
         return kIOReturnUnsupported;
 #else
         if (!d || d->getCount()!=1 || d->getObject("ReadRearID")!=kOSBooleanTrue) return kIOReturnBadArgument;

@@ -1,0 +1,103 @@
+"""Check devices.cfg or make one explicitly chosen, bounded local request."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+
+from check_restart import route_present
+from orchard_postboot import DUAL_VIDEO, ROOT, SCENE_ATTACHED, registry, report
+from verify_recovery import digest
+
+RADIO = Path("/Library/Application Support/SurfaceOrchard/Radio")
+TOOL = RADIO/"marvell_fwupload"
+IMAGE = RADIO/"pcie8897_uapsta.bin"
+ATTACH = ROOT/"build/attach-native"
+IR = ROOT/"build/device-video/ir-id"
+PINS = {
+    ATTACH:"0f8541d1b4735670dba43e5402a3924fe03f5801b59c1a2b9bb2e98777b40ebb",
+    IR:"6db344b1b0dce6ad601ce30461fdbf0003758c13829357c9afdd1b43bae89fc6",
+    TOOL:"3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
+    IMAGE:"cf4f51f41bd7ef4d7fe65fb76b8a2a0897bc70a0742bc4aea13d93b03fffd03a",
+}
+
+
+def ready(data):
+    cam=data.get("front_camera_trial") or {}
+    if (data.get("macos_build")!="24G720" or data.get("ac_power") is not True or
+            data.get("legacy_camera_kext_loaded") is not False or
+            cam.get("front_scene")!=SCENE_ATTACHED or cam.get("scene_build")!=DUAL_VIDEO or
+            cam.get("infrared_id") not in ("idle","OV7251 ID 0x7750 in standby") or
+            any(cam.get(k) not in ("idle","stream stopped") for k in ("driver_status","rear_capture"))):
+        raise ValueError("Require devices.cfg, idle cameras and the recorded macOS build on AC")
+    return cam
+
+
+def request(data,action,controllers):
+    cam=ready(data)
+    if action=="infrared":
+        if cam["infrared_id"]!="idle":
+            raise ValueError("IR ID already checked")
+        return [IR,"--probe"]
+    if data.get("marvell_build")!="native-station-trial" or data.get("marvell_interface_published") is not False:
+        raise ValueError("Not an idle native Wi-Fi trial")
+    if action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
+        return [ATTACH,"--attach"]
+    if action=="start" and data.get("native_gate")=="matching" and len(controllers)==1:
+        card=controllers[0]
+        if (card.get("IOObjectClass")=="MarvellW8897Controller" and
+                card.get("CFBundleIdentifier")=="brainworks.driver.MarvellW8897" and
+                card.get("IOPCIPrimaryMatch")=="0x2b3811ab" and card.get("OrchardNativeController") is True and
+                card.get("MarvellAutoStart") is False and card.get("MarvellBringupStage")=="unsupported" and
+                card.get("MarvellBringupReason")=="no-grounded-reset-semantic" and
+                "MarvellFirmwareBands" not in card and "OrchardNativePort" not in card and
+                all(card.get(k)=="indexed-resource" for k in ("MarvellBAR0MapStatus","MarvellBAR2MapStatus"))):
+            return [TOOL,"--start-core",IMAGE]
+    raise ValueError("No eligible request in this state. Do not retry an incomplete startup.")
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action",nargs="?",choices=("status","infrared","attach","start"),default="status")
+    action=parser.parse_args().action
+    if os.getuid()==0:
+        raise SystemExit("Use the login account. Only the selected helper may run as administrator.")
+    data=report()
+    print("Camera build:",data["front_camera_trial"].get("scene_build","unknown"))
+    print("IR identification:",data["front_camera_trial"].get("infrared_id","not available"))
+    print("Radio:",data["marvell_build"],"gate:",data["native_gate"] or "absent")
+    print("Controller:",data["marvell_controller_attached"],"port:",data["marvell_interface_published"])
+    if action=="status":
+        return 0
+    args=request(data,action,registry("-c","MarvellW8897Controller",1))
+    if not route_present() or registry("-c","OrchardFrontVideoClient",1):
+        raise ValueError("Require an independent en1 default route and no open camera clients")
+    for path in (p for p in args if isinstance(p,Path)):
+        if path.is_symlink() or digest(path)!=PINS[path]:
+            raise ValueError("Unexpected helper or firmware")
+    admin=["/usr/bin/sudo","-n","--"]
+    if action=="start":
+        result=subprocess.check_output([*admin,TOOL,"--status"],text=True,timeout=10)
+        if not re.fullmatch(r"registered=0 initComplete=0 initStatus=\d+ hwSpecStatus=\d+ "
+                            r"lastEvent=0x[0-9a-fA-F]+ eventCount=0\s*",result):
+            raise ValueError("Firmware is already registered or initial state unknown")
+    subprocess.run([*admin,*args],check=True,timeout=90)
+    if action!="infrared":
+        key="OrchardNativeController" if action=="attach" else "OrchardNativePort"
+        end=time.monotonic()+15
+        while time.monotonic()<end:
+            nodes=registry("-c","MarvellW8897Controller",1)
+            if len(nodes)==1 and nodes[0].get(key) is True:
+                print("Observed",key,"(not an Apple menu or traffic test).")
+                return 0
+            time.sleep(0.5)
+        raise ValueError("No confirmed completion. Inspect status; do not issue the request again.")
+    return 0
+
+
+if __name__=="__main__":
+    try:
+        raise SystemExit(main())
+    except (ValueError,OSError,subprocess.SubprocessError) as error:
+        raise SystemExit("Stopped: "+str(error))

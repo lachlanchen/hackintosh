@@ -1,8 +1,40 @@
-// Inspect the selected BSD interface without scanning, reading passwords or changing linkage.
+// Inspect a BSD interface without scanning, reading the clipboard or sending any data.
+#import <AppKit/AppKit.h>
 #import <CoreWLAN/CoreWLAN.h>
 #import <SystemConfiguration/SystemConfiguration.h>
+#include <ifaddrs.h>
 #include <net/if.h>
+#include <netinet/in.h>
 #include <stdio.h>
+#include <string.h>
+
+// The newer standardShareMenuItem displays an interactive picker; this
+// diagnostic only enumerates eligible actions without opening a share UI.
+static BOOL hasLocalSend(NSArray *items) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    NSArray *services = [NSSharingService sharingServicesForItems:items];
+#pragma clang diagnostic pop
+    for (NSSharingService *service in services)
+        if ([service.title localizedCaseInsensitiveContainsString:@"LocalSend"] &&
+            [service canPerformWithItems:items]) return YES;
+    return NO;
+}
+
+static BOOL peerLink(void) {
+    struct ifaddrs *list = NULL;
+    if (getifaddrs(&list)) return NO;
+    BOOL found = NO;
+    for (const struct ifaddrs *p = list; p; p=p->ifa_next) {
+        if (!p->ifa_addr || !p->ifa_name || strcmp(p->ifa_name,"awdl0") ||
+            !(p->ifa_flags & IFF_UP) || p->ifa_addr->sa_family != AF_INET6 ||
+            p->ifa_addr->sa_len < sizeof(struct sockaddr_in6)) continue;
+        const struct sockaddr_in6 *address = (const struct sockaddr_in6 *)p->ifa_addr;
+        if (IN6_IS_ADDR_LINKLOCAL(&address->sin6_addr)) { found=YES; break; }
+    }
+    freeifaddrs(list);
+    return found;
+}
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
@@ -16,10 +48,25 @@ int main(int argc, const char **argv) {
                 type = (__bridge NSString *)SCNetworkInterfaceGetInterfaceType(iface);
         }
         NSArray *names = [[CWWiFiClient sharedWiFiClient] interfaceNames];
+        BOOL wifi = [type isEqualToString:(__bridge NSString *)kSCNetworkInterfaceTypeIEEE80211];
+        BOOL registered = [names containsObject:target];
+        BOOL peer = peerLink();
+        NSSharingService *share = [NSSharingService sharingServiceNamed:NSSharingServiceNameSendViaAirDrop];
+        // Only test item eligibility for a stock OS file. Never perform the service.
+        NSURL *item = [NSURL fileURLWithPath:@"/System/Library/CoreServices/SystemVersion.plist"];
+        BOOL offered = [share canPerformWithItems:@[item]];
+        BOOL localFile = hasLocalSend(@[item]), localText = hasLocalSend(@[@"Orchard"]);
         printf("SystemConfiguration type: %s\n", type ? type.UTF8String : "not published");
         printf("Marvell BSD interface in CoreWLAN: %s\n",
-               !names ? "interface list unavailable" : [names containsObject:target] ? "yes" : "no");
-        printf("System awdl0 exists: %s (not a peer or transfer test)\n", if_nametoindex("awdl0") ? "yes" : "no");
+               !names ? "interface list unavailable" : registered ? "yes" : "no");
+        printf("System awdl0: %s\n", peer ? "up with link-local IPv6" :
+               if_nametoindex("awdl0") ? "present, no active link-local IPv6" : "absent");
+        printf("AppKit AirDrop action: %s\n", !share ? "not offered" :
+               offered ? "offered for a file" : "present but not offered for a file");
+        printf("LocalSend Share action (LAN alternative): file %s, text %s\n",
+               localFile ? "offered" : "not seen", localText ? "offered" : "not seen");
+        puts("Local capabilities only. No peer discovery, transfer or clipboard test.");
+        return wifi && registered && peer && offered ? 0 : 77;
     }
     return 0;
 }

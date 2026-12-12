@@ -1,0 +1,157 @@
+# Surface Book 2: camera and native Wi-Fi trial
+
+**2026-12-12, Intel macOS 15.7.7 build 24G720 only.** Separate USB test,
+not a daily replacement. The control path is built and simulated; the Apple
+Wi-Fi menu, actual association and IP traffic on this build are not proven.
+Do not take a working network down to try this. This entry replaces the
+USB profile's Marvell kext, not the normal connection on the internal disk.
+
+## One attended boot
+
+Save work. Stay with the physical Surface, on AC, with the independent
+network adapter connected. The tested recovery medium is a particular
+Kingston stick. Do not infer a boot order from its presence.
+
+1. Start the Surface from that stick (Volume Down + Power). At the Kingston
+   GRUB menu press **c**, enter `configfile /devices.cfg`, then select macOS.
+   GRUB normally defaults to Ubuntu after 30 seconds. The separate OpenCore
+   picker is set to five seconds; no new defaults or auto-login.
+2. After login, run `python3 tools/surface_orchard.py` and
+   `python3 tools/trial_devices.py`. Both are observations only. Expect
+   viewer and extension 5, front full, rear idle, IR ID idle and the native
+   gate waiting. If a class mismatch is reported, stop before Wi-Fi attach.
+3. In Orchard Camera, select **Surface Rear Camera** and Preview. Check the
+   physical indicator, motion, orientation, color, frame rate and Stop. Only
+   one camera can run at a time. Confirm the light is off before changing
+   devices. If an indicator fails or stays lit, stop testing. Do not record
+   personal scenes in the repository. See [camera evidence](CAMERA.md#devices-trial).
+4. With no camera clients and the lights off, the optional `infrared` request
+   checks a fixed identification value and standby state, never scene video.
+   The `attach` request allows Wi-Fi matching, not firmware upload. Review the
+   controller and independent route before the separate `start` request.
+   Each hardware request is manual; never run these as a batch or at login.
+   PCI initialization can hang the machine. Local admin approval is required
+   for each helper; the wrapper uses noninteractive sudo and stores no password.
+
+| Explicit action | Expected observation |
+| --- | --- |
+| `python3 tools/trial_devices.py infrared` | OV7251 ID 0x7750 in standby, both outputs idle. Not an IR image. |
+| `python3 tools/trial_devices.py attach` | Matching requested, then OrchardNativeController. No firmware requested. |
+| `python3 tools/trial_devices.py start` | Firmware starts once, then OrchardNativePort. No network selected by this tool. |
+| `python3 tools/surface_orchard.py --check-airdrop` | Exact Marvell BSD name, SystemConfiguration type, CoreWLAN membership, system AWDL, AppKit eligibility. Exit 77 for missing local prerequisites. |
+
+Use macOS Wi-Fi controls to scan, join a permitted open or WPA2-Personal
+CCMP network, and forget it. Do not enter credentials in a shell or diagnostic
+log. Check for an address and bind a test download to that specific interface;
+do not change the default route to manufacture a pass. Confirm off/on, reconnect,
+then sleep and wake separately while attended. A populated menu alone is
+insufficient. Unknown builds, a failed request or a black screen are stop
+conditions. Do not repeat a firmware request or enable a startup job.
+
+**Rollback:** start the normal internal macOS entry without the USB, or
+choose `configfile /normal.cfg` on the same stick. The existing
+`configfile /video.cfg` keeps the old radio and dual-camera build. Nothing
+in this trial changes internal EFI, Intel display settings, power methods,
+firmware defaults, Apple trust settings, the existing radio startup job or
+the original recovery entries. The GTX remains off as on normal boot;
+[GPU memory qualification](NVIDIA-RESEARCH.md) is separate.
+
+## What changed
+
+[Apple's configd](https://github.com/apple-oss-distributions/configd/blob/main/SystemConfiguration.fproj/SCNetworkInterface.c#L1671-L1679)
+checks the controller class for an Ethernet-format data port. A service name
+or icon cannot supply those methods. This build uses IO80211Controller, an
+IO80211InfraProtocol station, a single BSD data port and Skywalk registration.
+It retains the hardware-tested MLAN packet path. The dedicated trial service
+checks the PCI path, device, subsystem, OS build and nine runtime class sizes.
+Only a root request adds the transient ready property for driver matching.
+There is no automatic firmware upload, diagnostic MMIO access or second
+Orchard scan/join owner in this variant.
+
+The compiler extracts 190 pure method signatures from the pinned open-source
+[Sequoia headers](https://github.com/laobamac/itlwm/tree/83c423ec5e9791d4f0a5a42cc97e98133642230a).
+Fifteen station methods have explicit handlers; other required slots return
+unsupported. Additional controller methods handle identity, country, power
+and capabilities. These are private interfaces: resolved symbols and matching
+class sizes do not prove ABI compatibility, including vtable order or ownership.
+The normal driver already uses one private thread-call shutdown fence. Do not
+widen the kernel bounds on a newer macOS build.
+
+- The scan uses the MLAN regional channel table and the caller's channel
+  filter. No six-GHz projection, unsupported country overrides or conversion
+  of passive to active scans. Preserve beacon metadata and information
+  elements only within the verified firmware buffer and Apple record size.
+- Recheck SSID bytes, BSSID, security and band. A local candidate must match
+  the newly scanned AP. An open request never falls back from a secure one.
+  WEP, mixed WPA, enterprise, mandatory management-frame protection, WPA3,
+  hidden names and changing the hardware address are not supported. Never
+  silently claim a private address was applied.
+- A matching association, protected-port release for WPA2, and a fresh firmware
+  beacon RSSI response precede link publication. Cancelled joins drain before
+  reuse. Power-off waits for disconnect; an unconfirmed change fails closed.
+  No key or list of peer/network identifiers is published in the registry.
+
+## Rebuild
+
+Use the pinned upstream submodules and Xcode as described in the repository.
+The header dependency is GPL-2.0. The clean build archives the recorded
+headers and license locally; it never runs external driver scripts, copies
+an Intel binary into the kext or loads the output.
+
+```sh
+git clone --filter=blob:none --sparse https://github.com/laobamac/itlwm.git build/wcl-83c423ec
+git -C build/wcl-83c423ec sparse-checkout set include/Airport AirportItlwm/WCL
+git -C build/wcl-83c423ec checkout --detach 83c423ec5e9791d4f0a5a42cc97e98133642230a
+bash scripts/build_marvell.sh native
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-native
+python3 -m unittest discover -s tests
+```
+
+Use the camera build instructions for `device-video`. For this recorded
+machine only, let `WIFI` be the absolute kext path from the native build,
+`CAM` be `build/device-video/OrchardFrontVideo.kext`, and use:
+
+```sh
+python3 tools/stage_devices.py "$CAM" "$WIFI"
+python3 tools/stage_devices.py "$CAM" "$WIFI" --check "$KINGSTON" "$INSTALLED_UBUNTU"
+```
+
+`--check` verifies a previously prepared stick. Initial publication instead
+uses `--usb` **once**, only after the previous verified dual-video stage,
+stopped chart calibration boot, signed app checks, AC and independent network.
+The four changed files are the camera executable, Wi-Fi executable and plist,
+and the trial's config. Refuse to overwrite any existing entry. Do not
+redistribute firmware, EFI directories, provisioning material or camera data.
+
+## Recorded results
+
+The guarded build resolved all 930 imports against this machine's kernel
+collections. The firmware protocol tests and 27 MLAN object checks passed.
+Address and undefined-behavior sanitizers exercised synthetic beacons,
+open/WPA2 selection, invalid input, cancellation, power and timeout paths.
+The USB readback preserved 4,999 prior SB2 files and 12 root shortcuts;
+1,042 recovery files and rollback helpers verified. These are build,
+simulation and media checks, **not** a native hardware association.
+
+## iPhone sharing
+
+The daily radio still reports Ethernet. CoreWLAN did not return an interface
+list and `awdl0` was absent. AppKit offered AirDrop for a stock file anyway:
+a Share action is not evidence of transport. [Apple's design](https://support.apple.com/en-ie/guide/security-pdf/sec2261183f4/web)
+uses Bluetooth discovery and peer-to-peer Wi-Fi. This station-only trial
+does not advertise AWDL. Do not fabricate a peer interface, disable signing
+checks or treat working AirPods as evidence of AirDrop. See the
+[two-direction transfer test](HARDWARE-TRIAL.md#airdrop-acceptance).
+
+An optional workaround uses [LocalSend](https://localsend.org/) on both
+devices on the same trusted LAN. On this Mac, the notarized 1.19.0 app was
+already installed; its signed ShareExtension was not registered. Registering
+the existing extension and enabling it for the current user made AppKit
+offer it for both a test file and plain text. No data was sent. On the
+[iPhone](https://apps.apple.com/us/app/localsend/id1661733229), open LocalSend
+and allow access to the local network. On the Mac select the item, then
+**Share > LocalSend**. Verify the recipient before accepting. For the reverse
+direction open LocalSend on the Mac. Keep confirmation enabled. To remove
+the action, deselect LocalSend in macOS Sharing extensions.
+This is a manual LAN transfer, not Apple AirDrop, Universal Clipboard,
+or a background clipboard monitor.

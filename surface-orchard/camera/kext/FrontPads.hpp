@@ -4,12 +4,21 @@
 #include <libkern/OSByteOrder.h>
 namespace {
 struct Pads {
+#ifdef ORCHARD_IR_ID
+    IOMemoryMap *maps[3]{};
+#else
     IOMemoryMap *maps[2]{};
+#endif
     struct Pad { unsigned bank,offset,ownership,shift,lock,bit; };
     static constexpr Pad led{0,0x4b0,0x28,24,0xa4,22}, clk{1,0x520,0x34,16,0xac,12},
                          rst{1,0x4e8,0x30,20,0xac,5};
     ~Pads() { for (auto m:maps) if (m) m->release(); }
+#ifdef ORCHARD_IR_ID
+    bool map(bool infrared=false) {
+        unsigned count=infrared ? 3 : 2;
+#else
     bool map() {
+#endif
         OSDictionary *match=IOService::serviceMatching("VoodooGPIOSunrisePointLP");
         if (!match) return false;
         IOService *controller=IOService::copyMatchingService(match);
@@ -18,14 +27,25 @@ struct Pads {
         auto dev=OSDynamicCast(IOACPIPlatformDevice,controller->getProvider());
         auto name=dev ? OSDynamicCast(OSData,dev->getProperty("name")) : nullptr;
         if (name && name->isEqualTo("INT344B",sizeof("INT344B"))) {
+#ifdef ORCHARD_IR_ID
+            for (unsigned i=0;i<count;++i) {
+                auto bar=dev->getDeviceMemoryWithIndex(i);
+                // The third ACPI resource is COM3; COM2 is not a GPIO BAR.
+                uint64_t expected=i==2 ? 0xfdac0000u : 0xfdaf0000u-i*65536;
+                if (!bar || bar->getLength()!=65536 || bar->getPhysicalAddress()!=expected) break;
+#else
             for (unsigned i=0;i<2;++i) {
                 auto bar=dev->getDeviceMemoryWithIndex(i);
                 if (!bar || bar->getLength()!=65536 || bar->getPhysicalAddress()!=0xfdaf0000u-i*65536) break;
+#endif
                 maps[i]=bar->createMappingInTask(kernel_task,0,kIOMapAnywhere|kIOMapInhibitCache|kIOMapUnique,0,4096);
                 if (!maps[i] || maps[i]->getLength()!=4096) break;
             }
         }
         controller->release();
+#ifdef ORCHARD_IR_ID
+        if (infrared && (!maps[2] || maps[2]->getLength()!=4096)) return false;
+#endif
         return maps[0] && maps[1] && maps[0]->getLength()==4096 && maps[1]->getLength()==4096;
     }
     volatile void *base(Pad p) const { return reinterpret_cast<volatile void *>(maps[p.bank]->getVirtualAddress()); }

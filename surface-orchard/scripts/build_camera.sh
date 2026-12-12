@@ -8,7 +8,7 @@ export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 what=${1:-all}
 out=${ORCHARD_CAMERA_OUT:-build/camera}
-if [[ $what == rear-bars || $what == dual-video ]]; then out=${ORCHARD_CAMERA_OUT:-build/$what}; fi
+if [[ $what == rear-bars || $what == dual-video || $what == device-video ]]; then out=${ORCHARD_CAMERA_OUT:-build/$what}; fi
 mkdir -p "$out"
 
 build_kext() {
@@ -28,6 +28,15 @@ build_kext() {
     -isystem "$deps" -Icamera/include -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -fno-builtin -fno-common)
   local name=OrchardCamera src=OrchardCamera info=Info
   local extra=()
+  if [[ $what == device-video ]]; then
+    xcrun clang++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -Icamera/include \
+      tests/camera_infrared_id.cpp -o "$out/test-ir-id"
+    "$out/test-ir-id"
+    xcrun clang -std=c11 -DORCHARD_IR_ID -O2 -Wall -Wextra -Werror camera/tools/front_id.c \
+      -framework IOKit -framework CoreFoundation -o "$out/ir-id"
+    kflags+=(-DORCHARD_IR_ID)
+    local what=dual-video
+  fi
   if [[ $what == rear-bars || $what == dual-video ]]; then
     [[ -n ${ORCHARD_CAMERA_SIGNED_EXTENSION:-} && -n ${ORCHARD_OV8865_SOURCE:-} ]] || {
       echo "Require the signed extension and pinned OV8865 source for the offline rear build" >&2; return 1;
@@ -207,8 +216,8 @@ case $what in
     codesign -s - -f "${b%/Contents}"
     codesign --verify --strict "${b%/Contents}"
     ;;
-  kext|sensor-id|front-frame|front-video|rear-bars|dual-video) build_kext ;;
+  kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|dual-video|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

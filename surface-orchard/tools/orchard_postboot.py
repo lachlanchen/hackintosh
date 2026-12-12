@@ -15,11 +15,13 @@ from uuid import UUID
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = "art.lazying.surface-orchard.trial-observer"
 SCAN_UUID = "858EAD68-CA1F-37AD-880B-770E1636FDD7"
+NATIVE_UUID = "98A29D6C-5DE2-3413-82A5-40EC6997B469"
 NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
 VIEWER = Path("/Applications/Orchard Camera.app")
 SCENE_ATTACHED = "attached; capture not tested"
 DUAL_VIDEO = "front and rear video trial"
 DUAL_UUID = "7D4645E7-A8F8-3ED7-A649-345469FB6241"
+DEVICES_CAMERA_UUID = "E28089BE-288E-3DF9-99D1-8B9575D7BDBF"
 sys.path.insert(0, str(ROOT / "gpu"))
 
 
@@ -142,17 +144,22 @@ def scene_build(nodes, loaded):
     if len(ids) == 1:
         uuid = ids[0].upper()
         # Do not classify a partial scene interface as a known calibration build.
-        if uuid == DUAL_UUID or any(k in driver for k in ("RearSceneABI", "RearContinuousRate", "RearCaptureStatus")):
+        if uuid in (DUAL_UUID, DEVICES_CAMERA_UUID) or any(k in driver for k in
+                ("RearSceneABI", "RearContinuousRate", "RearCaptureStatus", "InfraredIDStatus")):
             numbers = {"RearSceneABI":1, "RearContinuousRate":24, "FrontContinuousRate":24,
                        "FrontSceneWarmup":3, "FrontBurstCount":4}
-            if (uuid == DUAL_UUID and all(type(driver.get(k)) is int and driver[k] == n for k,n in numbers.items())
+            ir = driver.get("InfraredIDStatus")
+            verified = ((uuid == DUAL_UUID and "InfraredIDStatus" not in driver) or
+                        (uuid == DEVICES_CAMERA_UUID and isinstance(ir, str) and 0 < len(ir) <= 96))
+            if (verified and all(type(driver.get(k)) is int and driver[k] == n for k,n in numbers.items())
                     and driver.get("FrontPackedField") is True and driver.get("FrontNativeField") is True
                     and "RearPatternStatus" not in driver and "RearIDStatus" not in driver
                     and driver.get("FrontField") in ("full", "wide", "standard")
                     and all(isinstance(driver.get(k),str) and 0 < len(driver[k]) <= 96
                             for k in ("FrontCaptureStatus", "RearCaptureStatus"))):
                 return {"scene_build":DUAL_VIDEO, "driver_status":driver["FrontCaptureStatus"],
-                        "rear_capture":driver["RearCaptureStatus"], "front_field":driver["FrontField"]}
+                        "rear_capture":driver["RearCaptureStatus"], "front_field":driver["FrontField"],
+                        **({"infrared_id":ir} if ir else {})}
             return {"scene_build":"unknown or inconsistent"}
         if uuid == "73AB5213-A3DB-3931-8F28-66DDE59188FB" and "FrontSceneWarmup" not in driver:
             return {"scene_build":"original, first complete frame"}
@@ -191,6 +198,20 @@ def scene_build(nodes, loaded):
     return {"scene_build":"unknown or inconsistent"}
 
 
+def gate_state(gates):
+    if len(gates)!=1 or not isinstance(gates[0],dict):
+        return "absent or ambiguous"
+    gate=gates[0]
+    if (gate.get("IOObjectClass")!="OrchardNativeGate" or
+            gate.get("CFBundleIdentifier")!="brainworks.driver.MarvellW8897"):
+        return "unverified"
+    if "OrchardClassMismatch" in gate:
+        name=gate["OrchardClassMismatch"]
+        return "incompatible: "+name if isinstance(name,str) and re.fullmatch(r"IO[A-Za-z0-9]{3,44}",name) else "incompatible"
+    value=gate.get("OrchardNativeState")
+    return value if value in ("waiting","matching") else "unverified"
+
+
 def marvell_interface(controllers):
     # Firmware publishes its bands before mlanCoreReady attaches the Ethernet
     # child. Neither an unrelated network port nor a loaded kext is sufficient.
@@ -202,6 +223,11 @@ def marvell_interface(controllers):
     if (node.get("IOObjectClass") != "MarvellW8897Controller" or type(bands) is not int or
             not 0 < bands <= 0xffff or not isinstance(children, list)):
         return False
+    if "OrchardNativeController" in node or "OrchardNativePort" in node:
+        from check_airdrop import interface
+        return (node.get("OrchardNativePort") is True and interface(controllers) is not None and
+                any(isinstance(c,dict) and c.get("IOObjectClass")=="OrchardPort" and
+                    c.get("IOInterfaceType")==6 for c in children))
     ports = [c for c in children if isinstance(c, dict) and c.get("IOObjectClass") == "IOEthernetInterface"]
     if len(ports) != 1 or ports[0].get("IOInterfaceType") != 6:
         return False
@@ -212,8 +238,8 @@ def marvell_interface(controllers):
 def report(only_trial=False):
     from cuda_pascal import surface_endpoint, surface_ports
     loaded = run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
-    radio = re.search(r"\bbrainworks\.driver\.MarvellW8897\s+\([^)]*\)\s+([0-9A-Fa-f-]{36})", loaded)
-    uuid = radio[1].upper() if radio else ""
+    radio = re.findall(r"\bbrainworks\.driver\.MarvellW8897\s+\([^)]*\)\s+([0-9A-Fa-f-]{36})\b", loaded)
+    uuid = radio[0].upper() if len(radio)==1 else ""
     identity = registry("-c", "OrchardGP106Identity", 1)
     camera = camera_trial()
     if "test_frame" in camera: camera["matching_test_build"] = frame_build(loaded)
@@ -221,7 +247,7 @@ def report(only_trial=False):
     scene = front_scene(nodes, bool(re.search(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\(",loaded)))
     if scene is not None: camera["front_scene"] = scene
     if scene == SCENE_ATTACHED: camera.update(scene_build(nodes, loaded))
-    if (only_trial and uuid != SCAN_UUID and not identity and not camera and
+    if (only_trial and uuid not in (SCAN_UUID,NATIVE_UUID) and not identity and not camera and
             not any("art.lazying.driver.OrchardGP106"+name in loaded for name in ("Identity","Aperture"))):
         return None
     roots = registry("-n", "RP05")
@@ -241,7 +267,9 @@ def report(only_trial=False):
         "gpu_aperture":aperture_state(surface_ports(roots),bdf),
         "front_camera_trial":camera,
         "legacy_camera_kext_loaded":bool(re.search(r"\bart\.lazying\.driver\.OrchardCamera\s+\(",loaded)),
-        "marvell_build": {NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial"}.get(uuid,"absent or unknown"),
+        "marvell_build": {NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial",
+                          NATIVE_UUID:"native-station-trial"}.get(uuid,"absent or unknown"),
+        "native_gate":gate_state(registry("-c","OrchardNativeGate",1)) if uuid==NATIVE_UUID else None,
         "marvell_controller_attached": len(controllers)==1,
         "marvell_interface_published": marvell_interface(controllers),
         "marvell_bluetooth_usb": any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb),

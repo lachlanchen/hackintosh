@@ -35,9 +35,10 @@ retrieve/forget and the GUI prompt were tested; the owner's existing password
 was saved locally without disconnecting. Open-AP traffic not tested.
 The previous menu executable is retained for [rollback](DAILY-USE.md).
 
-Build `tools/apple_wifi_preflight.m` with Foundation, SystemConfiguration and
-CoreWLAN to repeat the read-only native-interface check. This driver subclasses
-IOEthernetController. The installed BootKC exposes an IO80211SkywalkInterface
+Use `python3 tools/surface_orchard.py --check-airdrop` (AppKit, SystemConfiguration
+and CoreWLAN) for the read-only native-interface check. The **daily** driver
+subclasses IOEthernetController. The [native trial](NATIVE-WIFI.md) is a separate
+IO80211Controller build, not a change to the service name. The installed BootKC exposes an IO80211SkywalkInterface
 vtable but not the legacy IO80211Interface vtable; finding symbols does not
 establish a usable driver ABI. [Apple's AirDrop security guide](https://support.apple.com/guide/security/sec2261183f4/web)
 describes BLE discovery and peer-to-peer Wi-Fi; an AP connection alone is not enough.

@@ -151,6 +151,13 @@ def publish(usb, installed, expected, trial=ID, *, scene_bundle=None):
         reference.update({"Kexts/"+GPU_BUNDLE.name+"/"+k:v for k,v in GPU_PINS.items()})
     if reference != expected or reference.get(radio+"Contents/MacOS/MarvellW8897Kext") != "6b05550ea5250fec86ffb91be5968fb297426c3dcf2c7077b4628dc2d18db6d3":
         raise ValueError("Trial is not the verified loader plus normal radio and selected camera driver")
+    publish_verified(usb,part,protected,trial,expected)
+
+
+def publish_verified(usb,part,protected,trial,expected):
+    """Only after checking the complete profile against its allowed file set."""
+    if inventory(trial.profile)!=expected:
+        raise ValueError("Private trial changed before publication")
     def identity():
         current=disk(usb)
         if (any(current.get(k)!=part.get(k) for k in ("DeviceIdentifier","MountPoint","VolumeUUID")) or

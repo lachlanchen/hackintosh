@@ -26,8 +26,9 @@ pre-existing validation findings; the USB candidate adds none.
 ## AirDrop acceptance
 
 AirDrop is not Bluetooth file transfer. Apple describes BLE discovery followed
-by Apple peer-to-peer Wi-Fi. The Marvell project currently exposes an
-Ethernet-style interface. USB enumeration, a successful WPA2 connection, or the
+by Apple peer-to-peer Wi-Fi. The normal Marvell driver exposes an
+Ethernet-style interface. The [native station trial](NATIVE-WIFI.md) does
+not claim peer mode. USB enumeration, a successful WPA2 connection, or the
 existence of an unrelated awdl0 is not proof of native Wi-Fi integration.
 
 Track Marvell-specific progress separately: PCI attach, firmware-ready, actual

@@ -46,6 +46,13 @@ class DualVideoTests(unittest.TestCase):
         self.assertEqual(self.classify(old, "2A54B276-7D3B-3659-9E05-35F0C3D373B1")["scene_build"],
                          "unknown or inconsistent")
 
+    def test_only_devices_camera_has_an_ir_id(self):
+        devices = self.driver | dict(InfraredIDStatus="idle")
+        self.assertEqual(self.classify(devices, boot.DEVICES_CAMERA_UUID)["infrared_id"],"idle")
+        for driver, uuid in ((devices,boot.DUAL_UUID),(self.driver,boot.DEVICES_CAMERA_UUID),
+                             (devices|dict(InfraredIDStatus=False),boot.DEVICES_CAMERA_UUID)):
+            self.assertEqual(self.classify(driver,uuid)["scene_build"],"unknown or inconsistent")
+
     def test_only_verified_closed_calibration_allows_publication(self):
         with patch.object(stage,"registry",return_value=[]) as clients:
             stage.require_calibration(self.data)

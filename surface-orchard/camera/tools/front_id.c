@@ -4,7 +4,12 @@
 #include <string.h>
 #include <unistd.h>
 
-#if defined(ORCHARD_REAR_BARS)
+#if defined(ORCHARD_IR_ID)
+#define TRIAL_CLASS "OrchardFrontVideo"
+#define TRIAL_ACTION "ReadInfraredID"
+#define TRIAL_SUCCESS "OV7251 ID 0x7750 in standby"
+#define TRIAL_STATUS "InfraredIDStatus"
+#elif defined(ORCHARD_REAR_BARS)
 #define TRIAL_CLASS "OrchardFrontVideo"
 #define TRIAL_ACTION "TestRearBars"
 #define TRIAL_SUCCESS "OV8865 bars verified"
@@ -37,12 +42,12 @@ int main(int argc, char **argv)
     if (argc != 1 && !probe) return 2;
     io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching(TRIAL_CLASS));
     if (!s) { puts(TRIAL_CLASS " not attached; sensor not powered."); return 77; }
-#if defined(ORCHARD_REAR_ID) || defined(ORCHARD_REAR_BARS)
+#if defined(ORCHARD_REAR_ID) || defined(ORCHARD_REAR_BARS) || defined(ORCHARD_IR_ID)
     CFTypeRef marker = IORegistryEntryCreateCFProperty(s,CFSTR(TRIAL_STATUS),kCFAllocatorDefault,0);
-    if (!marker) { IOObjectRelease(s); puts("Requested rear diagnostic not loaded."); return 77; }
-#ifdef ORCHARD_REAR_BARS
+    if (!marker) { IOObjectRelease(s); puts("Requested camera diagnostic not loaded."); return 77; }
+#if defined(ORCHARD_REAR_BARS) || defined(ORCHARD_IR_ID)
     if (probe && !CFEqual(marker,CFSTR("idle"))) {
-        CFRelease(marker); IOObjectRelease(s); puts("Rear pattern diagnostic already used."); return 1;
+        CFRelease(marker); IOObjectRelease(s); puts("Camera diagnostic already used."); return 1;
     }
 #endif
     CFRelease(marker);

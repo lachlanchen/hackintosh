@@ -33,6 +33,8 @@ def describe(data, version, awdl, active=None):
     print("Last capture:",camera.get("driver_status","not reported"))
     if scene == DUAL_VIDEO:
         print("Rear video:",camera.get("rear_capture","unconfirmed"))
+        if "infrared_id" in camera:
+            print("Infrared sensor:",camera["infrared_id"],"(identity only; no IR stream)")
         if version == active == "5":
             print("Rear transport: 800 x 600, target 24 fps. Only one camera can stream at a time.")
         else:
@@ -77,6 +79,8 @@ def describe(data, version, awdl, active=None):
         else:
             print("Warmup active. Confirm a visible picture in Orchard Camera before promotion.")
     print("Marvell driver:",data.get("marvell_build","unknown"))
+    if data.get("native_gate") is not None:
+        print("Native Wi-Fi gate:",data["native_gate"])
     print("Marvell firmware and port:", "published (traffic not tested)"
           if data.get("marvell_interface_published") is True else "not confirmed")
     print("Bluetooth controller visible:",bool(data.get("marvell_bluetooth_usb")))
@@ -93,6 +97,7 @@ def main():
     actions.add_argument("--check-restart", type=Path, nargs=2, metavar=("KINGSTON", "INSTALLED_UBUNTU"),
                          help="inspect remote access and camera trial boot evidence; never restart")
     actions.add_argument("--check-gpu", action="store_true", help="inspect the GP106 memory trial without powering or probing the GPU")
+    actions.add_argument("--check-airdrop", action="store_true", help="check local AirDrop prerequisites without sharing")
     actions.add_argument("--check-framing", type=Path, metavar="WINDOWS_VOLUME",
                          help="compare the camera windows to recorded Windows pipeline dimensions")
     actions.add_argument("--set-field", choices=("standard", "wide", "full"),
@@ -109,6 +114,9 @@ def main():
         return observe(args.check_stall)
     if args.check_gpu:
         from check_gpu import observe
+        return observe()
+    if args.check_airdrop:
+        from check_airdrop import observe
         return observe()
     if args.check_framing:
         from camera_framing import compare

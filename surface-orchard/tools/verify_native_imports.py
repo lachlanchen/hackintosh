@@ -1,0 +1,63 @@
+"""Compare the actual linked Wi-Fi kext's imports to 24G720's kernel collections."""
+import argparse
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+
+
+def check_symbols(required, report, libraries):
+    found = {}
+    for line in report.splitlines():
+        match = re.fullmatch(r"\s*(\S+) in /System/Library/KernelCollections/"
+                             r"(?:Boot|System)KernelExtensions\.kc: (\S+) \(([^)]+)\)\s*", line)
+        if not match:
+            continue
+        name, owner, version = match.groups()
+        if name in found:
+            raise ValueError("Ambiguous symbol: "+name)
+        # Existing MLAN shutdown fence, also used by the normal USB-tested kext.
+        if owner == "com.apple.kpi.private":
+            if name != "_thread_call_cancel_wait" or version != "24.6.0":
+                raise ValueError("Unexpected private dependency: "+name)
+        elif owner not in libraries:
+            raise ValueError("Undeclared provider: "+owner)
+        if owner == "com.apple.iokit.IO80211Family" and version != "1200.13.1":
+            raise ValueError("Unqualified Wi-Fi family version")
+        found[name] = owner
+    if not required or set(found) != required:
+        raise ValueError("Import mismatch: "+", ".join(sorted(set(found)^required)[:10]))
+    for name in ("com.apple.iokit.IO80211Family","com.apple.iokit.IOSkywalkFamily",
+                 "com.apple.driver.corecapture"):
+        if name not in found.values():
+            raise ValueError("Missing Wi-Fi provider: "+name)
+    return len(found)
+
+
+def verify(bundle):
+    if subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip()!="24G720":
+        raise ValueError("Can qualify only on the recorded macOS build")
+    info=plistlib.loads((bundle/"Contents/Info.plist").read_bytes())
+    drivers=info["IOKitPersonalities"]
+    station=drivers["MarvellW8897-PCIe"]
+    gate=drivers["OrchardNativeGate"]
+    marker={"orchard,native-wifi-trial":b"\x01"}
+    if (len(drivers)!=2 or info["CFBundleIdentifier"]!="brainworks.driver.MarvellW8897" or
+            station["IOPropertyMatch"]!={**marker,"orchard,native-wifi-ready":b"\x01"} or
+            station["IOClass"]!="MarvellW8897Controller" or station["MarvellAutoStart"] is not False or
+            gate["IOPropertyMatch"]!=marker or gate["IOClass"]!="OrchardNativeGate" or
+            any(d["IOPCIPrimaryMatch"]!="0x2b3811ab" or d["IOProviderClass"]!="IOPCIDevice"
+                for d in drivers.values())):
+        raise ValueError("Not the gated, manual Wi-Fi trial")
+    binary=bundle/"Contents/MacOS/MarvellW8897Kext"
+    required=set(subprocess.check_output(["/usr/bin/xcrun","nm","-ju",binary],text=True).splitlines())
+    raw=subprocess.check_output(["/usr/bin/kmutil","libraries","-a","x86_64","-p",bundle],
+                                text=True,stderr=subprocess.STDOUT,timeout=300)
+    return check_symbols(required,raw,info["OSBundleLibraries"])
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle",type=Path)
+    count=verify(parser.parse_args().bundle)
+    print(f"Matched all {count} native Wi-Fi imports. Class layout and hardware not tested.")

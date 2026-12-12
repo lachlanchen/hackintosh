@@ -9,7 +9,17 @@ results="$root/results"
 case "${1:-baseline}" in
   baseline) ;;
   scan-list) results="$results/scan-list" ;;
-  *) echo "Usage: $0 [baseline|scan-list]" >&2; exit 2 ;;
+  native)
+    results="$results/native"
+    wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
+    wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
+    if [[ $(git -C "$wcl" rev-parse HEAD) != "$wcl_revision" ]]; then
+      echo "Need laobamac/itlwm at $wcl_revision. See docs/NATIVE-WIFI.md." >&2
+      exit 1
+    fi
+    wcl=$(git -C "$wcl" rev-parse --show-toplevel)
+    ;;
+  *) echo "Usage: $0 [baseline|scan-list|native]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -29,10 +39,40 @@ cd "$source"
 for patch in "$root"/patches/*.patch; do
   /usr/bin/patch -p1 < "$patch"
 done
-if [[ ${1:-baseline} == scan-list ]]; then
+args=(-project MarvellW8897.xcodeproj -scheme MarvellW8897Kext)
+if [[ ${1:-baseline} == scan-list || ${1:-baseline} == native ]]; then
   /usr/bin/patch -p1 < "$root/trials/scan-list.patch"
 fi
-xcodebuild -project MarvellW8897.xcodeproj -scheme MarvellW8897Kext \
+if [[ ${1:-baseline} == native ]]; then
+  /usr/bin/patch -F 0 -p1 < "$root/trials/native.patch"
+  mkdir wcl
+  # Archive each header subtree locally. A full tree export can trigger a
+  # promisor fetch of unrelated Intel firmware from sparse clones.
+  git -c protocol.allow=never -C "$wcl" archive --prefix=include/Airport/ \
+    "$wcl_revision:include/Airport" | tar -x -C wcl
+  git -c protocol.allow=never -C "$wcl" archive --prefix=AirportItlwm/WCL/ \
+    "$wcl_revision:AirportItlwm/WCL" WCL.hpp | tar -x -C wcl
+  git -c protocol.allow=never -C "$wcl" show "$wcl_revision:LICENSE" > wcl/LICENSE
+  cp -R "$root/radio/native" orchard
+  xcrun clang++ -target x86_64-apple-macos15.4 -mkernel -std=gnu++20 -nostdinc \
+    -fno-exceptions -fno-rtti -DKERNEL -DKERNEL_PRIVATE -D__MAC_15_2=150200 \
+    -D__IO80211_TARGET=150200 -DIO80211FAMILY_V2 -DAIRPORT_WCL -D__PRIVATE_SPI__ \
+    -isystem MacKernelSDK/Headers -isystem wcl/include -isystem wcl/include/Airport \
+    -include libkern/libkern.h -include IOKit/IOTypes.h -include machine/types.h \
+    -Difnet_ctl_cmd_t=u_int32_t -fsyntax-only -x c++ -Wno-inconsistent-missing-override \
+    -Xclang -ast-dump=json -Xclang -ast-dump-filter=IO80211InfraProtocol \
+    wcl/include/Airport/Apple80211.h | python3 "$root/tools/native_wifi_abi.py" \
+    orchard/NativeABI.inc --plist Contents/info.plist
+  for test in native_wifi native_station; do
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -D__IO80211_TARGET=150200 -D__MAC_15_2=150200 \
+      -Iorchard -Iwcl/AirportItlwm -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+      "$root/tests/$test.cpp" -o "$test"
+    "./$test"
+  done
+  args+=(-jobs 1 'HEADER_SEARCH_PATHS=$(inherited) "$(PROJECT_DIR)/orchard" "$(PROJECT_DIR)/wcl/include" "$(PROJECT_DIR)/wcl/include/Airport" "$(PROJECT_DIR)/wcl/AirportItlwm"'
+        'OTHER_CPLUSPLUSFLAGS=$(inherited) -Wno-inconsistent-missing-override -Wno-deprecated-anon-enum-enum-conversion')
+fi
+xcodebuild "${args[@]}" \
   -configuration Release -derivedDataPath build/xcode CODE_SIGNING_ALLOWED=NO build \
   > "$results/marvell-reproducible-build.log" 2>&1
 xcrun clang++ -std=c++17 -Wall -Wextra tests/firmware_protocol_test.cpp \
@@ -58,4 +98,7 @@ fi
 python3 "$root/tools/verify_marvell_build.py" "$source" \
   > "$results/marvell-build-verification.json"
 cat "$results/marvell-build-verification.json"
+if [[ ${1:-baseline} == native ]]; then
+  python3 "$root/tools/verify_native_imports.py" build/xcode/Build/Products/Release/MarvellW8897Kext.kext
+fi
 printf '\nBuild directory: %s\nNo driver was installed or loaded.\n' "$source"
