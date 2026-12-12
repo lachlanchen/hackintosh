@@ -18,6 +18,8 @@
 - (instancetype)initForRear:(BOOL)rear {
     if (!(self=[super init])) return nil;
     _rear=rear;
+    _enhanced=YES;
+    _mirrored=rear;
     _width=rear ? OCRearVideoWidth : OCVideoWidth;
     _height=rear ? OCRearVideoHeight : OCVideoHeight;
     _rawStride=rear ? OCRearStride : OCFrontStride;
@@ -59,14 +61,18 @@
             else
                 ok=oc_isp_bilinear_bgra(frame,_rawStride,_width,_height,&_isp,
                                         0,0,_width,_height,base,stride);
-            // CAMR reports a 180-degree mount. Rotate after demosaicing to keep Bayer phase.
+            if (ok && _rear && _enhanced)
+                ok=oc_isp_rear_detail(base,CVPixelBufferGetDataSize(pixel),stride,_width,_height);
+            // CAMR is mounted at 180 degrees. A horizontal mirror after that
+            // rotation is just a row reversal. Keep both operations after ISP.
             if (ok && _rear) for (unsigned y=0;y<_height/2;++y) {
                 uint32_t *top=(uint32_t *)((uint8_t *)base+y*stride);
                 uint32_t *bottom=(uint32_t *)((uint8_t *)base+(_height-y-1)*stride);
                 for (unsigned x=0;x<_width;++x) {
                     uint32_t swap=top[x];
-                    top[x]=bottom[_width-1-x];
-                    bottom[_width-1-x]=swap;
+                    unsigned src=_mirrored ? x : _width-1-x;
+                    top[x]=bottom[src];
+                    bottom[src]=swap;
                 }
             }
         }

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from check_restart import check_picker, route_present, verify_media
-from normal_camera_warmup import verify_stream_release
+from normal_camera_warmup import DUAL_RELEASES, verify_stream_release
 from orchard_postboot import ROOT, report
 from stage_calibration import compare, require_calibration
 from stage_front_id import DUAL, DUAL_SHA, SCENE, Trial, publish_verified
@@ -139,7 +139,7 @@ def main():
         parser.error("The original native Wi-Fi build panicked at attach. Use --check for readback only.")
     if os.getuid()==0 or subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip()!="24G720":
         raise ValueError("Run unprivileged on the verified 24G720 build")
-    verify_stream_release(("5",))
+    verify_stream_release(DUAL_RELEASES)
     files=stage(args.camera.resolve(strict=True),args.wifi.resolve(strict=True))
     print("Private devices trial verified: four approved changes, unchanged Intel display and 5 s picker.")
     if args.usb or args.check:

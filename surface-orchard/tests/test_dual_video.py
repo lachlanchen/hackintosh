@@ -100,9 +100,11 @@ class DualVideoTests(unittest.TestCase):
         cam = self.classify(self.driver) | {"front_scene":boot.SCENE_ATTACHED}
         data = self.data | {"front_camera_trial":cam}
         self.assertEqual(camera_framing.allowed(data,"standard"),"full")
-        self.assertEqual(check_restart.camera_state(data,"5","5"),boot.DUAL_VIDEO)
-        with self.assertRaises(ValueError):
-            check_restart.camera_state(data,"4","4")
+        for build in ("5", "6", "7"):
+            self.assertEqual(check_restart.camera_state(data,build,build),boot.DUAL_VIDEO)
+        for pair in (("4","4"), ("6","7"), ("7","6"), ("8","8")):
+            with self.assertRaises(ValueError):
+                check_restart.camera_state(data,*pair)
         for active in ("4","5"):
             with redirect_stdout(StringIO()) as out:
                 surface_orchard.describe(data,"5",False,active)

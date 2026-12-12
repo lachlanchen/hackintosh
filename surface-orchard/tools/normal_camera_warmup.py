@@ -53,11 +53,15 @@ def confirmed_stream(result):
             and camera.get("front_field")=="standard")
 
 
+DUAL_RELEASES = ("5", "6", "7")
+STREAM_RELEASES = ("4", *DUAL_RELEASES)
+
+
 def release_build(extension):
     builds = [plistlib.loads((p/"Contents/Info.plist").read_bytes()).get("CFBundleVersion")
               for p in (extension, extension.parents[3])]
-    if builds[0] != builds[1] or builds[0] not in ("4", "5", "6"):
-        raise ValueError("Require a matched viewer and extension release (4, 5 or 6)")
+    if builds[0] != builds[1] or builds[0] not in STREAM_RELEASES:
+        raise ValueError("Require a matched viewer and extension release (4, 5, 6 or 7)")
     return builds[0]
 
 
@@ -129,7 +133,7 @@ def run(action, esp, usb, installed):
     if action == "check":
         if before == LIVE:
             verify_field_setup()
-            verify_stream_release(("4","5"))
+            verify_stream_release(STREAM_RELEASES)
         print("Verified internal front camera:", {LIVE:"continuous, standard at startup",
               SETTLED:"warmup",ORIGINAL:"original"}[before])
         return

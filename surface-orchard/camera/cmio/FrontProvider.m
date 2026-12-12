@@ -5,6 +5,7 @@
 
 // Core Media IO custom device property: 'oisp', global, main element.
 static CMIOExtensionProperty const OCQuality = @"4cc_oisp_glob_0000";
+static CMIOExtensionProperty const OCMirror = @"4cc_omir_glob_0000";
 
 static BOOL result(IOReturn status,NSError **error) {
     if (status && error) *error=[NSError errorWithDomain:NSMachErrorDomain code:status userInfo:nil];
@@ -24,6 +25,7 @@ static BOOL result(IOReturn status,NSError **error) {
 - (void)invalidate;
 @property(nonatomic,readonly) CMIOExtensionStream *stream;
 @property(nonatomic) BOOL enhanced;
+@property(nonatomic) BOOL mirrored;
 @end
 
 @implementation OCFrontStream {
@@ -59,6 +61,8 @@ static BOOL result(IOReturn status,NSError **error) {
 - (NSArray *)formats { return @[_format]; }
 - (BOOL)enhanced { return _pump.enhanced; }
 - (void)setEnhanced:(BOOL)value { _pump.enhanced=value; }
+- (BOOL)mirrored { return _pump.mirrored; }
+- (void)setMirrored:(BOOL)value { _pump.mirrored=value; }
 - (NSSet *)availableProperties {
     return [NSSet setWithObjects:CMIOExtensionPropertyStreamActiveFormatIndex,
                                  CMIOExtensionPropertyStreamFrameDuration,nil];
@@ -132,11 +136,15 @@ static BOOL result(IOReturn status,NSError **error) {
     return _video && [_device addStream:_video.stream error:NULL] ? self : nil;
 }
 - (NSSet *)availableProperties {
-    return [NSSet setWithObjects:CMIOExtensionPropertyDeviceTransportType,CMIOExtensionPropertyDeviceModel,
-                                 OCQuality,nil];
+    NSSet *base=[NSSet setWithObjects:CMIOExtensionPropertyDeviceTransportType,
+                                      CMIOExtensionPropertyDeviceModel,OCQuality,nil];
+    return _rear ? [base setByAddingObject:OCMirror] : base;
 }
 - (CMIOExtensionPropertyState *)qualityState {
     return [CMIOExtensionPropertyState propertyStateWithValue:(_video.enhanced ? @"enhanced" : @"original")];
+}
+- (CMIOExtensionPropertyState *)mirrorState {
+    return [CMIOExtensionPropertyState propertyStateWithValue:(_video.mirrored ? @"mirrored" : @"normal")];
 }
 - (CMIOExtensionDeviceProperties *)devicePropertiesForProperties:(NSSet *)keys error:(NSError **)error {
     CMIOExtensionDeviceProperties *p=[CMIOExtensionDeviceProperties devicePropertiesWithDictionary:@{}];
@@ -144,21 +152,30 @@ static BOOL result(IOReturn status,NSError **error) {
     if ([keys containsObject:CMIOExtensionPropertyDeviceModel])
         p.model=_rear ? @"Surface Book 2 OV8865" : @"Surface Book 2 OV5693";
     if ([keys containsObject:OCQuality]) [p setPropertyState:self.qualityState forProperty:OCQuality];
+    if (_rear && [keys containsObject:OCMirror]) [p setPropertyState:self.mirrorState forProperty:OCMirror];
     return p;
 }
 - (BOOL)setDeviceProperties:(CMIOExtensionDeviceProperties *)p error:(NSError **)error {
     NSDictionary *changes=p.propertiesDictionary;
     if (!changes.count) return YES;
-    CMIOExtensionPropertyState *state=changes[OCQuality];
-    if (changes.count!=1 || !state) return result(kIOReturnUnsupported,error);
-    id value=state.value;
-    if (![value isKindOfClass:NSString.class] ||
-        !([value isEqual:@"original"] || [value isEqual:@"enhanced"])) return result(kIOReturnBadArgument,error);
-    BOOL enhanced=[value isEqual:@"enhanced"];
-    if (_video.enhanced!=enhanced) {
-        _video.enhanced=enhanced;
-        [_device notifyPropertiesChanged:@{OCQuality:self.qualityState}];
+    CMIOExtensionPropertyState *quality=changes[OCQuality], *mirror=_rear ? changes[OCMirror] : nil;
+    if (changes.count!=(NSUInteger)(quality!=nil)+(NSUInteger)(mirror!=nil))
+        return result(kIOReturnUnsupported,error);
+    if ((quality && (![quality.value isKindOfClass:NSString.class] ||
+                     ![@[@"original",@"enhanced"] containsObject:quality.value])) ||
+        (mirror && (![mirror.value isKindOfClass:NSString.class] ||
+                    ![@[@"normal",@"mirrored"] containsObject:mirror.value])))
+        return result(kIOReturnBadArgument,error);
+    NSMutableDictionary *updated=[NSMutableDictionary dictionary];
+    if (quality && _video.enhanced!=[quality.value isEqual:@"enhanced"]) {
+        _video.enhanced=[quality.value isEqual:@"enhanced"];
+        updated[OCQuality]=self.qualityState;
     }
+    if (mirror && _video.mirrored!=[mirror.value isEqual:@"mirrored"]) {
+        _video.mirrored=[mirror.value isEqual:@"mirrored"];
+        updated[OCMirror]=self.mirrorState;
+    }
+    if (updated.count) [_device notifyPropertiesChanged:updated];
     return YES;
 }
 @end

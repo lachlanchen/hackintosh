@@ -8,6 +8,7 @@
 - (instancetype)initForRear:(BOOL)rear;
 @property(nonatomic, readonly) CMVideoFormatDescriptionRef format;
 @property(nonatomic) BOOL enhanced;
+@property(nonatomic) BOOL mirrored;
 - (void)resetBalance;
 // pts is the capture time on the host clock, not the time conversion finished.
 - (CMSampleBufferRef)copySample:(const void *)frame length:(size_t)length

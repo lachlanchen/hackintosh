@@ -200,9 +200,17 @@ case $what in
     "$out/test-camera-isp"
     xcrun clang -std=c11 -O2 -Wall -Wextra -Werror tests/camera_isp_rows.c -o "$out/test-isp-rows"
     "$out/test-isp-rows"
-    xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Icamera/core tests/camera_enhanced.c \
+    xcrun clang -std=c11 -O3 -Wall -Wextra -Werror -Icamera/core tests/camera_enhanced.c \
       camera/core/{oc_isp,oc_enhance}.c -o "$out/test-enhanced"
     "$out/test-enhanced"
+    xcrun clang -std=c11 -Os -Wall -Wextra -Werror -Icamera/core tests/camera_enhanced.c \
+      camera/core/{oc_isp,oc_enhance}.c -o "$out/test-enhanced-small"
+    compare_quality() {
+      "$1" --comparison-frames | /usr/bin/shasum -a 256
+    }
+    speed=$(compare_quality "$out/test-enhanced")
+    small=$(compare_quality "$out/test-enhanced-small")
+    [[ "$speed" == "$small" ]] || { echo "Different RAW output at -O3 and -Os" >&2; exit 1; }
     xcrun clang -fobjc-arc -Wall -Wextra -Werror -Icamera/core -Icamera/cmio tests/camera_samples.m \
       camera/cmio/FrontSamples.m camera/core/{oc_isp,oc_enhance}.c -framework Foundation -framework CoreVideo \
       -framework CoreMedia -o "$out/test-front-samples"

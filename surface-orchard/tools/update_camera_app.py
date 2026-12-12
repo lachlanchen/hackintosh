@@ -41,9 +41,10 @@ def swap(left, right):
 
 
 def upgrade_from(build):
-    if build not in ("4", "5"):
+    targets = {"4": "5", "5": "6", "6": "7"}
+    if build not in targets:
         raise ValueError("Require an existing supported predecessor, no downgrade or reinstall")
-    return {"4": "5", "5": "6"}[build]
+    return targets[build]
 
 
 def install(source, apply):

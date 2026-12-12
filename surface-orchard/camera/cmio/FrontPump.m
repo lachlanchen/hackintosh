@@ -42,6 +42,8 @@
 - (CMVideoFormatDescriptionRef)format { return _samples.format; }
 - (BOOL)enhanced { return _samples.enhanced; }
 - (void)setEnhanced:(BOOL)value { _samples.enhanced=value; }
+- (BOOL)mirrored { return _samples.mirrored; }
+- (void)setMirrored:(BOOL)value { if (_rear) _samples.mirrored=value; }
 - (void)prefetch {
     // At most one in-flight read. Only consume its memory after group completion.
     _reading=YES;

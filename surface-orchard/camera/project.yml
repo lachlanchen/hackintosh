@@ -31,6 +31,9 @@ targets:
         CODE_SIGN_ENTITLEMENTS: cmio/Front.entitlements
         HEADER_SEARCH_PATHS: "$(SRCROOT)/core"
         SKIP_INSTALL: YES
+      configs:
+        Release:
+          GCC_OPTIMIZATION_LEVEL: "3"
     dependencies:
       - sdk: CoreMediaIO.framework
       - sdk: CoreMedia.framework

@@ -188,3 +188,76 @@ bool oc_isp_enhanced_bgra(const uint8_t *raw, size_t bytes, unsigned bpl,
     free(rows);
     return true;
 }
+
+enum { Radius = 3, Span = Radius*2+1 };
+typedef struct {
+    uint8_t luma[Span][MaxWidth];
+    int sum[MaxWidth], squares[MaxWidth];
+} Detail;
+
+static void add_row(Detail *d, const uint8_t *p, unsigned w, unsigned y)
+{
+    uint8_t *line=d->luma[y%Span];
+    for (unsigned x=0; x<w; ++x, p+=4) {
+        int v = (29*p[0] + 150*p[1] + 77*p[2] + 128) >> 8;
+        int old = line[x];
+        d->sum[x] += v - old;
+        d->squares[x] += v*v - old*old;
+        line[x] = (uint8_t)v;
+    }
+}
+
+static void detail_pixel(uint8_t *p, int value, int sum, int squares, int n)
+{
+    float inv = 1.0f / n, mean = sum * inv;
+    float variance = fmaxf(0, squares * inv - mean*mean);
+    if (variance >= 384 || variance < .01f) return;
+    // Suppress small luma fluctuations in flats, enhance mid-contrast
+    // texture and taper to zero at hard edges to avoid outlines.
+    float amount = variance < 32 ? -.38f * (1 - variance/32) :
+        .50f * clamp((variance-32)/64, 0, 1) * clamp((384-variance)/224, 0, 1);
+    float delta = clamp(amount * (value - mean), -6, 6);
+    int shift = (int)(delta + (delta < 0 ? -.5f : .5f));
+    // One common shift keeps chroma, black, pure colours and clipped whites intact.
+    int lo = p[0] < p[1] ? p[0] : p[1], hi = p[0] > p[1] ? p[0] : p[1];
+    if (p[2] < lo) lo = p[2];
+    if (p[2] > hi) hi = p[2];
+    if (shift < -lo) shift = -lo;
+    if (shift > 255-hi) shift = 255-hi;
+    p[0] += shift; p[1] += shift; p[2] += shift;
+}
+
+bool oc_isp_rear_detail(uint8_t *bgra, size_t capacity, size_t stride, unsigned w, unsigned h)
+{
+    if (!bgra || w < Span || w > MaxWidth || h < Span || h > MaxHeight ||
+        stride < 4*w || stride > capacity/h || stride*h > UINTPTR_MAX-(uintptr_t)bgra) return false;
+    Detail *d = calloc(1,sizeof(*d));
+    if (!d) return false;
+    // Running column moments use only unmodified rows, including at the
+    // borders. The cropped support never wraps across opposite edges.
+    for (unsigned y=0; y<Radius; ++y) add_row(d,bgra+y*stride,w,y);
+    for (unsigned y=0; y<h; ++y) {
+        if (y+Radius<h) add_row(d,bgra+(y+Radius)*stride,w,y+Radius);
+        else {
+            const uint8_t *old = d->luma[(y+Radius)%Span];
+            for (unsigned x=0; x<w; ++x) {
+                d->sum[x] -= old[x];
+                d->squares[x] -= old[x]*old[x];
+            }
+        }
+        unsigned rows = (y+Radius<h ? y+Radius+1 : h) - (y>Radius ? y-Radius : 0);
+        int sum = 0, squares = 0;
+        for (unsigned x=0; x<Radius; ++x) {
+            sum += d->sum[x]; squares += d->squares[x];
+        }
+        for (unsigned x=0; x<w; ++x) {
+            if (x+Radius<w) { sum += d->sum[x+Radius]; squares += d->squares[x+Radius]; }
+            if (x>Radius) { sum -= d->sum[x-Radius-1]; squares -= d->squares[x-Radius-1]; }
+            unsigned columns = (x+Radius<w ? x+Radius+1 : w) - (x>Radius ? x-Radius : 0);
+            detail_pixel(bgra+y*stride+x*4, d->luma[y%Span][x], sum, squares, rows*columns);
+        }
+    }
+    memset_s(d, sizeof(*d), 0, sizeof(*d));
+    free(d);
+    return true;
+}

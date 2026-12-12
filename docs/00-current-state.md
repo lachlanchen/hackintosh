@@ -30,7 +30,10 @@ at `/camera.cfg`. This profile booted and the owner confirmed a wider
 front picture at `wide` (1280 x 960 input). After switching to
 `full` (2560 x 1920) the owner reported nearly the full upper body in view.
 The rear OV8865 passed the attended 800 x 600 colour-bar test. Notarized
-build 5 is installed and active. The separate [dual video entry](../surface-orchard/docs/CAMERA.md#dual-video-trial)
+[build 7](../surface-orchard/docs/CAMERA.md#camera-processing) is installed
+and active. With the viewer closed, both sources reported Enhanced; the
+rear reported Mirrored. These are camera outputs, not app preview filters.
+The separate [dual video entry](../surface-orchard/docs/CAMERA.md#dual-video-trial)
 at `/video.cfg` passed USB readback; the full-window frame rate has not
 been measured. The [matching Windows profile](../surface-orchard/docs/CAMERA.md#windows-reference)
 suggests nearly full-width sensor input even at 640 x 480 output.

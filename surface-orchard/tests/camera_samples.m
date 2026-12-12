@@ -18,6 +18,8 @@ static void make_fixture(uint8_t *frame) {
 int main(void) {
     @autoreleasepool {
         OrchardFrontSamples *source=[OrchardFrontSamples new];
+        assert(source.enhanced && !source.mirrored);
+        source.enhanced=NO;
         uint8_t *raw=calloc(1, OCFrontBytes);
         CMTime pts=CMTimeMake(98765, 1000);
         assert(source && raw);

@@ -8,11 +8,11 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | `OrchardCamera.kext` builds, links against 24G720 | done |
 | Legacy auxiliary kext | attached on the recovery boot, absent on the measured front-scene boot |
 | Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
-| Orchard Camera viewer | installed build 5; two AVFoundation sources on devices.cfg |
+| Orchard Camera viewer | notarized build 7 installed and activated; two AVFoundation sources on devices.cfg |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
-| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | build 5 activated, front rediscovered; picture confirmed in Orchard on build 4, other apps unverified |
+| macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | [enhancement and rear mirror](#camera-processing) confirmed by property readback; other apps unverified |
 | Rear OV8865 | physical ID, RAW10 bars and shutdown passed; owner confirmed live scene on devices.cfg |
 | Infrared OV7251 | physical standby ID 0x7750 passed; [offline receiver and Y10 conversion](#infrared-receiver-simulation), no verified indicator or physical stream |
 
@@ -1366,6 +1366,45 @@ for its 800 x 600 output. The output width alone does not imply a centered
 the attended rear preview; a test pattern cannot validate optics.
 
 ### Camera processing
+
+**Build 7 (current).** A fresh extension starts both Surface cameras in
+Enhanced, even if the first client is a conference app. The rear also
+starts with Mirror on. To change it, select Surface Rear Camera in
+Orchard Camera and uncheck **Mirror**. This changes the outgoing image
+as well as the viewer. Disable mirroring for text; some meeting apps
+mirror only their own preview. The viewer remembers changes separately
+per camera and restores them when that camera is selected. A freshly
+started provider uses its built-in defaults until sent an override.
+
+The installer restored and verified the previous signed bundle from
+backup. Version 7 activated without restarting macOS. With the viewer
+closed, a separate AVFoundation / CMIO reader verified two distinct
+device mappings, both Enhanced and rear Mirrored. Opening the viewer
+preserved these settings. This is not evidence of a live meeting,
+optical focus or frame cadence. No changes to EFI, the kernel driver,
+networking or automatic login are required for this app update. Rear
+capture still requires a dual-video boot.
+
+Rear Enhanced adds a seven-row local contrast pass on luminance only.
+It suppresses fluctuations on flat areas, lifts mid-contrast detail and
+leaves strong edges alone. Each change is limited to six display levels
+and cannot push a channel out of range. Mirroring is applied after
+demosaicing: combining it with the 180-degree mount correction avoids a
+second full-frame copy. Neither affects front conversion. The original
+20 ms rear exposure, gain and lens position are unchanged.
+
+The [test fixture](../tests/camera_enhanced.c) showed 1.41x contrast on
+faint stripes, 0.70x RMS noise on uniform patches, and no change at a
+hard step. Some detail is intentionally boosted: the separate rear
+monochrome chart's RMSE was 3.78 instead of 3.29 with build 6. On this
+CPU, conversion at -O3 took about 6 ms front and 14 ms rear in that
+test. These are synthetic, not real scene or end-to-end measurements.
+The release and size-optimized builds produced identical output on
+deterministic test frames. The orientation fixture verified the rear
+corner markers at both mirror settings. Stream and ISP fixtures also
+passed ASan and UBSan.
+
+#### Build 6 comparison
 
 Notarized build 6 added **Original / Enhanced** in Orchard Camera. Pick the
 Surface camera in the viewer. You can change the mode without pressing

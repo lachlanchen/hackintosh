@@ -9,6 +9,7 @@ typedef void (^OCFrameSink)(CMSampleBufferRef sample,CMIOExtensionStreamDisconti
 @property(nonatomic,readonly) CMVideoFormatDescriptionRef format;
 @property(nonatomic,readonly) unsigned videoRate;
 @property(nonatomic) BOOL enhanced;
+@property(nonatomic) BOOL mirrored;
 - (IOReturn)start;
 - (void)stop;
 - (IOReturn)tick;

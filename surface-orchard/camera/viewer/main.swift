@@ -50,6 +50,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     private let quality = NSSegmentedControl(labels: ["Original", "Enhanced"], trackingMode: .selectOne,
                                               target: nil, action: nil)
     private var qualityRequest = 0
+    private let mirror = NSButton(checkboxWithTitle: "Mirror", target: nil, action: nil)
     let message = NSTextField(labelWithString: ""), footer = NSTextField(wrappingLabelWithString: "")
     let stripView = NSImageView()
     let surfaceView = NSImageView()
@@ -100,7 +101,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         }
         appMenu.addItem(withTitle: "Quit Orchard Camera", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.submenu = appMenu; menu.addItem(item); NSApp.mainMenu = menu
-        window.title = "Orchard Camera"; window.minSize = NSSize(width: 550,height: 360); window.delegate = self
+        window.title = "Orchard Camera"; window.minSize = NSSize(width: 630,height: 360); window.delegate = self
         picker.target = self; picker.action = #selector(selectCamera)
         picker.menu?.autoenablesItems = false
         start.target = self; start.action = #selector(toggle); start.bezelStyle = .rounded
@@ -110,9 +111,11 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         quality.isHidden = true; quality.target = self; quality.action = #selector(changeQuality)
         quality.setAccessibilityLabel("Camera processing")
         quality.toolTip = "Camera processing for all video apps"
+        mirror.isHidden = true; mirror.target = self; mirror.action = #selector(changeMirror)
+        mirror.toolTip = "Flip rear video horizontally for all video apps"
         picker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         picker.cell?.lineBreakMode = .byTruncatingTail
-        let top = NSStackView(views: [picker,start,refresh,quality]); top.spacing = 8
+        let top = NSStackView(views: [picker,start,refresh,quality,mirror]); top.spacing = 8
         let root = window.contentView!
         let details = NSStackView(views: [stripView, footer])
         details.orientation = .vertical; details.alignment = .leading
@@ -203,22 +206,32 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         guard CameraQuality.allCases.indices.contains(quality.selectedSegment) else { return }
         updateQuality(CameraQuality.allCases[quality.selectedSegment])
     }
-    private func updateQuality(_ choice: CameraQuality? = nil) {
+    @objc private func changeMirror() {
+        updateQuality(orientation: mirror.state == .on ? .mirrored : .normal)
+    }
+    private func updateQuality(_ choice: CameraQuality? = nil, orientation: RearMirror? = nil) {
         qualityRequest += 1
         let ticket = qualityRequest
-        quality.isEnabled = false
-        if choice == nil { quality.isHidden = true }
+        quality.isEnabled = false; mirror.isEnabled = false
+        if choice == nil && orientation == nil { quality.isHidden = true; mirror.isHidden = true }
         guard let id = selected, let sensor = SurfaceVideo(deviceID: id) else { return }
         queue.async {
-            let actual = SurfaceQualityControl(deviceID: id).flatMap {
-                QualitySelection(sensor: sensor, defaults: .standard).apply(choice, to: $0)
+            let selection = CameraSelection(sensor: sensor, defaults: .standard)
+            let actual = SurfaceQualityControl(deviceID: id).flatMap { control in
+                orientation == nil ? selection.apply(choice, to: control) : control.read()
+            }
+            let direction = SurfaceMirrorControl(deviceID: id).flatMap { control in
+                choice == nil ? selection.apply(orientation, to: control) : control.read()
             }
             DispatchQueue.main.async {
                 guard ticket == self.qualityRequest, id == self.selected else { return }
                 self.quality.isHidden = actual == nil
                 self.quality.isEnabled = actual != nil
                 self.quality.selectedSegment = actual.flatMap { CameraQuality.allCases.firstIndex(of: $0) } ?? -1
-                if let choice, choice != actual {
+                self.mirror.isHidden = direction == nil
+                self.mirror.isEnabled = direction != nil
+                self.mirror.state = direction == .mirrored ? .on : .off
+                if (choice != nil && choice != actual) || (orientation != nil && orientation != direction) {
                     let alert = NSAlert()
                     alert.messageText = "Camera processing change not confirmed"
                     alert.informativeText = "The saved setting has not changed."
@@ -334,6 +347,9 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
 if CommandLine.arguments.contains("--quality-status") {
     for d in devices() where SurfaceVideo(deviceID: d.uniqueID) != nil {
         print(d.localizedName + ": " + (SurfaceQualityControl(deviceID: d.uniqueID)?.read()?.rawValue ?? "unavailable"))
+        if let direction = SurfaceMirrorControl(deviceID: d.uniqueID)?.read() {
+            print("Rear orientation: " + direction.rawValue)
+        }
     }
 } else if CommandLine.arguments.contains("--inventory") {
     print("macOS video sources: \(devices().count)")

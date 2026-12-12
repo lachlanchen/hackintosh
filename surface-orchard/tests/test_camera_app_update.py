@@ -18,10 +18,10 @@ class CameraUpdateTests(unittest.TestCase):
             ext = host/update.EXT.relative_to(update.VIEWER)
             (ext/"Contents").mkdir(parents=True)
             for x,y in (("4","4"), ("5","5"), ("5","4"), (5,5), ("3","3"), ("6","6"),
-                        ("6","5"), ("5","6"), ("7","7")):
+                        ("6","5"), ("5","6"), ("7","7"), ("7","6"), ("8","8")):
                 for path,value in ((host,x), (ext,y)):
                     (path/"Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleVersion":value}))
-                if x == y and x in ("4","5","6"):
+                if x == y and x in ("4","5","6","7"):
                     self.assertEqual(update.release_build(ext),x)
                 else:
                     with self.assertRaises(ValueError):
@@ -30,7 +30,8 @@ class CameraUpdateTests(unittest.TestCase):
     def test_known_upgrade_paths_only(self):
         self.assertEqual(update.upgrade_from("4"),"5")
         self.assertEqual(update.upgrade_from("5"),"6")
-        for build in ("6", "3", "5.0", 5, None):
+        self.assertEqual(update.upgrade_from("6"),"7")
+        for build in ("7", "3", "5.0", 5, None):
             with self.assertRaises(ValueError):
                 update.upgrade_from(build)
 
@@ -50,21 +51,21 @@ class CameraUpdateTests(unittest.TestCase):
             (root/"private").mkdir(mode=0o700)
             source = root/"candidate"/update.VIEWER.name
             old = root/"installed"/update.VIEWER.name
-            for path,version in ((old,"5"), (source,"6")):
+            for path,version in ((old,"6"), (source,"7")):
                 path.mkdir(parents=True)
                 (path/"build").write_text(version)
             def check(path,team,version):
                 self.assertEqual((path/"build").read_text(),version)
-                if path == old and version == "6":
+                if path == old and version == "7":
                     raise ValueError("simulated verification failure")
                 return update.inventory(path)
             with patch.object(update,"ROOT",root), patch.object(update,"VIEWER",old), \
-                 patch.object(update,"release_build",return_value="5"), \
+                 patch.object(update,"release_build",return_value="6"), \
                  patch.object(update,"verify_stream_release"), patch.object(update,"idle"), \
                  patch.object(update.subprocess,"check_output",return_value="24G720"), \
                  patch.object(update,"check",side_effect=check), redirect_stdout(StringIO()):
                 with self.assertRaisesRegex(ValueError,"simulated verification failure"):
                     update.install(source,True)
-            self.assertEqual((old/"build").read_text(),"5")
-            self.assertEqual((source/"build").read_text(),"6")
-            self.assertEqual(len(list((root/"private").glob("*/OrchardCamera5.zip"))),1)
+            self.assertEqual((old/"build").read_text(),"6")
+            self.assertEqual((source/"build").read_text(),"7")
+            self.assertEqual(len(list((root/"private").glob("*/OrchardCamera6.zip"))),1)

@@ -54,5 +54,7 @@ typedef struct oc_isp_balance {
 bool oc_isp_enhanced_bgra(const uint8_t *raw, size_t bytes, unsigned bpl,
                           unsigned w, unsigned h, oc_bayer order, oc_isp_balance *balance,
                           uint8_t *out, size_t capacity, size_t stride);
+/* Rear video only, after tone mapping, before orientation. In-place, no frame history. */
+bool oc_isp_rear_detail(uint8_t *bgra, size_t capacity, size_t stride, unsigned w, unsigned h);
 
 #endif

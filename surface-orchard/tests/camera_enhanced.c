@@ -114,6 +114,7 @@ static void detail(unsigned w, unsigned h, oc_bayer order, unsigned count)
         elapsed[0] += clock()-t;
         t = clock();
         assert(oc_isp_enhanced_bgra(raw,bytes,bpl,w,h,order,&gains,b,size,stride));
+        if (w==800) assert(oc_isp_rear_detail(b,size,stride,w,h));
         elapsed[1] += clock()-t;
     }
     for (unsigned y=0; y<h; y++) for (unsigned x=0; x<w; x++) {
@@ -137,12 +138,80 @@ static void detail(unsigned w, unsigned h, oc_bayer order, unsigned count)
     free(raw); free(a); free(b);
 }
 
+static void rear_texture(void)
+{
+    enum {w=160, h=120, stride=4*w+5};
+    uint8_t src[h*stride], dst[h*stride];
+    memset(src,0x5a,sizeof(src));
+    unsigned seed=0x8865;
+    for (unsigned y=0; y<h; ++y) for (unsigned x=0; x<w; ++x) {
+        seed = 1664525*seed+1013904223u;
+        int v = y<40 ? 80+(int)(seed>>29)-4 :
+                y<80 ? (x/4%2 ? 104 : 80) : (x>=80 ? 220 : 35);
+        uint8_t *p=src+y*stride+4*x;
+        p[0]=v; p[1]=v+10; p[2]=v-10; p[3]=255;
+    }
+    memcpy(dst,src,sizeof(src));
+    assert(!oc_isp_rear_detail(NULL,sizeof(dst),stride,w,h));
+    assert(!oc_isp_rear_detail(dst,sizeof(dst)-1,stride,w,h));
+    assert(!oc_isp_rear_detail(dst,sizeof(dst),4*w-1,w,h));
+    assert(!oc_isp_rear_detail(dst,SIZE_MAX,SIZE_MAX,w,h));
+    assert(!oc_isp_rear_detail(dst,sizeof(dst),stride,6,h));
+    assert(!memcmp(src,dst,sizeof(src)));
+    assert(oc_isp_rear_detail(dst,sizeof(dst),stride,w,h));
+    double noise[2]={0}, detail[2]={0};
+    for (unsigned y=0; y<h; ++y) {
+        for (unsigned x=0; x<w; ++x) {
+            unsigned i=y*stride+4*x;
+            int shift=dst[i]-src[i];
+            assert(abs(shift)<=6 && dst[i+1]-src[i+1]==shift && dst[i+2]-src[i+2]==shift && dst[i+3]==255);
+            if (y>=84) assert(!shift);
+            for (unsigned j=0; j<2; ++j) {
+                int v=(j ? dst : src)[i];
+                if (y<36) noise[j] += (v-79.5)*(v-79.5);
+                if (y>=44 && y<76) detail[j] += abs(v-92);
+            }
+        }
+        assert(!memcmp(src+y*stride+4*w,dst+y*stride+4*w,stride-4*w));
+    }
+    printf("Synthetic rear texture: contrast x%.3f, flat noise RMS x%.3f, hard edges unchanged\n",
+           detail[1]/detail[0],sqrt(noise[1]/noise[0]));
+    assert(detail[1] > detail[0]*1.25 && noise[1] < noise[0]*.8);
+}
+
+static void comparison_frames(void)
+{
+    uint32_t seed=0x7251;
+    for (unsigned order=0; order<4; ++order) {
+        oc_isp_balance gains={0};
+        for (unsigned n=0; n<3; ++n) {
+            unsigned w=n==0 ? 640 : n==1 ? 800 : 46, h=w/4*3 & ~1u;
+            unsigned bpl=(w+24)/25*32+3;
+            uint8_t *src=malloc(bpl*h), *dst=malloc(w*h*4);
+            assert(src && dst);
+            for (unsigned i=0; i<bpl*h; ++i) {
+                seed=seed*1664525+1013904223u;
+                src[i]=(uint8_t)(seed>>24);
+            }
+            assert(oc_isp_enhanced_bgra(src,bpl*h,bpl,w,h,order,&gains,dst,w*h*4,w*4));
+            if (w==800) assert(oc_isp_rear_detail(dst,w*h*4,w*4,w,h));
+            assert(fwrite(dst,4,w*h,stdout)==w*h);
+            free(dst); free(src);
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
+    if (argc==2 && !strcmp(argv[1],"--comparison-frames")) {
+        comparison_frames();
+        return 0;
+    }
     unsigned count = argc==2 && !strcmp(argv[1],"--time") ? 32 : 1;
     assert(argc==1 || count==32);
     reject();
     adapt();
+    rear_texture();
     for (unsigned order=0; order<4; order++) {
         for (unsigned w=4; w<84; w+=2) flat(w,w+6,order);
         flat(4,4,order);

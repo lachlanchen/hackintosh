@@ -1,10 +1,11 @@
 import AVFoundation
 
-private final class FakeQuality: QualityControl {
-    var live: CameraQuality? = .original
+private final class FakeControl<Choice: CameraChoice>: CameraControl {
+    var live: Choice?
+    init(_ value: Choice) { live = value }
     var accepts = true, confirms = true, writes = 0
-    func read() -> CameraQuality? { live }
-    func set(_ mode: CameraQuality) -> Bool {
+    func read() -> Choice? { live }
+    func set(_ mode: Choice) -> Bool {
         writes += 1
         if accepts && confirms { live = mode }
         return accepts
@@ -16,9 +17,15 @@ private final class FakeQuality: QualityControl {
         let suite = "art.lazying.orchard.test." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let front = QualitySelection(sensor: .front, defaults: defaults)
-        let rear = QualitySelection(sensor: .rear, defaults: defaults)
-        let device = FakeQuality()
+        let front = CameraSelection(sensor: .front, defaults: defaults)
+        let rear = CameraSelection(sensor: .rear, defaults: defaults)
+        let device = FakeControl(CameraQuality.original)
+        let mirror = FakeControl(RearMirror.mirrored)
+        precondition(SurfaceMirrorControl(deviceID: SurfaceVideo.front.rawValue) == nil)
+        precondition(front.apply(.normal, to: mirror) == nil && mirror.writes == 0)
+        precondition(rear.apply(.normal, to: mirror) == .normal && mirror.writes == 1)
+        mirror.live = .mirrored
+        precondition(rear.apply(nil, to: mirror) == .normal && mirror.writes == 2)
         precondition(SurfaceQualityControl(deviceID: "USB") == nil)
         precondition(front.apply(nil, to: device) == .original && device.writes == 0)
         device.accepts = false

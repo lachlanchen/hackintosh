@@ -4,9 +4,10 @@
 <key>CFBundleIdentifier</key><string>art.lazying.orchard-camera-viewer</string>
 <key>CFBundleExecutable</key><string>OrchardCameraViewer</string>
 <key>CFBundleName</key><string>Orchard Camera</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
 <key>CFBundleIconFile</key><string>OrchardCamera.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleVersion</key><string>7</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSCameraUsageDescription</key><string>Show a local live preview of the camera you select.</string>

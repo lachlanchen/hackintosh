@@ -172,10 +172,20 @@ static void switching(OrchardFrontProvider *p,dispatch_queue_t q,Fixture *f,Rear
             if (device.streams.firstObject==rear) rd=device.source;
         }
         assert(fd && rd);
-        assert([mode(fd) isEqual:@"original"] && [mode(rd) isEqual:@"original"]);
+        assert([mode(fd) isEqual:@"enhanced"] && [mode(rd) isEqual:@"enhanced"]);
         assert(!setMode(fd,@"other") && !setMode(fd,@1));
-        assert(setMode(rd,@"enhanced") && [mode(rd) isEqual:@"enhanced"]);
-        assert([mode(fd) isEqual:@"original"] && !r.opens && !f.opens);
+        NSString *mirror=@"4cc_omir_glob_0000";
+        assert(![fd.availableProperties containsObject:mirror] && [rd.availableProperties containsObject:mirror]);
+        CMIOExtensionDeviceProperties *edit=[rd devicePropertiesForProperties:[NSSet setWithObject:mirror] error:NULL];
+        assert([edit.propertiesDictionary[mirror].value isEqual:@"mirrored"]);
+        assert(![fd setDeviceProperties:edit error:NULL]);
+        [edit setPropertyState:[CMIOExtensionPropertyState propertyStateWithValue:@"bad"] forProperty:mirror];
+        [edit setPropertyState:[CMIOExtensionPropertyState propertyStateWithValue:@"original"]
+                   forProperty:@"4cc_oisp_glob_0000"];
+        assert(![rd setDeviceProperties:edit error:NULL] && [mode(rd) isEqual:@"enhanced"]);
+        [edit setPropertyState:[CMIOExtensionPropertyState propertyStateWithValue:@"normal"] forProperty:mirror];
+        assert([rd setDeviceProperties:edit error:NULL] && [mode(rd) isEqual:@"original"]);
+        assert([mode(fd) isEqual:@"enhanced"] && !r.opens && !f.opens);
         id<CMIOExtensionStreamSource> a=front.source, b=rear.source;
         CMIOExtensionStreamFormat *fmt=b.formats.firstObject;
         CMVideoDimensions d=CMVideoFormatDescriptionGetDimensions(fmt.formatDescription);
@@ -196,6 +206,8 @@ static void switching(OrchardFrontProvider *p,dispatch_queue_t q,Fixture *f,Rear
         assert([p connectClient:(id)f error:NULL] && p.provider.devices.count==2);
         CMIOExtensionStream *again=streamNamed(p,@"Surface Rear Camera");
         assert(again!=rear && [again.streamID isEqual:rear.streamID]);
+        for (CMIOExtensionDevice *device in p.provider.devices)
+            if (device.streams.firstObject==again) assert([mode(device.source) isEqual:@"enhanced"]);
         assert([b stopStreamAndReturnError:NULL] && ![again.source startStreamAndReturnError:NULL]);
         r.present=NO;
         assert([p connectClient:(id)f error:NULL] && f.closes==1 && r.closes==1);
@@ -204,19 +216,20 @@ static void switching(OrchardFrontProvider *p,dispatch_queue_t q,Fixture *f,Rear
     });
 }
 
-static void checkRearImage(CVPixelBufferRef img) {
+static void checkRearImage(CVPixelBufferRef img, BOOL mirrored) {
     assert(CVPixelBufferGetWidth(img)==800 && CVPixelBufferGetHeight(img)==600);
     assert(CVPixelBufferGetPixelFormatType(img)==kCVPixelFormatType_32BGRA);
     assert(CVPixelBufferLockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
     const uint8_t black[]={0,0,0,255}, red[]={0,0,255,255};
     const uint8_t *row=CVPixelBufferGetBaseAddress(img);
-    assert(!memcmp(row,red,4) && !memcmp(row+799*4,black,4));
+    assert(!memcmp(row,mirrored ? black : red,4) && !memcmp(row+799*4,mirrored ? red : black,4));
     row+=599*CVPixelBufferGetBytesPerRow(img);
     assert(!memcmp(row,black,4) && !memcmp(row+799*4,black,4));
     assert(CVPixelBufferUnlockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
 }
 static void delivery(SourceFixture<OCSceneSource> *f) {
     BOOL rear=[f conformsToProtocol:@protocol(OCRearFrameInput)];
+    __block BOOL mirrored=rear;
     f.present=YES;
     NSMutableArray *held=[NSMutableArray new];
     __block unsigned delivered=0;
@@ -226,10 +239,13 @@ static void delivery(SourceFixture<OCSceneSource> *f) {
         assert(CMSampleBufferDataIsReady(sample));
         assert(CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(sample),CMTimeMake(ns,1000000000))==0);
         assert(CVPixelBufferGetIOSurface(CMSampleBufferGetImageBuffer(sample)));
-        if (rear) checkRearImage(CMSampleBufferGetImageBuffer(sample));
+        if (rear) checkRearImage(CMSampleBufferGetImageBuffer(sample),mirrored);
         [held addObject:(__bridge id)sample]; last=flags; ++delivered;
     }];
-    assert(pump);
+    assert(pump && pump.mirrored==rear && pump.enhanced);
+    pump.mirrored=YES;
+    assert(pump.mirrored==rear);
+    pump.enhanced=NO;
     assert([pump tick]==kIOReturnNotOpen && ![pump start] && ![pump start]);
     assert(f.opens==1 && f.reads==0);
     for (int i=0;i<4;i++) assert(![pump tick]);
@@ -237,6 +253,8 @@ static void delivery(SourceFixture<OCSceneSource> *f) {
     [held removeAllObjects];
     assert(!pump.enhanced);
     pump.enhanced=YES;
+    mirrored=NO;
+    pump.mirrored=mirrored;
     assert(![pump tick] && delivered==4 && last==CMIOExtensionStreamDiscontinuityFlagSampleDropped);
     f.sequence++;
     assert(![pump tick] && delivered==5 && last==CMIOExtensionStreamDiscontinuityFlagSampleDropped);

@@ -5,7 +5,7 @@ import plistlib
 import re
 import subprocess
 
-from normal_camera_warmup import verify_stream_release
+from normal_camera_warmup import DUAL_RELEASES, STREAM_RELEASES, verify_stream_release
 from orchard_postboot import DUAL_VIDEO, SCENE_ATTACHED
 from stage_calibration import compare, inspect
 from stage_front_id import CAMERA, DUAL, SCENE
@@ -32,7 +32,7 @@ def check_picker(config):
 
 
 def verify_media(usb, installed, trial=CAMERA):
-    verify_stream_release(("5",) if trial == DUAL else ("4","5"))
+    verify_stream_release(DUAL_RELEASES if trial == DUAL else STREAM_RELEASES)
     base, staged = inventory(SCENE.profile), inventory(trial.profile)
     compare(base, staged, trial)
     inspect(usb, installed, base, staged, ready=True, trial=trial)
@@ -93,12 +93,13 @@ def application_count():
 def camera_state(data, viewer, extension):
     camera = data.get("front_camera_trial") or {}
     build = camera.get("scene_build")
-    if (data.get("legacy_camera_kext_loaded") is not False or viewer != extension or viewer not in ("4","5")
+    if (data.get("legacy_camera_kext_loaded") is not False or viewer != extension or viewer not in STREAM_RELEASES
             or camera.get("front_scene") != SCENE_ATTACHED
             or build not in (DUAL_VIDEO, PACKED, "continuous video trial", "unbinned video trial")
             or camera.get("front_field") not in ("wide", "full", "standard")
             or (build != DUAL_VIDEO and camera.get("rear_id") != "idle")
-            or (build == DUAL_VIDEO and (viewer != "5" or camera.get("rear_capture") not in ("idle","stream stopped")))
+            or (build == DUAL_VIDEO and (viewer not in DUAL_RELEASES or
+                                         camera.get("rear_capture") not in ("idle","stream stopped")))
             or camera.get("driver_status") not in ("idle", "stream stopped")
             or (build == PACKED and camera.get("rear_pattern") not in ("idle", "OV8865 bars verified"))):
         raise ValueError("Camera is busy, faulted or unverified. Check status before any restart.")
@@ -123,7 +124,7 @@ def audit(data, viewer, extension, usb, installed):
     if current == DUAL_VIDEO:
         print("Dual video driver already active. No restart for this driver.")
         return 0
-    target = DUAL if viewer == "5" and (usb/"video.cfg").is_file() else CAMERA
+    target = DUAL if viewer in DUAL_RELEASES and (usb/"video.cfg").is_file() else CAMERA
     if current == PACKED and target == CAMERA:
         print("The packed camera driver is already active. No restart for this driver.")
         return 0
