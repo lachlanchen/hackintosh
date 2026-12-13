@@ -1,4 +1,4 @@
-// One explicit CoreWLAN scan or a read of its cache. Never print network identities.
+// One explicit CoreWLAN scan or a passive cache check. Never print network identities.
 #import <CoreWLAN/CoreWLAN.h>
 #import <Foundation/Foundation.h>
 #include <net/if.h>
@@ -9,6 +9,24 @@
 
 // Distinct probe outcomes for the wrapper. No value encodes an identity.
 enum { NoRecords=78, NamesUnavailable=79, NoMatch=80, NoSupportedBand=81 };
+
+// The delegate is weak. Keep it alive through unregistration, and never
+// issue synchronous CoreWLAN requests on a notification delivery queue.
+@interface CacheObserver : NSObject <CWEventDelegate>
+@property(nonatomic,copy) NSString *port;
+@property(atomic,readonly) unsigned updates;
+@property(atomic) BOOL interrupted;
+@end
+
+@implementation CacheObserver
+- (void)scanCacheUpdatedForWiFiInterfaceWithName:(NSString *)name {
+    if ([name isEqualToString:self.port]) {
+        @synchronized (self) { ++_updates; }
+    }
+}
+- (void)clientConnectionInterrupted { self.interrupted=YES; }
+- (void)clientConnectionInvalidated { self.interrupted=YES; }
+@end
 
 static void cacheCount(CWInterface *port,const char *when) {
     NSSet<CWNetwork *> *cache=port.cachedScanResults;
@@ -22,17 +40,49 @@ static void cacheCount(CWInterface *port,const char *when) {
            when,(unsigned long)cache.count,visible);
 }
 
+static BOOL watchCache(CWWiFiClient *client,CWInterface *port) {
+    CacheObserver *listener=[CacheObserver new];
+    listener.port=port.interfaceName;
+    if (client.delegate || !listener.port.length) return NO;
+    client.delegate=listener;
+    NSError *error=nil;
+    CWEventType type=CWEventTypeScanCacheUpdated;
+    if (![client startMonitoringEventWithType:type error:&error]) {
+        client.delegate=nil;
+        printf("CoreWLAN cache notifications unavailable; error code: %ld\n",(long)error.code);
+        return NO;
+    }
+    cacheCount(port,"before");
+    puts("Watching Apple cache notifications for 10 seconds. No scan requested.");
+    fflush(stdout);
+    NSTimeInterval start=NSProcessInfo.processInfo.systemUptime;
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:10]];
+    NSTimeInterval elapsed=NSProcessInfo.processInfo.systemUptime-start;
+    BOOL stopped=[client stopMonitoringEventWithType:type error:&error];
+    client.delegate=nil;
+    if (!stopped || listener.interrupted || elapsed<9.9 || elapsed>12) {
+        puts("CoreWLAN observation interrupted. No conclusion.");
+        return NO;
+    }
+    @synchronized (listener) {
+        printf("Apple cache notifications for this interface: %u (not a network count)\n",listener.updates);
+    }
+    return YES;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (geteuid()==0 || argc!=3) return 2;
         BOOL directed=!strcmp(argv[2],"--target");
-        if (!directed && strcmp(argv[2],"--scan") && strcmp(argv[2],"--cached")) return 2;
+        BOOL watching=!strcmp(argv[2],"--watch");
+        if (!directed && !watching && strcmp(argv[2],"--scan") && strcmp(argv[2],"--cached")) return 2;
         unsigned index=if_nametoindex(argv[1]);
         NSString *target=[NSString stringWithUTF8String:argv[1]];
         CWWiFiClient *client=[CWWiFiClient sharedWiFiClient];
         if (!index || !target || ![client.interfaceNames isEqual:@[target]]) return 77;
         CWInterface *port=[client interfaceWithName:target];
         if (![port.interfaceName isEqual:target] || !port.serviceActive || !port.powerOn) return 77;
+        if (watching && !watchCache(client,port)) return 77;
         BOOL active=directed || !strcmp(argv[2],"--scan");
         NSData *filter=nil;
         if (directed) {

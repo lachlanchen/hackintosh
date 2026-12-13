@@ -146,6 +146,9 @@ def scan_hint(mode, result, delta):
         return "No usable CoreWLAN report. Do not infer an empty network list."
     if mode == "--cached":
         return "Cache only; no scan requested." if result == 0 else "Cache empty; no scan requested."
+    if mode == "--watch":
+        return ("Passive check: named results in the final cache, possibly from an earlier scan."
+                if result == 0 else "Passive check: final cache empty. Notification counts alone do not establish a scan.")
     if not delta or not delta[0]:
         return "No new driver batch confirmed. CoreWLAN may return cached results."
     finished, failed, _, rows, parsed, matched, posted, done = delta
@@ -172,7 +175,7 @@ def show_totals(values, title):
 
 def corewlan_scan(mode):
     """Ask the Apple client only. Never start firmware, change power or join."""
-    if os.geteuid() == 0 or mode not in ("--cached", "--scan", "--target"):
+    if os.geteuid() == 0 or mode not in ("--cached", "--watch", "--scan", "--target"):
         raise ValueError("Use a desktop user and a supported CoreWLAN operation")
     data = report()
     nodes = registry("-c", "MarvellW8897Controller", 6)

@@ -263,6 +263,22 @@ counters in order: firmware table, parser, filter, result posts,
 completion posts, then the CoreWLAN result. No increment, counter reset,
 impossible delta or a changed station is not evidence of a new scan.
 
+**Apple menu check without a second scan:** run
+`./orchard wifi-scan --watch` as the desktop user. When it starts
+observing, open the Apple Wi-Fi menu once. For ten seconds, the helper
+counts [CoreWLAN cache notifications](https://developer.apple.com/documentation/corewlan/cweventdelegate/scancacheupdatedforwifiinterface%28withname%3A%29)
+only for the identified Marvell interface. It does not open the menu,
+request a scan, join a network or change Location Services. It unregisters
+before checking the final cache. An interrupted observation is inconclusive.
+Notifications count updates, **not networks**. The cache may contain earlier
+results, and other clients can cause updates. Compare the interval driver
+counts, final cache and visible menu separately. A client may lack [access
+to SSIDs](https://developer.apple.com/forums/thread/732431); zero visible
+names is not necessarily zero records. The exit code describes the final
+cache, not the Apple menu. On binding-6 an idle interval without opening
+the menu registered successfully and ended with zero events and an empty
+cache. This was not a test of the replacement driver.
+
 The [host fixture](../tests/native_host.cpp) now exercises the vendor's
 scan decoder and beacon storage through a [C adapter](../tests/native_scan_io.c).
 It generates distinct synthetic records with the same 7/6/0 batch counts,

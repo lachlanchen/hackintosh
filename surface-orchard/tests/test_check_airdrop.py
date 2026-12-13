@@ -159,6 +159,9 @@ class StationCheck(unittest.TestCase):
             self.assertIn(expected,check.scan_hint("--scan",78,delta))
         self.assertIn("Cache empty",check.scan_hint("--cached",78,complete))
         self.assertIn("Cache only",check.scan_hint("--cached",0,complete))
+        self.assertIn("possibly from an earlier scan",check.scan_hint("--watch",0,complete))
+        self.assertIn("final cache empty",check.scan_hint("--watch",78,complete))
+        self.assertIn("Do not infer",check.scan_hint("--watch",77,None))
 
     @patch("check_airdrop.os.geteuid",return_value=501)
     @patch("check_airdrop.report")
@@ -181,7 +184,7 @@ class StationCheck(unittest.TestCase):
         report.return_value=self.data
         run.return_value.returncode=0
         updated=self.ctrl|dict(OrchardScanTotals=struct.pack("<9I",1,3,0,2,33,30,13,13,3))
-        for opt in ("--cached","--scan","--target"):
+        for opt in ("--cached","--watch","--scan","--target"):
             with patch("sys.stdout",new=io.StringIO()) as out:
                 registry.side_effect=[[self.ctrl],[self.ctrl],[updated]]
                 args=[] if opt=="--scan" else [opt]
@@ -213,6 +216,18 @@ class StationCheck(unittest.TestCase):
                     self.assertFalse(check.station_status(self.data|change,[node]))
                     self.assertIn(note,out.getvalue())
             run.assert_not_called()
+
+    @patch("check_airdrop.corewlan_scan")
+    def test_watch_is_exclusive_and_never_an_active_scan(self,scan):
+        scan.return_value=77
+        self.assertEqual(orchard_setup.main(["wifi-scan","--watch"]),77)
+        scan.assert_called_once_with("--watch")
+        scan.reset_mock()
+        for args in (("--watch","--target"),("--cached","--watch"),("--w",)):
+            with patch("sys.stderr",new=io.StringIO()), self.assertRaises(SystemExit) as error:
+                orchard_setup.main(["wifi-scan",*args])
+            self.assertEqual(error.exception.code,2)
+        scan.assert_not_called()
 
     @patch("check_airdrop.bluetooth_ready")
     @patch("check_airdrop.report")

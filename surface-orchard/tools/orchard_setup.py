@@ -52,10 +52,14 @@ def main(argv=None):
     commands.add_parser("wifi", help="check native Marvell registration and Apple Wi-Fi without scanning or joining")
     link = commands.add_parser("wifi-link", help="check an existing native Wi-Fi connection without joining")
     link.add_argument("--https", action="store_true", help="also test Apple HTTPS through the connected Marvell port")
-    scan = commands.add_parser("wifi-scan", help="count Apple Wi-Fi results without printing network names or joining")
+    scan = commands.add_parser("wifi-scan", allow_abbrev=False,
+                               help="count Apple Wi-Fi results without printing network names or joining")
     operation = scan.add_mutually_exclusive_group()
-    operation.add_argument("--cached", action="store_true", help="read the CoreWLAN cache only")
-    operation.add_argument("--target", action="store_true", help="prompt in Terminal for one network name")
+    scan.set_defaults(mode="--scan")
+    for option, description in (("--cached", "read the CoreWLAN cache only"),
+                                ("--watch", "observe Apple cache notifications for 10 seconds without scanning"),
+                                ("--target", "prompt in Terminal for one network name")):
+        operation.add_argument(option, dest="mode", action="store_const", const=option, help=description)
     commands.add_parser("battery", help="check published charge, capacity and dual-pack coverage")
     pressure = commands.add_parser("pressure", help="check system file headroom without admin access")
     pressure.add_argument("--seconds", type=int, help="sample 10 times per second for 1 to 30 seconds")
@@ -110,7 +114,7 @@ def main(argv=None):
         return connection(https=args.https)
     if args.action == "wifi-scan":
         from check_airdrop import corewlan_scan
-        return corewlan_scan("--cached" if args.cached else "--target" if args.target else "--scan")
+        return corewlan_scan(args.mode)
     if args.action == "audio":
         audio_status.observe()
         return 0
