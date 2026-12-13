@@ -27,15 +27,22 @@ ROUTINES = {
 }
 
 
-def reference(nouveau):
+def reference(nouveau, *, initial_pins=None):
+    pins = PINS if initial_pins is None else {**PINS, **initial_pins}
     files = {Path(name).name: pinned(nouveau/"nvkm/engine"/name, pin).decode()
-             for name, pin in PINS.items()}
+             for name, pin in pins.items()}
     chip = files["base.c"].split("nv136_chipset = {", 1)[1].split("\n};", 1)[0]
     if '"GP106"' not in chip or "gp104_gr_new" not in chip or "&gp104_grctx" not in files["gp104.c"]:
         raise ValueError("Unexpected GP106 engine")
     parts = [line for line in files["gf100.h"].splitlines()
              if line.startswith(("#define GPC_UNIT(", "#define PPC_UNIT("))]
-    for filename, symbols in ROUTINES.items():
+    routines = dict(ROUTINES)
+    if initial_pins is not None:
+        del routines["gf100.c"]
+        routines["ctxgk104.c"] = ("gk104_grctx_generate_unkn",)
+        routines["ctxgm200.c"] = ("gm200_grctx_generate_r419a3c",)
+        routines["ctxgf100.c"] += ("gf100_grctx_generate_main",)
+    for filename, symbols in routines.items():
         source = files[filename]
         for symbol in symbols:
             at = source.index("\n"+symbol+"(")
@@ -43,11 +50,16 @@ def reference(nouveau):
     # Use the selected GP104 constants and callbacks, in the original order.
     ctx = files["ctxgp104.c"]
     desc = ctx[ctx.index("\t.bundle ="):ctx.index("\t.sm_id =")]
+    if initial_pins is not None:
+        desc += ctx[ctx.index("\t.unkn ="):ctx.index("\t.bundle =")]
+        desc += ctx[ctx.index("\t.r419a3c ="):ctx.index("\n};", ctx.index("\t.r419a3c ="))]
     parts.append("static const struct gf100_grctx_func config = {\n"+desc+"};")
     counts = re.findall(r"\.(?:gpc_nr|tpc_nr|ppc_nr) = [0-9]+,", files["gp104.c"])
     if len(counts) != 3:
         raise ValueError("Missing GP104 topology limits")
     parts.append("static const struct gf100_gr_func engine = { " + " ".join(counts) + " .grctx=&config };")
+    if initial_pins is not None:
+        return "\n".join(parts)+"\n"
     gr = files["gf100.c"]
     start = gr.index("\tgr->func->grctx->pagepool(chan,")
     block = gr[start:gr.index("\tif (gr->func->grctx->patch_ltc)", start)]

@@ -806,6 +806,29 @@ script.** Engine setup, context binding, dynamic routing, restoration of
 saved state and synchronization must intervene between phases. Neither a
 working engine nor an NVIDIA training launch follows from this comparison.
 
+#### First context operation order
+
+[GrBound](../gpu/gp106/GrBound.cpp) consumes the validated transcript,
+two matching routing samples and the exact patch page computed for
+the workspace. It only accepts the two-GPC, five-TPC-per-GPC profile.
+The [first context](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c#L440-L479)
+is built before the per-channel patch allocation. Thus while bound the
+same address-value pairs are operations in the context sequence, not
+entries already applied by the firmware. Keep masked operations distinct
+from full-word stores, sample the timeout after the context table and
+restore it before the method loop. An all-ones timeout is rejected.
+
+The same `--nouveau` comparison also executes the
+[original main routine](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/ctxgf100.c#L1342-L1431)
+in a [separate C test environment](../tests/gp106_bound_reference.inc),
+using its direct-write workspace callbacks and the independent topology
+test for the routing phase. Across 243 synthetic layouts the ordered
+1,114,755 operations matched; 1,701 changed inputs stopped the iterator.
+The macOS object has only five local references. Advancing an iterator
+does not mean the chip accepted a store, an idle condition completed, a
+timeout was restored or a context was saved. The MC gate is a symbolic
+owner operation, not a register. No live transport is linked.
+
 ### Offline GP106 firmware layout (2026-12-12)
 
 ```sh

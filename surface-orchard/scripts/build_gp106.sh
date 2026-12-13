@@ -70,6 +70,8 @@ case ${1:-identity} in
         -Ibuild/pascal-launch -c gpu/gp106/GrWorkspace.cpp -o "$out/GrWorkspace.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/GrDistribution.cpp -o "$out/GrDistribution.o"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/GrBound.cpp -o "$out/GrBound.o"
       file "$out/ChannelImage.o" "$out/ChannelTrace.o" "$out/GrContext.o" "$out/GrWorkspace.o" "$out/GrDistribution.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/FecsExchange.cpp -o "$out/FecsExchange.o"
@@ -87,7 +89,7 @@ case ${1:-identity} in
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
         -c gpu/gp106/FrameProbe.cpp -o "$out/FrameProbe.o"
-      file "$out/FecsExchange.o" "$out/QueueBacking.o" "$out/QueueControl.o" "$out/UserdPort.o" "$out/FrameArena.o" "$out/FrameProbe.o"
+      file "$out/FecsExchange.o" "$out/QueueBacking.o" "$out/QueueControl.o" "$out/UserdPort.o" "$out/FrameArena.o" "$out/FrameProbe.o" "$out/GrBound.o"
     fi
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -iquote tests -I"$out/fixture" -Ibuild/pascal-launch \
       -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \

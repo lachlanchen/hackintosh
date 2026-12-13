@@ -54,7 +54,7 @@ bool sequence(const Tables &t, Sink sink) {
         }
         if (!emit(bundle,Action::waitClear,0x400700,4)) return false;
     }
-    if (idle!=4 || !emit(bundle,Action::store,0x400208,0) || n!=2964) return false;
+    if (idle!=4 || !emit(bundle,Action::store,0x400208,0) || n!=veidBegin) return false;
     // GP104's second pack is empty. The enclosing pair still executes.
     if (!emit(Phase::emptyVeid,Action::store,0x400208,0x80000000) ||
         !emit(Phase::emptyVeid,Action::store,0x400208,0)) return false;

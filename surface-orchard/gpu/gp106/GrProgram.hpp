@@ -16,7 +16,10 @@ struct Step {
     Action action;
     uint32_t offset, value; // waitClear uses a mask; idle has no argument.
 };
-constexpr size_t steps = 4740;
+// Boundaries in the pinned operation stream, not firmware byte offsets.
+constexpr size_t contextBegin=312, bundleBegin=contextBegin+518;
+constexpr size_t veidBegin=bundleBegin+2+2*960+208+4;
+constexpr size_t methodsBegin=veidBegin+2, steps=methodsBegin+1536+238;
 struct Plan { Step events[steps]; };
 
 // Off-stack destination. Never turns data into pointers or performs I/O.

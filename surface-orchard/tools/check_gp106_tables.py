@@ -6,7 +6,9 @@ import struct
 import subprocess
 import tempfile
 
-from check_gp106_context import PINS, pinned
+import check_gp106_context as context
+import check_gp106_distribution as routing
+from check_gp106_context import PINS, pinned, launch
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLES = (
@@ -44,13 +46,23 @@ def reference(nouveau):
 
 def compare(work, nouveau, data):
     (work/"gr_program_reference.h").write_text(reference(nouveau))
+    (work/"gr_bound_reference.h").write_text(context.reference(nouveau, initial_pins=routing.EXTRA))
+    (work/"gr_routing.h").write_text(routing.reference(nouveau))
+    step, _ = launch.training_image(ROOT/"gpu/step.sm61.cubin")
+    (work/"OrchardStepImage.hpp").write_text(launch.extract(step).header(), encoding="ascii")
+    header = ROOT/"build/pascal-launch/clc1c0qmd.h"
+    (work/header.name).write_bytes(pinned(header, launch.HEADER_HASH))
     opts = ["-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
             "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-I", work]
-    obj, exe = work/"reference.o", work/"program"
+    obj, routes, exe = work/"reference.o", work/"routes.o", work/"program"
     subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c",
                     ROOT/"tests/gp106_program_reference.c", "-o", obj], check=True, timeout=30)
+    subprocess.run(["/usr/bin/clang", "-std=gnu11", *opts, "-Wno-sign-compare", "-c",
+                    ROOT/"tests/gp106_distribution_reference.c", "-o", routes], check=True, timeout=30)
+    units = ("GrProgram", "GrBound", "GrWorkspace", "GrContext", "GrDistribution", "ChannelImage", "ChannelTrace")
     subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, ROOT/"tests/gp106_program.cpp",
-                    ROOT/"gpu/gp106/GrProgram.cpp", obj, "-o", exe], check=True, timeout=45)
+                    *(ROOT/"gpu/gp106"/(u+".cpp") for u in units), obj, routes, "-o", exe],
+                   check=True, timeout=45)
     subprocess.run([exe], input=data, check=True, timeout=45)
 
 
