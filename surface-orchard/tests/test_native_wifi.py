@@ -1,5 +1,7 @@
 from copy import deepcopy
+from contextlib import redirect_stdout
 from hashlib import sha256
+from io import StringIO
 import plistlib
 from pathlib import Path
 import sys
@@ -16,6 +18,49 @@ from verify_native_imports import check_symbols
 
 
 class NativeTests(unittest.TestCase):
+    def test_station_boot_advice_is_read_only(self):
+        from orchard_setup import main
+        data = dict(macos_build="24G720", boot_session="a", marvell_build="native-attach-blocked",
+                    ac_power=True, intel_accelerator_attached=True)
+        media = (Path("/example/usb"), Path("/example/internal"))
+        def check(code, command=False):
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(main(["check-station-boot"]), code)
+            self.assertEqual("configfile /station.cfg" in output.getvalue(), command)
+        with patch.object(station.os, "getuid", return_value=501), \
+                patch.object(station, "report", return_value=data), \
+                patch("front_frame_on_mount.volumes", return_value=None) as mounts, \
+                patch.object(station, "stage") as verify, \
+                patch.object(station, "route_present", return_value=True) as route, \
+                patch.object(station, "digest", side_effect=station.PINS.__getitem__) as digest, \
+                patch.object(station.os, "access", return_value=True), \
+                patch.object(Path, "is_symlink", return_value=False), \
+                patch.object(Path, "is_file", return_value=True):
+            check(77)
+            verify.assert_not_called()
+            mounts.return_value = media
+            check(0, True)
+            verify.assert_called_once_with((station.STATION.profile/station.WIFI_INFO).parents[1],
+                                           *media, check=True)
+            route.return_value = False
+            check(77)
+            route.return_value = True
+            data["ac_power"] = False
+            check(77)
+            data["ac_power"] = True
+            mounts.side_effect = [media, None]
+            check(77)
+            mounts.side_effect = None
+            digest.side_effect = lambda p: "other" if p == trial.IMAGE else station.PINS[p]
+            with self.assertRaisesRegex(ValueError, "firmware"):
+                check(77)
+            mounts.reset_mock()
+            data.update(marvell_build="native-binding-trial", native_gate="waiting")
+            check(0)
+            data["native_gate"] = "incompatible"
+            check(77)
+            mounts.assert_not_called()
+
     def test_shared_camera_bus_before_infrared_request(self):
         def controller(nubs):
             children = nubs

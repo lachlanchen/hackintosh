@@ -43,6 +43,8 @@ and `./orchard airdrop`. See [checking the independent video fallback](docs/DIST
 **Which Surface Book 2 boot?** On the recorded Kingston only, save work,
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.
+For the native trial, run `./orchard check-station-boot` from the original
+private checkout first. It checks the mounted media without restarting.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |

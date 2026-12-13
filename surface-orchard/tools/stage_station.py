@@ -9,14 +9,14 @@ import subprocess
 import tempfile
 from uuid import UUID
 
-from check_restart import verify_media
+from check_restart import route_present, verify_media
 from check_startup import radio_job
 from native_layout import Image, load_commands
-from orchard_postboot import BINDING_UUID
+from orchard_postboot import BINDING_UUID, report
 from stage_daily import VIDEO_TREE, add_profile, fingerprint
 from stage_devices import BASE_PINS, WIFI_BIN, WIFI_INFO, settings, validate
 from stage_front_id import DUAL, Trial
-from trial_devices import ATTACH, PINS
+from trial_devices import ATTACH, IMAGE, PINS, TOOL
 from update_camera_app import exchange
 from usb_gpu_visibility import inventory
 from verify_native_imports import verify
@@ -94,6 +94,40 @@ def stage(bundle, kingston, installed, *, publish=False, check=False):
     validate(folder, files)
     print("Private station candidate: 385 files, only two radio files and config changed.")
     print("No IR probe, GPU change, USB write, activation or reboot.")
+
+
+def check_boot():
+    """Read-only guide for the original Surface. Never guess a disk from its mount name."""
+    from front_frame_on_mount import volumes
+    if os.getuid() == 0:
+        raise ValueError("Run as the desktop user, not root")
+    current = report()
+    if current["macos_build"] != "24G720":
+        raise ValueError("This station build is pinned to 24G720")
+    if current["marvell_build"] == "native-binding-trial":
+        print("Station driver already loaded. No repeat boot. Inspect ./orchard wifi.")
+        return 0 if current["native_gate"] in ("waiting", "matching") else 77
+    if current["marvell_build"] == "native-attach-blocked":
+        print("Retired radio on this boot. Do not attach it.")
+    mounted = volumes()
+    if not mounted:
+        print("Need the distinct Kingston and internal Ubuntu volumes mounted. No disk selected.")
+        return 77
+    bundle = (STATION.profile/WIFI_INFO).parents[1]
+    stage(bundle, *mounted, check=True)
+    for path in (ATTACH, TOOL, IMAGE):
+        mode = os.R_OK if path == IMAGE else os.R_OK | os.X_OK
+        if path.is_symlink() or not path.is_file() or not os.access(path, mode) or digest(path) != PINS[path]:
+            raise ValueError("Missing or changed station helper or firmware. Do not start the trial.")
+    latest = report()
+    if (volumes() != mounted or not route_present() or latest["ac_power"] is not True or
+            latest["intel_accelerator_attached"] is not True or latest["boot_session"] != current["boot_session"]):
+        print("Need stable media, AC, the Intel accelerator and active independent en1 route.")
+        return 77
+    print("Attended native Wi-Fi trial only. Save work and keep the separate USB network adapter connected.")
+    print("Kingston GRUB > c > configfile /station.cfg > macOS. Five-second picker after GRUB.")
+    print("After login: ./orchard wifi. No automatic radio start, AirDrop or CUDA.")
+    return 0
 
 
 if __name__ == "__main__":

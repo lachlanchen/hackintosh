@@ -30,6 +30,7 @@ def main(argv=None):
     commands.add_parser("install-menu", help="build, test and stage an existing Orchard menu for next login")
     station = commands.add_parser("verify-station", help="verify a locally built native Wi-Fi trial without loading it")
     station.add_argument("bundle", type=Path)
+    commands.add_parser("check-station-boot", help="verify the mounted Kingston station trial without starting it")
     gpu = commands.add_parser("verify-gpu", help="check a GP106 trial kext without installing or starting it")
     gpu.add_argument("bundle", type=Path)
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
@@ -59,6 +60,9 @@ def main(argv=None):
         from gp106_imports import verify
         verify(args.bundle.absolute())
         return 0
+    if args.action == "check-station-boot":
+        from stage_station import check_boot
+        return check_boot()
     if args.action == "wifi":
         from check_airdrop import observe
         return observe(station_only=True)

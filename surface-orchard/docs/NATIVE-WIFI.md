@@ -147,6 +147,16 @@ the previous profiles or internal EFI. Never substitute `devices.cfg`.
 
 Use `video.cfg` for normal promotion. For a separate **attended**
 station trial only, use `configfile /station.cfg` in Kingston GRUB.
+Before restarting, `./orchard check-station-boot` on this Surface checks
+for the loaded binding-5 driver first, to avoid recommending a repeat boot.
+Otherwise it identifies the mounted Kingston and internal Ubuntu volumes
+separately, calls the read-only USB review, compares the helpers and firmware
+and checks AC, the Intel accelerator and the independent en1 route. It
+requires the original private profiles. No disk is mounted or written.
+The first GRUB menu defaults to Ubuntu; the five-second macOS picker
+comes **after** selecting the profile. A successful check is not evidence
+of a working radio or permission for an unattended restart.
+
 Ensure saved work, AC, idle cameras, independent en1 and recovery access.
 Start with `python3 tools/trial_devices.py status`. Require
 `native-binding-trial`, gate `waiting` and no controller or port.
@@ -511,8 +521,9 @@ peer data path remain unqualified.
 
 On this Intel Mac start with the native build's printed source directory
 as `NATIVE_SOURCE`. Use the binding-5 host; the checker rejects older
-sources. It pins the fourteen patched inputs and eight additional command,
-PCIe and layout dependencies. It patches only copies
+sources. In addition to individual pins on the fourteen patched inputs and
+eight command, PCIe and layout dependencies, it checks a combined digest
+of all 27 MLAN sources and 24 headers. It patches only copies
 in a temporary folder and does not sign or produce a kext.
 
 ```sh
@@ -729,6 +740,24 @@ latency. The test compares 65,536 projections to an integer reference.
 In the [transmit queue](../tests/peer_tx.c), a packet was admitted at the
 last eligible instant, a second one was rejected one nanosecond later,
 and a queued station packet still completed.
+
+The [one-shot sampler](../radio/peer/PeerSampler.h) uses the normal
+`MLAN_IOCTL_MISC_CFG` GET_TSF request. Keep each request and result together
+in dedicated storage outside the kernel stack. Use only with a serialized
+MLAN owner. The [integrated fixture](../tests/peer_radio.c) confirmed that
+the completion runs inside the command lock **before** PCIe returns its
+response buffer. Do not chain a second request in that callback or reuse
+the storage until cleanup has finished. A timed-out host wait does not
+cancel a command.
+
+The fixture links all 27 modules, including the station IOCTL, command
+queue, PCIe command and response handling. Clock, timer, register and
+mapping callbacks are simulated; no DMA mapping is created. It checked
+1,026 completions, including 512 failures followed by successful reuse.
+Cases include cancellation, firmware status, truncated length, wrong tag,
+invalid time, scan, reconnect and late completion. It also rejected an
+overlapping request in four phases of each exchange. This does not show
+that the real card supports the command or can meet the time budget.
 
 None of the peer patches are in `station.cfg`. No firmware clock query
 was sent, no peer interface created and no Apple transfer verified.

@@ -75,7 +75,7 @@ def copy_checked(src, dest, digest):
     require(sha256(dest.read_bytes()).hexdigest() == digest, f"Unexpected input: {src.name}")
 
 
-def check(source, reference, tmp):
+def stage(source, reference, tmp):
     for name, digest in PROTOCOL_INPUTS.items():
         copy_checked(source / MLAN / name, tmp / MLAN / name, digest)
     for path, digest in INPUTS.items():
@@ -90,6 +90,14 @@ def check(source, reference, tmp):
         if not (tmp / path).exists():
             require(not (source / path).is_symlink(), f"Unexpected symlink: {path.name}")
             shutil.copyfile(source / path, tmp / path)
+    # The IOCTL fixture links every MLAN unit. Pin the full tree it compiles,
+    # including the headers, not just the files touched by a patch.
+    root = tmp / MLAN
+    tree = sha256()
+    for p in sorted([root/f"mlan_{u}.c" for u in UNITS]+list(root.glob("*.h"))):
+        tree.update(p.name.encode()+b"\0"+sha256(p.read_bytes()).digest())
+    require(tree.hexdigest() == "13115cc512cf0089599a0d32a97f58e04910e5f5c3f7226c305412f336d5df7b",
+            "Unexpected MLAN unit or header set")
     for name, digest in PEER.items():
         copy_checked(reference / HEADERS / name, tmp / name, digest)
     shutil.copyfile(tmp/MLAN/"mlan_sta_rx.c", tmp/MLAN/"mlan_legacy_rx.c")
@@ -97,6 +105,10 @@ def check(source, reference, tmp):
                   "peer-ipv6.patch", "peer-clock.patch", "peer-association.patch"):
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                        cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
+
+
+def check(source, reference, tmp):
+    stage(source, reference, tmp)
 
     def clang(args, cxx=False):
         return subprocess.check_output(["/usr/bin/xcrun", "clang++" if cxx else "clang", *args],
@@ -178,6 +190,13 @@ def check(source, reference, tmp):
                *[tree / MLAN / f"mlan_{u}.c" for u in units],
                ROOT / f"tests/peer_{direction}.c", "-o", test])
         subprocess.run([test], cwd=tmp, timeout=15, check=True)
+    # The fixture includes mlan_pcie.c to drive its file-local response routine.
+    # Compile with the same debug-level declarations as the station kext.
+    radio = tmp/"peer-radio"
+    clang([*core, *direct, "-DDEBUG_LEVEL1", "-I", tmp / MLAN, *sanitize,
+           ROOT/"tests/peer_radio.c", *[tmp / MLAN / f"mlan_{u}.c" for u in UNITS if u != "pcie"],
+           "-o", radio])
+    subprocess.run([radio], cwd=tmp, timeout=15, check=True)
     print("No device access, peer registration, address assignment or AWDL transport.")
 
 

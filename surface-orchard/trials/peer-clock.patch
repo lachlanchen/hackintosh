@@ -3,7 +3,7 @@
 @@ -39 +39,2 @@
 -#include "PeerDwell.h"
 +#include "PeerDwell.h"
-+#include "PeerTimebase.h"
++#include "PeerSampler.h"
 @@ -9726 +9727,4 @@
 -	cmd->command = wlan_cpu_to_le16(HostCmd_CMD_GET_TSF);
 +	if (!cmd || cmd_action != HostCmd_ACT_GEN_GET || !orchard_clock_connected(pmpriv))
