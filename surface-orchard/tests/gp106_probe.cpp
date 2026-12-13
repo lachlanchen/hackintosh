@@ -1,12 +1,91 @@
 // SPDX-License-Identifier: MIT
-#include "gp106_probe_fixture.hpp"
-#include "../gpu/gp106/FrameProbe.hpp"
+#include "gp106_engine_fixture.hpp"
 #include <cstdio>
 
 using namespace orchard::pascal::frame;
 
+static void engine() {
+    EngineFixture good;
+    good.check(true);
+    const unsigned n=good.pci.checks;
+    for (unsigned i=1;i<=n;++i) {
+        EngineFixture mapper;
+        mapper.pci.loseAt=i;
+        mapper.check();
+        assert(mapper.pci.checks==i);
+        for (unsigned j=0;j<2;++j) {
+            EngineFixture generation;
+            generation.pci.changeAt=i;
+            generation.pci.changeEpoch=j?&generation.epoch:&generation.ready;
+            generation.check();
+            assert(generation.pci.checks==i);
+        }
+    }
+    for (unsigned i=0;i<6;++i) {
+        for (unsigned j=0;j<6;++j) {
+            EngineFixture f;
+            auto &bar=f.pci.bar;
+            auto &page=bar.pages[i];
+            switch (j) {
+            case 0: bar.fail=i+1; break;
+            case 1: ++page.task; break;
+            case 2: page.options^=kIOMapReadOnly; break;
+            case 3: page.options^=kIOMapInhibitCache; break;
+            case 4: page.fail=true; break;
+            case 5: page.alias=i?bar.pages[i-1].getVirtualAddress():page.getVirtualAddress()+4; break;
+            }
+            f.check();
+            assert(bar.calls==(j==4 ? 6 : i+1));
+        }
+    }
+    for (unsigned i=0;i<10;++i) {
+        EngineFixture f;
+        switch (i) {
+        case 0: f.shared=true; break;
+        case 1: ++f.ready; break;
+        case 2: ++f.epoch; break;
+        case 3: ++f.lease.previous; break;
+        case 4: f.memory.second.sizeWord^=1; break;
+        case 5: --f.memory.first.ordinal; break;
+        case 6: ++f.memory.first.generation; ++f.memory.second.generation; break;
+        case 7: f.lease.command=f.pci.command=6; break;
+        case 8: f.lease.previous=~uint64_t(0)-1; break;
+        case 9: f.pci.power=3; break;
+        }
+        f.check();
+        assert(!f.pci.bar.calls);
+    }
+    for (unsigned i=0;i<10;++i) {
+        EngineFixture f;
+        auto &pages=f.pci.bar.pages;
+        if (!i) f.pci.changeWord=&pages[0].words[0];
+        else if (i==1) f.pci.changeWord=&pages[1].words[0x604/4];
+        else {
+            const unsigned cluster=i>=6?4:2, field=(i-2)%4;
+            f.pci.changeWord=field ? &pages[cluster+1].words[0xc30/4+field-1]
+                                   : &pages[cluster].words[0x608/4];
+        }
+        f.pci.changeAt=n/2;
+        f.check();
+        assert(f.pci.checks>=f.pci.changeAt);
+    }
+    for (unsigned i=0;i<32;++i) {
+        EngineFixture f;
+        f.pci.bar.pages[1].words[0x604/4]=i;
+        f.check(i==2);
+        assert(f.pci.bar.calls==(i==2 ? 6 : 2));
+    }
+    EngineFixture overlap;
+    overlap.pci.bar.pages[3].words[0xc30/4]=7;
+    overlap.check();
+    std::printf("GP106 topology: 6 read-only pages, %u state losses, 36 map faults, 32 cluster counts, no hardware.\n",3*n);
+}
+
+
 int main() {
     IOMapper system;
+    IOMapper::gSystem=&system;
+    engine();
     for (unsigned fault=0;fault<34;++fault) {
         IOPCIDevice pci;
         IOService owner;

@@ -666,6 +666,47 @@ in the x86_64 object had definitions in the pinned 24G720 collection;
 this is not a kext link or load test. Neither a hardware size read nor
 GPU execution has occurred.
 
+### Read-only processing cluster experiment
+
+**Host tests and an unlinked object only.** The same [adapter](../gpu/gp106/FrameProbe.cpp)
+now supports a separate one-shot topology reader. PCI D0 and accessible
+BARs are not enough. [Nouveau's initialization](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c#L1860-L1898)
+uses power-management coordination before these reads. A future owner
+must independently establish that GR is powered, out of reset and
+quiesced, retain that state across both samples and retire its generation
+before a transition. The current macOS driver does not do this. Neither
+an integer generation nor a successful PCI probe can establish it.
+
+This experiment intentionally accepts only a [two-cluster GP106 layout](https://www.tomshardware.com/reviews/nvidia-geforce-gtx-1060-pascal%2C4679.html)
+with five TPCs per cluster. This is a test constraint, **not** a
+measurement of the Surface GPU. Two identical reads must agree on
+the cluster word, each TPC count and all three PPC masks per cluster.
+The cluster count is checked before mapping any cluster page. The
+six distinct read-only 4 KiB pages contain BOOT0, the global count and
+two pages for each cluster. No offsets are supplied by an application.
+The adapter checks BOOT0 before, between and after the samples and
+releases all mappings before committing a validated distribution.
+
+The capacity and topology pairs share a generation and each pair has
+consecutive nonzero serial numbers. The [arena](../gpu/gp106/FrameArena.cpp)
+rejects reordered, overlapping and exhausted serials even for an otherwise
+valid topology. This does not authorize framebuffer allocations.
+
+The [simulated owner](../tests/gp106_engine_fixture.hpp) exercises the
+same measurement code as the unlinked x86-64 object. The memory test
+rejected 108 changes of mapper or owner generation and 36 mapping or
+cleanup faults, tested all 32 cluster counts, changed each of ten
+registers between observations and rejected overlapping masks. The
+output then fed the FECS, workspace, queue and USERD fixtures. The
+clean memory build and pinned context comparison passed with eight
+context cases, 32 x 24 steps per queue path and 139 + 36 rejected faults.
+The separate distribution comparison also passed. The two local
+references resolved in the other objects and all 16 external OS symbols
+had definitions in the recorded 24G720 collection. No probe was loaded.
+The subsequent live read-only PCI audit still found the GTX at 8 GT/s
+x4 with a dart override, zero mapper services and no training mapping.
+No GR registers were read on the Surface and CUDA remains unverified.
+
 ### GP106 work distribution
 
 The [routing serializer](../gpu/gp106/GrDistribution.cpp) now gates both

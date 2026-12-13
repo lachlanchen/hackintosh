@@ -47,6 +47,7 @@ private:
     bool same(Grant) const;
     Phase phase_=Phase::empty;
     Grant grant_{};
+    uint64_t measured_=0;
     Placement plan_{};
     gr::Sample first_{},second_{};
     unsigned context_=0;

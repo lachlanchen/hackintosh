@@ -51,13 +51,14 @@ case ${1:-identity} in
         ln -s "$PWD/tests/gp106_probe_fixture.hpp" "$out/probe/$header"
       done
       xcrun clang++ "${host_flags[@]}" -I"$out/probe" -Wl,-dead_strip tests/gp106_probe.cpp \
-        gpu/gp106/{FrameProbe,FrameArena}.cpp -o "$out/probe-test"
+        gpu/gp106/{FrameProbe,FrameArena,GrDistribution,GrContext}.cpp -o "$out/probe-test"
       "$out/probe-test"
       xcrun clang++ "${host_flags[@]}" tests/gp106_context.cpp tests/gp106_workspace.cpp \
         "${gr_sources[@]}" -o "$out/gr-context-test"
       "$out/gr-context-test"
-      xcrun clang++ "${host_flags[@]}" -DORCHARD_QUEUE_TEST -I"$out/fixture" tests/gp106_{fecs,queue}.cpp \
-        gpu/gp106/{FecsExchange,Sec2Exchange,FrameArena,QueueBacking,QueueControl,UserdPort,TrainingMemory,TrainingRun}.cpp \
+      xcrun clang++ "${host_flags[@]}" -DORCHARD_QUEUE_TEST -iquote tests -I"$out/fixture" -I"$out/probe" \
+        tests/gp106_{fecs,queue}.cpp gpu/gp106/{FecsExchange,Sec2Exchange,FrameArena,FrameProbe}.cpp \
+        gpu/gp106/{QueueBacking,QueueControl,UserdPort,TrainingMemory,TrainingRun}.cpp \
         "${gr_sources[@]}" -o "$out/fecs-test"
       "$out/fecs-test"
       xcrun clang++ "${host_flags[@]}" tests/gp106_distribution.cpp gpu/gp106/GrContext.cpp gpu/gp106/GrDistribution.cpp \
@@ -88,7 +89,7 @@ case ${1:-identity} in
         -c gpu/gp106/FrameProbe.cpp -o "$out/FrameProbe.o"
       file "$out/FecsExchange.o" "$out/QueueBacking.o" "$out/QueueControl.o" "$out/UserdPort.o" "$out/FrameArena.o" "$out/FrameProbe.o"
     fi
-    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -I"$out/fixture" -Ibuild/pascal-launch \
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -iquote tests -I"$out/fixture" -Ibuild/pascal-launch \
       -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
       tests/gp106_training_memory.cpp gpu/gp106/TrainingMemory.cpp gpu/gp106/TrainingRun.cpp -o "$out/memory-test"
     "$out/memory-test"

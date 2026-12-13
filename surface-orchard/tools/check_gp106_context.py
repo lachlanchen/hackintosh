@@ -133,14 +133,16 @@ def check(nouveau):
                         launch.ROOT/"tests/gp106_fecs_reference.c", "-o", obj], check=True, timeout=30)
         (work/"OrchardExpectedWeights.hpp").write_text(launch.reference_header(), encoding="ascii")
         for name in ("IOKit/IOTypes.h", "IOKit/IOBufferMemoryDescriptor.h", "IOKit/IODMACommand.h",
-                     "IOKit/IOLib.h", "libkern/OSByteOrder.h", "mach/task.h"):
+                     "IOKit/IOLib.h", "libkern/OSByteOrder.h", "mach/task.h", "IOKit/pci/IOPCIDevice.h",
+                     "IOKit/IOMapper.h", "IOKit/IOMemoryDescriptor.h"):
             header = work/name
             header.parent.mkdir(exist_ok=True)
             header.symlink_to(launch.ROOT/"tests/gp106_dma_fixture.hpp")
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE", "-DORCHARD_QUEUE_TEST",
+                        "-iquote", launch.ROOT/"tests",
                         launch.ROOT/"tests/gp106_fecs.cpp", launch.ROOT/"tests/gp106_queue.cpp",
                         *(launch.ROOT/"gpu/gp106"/f for f in ("FecsExchange.cpp", "Sec2Exchange.cpp",
-                          "FrameArena.cpp", "TrainingMemory.cpp", "TrainingRun.cpp",
+                          "FrameArena.cpp", "FrameProbe.cpp", "TrainingMemory.cpp", "TrainingRun.cpp",
                           "QueueBacking.cpp", "QueueControl.cpp", "UserdPort.cpp",
                           "GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
                           "ChannelImage.cpp", "ChannelTrace.cpp")),

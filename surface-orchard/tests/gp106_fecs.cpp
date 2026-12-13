@@ -23,7 +23,7 @@ constexpr unsigned image = 0x31804;
 static unsigned rejected, passed;
 
 #ifdef ORCHARD_QUEUE_TEST
-#include "../gpu/gp106/FrameProbe.hpp"
+#include "gp106_engine_fixture.hpp"
 namespace fb=orchard::pascal::frame;
 void stagedQueue(Input, Input, channel::Image &, Overlay &, uint8_t *, size_t, bool);
 #endif
@@ -265,11 +265,22 @@ static void placements() {
 
 static void bridge(Storage a,unsigned n,bool faults) {
     static Routing route{};
+#ifdef ORCHARD_QUEUE_TEST
+    const bool upper=a.slots.instanceVram>=(1ULL<<32);
+    const auto samples=sampleMemory(upper ? 0x40000307 : 0x307,faults);
+    IOMapper system;
+    IOMapper::gSystem=&system;
+    fb::EngineFixture engine(samples);
+    engine.check(true);
+    route=engine.result;
+    IOMapper::gSystem=nullptr;
+#else
     route.first={now.generation,4,0x136000a1,5,{{0x409604,1},{0x502608,1},
                  {0x500c30,1},{0x500c34,0},{0x500c38,0}}};
     route.second=route.first;
     ++route.second.ordinal;
     assert(distribution(route.first,route.second,route.image));
+#endif
     Workspace w;
     assert(workspace(route.image.topology,n,w));
     Input in{&route,now.generation,a.slots,{},2048,{0x70000000,w.bytes},{}};
@@ -327,7 +338,7 @@ static void bridge(Storage a,unsigned n,bool faults) {
     assert(channel::trace(in.maps,in.tag,base));
 #ifdef ORCHARD_QUEUE_TEST
     fb::Arena arena;
-    const auto placed=frameBridge(arena,in,scratch,second,faults);
+    const auto placed=frameBridge(arena,in,scratch,second,faults,samples);
     stagedQueue(in,placed,base,out,memory.data(),memory.size(),faults);
     arena.invalidate();
 #endif

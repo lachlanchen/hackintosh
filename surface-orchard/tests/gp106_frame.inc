@@ -32,7 +32,7 @@ static void frameBounds(fb::Sample a,fb::Sample b,fb::Grant grant,
         second.boot0^=1u<<i;
         refuse(a,second,grant);
     }
-    for (unsigned i=0;i<17;++i) {
+    for (unsigned i=0;i<20;++i) {
         auto first=a,second=b;
         auto g=grant;
         switch (i) {
@@ -53,11 +53,14 @@ static void frameBounds(fb::Sample a,fb::Sample b,fb::Grant grant,
         case 14: g.runQueue=2; break;
         case 15: g.extent.offset=~uint64_t(page-1); break;
         case 16: first.sizeWord=second.sizeWord=0x10000307; break;
+        case 17: ++second.ordinal; break;
+        case 18: first.ordinal=~uint64_t(0)-1; second.ordinal=~uint64_t(0); break;
+        case 19: first.ordinal=~uint64_t(0); second.ordinal=0; break;
         }
         refuse(first,second,g);
     }
     const auto needed=plan.workspace.offset+plan.workspace.bytes-grant.extent.offset;
-    for (unsigned i=0;i<15;++i) {
+    for (unsigned i=0;i<17;++i) {
         fb::Arena test;
         auto g=grant;
         auto query=sizes;
@@ -79,6 +82,12 @@ static void frameBounds(fb::Sample a,fb::Sample b,fb::Grant grant,
         case 11: ++query.perfmon; break;
         case 12: ++input.first.generation; break;
         case 13: ++input.image.ordinal; break;
+        case 15:
+        case 16:
+            input.first.ordinal=i==15 ? a.ordinal : b.ordinal;
+            input.second.ordinal=input.first.ordinal+1;
+            assert(distribution(input.first,input.second,input.image));
+            break;
         }
         fb::Placement out{};
         assert(test.place(g,input,query,out)==(i==14));
@@ -89,10 +98,9 @@ static void frameBounds(fb::Sample a,fb::Sample b,fb::Grant grant,
     std::puts("GP106 frame: 2048 size encodings, protected bounds, ticket continuity and exact fit. Synthetic only.");
 }
 
-static Input frameBridge(fb::Arena &arena,Input input,Bytes scratch,Bytes copy,bool faults) {
+static Input frameBridge(fb::Arena &arena,Input input,Bytes scratch,Bytes copy,bool faults,
+                         const fb::Reading &samples) {
     const bool upper=input.slots.instanceVram>=(1ULL<<32);
-    const uint32_t word=upper ? 0x40000307 : 0x307;
-    const auto samples=sampleMemory(word,faults);
     const auto &first=samples.first,&second=samples.second;
     const uint64_t begin=upper ? (1ULL<<32)-0x40000 : 0x41000;
     const fb::Grant grant{now.generation,7,{begin,128ULL<<20},4096,47,7,1};

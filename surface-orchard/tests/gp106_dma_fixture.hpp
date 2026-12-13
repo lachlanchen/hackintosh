@@ -6,15 +6,15 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "gp106_probe_fixture.hpp"
 
 using UInt64=uint64_t;
 using UInt32=uint32_t;
 using IOReturn=int;
-enum { kIOReturnSuccess, kIOReturnBusy, kIOReturnNotReady, kIOReturnBadArgument,
+enum { kIOReturnBusy=kIOReturnSuccess+1, kIOReturnNotReady, kIOReturnBadArgument,
        kIOReturnNoMemory, kIOReturnNotAligned, kIOReturnIOError, kIOReturnNoResources };
 enum { kIODirectionIn=1, kIODirectionOut=2, kIODirectionInOut=3,
-       kIODMACommandOutputHost64=4, kernel_task=5 };
-class IOMapper {};
+       kIODMACommandOutputHost64=4 };
 namespace fixture {
 struct Mapping {
     uint8_t *bytes=nullptr;

@@ -16,7 +16,7 @@ bool slotsMatch(const channel::Slots &a,const channel::Slots &b) {
 }
 
 bool capacity(Sample a,Sample b,Capacity &out) {
-    if (!a.generation || a.generation!=b.generation || !a.ordinal || b.ordinal<=a.ordinal ||
+    if (!a.generation || a.generation!=b.generation || !a.ordinal || !b.ordinal || b.ordinal!=a.ordinal+1 ||
         a.boot0!=0x136000a1 || a.boot0!=b.boot0 || a.sizeWord!=b.sizeWord ||
         (a.sizeWord & ~0x400003ffu)) return false;
     const auto magnitude=uint64_t((a.sizeWord>>4)&63);
@@ -37,6 +37,7 @@ bool Arena::same(Grant g) const {
 void Arena::invalidate() {
     phase_=Phase::closed;
     grant_={};
+    measured_=0;
     plan_={};
     first_={};
     second_={};
@@ -46,7 +47,8 @@ void Arena::invalidate() {
 bool Arena::begin(Sample a,Sample b,Grant g,firmware::BankPlacement &out) {
     Capacity cap{};
     const auto range=g.extent;
-    if (phase_!=Phase::empty || !capacity(a,b,cap) || !g.ticket || g.generation!=a.generation ||
+    if (phase_!=Phase::empty || !capacity(a,b,cap) || b.ordinal>~uint64_t(0)-2 ||
+        !g.ticket || g.generation!=a.generation ||
         !g.channels || g.channels>4096 || g.channel>=g.channels || g.group>=g.channels ||
         g.runQueue>1 || ((range.offset|range.bytes)&(page-1)) ||
         range.offset<cap.interior.offset || range.offset>=cap.addressable-tail ||
@@ -61,6 +63,7 @@ bool Arena::begin(Sample a,Sample b,Grant g,firmware::BankPlacement &out) {
         return false;
     }
     grant_=g;
+    measured_=b.ordinal;
     plan_.banks=pair;
     phase_=Phase::bank;
     out=pair;
@@ -70,6 +73,7 @@ bool Arena::begin(Sample a,Sample b,Grant g,firmware::BankPlacement &out) {
 bool Arena::place(Grant g,const gr::Routing &route,gr::fecs::Sizes sizes,Placement &out) {
     gr::Workspace w{};
     if (phase_!=Phase::bank || !same(g) || route.image.generation!=g.generation ||
+        route.first.ordinal<=measured_ ||
         !gr::consistent(route.first,route.second,route.image) ||
         !sizes.zcull || !sizes.perfmon || ((sizes.zcull|sizes.perfmon)&3) ||
         sizes.zcull>gr::maxContext || sizes.perfmon>gr::maxContext ||

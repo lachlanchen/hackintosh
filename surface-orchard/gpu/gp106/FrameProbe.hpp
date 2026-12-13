@@ -14,6 +14,10 @@ struct Lease {
     uint64_t generation, previous;
     uint32_t base;
     uint16_t command;
+    bool valid() const {
+        return generation && previous<=~uint64_t(0)-2 && base && !(base&0xffffffu) &&
+               (command==2 || command==0x402);
+    }
 };
 struct Reading { Sample first, second; };
 
@@ -29,6 +33,7 @@ struct View {
 };
 
 class Probe final {
+    friend class TopologyProbe;
     bool used=false;
     static uint32_t load(const volatile uint32_t *p) {
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -44,9 +49,7 @@ public:
     // No PCI writes, bus mastering, user offsets, power changes or retries.
     // The adapter releases partial mappings too. Only commit after cleanup.
     template<class Source> bool take(Source &s,Lease lease,Reading &out) {
-        if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.generation ||
-            lease.previous>~uint64_t(0)-2 || !lease.base || (lease.base&0xffffffu) ||
-            (lease.command!=2 && lease.command!=0x402)) return false;
+        if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.valid()) return false;
         auto current=[&]() {
             const auto c=s.state(lease.generation,lease.base);
             return c.card && !c.power && c.command==lease.command;
@@ -87,4 +90,16 @@ struct Device {
     const uint64_t &epoch;
 };
 bool measure(Probe &,Device,Lease,Reading &);
+
+// Separate owner evidence: a PCI D0 observation does not establish that
+// GR is powered, out of reset or quiesced. No live owner exists yet.
+class TopologyProbe final {
+    bool used=false;
+public:
+    TopologyProbe()=default;
+    TopologyProbe(const TopologyProbe &)=delete;
+    TopologyProbe &operator=(const TopologyProbe &)=delete;
+
+    bool take(Device,Lease,const uint64_t &grReady,const Reading &capacity,gr::Routing &);
+};
 }

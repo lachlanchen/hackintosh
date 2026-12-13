@@ -12,7 +12,7 @@ using UInt16=uint16_t;
 using IOOptionBits=unsigned;
 enum { kIOPCIConfigVendorID=0, kIOPCIConfigCommand=4, kIOPCIConfigRevisionID=8,
        kIOPCIConfigBaseAddress0=16, kIOPCIConfigSubSystemVendorID=44,
-       kIOPCIPowerManagementCapability=1, kernel_task=1, kIOReturnSuccess=0,
+       kIOPCIPowerManagementCapability=1, kernel_task=5, kIOReturnSuccess=0,
        kIOMapAnywhere=1, kIOMapUnique=2, kIOMapReadOnly=4, kIOMapCacheMask=24, kIOMapInhibitCache=8 };
 #define OSDynamicCast(t,x) static_cast<t *>(x)
 #define OSSafeReleaseNULL(x) do { if (x) (x)->release(); (x)=nullptr; } while (0)
@@ -38,21 +38,26 @@ struct IOMemoryMap {
     alignas(4096) uint32_t words[1024]{};
     unsigned task=kernel_task,options=kIOMapReadOnly|kIOMapInhibitCache,physical=0;
     bool acquired=false,unmapped=false,released=false,fail=false;
+    uintptr_t alias=0;
     unsigned getAddressTask() { return task; }
     unsigned getMapOptions() { return options; }
     unsigned getLength() { return 4096; }
     unsigned getPhysicalAddress() { return physical; }
-    uintptr_t getVirtualAddress() { return reinterpret_cast<uintptr_t>(words); }
+    uintptr_t getVirtualAddress() { return alias ? alias : reinterpret_cast<uintptr_t>(words); }
     int unmap() { assert(acquired && !unmapped); unmapped=true; return fail; }
     void release() { assert(unmapped && !released); released=true; }
 };
 struct IODeviceMemory {
     unsigned base=0xe0000000,length=0x1000000,calls=0,fail=0;
-    IOMemoryMap pages[2];
+    bool topology=false;
+    IOMemoryMap pages[6];
     unsigned getLength() { return length; }
     unsigned getPhysicalAddress() { return base; }
     IOMemoryMap *createMappingInTask(unsigned task,unsigned addr,unsigned mode,unsigned off,unsigned bytes) {
-        assert(task==kernel_task && !addr && calls<2 && off==calls*0x100000 && bytes==4096);
+        constexpr unsigned offsets[]={0,0x409000,0x502000,0x500000,0x50a000,0x508000};
+        assert(task==kernel_task && !addr && bytes==4096);
+        if (topology) assert(calls<6 && off==offsets[calls]);
+        else assert(calls<2 && off==calls*0x100000);
         assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
         auto &page=pages[calls++];
         if (calls==fail) return nullptr;
@@ -67,10 +72,17 @@ public:
     IOMapper *parent=nullptr;
     IODeviceMemory bar;
     unsigned checks=0,loseAt=0,revision=0x030200a1,power=0,command=2;
+    unsigned changeAt=0;
+    uint32_t *changeWord=nullptr;
+    uint64_t *changeEpoch=nullptr;
     bool isOpen(IOService *x) { return x==client; }
     IOMapper *copyProperty(const char *name) {
         assert(!strcmp(name,"iommu-parent"));
-        if (++checks==loseAt || !parent) return nullptr;
+        if (++checks==changeAt) {
+            if (changeWord) *changeWord^=1;
+            if (changeEpoch) ++*changeEpoch;
+        }
+        if (checks==loseAt || !parent) return nullptr;
         ++parent->refs;
         return parent;
     }
