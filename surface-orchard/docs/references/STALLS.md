@@ -68,6 +68,14 @@ means at least 90% used, fewer than 256 free slots, or system-wide ENFILE.
 Those are warning thresholds, not evidence of a leak. Exit 1 means no
 reliable sample; 0 means adequate headroom at that instant.
 
+For brief peaks use `./orchard pressure --seconds 15` just before the
+slow operation. This samples in the current process at 100 ms intervals
+for 1-30 seconds without starting a new utility on every reading. It prints
+the highest usage, free slots at that point and the number of low readings.
+A gap of 250 ms or more stops sampling with exit 1 (2 if pressure was
+seen); it cannot identify why the sampler didn't run. A changing ceiling
+invalidates the window. Neither check changes a limit or saves a report.
+
 **2026-12-13 local time, 24G720.** A local file read failed with **ENFILE**.
 Two immediate samples showed 10,216 then 10,233 in use out of 10,240 total.
 A pre-existing 2019 `limit.maxfiles` startup job ran once successfully with
@@ -85,7 +93,9 @@ These source values are **not** a recommendation to lower another Mac's limits.
 On this host only, `sudo sysctl -w kern.maxfiles=30720` changed the
 system-wide ceiling **for this boot**. Readback: 30,720 system-wide,
 10,240 per process, launchd limits unchanged. An open/close check with
-256 temporary handles passed. A separate four-second CPU sample measured
+256 temporary handles passed. A subsequent 15-second window peaked at
+7,627 of 30,720 in 151 readings, with no low samples and a longest gap of
+110 ms. A separate four-second CPU sample measured
 52-53 C with no THERMAL or PROCHOT flag. Neither proves future peaks are gone.
 The installer never changes these settings. No login job was added, removed,
 or edited. An ordinary restart reapplies the existing startup policy. For

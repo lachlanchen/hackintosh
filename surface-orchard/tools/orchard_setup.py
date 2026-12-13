@@ -21,7 +21,8 @@ def main(argv=None):
         commands.add_parser(action, help=f"read-only {action} checks")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
     commands.add_parser("battery", help="check published charge, capacity and dual-pack coverage")
-    commands.add_parser("pressure", help="check system file headroom without admin access")
+    pressure = commands.add_parser("pressure", help="check system file headroom without admin access")
+    pressure.add_argument("--seconds", type=int, help="sample 10 times per second for 1 to 30 seconds")
     commands.add_parser("typing", help="check the Type Cover layout and driver guard without input capture")
     optics = commands.add_parser("optics", help="estimate camera coverage from qualified local Windows profiles")
     optics.add_argument("windows", type=Path, help="already mounted Windows volume")
@@ -64,8 +65,8 @@ def main(argv=None):
         from battery_status import check
         return check()
     if args.action == "pressure":
-        from check_stall import file_pressure
-        return file_pressure()
+        from check_stall import file_pressure, pressure_window
+        return file_pressure() if args.seconds is None else pressure_window(args.seconds)
     if args.action == "typing":
         from typing_status import check
         return check()

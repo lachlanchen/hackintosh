@@ -20,6 +20,57 @@ CPU die temperature: 64.00 C (power)
 
 
 class StallTests(unittest.TestCase):
+    def window(self, rows, gap_at=None):
+        import orchard_setup
+        now = 0
+        def wait(delay):
+            nonlocal now
+            now += delay
+        def read():
+            if reader.call_count == gap_at:
+                wait(0.4)
+            sample = next(rows)
+            if isinstance(sample, Exception):
+                raise sample
+            return sample
+        with patch.object(stall.time, "monotonic", lambda: now), patch.object(stall.time, "sleep", wait), \
+                patch.object(stall, "_reader") as make, contextlib.redirect_stdout(io.StringIO()) as output:
+            reader = make.return_value
+            reader.side_effect = read
+            result = orchard_setup.main(["pressure", "--seconds", "1"])
+            return result, reader.call_count, output.getvalue()
+
+    def test_window_catches_a_single_peak_and_does_not_compare_with_process_limit(self):
+        healthy = (12000, 30720, 10240)
+        rows = [healthy] * 11
+        self.assertEqual(self.window(iter(rows))[:2], (0, 11))
+        rows[4] = (30719, 30720, 10240)
+        result, n, output = self.window(iter(rows))
+        self.assertEqual((result, n), (2, 11))
+        self.assertIn("30719 of 30720 at +0.40s; slots available: 1.", output)
+        self.assertIn("low headroom: 1.", output)
+
+    def test_window_does_not_fill_missing_samples_or_lose_a_warning(self):
+        healthy = (7300, 10240, 10240)
+        for first, code in [(healthy, 1), ((10000, 10240, 10240), 2)]:
+            result, n, output = self.window(iter([first, healthy]), gap_at=2)
+            self.assertEqual((result, n), (code, 2))
+            self.assertIn("interrupted", output)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.window(iter([healthy, (7300, 30720, 10240)]))
+        with self.assertRaisesRegex(ValueError, "Invalid"):
+            self.window(iter([(0, 10240, 10240)]))
+        code, _, text = self.window(iter([OSError(errno.ENFILE, "private")]))
+        self.assertEqual(code, 2)
+        self.assertNotIn("private", text)
+        with self.assertRaises(OSError):
+            self.window(iter([OSError(errno.EMFILE, "private")]))
+        with patch.object(stall, "_reader") as make:
+            for n in (0, 31, 2.0, True):
+                with self.assertRaises(ValueError):
+                    stall.pressure_window(n)
+            make.assert_not_called()
+
     def test_pressure_is_read_only_and_does_not_confuse_system_and_process_caps(self):
         import orchard_setup
         with patch.object(stall.subprocess, "run") as run, contextlib.redirect_stdout(io.StringIO()) as text:

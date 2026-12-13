@@ -35,7 +35,7 @@ It cannot add an absent sensor driver, NVIDIA support or Apple peer Wi-Fi.
 
 Already have the per-user Orchard menu? `./orchard install-menu` builds
 and stages the [menu update](docs/DISTRIBUTION.md#orchard-menu) for next login.
-Read-only checks: `./orchard startup` (normal profile), [`./orchard pressure`](docs/references/STALLS.md#system-file-pressure),
+Read-only checks: `./orchard startup` (normal profile), [`./orchard pressure --seconds 15`](docs/references/STALLS.md#system-file-pressure),
 [`./orchard battery`](docs/BATTERY.md#check-the-current-boot), [`./orchard typing`](docs/DAILY-USE.md#type-cover-typing-guard), `./orchard audio`, `./orchard gpu`
 and `./orchard airdrop`. See [checking the independent video fallback](docs/DISTRIBUTION.md#boot-checks).
 The [combined camera and Wi-Fi names profile](docs/DAILY-USE.md#dual-video-with-network-names)
