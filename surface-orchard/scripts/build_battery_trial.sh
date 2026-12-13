@@ -50,14 +50,19 @@ phase,=[k for k in target["buildPhases"] if objects[k]["isa"]=="PBXShellScriptBu
 assert "PlugIns/BigSurfaceHIDDriver.kext" in objects[phase]["shellScript"]
 target["buildPhases"].remove(phase); p.write_bytes(plistlib.dumps(d))
 PY
-xcrun clang++ -std=c++17 -Wall -Wextra -Werror tests/battery_capture.cpp -o "$out/test-capture"
-"$out/test-capture"
+for test in capture hub; do
+  xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -fno-omit-frame-pointer -I"$src" \
+    "tests/battery_${test}.cpp" -o "$out/test-$test"
+  "$out/test-$test"
+done
 xcrun clang -std=c11 -Wall -Wextra -Werror battery/read_packs.c -framework IOKit \
   -framework CoreFoundation -o "$out/read-packs"
-xcodebuild -project "$project" -target BigSurface -configuration Release \
+xcodebuild -jobs 1 -project "$project" -target BigSurface -configuration Release \
   SYMROOT="$out/products" OBJROOT="$out/objects" CODE_SIGNING_ALLOWED=NO build >"$out/build.log" 2>&1 || {
   rg 'error:|fatal error:' "$out/build.log" | head -12 >&2; exit 1;
 }
 core="$out/products/Release/BigSurface.kext"
 strings "$core/Contents/MacOS/BigSurface" | rg -x 'OrchardReadPacks' >/dev/null
+strings "$core/Contents/MacOS/BigSurface" | rg -x 'OrchardPackEvents' >/dev/null
 echo "Built core only: $core (capture disabled unless explicitly enabled)."

@@ -35,7 +35,7 @@ def require(value, message):
 
 class Image:
     """Read only the thin x86_64 files emitted by the trial build and this OS."""
-    def __init__(self, path, kind):
+    def __init__(self, path, kind, *, providers=PROVIDERS):
         data = self.data = path.read_bytes()
         if kind == 12:
             require(sha256(data).hexdigest() == KERNEL_HASH, "Unqualified kernel collection")
@@ -54,13 +54,13 @@ class Image:
             elif kind == 12 and cmd == 0x80000035:  # LC_FILESET_ENTRY
                 header, name = struct.unpack_from("<QI", data, off + 16)
                 key = data[off + name:data.index(b"\0", off + name)].decode("ascii")
-                if key in PROVIDERS:
+                if key in providers:
                     entries[key] = header
-        require(self.segments and (kind != 12 or entries.keys() == PROVIDERS), "Incomplete Mach-O image")
+        require(self.segments and (kind != 12 or (providers and entries.keys() == providers)), "Incomplete Mach-O image")
         self.base = min(seg[0] for seg in self.segments)
         self.symbols = {}
         self.names = defaultdict(set)
-        # Xcode 16 nm does not enumerate nested filesets. Only read the five
+        # Xcode 16 nm does not enumerate nested filesets. Only read the selected
         # provider tables from the pinned collection and our driver symbols.
         for header in entries.values() if kind == 12 else (0,):
             symtab = dict(load_commands(data, header))[2]
@@ -114,7 +114,7 @@ class Image:
         # dyld_chained_ptr_64_kernel_cache_rebase, unauthenticated, cache level 0.
         require(entry and not entry & 0x8007ffffc0000000, "Unexpected kernel pointer format")
         names = self.names.get(self.base + (entry & 0x3fffffff))
-        require(names, "Missing Wi-Fi family method name")
+        require(names, "Missing kernel family method name")
         return names
 
 

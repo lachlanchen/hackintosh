@@ -79,7 +79,12 @@ independently documents the numeric layouts and units.
 Only numeric telemetry leaves the driver. No serial numbers or model
 strings are published. A two-second deadline stops progression on late
 replies. A missing reply sends nothing further. A new request is allowed
-after five seconds; sleep invalidates the sample. The reporter rejects
+after five seconds; sleep invalidates the sample. Battery information,
+status and adapter notifications from the [existing subscription](https://github.com/Xiashangning/BigSurface/blob/3e55c388ff91b007f51d4d6085a1b3acbd447e28/BigSurface/BigSurface/SurfaceSerialHubDevices/SurfaceBatteryNub.cpp#L53-L99)
+also invalidate it, as do base events if delivered. An event cancels an
+in-progress snapshot or removes the rows, timestamp and completion flag of
+a published one. It still reaches the original listeners. There is no new
+event subscription. The reporter rejects
 snapshots older than 30 seconds. Two valid, present packs are required for
 a total. It sums energy before dividing: mWh is converted to uWh, and mAh
 is multiplied by design voltage in mV (an estimate). It never averages two
@@ -105,15 +110,39 @@ python3 tools/stage_battery_core.py <built-core-path>
 
 It requires the reviewed combined baseline, keeps the bundled plug-ins
 byte-identical, and signs and checks a separate bundle under
-`private/battery-core-trial/`. It does not write any EFI or USB volume.
+`private/battery-core-events/`. It does not write any EFI or USB volume.
 The first build against tag v6.4 lacked three existing power-state exports.
 The selected [BigSurface revision](https://github.com/Xiashangning/BigSurface/tree/3e55c388ff91b007f51d4d6085a1b3acbd447e28)
 retained every exported symbol from this machine's baseline. This does not
 prove binary compatibility or sleep safety.
 
-On a future verified trial using that marked core, run its `read-packs`
-tool locally as administrator, then `python3 tools/battery_status.py`.
-On normal boot the tool returns 77 before requesting anything. Compare the
+### Event-aware trial (offline only)
+
+The [hub regression](../tests/battery_hub.cpp) uses the pinned command layout,
+real capture and publication code, an artificial clock and a stand-in registry
+and transport. The previous version kept a completed sample after a slot-2
+information change. Under ASan and UBSan the replacement passed 108 event
+interruptions before, during and after reads, 32 incomplete reads and 51
+injected failures. It checks late replies, throttling, allocation cleanup,
+unrelated events and sleep invalidation. This does not exercise the physical
+UART, notification delivery or concurrent kernel scheduling.
+
+Private 24G720 staging verified 465 baseline exports, 437 Apple imports
+including six new ones, and 21 imports from the original Lilu, VirtualSMC,
+VoodooGPIO and VoodooSerial binaries. Xcode 16's `nm` on the outer collection
+reported no symbols. The checker uses `kmutil libraries` on the candidate
+instead. Six inherited IOHIDDevice reservations **are not named exports**:
+the checker requires the same 328 SurfaceButtonDevice slots as the baseline,
+a single reference to each reserved name and the expected methods at
+slots 299-304 of the pinned kernel family. This is a static comparison, not
+proof of successful runtime linking. All 12 plug-in files matched the
+originals after local signing. No boot profile was modified.
+
+On a future independently verified trial, `read-packs --check` only checks
+eligibility. To request a single read, run that build's `read-packs --read`
+locally as administrator, then `./orchard battery` as the regular user.
+The driver, helper and reporter require both opt-in markers. On normal
+boot the helper returns 77 before requesting anything. Compare the
 two slots with `tools/battery_status.py` under Ubuntu, at comparable charge.
 Validate presence with the base attached and absent, then on AC, battery and
 after wake. Do not detach the base while the GPU trial is active.

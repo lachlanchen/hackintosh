@@ -1,5 +1,5 @@
 diff --git a/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.cpp b/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.cpp
-index 54d2648..2df497b 100644
+index 54d2648..c4df3bf 100644
 --- a/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.cpp
 +++ b/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.cpp
 @@ -29,0 +30 @@ OSDefineMetaClassAndAbstractStructors(SurfaceSerialHubClient, IOService);
@@ -18,12 +18,10 @@ index 54d2648..2df497b 100644
 @@ -327 +334 @@ UInt16 SurfaceSerialHubDriver::sendCommand(UInt8 tc, UInt8 tid, UInt8 iid, UInt8
 -    return cmd->request_id;
 +    return requestID;
-@@ -637,0 +645,3 @@ IOReturn SurfaceSerialHubDriver::flushCacheGated() {
-+    orchardCapture.cancel();
-+    removeProperty("OrchardPacks");
-+    removeProperty("OrchardPackState");
+@@ -637,0 +645 @@ IOReturn SurfaceSerialHubDriver::flushCacheGated() {
++    orchardInvalidate(nullptr);
 diff --git a/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.hpp b/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.hpp
-index c6d4af0..98e049d 100644
+index c6d4af0..d0b9906 100644
 --- a/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.hpp
 +++ b/BigSurface/BigSurface/SurfaceSerialHub/SurfaceSerialHubDriver.hpp
 @@ -16,0 +17 @@
@@ -34,9 +32,11 @@ index c6d4af0..98e049d 100644
 -                id = min-1;
 -            return ret;
 +            return orchard_battery::nextID(id,min,max);
-@@ -203,0 +202,7 @@ private:
+@@ -203,0 +202,9 @@ private:
 +    orchard_battery::Capture orchardCapture{};
 +    uint64_t orchardStartNS{0};
++    bool orchardPublished{false};
++    void orchardInvalidate(const char *);
 +    IOReturn orchardStartRead();
 +    IOReturn orchardSendRead();
 +    bool orchardReply(const SurfaceSerialCommand *, const UInt8 *, size_t);

@@ -90,7 +90,8 @@ def hub_snapshot(hubs, uptime_ns):
     stamp = hub.get("OrchardPackSampleNS")
     rows = hub.get("OrchardPacks")
     if (hub.get("CFBundleIdentifier") != "com.xavier.BigSurface" or
-            hub.get("OrchardSB2BatteryTrial") is not True or hub.get("OrchardPackState") != "complete" or
+            hub.get("OrchardSB2BatteryTrial") is not True or hub.get("OrchardPackEvents") is not True or
+            hub.get("OrchardPackState") != "complete" or
             type(stamp) is not int or stamp <= 0 or not 0 <= uptime_ns - stamp <= 30_000_000_000 or
             type(rows) is not list or len(rows) != 2):
         return None
