@@ -1,11 +1,11 @@
-"""Check local AirDrop prerequisites. Do not request a peer list or a transfer."""
+"""Check local Wi-Fi and AirDrop prerequisites without scans, peers or transfers."""
 import json
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
-from orchard_postboot import registry
+from orchard_postboot import marvell_interface, registry, report
 
 PEER_CLASSES = ("IO80211Interface", "IO80211VirtualInterface", "IO80211AWDLInterface")
 
@@ -35,6 +35,24 @@ def interface(nodes):
     if len(ports)==1 and isinstance(ports[0],str) and re.fullmatch(r"en[0-9]+",ports[0]):
         return ports[0]
     return None
+
+
+def port_identity(nodes):
+    """An en number can be recycled between two reads of SystemConfiguration."""
+    name = interface(nodes)
+    if not name:
+        return None
+    children = nodes[0]["IORegistryEntryChildren"]
+    ports = [c for c in children if isinstance(c, dict) and c.get("BSD Name") == name]
+    if len(ports) != 1:
+        return None
+    objects = [nodes[0], ports[0]]
+    if ports[0]["IOObjectClass"] == "OrchardPort":
+        objects.extend(c for c in children if isinstance(c,dict) and c.get("IOObjectClass") == "OrchardInfra")
+    ids = tuple(obj.get("IORegistryEntryID") for obj in objects)
+    if not all(type(i) is int and i > 0 for i in ids) or len(set(ids)) != len(ids):
+        return None
+    return name, ids, ports[0]["IOObjectClass"]
 
 
 def peer_on_radio(nodes):
@@ -78,24 +96,76 @@ def bluetooth_ready():
         return False
 
 
-def observe():
+def station_status(data, nodes):
+    """Report the furthest successful registration stage, not a guessed boot disk."""
+    build = data["marvell_build"]
+    print("Marvell driver:", build)
+    if build == "native-attach-blocked":
+        print("Retired radio. Do not attach or start firmware on this boot.")
+        return False
+    if build != "native-binding-trial":
+        if build in ("normal-count-only", "scan-list-trial"):
+            print("Orchard Ethernet-style driver. Apple Wi-Fi is not provided by this build.")
+        return False
+    print("Native gate:", data.get("native_gate"))
+    if data.get("native_gate") != "matching" or len(nodes) != 1 or not isinstance(nodes[0], dict):
+        print("Native controller not confirmed. No request made.")
+        return False
+    node = nodes[0]
+    if node.get("OrchardNativeController") is not True:
+        print("Controller startup incomplete.")
+    elif "OrchardStationStopped" in node or "OrchardNoticeError" in node:
+        print("Station stopped or availability notification failed. Do not retry.")
+    elif "MarvellFirmwareBands" not in node:
+        print("Controller attached; firmware bands not reported.")
+    elif node.get("OrchardNativePort") is not True:
+        print("Firmware bands reported; native port not published.")
+    elif not marvell_interface(nodes):
+        print("Port published; station and BSD binding not confirmed.")
+    else:
+        print("Firmware and matching station/port binding reported.")
+        return True
+    return False
+
+
+def observe(*, station_only=False):
+    if station_only:
+        data = report()
     nodes = registry("-c","MarvellW8897Controller",6)
-    name = interface(nodes)
-    if not name:
+    if station_only and not station_status(data, nodes):
+        return 77
+    original = port_identity(nodes)
+    if not original:
         print("No unique Surface Marvell network port. No interface guessed.")
         return 77
+    name = original[0]
     print("Surface Marvell port:", name, flush=True)
-    peer = peer_on_radio(nodes)
-    bt = bluetooth_ready()
-    print("Built-in Bluetooth transport connected and powered:", "yes" if bt else "not confirmed")
-    print("awdl0 under the Marvell controller:", "yes" if peer else "not confirmed", flush=True)
+    if not station_only:
+        peer = peer_on_radio(nodes)
+        bt = bluetooth_ready()
+        print("Built-in Bluetooth transport connected and powered:", "yes" if bt else "not confirmed")
+        print("awdl0 under the Marvell controller:", "yes" if peer else "not confirmed", flush=True)
     with tempfile.TemporaryDirectory() as temp:
         probe=Path(temp)/"apple-wifi-preflight"
         subprocess.run(["/usr/bin/xcrun","clang","-fobjc-arc","-Wall","-Wextra","-Werror",
                         Path(__file__).with_name("apple_wifi_preflight.m"),
                         "-framework","AppKit","-framework","CoreWLAN","-framework","SystemConfiguration",
                         "-o",probe],check=True,timeout=60)
-        result = subprocess.run([probe,name],timeout=20).returncode
+        current = registry("-c","MarvellW8897Controller",6)
+        if port_identity(current) != original:
+            print("Port changed while preparing the check.")
+            return 77
+        args = [probe, name] + (["--station-only"] if station_only else [])
+        result = subprocess.run(args,timeout=20).returncode
         if result:
             return result
-        return 0 if peer and bt else 77
+        current = registry("-c","MarvellW8897Controller",6)
+        if port_identity(current) != original:
+            print("Port changed during the check.")
+            return 77
+        if station_only:
+            if not marvell_interface(current):
+                return 77
+            print("Native service and radio power confirmed. No join, traffic or AirDrop test.")
+            return 0
+        return 0 if peer and bt and peer_on_radio(current) else 77

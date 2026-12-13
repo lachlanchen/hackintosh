@@ -20,6 +20,7 @@ def main(argv=None):
     for action in checks:
         commands.add_parser(action, help=f"read-only {action} checks")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
+    commands.add_parser("wifi", help="check native Marvell registration and Apple Wi-Fi without scanning or joining")
     commands.add_parser("battery", help="check published charge, capacity and dual-pack coverage")
     pressure = commands.add_parser("pressure", help="check system file headroom without admin access")
     pressure.add_argument("--seconds", type=int, help="sample 10 times per second for 1 to 30 seconds")
@@ -58,6 +59,9 @@ def main(argv=None):
         from gp106_imports import verify
         verify(args.bundle.absolute())
         return 0
+    if args.action == "wifi":
+        from check_airdrop import observe
+        return observe(station_only=True)
     if args.action == "audio":
         audio_status.observe()
         return 0

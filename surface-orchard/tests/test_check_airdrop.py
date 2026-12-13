@@ -1,3 +1,4 @@
+import io
 import json
 import sys
 from pathlib import Path
@@ -6,6 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import check_airdrop as check
+import orchard_setup
 import trial_devices as trial
 
 
@@ -93,9 +95,9 @@ class AirDropTests(unittest.TestCase):
     @patch("check_airdrop.registry")
     @patch("check_airdrop.subprocess.run")
     def test_system_peer_alone_cannot_pass(self, run, registry, bluetooth):
-        en = {"IOObjectClass": "IOEthernetInterface", "BSD Name": "en5"}
+        en = {"IOObjectClass": "IOEthernetInterface", "BSD Name": "en5", "IORegistryEntryID":12}
         peer = {"IOObjectClass": "IO80211VirtualInterface", "BSD Name": "awdl0"}
-        ctrl = dict(IOObjectClass="MarvellW8897Controller", IOPCIPrimaryMatch="0x2b3811ab",
+        ctrl = dict(IOObjectClass="MarvellW8897Controller", IOPCIPrimaryMatch="0x2b3811ab", IORegistryEntryID=11,
                     CFBundleIdentifier="brainworks.driver.MarvellW8897")
         run.return_value.returncode = 0
         for present, power, code in ((False, True, 77), (True, False, 77), (True, True, 0)):
@@ -104,3 +106,57 @@ class AirDropTests(unittest.TestCase):
             self.assertEqual(check.observe(), code)
         run.return_value.returncode = 77
         self.assertEqual(check.observe(), 77)
+
+
+class StationCheck(unittest.TestCase):
+    def setUp(self):
+        self.data = dict(marvell_build="native-binding-trial",native_gate="matching")
+        self.en = {"IOObjectClass":"OrchardPort","IORegistryEntryID":20,"BSD Name":"en6",
+                   "OrchardStationReady":True,"IOInterfaceType":6}
+        self.infra = dict(IOObjectClass="OrchardInfra",IOInterfaceName="en6",IORegistryEntryID=30)
+        self.ctrl = dict(IOObjectClass="MarvellW8897Controller",IORegistryEntryID=10,
+                         IOPCIPrimaryMatch="0x2b3811ab",CFBundleIdentifier="brainworks.driver.MarvellW8897",
+                         MarvellFirmwareBands=3,OrchardNativeController=True,OrchardNativePort=True,
+                         IORegistryEntryChildren=[self.en,self.infra])
+
+    def test_report_partial_start_without_touching_radio(self):
+        cases = [
+            ({"marvell_build":"native-attach-blocked"}, self.ctrl, "Retired radio"),
+            ({"marvell_build":"scan-list-trial"}, self.ctrl,"Ethernet-style"),
+            ({"native_gate":"waiting"}, self.ctrl, "not confirmed"),
+            ({}, self.ctrl | dict(OrchardNativeController=1), "incomplete"),
+            ({}, self.ctrl | dict(OrchardNoticeError=1), "Do not retry"),
+            ({}, {k:v for k,v in self.ctrl.items() if k!="MarvellFirmwareBands"}, "bands not reported"),
+            ({}, self.ctrl | dict(OrchardNativePort=False), "not published"),
+            ({}, self.ctrl | dict(IORegistryEntryChildren=[self.en]), "binding not confirmed")]
+        with patch("check_airdrop.subprocess.run") as run:
+            for change, node, note in cases:
+                with patch("sys.stdout",new=io.StringIO()) as out:
+                    self.assertFalse(check.station_status(self.data|change,[node]))
+                    self.assertIn(note,out.getvalue())
+            run.assert_not_called()
+
+    @patch("check_airdrop.bluetooth_ready")
+    @patch("check_airdrop.report")
+    @patch("check_airdrop.registry")
+    @patch("check_airdrop.subprocess.run")
+    def test_station_only_tracks_physical_port_and_infra(self,run,registry,report,bluetooth):
+        report.return_value = self.data
+        run.return_value.returncode = 0
+        with patch("sys.stdout",new=io.StringIO()):
+            registry.side_effect = [[self.ctrl]]*3
+            self.assertEqual(orchard_setup.main(["wifi"]),0)
+            self.assertEqual(run.call_args.args[0][1:],["en6","--station-only"])
+            for new in (self.ctrl|dict(IORegistryEntryID=11),
+                        self.ctrl|dict(IORegistryEntryChildren=[self.en|dict(IORegistryEntryID=21),self.infra]),
+                        self.ctrl|dict(IORegistryEntryChildren=[self.en,self.infra|dict(IORegistryEntryID=31)]),
+                        self.ctrl|dict(OrchardStationStopped=True)):
+                for first in (1,2):
+                    run.reset_mock()
+                    registry.side_effect = [[self.ctrl]]*first+[[new]]
+                    self.assertEqual(check.observe(station_only=True),77)
+                    self.assertEqual(run.call_count,first)
+            run.return_value.returncode = 77
+            registry.side_effect = [[self.ctrl]]*2
+            self.assertEqual(check.observe(station_only=True),77)
+            bluetooth.assert_not_called()

@@ -145,7 +145,7 @@ and `/station.cfg`, refusing existing entries. Use `--check-usb` for
 readback. This succeeded on 2026-12-13. No change to GRUB, defaults,
 the previous profiles or internal EFI. Never substitute `devices.cfg`.
 
-Use `video.cfg` for normal promotion first. For a separate **attended**
+Use `video.cfg` for normal promotion. For a separate **attended**
 station trial only, use `configfile /station.cfg` in Kingston GRUB.
 Ensure saved work, AC, idle cameras, independent en1 and recovery access.
 Start with `python3 tools/trial_devices.py status`. Require
@@ -156,6 +156,24 @@ tests that can hang or panic. Never retry ambiguous results. The Orchard
 menu skips automatic joins for this build. Check CoreWLAN, association,
 traffic and Bluetooth independently; use `./orchard airdrop` for local
 prerequisites, not as evidence of a transfer.
+
+### Native service check
+
+Run `./orchard wifi` on the desktop without administrator privileges.
+It does not start or scan the radio. It distinguishes a waiting controller,
+firmware bands, port publication and completed BSD binding. Only a matching,
+ready binding is checked against SystemConfiguration and CoreWLAN. A single
+Wi-Fi interface, power on and an active service must agree on the same
+Marvell port. Driver, port and station registry identities must remain
+stable while building and running the local probe. A recycled en number
+does not count. No SSIDs, addresses or keychain data are needed.
+
+Exit 77 is expected before activation, on the retired build and on
+Ethernet-style profiles. Exit 0 would confirm local recognition, not
+the menu, a scan, association, traffic, AirDrop or a clipboard exchange.
+The recorded old driver was rejected before activation; loopback and the
+separate Ethernet interface failed the direct control check. No positive
+hardware result yet.
 
 ### Worker shutdown experiment
 

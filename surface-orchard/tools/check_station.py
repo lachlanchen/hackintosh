@@ -4,22 +4,12 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from check_airdrop import interface
+from check_airdrop import port_identity
 from orchard_postboot import registry
 
 
 def station():
-    nodes = registry("-c", "MarvellW8897Controller", 2)
-    name = interface(nodes)
-    if not name:
-        return None
-    ports = [c for c in nodes[0]["IORegistryEntryChildren"] if isinstance(c, dict) and c.get("BSD Name") == name]
-    if len(ports) != 1:
-        return None
-    ids = tuple(obj.get("IORegistryEntryID") for obj in (nodes[0], ports[0]))
-    if not all(type(i) is int and i > 0 for i in ids) or ids[0] == ids[1]:
-        return None
-    return name, ids, ports[0]["IOObjectClass"]
+    return port_identity(registry("-c", "MarvellW8897Controller", 2))
 
 
 def ipv4(name):
