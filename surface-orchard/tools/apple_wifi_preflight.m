@@ -71,8 +71,11 @@ static void describeSavedService(NSString *target) {
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        BOOL stationOnly = argc == 3 && !strcmp(argv[2], "--station-only");
-        if ((!stationOnly && argc != 2) || !if_nametoindex(argv[1])) return 2;
+        BOOL link = argc == 3 && !strcmp(argv[2], "--link");
+        BOOL stationOnly = link || (argc == 3 && !strcmp(argv[2], "--station-only"));
+        if (!stationOnly && argc != 2) return 2;
+        unsigned index = if_nametoindex(argv[1]);
+        if (!index) return 2;
         NSString *target = [NSString stringWithUTF8String:argv[1]];
         NSArray *all = CFBridgingRelease(SCNetworkInterfaceCopyAll());
         NSString *type = nil;
@@ -100,6 +103,21 @@ int main(int argc, const char **argv) {
         if (registered)
             printf("CoreWLAN radio power: %s; network service: %s\n",
                    powered ? "on" : "not confirmed", active ? "active" : "not confirmed");
+        if (link) {
+            if (!wifi || !powered || !active || ![names isEqual:@[target]]) return 77;
+            CWChannel *channel = station.wlanChannel;
+            BOOL clientMode = station.interfaceMode == kCWInterfaceModeStation;
+            BOOL low = channel.channelBand == kCWChannelBand2GHz &&
+                       channel.channelNumber >= 1 && channel.channelNumber <= 14;
+            BOOL high = channel.channelBand == kCWChannelBand5GHz &&
+                        channel.channelNumber >= 36 && channel.channelNumber <= 165;
+            printf("CoreWLAN station mode: %s; current channel: %s\n",
+                   clientMode ? "yes" : "not confirmed",
+                   low ? "2.4 GHz" : high ? "5 GHz" : "not confirmed");
+            return clientMode && (low || high) && if_nametoindex(argv[1]) == index &&
+                   [client.interfaceNames isEqual:names] && station.serviceActive &&
+                   station.powerOn ? 0 : 77;
+        }
         if (stationOnly) return wifi && powered && active ? 0 : 77;
         BOOL peer = peerLink();
         NSSharingService *share = [NSSharingService sharingServiceNamed:NSSharingServiceNameSendViaAirDrop];

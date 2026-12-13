@@ -521,13 +521,34 @@ the original recovery entries. The GTX remains off as on normal boot;
 
 ## Verify station traffic
 
-Only after joining a network, optionally run:
+After joining an authorized network in Apple's menu:
+
+```sh
+./orchard wifi-link
+./orchard wifi-link --https  # optional outbound request
+```
+
+The first command is local only. It requires a valid, active driver link
+on the native Marvell port, a powered IEEE80211 service in station mode,
+a current 2.4 or 5 GHz [CoreWLAN channel](https://developer.apple.com/documentation/corewlan/cwinterface/wlanchannel%28%29)
+and a usable IPv4 address. The controller, station and port registry IDs
+must remain stable. It does not request the network name, credentials,
+location, a scan or a join. A missing channel or address is inconclusive
+about the cause; for example, a working IPv6-only link cannot pass.
+On the powered but disconnected binding-6 boot the controller reported
+valid but inactive (1), and the check stopped without a transfer.
+
+The optional HTTPS variant additionally checks the same default IPv4
+interface before the local probe, before sending and after the transfer.
+These are snapshots, not continuous route monitoring. The HTTPS socket
+is bound to Marvell even when Ethernet is the default. For the older
+Ethernet-style Marvell driver, the IP-only command remains available:
 
 ```sh
 python3 tools/surface_orchard.py --test-wifi-https
 ```
 
-This is **not** part of any local-only probe. It resolves the unique Marvell
+Neither HTTPS test is part of a local-only probe. Each resolves the unique Marvell
 controller and port, requires a non-link-local IPv4 address, and requests
 [Apple's success page](https://www.apple.com/library/test/success.html).
 The [libcurl socket callback](https://curl.se/libcurl/c/CURLOPT_SOCKOPTFUNCTION.html)

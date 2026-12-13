@@ -121,6 +121,9 @@ macOS recognized and powered the Wi-Fi interface and opened the Apple menu,
 but CoreWLAN had no networks. Binding-7 addresses that path, not AirDrop.
 After activation use `./orchard wifi`, then `./orchard wifi-scan --cached`
 or `./orchard wifi-scan` for one Apple scan. These print counts, never SSIDs.
+After joining in the Apple menu, [`./orchard wifi-link`](docs/NATIVE-WIFI.md#verify-station-traffic)
+checks the active native link and IPv4 locally. Add `--https` only to
+test a real transfer through that port. Keep Ethernet connected.
 The [reproducible station candidate](docs/NATIVE-WIFI.md#station-binding-candidate)
 is a separate manual trial. `./orchard verify-station "$WIFI"` checks a
 locally built kext without loading it or publishing a boot entry.

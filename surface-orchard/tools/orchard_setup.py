@@ -21,6 +21,8 @@ def main(argv=None):
         commands.add_parser(action, help=f"read-only {action} checks")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
     commands.add_parser("wifi", help="check native Marvell registration and Apple Wi-Fi without scanning or joining")
+    link = commands.add_parser("wifi-link", help="check an existing native Wi-Fi connection without joining")
+    link.add_argument("--https", action="store_true", help="also test Apple HTTPS through the connected Marvell port")
     scan = commands.add_parser("wifi-scan", help="count Apple Wi-Fi results without printing network names or joining")
     operation = scan.add_mutually_exclusive_group()
     operation.add_argument("--cached", action="store_true", help="read the CoreWLAN cache only")
@@ -74,6 +76,9 @@ def main(argv=None):
     if args.action == "wifi":
         from check_airdrop import observe
         return observe(station_only=True)
+    if args.action == "wifi-link":
+        from check_station import connection
+        return connection(https=args.https)
     if args.action == "wifi-scan":
         from check_airdrop import corewlan_scan
         return corewlan_scan("--cached" if args.cached else "--target" if args.target else "--scan")

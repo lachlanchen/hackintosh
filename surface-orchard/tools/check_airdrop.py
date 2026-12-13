@@ -57,6 +57,15 @@ def port_identity(nodes):
     return name, ids, ports[0]["IOObjectClass"]
 
 
+def linked_port(nodes):
+    identity = port_identity(nodes)
+    if not identity or identity[2] != "OrchardPort":
+        return None
+    # IONetworkMedium: valid (IFM_AVALID) and active (IFM_ACTIVE).
+    status = nodes[0].get("IOLinkStatus")
+    return identity if type(status) is int and 0 <= status <= 0xffffffff and status & 3 == 3 else None
+
+
 def peer_on_radio(nodes):
     """Require one actual peer network service inside the validated controller tree."""
     if not interface(nodes):
@@ -232,13 +241,19 @@ def station_status(data, nodes):
     return False
 
 
-def observe(*, station_only=False):
+def observe(*, station_only=False, expected_link=None):
+    if expected_link is not None and not station_only:
+        raise ValueError("A link check needs the station probe")
     if station_only:
         data = report()
     nodes = registry("-c","MarvellW8897Controller",6)
     if station_only and not station_status(data, nodes):
         return 77
-    original = port_identity(nodes)
+    identity = linked_port if expected_link is not None else port_identity
+    original = identity(nodes)
+    if expected_link is not None and expected_link != original:
+        print("Native link changed or inactive. No CoreWLAN check.")
+        return 77
     if not original:
         print("No unique Surface Marvell network port. No interface guessed.")
         return 77
@@ -256,20 +271,24 @@ def observe(*, station_only=False):
                         "-framework","AppKit","-framework","CoreWLAN","-framework","SystemConfiguration",
                         "-o",probe],check=True,timeout=60)
         current = registry("-c","MarvellW8897Controller",6)
-        if port_identity(current) != original:
+        if identity(current) != original:
             print("Port changed while preparing the check.")
             return 77
-        args = [probe, name] + (["--station-only"] if station_only else [])
+        flag = "--link" if expected_link is not None else "--station-only"
+        args = [probe, name] + ([flag] if station_only else [])
         result = subprocess.run(args,timeout=20).returncode
         if result:
             return result
         current = registry("-c","MarvellW8897Controller",6)
-        if port_identity(current) != original:
+        if identity(current) != original:
             print("Port changed during the check.")
             return 77
         if station_only:
             if not marvell_interface(current):
                 return 77
-            print("Native service and radio power confirmed. No join, traffic or AirDrop test.")
+            if expected_link is not None:
+                print("Marvell active link and CoreWLAN station channel confirmed.")
+            else:
+                print("Native service and radio power confirmed. No join, traffic or AirDrop test.")
             return 0
         return 0 if peer and bt and peer_on_radio(current) else 77
