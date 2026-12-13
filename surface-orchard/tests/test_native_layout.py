@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import struct
 import sys
 import unittest
 from unittest.mock import patch
@@ -58,6 +59,7 @@ class LayoutTests(unittest.TestCase):
             layout.check_methods(kernel, driver)
         layout.check_sizes(kernel, driver)
         layout.check_command_status(kernel, driver)
+        self.check_message_mutations(kernel)
         method = driver.symbols["__ZN22MarvellW8897Controller19isCommandProhibitedEi"]
         old = bytes.fromhex("554889e58a875804000024015dc3")
         def stale_width(where, size):
@@ -79,3 +81,38 @@ class LayoutTests(unittest.TestCase):
             with patch.object(driver, "table", return_value=(0, broken)), self.assertRaises(ValueError):
                 layout.check_binding(driver)
         self.assertEqual(layout.check_methods(kernel, driver), (231, 1227))
+
+    def check_message_mutations(self, kernel):
+        layout.check_station_messages(kernel)
+        read = kernel.read
+        event = kernel.symbols["__ZN11IO80211Glue18sendEventAndFilterEP21postMessageQueueEntry"]
+        table = event + 211 + struct.unpack("<i", read(event + 207, 4))[0]
+        scan = "__ZN14WCLScanManager"
+        board = "ER20bulletinBoardMessage"
+        cases = (
+            (event + 204, 0, "table reference"),
+            (kernel.symbols[scan + "11sendRequestEP14WCLScanRequest"] + 52, 1, "message size"),
+            (kernel.symbols[scan + "16handleScanResultEPv"] + 17, 3, "message size"),
+            (kernel.symbols[scan + "20scanDoneEventHandler" + board] + 26, 4, "message size"),
+            (kernel.symbols[scan + "22ScanResultEventHandler" + board] + 26, 3, "result limits"),
+            (kernel.symbols[scan + "22ScanResultEventHandler" + board] + 26, 13, "result limits"),
+            (kernel.symbols["__ZN16IO80211BSSBeacon20setBeaconDataFromMsgER14BeaconMetaDataPh"],
+             128, "beacon fields"),
+        )
+        for location, index, message in cases:
+            def changed(where, size):
+                data = bytearray(read(where, size))
+                if where == location:
+                    data[index] ^= 1
+                return data
+            with self.subTest(message=message, index=index), patch.object(kernel, "read", side_effect=changed):
+                with self.assertRaisesRegex(ValueError, message):
+                    layout.check_station_messages(kernel)
+        for code in layout.STATION_EVENTS:
+            def swapped(where, size):
+                if where == table + code * 8:
+                    return read(table + (237 if code == 201 else 201) * 8, size)
+                return read(where, size)
+            with self.subTest(event=code), patch.object(kernel, "read", side_effect=swapped):
+                with self.assertRaisesRegex(ValueError, f"event {code}"):
+                    layout.check_station_messages(kernel)

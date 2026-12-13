@@ -58,6 +58,8 @@ def verify(bundle, *, archived=False):
     count = check_symbols(required,raw,info["OSBundleLibraries"])
     local, inherited = verify_layout(binary, archived=archived)
     print(f"Matched nine class sizes, {local} local and {inherited} inherited virtual slots.")
+    if not archived:
+        print("Matched 11 station events, scan limits, beacon consumer and station message sizes.")
     return count
 
 

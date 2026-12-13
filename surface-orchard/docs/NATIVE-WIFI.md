@@ -286,6 +286,28 @@ The hardware transport and message sink are substitutes, not the Apple
 queue or airportd. The clean build kept the binding-7 digest above. A
 live menu and connection test is still required.
 
+#### Station message checks
+
+The [layout verifier](../tools/native_layout.py) follows the event name
+table in the pinned 24G720 kernel collection on disk. It checks eleven
+names, including result 201 and completion 237, and the sizes used by
+the WCL handlers. The scan request is 5,456 bytes. A result starts with
+64 bytes of metadata followed by at most 2,048 bytes of IEs. The end
+event carries a four-byte status. The [sender tests](../tests/native_wifi.cpp)
+check the corresponding field offsets, flags and message numbers. Other
+checked sizes are first beacon 20, association 28, connection 164, signal
+336, channel list 3,206 and hardware address 12. Do not substitute the
+larger beacon or signal structures from a different OS.
+
+With `ORCHARD_NATIVE_BINARY` set to the kext **executable**, the
+[negative tests](../tests/test_native_layout.py) also change in-memory
+readbacks of the table, sizes and beacon consumer. Each of the eleven
+event substitutions and seven other mutations was rejected. A clean
+native build matched the binding-7 hash above. No system files are
+patched. On the reviewed WCL queue path a post copies its payload, but
+neither its return value nor these checks imply cache admission. Observe
+the scan counters and CoreWLAN independently.
+
 #### Targeted discovery experiment
 
 **Offline, not part of binding-7.** That build filters responses by name

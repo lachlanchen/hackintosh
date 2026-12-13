@@ -110,10 +110,13 @@ class Image:
         require(self.read(start, 16) == bytes(16), "Unexpected C++ table prefix")
         return start + 16, struct.unpack(f"<{count}Q", self.read(start + 16, count * 8))
 
-    def family_names(self, entry):
+    def rebase(self, entry):
         # dyld_chained_ptr_64_kernel_cache_rebase, unauthenticated, cache level 0.
         require(entry and not entry & 0x8007ffffc0000000, "Unexpected kernel pointer format")
-        names = self.names.get(self.base + (entry & 0x3fffffff))
+        return self.base + (entry & 0x3fffffff)
+
+    def family_names(self, entry):
+        names = self.names.get(self.rebase(entry))
         require(names, "Missing kernel family method name")
         return names
 
@@ -223,6 +226,60 @@ def check_command_status(kernel, driver):
             "Need the audited 32-bit command status, not a Boolean")
 
 
+STATION_EVENTS = {
+    39: "RSSI_CHANGED", 49: "RESET_INTERFACE", 55: "DRIVER_AVAILABLE",
+    201: "WCL_SCAN_RESULT", 203: "WCL_DEAUTH_DISSASOC_RECEIVED",
+    211: "WCL_AUTH_ASSOC_COMPLETE", 212: "WCL_FIRST_BEACON_EVENT",
+    213: "WCL_CONNECT_COMPLETE_EVENT", 214: "WCL_JOIN_ABORT_COMPLETE",
+    216: "WCL_LINK_STATUS_IND", 237: "WCL_SCAN_DONE",
+}
+
+
+def check_station_messages(kernel):
+    # On this x86_64 collection the event name table is RIP-relative. Resolve
+    # it from the audited instruction, not a fixed address or a string search.
+    event = kernel.symbols["__ZN11IO80211Glue18sendEventAndFilterEP21postMessageQueueEntry"]
+    op, displacement = struct.unpack("<3si", kernel.read(event + 204, 7))
+    require(op == b"\x48\x8d\x0d", "Unexpected station event table reference")
+    table = event + 211 + displacement
+    for number, name in STATION_EVENTS.items():
+        entry, = struct.unpack("<Q", kernel.read(table + number * 8, 8))
+        address = kernel.rebase(entry)
+        expected = ("APPLE80211_M_" + name).encode("ascii") + b"\0"
+        require(kernel.read(address, len(expected)) == expected, f"Unexpected Wi-Fi event {number}")
+
+    # Check the actual size operands on both sides of the WCL boundary.
+    # These offsets are specific to the collection pinned above.
+    board = "ER20bulletinBoardMessage"
+    scan = "__ZN14WCLScanManager"
+    join = "__ZN14WCLJoinManager"
+    getter = "P17IO80211ControllerP23IO80211SkywalkInterfaceP13apple80211req"
+    for symbol, offset, prefix, fmt, size in (
+            (scan + "11sendRequestEP14WCLScanRequest", 52, "bf", "<I", 0x1550),
+            (scan + "16handleScanResultEPv", 17, "488d56", "B", 64),
+            (scan + "20scanDoneEventHandler" + board, 26, "49837e08", "B", 4),
+            (join + "23firstBeaconEventHandler" + board, 29, "49837e08", "B", 20),
+            (join + "27connectCompleteEventHandler" + board, 26, "48817b08", "<I", 164),
+            (join + "29authAssocCompleteEventHandler" + board, 26, "48837b08", "B", 28),
+            ("__ZN16WCLConfigManager15handleLqmUpdate" + board, 29, "48817e08", "<I", 336),
+            ("__ZL20getWCL_CHANNELS_INFO" + getter, 36, "817a18", "<I", 3206),
+            ("__ZL10getHW_ADDR" + getter, 36, "837a18", "B", 12)):
+        expected = bytes.fromhex(prefix) + struct.pack(fmt, size)
+        require(kernel.read(kernel.symbols[symbol] + offset, len(expected)) == expected,
+                f"Unreviewed station message size: {symbol}")
+
+    # The result handler rejects unsigned(length - (max + 1)) <= -(IE cap + 2).
+    # Together with the offset above this admits 64..2112 bytes, inclusive.
+    handler = kernel.symbols[scan + "22ScanResultEventHandler" + board]
+    limit = (bytes.fromhex("48c7c0") + struct.pack("<i", -(64 + 2048 + 1)) +
+             bytes.fromhex("48034308483d") + struct.pack("<i", -(2048 + 2)) + b"\x76\x11")
+    require(kernel.read(handler + 26, len(limit)) == limit, "Unexpected station scan result limits")
+    beacon = kernel.symbols["__ZN16IO80211BSSBeacon20setBeaconDataFromMsgER14BeaconMetaDataPh"]
+    require(sha256(kernel.read(beacon, 878)).hexdigest() ==
+            "e7308567dffb2836db700dd20e69d5e521d03f9f8f58f275cb3b94706be324be",
+            "Unreviewed station beacon fields or flags")
+
+
 def verify_layout(binary, *, archived=False):
     try:
         kernel = Image(KERNEL, 12)
@@ -235,6 +292,7 @@ def verify_layout(binary, *, archived=False):
                     "Only binding-5 may be checked as a historical baseline")
         else:
             check_command_status(kernel, driver)
+            check_station_messages(kernel)
         return check_methods(kernel, driver)
     except (KeyError, struct.error) as exc:
         raise ValueError("Incomplete native layout records") from exc

@@ -6,6 +6,27 @@
 #include <initializer_list>
 
 using namespace orchard::wifi;
+
+// Independent sender side of the 24G720 checks in tools/native_layout.py.
+namespace station_abi {
+using namespace AirportWCL;
+static_assert(LqmUpdate==39 && ResetInterface==49 && DriverAvailable==55 &&
+              ScanResult==201 && Deauth==203 && AssocComplete==211 &&
+              FirstBeacon==212 && ConnectComplete==213 && JoinAbortComplete==214 &&
+              LinkStatus==216 && ScanDone==237, "station event numbers");
+static_assert(SSIDPresent==2 && RSSIValid==0x4000, "station validity flags");
+static_assert(sizeof(BeaconMetadata)==64 && MaxIE==2048 &&
+              offsetof(BeaconMetadata,ieLength)==0 && offsetof(BeaconMetadata,channelSpec)==4 &&
+              offsetof(BeaconMetadata,ssid)==6 && offsetof(BeaconMetadata,ssidLength)==38 &&
+              offsetof(BeaconMetadata,channel)==39 && offsetof(BeaconMetadata,bssid)==41 &&
+              offsetof(BeaconMetadata,rssi)==48 && offsetof(BeaconMetadata,interval)==56 &&
+              offsetof(BeaconMetadata,capability)==58 && offsetof(BeaconMetadata,flags)==60,
+              "Sequoia scan result metadata");
+static_assert(sizeof(FirstBeaconEvent)==20 && sizeof(ConnectionEvent)==164 &&
+              sizeof(AssociationEvent)==28 && sizeof(SequoiaLqmUpdate)==336 &&
+              sizeof(ChannelInfo)==3206 && sizeof(HardwareAddress)==12, "station message sizes");
+}
+
 static const uint8_t addr[]={2,0,0,0,0,1};
 static const uint8_t name[]={'t',0,'s','t'};
 static uint8_t body[]={0,0,0,0,0,0,0,0, 100,0,1,0, 0,4,'t',0,'s','t', 3,1,36,
