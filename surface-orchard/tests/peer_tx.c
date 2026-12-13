@@ -10,6 +10,7 @@
 #include "mlan_wmm.h"
 #include "PeerTransmit.h"
 #include "PeerTimebase.h"
+#include "peer_control.inc"
 
 static mlan_adapter a;
 static mlan_private ports[2], replacement;
@@ -27,7 +28,8 @@ static chan_freq_power_t region={.channel=44,.freq=5220};
 
 static t_u64 opportunity(const orchard_peer_binding *link)
 {
-    const orchard_aw_grant remote={.peer=*link,.slot=home};
+    const orchard_aw_grant remote={.peer=*link,.slot=home,.master={2,8,0,0,0,6}};
+    sync_setup(&a,&remote);
     const orchard_local_aw local={.binding=*link,.revision=a.orchard_aw.latest+1,
         .open_ns=home.start_ns,.close_ns=home.end_ns,.counter=3,.country={'U','S'}};
     t_u8 schedule[400]={[0]=1,[5]=16,[6]=3,[7]=3,[9]=255};
@@ -567,7 +569,8 @@ static void home_changes(void)
 // A different revision can have identical channels and times. Once
 // withdrawn, even the original owner cannot re-arm it for a queued frame.
 enum change { Withdraw, Identical, Replay, Shorter, BadRequest, MissedCounter,
-              MovedWindow, DifferentPeer, Passive, Country, ChangedBudget, PlanChanges };
+              MovedWindow, DifferentPeer, Passive, Country, ChangedBudget, SyncOff,
+              SyncReplaced, WrongMaster, SyncRecordShort, PlanChanges };
 static enum change policy;
 
 static void change_policy(void)
@@ -597,6 +600,18 @@ static void change_policy(void)
     case Passive: region.dynamic.flags=NXP_CHANNEL_PASSIVE; break;
     case Country: a.country_code[0]='C'; break;
     case ChangedBudget: ++a.orchard_aw.remote.slot.worst_ns; break;
+    case SyncOff: {
+        t_u8 off[12]={1};
+        assert(orchard_aw_update(&a,0,OrchardSyncEnable,off,sizeof(off)));
+        break;
+    }
+    case SyncReplaced: sync_setup(&a,&previous.remote); break;
+    case WrongMaster: ++a.orchard_aw.control.master[5]; break;
+    case SyncRecordShort: {
+        t_u8 state[8]={1};
+        assert(!orchard_aw_update(&a,&previous.remote.peer,OrchardSyncState,state,sizeof(state)));
+        break;
+    }
     default: assert(0);
     }
     if (policy<=Shorter) assert(!orchard_aw_slot(&a,frames[1].revision,&frames[1].peer,&out));

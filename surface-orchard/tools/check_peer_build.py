@@ -49,6 +49,41 @@ UNITS = ("shim init txrx cmdevt misc cfp wmm pcie 11n_aggr 11n_rxreorder 11n 11a
          "meas scan sta_ioctl sta_rx sta_tx sta_event sta_cmd sta_cmdresp join uap_ioctl uap_cmdevent uap_txrx").split()
 
 
+# Length alone cannot establish a control record layout. Pin the reviewed
+# field readers and the peer manager's construction of the master record.
+SYNC_METHODS = (
+    ("__ZN22IO80211AWDLPeerManager18setAwdlSyncEnabledEP28apple80211_awdl_sync_enabled", 966,
+     "e6e7a84fe7bf29a31a3868cc82b1c1615bb1724f315363313c6610ac1d1ccd07"),
+    ("__ZN22IO80211AWDLPeerManager17setAwdlSyncParamsEP27apple80211_awdl_sync_params", 234,
+     "f962d0002b2e2c9bd1e29b8ac923669ea17df3ca8e6b65ce981e02be81c2b9ab"),
+    ("__ZN22IO80211AWDLPeerManager16setAwdlSyncStateEP26apple80211_awdl_sync_state", 976,
+     "050d27ad1f1c554ffaad158a71d8c5fa2cdbc07747604db3b921b357084c22ba"),
+    ("__ZN30AppleBCMWLANProximityInterface20setAWDL_SYNC_ENABLEDEP28apple80211_awdl_sync_enabled", 152,
+     "c86d5c34a7394d6f32332d7e2550a99780f3385ecae5a0d7cd055e1611f17b80"),
+    ("__ZN30AppleBCMWLANProximityInterface19setAWDL_SYNC_PARAMSEP27apple80211_awdl_sync_params", 466,
+     "1a394485519ffcfcf3c7a01e0c55a9648e04a09e65dc9d32cac225ad9f5db17f"),
+    ("__ZN30AppleBCMWLANProximityInterface18setAWDL_SYNC_STATEEP26apple80211_awdl_sync_state", 710,
+     "4a2e668c83de57fb8925a69f98c7bea72446f746f467429cec092d4a0cc63093"),
+    ("__ZN22IO80211AWDLPeerManager24programChipWithNewMasterEv", 1960,
+     "af79ce3a8d917163369ddacbc6f5676f0e3fa88177a6a947b60aaca6238411c5"),
+    ("__ZN22IO80211AWDLPeerManager19setAwdlPresenceModeEP29apple80211_awdl_presence_mode", 142,
+     "854ef65fe9bd8c845f87628fcd6441ee2157a9ddcaf7169d1ff7a0b4566ea5d9"),
+    ("__ZN22IO80211AWDLPeerManager20setAwdlMasterChannelEP30apple80211_awdl_master_channel", 330,
+     "212cc841e0f9df2e2245b264567dafc95dddda5d44b83129472558291bc34b12"),
+    ("__ZN30AppleBCMWLANProximityInterface21setAWDL_PRESENCE_MODEEP29apple80211_awdl_presence_mode", 478,
+     "cb178efd2fad89936440edea20acc7a34ac740219fcfddcc9e971506f3cbc94c"),
+    ("__ZN30AppleBCMWLANProximityInterface22setAWDL_MASTER_CHANNELEP30apple80211_awdl_master_channel", 502,
+     "35443312984e88f0a809fe77321413576a5de688373e8eb75cf7f3939b0d5db4"),
+)
+
+
+def verify_controls(kernel):
+    for key, span, digest in SYNC_METHODS:
+        require(key in kernel.symbols and
+                sha256(kernel.read(kernel.symbols[key], span)).hexdigest() == digest,
+                "Recheck the native AWDL control layout for this OS")
+
+
 def verify_timeline(kernel):
     # These lengths gate the user-IOCTL envelopes only. In particular,
     # the two 24-byte values do not establish the layout of their fields.
@@ -93,6 +128,7 @@ def verify_timeline(kernel):
 
 def verify_peer(kernel, ast):
     verify_timeline(kernel)
+    verify_controls(kernel)
     require(ast.get("kind") == "CXXRecordDecl" and ast.get("completeDefinition") and
             ast.get("name") == "IO80211AWDLProtocol", "Missing typed peer declaration")
     methods = [decl for decl in ast["inner"] if decl.get("pure")]
@@ -170,6 +206,7 @@ def check(source, reference, tmp):
     verify_peer(Image(KERNEL, 12), json.loads(ast))
     print("Matched 63 peer declarations and the additional address slot on 24G720.", flush=True)
     print("Matched six AWDL envelope lengths and both channel sequence readers.", flush=True)
+    print("Matched eleven reviewed AWDL synchronization routines.", flush=True)
 
     core = ["-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign", "-Wno-address-of-packed-member",
             "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897", "-DSTA_SUPPORT", "-DUAP_SUPPORT",

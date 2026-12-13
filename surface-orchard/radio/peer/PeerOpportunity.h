@@ -16,7 +16,16 @@ typedef struct {
 typedef struct {
     orchard_peer_binding peer;
     orchard_home_slot slot;
+    t_u8 master[6];
 } orchard_aw_grant;
+
+/* No raw Apple IOCTL pointers outlive the setter. An incomplete profile
+ * never supplies a TX/RX window. */
+typedef struct {
+    orchard_peer_binding binding;
+    t_u16 period;
+    t_u8 seen, master[6], mode, channel;
+} orchard_aw_control;
 
 /* A serialized owner must independently bound one local AW on the same
  * continuous clock as the remote projection. Use the latest opening and
@@ -34,15 +43,22 @@ typedef struct {
  * by the same owner as MLAN queueing and station state transitions. */
 typedef struct {
     t_u64 latest;
+    orchard_aw_control control;
     orchard_aw_grant remote;
     orchard_local_aw local;
     t_u8 request[400];
 } orchard_aw_state;
 
+static inline void orchard_aw_retire_slot(orchard_aw_state *state)
+{
+    __builtin_memset(&state->remote,0,sizeof(state->remote));
+    __builtin_memset(&state->local,0,sizeof(state->local));
+    __builtin_memset(state->request,0,sizeof(state->request));
+}
+
 static inline void orchard_aw_revoke(orchard_aw_state *state)
 {
     /* Keep the high-water mark across disconnect and same-address rebind. */
-    const t_u64 latest=state->latest;
-    __builtin_memset(state,0,sizeof(*state));
-    state->latest=latest;
+    orchard_aw_retire_slot(state);
+    __builtin_memset(&state->control,0,sizeof(state->control));
 }

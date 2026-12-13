@@ -88,6 +88,8 @@ static void timeline(const orchard_aw_grant *remote)
     __builtin_memcpy(eth,remote->peer.remote,6);
     __builtin_memcpy(eth+6,remote->peer.local,6);
     ingress_cases(remote,owner,r);
+    controls(remote,owner,r);
+    sync_setup(&adapter,remote);
     assert(orchard_aw_replace(&adapter,remote,&owner,r,400));
     now=owner.open_ns-1;
     assert(!orchard_aw_present(&adapter,remote,&owner,9,r,400,0,&accepted) && !accepted);

@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+#include "PeerSchedule.h"
+
+/* Internal discriminants, not command numbers. The reviewed 24G720
+ * records are larger than some versions of the public fallback headers. */
+enum orchard_sync_key {
+    OrchardSyncEnable = 1, OrchardSyncParams = 2, OrchardSyncState = 4,
+    OrchardSyncPresence = 8, OrchardSyncChannel = 16, OrchardSyncComplete = 31
+};
+
+static inline t_u32 orchard_local_word(const t_u8 *p)
+{
+    return orchard_aw16(p) | ((t_u32)orchard_aw16(p+2)<<16);
+}
+
+static inline int orchard_sync_master(const t_u8 *p,const orchard_peer_binding *peer)
+{
+    static const t_u8 zero[6]={0};
+    return !(p[0]&1) && __builtin_memcmp(p,zero,6) && __builtin_memcmp(p,peer->local,6);
+}
+
+/* Narrow, same-channel subset only. Unknown modes and flags cannot be
+ * inferred from a record's size. The broadcast value is never a clock. */
+static inline int orchard_sync_field(orchard_aw_control *c,enum orchard_sync_key key,
+                                      const t_u8 *p,unsigned n)
+{
+    if (!p || n<8 || orchard_local_word(p)!=1) return 0;
+    const t_u32 value=orchard_local_word(p+4);
+    switch (key) {
+    case OrchardSyncEnable:
+        return n==12 && !value && orchard_local_word(p+8)==1;
+    case OrchardSyncParams: {
+        if (n!=24 || orchard_local_word(p+20)) return 0;
+        const int prior=(c->seen&OrchardSyncParams) && c->period;
+        for (unsigned i=4;i<=12;i+=4) {
+            t_u32 tu=orchard_local_word(p+i);
+            if (tu!=16 && !(prior && tu==0xffffffffu)) return 0;
+        }
+        t_u32 period=orchard_local_word(p+16);
+        if (prior && period==0xffffffffu) return 1;
+        if (!period || period>65535) return 0;
+        c->period=(t_u16)period;
+        return 1;
+    }
+    case OrchardSyncState: {
+        if (n!=24 || value!=1 || !orchard_sync_master(p+8,&c->binding) ||
+            orchard_aw16(p+14) || orchard_local_word(p+20)) return 0;
+        t_u32 mode=orchard_local_word(p+16);
+        if (!mode || mode>255) return 0;
+        c->mode=(t_u8)mode;
+        __builtin_memcpy(c->master,p+8,6);
+        return 1;
+    }
+    case OrchardSyncPresence:
+        return n==8 && value==4;
+    case OrchardSyncChannel:
+        if (n!=8 || value!=c->binding.channel) return 0;
+        c->channel=(t_u8)value;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* The serialized owner supplies the neighbor independently. All updates,
+ * including duplicates, withdraw queued grants. Disable or bad input
+ * clears every field, including the basis for "keep existing" parameters. */
+static inline int orchard_aw_update(mlan_adapter *a,const orchard_peer_binding *peer,
+                                    enum orchard_sync_key key,const t_u8 *p,unsigned n)
+{
+    if (!a) return 0;
+    orchard_aw_state *state=&a->orchard_aw;
+    orchard_aw_control next=state->control;
+    if (key==OrchardSyncEnable && p && n==12 && orchard_local_word(p)==1 &&
+        !orchard_local_word(p+4) && !orchard_local_word(p+8)) {
+        orchard_aw_revoke(state);
+        return 1;
+    }
+    if (!orchard_neighbor(a,peer) || a->card_type!=CARD_TYPE_PCIE8897 ||
+        !orchard_clock_connected(a->priv[0]) ||
+        a->priv[0]->curr_bss_params.bss_descriptor.channel!=peer->channel ||
+        (next.seen && !orchard_aw_same_peer(&next.binding,peer))) {
+        orchard_aw_revoke(state);
+        return 0;
+    }
+    next.binding=*peer;
+    if (!orchard_sync_field(&next,key,p,n)) {
+        orchard_aw_revoke(state);
+        return 0;
+    }
+    next.seen|=(t_u8)key;
+    orchard_aw_retire_slot(state);
+    state->control=next;
+    return 1;
+}
+
+static inline int orchard_aw_configured(const orchard_aw_control *c,const orchard_aw_grant *g)
+{
+    return g && c->seen==OrchardSyncComplete && c->period && c->mode &&
+        c->channel==g->peer.channel && orchard_aw_same_peer(&c->binding,&g->peer) &&
+        orchard_sync_master(c->master,&g->peer) && !__builtin_memcmp(c->master,g->master,6);
+}

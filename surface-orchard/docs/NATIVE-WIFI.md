@@ -1239,6 +1239,36 @@ and local timing were simulated. No Apple sequence has been received by
 this driver. Obtaining reliable timing and coordinating a real synchronized
 peer remain prerequisites for a two-way AirDrop test.
 
+#### Synchronization control records
+
+The [control adapter](../radio/peer/PeerControl.h) consumes five generated
+little-endian records. The checker also pins eleven field readers, setters
+and master-selection routines on 24G720. The [older definitions](https://github.com/laobamac/itlwm/blob/83c423ec5e9791d4f0a5a42cc97e98133642230a/include/Airport/apple80211_ioctl.h#L1039-L1050)
+are too short. The [AX210 example](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L3173-L3213)
+is a layout reference, not evidence of support on the 8897.
+
+| Input | Bytes | Deliberately narrow accepted profile (version 1) |
+| --- | ---: | --- |
+| Sync enabled | 12 | Word at 8 is one; zero revokes everything except the highest revision |
+| Sync parameters | 24 | 16 TU at 4, 8, 12; bounded nonzero period at 16, unused for timing |
+| Sync state | 24 | Role one, master at 8, nonzero byte-sized mode at 16, no warm-up or other flags |
+| Presence | 8 | Four windows |
+| Master channel | 8 | Current social channel of both the AP and bound peer |
+
+Unknown fields including the last parameter word must be zero. For
+the four parameter words only, all ones can preserve a previously
+validated value. Partial profiles, changed association or peer epochs,
+and disagreement with the master from the two observed windows cannot
+arm a grant. A master need not be the source of a data frame. Even
+identical control updates withdraw queued grants. These are conservative
+test constraints, not general Apple protocol requirements.
+
+[Tests](../tests/peer_sync.inc) cover all 120 control orders, 125 wrong
+lengths, reserved bits, unsupported roles, address changes, power loss,
+disable and replay. This does not register an Apple interface, elect a
+master, negotiate with a phone or program a firmware clock. No real
+Apple control stream or usable AirDrop transport has been observed.
+
 #### Schedule ownership in the queue
 
 The [test-only adapter](../radio/peer/PeerOpportunity.h) keeps a copy of
@@ -1258,7 +1288,7 @@ transport. It cannot cancel packets already submitted to firmware.
 
 The clock fixture exercised admission just before and at opening, the
 last eligible instant and one nanosecond later. The [queue fixture](../tests/peer_tx.c)
-rejected eleven changes at each of four handoffs (44 cases), preserving
+rejected fifteen changes at each of four handoffs (60 cases), preserving
 the ordinary station packet each time. The complete 27-unit build and
 sanitizer tests passed. This is serialized host simulation. A live owner
 must synchronize scheduling with queue access, retire schedules on power
@@ -1280,11 +1310,11 @@ The [ring test](../tests/peer_ingress.inc) links all 27 MLAN units,
 including the PCIe ring refill, `mlan_rx_process` and STA receive code.
 It uses a 32-slot ring and one spare buffer, synthetic frames and
 simulated register, mapping and host callbacks. It holds the worker
-on 256 ordinary iterations and all 14 failure cases. 3,072 peer frames
-and 1,024 station frames passed. All 14 changed cases failed, including
+on 256 ordinary iterations and all 17 failure cases. 3,072 peer frames
+and 1,024 station frames passed. All 17 changed cases failed, including
 clock failures, a country change and a same-address schedule replacement.
 One stale association was rejected before the host callback. There were
-4,109 callbacks and 4,110 single buffer releases; ASan and UBSan passed.
+4,112 callbacks and 4,113 single buffer releases; ASan and UBSan passed.
 
 This bounds **host queue residency**, not when a packet was on air.
 The simulation serializes policy changes. The actual host still refuses

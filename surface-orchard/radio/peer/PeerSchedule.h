@@ -172,6 +172,7 @@ static inline int orchard_aw_project(orchard_clock_pair *pair, const mlan_privat
     if (close<=open) return 0;
     orchard_aw_grant nextGrant = {0};
     nextGrant.peer = *link;
+    __builtin_memcpy(nextGrant.master,b->timing.master,6);
     if (!orchard_pair_project(pair,sta,open,close,ppm,worst_ns,&nextGrant.slot)) return 0;
     *out = nextGrant;
     return 1;

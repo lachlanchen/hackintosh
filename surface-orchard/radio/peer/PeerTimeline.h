@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#include "PeerSchedule.h"
+#include "PeerControl.h"
 
 extern int orchard_radio_plan(void *, unsigned char *, unsigned char *);
 
 /* The 24G720 request is not an over-the-air sequence. Its 400 bytes
  * contain up to 32 native channels, not 128 packed three-byte entries.
  * Accept only the tested 16-entry, four-AW, 20 MHz social profile. */
-static inline t_u32 orchard_local_word(const t_u8 *p)
-{
-    return orchard_aw16(p) | ((t_u32)orchard_aw16(p+2)<<16);
-}
-
 static inline int orchard_local_mask(const t_u8 *request,unsigned size,t_u8 home,t_u16 *out)
 {
     if (!request || size!=400 || !out || orchard_local_word(request)!=1 ||
@@ -82,11 +77,11 @@ static inline int orchard_aw_replace(mlan_adapter *a,const orchard_aw_grant *rem
 {
     if (!a) return 0;
     orchard_aw_state *state=&a->orchard_aw;
-    orchard_aw_revoke(state);
+    orchard_aw_retire_slot(state);
     if (!local || local->revision<=state->latest) return 0;
     state->latest=local->revision;
     orchard_home_slot slot;
-    if (state->latest==~(t_u64)0 ||
+    if (state->latest==~(t_u64)0 || !orchard_aw_configured(&state->control,remote) ||
         !orchard_aw_overlap(a,remote,local,state->latest,request,size,&slot)) return 0;
     state->remote=*remote;
     state->local=*local;
@@ -99,7 +94,8 @@ static inline int orchard_aw_slot(mlan_adapter *a,t_u64 revision,
 {
     if (!a || !peer || !revision || revision!=a->orchard_aw.latest) return 0;
     const orchard_aw_state *state=&a->orchard_aw;
-    return orchard_aw_same_peer(peer,&state->remote.peer) &&
+    return orchard_aw_configured(&state->control,&state->remote) &&
+        orchard_aw_same_peer(peer,&state->remote.peer) &&
         orchard_aw_overlap(a,&state->remote,&state->local,revision,state->request,sizeof(state->request),out);
 }
 

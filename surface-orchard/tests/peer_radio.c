@@ -308,7 +308,9 @@ static void pairs(void)
 }
 
 #include "peer_arrival.inc"
+#include "peer_control.inc"
 #include "peer_ingress.inc"
+#include "peer_sync.inc"
 #include "peer_timeline.inc"
 
 static void schedules(void)

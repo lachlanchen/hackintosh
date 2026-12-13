@@ -7,9 +7,27 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import native_layout as layout
+import check_peer_build as peer
 
 
 class LayoutTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("ORCHARD_NATIVE_BINARY"), "needs local 24G720 kernel")
+    def test_peer_sync_field_readers(self):
+        kernel = layout.Image(layout.KERNEL, 12)
+        peer.verify_controls(kernel)
+        read = kernel.read
+        self.assertEqual(len({key for key, _, _ in peer.SYNC_METHODS}), 11)
+        for key, span, _ in peer.SYNC_METHODS:
+            def altered(where, size):
+                data = read(where, size)
+                if where == kernel.symbols[key] and size == span:
+                    return data[:-1] + bytes([data[-1] ^ 1])
+                return data
+
+            with self.subTest(key=key), patch.object(kernel, "read", side_effect=altered):
+                with self.assertRaisesRegex(ValueError, "AWDL control layout"):
+                    peer.verify_controls(kernel)
+
     def test_pure_slots_require_the_concrete_method_and_parameter_types(self):
         pure = {"___cxa_pure_virtual"}
         real = {"__ZN25AppleBCMWLANInfraProtocol10getCHANNELEP23apple80211_channel_data"}
