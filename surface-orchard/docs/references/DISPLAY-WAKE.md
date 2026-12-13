@@ -7,8 +7,24 @@ diagnosed kernel defect or proof that full-system sleep works.
 
 ## Restore the panel without rebooting
 
-Keep the remote session connected and leave the base attached. From the
-repository root, build the helper once:
+Keep the remote session connected and leave the base attached. Only
+for a black physical screen after wake with a usable remote desktop:
+save work and use the logged-in account, not sudo. In the repository:
+
+```sh
+./orchard panel --restore
+```
+
+This builds the reviewed helper in a temporary directory, checks the
+current state and requests one app-scoped cycle. It inhibits idle sleep
+only while the helper runs. Wait for the command to return. Do not
+interrupt it or run a second recovery. Run `./orchard panel` without
+the flag for a **read-only** preflight. Exit 77 means the configuration
+was not confirmed and the wrapper never requested a display change.
+
+### Manual alternative (not an additional step)
+
+From the repository root, build the helper once:
 
 ```sh
 mkdir -p build
@@ -64,3 +80,25 @@ a software shutdown cause at 15:16:07. No corresponding new kernel panic
 was found in DiagnosticReports. The next lab boot still reported both
 panel modes. No mode switch was requested. The logs do not establish
 physical visibility, the precise onset or a Wi-Fi, Intel or GTX cause.
+
+### Second lab boot, 2026-12-13
+
+On AC, `binding-6` still running, the recorded display-off event was
+18:05:13 and the next display-on event 19:48:22 (UTC+8). No intervening
+full sleep was seen in the reviewed power history. The owner reported
+the physical panel black at 19:49. Remote input and desktop access worked.
+The display power states were 4/4 (wrangler) and 3/3 (backlight display).
+Both expected modes were available. GPU work in the preceding interval
+was host compilation and simulation, not execution on the GTX.
+
+One `caffeinate -di build/panel-mode --cycle` returned both checks as
+one. The owner confirmed the physical Surface display was back. A later
+read-only preflight passed. AC display idle was 15 minutes; system idle
+sleep was disabled. These settings were not changed. No second live
+cycle, automated wake hook, remote disconnect or reboot was requested.
+The new wrapper above uses this same helper. Only its read-only path was
+tested on the live desktop; its success, refusal and failure paths were
+also [tested with a mock](../../tests/test_panel_recovery.py).
+
+The timing points to a display-wake problem but does not establish when
+the physical screen went black or which component is responsible.

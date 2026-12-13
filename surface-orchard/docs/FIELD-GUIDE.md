@@ -17,6 +17,12 @@ Bluetooth was powered; no AirDrop link. The replacement Kingston
 `lab.cfg` contains the next scan and IR guard builds, not a GPU driver.
 The normal boot, default route and working daily service were not changed.
 
+At 19:48 (UTC+8) on the same binding-6 boot, the display woke in
+software but the physical panel was black. The owner confirmed recovery
+after one [temporary display refresh](references/DISPLAY-WAKE.md).
+No system sleep, restart, boot edit, GPU command or service restart was
+required. The trigger has not been isolated.
+
 **2026-12-12 update:** the owner confirmed front and rear video on the
 devices trial. CAM3 returned the OV7251 standby ID; no IR image was taken.
 The original native station panicked at controller startup.

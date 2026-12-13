@@ -1,8 +1,10 @@
 """Check Surface Orchard devices or update the camera app or menu. No boot changes."""
 import argparse
+import os
 from pathlib import Path
 import plistlib
 import subprocess
+import tempfile
 from zipfile import BadZipFile
 
 import audio_status
@@ -10,6 +12,31 @@ import camera_archive as release
 import camera_setup as camera
 import surface_orchard
 import update_menu
+
+
+def panel(restore=False):
+    """Check the current panel and optionally refresh it once in the login session."""
+    if os.geteuid() == 0:
+        raise ValueError("Run the panel check as the logged-in desktop user, without sudo.")
+    with tempfile.TemporaryDirectory(prefix="orchard-panel-") as folder:
+        helper = Path(folder)/"panel-mode"
+        source = Path(__file__).resolve().with_name("panel_mode.c")
+        subprocess.run(["/usr/bin/xcrun", "clang", "-Wall", "-Wextra", "-Werror", source,
+                        "-framework", "CoreGraphics", "-framework", "CoreFoundation", "-o", helper],
+                       check=True, timeout=45)
+        if subprocess.run([helper], timeout=15).returncode:
+            print("No single awake Surface panel in the tested Retina mode. No display change.")
+            return 77
+        if not restore:
+            return 0
+        print("Refreshing once. Remote video may blink briefly.", flush=True)
+        # The child rechecks the mode before switching and owns restoration.
+        # Do not kill it mid-cycle, retry a failure or persist any sleep policy.
+        if subprocess.run(["/usr/bin/caffeinate", "-di", helper, "--cycle"]).returncode:
+            print("Refresh or restoration not confirmed. Do not repeat the cycle.")
+            return 1
+        print("Original mode restored in macOS. Check the physical panel.")
+        return 0
 
 
 def main(argv=None):
@@ -20,6 +47,8 @@ def main(argv=None):
     for action in checks:
         commands.add_parser(action, help=f"read-only {action} checks")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
+    display = commands.add_parser("panel", allow_abbrev=False, help="check internal panel recovery modes")
+    display.add_argument("--restore", action="store_true", help="briefly refresh a black panel once after wake")
     commands.add_parser("wifi", help="check native Marvell registration and Apple Wi-Fi without scanning or joining")
     link = commands.add_parser("wifi-link", help="check an existing native Wi-Fi connection without joining")
     link.add_argument("--https", action="store_true", help="also test Apple HTTPS through the connected Marvell port")
@@ -85,6 +114,8 @@ def main(argv=None):
     if args.action == "audio":
         audio_status.observe()
         return 0
+    if args.action == "panel":
+        return panel(args.restore)
     if args.action == "battery":
         from battery_status import check
         return check()

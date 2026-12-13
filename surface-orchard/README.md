@@ -40,6 +40,12 @@ Read-only checks: `./orchard startup` (normal profile), [`./orchard wifi`](docs/
 [`./orchard battery`](docs/BATTERY.md#check-the-current-boot), [`./orchard typing`](docs/DAILY-USE.md#type-cover-typing-guard), `./orchard audio`, `./orchard gpu`
 and `./orchard airdrop`. See [checking the independent video fallback](docs/DISTRIBUTION.md#boot-checks).
 
+**Surface panel black after wake, remote desktop still working?**
+Save work and run [`./orchard panel --restore`](docs/references/DISPLAY-WAKE.md)
+**once** from the desktop session. Video may briefly flash. Without
+`--restore`, `./orchard panel` only checks the recovery modes. No sudo
+or restart. If it fails, do not repeat it.
+
 **Which Surface Book 2 boot?** On the recorded Kingston only, save work,
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.
