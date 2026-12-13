@@ -1598,6 +1598,26 @@ gain, pattern and stream state. A failed write can still have reached
 the sensor. Cleanup attempts reset, clock-off and receiver shutdown
 independently. Unconfirmed shutdown blocks the service.
 
+Before starting CIO2 and again after confirmed shutdown, the pattern build
+[checks the DMA mappings](../camera/include/InfraredMappings.hpp) for the
+descriptor table, two scratch allocations, six image planes and their
+six page lists. It synchronizes in the appropriate direction and compares
+the prepared command, CPU memory, allocation length and every 4 KiB device
+segment against the original allocation. These 597 pages must be disjoint
+and within the receiver's 39-bit range. This checks the driver's mappings,
+not isolation from other devices.
+
+The [table check](../camera/include/InfraredFrame.h) uses the receiver's
+own [descriptor layout](../camera/core/oc_fbpt.h) (compare
+[Linux CIO2](https://github.com/torvalds/linux/blob/v6.12/drivers/media/pci/intel/ipu3/ipu3-cio2.h#L394-L423)).
+Check all page numbers, including padding, six active slots, and the 26
+unused slots. After stop, recount complete frames and compare the selected
+slot's control, frame number, byte count and buffer with the original
+observation. An incomplete first frame must not shorten the warmup.
+`bash scripts/build_camera.sh test` exercises this without sensor sources
+or hardware: 3,642 mapping faults, 176 pre-start and 156 post-stop faults
+were rejected under ASan and UBSan.
+
 Three complete frames are skipped. The next descriptor must be complete,
 observed 90 to less than 600 ms after the stream request and owned by the
 CPU after shutdown. [Validation](../camera/include/InfraredBars.h)

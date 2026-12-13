@@ -5,6 +5,8 @@
 #endif
 #include "InfraredPattern.hpp"
 #include "InfraredBars.h"
+#include "InfraredMappings.hpp"
+#include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODMACommand.h>
 
 namespace {
@@ -51,6 +53,8 @@ struct IRReceiver {
     uint32_t idle=0;
     bool resumed=false;
     bool start() {
+        if (!orchard::infrared::mapped<IODMACommand,IOBufferMemoryDescriptor>(ring,kIODirectionOut) ||
+            !oc_ir_table(&ring,nullptr)) return false;
         idle=oc_rd(&dev,0,0x1408);
         if (idle==UINT32_MAX) return false;
         resumed=true;
@@ -84,10 +88,8 @@ struct IRReceiver {
     bool valid() const {
         if (dev.master || dev.quarantine || ring.running || frame.buf>=OCIRSlots ||
             frame.buf!=frame.slot) return false;
-        auto dma=static_cast<IODMACommand *>(ring.buf[frame.buf].command);
-        if (!dma || dma->synchronize(kIODirectionIn)!=kIOReturnSuccess) return false;
-        __atomic_thread_fence(__ATOMIC_SEQ_CST);
-        return oc_ir_bars(&ring,&frame);
+        return orchard::infrared::mapped<IODMACommand,IOBufferMemoryDescriptor>(ring,kIODirectionIn) &&
+               oc_ir_bars(&ring,&frame);
     }
 };
 

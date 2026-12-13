@@ -111,6 +111,77 @@ static void vertical_bars(uint8_t *raw, bool flip, bool phase) {
     }
 }
 
+static void descriptors(oc_cio2 *ring, const oc_cio2_frame *frame) {
+    assert(oc_ir_table(ring,frame));
+    assert(!oc_ir_buffer(NULL,0) && !oc_ir_buffer(ring,OCIRAllocations));
+    unsigned faults=0;
+#define REJECT(field,value) do { \
+    __typeof__(field) saved=(field); \
+    (field)=(value); \
+    assert(!oc_ir_table(ring,frame)); \
+    (field)=saved; ++faults; \
+} while (0)
+    REJECT(ring->dev->master,true);
+    REJECT(ring->dev->quarantine,true);
+    REJECT(ring->nbuf,OCIRSlots+1);
+    REJECT(ring->frames,2);
+    REJECT(ring->dummy_lop.va[4095],0xff);
+    REJECT(ring->dummy_lop.pa[0],ring->dummy_page.pa[0]);
+    REJECT(ring->buf[0].pa[97],ring->buf[0].pa[66]);
+    REJECT(ring->buf[0].pa[97],ring->buf[5].pa[61]);
+    REJECT(ring->buf[0].pa[97],1ull<<39);
+    REJECT(ring->buf[0].pa[97],0x1001);
+    REJECT(ring->buf[1].va,ring->buf[0].va+4096);
+    REJECT(ring->lop[5][0].va,ring->fbpt.va);
+    for (unsigned i=OCIRSlots;i<OC_CIO2_SLOTS;++i)
+        REJECT(slot_entries(ring,i)[0].first.ctrl,FBPT_CTRL_VALID);
+    for (unsigned i=0;i<OCIRSlots;++i) {
+        fbpt_entry *d=slot_entries(ring,i);
+        uint32_t *p=(uint32_t *)(void *)ring->lop[i][0].va;
+        REJECT(ring->lop[i][0].valid,false);
+        REJECT(ring->buf[i].bytes,OCIRBytes-1);
+        REJECT(d[0].first.first_page_offset,4);
+        REJECT(d[1].second.num_of_pages,97);
+        REJECT(d[1].second.last_page_available_bytes,4095);
+        for (unsigned j=0;j<OC_CIO2_MAX_LOPS;++j) REJECT(d[j].lop_page_addr,0);
+        REJECT(p[0],p[1]);
+        REJECT(p[97],p[98]);
+        REJECT(p[98],p[97]);
+        REJECT(p[1023],p[1]);
+        REJECT(d[1].second.num_of_bytes,OCIRBytes+1);
+        if (!frame) {
+            REJECT(d[0].first.ctrl,FBPT_CTRL_VALID);
+            REJECT(d[0].first.cur_line_num,1);
+            REJECT(d[0].first.frame_num,1);
+            REJECT(d[1].second.timestamp,1);
+            REJECT(d[1].second.num_of_bytes,1);
+        } else if (i<=frame->slot) {
+            REJECT(d[0].first.ctrl,FBPT_CTRL_VALID);
+            REJECT(d[1].second.num_of_bytes,OCIRBytes-1);
+        }
+    }
+    if (frame) {
+        fbpt_entry *picked=slot_entries(ring,frame->slot);
+        REJECT(picked[0].first.frame_num,1);
+        REJECT(picked[0].first.ctrl,FBPT_CTRL_IOC);
+        // A partial startup slot moves the fourth complete frame one place.
+        oc_cio2_frame next=*frame;
+        next.slot=next.buf=4;
+        next.data=ring->buf[4].va;
+        fbpt_entry *later=slot_entries(ring,4),*first=slot_entries(ring,0);
+        later[0].first.ctrl=0;
+        later[1].second.num_of_bytes=OCIRBytes;
+        assert(!oc_ir_table(ring,&next));
+        first[1].second.num_of_bytes=OCIRBytes-1;
+        assert(oc_ir_table(ring,&next) && !oc_ir_table(ring,frame));
+        first[1].second.num_of_bytes=OCIRBytes;
+        arm_slot(ring,4);
+    }
+#undef REJECT
+    assert(oc_ir_table(ring,frame));
+    printf("IR descriptors: %u %s faults rejected.\n",faults,frame?"post-stop":"pre-start");
+}
+
 static void pattern(void) {
     oc_dev device={0};
     device.reg[kOCRegionCIO2]=regs;
@@ -118,6 +189,7 @@ static void pattern(void) {
     memset(regs,0,sizeof(regs));
     oc_cio2 ring;
     assert(!oc_ir_prepare(&ring,&device));
+    descriptors(&ring,NULL);
     assert(!oc_cio2_start(&ring) && master);
     for (unsigned i=0;i<4;++i) {
         fbpt_entry *slot=slot_entries(&ring,i);
@@ -131,6 +203,7 @@ static void pattern(void) {
     assert(!oc_ir_bars(&ring,&frame));
     oc_cio2_stop(&ring);
     assert(!master && oc_ir_bars(&ring,&frame));
+    descriptors(&ring,&frame);
     for (unsigned i=0;i<4;++i) {
         vertical_bars(raw,i&1,i&2);
         assert(oc_ir_bars(&ring,&frame));

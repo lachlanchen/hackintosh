@@ -154,6 +154,17 @@ build_tools() {
   echo "built $out/orchard-cam"
 }
 
+test_ir_receiver() {
+  local target=$1
+  local flags=(-arch x86_64 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined
+               -fno-sanitize-recover=all -DORCHARD_FIXED_FRAME -Icamera/include -Icamera/core)
+  xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_infrared_mappings.cpp -o "$target/test-ir-mappings"
+  "$target/test-ir-mappings"
+  xcrun clang -std=c11 "${flags[@]}" -DORCHARD_SCENE_WARMUP=3 tests/camera_infrared_receiver.c \
+    camera/core/oc_isp.c -o "$target/test-ir-receiver"
+  "$target/test-ir-receiver"
+}
+
 test_ir_guard() {
   xcrun clang++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -fno-sanitize-recover=all -Icamera/include tests/camera_infrared_safety.cpp -o "$out/test-ir-guard"
@@ -188,9 +199,7 @@ case $what in
            -fno-sanitize-recover=all -Icamera/include -Icamera/core -I"$pattern")
     xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_infrared_pattern.cpp -o "$pattern/pattern"
     "$pattern/pattern"
-    xcrun clang -std=c11 "${flags[@]}" -DORCHARD_FIXED_FRAME -DORCHARD_SCENE_WARMUP=3 \
-      tests/camera_infrared_receiver.c camera/core/oc_isp.c -o "$pattern/receiver"
-    "$pattern/receiver"
+    test_ir_receiver "$pattern"
     build_kext
     ;;
   rear-meter)
@@ -231,10 +240,7 @@ case $what in
     xcrun clang++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -Icamera/include \
       tests/camera_infrared_id.cpp -o "$out/test-ir-id"
     "$out/test-ir-id"
-    xcrun clang -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-      -DORCHARD_SCENE_WARMUP=3 -Icamera/include -Icamera/core tests/camera_infrared_receiver.c \
-      camera/core/oc_isp.c -o "$out/test-ir-receiver"
-    "$out/test-ir-receiver"
+    test_ir_receiver "$out"
     if [[ -n ${ORCHARD_OV7251_SOURCE:-} ]]; then
       python3 tools/ov7251_profile.py "$ORCHARD_OV7251_SOURCE"
     fi
