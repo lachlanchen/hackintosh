@@ -9,6 +9,7 @@
 #include "mlan_fw.h"
 #include "mlan_main.h"
 #include "PeerArrival.h"
+#include "PeerTimeline.h"
 #include "mlan_pcie.c"
 
 static mlan_adapter adapter;
@@ -307,6 +308,7 @@ static void pairs(void)
 }
 
 #include "peer_arrival.inc"
+#include "peer_timeline.inc"
 
 static void schedules(void)
 {
@@ -440,7 +442,7 @@ static void schedules(void)
     assert(!orchard_home_current(&adapter,&result.peer,&result.slot,0,NULL));
     ++now;
     assert(orchard_home_current(&adapter,&result.peer,&result.slot,0,NULL));
-    orchard_association_changed(&station);
+    timeline(&result);
     assert(!orchard_home_current(&adapter,&result.peer,&result.slot,0,NULL));
     pair=NULL;
     puts("Passed: synthetic RX metadata in us and ns, 65536 flag pairs each, clock bounds and stale latches.");

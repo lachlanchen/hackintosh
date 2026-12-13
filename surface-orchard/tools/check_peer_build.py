@@ -49,7 +49,50 @@ UNITS = ("shim init txrx cmdevt misc cfp wmm pcie 11n_aggr 11n_rxreorder 11n 11a
          "meas scan sta_ioctl sta_rx sta_tx sta_event sta_cmd sta_cmdresp join uap_ioctl uap_cmdevent uap_txrx").split()
 
 
+def verify_timeline(kernel):
+    # These lengths gate the user-IOCTL envelopes only. In particular,
+    # the two 24-byte values do not establish the layout of their fields.
+    for suffix, size, span, digest in (
+        ("AWDL_SYNC_PARAMS", 24, 98,
+         "8bd96a3c8c1bab0dadef7488a10a841d15ddc26dc8d0b9167885ddebc6e2748d"),
+        ("AWDL_SYNC_ENABLED", 12, 98,
+         "6707901aafe4332b4190c8a36930b3c68049cc5d6d2570d3b22541c3e5e62f8d"),
+        ("AWDL_MASTER_CHANNEL", 8, 98,
+         "1dc487f94e6b205dbe0ef4cadb8aa8b031b03de898690b01b497e75dd2378d35"),
+        ("AWDL_SYNC_STATE", 24, 98,
+         "62fd4e1b1c2467b35faa52f43b67152a6d7e907e63dc3bc4379c628e89c313e4"),
+        ("AWDL_PRESENCE_MODE", 8, 98,
+         "be1dd4d191b2b721cd1100013a8bfb3b233e18f265186a3702df23c418f4ae8d"),
+        ("AWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE", 400, 101,
+         "34e604f9904e3ffa472915dc978d8dbde265c0a4eba3c70c442530a0b1f426cb"),
+    ):
+        method = "set"+suffix
+        key = f"__ZL{len(method)}{method}P17IO80211ControllerP23IO80211SkywalkInterfaceP13apple80211req"
+        require(key in kernel.symbols, f"Missing {method} envelope")
+        code = kernel.read(kernel.symbols[key], span)
+        # Reviewed x86_64 check of the apple80211req length against an immediate.
+        width = 1 if size < 128 else 4
+        compare = (b"\x83" if width == 1 else b"\x81")+b"\x7a\x18"+size.to_bytes(width, "little")
+        require(code[11:11+len(compare)] == compare and sha256(code).hexdigest() == digest,
+                f"Unreviewed {method} envelope")
+
+    # Both independently reviewed readers use byte 5 as a count, a
+    # 12-byte stride from byte 12 and the first channel at byte 16.
+    for key, span, digest in (
+        ("__ZN22IO80211AWDLPeerManager22setAwdlChannelSequenceE"
+         "P37apple80211_awdl_sync_channel_sequence", 830,
+         "851ce0068e22c45a35cb80ae501cc0ec324843493e8849263cc5cf4417983412"),
+        ("__ZN30AppleBCMWLANProximityInterface21buildAWDLChanSequenceE"
+         "P37apple80211_awdl_sync_channel_sequenceP21awdl_channel_sequencePt", 2534,
+         "b67bb51bbcd2cc4caa4135a4de604375804acdcb4ab33c3b81a711f6a455dc30"),
+    ):
+        require(key in kernel.symbols and
+                sha256(kernel.read(kernel.symbols[key], span)).hexdigest() == digest,
+                "Recheck the native AWDL schedule layout for this OS")
+
+
 def verify_peer(kernel, ast):
+    verify_timeline(kernel)
     require(ast.get("kind") == "CXXRecordDecl" and ast.get("completeDefinition") and
             ast.get("name") == "IO80211AWDLProtocol", "Missing typed peer declaration")
     methods = [decl for decl in ast["inner"] if decl.get("pure")]
@@ -126,6 +169,7 @@ def check(source, reference, tmp):
                  "-x", "c++", "/dev/null"], cxx=True)
     verify_peer(Image(KERNEL, 12), json.loads(ast))
     print("Matched 63 peer declarations and the additional address slot on 24G720.", flush=True)
+    print("Matched six AWDL envelope lengths and both channel sequence readers.", flush=True)
 
     core = ["-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign", "-Wno-address-of-packed-member",
             "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897", "-DSTA_SUPPORT", "-DUAP_SUPPORT",

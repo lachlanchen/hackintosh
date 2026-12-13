@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Generated local schedule and bounded owner window, never an Apple IOCTL.
+static void timeline(const orchard_aw_grant *remote)
+{
+    t_u8 buf[401]={0},*r=buf+1;
+    r[0]=1; r[5]=16; r[6]=r[7]=3; r[9]=255;
+    for (unsigned i=0;i<16;++i) r[12+i*12]=1;
+    t_u16 mask=0;
+    for (unsigned bits=0;bits<65536;++bits) {
+        for (unsigned j=0;j<16;++j) {
+            const int on=!!(bits&(1u<<j));
+            r[16+12*j]=on ? 44 : 6;
+            r[20+12*j]=on ? 0x12 : 0x0a;
+        }
+        assert(orchard_local_mask(r,400,44,&mask)==!!bits);
+        assert(mask==(t_u16)bits);
+        assert(orchard_local_mask(r,400,6,&mask)==(bits!=65535));
+        if (bits!=65535) assert(mask==(t_u16)~bits);
+        mask=0;
+    }
+    for (unsigned n=0;n<400;++n) assert(!orchard_local_mask(r,n,44,&mask));
+    assert(!orchard_local_mask(r,401,44,&mask) && !mask);
+    for (unsigned i=0;i<12+16*12;++i) for (unsigned bit=0;bit<8;++bit) {
+        r[i]^=1u<<bit;
+        const int active=i>=12 && i%12==8 && bit==7;
+        assert(orchard_local_mask(r,400,44,&mask)==active);
+        r[i]^=1u<<bit;
+    }
+    assert(orchard_local_mask(r,400,44,&mask) && mask==65535);
+
+    chan_freq_power_t region={.channel=44,.freq=5220};
+    adapter.country_code[0]='U';
+    adapter.country_code[1]='S';
+    adapter.region_channel[0]=(region_chan_t){.valid=1,.band=BAND_A,.num_cfp=1,.pcfp=&region};
+    orchard_local_aw owner={.binding=remote->peer,.revision=9,.counter=65535,.country={'U','S'},
+        .open_ns=remote->slot.start_ns+100000,.close_ns=remote->slot.end_ns-100000};
+    orchard_home_slot slot={0};
+    assert(owner.open_ns+remote->slot.worst_ns<owner.close_ns);
+    // Only the last of the sixteen positions remains on the AP channel.
+    for (unsigned i=0;i<15;++i) {
+        r[16+12*i]=149;
+        r[20+12*i]=0x92;
+    }
+    for (unsigned n=0;n<65536;++n) {
+        owner.counter=(t_u16)n;
+        assert(orchard_aw_overlap(&adapter,remote,&owner,9,r,400,&slot)==((n%64)>=60));
+    }
+    assert(slot.start_ns==owner.open_ns && slot.end_ns==owner.close_ns);
+    for (unsigned i=0;i<23;++i) {
+        orchard_local_aw local=owner;
+        orchard_aw_grant prior=*remote;
+        chan_freq_power_t old=region;
+        orchard_home_slot bad={.association=15};
+        switch (i) {
+        case 0: ++local.revision; break;
+        case 1: ++local.binding.association; break;
+        case 2: ++local.binding.epoch[1]; break;
+        case 3: ++local.country[0]; break;
+        case 4: local.open_ns=local.close_ns; break;
+        case 5: local.close_ns=local.open_ns+16384001; break;
+        case 6: local.close_ns=local.open_ns+slot.worst_ns-1; break;
+        case 7: local.open_ns=prior.slot.end_ns; local.close_ns=local.open_ns+500000; break;
+        case 8: local.open_ns=0; break;
+        case 9: ++prior.slot.association; break;
+        case 10: ++prior.slot.channel; break;
+        case 11: ++prior.slot.bssid[3]; break;
+        case 12: prior.slot.worst_ns=0; break;
+        case 13: prior.slot.end_ns=prior.slot.start_ns+16384001; break;
+        case 14: ++region.freq; break;
+        case 15: region.passive_scan_or_radar_detect=1; break;
+        case 16: region.dynamic.blacklist=1; break;
+        case 17: region.dynamic.flags=NXP_CHANNEL_DISABLED; break;
+        case 18: region.dynamic.flags=NXP_CHANNEL_DFS; break;
+        case 19: region.dynamic.flags=NXP_CHANNEL_PASSIVE; break;
+        case 20: region.dynamic.dfs_state=2; break;
+        case 21: ++local.counter; break;
+        case 22: ++prior.peer.remote[5]; break;
+        }
+        assert(!orchard_aw_overlap(&adapter,&prior,&local,9,r,400,&bad));
+        assert(bad.association==15 && !bad.start_ns);
+        region=old;
+    }
+    t_u64 accepted=0;
+    now=owner.open_ns-1;
+    assert(!orchard_aw_present(&adapter,remote,&owner,9,r,400,0,&accepted) && !accepted);
+    ++now;
+    assert(orchard_aw_present(&adapter,remote,&owner,9,r,400,0,&accepted) && accepted==now);
+    assert(!orchard_aw_present(&adapter,remote,&owner,10,r,400,accepted,NULL));
+    now=owner.close_ns-slot.worst_ns;
+    assert(orchard_aw_present(&adapter,remote,&owner,9,r,400,accepted,NULL));
+    ++now;
+    assert(!orchard_aw_present(&adapter,remote,&owner,9,r,400,accepted,NULL));
+    --now;
+    orchard_association_changed(&station);
+    assert(!orchard_aw_present(&adapter,remote,&owner,9,r,400,accepted,NULL));
+    adapter.region_channel[0]=(region_chan_t){0};
+    puts("Passed: local 400-byte AW schedule, 65536 masks and counters, regulatory changes and local/peer overlap.");
+}

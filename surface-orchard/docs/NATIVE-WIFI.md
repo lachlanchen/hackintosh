@@ -1120,6 +1120,37 @@ changed station associations and expired observations. Run the same
 `tools/check_peer_build.py` command as above. The tests use generated
 timing records only. This does not add an `awdl0` port to any boot.
 
+### Local Apple schedule
+
+On 24G720 the synchronization channel request occupies 400 bytes.
+The [older header](https://github.com/laobamac/itlwm/blob/83c423ec5e9791d4f0a5a42cc97e98133642230a/include/Airport/apple80211_ioctl.h#L1005-L1023)
+has the same total size but describes a different array. Independent
+checks of the installed peer manager and Broadcom reader agreed with
+the [Sequoia Intel implementation](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L544-L555):
+byte 5 is the count (1 to 32), entries start at 12 with stride 12,
+and the first channel number is at 16. The period in windows is count
+times (step + 1) times (duplicate count + 1). The [checker](../tools/check_peer_build.py)
+pins the two readers and six user-request envelopes to the recorded build.
+SYNC_PARAMS and SYNC_STATE require 24 bytes each, not 20 and 8. Do not
+cast either to the old declaration. A length check is not evidence for
+the fields or even the size of an internal protocol argument.
+
+[PeerTimeline.h](../radio/peer/PeerTimeline.h) tests only a generated
+16-entry, four-window, 20 MHz profile with no repetitions. It requires
+a separately bounded local window, a live owner revision, unchanged
+association and an active station channel on the current Marvell country
+plan. It intersects local and remote time on one continuous clock. Neither
+the remote counter nor the arrival of a configuration request establishes
+the local phase. It has no registration, channel switch or send operation.
+
+The [integrated test](../tests/peer_timeline.inc) checked every 16-bit
+mask and local counter, an unaligned input, every shorter length, flags,
+country change, channel restrictions, one-nanosecond deadline overrun,
+schedule retirement and reconnect. The firmware, peer, owner revision
+and local timing were simulated. No Apple sequence has been received by
+this driver. Obtaining reliable timing and coordinating a real synchronized
+peer remain prerequisites for a two-way AirDrop test.
+
 ### Same-LAN alternative
 
 An optional workaround uses [LocalSend](https://localsend.org/) on both
