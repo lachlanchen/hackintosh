@@ -114,7 +114,9 @@ static void finishScan() {
     finish(host.scanReadRequest);
 }
 
-static void completeScan(bool secure) {
+#include "native_wcl.inc"
+
+static void completeScan(bool secure, ScanWire::OrchardInfra *sta=nullptr) {
     uint8_t body[64]={0,0,0,0,0,0,0,0,100,0,1,0,0,sizeof(ssid),'S','B','2',3,1,36};
     unsigned n=20;
     if (secure) {
@@ -124,6 +126,7 @@ static void completeScan(bool secure) {
     }
     checkHost(scanReset(sizeof(BSSDescriptor_t),sizeof(mlan_scan_resp))==host.adapter);
     scanStore(0,36,-52,secure,bssid,body,n);
+    if (sta) sta->expect(-52,36,bssid,body,n);
     finishScan();
     orchard::wifi::Beacon saved{};
     unsigned count=0;
@@ -138,21 +141,21 @@ static void batches(unsigned formats) {
     using namespace orchard::wifi;
     reset();
     syncRead=(formats&4)!=0;
-    ScanWindow window{};
-    ChannelPlan plan{};
+    ScanWire::OrchardInfra sta;
+    auto &window=sta.window;
     const uint8_t channel[]={6,36,149,6};
     const unsigned arrivals[]={7,6,0,0}, retained[]={7,13,13,0};
-    unsigned posted=0;
+    unsigned posted=0,parsed=0;
     for (unsigned pass=0;pass<4;++pass) {
         const unsigned ch=channel[pass];
-        plan.channels[ch]=1;
+        sta.plan.channels[ch]=1;
+        sta.expected=sta.seen=0;
         uint8_t raw[0x1550]{};
         raw[0x40]=1; raw[0x54]=1; raw[0x5c]=uint8_t(ch); raw[0x60]=ch>14?0x10:8;
-        AirportWCL::ScanRequest filter{};
-        Sweep sweep{};
-        checkHost(AirportWCL::decodeScan(raw,sizeof(raw),filter) && sweep.select(plan,filter));
-        window.begin(filter,sweep,200+2500*pass);
-        checkHost(!Host::requestScan(&host,nullptr,0,&sweep));
+        ScanWire::now=200+2500*pass;
+        checkHost(sta.handle(ScanWire::OrchardInfra::Request::scan,raw)==kIOReturnSuccess);
+        checkHost(!window.valid && sta.source.armed && submitted==&host.scanRequest);
+        const auto &filter=sta.filter;
         auto req=reinterpret_cast<const mlan_ds_scan *>(submitted->pbuf);
         auto cfg=reinterpret_cast<const wlan_user_scan_cfg *>(req->param.user_scan.scan_cfg_buf);
         checkHost(cfg->chan_list[0].chan_number==ch && !cfg->chan_list[1].chan_number);
@@ -172,9 +175,17 @@ static void batches(unsigned formats) {
                 n+=sizeof(rsn);
             }
             scanStore(i,ch,-34-int(i),extended,id,body,n);
+            sta.expect(-34-int(i),ch,id,body,n);
             bzero(body,sizeof(body));
         }
+        sta.source.armed=false;
+        sta.tick(&sta,sta.timer);
+        checkHost(sta.source.armed && !sta.seen && sta.done==pass);
         finishScan();
+        sta.source.armed=false;
+        ScanWire::now+=1200;
+        sta.tick(&sta,sta.timer);
+        checkHost(!sta.source.armed && sta.seen==arrivals[pass] && sta.done==pass+1);
         unsigned long long status[4]{};
         checkHost(Host::getScanStatus(&host,status) && status[0]==2 && !status[1] && status[2]==2);
         checkHost(status[3]==retained[pass] && host.sitesValid && host.siteCount==retained[pass]);
@@ -197,8 +208,10 @@ static void batches(unsigned formats) {
         }
         checkHost(matched==arrivals[pass]);
         posted+=matched;
-        window.valid=true;
-        checkHost(window.joinable(200+2500*pass));
+        parsed+=retained[pass];
+        const uint32_t totals[]={1,pass+1,0,pass>2?2:pass,parsed,parsed,posted,posted,pass+1};
+        checkHost(!memcmp(sta.controller.counts,totals,sizeof(totals)));
+        checkHost(window.joinable(ScanWire::now));
     }
     checkHost(posted==13);
 }
@@ -238,9 +251,7 @@ static void pump() {
     Host::connectCallFired(&host,nullptr);
 }
 
-static void join(bool secure,unsigned failPhase=0,bool changed=false,unsigned cancelAt=0) {
-    checkHost(!Host::requestConnect(&host,ssid,sizeof(ssid),secure?pmk:nullptr,
-                                    secure?sizeof(pmk):0,bssid));
+static void advanceConnect(bool secure,unsigned failPhase,bool changed,unsigned cancelAt) {
     checkHost(host.scanData.sub_command==MLAN_OID_SCAN_SPECIFIC_SSID);
     if (cancelAt==1) {
         Host::cancelBeforeAssociation(&host);
@@ -325,6 +336,12 @@ static void join(bool secure,unsigned failPhase=0,bool changed=false,unsigned ca
     checkHost(false);
 }
 
+static void join(bool secure,unsigned failPhase=0,bool changed=false,unsigned cancelAt=0) {
+    checkHost(!Host::requestConnect(&host,ssid,sizeof(ssid),secure?pmk:nullptr,
+                                    secure?sizeof(pmk):0,bssid));
+    advanceConnect(secure,failPhase,changed,cancelAt);
+}
+
 static void connected(bool secure,bool eventFirst) {
     if (eventFirst) event(MLAN_EVENT_ID_DRV_CONNECTED);
     finish(host.connectRequest);
@@ -348,6 +365,59 @@ static void disconnect() {
     checkHost(Host::requestPower(&host,false)==1);
     finish(host.leaveRequest);
     checkHost(!host.leavePending);
+}
+
+// Select the network from the first batch after a disjoint empty one.
+// The second scan inside requestConnect must still confirm this exact BSS.
+static void menuJoin(bool secure,bool early,bool immediate) {
+    reset();
+    syncRead=immediate;
+    ScanWire::now=100;
+    ScanWire::OrchardInfra sta;
+    using Request=ScanWire::OrchardInfra::Request;
+    uint8_t raw[0x1550]{};
+    raw[0x40]=1; raw[0x54]=1; raw[0x5c]=36; raw[0x60]=16;
+    sta.plan.channels[36]=sta.plan.channels[149]=1;
+    checkHost(!sta.handle(Request::scan,raw));
+    completeScan(secure,&sta);
+    ScanWire::now+=1200;
+    sta.tick(&sta,sta.timer);
+    checkHost(sta.done==1 && sta.seen==1);
+    sta.expected=sta.seen=0;
+    raw[0x5c]=149;
+    checkHost(!sta.handle(Request::scan,raw));
+    finishScan();
+    ScanWire::now+=1200;
+    sta.tick(&sta,sta.timer);
+    checkHost(sta.done==2 && !sta.seen && sta.continuingScan && host.siteCount==1);
+    uint8_t selection[0x2cc]{};
+    selection[0x10]=1; selection[0x1c]=sizeof(ssid); selection[0x214]=1;
+    memcpy(selection+0x20,ssid,sizeof(ssid));
+    memcpy(selection+0x21c,bssid,6);
+    selection[0x228]=36; selection[0x229]=0xd0;
+    if (secure) {
+        selection[0x14]=8; selection[0x44]=sizeof(pmk); selection[0x48]=6;
+        memcpy(selection+0x50,pmk,sizeof(pmk));
+        selection[0xd4]=sizeof(rsn);
+        memcpy(selection+0xd6,rsn,sizeof(rsn));
+    }
+    ScanWire::now+=20000;
+    checkHost(!sta.handle(Request::join,selection) && !sta.window.valid && !sta.connected);
+    bzero(selection,sizeof(selection));
+    advanceConnect(secure,0,false,0);
+    connected(secure,early);
+    sta.tick(&sta,sta.timer);
+    checkHost(!sta.up && !sta.connected && submitted==&host.signalRequest);
+    host.signalData.param.signal.bcn_rssi_last=-47;
+    finish(host.signalRequest);
+    ScanWire::now+=50;
+    sta.tick(&sta,sta.timer);
+    checkHost(sta.up && sta.connected==5 && host.published && !sta.handle(Request::linked,nullptr));
+    orchard::wifi::Beacon current{};
+    checkHost(!sta.handle(Request::bss,&current) && current.meta.rssi==-47);
+    checkHost(!memcmp(current.meta.bssid,bssid,6) && current.meta.channel==36);
+    checkHost(!sta.handle(Request::shutdown,nullptr));
+    disconnect();
 }
 
 static void eventBeforeReturn(bool secure,bool same,bool drop,bool success) {
@@ -457,7 +527,9 @@ static void power() {
 
 int main() {
     for (unsigned n=0;n<8;++n) batches(n);
-    puts("MLAN scan: vendor parser and arena, immediate/deferred GET, eight 7/6/0 sweeps, 13 matched per sweep, then flush.");
+    puts("MLAN scan: decoder to station wire, immediate/deferred GET, 104 byte-checked results and 32 ordered completions.");
+    for (unsigned n=0;n<8;++n) menuJoin(n&1,n&2,n&4);
+    puts("Station wire: 8 simulated open/WPA2 selections after empty final batches through fresh signal and link events.");
     reset();
     for (unsigned mask=0;mask<16;++mask) {
         eventBeforeReturn(mask&1,mask&2,mask&4,mask&8);

@@ -270,9 +270,21 @@ not a recording of nearby devices. Eight sweeps combine legacy and
 extended layouts with immediate and deferred table reads. In each sweep
 the parser and join-selection checks retain 13 generated candidates
 through the empty final batch, then clear them on an overlapping scan.
-The normal GET is immediate in the pinned vendor code. Hardware transport,
-the Apple queue and airportd are not simulated by this test. Binding-7
-still needs a live menu and connection test.
+The normal GET is immediate in the pinned vendor code.
+
+The [station message test](../tests/native_wcl.inc) includes the production
+station control flow in the same process as those Marvell callbacks.
+It independently lays out the expected 64-byte Sequoia metadata at byte
+offsets and appends the original information elements. All 104 generated
+results matched, followed by one correctly ordered completion per batch
+(32 total, including empty batches). Eight more open and WPA2 simulations
+selected an earlier entry after an empty disjoint batch and 20 seconds
+of simulated user delay. They required a fresh directed check, matching
+association, authorization and a fresh signal before the link events.
+These are tests of the driver side of the [Sequoia handoff](https://github.com/laobamac/itlwm/blob/83c423ec5e9791d4f0a5a42cc97e98133642230a/AirportItlwm/WCL/WCL.cpp#L290-L345).
+The hardware transport and message sink are substitutes, not the Apple
+queue or airportd. The clean build kept the binding-7 digest above. A
+live menu and connection test is still required.
 
 ### Combined lab
 
