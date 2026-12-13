@@ -204,11 +204,27 @@ profiles, or a cached snapshot when connected or with saved profiles.
 build starts a new scan while connected or the join window is open. This
 is the Orchard menu, not Apple's Wi-Fi provider or AirDrop.
 
-The menu now requires one initialized, recognized Marvell Ethernet port.
+**Apple Wi-Fi trials (24G720).** On binding-6 and binding-7 Orchard uses
+a leaf symbol beside its name, leaving the Wi-Fi symbol to macOS. Open
+**Orchard > Wi-Fi Settings...** for Apple's network list and passwords.
+The status row checks the Marvell station and its matching data port.
+"Link active" is a link status, not an Internet test. "Station not ready"
+can be expected before an attended manual start. The menu never starts
+that radio. The settings shortcut does not populate Apple's cache or fix
+an empty list; see [scan checks](NATIVE-WIFI.md#apple-scan-handoff).
+
+**Forget an Orchard Network** removes the old Orchard password and its
+Auto-Join selection only. It does not remove a network saved in macOS.
+Use Apple's Wi-Fi settings to manage those networks. Orchard's Bluetooth
+controls remain available on both kinds of boot.
+
+For its own joins the menu requires one initialized, recognized Marvell Ethernet port.
 Join, password replacement and scan stay disabled on unknown, retired,
 native or unstarted trials. Saved credentials can still be forgotten.
-`build/OrchardWiFi --radio-status` prints the reason and returns 77 if not
-ready. Sleep clears pending joins, scans, form secrets and nearby names;
+`build/OrchardWiFi --radio-status` prints the reason and returns 77 if
+Orchard cannot own a join, including on an active native link. Use
+`./orchard wifi-link` to check that link. Sleep clears pending joins,
+scans, form secrets and nearby names;
 late client results cannot update Keychain on wake. Association also
 requires an active link on the port where the request started. The older
 helper reports phase and association, not a verified SSID or Internet access.

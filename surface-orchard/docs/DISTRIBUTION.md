@@ -128,6 +128,14 @@ Bluetooth, create a privileged helper or enable a driver. Local ad hoc
 signatures check integrity, not publisher identity. Use only reviewed
 source. For immediate activation or rollback, see [daily use](DAILY-USE.md#auto-join-after-login-or-wake).
 
+On the binding-6/7 native Wi-Fi trial, the menu delegates network
+selection to **Wi-Fi Settings...** instead of offering disabled Orchard
+scan and join commands. The update recognized the attached binding-6
+port as disconnected on 24G720. The six command-line checks and separate
+`--test-radio-menu` fixture passed. The per-user executable and backup
+were verified on disk with the agent and station unchanged. This does
+not confirm the presence of a usable Apple network list.
+
 `./orchard audio` reports the controller state, connected and disconnected
 AirPods-name counts, Bluetooth audio output count and whether the default
 output is Bluetooth. These are separate observations. No device names or

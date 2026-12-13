@@ -15,6 +15,7 @@ struct Link {
     var channel = 0
     var interface = ""
     var entry: UInt64 = 0
+    var native = false
     func port(_ driver: RadioBuild) -> Port? {
         driver.ready(self) ? Port(driver: driver, name: interface, entry: entry) : nil
     }
@@ -36,34 +37,51 @@ struct Link {
         let extra = IOIteratorNext(controllers)
         if extra != IO_OBJECT_NULL { IOObjectRelease(extra); return result }
         guard IOIteratorIsValid(controllers) != 0 else { return result }
+        func property(_ object: io_registry_entry_t, _ key: String) -> Any? {
+            IORegistryEntryCreateCFProperty(object, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        }
         func number(_ key: String) -> Int {
-            (IORegistryEntryCreateCFProperty(dev, key as CFString, kCFAllocatorDefault, 0)?
-                .takeRetainedValue() as? NSNumber)?.intValue ?? 0
+            (property(dev, key) as? NSNumber)?.intValue ?? 0
         }
         result.present = true
         guard (1...0xffff).contains(number("MarvellFirmwareBands")) else { return result }
-        result.active = number("IOLinkStatus") & 2 != 0
-        result.channel = number("MarvellAssociatedChannel")
+        let status = number("IOLinkStatus")
+        var stations = [String]()
+        var stationReady = false
         var iterator: io_iterator_t = 0
         if IORegistryEntryGetChildIterator(dev, kIOServicePlane, &iterator) == KERN_SUCCESS {
             defer { IOObjectRelease(iterator) }
             var count = 0
             while case let child = IOIteratorNext(iterator), child != 0 {
                 defer { IOObjectRelease(child) }
-                if IOObjectConformsTo(child, "IONetworkInterface") != 0 {
+                if IOObjectConformsTo(child, "OrchardInfra") != 0 {
+                    stations.append(property(child, "IOInterfaceName") as? String ?? "")
+                } else if IOObjectConformsTo(child, "IONetworkInterface") != 0 {
                     count += 1
-                    let kind = IORegistryEntryCreateCFProperty(child, "IOInterfaceType" as CFString,
-                        kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber
+                    let kind = property(child, "IOInterfaceType") as? NSNumber
                     guard IOObjectConformsTo(child, "IOEthernetInterface") != 0, kind?.intValue == 6,
                           IORegistryEntryGetRegistryEntryID(child, &result.entry) == KERN_SUCCESS else {
                         return Link(present: true)
                     }
-                    result.interface = IORegistryEntryCreateCFProperty(child, "BSD Name" as CFString,
-                        kCFAllocatorDefault, 0)?.takeRetainedValue() as? String ?? ""
+                    result.interface = property(child, "BSD Name") as? String ?? ""
+                    result.native = IOObjectConformsTo(child, "OrchardPort") != 0
+                    stationReady = property(child, "OrchardStationReady") as? Bool == true
                 }
             }
             if count != 1 || IOIteratorIsValid(iterator) == 0 { return Link(present: true) }
         }
+        // The data port is an IOEthernetInterface subclass even when Apple
+        // owns Wi-Fi. Never offer Orchard joins on that station.
+        if result.native || !stations.isEmpty || property(dev, "OrchardNativeController") != nil ||
+            property(dev, "OrchardNativePort") != nil {
+            guard result.native, stationReady, stations == [result.interface],
+                  property(dev, "OrchardNativeController") as? Bool == true,
+                  property(dev, "OrchardNativePort") as? Bool == true,
+                  property(dev, "OrchardNoticeError") == nil, property(dev, "OrchardStationStopped") == nil,
+                  status & 1 == 1 else { return Link(present: true) }
+        }
+        result.active = status & 2 != 0
+        result.channel = number("MarvellAssociatedChannel")
         return result
     }
 }
@@ -259,11 +277,18 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 radio = driver
                 rebuild()
                 let available = driver == .normal || driver == .scanList
+                let apple = driver == .nativeTrial
+                precondition((menu.items.first { $0.action == #selector(wifiSettings) }?.isEnabled == true) == apple)
                 for action in [#selector(joinSaved(_:)), #selector(showJoin), #selector(scan)] {
-                    precondition(menu.items.first { $0.action == action }?.isEnabled == available)
+                    let entry = menu.items.first { $0.action == action }
+                    precondition(apple ? entry == nil : entry?.isEnabled == available)
                 }
-                precondition(menu.items.first { $0.title == "Join with New Password..." }?.isEnabled == available)
-                precondition(menu.items.first { $0.title == "Forget a Network" }?.isEnabled == true)
+                let change = menu.items.first { $0.title == "Join with New Password..." }
+                precondition(apple ? change == nil : change?.isEnabled == available)
+                if apple { precondition(!menu.items.contains { $0.title == "Auto-Join" }) }
+                let forget = apple ? "Forget an Orchard Network" : "Forget a Network"
+                precondition(menu.items.first { $0.title == forget }?.isEnabled == true)
+                precondition(menu.items.contains { $0.action == #selector(bluetooth) && $0.isEnabled })
                 precondition(item.button?.image != nil && item.button?.toolTip == "Orchard: " + radio.title(linkState()))
             }
             radio = .scanList
@@ -356,7 +381,8 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     private func icon(_ link: Link) {
         let label = "Orchard: " + radio.title(link)
-        let symbol = !radio.ready(link) ? "wifi.exclamationmark" : (link.active ? "wifi" : "wifi.slash")
+        let symbol = radio == .nativeTrial ? "leaf" :
+            (!radio.ready(link) ? "wifi.exclamationmark" : (link.active ? "wifi" : "wifi.slash"))
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         image?.isTemplate = true; item.button?.image = image; item.button?.toolTip = label
     }
@@ -412,7 +438,12 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         row(radio.title(link))
         if !note.isEmpty { row(note) }
         menu.addItem(.separator())
-        for network in networks {
+        let apple = radio == .nativeTrial
+        if apple {
+            let settings = row("Wi-Fi Settings...", #selector(wifiSettings))
+            settings.image = NSImage(systemSymbolName: "wifi", accessibilityDescription: nil)
+        }
+        for network in networks where !apple {
             let available = network.protected || Network.canJoinOpen(network.name, rows: networks, saved: saved)
             let entry = row(network.name, #selector(choose(_:)), canJoin && available)
             entry.representedObject = network
@@ -420,7 +451,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             entry.toolTip = network.protected ? "Join with a WPA2-Personal password" :
                 (available ? "Join open network without a password" : "This name is also protected")
         }
-        let known = Network.savedNotListed(saved, nearby: networks)
+        let known = apple ? [] : Network.savedNotListed(saved, nearby: networks)
         if !known.isEmpty {
             row("Saved WPA2 Networks")
             for name in known {
@@ -430,9 +461,11 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 entry.toolTip = "Join with the password in your login Keychain"
             }
         }
-        row("Join Other Network...", #selector(showJoin), canJoin)
-        row(radio == .normal ? "Count Nearby Networks" : "Scan Nearby", #selector(scan), canJoin)
-        if !saved.isEmpty || autoJoin.enabled {
+        if !apple {
+            row("Join Other Network...", #selector(showJoin), canJoin)
+            row(radio == .normal ? "Count Nearby Networks" : "Scan Nearby", #selector(scan), canJoin)
+        }
+        if !apple && (!saved.isEmpty || autoJoin.enabled) {
             let parent = row("Auto-Join")
             parent.isEnabled = !joining
             let sub = NSMenu()
@@ -451,7 +484,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             parent.submenu = sub
         }
-        if !saved.isEmpty {
+        if !apple && !saved.isEmpty {
             let retry = row("Join with New Password...")
             retry.isEnabled = canJoin
             let edit = NSMenu()
@@ -460,7 +493,9 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 choice.target = self; choice.representedObject = name
             }
             retry.submenu = edit
-            let parent = row("Forget a Network")
+        }
+        if !saved.isEmpty {
+            let parent = row(apple ? "Forget an Orchard Network" : "Forget a Network")
             parent.isEnabled = !joining
             let sub = NSMenu()
             for name in saved {
@@ -543,6 +578,13 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !testing else { return }
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!)
     }
+    @objc func wifiSettings() {
+        guard !testing, radio == .nativeTrial else { return }
+        if !NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.wifi-settings-extension")!) {
+            note = "Wi-Fi Settings unavailable"
+            rebuild()
+        }
+    }
     @objc func choose(_ sender: NSMenuItem) {
         guard let network = sender.representedObject as? Network, let port = listPort else { return }
         autoJoin.cancel()
@@ -623,7 +665,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.saved = names
             if status == errSecSuccess {
                 self.autoJoin.forgot(name)
-                self.joined("Network forgotten")
+                self.joined(self.radio == .nativeTrial ? "Orchard password removed" : "Network forgotten")
             } else { self.joined("Could not remove password from Keychain") }
         }
     }
@@ -793,9 +835,23 @@ if CommandLine.arguments.contains("--test-refresh") {
     precondition(identify("24G720","8E44602C-C6F6-31AF-88F2-2002BCF086A5") == .nativeTrial)
     precondition(identify("24G720","3F988B3D-C6B9-3082-ACD2-02D81CF9A67C") == .nativeTrial)
     precondition(identify("24G720","4837A751-737A-377D-AC5D-90686BF07382") == .nativeTrial)
+    for uuid in ["9E810F10-D9C7-3BA9-AE54-2D0026A182F2", "E5F60EDA-7A02-34CA-BD4A-91EC5EB23D85"] {
+        precondition(identify("24G720", uuid) == .nativeTrial)
+        precondition(identify("24G999", uuid) == .unknown)
+    }
     precondition(identify("24G999","3F988B3D-C6B9-3082-ACD2-02D81CF9A67C") == .unknown)
     let idle = Link(present: true, interface: "en5", entry: 18)
     let online = Link(present: true, active: true, interface: "en5", entry: 18)
+    var native = idle
+    native.native = true
+    precondition(RadioBuild.nativeTrial.title(idle) == "Apple Wi-Fi: station not ready")
+    precondition(RadioBuild.nativeTrial.title(native) == "Apple Wi-Fi: not connected")
+    for build in [RadioBuild.normal, .scanList, .unknown, .retired, .nativeTrial] {
+        precondition(native.port(build) == nil)
+        precondition(build.onOpen(link: native, saved: false, busy: false) == .none)
+    }
+    native.active = true
+    precondition(RadioBuild.nativeTrial.title(native) == "Apple Wi-Fi: link active")
     let port = idle.port(.normal)!
     precondition(port == online.port(.normal) && port != idle.port(.scanList))
     precondition(port != Link(present: true, interface: "en5", entry: 19).port(.normal))

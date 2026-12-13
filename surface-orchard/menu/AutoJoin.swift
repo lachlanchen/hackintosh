@@ -14,6 +14,7 @@ enum RadioBuild {
         case "98a29d6c5de2341382a540ec6997b469": return .retired
         case "8e44602cc6f631af88f22002bcf086a5", "3f988b3dc6b93082acd202d81cf9a67c": return .nativeTrial
         case "4837a751737a377dac5d90686bf07382": return .nativeTrial
+        case "9e810f10d9c73ba9ae542d0026a182f2", "e5f60eda7a0234cabd4a91ec5eb23d85": return .nativeTrial
         default: return .unknown
         }
     }
@@ -30,13 +31,15 @@ enum RadioBuild {
     }
 
     func ready(_ link: Link) -> Bool {
-        (self == .normal || self == .scanList) && link.present && link.validPort
+        (self == .normal || self == .scanList) && !link.native && link.validPort
     }
 
     func title(_ link: Link) -> String {
         switch self {
         case .retired: return "Wi-Fi paused: retired driver after a kernel panic"
-        case .nativeTrial: return "Apple Wi-Fi trial: Orchard joins disabled"
+        case .nativeTrial:
+            guard link.native, link.validPort else { return "Apple Wi-Fi: station not ready" }
+            return link.active ? "Apple Wi-Fi: link active" : "Apple Wi-Fi: not connected"
         case .unknown: return link.present ? "Unsupported Marvell driver" : "Marvell driver unavailable"
         default: break
         }
