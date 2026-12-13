@@ -2,6 +2,11 @@
 #ifndef ORCHARD_PEER_PACKET_H
 #define ORCHARD_PEER_PACKET_H
 
+typedef struct {
+    t_u64 epoch[2];
+    t_u8 local[6], remote[6], channel;
+} orchard_peer_binding;
+
 /* Experimental MOAL-owned Ethernet packet. Keep the original owner outside
  * MLAN's mutable buffer. The transport may prepend its descriptor in place. */
 typedef struct {
@@ -11,6 +16,8 @@ typedef struct {
     t_u64 epoch[2];
     t_u8 *base;
     t_u32 offset, length, port;
+    orchard_peer_binding peer;
+    t_u16 sequence;
 } orchard_tx_packet;
 
 static inline t_bool orchard_tx_init(orchard_tx_packet *tx, t_void *owner, t_u32 port,

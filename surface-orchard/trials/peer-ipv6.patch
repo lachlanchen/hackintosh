@@ -1,0 +1,22 @@
+--- a/nxp-mwifiex/mlan/mlan_sta_rx.c
++++ b/nxp-mwifiex/mlan/mlan_sta_rx.c
+@@ -35 +35,2 @@
+-#include "mlan_main.h"
++#include "mlan_main.h"
++#include "PeerIPv6.h"
+@@ -474 +475,6 @@
+-	prx_pd = (RxPD *)(pmbuf->pbuf + pmbuf->data_offset);
++	if (pmbuf->bss_index == 1 && !orchard_peer_descriptor(pmadapter, pmbuf)) {
++		pmbuf->status_code = MLAN_ERROR_PKT_INVALID;
++		ret = MLAN_STATUS_FAILURE;
++		goto done;
++	}
++	prx_pd = (RxPD *)(pmbuf->pbuf + pmbuf->data_offset);
+@@ -694 +700,6 @@
+-	prx_pd = (RxPD *)(pmbuf->pbuf + pmbuf->data_offset);
++	if (pmbuf->bss_index == 1 && !orchard_peer_descriptor(pmadapter, pmbuf)) {
++		pmbuf->status_code = MLAN_ERROR_PKT_INVALID;
++		pmadapter->ops.data_complete(pmadapter, pmbuf, MLAN_STATUS_FAILURE);
++		return MLAN_STATUS_FAILURE;
++	}
++	prx_pd = (RxPD *)(pmbuf->pbuf + pmbuf->data_offset);

@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+#include "PeerLifetime.h"
+#include "PeerPacket.h"
+
+/* Experimental PCIe data path. The owner binds one synchronized
+ * neighbor and its epochs; receiving a data packet cannot create a binding.
+ * No scan, pairing, timing or authorization decisions belong in this parser. */
+static inline int orchard_neighbor(const mlan_adapter *a, const orchard_peer_binding *link)
+{
+    static const t_u8 zero[6] = {0};
+    return a && link && orchard_port(a, a->priv[1], 1) &&
+           orchard_data_current(a, a->priv[1], link->epoch) &&
+           (link->channel == 6 || link->channel == 44 || link->channel == 149) &&
+           !__builtin_memcmp(link->local, a->priv[1]->curr_addr, 6) &&
+           __builtin_memcmp(link->remote, zero, 6) && !(link->remote[0] & 1) &&
+           __builtin_memcmp(link->remote, link->local, 6) &&
+           __builtin_memcmp(link->remote, a->priv[0]->curr_addr, 6);
+}
+
+typedef struct {
+    t_u8 ethernet[14];
+    const t_u8 *ipv6; /* borrowed until MLAN receive completion */
+    t_u16 bytes;
+    t_u16 sequence;
+} orchard_peer_ipv6;
+
+/* The RxPD has a 9-bit channel, pkt_rxinfo only 8. Check it before
+ * conversion, without accepting another band, monitor traffic or A-MSDUs.
+ * PCIe buffers arrive zero-initialized; MLAN_BUF_TYPE_DATA is a TX tag. */
+static inline int orchard_peer_descriptor(const mlan_adapter *a, const mlan_buffer *p)
+{
+    if (!a || !p || !p->pbuf || p->buf_type || p->bss_index != 1 ||
+        !orchard_data_current(a, a->priv[1], p->orchard_rx) ||
+        a->priv[1]->bss_index != 1 || !a->priv[1]->rx_pkt_info ||
+        a->enable_net_mon || p->pparent || p->flags ||
+        p->data_len < Rx_PD_SIZEOF(a) || a->rx_buf_size < PCIE_INTF_HEADER_LEN ||
+        p->data_len > a->rx_buf_size - PCIE_INTF_HEADER_LEN)
+        return 0;
+    /* The PCIe ring uses MOAL_ALLOC_MLAN_BUFFER with a fixed headroom
+     * followed by at most DMA_ALIGNMENT-1 bytes of padding. */
+    const unsigned start = MLAN_RX_HEADER_LEN + PCIE_INTF_HEADER_LEN;
+    if (p->data_offset < start || p->data_offset - start >= DMA_ALIGNMENT ||
+        ((t_ptr)p->pbuf + p->data_offset - PCIE_INTF_HEADER_LEN) % DMA_ALIGNMENT)
+        return 0;
+    const RxPD *rx = (const RxPD *)(p->pbuf + p->data_offset);
+    const unsigned channel = (rx->rx_info & RXPD_CHAN_MASK) >> 5;
+    return rx->bss_type == MLAN_BSS_TYPE_WIFIDIRECT && !rx->bss_num &&
+           !rx->rx_pkt_type && !(rx->flags & ~RXPD_FLAG_UCAST_PKT) &&
+           rx->rx_pkt_offset >= Rx_PD_SIZEOF(a) && rx->rx_pkt_length >= 70 &&
+           rx->rx_pkt_length <= 1514 && rx->rx_pkt_offset + rx->rx_pkt_length == (int)p->data_len &&
+           (channel == 6 || channel == 44 || channel == 149) &&
+           (rx->rx_info & 0xf) == (channel == 6 ? BAND_2GHZ : BAND_5GHZ);
+}
+
+static inline int orchard_link_local(const t_u8 *ip)
+{
+    static const t_u8 prefix[8] = {0xfe, 0x80};
+    static const t_u8 zero[8] = {0};
+    return !__builtin_memcmp(ip, prefix, 8) && __builtin_memcmp(ip + 8, zero, 8);
+}
+
+static const t_u8 orchard_peer_snap[10] = {0xaa, 0xaa, 3, 0, 0x17, 0xf2, 8, 0, 3, 4};
+
+static inline int orchard_peer_datagram(const t_u8 *mac, const t_u8 *ip, unsigned bytes,
+                                         const t_u8 *src, const t_u8 *dst)
+{
+    if (bytes < 40 || bytes > 1484 || __builtin_memcmp(mac + 6, src, 6) ||
+        ip[0] >> 4 != 6 || ((ip[4] << 8) | ip[5]) != (int)bytes - 40 ||
+        !orchard_link_local(ip + 8))
+        return 0;
+    if (ip[24] == 0xff)
+        return ip[25] == 2 && mac[0] == 0x33 && mac[1] == 0x33 &&
+               !__builtin_memcmp(mac + 2, ip + 36, 4);
+    return orchard_link_local(ip + 24) && !__builtin_memcmp(mac, dst, 6);
+}
+
+static inline int orchard_peer_frame(const t_u8 *frame, unsigned len, const t_u8 *src, const t_u8 *dst)
+{
+    return len >= 70 && len <= 1514 && ((frame[12] << 8) | frame[13]) == (int)len - 14 &&
+           !__builtin_memcmp(frame + 14, orchard_peer_snap, sizeof(orchard_peer_snap)) &&
+           !frame[26] && !frame[27] && frame[28] == 0x86 && frame[29] == 0xdd &&
+           orchard_peer_datagram(frame, frame + 30, len - 30, src, dst);
+}
+
+/* MLAN leaves Apple's 802.3/SNAP OUI in place. Capacity is the actual
+ * host allocation, not the length reported by RX. */
+static inline int orchard_peer_receive(const mlan_adapter *a, const mlan_buffer *p,
+                                        t_u32 capacity, const orchard_peer_binding *link,
+                                        orchard_peer_ipv6 *out)
+{
+    if (!p || !out || p->bss_index != 1 || !p->pbuf || p->buf_type || p->pparent ||
+        p->flags || p->data_offset > capacity || p->data_len > capacity - p->data_offset ||
+        !orchard_neighbor(a, link) || !orchard_current(a, a->priv[1], p->orchard_rx) ||
+        !a->priv[1]->rx_pkt_info || p->u.rx_info.channel != link->channel)
+        return 0;
+    const t_u8 *frame = p->pbuf + p->data_offset;
+    if (!orchard_peer_frame(frame, p->data_len, link->remote, link->local))
+        return 0;
+
+    __builtin_memcpy(out->ethernet, frame, 12);
+    out->ethernet[12] = 0x86;
+    out->ethernet[13] = 0xdd;
+    out->sequence = (t_u16)(frame[24] | (frame[25] << 8));
+    out->ipv6 = frame + 30;
+    out->bytes = (t_u16)(p->data_len - 30);
+    return 1;
+}
+
+/* Build a peer MSDU in separate MOAL storage, never in a station packet.
+ * The serialized owner supplies the sequence and verified neighbor. */
+static inline int orchard_peer_encode(orchard_tx_packet *tx, const mlan_adapter *a,
+                                       t_u8 *base, unsigned capacity, const orchard_peer_binding *link,
+                                       t_u16 sequence, const t_u8 *eth, unsigned bytes)
+{
+    const t_ptr dst = (t_ptr)base, src = (t_ptr)eth;
+    if (!eth || !base || bytes < 54 || bytes > 1498 ||
+        (src >= dst ? src - dst < capacity : dst - src < bytes) ||
+        eth[12] != 0x86 || eth[13] != 0xdd ||
+        !orchard_neighbor(a, link) ||
+        !orchard_peer_datagram(eth, eth + 14, bytes - 14, link->local, link->remote) ||
+        !orchard_tx_init(tx, a->pmoal_handle, 1, base, capacity, bytes + 16))
+        return 0;
+    tx->peer = *link;
+    tx->sequence = sequence;
+    t_u8 *frame = base + tx->offset;
+    __builtin_memcpy(frame, eth, 12);
+    frame[12] = (t_u8)((bytes + 2) >> 8);
+    frame[13] = (t_u8)(bytes + 2);
+    __builtin_memcpy(frame + 14, orchard_peer_snap, sizeof(orchard_peer_snap));
+    frame[24] = (t_u8)sequence;
+    frame[25] = (t_u8)(sequence >> 8);
+    frame[26] = frame[27] = 0;
+    frame[28] = 0x86;
+    frame[29] = 0xdd;
+    __builtin_memcpy(frame + 30, eth + 14, bytes - 14);
+    return 1;
+}

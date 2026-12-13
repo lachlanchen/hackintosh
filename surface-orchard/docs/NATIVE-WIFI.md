@@ -431,7 +431,7 @@ peer data path remain unqualified.
 
 On this Intel Mac start with the native build's printed source directory
 as `NATIVE_SOURCE`. Use the binding-4 host; the checker rejects older
-sources. It pins the ten patched inputs and eight additional command,
+sources. It pins the eleven patched inputs and eight additional command,
 PCIe and layout dependencies. It patches only copies
 in a temporary folder and does not sign or produce a kext.
 
@@ -470,10 +470,9 @@ station frames. Only the fixture creates the second binding.
 The [transmit fixture](../tests/peer_tx.c) links the real MLAN send,
 priority queue, descriptor builder, PCIe enqueue and completion routines
 with a test queue in place of WMM scheduling and callbacks in place of
-hardware. The peer input is synthetic Ethernet data tagged with the
-IPv6 EtherType, not an Apple peer protocol implementation. ASan and
-UBSan passed 3,002 descriptor lengths across two ports, reverse-order
-host completions, 131,070 wrong type/number combinations, 22 stale or
+hardware. The peer input now gets an Apple data envelope as described
+below. ASan and UBSan passed 3,002 descriptors across two ports, reverse-order
+host completions, 131,070 wrong type/number combinations, 25 stale or
 changed packets, six station priority outcomes, and 4,096 simulated
 PCIe transfers across 128 ring wraps. There is no DMA or real traffic.
 The test does not qualify firmware concurrency, aggregation, AP continuity,
@@ -568,6 +567,35 @@ gave identical ASan/UBSan results: 288 SET/remove pairs with cancellation
 and both orders, 13 failed or modified completions, and a silent arrival
 timeout. The same header also passed the native kernel syntax check.
 No new entry points were added to the running or staged station driver.
+
+### Apple peer IPv6 frames
+
+The [peer codec](../radio/peer/PeerIPv6.h) handles one unaggregated
+802.3 MSDU with the [Apple SNAP and data header](https://tuprints.ulb.tu-darmstadt.de/server/api/core/bitstreams/ff8e8047-5d3c-4ae2-9f67-1781b467e723/content#page=7).
+The outer length and EtherType are big-endian. The
+[data sequence](https://lists.openwall.net/linux-kernel/2026/11/04/2239)
+is little-endian. Keeping the existing packet limit leaves 1,484 bytes for
+IPv6, not a measured MTU. Only link-local unicast or link-local multicast
+with the matching Ethernet mapping is eligible. This is framing, not a
+protocol stack, replay filter or source authentication. A synchronized
+neighbor, verified radio window and network stack must come from elsewhere.
+
+The [test-only patch](../trials/peer-ipv6.patch) limits the second port to
+the PCIe ring layout. In the [receive fixture](../tests/peer_ipv6.c),
+the actual MLAN receive routine preserved Apple's OUI, but converted the
+9-bit RxPD channel 262 into the 8-bit value 6. The patched routine checks
+the full channel and band before conversion. It rejects extra headers,
+monitor and aggregate traffic. The caller must copy the borrowed IPv6
+bytes before returning the receive buffer. No discovery, channel change,
+user traffic, AWDL interface or AirDrop transfer is enabled by the checker.
+
+The ASan/UBSan run covered 76,063 buffer completions including 1,850
+rejections, all 65,536 sequences and 8,670 unicast/multicast length cases
+across channels 6, 44 and 149. On TX the fixture built its own expected
+wire image separately. All 3,556 handoffs, including 1,778 multicast,
+matched byte-for-byte after descriptor construction or at the simulated
+PCIe mapping. Neither direction proves that the 8897 firmware accepts
+these frames or preserves their headers over the air.
 
 ### Same-LAN alternative
 

@@ -16,6 +16,20 @@ static orchard_tx_packet frames[2];
 static t_u8 storage[2][MLAN_MIN_DATA_HEADER_LEN+1536] __attribute__((aligned(DMA_ALIGNMENT)));
 static pmlan_buffer queue[2], pending[2];
 static unsigned handed, completed[2], succeeded[2];
+static t_u16 serial;
+static t_u8 expected[1514];
+static unsigned wireChecks, groupChecks;
+
+static void verify_wire(const t_u8 *head, unsigned length)
+{
+    const TxPD *pd=(const TxPD *)(head+PCIE_INTF_HEADER_LEN);
+    assert(pd->tx_pkt_length>=70 && pd->tx_pkt_length<=sizeof(expected));
+    assert(PCIE_INTF_HEADER_LEN+pd->tx_pkt_offset+pd->tx_pkt_length==length);
+    const t_u8 *wire=(const t_u8 *)pd+pd->tx_pkt_offset;
+    assert(!__builtin_memcmp(wire,expected,pd->tx_pkt_length));
+    ++wireChecks;
+    groupChecks+=wire[0]==0x33;
+}
 static mlan_status transport = MLAN_STATUS_PENDING;
 
 // TDLS, rate overrides and power-save commands are outside this fixture.
@@ -88,6 +102,10 @@ static mlan_status handoff(pmlan_private priv, t_u8 type, pmlan_buffer p, mlan_t
     assert(pd->bss_num==0 && pd->bss_type==(i ? 2 : 0));
     assert(pd->tx_pkt_length==tx->length);
     assert((const t_u8 *)pd+pd->tx_pkt_offset==storage[i]+MLAN_MIN_DATA_HEADER_LEN);
+    if (i) {
+        assert(orchard_peer_ready(&a,tx));
+        verify_wire(head,p->data_len);
+    }
     if (transport==MLAN_STATUS_PENDING) pending[i]=p;
     ++handed;
     return transport;
@@ -98,6 +116,44 @@ static pmlan_buffer prepare(unsigned port, unsigned length)
     orchard_tx_packet *tx=&frames[port];
     assert(!tx->owner && !pending[port] && !queue[port]);
     __builtin_memset(tx,0,sizeof(*tx));
+    if (port) {
+        /* Reserve 16 extra bytes in the 802.3 length budget for peer framing. */
+        const unsigned bytes=length<70 ? 54 : length-16;
+        t_u8 eth[1498]={0};
+        orchard_peer_binding link={.remote={2,3,4,5,6,7},.channel=44};
+        orchard_stamp(&a,link.epoch);
+        __builtin_memcpy(link.local,ports[port].curr_addr,6);
+        __builtin_memcpy(eth,link.remote,6);
+        __builtin_memcpy(eth+6,link.local,6);
+        eth[12]=0x86; eth[13]=0xdd;
+        eth[14]=0x60; eth[18]=(bytes-54)>>8; eth[19]=(t_u8)(bytes-54);
+        eth[20]=59; eth[21]=255;
+        eth[22]=eth[38]=0xfe; eth[23]=eth[39]=0x80;
+        eth[37]=3; eth[53]=2;
+        if (serial&1) {
+            static const t_u8 group[6]={0x33,0x33,0,0,0,0xfb};
+            __builtin_memcpy(eth,group,6);
+            eth[38]=0xff; eth[39]=2; eth[53]=0xfb;
+        }
+        for (unsigned i=54;i<bytes;++i) eth[i]=(t_u8)(i+serial);
+        /* Independent expected wire bytes, including mixed endianness. */
+        const t_u8 envelope[18]={
+            (bytes+2)/256, (bytes+2)%256, 170,170,3,0,23,242,8,0,
+            3,4,serial%256,serial/256,0,0,134,221
+        };
+        __builtin_memcpy(expected,eth,12);
+        __builtin_memcpy(expected+12,envelope,sizeof(envelope));
+        __builtin_memcpy(expected+30,eth+14,bytes-14);
+        const unsigned limit=MLAN_MIN_DATA_HEADER_LEN+bytes+16;
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit-1,&link,serial,eth,bytes));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,serial,eth,53));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,serial,eth,1499));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,serial,storage[port]+16,bytes));
+        assert(!tx->owner);
+        assert(orchard_peer_encode(tx,&a,storage[port],limit,&link,serial++,eth,bytes));
+        assert(tx->length==bytes+16 && !__builtin_memcmp(tx->base+tx->offset+30,eth+14,bytes-14));
+        return &tx->packet;
+    }
     assert(orchard_tx_init(tx,ports,port,storage[port],sizeof(storage[port]),length));
     t_u8 *frame=tx->base+tx->offset;
     __builtin_memset(frame,0,length);
@@ -201,6 +257,12 @@ static void before_queue(unsigned i)
     if (i) {
         DENY(a.priv[0],NULL);
         DENY(frame[12],0x08);
+        DENY(frame[19],0);
+        DENY(frame[29],0);
+        DENY(frame[24],frame[24]^1);
+        DENY(frames[i].peer.epoch[1],0);
+        DENY(frames[i].peer.remote[0],1);
+        DENY(frames[i].peer.channel,0);
         DENY(ports[0].curr_addr[0],1);
         DENY(ports[0].curr_addr[5],2);
         ports[0].curr_addr[0]=0;
@@ -223,7 +285,7 @@ static void before_queue(unsigned i)
 }
 
 enum fault { WrongOwner, ChangedAddress, Replaced, Moved, WrongRole, WrongLength, Rebound,
-             WrongDestination, WrongType, WrongSize, WrongOffset, Faults };
+             WrongDestination, WrongType, WrongSize, WrongOffset, PeerMagic, PeerSequence, PeerRemote, Faults };
 static enum fault inject;
 
 static t_void *modify(t_void *priv, pmlan_buffer p)
@@ -237,6 +299,9 @@ static t_void *modify(t_void *priv, pmlan_buffer p)
     case WrongType: pd->bss_type ^= 2; break;
     case WrongSize: ++pd->tx_pkt_length; break;
     case WrongOffset: ++pd->tx_pkt_offset; break;
+    case PeerMagic: storage[1][MLAN_MIN_DATA_HEADER_LEN+22]^=1; break;
+    case PeerSequence: storage[1][MLAN_MIN_DATA_HEADER_LEN+24]^=1; break;
+    case PeerRemote: storage[1][MLAN_MIN_DATA_HEADER_LEN+1]^=1; break;
     default: assert(0);
     }
     return head;
@@ -245,6 +310,7 @@ static t_void *modify(t_void *priv, pmlan_buffer p)
 static void after_queue(unsigned i)
 {
     for (inject=WrongOwner;inject<Faults;++inject) {
+        if (!i && inject>=PeerMagic) break;
         unsigned prior=completed[i], passed=succeeded[i], sent=handed;
         pmlan_buffer p=prepare(i,128);
         assert(mlan_send_packet(&a,p)==MLAN_STATUS_PENDING);
@@ -298,6 +364,7 @@ static mlan_status map(t_void *handle, t_u8 *base, t_u64 *token, t_u32 length, t
     assert(base==storage[i]+frames[i].packet.data_offset && !mapped[i]);
     assert(read16(base)==length && read16(base+2)==MLAN_TYPE_DATA);
     assert(length==frames[i].packet.data_len);
+    if (i) verify_wire(base,length);
     *token=41+i;
     mapped[i]=MTRUE;
     return MLAN_STATUS_SUCCESS;
@@ -454,11 +521,14 @@ int main(void)
         before_queue(i);
         after_queue(i);
     }
-    puts("Passed: 131070 wrong BSS identities and 22 stale or changed TX packets before handoff.");
+    puts("Passed: 131070 wrong BSS identities and 25 stale or changed TX packets before handoff.");
     recycle_queued();
     puts("Passed: 2048 same-pointer interface resets, peer invalidation and station queue continuity.");
     station_priority();
     puts("Passed: six station priority-queue outcomes with an independent peer packet.");
     exercise_ring();
     puts("Passed: 4096 simulated PCIe transfers, 128 wraps, partial and coalesced completions.");
+    assert(wireChecks>=3549 && groupChecks>=1700);
+    printf("Passed: %u byte-exact peer frames (%u multicast) after descriptor creation or simulated PCIe mapping.\n",
+           wireChecks,groupChecks);
 }

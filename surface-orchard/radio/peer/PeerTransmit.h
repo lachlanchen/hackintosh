@@ -3,6 +3,18 @@
 #define ORCHARD_PEER_TRANSMIT_H
 #include "PeerPacket.h"
 #include "PeerLifetime.h"
+#include "PeerIPv6.h"
+
+static inline int orchard_peer_ready(const mlan_adapter *a, const orchard_tx_packet *tx)
+{
+    if (!tx->port)
+        return 1;
+    const t_u8 *frame = tx->base + tx->offset;
+    return tx->port == 1 && tx->offset == MLAN_MIN_DATA_HEADER_LEN &&
+           orchard_neighbor(a, &tx->peer) &&
+           orchard_peer_frame(frame, tx->length, tx->peer.local, tx->peer.remote) &&
+           (frame[24] | (frame[25] << 8)) == tx->sequence;
+}
 
 /* Only the two fixture bindings are qualified. No peer submission path
  * exists in the driver. Wi-Fi Direct here identifies a firmware BSS, not AWDL. */
@@ -22,7 +34,7 @@ static inline t_bool orchard_tx_route(pmlan_adapter a, pmlan_buffer p, pmlan_pri
         return MFALSE;
     const t_u8 *frame = tx->base + tx->offset;
     t_u8 nonzero = 0;
-    if (tx->port && (frame[12] != 0x86 || frame[13] != 0xdd))
+    if (!orchard_peer_ready(a, tx))
         return MFALSE;
     for (unsigned i = 0; i < MLAN_MAC_ADDR_LENGTH; ++i) {
         if (priv->curr_addr[i] != frame[MLAN_MAC_ADDR_LENGTH+i])
@@ -50,11 +62,13 @@ static inline t_bool orchard_tx_descriptor(pmlan_private priv, pmlan_buffer p, c
     orchard_tx_packet *tx = orchard_tx_owned(priv->adapter->pmoal_handle, p);
     if (!tx || tx->binding != priv || tx->port != p->bss_index ||
         !orchard_data_current(priv->adapter, priv, tx->epoch) ||
+        tx->offset != MLAN_MIN_DATA_HEADER_LEN || tx->length < 14 || tx->length > 1514 ||
         priv->bss_index != tx->port || p->pbuf != tx->base ||
         p->data_offset > tx->offset || tx->offset - p->data_offset <
             PCIE_INTF_HEADER_LEN + Tx_PD_SIZEOF(priv->adapter) ||
         p->data_len != tx->offset - p->data_offset + tx->length ||
-        head != tx->base + p->data_offset || (t_ptr)head % DMA_ALIGNMENT)
+        head != tx->base + p->data_offset || (t_ptr)head % DMA_ALIGNMENT ||
+        !orchard_peer_ready(priv->adapter, tx))
         return MFALSE;
     const TxPD *pd = (const TxPD *)(head + PCIE_INTF_HEADER_LEN);
     return pd->bss_type == priv->bss_type && pd->bss_num == priv->bss_num &&
