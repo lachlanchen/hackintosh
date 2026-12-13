@@ -33,6 +33,7 @@ def main(argv=None):
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
     video.add_argument("kingston", type=Path)
     video.add_argument("installed_ubuntu", type=Path)
+    commands.add_parser("review-normal-video", help="rehearse the dual-camera change in a private temporary copy only")
     for action, description in (
         ("verify-camera", "verify a notarized camera ZIP without checking local drivers"),
         ("install-camera", "install or update the camera app; use --check to test readiness only"),
@@ -44,6 +45,10 @@ def main(argv=None):
             cmd.add_argument("--check", action="store_true",
                              help="check the archive, idle driver and installation prerequisites without installing")
     args = p.parse_args(argv)
+    if args.action == "review-normal-video":
+        from review_normal_video import review
+        review()
+        return 0
     if args.action == "verify-station":
         from stage_station import verify_build
         verify_build(args.bundle.absolute())

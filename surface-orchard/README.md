@@ -41,6 +41,8 @@ and `./orchard airdrop`. See [checking the independent video fallback](docs/DIST
 The [combined camera and Wi-Fi names profile](docs/DAILY-USE.md#dual-video-with-network-names)
 is a private, offline candidate only.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
+On the original private checkout, [`./orchard review-normal-video`](docs/DISTRIBUTION.md#normal-video-rehearsal)
+tests a full-width front and rear camera upgrade and rollback **on copies only**.
 
 ## Surface Book 2 camera fix
 

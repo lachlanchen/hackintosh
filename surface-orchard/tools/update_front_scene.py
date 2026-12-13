@@ -45,7 +45,7 @@ def checked_state(usb, base):
     raise ValueError("Unknown USB scene profile; refusing replacement")
 
 
-def replace(trial, source, before, after, media):
+def swap_executable(trial, source, before, after, media):
     # Keep the temporary copy outside the boot profile but on the same volume.
     target = trial/KEY
     media()
@@ -59,9 +59,13 @@ def replace(trial, source, before, after, media):
         if digest(scratch) != after or digest(target) != before:
             raise ValueError("Executable changed during staging")
         os.replace(scratch, target)
+
+
+def replace(trial, source, before, after, media):
+    swap_executable(trial, source, before, after, media)
     subprocess.run(["/bin/sync"], check=True)
     media()
-    if digest(target) != after:
+    if digest(trial/KEY) != after:
         raise ValueError("USB readback mismatch")
 
 

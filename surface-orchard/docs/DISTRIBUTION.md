@@ -167,6 +167,38 @@ runtime test. Kingston GRUB defaults to Ubuntu after 30 seconds, **before**
 OpenCore's five-second picker. Do not assume an unattended reboot will
 reach macOS. The public package does not include private profiles or firmware.
 
+## Normal video rehearsal
+
+On the original private checkout only, as the desktop user, run:
+
+```sh
+./orchard review-normal-video
+```
+
+This **does not inspect or change the internal ESP**. It recreates the
+recorded normal camera profile under a disposable private directory. A
+second copy of the USB boot configuration is not suitable for this job:
+its launcher is disabled and it cannot change the boot default. The
+rehearsal instead preserves the internal launcher, five-second picker,
+radio, Intel display and GPU-off settings. The existing standard-field
+job only targets the older front-only driver. The dual driver defaults to
+the full front field without that job.
+
+On the local 24G720 archives the only difference between the two 385-file
+trees was the signed camera executable. The two loaders and recovery
+configuration passed the same recognition check used by the Linux undo
+tool. The rehearsal verified the camera-disabled configuration with the
+dual executable still present, then restored the exact front-only tree.
+The three recorded OpenCore 1.0.6 validator findings did not change.
+No USB, EFI mount, reboot, firmware transfer or administrator access
+is required. There is no install option.
+
+Success is **not boot approval**. The normal profile still has the
+front-only standard field. Before promotion, verify an attended
+`video.cfg` boot with both physical previews, Wi-Fi traffic and Bluetooth
+audio, then recheck the actual ESP and independent rollback media.
+Do not replace the boot configuration or use the retired radio trial.
+
 ## Maintainers
 
 Use the [authorized release workflow](CAMERA.md#installed-notarized-viewer-and-scene-trial-2026-12-03).
