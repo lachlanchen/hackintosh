@@ -325,8 +325,8 @@ choice. This is not permission to choose a different access point.
 
 With `ORCHARD_NATIVE_BINARY` set to the kext **executable**, the
 [negative tests](../tests/test_native_layout.py) also change in-memory
-readbacks of the table, sizes, beacon consumer and join producer. Each of
-the eleven event substitutions and twelve other mutations was rejected. A clean
+readbacks of the table, sizes, beacon consumer, scan and join producers. Each of
+the eleven event substitutions and eighteen other mutations was rejected. A clean
 native build matched the binding-7 hash above. No system files are
 patched. On the reviewed WCL queue path a post copies its payload, but
 neither its return value nor these checks imply cache admission. Observe
@@ -365,6 +365,43 @@ without retaining a name in the next command. The host and controller
 compiled as unlinked objects. No over-the-air tests. A directed request
 can disclose its name and an active request can originate from the OS;
 review the actual system request sequence before any deployment.
+
+#### Additional names in a WCL request
+
+**Offline only, separate from both the USB and the directed search
+experiment.** On 24G720 the 5,456-byte driver request has a count at
+4,888, ten 56-byte slots starting at 4,892 and a short identifier at
+5,452. Each name length is four bytes into its slot, followed by up to
+32 name bytes. The channel list ends before this block. The pinned
+[single-name decoder](https://github.com/laobamac/itlwm/blob/83c423ec5e9791d4f0a5a42cc97e98133642230a/AirportItlwm/WCL/WCL.hpp#L444-L474)
+does not check this tail. The [layout verifier](../tools/native_layout.py)
+checks the local producer, count validation, short identifier, reference
+reader and channel configuration against the reviewed OS. Length and
+identity checks do not show which requests this Mac actually uses.
+
+```sh
+python3 tools/check_native_search.py "$NATIVE_SOURCE" --targets
+```
+
+The [candidate](../trials/native-targets.patch) copies only bounded
+[binary names](../trials/NativeTargets.hpp) into the scan window.
+It compares the list before extending the window, filters posts and
+rechecks the selected BSS before association. The original primary name,
+BSSID, channel, security and fresh confirmation checks still apply. All
+empty entries mean no extra name constraint. Mixed wildcard and named
+requests, inconsistent primary names, short identifiers and unsupported
+slot fields are refused. This profile does not discover hidden networks
+or put the extra names into firmware commands.
+
+In the [host comparison](../tests/native_targets.cpp), binding-7 admitted
+all 132 generated selections, 20 outside the specified list. The candidate
+passed 112 and stopped those 20 at both result and association boundaries.
+All ten positions and both immediate and deferred reads were exercised.
+The command builder observed no additional network names. The test
+also rejected 5,457 wrong buffer sizes, 528 byte substitutions, 240 invalid
+slot fields and eight malformed or unsupported station requests. This
+does **not** explain a general scan with zero cached networks. Do not
+promote the candidate without checking the actual request shapes.
 
 #### Confirming a selection
 

@@ -1,0 +1,60 @@
+--- a/orchard/NativeScan.hpp
++++ b/orchard/NativeScan.hpp
+@@ -1,3 +1,4 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+-#pragma once
++#pragma once
++#include "NativeTargets.hpp"
+ #include <WCL/WCL.hpp>
+@@ -93,5 +94,6 @@
+ // A new pass, changed target or overlapping channel always starts empty.
+ struct ScanWindow {
+-    AirportWCL::ScanRequest visible{};
++    AirportWCL::ScanRequest visible{};
++    ScanTargets targets{};
+     uint64_t firstMS=0;
+     bool valid=false;
+@@ -109,4 +111,5 @@
+-    void begin(const AirportWCL::ScanRequest &r,Sweep &s,uint64_t now) {
+-        s.preserve=extends(r,s,now);
++    void begin(const AirportWCL::ScanRequest &r,Sweep &s,uint64_t now,const ScanTargets &next={}) {
++        s.preserve=targets.same(next) && extends(r,s,now);
++        targets=next;
+         if (!s.preserve) {
+             firstMS=now;
+--- a/orchard/NativeFlow.inc
++++ b/orchard/NativeFlow.inc
+@@ -122,5 +122,10 @@
+     orchard::wifi::Sweep sweep{};
+     if (!AirportWCL::decodeScan(data,0x1550,filter)) return kIOReturnBadArgument;
+-    if (!sweep.select(plan,filter)) return kIOReturnUnsupported;
++    orchard::wifi::ScanTargets targets{};
++    if (!orchard::wifi::ScanTargets::decode(data,0x1550,filter,targets)) {
++        window={};
++        return kIOReturnUnsupported;
++    }
++    if (!sweep.select(plan,filter)) return kIOReturnUnsupported;
+     phase=Phase::scanning;
+     deadline=afterMS(20000);
+@@ -127,4 +132,4 @@
+     if (!schedule()) { phase=Phase::idle; return kIOReturnNoResources; }
+-    window.begin(filter,sweep,continuousMS());
++    window.begin(filter,sweep,continuousMS(),targets);
+     continuingScan=sweep.preserve;
+     IOLockLock(card->fFirmwareLock);
+@@ -153,5 +158,6 @@
+             if (i>=count) break;
+             ++scans.parsed;
+-            if (!plan.allowed(scratch.meta.channel) || !scratch.matches(filter)) continue;
++            if (!plan.allowed(scratch.meta.channel) || !scratch.matches(filter) ||
++                !window.targets.allows(scratch.meta.ssid,scratch.meta.ssidLength)) continue;
+             ++scans.matched;
+             if (notify(AirportWCL::ScanResult,&scratch,static_cast<unsigned>(scratch.bytes())))
+@@ -185,5 +191,6 @@
+             if (memcmp(scratch.meta.bssid,j.bssid,6)) continue;
+             if (++matches>1 || !plan.allowed(scratch.meta.channel) ||
+-                !scratch.matches(window.visible) || !scratch.selected(j))
++                !window.targets.allows(scratch.meta.ssid,scratch.meta.ssidLength) ||
++                !scratch.matches(window.visible) || !scratch.selected(j))
+                 return kIOReturnUnsupported;
+             target=scratch;

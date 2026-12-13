@@ -126,6 +126,18 @@ class LayoutTests(unittest.TestCase):
             (kernel.symbols[req + "18addAssocCandidatesEP16WCLJoinCandidate" + candidates],
              153, "join fields"),
             (kernel.symbols[req + "12trimRsnIeLenEv"], 20, "join fields"),
+            (kernel.symbols["__ZN18IO80211ScanRequest23getScanRequestForDriverER21apple80211ScanRequestRjRyb"],
+             183, "scan request fields"),
+            (kernel.symbols["__ZN23AppleBCMWLANScanAdapter14startEventScanEP21apple80211ScanRequest"],
+             1998, "scan request fields"),
+            (kernel.symbols["__ZN18IO80211ScanRequest12getShortSSIDEv"],
+             8, "scan request fields"),
+            (kernel.symbols["__ZN18IO80211ScanManager16validateScanDataEP20apple80211_scan_data"],
+             114, "scan request fields"),
+            (kernel.symbols["__ZN22WCLDeviceConfiguration19setValidChannelInfoEv"],
+             149, "scan request fields"),
+            (kernel.symbols["__ZN16WCLConfigManager15loadChannelInfoEv"],
+             73, "scan request fields"),
         )
         for location, index, message in cases:
             def changed(where, size):

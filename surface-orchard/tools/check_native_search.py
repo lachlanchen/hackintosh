@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-from native_layout import require
+from native_layout import Image, KERNEL, check_scan_requests, require
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = Path("Contents/MacOS/MarvellW8897MlanHost.cpp")
@@ -32,9 +32,15 @@ LOOKUP = {
 }
 
 
-def check(source, tmp, *, confirm=False):
+def check(source, tmp, *, confirm=False, targets=False):
     source = source.resolve(strict=True)
     inputs = {**INPUTS, **LOOKUP} if confirm else INPUTS
+    if targets:
+        require(not confirm, "Test target filtering separately from confirmation")
+        check_scan_requests(Image(KERNEL, 12))
+        inputs = {**inputs,
+                  Path("orchard/NativeState.inc"): "4f89fb19deb81e83df29d7cdddacb5f2914c1c239f848d9c76dc58dae568409c",
+                  Path("wcl/AirportItlwm/WCL/WCL.hpp"): "502a16e0e9247c226bc23c46dd62cfe884808ab8aa9d2b64e92c7f8f1de5e718"}
     for name, expected in inputs.items():
         original = source/name
         require(not original.is_symlink() and sha256(original.read_bytes()).hexdigest() == expected,
@@ -60,10 +66,11 @@ def check(source, tmp, *, confirm=False):
               "-fgnu89-inline", "-Wno-pointer-sign", "-Wno-address-of-packed-member",
               "-Dfallthrough=__attribute__((fallthrough))", "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
               "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-isystem", source/MLAN]
-    experiment = "confirm" if confirm else "search"
+    fixture = "confirm" if confirm else "search"
+    experiment = "targets" if targets else fixture
     if confirm:
         common.append("-DDEBUG_LEVEL1")
-    units = [ROOT/f"tests/native_{experiment}_io.c", *[source/k for k in inputs
+    units = [ROOT/f"tests/native_{fixture}_io.c", *[source/k for k in inputs
                                                       if k.parent == MLAN and k.name != "mlan_scan.c"]]
     run(*common, "-c", *units)
     headers = [source/p for p in ("MacKernelSDK/Headers", "wcl/include", "wcl/include/Airport",
@@ -76,6 +83,8 @@ def check(source, tmp, *, confirm=False):
     for name in ("original", experiment):
         flags = []
         if name == experiment:
+            if targets:
+                shutil.copyfile(ROOT/"trials/NativeTargets.hpp", tmp/"orchard/NativeTargets.hpp")
             run("/usr/bin/patch", "-s", "-F", "0", "-p1", "-i", ROOT/f"trials/native-{name}.patch")
             flags.append("-DORCHARD_" + name.upper())
         run(*cpp, *sanitizers, *flags, "-Wl,-dead_strip", ROOT/f"tests/native_{experiment}.cpp",
@@ -90,11 +99,13 @@ def check(source, tmp, *, confirm=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native_build", type=Path)
-    parser.add_argument("--confirm", action="store_true", help="Test association lookup instead of discovery")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--confirm", action="store_true", help="Test association lookup instead of discovery")
+    mode.add_argument("--targets", action="store_true", help="Test additional WCL name filters without transmitting them")
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="orchard-native-search-") as out:
-            check(args.native_build, Path(out), confirm=args.confirm)
+            check(args.native_build, Path(out), confirm=args.confirm, targets=args.targets)
     except subprocess.CalledProcessError as error:
         raise SystemExit(f"Surface Orchard: {Path(error.cmd[0]).name} exited {error.returncode}")
     except (OSError, ValueError, subprocess.SubprocessError) as error:

@@ -278,7 +278,30 @@ def check_station_messages(kernel):
     require(sha256(kernel.read(beacon, 878)).hexdigest() ==
             "e7308567dffb2836db700dd20e69d5e521d03f9f8f58f275cb3b94706be324be",
             "Unreviewed station beacon fields or flags")
+    check_scan_requests(kernel)
     check_join_messages(kernel)
+
+
+def check_scan_requests(kernel):
+    # 24G720: 400 channel slots, then ten 56-byte name slots.
+    # The user request, the driver request and the channel response
+    # are three different layouts. Pin producer and consumer separately.
+    for key, size, digest in (
+            ("__ZN18IO80211ScanRequest23getScanRequestForDriverER21apple80211ScanRequestRjRyb",
+             1832, "0524e27f8e3a66fb8540e1ea1a84e2c35efebb387aa515e7e1dffaca17536453"),
+            ("__ZN23AppleBCMWLANScanAdapter14startEventScanEP21apple80211ScanRequest",
+             12236, "5715b70f1715f77e24fe8de1fab3725480249b63c63dcd7fa396e084e80c5a66"),
+            ("__ZN18IO80211ScanRequest12getShortSSIDEv",
+             16, "51bad485c34b5c0bb5ee0f06efa4e240609db77d6eeba3feab525912b88f47ad"),
+            ("__ZN18IO80211ScanManager16validateScanDataEP20apple80211_scan_data",
+             164, "7a1fccb0090b9fba4c7383dbf98dcf7d62abad04c1564e8ee6dc6e17db792a85"),
+            ("__ZN22WCLDeviceConfiguration19setValidChannelInfoEv",
+             746, "25d993d86373e2a35e98621a3cd06a8f2f0602aa828e96798a1d0582b79b5db1"),
+            ("__ZN16WCLConfigManager15loadChannelInfoEv",
+             394, "aeb46ae64d281d23b080f61c106c71633a32911617c4874054d84199e4b79d59"),
+    ):
+        require(key in kernel.symbols and sha256(kernel.read(kernel.symbols[key], size)).hexdigest() == digest,
+                f"Unreviewed station scan request fields: {key}")
 
 
 def check_join_messages(kernel):
