@@ -22,20 +22,26 @@ static inline int orchard_clock_completed(const mlan_private *sta, orchard_clock
     return 1;
 }
 
+/* Check only between owner dispatches, not from a firmware completion.
+ * This also fences return of the PCIe response buffer on a failed sample. */
+static inline int orchard_clock_idle(mlan_adapter *a)
+{
+    if (!a || a->mlan_processing)
+        return 0;
+    const mlan_pcie_card *bus = a->pcard_pcie;
+    return a->card_type == CARD_TYPE_PCIE8897 && a->pcard_info && bus && bus->reg &&
+        !bus->reg->use_adma && bus->cmdrsp_buf && !bus->cmd_buf && !a->cmd_sent && !a->curr_cmd &&
+        !a->cmd_resp_received && !a->cmd_timer_is_set && !a->surprise_removed && !a->pending_clean &&
+        !util_peek_list(a->pmoal_handle, &a->cmd_pending_q, MNULL, MNULL) &&
+        util_peek_list(a->pmoal_handle, &a->cmd_free_q, MNULL, MNULL);
+}
+
 static inline int orchard_clock_issue(const mlan_private *sta, orchard_clock_io *op, t_ptr token)
 {
-    if (!op || !token || op->request.reserved_1 || op->sample.before_ns || !orchard_clock_connected(sta))
+    if (!op || !token || op->request.reserved_1 || op->sample.before_ns || !orchard_clock_connected(sta) ||
+        !orchard_clock_idle(sta->adapter))
         return 0;
-    // Only the serialized MLAN owner may inspect queues here. During completion
-    // curr_cmd can be null before PCIe returns the response buffer and unlocks.
     mlan_adapter *a = sta->adapter;
-    const mlan_pcie_card *bus = a->pcard_pcie;
-    if (a->card_type != CARD_TYPE_PCIE8897 || !a->pcard_info || !bus || !bus->reg ||
-        bus->reg->use_adma || !bus->cmdrsp_buf || bus->cmd_buf || a->cmd_sent || a->curr_cmd ||
-        a->cmd_resp_received || a->cmd_timer_is_set || a->surprise_removed || a->pending_clean ||
-        util_peek_list(a->pmoal_handle, &a->cmd_pending_q, MNULL, MNULL) ||
-        !util_peek_list(a->pmoal_handle, &a->cmd_free_q, MNULL, MNULL))
-        return 0;
     mlan_ioctl_req *request = &op->request;
     request->reserved_1 = token;
     request->req_id = MLAN_IOCTL_MISC_CFG;

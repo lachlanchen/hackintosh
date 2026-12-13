@@ -976,6 +976,43 @@ that the real card supports the command or can meet the time budget.
 None of the peer patches are in `station.cfg` or `lab.cfg`. No firmware clock query
 was sent, no peer interface created and no Apple transfer verified.
 
+### Peer availability windows
+
+The [paired sampler](../radio/peer/PeerCalibration.h) issues two ordinary
+station clock requests between worker dispatches. A completion may only
+retire its own request. Idle requires a returned PCIe command buffer, no
+pending command, timer or worker, and an available queue entry. Retain
+both requests through actual completion and transport cleanup, including
+after cancellation. A consumed pair cannot authorize another slot. The
+owner must invalidate it on power, scan and lifetime transitions.
+
+The [schedule check](../radio/peer/PeerSchedule.h) accepts only the tested
+subset of the [synchronization fields](https://github.com/seemoo-lab/owl/blob/master/src/frame.h#L87-L119):
+16 TU availability windows, four windows per extended period and 16
+operating-class entries. It requires two observations in adjacent extended
+periods from the same independently bound neighbor. The complete sequences
+and master must agree. Two observations alone may leave several possible
+schedule offsets. If **any** of those offsets puts the next window on
+another channel, do not use it. See the [clock calculation](https://github.com/seemoo-lab/owl/blob/master/src/sync.c#L30-L63)
+and [Intel implementation](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/include/AWDLCoex/AWDLPeerSchedule.hpp)
+for comparison. This is not a discovery, authentication or channel-change mechanism.
+
+**Missing on the 8897:** both observations need bounded receive times in
+station microseconds. The [RxPD](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_fw.h#L1710-L1759)
+describes two **32-bit nanosecond** values in one word, not a 64-bit TSF.
+The [management event](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_misc.c#L3687-L3695)
+does not carry that descriptor. PCIe dequeue time alone cannot bound
+earlier firmware delay. Do not substitute it, an AP beacon timestamp or
+an uncalibrated constant for the missing measurement.
+
+The [integrated fixture](../tests/peer_radio.c) ran 1,024 pair attempts
+with 1,664 simulated completions and 192 accepted single-use projections.
+It checked every 16-bit counter and every 16-position channel mask,
+including wrap, conflicting schedules, overlapping 6 GHz channel numbers,
+changed station associations and expired observations. Run the same
+`tools/check_peer_build.py` command as above. The tests use generated
+timing records only. This does not add an `awdl0` port to any boot.
+
 ### Same-LAN alternative
 
 An optional workaround uses [LocalSend](https://localsend.org/) on both

@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+#include "PeerIPv6.h"
+#include "PeerCalibration.h"
+
+/* Offline same-channel experiment. The caller, not this parser, must
+ * authorize a peer and establish the origin and station-TSF uncertainty
+ * of its timing data. No discovery or packet submission is done here.
+ * Narrow subset: 16 TU windows, presence 4, 16 operating-class entries. */
+typedef struct {
+    t_u16 counter, remaining;
+    t_u8 master[6], guard, sequence[32];
+    t_u16 home;
+} orchard_aw_timing;
+
+static inline t_u16 orchard_aw16(const t_u8 *p)
+{
+    return (t_u16)(p[0] | ((unsigned)p[1] << 8));
+}
+
+/* Match the operating class as well as the number. Channel 149 also
+ * exists at 6 GHz. An away entry never grants permission to retune. */
+static inline t_u16 orchard_aw_channels(const t_u8 *sequence, t_u8 home)
+{
+    t_u16 mask = 0;
+    for (unsigned i=0;i<16;++i) {
+        const unsigned ch=sequence[2*i], op=sequence[2*i+1];
+        if (ch==home && ((ch==6 && op==81) || (ch==44 && op==115) ||
+                         (ch==149 && (op==124 || op==125))))
+            mask |= (t_u16)(1u<<i);
+    }
+    return mask;
+}
+
+static inline int orchard_aw_consistent(const orchard_aw_timing *t, t_u8 home)
+{
+    static const t_u8 zero[6] = {0};
+    return !(t->master[0]&1) && __builtin_memcmp(t->master,zero,6) &&
+        t->guard<=4 && t->remaining && t->remaining<=64 &&
+        ((64u-t->remaining)/16)==(t->counter&3) &&
+        t->home && t->home==orchard_aw_channels(t->sequence,home);
+}
+
+static inline int orchard_aw_decode(const t_u8 *data, unsigned bytes, t_u8 home,
+                                    orchard_aw_timing *out)
+{
+    if (!data || !out || bytes > 2048 || (home != 6 && home != 44 && home != 149))
+        return 0;
+    const t_u8 *sync = MNULL, *seq = MNULL;
+    unsigned sync_n = 0;
+    while (bytes) {
+        if (bytes < 3) return 0;
+        const unsigned tag = data[0], count = orchard_aw16(data+1);
+        if (count > bytes-3) return 0;
+        data += 3;
+        if (tag == 4) {
+            if (sync || (count != 33 && count != 73)) return 0;
+            sync = data;
+            sync_n = count;
+        } else if (tag == 18) {
+            if (seq || (count != 38 && count != 41)) return 0;
+            if (count == 41 && (data[38] || data[39] || data[40])) return 0;
+            seq = data;
+        }
+        data += count;
+        bytes -= count+3;
+    }
+    if (!sync || !seq || seq[0]!=15 || seq[1]!=3 || seq[2] || seq[3]!=3 ||
+        orchard_aw16(seq+4)!=0xffff || (sync_n==73 &&
+            (__builtin_memcmp(sync+33,seq,38) || sync[71] || sync[72])))
+        return 0;
+    orchard_aw_timing value = {0};
+    value.counter = orchard_aw16(sync+29);
+    value.remaining = orchard_aw16(sync+1);
+    value.guard = sync[4];
+    __builtin_memcpy(value.master,sync+21,6);
+    __builtin_memcpy(value.sequence,seq+6,sizeof(value.sequence));
+    value.home = orchard_aw_channels(value.sequence,home);
+    if (orchard_aw16(sync+5)!=16 || orchard_aw16(sync+11)!=16 || orchard_aw16(sync+13)!=16 ||
+        sync[17]!=3 || sync[18]!=3 || sync[19]!=3 || sync[20]!=3 || sync[27]!=4 ||
+        !orchard_aw_consistent(&value,home))
+        return 0;
+    *out = value;
+    return 1;
+}
+
+typedef struct {
+    orchard_aw_timing timing;
+    orchard_peer_binding binding;
+    t_u64 early, late;
+} orchard_aw_observation;
+
+static inline int orchard_aw_interior(const orchard_aw_timing *t)
+{
+    const unsigned phase = (64u-t->remaining)%16;
+    return phase>=2 && phase<=13;
+}
+
+static inline int orchard_aw_same_peer(const orchard_peer_binding *a, const orchard_peer_binding *b)
+{
+    return a->association == b->association && a->epoch[0] == b->epoch[0] &&
+        a->epoch[1] == b->epoch[1] && a->channel == b->channel &&
+        !__builtin_memcmp(a->local,b->local,6) && !__builtin_memcmp(a->remote,b->remote,6);
+}
+
+/* Bounds must include RX latency and timestamp uncertainty. Only evidence
+ * well inside an AW is usable. A frame alone cannot choose a schedule phase. */
+static inline int orchard_aw_note(orchard_aw_observation *out, const mlan_adapter *a,
+                                  const orchard_peer_binding *link, const t_u8 *source,
+                                  const t_u8 *tlvs, unsigned bytes, t_u64 early, t_u64 late)
+{
+    orchard_aw_observation next = {0};
+    if (!out || !source || !orchard_neighbor(a,link) || __builtin_memcmp(source,link->remote,6) ||
+        !orchard_clock_connected(a->priv[0]) ||
+        a->priv[0]->curr_bss_params.bss_descriptor.channel!=link->channel ||
+        !early || late<early || late-early>1000 || late>~(t_u64)0-131072 ||
+        !orchard_aw_decode(tlvs,bytes,link->channel,&next.timing)) return 0;
+    if (!orchard_aw_interior(&next.timing)) return 0;
+    next.early = early;
+    next.late = late;
+    next.binding = *link;
+    *out = next;
+    return 1;
+}
+
+static inline unsigned orchard_aw_next(unsigned mask)
+{
+    return ((mask<<1) | (mask>>15)) & 0xffff;
+}
+
+static inline int orchard_aw_home_next(t_u16 mask, unsigned last)
+{
+    const unsigned past=orchard_aw_next(mask) & mask;
+    return past && (!last || !(orchard_aw_next(past) & ~mask));
+}
+
+typedef struct {
+    orchard_peer_binding peer;
+    orchard_home_slot slot;
+} orchard_aw_grant;
+
+/* Two adjacent extended windows, in order, on the same station channel.
+ * The observed channel constrains possible sequence offsets. Only use the
+ * next AW if *all* remaining offsets predict that channel. This is a
+ * prediction, not evidence that a peer or its receiver is awake. */
+static inline int orchard_aw_project(orchard_clock_pair *pair, const mlan_private *sta,
+                                     const orchard_peer_binding *link,
+                                     const orchard_aw_observation *a, const orchard_aw_observation *b,
+                                     t_u32 ppm, t_u64 worst_ns, orchard_aw_grant *out)
+{
+    if (!pair || !sta || !a || !b || !out || !ppm || ppm>1000 || !worst_ns ||
+        !orchard_neighbor(sta->adapter,link) || !orchard_clock_connected(sta) ||
+        sta->curr_bss_params.bss_descriptor.channel!=link->channel ||
+        !orchard_aw_same_peer(&a->binding,link) || !orchard_aw_same_peer(&b->binding,link) ||
+        !a->early || a->late>=b->early || a->early>a->late || b->early>b->late ||
+        a->late-a->early>1000 || b->late-b->early>1000 ||
+        !orchard_aw_consistent(&a->timing,link->channel) ||
+        !orchard_aw_consistent(&b->timing,link->channel) ||
+        !orchard_aw_interior(&a->timing) || !orchard_aw_interior(&b->timing) ||
+        a->timing.guard!=b->timing.guard ||
+        b->late>~(t_u64)0-131072 || b->late-a->early>131072 ||
+        pair->issued!=2 || !pair->io[1].sample.tsf_us ||
+        pair->io[1].sample.tsf_us < b->late ||
+        __builtin_memcmp(a->timing.master,b->timing.master,6) ||
+        __builtin_memcmp(a->timing.sequence,b->timing.sequence,sizeof(a->timing.sequence)) ||
+        ((a->timing.counter/4+1)&0x3fff)!=b->timing.counter/4 ||
+        !orchard_aw_home_next(b->timing.home,(b->timing.counter&3)==3)) return 0;
+    // The down counter is in TU. Allow a full tick of error on each
+    // observation plus drift, with separate, inward-rounded guard bands.
+    const unsigned elapsed=(64u+a->timing.remaining-b->timing.remaining)*1024;
+    const unsigned slack=2048+(elapsed*ppm+999999)/1000000;
+    if (b->early-a->late>elapsed+slack || b->late-a->early+slack<elapsed) return 0;
+    const unsigned next=((b->timing.remaining-1)%16+1)*1024;
+    const unsigned border=(1u+b->timing.guard)*1024 + (32768u*ppm+999999)/1000000;
+    const t_u64 open=b->late+next+border, close=b->early+next+16384-border;
+    if (close<=open) return 0;
+    orchard_aw_grant nextGrant = {0};
+    nextGrant.peer = *link;
+    if (!orchard_pair_project(pair,sta,open,close,ppm,worst_ns,&nextGrant.slot)) return 0;
+    *out = nextGrant;
+    return 1;
+}

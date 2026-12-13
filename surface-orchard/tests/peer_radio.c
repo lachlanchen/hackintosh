@@ -8,7 +8,7 @@
 #include "mlan_util.h"
 #include "mlan_fw.h"
 #include "mlan_main.h"
-#include "PeerSampler.h"
+#include "PeerSchedule.h"
 #include "mlan_pcie.c"
 
 static mlan_adapter adapter;
@@ -22,6 +22,7 @@ static int locked, mapped, timer, writes, completions;
 static int dispatch;
 static orchard_clock_io *pending;
 static orchard_clock_io overlap;
+static orchard_clock_pair *pair;
 static mlan_status locked_callback(t_void *context,t_void *lock)
 {
     assert(context==&adapter && lock==&locked && !locked);
@@ -110,7 +111,11 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
 static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
 {
     assert(c==&adapter && locked && !mapped && !timer && pending && !card.cmdrsp_buf);
-    assert(orchard_clock_completed(&station,pending,r,status));
+    if (pair) {
+        assert(orchard_pair_completed(pair,&station,r,status));
+        assert(!orchard_pair_completed(pair,&station,r,status));
+        assert(!orchard_clock_idle(&adapter));
+    } else assert(orchard_clock_completed(&station,pending,r,status));
     assert(!orchard_clock_completed(&station,pending,r,status));
     assert(!orchard_clock_issue(&station,&overlap,7) && !overlap.sample.before_ns);
     assert(!pending->sample.request);
@@ -180,7 +185,11 @@ static void exchange(orchard_clock_io *op,t_ptr id,t_u64 tsf,enum fault fault)
     writes=0;
     pending=op;
     int before=completions;
-    assert(orchard_clock_issue(&station,op,id));
+    if (pair) {
+        assert(orchard_pair_step(pair,&station,id)==ORCHARD_PAIR_SUBMITTED);
+        assert(op==&pair->io[pair->issued-1]);
+        assert(orchard_pair_step(pair,&station,id)==ORCHARD_PAIR_WAIT);
+    } else assert(orchard_clock_issue(&station,op,id));
     assert(!orchard_clock_issue(&station,op,id+1));
     assert(!locked && op->sample.request && !adapter.curr_cmd && !mapped);
     assert(!orchard_clock_issue(&station,&overlap,7) && !overlap.sample.before_ns);
@@ -192,6 +201,7 @@ static void exchange(orchard_clock_io *op,t_ptr id,t_u64 tsf,enum fault fault)
         assert(!adapter.mlan_processing);
     } else assert(wlan_exec_next_cmd(&adapter)==MLAN_STATUS_SUCCESS);
     assert(writes==6 && !locked && mapped && timer && adapter.curr_cmd==&node);
+    if (pair) assert(orchard_pair_step(pair,&station,id)==ORCHARD_PAIR_WAIT);
     assert(!orchard_clock_issue(&station,&overlap,7) && !overlap.sample.before_ns);
     assert(tx.data_len==20 && load16(out)==20 && load16(out+2)==MLAN_TYPE_CMD &&
            load16(out+4)==HostCmd_CMD_GET_TSF && load16(out+6)==16);
@@ -209,6 +219,10 @@ static void exchange(orchard_clock_io *op,t_ptr id,t_u64 tsf,enum fault fault)
     case Scan: adapter.scan_processing=MTRUE; break;
     case Cancel: node.cmd_flag|=CMD_F_CANCELED; break;
     case Invalid: __builtin_memset(in+12,0,8); break;
+    }
+    if (pair && (fault==Late || fault==Rejoin || fault==Scan)) {
+        assert(orchard_pair_step(pair,&station,id)==ORCHARD_PAIR_WAIT && pair->discard);
+        assert(pending->sample.request && mapped && timer);
     }
     adapter.cmd_sent=MFALSE;
     if (dispatch) {
@@ -228,6 +242,203 @@ static void exchange(orchard_clock_io *op,t_ptr id,t_u64 tsf,enum fault fault)
     assert(op->sample.tsf_us==(fault==Valid ? tsf : 0) && !orchard_clock_issue(&station,op,id+1));
     assert(!rx.data_offset && !node.respbuf && !node.pioctl_buf && !card.cmd_buf);
     pending=NULL;
+}
+
+static void pairs(void)
+{
+    static orchard_clock_pair store;
+    pair=&store;
+    int start=completions;
+    orchard_home_slot slot;
+    assert(orchard_pair_step(pair,&station,0)==ORCHARD_PAIR_RETIRED);
+    assert(orchard_pair_step(pair,&station,(t_ptr)-1)==ORCHARD_PAIR_RETIRED);
+    station.curr_bss_params.bss_descriptor.channel=36;
+    assert(orchard_pair_step(pair,&station,5555)==ORCHARD_PAIR_RETIRED);
+    station.curr_bss_params.bss_descriptor.channel=44;
+    adapter.mlan_processing=MTRUE;
+    assert(orchard_pair_step(pair,&station,5555)==ORCHARD_PAIR_WAIT && !pair->issued);
+    adapter.mlan_processing=MFALSE;
+    unsigned accepted=0;
+    for (unsigned i=0;i<1024;++i) {
+        __builtin_memset(pair,0,sizeof(*pair));
+        dispatch=i>=512;
+        const unsigned problem=i%32;
+        const t_ptr token=6000+2*i;
+        now+=2000000;
+        const enum fault first=problem<=Invalid ? (enum fault)problem : Valid;
+        exchange(&pair->io[0],token,now/1000,first);
+        if (problem==9) orchard_pair_discard(pair);
+        if (problem==10) orchard_association_changed(&station);
+        if (problem==11) now+=65536001;
+        if (first!=Valid || (problem>=9 && problem<=12)) {
+            assert(orchard_pair_step(pair,&station,token+(problem==12))==ORCHARD_PAIR_RETIRED);
+            assert(pair->issued==1 && !pair->io[1].sample.before_ns);
+            continue;
+        }
+        assert(orchard_pair_step(pair,&station,token)==ORCHARD_PAIR_WAIT && pair->issued==1);
+        now+=900000;
+        const enum fault second=problem>12 && problem<=12+Invalid ? (enum fault)(problem-12) : Valid;
+        const t_u64 tick=now/1000;
+        exchange(&pair->io[1],token,tick+(problem==21 ? 9999 : 0),second);
+        assert(!orchard_pair_completed(pair,&station,&pair->io[0].request,MLAN_STATUS_SUCCESS));
+        if (problem==22) orchard_pair_discard(pair);
+        if (problem==23) orchard_association_changed(&station);
+        if (problem==24) now+=65536001;
+        if (problem==25) adapter.scan_processing=MTRUE;
+        if (problem==26) adapter.ps_state=PS_STATE_SLEEP;
+        adapter.mlan_processing=MTRUE;
+        assert(!orchard_pair_project(pair,&station,tick+1000,tick+17384,100,100000,&slot));
+        adapter.mlan_processing=MFALSE;
+        adapter.scan_processing=MFALSE;
+        adapter.ps_state=PS_STATE_AWAKE;
+        __builtin_memset(&slot,0,sizeof(slot));
+        const int good=!problem || problem>=27;
+        assert(orchard_pair_project(pair,&station,tick+1000,tick+17384,100,100000,&slot)==good);
+        if (good) {
+            ++accepted;
+            assert(slot.channel==44 && slot.start_ns>now && slot.end_ns>slot.start_ns);
+        } else assert(!slot.start_ns && !slot.end_ns);
+        assert(!orchard_pair_project(pair,&station,tick+1000,tick+17384,100,100000,&slot));
+        assert(orchard_pair_step(pair,&station,token)==ORCHARD_PAIR_RETIRED);
+    }
+    pair=NULL;
+    assert(accepted==192 && completions-start==1664 && orchard_clock_idle(&adapter));
+    puts("Passed: 1024 paired clock attempts; 1664 completions; 192 single-use projections.");
+}
+
+static void schedules(void)
+{
+    static mlan_private peer;
+    static orchard_clock_pair storage;
+    pair=&storage;
+    dispatch=0;
+    now+=10000000;
+    exchange(&pair->io[0],9001,now/1000,Valid);
+    now+=900000;
+    const t_u64 anchor=now/1000;
+    exchange(&pair->io[1],9001,anchor,Valid);
+    adapter.priv_num=2;
+    adapter.priv[1]=&peer;
+    peer=(mlan_private){.adapter=&adapter,.bss_index=1,.bss_type=MLAN_BSS_TYPE_WIFIDIRECT,
+        .bss_role=MLAN_BSS_ROLE_STA,.frame_type=MLAN_DATA_FRAME_TYPE_ETH_II,.curr_addr={2,8,0,0,0,1}};
+    assert(orchard_publish(&peer));
+    orchard_peer_binding link={.remote={2,8,0,0,0,2},.channel=44,.association=orchard_association(&adapter)};
+    orchard_stamp(&adapter,link.epoch);
+    __builtin_memcpy(link.local,peer.curr_addr,6);
+    // Sync and operating-class sequence, no private capture or frame header.
+    t_u8 fields[77]={4,33,0};
+    t_u8 *s=fields+3,*seq=fields+39;
+    s[0]=s[3]=44;
+    s[1]=56;
+    s[5]=s[11]=s[13]=16;
+    s[17]=s[18]=s[19]=s[20]=3;
+    s[21]=2; s[26]=17; s[27]=4;
+    fields[36]=18; fields[37]=38;
+    seq[0]=15; seq[1]=3; seq[3]=3; seq[4]=seq[5]=255;
+    for (unsigned i=0;i<16;++i) { seq[6+i*2]=44; seq[7+i*2]=115; }
+    orchard_aw_timing t={0};
+    for (unsigned i=0;i<sizeof(fields);++i)
+        assert(!orchard_aw_decode(fields,i,44,&t));
+    assert(orchard_aw_decode(fields,sizeof(fields),44,&t) && t.home==65535);
+    t_u8 extended[120]={4,73,0};
+    __builtin_memcpy(extended+3,s,33);
+    __builtin_memcpy(extended+36,seq,38);
+    extended[76]=18; extended[77]=41;
+    __builtin_memcpy(extended+79,seq,38);
+    assert(orchard_aw_decode(extended,sizeof(extended),44,&t));
+    extended[42]=6;
+    assert(!orchard_aw_decode(extended,sizeof(extended),44,&t));
+    extended[42]=44;
+    extended[119]=1;
+    assert(!orchard_aw_decode(extended,sizeof(extended),44,&t));
+    t_u8 duplicate[118]={0};
+    __builtin_memcpy(duplicate,fields,sizeof(fields));
+    __builtin_memcpy(duplicate+77,fields,36);
+    assert(!orchard_aw_decode(duplicate,113,44,&t));
+    __builtin_memcpy(duplicate+77,fields+36,41);
+    assert(!orchard_aw_decode(duplicate,118,44,&t));
+    for (unsigned i=0;i<16;++i) { seq[6+i*2]=149; seq[7+i*2]=131; }
+    assert(!orchard_aw_decode(fields,sizeof(fields),149,&t));
+    seq[7]=124; seq[9]=125;
+    assert(orchard_aw_decode(fields,sizeof(fields),149,&t) && t.home==3);
+    for (unsigned i=0;i<16;++i) { seq[6+i*2]=44; seq[7+i*2]=115; }
+    for (unsigned i=0;i<65536;++i) {
+        unsigned match=0,away=0;
+        for (unsigned j=0;j<16;++j) {
+            if ((i & (1u<<j)) && (i & (1u<<((j+1)%16)))) {
+                ++match;
+                away+=!(i & (1u<<((j+2)%16)));
+            }
+        }
+        assert(orchard_aw_home_next(i,0)==(match!=0));
+        assert(orchard_aw_home_next(i,1)==(match!=0 && !away));
+        store16(s+29,(t_u16)i);
+        s[1]=56-16*(i&3);
+        assert(orchard_aw_decode(fields,sizeof(fields),44,&t) && t.counter==i);
+        s[1]^=16;
+        assert(!orchard_aw_decode(fields,sizeof(fields),44,&t));
+    }
+    s[1]=56;
+    store16(s+29,65532);
+    const t_u64 time2=anchor-500, time1=time2-65536;
+    orchard_aw_observation a={0},b={0};
+    assert(orchard_aw_note(&a,&adapter,&link,link.remote,fields,sizeof(fields),time1-30,time1+30));
+    store16(s+29,0); // extended counter wrapped
+    assert(!orchard_aw_note(&b,&adapter,&link,link.local,fields,sizeof(fields),time2,time2));
+    assert(!orchard_aw_note(&b,&adapter,&link,link.remote,fields,sizeof(fields),time2,time2+1001));
+    assert(orchard_aw_note(&b,&adapter,&link,link.remote,fields,sizeof(fields),time2-30,time2+30));
+    orchard_aw_grant result={0};
+    for (unsigned i=0;i<11;++i) {
+        orchard_aw_observation bad=b;
+        switch (i) {
+        case 0: ++bad.binding.epoch[1]; break;
+        case 1: ++bad.binding.association; break;
+        case 2: ++bad.binding.remote[5]; break;
+        case 3: ++bad.timing.master[5]; break;
+        case 4: bad.timing.home=3; break;
+        case 5: bad.early-=6000; bad.late-=6000; break;
+        case 6: bad.timing.counter=4; break;
+        case 7: bad.timing.guard=1; break;
+        case 8: bad.early=bad.late=~(t_u64)0; break;
+        case 9: bad.timing.counter=1; break;
+        case 10: bad.timing.remaining=64; break;
+        }
+        assert(!orchard_aw_project(pair,&station,&link,&a,&bad,100,100000,&result));
+        assert(!result.slot.end_ns && !pair->consumed);
+    }
+    // Both observations constrain phase. The next extended window is
+    // unusable if even one possible offset predicts a different channel.
+    for (unsigned i=3;i<16;++i) { seq[6+i*2]=6; seq[7+i*2]=81; }
+    store16(s+29,65532);
+    assert(orchard_aw_note(&a,&adapter,&link,link.remote,fields,sizeof(fields),time1-30,time1+30));
+    store16(s+29,0);
+    seq[12]=149; seq[13]=124;
+    assert(orchard_aw_note(&b,&adapter,&link,link.remote,fields,sizeof(fields),time2-30,time2+30));
+    assert(a.timing.home==7 && b.timing.home==7);
+    assert(!orchard_aw_project(pair,&station,&link,&a,&b,100,100000,&result));
+    s[1]=8;
+    store16(s+29,65535);
+    assert(orchard_aw_note(&a,&adapter,&link,link.remote,fields,sizeof(fields),time1-30,time1+30));
+    store16(s+29,3);
+    assert(orchard_aw_note(&b,&adapter,&link,link.remote,fields,sizeof(fields),time2-30,time2+30));
+    assert(!orchard_aw_project(pair,&station,&link,&a,&b,100,100000,&result));
+    for (unsigned i=3;i<16;++i) { seq[6+i*2]=44; seq[7+i*2]=115; }
+    store16(s+29,65535);
+    assert(orchard_aw_note(&a,&adapter,&link,link.remote,fields,sizeof(fields),time1-30,time1+30));
+    store16(s+29,3);
+    assert(orchard_aw_note(&b,&adapter,&link,link.remote,fields,sizeof(fields),time2-30,time2+30));
+    assert(orchard_aw_project(pair,&station,&link,&a,&b,100,100000,&result));
+    assert(result.slot.start_ns>(time2+8192+1024)*1000 &&
+           result.slot.end_ns<(time2+8192+16384-1024)*1000);
+    assert(!orchard_aw_project(pair,&station,&link,&a,&b,100,100000,&result));
+    now=result.slot.start_ns-1;
+    assert(!orchard_home_current(&adapter,&result.peer,&result.slot,0,NULL));
+    ++now;
+    assert(orchard_home_current(&adapter,&result.peer,&result.slot,0,NULL));
+    orchard_association_changed(&station);
+    assert(!orchard_home_current(&adapter,&result.peer,&result.slot,0,NULL));
+    pair=NULL;
+    puts("Passed: 65536 AW counters and masks, adjacent observations, phase ambiguity, clock projection and reconnect.");
 }
 
 int main(void)
@@ -252,4 +463,6 @@ int main(void)
     }
     assert(completions==2050);
     puts("Passed: 512 direct and 512 main-loop/IRQ failures, each followed by clean queue reuse.");
+    pairs();
+    schedules();
 }
