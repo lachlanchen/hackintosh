@@ -139,6 +139,8 @@ struct SimulatedChannel final : TrainingChannel {
         return !failBind;
     }
     bool healthy(uint64_t r) const override { return root && root==r && !bad && !held; }
+    bool fetched() const override { return submitted != 0; }
+    IOReturn releaseBacking() override { return memory.discard(); }
     bool submitOne(FifoEntry entry) override {
         FifoEntry expected{};
         assert(healthy(memory.rootIOVA()) && fifoEntry(vm::arena,submitted,expected));

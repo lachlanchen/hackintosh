@@ -50,6 +50,11 @@ _Static_assert(sizeof(Nvc06fControl) == 512, "USERD size");
 _Static_assert(offsetof(Nvc06fControl, GPGet) == 0x88 && offsetof(Nvc06fControl, GPPut) == 0x8c,
                "USERD progress offsets");
 
+bool progress(unsigned bytes, unsigned get, unsigned put) {
+    return bytes == sizeof(Nvc06fControl) && get == offsetof(Nvc06fControl, GPGet) &&
+           put == offsetof(Nvc06fControl, GPPut);
+}
+
 bool reference(const uint8_t *instance, const uint8_t *userd, const uint8_t *runlist, const uint8_t *fifo,
                u64 inst, u64 pool, u64 root, unsigned id, unsigned group, unsigned q, u64 va,
                u64 commands, u64 stride, u64 limit) {

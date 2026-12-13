@@ -4,6 +4,11 @@
 #include "TrainingMemory.hpp"
 
 namespace orchard::pascal::channel {
+struct Binding {
+    uint64_t generation, root, fifo, instance, userd;
+    uint32_t channel, group, runQueue, tag;
+};
+
 // Single owner, sleepable worker. No VRAM transfer, binding or queue writes
 // to hardware. Never destroy or discard an owner while a channel can run.
 class QueueBacking {
@@ -22,6 +27,8 @@ public:
     IOReturn checkQueue(uint64_t root);
     IOReturn discard();
 private:
+    friend class QueueControl;
+    unsigned verified() const { return training_.next_; }
     IOReturn allocate(IOMapper &, Mappings &);
     IOReturn verifyRing();
     TrainingMemory training_;
@@ -29,6 +36,8 @@ private:
     IODMACommand *command_ = nullptr;
     uint8_t *reference_ = nullptr;
     uint64_t root_ = 0;
-    bool prepared_ = false, poisoned_ = false;
+    uint64_t serial_ = 0;
+    Binding identity_{};
+    bool prepared_ = false, poisoned_ = false, claimed_ = false;
 };
 }

@@ -15,8 +15,11 @@ public:
     virtual bool bindVerifiedContext(uint64_t root) = 0;
     virtual bool healthy(uint64_t root) const = 0;
     virtual bool submitOne(FifoEntry entry) = 0;
+    // A consumed FIFO entry still needs its independently verified release.
+    virtual bool fetched() const = 0;
     // Stop submissions, drain outstanding work, unbind and invalidate translations.
     virtual bool quiesceAndUnbind() = 0;
+    virtual IOReturn releaseBacking() = 0;
     // Retain channel and backing together until independent recovery, never reuse.
     virtual void quarantine() = 0;
 protected:

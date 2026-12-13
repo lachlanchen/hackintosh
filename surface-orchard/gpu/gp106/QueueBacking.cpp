@@ -26,7 +26,9 @@ IOReturn pages(IODMACommand &cmd, uint64_t *out, unsigned count) {
 QueueBacking::~QueueBacking() { discard(); }
 
 IOReturn QueueBacking::discard() {
+    if (claimed_) return kIOReturnBusy;
     root_=0;
+    identity_={};
     auto rc=training_.discard();
     if (reference_) {
         bzero(reference_,page);
@@ -102,7 +104,7 @@ IOReturn QueueBacking::checkQueue(uint64_t root) {
 IOReturn QueueBacking::prepare(IOMapper &mapper, gr::Input &in, Image &base, gr::Overlay &overlay,
                                uint8_t *workspace, size_t capacity, IOReturn &cleanup) {
     cleanup=kIOReturnSuccess;
-    if (poisoned_) return kIOReturnNotReady;
+    if (poisoned_ || serial_==UINT64_MAX) return kIOReturnNotReady;
     if (ring_ || training_.prepared_) return kIOReturnBusy;
     if (in.maps.fifoIOVA || !in.routing || !workspace || !in.golden.data) return kIOReturnBadArgument;
     for (uint64_t addr : in.maps.training) if (addr) return kIOReturnBadArgument;
@@ -151,6 +153,10 @@ IOReturn QueueBacking::prepare(IOMapper &mapper, gr::Input &in, Image &base, gr:
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     // TrainingRun still has to verify the full initial image before binding.
     root_=training_.root_;
+    const auto &s=in.slots;
+    identity_={in.generation,root_,in.maps.fifoIOVA,s.instanceVram,
+               s.userdPoolVram+userdBytes*s.channel,s.channel,s.group,s.runQueue,in.tag};
+    ++serial_;
     return kIOReturnSuccess;
 }
 }

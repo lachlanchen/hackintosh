@@ -14,6 +14,7 @@ struct Mappings {
     uint64_t fifoIOVA;
 };
 constexpr unsigned userdBytes = 512, fifoLog2 = 8, entries = 1u << fifoLog2;
+constexpr unsigned gpGet = 0x88, gpPut = 0x8c;
 constexpr unsigned bindOffset = entries * 8, bindWords = 2;
 constexpr uint64_t fifoVA = vm::arena.gpuBase + bytes;
 static_assert(steps + 1 < entries && bindOffset + bindWords * 4 <= page);

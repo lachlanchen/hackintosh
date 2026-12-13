@@ -21,7 +21,7 @@ void TrainingRun::finish(Result status) {
         channel_.quarantine();
         return;
     }
-    release_ = memory_.discard() == kIOReturnSuccess ? Release::released : Release::mappingFailed;
+    release_ = channel_.releaseBacking() == kIOReturnSuccess ? Release::released : Release::mappingFailed;
 }
 
 void TrainingRun::cancel() {
@@ -55,6 +55,10 @@ void TrainingRun::advance() {
         return;
     }
     if (!check()) return;
+    if (state_ == State::waiting && !channel_.fetched()) {
+        if (++polls_ >= maxPolls) finish(Result::timeout);
+        return;
+    }
     TrainingMemory::Sample sample{};
     const IOReturn rc = memory_.readStep(index_, sample);
     if ((rc != kIOReturnNotReady && rc != kIOReturnSuccess) || !memory_.rootIOVA())

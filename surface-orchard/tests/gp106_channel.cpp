@@ -10,6 +10,7 @@ using namespace orchard::pascal;
 using namespace orchard::pascal::channel;
 
 #ifdef ORCHARD_CHANNEL_ORACLE
+extern "C" bool progress(unsigned, unsigned, unsigned);
 extern "C" bool reference(const uint8_t *, const uint8_t *, const uint8_t *, const uint8_t *,
                           uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned,
                           uint64_t, uint64_t, uint64_t, uint64_t);
@@ -122,6 +123,9 @@ static void reject(Slots s, Mappings m, unsigned tag = 1) {
 }
 
 int main() {
+#ifdef ORCHARD_CHANNEL_ORACLE
+    assert(progress(userdBytes,gpGet,gpPut) && !progress(userdBytes,gpPut,gpGet));
+#endif
     Mappings m{};
     for (unsigned i = 0; i < vm::pages; ++i)
         m.training[i] = 0x100001000ULL + i * 0x11000;

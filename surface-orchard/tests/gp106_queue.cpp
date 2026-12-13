@@ -2,7 +2,7 @@
 // The runner and the page owners are real. Only the host test provides the
 // mapper, GPU responses, clock and execution. No USERD or hardware writes.
 #include "../gpu/gp106/QueueBacking.hpp"
-#include "../gpu/gp106/TrainingRun.hpp"
+#include "../gpu/gp106/QueueControl.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -23,42 +23,82 @@ void clean() {
     bus={};
 }
 
-struct MockChannel final : TrainingChannel {
-    QueueBacking &owner;
-    uint32_t tag;
-    bool acquired=false,bound=false;
-    unsigned sent=0;
+struct Port final : channel::QueuePort {
+    const gr::Input &in;
+    uint8_t userd[512]{};
+    uint32_t get() const { return OSReadLittleInt32(userd,0x88); }
+    uint32_t put() const { return OSReadLittleInt32(userd,0x8c); }
+    void setGet(uint32_t index) { put32(userd+0x88,index); }
+    void setPut(uint32_t index) { put32(userd+0x8c,index); }
+    bool torn=false;
+    mutable bool sawGet=false;
+    unsigned sent=0,stops=0,holds=0;
+    bool bound=false,badBind=false,badStop=false,badPublish=false,badRead=false,reset=false;
     uint64_t time=0;
-    MockChannel(QueueBacking &queue,uint32_t base) : owner(queue),tag(base) {}
+    explicit Port(const gr::Input &input) : in(input) {}
     uint64_t monotonicUs() const override { return time; }
-    TrainingMemory &backing() override { assert(owner.backing()); return *owner.backing(); }
-    bool claimFreshBacking() override {
-        if (acquired) return false;
-        acquired=true;
-        return true;
+    void check(const channel::Binding &b) const {
+        const auto &s=in.slots;
+        assert(b.generation==in.generation && b.root==in.maps.training[vm::root]);
+        assert(b.instance==s.instanceVram && b.userd==s.userdPoolVram+512*s.channel);
+        assert(b.fifo==in.maps.fifoIOVA && b.tag==in.tag && b.runQueue==s.runQueue);
+        assert(b.channel==s.channel && b.group==s.group);
+        assert(bus.bytes && bus.fifo.bytes);
     }
-    bool bindVerifiedContext(uint64_t root) override {
-        assert(acquired && !bound);
+    bool bind(const channel::Binding &b) override {
+        check(b);
+        assert(!bound);
         bound=true;
-        return owner.checkQueue(root)==kIOReturnSuccess;
+        return !badBind;
     }
-    bool healthy(uint64_t root) const override {
-        return bound && owner.backing() && owner.backing()->rootIOVA()==root;
+    bool readCursor(const channel::Binding &b,unsigned offset,uint32_t &word) const override {
+        check(b);
+        assert(bound && (offset==0x88 || offset==0x8c));
+        word=OSReadLittleInt32(userd,offset);
+        if (torn && sawGet && offset==0x8c) ++word;
+        sawGet=offset==0x88;
+        return !badRead;
     }
-    bool submitOne(FifoEntry entry) override {
-        assert(bound && sent<steps);
-        if (owner.checkQueue(backing().rootIOVA())!=kIOReturnSuccess) return false;
-        auto p=bus.fifo.deviceBytes()+8*(sent+1);
-        assert(OSReadLittleInt32(p,0)==entry.lo && OSReadLittleInt32(p,4)==entry.hi);
+    bool publish(const channel::Binding &b,unsigned offset,uint32_t before,uint32_t after) override {
+        check(b);
+        assert(bound && offset==0x8c && get()==before && put()==before && sent<steps);
+        assert(before==(sent ? sent+1 : 0) && after==sent+2);
+        assert(!OSReadLittleInt32(bus.deviceBytes(),completion+rowStride*sent));
+        put32(userd+offset,after);
         ++sent;
-        return true;
+        return !badPublish;
     }
-    bool quiesceAndUnbind() override {
-        assert(bound && bus.bytes && bus.fifo.bytes);
+    void fetch() {
+        assert(bound && get()<put());
+        auto ring=bus.fifo.deviceBytes();
+        for (unsigned index=get();index<put();++index) {
+            const unsigned offset=index*8;
+            FifoEntry entry{};
+            if (!index) {
+                const uint64_t va=channel::fifoVA+channel::bindOffset;
+                entry={static_cast<uint32_t>(va),static_cast<uint32_t>((va>>32)|(2<<10))};
+                assert(OSReadLittleInt32(ring,channel::bindOffset)==method(0,1));
+                assert(OSReadLittleInt32(ring,channel::bindOffset+4)==0xc1c0);
+            } else assert(fifoEntry(vm::arena,index-1,entry));
+            assert(OSReadLittleInt32(ring,offset)==entry.lo && OSReadLittleInt32(ring,offset+4)==entry.hi);
+            setGet(index+1);
+        }
+    }
+    bool stopAndInvalidate(const channel::Binding &b) override {
+        check(b);
+        assert(bound && ++stops==1);
+        if (badStop) return false;
         bound=false;
         return true;
     }
-    void quarantine() override { assert(false); }
+    void quarantine(const channel::Binding &b) override {
+        check(b);
+        assert(++holds==1);
+    }
+    bool independentlyReset(const channel::Binding &b) const override {
+        check(b);
+        return holds && reset;
+    }
     void reply(unsigned index) {
         assert(bound && sent==index+1);
         auto *device=bus.deviceBytes();
@@ -69,7 +109,7 @@ struct MockChannel final : TrainingChannel {
             w=std::fma(y-w,0.25f,w);
             std::memcpy(device+weights+4*i,&w,4);
         }
-        put32(device+completion+index*rowStride,tag+index+1);
+        put32(device+completion+index*rowStride,in.tag+index+1);
         if (bus.buffered) assert(!OSReadLittleInt32(bus.bytes,completion+index*rowStride));
         time+=100;
     }
@@ -122,21 +162,34 @@ struct Scene {
     void exercise() {
         QueueBacking queue;
         auto in=stage(queue);
-        MockChannel owner(queue,in.tag);
+        Port port(in);
+        channel::QueueControl owner(queue,port);
         TrainingRun run(owner);
         run.advance();
         assert(run.state()==TrainingState::ready && owner.healthy(in.maps.training[vm::root]));
+        assert(queue.discard()==kIOReturnBusy);
+        channel::QueueControl other(queue,port);
+        TrainingRun duplicate(other);
+        duplicate.advance();
+        assert(duplicate.result()==TrainingRun::Result::busy && !port.stops);
         for (unsigned i=0;i<steps;++i) {
             run.advance();
-            assert(run.state()==TrainingState::waiting && owner.sent==i+1);
+            assert(run.state()==TrainingState::waiting && port.sent==i+1);
+            if (i%2) port.reply(i); // completion visible before cached GET
             run.advance();
             assert(run.state()==TrainingState::waiting && run.verifiedSteps()==i);
-            owner.reply(i);
+            port.fetch();
+            if (!(i%2)) {
+                run.advance();
+                assert(run.state()==TrainingState::waiting && run.verifiedSteps()==i);
+                port.reply(i);
+            }
             run.advance();
             assert(run.verifiedSteps()==i+1);
         }
-        assert(run.passed() && !owner.bound && !queue.backing());
-        assert(bus.releases==1 && !bus.fifo.releases);
+        assert(run.passed() && !port.bound && port.stops==1 && !queue.backing());
+        assert(port.get()==25 && port.put()==25);
+        assert(bus.releases==1 && bus.fifo.releases==1);
         for (auto byte:base.userd) assert(!byte);
         assert(queue.discard()==kIOReturnSuccess && bus.fifo.releases==1);
         ++runs;
@@ -147,20 +200,132 @@ struct Scene {
         bus.buffered=bus.fifo.buffered=true;
         QueueBacking queue;
         auto in=stage(queue);
-        MockChannel owner(queue,in.tag);
+        Port port(in);
+        channel::QueueControl owner(queue,port);
         TrainingRun run(owner);
         if (afterBind) run.advance();
         (fifo ? bus.fifo.deviceBytes() : bus.deviceBytes())[offset]^=0x10;
         run.advance();
         const auto expected=!fifo ? TrainingRun::Result::initialImage :
             (afterBind ? TrainingRun::Result::submission : TrainingRun::Result::binding);
-        assert(run.result()==expected && !run.passed() && !owner.sent && !owner.bound);
+        assert(run.result()==expected && !run.passed() && !port.sent && !port.bound);
         assert(queue.discard()==kIOReturnSuccess);
         ++faults;
         clean();
     }
 
+    enum Fault { DirtyGet, DirtyPut, Torn, Bind, Read, LostSubmit, LostSubmitAndStop,
+                 WrongPut, Ahead, Backwards, NoGet, NoRelease, Entry, Duplicate,
+                 Abort, Stop, RingCleanup, MemoryCleanup, Abandon, FaultCount };
+    void testControl(Fault f) {
+        using Result=TrainingRun::Result;
+        using Release=TrainingRun::Release;
+        QueueBacking queue;
+        const auto in=stage(queue);
+        Port port(in);
+        channel::QueueControl owner(queue,port);
+        port.badBind=f==Bind;
+        port.badRead=f==Read;
+        port.badStop=f==Stop || f==LostSubmitAndStop;
+        port.badPublish=f==LostSubmit || f==LostSubmitAndStop;
+        if (f==DirtyGet) port.setGet(1);
+        if (f==DirtyPut) port.setPut(1);
+        port.torn=f==Torn;
+        {
+            TrainingRun run(owner);
+            run.advance();
+            Result expected=Result::binding;
+            if (f>Read) {
+                assert(run.state()==TrainingState::ready);
+                if (f==Entry) {
+                    FifoEntry wrong{};
+                    assert(fifoEntry(vm::arena,1,wrong) && !owner.submitOne(wrong));
+                    expected=Result::channelFault;
+                } else expected=Result::submission;
+                run.advance();
+                if (f>LostSubmitAndStop && f!=Entry) {
+                    assert(run.state()==TrainingState::waiting && port.sent==1);
+                    assert(queue.discard()==kIOReturnBusy && !owner.claimFreshBacking());
+                    assert(owner.releaseBacking()==kIOReturnNotReady);
+                    expected=Result::channelFault;
+                    switch (f) {
+                    case WrongPut: port.setPut(1); break;
+                    case Ahead: port.setGet(3); break;
+                    case Backwards:
+                        port.setGet(1);
+                        run.advance();
+                        assert(run.state()==TrainingState::waiting);
+                        port.setGet(0);
+                        break;
+                    case NoGet:
+                        port.reply(0);
+                        for (unsigned i=1;i<TrainingRun::maxPolls;++i) run.advance();
+                        assert(!run.verifiedSteps() && run.state()==TrainingState::waiting);
+                        expected=Result::timeout;
+                        break;
+                    case NoRelease:
+                        port.fetch();
+                        run.advance();
+                        assert(!run.verifiedSteps() && run.state()==TrainingState::waiting);
+                        port.time+=TrainingRun::stepUs;
+                        expected=Result::timeout;
+                        break;
+                    case Duplicate: {
+                        port.fetch();
+                        FifoEntry second{};
+                        assert(fifoEntry(vm::arena,1,second) && !owner.submitOne(second));
+                        break;
+                    }
+                    case Abandon: break;
+                    default:
+                        bus.fifo.failComplete=f==RingCleanup;
+                        bus.failDetach=f==MemoryCleanup;
+                        run.cancel();
+                        expected=Result::cancelled;
+                        break;
+                    }
+                    if (f!=Abandon) run.advance();
+                }
+            }
+            assert(!run.passed() && !run.verifiedSteps() && port.sent<=1);
+            if (f!=Abandon) {
+                assert(run.result()==expected && port.stops==1);
+                const auto release=port.badStop ? Release::quarantined :
+                    f==RingCleanup || f==MemoryCleanup ? Release::mappingFailed : Release::released;
+                assert(run.release()==release);
+                run.advance();
+                run.cancel();
+                assert(port.stops==1 && port.sent<=1);
+            }
+        }
+        if (port.badStop || f==Abandon) {
+            assert(port.holds==1 && port.bound && !bus.releases && !bus.fifo.releases);
+            assert(queue.discard()==kIOReturnBusy && owner.releaseAfterReset()==kIOReturnNotReady);
+            port.reset=true; // external recovery in this host fixture only
+            port.bound=false;
+            assert(owner.releaseAfterReset()==kIOReturnSuccess);
+        } else assert(!port.holds);
+        assert(bus.releases==1 && bus.fifo.releases==1 && !owner.claimFreshBacking());
+        assert(owner.releaseAfterReset()==kIOReturnNotReady);
+        ++faults;
+        clean();
+    }
+
     void testFailures() {
+        for (unsigned i=0;i<FaultCount;++i) testControl(static_cast<Fault>(i));
+        {
+            QueueBacking queue;
+            const auto in=stage(queue);
+            Port port(in);
+            channel::QueueControl old(queue,port);
+            assert(queue.discard()==kIOReturnSuccess);
+            clean();
+            stage(queue); // same addresses, tag and device generation, new allocation
+            assert(!old.claimFreshBacking() && !port.bound);
+            assert(queue.discard()==kIOReturnSuccess);
+            ++faults;
+            clean();
+        }
         for (unsigned i=0;i<vm::pages;++i) {
             bus.fifo.first=bus.first+i*2*page;
             reject();

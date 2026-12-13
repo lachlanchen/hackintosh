@@ -901,6 +901,40 @@ external symbols already imported by the mapper. The separately rebuilt
 mapper bundle remained byte-identical. No GPU access, VRAM upload,
 physical device mapping, hardware queue submission or CUDA execution.
 
+### Pascal queue control
+
+[QueueControl](../gpu/gp106/QueueControl.cpp) now implements the training
+channel over a narrow device interface. **Only the test implements the
+device side.** A real owner must retain the entire allocation through
+shutdown, validate the device generation and VRAM reservation, implement
+device ordering and recover from faults. No PCI access or kernel entry
+point is present in this control object.
+
+The first publication advances PUT from zero to two so the GPU sees
+the compute-class bind before step 0. Subsequent publications advance
+one entry at a time, up to slot 25 without reuse. The claimed queue
+must still contain the verified launch for the current step. A stable
+PUT/GET/PUT observation checks the [Pascal C06F control fields](https://github.com/NVIDIA/open-gpu-doc/blob/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/classes/host/clc06f.h#L47-L63).
+The [Nouveau publication path](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nouveau_dma.c#L69-L111)
+orders and drains writes before publishing. A CPU fence alone does not
+implement that device contract. Advancing GET is not a completion:
+the runner still checks every release and all 32 coefficient bit patterns.
+
+The controller rejects stale owners, backwards or torn control words,
+out-of-order entries and ambiguous publication without retry. A failed
+stop or abandoned run quarantines both allocations. The owner must keep
+the controller, device and backing alive until independent reset is
+confirmed. Neither a successful calculation with a failed unmap nor
+an unproven stop counts as success.
+
+Run the `memory` build and [channel comparison](#gp106-command-channel-layout).
+The pinned header matched the 512-byte block and both offsets. With a
+separate byte-array control block the [host test](../tests/gp106_queue.cpp)
+ran 32 simulated runs of 24 steps, alternating fetch-first and result-first,
+and rejected 106 failures. The 24G720 mapper rebuilt byte-identically and
+links neither the controller nor the simulated device. Nothing was loaded,
+and these tests do not demonstrate an NVIDIA command or CUDA execution.
+
 ### Device mapper qualification on the combined trial (2026-12-02)
 
 The combined boot read GP106 BOOT0 `0x136000a1` and restored PCI command
