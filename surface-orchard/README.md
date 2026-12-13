@@ -49,8 +49,10 @@ or restart. If it fails, do not repeat it.
 **Which Surface Book 2 boot?** On the recorded Kingston only, save work,
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.
-For an attended native Wi-Fi trial, first run `./orchard check-lab-boot`
-from the original private checkout. It checks the updated media without restarting.
+For an attended Wi-Fi trial, verify the Kingston from the original private
+checkout with `python3 tools/stage_lab.py check-scan`. **After login**, run
+`./orchard check-lab-boot --require-scan` to verify the running driver.
+The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |

@@ -276,27 +276,44 @@ def review(mode, bundle=None):
     return 0
 
 
-def check_boot():
+def check_boot(*, require_scan=False):
     """Observe the current lab or check the optional media. Never start a device."""
     if os.getuid() == 0:
         raise ValueError("Run as the desktop user")
     current = report()
     if current["macos_build"] != "24G720":
         raise ValueError("The lab is qualified for build 24G720 only")
+    revision = current.get("native_revision")
+    if require_scan and current.get("lab_trial") is None:
+        print("The running system has no lab marker. A prepared USB is not a running scan driver.")
+        return 77
     if current["marvell_build"] == "native-width-blocked":
         print("Loaded binding-5: version request failed. Do not start this radio again.")
     elif current.get("lab_trial") is not None:
         print("Current lab:", current["lab_trial"], "GTX PCI:", current["gtx_pci"])
         print("IR identity:", current["front_camera_trial"].get("infrared_id", "unavailable"))
         print("Marvell gate:", current["native_gate"] or "not verified")
-        print("No restart. Inspect ./orchard wifi and ./orchard gpu. No IR video or CUDA.")
-        if (current["lab_trial"] != LAB_PASSIVE or current["native_gate"] not in ("waiting", "matching") or
+        known = revision in ("binding-6", "binding-7")
+        print("Running Wi-Fi driver:", revision if known else "unverified")
+        if (current["lab_trial"] != LAB_PASSIVE or current["marvell_build"] != "native-binding-trial" or
+                not known or current["native_gate"] not in ("waiting", "matching") or
+                (revision == "binding-7") != ("infrared_light" in current["front_camera_trial"]) or
                 current["intel_accelerator_attached"] is not True or current["ac_power"] is not True or
                 not route_present()):
             print("Trial prerequisites not confirmed. Do not start devices.")
             return 77
         station_snapshot(current)
+        if revision == "binding-6":
+            print("Older lab: the binding-7 scan changes are not loaded. Check the USB before switching boots.")
+            if require_scan:
+                return 77
+        else:
+            print("Binding-7 scan driver loaded. No restart needed for the network-list test.")
+        print("No scan, join, IR video or CUDA test performed.")
         return 0
+    if require_scan:
+        print("The current radio cannot run the network-list test. No media check or hardware request.")
+        return 77
     if current["marvell_build"] == "native-binding-trial":
         print("Already on a station build without the lab marker. Finish Wi-Fi checks before changing boots.")
         return 77

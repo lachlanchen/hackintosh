@@ -485,11 +485,16 @@ additional failures. Do not attempt an unattended or remote-only restart.
 1. Boot from the Kingston (Volume Down + Power). At Ubuntu GRUB press
    `c`, enter `configfile /lab.cfg`, then choose macOS without setting
    a default. The five seconds apply to OpenCore, not the GRUB menu.
-2. After login run `./orchard check-lab-boot`, `python3 tools/trial_devices.py status`,
+2. After login run `./orchard check-lab-boot --require-scan`, `python3 tools/trial_devices.py status`,
    `./orchard gpu`, `./orchard wifi` and `./orchard airdrop`. No hardware
    requests are necessary for these checks. Unavailable (77) on GPU memory,
    Wi-Fi service and AirDrop is expected on an idle lab. The lab check itself
-   must pass. If a check contradicts the expected state, stop.
+   must pass. With `--require-scan` it checks the loaded binding-7
+   driver and matching camera guard, never the USB contents. A verified
+   replacement on disk does not change the currently loaded driver.
+   Without that option the general check also recognizes a good binding-6
+   boot. Use `python3 tools/stage_lab.py check-scan` separately for the
+   replacement media. If a check contradicts the expected state, stop.
 3. Before considering any hardware request verify a visible display, en1
    connectivity, cameras idle, station gate waiting, no controller and no
    port. The optional CAM3 guard can be skipped. Only before radio attachment:

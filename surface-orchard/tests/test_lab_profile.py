@@ -76,7 +76,8 @@ class LabTests(unittest.TestCase):
         self.data = dict(macos_build="24G720", ac_power=True, intel_accelerator_attached=True,
                          lab_trial=boot.LAB_PASSIVE, gtx_pci="0000:02:00.0", legacy_camera_kext_loaded=False,
                          gpu_aperture={"state":"not attached", "silicon_verified":False},
-                         marvell_build="native-binding-trial", marvell_controller_attached=False,
+                         marvell_build="native-binding-trial", native_revision="binding-6",
+                         marvell_controller_attached=False,
                          marvell_interface_published=False, front_camera_trial=self.camera, native_gate="waiting")
 
         self.controller = dict(IOObjectClass="MarvellW8897Controller", CFBundleIdentifier="brainworks.driver.MarvellW8897",
@@ -326,6 +327,24 @@ class LabTests(unittest.TestCase):
             self.assertEqual(main(["check-lab-boot"]), 0)
             self.assertIn("configfile /lab.cfg", output.getvalue())
             read.assert_not_called()
+
+    def test_running_scan_driver_never_uses_media_as_evidence(self):
+        current=self.data|dict(native_revision="binding-7",front_camera_trial=self.camera|dict(infrared_light="idle"))
+        with patch.object(lab.os,"getuid",return_value=501), patch.object(lab,"review") as review, \
+                patch.object(lab,"route_present",return_value=True), patch.object(lab,"station_snapshot") as snapshot, \
+                patch.object(lab,"report") as report:
+            for data in (self.data, current, current|dict(native_gate="matching"),
+                         current|dict(lab_trial=None),current|dict(lab_trial="unexpected driver set"),
+                         current|dict(marvell_build="native-width-blocked"),current|dict(front_camera_trial=self.camera),
+                         current|dict(native_revision=None),current|dict(native_gate=None),current|dict(ac_power=False)):
+                report.return_value=data
+                valid = data in (current, current | dict(native_gate="matching"))
+                with self.subTest(data=data),redirect_stdout(StringIO()) as output:
+                    self.assertEqual(main(["check-lab-boot","--require-scan"]),0 if valid else 77)
+                    self.assertEqual("scan driver loaded" in output.getvalue(),valid)
+                    self.assertNotIn("configfile", output.getvalue())
+            review.assert_not_called()
+            self.assertEqual(snapshot.call_count,3)
 
     def test_read_only_guide(self):
         def advice(code, show=False):
