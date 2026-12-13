@@ -27,7 +27,7 @@ struct Grant {
 struct Placement {
     firmware::BankPlacement banks;
     gr::fecs::Storage storage;
-    gr::Reservation runlist, workspace;
+    gr::Reservation runlist, workspace, temporary;
     uint64_t userd;
 };
 
@@ -40,11 +40,14 @@ public:
     Arena &operator=(const Arena &) = delete;
     bool begin(Sample, Sample, Grant, firmware::BankPlacement &);
     bool place(Grant, const gr::Routing &, gr::fecs::Sizes, Placement &);
+    // Only during initial context creation, before a saved template exists.
+    bool initial(Grant, const gr::Input &, gr::fecs::Binding, Placement &, gr::Workspace &) const;
     bool contains(Grant, const gr::Input &) const;
     void invalidate();
 private:
     enum class Phase { empty, bank, placed, closed };
     bool same(Grant) const;
+    bool matches(Grant, const gr::Input &) const;
     Phase phase_=Phase::empty;
     Grant grant_{};
     uint64_t measured_=0;

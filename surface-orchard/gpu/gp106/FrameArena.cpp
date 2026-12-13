@@ -97,9 +97,20 @@ bool Arena::place(Grant g,const gr::Routing &route,gr::fecs::Sizes sizes,Placeme
         invalidate();
         return false;
     }
+    // Separate VRAM root, PD2, two PD1/PD0 pairs and only the leaves
+    // needed for scratch and the page pool, bundle and attribute buffers.
+    constexpr uint64_t leaf=1ULL<<21;
+    const uint64_t start=workspace+w.bytes;
+    const uint64_t working=w.buffers.patch.va-w.buffers.pagePool.va;
+    const uint64_t tables=6+rounded(bytes,leaf)/leaf+rounded(working,leaf)/leaf;
+    if (!working || tables*page>limit-start) {
+        invalidate();
+        return false;
+    }
     plan_.storage={slots,{scratch,bytes},scratchVA};
     plan_.runlist={list,page};
     plan_.workspace={workspace,w.bytes};
+    plan_.temporary={start,tables*page};
     plan_.userd=pool+g.channel*channel::userdBytes;
     first_=route.first;
     second_=route.second;
@@ -109,12 +120,27 @@ bool Arena::place(Grant g,const gr::Routing &route,gr::fecs::Sizes sizes,Placeme
     return true;
 }
 
-bool Arena::contains(Grant g,const gr::Input &in) const {
+bool Arena::matches(Grant g,const gr::Input &in) const {
     return phase_==Phase::placed && same(g) && in.generation==g.generation &&
            slotsMatch(plan_.storage.slots,in.slots) &&
            in.reservation.offset==plan_.workspace.offset && in.reservation.bytes==plan_.workspace.bytes &&
-           in.golden.discoveredBytes==context_ && in.golden.bytes==context_ && in.golden.data &&
            in.routing && gr::consistent(first_,second_,in.routing->image) &&
            gr::consistent(in.routing->first,in.routing->second,in.routing->image);
+}
+
+bool Arena::contains(Grant g,const gr::Input &in) const {
+    return matches(g,in) && in.golden.discoveredBytes==context_ &&
+           in.golden.bytes==context_ && in.golden.data;
+}
+
+bool Arena::initial(Grant g,const gr::Input &in,gr::fecs::Binding binding,
+                    Placement &placement,gr::Workspace &workspace) const {
+    const auto &s=plan_.storage;
+    if (!matches(g,in) || in.golden.discoveredBytes || in.golden.bytes || in.golden.data ||
+        binding.pointer!=((s.scratchVA+gr::fecs::reserved)|4) ||
+        binding.instance!=(0x80000000u|uint32_t(s.slots.instanceVram>>12)) ||
+        !gr::workspace(in.routing->image.topology,context_,workspace)) return false;
+    placement=plan_;
+    return true;
 }
 }

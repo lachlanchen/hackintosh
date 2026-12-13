@@ -65,8 +65,12 @@ struct nvkm_vctx { struct vma *vma; };
 struct nvkm_cctx { struct nvkm_vctx *vctx; };
 struct engine { struct { int type,inst; } subdev; };
 struct nvkm_engn { struct engine *engine; };
-struct nvkm_vmm;
 struct nvkm_mmu_pt { struct nvkm_gpuobj *memory; u64 addr; };
+struct nvkm_vmm {
+    struct { struct nvkm_mmu_pt *pt[1]; } *pd;
+    u64 limit;
+    bool replay;
+};
 struct nvkm_vmm_map { u64 type,ctag,next; };
 #define WARN_ON(x) assert(!(x))
 #define nvkm_memory_target(m) NVKM_MEM_TARGET_VRAM
@@ -77,18 +81,65 @@ static void store64(struct nvkm_gpuobj *obj,unsigned at,u64 value) {
     nvkm_wo32(obj,at+4,upper_32_bits(value));
 }
 #define VMM_WO064(pt,vmm,offset,value) ((void)(vmm),store64((pt)->memory,offset,value))
+#define nvkm_memory nvkm_gpuobj
+#define nvkm_wo64 store64
 #include "gr_mappings.h"
 
-void reference_mapping(u64 fb,u64 contextVA,unsigned pages,unsigned tables,
-                       uint8_t *instance,uint8_t *pd0,uint8_t *leaves) {
-    struct nvkm_gpuobj obj={instance,4096}, directory={pd0,4096};
-    struct nvkm_chan chan={&obj};
+static void bind_context(struct nvkm_gpuobj *obj,u64 contextVA) {
+    struct nvkm_chan chan={obj};
     struct vma gr={contextVA};
     struct nvkm_vctx vctx={&gr};
     struct nvkm_cctx cctx={&vctx};
     struct engine grEngine={{NVKM_ENGINE_GR,0}};
     struct nvkm_engn engn={&grEngine};
     gk104_ectx_bind(&engn,&cctx,&chan);
+}
+
+static void child(struct nvkm_mmu_pt *parent,u32 offset,struct nvkm_mmu_pt *pt) {
+    u64 descriptor=0;
+    assert(gp100_vmm_pde(pt,&descriptor));
+    store64(parent->memory,offset,descriptor);
+}
+
+// Pinned NVKM encoders against a VRAM-backed page directory, not the
+// host-backed root and user mappings in the later channel test.
+void reference_first(u64 root,u64 contextVA,u64 limit,const u64 va[2],const u64 fb[2],
+                     const unsigned counts[2],unsigned pages,uint8_t *instance,uint8_t *tables) {
+    assert(pages>=8 && pages<=31);
+    struct nvkm_gpuobj obj={instance,4096}, memory[31];
+    struct nvkm_mmu_pt pt[31];
+    for (unsigned i=0;i<pages;++i) {
+        memory[i]=(struct nvkm_gpuobj){tables+i*4096,4096};
+        pt[i]=(struct nvkm_mmu_pt){&memory[i],root+i*4096};
+    }
+    struct nvkm_vmm vmm={.limit=limit};
+    __typeof__(*vmm.pd) dir={{&pt[0]}};
+    vmm.pd=&dir;
+    assert(!gp100_vmm_join(&vmm,&obj));
+    bind_context(&obj,contextVA);
+    struct nvkm_vmm_map map={.next=4096>>4};
+    flags(&map,gf100_vmm_aper(NVKM_MEM_TARGET_VRAM),0,1,0,0);
+    child(&pt[0],0,&pt[1]);
+    unsigned next=6;
+    for (unsigned r=0;r<2;++r) {
+        struct nvkm_mmu_pt *pd1=&pt[2+r*2], *pd0=pd1+1;
+        child(&pt[1],(va[r]>>38 & 511)*8,pd1);
+        child(pd1,(va[r]>>29 & 511)*8,pd0);
+        for (unsigned i=0;i<counts[r];i+=512) {
+            assert(next<pages);
+            const u64 address=va[r]+i*4096;
+            child(pd0,(address>>21 & 255)*16+8,&pt[next]);
+            gp100_vmm_pgt_pte(&vmm,&pt[next],0,min(counts[r]-i,512u),&map,fb[r]+i*4096);
+            ++next;
+        }
+    }
+    assert(next==pages);
+}
+
+void reference_mapping(u64 fb,u64 contextVA,unsigned pages,unsigned tables,
+                       uint8_t *instance,uint8_t *pd0,uint8_t *leaves) {
+    struct nvkm_gpuobj obj={instance,4096}, directory={pd0,4096};
+    bind_context(&obj,contextVA);
     struct nvkm_vmm_map map={.next=4096>>4};
     flags(&map,gf100_vmm_aper(NVKM_MEM_TARGET_VRAM),0,1,0,0);
     u64 va=fb+tables*4096;

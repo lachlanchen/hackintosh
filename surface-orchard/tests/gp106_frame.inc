@@ -1,5 +1,81 @@
 // SPDX-License-Identifier: MIT
 // Included by the FECS harness only. No register reads or device allocations.
+#include "../gpu/gp106/FirstSpace.hpp"
+
+#ifdef ORCHARD_GR_ORACLE
+extern "C" void reference_first(uint64_t,uint64_t,uint64_t,const uint64_t *,const uint64_t *,
+                                const unsigned *,unsigned,uint8_t *,uint8_t *);
+#endif
+
+static void firstMapping(const fb::initial::Input &request,const fb::Placement &plan,
+                         unsigned context,fb::initial::Mirror &mirror,bool faults) {
+    Workspace w{};
+    assert(workspace(request.channel.routing->image.topology,context,w));
+    const auto &s=plan.storage;
+    const unsigned scratchPages=unsigned((reserved+context+page-1)/page);
+    const unsigned workingPages=unsigned((w.buffers.patch.va-w.buffers.pagePool.va)/page);
+    assert(s.scratch.bytes==scratchPages*page);
+    assert(plan.temporary.bytes==(6+(scratchPages+511)/512+(workingPages+511)/512)*page);
+    std::memset(&mirror,0xff,sizeof(mirror));
+    assert(fb::initial::encode(request,mirror) && fb::initial::inspect(request,mirror));
+#ifdef ORCHARD_GR_ORACLE
+    static fb::initial::Mirror expected;
+    std::memset(&expected,0,sizeof(expected));
+    const uint64_t va[]={s.scratchVA,w.buffers.pagePool.va};
+    const uint64_t fbOffsets[]={s.scratch.offset,plan.workspace.offset+w.tables*page};
+    const unsigned pages[]={scratchPages,workingPages};
+    reference_first(plan.temporary.offset,s.scratchVA+reserved,vaLimit,va,fbOffsets,pages,
+                    unsigned(plan.temporary.bytes/page),expected.instance,expected.tables);
+    assert(!std::memcmp(&mirror,&expected,sizeof(expected)));
+#endif
+    if (!faults) return;
+    auto corrupt=[&](uint8_t &p) {
+        for (unsigned bit=0;bit<8;++bit) {
+            p^=1u<<bit;
+            assert(!fb::initial::inspect(request,mirror));
+            p^=1u<<bit;
+        }
+    };
+    for (unsigned i=0x200;i<0x218;++i) corrupt(mirror.instance[i]);
+    corrupt(mirror.instance[0]);
+    corrupt(mirror.instance[page-1]);
+    for (unsigned i=0;i<plan.temporary.bytes;i+=page) {
+        corrupt(mirror.tables[i]);
+        corrupt(mirror.tables[i+page-1]);
+    }
+    corrupt(mirror.tables[3*page+8]);
+    corrupt(mirror.tables[5*page+8]);
+    corrupt(mirror.tables[6*page+(scratchPages-1)*8]);
+    corrupt(mirror.tables[6*page+scratchPages*8]);
+    corrupt(mirror.tables[7*page+(workingPages-1)*8]);
+    corrupt(mirror.tables[7*page+workingPages*8]);
+    corrupt(mirror.tables[sizeof(mirror.tables)-1]);
+    static fb::initial::Mirror unchanged;
+    unchanged=mirror;
+    for (unsigned i=0;i<13;++i) {
+        auto channel=request.channel;
+        fb::initial::Input bad{request.arena,request.grant,channel,request.binding};
+        switch (i) {
+        case 0: ++bad.grant.generation; break;
+        case 1: ++bad.grant.ticket; break;
+        case 2: ++bad.binding.instance; break;
+        case 3: bad.binding.pointer^=4; break;
+        case 4: bad.binding.pointer+=page; break;
+        case 5: channel.routing=nullptr; break;
+        case 6: ++channel.slots.channel; break;
+        case 7: ++channel.generation; break;
+        case 8: channel.reservation.offset+=page; break;
+        case 9: channel.reservation.bytes+=page; break;
+        case 10: channel.golden.data=mirror.tables; break;
+        case 11: channel.golden.bytes=context; break;
+        case 12: channel.golden.discoveredBytes=context; break;
+        }
+        assert(!fb::initial::inspect(bad,mirror) && !fb::initial::encode(bad,mirror));
+        assert(!std::memcmp(&mirror,&unchanged,sizeof(mirror)));
+    }
+    assert(fb::initial::inspect(request,mirror));
+    std::puts("GP106 first mapping: VRAM root, private scratch and GR buffers, no queue. Synthetic only.");
+}
 static void frameBounds(fb::Sample a,fb::Sample b,fb::Grant grant,
                         const Routing &route,Sizes sizes,fb::Placement plan) {
     constexpr uint64_t limit=6ULL<<30, head=1<<18, tail=1<<20;
@@ -59,7 +135,7 @@ static void frameBounds(fb::Sample a,fb::Sample b,fb::Grant grant,
         }
         refuse(first,second,g);
     }
-    const auto needed=plan.workspace.offset+plan.workspace.bytes-grant.extent.offset;
+    const auto needed=plan.temporary.offset+plan.temporary.bytes-grant.extent.offset;
     for (unsigned i=0;i<17;++i) {
         fb::Arena test;
         auto g=grant;
@@ -91,7 +167,7 @@ static void frameBounds(fb::Sample a,fb::Sample b,fb::Grant grant,
         }
         fb::Placement out{};
         assert(test.place(g,input,query,out)==(i==14));
-        if (i==14) assert(out.workspace.offset+out.workspace.bytes==g.extent.offset+needed);
+        if (i==14) assert(out.temporary.offset+out.temporary.bytes==g.extent.offset+needed);
         else assert(!out.workspace.offset && !out.banks.shadowStart && !out.userd);
         assert(!test.place(grant,route,sizes,out) && !test.begin(a,b,grant,banks));
     }
@@ -118,18 +194,24 @@ static Input frameBridge(fb::Arena &arena,Input input,Bytes scratch,Bytes copy,b
     assert(plan.runlist.bytes==page && plan.storage.scratch.offset==plan.runlist.offset+page);
     assert(plan.workspace.offset==plan.storage.scratch.offset+plan.storage.scratch.bytes);
     assert(plan.workspace.bytes==input.reservation.bytes);
+    assert(plan.temporary.offset==plan.workspace.offset+plan.workspace.bytes);
+    assert(plan.temporary.bytes>=8*page && plan.temporary.bytes<=31*page);
     if (faults) frameBounds(first,second,grant,*input.routing,sizes,plan);
 
     Binding binding{};
     assert(session.prepare(now,plan.storage,binding));
+    input.golden={};
+    input.slots=slot;
+    input.reservation=plan.workspace;
+    const fb::initial::Input request{arena,grant,input,binding};
+    static fb::initial::Mirror mirror;
+    firstMapping(request,plan,sizes.context,mirror,faults);
     send(session,5);
     assert(session.observe(now,5,0x11) && session.generated(now,binding));
     send(session,6);
     assert(session.observe(now,6,0x11));
-    input.golden={};
-    input.slots=slot;
-    input.reservation=plan.workspace;
     assert(!arena.contains(grant,input) && session.finish(now,0,scratch,copy,input));
+    assert(!fb::initial::inspect(request,mirror));
     assert(arena.contains(grant,input));
     auto stale=grant;
     ++stale.ticket;

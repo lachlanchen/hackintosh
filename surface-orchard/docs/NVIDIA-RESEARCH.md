@@ -623,7 +623,8 @@ an exclusive, pinned grant excluding other reservations and protected
 memory. The first allocation aligns the two firmware banks. Only after
 getting the FECS sizes and verifying the routing samples does the allocator
 place a channel instance, USERD pool, runlist page, generation scratch
-space and graphics workspace. A changed grant, invalid transition or short
+space, graphics workspace and private first-context tables.
+A changed grant, invalid transition or short
 range closes the allocator. No mapping or hardware access is performed.
 
 The [frame test](../tests/gp106_frame.inc) checks all 2,048 combinations
@@ -633,6 +634,30 @@ protected-region readback must match the calculated banks. The resulting
 workspace and USERD locations feed the queue tests. Run the `memory`
 build and the Nouveau context comparison above. That comparison checks
 the pinned context and FECS behavior, not a physical memory reservation.
+
+### First context address space
+
+The [initial mapping](../gpu/gp106/FirstSpace.cpp) models the interval
+between getting the FECS sizes and saving the first graphics context.
+At this point the final channel cannot exist: it needs the saved image.
+An independent VRAM root has two branches. One covers scratch, including
+the reserved 512 KiB prefix. The other covers only the pool, bundle and
+attribute buffers used by the bound program. There is no patch page,
+final context, host mapping, RAMFC, queue or self-mapping in this image.
+The backing mirror stays on the host, outside the kernel stack.
+
+The [reference fixture](../tests/gp106_gr_reference.c) runs the pinned
+[instance setup](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mmu/vmmgf100.c#L342-L362),
+[Pascal flags](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mmu/vmmgp100.c#L569-L577)
+and [descriptor encoders](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mmu/vmmgp100.c#L219-L247)
+on synthetic inputs. All instance and table bytes matched in the eight
+FECS cases, including the maximum context and a partial page. The walker
+checks each target and rejects extra entries, altered permissions, stale
+grants, changed bindings and a channel already carrying a saved image.
+This validates a proposed layout, not the lifetime of a live binding.
+Allocation, zeroing on device, cache invalidation, a completed save and
+retirement before switching roots still require a hardware owner. No
+driver is installed and no GPU command is issued by these tests.
 
 ### Read-only capacity experiment
 

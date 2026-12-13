@@ -70,8 +70,8 @@ def reference(nouveau, *, initial_pins=None):
 
 def mappings(nouveau):
     routines = {"engine/fifo/gk104.c": ("gk104_ectx_bind",),
-                "subdev/mmu/vmmgf100.c": ("gf100_vmm_aper",),
-                "subdev/mmu/vmmgp100.c": ("gp100_vmm_pde", "gp100_vmm_pgt_pte")}
+                "subdev/mmu/vmmgf100.c": ("gf100_vmm_aper", "gf100_vmm_join_"),
+                "subdev/mmu/vmmgp100.c": ("gp100_vmm_pde", "gp100_vmm_pgt_pte", "gp100_vmm_join")}
     parts = []
     fifo = pinned(nouveau/"nvkm/engine/fifo/gp100.c", CHANNEL_PINS["engine/fifo/gp100.c"][0])
     if b"&gk104_engn," not in fifo:
@@ -141,8 +141,9 @@ def check(nouveau):
                                                             "ChannelImage.cpp", "ChannelTrace.cpp")),
                         obj, "-o", exe], check=True, timeout=45)
         subprocess.run([exe], check=True, timeout=45)
+        exchange = work/"exchange.o"
         subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c",
-                        launch.ROOT/"tests/gp106_fecs_reference.c", "-o", obj], check=True, timeout=30)
+                        launch.ROOT/"tests/gp106_fecs_reference.c", "-o", exchange], check=True, timeout=30)
         (work/"OrchardExpectedWeights.hpp").write_text(launch.reference_header(), encoding="ascii")
         for name in ("IOKit/IOTypes.h", "IOKit/IOBufferMemoryDescriptor.h", "IOKit/IODMACommand.h",
                      "IOKit/IOLib.h", "libkern/OSByteOrder.h", "mach/task.h", "IOKit/pci/IOPCIDevice.h",
@@ -154,11 +155,11 @@ def check(nouveau):
                         "-iquote", launch.ROOT/"tests",
                         launch.ROOT/"tests/gp106_fecs.cpp", launch.ROOT/"tests/gp106_queue.cpp",
                         *(launch.ROOT/"gpu/gp106"/f for f in ("FecsExchange.cpp", "Sec2Exchange.cpp",
-                          "FrameArena.cpp", "FrameProbe.cpp", "TrainingMemory.cpp", "TrainingRun.cpp",
+                          "FrameArena.cpp", "FirstSpace.cpp", "FrameProbe.cpp", "TrainingMemory.cpp", "TrainingRun.cpp",
                           "QueueBacking.cpp", "QueueControl.cpp", "UserdPort.cpp",
                           "GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
                           "ChannelImage.cpp", "ChannelTrace.cpp")),
-                        obj, "-o", exe], check=True, timeout=45)
+                        obj, exchange, "-o", exe], check=True, timeout=45)
         subprocess.run([exe], check=True, timeout=45)
 
 
