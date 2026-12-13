@@ -15,10 +15,10 @@ from verify_recovery import digest
 RADIO = Path("/Library/Application Support/SurfaceOrchard/Radio")
 TOOL = RADIO/"marvell_fwupload"
 IMAGE = RADIO/"pcie8897_uapsta.bin"
-ATTACH = ROOT/"build/attach-station-v5"
+ATTACH = ROOT/"build/attach-station-v6"
 IR = ROOT/"build/device-video/ir-id"
 PINS = {
-    ATTACH:"6fa0fa5ad943e259e4f09309fe51813946f1e745be8c7e21bcc8cec9f84a9fc3",
+    ATTACH:"c08dd2099d41cf463c5e883543b33e6a90cedaefe44533e9531336dc4731e78c",
     IR:"6db344b1b0dce6ad601ce30461fdbf0003758c13829357c9afdd1b43bae89fc6",
     TOOL:"3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     IMAGE:"cf4f51f41bd7ef4d7fe65fb76b8a2a0897bc70a0742bc4aea13d93b03fffd03a",
@@ -153,6 +153,8 @@ def station_snapshot(data):
 
 
 def request(data,action,controllers):
+    if data.get("marvell_build") == "native-width-blocked":
+        raise ValueError("Retired binding-5 has a command status ABI mismatch. No request.")
     cam=ready(data)
     lab = data.get("lab_trial") is not None
     if lab and (data["lab_trial"] != LAB_PASSIVE or data.get("marvell_build") != "native-binding-trial" or
@@ -210,6 +212,8 @@ def observe_or_request(action):
     print("Radio:",data["marvell_build"],"gate:",data["native_gate"] or "absent")
     if data["marvell_build"]=="native-attach-blocked":
         print("Do not attach: the original devices.cfg radio caused a startup panic.")
+    if data["marvell_build"] == "native-width-blocked":
+        print("Retired binding-5: avoid further requests. Check the updated lab profile.")
     print("Controller:",data["marvell_controller_attached"],"port:",data["marvell_interface_published"])
     if (action in ("status", "infrared") or data.get("lab_trial") is not None) and not camera_wiring():
         print("Cannot confirm the camera controllers. No hardware request.")

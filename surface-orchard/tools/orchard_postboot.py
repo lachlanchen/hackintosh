@@ -23,7 +23,8 @@ THREADED_UUID = "8E5EFA30-35A7-308F-9521-6984E761F71B"
 BINDING_2_UUID = "770A797A-50BD-3CF3-9695-878C52CFCCDD"
 BINDING_3_UUID = "8E44602C-C6F6-31AF-88F2-2002BCF086A5"
 BINDING_4_UUID = "3F988B3D-C6B9-3082-ACD2-02D81CF9A67C"
-BINDING_UUID = "4837A751-737A-377D-AC5D-90686BF07382"
+BINDING_5_UUID = "4837A751-737A-377D-AC5D-90686BF07382"
+BINDING_UUID = "9E810F10-D9C7-3BA9-AE54-2D0026A182F2"
 NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
 LAB_MARKER = "orchard,lab-trial"
 LAB_PASSIVE = "station + IR standby + passive GTX 1060"
@@ -130,7 +131,7 @@ def gate_state(gates):
     gate=gates[0]
     if (gate.get("IOObjectClass")!="OrchardNativeGate" or
             gate.get("CFBundleIdentifier")!="brainworks.driver.MarvellW8897" or
-            gate.get("OrchardNativeRevision")!="binding-5"):
+            gate.get("OrchardNativeRevision")!="binding-6"):
         return "unverified"
     if "OrchardClassMismatch" in gate:
         name=gate["OrchardClassMismatch"]
@@ -210,7 +211,7 @@ def report(only_trial=False):
     nodes = registry("-k","orchard,front-scene-trial",2)
     camera.update(scene_status(nodes, loaded))
     if (only_trial and uuid not in (SCAN_UUID,NATIVE_UUID,THREADED_UUID,BINDING_2_UUID,BINDING_3_UUID,
-                                    BINDING_4_UUID,BINDING_UUID)
+                                    BINDING_4_UUID,BINDING_5_UUID,BINDING_UUID)
             and not identity and not camera and
             not any("art.lazying.driver.OrchardGP106"+name in loaded
                     for name in ("Identity","Aperture","Qualification","MemoryTrial"))):
@@ -239,6 +240,7 @@ def report(only_trial=False):
                           BINDING_2_UUID:"native-binding-superseded",
                           BINDING_3_UUID:"native-binding-superseded",
                           BINDING_4_UUID:"native-binding-superseded",
+                          BINDING_5_UUID:"native-width-blocked",
                           BINDING_UUID:"native-binding-trial"}.get(uuid,"absent or unknown"),
         "native_gate":gate_state(registry("-c","OrchardNativeGate",1)) if uuid==BINDING_UUID else None,
         "marvell_controller_attached": len(controllers)==1,

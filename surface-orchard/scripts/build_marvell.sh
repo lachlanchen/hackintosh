@@ -53,6 +53,7 @@ if [[ ${1:-baseline} == native* ]]; then
   git -c protocol.allow=never -C "$wcl" archive --prefix=AirportItlwm/WCL/ \
     "$wcl_revision:AirportItlwm/WCL" WCL.hpp | tar -x -C wcl
   git -c protocol.allow=never -C "$wcl" show "$wcl_revision:LICENSE" > wcl/LICENSE
+  /usr/bin/patch -F 0 -p1 < "$root/trials/native-command-status.patch"
   cp -R "$root/radio/native" orchard
   xcrun clang++ -target x86_64-apple-macos15.4 -mkernel -std=gnu++20 -nostdinc \
     -fno-exceptions -fno-rtti -DKERNEL -DKERNEL_PRIVATE -D__MAC_15_2=150200 \

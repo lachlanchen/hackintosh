@@ -100,6 +100,9 @@ def station_status(data, nodes):
     """Report the furthest successful registration stage, not a guessed boot disk."""
     build = data["marvell_build"]
     print("Marvell driver:", build)
+    if build == "native-width-blocked":
+        print("Loaded binding-5 cannot bind the driver version reliably. No further radio requests.")
+        return False
     if build == "native-attach-blocked":
         print("Retired radio. Do not attach or start firmware on this boot.")
         return False

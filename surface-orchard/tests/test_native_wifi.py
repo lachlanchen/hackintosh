@@ -40,7 +40,7 @@ class NativeTests(unittest.TestCase):
             check(77)
             verify.assert_not_called()
             mounts.return_value = media
-            check(0, True)
+            check(77)
             verify.assert_called_once_with((station.STATION.profile/station.WIFI_INFO).parents[1],
                                            *media, check=True)
             route.return_value = False
@@ -170,6 +170,8 @@ class NativeTests(unittest.TestCase):
         gate["OrchardNativeRevision"]="binding-4"
         self.assertEqual(boot.gate_state([gate]),"unverified")
         gate["OrchardNativeRevision"]="binding-5"
+        self.assertEqual(boot.gate_state([gate]),"unverified")
+        gate["OrchardNativeRevision"]="binding-6"
         self.assertEqual(boot.gate_state([gate]),"waiting")
         for bad in ([],[gate,gate],[{}],[gate|dict(OrchardClassMismatch="IO80211Controller")]):
             self.assertNotEqual(boot.gate_state(bad),"waiting")

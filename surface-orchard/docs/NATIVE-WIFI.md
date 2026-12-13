@@ -28,7 +28,8 @@ requires a real networking thread before entering the superclass. The
 controller now overrides all four create/get methods. Tests reject aliasing,
 unavailable workers and thread loss. The corrected build matched nine class
 sizes, 229 local and 1,229 inherited slots and 929 imports. The new check
-rejects the archived binary at slot 306. **No successful new attach yet.**
+rejects the archived binary at slot 306. A [later lab boot](#first-lab-boot-2026-12-13)
+completed attachment and firmware startup.
 
 The historical UUID is blocked by the operator tool. The new gate and
 helper use a separate revision and property. Retire all older helper
@@ -38,12 +39,11 @@ with a known recovery path, not normal startup. No system security changes.
 
 ## Station binding candidate
 
-**Optional Kingston entry verified, not booted.** The retired radio,
-intermediate threaded build and binding revisions 2 through 4 cannot
-pass the current operator check. The `station.cfg` entry uses `binding-5` with
-the dual color camera build from `video.cfg`. Only the independently marked
-[lab](#combined-lab) permits the standby IR build with this radio. Neither
-profile has automatic activation or a firmware upload at boot.
+The current binding-6 trial is restricted to the independently marked
+[lab](#combined-lab). The original `station.cfg` uses binding-5 and is
+retained for historical comparison. There is no automatic activation
+or firmware upload at boot. Binding-5 and all earlier revisions are
+blocked by the current operator tools.
 
 The [port binding](../radio/native/NativeBinding.inc) keeps separate
 identities for the registered controller and the active Skywalk station.
@@ -130,33 +130,58 @@ patched host with simulated firmware. The [station fixture](../tests/native_stat
 checks late completion, a busy disconnect and timer failure. These results
 do not verify real association, CoreWLAN, Bluetooth, AWDL or AirDrop.
 
-See [rebuild](#rebuild) below. On the original Surface only, after
-verification, the offline-only preparation command is:
+### Command status correction
+
+Use the [combined lab](#combined-lab) for the next attended Wi-Fi test.
+The original `station.cfg` is now an archived binding-5 comparison, not
+an alternative for this test. Never use the retired `devices.cfg` radio.
+
+On 24G720, a driver-version request checks the entire 32-bit return of
+`isCommandProhibited` before it calls `getDRIVER_VERSION`. The infrastructure
+interface forwards the result from controller slot 394. The
+[pinned reference header](https://github.com/laobamac/itlwm/blob/83c423ec5e9791d4f0a5a42cc97e98133642230a/include/Airport/macOS15/IO80211ControllerV2.h#L150)
+describes a Boolean. Binding-5's compiled controller only wrote the low
+byte, so a permitted command could fail. A matching method name, slot
+and argument list do not check an ordinary C++ method's return type.
+
+Binding-6 [corrects the two archived declarations](../trials/native-command-status.patch)
+in a fresh build only. The [controller](../radio/native/NativeMembers.inc)
+returns a full-width zero while running and ESHUTDOWN when stopping.
+The [binary check](../tools/native_layout.py) verifies the pinned getter,
+forwarding method, reference status convention, controller slot and
+reviewed result instructions on the recorded build. It rejects the
+binding-5 binary except in the exact archival readback path. Nothing in
+the Apple kernel collection is modified. New and old activation helpers
+use distinct request names. No driver is hot-swapped.
+
+| Binding-6 pin | Value |
+| --- | --- |
+| Mach-O UUID | `9E810F10-D9C7-3BA9-AE54-2D0026A182F2` |
+| Executable SHA-256 | `b22cd3328ae2c1007da9a3afa0e2d3b4663a31ea4ce97e4e6128b8cfc82f7855` |
+| Info.plist | Unchanged from binding-5 |
+| Manual helper SHA-256 | `c08dd2099d41cf463c5e883543b33e6a90cedaefe44533e9531336dc4731e78c` |
+
+Two clean builds matched. The old and new controllers differed in the
+return-width check as expected. Host tests and a successful build do
+not establish a successful CoreWLAN bind. On the original Surface use
+the [rebuild instructions](#rebuild), then:
 
 ```sh
-python3 tools/stage_station.py "$WIFI" --prepare-private "$KINGSTON" "$INSTALLED_UBUNTU"
+python3 tools/stage_lab.py prepare "$WIFI"
+python3 tools/stage_lab.py update
+./orchard check-lab-boot
 ```
 
-Binding-5 readback verified 1,042 recovery files, the five-second OpenCore
-picker and 385 files under `private/camera-station-5`. The previous private
-candidates remain separate. Only the radio executable, radio Info.plist
-and config.plist differ from `video.cfg`. After review, replacing
-`--prepare-private` with `--add-reviewed-usb` adds only `/SB2/station`
-and `/station.cfg`, refusing existing entries. Use `--check-usb` for
-readback. This succeeded on 2026-12-13. No change to GRUB, defaults,
-the previous profiles or internal EFI. Never substitute `devices.cfg`.
-
-Use `video.cfg` for normal promotion. For a separate **attended**
-station trial only, use `configfile /station.cfg` in Kingston GRUB.
-Before restarting, `./orchard check-station-boot` on this Surface checks
-for the loaded binding-5 driver first, to avoid recommending a repeat boot.
-Otherwise it identifies the mounted Kingston and internal Ubuntu volumes
-separately, calls the read-only USB review, compares the helpers and firmware
-and checks AC, the Intel accelerator and the independent en1 route. It
-requires the original private profiles. No disk is mounted or written.
-The first GRUB menu defaults to Ubuntu; the five-second macOS picker
-comes **after** selecting the profile. A successful check is not evidence
-of a working radio or permission for an unattended restart.
+`prepare` creates a second private tree, leaving the first available as
+a rollback copy. `update` is for the original, verified binding-5 lab
+only. It replaces a single executable on the Kingston and checks the
+entire 385-file profile. It refuses an unknown profile or a changed
+mount. A failed validation on the same medium restores the original
+when the replacement still matches. Use `check`, not `update`, for
+subsequent readback. No change to internal EFI, network service order,
+Apple preferences or default boot. The first GRUB menu defaults to
+Ubuntu; the five-second OpenCore timer starts after selecting the lab.
+A successful readback is not permission for an unattended restart.
 
 Ensure saved work, AC, idle cameras, independent en1 and recovery access.
 Start with `python3 tools/trial_devices.py status`. Require
@@ -169,7 +194,7 @@ traffic and Bluetooth independently; use `./orchard airdrop` for local
 prerequisites, not as evidence of a transfer.
 
 The gate sets `matching` before asynchronous registration. That flag alone
-does not qualify an attachment. On a binding-5 boot both preflight commands
+does not qualify an attachment. On a binding-6 boot both preflight commands
 and the operator check compare the tagged RP01 PCI device, gate, controller
 and registered station against a second view of the registry. An incomplete
 attachment, changed registry identity, unexpected firmware startup or
@@ -178,13 +203,13 @@ stopped port fails the check. No failed request should be repeated.
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional
-combined trial. It is not an upgrade to normal startup. Use `station.cfg`
-to isolate Wi-Fi with the GTX hidden, or `video.cfg` for the color cameras
+combined trial. It is not an upgrade to normal startup. Use
+`video.cfg` for the color cameras
 with the previous radio. Do not activate the retired `devices.cfg` radio.
 
 | Component | What is present | What is not established |
 | --- | --- | --- |
-| Marvell | Same binding-5 binary, plist and manual gate as station | Attachment, working native Wi-Fi, Apple menu and Bluetooth on this build |
+| Marvell | Binding-6 manual gate, full-width command status | CoreWLAN recognition, Apple menu, association and traffic on this build |
 | Apple sharing | Read-only `./orchard airdrop` check | No AWDL peer path or verified AirDrop or Universal Clipboard exchange |
 | Cameras | Previously tested dual RGB driver with [CAM3 standby ID](CAMERA.md#devices-trial) | No IR stream, illumination, face authentication or new image capture |
 | GTX 1060 | [Passive PCI visibility](NVIDIA-RESEARCH.md#passive-trial-boot-pci-confirmed-compute-unavailable); Intel drives the display | No PCI probe driver, GPU DMA, CUDA runtime or training |
@@ -219,14 +244,15 @@ additional failures. Do not attempt an unattended or remote-only restart.
 independently verified passive configuration. It disables the GPU removal
 SSDT and removes the iGPU external-GPU disable property only in the lab.
 It tags CIO2 with `orchard,lab-trial` and uses only the pinned signed
-camera executable from the older devices tree. The other 383 files match
-station byte for byte. No legacy radio code is imported. The existing
+camera executable from the older devices tree. Binding-6 replaces only
+the radio executable relative to the first lab. The other 382 files
+match station byte for byte. The existing
 `dart=0` and `DisableIoMapper` are preserved. Changing [OpenCore's mapper
 setting](https://github.com/acidanthera/OpenCorePkg/blob/1.0.6/Docs/Configuration.tex#L2498-L2510)
 could disrupt both Ethernet and Wi-Fi. The [GPU mapper test](NVIDIA-RESEARCH.md#two-step-gpu-qualification)
 is a separate offline review, not part of this combined boot.
 
-On the original private tree, `python3 tools/stage_lab.py prepare` verifies
+On the original private tree, `python3 tools/stage_lab.py prepare "$WIFI"` verifies
 the inputs and creates a private copy. After review, `publish` adds only
 `/SB2/lab` and `/lab.cfg` on the matched Kingston and refuses existing
 entries. `check` is read-only. The private EFI and firmware are not
@@ -234,6 +260,34 @@ distributed. Passing file checks is not a combined hardware result.
 On 2026-12-13 the 385-file profile and shortcut passed Kingston readback.
 The other profiles, existing shortcuts, recovery files and Ubuntu default
 were preserved. No radio, camera or GPU operation ran during staging.
+
+#### First lab boot, 2026-12-13
+
+On 24G720 the distinct lab marker, active Intel accelerator, AC, en1
+route and binding-5 gate were confirmed. No controller or station port
+before the request. Kingston readback and 1,042 recovery files passed.
+Both color streams were stopped, full front field selected. The single
+attended CAM3 standby request returned OV7251 ID 0x7750 without imaging
+or illumination. GP106 A1 enumerated at 02:00.0, 8 GT/s x4, BAR0/1/3
+16/256/32 MiB. No mapper, GP106 driver or GPU commands. These results
+do not establish an IR stream, Wi-Fi, Apple peer sharing or CUDA.
+
+The one-time binding-5 attach passed on this lab boot. Registry views
+agreed on the native controller, both BARs reported indexed resources,
+automatic startup was off and the host reported zero events before
+firmware start. Intel and the independent en1 route remained active.
+This is the first observed successful native attach after the older panic.
+
+The firmware accepted 723,540 bytes in 2,762 blocks with zero retries.
+MLAN registration and initialization completed. Bluetooth powered up and
+an AirPods output became the default (not a listening test). The station
+and port agreed on en5, the OS hardware port was Wi-Fi, and
+SystemConfiguration reported IEEE80211. The existing saved service was
+still Ethernet. CoreWLAN returned no interface list and Wi-Fi power was
+reported off (forced). The Wi-Fi daemon opened the Wi-Fi user client,
+found one interface and failed at the driver version request. No network
+service was renamed or removed. No association, scan, traffic or AWDL
+link was verified. An offered AirDrop action is not a successful transfer.
 
 ### Native service check
 
@@ -433,7 +487,7 @@ git -C build/wcl-83c423ec checkout --detach 83c423ec5e9791d4f0a5a42cc97e98133642
 bash scripts/build_marvell.sh native
 # Set WIFI to the kext path printed by this build:
 ./orchard verify-station "$WIFI"
-xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-station-v5
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-station-v6
 python3 -m unittest discover -s tests
 ```
 

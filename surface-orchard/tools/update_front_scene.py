@@ -45,9 +45,13 @@ def checked_state(usb, base):
     raise ValueError("Unknown USB scene profile; refusing replacement")
 
 
-def swap_executable(trial, source, before, after, media):
+def swap_executable(trial, source, before, after, media, *, key=KEY):
     # Keep the temporary copy outside the boot profile but on the same volume.
-    target = trial/KEY
+    target = trial/key
+    if (Path(key).is_absolute() or ".." in Path(key).parts or trial.is_symlink() or
+            target.resolve(strict=True) != trial.resolve(strict=True)/key or not target.is_file() or
+            source.is_symlink() or not source.is_file()):
+        raise ValueError("Expected an existing regular executable in the trial")
     media()
     with tempfile.TemporaryDirectory(dir=trial.parent) as tmp:
         scratch = Path(tmp)/"driver"
@@ -61,11 +65,11 @@ def swap_executable(trial, source, before, after, media):
         os.replace(scratch, target)
 
 
-def replace(trial, source, before, after, media):
-    swap_executable(trial, source, before, after, media)
+def replace(trial, source, before, after, media, *, key=KEY):
+    swap_executable(trial, source, before, after, media, key=key)
     subprocess.run(["/bin/sync"], check=True)
     media()
-    if digest(trial/KEY) != after:
+    if digest(trial/key) != after:
         raise ValueError("USB readback mismatch")
 
 

@@ -195,13 +195,46 @@ def check_binding(driver):
     require(not slots[270], "Port must keep IONetworkInterface's stored controller")
 
 
-def verify_layout(binary):
+# Pinned release: test stopping bit, write ESHUTDOWN to EAX, then select
+# 32-bit zero when running. Do not accept the older byte-only AL return.
+COMMAND_STATUS = bytes.fromhex("554889e58a875804000031c9a801b83a0000000f44c15dc3")
+
+
+def check_command_status(kernel, driver):
+    # Return types are absent from these C++ symbol names. On 24G720 the
+    # version getter tests EAX after a Skywalk tail call, not just AL.
+    _, station = kernel.table("IO80211InfraProtocol", 655)
+    _, reference = kernel.table("AppleBCMWLANCore", 463, exact=False)
+    _, controller = driver.table("MarvellW8897Controller", 463)
+    relay = "__ZN23IO80211SkywalkInterface19isCommandProhibitedEi"
+    example = "__ZN16AppleBCMWLANCore19isCommandProhibitedEi"
+    getter = "__Z27apple80211getDRIVER_VERSIONP23IO80211SkywalkInterfaceP23apple80211_version_data"
+    command = "__ZN22MarvellW8897Controller19isCommandProhibitedEi"
+    require(relay in kernel.family_names(station[408]) and example in kernel.family_names(reference[394])
+            and controller[394] == driver.symbols[command], "Unexpected Wi-Fi command dispatch")
+    # Pin the reviewed driver-version check, forwarding thunk and status convention.
+    for name, length, expected in (
+            (getter, 100, "601ba73324ba17fb14456d07a12a129266f99cbe97082b98b323ace1c9ca474c"),
+            (relay, 40, "e9fa4055ed0041a39107b3e1f5081e34829f1e7c7e1837da33f1e7728211017a"),
+            (example, 352, "3859223ae00373b9f517f30c20e40dc1c309e3b7ee34dc0aefad6a6057d40d75")):
+        require(sha256(kernel.read(kernel.symbols[name], length)).hexdigest() == expected,
+                "Unreviewed 24G720 Wi-Fi command convention")
+    require(driver.read(controller[394], len(COMMAND_STATUS)) == COMMAND_STATUS,
+            "Need the audited 32-bit command status, not a Boolean")
+
+
+def verify_layout(binary, *, archived=False):
     try:
         kernel = Image(KERNEL, 12)
         driver = Image(binary, 11)
         check_sizes(kernel, driver)
         check_workers(driver)
         check_binding(driver)
+        if archived:
+            require(sha256(driver.data).hexdigest() == "eee75a034700d274305eed442e342f37fb80189d51280434f87793dea50d1244",
+                    "Only binding-5 may be checked as a historical baseline")
+        else:
+            check_command_status(kernel, driver)
         return check_methods(kernel, driver)
     except (KeyError, struct.error) as exc:
         raise ValueError("Incomplete native layout records") from exc

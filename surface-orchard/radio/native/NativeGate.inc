@@ -67,7 +67,7 @@ public:
 #ifdef ORCHARD_DRAIN_ONLY
         if (!setProperty("OrchardNativeRevision","drain-offline")) return false;
 #else
-        if (!setProperty("OrchardNativeRevision","binding-5")) return false;
+        if (!setProperty("OrchardNativeRevision","binding-6")) return false;
 #endif
         setProperty("OrchardNativeState",mismatch ? "incompatible" : "waiting");
         if (mismatch) setProperty("OrchardClassMismatch",mismatch);
@@ -83,7 +83,7 @@ public:
             IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)!=kIOReturnSuccess)
             return kIOReturnNotPrivileged;
         auto d=OSDynamicCast(OSDictionary,value);
-        if (!d || d->getCount()!=1 || d->getObject("AttachStationV5")!=kOSBooleanTrue)
+        if (!d || d->getCount()!=1 || d->getObject("AttachStationV6")!=kOSBooleanTrue)
             return kIOReturnBadArgument;
         auto device=OSDynamicCast(IOPCIDevice,getProvider());
         if (isInactive() || !surfaceRadio(device) || device->isOpen() || differentClass() ||

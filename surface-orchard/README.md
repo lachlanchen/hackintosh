@@ -43,18 +43,19 @@ and `./orchard airdrop`. See [checking the independent video fallback](docs/DIST
 **Which Surface Book 2 boot?** On the recorded Kingston only, save work,
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.
-For an attended trial, first run `./orchard check-station-boot` or
-`./orchard check-lab-boot` for the corresponding profile from the original
-private checkout. Both check the mounted media without restarting.
+For an attended native Wi-Fi trial, first run `./orchard check-lab-boot`
+from the original private checkout. It checks the updated media without restarting.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
-| Native Wi-Fi development | `configfile /station.cfg` | [Manual binding-5 trial](docs/NATIVE-WIFI.md#station-binding-candidate). Run `./orchard wifi` after login. No automatic radio start; Wi-Fi and Bluetooth may be unavailable. |
-| Station + IR ID + GTX visibility | `configfile /lab.cfg` | [Combined lab](docs/NATIVE-WIFI.md#combined-lab). Same manual radio and dual RGB video, standby IR identification only and passive GPU enumeration. Stay at the Surface. |
+| Native Wi-Fi development | `configfile /lab.cfg` | [Binding-6 lab](docs/NATIVE-WIFI.md#combined-lab). Manual radio, dual RGB video, standby IR ID and passive GPU visibility. Stay at the Surface. |
 | Qualify both cameras for normal startup | `configfile /video.cfg` | [Both RGB cameras](docs/CAMERA.md#dual-video-trial) with the previous normal Marvell and Bluetooth startup. |
 | Orchard network list | `configfile /daily.cfg` | [Manual scan-list radio](docs/DAILY-USE.md#dual-video-with-network-names), not native Wi-Fi. |
 
-The station, lab and daily entries passed file verification, not hardware tests.
+The [first lab boot](docs/NATIVE-WIFI.md#first-lab-boot-2026-12-13) reached
+IEEE80211 registration and Bluetooth audio routing, but CoreWLAN did not
+bind. The [command status fix](docs/NATIVE-WIFI.md#command-status-correction)
+needs a new hardware test. Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 No entry enables AirDrop or CUDA. The [manual GPU profile](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification)
 is an offline rehearsal only. Neither `gpu.cfg` nor `aperture.cfg` is that profile.

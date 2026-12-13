@@ -3,6 +3,7 @@
 #include <libkern/libkern.h>
 #include <IOKit/IOTypes.h>
 #include <machine/types.h>
+#include <sys/errno.h>
 #ifndef __MAC_15_2
 #define __MAC_15_2 150200
 #endif

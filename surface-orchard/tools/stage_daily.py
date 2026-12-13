@@ -73,7 +73,7 @@ def add_profile(usb, installed, trial, files, verify):
     # Opt-in, additive only. Never replace a boot entry or set a default.
     part, protected, _, _ = verify_inputs(usb, installed)
     kit, shortcut = usb/"SB2", usb/(trial.slug+".cfg")
-    if (trial.slug, trial.revision) not in (("daily",""), ("station","-5"), ("lab","-1")):
+    if (trial.slug, trial.revision) not in (("daily",""), ("station","-5"), ("lab","-2")):
         raise ValueError("Unexpected trial target")
     if any(p.exists() or p.is_symlink() for p in (shortcut, kit/trial.slug)):
         raise FileExistsError("Entry exists. Use --check-usb instead.")

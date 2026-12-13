@@ -13,17 +13,18 @@ from check_restart import check_picker, route_present
 from front_frame_on_mount import volumes
 from orchard_postboot import LAB_MARKER, LAB_PASSIVE, report
 from stage_daily import add_profile, fingerprint
-from stage_devices import APP, DEVICES, DUAL, KEY, REPLACE, ROOT, WIFI_INFO, WLAN, validate
+from stage_devices import APP, DEVICES, DUAL, KEY, REPLACE, ROOT, WIFI_BIN, WIFI_INFO, WLAN, validate
 from stage_experiments import profiles
 from stage_front_id import CIO2, Trial
-from stage_station import STATION, stage as verify_station
+from stage_station import RADIO_6, SOURCES, STATION, stage as verify_station, verify_build
 from trial_devices import ATTACH, IMAGE, IR, PINS, TOOL, station_snapshot
 from update_camera_app import exchange
-from update_front_scene import signature
+from update_front_scene import replace, signature
 from usb_gpu_visibility import inventory
 from verify_recovery import digest
 
 LAB = Trial("lab", DUAL.driver, "Surface RGB video and manual infrared ID", "-1")
+CURRENT = Trial(LAB.slug, LAB.driver, LAB.comment, "-2")
 STATION_TREE = "bae91fe538fb6f3ef75eab89f6a20e3247cf4b02148da3caaa1a2186151302f8"
 PASSIVE_TREE = "f5439c27de8cbb575ec6319a0229fd71205c82c301ed3dbae868aba5f633c6be"
 PASSIVE = ROOT/"private/experiments/gpu-visibility"
@@ -88,8 +89,8 @@ def expected():
     return encoded, files
 
 
-def prepare(encoded, files):
-    target = LAB.profile
+def prepare(encoded, files, source):
+    target = CURRENT.profile
     if target.is_symlink() or target.parent.resolve(strict=True) != target.parent:
         raise ValueError("Unexpected private lab location")
     if not target.exists():
@@ -99,15 +100,62 @@ def prepare(encoded, files):
             if fingerprint(inventory(ready)) != STATION_TREE:
                 raise ValueError("Station source changed during staging")
             shutil.copyfile(DEVICES.profile/KEY, ready/KEY, follow_symlinks=False)
+            shutil.copyfile(source, ready/WIFI_BIN, follow_symlinks=False)
             (ready/"config.plist").write_bytes(encoded)
             validate(ready, files)
             exchange(ready, target, exclusive=True)
     validate(target, files)
 
 
-def review(mode):
-    if os.getuid() == 0 or mode not in ("prepare", "publish", "check"):
+def switch_radio(profile, source, files, target_hash, check_media):
+    """Replace one known binary and verify the complete tree. The old copy stays private."""
+    before = files[WIFI_BIN]
+    after = files | {WIFI_BIN: target_hash}
+    target = profile/WIFI_BIN
+    saved = LAB.profile/WIFI_BIN
+    check_media()
+    validate(profile, files)
+    if (saved.is_symlink() or digest(saved) != before or source.is_symlink() or
+            digest(source) != target_hash or before == target_hash):
+        raise ValueError("Radio candidate or rollback copy differs")
+    try:
+        replace(profile, source, before, target_hash, check_media, key=WIFI_BIN)
+        validate(profile, after)
+        check_media()
+    except (Exception, KeyboardInterrupt):
+        check_media()
+        if digest(target) == target_hash:
+            replace(profile, saved, target_hash, before, check_media, key=WIFI_BIN)
+            validate(profile, files)
+        raise
+
+
+def update_radio(usb, installed, files, bundle):
+    from normal_front import mounted
+    from usb_gpu_visibility import verify_inputs
+    part, protected, _, _ = verify_inputs(usb, installed)
+    verify_build(bundle)
+    profiles = usb/"SB2"
+    shortcuts = {p:digest(p) for p in usb.glob("*.cfg")}
+    if (usb/"lab.cfg").read_bytes() != LAB.shortcut:
+        raise ValueError("Expected the exact lab chainloader")
+
+    def media_check():
+        mounted(usb, part, False)
+        if (any(digest(p) != h for p,h in protected.items()) or
+                {p:digest(p) for p in usb.glob("*.cfg")} != shortcuts):
+            raise ValueError("Unexpected recovery medium change")
+
+    if not route_present() or report().get("ac_power") is not True:
+        raise ValueError("Keep the en1 fallback and AC connected")
+    switch_radio(profiles/LAB.slug, bundle/SOURCES[WIFI_BIN], files, RADIO_6, media_check)
+
+
+def review(mode, bundle=None):
+    if os.getuid() == 0 or mode not in ("prepare", "publish", "update", "check"):
         raise ValueError("Use the desktop user and select one operation")
+    if (mode == "prepare") != (bundle is not None):
+        raise ValueError("Provide a verified binding-6 bundle for private preparation only")
     media = volumes()
     if not media:
         raise ValueError("Need the distinct mounted Kingston and installed Ubuntu volumes")
@@ -118,24 +166,30 @@ def review(mode):
         if (path.resolve(strict=True) != path or not path.is_file() or
                 not os.access(path, mode_bits) or digest(path) != PINS[path]):
             raise ValueError("Unknown helper or firmware")
-    encoded, files = expected()
+    encoded, original = expected()
+    files = original | {WIFI_BIN: RADIO_6}
     if mode == "prepare":
-        prepare(encoded, files)
+        verify_build(bundle)
+        prepare(encoded, files, bundle/SOURCES[WIFI_BIN])
         print("385 files verified privately. No changes to the USB or boot settings.")
         return 0
-    validate(LAB.profile, files)
+    validate(CURRENT.profile, files)
     data = report()
     if (data["macos_build"] != "24G720" or data["ac_power"] is not True or
             data["intel_accelerator_attached"] is not True or not route_present() or volumes() != media):
         raise ValueError("Require stable mounts, recorded macOS, AC, Intel display and independent en1")
+    if mode == "update":
+        validate(LAB.profile, original)
+        update_radio(usb, installed, original, (CURRENT.profile/WIFI_INFO).parents[1])
     if mode == "publish":
-        add_profile(usb, installed, LAB, files, validate)
+        add_profile(usb, installed, CURRENT, files, validate)
+    if mode in ("publish", "update"):
         verify_station((STATION.profile/WIFI_INFO).parents[1], usb, installed, check=True)
     entry = usb/(LAB.slug+".cfg")
     if volumes() != media or entry.is_symlink() or entry.read_bytes() != LAB.shortcut:
         raise ValueError("Unexpected mount or lab shortcut. Do not boot this entry.")
     validate(usb/"SB2"/LAB.slug, files)
-    print("Verified optional lab.cfg: manual station, color cameras, IR standby ID and GTX visibility.")
+    print("Verified optional lab.cfg: binding-6, color cameras, IR standby ID and GTX visibility.")
     print("No automatic radio start, GPU probe, IR stream, AirDrop or CUDA. No default change.")
     return 0
 
@@ -147,7 +201,9 @@ def check_boot():
     current = report()
     if current["macos_build"] != "24G720":
         raise ValueError("The lab is qualified for build 24G720 only")
-    if current.get("lab_trial") is not None:
+    if current["marvell_build"] == "native-width-blocked":
+        print("Loaded binding-5: version request failed. Do not start this radio again.")
+    elif current.get("lab_trial") is not None:
         print("Current lab:", current["lab_trial"], "GTX PCI:", current["gtx_pci"])
         print("IR identity:", current["front_camera_trial"].get("infrared_id", "unavailable"))
         print("Marvell gate:", current["native_gate"] or "not verified")
@@ -173,8 +229,10 @@ def check_boot():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("prepare", "publish", "check"))
+    parser.add_argument("mode", choices=("prepare", "publish", "update", "check"))
+    parser.add_argument("bundle", nargs="?", type=Path)
     try:
-        raise SystemExit(review(parser.parse_args().mode))
+        args = parser.parse_args()
+        raise SystemExit(review(args.mode, args.bundle.absolute() if args.bundle else None))
     except (ValueError, OSError, subprocess.SubprocessError, plistlib.InvalidFileException) as error:
         raise SystemExit("Stopped: " + str(error))

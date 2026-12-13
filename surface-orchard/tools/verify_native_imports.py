@@ -36,7 +36,7 @@ def check_symbols(required, report, libraries):
     return len(found)
 
 
-def verify(bundle):
+def verify(bundle, *, archived=False):
     if subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip()!="24G720":
         raise ValueError("Can qualify only on the recorded macOS build")
     info=plistlib.loads((bundle/"Contents/Info.plist").read_bytes())
@@ -56,7 +56,7 @@ def verify(bundle):
     raw=subprocess.check_output(["/usr/bin/kmutil","libraries","-a","x86_64","-p",bundle],
                                 text=True,stderr=subprocess.STDOUT,timeout=300)
     count = check_symbols(required,raw,info["OSBundleLibraries"])
-    local, inherited = verify_layout(binary)
+    local, inherited = verify_layout(binary, archived=archived)
     print(f"Matched nine class sizes, {local} local and {inherited} inherited virtual slots.")
     return count
 

@@ -20,7 +20,10 @@ public:
     void free() override;
 #include "NativeWorkers.inc"
     IONetworkInterface *createInterface() override;
-    bool isCommandProhibited(int) override { return __atomic_load_n(&fStopping,__ATOMIC_ACQUIRE); }
+    // On 24G720 Skywalk forwards this result and Wi-Fi tests all 32 bits, not AL.
+    int isCommandProhibited(int) override {
+        return __atomic_load_n(&fStopping,__ATOMIC_ACQUIRE) ? ESHUTDOWN : 0;
+    }
     SInt32 handleCardSpecific(IO80211SkywalkInterface *,unsigned long,void *,bool) override {
         return kIOReturnUnsupported;
     }

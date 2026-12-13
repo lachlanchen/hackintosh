@@ -1,0 +1,22 @@
+--- a/wcl/include/Airport/macOS15/IO80211ControllerV2.h
++++ b/wcl/include/Airport/macOS15/IO80211ControllerV2.h
+@@ -147,7 +147,7 @@
+     virtual IOReturn getHardwareAddress(IOEthernetAddress*) override;
+     virtual IOReturn setMulticastMode(bool) override;
+     virtual IOReturn setPromiscuousMode(bool) override;
+-    virtual bool isCommandProhibited(int) = 0;
++    virtual int isCommandProhibited(int) = 0;
+     virtual bool createWorkQueue();
+ private: virtual void _abi_0c60() __asm__("__ZN17IO80211Controller14debugStateInitEv"); public:
+     virtual IO80211WorkQueue * getWorkQueue() const;
+--- a/wcl/include/Airport/macOS15/IO80211SkywalkInterface.h
++++ b/wcl/include/Airport/macOS15/IO80211SkywalkInterface.h
+@@ -143,7 +143,7 @@
+     virtual UInt64 createLinkQualityMonitor(IO80211Peer*, IOService*);
+     virtual void releaseLinkQualityMonitor(IO80211Peer*);
+     virtual void * getP2PSkywalkPeerMgr();
+-    virtual bool isCommandProhibited(int);
++    virtual int isCommandProhibited(int);
+ private: virtual void _abi_0cd0() __asm__("__ZN23IO80211SkywalkInterface8findPeerER10ether_addr"); public:
+     virtual void setNotificationProperty(OSSymbol const*, OSObject const*);
+     virtual void * getWorkerMatchingDict(OSString*);

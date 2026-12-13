@@ -3,6 +3,7 @@ from copy import deepcopy
 from io import StringIO
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -107,7 +108,7 @@ class LabTests(unittest.TestCase):
 
     def test_binding_must_agree_across_registry_views(self):
         gate = dict(IOObjectClass="OrchardNativeGate", CFBundleIdentifier="brainworks.driver.MarvellW8897",
-                    OrchardNativeRevision="binding-5", OrchardNativeState="waiting")
+                    OrchardNativeRevision="binding-6", OrchardNativeState="waiting")
         root = {"IOObjectClass":"IOPCIDevice", "pcidebug":"1:0:0", "orchard,native-wifi-trial":b"\1",
                 "acpi-path":"IOACPIPlane:/_SB/PCI0@0/RP01@1c0000/PXSX@0", "vendor-id":b"\xab\x11\0\0",
                 "device-id":b"\x38\x2b\0\0", "subsystem-vendor-id":b"\7\0\0\0",
@@ -146,6 +147,10 @@ class LabTests(unittest.TestCase):
 
     def test_manual_steps_only(self):
         data = self.data
+        old = data | dict(marvell_build="native-width-blocked")
+        for action in ("infrared", "attach", "start", "start-daily"):
+            with self.assertRaisesRegex(ValueError, "binding-5"):
+                trial.request(old, action, [])
         self.assertEqual(trial.request(data, "infrared", []), [trial.IR, "--probe"])
         self.assertEqual(trial.request(data, "attach", []), [trial.ATTACH, "--attach"])
         checked = data | dict(front_camera_trial=self.camera | dict(infrared_id="OV7251 ID 0x7750 in standby"))
@@ -173,6 +178,76 @@ class LabTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Another trial"):
                 trial.main()
             run.assert_not_called()
+
+    def test_radio_swap_is_bounded_and_rolls_back(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(lab, "LAB") as prior, \
+                patch("update_front_scene.subprocess.run") as sync:
+            root = Path(folder).resolve()
+            prior.profile = root/"private"
+            profile = root/"media"/"lab"
+            for path in (profile, prior.profile):
+                (path/lab.WIFI_BIN).parent.mkdir(parents=True)
+                (path/lab.WIFI_BIN).write_bytes(b"original")
+                (path/"config.plist").write_bytes(b"unchanged")
+            fresh = root/"candidate"
+            fresh.write_bytes(b"fixed")
+            pin = lab.digest(fresh)
+            files = lab.inventory(profile)
+            target = profile/lab.WIFI_BIN
+
+            def check(path, expected):
+                self.assertEqual(lab.inventory(path), expected)
+                if expected[lab.WIFI_BIN] == pin and bad_readback:
+                    raise ValueError("test readback failed")
+
+            with patch.object(lab, "validate", side_effect=check):
+                def upgrade(media=lambda: None):
+                    lab.switch_radio(profile, fresh, files, pin, media)
+                bad_readback = False
+                with patch.object(lab, "replace", side_effect=ValueError("device removed")), \
+                        self.assertRaisesRegex(ValueError,"device removed"):
+                    upgrade()
+                self.assertEqual(lab.inventory(profile), files)
+                calls = 0
+                def changed():
+                    nonlocal calls
+                    calls += 1
+                    if calls >= 3:
+                        raise ValueError("not the same media")
+                with self.assertRaisesRegex(ValueError, "not the same"):
+                    upgrade(changed)
+                self.assertEqual(lab.inventory(profile), files)
+                saved = prior.profile/lab.WIFI_BIN
+                saved.write_bytes(b"unknown")
+                with self.assertRaisesRegex(ValueError, "rollback"):
+                    upgrade()
+                saved.write_bytes(b"original")
+                sync.assert_not_called()
+                bad_readback = True
+                with self.assertRaisesRegex(ValueError, "readback"):
+                    upgrade()
+                self.assertEqual(lab.inventory(profile), files)
+                self.assertEqual(sync.call_count, 2)
+                bad_readback = False
+                upgrade()
+                self.assertEqual(lab.inventory(profile), files | {lab.WIFI_BIN:pin})
+                self.assertEqual(target.read_bytes(), b"fixed")
+                self.assertEqual(lab.inventory(prior.profile), files)
+                self.assertEqual(list(profile.parent.iterdir()), [profile])
+
+    def test_old_in_memory_requires_new_media(self):
+        old = self.data | dict(marvell_build="native-width-blocked")
+        with patch.object(lab.os, "getuid", return_value=501), patch.object(lab, "report",return_value=old), \
+                patch.object(lab, "station_snapshot") as read, patch.object(lab, "review") as check, \
+                redirect_stdout(StringIO()) as output:
+            check.side_effect = ValueError("old USB")
+            with self.assertRaisesRegex(ValueError, "old USB"):
+                main(["check-lab-boot"])
+            self.assertNotIn("configfile", output.getvalue())
+            check.side_effect = None
+            self.assertEqual(main(["check-lab-boot"]), 0)
+            self.assertIn("configfile /lab.cfg", output.getvalue())
+            read.assert_not_called()
 
     def test_read_only_guide(self):
         def advice(code, show=False):

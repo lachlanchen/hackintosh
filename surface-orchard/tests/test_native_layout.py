@@ -57,6 +57,13 @@ class LayoutTests(unittest.TestCase):
         with patch.object(driver, "bindings", return_value=links), self.assertRaisesRegex(ValueError, "OrchardPort virtual method 2"):
             layout.check_methods(kernel, driver)
         layout.check_sizes(kernel, driver)
+        layout.check_command_status(kernel, driver)
+        method = driver.symbols["__ZN22MarvellW8897Controller19isCommandProhibitedEi"]
+        old = bytes.fromhex("554889e58a875804000024015dc3")
+        def stale_width(where, size):
+            return old.ljust(size, b"\0") if where == method else read(where, size)
+        with patch.object(driver, "read", side_effect=stale_width), self.assertRaisesRegex(ValueError, "32-bit"):
+            layout.check_command_status(kernel, driver)
         layout.check_workers(driver)
         _, slots = table("MarvellW8897Controller",463)
         for index in (209,306,395,397):
