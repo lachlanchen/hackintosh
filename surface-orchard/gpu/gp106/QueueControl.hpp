@@ -4,8 +4,8 @@
 #include "TrainingRun.hpp"
 
 namespace orchard::pascal::channel {
-// No hardware implementation. A future owner must retain the queue and
-// channel, own the matching VRAM reservation and serialize every operation.
+// The port is private to a serialized owner. UserdPort handles cursor
+// access; a real VRAM reservation and engine owner are still required.
 class QueuePort {
 public:
     virtual uint64_t monotonicUs() const = 0;

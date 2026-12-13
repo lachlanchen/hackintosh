@@ -76,6 +76,18 @@ TrainingMemory *QueueBacking::backing() {
     return root_ && !poisoned_ && training_.prepared_ && !training_.failed_ ? &training_ : nullptr;
 }
 
+bool QueueBacking::drainRing(uint64_t root) {
+    if (!claimed() || checkQueue(root)!=kIOReturnSuccess) return false;
+    // Only the immutable ring may be drained here. Never copy host weights
+    // over a GPU result. Device-side ordering is the engine owner's job.
+    auto p=static_cast<const volatile uint32_t *>(ring_->getBytesNoCopy());
+    if (!p || (reinterpret_cast<uintptr_t>(p)&3) || ring_->getLength()!=page) return false;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    const uint32_t first=*p;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    return first==static_cast<uint32_t>(fifoVA+bindOffset);
+}
+
 IOReturn QueueBacking::checkQueue(uint64_t root) {
     if (!backing() || !training_.rootIOVA()) return kIOReturnNotReady;
     auto rc=root==root_ && training_.rootIOVA()==root ? verifyRing() : kIOReturnIOError;

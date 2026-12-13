@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The runner and the page owners are real. Only the host test provides the
-// mapper, GPU responses, clock and execution. No USERD or hardware writes.
+// mapper, GPU responses, clock and execution. USERD is private host RAM.
 #include "../gpu/gp106/QueueBacking.hpp"
 #include "../gpu/gp106/QueueControl.hpp"
+#include "../gpu/gp106/UserdPort.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -14,7 +15,7 @@ using fixture::bus;
 namespace {
 using channel::QueueBacking;
 using TrainingState = TrainingRun::State;
-static unsigned faults=0, runs=0;
+static unsigned faults=0, runs=0, mappedRuns=0, mappedFaults=0;
 
 void clean() {
     for (const fixture::Mapping *m : {static_cast<fixture::Mapping *>(&bus),&bus.fifo}) {
@@ -25,7 +26,8 @@ void clean() {
 
 struct Port final : channel::QueuePort {
     const gr::Input &in;
-    uint8_t userd[512]{};
+    alignas(512) uint32_t words[128]{};
+    uint8_t *userd=reinterpret_cast<uint8_t *>(words);
     uint32_t get() const { return OSReadLittleInt32(userd,0x88); }
     uint32_t put() const { return OSReadLittleInt32(userd,0x8c); }
     void setGet(uint32_t index) { put32(userd+0x88,index); }
@@ -121,6 +123,63 @@ struct Port final : channel::QueuePort {
     }
 };
 
+using channel::Binding;
+using channel::UserdBlock;
+enum class UserdFault {
+    none, acquire, missing, shifted, size, vram, generation, noTicket, dirtyGet, dirtyPut,
+    drain, changedGet, changedPut, revoked, late, lateAfter, lostAfter, ambiguousStop
+};
+
+// The owner can change state, but it never advances the production PUT.
+struct Engine final : channel::EngineOwner {
+    Port &sim;
+    UserdFault fault;
+    Binding captured{};
+    unsigned drains=0;
+    explicit Engine(Port &p,UserdFault f=UserdFault::none):sim(p),fault(f) {}
+    uint64_t nowUs() const override { return sim.time; }
+    bool acquire(const Binding &id,UserdBlock &block) override {
+        assert(sim.bind(id));
+        captured=id;
+        block={sim.words,sizeof(sim.words),id.userd,id.generation,7};
+        switch (fault) {
+        case UserdFault::acquire: return false;
+        case UserdFault::missing: block.words=nullptr; break;
+        case UserdFault::shifted: ++block.words; break;
+        case UserdFault::size: ++block.length; break;
+        case UserdFault::vram: block.vram+=512; break;
+        case UserdFault::generation: --block.generation; break;
+        case UserdFault::noTicket: block.ticket=0; break;
+        case UserdFault::dirtyGet: sim.setGet(1); break;
+        case UserdFault::dirtyPut: sim.setPut(1); break;
+        default: break;
+        }
+        return true;
+    }
+    bool current(const Binding &id,const UserdBlock &b) const override {
+        sim.check(id);
+        assert(sim.bound && b.words==sim.words && b.length==512 && b.vram==id.userd &&
+               b.ticket==7 && b.generation==id.generation);
+        if (fault==UserdFault::revoked && drains) return false;
+        if (fault==UserdFault::lateAfter && sim.put()) sim.time=TrainingRun::stepUs;
+        return !sim.put() || (fault!=UserdFault::lostAfter && fault!=UserdFault::ambiguousStop);
+    }
+    bool drainDeviceWrites(const Binding &id,const UserdBlock &b) override {
+        assert(current(id,b) && sim.get()==sim.put() && sim.put()==(drains ? drains+1 : 0));
+        ++drains;
+        if (fault==UserdFault::changedGet) sim.setGet(26);
+        if (fault==UserdFault::changedPut) sim.setPut(1);
+        if (fault==UserdFault::late) sim.time+=TrainingRun::stepUs;
+        return fault!=UserdFault::drain;
+    }
+    bool revoke(const Binding &id) override {
+        sim.badStop=fault==UserdFault::ambiguousStop;
+        return sim.stopAndInvalidate(id);
+    }
+    void isolate(const Binding &id) override { sim.quarantine(id); }
+    bool resetConfirmed(const Binding &id) const override { return sim.independentlyReset(id); }
+};
+
 struct Scene {
     gr::Input sample;
     channel::Image &base;
@@ -165,21 +224,30 @@ struct Scene {
         clean();
     }
 
-    void exercise() {
+    void exercise(bool mapped) {
         QueueBacking queue;
         auto in=stage(queue);
         Port port(in);
-        channel::QueueControl owner(queue,port);
+        Engine engine(port);
+        channel::UserdPort device(queue,engine);
+        auto &wire=mapped ? static_cast<channel::QueuePort &>(device) : port;
+        channel::QueueControl owner(queue,wire);
         TrainingRun run(owner);
         run.advance();
         assert(run.state()==TrainingState::ready && owner.healthy(in.maps.training[vm::root]));
         assert(queue.discard()==kIOReturnBusy);
-        channel::QueueControl other(queue,port);
+        channel::QueueControl other(queue,wire);
         TrainingRun duplicate(other);
         duplicate.advance();
         assert(duplicate.result()==TrainingRun::Result::busy && !port.stops);
         for (unsigned i=0;i<steps;++i) {
             run.advance();
+            if (mapped) {
+                assert(engine.drains==i+1 && port.put()==i+2 && port.get()==(i ? i+1 : 0));
+                port.sent=engine.drains;
+                for (unsigned j=0;j<128;++j)
+                    if (j!=channel::gpPut/4 && j!=channel::gpGet/4) assert(!port.words[j]);
+            }
             assert(run.state()==TrainingState::waiting && port.sent==i+1);
             if (i%2) port.reply(i); // completion visible before cached GET
             run.advance();
@@ -198,7 +266,81 @@ struct Scene {
         assert(bus.releases==1 && bus.fifo.releases==1);
         for (auto byte:base.userd) assert(!byte);
         assert(queue.discard()==kIOReturnSuccess && bus.fifo.releases==1);
-        ++runs;
+        if (mapped) ++mappedRuns; else ++runs;
+        clean();
+    }
+
+    void rejectMapped(UserdFault f) {
+        QueueBacking queue;
+        auto in=stage(queue);
+        Port port(in);
+        Engine engine(port,f);
+        channel::UserdPort device(queue,engine);
+        channel::QueueControl owner(queue,device);
+        TrainingRun run(owner);
+        run.advance();
+        run.advance();
+        assert(!run.passed() && run.state()==TrainingState::finished && !run.verifiedSteps());
+        const bool changed=f==UserdFault::dirtyPut || f==UserdFault::changedPut;
+        const uint32_t expected=f>=UserdFault::lateAfter ? 2 : changed ? 1 : 0;
+        assert(port.put()==expected && port.stops==1 && engine.drains<=1);
+        run.advance();
+        assert(port.put()==expected && port.stops==1 && engine.drains<=1);
+        if (f==UserdFault::ambiguousStop) {
+            assert(port.holds==1 && !bus.releases && !bus.fifo.releases);
+            assert(owner.releaseAfterReset()==kIOReturnNotReady && queue.discard()==kIOReturnBusy);
+            port.reset=true;
+            port.bound=false;
+            assert(owner.releaseAfterReset()==kIOReturnSuccess);
+        }
+        assert(bus.releases==1 && bus.fifo.releases==1);
+        ++mappedFaults;
+        clean();
+    }
+
+    void wrongLease(unsigned fault) {
+        QueueBacking queue;
+        auto in=stage(queue);
+        Port sim(in);
+        Engine engine(sim);
+        channel::UserdPort device(queue,engine);
+        channel::QueuePort &wire=device;
+        channel::QueueControl owner(queue,wire);
+        TrainingRun run(owner);
+        run.advance();
+        assert(run.state()==TrainingState::ready);
+        Binding id=engine.captured;
+        unsigned offset=channel::gpPut,before=0,after=2;
+        SubmissionWindow window{0,TrainingRun::stepUs};
+        switch (fault) {
+        case 0: ++id.generation; break;
+        case 1: id.root+=page; break;
+        case 2: id.fifo+=page; break;
+        case 3: id.instance+=page; break;
+        case 4: id.userd+=512; break;
+        case 5: ++id.channel; break;
+        case 6: ++id.group; break;
+        case 7: id.runQueue^=1; break;
+        case 8: ++id.tag; break;
+        case 9: offset=channel::gpGet; break;
+        case 10: ++offset; break;
+        case 11: offset=~0u; break;
+        case 12: ++before; break;
+        case 13: --after; break;
+        case 14: ++after; break;
+        case 15: ++window.started; break;
+        case 16: ++window.duration; break;
+        case 17: window.duration=0; break;
+        case 18: bus.fifo.deviceBytes()[7]^=1; break;
+        default: assert(false);
+        }
+        assert(!wire.publish(id,offset,before,after,window));
+        // A corrected request must not recover a faulted publication.
+        assert(!wire.publish(engine.captured,channel::gpPut,0,2,{0,TrainingRun::stepUs}));
+        assert(!engine.drains && !sim.get() && !sim.put());
+        run.cancel();
+        assert(sim.stops==1 && bus.releases==1 && bus.fifo.releases==1);
+        ++mappedFaults;
         clean();
     }
 
@@ -443,14 +585,22 @@ struct Scene {
 void stagedQueue(gr::Input input,channel::Image &base,gr::Overlay &layout,
                  uint8_t *workspace,size_t length,bool stress) {
     Scene scene{input,base,layout,workspace,length};
-    if (stress) scene.testFailures();
-    for (unsigned mode=0;mode<4;++mode) {
+    if (stress) {
+        scene.testFailures();
+        for (unsigned i=1;i<=static_cast<unsigned>(UserdFault::ambiguousStop);++i)
+            scene.rejectMapped(static_cast<UserdFault>(i));
+        for (unsigned i=0;i<19;++i) scene.wrongLease(i);
+    }
+    for (unsigned mode=0;mode<8;++mode) {
         bus.buffered=mode&1;
         bus.fifo.buffered=mode&2;
         bus.fifo.first=(1ULL<<vm::dmaBits)-page;
-        scene.exercise();
+        scene.exercise(mode&4);
     }
     if (runs==32)
         std::printf("GP106 queue: %u simulated runs x %u steps, %u faults rejected. No GPU execution.\n",
                     runs,steps,faults);
+    if (mappedRuns==32)
+        std::printf("GP106 USERD: %u hosted blocks x %u steps, %u faults rejected. No hardware mapping.\n",
+                    mappedRuns,steps,mappedFaults);
 }

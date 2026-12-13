@@ -28,6 +28,9 @@ public:
     IOReturn discard();
 private:
     friend class QueueControl;
+    friend class UserdPort;
+    bool claimed() const { return training_.claimed_; }
+    bool drainRing(uint64_t root);
     unsigned verified() const { return training_.next_; }
     IOReturn allocate(IOMapper &, Mappings &);
     IOReturn verifyRing();

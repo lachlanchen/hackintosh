@@ -913,8 +913,9 @@ physical device mapping, hardware queue submission or CUDA execution.
 ### Pascal queue control
 
 [QueueControl](../gpu/gp106/QueueControl.cpp) now implements the training
-channel over a narrow device interface. **Only the test implements the
-device side.** A real owner must retain the entire allocation through
+channel over a narrow device interface. The [mapped port](#pascal-userd-port)
+now implements cursor access, but only the test provides an engine owner.
+A real owner must retain the entire allocation through
 shutdown, validate the device generation and VRAM reservation, implement
 device ordering and recover from faults. No PCI access or kernel entry
 point is present in this control object.
@@ -943,6 +944,34 @@ ran 32 simulated runs of 24 steps, alternating fetch-first and result-first,
 and rejected 106 failures. The 24G720 mapper rebuilt byte-identically and
 links neither the controller nor the simulated device. Nothing was loaded,
 and these tests do not demonstrate an NVIDIA command or CUDA execution.
+
+### Pascal USERD port
+
+[UserdPort](../gpu/gp106/UserdPort.cpp) implements the C06F queue port
+for one already pinned 512-byte control block. Its [owner contract](../gpu/gp106/UserdPort.hpp)
+requires an exclusive engine, a live ticket for the same framebuffer
+reservation, an uncached CPU mapping, a powered GPU and a device-specific
+write drain. **No physical owner is installed or linked.** Treating a
+PCI BAR as linear framebuffer memory would not satisfy this contract.
+
+Only GET and PUT can be read. The only store is a 32-bit PUT, using
+the [C06F layout](https://github.com/NVIDIA/open-gpu-doc/blob/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/classes/host/clc06f.h#L47-L63).
+The queue rechecks its private mapping and contents and reads back the
+first immutable FIFO word after a barrier, following the ordering of
+[Nouveau's FIFO path](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nouveau_dma.c#L67-L90).
+No output buffer is copied back over a GPU result. After the owner drains
+device writes, the port verifies idle cursors, time and identity again.
+Loss of ownership, an expired deadline or ambiguous readback is terminal.
+If stopping fails, keep the allocations pinned until independent reset.
+
+`bash scripts/build_gp106.sh memory` runs the original queue tests and
+the same simulated runs through this port. ASan and UBSan passed 32
+hosted control blocks x 24 steps and 36 extra rejection cases, including
+a failed stop after an uncertain write. Disassembly of the x86_64 kernel
+object showed one store to the mapped PUT at 0x8c between two fences,
+not a write to the mapped GET at 0x88. The fixture supplies device
+responses, execution and the control block in RAM. There was no physical
+mapping, card access, firmware change, CUDA submission or model training.
 
 ### Compute-only submission deadlines
 
