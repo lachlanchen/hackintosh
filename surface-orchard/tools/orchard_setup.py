@@ -31,6 +31,7 @@ def main(argv=None):
     station = commands.add_parser("verify-station", help="verify a locally built native Wi-Fi trial without loading it")
     station.add_argument("bundle", type=Path)
     commands.add_parser("check-station-boot", help="verify the mounted Kingston station trial without starting it")
+    commands.add_parser("check-lab-boot", help="check the optional station, IR ID and passive GTX trial")
     gpu = commands.add_parser("verify-gpu", help="check a GP106 trial kext without installing or starting it")
     gpu.add_argument("bundle", type=Path)
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
@@ -62,6 +63,9 @@ def main(argv=None):
         return 0
     if args.action == "check-station-boot":
         from stage_station import check_boot
+        return check_boot()
+    if args.action == "check-lab-boot":
+        from stage_lab import check_boot
         return check_boot()
     if args.action == "wifi":
         from check_airdrop import observe

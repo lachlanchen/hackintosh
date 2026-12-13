@@ -1,5 +1,6 @@
 """Observe devices or make one bounded request on a qualified, attended trial."""
 import argparse
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -7,7 +8,7 @@ import subprocess
 import time
 
 from check_restart import route_present
-from orchard_postboot import DUAL_VIDEO, ROOT, SCENE_ATTACHED, marvell_interface, registry, report
+from orchard_postboot import DUAL_VIDEO, LAB_PASSIVE, ROOT, SCENE_ATTACHED, marvell_interface, registry, report
 from verify_recovery import digest
 
 RADIO = Path("/Library/Application Support/SurfaceOrchard/Radio")
@@ -92,8 +93,17 @@ def ready(data):
 
 def request(data,action,controllers):
     cam=ready(data)
+    lab = data.get("lab_trial") is not None
+    if lab and (data["lab_trial"] != LAB_PASSIVE or data.get("marvell_build") != "native-binding-trial" or
+                data.get("intel_accelerator_attached") is not True or data.get("gtx_pci") != "0000:02:00.0" or
+                data.get("gpu_aperture") != {"state":"not attached", "silicon_verified":False} or
+                cam.get("infrared_id") not in ("idle", "OV7251 ID 0x7750 in standby") or
+                data.get("marvell_interface_published") is not False or
+                data.get("marvell_controller_attached") is not bool(controllers)):
+        raise ValueError("Inconsistent lab boot or incomplete trial. No device request.")
     if action=="infrared":
-        if cam.get("infrared_id")!="idle" or data.get("marvell_build")!="native-attach-blocked":
+        if (cam.get("infrared_id")!="idle" or controllers != [] or
+                (data.get("native_gate")!="waiting" if lab else data.get("marvell_build")!="native-attach-blocked")):
             raise ValueError("IR ID not available on this profile or already checked")
         return [IR,"--probe"]
     if data.get("marvell_build") in ("native-station-trial","native-attach-blocked"):
@@ -102,7 +112,7 @@ def request(data,action,controllers):
     daily = (data.get("marvell_build")=="scan-list-trial" and action=="start-daily" and
              data.get("native_gate") is None and data.get("marvell_controller_attached") is True and
              cam.get("front_field")=="full")
-    if (not (native or daily) or "infrared_id" in cam or data.get("marvell_interface_published") is not False):
+    if (not (native or daily) or ("infrared_id" in cam and not lab) or data.get("marvell_interface_published") is not False):
         raise ValueError("Not an idle matching Wi-Fi trial")
     if native and action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
         return [ATTACH,"--attach"]
@@ -127,14 +137,29 @@ def main():
     action=parser.parse_args().action
     if os.getuid()==0:
         raise SystemExit("Use the login account. Only the selected helper may run as administrator.")
+    if action == "status":
+        return observe_or_request(action)
+    # Serialize through the final observation, before either caller reads the gate.
+    with Path(__file__).open("rb") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Another trial request is running. Inspect status only.") from None
+        return observe_or_request(action)
+
+
+def observe_or_request(action):
     data=report()
+    if data.get("lab_trial") is not None:
+        print("Lab:", data["lab_trial"])
+        print("GTX PCI:", data["gtx_pci"], "(visibility only, no compute test)")
     print("Camera build:",data["front_camera_trial"].get("scene_build","unknown"))
     print("IR identification:",data["front_camera_trial"].get("infrared_id","not available"))
     print("Radio:",data["marvell_build"],"gate:",data["native_gate"] or "absent")
     if data["marvell_build"]=="native-attach-blocked":
         print("Do not attach: the original devices.cfg radio caused a startup panic.")
     print("Controller:",data["marvell_controller_attached"],"port:",data["marvell_interface_published"])
-    if action in ("status", "infrared") and not camera_wiring():
+    if (action in ("status", "infrared") or data.get("lab_trial") is not None) and not camera_wiring():
         print("Cannot confirm the camera controllers. No hardware request.")
         return 77
     if action=="status":

@@ -238,6 +238,15 @@ probe now resolves the BDF and exits 77 because no macOS CUDA driver library
 is installed. The independent GTX-only OpenCL test also returns unavailable.
 No NVIDIA kernel or training step has run.
 
+The [combined lab](NATIVE-WIFI.md#combined-lab) reuses these visibility
+settings. It does **not** include the aperture or mapper kext. On the
+recorded Microsoft endpoint, `./orchard gpu` reads cached registry
+[link status fields](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/pci_regs.h#L531-L544)
+and the lengths in the x86 [assigned-addresses tuples](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIBridge.cpp#L4007-L4038).
+It does not map or print addresses. A malformed length, missing BAR,
+duplicate memory window or ambiguous device is not a match. Exit 77 on
+the passive lab boot is expected even if PCI enumeration matches.
+
 ### Next driver test: identify GP106 through BAR0
 
 [OrchardGP106Identity](../gpu/gp106/OrchardGP106.cpp) is a native x86_64

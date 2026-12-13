@@ -1373,6 +1373,12 @@ No emitter or IR image was requested. The subsequent [radio startup
 panic](NATIVE-WIFI.md#startup-panic) retires that radio build. Use the
 separate video profile for camera work with the previous radio.
 
+The [optional lab](NATIVE-WIFI.md#combined-lab) reuses just the signed
+camera executable from this experiment with the newer station radio.
+It does not enable an infrared stream or the emitter. Registration of
+CAM3 and a standby ID are not evidence of a camera with a verified
+[privacy indicator](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/camera-privacy-controls).
+
 Firmware SKC2 supplies clock D13 and reset F10, not a verified indicator.
 The third 64 KiB GPIO resource is COM3 at 0xfdac0000, **not** COM2.
 [Sunrise Point LP pin numbering](https://github.com/torvalds/linux/blob/v6.12/drivers/pinctrl/intel/pinctrl-sunrisepoint.c)

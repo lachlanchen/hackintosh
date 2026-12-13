@@ -167,6 +167,66 @@ menu skips automatic joins for this build. Check CoreWLAN, association,
 traffic and Bluetooth independently; use `./orchard airdrop` for local
 prerequisites, not as evidence of a transfer.
 
+### Combined lab
+
+For the original Surface **only**, `configfile /lab.cfg` is the optional
+combined trial. It is not an upgrade to normal startup. Use `station.cfg`
+to isolate Wi-Fi with the GTX hidden, or `video.cfg` for the color cameras
+with the previous radio. Do not activate the retired `devices.cfg` radio.
+
+| Component | What is present | What is not established |
+| --- | --- | --- |
+| Marvell | Same binding-5 binary, plist and manual gate as station | Attachment, working native Wi-Fi, Apple menu and Bluetooth on this build |
+| Apple sharing | Read-only `./orchard airdrop` check | No AWDL peer path or verified AirDrop or Universal Clipboard exchange |
+| Cameras | Previously tested dual RGB driver with [CAM3 standby ID](CAMERA.md#devices-trial) | No IR stream, illumination, face authentication or new image capture |
+| GTX 1060 | [Passive PCI visibility](NVIDIA-RESEARCH.md#passive-trial-boot-pci-confirmed-compute-unavailable); Intel drives the display | No PCI probe driver, GPU DMA, CUDA runtime or training |
+
+**Before booting:** run `./orchard check-lab-boot` as the desktop user in
+the original private checkout. It requires the qualified Kingston and
+internal Ubuntu volumes, 24G720, AC, the Intel accelerator and independent
+USB network on en1. Save work, connect the base and stay at the Surface.
+A previous passive GPU boot had a [black panel after display sleep](references/DISPLAY-WAKE.md).
+A prior Marvell build panicked at attach. Combining devices can introduce
+additional failures. Do not attempt an unattended or remote-only restart.
+
+1. Boot from the Kingston (Volume Down + Power). At Ubuntu GRUB press
+   `c`, enter `configfile /lab.cfg`, then choose macOS without setting
+   a default. The five seconds apply to OpenCore, not the GRUB menu.
+2. After login run `./orchard check-lab-boot`, `python3 tools/trial_devices.py status`,
+   `./orchard gpu`, `./orchard wifi` and `./orchard airdrop`. No hardware
+   requests are necessary for these checks. Unavailable (77) on GPU memory,
+   Wi-Fi service and AirDrop is expected on an idle lab. The lab check itself
+   must pass. If a check contradicts the expected state, stop.
+3. Before considering any hardware request verify a visible display, en1
+   connectivity, cameras idle, station gate waiting, no controller and no
+   port. CAM3 ID is optional and was already established on an earlier
+   boot. Only before radio attachment can it be checked once in standby.
+   The [manual station steps](#station-binding-candidate) remain separate,
+   attended operations. Wait for each result and never retry an uncertain
+   request. These checks do not themselves confirm a working radio.
+4. To return to normal, shut down, remove the USB and start normally.
+   Keep recovery media available. Never set the trial as a default.
+
+[Staging](../tools/stage_lab.py) uses the recorded station inventory and
+independently verified passive configuration. It disables the GPU removal
+SSDT and removes the iGPU external-GPU disable property only in the lab.
+It tags CIO2 with `orchard,lab-trial` and uses only the pinned signed
+camera executable from the older devices tree. The other 383 files match
+station byte for byte. No legacy radio code is imported. The existing
+`dart=0` and `DisableIoMapper` are preserved. Changing [OpenCore's mapper
+setting](https://github.com/acidanthera/OpenCorePkg/blob/1.0.6/Docs/Configuration.tex#L2498-L2510)
+could disrupt both Ethernet and Wi-Fi. The [GPU mapper test](NVIDIA-RESEARCH.md#two-step-gpu-qualification)
+is a separate offline review, not part of this combined boot.
+
+On the original private tree, `python3 tools/stage_lab.py prepare` verifies
+the inputs and creates a private copy. After review, `publish` adds only
+`/SB2/lab` and `/lab.cfg` on the matched Kingston and refuses existing
+entries. `check` is read-only. The private EFI and firmware are not
+distributed. Passing file checks is not a combined hardware result.
+On 2026-12-13 the 385-file profile and shortcut passed Kingston readback.
+The other profiles, existing shortcuts, recovery files and Ubuntu default
+were preserved. No radio, camera or GPU operation ran during staging.
+
 ### Native service check
 
 Run `./orchard wifi` on the desktop without administrator privileges.
@@ -759,7 +819,7 @@ invalid time, scan, reconnect and late completion. It also rejected an
 overlapping request in four phases of each exchange. This does not show
 that the real card supports the command or can meet the time budget.
 
-None of the peer patches are in `station.cfg`. No firmware clock query
+None of the peer patches are in `station.cfg` or `lab.cfg`. No firmware clock query
 was sent, no peer interface created and no Apple transfer verified.
 
 ### Same-LAN alternative

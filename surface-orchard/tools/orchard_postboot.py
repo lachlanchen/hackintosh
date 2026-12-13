@@ -25,6 +25,8 @@ BINDING_3_UUID = "8E44602C-C6F6-31AF-88F2-2002BCF086A5"
 BINDING_4_UUID = "3F988B3D-C6B9-3082-ACD2-02D81CF9A67C"
 BINDING_UUID = "4837A751-737A-377D-AC5D-90686BF07382"
 NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
+LAB_MARKER = "orchard,lab-trial"
+LAB_PASSIVE = "station + IR standby + passive GTX 1060"
 sys.path.insert(0, str(ROOT / "gpu"))
 
 
@@ -160,6 +162,43 @@ def marvell_interface(controllers):
     return isinstance(name, str) and re.fullmatch(r"en[0-9]+", name) is not None
 
 
+def recorded_gtx(ports, bdf):
+    """Return only the exact Microsoft GP106 at the previously observed address."""
+    if bdf != b"0000:02:00.0" or len(ports) != 1:
+        return None
+    candidates = []
+    pending = list(ports)
+    while pending:
+        node = pending.pop()
+        pending.extend(node.get("IORegistryEntryChildren", []))
+        if node.get("IOObjectClass") == "IOPCIDevice" and node.get("pcidebug") == "2:0:0":
+            candidates.append(node)
+    fields = {"vendor-id": 0x10de, "device-id": 0x1c20, "subsystem-vendor-id": 0x1414,
+              "subsystem-id": 0x24, "revision-id": 0xa1, "class-code": 0x030200}
+    if len(candidates) != 1 or any(candidates[0].get(k) != v.to_bytes(4, "little") for k,v in fields.items()):
+        return None
+    return candidates[0]
+
+
+def lab_state(nodes, loaded, ports, bdf, camera, uuid):
+    """Identify the lab independently of volume names. No PCI or radio commands."""
+    if not any(LAB_MARKER in n for n in nodes):
+        return None
+    if (len(nodes) != 1 or nodes[0].get(LAB_MARKER) != b"\1" or uuid != BINDING_UUID or
+            camera.get("front_scene") != SCENE_ATTACHED or camera.get("scene_build") != DUAL_VIDEO or
+            "infrared_id" not in camera or "art.lazying.driver.OrchardGP106" in loaded):
+        return "unexpected driver set"
+    gpu = recorded_gtx(ports, bdf)
+    if gpu is None:
+        return "GTX not confirmed under RP05"
+    if any(k.startswith("orchard,gp106-") for k in gpu):
+        return "unexpected GPU probe"
+    args = run("/usr/sbin/sysctl", "-n", "kern.bootargs").split()
+    if [v for v in args if v.startswith(b"dart=")] != [b"dart=0"] or registry("-c", "IOMapper", 1):
+        return "unexpected mapper state"
+    return LAB_PASSIVE
+
+
 def report(only_trial=False):
     from cuda_pascal import surface_endpoint, surface_ports
     loaded = run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
@@ -191,6 +230,7 @@ def report(only_trial=False):
         "intel_accelerator_attached": bool(registry("-c", "IntelAccelerator", 1)),
         "gtx_pci": bdf.decode() if bdf else note, "gpu_identity": gpu_state(identity),
         "gpu_aperture":aperture_state(surface_ports(roots),bdf),
+        "lab_trial":lab_state(nodes, loaded, surface_ports(roots), bdf, camera, uuid),
         "front_camera_trial":camera,
         "legacy_camera_kext_loaded":legacy_loaded(loaded),
         "marvell_build": {NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial",

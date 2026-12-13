@@ -1,0 +1,179 @@
+"""Rehearse or add a separate, manually selected Surface Book 2 lab profile."""
+import argparse
+import copy
+from hashlib import sha256
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import tempfile
+
+from check_restart import check_picker, route_present
+from front_frame_on_mount import volumes
+from orchard_postboot import LAB_MARKER, LAB_PASSIVE, report
+from stage_daily import add_profile, fingerprint
+from stage_devices import APP, DEVICES, DUAL, KEY, REPLACE, ROOT, WIFI_INFO, WLAN, validate
+from stage_experiments import profiles
+from stage_front_id import CIO2, Trial
+from stage_station import STATION, stage as verify_station
+from trial_devices import ATTACH, IMAGE, IR, PINS, TOOL
+from update_camera_app import exchange
+from update_front_scene import signature
+from usb_gpu_visibility import inventory
+from verify_recovery import digest
+
+LAB = Trial("lab", DUAL.driver, "Surface RGB video and manual infrared ID", "-1")
+STATION_TREE = "bae91fe538fb6f3ef75eab89f6a20e3247cf4b02148da3caaa1a2186151302f8"
+PASSIVE_TREE = "f5439c27de8cbb575ec6319a0229fd71205c82c301ed3dbae868aba5f633c6be"
+PASSIVE = ROOT/"private/experiments/gpu-visibility"
+BASE = ROOT/"private/efi-2026-11-26/EFI/OC/config.plist"
+IGPU = "PciRoot(0x0)/Pci(0x2,0x0)"
+
+
+def configuration(station, passive):
+    """Allow only the two historical GPU visibility edits plus a trial tag and comment."""
+    check_picker(station)
+    cfg = copy.deepcopy(station)
+    props = cfg["DeviceProperties"]["Add"]
+    radio, camera = cfg["Kernel"]["Add"][-2:]
+    controls = [e for e in cfg["ACPI"]["Add"] if e["Path"] == "SSDT-RMDGPU.aml"]
+    if (len(controls) != 1 or controls[0]["Enabled"] is not True or
+            props[IGPU].get("disable-external-gpu") != b"\1\0\0\0" or
+            props.get(WLAN) != {"orchard,native-wifi-trial": b"\1"} or
+            props.get(CIO2) != {"orchard,front-scene-trial": b"\1"} or
+            any(LAB_MARKER in v or "orchard,native-wifi-ready" in v for v in props.values()) or
+            cfg["Misc"]["Boot"]["LauncherOption"] != "Disabled" or
+            cfg["Misc"]["Security"]["AllowSetDefault"] is not False or
+            radio["BundlePath"] != "MarvellW8897Kext.kext" or camera["BundlePath"] != "OrchardFrontVideo.kext" or
+            any(k["Enabled"] is not True or k["Arch"] != "x86_64" or
+                k["MinKernel"] != "24.6.0" or k["MaxKernel"] != "24.6.0" for k in (radio, camera)) or
+            any("gp106" in k["BundlePath"].casefold() for k in cfg["Kernel"]["Add"]) or
+            cfg["Kernel"]["Quirks"]["DisableIoMapper"] is not True):
+        raise ValueError("Not the gated station boot with the original GPU settings")
+    controls[0]["Enabled"] = False
+    del props[IGPU]["disable-external-gpu"]
+    props[CIO2][LAB_MARKER] = b"\1"
+    camera["Comment"] = LAB.comment
+
+    # Remove only the known station/camera additions. What remains must be the
+    # independently recorded passive GPU profile, including all boot arguments.
+    projection = copy.deepcopy(cfg)
+    del projection["Kernel"]["Add"][-2:]
+    for path in (CIO2, WLAN):
+        del projection["DeviceProperties"]["Add"][path]
+    projection["Misc"]["Boot"]["Timeout"] = 0
+    if projection != passive:
+        raise ValueError("Does not reduce to the passive GPU profile")
+    return cfg
+
+
+def expected():
+    station, passive = inventory(STATION.profile), inventory(PASSIVE)
+    if (fingerprint(station) != STATION_TREE or fingerprint(passive) != PASSIVE_TREE or
+            any(v != station.get(k) for k, v in passive.items() if k != "config.plist")):
+        raise ValueError("Recorded station or passive GPU inventory differs")
+    reference = profiles(plistlib.loads(BASE.read_bytes()))["gpu-visibility"]
+    if reference != plistlib.loads((PASSIVE/"config.plist").read_bytes()):
+        raise ValueError("Private GPU visibility baseline differs")
+    # The older devices profile is retired. Borrow its signed camera executable
+    # only. Its Marvell executable, config and all other files are excluded.
+    ir = DEVICES.profile/KEY
+    if DEVICES.profile.is_symlink() or ir.resolve(strict=True) != ir or digest(ir) != REPLACE[KEY]:
+        raise ValueError("Expected the identified standby-only infrared build")
+    signature(DEVICES.profile/APP)
+    cfg = configuration(plistlib.loads((STATION.profile/"config.plist").read_bytes()), reference)
+    encoded = plistlib.dumps(cfg, sort_keys=False)
+    files = station | {KEY: REPLACE[KEY], "config.plist": sha256(encoded).hexdigest()}
+    return encoded, files
+
+
+def prepare(encoded, files):
+    target = LAB.profile
+    if target.is_symlink() or target.parent.resolve(strict=True) != target.parent:
+        raise ValueError("Unexpected private lab location")
+    if not target.exists():
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            ready = Path(tmp)/"profile"
+            shutil.copytree(STATION.profile, ready, symlinks=True, copy_function=shutil.copyfile)
+            if fingerprint(inventory(ready)) != STATION_TREE:
+                raise ValueError("Station source changed during staging")
+            shutil.copyfile(DEVICES.profile/KEY, ready/KEY, follow_symlinks=False)
+            (ready/"config.plist").write_bytes(encoded)
+            validate(ready, files)
+            exchange(ready, target, exclusive=True)
+    validate(target, files)
+
+
+def review(mode):
+    if os.getuid() == 0 or mode not in ("prepare", "publish", "check"):
+        raise ValueError("Use the desktop user and select one operation")
+    media = volumes()
+    if not media:
+        raise ValueError("Need the distinct mounted Kingston and installed Ubuntu volumes")
+    usb, installed = media
+    verify_station((STATION.profile/WIFI_INFO).parents[1], usb, installed, check=True)
+    for path in (ATTACH, IMAGE, IR, TOOL):
+        mode_bits = os.R_OK if path == IMAGE else os.R_OK | os.X_OK
+        if (path.resolve(strict=True) != path or not path.is_file() or
+                not os.access(path, mode_bits) or digest(path) != PINS[path]):
+            raise ValueError("Unknown helper or firmware")
+    encoded, files = expected()
+    if mode == "prepare":
+        prepare(encoded, files)
+        print("385 files verified privately. No changes to the USB or boot settings.")
+        return 0
+    validate(LAB.profile, files)
+    data = report()
+    if (data["macos_build"] != "24G720" or data["ac_power"] is not True or
+            data["intel_accelerator_attached"] is not True or not route_present() or volumes() != media):
+        raise ValueError("Require stable mounts, recorded macOS, AC, Intel display and independent en1")
+    if mode == "publish":
+        add_profile(usb, installed, LAB, files, validate)
+        verify_station((STATION.profile/WIFI_INFO).parents[1], usb, installed, check=True)
+    entry = usb/(LAB.slug+".cfg")
+    if volumes() != media or entry.is_symlink() or entry.read_bytes() != LAB.shortcut:
+        raise ValueError("Unexpected mount or lab shortcut. Do not boot this entry.")
+    validate(usb/"SB2"/LAB.slug, files)
+    print("Verified optional lab.cfg: manual station, color cameras, IR standby ID and GTX visibility.")
+    print("No automatic radio start, GPU probe, IR stream, AirDrop or CUDA. No default change.")
+    return 0
+
+
+def check_boot():
+    """Observe the current lab or check the optional media. Never start a device."""
+    if os.getuid() == 0:
+        raise ValueError("Run as the desktop user")
+    current = report()
+    if current["macos_build"] != "24G720":
+        raise ValueError("The lab is qualified for build 24G720 only")
+    if current.get("lab_trial") is not None:
+        print("Current lab:", current["lab_trial"], "GTX PCI:", current["gtx_pci"])
+        print("IR identity:", current["front_camera_trial"].get("infrared_id", "unavailable"))
+        print("Marvell gate:", current["native_gate"] or "not verified")
+        print("No restart. Inspect ./orchard wifi and ./orchard gpu. No IR video or CUDA.")
+        if (current["lab_trial"] != LAB_PASSIVE or current["native_gate"] not in ("waiting", "matching") or
+                current["intel_accelerator_attached"] is not True or current["ac_power"] is not True or
+                not route_present()):
+            print("Trial prerequisites not confirmed. Do not start devices.")
+            return 77
+        return 0
+    if current["marvell_build"] == "native-binding-trial":
+        print("Already on a station build without the lab marker. Finish Wi-Fi checks before changing boots.")
+        return 77
+    if current["marvell_build"] == "native-attach-blocked":
+        print("The current radio is retired. Do not attach it.")
+    review("check")
+    print("Attended trial only. Save work. Keep AC and the separate USB network adapter connected.")
+    print("Kingston GRUB > c > configfile /lab.cfg > macOS. Five-second picker after GRUB.")
+    print("After login: ./orchard check-lab-boot. No automatic firmware start or hardware test.")
+    return 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("prepare", "publish", "check"))
+    try:
+        raise SystemExit(review(parser.parse_args().mode))
+    except (ValueError, OSError, subprocess.SubprocessError, plistlib.InvalidFileException) as error:
+        raise SystemExit("Stopped: " + str(error))

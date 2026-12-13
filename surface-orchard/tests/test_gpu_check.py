@@ -55,7 +55,36 @@ class GpuAudit(unittest.TestCase):
                 patch.object(gpu, "run", side_effect=reader), contextlib.redirect_stdout(io.StringIO()) as out:
             result = gpu.observe()
         self.assertNotIn("secret", out.getvalue())
+        self.output = out.getvalue()
         return result
+
+    def test_passive_link_and_memory_windows(self):
+        self.assertEqual(gpu.link_status(0x3043), "8 GT/s x4")
+        self.assertEqual(gpu.link_status(0x1011), "2.5 GT/s x1")
+        for value in (True, None, b"\x43", -1, 0, 0x843, 0x83, 0x44, 0x10043):
+            self.assertEqual(gpu.link_status(value), "not confirmed")
+        def bar(tag, mib, high=0):
+            return struct.pack("<5I", tag, 0, 0x12340000, high, mib << 20)
+        a, b, c = bar(0x82020010, 16), bar(0xc3020014, 256), bar(0xc302001c, 32)
+        valid = b + c + a + bar(0x81020024, 0) + bar(0x82020030, 1)
+        expected = "16, 256, 32 MiB (matches prior boot; not VRAM)"
+        self.assertEqual(gpu.memory_windows(valid), expected)
+        self.assertIn("differs", gpu.memory_windows(bar(0x82020010, 8) + b + c))
+        for value in (None, True, 8, b"", a + b, valid + a, valid[:-1], valid + bytes(60),
+                      bar(0x82030010, 16) + b + c, bar(0x82020010, 15) + b + c, bar(0x82020010, 16, 1) + b + c):
+            self.assertEqual(gpu.memory_windows(value), "not confirmed")
+        self.dev.update({"revision-id": b"\xa1\0\0\0", "class-code": b"\0\2\3\0",
+                         "IOPCIExpressLinkStatus": 0x1043, "assigned-addresses": valid})
+        self.assertIs(gpu.recorded_gtx([self.port], b"0000:02:00.0"), self.dev)
+        self.assertIsNone(gpu.recorded_gtx([self.port, self.port], b"0000:02:00.0"))
+        self.assertIsNone(gpu.recorded_gtx([self.port], b"0000:03:00.0"))
+        self.assertEqual(self.observe(args=b"dart=0", mapper=False), 77)
+        self.assertIn(expected, self.output)
+        self.assertIn("8 GT/s x4", self.output)
+        self.assertNotIn("12340000", self.output)
+        self.dev["subsystem-id"] = bytes(4)
+        self.assertEqual(self.observe(args=b"dart=0", mapper=False), 77)
+        self.assertNotIn(expected, self.output)
 
     def test_topology(self):
         table = header(BODY)
