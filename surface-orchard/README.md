@@ -174,7 +174,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed. LocalSend is offered in Share for files and text | Native peer transfer, end-to-end LAN sharing and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
 | [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Build 10 notarized and verified offline | Build 10 live calls, front full-window rate, daily boot qualification and IR video |
-| NVIDIA/CUDA | GP106 silicon ID read and PCI memory decode restored in a trial; [boot-variable regression tested in a VM](docs/NVIDIA-RESEARCH.md#virtual-boot-regression). Normal boot keeps GPU off. | Physical mapper, GPU command completion and CUDA training on macOS 15 |
+| NVIDIA/CUDA | GP106 silicon ID read and PCI memory decode restored in a trial; [training queue simulated](docs/NVIDIA-RESEARCH.md#training-queue-backing) and [boot variables tested in a VM](docs/NVIDIA-RESEARCH.md#virtual-boot-regression). Normal boot keeps GPU off. | Physical mapper, GPU command completion and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA
 implementation. Metal reports the spoofed device name `Intel(R) UHD Graphics 617`;

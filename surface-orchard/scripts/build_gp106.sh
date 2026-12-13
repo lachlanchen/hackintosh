@@ -30,6 +30,10 @@ case ${1:-identity} in
     python3 tools/build_pascal_launch.py
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch tests/gp106_training_vm.cpp -o "$out/vm-test"
     "$out/vm-test"
+    mkdir -p "$out/fixture"/{IOKit,libkern,mach}
+    for header in IOKit/{IOTypes,IOBufferMemoryDescriptor,IODMACommand,IOLib}.h libkern/OSByteOrder.h mach/task.h; do
+      ln -s "$PWD/tests/gp106_dma_fixture.hpp" "$out/fixture/$header"
+    done
     if [[ $1 == memory ]]; then
       xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -Ibuild/pascal-launch \
         -fsanitize=address,undefined -fno-sanitize-recover=all \
@@ -45,7 +49,8 @@ case ${1:-identity} in
       xcrun clang++ "${host_flags[@]}" tests/gp106_context.cpp tests/gp106_workspace.cpp \
         "${gr_sources[@]}" -o "$out/gr-context-test"
       "$out/gr-context-test"
-      xcrun clang++ "${host_flags[@]}" tests/gp106_fecs.cpp gpu/gp106/{FecsExchange,Sec2Exchange}.cpp \
+      xcrun clang++ "${host_flags[@]}" -DORCHARD_QUEUE_TEST -I"$out/fixture" tests/gp106_{fecs,queue}.cpp \
+        gpu/gp106/{FecsExchange,Sec2Exchange,QueueBacking,TrainingMemory,TrainingRun}.cpp \
         "${gr_sources[@]}" -o "$out/fecs-test"
       "$out/fecs-test"
       xcrun clang++ "${host_flags[@]}" tests/gp106_distribution.cpp gpu/gp106/GrContext.cpp gpu/gp106/GrDistribution.cpp \
@@ -60,13 +65,13 @@ case ${1:-identity} in
       file "$out/ChannelImage.o" "$out/ChannelTrace.o" "$out/GrContext.o" "$out/GrWorkspace.o" "$out/GrDistribution.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/FecsExchange.cpp -o "$out/FecsExchange.o"
-      file "$out/FecsExchange.o"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
+        -c gpu/gp106/QueueBacking.cpp -o "$out/QueueBacking.o"
+      file "$out/FecsExchange.o" "$out/QueueBacking.o"
     fi
-    mkdir -p "$out/fixture"/{IOKit,libkern,mach}
-    for header in IOKit/{IOTypes,IOBufferMemoryDescriptor,IODMACommand,IOLib}.h libkern/OSByteOrder.h mach/task.h; do
-      ln -s "$PWD/tests/gp106_dma_fixture.hpp" "$out/fixture/$header"
-    done
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -I"$out/fixture" -Ibuild/pascal-launch \
+      -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
       tests/gp106_training_memory.cpp gpu/gp106/TrainingMemory.cpp gpu/gp106/TrainingRun.cpp -o "$out/memory-test"
     "$out/memory-test"
     xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \

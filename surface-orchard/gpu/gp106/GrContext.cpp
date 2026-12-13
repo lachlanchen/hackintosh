@@ -69,7 +69,11 @@ bool emit(const Topology &t, const Layout &m, const Shape &s, uint8_t *out, cons
         cursor += 4;
     };
     auto pair = [&](uint32_t key, uint32_t value) { word(key); word(value); };
-    const uint32_t pool = m.pagePool.va >> 8, bundle = m.bundle.va >> 8, attrs = m.attrib.va >> 12;
+    // valid() bounds the shifted fields, including the flag at bit 28 of attrs.
+    static_assert(vaLimit <= (uint64_t{1} << 40));
+    const auto pool = static_cast<uint32_t>(m.pagePool.va >> 8);
+    const auto bundle = static_cast<uint32_t>(m.bundle.va >> 8);
+    const auto attrs = static_cast<uint32_t>(m.attrib.va >> 12);
     pair(0x40800c, pool);
     pair(0x408010, 0x8007d800);
     pair(0x419004, pool);

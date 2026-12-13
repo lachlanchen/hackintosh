@@ -50,10 +50,10 @@ bool workspace(const Topology &t, size_t n, Workspace &result) {
     const uint64_t attrib = bundle + bundleBytes;
     const uint64_t patch = attrib + rounded(req.attribBytes);
     const size_t span = patch + page + rounded(n) - firstVA;
-    const unsigned tables = (span+leaf-1)/leaf;
+    const uint64_t tables = (span+leaf-1)/leaf;
     if (tables>limit) return false;
     result = {{{firstVA,poolBytes}, {bundle,bundleBytes}, {attrib,rounded(req.attribBytes)},
-               {patch,page}}, {patch+page,rounded(n)}, tables, span + tables*page};
+               {patch,page}}, {patch+page,rounded(n)}, static_cast<unsigned>(tables), span + tables*page};
     return true;
 }
 

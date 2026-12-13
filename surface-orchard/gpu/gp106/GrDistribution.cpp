@@ -52,12 +52,13 @@ unsigned rowOffset(unsigned n) {
 // Negative accumulators are not interpreted as very large unsigned values.
 // Reject a layout rather than silently redistribute a fused-off unit.
 bool tiles(const Topology &t, unsigned total, unsigned peak, unsigned &row, uint8_t (&tile)[32]) {
+    static_assert(maxGPC < 0xff && maxUnits <= 32);
     const auto groups=t.gpcs;
     for (auto &v:tile) v=0xff;
     unsigned emitted=0, used[maxGPC]{};
     auto append=[&](unsigned g) {
-        if (emitted>=total || ++used[g]>t.count[g]) return false;
-        tile[emitted++]=g;
+        if (g>=groups || emitted>=total || ++used[g]>t.count[g]) return false;
+        tile[emitted++]=static_cast<uint8_t>(g);
         return true;
     };
     if (!(groups&1) && total==4*groups) {

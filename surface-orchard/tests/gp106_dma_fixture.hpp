@@ -16,23 +16,38 @@ enum { kIODirectionIn=1, kIODirectionOut=2, kIODirectionInOut=3,
        kIODMACommandOutputHost64=4, kernel_task=5 };
 class IOMapper {};
 namespace fixture {
-struct Bus {
+struct Mapping {
     uint8_t *bytes=nullptr;
+    uint64_t first=0x100000000ull;
+    IOMapper *mapper=nullptr;
     int allocations=0, commands=0, releases=0, detaches=0, reads=0;
+    int walks=0, shiftSegment=-1, writes=0, failWrite=-1;
     int badSegment=-1, failRead=-1, changeRead=-1;
     unsigned changeOffset=0;
     bool failPublish=false, failComplete=false, failDetach=false, failReference=false;
+    bool failBuffer=false, failCommand=false, failAttach=false;
+    bool buffered=false;
+    uint8_t *shadow=nullptr;
+    uint8_t *deviceBytes() const { return buffered ? shadow : bytes; }
+};
+struct Bus : Mapping {
+    Mapping fifo{nullptr,0x104000000ull};
 };
 inline Bus bus;
+inline Mapping &mapping(size_t n) {
+    assert(n==4096 || n==4096*13);
+    return n==4096 ? bus.fifo : static_cast<Mapping &>(bus);
+}
 }
 inline void *IOMalloc(size_t size) {
-    if (fixture::bus.failReference) return nullptr;
-    ++fixture::bus.allocations;
+    auto &b=fixture::mapping(size);
+    if (b.failReference) return nullptr;
+    ++b.allocations;
     return std::malloc(size);
 }
 inline void IOFree(void *p,size_t size) {
     for (size_t i=0;i<size;++i) assert(static_cast<uint8_t *>(p)[i]==0);
-    --fixture::bus.allocations;
+    --fixture::mapping(size).allocations;
     std::free(p);
 }
 inline uint32_t OSReadLittleInt32(const void *data,size_t offset) {
@@ -44,16 +59,22 @@ class IOBufferMemoryDescriptor {
 public:
     size_t size;
     static IOBufferMemoryDescriptor *inTaskWithOptions(int owner,int access,size_t n,size_t align) {
-        assert(!fixture::bus.bytes && owner==kernel_task && access==kIODirectionInOut && align==4096);
-        fixture::bus.bytes=static_cast<uint8_t *>(std::calloc(1,n));
+        auto &b=fixture::mapping(n);
+        assert(!b.bytes && owner==kernel_task && access==kIODirectionInOut && align==4096);
+        if (b.failBuffer) return nullptr;
+        b.bytes=static_cast<uint8_t *>(std::calloc(1,n));
+        if (b.buffered) b.shadow=static_cast<uint8_t *>(std::calloc(1,n));
         return new IOBufferMemoryDescriptor{n};
     }
-    void *getBytesNoCopy() { return fixture::bus.bytes; }
+    void *getBytesNoCopy() { return fixture::mapping(size).bytes; }
     size_t getLength() { return size; }
     void release() {
-        assert(fixture::bus.commands==0);
-        std::free(fixture::bus.bytes);
-        fixture::bus.bytes=nullptr;
+        auto &b=fixture::mapping(size);
+        assert(b.commands==0);
+        std::free(b.bytes);
+        std::free(b.shadow);
+        b.bytes=nullptr;
+        b.shadow=nullptr;
         delete this;
     }
 };
@@ -61,35 +82,49 @@ class IODMACommand {
 public:
     enum { kMapped=1 };
     struct Segment64 { UInt64 fIOVMAddr, fLength; };
+    fixture::Mapping *mapping=nullptr;
     IOBufferMemoryDescriptor *buffer=nullptr;
     bool active=false;
     static IODMACommand *withSpecification(int format,int bits,size_t span,int mode,
                                            size_t extent,size_t alignment,IOMapper *mapper) {
         assert(format==kIODMACommandOutputHost64 && bits==47 && span==4096 && mode==kMapped);
-        assert(extent==4096*13 && alignment==4096 && mapper);
-        ++fixture::bus.commands;
-        return new IODMACommand;
+        auto &b=fixture::mapping(extent);
+        assert(alignment==4096 && mapper && !b.commands);
+        if (b.failCommand) return nullptr;
+        ++b.commands;
+        b.mapper=mapper;
+        return new IODMACommand{&b};
     }
     IOReturn setMemoryDescriptor(IOBufferMemoryDescriptor *p) {
-        assert(!buffer && !active);
+        assert(!buffer && !active && mapping==&fixture::mapping(p->size));
+        if (mapping->failAttach) return kIOReturnIOError;
         buffer=p;
+        if (mapping->buffered) std::memcpy(mapping->shadow,mapping->bytes,p->size);
         active=true;
         return kIOReturnSuccess;
     }
     IOBufferMemoryDescriptor *getMemoryDescriptor() { return buffer; }
     IOReturn gen64IOVMSegments(UInt64 *offset,Segment64 *segments,UInt32 *n) {
         assert(active && *n==1 && *offset<buffer->size);
-        if (fixture::bus.badSegment==int(*offset/4096)) return kIOReturnNotAligned;
-        segments[0]={0x100000000ull+2*(*offset),4096};
+        if (!*offset) ++mapping->walks;
+        if (mapping->badSegment==int(*offset/4096)) return kIOReturnNotAligned;
+        segments[0]={mapping->first+2*(*offset),4096};
+        if (mapping->walks>1 && mapping->shiftSegment==int(*offset/4096)) segments[0].fIOVMAddr+=4096;
         *offset+=4096;
         return kIOReturnSuccess;
     }
     IOReturn synchronize(int direction) {
         assert(active);
-        auto &b=fixture::bus;
-        if (direction==kIODirectionOut) return b.failPublish ? kIOReturnIOError : kIOReturnSuccess;
+        auto &b=*mapping;
+        if (direction==kIODirectionOut) {
+            ++b.writes;
+            if (b.failPublish || b.failWrite==b.writes) return kIOReturnIOError;
+            if (b.buffered) std::memcpy(b.shadow,b.bytes,buffer->size);
+            return kIOReturnSuccess;
+        }
         assert(direction==kIODirectionIn);
         ++b.reads;
+        if (b.buffered) std::memcpy(b.bytes,b.shadow,buffer->size);
         if (b.reads==b.changeRead) {
             assert(b.changeOffset<buffer->size);
             b.bytes[b.changeOffset]^=1;
@@ -99,18 +134,18 @@ public:
     IOReturn complete() {
         assert(active);
         active=false;
-        ++fixture::bus.releases;
-        return fixture::bus.failComplete ? kIOReturnNoResources : kIOReturnSuccess;
+        ++mapping->releases;
+        return mapping->failComplete ? kIOReturnNoResources : kIOReturnSuccess;
     }
     IOReturn clearMemoryDescriptor() {
         assert(!active && buffer);
         buffer=nullptr;
-        ++fixture::bus.detaches;
-        return fixture::bus.failDetach ? kIOReturnBusy : kIOReturnSuccess;
+        ++mapping->detaches;
+        return mapping->failDetach ? kIOReturnBusy : kIOReturnSuccess;
     }
     void release() {
         assert(!active && !buffer);
-        --fixture::bus.commands;
+        --mapping->commands;
         delete this;
     }
 };

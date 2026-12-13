@@ -131,9 +131,16 @@ def check(nouveau):
         subprocess.run([exe], check=True, timeout=45)
         subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c",
                         launch.ROOT/"tests/gp106_fecs_reference.c", "-o", obj], check=True, timeout=30)
-        subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE",
-                        launch.ROOT/"tests/gp106_fecs.cpp",
+        (work/"OrchardExpectedWeights.hpp").write_text(launch.reference_header(), encoding="ascii")
+        for name in ("IOKit/IOTypes.h", "IOKit/IOBufferMemoryDescriptor.h", "IOKit/IODMACommand.h",
+                     "IOKit/IOLib.h", "libkern/OSByteOrder.h", "mach/task.h"):
+            header = work/name
+            header.parent.mkdir(exist_ok=True)
+            header.symlink_to(launch.ROOT/"tests/gp106_dma_fixture.hpp")
+        subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE", "-DORCHARD_QUEUE_TEST",
+                        launch.ROOT/"tests/gp106_fecs.cpp", launch.ROOT/"tests/gp106_queue.cpp",
                         *(launch.ROOT/"gpu/gp106"/f for f in ("FecsExchange.cpp", "Sec2Exchange.cpp",
+                          "TrainingMemory.cpp", "TrainingRun.cpp", "QueueBacking.cpp",
                           "GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
                           "ChannelImage.cpp", "ChannelTrace.cpp")),
                         obj, "-o", exe], check=True, timeout=45)

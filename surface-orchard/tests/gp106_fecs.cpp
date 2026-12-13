@@ -22,6 +22,10 @@ constexpr orchard::firmware::BankPlacement bank{0xfffc0000,0x80000,6ULL<<30};
 constexpr unsigned image = 0x31804;
 static unsigned rejected, passed;
 
+#ifdef ORCHARD_QUEUE_TEST
+void stagedQueue(Input, channel::Image &, Overlay &, uint8_t *, size_t, bool);
+#endif
+
 static void boot(Exchange &x) {
     uint8_t init[32]={1,32,0,0,0,2};
     init[9]=2; init[13]=1;
@@ -307,6 +311,9 @@ static void bridge(Storage a,unsigned n,bool faults) {
     assert(compose(in,base,out,memory.data(),w.bytes));
     assert(inspect(in,base,out,memory.data(),w.bytes));
     assert(channel::trace(in.maps,in.tag,base));
+#ifdef ORCHARD_QUEUE_TEST
+    stagedQueue(in,base,out,memory.data(),memory.size(),faults);
+#endif
     ++passed;
 }
 

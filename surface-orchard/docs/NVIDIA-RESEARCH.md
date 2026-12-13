@@ -869,6 +869,38 @@ There is **no hardware transport** here. Reset, real allocation and mapping,
 initial graphics state generation, synchronization, recovery and a real
 GPU launch remain unverified. No command was issued to the Surface.
 
+### Training queue backing
+
+[QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context
+fixture to the existing training allocation and a separate 4 KiB GPFIFO.
+It accepts no supplied bus addresses. Both DMA commands use the same
+caller-supplied mapper. The second [segment walk and synchronization](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/IOKit/IODMACommand.h)
+must reproduce the original root and image. Only the small-page table
+containing the read-only queue entry and the directory pointing to the GR
+workspace change. The VRAM image remains a CPU mirror. Neither USERD
+cursor advances.
+
+The owner must check the complete 13-page image before binding and verify
+the FIFO against its private copy before binding and before each submission.
+Failure invalidates the root. As with the original allocation, release is
+only for unpublished or demonstrably quiesced work. A failed cleanup blocks
+reuse. A hardware channel would have to quarantine **both** allocations
+together if an unbind could not be proven.
+
+Run the same `memory` build and context reference commands above. The
+[test channel](../tests/gp106_queue.cpp) supplies the mapper, execution
+and completion signals, including independent host/device buffers. It is
+not a CUDA backend. The object is not linked into the mapper kext.
+
+On 24G720, ASan and UBSan passed four buffering combinations for each
+of eight simulated FECS captures (32 runs of 24 steps), plus 86 failures
+including aliasing, changed IOVAs, corrupted pages and failed teardown.
+The context comparison matched 6,138 layouts, including placements at
+the top of the 40-bit VA space. The x86_64 queue object used eight
+external symbols already imported by the mapper. The separately rebuilt
+mapper bundle remained byte-identical. No GPU access, VRAM upload,
+physical device mapping, hardware queue submission or CUDA execution.
+
 ### Device mapper qualification on the combined trial (2026-12-02)
 
 The combined boot read GP106 BOOT0 `0x136000a1` and restored PCI command

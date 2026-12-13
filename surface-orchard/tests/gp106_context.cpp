@@ -39,6 +39,12 @@ static void compare(Topology t,unsigned n) {
     Requirements r{};
     assert(requirements(t,r) && r.patchPairs>=26 && r.patchPairs<=145 && !(r.attribBytes%128));
     auto m=layout(r.attribBytes,0x100000000ULL+n*0x1000000ULL);
+    // Compare each encoded address at the highest legal 40-bit placement.
+    Region *regions[]={&m.pagePool,&m.bundle,&m.attrib,&m.patch};
+    if ((n&7)<4) {
+        auto &end=*regions[n&7];
+        end.va=vaLimit-end.extent;
+    }
     memset(records,0xa5,page);
     assert(encode(t,m,records) && verify(t,m,records));
     const unsigned bytes=page+4*(n%1025);
