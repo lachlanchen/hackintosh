@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#ifdef KERNEL
+#error "Host memory only"
+#endif
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+
+using UInt8=uint8_t;
+using UInt16=uint16_t;
+using IOOptionBits=unsigned;
+enum { kIOPCIConfigVendorID=0, kIOPCIConfigCommand=4, kIOPCIConfigRevisionID=8,
+       kIOPCIConfigBaseAddress0=16, kIOPCIConfigSubSystemVendorID=44,
+       kIOPCIPowerManagementCapability=1, kernel_task=1, kIOReturnSuccess=0,
+       kIOMapAnywhere=1, kIOMapUnique=2, kIOMapReadOnly=4, kIOMapCacheMask=24, kIOMapInhibitCache=8 };
+#define OSDynamicCast(t,x) static_cast<t *>(x)
+#define OSSafeReleaseNULL(x) do { if (x) (x)->release(); (x)=nullptr; } while (0)
+
+class IOService {
+public:
+    IOService *provider=nullptr;
+    bool active=true;
+    bool isInactive() const { return !active; }
+    IOService *getProvider() { return provider; }
+};
+class IOMapper : public IOService {
+public:
+    static inline IOMapper *gSystem;
+    unsigned refs=0, page=4096;
+    bool dedicated=true;
+    unsigned getPageSize() { return page; }
+    bool metaCast(const char *key) { assert(!strcmp(key,"AppleVTDDeviceMapper")); return dedicated; }
+    void release() { assert(refs); --refs; }
+};
+
+struct IOMemoryMap {
+    alignas(4096) uint32_t words[1024]{};
+    unsigned task=kernel_task,options=kIOMapReadOnly|kIOMapInhibitCache,physical=0;
+    bool acquired=false,unmapped=false,released=false,fail=false;
+    unsigned getAddressTask() { return task; }
+    unsigned getMapOptions() { return options; }
+    unsigned getLength() { return 4096; }
+    unsigned getPhysicalAddress() { return physical; }
+    uintptr_t getVirtualAddress() { return reinterpret_cast<uintptr_t>(words); }
+    int unmap() { assert(acquired && !unmapped); unmapped=true; return fail; }
+    void release() { assert(unmapped && !released); released=true; }
+};
+struct IODeviceMemory {
+    unsigned base=0xe0000000,length=0x1000000,calls=0,fail=0;
+    IOMemoryMap pages[2];
+    unsigned getLength() { return length; }
+    unsigned getPhysicalAddress() { return base; }
+    IOMemoryMap *createMappingInTask(unsigned task,unsigned addr,unsigned mode,unsigned off,unsigned bytes) {
+        assert(task==kernel_task && !addr && calls<2 && off==calls*0x100000 && bytes==4096);
+        assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
+        auto &page=pages[calls++];
+        if (calls==fail) return nullptr;
+        page.physical=base+off;
+        page.acquired=true;
+        return &page;
+    }
+};
+class IOPCIDevice : public IOService {
+public:
+    IOService *client=nullptr;
+    IOMapper *parent=nullptr;
+    IODeviceMemory bar;
+    unsigned checks=0,loseAt=0,revision=0x030200a1,power=0,command=2;
+    bool isOpen(IOService *x) { return x==client; }
+    IOMapper *copyProperty(const char *name) {
+        assert(!strcmp(name,"iommu-parent"));
+        if (++checks==loseAt || !parent) return nullptr;
+        ++parent->refs;
+        return parent;
+    }
+    unsigned getBusNumber() { return 2; }
+    unsigned getDeviceNumber() { return 0; }
+    unsigned getFunctionNumber() { return 0; }
+    bool findPCICapability(unsigned cap,UInt8 *pos) {
+        assert(cap==1); *pos=0x60; return true;
+    }
+    unsigned configRead8(unsigned reg) { assert(reg==0x60); return 1; }
+    unsigned configRead16(unsigned reg) { assert(reg==4 || reg==0x64); return reg==4 ? command : power; }
+    unsigned configRead32(unsigned reg) {
+        switch (reg) {
+        case 0: return 0x1c2010de;
+        case 8: return revision;
+        case 16: return 0xe0000000;
+        case 44: return 0x00241414;
+        default: assert(false); return 0;
+        }
+    }
+    IODeviceMemory *getDeviceMemoryWithRegister(unsigned reg) { assert(reg==16); return &bar; }
+};

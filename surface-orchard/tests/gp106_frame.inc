@@ -92,7 +92,8 @@ static void frameBounds(fb::Sample a,fb::Sample b,fb::Grant grant,
 static Input frameBridge(fb::Arena &arena,Input input,Bytes scratch,Bytes copy,bool faults) {
     const bool upper=input.slots.instanceVram>=(1ULL<<32);
     const uint32_t word=upper ? 0x40000307 : 0x307;
-    const fb::Sample first{now.generation,1,0x136000a1,word},second{now.generation,2,0x136000a1,word};
+    const auto samples=sampleMemory(word,faults);
+    const auto &first=samples.first,&second=samples.second;
     const uint64_t begin=upper ? (1ULL<<32)-0x40000 : 0x41000;
     const fb::Grant grant{now.generation,7,{begin,128ULL<<20},4096,47,7,1};
     orchard::firmware::BankPlacement banks{};

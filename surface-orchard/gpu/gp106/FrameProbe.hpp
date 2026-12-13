@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "FrameArena.hpp"
+#include "Qualification.hpp"
+
+class IOPCIDevice;
+class IOService;
+class IOMapper;
+
+namespace orchard::pascal::frame {
+// Captured by an exclusive owner after PCI and device-mapper qualification.
+// The owner must hold power, mappings and the generation lock until return.
+struct Lease {
+    uint64_t generation, previous;
+    uint32_t base;
+    uint16_t command;
+};
+struct Reading { Sample first, second; };
+
+constexpr uint32_t sizeOffset=0x100ce0;
+constexpr uint32_t sizePage=sizeOffset&~4095u;
+struct View {
+    const volatile uint32_t *words;
+    uint64_t physical, length;
+    bool valid(uint64_t expected) const {
+        return words && !(reinterpret_cast<uintptr_t>(words)&4095u) &&
+               length==4096 && physical==expected;
+    }
+};
+
+class Probe final {
+    bool used=false;
+    static uint32_t load(const volatile uint32_t *p) {
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        const uint32_t v=*p;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        return v;
+    }
+public:
+    Probe()=default;
+    Probe(const Probe &)=delete;
+    Probe &operator=(const Probe &)=delete;
+
+    // No PCI writes, bus mastering, user offsets, power changes or retries.
+    // The adapter releases partial mappings too. Only commit after cleanup.
+    template<class Source> bool take(Source &s,Lease lease,Reading &out) {
+        if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.generation ||
+            lease.previous>~uint64_t(0)-2 || !lease.base || (lease.base&0xffffffu) ||
+            (lease.command!=2 && lease.command!=0x402)) return false;
+        auto current=[&]() {
+            const auto c=s.state(lease.generation,lease.base);
+            return c.card && !c.power && c.command==lease.command;
+        };
+        if (!current()) return false;
+        Reading r{};
+        auto read=[&]() {
+            const auto id=s.identity();
+            if (!id.valid(lease.base) || !current()) return false;
+            const auto first=load(id.words);
+            if (first!=0x136000a1 || !current()) return false;
+            const auto pfb=s.size();
+            if (!pfb.valid(lease.base+sizePage) || pfb.words==id.words || !current()) return false;
+            const auto size=pfb.words+(sizeOffset-sizePage)/4;
+            r.first={lease.generation,lease.previous+1,first,load(size)};
+            if (!current()) return false;
+            const auto second=load(id.words);
+            if (second!=first || !current()) return false;
+            r.second={lease.generation,lease.previous+2,second,load(size)};
+            if (!current() || load(id.words)!=first || !current()) return false;
+            Capacity checked{};
+            return capacity(r.first,r.second,checked);
+        };
+        const bool ok=read();
+        if (!s.release() || !ok || !current()) return false;
+        out=r;
+        return true;
+    }
+};
+
+// Borrowed, retained by the owner. No public user client, attachment or
+// request path. An epoch change invalidates the entire observation.
+struct Device {
+    IOPCIDevice &pci;
+    IOService &owner;
+    IOMapper &mapper;
+    MapperBinding binding;
+    const uint64_t &epoch;
+};
+bool measure(Probe &,Device,Lease,Reading &);
+}

@@ -634,6 +634,38 @@ workspace and USERD locations feed the queue tests. Run the `memory`
 build and the Nouveau context comparison above. That comparison checks
 the pinned context and FECS behavior, not a physical memory reservation.
 
+### Read-only capacity experiment
+
+The [probe](../gpu/gp106/FrameProbe.hpp) and [IOKit adapter](../gpu/gp106/FrameProbe.cpp)
+are unlinked objects only. No lab profile, helper, driver service or boot
+action calls them. A future caller must have independently qualified
+the GPU and device mapper, retained the provider chain and serialized
+the power generation, BAR and exclusive ownership. The adapter cannot
+open the device, enable decode, power it up or start DMA. It requires the
+device already in D0, memory decode on and every other command bit off
+except optional INTx disable. The existing qualification driver **restores**
+decode, so completing that trial does not give this adapter a usable lease.
+
+The only mappings requested are two distinct 4 KiB, uncached, read-only
+pages of the recorded 16 MiB BAR0. Check the map options and [physical
+addresses](https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/iokit/Kernel/IOMemoryDescriptor.cpp#L4760-L4764),
+the provider, mapper, PCI command and epoch. BOOT0 must match 0x136000a1
+before requesting the second page, between the two PFB reads at 0x100ce0
+and again afterward. Both mappings must be released, the samples must
+agree and a final state check must pass. A failure consumes the probe.
+These observations cannot replace an owner lock or make a PCI hot removal
+safe during a load. No framebuffer bytes are mapped.
+
+The `memory` build uses [simulated pages](../tests/gp106_probe.inc) for
+the FECS and queue tests. ASan and UBSan passed 65,536 PCI commands,
+162 mid-read state changes and 192 register changes. A [second test](../tests/gp106_probe.cpp)
+compiled the adapter against a substitute PCI provider with no write
+interface and rejected 33 cases, including failure of either unmap and
+loss of the mapper at each checkpoint. All 12 external OS references
+in the x86_64 object had definitions in the pinned 24G720 collection;
+this is not a kext link or load test. Neither a hardware size read nor
+GPU execution has occurred.
+
 ### GP106 work distribution
 
 The [routing serializer](../gpu/gp106/GrDistribution.cpp) now gates both

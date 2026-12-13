@@ -23,7 +23,7 @@ constexpr unsigned image = 0x31804;
 static unsigned rejected, passed;
 
 #ifdef ORCHARD_QUEUE_TEST
-#include "../gpu/gp106/FrameArena.hpp"
+#include "../gpu/gp106/FrameProbe.hpp"
 namespace fb=orchard::pascal::frame;
 void stagedQueue(Input, Input, channel::Image &, Overlay &, uint8_t *, size_t, bool);
 #endif
@@ -259,6 +259,7 @@ static void placements() {
 }
 
 #ifdef ORCHARD_QUEUE_TEST
+#include "gp106_probe.inc"
 #include "gp106_frame.inc"
 #endif
 

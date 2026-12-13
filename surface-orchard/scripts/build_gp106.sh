@@ -46,6 +46,13 @@ case ${1:-identity} in
       gr_sources=(gpu/gp106/{GrContext,GrDistribution,GrWorkspace,ChannelImage,ChannelTrace}.cpp)
       host_flags=(-std=c++17 -Wall -Wextra -Werror -O1 -Ibuild/pascal-launch
                   -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+      mkdir -p "$out/probe"/{IOKit/pci,mach}
+      for header in IOKit/{pci/IOPCIDevice,IOMapper,IOMemoryDescriptor}.h mach/task.h; do
+        ln -s "$PWD/tests/gp106_probe_fixture.hpp" "$out/probe/$header"
+      done
+      xcrun clang++ "${host_flags[@]}" -I"$out/probe" -Wl,-dead_strip tests/gp106_probe.cpp \
+        gpu/gp106/{FrameProbe,FrameArena}.cpp -o "$out/probe-test"
+      "$out/probe-test"
       xcrun clang++ "${host_flags[@]}" tests/gp106_context.cpp tests/gp106_workspace.cpp \
         "${gr_sources[@]}" -o "$out/gr-context-test"
       "$out/gr-context-test"
@@ -76,7 +83,10 @@ case ${1:-identity} in
         -c gpu/gp106/UserdPort.cpp -o "$out/UserdPort.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/FrameArena.cpp -o "$out/FrameArena.o"
-      file "$out/FecsExchange.o" "$out/QueueBacking.o" "$out/QueueControl.o" "$out/UserdPort.o" "$out/FrameArena.o"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
+        -c gpu/gp106/FrameProbe.cpp -o "$out/FrameProbe.o"
+      file "$out/FecsExchange.o" "$out/QueueBacking.o" "$out/QueueControl.o" "$out/UserdPort.o" "$out/FrameArena.o" "$out/FrameProbe.o"
     fi
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -I"$out/fixture" -Ibuild/pascal-launch \
       -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
