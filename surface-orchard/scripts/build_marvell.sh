@@ -63,9 +63,9 @@ if [[ ${1:-baseline} == native* ]]; then
     -Xclang -ast-dump=json -Xclang -ast-dump-filter=IO80211InfraProtocol \
     wcl/include/Airport/Apple80211.h | python3 "$root/tools/native_wifi_abi.py" \
     orchard/NativeABI.inc --plist Contents/info.plist
+  python3 "$root/tools/check_native_drain.py" "$source"
+  /usr/bin/patch -F 0 -p1 < "$root/trials/native-drain.patch"
   if [[ $1 == native-drain ]]; then
-    python3 "$root/tools/check_native_drain.py" "$source"
-    /usr/bin/patch -F 0 -p1 < "$root/trials/native-drain.patch"
     args+=('GCC_PREPROCESSOR_DEFINITIONS=$(inherited) ORCHARD_DRAIN_ONLY=1')
   fi
   for test in native_wifi native_station native_workers native_binding; do

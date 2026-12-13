@@ -191,7 +191,7 @@ def main(argv=None):
     describe(data,version,"awdl0" in links,active)
     if args.check_startup:
         from check_startup import audit
-        return audit(data, version, active)
+        return audit(data, version, active, dual=data["front_camera_trial"].get("scene_build")==DUAL_VIDEO)
     if args.check_video_boot:
         from check_restart import video_profile
         return video_profile(data, version, active, *args.check_video_boot)

@@ -18,7 +18,7 @@ HEADERS = Path("driver/AirportItlwm/include/Airport/macOS15")
 INPUTS = {
     MLAN / "mlan_txrx.c": "c9ced8299b149ce1aabbeef27bb7db55925f4dd5a8c03a04b961aac06db6ce55",
     MLAN / "mlan_cmdevt.c": "3026770d587bb748504add15841c3bd83c48a1094a87f408826f2f0a5bd85cb7",
-    WIFI / "MarvellW8897MlanHost.cpp": "8269690dc90eca2fe4e73a568488622e45698403253c3dd3aedeba29aff5bc37",
+    WIFI / "MarvellW8897MlanHost.cpp": "d37928ef55511b078ac475099b110af12379e86a0cc908ee8e8e331be60fa9b0",
 }
 PROTOCOL_INPUTS = {
     "mlan_sta_rx.c": "1f6ac2c183cf1ce57a22e17d0cf783559be795b2c5979a94982c1b10222d9536",

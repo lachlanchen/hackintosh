@@ -91,6 +91,24 @@ echo full
             self.assertFalse(normal.confirmed_stream(report|{"front_camera_trial":camera|change}))
 
 
+    def test_only_dual_with_fallback_radio_can_qualify(self):
+        camera = dict(front_scene=normal.SCENE_ATTACHED, scene_build=normal.DUAL_VIDEO,
+                      front_field="full", driver_status="stream stopped", rear_capture="stream stopped")
+        data = dict(front_camera_trial=camera, macos_build="24G720", legacy_camera_kext_loaded=False,
+                    ac_power=True, intel_accelerator_attached=True, marvell_build="normal-count-only",
+                    marvell_controller_attached=True, marvell_interface_published=True, marvell_bluetooth_usb=True,
+                    touch_agent_running=True, orchard_menu_running=True)
+        self.assertTrue(normal.confirmed_dual(data))
+        for key in data:
+            self.assertFalse(normal.confirmed_dual(data | {key: None}))
+        for key in camera:
+            self.assertFalse(normal.confirmed_dual(data | dict(front_camera_trial=camera | {key: None})))
+        for driver in ("native-attach-blocked","native-binding-trial","scan-list-trial"):
+            self.assertFalse(normal.confirmed_dual(data | dict(marvell_build=driver)))
+        for change in (dict(rear_capture="idle"),dict(driver_status="streaming"),dict(infrared_id="idle")):
+            self.assertFalse(normal.confirmed_dual(data | dict(front_camera_trial=camera | change)))
+
+
 class PromotionTests(unittest.TestCase):
     def setUp(self):
         self.stack=ExitStack()
@@ -108,6 +126,7 @@ class PromotionTests(unittest.TestCase):
         for folder,version in ((self.original/normal.PREFIX,"original"),
                                (self.folder/"build/front-warmup"/normal.BUNDLE,"settled"),
                                (self.folder/"build/front-verified-live"/normal.BUNDLE,"live"),
+                               (self.folder/"video"/normal.PREFIX,"dual"),
                                (self.root/normal.PREFIX,"settled")):
             (folder/normal.EXE).parent.mkdir(parents=True,exist_ok=True)
             (folder/normal.EXE).write_bytes(version.encode())
@@ -116,6 +135,8 @@ class PromotionTests(unittest.TestCase):
         for name in ("ORIGINAL","SETTLED","LIVE"):
             self.stack.enter_context(patch.object(normal,name,hashlib.sha256(name.lower().encode()).hexdigest()))
         self.stack.enter_context(patch.object(normal,"ROOT",self.folder))
+        self.stack.enter_context(patch.object(normal,"DUAL",type("Trial",(),{"profile":self.folder/"video"})))
+        self.stack.enter_context(patch.object(normal,"DUAL_SHA",hashlib.sha256(b"dual").hexdigest()))
         self.stack.enter_context(patch.object(normal,"SCENE",type("Profile",(),{"profile":self.original})))
         for name,value in (("disk",{"Content":"EFI","DiskUUID":"fixture","WritableVolume":True}),
                            ("mounted",None),("signature",None),("verify_field_setup",None),
@@ -128,6 +149,36 @@ class PromotionTests(unittest.TestCase):
 
     def perform(self,action):
         normal.run(action,self.esp,self.usb,self.folder/"installed")
+
+    def test_dual_promotion_and_strict_restore(self):
+        def promote():
+            normal.run("dual", self.esp, self.usb, self.folder/"installed", confirmed_devices=True)
+        with self.assertRaises(ValueError):
+            promote()
+        self.perform("stream")
+        before = normal.inventory(self.root)
+        with self.assertRaises(ValueError):
+            self.perform("dual")
+        with patch.object(normal, "verify_dual", side_effect=ValueError("not qualified")) as verify:
+            with self.assertRaisesRegex(ValueError, "not qualified"):
+                promote()
+            self.assertEqual(normal.inventory(self.root), before)
+            verify.side_effect = None
+            def signature(bundle):
+                if bundle == self.root/normal.PREFIX and self.exe.read_bytes() == b"dual":
+                    raise ValueError("bad dual signature")
+            normal.signature.side_effect = signature
+            with self.assertRaisesRegex(ValueError, "bad dual signature"):
+                promote()
+            self.assertEqual(normal.inventory(self.root), before)
+            normal.signature.side_effect = None
+            promote()
+            self.assertEqual(normal.inventory(self.root), before | {normal.KEY:normal.DUAL_SHA})
+            for action in ("install", "rollback", "stream", "restore-warmup"):
+                with self.assertRaises(ValueError):
+                    self.perform(action)
+            self.perform("restore-front")
+            self.assertEqual(normal.inventory(self.root), before)
 
     def test_install_restore_and_no_downgrade_by_accident(self):
         self.perform("stream")

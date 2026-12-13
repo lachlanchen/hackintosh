@@ -1,4 +1,4 @@
-"""Verify a pinned station driver or stage it privately. Never write boot media."""
+"""Check a station build, prepare privately or explicitly add a non-default USB profile."""
 import argparse
 from hashlib import sha256
 import os
@@ -13,7 +13,7 @@ from check_restart import verify_media
 from check_startup import radio_job
 from native_layout import Image, load_commands
 from orchard_postboot import BINDING_UUID
-from stage_daily import VIDEO_TREE, fingerprint
+from stage_daily import VIDEO_TREE, add_profile, fingerprint
 from stage_devices import BASE_PINS, WIFI_BIN, WIFI_INFO, settings, validate
 from stage_front_id import DUAL, Trial
 from trial_devices import ATTACH, PINS
@@ -22,9 +22,9 @@ from usb_gpu_visibility import inventory
 from verify_native_imports import verify
 from verify_recovery import digest
 
-STATION = Trial("station", DUAL.driver, "Color cameras and manual station binding")
+STATION = Trial("station", DUAL.driver, "Color cameras and manual station binding", "-5")
 STATION_FILES = {
-    WIFI_BIN: "e97b0b1900fb2345c4c0c470021ca7d3ab26432adb59923bd511f3c484d7375e",
+    WIFI_BIN: "eee75a034700d274305eed442e342f37fb80189d51280434f87793dea50d1244",
     WIFI_INFO: "460d7ca899e3254422852b3ff770bb1457949492a80b66eed9637f0f89d94765",
 }
 SOURCES = {path: path.split(".kext/")[1] for path in STATION_FILES}
@@ -48,26 +48,38 @@ def verify_build(bundle):
     ids = [str(UUID(bytes=image.data[p+8:p+24])).upper()
            for cmd, p in load_commands(image.data, 0) if cmd == 0x1b]
     if (ids != [BINDING_UUID] or b"/Users/" in image.data or
-            any(image.data.count(s+b"\0") != 1 for s in (b"binding-4", b"AttachStationV4"))):
+            any(image.data.count(s+b"\0") != 1 for s in (b"binding-5", b"AttachStationV5"))):
         raise ValueError("Unexpected native UUID, debug paths or activation revision")
     if verify(bundle) != 929:
         raise ValueError("Native imports changed")
     print("Station binary, plist, manual gate and 929 imports verified. No radio access.")
 
 
-def stage(bundle, kingston, installed):
-    # Keep earlier private snapshots intact, with no new boot menu entry.
-    folder = STATION.profile.with_name(STATION.profile.name + "-4")
+def stage(bundle, kingston, installed, *, publish=False, check=False):
+    folder = STATION.profile
     parent = folder.parent
     if (os.getuid() == 0 or parent.resolve(strict=True) != parent or parent.stat().st_uid != os.getuid() or
             parent.stat().st_mode & 0o077 or DUAL.profile.is_symlink() or folder.is_symlink()):
         raise ValueError("Need the original private staging tree as the desktop user")
+    if ((publish and check) or
+            subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip() != "24G720"):
+        raise ValueError("Select one operation on the recorded 24G720 build")
     if not radio_job() or ATTACH.is_symlink() or digest(ATTACH) != PINS[ATTACH]:
         raise ValueError("Unexpected normal radio job or manual helper")
     verify_build(bundle)
     verify_media(kingston, installed, DUAL)
     video = inventory(DUAL.profile)
     encoded, files = expected(video, (DUAL.profile/"config.plist").read_bytes())
+    if publish or check:
+        validate(folder, files)
+        if publish:
+            add_profile(kingston, installed, STATION, files, validate)
+            verify_media(kingston, installed, DUAL)
+        if (kingston/"station.cfg").read_bytes() != STATION.shortcut:
+            raise ValueError("Unexpected station shortcut")
+        validate(kingston/"SB2"/STATION.slug, files)
+        print("Verified optional station.cfg. No default change, radio activation or reboot.")
+        return
     if not folder.exists():
         with tempfile.TemporaryDirectory(dir=parent) as temp:
             new = Path(temp)/"station"
@@ -87,12 +99,16 @@ def stage(bundle, kingston, installed):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("wifi", type=Path)
-    p.add_argument("--prepare-private", nargs=2, type=Path, metavar=("KINGSTON", "INSTALLED_UBUNTU"))
+    actions = p.add_mutually_exclusive_group()
+    for option in ("prepare-private", "add-reviewed-usb", "check-usb"):
+        actions.add_argument("--"+option, nargs=2, type=Path, metavar=("KINGSTON", "INSTALLED_UBUNTU"))
     args = p.parse_args()
     try:
         source = args.wifi.absolute()
-        if args.prepare_private:
-            stage(source, *(v.resolve(strict=True) for v in args.prepare_private))
+        volumes = args.prepare_private or args.add_reviewed_usb or args.check_usb
+        if volumes:
+            stage(source, *(v.resolve(strict=True) for v in volumes),
+                  publish=bool(args.add_reviewed_usb), check=bool(args.check_usb))
         else:
             verify_build(source)
     except (ValueError, OSError, subprocess.SubprocessError, plistlib.InvalidFileException) as exc:

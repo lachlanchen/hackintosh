@@ -14,7 +14,9 @@ public:
     virtual bool readCursor(const Binding &, unsigned offset, uint32_t &word) const = 0;
     // Device-specific ordering and a posted-write drain are mandatory.
     // An ambiguous result is a failure, never permission to write twice.
-    virtual bool publish(const Binding &, unsigned offset, uint32_t before, uint32_t after) = 0;
+    // Recheck the window after any device preparation, before updating PUT.
+    virtual bool publish(const Binding &, unsigned offset, uint32_t before, uint32_t after,
+                         SubmissionWindow window) = 0;
     virtual bool stopAndInvalidate(const Binding &) = 0;
     virtual void quarantine(const Binding &) = 0;
     virtual bool independentlyReset(const Binding &) const = 0;
@@ -35,7 +37,7 @@ public:
     bool claimFreshBacking() override;
     bool bindVerifiedContext(uint64_t root) override;
     bool healthy(uint64_t root) const override;
-    bool submitOne(FifoEntry entry) override;
+    bool submitOne(FifoEntry entry, SubmissionWindow window) override;
     bool fetched() const override;
     bool quiesceAndUnbind() override;
     void quarantine() override;

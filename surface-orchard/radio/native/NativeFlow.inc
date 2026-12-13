@@ -9,9 +9,15 @@ IOReturn OrchardInfra::handle(Request cmd,void *p) {
     if (stopped || !card || card->isCommandProhibited(0)) return kIOReturnNotReady;
     switch (cmd) {
     case Request::ready: {
+        if (noticeFailed || phase==Phase::failed) return kIOReturnNotReady;
         if (published) return kIOReturnSuccess;
         published=true;
         availability(__atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)==1);
+        if (noticeFailed || stopped || !card || card->isCommandProhibited(0)) {
+            published=false;
+            phase=Phase::failed;
+            return kIOReturnNotReady;
+        }
         return kIOReturnSuccess;
     }
     case Request::bss:

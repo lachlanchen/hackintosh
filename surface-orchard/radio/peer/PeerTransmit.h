@@ -11,7 +11,7 @@ static inline int orchard_peer_ready(const mlan_adapter *a, const orchard_tx_pac
         return 1;
     const t_u8 *frame = tx->base + tx->offset;
     return tx->port == 1 && tx->offset == MLAN_MIN_DATA_HEADER_LEN &&
-           orchard_neighbor(a, &tx->peer) &&
+           tx->admitted_ns && orchard_home_current(a, &tx->peer, &tx->home, tx->admitted_ns, 0) &&
            orchard_peer_frame(frame, tx->length, tx->peer.local, tx->peer.remote) &&
            (frame[24] | (frame[25] << 8)) == tx->sequence;
 }

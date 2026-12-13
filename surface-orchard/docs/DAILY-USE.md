@@ -337,7 +337,7 @@ timing or gesture recognition. Do not hot-swap the active input driver.
 
 ### Dual video with network names
 
-**Status: private build, not installed or booted.** For this exact 24G720
+**Status: optional Kingston entry verified, not booted.** For this exact 24G720
 Surface, one optional profile combines both color cameras with the earlier
 scan-list radio. It keeps the five-second OpenCore timer, Intel display,
 GPU-off policy, startup jobs and recovery profiles. It does not include
@@ -357,17 +357,24 @@ are pinned. Independent readback found exactly one change relative to
 `video.cfg`: Marvell executable UUID `858EAD68-CA1F-37AD-880B-770E1636FDD7`.
 No profile, firmware, recovery manifest or hardware identity is distributed.
 
-Only after review with the operator present, saved work, AC and an
-independent network, `--add-reviewed-usb` on the same command can publish
+After private review, with AC and an independent network,
+`--add-reviewed-usb` on the same command can publish
 an additional `/SB2/daily` directory and `/daily.cfg`. Use `--check-usb`
 for readback. Neither action changes the boot order or restarts macOS.
-Do not select this profile before successful readback. No such USB
-publication was performed during preparation.
+On 2026-12-13 the two new entries passed readback, including the
+pre-existing SB2 inventory, shortcuts and 1,042-file recovery check.
+Do not boot a trial without saved work and an operator present.
 
 When qualified, the attended GRUB command is `configfile /daily.cfg`.
 The existing radio startup job intentionally skips this UUID. Verify the
 loaded scan-list driver, unstarted firmware and both idle cameras first.
-The initial radio test is **manual**; the full joint boot, traffic,
+The initial radio test is **manual**. Use `python3 tools/trial_devices.py status`
+as the desktop user. Only on this profile with AC and the independent
+en1 route, a local administrator can authorize one
+`python3 tools/trial_devices.py start-daily` request (the helper uses
+`sudo -n`). No retry on missing completion. Neither this command nor
+the native station commands can start the other radio.
+The full joint boot, traffic,
 Bluetooth power, AirPods audio and camera switching are not confirmed.
 Return via the separate `video.cfg` for color cameras and count-only radio
 or the regular internal boot for the previous normal setup. Never select

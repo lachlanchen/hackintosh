@@ -4,7 +4,7 @@
     IO80211WorkQueue *queue=nullptr;
     IOTimerEventSource *timer=nullptr;
     bool attached=false, stopped=true, up=false;
-    bool announcing=false, published=false;
+    bool announcing=false, published=false, noticeFailed=false;
     uint8_t mac[6]{};
     orchard::wifi::ChannelPlan plan{};
     bool offAfterLeave=false, powerTarget=false;

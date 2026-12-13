@@ -59,7 +59,10 @@ void OrchardInfra::notify(unsigned code,void *p,unsigned size) {
         announcing=true;
         const auto rc=card->postMessage(this,code,p,size,true);
         announcing=nested;
-        if (rc && card) card->setProperty("OrchardNoticeError",static_cast<uint32_t>(rc),32);
+        if (rc) {
+            noticeFailed=true;
+            if (card) card->setProperty("OrchardNoticeError",static_cast<uint32_t>(rc),32);
+        }
     }
 }
 

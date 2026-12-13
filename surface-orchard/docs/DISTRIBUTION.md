@@ -199,6 +199,38 @@ front-only standard field. Before promotion, verify an attended
 audio, then recheck the actual ESP and independent rollback media.
 Do not replace the boot configuration or use the retired radio trial.
 
+### Promote dual video
+
+The local maintenance tool has two additional actions on the recorded
+Surface. These are **not** part of installation or the rehearsal. The
+current internal installation has not been changed by these tests.
+
+1. With AC, the separate en1 connection and the verified recovery stick,
+   boot `configfile /video.cfg` at Kingston GRUB. Neither `devices.cfg`
+   nor the optional scan-list and native station trials qualify.
+2. On the same boot, preview the full front and rear in turn, stop both,
+   quit camera clients and check Bluetooth audio. Verify traffic over
+   Marvell with `python3 tools/surface_orchard.py --test-wifi-https` after
+   connecting. A working USB connection does not count.
+3. Check `./orchard startup` and `./orchard check-video-boot "$KINGSTON" "$INSTALLED_UBUNTU"`.
+   A maintainer must identify and mount the recorded internal ESP separately.
+   Run `python3 tools/normal_camera_warmup.py check "$ESP" "$KINGSTON" "$INSTALLED_UBUNTU"`
+   on the read-only mount first. Do not infer the ESP or volume names.
+4. Only after the physical checks, saved work, independent rescue and
+   remounting the verified ESP writable, the explicit operation is
+   `python3 tools/normal_camera_warmup.py dual "$ESP" "$KINGSTON" "$INSTALLED_UBUNTU" --verified-previews-wifi-audio`.
+   This confirmation is not inferred from IORegistry. The tool repeats
+   media, launch, version, signature and idle checks before swapping one
+   executable. It neither mounts a disk nor reboots.
+
+For an exact reversal use `restore-front` in place of `dual` without the
+confirmation option, with the original archives and verified media.
+If the new camera prevents startup, the independent `configfile /normal.cfg`
+rescue does not load the camera driver. The existing Linux undo recognizes
+the same configuration and can disable the camera. The fixture exercised
+signature failure after the swap, rollback, and rejection of unrelated
+radio and camera builds. Those tests did not write a live ESP.
+
 ## Maintainers
 
 Use the [authorized release workflow](CAMERA.md#installed-notarized-viewer-and-scene-trial-2026-12-03).

@@ -47,7 +47,7 @@ bool QueueControl::fetched() const {
     return state_==State::bound && owns() && !fault_ && published_ && fetched_==published_;
 }
 
-bool QueueControl::submitOne(FifoEntry entry) {
+bool QueueControl::submitOne(FifoEntry entry, SubmissionWindow window) {
     const unsigned index=published_ ? published_-1 : 0;
     FifoEntry expected{};
     if (state_!=State::bound || !owns() || fault_) return false;
@@ -63,7 +63,8 @@ bool QueueControl::submitOne(FifoEntry entry) {
     // per verified step. The port must also enforce device-side ordering.
     const uint32_t next=index+2;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (!port_.publish(id_,gpPut,published_,next)) {
+    if (window.duration > TrainingRun::stepUs || !window.open(monotonicUs()) ||
+        !port_.publish(id_,gpPut,published_,next,window)) {
         fault_=true;
         return false;
     }
@@ -73,7 +74,10 @@ bool QueueControl::submitOne(FifoEntry entry) {
 
 bool QueueControl::quiesceAndUnbind() {
     if (!owns()) return false;
-    if (state_==State::held) return true; // rejected before port_.bind()
+    if (state_==State::held) {
+        state_=State::stopped; // rejected before port_.bind(); never allow a later bind
+        return true;
+    }
     if (state_!=State::binding && state_!=State::bound) return false;
     if (!port_.stopAndInvalidate(id_)) {
         quarantine();

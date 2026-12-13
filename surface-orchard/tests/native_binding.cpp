@@ -22,7 +22,8 @@ enum Fault {
     queueMissing, queueChanged, internalThread, subtype, bsdFailure, gateFail, noIfnet, noController,
     noQueue, wrongGate, internalGate, stopped, otherController, stopAtGate, inUse, noName,
     badName, noMac, builtin, name, unit, prefix, mac, prepareFailed, partial, noBinding,
-    wrongBinding, stopAfterPrepare, shutdownAfterPrepare, replaced, alreadyFinalized, inGateDetach
+    wrongBinding, stopAfterPrepare, shutdownAfterPrepare, onlineFailure, stopDuringOnline,
+    lostMarker, replaced, alreadyFinalized, inGateDetach
 };
 static Fault fault;
 static unsigned objects, blocks, posting, shutdowns, started, bound, attached, ports, active;
@@ -48,6 +49,13 @@ struct OSObject {
 #define OSDynamicCast(T,o) dynamic_cast<T *>(o)
 #define OSSafeReleaseNULL(v) do { if (v) { (v)->release(); (v)=nullptr; } } while (0)
 struct IOService : OSObject {
+    bool ready=false;
+    bool setProperty(const char *key, bool value) {
+        assert(!strcmp(key,"OrchardStationReady") && value && !ready && posting==1);
+        ready=fault!=lostMarker;
+        return ready;
+    }
+    void removeProperty(const char *key) { assert(!strcmp(key,"OrchardStationReady")); ready=false; }
     virtual IOService *getProvider() const { return nullptr; }
     template<typename... T> bool setProperty(T...) { return fault!=unsigned(builtin)+properties++; }
 };
@@ -186,7 +194,12 @@ struct OrchardInfra final : IOService {
         ++finalized; ifnet=nullptr;
     }
     void registerService() { assert(ifnet==&original && !stopped); ++published; }
-    void online() { assert(published==1 && active); ++posting; }
+    IOReturn online() {
+        assert(published==1 && active);
+        ++posting;
+        if (fault==stopDuringOnline) halting=true;
+        return fault==onlineFailure ? -9 : 0;
+    }
     ~OrchardInfra() override {
         assert(stopped && !attached && !bound && !started && ifnet!=&original);
         if (net.fRegistrationInfo) IOFree(net.fRegistrationInfo,sizeof(Net));
@@ -204,6 +217,7 @@ struct OrchardPort final : IOEthernetInterface {
     void free() override;
 };
 
+constexpr bool kOSBooleanTrue=true;
 #include "NativeBinding.inc"
 
 static void scenario(Fault f) {
@@ -223,7 +237,7 @@ static void scenario(Fault f) {
     assert(p->getProvider()==&c && p->getController()==&c);
     const auto result=p->attachToDataLinkLayer(0,nullptr);
     if (f==ok || f>=replaced) {
-        assert(!result && posting==1 && active && p->getProvider()==c.wifi && p->getController()==&c);
+        assert(!result && posting==1 && active && p->ready && p->getProvider()==c.wifi && p->getController()==&c);
         assert(p->attachToDataLinkLayer(0,nullptr)!=0);
         if (f==replaced) c.wifi->ifnet=&other;
         if (f==alreadyFinalized) c.wifi->ifnet=nullptr;
@@ -231,11 +245,14 @@ static void scenario(Fault f) {
         c.wifi->shutdown();
         p->detachFromDataLinkLayer(0,nullptr);
         assert(finalized==(f==ok || f==inGateDetach));
+    } else if (f>=onlineFailure && f<=lostMarker) {
+        assert(result && published==1 && posting==1 && finalized==1 && !p->bound);
+        if (f==onlineFailure) assert(result==-9);
     } else {
         assert(result && !published && !posting);
         assert(finalized==(f==partial || f==stopAfterPrepare || f==shutdownAfterPrepare));
     }
-    assert(!active && p->getProvider()==&c);
+    assert(!active && !p->ready && p->getProvider()==&c);
     c.IONetworkController::detachInterface(out,false);
     c.detachWifi();
     assert(!c.wifi && c.radioState==-1 && shutdowns && objects==3);

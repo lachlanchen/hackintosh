@@ -25,10 +25,11 @@ class Trial:
     slug: str
     driver: str
     comment: str
+    revision: str = ""
 
     @property
     def profile(self):
-        return ROOT / "private" / ("camera-" + self.slug)
+        return ROOT / "private" / ("camera-" + self.slug + self.revision)
 
     @property
     def shortcut(self):

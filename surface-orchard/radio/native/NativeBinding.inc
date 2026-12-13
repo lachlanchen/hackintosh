@@ -120,15 +120,24 @@ IOReturn OrchardPort::attachToDataLinkLayer(IOOptionBits opts,void *parameter) {
         __atomic_store_n(&self->bound,true,__ATOMIC_RELEASE);
         return kIOReturnSuccess;
     },this,nullptr,nullptr,nullptr,nullptr);
-    if (rc) IOEthernetInterface::detachFromDataLinkLayer(opts,parameter);
-    else {
-        wifi->registerService();
-        wifi->online();
+    if (rc) {
+        IOEthernetInterface::detachFromDataLinkLayer(opts,parameter);
+        return rc;
     }
-    return rc;
+    wifi->registerService();
+    rc=wifi->online();
+    // registerService() does not mean that the Wi-Fi queue accepted the
+    // availability events or still owns the BSD port.
+    if (rc || owner->isCommandProhibited(0) || !__atomic_load_n(&bound,__ATOMIC_ACQUIRE) ||
+        !setProperty("OrchardStationReady",kOSBooleanTrue)) {
+        if (__atomic_load_n(&bound,__ATOMIC_ACQUIRE)) detachFromDataLinkLayer(opts,parameter);
+        return rc ? rc : kIOReturnNotReady;
+    }
+    return kIOReturnSuccess;
 }
 
 void OrchardPort::detachFromDataLinkLayer(IOOptionBits opts,void *parameter) {
+    removeProperty("OrchardStationReady");
     if (__atomic_load_n(&bound,__ATOMIC_ACQUIRE) && wifi && wifi->queue) {
         auto finish=[](OSObject *object,void *,void *,void *,void *) -> IOReturn {
             auto self=static_cast<OrchardPort *>(object);

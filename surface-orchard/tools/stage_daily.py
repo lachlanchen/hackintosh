@@ -69,21 +69,27 @@ def prepare(video, names, target, files):
     validate(target, files)
 
 
-def add_reviewed(usb, installed, files):
+def add_profile(usb, installed, trial, files, verify):
     # Opt-in, additive only. Never replace a boot entry or set a default.
     part, protected, _, _ = verify_inputs(usb, installed)
-    kit, shortcut = usb/"SB2", usb/"daily.cfg"
-    if shortcut.exists() or (kit/"daily").exists():
-        raise FileExistsError("Daily entry exists. Use --check-usb instead.")
-    validate(DAILY.profile, files)
+    kit, shortcut = usb/"SB2", usb/(trial.slug+".cfg")
+    if (trial.slug, trial.revision) not in (("daily",""), ("station","-5")):
+        raise ValueError("Unexpected trial target")
+    if any(p.exists() or p.is_symlink() for p in (shortcut, kit/trial.slug)):
+        raise FileExistsError("Entry exists. Use --check-usb instead.")
+    verify(trial.profile, files)
     before = inventory(kit)
     shortcuts = {p: digest(p) for p in usb.glob("*.cfg")}
     if report().get("ac_power") is not True or not route_present():
         raise ValueError("Need AC power and the independent en1 connection")
-    publish_verified(usb, part, protected, DAILY, files)
-    if (inventory(kit) != before | {"daily/"+k: v for k, v in files.items()} or
-            {p: digest(p) for p in usb.glob("*.cfg")} != shortcuts | {shortcut: digest(shortcut)}):
+    publish_verified(usb, part, protected, trial, files)
+    if (inventory(kit) != before | {trial.slug+"/"+k: v for k, v in files.items()} or
+            {p: digest(p) for p in usb.glob("*.cfg")} != shortcuts | {shortcut: sha256(trial.shortcut).hexdigest()}):
         raise ValueError("Unexpected recovery inventory change. Do not boot the entry.")
+
+
+def add_reviewed(usb, installed, files):
+    add_profile(usb, installed, DAILY, files, validate)
 
 
 def run(usb, installed, *, publish=False, check=False):

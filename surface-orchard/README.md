@@ -38,11 +38,20 @@ and stages the [menu update](docs/DISTRIBUTION.md#orchard-menu) for next login.
 Read-only checks: `./orchard startup` (normal profile), [`./orchard pressure --seconds 15`](docs/references/STALLS.md#system-file-pressure),
 [`./orchard battery`](docs/BATTERY.md#check-the-current-boot), [`./orchard typing`](docs/DAILY-USE.md#type-cover-typing-guard), `./orchard audio`, `./orchard gpu`
 and `./orchard airdrop`. See [checking the independent video fallback](docs/DISTRIBUTION.md#boot-checks).
-The [combined camera and Wi-Fi names profile](docs/DAILY-USE.md#dual-video-with-network-names)
-is a private, offline candidate only.
+
+**Which Surface Book 2 boot?** On the recorded Kingston only, press `c` at
+GRUB and enter **`configfile /video.cfg`** for the next attended test:
+both color cameras with the previous normal Marvell and Bluetooth startup.
+The five-second OpenCore timer starts after GRUB, not before it.
+Two extra entries passed file verification but have not been booted:
+[`daily.cfg`](docs/DAILY-USE.md#dual-video-with-network-names) adds the
+manual scan-list radio, [`station.cfg`](docs/NATIVE-WIFI.md#station-binding-candidate)
+isolates experimental native Wi-Fi. Neither enables AirDrop or CUDA.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 On the original private checkout, [`./orchard review-normal-video`](docs/DISTRIBUTION.md#normal-video-rehearsal)
 tests a full-width front and rear camera upgrade and rollback **on copies only**.
+The [normal upgrade](docs/DISTRIBUTION.md#promote-dual-video) requires live
+verification first. No machine-specific EFI or firmware is in the package.
 See [what works without a restart](docs/DAILY-USE.md#what-works-without-a-restart)
 for the current camera, Wi-Fi, phone sharing, graphics and IR boundaries.
 

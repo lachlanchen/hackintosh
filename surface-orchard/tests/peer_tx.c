@@ -19,6 +19,15 @@ static unsigned handed, completed[2], succeeded[2];
 static t_u16 serial;
 static t_u8 expected[1514];
 static unsigned wireChecks, groupChecks;
+static const orchard_home_slot home={.start_ns=1000,.end_ns=12000,.worst_ns=500,
+                                     .bssid={2,0,0,0,0,9},.channel=44};
+static t_u64 now=2000;
+static mlan_status boot_time(t_void *host, t_u64 *time)
+{
+    assert(host==ports);
+    *time=now;
+    return MLAN_STATUS_SUCCESS;
+}
 
 static void verify_wire(const t_u8 *head, unsigned length)
 {
@@ -145,12 +154,12 @@ static pmlan_buffer prepare(unsigned port, unsigned length)
         __builtin_memcpy(expected+12,envelope,sizeof(envelope));
         __builtin_memcpy(expected+30,eth+14,bytes-14);
         const unsigned limit=MLAN_MIN_DATA_HEADER_LEN+bytes+16;
-        assert(!orchard_peer_encode(tx,&a,storage[port],limit-1,&link,serial,eth,bytes));
-        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,serial,eth,53));
-        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,serial,eth,1499));
-        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,serial,storage[port]+16,bytes));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit-1,&link,&home,serial,eth,bytes));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,&home,serial,eth,53));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,&home,serial,eth,1499));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,&home,serial,storage[port]+16,bytes));
         assert(!tx->owner);
-        assert(orchard_peer_encode(tx,&a,storage[port],limit,&link,serial++,eth,bytes));
+        assert(orchard_peer_encode(tx,&a,storage[port],limit,&link,&home,serial++,eth,bytes));
         assert(tx->length==bytes+16 && !__builtin_memcmp(tx->base+tx->offset+30,eth+14,bytes-14));
         return &tx->packet;
     }
@@ -263,6 +272,22 @@ static void before_queue(unsigned i)
         DENY(frames[i].peer.epoch[1],0);
         DENY(frames[i].peer.remote[0],1);
         DENY(frames[i].peer.channel,0);
+        DENY(frames[i].peer.channel,149);
+        DENY(ports[0].port_open,0);
+        DENY(ports[0].media_connected,0);
+        DENY(ports[0].tx_pause,1);
+        DENY(ports[1].tx_pause,1);
+        DENY(a.callbacks.moal_get_boot_ktime,NULL);
+        DENY(a.scan_processing,1);
+        DENY(a.remain_on_channel,1);
+        DENY(a.radio_on,0);
+        DENY(a.hs_activated,1);
+        DENY(a.tx_lock_flag,1);
+        DENY(frames[i].home.end_ns,~(t_u64)0);
+        DENY(frames[i].home.worst_ns,0);
+        DENY(frames[i].home.worst_ns,~(t_u64)0);
+        DENY(now,1999);
+        DENY(now,11501);
         DENY(ports[0].curr_addr[0],1);
         DENY(ports[0].curr_addr[5],2);
         ports[0].curr_addr[0]=0;
@@ -490,6 +515,29 @@ static void exercise_ring(void)
     }
 }
 
+static void home_changes(void)
+{
+    for (unsigned reason=0;reason<4;++reason) {
+        assert(mlan_send_packet(&a,prepare(0,80))==MLAN_STATUS_PENDING);
+        assert(mlan_send_packet(&a,prepare(1,80))==MLAN_STATUS_PENDING);
+        unsigned before=handed, count=completed[1], passed=succeeded[1];
+        switch (reason) {
+        case 0: now=home.end_ns; break;
+        case 1: ports[0].curr_bss_params.bss_descriptor.channel=149; break;
+        case 2: ports[0].curr_bss_params.bss_descriptor.mac_address[5]++; break;
+        case 3: a.scan_processing=1; break;
+        }
+        assert(dispatch(1)==MLAN_STATUS_FAILURE && completed[1]==count+1);
+        assert(handed==before && succeeded[1]==passed);
+        now=2000;
+        ports[0].curr_bss_params.bss_descriptor.channel=home.channel;
+        __builtin_memcpy(ports[0].curr_bss_params.bss_descriptor.mac_address,home.bssid,6);
+        a.scan_processing=0;
+        assert(dispatch(0)==MLAN_STATUS_PENDING);
+        finish(0,MLAN_STATUS_SUCCESS);
+    }
+}
+
 int main(void)
 {
     a.priv_num=2;
@@ -498,6 +546,14 @@ int main(void)
     a.callbacks.moal_memcpy=copy;
     a.callbacks.moal_unaligned_access.moal_read_u16=read16;
     a.callbacks.moal_send_packet_complete=complete;
+    a.callbacks.moal_get_boot_ktime=boot_time;
+    a.hw_status=WlanHardwareStatusReady;
+    a.ps_state=PS_STATE_AWAKE;
+    a.radio_on=MTRUE;
+    ports[0].media_connected=ports[0].port_open=MTRUE;
+    ports[0].bss_mode=MLAN_BSS_MODE_INFRA;
+    ports[0].curr_bss_params.bss_descriptor.channel=home.channel;
+    __builtin_memcpy(ports[0].curr_bss_params.bss_descriptor.mac_address,home.bssid,6);
     a.ops.host_to_card=handoff;
     for (unsigned i=0;i<2;++i) {
         mlan_private *p=a.priv[i]=&ports[i];
@@ -526,6 +582,8 @@ int main(void)
     puts("Passed: 2048 same-pointer interface resets, peer invalidation and station queue continuity.");
     station_priority();
     puts("Passed: six station priority-queue outcomes with an independent peer packet.");
+    home_changes();
+    puts("Passed: expired home slot, channel change, roam and scan drop queued peer data only.");
     exercise_ring();
     puts("Passed: 4096 simulated PCIe transfers, 128 wraps, partial and coalesced completions.");
     assert(wireChecks>=3549 && groupChecks>=1700);

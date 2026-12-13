@@ -28,17 +28,26 @@ void TrainingRun::cancel() {
     if (state_ != State::finished) finish(Result::cancelled);
 }
 
-bool TrainingRun::check() {
+bool TrainingRun::withinBudget() {
     const uint64_t now = channel_.monotonicUs();
     if (now < last_) finish(Result::clockFault);
     else if (now - began_ >= totalUs ||
              (state_ == State::waiting && now - sent_ >= stepUs)) finish(Result::timeout);
-    else if (memory_.rootIOVA() != root_ || !channel_.healthy(root_)) finish(Result::channelFault);
     else {
         last_ = now;
         return true;
     }
     return false;
+}
+
+bool TrainingRun::check() {
+    if (!withinBudget()) return false;
+    if (memory_.rootIOVA() != root_ || !channel_.healthy(root_)) {
+        finish(Result::channelFault);
+        return false;
+    }
+    // Reading the channel cursors can consume the remaining step budget.
+    return withinBudget();
 }
 
 void TrainingRun::advance() {
@@ -71,7 +80,11 @@ void TrainingRun::advance() {
         polls_ = 0;
         sent_ = last_;
         state_ = State::waiting;
-        if (!channel_.submitOne(entry)) return finish(Result::submission);
+        const auto remaining = totalUs - (sent_ - began_);
+        if (!channel_.submitOne(entry, {sent_, remaining < stepUs ? remaining : stepUs})) {
+            if (withinBudget()) finish(Result::submission);
+            return;
+        }
         check();
         return;
     }

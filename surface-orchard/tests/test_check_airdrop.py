@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import check_airdrop as check
+import trial_devices as trial
 
 
 class AirDropTests(unittest.TestCase):
@@ -20,12 +21,27 @@ class AirDropTests(unittest.TestCase):
             self.assertIsNone(check.interface([controller|{"IORegistryEntryChildren":children}]))
 
     def test_native_port_needs_the_matching_station(self):
-        port = {"IOObjectClass":"OrchardPort", "BSD Name":"en6"}
-        station = {"IOObjectClass":"OrchardInfra"}
+        port = {"IOObjectClass":"OrchardPort", "BSD Name":"en6", "OrchardStationReady":True,
+                "IOInterfaceType":6}
+        station = {"IOObjectClass":"OrchardInfra", "IOInterfaceName":"en6"}
         ctrl = dict(IOObjectClass="MarvellW8897Controller",IOPCIPrimaryMatch="0x2b3811ab",
                     CFBundleIdentifier="brainworks.driver.MarvellW8897",OrchardNativePort=True,
                     OrchardNativeController=True,IORegistryEntryChildren=[port,station])
         self.assertEqual(check.interface([ctrl]),"en6")
+        self.assertTrue(trial.completed("attach",[ctrl]))
+        self.assertFalse(trial.completed("start",[ctrl]))
+        ctrl["MarvellFirmwareBands"]=3
+        self.assertTrue(trial.completed("start",[ctrl]))
+        for nodes in ([ctrl,ctrl],[ctrl|dict(OrchardStationStopped=True)],[ctrl|dict(OrchardNoticeError=1)]):
+            self.assertIsNone(check.interface(nodes))
+            with self.assertRaises(ValueError):
+                trial.completed("start",nodes)
+        for children in ([port,station|dict(IOInterfaceName="en1")],
+                         [port|dict(OrchardStationReady=1),station],
+                         [port|dict(IOObjectClass="IOEthernetInterface"),station]):
+            nodes = [ctrl|dict(IORegistryEntryChildren=children)]
+            self.assertIsNone(check.interface(nodes))
+            self.assertFalse(trial.completed("start",nodes))
         for bad in (dict(OrchardNativePort=1),dict(OrchardNativeController=False),
                     dict(IORegistryEntryChildren=[port]),dict(IORegistryEntryChildren=[port,station,station])):
             self.assertIsNone(check.interface([ctrl|bad]))

@@ -24,9 +24,13 @@ def interface(nodes):
     ports = [n.get("BSD Name") for n in children if isinstance(n,dict)
              and n.get("IOObjectClass") in classes
              and not (n.get("IOObjectClass") in PEER_CLASSES and n.get("BSD Name") == "awdl0")]
-    if any(isinstance(n,dict) and n.get("IOObjectClass") == "OrchardPort" for n in children):
+    native = [n for n in children if isinstance(n,dict) and n.get("IOObjectClass") == "OrchardPort"]
+    stations = [n for n in children if isinstance(n,dict) and n.get("IOObjectClass") == "OrchardInfra"]
+    if native or stations or "OrchardNativeController" in node or "OrchardNativePort" in node:
         if (node.get("OrchardNativeController") is not True or node.get("OrchardNativePort") is not True or
-                len([n for n in children if isinstance(n,dict) and n.get("IOObjectClass") == "OrchardInfra"]) != 1):
+                "OrchardNoticeError" in node or "OrchardStationStopped" in node or
+                len(native) != 1 or len(stations) != 1 or native[0].get("OrchardStationReady") is not True or
+                stations[0].get("IOInterfaceName") != native[0].get("BSD Name")):
             return None
     if len(ports)==1 and isinstance(ports[0],str) and re.fullmatch(r"en[0-9]+",ports[0]):
         return ports[0]

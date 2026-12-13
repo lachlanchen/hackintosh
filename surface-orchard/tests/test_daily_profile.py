@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import stage_daily as daily
+import stage_station as station
 
 
 class DailyTests(unittest.TestCase):
@@ -78,6 +79,40 @@ class DailyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 daily.run(self.usb, self.installed, publish=True)
             publish.assert_not_called()
+
+    def test_station_is_additive_and_versioned(self):
+        trial = station.STATION
+        self.assertEqual(trial.profile.name, "camera-station-5")
+        self.assertEqual(trial.shortcut, b"if chainloader /SB2/station/OpenCore.efi; then\n  boot\nfi\n")
+        old = self.usb/"normal.cfg"
+        old.write_bytes(b"unchanged")
+        entry = self.usb/"station.cfg"
+        def publish(usb, part, protected, target, files):
+            self.assertIs(target, trial)
+            entry.write_bytes(target.shortcut)
+        with patch.object(daily, "verify_inputs", return_value=({}, {}, None, None)), \
+             patch.object(daily, "report", return_value={"ac_power": True}), \
+             patch.object(daily, "route_present", return_value=True), \
+             patch.object(daily, "publish_verified", side_effect=publish) as write, \
+             patch.object(station, "validate") as validate:
+            def add(target):
+                daily.add_profile(self.usb, self.installed, target, {}, validate)
+            with self.assertRaises(ValueError):
+                add(station.DUAL)
+            validate.side_effect = ValueError("unrecognized")
+            with self.assertRaises(ValueError):
+                add(trial)
+            validate.side_effect = None
+            entry.symlink_to(self.root/"missing")
+            with self.assertRaises(FileExistsError):
+                add(trial)
+            entry.unlink()
+            write.assert_not_called()
+            add(trial)
+            self.assertEqual(old.read_bytes(), b"unchanged")
+            with self.assertRaises(FileExistsError):
+                add(trial)
+            write.assert_called_once()
 
     def test_explicit_add_is_bounded(self):
         with patch.object(daily, "validate"), patch.object(daily, "route_present", return_value=True) as route, \

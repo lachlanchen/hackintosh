@@ -935,6 +935,19 @@ and rejected 106 failures. The 24G720 mapper rebuilt byte-identically and
 links neither the controller nor the simulated device. Nothing was loaded,
 and these tests do not demonstrate an NVIDIA command or CUDA execution.
 
+### Compute-only submission deadlines
+
+The runner rechecks elapsed time after cursor reads, then passes the
+smaller of the step and total remaining budgets down to the queue.
+The host port checks again immediately before publishing PUT. Comparing
+elapsed intervals avoids wrapping an absolute deadline. A claim stopped
+before binding can no longer bind later. The simulation delayed each
+of three cursor checks and the final publication, with one microsecond
+left overall. None advanced PUT. The revised host suite passed 32 runs
+of 24 steps and rejected 111 faults. No hardware queue implementation
+or GPU display routing is included. On the devices boot the GTX was
+absent from PCI and the mapper service count was zero; no CUDA command ran.
+
 ### Training memory release
 
 The queue's exclusive claim now lives on the training memory itself. A

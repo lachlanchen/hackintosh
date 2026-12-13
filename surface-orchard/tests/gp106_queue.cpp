@@ -34,7 +34,9 @@ struct Port final : channel::QueuePort {
     mutable bool sawGet=false;
     unsigned sent=0,stops=0,holds=0;
     bool bound=false,badBind=false,badStop=false,badPublish=false,badRead=false,reset=false;
-    uint64_t time=0;
+    mutable uint64_t time=0;
+    mutable unsigned stallAtRead=0;
+    uint64_t publishDelay=0;
     explicit Port(const gr::Input &input) : in(input) {}
     uint64_t monotonicUs() const override { return time; }
     void check(const channel::Binding &b) const {
@@ -54,16 +56,20 @@ struct Port final : channel::QueuePort {
     bool readCursor(const channel::Binding &b,unsigned offset,uint32_t &word) const override {
         check(b);
         assert(bound && (offset==0x88 || offset==0x8c));
+        if (stallAtRead && !--stallAtRead) time+=TrainingRun::stepUs;
         word=OSReadLittleInt32(userd,offset);
         if (torn && sawGet && offset==0x8c) ++word;
         sawGet=offset==0x88;
         return !badRead;
     }
-    bool publish(const channel::Binding &b,unsigned offset,uint32_t before,uint32_t after) override {
+    bool publish(const channel::Binding &b,unsigned offset,uint32_t before,uint32_t after,
+                 SubmissionWindow window) override {
         check(b);
         assert(bound && offset==0x8c && get()==before && put()==before && sent<steps);
         assert(before==(sent ? sent+1 : 0) && after==sent+2);
         assert(!OSReadLittleInt32(bus.deviceBytes(),completion+rowStride*sent));
+        time+=publishDelay;
+        if (!window.open(time)) return false;
         put32(userd+offset,after);
         ++sent;
         return !badPublish;
@@ -239,7 +245,7 @@ struct Scene {
                 assert(run.state()==TrainingState::ready);
                 if (f==Entry) {
                     FifoEntry wrong{};
-                    assert(fifoEntry(vm::arena,1,wrong) && !owner.submitOne(wrong));
+                    assert(fifoEntry(vm::arena,1,wrong) && !owner.submitOne(wrong,{port.time,100}));
                     expected=Result::channelFault;
                 } else expected=Result::submission;
                 run.advance();
@@ -274,7 +280,7 @@ struct Scene {
                     case Duplicate: {
                         port.fetch();
                         FifoEntry second{};
-                        assert(fifoEntry(vm::arena,1,second) && !owner.submitOne(second));
+                        assert(fifoEntry(vm::arena,1,second) && !owner.submitOne(second,{port.time,100}));
                         break;
                     }
                     case Abandon: break;
@@ -314,6 +320,37 @@ struct Scene {
     }
 
     void testFailures() {
+        // At the overall deadline the time left can be shorter than a step.
+        // Delay each of the three GET observations and the last PUT guard.
+        for (unsigned stall : {1u,4u,7u,0u}) {
+            QueueBacking queue;
+            const auto in=stage(queue);
+            Port port(in);
+            channel::QueueControl owner(queue,port);
+            TrainingRun run(owner);
+            run.advance();
+            assert(run.state()==TrainingState::ready);
+            port.time=TrainingRun::totalUs-1;
+            port.stallAtRead=stall;
+            if (!stall) port.publishDelay=1;
+            run.advance();
+            assert(run.result()==TrainingRun::Result::timeout && !port.sent && !port.put());
+            assert(port.stops==1 && run.release()==TrainingRun::Release::released);
+            ++faults;
+            clean();
+        }
+        {
+            QueueBacking queue;
+            const auto in=stage(queue);
+            Port port(in);
+            channel::QueueControl owner(queue,port);
+            assert(owner.claimFreshBacking());
+            assert(owner.backing().checkInitialImage()==kIOReturnSuccess);
+            assert(owner.quiesceAndUnbind() && !owner.bindVerifiedContext(owner.backing().rootIOVA()));
+            assert(!port.bound && owner.releaseBacking()==kIOReturnSuccess);
+            ++faults;
+            clean();
+        }
         for (unsigned i=0;i<FaultCount;++i) testControl(static_cast<Fault>(i));
         {
             QueueBacking queue;

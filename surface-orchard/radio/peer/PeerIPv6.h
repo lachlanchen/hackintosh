@@ -107,21 +107,53 @@ static inline int orchard_peer_receive(const mlan_adapter *a, const mlan_buffer 
     return 1;
 }
 
-/* Build a peer MSDU in separate MOAL storage, never in a station packet.
- * The serialized owner supplies the sequence and verified neighbor. */
+/* Only the no-retune path is eligible. Recheck the association, current
+ * channel and remaining budget at every ownership boundary. The clock is
+ * continuous across sleep; a waking machine cannot reuse yesterday's slot. */
+static inline int orchard_home_current(const mlan_adapter *a, const orchard_peer_binding *link,
+                                       const orchard_home_slot *slot, t_u64 previous, t_u64 *observed)
+{
+    static const t_u8 zero[6] = {0};
+    if (!slot || !orchard_neighbor(a, link) || slot->channel != link->channel ||
+        slot->end_ns <= slot->start_ns || slot->end_ns - slot->start_ns > 16384000 ||
+        !slot->worst_ns || (slot->bssid[0] & 1) || !__builtin_memcmp(slot->bssid, zero, 6) ||
+        !__builtin_memcmp(slot->bssid, link->local, 6) || !__builtin_memcmp(slot->bssid, link->remote, 6) ||
+        a->hw_status != WlanHardwareStatusReady || a->ps_state != PS_STATE_AWAKE ||
+        a->radio_on != MTRUE || a->hs_activated || a->scan_processing || a->remain_on_channel ||
+        a->tx_lock_flag || a->priv[1]->tx_pause || !a->callbacks.moal_get_boot_ktime)
+        return 0;
+    const mlan_private *sta = a->priv[0];
+    if (sta->media_connected != MTRUE || sta->bss_mode != MLAN_BSS_MODE_INFRA ||
+        sta->port_open != MTRUE || sta->tx_pause || !__builtin_memcmp(slot->bssid, sta->curr_addr, 6) ||
+        sta->curr_bss_params.bss_descriptor.channel != slot->channel ||
+        __builtin_memcmp(sta->curr_bss_params.bss_descriptor.mac_address, slot->bssid, 6))
+        return 0;
+    t_u64 now = 0;
+    if (a->callbacks.moal_get_boot_ktime(a->pmoal_handle, &now) != MLAN_STATUS_SUCCESS ||
+        !now || now < previous || now < slot->start_ns || now >= slot->end_ns ||
+        slot->worst_ns > slot->end_ns - now)
+        return 0;
+    if (observed) *observed = now;
+    return 1;
+}
+
+/* The serialized owner supplies the sequence, verified neighbor and slot. */
 static inline int orchard_peer_encode(orchard_tx_packet *tx, const mlan_adapter *a,
                                        t_u8 *base, unsigned capacity, const orchard_peer_binding *link,
-                                       t_u16 sequence, const t_u8 *eth, unsigned bytes)
+                                       const orchard_home_slot *slot, t_u16 sequence, const t_u8 *eth, unsigned bytes)
 {
     const t_ptr dst = (t_ptr)base, src = (t_ptr)eth;
+    t_u64 admitted;
     if (!eth || !base || bytes < 54 || bytes > 1498 ||
         (src >= dst ? src - dst < capacity : dst - src < bytes) ||
         eth[12] != 0x86 || eth[13] != 0xdd ||
-        !orchard_neighbor(a, link) ||
+        !orchard_home_current(a, link, slot, 0, &admitted) ||
         !orchard_peer_datagram(eth, eth + 14, bytes - 14, link->local, link->remote) ||
         !orchard_tx_init(tx, a->pmoal_handle, 1, base, capacity, bytes + 16))
         return 0;
     tx->peer = *link;
+    tx->home = *slot;
+    tx->admitted_ns = admitted;
     tx->sequence = sequence;
     t_u8 *frame = base + tx->offset;
     __builtin_memcpy(frame, eth, 12);

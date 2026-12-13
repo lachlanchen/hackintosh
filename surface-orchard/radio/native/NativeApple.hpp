@@ -25,7 +25,7 @@ class OrchardInfra final : public IO80211InfraProtocol {
 #include "NativeState.inc"
 public:
     bool configure(MarvellW8897Controller *);
-    void online() { call(Request::ready); }
+    IOReturn online() { return call(Request::ready); }
     IOReturn setRadio(bool active) { return call(Request::power,&active); }
     void shutdown();
     void free() override;

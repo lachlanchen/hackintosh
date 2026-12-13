@@ -89,12 +89,14 @@ struct MarvellW8897Controller {
 struct OrchardInfra : OSObject {
 #include "NativeState.inc"
     std::vector<unsigned> events;
+    unsigned rejected=0;
     int finalScan=-1,finalJoin=-1;
     void step(unsigned ms=50) { nowMS+=ms; tick(this,timer); }
 };
 void OrchardInfra::notify(unsigned code,void *p,unsigned n) {
     assert(card && !card->locked && !stopped);
     events.push_back(code);
+    if (rejected && rejected==code) noticeFailed=true;
     if (code==AirportWCL::ScanDone) {
         assert(n==sizeof(int));
         finalScan=*static_cast<int *>(p);
@@ -142,6 +144,16 @@ struct Fixture {
 };
 
 int main() {
+    for (unsigned event:{AirportWCL::ResetInterface,AirportWCL::DriverAvailable}) {
+        Fixture f;
+        f.sta.published=false;
+        f.sta.events.clear();
+        f.sta.rejected=event;
+        assert(f.sta.handle(Cmd::ready,nullptr)==kIOReturnNotReady);
+        assert(!f.sta.published && f.sta.phase==Phase::failed);
+        assert(f.sta.handle(Cmd::ready,nullptr)==kIOReturnNotReady);
+        assert(f.sta.handle(Cmd::scan,f.request)==kIOReturnNotReady);
+    }
     for (bool cancel:{false,true}) {
         Fixture f;
         assert(!f.sta.handle(Cmd::join,f.join));

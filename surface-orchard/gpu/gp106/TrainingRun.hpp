@@ -4,6 +4,14 @@
 
 namespace orchard::pascal {
 
+// Relative duration avoids overflow near the end of the monotonic clock.
+struct SubmissionWindow {
+    uint64_t started, duration;
+    bool open(uint64_t now) const {
+        return now >= started && now - started < duration;
+    }
+};
+
 // A future, qualified compute channel must own the backing for its whole
 // lifetime. None of these methods may wait indefinitely or call back into a run.
 class TrainingChannel {
@@ -14,7 +22,7 @@ public:
     virtual bool claimFreshBacking() = 0;
     virtual bool bindVerifiedContext(uint64_t root) = 0;
     virtual bool healthy(uint64_t root) const = 0;
-    virtual bool submitOne(FifoEntry entry) = 0;
+    virtual bool submitOne(FifoEntry entry, SubmissionWindow window) = 0;
     // A consumed FIFO entry still needs its independently verified release.
     virtual bool fetched() const = 0;
     // Stop submissions, drain outstanding work, unbind and invalidate translations.
@@ -50,6 +58,7 @@ public:
     unsigned verifiedSteps() const { return index_; }
     bool passed() const { return result_ == Result::weightsVerified && release_ == Release::released; }
 private:
+    bool withinBudget();
     bool check();
     void finish(Result result);
     TrainingChannel &channel_;

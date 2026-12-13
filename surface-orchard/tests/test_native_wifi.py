@@ -70,6 +70,20 @@ class NativeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Retired"):
                 trial.request(matching|dict(marvell_build=retired),"start",[card])
         self.assertEqual(trial.request(matching,"start",[card]),[trial.TOOL,"--start-core",trial.IMAGE])
+        daily = data | dict(marvell_build="scan-list-trial",native_gate=None,marvell_controller_attached=True,
+                            front_camera_trial=camera|dict(front_field="full"))
+        scan = {k:v for k,v in card.items() if k!="OrchardNativeController"}
+        self.assertEqual(trial.request(daily,"start-daily",[scan]),[trial.TOOL,"--start-core",trial.IMAGE])
+        for state,action,node in ((matching,"start-daily",card),(daily,"start",scan),(daily,"attach",scan),
+                                  (daily,"start-daily",card),(daily,"start-daily",scan|dict(MarvellFirmwareBands=1)),
+                                  (daily|dict(marvell_build="normal-count-only"),"start-daily",scan),
+                                  (daily|dict(front_camera_trial=camera),"start-daily",scan)):
+            with self.assertRaises(ValueError): trial.request(state,action,[node])
+        child = {"IOObjectClass":"IOEthernetInterface","IOInterfaceType":6,"BSD Name":"en6"}
+        ready = scan | dict(MarvellFirmwareBands=3,IORegistryEntryChildren=[child])
+        self.assertTrue(trial.completed("start-daily",[ready]))
+        self.assertFalse(trial.completed("start",[ready]))
+        self.assertFalse(trial.completed("start-daily",[scan]))
         for nodes in ([],[card,card],[card|dict(MarvellFirmwareBands=1)],[card|dict(MarvellAutoStart=True)],
                       [card|dict(OrchardNativeController=1)],[card|dict(MarvellBringupStage="failed")]):
             with self.assertRaises(ValueError): trial.request(matching,"start",nodes)
@@ -107,6 +121,8 @@ class NativeTests(unittest.TestCase):
         gate["OrchardNativeRevision"]="binding-3"
         self.assertEqual(boot.gate_state([gate]),"unverified")
         gate["OrchardNativeRevision"]="binding-4"
+        self.assertEqual(boot.gate_state([gate]),"unverified")
+        gate["OrchardNativeRevision"]="binding-5"
         self.assertEqual(boot.gate_state([gate]),"waiting")
         for bad in ([],[gate,gate],[{}],[gate|dict(OrchardClassMismatch="IO80211Controller")]):
             self.assertNotEqual(boot.gate_state(bad),"waiting")

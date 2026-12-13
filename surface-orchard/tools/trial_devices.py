@@ -7,16 +7,16 @@ import subprocess
 import time
 
 from check_restart import route_present
-from orchard_postboot import DUAL_VIDEO, ROOT, SCENE_ATTACHED, registry, report
+from orchard_postboot import DUAL_VIDEO, ROOT, SCENE_ATTACHED, marvell_interface, registry, report
 from verify_recovery import digest
 
 RADIO = Path("/Library/Application Support/SurfaceOrchard/Radio")
 TOOL = RADIO/"marvell_fwupload"
 IMAGE = RADIO/"pcie8897_uapsta.bin"
-ATTACH = ROOT/"build/attach-station-v4"
+ATTACH = ROOT/"build/attach-station-v5"
 IR = ROOT/"build/device-video/ir-id"
 PINS = {
-    ATTACH:"8b4b855c941dc5527bc7da25a00527b82ec06cb89dfb9ae6a170aec4516ee44c",
+    ATTACH:"6fa0fa5ad943e259e4f09309fe51813946f1e745be8c7e21bcc8cec9f84a9fc3",
     IR:"6db344b1b0dce6ad601ce30461fdbf0003758c13829357c9afdd1b43bae89fc6",
     TOOL:"3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     IMAGE:"cf4f51f41bd7ef4d7fe65fb76b8a2a0897bc70a0742bc4aea13d93b03fffd03a",
@@ -98,16 +98,21 @@ def request(data,action,controllers):
         return [IR,"--probe"]
     if data.get("marvell_build") in ("native-station-trial","native-attach-blocked"):
         raise ValueError("Retired Marvell build: attach caused a kernel panic. No radio request.")
-    if (data.get("marvell_build")!="native-binding-trial" or "infrared_id" in cam or
-            data.get("marvell_interface_published") is not False):
-        raise ValueError("Not an idle native Wi-Fi trial")
-    if action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
+    native = data.get("marvell_build")=="native-binding-trial"
+    daily = (data.get("marvell_build")=="scan-list-trial" and action=="start-daily" and
+             data.get("native_gate") is None and data.get("marvell_controller_attached") is True and
+             cam.get("front_field")=="full")
+    if (not (native or daily) or "infrared_id" in cam or data.get("marvell_interface_published") is not False):
+        raise ValueError("Not an idle matching Wi-Fi trial")
+    if native and action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
         return [ATTACH,"--attach"]
-    if action=="start" and data.get("native_gate")=="matching" and len(controllers)==1:
+    if (daily or (native and action=="start" and data.get("native_gate")=="matching")) and len(controllers)==1:
         card=controllers[0]
-        if (card.get("IOObjectClass")=="MarvellW8897Controller" and
+        if (isinstance(card,dict) and card.get("IOObjectClass")=="MarvellW8897Controller" and
                 card.get("CFBundleIdentifier")=="brainworks.driver.MarvellW8897" and
-                card.get("IOPCIPrimaryMatch")=="0x2b3811ab" and card.get("OrchardNativeController") is True and
+                card.get("IOPCIPrimaryMatch")=="0x2b3811ab" and
+                (card.get("OrchardNativeController") is True if native else "OrchardNativeController" not in card) and
+                "OrchardNoticeError" not in card and "OrchardStationStopped" not in card and
                 card.get("MarvellAutoStart") is False and card.get("MarvellBringupStage")=="unsupported" and
                 card.get("MarvellBringupReason")=="no-grounded-reset-semantic" and
                 "MarvellFirmwareBands" not in card and "OrchardNativePort" not in card and
@@ -118,7 +123,7 @@ def request(data,action,controllers):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",nargs="?",choices=("status","infrared","attach","start"),default="status")
+    parser.add_argument("action",nargs="?",choices=("status","infrared","attach","start","start-daily"),default="status")
     action=parser.parse_args().action
     if os.getuid()==0:
         raise SystemExit("Use the login account. Only the selected helper may run as administrator.")
@@ -141,23 +146,37 @@ def main():
         if path.is_symlink() or digest(path)!=PINS[path]:
             raise ValueError("Unexpected helper or firmware")
     admin=["/usr/bin/sudo","-n","--"]
-    if action=="start":
+    if action in ("start","start-daily"):
         result=subprocess.check_output([*admin,TOOL,"--status"],text=True,timeout=10)
         if not re.fullmatch(r"registered=0 initComplete=0 initStatus=\d+ hwSpecStatus=\d+ "
                             r"lastEvent=0x[0-9a-fA-F]+ eventCount=0\s*",result):
             raise ValueError("Firmware is already registered or initial state unknown")
     subprocess.run([*admin,*args],check=True,timeout=90)
     if action!="infrared":
-        key="OrchardNativeController" if action=="attach" else "OrchardNativePort"
         end=time.monotonic()+15
         while time.monotonic()<end:
-            nodes=registry("-c","MarvellW8897Controller",1)
-            if len(nodes)==1 and nodes[0].get(key) is True:
-                print("Observed",key,"(not an Apple menu or traffic test).")
+            nodes=registry("-c","MarvellW8897Controller",2)
+            if completed(action,nodes):
+                print("Observed", "controller" if action=="attach" else "firmware and network port",
+                      "(not an Apple menu or traffic test).")
                 return 0
             time.sleep(0.5)
         raise ValueError("No confirmed completion. Inspect status; do not issue the request again.")
     return 0
+
+
+def completed(action,nodes):
+    if not nodes:
+        return False
+    if (len(nodes)!=1 or not isinstance(nodes[0],dict) or
+            "OrchardNoticeError" in nodes[0] or "OrchardStationStopped" in nodes[0]):
+        raise ValueError("Ambiguous or stopped controller. Do not repeat the request.")
+    if action=="start-daily":
+        return ("OrchardNativeController" not in nodes[0] and "OrchardNativePort" not in nodes[0]
+                and marvell_interface(nodes))
+    if nodes[0].get("OrchardNativeController") is not True:
+        return False
+    return action=="attach" or (action=="start" and marvell_interface(nodes))
 
 
 if __name__=="__main__":

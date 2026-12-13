@@ -38,9 +38,9 @@ with a known recovery path, not normal startup. No system security changes.
 
 ## Station binding candidate
 
-**Private development candidate, not on the USB and not booted.** The
-retired radio, intermediate threaded build, binding-2 and binding-3 cannot
-pass the current operator check. The `binding-4` gate is for a separate, attended
+**Optional Kingston entry verified, not booted.** The retired radio,
+intermediate threaded build and binding revisions 2 through 4 cannot
+pass the current operator check. The `binding-5` gate is for a separate, attended
 trial with the dual color camera build from `video.cfg`. It does not expect
 an IR-capable driver. There is no automatic activation or DMA upload.
 
@@ -57,7 +57,7 @@ controller accessor at 270. This is a compatibility hypothesis, **not**
 evidence that macOS successfully registered a Wi-Fi service.
 
 The [lifecycle fixture](../tests/native_binding.cpp) compiles this same
-binding code and exercised 50 success, allocation, registration, teardown
+binding code and exercised 53 success, allocation, registration, teardown
 and interruption scenarios under ASan/UBSan. Its synthetic objects count
 allocations and references. It cannot test actual IOKit ownership or
 thread scheduling. Both clean Xcode 16.2 (16C5032a) builds matched all
@@ -66,12 +66,19 @@ Builds from different temporary directories compared byte for byte including
 Info.plist. The native build omits absolute STABS paths, not the Mach-O
 symbols used by the checker. The normal driver build flags did not change.
 
-| Binding-4 pin | Value |
+Registration alone no longer signals readiness. The station must accept
+the availability notification on its own queue and still own the BSD
+binding. Detach removes the readiness marker. The observers require
+one matching station and port name, a successful readiness property and
+no stopped or failed notification state. This does not guarantee a working
+Control Center menu, association, Bluetooth power or AWDL.
+
+| Binding-5 pin | Value |
 | --- | --- |
-| Mach-O UUID | `3F988B3D-C6B9-3082-ACD2-02D81CF9A67C` |
-| Executable SHA-256 | `e97b0b1900fb2345c4c0c470021ca7d3ab26432adb59923bd511f3c484d7375e` |
+| Mach-O UUID | `4837A751-737A-377D-AC5D-90686BF07382` |
+| Executable SHA-256 | `eee75a034700d274305eed442e342f37fb80189d51280434f87793dea50d1244` |
 | Info.plist SHA-256 | `460d7ca899e3254422852b3ff770bb1457949492a80b66eed9637f0f89d94765` |
-| Manual helper SHA-256 | `8b4b855c941dc5527bc7da25a00527b82ec06cb89dfb9ae6a170aec4516ee44c` |
+| Manual helper SHA-256 | `6fa0fa5ad943e259e4f09309fe51813946f1e745be8c7e21bcc8cec9f84a9fc3` |
 
 ### Radio power confirmation
 
@@ -129,12 +136,26 @@ verification, the offline-only preparation command is:
 python3 tools/stage_station.py "$WIFI" --prepare-private "$KINGSTON" "$INSTALLED_UBUNTU"
 ```
 
-Binding-4 readback verified 1,042 recovery files, the five-second OpenCore
-picker and 385 files under `private/camera-station-4`. The previous private
+Binding-5 readback verified 1,042 recovery files, the five-second OpenCore
+picker and 385 files under `private/camera-station-5`. The previous private
 candidates remain separate. Only the radio executable, radio Info.plist
-and config.plist differ from `video.cfg`. The script has no media publication
-mode. There is no `station.cfg` to select on the stick. Do not substitute
-`devices.cfg`, start the retired gate or switch the default network.
+and config.plist differ from `video.cfg`. After review, replacing
+`--prepare-private` with `--add-reviewed-usb` adds only `/SB2/station`
+and `/station.cfg`, refusing existing entries. Use `--check-usb` for
+readback. This succeeded on 2026-12-13. No change to GRUB, defaults,
+the previous profiles or internal EFI. Never substitute `devices.cfg`.
+
+Use `video.cfg` for normal promotion first. For a separate **attended**
+station trial only, use `configfile /station.cfg` in Kingston GRUB.
+Ensure saved work, AC, idle cameras, independent en1 and recovery access.
+Start with `python3 tools/trial_devices.py status`. Require
+`native-binding-trial`, gate `waiting` and no controller or port.
+An operator can then separately authorize the `attach` action and, only
+after confirmed attachment and inspection, `start`. Both are hardware
+tests that can hang or panic. Never retry ambiguous results. The Orchard
+menu skips automatic joins for this build. Check CoreWLAN, association,
+traffic and Bluetooth independently; use `./orchard airdrop` for local
+prerequisites, not as evidence of a transfer.
 
 ### Worker shutdown experiment
 
@@ -146,7 +167,7 @@ worker was canceled. The pinned
 [vendor teardown](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_init.c#L1881-L2012)
 releases DMA and command storage before freeing its timers.
 
-The [offline patch](../trials/native-drain.patch) uses ONCE thread calls for
+The [worker patch](../trials/native-drain.patch) uses ONCE thread calls for
 the eight workers and MLAN timers. It closes timer admission, drains
 running callbacks and then drains workers twice before releasing the
 adapter. The first pass waits for work already inside MLAN; the second
@@ -164,8 +185,9 @@ active-plus-pending cases and 36 of 64 callback-enqueue orderings. The
 patched host passed all cases and 136 mixed-ownership timers under
 ASan/UBSan. Both kernel objects compile; the four additional imported
 symbols are present in the pinned 24G720 boot collection. An object is
-not a linked or load-tested kext. The regular native build and staging
-commands do not apply this patch; binding-4 and both boot trees are unchanged.
+not a linked or load-tested kext. The regular binding-5 build now runs
+the before/after checks and applies this patch before linking. The existing
+normal and scan-list builds do not include it.
 
 For a separate link check, run `bash scripts/build_marvell.sh native-drain`.
 It runs the comparison before patching a fresh source tree. This variant
@@ -315,7 +337,7 @@ git -C build/wcl-83c423ec checkout --detach 83c423ec5e9791d4f0a5a42cc97e98133642
 bash scripts/build_marvell.sh native
 # Set WIFI to the kext path printed by this build:
 ./orchard verify-station "$WIFI"
-xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-station-v4
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-station-v5
 python3 -m unittest discover -s tests
 ```
 
@@ -470,7 +492,7 @@ Other command families, concurrent addressing, channel timing and a real
 peer data path remain unqualified.
 
 On this Intel Mac start with the native build's printed source directory
-as `NATIVE_SOURCE`. Use the binding-4 host; the checker rejects older
+as `NATIVE_SOURCE`. Use the binding-5 host; the checker rejects older
 sources. It pins the eleven patched inputs and eight additional command,
 PCIe and layout dependencies. It patches only copies
 in a temporary folder and does not sign or produce a kext.
@@ -646,6 +668,22 @@ wire image separately. All 3,556 handoffs, including 1,778 multicast,
 matched byte-for-byte after descriptor construction or at the simulated
 PCIe mapping. Neither direction proves that the 8897 firmware accepts
 these frames or preserves their headers over the air.
+
+### Same-channel peer experiment
+
+The offline TX fixture now requires a supplied slot on the station's
+own channel. It compares the AP address and channel against the MLAN
+association at encode, enqueue, dispatch and descriptor handoff. An
+awake radio, open port, live peer epochs and remaining continuous-clock
+budget are required. No scan or remain-on-channel may be active.
+The fixture rejects expiration, a different AP, a channel change and
+a scan while preserving the station packet. A slot is at most 16,384 us.
+
+These are **synthetic** slots. A cached BSS does not establish physical
+channel presence, peer clock synchronization or firmware support. The
+owner must still invalidate the epoch on reconnect, even to the same AP.
+No peer code was added to the station kext. There is no live peer interface
+or confirmed Apple transfer.
 
 ### Same-LAN alternative
 

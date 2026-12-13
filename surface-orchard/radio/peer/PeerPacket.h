@@ -7,6 +7,13 @@ typedef struct {
     t_u8 local[6], remote[6], channel;
 } orchard_peer_binding;
 
+/* A synchronized owner must supply this budget. It is not inferred from
+ * beacon timing or from a successful remain-on-channel command. */
+typedef struct {
+    t_u64 start_ns, end_ns, worst_ns;
+    t_u8 bssid[6], channel;
+} orchard_home_slot;
+
 /* Experimental MOAL-owned Ethernet packet. Keep the original owner outside
  * MLAN's mutable buffer. The transport may prepend its descriptor in place. */
 typedef struct {
@@ -17,6 +24,8 @@ typedef struct {
     t_u8 *base;
     t_u32 offset, length, port;
     orchard_peer_binding peer;
+    orchard_home_slot home;
+    t_u64 admitted_ns;
     t_u16 sequence;
 } orchard_tx_packet;
 
