@@ -1552,8 +1552,13 @@ rear conversion time was 16.1 ms versus 19.0 ms with the same filters
 in scalar code. This is processing time, not measured camera frame rate.
 The notarized [build 10 archive](DISTRIBUTION.md) passed distribution
 checks before and after extraction and a direct upgrade dry run from
-build 8. Preflight declined to replace the open viewer. Build 10 has
-not yet been evaluated in a live call.
+build 8. Preflight declined to replace the open viewer. On December 13,
+after both streams were stopped and the viewer quit normally, the installer
+verified a private rollback copy and installed build 10. **Enable Surface
+Cameras** activated extension 10 without a restart. macOS advertised front
+640 x 480 and rear 800 x 600 BGRA at 24 fps, both Enhanced, normal front
+and mirrored rear. This check used no preview or call and did not measure
+live FPS. The boot drivers are unchanged.
 
 **Build 9.** Rear Enhanced now suppresses colour noise before it is spread
 to other pixels by interpolation. It compares the eight nearest samples

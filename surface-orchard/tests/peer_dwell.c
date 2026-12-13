@@ -193,6 +193,9 @@ int main(void)
     damaged(1);
     visits();
     test_visit();
+    assert(a.remain_on_channel);
+    mlan_ds_remain_chan retry={.channel=6,.remain_period=1};
+    assert(wlan_cmd_remain_on_channel(&peer,&tx.cmd,HostCmd_ACT_GEN_SET,&retry)==MLAN_STATUS_FAILURE);
     printf("Passed: %u rejected dwell replies, 4608 request pairs, 48 visits with removal after link loss.\n",faults);
 #endif
     return 0;

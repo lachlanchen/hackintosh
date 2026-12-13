@@ -16,17 +16,20 @@ public:
         uint64_t token;
         bool remove;
     };
+    struct Transfer {
+        uint64_t visit, serial;
+    };
 
     bool begin(const ChannelPlan &plan, const PeerWindow::Budget &budget,
                uint64_t at, Operation &out) {
-        if (pending || !clock.begin(plan,budget,at,lease)) return false;
+        if (pending || inFlight || !clock.begin(plan,budget,at,lease)) return false;
         issuedRemoval=false;
         create(false,out);
         return true;
     }
 
     bool remove(uint64_t token,uint64_t at,Operation &out) {
-        if (token!=lease.token || pending || issuedRemoval || !clock.tick(token,at)) return false;
+        if (token!=lease.token || pending || inFlight || issuedRemoval || !clock.tick(token,at)) return false;
         clock.cancel(token,at);
         if (!clock.returning()) return false;
         issuedRemoval=true;
@@ -56,12 +59,40 @@ public:
 
     bool arrived(uint64_t token,uint8_t ch,uint64_t at) { return clock.arrived(token,ch,at); }
     bool fits(uint64_t token,uint8_t ch,uint64_t at,uint32_t worstUs) {
-        return !pending && clock.fits(token,ch,at,worstUs);
+        return !pending && !inFlight && clock.fits(token,ch,at,worstUs);
     }
-    void cancel(uint64_t token,uint64_t at) { clock.cancel(token,at); }
-    bool tick(uint64_t token,uint64_t at) { return clock.tick(token,at); }
+
+    // A fit query alone cannot reserve airtime for an asynchronous transmit.
+    // Retain the ticket until the transport actually returns ownership.
+    bool reserve(uint64_t token,uint8_t ch,uint64_t at,uint32_t worstUs,Transfer &out) {
+        if (sequence==UINT64_MAX || !fits(token,ch,at,worstUs)) return false;
+        inFlight=true;
+        deadline=at+worstUs; // fits() bounded the sum by the window end
+        out={token,++sequence};
+        return true;
+    }
+    bool finish(Transfer tx,bool success,uint64_t at) {
+        if (!inFlight || tx.visit!=lease.token || tx.serial!=sequence) return false;
+        const bool timely=tick(tx.visit,at);
+        inFlight=false;
+        if (!timely) return false;
+        if (!success || at>deadline || clock.returning()) {
+            clock.cancel(tx.visit,at);
+            return false;
+        }
+        return true;
+    }
+    bool transmitting() const { return inFlight; }
+    void cancel(uint64_t token,uint64_t at) {
+        if (tick(token,at)) clock.cancel(token,at);
+    }
+    bool tick(uint64_t token,uint64_t at) {
+        if (token==lease.token && inFlight && at>deadline)
+            clock.cancel(token,deadline);
+        return clock.tick(token,at);
+    }
     bool restored(uint64_t token,uint8_t ch,uint64_t at) {
-        return !pending && clock.restored(token,ch,at);
+        return !pending && !inFlight && clock.restored(token,ch,at);
     }
     bool waiting() const { return pending; }
     bool returning() const { return clock.returning(); }
@@ -96,5 +127,7 @@ private:
     mlan_ds_radio_cfg radio{};
     mlan_ioctl_req request{};
     bool pending=false, issuedRemoval=false;
+    bool inFlight=false;
+    uint64_t sequence=0,deadline=0;
 };
 }

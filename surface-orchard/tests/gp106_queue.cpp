@@ -246,6 +246,7 @@ struct Scene {
                 if (f>LostSubmitAndStop && f!=Entry) {
                     assert(run.state()==TrainingState::waiting && port.sent==1);
                     assert(queue.discard()==kIOReturnBusy && !owner.claimFreshBacking());
+                    assert(owner.backing().discard()==kIOReturnBusy && !bus.releases);
                     assert(owner.releaseBacking()==kIOReturnNotReady);
                     expected=Result::channelFault;
                     switch (f) {
@@ -301,6 +302,7 @@ struct Scene {
         if (port.badStop || f==Abandon) {
             assert(port.holds==1 && port.bound && !bus.releases && !bus.fifo.releases);
             assert(queue.discard()==kIOReturnBusy && owner.releaseAfterReset()==kIOReturnNotReady);
+            assert(owner.backing().discard()==kIOReturnBusy && !bus.releases);
             port.reset=true; // external recovery in this host fixture only
             port.bound=false;
             assert(owner.releaseAfterReset()==kIOReturnSuccess);

@@ -17,6 +17,9 @@ void TrainingMemory::clearReference() {
     reference_=nullptr;
 }
 IOReturn TrainingMemory::discard() {
+    // Covers aliases and member destruction, not just QueueBacking::discard.
+    // A live or quarantined queue must retain both mappings until stopped.
+    if (claimed_) return kIOReturnBusy;
     if (!memory_) return failed_ ? kIOReturnNotReady : kIOReturnSuccess;
     IOReturn rc=kIOReturnSuccess;
     root_=0;

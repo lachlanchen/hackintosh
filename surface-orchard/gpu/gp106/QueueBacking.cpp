@@ -26,7 +26,7 @@ IOReturn pages(IODMACommand &cmd, uint64_t *out, unsigned count) {
 QueueBacking::~QueueBacking() { discard(); }
 
 IOReturn QueueBacking::discard() {
-    if (claimed_) return kIOReturnBusy;
+    if (training_.claimed_) return kIOReturnBusy;
     root_=0;
     identity_={};
     auto rc=training_.discard();

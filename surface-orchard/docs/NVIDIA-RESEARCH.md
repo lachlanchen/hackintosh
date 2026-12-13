@@ -935,6 +935,22 @@ and rejected 106 failures. The 24G720 mapper rebuilt byte-identically and
 links neither the controller nor the simulated device. Nothing was loaded,
 and these tests do not demonstrate an NVIDIA command or CUDA execution.
 
+### Training memory release
+
+The queue's exclusive claim now lives on the training memory itself. A
+second reference previously bypassed the queue's discard guard, including
+when the containing object's destructor ran. Discard now returns busy
+while claimed, including after a failed stop. The owner must still retain
+the full queue until successful unbind or independent reset. Destroying
+it prematurely would strand the mappings rather than unmap live pages.
+
+The simulated queue checks direct release during submission and quarantine
+alongside the existing 32 runs and 106 fault cases. Two mapper builds
+including the revised memory object matched SHA-256
+`47c32d211860edbc0f69da0ac7edce73281dd3e8ab5f71066fa23086cfba8864`.
+The plist and 323 import providers are unchanged. No physical mapping,
+queue submission or CUDA execution is implied.
+
 ### Device mapper qualification on the combined trial (2026-12-02)
 
 The combined boot read GP106 BOOT0 `0x136000a1` and restored PCI command

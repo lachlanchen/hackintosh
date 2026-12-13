@@ -9,8 +9,8 @@ results="$root/results"
 case "${1:-baseline}" in
   baseline) ;;
   scan-list) results="$results/scan-list" ;;
-  native)
-    results="$results/native"
+  native|native-drain)
+    results="$results/$1"
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
     if [[ $(git -C "$wcl" rev-parse HEAD) != "$wcl_revision" ]]; then
@@ -19,7 +19,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -40,10 +40,10 @@ for patch in "$root"/patches/*.patch; do
   /usr/bin/patch -p1 < "$patch"
 done
 args=(-project MarvellW8897.xcodeproj -scheme MarvellW8897Kext)
-if [[ ${1:-baseline} == scan-list || ${1:-baseline} == native ]]; then
+if [[ ${1:-baseline} == scan-list || ${1:-baseline} == native* ]]; then
   /usr/bin/patch -p1 < "$root/trials/scan-list.patch"
 fi
-if [[ ${1:-baseline} == native ]]; then
+if [[ ${1:-baseline} == native* ]]; then
   /usr/bin/patch -F 0 -p1 < "$root/trials/native.patch"
   mkdir wcl
   # Archive each header subtree locally. A full tree export can trigger a
@@ -63,6 +63,11 @@ if [[ ${1:-baseline} == native ]]; then
     -Xclang -ast-dump=json -Xclang -ast-dump-filter=IO80211InfraProtocol \
     wcl/include/Airport/Apple80211.h | python3 "$root/tools/native_wifi_abi.py" \
     orchard/NativeABI.inc --plist Contents/info.plist
+  if [[ $1 == native-drain ]]; then
+    python3 "$root/tools/check_native_drain.py" "$source"
+    /usr/bin/patch -F 0 -p1 < "$root/trials/native-drain.patch"
+    args+=('GCC_PREPROCESSOR_DEFINITIONS=$(inherited) ORCHARD_DRAIN_ONLY=1')
+  fi
   for test in native_wifi native_station native_workers native_binding; do
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -D__IO80211_TARGET=150200 -D__MAC_15_2=150200 \
       -Iorchard -Iwcl/AirportItlwm -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
@@ -120,7 +125,7 @@ fi
 python3 "$root/tools/verify_marvell_build.py" "$source" \
   > "$results/marvell-build-verification.json"
 cat "$results/marvell-build-verification.json"
-if [[ ${1:-baseline} == native ]]; then
+if [[ ${1:-baseline} == native* ]]; then
   python3 "$root/tools/verify_native_imports.py" build/xcode/Build/Products/Release/MarvellW8897Kext.kext
 fi
 printf '\nBuild directory: %s\nNo driver was installed or loaded.\n' "$source"

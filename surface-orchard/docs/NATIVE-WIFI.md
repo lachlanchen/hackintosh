@@ -164,8 +164,15 @@ active-plus-pending cases and 36 of 64 callback-enqueue orderings. The
 patched host passed all cases and 136 mixed-ownership timers under
 ASan/UBSan. Both kernel objects compile; the four additional imported
 symbols are present in the pinned 24G720 boot collection. An object is
-not a linked or load-tested kext. The build and staging commands do not
-apply this patch; binding-4 and both installed boot trees are unchanged.
+not a linked or load-tested kext. The regular native build and staging
+commands do not apply this patch; binding-4 and both boot trees are unchanged.
+
+For a separate link check, run `bash scripts/build_marvell.sh native-drain`.
+It runs the comparison before patching a fresh source tree. This variant
+disables the operator activation request and identifies as `drain-offline`.
+The linked driver matched all 926 imports, nine class sizes and 1,458
+virtual slots; all 27 MLAN objects and the executable passed the SIMD check.
+It is not a substitute for the manually gated station candidate.
 System sleep/wake, device DMA quiescence and Apple controller attach
 still require separate validation.
 
@@ -593,6 +600,16 @@ arrival, not the later of those two events. The home channel must be
 observed again after outstanding commands drain. It is up to the station
 owner to invalidate a changed association, even on the same channel.
 No independent arrival measurement source is implemented for this firmware yet.
+
+A fit query is not airtime ownership. The experimental transmitter must
+call `reserve` and retain the returned visit and frame serial until actual
+transport completion. Only one reservation is allowed. A duplicate
+completion cannot release the next frame, and canceling the visit does not
+free the transport's buffer. Continue servicing `tick` even when no callback
+arrives. A missed frame deadline starts the return budget at that deadline,
+not at the late callback. Missing the return bound blocks further visits.
+The ticket test covers completion, cancellation, timeout, late callbacks,
+transport failure and missed return. No over-the-air timing was measured.
 
 The [integrated test](../tests/peer_visit.cpp) links the owner to the real
 MLAN builder and reply routine on the host. Two independent source builds

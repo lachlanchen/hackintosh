@@ -14,7 +14,7 @@ BUILDS = {
         "74ba685cfd1b3a7a85c3f37b5963d9db1c5609bdec2aa12a9a478e5cd067ac35", (238, 56, 1, 0)),
     "OrchardGP106MemoryTrial": (
         "4928000ebd87e8ff1d9c4ae4778b6b238c4150523fde0ed51263fd242884a58e",
-        "c271680c3e7a8075ef607aa4bf658c53b71fa2d584957786a2b97641e6cbfa7a", (246, 70, 2, 1)),
+        "47c32d211860edbc0f69da0ac7edce73281dd3e8ab5f71066fa23086cfba8864", (246, 70, 2, 1)),
 }
 
 

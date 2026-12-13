@@ -66,6 +66,43 @@ static void visits(const ChannelPlan &p) {
     std::printf("Peer handoff: %u serialized SET/remove pairs, both arrival orders and cancellation.\n",count);
 }
 
+static void transfers(const ChannelPlan &plan) {
+    for (unsigned fault=0;fault<6;++fault) {
+        PeerVisit v;
+        Op set{},remove{};
+        const PeerWindow::Budget b{0,16000,1000,2000,36,6,true,true,true};
+        PeerVisit::Transfer tx{},next{};
+        assert(v.begin(plan,b,1,set));
+        const auto id=set.token;
+        assert(!v.reserve(id,6,2,100,tx));
+        assert(v.complete(set,test_dwell(set.request,0),3));
+        assert(!v.reserve(id,6,4,100,tx));
+        assert(v.arrived(id,6,5) && !v.reserve(id,6,6,13000,tx));
+        assert(v.reserve(id,6,7,100,tx) && v.transmitting());
+        assert(!v.reserve(id,6,8,50,next) && !v.remove(id,9,remove));
+        assert(!v.finish({id+1,tx.serial},true,10) && v.transmitting());
+        assert(v.finish(tx,true,107) && !v.transmitting());
+        assert(v.reserve(id,6,110,100,next) && next.serial!=tx.serial);
+        assert(!v.finish(tx,true,120) && v.transmitting());
+        if (fault==1) v.cancel(id,130);
+        if (fault==2) assert(v.tick(id,211) && v.returning());
+        assert(!v.restored(id,36,140));
+        const uint64_t end=fault==5 ? 2211 : fault>=2 && fault<=3 ? 211 : 150;
+        assert(v.finish(next,fault!=4,end)==(fault==0));
+        assert(!v.transmitting() && !v.finish(next,true,end));
+        if (fault==5) {
+            assert(v.missed() && !v.restored(id,36,end));
+            assert(!v.begin(plan,b,end+1,set));
+        } else {
+            assert(v.returning()==(fault!=0));
+            assert(v.remove(id,end+1,remove));
+            assert(v.complete(remove,test_dwell(remove.request,0),end+2));
+            assert(v.restored(id,36,end+3));
+        }
+    }
+    std::puts("Peer airtime: six serialized transmit scenarios; duplicate, failed, canceled and late completions.");
+}
+
 extern "C" void test_visit(void) {
     ChannelPlan plan{};
     plan.country[0]='U'; plan.country[1]='S';
@@ -109,4 +146,6 @@ extern "C" void test_visit(void) {
     assert(!delayed.complete(op,test_dwell(op.request,1),3003) && !delayed.waiting());
     assert(!delayed.begin(plan,b,3004,op));
     std::puts("Passed: 13 failed/changed completions and a missing arrival; no lease after timeout.");
+    // The last case deliberately strands the adapter on its peer channel.
+    transfers(plan);
 }

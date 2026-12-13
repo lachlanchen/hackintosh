@@ -38,6 +38,6 @@ private:
     uint64_t root_ = 0;
     uint64_t serial_ = 0;
     Binding identity_{};
-    bool prepared_ = false, poisoned_ = false, claimed_ = false;
+    bool prepared_ = false, poisoned_ = false;
 };
 }

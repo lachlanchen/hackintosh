@@ -64,13 +64,21 @@ public:
         if (!surfaceRadio(device) || device->getProperty("orchard,native-wifi-ready") ||
             !IOService::start(provider)) return false;
         const char *mismatch=differentClass();
+#ifdef ORCHARD_DRAIN_ONLY
+        if (!setProperty("OrchardNativeRevision","drain-offline")) return false;
+#else
         if (!setProperty("OrchardNativeRevision","binding-4")) return false;
+#endif
         setProperty("OrchardNativeState",mismatch ? "incompatible" : "waiting");
         if (mismatch) setProperty("OrchardClassMismatch",mismatch);
         registerService();
         return true;
     }
     IOReturn setProperties(OSObject *value) override {
+#ifdef ORCHARD_DRAIN_ONLY
+        (void)value;
+        return kIOReturnUnsupported;
+#else
         if (kauth_getuid()!=0 ||
             IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)!=kIOReturnSuccess)
             return kIOReturnNotPrivileged;
@@ -87,6 +95,7 @@ public:
         setProperty("OrchardNativeState","matching");
         device->registerService(kIOServiceAsynchronous);
         return kIOReturnSuccess;
+#endif
     }
 };
 OSDefineMetaClassAndStructors(OrchardNativeGate,IOService)

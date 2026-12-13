@@ -8,14 +8,14 @@ QueueControl::QueueControl(QueueBacking &queue, QueuePort &port)
     :queue_(queue),port_(port),serial_(queue.serial_),id_(queue.identity_) {}
 
 bool QueueControl::owns() const {
-    return state_!=State::fresh && state_!=State::spent && queue_.claimed_ &&
+    return state_!=State::fresh && state_!=State::spent && queue_.training_.claimed_ &&
            serial_==queue_.serial_;
 }
 
 bool QueueControl::claimFreshBacking() {
-    if (state_!=State::fresh || queue_.claimed_ || !serial_ || serial_!=queue_.serial_ ||
+    if (state_!=State::fresh || queue_.training_.claimed_ || !serial_ || serial_!=queue_.serial_ ||
         !id_.root || !queue_.backing() || backing().rootIOVA() || queue_.verified()) return false;
-    queue_.claimed_=true;
+    queue_.training_.claimed_=true;
     state_=State::held;
     return true;
 }
@@ -92,7 +92,7 @@ void QueueControl::quarantine() {
 IOReturn QueueControl::releaseBacking() {
     if (!owns() || (state_!=State::held && state_!=State::stopped)) return kIOReturnNotReady;
     state_=State::spent;
-    queue_.claimed_=false;
+    queue_.training_.claimed_=false;
     return queue_.discard();
 }
 

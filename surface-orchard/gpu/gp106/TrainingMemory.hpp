@@ -6,7 +6,7 @@ class IODMACommand;
 class IOBufferMemoryDescriptor;
 
 namespace orchard::pascal {
-namespace channel { class QueueBacking; }
+namespace channel { class QueueBacking; class QueueControl; }
 // Owns unpublished backing. A channel owner must quiesce/unbind before teardown.
 // Sleepable, single-owner operations, never called from interrupt context.
 class TrainingMemory {
@@ -26,6 +26,7 @@ public:
     IOReturn readStep(unsigned index, Sample &out);
 private:
     friend class channel::QueueBacking;
+    friend class channel::QueueControl;
     void clearReference();
     IOReturn fault(IOReturn reason) { failed_=true; return reason; }
     uint8_t *reference_ = nullptr;
@@ -33,6 +34,7 @@ private:
     IODMACommand *command_ = nullptr;
     bool prepared_ = false;
     bool failed_ = false;
+    bool claimed_ = false;
     unsigned next_ = 0;
     uint64_t root_ = 0;
     uint32_t runBase_ = 0;
