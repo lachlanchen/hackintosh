@@ -54,3 +54,13 @@ No automated wake hook was installed. A future controlled comparison should
 record normal versus GPU-trial boot, display-only sleep versus system sleep,
 and physical visibility, with an independent boot option available. Do not
 provoke another failure on the user's only working display just to collect data.
+
+### Combined lab, 2026-12-13
+
+The owner reported a black panel before restarting the first lab boot.
+Local power history shows display off at 14:42:27 and on at 14:47:31,
+then off at 15:02:32 and on at 15:11:11 (UTC+8). The next boot recorded
+a software shutdown cause at 15:16:07. No corresponding new kernel panic
+was found in DiagnosticReports. The next lab boot still reported both
+panel modes. No mode switch was requested. The logs do not establish
+physical visibility, the precise onset or a Wi-Fi, Intel or GTX cause.

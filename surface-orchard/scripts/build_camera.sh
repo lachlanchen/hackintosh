@@ -8,7 +8,7 @@ export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 what=${1:-all}
 out=${ORCHARD_CAMERA_OUT:-build/camera}
-if [[ $what == rear-bars || $what == dual-video || $what == device-video ]]; then out=${ORCHARD_CAMERA_OUT:-build/$what}; fi
+if [[ $what == rear-bars || $what == dual-video || $what == device-video || $what == ir-guard ]]; then out=${ORCHARD_CAMERA_OUT:-build/$what}; fi
 mkdir -p "$out"
 
 build_kext() {
@@ -42,7 +42,13 @@ build_kext() {
     done
     return
   fi
-  if [[ $what == device-video ]]; then
+  if [[ $what == ir-guard ]]; then
+    test_ir_guard
+    xcrun clang -std=c11 -O2 -Wall -Wextra -Werror camera/tools/ir_guard.c \
+      -framework IOKit -framework CoreFoundation -o "$out/ir-guard"
+    kflags+=(-DORCHARD_IR_ID -DORCHARD_IR_GUARD)
+    local what=dual-video
+  elif [[ $what == device-video ]]; then
     xcrun clang++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -Icamera/include \
       tests/camera_infrared_id.cpp -o "$out/test-ir-id"
     "$out/test-ir-id"
@@ -136,6 +142,12 @@ build_tools() {
   echo "built $out/orchard-cam"
 }
 
+test_ir_guard() {
+  xcrun clang++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -Icamera/include tests/camera_infrared_safety.cpp -o "$out/test-ir-guard"
+  "$out/test-ir-guard"
+}
+
 test_packed() {
   xcrun clang++ -arch x86_64 -std=c++17 -Os -Wall -Wextra -Werror -DORCHARD_NATIVE_FIELD \
     -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -fno-builtin -Icamera/include \
@@ -191,6 +203,7 @@ case $what in
     codesign --verify --strict "$out/front-field-normal"
     ;;
   test)
+    test_ir_guard
     xcrun clang++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -Icamera/include \
       tests/camera_infrared_id.cpp -o "$out/test-ir-id"
     "$out/test-ir-id"
@@ -287,8 +300,8 @@ case $what in
     codesign -s - -f "${b%/Contents}"
     codesign --verify --strict "${b%/Contents}"
     ;;
-  kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video) build_kext ;;
+  kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|ir-guard) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

@@ -316,6 +316,13 @@ loopback had no saved service. This difference is diagnostic only.
 It does not establish why the Wi-Fi daemon failed the earlier version
 query. The probe never edits the service or changes the default route.
 
+During an attended test, `python3 tools/check_wifi_binding.py --seconds 10`
+counts specific diagnostics in a bounded live airportd stream. The
+observer makes no driver requests and prints only fixed categories and
+counts. This includes events from other Wi-Fi hardware, if present.
+No events is inconclusive; the observation does not replace the station
+identity check, CoreWLAN, or a real interface-bound transfer.
+
 Exit 77 is expected before activation, on the retired build and on
 Ethernet-style profiles. Exit 0 would confirm local recognition, not
 the menu, a scan, association, traffic, AirDrop or a clipboard exchange.

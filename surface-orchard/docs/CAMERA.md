@@ -1503,6 +1503,49 @@ and rejected 5,346 missing or single-bit-corrupt reads at every position.
 The old PLL ordering and wrong stream state failed separately. The
 standby-only kernel adapter has not been extended to read these registers.
 
+#### White indicator and passive standby trial
+
+The separate `ir-guard` build is **not installed**. It reserves CAMF and
+CAM3 under the existing video lock, refuses a live camera or power
+transition and replaces the old identification action in this variant.
+It does not add IR capture to the app. The [interlock](../camera/include/InfraredSafety.hpp)
+uses the front white indicator, not an illuminator. This follows
+[Microsoft's guidance for RGB and IR](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/camera-privacy-controls)
+but needs independent physical confirmation on this unit.
+
+With the same signed extension and OV8865 inputs as the dual build:
+
+```sh
+bash scripts/build_camera.sh ir-guard
+build/ir-guard/ir-guard
+```
+
+The second command observes only. On the standby-only boot it returned
+77 with no request. Do not replace the current camera in place. On a
+future independently verified trial, with someone at the physical panel,
+both lights off, work saved and no camera clients, an administrator can
+request `--pulse` once. The request checks for idle sensor GPIOs and
+cycles the white lamp alone for about 1.2 seconds. No I2C transactions.
+If the light isn't visibly white, stays on or another light appears, stop.
+GPIO readback is not proof. Only the person who saw it can confirm the
+separate `--standby` prompt. Each check is single-use per driver instance.
+
+The second action requires the indicator again, leaves the front RGB
+sensor off and reads CAM3's ID, SC_REG5, MODE_SELECT and SC_REG5 again.
+The two pad reads must both be zero and the mode must be standby.
+No sensor register writes, frame buffers or illumination requests.
+Check the lamp and RGB interlock between reads. Always attempt reset
+and clock shutdown after starting power. Uncertain shutdown blocks the
+camera service and does not request lamp-off. Stop and recover via the
+normal boot, never repeat a failed or uncertain action.
+
+Two local builds matched. Of 379 imports, 376 resolved to the pinned
+Apple collection and three to the trial's VoodooSerial binary. The
+[sanitizer fixture](../tests/camera_infrared_safety.cpp) rejected 196
+single-fault cases including lost acknowledgements, 14 initially busy
+states and five bad reads. The original `device-video` executable rebuilt
+unchanged. There has been no physical guarded pulse or standby test.
+
 For comparison the rear OV8865 uses [automatic sizing, binning and subsampling](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1120-L1151)
 for its 800 x 600 output. The output width alone does not imply a centered
 800-column sensor crop. Check the real framing, orientation and colour with

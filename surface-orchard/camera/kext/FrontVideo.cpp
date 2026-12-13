@@ -89,6 +89,9 @@ class OrchardFrontVideo : public IOService {
     IOLock *lock=nullptr;
 #ifdef ORCHARD_IR_ID
     bool infraredUsed=false;
+#ifdef ORCHARD_IR_GUARD
+    bool indicatorUsed=false,indicatorCycled=false;
+#endif
 #endif
     bool offline=false;
     uint64_t sequence=0;
@@ -215,6 +218,9 @@ public:
         if (!lock || !setProperty("FrontSceneABI",OC_FRONT_VERSION,32)) return false;
 #ifdef ORCHARD_IR_ID
         if (!setProperty("InfraredIDStatus","idle")) return false;
+#ifdef ORCHARD_IR_GUARD
+        if (!setProperty("InfraredLightStatus","idle")) return false;
+#endif
 #endif
 #ifdef ORCHARD_VIDEO_BURST
         if (!setProperty("FrontBurstCount",OCFrontCount,32) || !setProperty("FrontField","standard")) return false;
@@ -296,6 +302,28 @@ public:
                 !=kIOReturnSuccess) return kIOReturnNotPrivileged;
         auto d=OSDynamicCast(OSDictionary,request);
 #ifdef ORCHARD_IR_ID
+#ifdef ORCHARD_IR_GUARD
+        const bool pulse=d && d->getCount()==1 && d->getObject("TestIRWhiteIndicator")==kOSBooleanTrue;
+        if (pulse || (d && d->getCount()==1 && d->getObject("CheckStandbyAfterWhiteLight")==kOSBooleanTrue)) {
+            if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+            IOReturn rc=kIOReturnNotReady;
+            if (!offline && !sleeping && !isInactive() && !infraredUsed &&
+                (pulse ? !indicatorUsed : indicatorCycled)) {
+                if (isOpen() || streamOwner || live.pci) rc=kIOReturnBusy;
+                else {
+                    if (pulse) indicatorUsed=true;
+                    else infraredUsed=true;
+                    const char *state="IR unavailable";
+                    rc=checkInfrared(this,state,offline,pulse);
+                    if (!setProperty(pulse ? "InfraredLightStatus" : "InfraredIDStatus",state))
+                        rc=kIOReturnNoMemory;
+                    indicatorCycled=pulse && rc==kIOReturnSuccess;
+                }
+            }
+            IOLockUnlock(lock);
+            return rc;
+        }
+#else
         if (d && d->getCount()==1 && d->getObject("ReadInfraredID")==kOSBooleanTrue) {
             if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
             IOReturn rc=kIOReturnNotReady;
@@ -311,6 +339,7 @@ public:
             IOLockUnlock(lock);
             return rc;
         }
+#endif
 #endif
 #ifdef ORCHARD_REAR_BARS
         if (d && d->getCount()==1 && d->getObject("TestRearBars")==kOSBooleanTrue) {
