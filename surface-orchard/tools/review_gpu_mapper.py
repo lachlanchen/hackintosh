@@ -3,21 +3,27 @@ import argparse
 import copy
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import tempfile
 import zipfile
 
 from gp106_aperture import GPU, NEW, OPT_IN, configuration
 from gp106_imports import verify
 from stage_test_efi import ROOT, validate_pair
+from usb_gpu_visibility import inventory
 from verify_recovery import digest
 
 ARCHIVE_SIZE = 10412739
 ARCHIVE_HASH = "a354b0e6ad39b2f8a998477984b47ba5435e40bf93bb9b0fb75d1515a217d89d"
 VARIABLE = "OpenVariableRuntimeDxe.efi"
 MEMORY = "OrchardGP106MemoryTrial"
+MANUAL = "OrchardGP106Qualification"
+MANUAL_MARKER = "orchard,gp106-manual-trial"
+MANUAL_HELPER = "29eef68d17f2ce9d10365110e14b7facaf5aff3e4d921e90b7ff29fa77bf34d5"
 TRIAL = "orchard,gp106-memory-trial"
 APPLE = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 VALIDATOR = ROOT / "build/opencore-1.0.6/Utilities/ocvalidate/ocvalidate"
@@ -54,6 +60,7 @@ def release(archive, folder):
         if hashlib.sha256(read("Drivers/" + VARIABLE)).hexdigest() != (
                 "73410dce63c3098d021a27f1d9d73247513e3c73b225b9b2b85a78b1fe5271d1"):
             raise ValueError("No matching in-memory variable driver")
+        return read("Drivers/" + VARIABLE)
 
 
 def configure_variables(out):
@@ -109,26 +116,86 @@ def candidate(original):
     return out
 
 
-def review(archive, build):
-    if os.getuid() == 0 or build.resolve().parent != ROOT/"build":
+def manual_candidate(original):
+    # Retain the original validation and emulated variable policy but remove
+    # both old drivers, including the automatic BAR read and its marker.
+    out = candidate(original)
+    props = out["DeviceProperties"]["Add"][GPU]
+    del props[OPT_IN]
+    props[MANUAL_MARKER] = b"\1"
+    kernel = out["Kernel"]["Add"]
+    old = kernel[-2]
+    if (old.get("ExecutablePath") != "Contents/MacOS/"+NEW or
+            old.get("PlistPath") != "Contents/Info.plist" or
+            any("gp106" in (e["BundlePath"]+" "+e.get("ExecutablePath", "")).casefold() or
+                (e["Enabled"] and any(s in e["BundlePath"].casefold() for s in ("marvell", "orchardcamera")))
+                for e in kernel[:-2]) or
+            sum(k.casefold() == GPU.casefold() for k in out["DeviceProperties"]["Add"]) != 1):
+        raise ValueError("Ambiguous GPU entry or concurrent device trial")
+    kernel[-2:] = [dict(old, BundlePath=MANUAL+".kext", ExecutablePath="Contents/MacOS/"+MANUAL,
+                        Comment="Manual GP106 identity then mapping, no automatic BAR access")]
+    return out
+
+
+def rehearse(folder, profile, variable, legacy, bundle, files):
+    """Construct an exact, short-lived payload, with no menu entry or installation."""
+    source = ROOT / "private/experiments/gpu-visibility"
+    prefix = "gpu-visibility/"
+    manifest = json.loads((source.parent/"readback.json").read_bytes())
+    expected = {k[len(prefix):]:v for k,v in manifest.items() if k.startswith(prefix)}
+    base = ROOT / "private/efi-2026-11-26/EFI/OC"
+    if (len(expected) != 380 or inventory(source) != expected or
+            any(digest(base/k) != v for k,v in expected.items() if k != "config.plist")):
+        raise ValueError("Unexpected private visibility baseline")
+    original = dict(expected)
+    original["config.plist"] = digest(PROFILE/"config.plist")
+    original.update({"Kexts/"+NEW+".kext/"+k:v for k,v in legacy.items()})
+    if inventory(PROFILE) != original:
+        raise ValueError("Unexpected private aperture payload")
+    for name in expected:
+        if name == "config.plist":
+            continue
+        target = folder / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source/name, target)
+    shutil.copytree(bundle, folder/"Kexts"/bundle.name, copy_function=shutil.copyfile)
+    expected.update({"Kexts/"+bundle.name+"/"+k:v for k,v in files.items()})
+    path = folder / "config.plist"
+    for name,data in (("Drivers/"+VARIABLE, variable),
+                      ("config.plist", plistlib.dumps(manual_candidate(profile), sort_keys=False))):
+        with (folder/name).open("xb") as f:
+            f.write(data)
+        expected[name] = hashlib.sha256(data).hexdigest()
+    if inventory(folder) != expected:
+        raise ValueError("Temporary manual trial readback differs")
+    print(f"Matched {len(expected)} temporary files. No automatic GP106 probe in this copy.")
+    return path
+
+
+def review(archive, build, manual=False):
+    if os.getuid() == 0 or build.resolve().parent != ROOT/"build" or build.is_symlink():
         raise ValueError("Use a local, unprivileged mapper build")
     if digest(VALIDATOR) != "bb2be1660a286e23262c7b0bd3b517b305cdf7133715db60f47516d2c62bca43":
         raise ValueError("Unexpected local validator")
-    release(archive, PROFILE)
-    helper = build/"request-memory"
-    if helper.is_symlink() or digest(helper) != HELPER:
+    variable = release(archive, PROFILE)
+    helper = build/("request-qualification" if manual else "request-memory")
+    if helper.is_symlink() or digest(helper) != (MANUAL_HELPER if manual else HELPER):
         raise ValueError("Manual request helper changed")
-    verify(build/(MEMORY + ".kext"))
-    verify(PROFILE/"Kexts"/(NEW + ".kext"))
+    bundle = build/((MANUAL if manual else MEMORY) + ".kext")
+    files = verify(bundle)
+    legacy = verify(PROFILE/"Kexts"/(NEW + ".kext"))
     base = ROOT/"private/efi-2026-11-26/EFI/OC/config.plist"
     original = PROFILE/"config.plist"
     profile = plistlib.loads(original.read_bytes())
     if profile != configuration(plistlib.loads(base.read_bytes())):
         raise ValueError("Private aperture profile differs from the expected source")
     with tempfile.TemporaryDirectory(dir=ROOT/"private") as tmp:
-        path = Path(tmp)/"offline.plist"
-        with path.open("xb") as handle:
-            plistlib.dump(candidate(profile), handle, sort_keys=False)
+        if manual:
+            path = rehearse(Path(tmp), profile, variable, legacy, bundle, files)
+        else:
+            path = Path(tmp)/"offline.plist"
+            with path.open("xb") as handle:
+                plistlib.dump(candidate(profile), handle, sort_keys=False)
         result = validate_pair(VALIDATOR, original, path)
         if not result["no_additional_validation_errors"]:
             raise ValueError("Additional validation findings. Do not boot this candidate.")
@@ -141,5 +208,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mod_archive", type=Path)
     parser.add_argument("mapper_build", type=Path)
+    parser.add_argument("--manual", action="store_true", help="Review both manual steps, no automatic probe")
     args = parser.parse_args()
-    review(args.mod_archive, args.mapper_build)
+    review(args.mod_archive, args.mapper_build, args.manual)

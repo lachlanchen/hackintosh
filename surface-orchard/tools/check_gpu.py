@@ -37,15 +37,25 @@ def recorded_dmar(table):
 
 def memory_state(ports, bdf, aperture):
     devices = aperture_devices(ports, bdf)
+    if (len(devices) == 1 and devices[0].get("orchard,gp106-manual-trial") == b"\1" and
+            aperture.get("state") in ("waiting-for-local-request", "checking")):
+        return "awaiting identity"
     if (not aperture["silicon_verified"] or aperture.get("decode_restored") is not True
             or aperture.get("boot0") != "0x136000a1" or len(devices) != 1):
         return "no verified GP106 with PCI decode restored"
     if devices[0].get("orchard,gp106-memory-trial") != b"\1":
         return "not selected"
-    trials = [node for owner in devices[0].get("IORegistryEntryChildren", [])
-              if owner.get("IOObjectClass") == "OrchardGP106Aperture"
-              for node in owner.get("IORegistryEntryChildren", [])
-              if node.get("IOObjectClass") == "OrchardGP106MemoryTrial"]
+    children = devices[0].get("IORegistryEntryChildren", [])
+    if devices[0].get("orchard,gp106-manual-trial") == b"\1":
+        trials = [node for node in children if node.get("IOObjectClass") == "OrchardGP106Qualification"]
+        below = [child for owner in trials for child in owner.get("IORegistryEntryChildren", [])]
+        if any(node.get("IOObjectClass") in ("OrchardGP106MemoryTrial", "OrchardGP106Identity")
+               for node in children + below):
+            return "mixed trial services"
+    else:
+        trials = [node for owner in children if owner.get("IOObjectClass") == "OrchardGP106Aperture"
+                  for node in owner.get("IORegistryEntryChildren", [])
+                  if node.get("IOObjectClass") == "OrchardGP106MemoryTrial"]
     if len(trials) != 1:
         return "missing or ambiguous attachment"
     state = trials[0].get("OrchardTrainingMemoryState")
@@ -63,7 +73,7 @@ def observe():
     aperture = aperture_state(ports, bdf)
     memory = memory_state(ports, bdf, aperture)
     args = run("/usr/sbin/sysctl", "-n", "kern.bootargs").split()
-    disabled = b"dart=0" in args
+    disabled = any(arg.startswith(b"dart=") for arg in args)
     mappers = registry("-c", "IOMapper", 1)
     try:
         dmar = recorded_dmar(run(str(READER), "--dmar-stdout"))
@@ -73,7 +83,7 @@ def observe():
         dmar = False
         topology = "unknown; see docs/NVIDIA-RESEARCH.md to build the optional reader"
     print("Firmware DMAR:", topology)
-    print("dart=0:", "present" if disabled else "not present")
+    print("dart override:", "present" if disabled else "not present")
     print("IOMapper services:", len(mappers), "(not proof of GPU isolation)")
     print("Surface GTX:", bdf.decode() if bdf else note)
     print("Aperture:", aperture["state"])

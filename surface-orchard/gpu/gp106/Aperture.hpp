@@ -24,11 +24,11 @@ inline bool same(Config a, Config b) {
 
 // Adapter owns the PCI session and one read-only mapping until the caller returns.
 // Never write config after removal, an unexpected command change, or a D-state transition.
-template <class Device> const char *identify(Device &d, Evidence &out) {
+template <class Device> const char *identify(Device &d, Evidence &out, bool requireIdle = false) {
     const Config start = out.initial = d.sample();
     if (const char *why = blocked(start)) return why;
     const bool needsEnable = !(start.command & 2);
-    if (needsEnable && (start.command & ~0x0400u)) return "not-quiescent";
+    if ((needsEnable || requireIdle) && (start.command & ~0x0400u)) return "not-quiescent";
     if (!d.openExclusive()) return "provider-busy";
     if (!same(start, d.sample())) return "state-changed-on-open";
     if (!d.mapBAR0Page()) return "BAR0-not-confirmed";

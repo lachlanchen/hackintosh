@@ -39,6 +39,13 @@ int main() {
         assert(e.changed && e.restored && d.state.command == cmd);
     }
     Fake enabled; enabled.state.command = 2; test(enabled, "GP106-identified", {}, 1);
+    for (unsigned cmd:{2u,4u,6u,0x402u,0x406u}) {
+        Fake d;
+        d.state.command=cmd;
+        orchard::Evidence e;
+        assert(!std::strcmp(orchard::identify(d,e,true),"not-quiescent"));
+        assert(!d.opens && !d.reads && d.writes.empty());
+    }
     Fake active; active.state.command = 4; test(active, "not-quiescent", {}, 0);
     for (int power : {-1,1,2,3}) {
         Fake d; d.state.power = power;

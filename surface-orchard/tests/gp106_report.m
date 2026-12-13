@@ -1,0 +1,35 @@
+#import "../gpu/gp106/QualificationReport.h"
+#include <assert.h>
+
+int main(void) {
+    @autoreleasepool {
+        NSMutableDictionary *d=[@{@"OrchardApertureState":@"waiting-for-local-request",
+                                     @"OrchardTrainingMemoryState":@"awaiting-identity"} mutableCopy];
+        assert(report(d)==WaitingForIdentity);
+        d[@"OrchardBoot0"]=@0x136000a1;
+        assert(report(d)==Stop);
+        [d addEntriesFromDictionary:@{@"OrchardApertureState":@"GP106-identified",
+                                      @"OrchardTrainingMemoryState":@"waiting-for-local-request",
+                                      @"OrchardPCICommand":@0,@"OrchardPCIDState":@0,
+                                      @"OrchardDecodeEnableIssued":@YES,@"OrchardDecodeRestored":@YES}];
+        assert(report(d)==WaitingForMemory);
+        d[@"OrchardPCICommand"]=@0x400;
+        assert(report(d)==WaitingForMemory);
+        d[@"OrchardTrainingMemoryStatus"]=@0;
+        assert(report(d)==Stop);
+        d[@"OrchardTrainingMemoryState"]=@"training-memory-prepared-and-released";
+        assert(report(d)==Released);
+        for (NSString *key in d.allKeys) {
+            id saved=d[key];
+            [d removeObjectForKey:key];
+            assert(report(d)==Stop);
+            for (id bad in @[@0.0,@NO,@1,@"1",@(-1),@0x136000a0,NSNull.null]) {
+                d[key]=bad;
+                assert(report(d)==Stop);
+            }
+            d[key]=saved;
+        }
+        assert(report(d)==Released);
+        puts("PASS: exact two-stage reports, stale, missing, mistyped and incomplete evidence.");
+    }
+}

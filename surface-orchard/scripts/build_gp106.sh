@@ -26,7 +26,7 @@ case ${1:-identity} in
     exit 0 ;;
   identity) name=OrchardGP106Identity; source=gpu/gp106/OrchardGP106.cpp; test=tests/gp106_identity.cpp; define=() ;;
   aperture) name=OrchardGP106Aperture; source=gpu/gp106/OrchardGP106Aperture.cpp; test=tests/gp106_aperture.cpp; define=(-DORCHARD_APERTURE) ;;
-  memory|mapper)
+  memory|mapper|qualification)
     python3 tools/build_pascal_launch.py
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch tests/gp106_training_vm.cpp -o "$out/vm-test"
     "$out/vm-test"
@@ -86,11 +86,27 @@ case ${1:-identity} in
       echo 'Training VM host tests passed; built kernel objects only. No device mapping or submission.'
       exit 0
     fi
-    xcrun clang -fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible -framework Foundation -framework IOKit \
-      gpu/gp106/request_memory.m -o "$out/request-memory"
-    name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
-    test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL); extra+=("$out/TrainingMemory.o") ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper]" >&2; exit 2 ;;
+    extra+=("$out/TrainingMemory.o")
+    if [[ $1 == qualification ]]; then
+      name=OrchardGP106Qualification; source=gpu/gp106/OrchardGP106Qualification.cpp
+      test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_QUALIFICATION)
+      objc=(-fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible -framework Foundation)
+      xcrun clang "${objc[@]}" tests/gp106_report.m -o "$out/report-test"
+      "$out/report-test"
+      xcrun clang "${objc[@]}" -framework IOKit -framework CoreGraphics -framework SystemConfiguration \
+        gpu/gp106/request_qualification.m -o "$out/request-qualification"
+      for case_name in aperture qualification; do
+        xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+          -fno-sanitize-recover=all "tests/gp106_$case_name.cpp" -o "$out/$case_name-test"
+        "$out/$case_name-test"
+      done
+    else
+      xcrun clang -fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible -framework Foundation -framework IOKit \
+        gpu/gp106/request_memory.m -o "$out/request-memory"
+      name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
+      test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
+    fi ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -106,6 +122,8 @@ if [[ $name = OrchardGP106Identity ]]; then
   cp gpu/gp106/Info.plist "$bundle/"
 elif [[ $name = OrchardGP106MemoryTrial ]]; then
   cp gpu/gp106/MemoryTrial.plist "$bundle/Info.plist"
+elif [[ $name = OrchardGP106Qualification ]]; then
+  cp gpu/gp106/Qualification.plist "$bundle/Info.plist"
 else
   python3 tools/gp106_aperture.py --info "$bundle/Info.plist"
 fi

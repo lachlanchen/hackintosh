@@ -1,0 +1,66 @@
+#pragma once
+#include "PCIState.hpp"
+#include "TrainingMemory.hpp"
+#include <IOKit/IOMapper.h>
+#include <libkern/c++/OSData.h>
+#include <libkern/version.h>
+
+namespace {
+inline __attribute__((always_inline)) bool matchesTrial(IOPCIDevice *pci, bool deferred) {
+    if (!pci || pci->isInactive() || version_major!=24 || version_minor!=6 || version_revision!=0)
+        return false;
+    auto root=IORegistryEntry::getRegistryRoot();
+    OSObject *value=root ? root->copyProperty("OS Build Version") : nullptr;
+    auto version=OSDynamicCast(OSString,value);
+    const bool ok=version && version->isEqualTo("24G720");
+    OSSafeReleaseNULL(value);
+    if (!ok) return false;
+    const UInt8 one=1;
+    auto marked=[&](const char *key) {
+        auto marker=OSDynamicCast(OSData,pci->getProperty(key));
+        return marker && marker->isEqualTo(&one,1);
+    };
+    if (!deferred) return marked("orchard,gp106-aperture-trial") && marked("orchard,gp106-memory-trial");
+    return marked("orchard,gp106-manual-trial") && marked("orchard,gp106-memory-trial") &&
+        !pci->getProperty("orchard,gp106-aperture-trial") && !pci->getProperty("orchard,gp106-id-trial");
+}
+
+// Each trial verifies its own provider chain before opening the same mapping path.
+struct Session {
+    IOPCIDevice *pci;
+    IOService *identity, *client;
+    IOMapper *mapper = nullptr;
+    IOReturn status = kIOReturnNotReady;
+    bool identified();
+    orchard::Config sample() { return orchard::pciState(pci); }
+    bool open() { return !pci->isOpen() && pci->open(client); }
+    bool selectMapper() {
+        // Intel's device mapper can be a direct IOMapper on the endpoint.
+        // Do not wait at boot on an unresolved phandle or fall back to gSystem.
+        OSObject *obj=pci->copyProperty("iommu-parent");
+        auto m=OSDynamicCast(IOMapper,obj);
+        if (m && m!=IOMapper::gSystem && m->metaCast("AppleVTDDeviceMapper") &&
+            !m->isInactive() && m->getPageSize()==4096) {
+            mapper=m;
+            return true;
+        }
+        if (obj) obj->release();
+        return false;
+    }
+    const char *exercise() {
+        orchard::pascal::TrainingMemory memory;
+        IOReturn cleanup=kIOReturnSuccess;
+        status=memory.prepare(*mapper,1,cleanup);
+        if (cleanup!=kIOReturnSuccess) { status=cleanup; return "unmap-not-confirmed"; }
+        if (status!=kIOReturnSuccess) return "training-map-failed";
+        status=memory.checkInitialImage();
+        IOReturn unmap=memory.discard();
+        if (unmap!=kIOReturnSuccess) { status=unmap; return "unmap-not-confirmed"; }
+        return status==kIOReturnSuccess ? "training-memory-prepared-and-released" : "initial-image-check-failed";
+    }
+    void close() {
+        if (mapper) mapper->release();
+        pci->close(client);
+    }
+};
+}

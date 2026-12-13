@@ -53,6 +53,27 @@ class MapperReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review.candidate(new)
 
+    def test_manual_replaces_automatic_probe(self):
+        entry = self.config["Kernel"]["Add"][0]
+        with self.assertRaises(ValueError):
+            review.manual_candidate(self.config)
+        entry.update(ExecutablePath="Contents/MacOS/"+review.NEW, PlistPath="Contents/Info.plist")
+        original = copy.deepcopy(self.config)
+        result = review.manual_candidate(self.config)
+        self.assertEqual(self.config, original)
+        self.assertEqual(result["DeviceProperties"]["Add"][review.GPU],
+                         {review.MANUAL_MARKER: b"\1", review.TRIAL: b"\1"})
+        trial, = result["Kernel"]["Add"]
+        self.assertEqual(trial["BundlePath"], review.MANUAL+".kext")
+        self.assertEqual(trial["ExecutablePath"], "Contents/MacOS/"+review.MANUAL)
+        self.assertEqual(result["NVRAM"], review.candidate(self.config)["NVRAM"])
+        self.assertEqual(result["ACPI"], self.config["ACPI"])
+        for other in (review.NEW, review.MANUAL, review.MEMORY, "MarvellW8897Kext", "OrchardCamera"):
+            bad = copy.deepcopy(self.config)
+            bad["Kernel"]["Add"].insert(0, dict(BundlePath=other.lower()+".kext", Enabled=True))
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                review.manual_candidate(bad)
+
     def test_guest_strips_hardware_and_uses_the_candidate_policy(self):
         sample = copy.deepcopy(self.config)
         for name in ("ACPI", "Booter"):

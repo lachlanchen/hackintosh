@@ -72,6 +72,7 @@ class GpuAudit(unittest.TestCase):
     def test_mapper_is_not_qualification(self):
         self.assertEqual(self.observe(), 0)
         self.assertEqual(self.observe(args=b"secret dart=0 other"), 77)
+        self.assertEqual(self.observe(args=b"dart=1"), 77)
         self.assertEqual(self.observe(mapper=False), 77)
         self.assertEqual(self.observe(table=None), 77)
         self.assertEqual(self.observe(extra=[self.port]), 77)
@@ -86,6 +87,27 @@ class GpuAudit(unittest.TestCase):
         self.assertEqual(self.observe(), 77)
         self.probe["IORegistryEntryChildren"].append(self.memory)
         self.dev["orchard,gp106-memory-trial"] = True
+        self.assertEqual(self.observe(), 77)
+
+    def test_manual_gate_is_not_the_legacy_tree(self):
+        self.dev["orchard,gp106-manual-trial"] = b"\1"
+        self.assertEqual(self.observe(), 77)
+        del self.dev["orchard,gp106-aperture-trial"]
+        self.assertEqual(self.observe(), 77)
+        self.probe.update(self.memory, IOObjectClass="OrchardGP106Qualification")
+        self.assertEqual(self.observe(), 77)
+        self.probe["IORegistryEntryChildren"].clear()
+        self.assertEqual(self.observe(), 0)
+        for key, bad in (("OrchardApertureState", "waiting-for-local-request"),
+                         ("OrchardTrainingMemoryState", "waiting-for-local-request"),
+                         ("OrchardTrainingMemoryStatus", False), ("OrchardBoot0", 0x136000a0),
+                         ("OrchardDecodeRestored", 1), ("OrchardPCICommand", 2)):
+            original = self.probe[key]
+            self.probe[key] = bad
+            with self.subTest(key=key):
+                self.assertEqual(self.observe(), 77)
+            self.probe[key] = original
+        self.dev["IORegistryEntryChildren"].append(self.memory)
         self.assertEqual(self.observe(), 77)
 
     def test_inconsistent_or_failed_trial(self):

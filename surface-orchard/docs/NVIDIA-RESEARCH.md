@@ -1116,6 +1116,58 @@ does **not** establish that the panel and network survive VT-d or that
 the real firmware behaves like the virtual test. The temporary candidate is
 discarded even on failure. See [boot provenance](SETUP-CHECKPOINT.md#boot-validation-findings).
 
+### Two-step GPU qualification
+
+**Offline only.** There is no Kingston shortcut for this build. Do not
+select `gpu.cfg`, `aperture.cfg` or a combined camera/radio profile to run
+it. This is a compute prerequisite, not a display driver or a CUDA runtime.
+
+The [manual driver](../gpu/gp106/OrchardGP106Qualification.cpp) replaces
+the automatic identity probe and its memory child in a temporary copy.
+The sole new service attaches to the recorded GP106 with two explicit
+trial markers and rejects the legacy markers. It checks the recorded
+kernel and sets waiting states at attachment. It does not open PCI, read
+BAR0 or prepare training memory during startup. Changing PCI visibility
+or VT-d can still affect the Intel panel and network before login.
+
+On the recorded build with the existing pinned private inputs:
+
+```sh
+bash scripts/build_gp106.sh qualification
+# BUILD is the directory containing OrchardGP106Qualification.kext.
+./orchard verify-gpu "$BUILD/OrchardGP106Qualification.kext"
+python3 tools/review_gpu_mapper.py --manual "$MOD_ARCHIVE" "$BUILD"
+"$BUILD/request-qualification"
+./orchard gpu
+```
+
+The last two checks are read-only; exit 77 is expected outside the trial.
+The [helper](../gpu/gp106/request_qualification.m) checks the exact DMAR,
+OS, mapper, AC, active Intel panel and en1 route. These are prerequisites,
+not confirmation that the user can see the panel or recover a hung Mac.
+No active request is part of the build, review or post-boot check.
+
+Only after an independently verified recovery boot and an attended boot
+with saved work could a local administrator request `--identify`. This
+requires a terminal. The [one-shot gate](../gpu/gp106/Qualification.hpp)
+requires initial D0, bus mastering and memory decode off, the exact
+BOOT0 value, confirmed restoration and identical PCI state after close.
+Inspect the result, physical screen and independent link again before a
+separate `--map-and-release` request. The mapper must belong to this
+device and the PCI state must still match. A failed or ambiguous attempt
+must not be retried. No device address, user buffer, firmware, GPU command
+or launch option is accepted.
+
+Two clean builds matched; the driver resolved 323 imports. The older
+aperture and mapper builds still match their previous hashes. The host
+tests checked 65,536 command states, 32 different single-bit changes to
+BOOT0, incomplete cleanup, concurrent requests and malformed registry
+reports. The temporary copy matched 383 files, kept the five-second
+picker and had no additional stock validator findings. The original
+findings remain. The helper declined the running non-mapper boot before
+any request. No physical mapper boot, NVIDIA DMA, GPU execution or
+training is demonstrated by these results.
+
 ### Virtual boot regression
 
 The earlier profile allowed `boot-args` in `LegacySchema`. The

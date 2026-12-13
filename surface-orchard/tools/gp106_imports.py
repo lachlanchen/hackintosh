@@ -1,4 +1,4 @@
-"""Verify the three offline Surface GP106 kexts without a boot profile or hardware I/O."""
+"""Verify the offline Surface GP106 kexts without a boot profile or hardware I/O."""
 from collections import Counter
 
 from boot_imports import resolve
@@ -6,6 +6,9 @@ from usb_gpu_visibility import inventory
 
 # Plist, Mach-O, then exact BootKC provider counts (iokit, libkern, mach, bsd).
 BUILDS = {
+    "OrchardGP106Qualification": (
+        "044579c438899b0784ad67637c0c72fe5755fe41d69bae8d60b4a52c7b90856d",
+        "165d7eb6db21c8833721219864019270529713940b6999880ae4ff5305b88e1f", (247, 69, 2, 1)),
     "OrchardGP106Identity": (
         "cdf5377e3d05c5744cf6ea02f05812f92cf67d3b6e297b8c19fb5e2e5cdf0d9f",
         "9a7ed3a4e5ccfbb89ec59298521cb72fc1d28a70cb497a7e201b523c8f570e7a", (237, 56, 1, 0)),

@@ -48,7 +48,8 @@ def aperture_devices(roots, bdf):
         below = node.get("IORegistryEntryChildren", [])
         todo.extend(below)
         if (node.get("IOObjectClass") == "IOPCIDevice" and node.get("pcidebug") == "2:0:0"
-                and node.get("orchard,gp106-aperture-trial") == b"\1" and
+                and (node.get("orchard,gp106-aperture-trial") == b"\1" or
+                     node.get("orchard,gp106-manual-trial") == b"\1") and
                 all(node.get(k) == v.to_bytes(4,"little") for k,v in (
                     ("vendor-id",0x10de), ("device-id",0x1c20), ("subsystem-vendor-id",0x1414), ("subsystem-id",0x24)))):
             devices.append(node)
@@ -61,11 +62,20 @@ def aperture_state(roots, bdf):
     if len(devices) > 1:
         return out | {"state":"ambiguous attachment"}
     children = [c for dev in devices for c in dev.get("IORegistryEntryChildren", [])
-                if c.get("IOObjectClass") == "OrchardGP106Aperture"]
+                if c.get("IOObjectClass") in ("OrchardGP106Aperture", "OrchardGP106Qualification")]
     if len(children) != 1:
         return out if not children else out | {"state":"ambiguous attachment"}
     node, = children
+    device, = devices
+    manual = node.get("IOObjectClass") == "OrchardGP106Qualification"
+    if (("orchard,gp106-manual-trial" in device) != manual or
+            ("orchard,gp106-aperture-trial" in device) == manual or
+            (manual and ("orchard,gp106-id-trial" in device or
+                         device.get("orchard,gp106-memory-trial") != b"\1"))):
+        return out | {"state":"inconsistent trial markers"}
     state = node.get("OrchardApertureState")
+    if manual and state in ("checking", "waiting-for-local-request", "final-state-not-confirmed"):
+        return out | {"state":state}
     if state not in ("GP106-identified","pci-config-unavailable","power-capability-unavailable","not-in-D0",
                      "not-quiescent","provider-busy","state-changed-on-open","BAR0-not-confirmed",
                      "state-changed-before-read","decode-already-acquired-elsewhere","decode-not-confirmed",
@@ -82,6 +92,8 @@ def aperture_state(roots, bdf):
              (boot >> 20 & 511) == 0x136 and
              ((changed is True and restored is True and cmd in (0,0x400)) or
               (changed is False and restored is False and bool(cmd & 2))))
+    if manual:
+        valid = valid and boot == 0x136000a1 and changed is True and restored is True
     return {"state":state if state != "GP106-identified" or valid else "inconsistent probe evidence",
             "pci_command":cmd,"pci_d_state":power,"boot0":f"0x{boot:08x}" if boot is not None else None,
             "decode_enable_issued":changed if type(changed) is bool else None,
@@ -161,7 +173,8 @@ def report(only_trial=False):
     if (only_trial and uuid not in (SCAN_UUID,NATIVE_UUID,THREADED_UUID,BINDING_2_UUID,BINDING_3_UUID,
                                     BINDING_4_UUID,BINDING_UUID)
             and not identity and not camera and
-            not any("art.lazying.driver.OrchardGP106"+name in loaded for name in ("Identity","Aperture"))):
+            not any("art.lazying.driver.OrchardGP106"+name in loaded
+                    for name in ("Identity","Aperture","Qualification","MemoryTrial"))):
         return None
     roots = registry("-n", "RP05")
     bdf, note = surface_endpoint(roots)
