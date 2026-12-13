@@ -1265,6 +1265,33 @@ must synchronize scheduling with queue access, retire schedules on power
 and policy changes and measure actual dispatch-to-air latency. There is
 no installed transmit path or AirDrop transfer result.
 
+#### Receive queue timing
+
+**Offline only.** The [receive check](../radio/peer/PeerIngress.h) stamps
+host time and a non-reusable schedule revision at PCIe dequeue, before
+MLAN publishes the buffer to its worker. Clear both stamps on reuse.
+Only peer data takes the extra time sample. At the receiving callback,
+recheck the peer, both port generations, association, regulatory policy,
+home channel, local/remote overlap and remaining budget before and after
+copying. Drop the private copy on a late failure. This uses the same
+conservative cutoff as transmit, not a measured receive latency.
+
+The [ring test](../tests/peer_ingress.inc) links all 27 MLAN units,
+including the PCIe ring refill, `mlan_rx_process` and STA receive code.
+It uses a 32-slot ring and one spare buffer, synthetic frames and
+simulated register, mapping and host callbacks. It holds the worker
+on 256 ordinary iterations and all 14 failure cases. 3,072 peer frames
+and 1,024 station frames passed. All 14 changed cases failed, including
+clock failures, a country change and a same-address schedule replacement.
+One stale association was rejected before the host callback. There were
+4,109 callbacks and 4,110 single buffer releases; ASan and UBSan passed.
+
+This bounds **host queue residency**, not when a packet was on air.
+The simulation serializes policy changes. The actual host still refuses
+secondary data, and there is no AWDL registration or Apple delivery path.
+A live owner would need independent synchronization, on-card address
+and filtering evidence, and a verified transport before attempting that.
+
 ### Same-LAN alternative
 
 An optional workaround uses [LocalSend](https://localsend.org/) on both

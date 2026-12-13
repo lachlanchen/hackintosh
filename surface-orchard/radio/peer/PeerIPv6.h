@@ -26,16 +26,11 @@ typedef struct {
     t_u16 sequence;
 } orchard_peer_ipv6;
 
-/* The RxPD has a 9-bit channel, pkt_rxinfo only 8. Check it before
- * conversion, without accepting another band, monitor traffic or A-MSDUs.
- * PCIe buffers arrive zero-initialized; MLAN_BUF_TYPE_DATA is a TX tag. */
-static inline int orchard_peer_descriptor(const mlan_adapter *a, const mlan_buffer *p)
+/* Before and after MLAN resolves bss_index. PCIe buffers arrive
+ * zero-initialized; MLAN_BUF_TYPE_DATA is a TX tag. */
+static inline const RxPD *orchard_ring_descriptor(const mlan_adapter *a,const mlan_buffer *p)
 {
-    if (!a || !p || !p->pbuf || p->buf_type || p->bss_index != 1 ||
-        !orchard_data_current(a, a->priv[1], p->orchard_rx) ||
-        !orchard_same_association(a, p->orchard_association) ||
-        a->priv[1]->bss_index != 1 || !a->priv[1]->rx_pkt_info ||
-        a->enable_net_mon || p->pparent || p->flags ||
+    if (!a || !p || !p->pbuf || p->buf_type || a->enable_net_mon || p->pparent || p->flags ||
         p->data_len < Rx_PD_SIZEOF(a) || a->rx_buf_size < PCIE_INTF_HEADER_LEN ||
         p->data_len > a->rx_buf_size - PCIE_INTF_HEADER_LEN)
         return 0;
@@ -45,7 +40,17 @@ static inline int orchard_peer_descriptor(const mlan_adapter *a, const mlan_buff
     if (p->data_offset < start || p->data_offset - start >= DMA_ALIGNMENT ||
         ((t_ptr)p->pbuf + p->data_offset - PCIE_INTF_HEADER_LEN) % DMA_ALIGNMENT)
         return 0;
-    const RxPD *rx = (const RxPD *)(p->pbuf + p->data_offset);
+    return (const RxPD *)(p->pbuf + p->data_offset);
+}
+
+/* The RxPD has a 9-bit channel, pkt_rxinfo only 8. Check it before
+ * conversion, without accepting another band, monitor traffic or A-MSDUs. */
+static inline int orchard_peer_descriptor(const mlan_adapter *a, const mlan_buffer *p)
+{
+    const RxPD *rx=orchard_ring_descriptor(a,p);
+    if (!rx || p->bss_index != 1 || !orchard_data_current(a, a->priv[1], p->orchard_rx) ||
+        !orchard_same_association(a, p->orchard_association) ||
+        a->priv[1]->bss_index != 1 || !a->priv[1]->rx_pkt_info) return 0;
     const unsigned channel = (rx->rx_info & RXPD_CHAN_MASK) >> 5;
     return rx->bss_type == MLAN_BSS_TYPE_WIFIDIRECT && !rx->bss_num &&
            !rx->rx_pkt_type && !(rx->flags & ~RXPD_FLAG_UCAST_PKT) &&
