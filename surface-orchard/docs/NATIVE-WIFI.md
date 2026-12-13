@@ -1060,6 +1060,24 @@ does not carry that descriptor. PCIe dequeue time alone cannot bound
 earlier firmware delay. Do not substitute it, an AP beacon timestamp or
 an uncalibrated constant for the missing measurement.
 
+[PeerArrival.h](../radio/peer/PeerArrival.h) tests a possible input **before**
+MLAN strips the descriptor. The [optional header](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_decl.h#L1363-L1417)
+describes a [timestamp](https://www.radiotap.org/fields/timestamp.html),
+not necessarily [TSFT](https://www.radiotap.org/fields/TSFT.html). Its
+[use in the driver](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_rx.c#L423-L438)
+does not show that this firmware delivers it on an ordinary peer port.
+The test accepts only a bound peer on the station channel, both metadata
+flags and a 64-bit first-bit-of-MPDU timestamp with known nonzero accuracy
+in microseconds or nanoseconds. It does not request headers or monitor mode.
+
+Two independent hardware observations must bracket the arrival on the
+same association and correlate that clock with the station clock. At most
+131,072 us may separate them. Both projections must overlap, their union
+must fit in 1,000 us, and the confirming observation must precede the next
+sample. Neither the metadata nor these clock pairs have been obtained on
+the Surface. The fixture uses different simulated clocks, checking all
+65,536 unit/flag combinations for each resolution and every shorter buffer.
+
 The [integrated fixture](../tests/peer_radio.c) ran 1,024 pair attempts
 with 1,664 simulated completions and 192 accepted single-use projections.
 It checked every 16-bit counter and every 16-position channel mask,

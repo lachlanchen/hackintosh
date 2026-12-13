@@ -8,7 +8,7 @@
 #include "mlan_util.h"
 #include "mlan_fw.h"
 #include "mlan_main.h"
-#include "PeerSchedule.h"
+#include "PeerArrival.h"
 #include "mlan_pcie.c"
 
 static mlan_adapter adapter;
@@ -306,6 +306,8 @@ static void pairs(void)
     puts("Passed: 1024 paired clock attempts; 1664 completions; 192 single-use projections.");
 }
 
+#include "peer_arrival.inc"
+
 static void schedules(void)
 {
     static mlan_private peer;
@@ -382,13 +384,13 @@ static void schedules(void)
     store16(s+29,65532);
     const t_u64 time2=anchor-500, time1=time2-65536;
     orchard_aw_observation a={0},b={0};
-    assert(orchard_aw_note(&a,&adapter,&link,link.remote,fields,sizeof(fields),time1-30,time1+30));
+    arrived(&a,&link,fields,time1,0);
     store16(s+29,0); // extended counter wrapped
     assert(!orchard_aw_note(&b,&adapter,&link,link.local,fields,sizeof(fields),time2,time2));
     assert(!orchard_aw_note(&b,&adapter,&link,link.remote,fields,sizeof(fields),time2,time2+1001));
-    assert(orchard_aw_note(&b,&adapter,&link,link.remote,fields,sizeof(fields),time2-30,time2+30));
+    arrived(&b,&link,fields,time2,1);
     orchard_aw_grant result={0};
-    for (unsigned i=0;i<11;++i) {
+    for (unsigned i=0;i<14;++i) {
         orchard_aw_observation bad=b;
         switch (i) {
         case 0: ++bad.binding.epoch[1]; break;
@@ -402,6 +404,9 @@ static void schedules(void)
         case 8: bad.early=bad.late=~(t_u64)0; break;
         case 9: bad.timing.counter=1; break;
         case 10: bad.timing.remaining=64; break;
+        case 11: bad.confirmed=anchor+1; break;
+        case 12: bad.confirmed=bad.late-1; break;
+        case 13: assert(orchard_aw_note(&bad,&adapter,&link,link.remote,fields,sizeof(fields),b.early,b.late)); break;
         }
         assert(!orchard_aw_project(pair,&station,&link,&a,&bad,100,100000,&result));
         assert(!result.slot.end_ns && !pair->consumed);
@@ -410,23 +415,23 @@ static void schedules(void)
     // unusable if even one possible offset predicts a different channel.
     for (unsigned i=3;i<16;++i) { seq[6+i*2]=6; seq[7+i*2]=81; }
     store16(s+29,65532);
-    assert(orchard_aw_note(&a,&adapter,&link,link.remote,fields,sizeof(fields),time1-30,time1+30));
+    arrived(&a,&link,fields,time1,0);
     store16(s+29,0);
     seq[12]=149; seq[13]=124;
-    assert(orchard_aw_note(&b,&adapter,&link,link.remote,fields,sizeof(fields),time2-30,time2+30));
+    arrived(&b,&link,fields,time2,1);
     assert(a.timing.home==7 && b.timing.home==7);
     assert(!orchard_aw_project(pair,&station,&link,&a,&b,100,100000,&result));
     s[1]=8;
     store16(s+29,65535);
-    assert(orchard_aw_note(&a,&adapter,&link,link.remote,fields,sizeof(fields),time1-30,time1+30));
+    arrived(&a,&link,fields,time1,0);
     store16(s+29,3);
-    assert(orchard_aw_note(&b,&adapter,&link,link.remote,fields,sizeof(fields),time2-30,time2+30));
+    arrived(&b,&link,fields,time2,1);
     assert(!orchard_aw_project(pair,&station,&link,&a,&b,100,100000,&result));
     for (unsigned i=3;i<16;++i) { seq[6+i*2]=44; seq[7+i*2]=115; }
     store16(s+29,65535);
-    assert(orchard_aw_note(&a,&adapter,&link,link.remote,fields,sizeof(fields),time1-30,time1+30));
+    arrived(&a,&link,fields,time1,0);
     store16(s+29,3);
-    assert(orchard_aw_note(&b,&adapter,&link,link.remote,fields,sizeof(fields),time2-30,time2+30));
+    arrived(&b,&link,fields,time2,1);
     assert(orchard_aw_project(pair,&station,&link,&a,&b,100,100000,&result));
     assert(result.slot.start_ns>(time2+8192+1024)*1000 &&
            result.slot.end_ns<(time2+8192+16384-1024)*1000);
@@ -438,6 +443,7 @@ static void schedules(void)
     orchard_association_changed(&station);
     assert(!orchard_home_current(&adapter,&result.peer,&result.slot,0,NULL));
     pair=NULL;
+    puts("Passed: synthetic RX metadata in us and ns, 65536 flag pairs each, clock bounds and stale latches.");
     puts("Passed: 65536 AW counters and masks, adjacent observations, phase ambiguity, clock projection and reconnect.");
 }
 

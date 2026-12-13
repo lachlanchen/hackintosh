@@ -87,7 +87,7 @@ static inline int orchard_aw_decode(const t_u8 *data, unsigned bytes, t_u8 home,
 typedef struct {
     orchard_aw_timing timing;
     orchard_peer_binding binding;
-    t_u64 early, late;
+    t_u64 early, late, confirmed;
 } orchard_aw_observation;
 
 static inline int orchard_aw_interior(const orchard_aw_timing *t)
@@ -160,7 +160,8 @@ static inline int orchard_aw_project(orchard_clock_pair *pair, const mlan_privat
         a->timing.guard!=b->timing.guard ||
         b->late>~(t_u64)0-131072 || b->late-a->early>131072 ||
         pair->issued!=2 || !pair->io[1].sample.tsf_us ||
-        pair->io[1].sample.tsf_us < b->late ||
+        a->confirmed<a->late || a->confirmed>=b->early || b->confirmed<b->late ||
+        pair->io[1].sample.tsf_us < b->confirmed ||
         __builtin_memcmp(a->timing.master,b->timing.master,6) ||
         __builtin_memcmp(a->timing.sequence,b->timing.sequence,sizeof(a->timing.sequence)) ||
         ((a->timing.counter/4+1)&0x3fff)!=b->timing.counter/4 ||
