@@ -17,7 +17,7 @@ case ${1:-identity} in
     "$out/firmware-test"
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror tests/gp106_sec2.cpp gpu/gp106/Sec2Exchange.cpp -o "$out/sec2-test"
     "$out/sec2-test"
-    for unit in FirmwareBank Sec2Exchange; do
+    for unit in FirmwareBank Sec2Exchange GrProgram; do
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
       file "$out/$unit.o"

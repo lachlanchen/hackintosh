@@ -774,6 +774,38 @@ The decoder has no hardware writer. These checks do not establish register
 access, vendor firmware authentication, a configured compute channel, or CUDA
 execution. They are not a reason to enable the driver on normal boot.
 
+#### From tables to ordered operations
+
+[GrProgram](../gpu/gp106/GrProgram.cpp) encodes the four reviewed files
+as a caller-owned, off-stack transcript. It never maps a BAR, polls
+hardware or accepts a register command from a client. Table sizes and
+structure are not signatures: use immutable, independently pinned files.
+The [checker](../tools/check_gp106_tables.py) verifies all four complete
+hashes before it invokes the optional comparison. Supply the path to the
+already mounted installation. The repository contains no NVIDIA tables.
+
+```sh
+bash scripts/build_gp106.sh firmware
+python3 tools/check_gp106_tables.py "$FIRMWARE/nvidia/gp106/gr" --nouveau "$LINUX_6_12/drivers/gpu/drm/nouveau"
+```
+
+The [comparison](../tests/gp106_program_reference.c) compiles the Linux
+v6.12 [pack converters](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk20a.c#L30-L153)
+and [three GR loops](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c#L1077-L1157)
+with local C callbacks. It records each status read as a wait for the
+busy bit to clear, with a simulated immediate success. The GP104-family
+[context path](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/ctxgf100.c#L1342-L1431)
+includes one empty VEID pass. The method data latch spans three class
+groups. Retain the original ordering, including all eight compute methods.
+
+On the installed firmware files all 4,740 positions agreed: 3,776 stores,
+960 waits and four additional idle checks. [Host tests](../tests/gp106_program.cpp)
+rejected 29 input faults and 18,960 single-field mutations under ASan and
+UBSan. The macOS kernel object had no unresolved symbols. **Not a startup
+script.** Engine setup, context binding, dynamic routing, restoration of
+saved state and synchronization must intervene between phases. Neither a
+working engine nor an NVIDIA training launch follows from this comparison.
+
 ### Offline GP106 firmware layout (2026-12-12)
 
 ```sh
