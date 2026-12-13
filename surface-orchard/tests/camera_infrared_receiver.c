@@ -2,6 +2,7 @@
 #include "camera_receiver_fake.h"
 #include "oc_isp.h"
 #include "oc_ir_timing.h"
+#include "InfraredBars.h"
 #include <math.h>
 
 static unsigned value(unsigned x, unsigned y) {
@@ -97,6 +98,71 @@ static void receiver(unsigned nominal, unsigned period, unsigned blank) {
     printf("IR model: %u ns, 307200 Y10 samples, %u allocation failures; no camera access.\n", period, count);
 }
 
+static void vertical_bars(uint8_t *raw, bool flip, bool phase) {
+    memset(raw,0,OCIRBytes);
+    for (unsigned y=0;y<OCIRHeight;++y) for (unsigned x=0;x<OCIRWidth;++x) {
+        const unsigned col=flip ? 7-x/80 : x/80;
+        const unsigned sample=phase ? 1023*((col>>((x&1)+(y&1)))&1u) : col*142;
+        uint8_t *base=raw+y*OCIRStride+(x/25)*32;
+        for (unsigned k=0;k<10;++k) {
+            const unsigned bit=(x%25)*10+k;
+            if (sample&(1u<<k)) base[bit/8]|=1u<<(bit%8);
+        }
+    }
+}
+
+static void pattern(void) {
+    oc_dev device={0};
+    device.reg[kOCRegionCIO2]=regs;
+    failAt=UINT_MAX;
+    memset(regs,0,sizeof(regs));
+    oc_cio2 ring;
+    assert(!oc_ir_prepare(&ring,&device));
+    assert(!oc_cio2_start(&ring) && master);
+    for (unsigned i=0;i<4;++i) {
+        fbpt_entry *slot=slot_entries(&ring,i);
+        slot[0].first.ctrl=0;
+        slot[1].second.num_of_bytes=OCIRBytes;
+    }
+    oc_cio2_frame frame={0};
+    assert(oc_cio2_wait_burst(&ring,&frame,4)==1 && frame.slot==3);
+    uint8_t *raw=ring.buf[3].va;
+    vertical_bars(raw,false,false);
+    assert(!oc_ir_bars(&ring,&frame));
+    oc_cio2_stop(&ring);
+    assert(!master && oc_ir_bars(&ring,&frame));
+    for (unsigned i=0;i<4;++i) {
+        vertical_bars(raw,i&1,i&2);
+        assert(oc_ir_bars(&ring,&frame));
+        raw[OCIRStride*229+32+1]^=2;
+        assert(!oc_ir_bars(&ring,&frame));
+    }
+    vertical_bars(raw,false,false);
+    for (unsigned i=0;i<OCIRBytes;++i) {
+        frame.bytes=i;
+        assert(!oc_ir_bars(&ring,&frame));
+    }
+    frame.bytes=OCIRBytes;
+    frame.ctrl=1;
+    assert(!oc_ir_bars(&ring,&frame));
+    frame.ctrl=0;
+    ring.buf[3].pages--;
+    assert(!oc_ir_bars(&ring,&frame));
+    ring.buf[3].pages++;
+    ++ring.errors;
+    assert(!oc_ir_bars(&ring,&frame));
+    ring.errors=0;
+    gradient(raw);
+    assert(!oc_ir_bars(&ring,&frame));
+    memset(raw,0,OCIRBytes);
+    assert(!oc_ir_bars(&ring,&frame));
+    memset(raw,255,OCIRBytes);
+    assert(!oc_ir_bars(&ring,&frame));
+    oc_cio2_release(&ring);
+    assert(!allocations);
+    puts("IR bars: four synthetic patterns, corrupt frames and every truncation. No device I/O.");
+}
+
 int main(void) {
     oc_ir_timing timing = {.frame_ns = 777};
     assert(!oc_ir_timing_for_mode(19200000, 319200000, 1, 30, NULL));
@@ -108,4 +174,5 @@ int main(void) {
     receiver(30, 33330667, 1244);
     receiver(60, 16626667, 380);
     receiver(90, 11058667, 92);
+    pattern();
 }

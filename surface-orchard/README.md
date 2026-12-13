@@ -54,11 +54,15 @@ from the original private checkout. It checks the updated media without restarti
 
 The [first lab boot](docs/NATIVE-WIFI.md#first-lab-boot-2026-12-13) reached
 IEEE80211 registration and Bluetooth audio routing, but CoreWLAN did not
-bind. The [command status fix](docs/NATIVE-WIFI.md#command-status-correction)
-needs a new hardware test. Do not activate the older radio in `station.cfg`.
+bind. With [binding-6](docs/NATIVE-WIFI.md#apple-scan-handoff) CoreWLAN
+recognized the active, powered interface and the Apple menu opened.
+Firmware returned scan records but the Apple list was empty. Binding-7
+is staged for testing that handoff. Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 No entry enables AirDrop or CUDA. The [manual GPU profile](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification)
 is an offline rehearsal only. Neither `gpu.cfg` nor `aperture.cfg` is that profile.
+The [infrared pattern test](docs/CAMERA.md#ir-vertical-pattern) and
+[peer timing tests](docs/NATIVE-WIFI.md#peer-availability-windows) are offline only.
 
 On the original private checkout, [`./orchard review-normal-video`](docs/DISTRIBUTION.md#normal-video-rehearsal)
 tests a full-width front and rear camera upgrade and rollback **on copies only**.

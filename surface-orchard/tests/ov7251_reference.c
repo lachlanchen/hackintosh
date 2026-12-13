@@ -2,6 +2,7 @@
 // Built only against the hash-pinned local upstream data, not linked into a driver.
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 #include "oc_ir_readback.h"
 
 typedef uint8_t u8;
@@ -96,7 +97,21 @@ static unsigned exercise(struct trial s, unsigned fps) {
     return injected;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc==2 && !strcmp(argv[1],"--standby-data")) {
+        const struct ov7251_mode_info *vga=&ov7251_mode_info_data[0];
+        assert(vga->data==ov7251_setting_vga_30fps && vga->exposure_def==504);
+        for (unsigned i=0;i<vga->data_size;++i) {
+            const struct reg_value *r=&vga->data[i];
+            // No strobe settings, streaming or pad control in the generated data.
+            if ((r->reg>>8)==0x3b || !i) continue;
+            assert(r->reg>=0x3012 && r->reg<=0x5001 && r->reg>>8!=0x3d);
+            const uint8_t bytes[]={(uint8_t)(r->reg>>8),(uint8_t)r->reg,r->val};
+            if (fwrite(bytes,1,3,stdout)!=3) return 1;
+        }
+        return fflush(stdout)!=0;
+    }
+    assert(argc==1);
     const unsigned input = supported_xclk_rates[OV7251_19_2_MHZ];
     const struct ov7251_pll_cfgs *clock = ov7251_pll_cfgs[OV7251_19_2_MHZ];
     unsigned slot = 0;

@@ -28,6 +28,18 @@ build_kext() {
     -isystem "$deps" -Icamera/include -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -fno-builtin -fno-common)
   local name=OrchardCamera src=OrchardCamera info=Info
   local extra=()
+  if [[ $what == ir-pattern ]]; then
+    # Unlinked kernel object only. Never add this variant to an existing boot.
+    python3 tools/ov8865_profile.py "${ORCHARD_OV8865_SOURCE:?provide pinned OV8865 source}" "$obj"
+    xcrun clang++ "${kflags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
+      -Wall -Wextra -Werror -Wframe-larger-than=2048 -Wno-deprecated-declarations -Wno-unused-parameter \
+      -DORCHARD_FIXED_FRAME -DORCHARD_SCENE_FRAME -DORCHARD_SCENE_WARMUP=3 \
+      -DORCHARD_VIDEO_BURST -DORCHARD_VIDEO_LIVE -DORCHARD_NATIVE_FIELD -DORCHARD_PACKED_FIELD \
+      -DORCHARD_REAR_ID -DORCHARD_REAR_LIVE -DORCHARD_IR_ID -DORCHARD_IR_GUARD -DORCHARD_IR_PATTERN \
+      -Icamera/core -I"$pattern" -I"$obj" -c camera/kext/FrontVideo.cpp -o "$obj/ir-pattern.o"
+    file "$obj/ir-pattern.o"
+    return
+  fi
   if [[ $what == rear-meter ]]; then
     # Only when explicitly requested with the pinned kernel dependencies.
     # Compile unlinked objects. Do not emit an installable trial bundle.
@@ -169,6 +181,18 @@ compile_stream() {
 }
 
 case $what in
+  ir-pattern)
+    pattern=$(mktemp -d "$out/ir-pattern.XXXXXXXX")
+    python3 tools/ov7251_profile.py "${ORCHARD_OV7251_SOURCE:?provide pinned OV7251 source}" --pattern-build "$pattern"
+    flags=(-arch x86_64 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined
+           -fno-sanitize-recover=all -Icamera/include -Icamera/core -I"$pattern")
+    xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_infrared_pattern.cpp -o "$pattern/pattern"
+    "$pattern/pattern"
+    xcrun clang -std=c11 "${flags[@]}" -DORCHARD_FIXED_FRAME -DORCHARD_SCENE_WARMUP=3 \
+      tests/camera_infrared_receiver.c camera/core/oc_isp.c -o "$pattern/receiver"
+    "$pattern/receiver"
+    build_kext
+    ;;
   rear-meter)
     # No driver output. Exercise both profiles using a simulated sensor.
     meter="$out/rear-meter"
@@ -303,5 +327,5 @@ case $what in
   kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|ir-guard) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

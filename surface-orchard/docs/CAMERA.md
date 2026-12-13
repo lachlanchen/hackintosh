@@ -1553,6 +1553,53 @@ for its 800 x 600 output. The output width alone does not imply a centered
 800-column sensor crop. Check the real framing, orientation and colour with
 the attended rear preview; a test pattern cannot validate optics.
 
+#### IR vertical pattern
+
+**Offline, not installed, not in any boot menu.** The [test variant](../camera/kext/InfraredTrial.hpp)
+builds an unlinked x86-64 kernel object. There is no request tool for it.
+The [guarded standby build](#white-indicator-and-passive-standby-trial)
+is for the earlier physical checks. A successful ID, white LED or test
+pattern would not establish that a real IR scene is visible.
+
+Use the pinned VoodooSerial and VoodooGPIO dependencies from the dual
+camera build and the original Linux v6.12 camera source files:
+
+```sh
+export ORCHARD_OV7251_SOURCE="$LINUX_6_12/drivers/media/i2c/ov7251.c"
+export ORCHARD_OV8865_SOURCE="$LINUX_6_12/drivers/media/i2c/ov8865.c"
+bash scripts/build_camera.sh ir-pattern
+```
+
+The [reference tool](../tools/ov7251_profile.py) selects only the 30 fps
+VGA standby data. It omits the output pad register and **all** strobe
+settings, then checks the digest of 105 unique entries. Generated data
+stays under `build/`. See the [sensor's vertical pattern control](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov7251.c#L993-L1013)
+and [Surface strobe report](https://lists.openwall.net/linux-kernel/2026/11/13/270).
+Nothing requests illumination. Reference strobe defaults are required
+on readback, not forced by writing them. A different reset value must
+be investigated, not silently accepted.
+
+The one-shot path requires the white indicator trial and guarded standby
+on the same instance. The request expires after 60 seconds, a color
+capture or a power transition. It reserves CAM3, CAMF, CAMR and CIO2,
+checks for inactive receivers and keeps the white indicator on until
+reset, clock shutdown and DMA stop are confirmed. The [controller](../camera/include/InfraredPattern.hpp)
+reads back identity, disabled output pads, clocks, geometry, exposure,
+gain, pattern and stream state. A failed write can still have reached
+the sensor. Cleanup attempts reset, clock-off and receiver shutdown
+independently. Unconfirmed shutdown blocks the service.
+
+Three complete frames are skipped. The next descriptor must be complete,
+observed 90 to less than 600 ms after the stream request and owned by the
+CPU after shutdown. [Validation](../camera/include/InfraredBars.h)
+checks a narrow eight-bar hypothesis; a different actual test pattern
+could fail. No pixel export, preview, virtual device or face recognition.
+The host simulator rejected 4,236 failed operations (including lost
+acknowledgements) and 1,384 read-bit changes. Four synthetic bar
+arrangements passed; black, white, ramp, corrupted frames and all 399,360
+shorter lengths failed. ASan and UBSan passed. The previous `ir-guard`
+driver and helper still rebuilt byte-identically.
+
 ### Camera processing
 
 **Build 10.** Enhanced now meters white balance over a wider range of

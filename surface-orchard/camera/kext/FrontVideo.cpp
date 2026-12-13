@@ -8,6 +8,9 @@
 #error IR identification requires the dual camera build
 #endif
 #include "InfraredID.hpp"
+#ifdef ORCHARD_IR_PATTERN
+#include "InfraredTrial.hpp"
+#endif
 #endif
 #endif
 #include <IOKit/IODMACommand.h>
@@ -91,6 +94,15 @@ class OrchardFrontVideo : public IOService {
     bool infraredUsed=false;
 #ifdef ORCHARD_IR_GUARD
     bool indicatorUsed=false,indicatorCycled=false;
+#ifdef ORCHARD_IR_PATTERN
+    bool patternReady=false;
+    uint64_t standbyTime=0;
+    void cancelPattern() {
+        indicatorCycled=false;
+        if (patternReady) setProperty("InfraredPatternStatus","expired");
+        patternReady=false;
+    }
+#endif
 #endif
 #endif
     bool offline=false;
@@ -145,6 +157,9 @@ class OrchardFrontVideo : public IOService {
         if (msg==kIOMessageSystemWillSleep || msg==kIOMessageSystemWillPowerOff ||
             msg==kIOMessageSystemWillRestart) {
             s->sleeping=true;
+#ifdef ORCHARD_IR_PATTERN
+            s->cancelPattern();
+#endif
             if (s->live.pci) s->finish("stream stopped for power transition");
         } else if (msg==kIOMessageSystemHasPoweredOn || msg==kIOMessageSystemWillNotSleep)
             s->sleeping=false;
@@ -179,6 +194,9 @@ public:
             const char *error=nullptr;
             if (!streamOwner) {
                 streamOwner=client;
+#ifdef ORCHARD_IR_PATTERN
+                cancelPattern();
+#endif
 #ifdef ORCHARD_REAR_LIVE
                 live.rearMode=rear;
 #endif
@@ -220,6 +238,9 @@ public:
         if (!setProperty("InfraredIDStatus","idle")) return false;
 #ifdef ORCHARD_IR_GUARD
         if (!setProperty("InfraredLightStatus","idle")) return false;
+#ifdef ORCHARD_IR_PATTERN
+        if (!setProperty("InfraredPatternStatus","locked")) return false;
+#endif
 #endif
 #endif
 #ifdef ORCHARD_VIDEO_BURST
@@ -271,6 +292,9 @@ public:
         if (!IOLockTryLock(lock)) return kIOReturnBusy;
 #ifdef ORCHARD_VIDEO_LIVE
         if (sleeping || streamOwner) { IOLockUnlock(lock); return kIOReturnBusy; }
+#ifdef ORCHARD_IR_PATTERN
+        cancelPattern();
+#endif
 #endif
         auto pci=OSDynamicCast(IOPCIDevice,getProvider());
         if (!offline && !isInactive() && isOpen(client) && sequence<=UINT64_MAX-count &&
@@ -318,11 +342,37 @@ public:
                     if (!setProperty(pulse ? "InfraredLightStatus" : "InfraredIDStatus",state))
                         rc=kIOReturnNoMemory;
                     indicatorCycled=pulse && rc==kIOReturnSuccess;
+#ifdef ORCHARD_IR_PATTERN
+                    if (!pulse && rc==kIOReturnSuccess) {
+                        standbyTime=oc_now_us();
+                        patternReady=setProperty("InfraredPatternStatus","awaiting local request");
+                        if (!patternReady) rc=kIOReturnNoMemory;
+                    }
+#endif
                 }
             }
             IOLockUnlock(lock);
             return rc;
         }
+#ifdef ORCHARD_IR_PATTERN
+        if (d && d->getCount()==1 && d->getObject("TestIRVerticalPattern")==kOSBooleanTrue) {
+            if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+            IOReturn rc=kIOReturnNotReady;
+            if (!offline && !sleeping && !isInactive() && indicatorUsed && infraredUsed && patternReady) {
+                const auto now=oc_now_us();
+                if (!standbyTime || now<standbyTime || now-standbyTime>=60000000) cancelPattern();
+                else if (isOpen() || streamOwner || live.pci) rc=kIOReturnBusy;
+                else {
+                    patternReady=false;
+                    const char *state="IR test unavailable";
+                    rc=testIRPattern(this,OSDynamicCast(IOPCIDevice,getProvider()),state,offline);
+                    if (!setProperty("InfraredPatternStatus",state)) rc=kIOReturnNoMemory;
+                }
+            }
+            IOLockUnlock(lock);
+            return rc;
+        }
+#endif
 #else
         if (d && d->getCount()==1 && d->getObject("ReadInfraredID")==kOSBooleanTrue) {
             if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
