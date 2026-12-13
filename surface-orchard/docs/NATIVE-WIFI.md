@@ -277,7 +277,7 @@ station control flow in the same process as those Marvell callbacks.
 It independently lays out the expected 64-byte Sequoia metadata at byte
 offsets and appends the original information elements. All 104 generated
 results matched, followed by one correctly ordered completion per batch
-(32 total, including empty batches). Eight more open and WPA2 simulations
+(32 total, including empty batches). Twenty open and WPA2 simulations
 selected an earlier entry after an empty disjoint batch and 20 seconds
 of simulated user delay. They required a fresh directed check, matching
 association, authorization and a fresh signal before the link events.
@@ -308,10 +308,25 @@ checked sizes are first beacon 20, association 28, connection 164, signal
 336, channel list 3,206 and hardware address 12. Do not substitute the
 larger beacon or signal structures from a different OS.
 
+On this installation, WCL sends 988 bytes for command 442. The
+[reference decoder](https://github.com/laobamac/itlwm/blob/83c423ec5e9791d4f0a5a42cc97e98133642230a/AirportItlwm/WCL/WCL.hpp#L531-L562)
+uses a bounded 716-byte prefix: 536 bytes up to the list, then at most
+ten 18-byte choices. The count is at 532. The first address is at 540
+and its control channel specification at 552. The verifier checks the
+command, length and the three routines constructing that input in the
+on-disk collection. It never reads a live join request.
+
+The [host test](../tests/native_host.cpp) supplies 988 synthetic bytes,
+with nonzero data after the prefix. It covers open, both WPA2-Personal
+key tags with and without an RSN override, two scan completion paths and
+both event orderings. All 160 invalid inputs were rejected before a
+new host request, including an unknown first address with a valid second
+choice. This is not permission to choose a different access point.
+
 With `ORCHARD_NATIVE_BINARY` set to the kext **executable**, the
 [negative tests](../tests/test_native_layout.py) also change in-memory
-readbacks of the table, sizes and beacon consumer. Each of the eleven
-event substitutions and seven other mutations was rejected. A clean
+readbacks of the table, sizes, beacon consumer and join producer. Each of
+the eleven event substitutions and twelve other mutations was rejected. A clean
 native build matched the binding-7 hash above. No system files are
 patched. On the reviewed WCL queue path a post copies its payload, but
 neither its return value nor these checks imply cache admission. Observe

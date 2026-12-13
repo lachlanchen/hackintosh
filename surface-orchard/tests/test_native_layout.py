@@ -89,6 +89,9 @@ class LayoutTests(unittest.TestCase):
         table = event + 211 + struct.unpack("<i", read(event + 207, 4))[0]
         scan = "__ZN14WCLScanManager"
         board = "ER20bulletinBoardMessage"
+        cmd = kernel.symbols["__ZN14WCLJoinManager27handleSendCandidateToDriverEPv"] + 759
+        req = "__ZN14WCLJoinRequest"
+        candidates = "P25apple80211AssocCandidates"
         cases = (
             (event + 204, 0, "table reference"),
             (kernel.symbols[scan + "11sendRequestEP14WCLScanRequest"] + 52, 1, "message size"),
@@ -98,6 +101,13 @@ class LayoutTests(unittest.TestCase):
             (kernel.symbols[scan + "22ScanResultEventHandler" + board] + 26, 13, "result limits"),
             (kernel.symbols["__ZN16IO80211BSSBeacon20setBeaconDataFromMsgER14BeaconMetaDataPh"],
              128, "beacon fields"),
+            (cmd, 2, "join command"),
+            (cmd, 10, "join command"),
+            (kernel.symbols[req + "23fillAssocCandidatesListE" + candidates +
+                            "29apple80211_battery_save_modesR14wnmStateInfo_tb"], 410, "join fields"),
+            (kernel.symbols[req + "18addAssocCandidatesEP16WCLJoinCandidate" + candidates],
+             153, "join fields"),
+            (kernel.symbols[req + "12trimRsnIeLenEv"], 20, "join fields"),
         )
         for location, index, message in cases:
             def changed(where, size):

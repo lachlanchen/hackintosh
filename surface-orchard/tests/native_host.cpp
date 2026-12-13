@@ -426,7 +426,8 @@ static void disconnect() {
 
 // Select the network from the first batch after a disjoint empty one.
 // The second scan inside requestConnect must still confirm this exact BSS.
-static void menuJoin(bool secure,bool early,bool immediate) {
+static void menuJoin(unsigned form,bool early,bool immediate) {
+    const bool secure=form!=0;
     reset();
     syncRead=immediate;
     ScanWire::now=100;
@@ -447,18 +448,43 @@ static void menuJoin(bool secure,bool early,bool immediate) {
     ScanWire::now+=1200;
     sta.tick(&sta,sta.timer);
     checkHost(sta.done==2 && !sta.seen && sta.continuingScan && host.siteCount==1);
-    uint8_t selection[0x2cc]{};
-    selection[0x10]=1; selection[0x1c]=sizeof(ssid); selection[0x214]=1;
+    // 24G720 sends 988 bytes. Only the first 536 + 10 * 18 are needed.
+    // Use opaque nonzero data after that prefix, not an implicit zero terminator.
+    uint8_t selection[988]{};
+    memset(selection+716,0xa5,sizeof(selection)-716);
+    selection[4]=120;
+    selection[16]=1; selection[28]=sizeof(ssid); selection[532]=1;
     memcpy(selection+0x20,ssid,sizeof(ssid));
-    memcpy(selection+0x21c,bssid,6);
-    selection[0x228]=36; selection[0x229]=0xd0;
+    memcpy(selection+540,bssid,6);
+    selection[552]=36; selection[553]=0xd0;
     if (secure) {
-        selection[0x14]=8; selection[0x44]=sizeof(pmk); selection[0x48]=6;
+        // Exercise both PMK tags with and without a supplied RSN override.
+        selection[20]=8; selection[68]=sizeof(pmk); selection[72]=form<=2 ? 6 : 7;
         memcpy(selection+0x50,pmk,sizeof(pmk));
-        selection[0xd4]=sizeof(rsn);
-        memcpy(selection+0xd6,rsn,sizeof(rsn));
+        selection[212]=(form&1) ? sizeof(rsn) : 0;
+        memcpy(selection+214,rsn,sizeof(rsn));
     }
     ScanWire::now+=20000;
+    auto reject=[&](unsigned offset,uint8_t value,IOReturn expected) {
+        const auto original=selection[offset];
+        selection[offset]=value;
+        checkHost(sta.handle(Request::join,selection)==expected);
+        checkHost(!submitted && !host.connectPending && !host.authorized && !host.published);
+        checkHost(sta.window.valid && !sta.connected && !sta.up);
+        selection[offset]=original;
+    };
+    reject(532,0,kIOReturnBadArgument);
+    reject(532,11,kIOReturnBadArgument);
+    reject(540,3,kIOReturnBadArgument);
+    reject(552,149,kIOReturnUnsupported);
+    reject(553,0x10,kIOReturnUnsupported);
+    reject(32,0,kIOReturnUnsupported);
+    reject(20,4,kIOReturnUnsupported);
+    // An unknown first choice must not silently join the second one.
+    selection[532]=2;
+    memcpy(selection+554,selection+536,18);
+    reject(545,0x3e,kIOReturnNotFound);
+    selection[532]=1;
     checkHost(!sta.handle(Request::join,selection) && !sta.window.valid && !sta.connected);
     bzero(selection,sizeof(selection));
     advanceConnect(secure,0,false,0);
@@ -587,8 +613,8 @@ int main() {
     puts("MLAN scan: decoder to station wire, immediate/deferred GET, 104 byte-checked results and 32 ordered completions.");
     for (unsigned n=0;n<8;++n) mixedTable(n&1,n&2,n&4);
     puts("Mixed scan: 48 rows, 24 parsed, 20 delivered, including 8 long WPA2 beacons.");
-    for (unsigned n=0;n<8;++n) menuJoin(n&1,n&2,n&4);
-    puts("Station wire: 8 simulated open/WPA2 selections after empty final batches through fresh signal and link events.");
+    for (unsigned n=0;n<20;++n) menuJoin(n/4,n&1,n&2);
+    puts("Station wire: 20 simulated 988-byte open/WPA2 selections, 160 rejected requests, fresh signal and link events.");
     reset();
     for (unsigned mask=0;mask<16;++mask) {
         eventBeforeReturn(mask&1,mask&2,mask&4,mask&8);

@@ -278,6 +278,27 @@ def check_station_messages(kernel):
     require(sha256(kernel.read(beacon, 878)).hexdigest() ==
             "e7308567dffb2836db700dd20e69d5e521d03f9f8f58f275cb3b94706be324be",
             "Unreviewed station beacon fields or flags")
+    check_join_messages(kernel)
+
+
+def check_join_messages(kernel):
+    # The 24G720 command is larger than decodeJoin's bounded 716-byte prefix.
+    # Pin the producer as well as the length: 536 + 10 * 18 ends at the first
+    # byte the driver does not need. Never inspect a user's association data.
+    send = kernel.symbols["__ZN14WCLJoinManager27handleSendCandidateToDriverEPv"]
+    command = (b"\x41\xb8" + struct.pack("<I", 988) + bytes.fromhex("4889dfbe") +
+               struct.pack("<I", 442) + bytes.fromhex("31d24c89f14531c9e8"))
+    require(kernel.read(send + 759, len(command)) == command, "Unexpected station join command")
+    request = "__ZN14WCLJoinRequest"
+    candidates = "P25apple80211AssocCandidates"
+    for method, size, digest in (
+            ("23fillAssocCandidatesListE" + candidates + "29apple80211_battery_save_modesR14wnmStateInfo_tb",
+             1114, "0d78bd43333da636839065c1aefe193ed8456f8de86129975ba0fbfcfaf13cbe"),
+            ("18addAssocCandidatesEP16WCLJoinCandidate" + candidates,
+             382, "bbafd258972360498734233ac11fb0add79b07122a3cfdbb6fa5a39c901e1a89"),
+            ("12trimRsnIeLenEv", 172, "ff754b2c74a154ca2059c35fc1a391325d289283403ba6259940d1f3718325c8")):
+        require(sha256(kernel.read(kernel.symbols[request + method], size)).hexdigest() == digest,
+                f"Unreviewed station join fields: {method}")
 
 
 def verify_layout(binary, *, archived=False):
