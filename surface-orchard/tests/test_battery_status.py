@@ -1,15 +1,68 @@
+import contextlib
 from datetime import datetime, timezone
+import io
 from pathlib import Path
+import plistlib
 import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import battery_status
 from battery_status import hub_snapshot, linux_report, mac_report, windows_reference
 
 
 class BatteryTests(unittest.TestCase):
+    def test_read_only_command_and_no_stale_or_partial_totals(self):
+        import orchard_setup
+        apple = dict(AppleRawCurrentCapacity=0, AppleRawMaxCapacity=300, DesignCapacity=1200,
+                     CycleCount=0, BatteryInstalled=True, ExternalConnected=False, IsCharging=False,
+                     Serial="private", CurrentCapacity=100)
+        one = dict(Instance=1, Present=True, Unit=0, Remaining=1000, Full=2000, Design=3000, State=5)
+        two = dict(Instance=2, Present=True, Unit=1, DesignMV=8000, Remaining=500, Full=500, Design=1000, State=2)
+        sample = dict(CFBundleIdentifier="com.xavier.BigSurface", OrchardSB2BatteryTrial=True,
+                      OrchardPackState="complete", OrchardPackSampleNS=1, OrchardPacks=[one, two])
+        for hubs, ns, expected in [([], 1, 77), ([sample], 30_000_000_002, 77),
+                ([sample | dict(OrchardPacks=[one, dict(Instance=2, Present=False)])], 1, 77),
+                ([sample], 30_000_000_001, 0)]:
+            rows = ([apple], [dict(BatteryCount=1)], hubs)
+            with patch.object(battery_status.subprocess, "check_output", side_effect=map(plistlib.dumps, rows)) as run, \
+                    patch.object(battery_status.time, "monotonic_ns", return_value=ns), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(orchard_setup.main(["battery"]), expected)
+            self.assertEqual(run.call_args_list, [call(["/usr/sbin/ioreg", "-arc", cls, "-d", "1"], timeout=10)
+                              for cls in ("AppleSmartBattery", "SurfaceBatteryDriver", "SurfaceSerialHubDriver")])
+            text = output.getvalue()
+            self.assertIn("charge 0.0%; full/design 25.0%; cycles 0", text)
+            self.assertNotIn("private", text)
+            if expected:
+                self.assertIn("unavailable", text)
+                self.assertNotIn("83.3%", text)
+            else:
+                self.assertIn("discharging, critical", text)
+                self.assertIn("estimated with design voltage", text)
+                self.assertIn("charge 83.3%; full/design 54.5%", text)
+
+    def test_bigsurface_placeholder_is_not_a_measurement(self):
+        driver = dict(CFBundleIdentifier="com.xavier.BigSurface", BatteryCount=1)
+        raw = dict(AppleRawCurrentCapacity=5706, AppleRawMaxCapacity=5706, DesignCapacity=5706,
+                   CycleCount=1, Voltage=7570, BatteryInstalled=True, ExternalConnected=True)
+        report = mac_report([raw], [driver])
+        self.assertIsNone(report["visible_packs"][0]["reported_charge_pct"])
+        with patch.object(battery_status, "read_mac", return_value=report), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(battery_status.check(), 77)
+        self.assertIn("fallback", output.getvalue())
+        self.assertNotIn("%", output.getvalue())
+        for node, drivers in ((raw, []), (raw | dict(Voltage=7600), [driver]), (raw | dict(CycleCount=0), [driver])):
+            self.assertEqual(mac_report([node], drivers)["visible_packs"][0]["reported_charge_pct"], 100)
+        for value in ({}, [0], ["private"]):
+            with patch.object(battery_status.subprocess, "check_output", return_value=plistlib.dumps(value)), \
+                    self.assertRaisesRegex(ValueError, "registry data"):
+                battery_status.read_mac()
+
     def test_separate_historical_energy_only(self):
         now = datetime(2025, 1, 4, tzinfo=timezone.utc)
         def record(day, full):

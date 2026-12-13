@@ -5,6 +5,31 @@ the gauge and power decisions reflect both physical packs without changing
 how the embedded controller charges them. First obtain independently
 checkable readings; do not publish an estimate as a system battery.
 
+## Check the current boot
+
+```sh
+./orchard battery
+```
+
+Reads three IORegistry classes. It does not send a controller request,
+poll in the background or change how either pack charges. Apple service
+numbers are not physical slot identifiers. On this Surface the current
+service reports one fully charged pack, not a combined measurement.
+
+- **Charge** is remaining capacity divided by last full capacity.
+- **Full/design** compares last full capacity with nominal capacity. It
+  is a reported ratio, not a calibration or a diagnosis.
+- **Combined** requires a valid EC sample from both slots no more than
+  30 seconds old. Exit 0 means both slots qualified. Exit 77 means no
+  combined reading; any usable individual values are still shown.
+
+The pinned [poller](https://github.com/Xiashangning/BigSurface/blob/3e55c388ff91b007f51d4d6085a1b3acbd447e28/BigSurface/BigSurface/SurfaceBattery/SurfaceBatteryDriver.cpp#L136-L215)
+can substitute a fixed SP7 sample after a failed battery query. After
+[conversion](https://github.com/Xiashangning/BigSurface/blob/3e55c388ff91b007f51d4d6085a1b3acbd447e28/BigSurface/BigSurface/SurfaceBattery/BatteryManager.cpp#L14-L29)
+this matches 5,706 mAh for remaining, full and design, 7,570 mV and one
+cycle. Under BigSurface the reader withholds this exact combination as
+ambiguous. This is a heuristic, not proof a specific EC request failed.
+
 ## Compare with Windows without rebooting
 
 `python3 tools/battery_status.py` reports the live macOS view without

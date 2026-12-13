@@ -84,7 +84,7 @@ def read_windows(volume):
 
 
 def hub_snapshot(hubs, uptime_ns):
-    if len(hubs) != 1:
+    if len(hubs) != 1 or not isinstance(hubs[0], dict):
         return None
     hub, = hubs
     stamp = hub.get("OrchardPackSampleNS")
@@ -122,20 +122,30 @@ def hub_snapshot(hubs, uptime_ns):
 
 
 def mac_report(rows, drivers, hubs=(), uptime_ns=None):
+    driver = drivers[0] if len(drivers) == 1 and isinstance(drivers[0], dict) else {}
     packs = []
     for node in rows:
-        if node.get("BatteryInstalled") is not True:
+        if not isinstance(node, dict) or node.get("BatteryInstalled") is not True:
             continue
         # CurrentCapacity / MaxCapacity can be normalized percentages on Apple drivers.
         now, full, design, cycles = (number(node.get(k), smbus=True) for k in (
             "AppleRawCurrentCapacity", "AppleRawMaxCapacity", "DesignCapacity", "CycleCount"))
+        # BigSurface's missing-battery path supplies a fixed SP7 sample.
+        # Matching numbers are ambiguous. Don't present them as measured.
+        dummy = 43200 * 1000 // 7570
+        if (driver.get("CFBundleIdentifier") == "com.xavier.BigSurface" and
+                (now, full, design, cycles, number(node.get("Voltage"))) == (dummy, dummy, dummy, 1, 7570)):
+            packs.append({"possible_placeholder": True, "reported_charge_pct": None,
+                          "reported_full_to_design_pct": None, "cycle_count": None,
+                          "ExternalConnected": None, "IsCharging": None, "FullyCharged": None})
+            continue
         packs.append({"reported_charge_pct": percent(now, full) if now is not None and full and now <= full else None,
                       "reported_full_to_design_pct": percent(full, design) if full else None,
                       "cycle_count": cycles,
                       **{k: node.get(k) if type(node.get(k)) is bool else None for k in
                          ("ExternalConnected", "IsCharging", "FullyCharged")}})
     result = {"source": "macOS AppleSmartBattery", "visible_packs": packs,
-            "driver_battery_count": number(drivers[0].get("BatteryCount")) if len(drivers) == 1 else None,
+            "driver_battery_count": number(driver.get("BatteryCount")),
             "whole_device_charge_pct": None, "whole_device_health_pct": None,
             "note": "Per published pack only. No verified energy-weighted dual-pack provider on this boot."}
     sample = hub_snapshot(hubs, time.monotonic_ns() if uptime_ns is None else uptime_ns)
@@ -143,6 +153,59 @@ def mac_report(rows, drivers, hubs=(), uptime_ns=None):
         result.update(sample, source="macOS AppleSmartBattery + SB2 EC snapshot",
                       note="Slot telemetry is separate from Apple's battery service. Totals require both packs.")
     return result
+
+
+def read_mac():
+    def nodes(cls):
+        data = subprocess.check_output(["/usr/sbin/ioreg", "-arc", cls, "-d", "1"], timeout=10)
+        rows = plistlib.loads(data) if data.strip() else []
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError("Unexpected battery registry data")
+        return rows
+    return mac_report(nodes("AppleSmartBattery"), nodes("SurfaceBatteryDriver"), nodes("SurfaceSerialHubDriver"))
+
+
+def check():
+    """Read previously published data only. Never initiate a pack request."""
+    def pct(value):
+        return "unknown" if value is None else f"{value:.1f}%"
+
+    def summary(pack):
+        charge = pct(pack["reported_charge_pct"])
+        ratio = pct(pack["reported_full_to_design_pct"])
+        cycles = pack["cycle_count"]
+        return f"charge {charge}; full/design {ratio}; cycles {cycles if cycles is not None else 'unknown'}"
+
+    report = read_mac()
+    if not report["visible_packs"]:
+        print("macOS: no installed battery published.")
+    for index, pack in enumerate(report["visible_packs"], 1):
+        label = f"macOS battery {index}:"
+        if pack.get("possible_placeholder"):
+            print(label, "matches BigSurface fallback data; readings withheld.")
+            continue
+        power = {True: "external power", False: "battery power", None: "power source unknown"}
+        state = {True: "charging", False: "not charging", None: "charging state unknown"}
+        print(label, summary(pack) + f'; {power[pack["ExternalConnected"]]}, {state[pack["IsCharging"]]}.')
+
+    slots = report.get("pack_slots", [])
+    for pack in slots:
+        label = f'EC slot {pack["instance"]}:'
+        if not pack["present"]:
+            print(label, "absent.")
+            continue
+        bits = pack["state_bits"]
+        state = ("idle", "discharging", "charging")[bits & 3]
+        if bits & 4:
+            state += ", critical"
+        print(label, summary(pack) + f"; {state}.")
+    if report["whole_device_charge_pct"] is None or report["whole_device_health_pct"] is None:
+        print("Combined charge and capacity unavailable: need a fresh reading from both packs.")
+        return 77
+    basis = "estimated with design voltage" if any(p["energy_basis"] != "reported mWh" for p in slots) else "energy-weighted"
+    print(f'Combined ({basis}): charge {pct(report["whole_device_charge_pct"])}; '
+          f'full/design {pct(report["whole_device_health_pct"])}.')
+    return 0
 
 
 def linux_report(root):
@@ -197,10 +260,7 @@ if __name__ == "__main__":
     parser.add_argument("--windows-volume", type=Path, help="also show separate historical two-pack totals")
     args = parser.parse_args()
     if sys.platform == "darwin":
-        def nodes(cls):
-            data = subprocess.check_output(["/usr/sbin/ioreg", "-arc", cls, "-d", "1"], timeout=10)
-            return plistlib.loads(data) if data.strip() else []
-        result = mac_report(nodes("AppleSmartBattery"), nodes("SurfaceBatteryDriver"), nodes("SurfaceSerialHubDriver"))
+        result = read_mac()
     elif sys.platform.startswith("linux"):
         result = linux_report(Path("/sys/class/power_supply"))
     else:

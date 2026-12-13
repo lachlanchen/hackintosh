@@ -20,6 +20,7 @@ def main(argv=None):
     for action in checks:
         commands.add_parser(action, help=f"read-only {action} checks")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
+    commands.add_parser("battery", help="check published charge, capacity and dual-pack coverage")
     commands.add_parser("pressure", help="check system file headroom without admin access")
     commands.add_parser("typing", help="check the Type Cover layout and driver guard without input capture")
     optics = commands.add_parser("optics", help="estimate camera coverage from qualified local Windows profiles")
@@ -48,6 +49,9 @@ def main(argv=None):
     if args.action == "audio":
         audio_status.observe()
         return 0
+    if args.action == "battery":
+        from battery_status import check
+        return check()
     if args.action == "pressure":
         from check_stall import file_pressure
         return file_pressure()
