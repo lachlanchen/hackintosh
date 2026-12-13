@@ -183,6 +183,13 @@ Apple preferences or default boot. The first GRUB menu defaults to
 Ubuntu; the five-second OpenCore timer starts after selecting the lab.
 A successful readback is not permission for an unattended restart.
 
+On the original Kingston the binding-6 update passed the 1,042-file
+recovery check. Independent readback matched all 385 lab files (tree
+`aaa62e4b37634177452d994f30b10b2b141044e92e150af27d43036d79a13dfd`).
+Only the Marvell executable differed from binding-5. The normal, lab
+and station shortcuts and archived station driver were unchanged.
+These are on-disk results; the running driver was still binding-5.
+
 Ensure saved work, AC, idle cameras, independent en1 and recovery access.
 Start with `python3 tools/trial_devices.py status`. Require
 `native-binding-trial`, gate `waiting` and no controller or port.
@@ -299,6 +306,15 @@ Wi-Fi interface, power on and an active service must agree on the same
 Marvell port. Driver, port and station registry identities must remain
 stable while building and running the local probe. A recycled en number
 does not count. No SSIDs, addresses or keychain data are needed.
+
+Compare the live `SystemConfiguration type` with `Saved service`. The
+latter reads only the current set's saved interface records, since
+`SCNetworkServiceGetInterface` can return the live type instead. On
+binding-5 the Marvell port reported IEEE80211 live and Ethernet saved
+(enabled); the independent wired port reported Ethernet for both, and
+loopback had no saved service. This difference is diagnostic only.
+It does not establish why the Wi-Fi daemon failed the earlier version
+query. The probe never edits the service or changes the default route.
 
 Exit 77 is expected before activation, on the retired build and on
 Ethernet-style profiles. Exit 0 would confirm local recognition, not

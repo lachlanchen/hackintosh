@@ -36,6 +36,39 @@ static BOOL peerLink(void) {
     return found;
 }
 
+// A new Wi-Fi hardware port can inherit a saved Ethernet configuration
+// from the previous driver. Never infer the service type from its name.
+static void describeSavedService(NSString *target) {
+    SCPreferencesRef prefs = SCPreferencesCreate(NULL, CFSTR("Orchard Wi-Fi check"), NULL);
+    SCNetworkSetRef current = prefs ? SCNetworkSetCopyCurrent(prefs) : NULL;
+    NSArray *services = current ? CFBridgingRelease(SCNetworkSetCopyServices(current)) : nil;
+    if (current) CFRelease(current);
+    unsigned matches = 0;
+    BOOL enabled = NO;
+    const char *kind = "other";
+    for (id item in services) {
+        SCNetworkServiceRef service = (__bridge SCNetworkServiceRef)item;
+        // SCNetworkServiceGetInterface can substitute the live interface.
+        CFStringRef sid = SCNetworkServiceGetServiceID(service);
+        if (!sid) continue;
+        NSString *path = [NSString stringWithFormat:@"/%@/%@/%@", kSCPrefNetworkServices,
+                          sid, kSCEntNetInterface];
+        NSDictionary *record = (__bridge NSDictionary *)SCPreferencesPathGetValue(
+            prefs, (__bridge CFStringRef)path);
+        if (![record isKindOfClass:NSDictionary.class] ||
+            ![target isEqual:record[(__bridge NSString *)kSCPropNetInterfaceDeviceName]])
+            continue;
+        matches++;
+        enabled = SCNetworkServiceGetEnabled(service);
+        id type = record[(__bridge NSString *)kSCPropNetInterfaceType];
+        if ([type isEqual:(__bridge NSString *)kSCNetworkInterfaceTypeIEEE80211]) kind = "IEEE80211";
+        else if ([type isEqual:(__bridge NSString *)kSCNetworkInterfaceTypeEthernet]) kind = "Ethernet";
+    }
+    if (prefs) CFRelease(prefs);
+    if (matches == 1) printf("Saved service: %s (%s)\n", kind, enabled ? "enabled" : "disabled");
+    else printf("Saved service: %s\n", !services ? "unavailable" : matches ? "ambiguous" : "none");
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         BOOL stationOnly = argc == 3 && !strcmp(argv[2], "--station-only");
@@ -61,6 +94,7 @@ int main(int argc, const char **argv) {
         BOOL active = registered && [station serviceActive];
         printf("SystemConfiguration type: %s\n", matches > 1 ? "ambiguous" :
                type ? type.UTF8String : "not published");
+        describeSavedService(target);
         printf("Marvell BSD interface in CoreWLAN: %s\n",
                !names ? "interface list unavailable" : registered ? "yes" : "no");
         if (registered)
