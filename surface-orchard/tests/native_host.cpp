@@ -39,30 +39,27 @@ static bool queueTestCall(thread_call_t opaque,uint64_t deadline=0) {
 namespace Host=MarvellW8897MlanHost;
 static Host::Context host;
 static pmlan_ioctl_req submitted;
-static bool cachedSet;
+static bool cachedSet, syncRead;
 static Call mainJob,readJob,connectJob,timeoutJob,networkJob;
 static Lock scanLock,connectLock;
-static BSSDescriptor_t ap;
-static uint8_t body[64];
 static constexpr uint8_t ssid[]={'S','B','2'};
 static constexpr uint8_t bssid[]={2,0,0,0,0,42};
 static const uint8_t pmk[32]={0x76,0,0x1d,0,0x52,0,0xed};
 static constexpr uint8_t rsn[]={48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,0,0};
 
-extern "C" int orchard_scan_arena(void *adapter,const void *table,unsigned count,
-                                   const uint8_t **base,unsigned *capacity,const uint8_t **end) {
-    checkHost(adapter==&host && table==&ap && count==1 && scanLock.held);
-    *base=body;
-    *capacity=sizeof(body);
-    *end=body+ap.beacon_buf_size;
-    return 1;
-}
+extern "C" void *scanReset(unsigned,unsigned);
+extern "C" void scanStore(unsigned,unsigned,int,int,const uint8_t *,const uint8_t *,unsigned);
+extern "C" void scanRead(mlan_ioctl_req *);
 
 extern "C" mlan_status mlan_ioctl(t_void *adapter,pmlan_ioctl_req request) {
-    checkHost(adapter==&host && !submitted && request && !request->bss_index);
+    checkHost(adapter==host.adapter && adapter && !submitted && request && !request->bss_index);
     checkHost(!scanLock.held && !connectLock.held);
     if (cachedSet && request->req_id==MLAN_IOCTL_RADIO_CFG && request->action==MLAN_ACT_SET)
         return MLAN_STATUS_SUCCESS;
+    if (syncRead && request==&host.scanReadRequest) {
+        scanRead(request);
+        return MLAN_STATUS_SUCCESS;
+    }
     submitted=request;
     return MLAN_STATUS_PENDING;
 }
@@ -70,8 +67,9 @@ extern "C" mlan_status mlan_ioctl(t_void *adapter,pmlan_ioctl_req request) {
 static void reset() {
     checkHost(!submitted && !scanLock.held && !connectLock.held);
     bzero(&host,sizeof(host));
+    syncRead=false;
     mainJob=readJob=connectJob=timeoutJob=networkJob={};
-    host.adapter=&host;
+    host.adapter=scanReset(sizeof(BSSDescriptor_t),sizeof(mlan_scan_resp));
     host.initComplete=1;
     host.mainCall=reinterpret_cast<thread_call_t>(&mainJob);
     host.scanReadCall=reinterpret_cast<thread_call_t>(&readJob);
@@ -102,34 +100,107 @@ static void event(mlan_event_id id,bool same=true) {
     checkHost(Host::completionEvent(&host,ev)==MLAN_STATUS_SUCCESS);
 }
 
-static void completeScan(bool secure) {
+static void finishScan() {
     finish(host.scanRequest);
     checkHost(readJob.queued && !submitted);
     readJob.queued=false;
     Host::scanReadCallFired(&host,nullptr);
+    if (syncRead) {
+        checkHost(!submitted && !mainJob.queued && host.scanResultPhase==2 && connectJob.queued);
+        return;
+    }
     checkHost(submitted==&host.scanReadRequest && submitted->action==MLAN_ACT_GET);
-    const uint8_t header[]={0,0,0,0,0,0,0,0,100,0,1,0,0,sizeof(ssid),'S','B','2',3,1,36};
-    memcpy(body,header,sizeof(header));
+    scanRead(submitted);
+    finish(host.scanReadRequest);
+}
+
+static void completeScan(bool secure) {
+    uint8_t body[64]={0,0,0,0,0,0,0,0,100,0,1,0,0,sizeof(ssid),'S','B','2',3,1,36};
+    unsigned n=20;
     if (secure) {
         body[10]|=0x10;
-        memcpy(body+sizeof(header),rsn,sizeof(rsn));
+        memcpy(body+n,rsn,sizeof(rsn));
+        n+=sizeof(rsn);
     }
-    ap={};
-    memcpy(ap.mac_address,bssid,6);
-    ap.ssid.ssid_len=sizeof(ssid);
-    memcpy(ap.ssid.ssid,ssid,sizeof(ssid));
-    ap.channel=36;
-    ap.rssi=52;
-    ap.pbeacon_buf=body;
-    ap.beacon_buf_size=sizeof(header)+(secure ? sizeof(rsn) : 0);
-    auto &resp=host.scanReadData.param.scan_resp;
-    resp.pscan_table=reinterpret_cast<t_u8 *>(&ap);
-    resp.num_in_scan_table=1;
-    finish(host.scanReadRequest);
+    checkHost(scanReset(sizeof(BSSDescriptor_t),sizeof(mlan_scan_resp))==host.adapter);
+    scanStore(0,36,-52,secure,bssid,body,n);
+    finishScan();
     orchard::wifi::Beacon saved{};
     unsigned count=0;
     checkHost(Host::copyBeacon(&host,0,saved,count) && count==1 && saved.meta.rssi==-52);
     checkHost(saved.security()==(secure ? orchard::wifi::Security::wpa2 : orchard::wifi::Security::open));
+}
+
+// Reproduce the observed 7 / 6 / empty batch shape, using only generated
+// records. WCL receives each BSS once, but the prior two channels stay
+// available to the user's later selection until the next sweep.
+static void batches(unsigned formats) {
+    using namespace orchard::wifi;
+    reset();
+    syncRead=(formats&4)!=0;
+    ScanWindow window{};
+    ChannelPlan plan{};
+    const uint8_t channel[]={6,36,149,6};
+    const unsigned arrivals[]={7,6,0,0}, retained[]={7,13,13,0};
+    unsigned posted=0;
+    for (unsigned pass=0;pass<4;++pass) {
+        const unsigned ch=channel[pass];
+        plan.channels[ch]=1;
+        uint8_t raw[0x1550]{};
+        raw[0x40]=1; raw[0x54]=1; raw[0x5c]=uint8_t(ch); raw[0x60]=ch>14?0x10:8;
+        AirportWCL::ScanRequest filter{};
+        Sweep sweep{};
+        checkHost(AirportWCL::decodeScan(raw,sizeof(raw),filter) && sweep.select(plan,filter));
+        window.begin(filter,sweep,200+2500*pass);
+        checkHost(!Host::requestScan(&host,nullptr,0,&sweep));
+        auto req=reinterpret_cast<const mlan_ds_scan *>(submitted->pbuf);
+        auto cfg=reinterpret_cast<const wlan_user_scan_cfg *>(req->param.user_scan.scan_cfg_buf);
+        checkHost(cfg->chan_list[0].chan_number==ch && !cfg->chan_list[1].chan_number);
+        checkHost(cfg->keep_previous_scan==(pass==1 || pass==2));
+        if (!cfg->keep_previous_scan)
+            checkHost(scanReset(sizeof(BSSDescriptor_t),sizeof(mlan_scan_resp))==host.adapter);
+        const unsigned start=retained[pass]-arrivals[pass];
+        for (unsigned i=start;i<retained[pass];++i) {
+            const bool extended=(formats>>pass)&1, secure=i%2;
+            uint8_t id[]={2,1,2,3,4,uint8_t(i+1)};
+            uint8_t body[80]={0,0,0,0,0,0,0,0,100,0,1,0,0,4,'l','a','b',uint8_t('A'+i),
+                              1,2,0x8c,0x12,3,1,uint8_t(ch)};
+            unsigned n=extended && ch>14 ? 22 : 25;
+            if (secure) {
+                body[10]=0x11;
+                memcpy(body+n,rsn,sizeof(rsn));
+                n+=sizeof(rsn);
+            }
+            scanStore(i,ch,-34-int(i),extended,id,body,n);
+            bzero(body,sizeof(body));
+        }
+        finishScan();
+        unsigned long long status[4]{};
+        checkHost(Host::getScanStatus(&host,status) && status[0]==2 && !status[1] && status[2]==2);
+        checkHost(status[3]==retained[pass] && host.sitesValid && host.siteCount==retained[pass]);
+        unsigned matched=0,count=0;
+        Beacon b{};
+        for (unsigned i=0;i<retained[pass];++i) {
+            checkHost(Host::copyBeacon(&host,i,b,count) && count==retained[pass]);
+            checkHost(b.meta.bssid[5]==i+1 && b.meta.ssidLength==4 && b.meta.ssid[3]=='A'+i);
+            checkHost(b.meta.rssi==-34-int(i) && b.meta.channel==(i<7?6:36));
+            checkHost(b.security()==(i%2 ? Security::wpa2 : Security::open));
+            checkHost(b.matches(window.visible) && b.matches(filter)==(i>=start));
+            checkHost(AirportWCL::validIEs(b.elements,b.meta.ieLength));
+            if (b.matches(filter)) ++matched;
+            AirportWCL::JoinRequest j{};
+            j.ssidLength=4; j.lowerAuth=1; j.channelSpec=b.meta.channelSpec;
+            memcpy(j.ssid,b.meta.ssid,4);
+            memcpy(j.bssid,b.meta.bssid,6);
+            if (i%2) { j.upperAuth=8; j.keyLength=32; j.keyCipher=6; }
+            checkHost(b.selected(j));
+        }
+        checkHost(matched==arrivals[pass]);
+        posted+=matched;
+        window.valid=true;
+        checkHost(window.joinable(200+2500*pass));
+    }
+    checkHost(posted==13);
 }
 
 static void scan() {
@@ -385,6 +456,8 @@ static void power() {
 }
 
 int main() {
+    for (unsigned n=0;n<8;++n) batches(n);
+    puts("MLAN scan: vendor parser and arena, immediate/deferred GET, eight 7/6/0 sweeps, 13 matched per sweep, then flush.");
     reset();
     for (unsigned mask=0;mask<16;++mask) {
         eventBeforeReturn(mask&1,mask&2,mask&4,mask&8);

@@ -98,17 +98,61 @@ def bluetooth_ready():
         return False
 
 
+def valid_counts(values):
+    finished, failed, continued, rows, parsed, matched, posted, done = values
+    return (min(values) >= 0 and max(failed, continued, done) <= finished and
+            finished-done <= failed and posted <= matched <= parsed <= rows <= finished*200)
+
+
 def scan_totals(node):
     """Snapshot of the station queue only. Reused tables can include older rows."""
     raw = node.get("OrchardScanTotals")
     if not isinstance(raw, bytes) or len(raw) != 36:
         return None
     version, *values = struct.unpack("<9I", raw)
-    finished, failed, continued, rows, parsed, matched, posted, done = values
-    if (version != 1 or not finished or max(failed, continued, done) > finished or
-            finished-done > failed or not posted <= matched <= parsed <= rows <= finished*200):
+    if version != 1 or not values[0] or not valid_counts(values):
         return None
     return tuple(values)
+
+
+def scan_interval(before, after):
+    last = scan_totals(after)
+    first = scan_totals(before) if "OrchardScanTotals" in before else (0,)*8
+    if not first or not last:
+        return None
+    # A restart, counter wrap or missing sample is inconclusive. Even two
+    # plausible totals can give an impossible delta during a transition.
+    counts = tuple(b-a for a,b in zip(first,last))
+    return counts if valid_counts(counts) else None
+
+
+def scan_hint(mode, result, delta):
+    if result == 79:
+        return "CoreWLAN returned records but no names to this client. Check the Apple menu separately."
+    if result == 80:
+        return "No visible record matched the requested name."
+    if result == 81:
+        return "No matching named record on a 2.4 or 5 GHz channel."
+    if result not in (0,78):
+        return "No usable CoreWLAN report. Do not infer an empty network list."
+    if mode == "--cached":
+        return "Cache only; no scan requested." if result == 0 else "Cache empty; no scan requested."
+    if not delta or not delta[0]:
+        return "No new driver batch confirmed. CoreWLAN may return cached results."
+    finished, failed, _, rows, parsed, matched, posted, done = delta
+    if done != finished or posted != matched:
+        return "Not all scan notifications were posted. Check driver notification status."
+    if failed:
+        return "One or more station batches failed. The interval is incomplete."
+    if not rows:
+        return "The station reported no table rows in this interval."
+    if not parsed:
+        return "Table rows were present but none passed the station record parser."
+    if not matched:
+        return "No parsed records passed channel and scan filters in this interval."
+    if result == 78:
+        return "The station posted results, but CoreWLAN returned zero records. Check Apple scan completion."
+    return "Both driver posts and named CoreWLAN results observed. Association is a separate test."
 
 
 def show_totals(values, title):
@@ -141,12 +185,11 @@ def corewlan_scan(mode):
         if port_identity(after) != original:
             print("Station changed during the CoreWLAN request.")
             return 77
-        first, last = scan_totals(before[0]), scan_totals(after[0])
-        if last and "OrchardScanTotals" not in before[0]:
-            first = (0,)*len(last)
-        if first and last and all(b >= a for a,b in zip(first,last)):
-            show_totals([b-a for a,b in zip(first,last)], "Interval including background scans")
-        return result
+        delta = scan_interval(before[0],after[0])
+        if delta:
+            show_totals(delta, "Interval including background scans")
+        print(scan_hint(mode,result,delta))
+        return 77 if result in (78,79,80,81) else result
 
 
 def station_status(data, nodes):
@@ -164,6 +207,8 @@ def station_status(data, nodes):
             print("Orchard Ethernet-style driver. Apple Wi-Fi is not provided by this build.")
         return False
     print("Native gate:", data.get("native_gate"))
+    if data.get("native_revision") in ("binding-6","binding-7"):
+        print("Running revision:", data["native_revision"])
     if data.get("native_gate") != "matching" or len(nodes) != 1 or not isinstance(nodes[0], dict):
         print("Native controller not confirmed. No request made.")
         return False

@@ -130,6 +130,49 @@ class StationCheck(unittest.TestCase):
                     struct.pack("<9I",1,3,0,2,33,30,13,13,2)):
             self.assertIsNone(check.scan_totals({"OrchardScanTotals":bad}))
 
+    def test_scan_interval_excludes_impossible_updates(self):
+        def node(*counts):
+            return {"OrchardScanTotals":struct.pack("<9I",1,*counts)}
+        one = node(1,0,0,7,7,7,7,1)
+        three = node(3,0,2,33,33,13,13,3)
+        self.assertEqual(check.scan_interval({},three),(3,0,2,33,33,13,13,3))
+        self.assertEqual(check.scan_interval(one,three),(2,0,2,26,26,6,6,2))
+        self.assertEqual(check.scan_interval(one,one),(0,)*8)
+        self.assertIsNone(check.scan_interval(one,{}))
+        self.assertIsNone(check.scan_interval(three,one))
+        self.assertIsNone(check.scan_interval(dict(OrchardScanTotals=b"bad"),three))
+        self.assertIsNone(check.scan_interval(one,node(2,0,0,208,8,7,7,2)))
+        self.assertIsNone(check.scan_interval(one,node(2,0,0,9,9,8,6,2)))
+
+    def test_scan_stage_diagnostics(self):
+        complete=(3,0,2,33,33,13,13,3)
+        for status,expected in ((0,"Association is a separate test"),(77,"Do not infer"),
+                                (78,"posted results"),(79,"but no names"),(80,"requested name"),
+                                (81,"2.4 or 5 GHz")):
+            self.assertIn(expected,check.scan_hint("--scan",status,complete))
+        for delta,expected in ((None,"No new"),((0,)*8,"No new"),
+                               ((1,1,0,1,1,1,0,1),"notifications"),
+                               ((1,1,0,0,0,0,0,1),"batches failed"),
+                               ((1,0,0,0,0,0,0,1),"no table"),
+                               ((1,0,0,1,0,0,0,1),"parser"),
+                               ((1,0,0,1,1,0,0,1),"filters")):
+            self.assertIn(expected,check.scan_hint("--scan",78,delta))
+        self.assertIn("Cache empty",check.scan_hint("--cached",78,complete))
+        self.assertIn("Cache only",check.scan_hint("--cached",0,complete))
+
+    @patch("check_airdrop.os.geteuid",return_value=501)
+    @patch("check_airdrop.report")
+    @patch("check_airdrop.registry")
+    @patch("check_airdrop.subprocess.run")
+    def test_probe_outcome_exit_codes(self,run,registry,report,uid):
+        report.return_value=self.data|dict(native_revision="binding-7")
+        registry.return_value=[self.ctrl]
+        for result in (0,2,77,78,79,80,81):
+            run.return_value.returncode=result
+            with patch("sys.stdout",new=io.StringIO()) as out:
+                self.assertEqual(check.corewlan_scan("--scan"),77 if result>=77 else result)
+            self.assertIn("Running revision: binding-7",out.getvalue())
+
     @patch("check_airdrop.os.geteuid",return_value=501)
     @patch("check_airdrop.report")
     @patch("check_airdrop.registry")

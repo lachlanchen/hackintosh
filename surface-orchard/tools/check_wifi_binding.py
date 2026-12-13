@@ -13,6 +13,8 @@ def signature(row):
     if not isinstance(path, str) or path.rsplit("/", 1)[-1] != "airportd" or not isinstance(message, str):
         return None
     msg = message.lower()
+    if "no scan done event monitored" in msg:
+        return "scan completion not monitored"
     if "apple80211bindtointerfacewithservice" in msg:
         if "driver version query failed" in msg:
             return "driver version query failed"
@@ -33,7 +35,8 @@ def measure(seconds):
                "--level", "info", "--type", "log", "--timeout", str(seconds),
                "--process", "airportd", "--predicate",
                'eventMessage CONTAINS[c] "Apple80211BindToInterface" OR '
-               'eventMessage CONTAINS[c] "IO80211APIUserClient"']
+               'eventMessage CONTAINS[c] "IO80211APIUserClient" OR '
+               'eventMessage CONTAINS[c] "No scan done event monitored"']
     counts = Counter()
     # Do not collect whole logs, print event parameters or retain raw lines.
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as log:

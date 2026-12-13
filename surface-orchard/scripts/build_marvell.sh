@@ -76,14 +76,21 @@ if [[ ${1:-baseline} == native* ]]; then
       "$root/tests/$test.cpp" -o "$test"
     "./$test"
   done
-  # Compile the actual host callbacks, replacing only the fixture's kernel
-  # services and firmware boundary. Dead-strip unused PCI and DMA functions.
+  # Link MLAN's actual scan parser and beacon arena to the host callbacks.
+  # LTO keeps unreachable hardware operations out of the fixture.
+  scan=(-O1 -flto -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
+        -DMLAN_64BIT -DPCIE -DPCIE8897 -DSTA_SUPPORT -DUAP_SUPPORT -isystem nxp-mwifiex/mlan
+        -std=gnu99 -fgnu89-inline '-Dfallthrough=__attribute__((fallthrough))'
+        -Wno-pointer-sign -Wno-address-of-packed-member -target x86_64-apple-macos15.4)
+  xcrun clang "${scan[@]}" -c "$root/tests/native_scan_io.c" -o native_scan_io.o
+  xcrun clang "${scan[@]}" -c nxp-mwifiex/mlan/mlan_11h.c -o native_scan_11h.o
   xcrun clang++ -target x86_64-apple-macos15.4 -O1 -std=gnu++20 -nostdinc -fno-rtti -fno-exceptions \
     -DKERNEL -DKERNEL_PRIVATE -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all \
     -Wall -Wextra -Werror -Wno-deprecated-anon-enum-enum-conversion -Wno-inconsistent-missing-override \
     -isystem MacKernelSDK/Headers -isystem wcl/include -isystem wcl/include/Airport \
     -isystem wcl/AirportItlwm -isystem wcl/include/Airport/macOS15 -isystem nxp-mwifiex/mlan \
-    -isystem Contents/MacOS -isystem orchard -Wl,-dead_strip "$root/tests/native_host.cpp" -o native_host
+    -isystem Contents/MacOS -isystem orchard -Wl,-dead_strip "$root/tests/native_host.cpp" \
+    native_scan_io.o native_scan_11h.o -o native_host
   ./native_host
   # Use the real vendor cache and radio command/response routines. LTO keeps
   # unused transport functions out of this host-side sanitizer binary.

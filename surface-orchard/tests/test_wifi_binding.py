@@ -20,6 +20,10 @@ class BindingObservation(unittest.TestCase):
         for row in ([], None, {}, {"processImagePath": 7, "eventMessage": prefix},
                     {"processImagePath": "airportd", "eventMessage": []}):
             self.assertIsNone(check.signature(row))
+        row = {"processImagePath":"/usr/libexec/airportd",
+               "eventMessage":"No scan done event monitored for live scan: PRIVATE"}
+        self.assertEqual(check.signature(row),"scan completion not monitored")
+        self.assertIsNone(check.signature(dict(row,processImagePath="/tmp/helper")))
 
     @patch("check_wifi_binding.subprocess.Popen")
     def test_no_network_identifiers_or_requests(self, popen):

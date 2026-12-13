@@ -253,6 +253,27 @@ that Apple retained a result. Exit 77 means no usable results or missing
 prerequisites. Inspect the real menu and separately test a permitted
 join and [bound transfer](#verify-station-traffic).
 
+The active check samples Apple's [cached results](https://developer.apple.com/documentation/corewlan/cwinterface/cachedscanresults%28%29?language=objc)
+before and after the request. An unavailable cache, an empty cache and
+records with no names visible to this client are different outcomes.
+On binding-6, a later cache-only check returned **zero records**, not
+just zero names. Exit 0 requires at least one named record on 2.4 or
+5 GHz, matching the requested name in directed mode. Check the interval
+counters in order: firmware table, parser, filter, result posts,
+completion posts, then the CoreWLAN result. No increment, counter reset,
+impossible delta or a changed station is not evidence of a new scan.
+
+The [host fixture](../tests/native_host.cpp) now exercises the vendor's
+scan decoder and beacon storage through a [C adapter](../tests/native_scan_io.c).
+It generates distinct synthetic records with the same 7/6/0 batch counts,
+not a recording of nearby devices. Eight sweeps combine legacy and
+extended layouts with immediate and deferred table reads. In each sweep
+the parser and join-selection checks retain 13 generated candidates
+through the empty final batch, then clear them on an overlapping scan.
+The normal GET is immediate in the pinned vendor code. Hardware transport,
+the Apple queue and airportd are not simulated by this test. Binding-7
+still needs a live menu and connection test.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional
@@ -386,16 +407,17 @@ query. The probe never edits the service or changes the default route.
 During an attended test, `python3 tools/check_wifi_binding.py --seconds 10`
 counts specific diagnostics in a bounded live airportd stream. The
 observer makes no driver requests and prints only fixed categories and
-counts. This includes events from other Wi-Fi hardware, if present.
+counts, including the missing scan-done monitor warning. This includes
+events from other Wi-Fi hardware, if present.
 No events is inconclusive; the observation does not replace the station
 identity check, CoreWLAN, or a real interface-bound transfer.
 
 Exit 77 is expected before activation, on the retired build and on
-Ethernet-style profiles. Exit 0 would confirm local recognition, not
+Ethernet-style profiles. Exit 0 confirms local recognition, not
 the menu, a scan, association, traffic, AirDrop or a clipboard exchange.
-The recorded old driver was rejected before activation; loopback and the
-separate Ethernet interface failed the direct control check. No positive
-hardware result yet.
+Binding-6 passed on the attended lab boot after power-on. The recorded
+old driver was rejected before activation; loopback and the separate
+Ethernet interface failed the direct control check.
 
 ### Worker shutdown experiment
 
