@@ -31,17 +31,6 @@ static inline int orchard_local_mask(const t_u8 *request,unsigned size,t_u8 home
     return 1;
 }
 
-/* A serialized owner must independently bound one local AW on the same
- * continuous clock as the remote projection. Use the latest opening and
- * earliest closing, including clock error and guards. Never substitute a
- * remote counter, a callback timestamp or the time a command was queued. */
-typedef struct {
-    orchard_peer_binding binding;
-    t_u64 revision, open_ns, close_ns;
-    t_u16 counter;
-    t_u8 country[2];
-} orchard_local_aw;
-
 /* Re-run on each handoff under the timeline lock. The owner must retire
  * the non-repeating revision on any policy, phase, power or sync change.
  * Only narrow the remote interval. This is not a channel authorization. */
@@ -83,4 +72,45 @@ static inline int orchard_aw_present(mlan_adapter *a,const orchard_aw_grant *rem
     orchard_home_slot slot;
     return orchard_aw_overlap(a,remote,local,revision,request,size,&slot) &&
            orchard_home_current(a,&remote->peer,&slot,previous,observed);
+}
+
+/* Consume non-repeating revisions, even when a replacement is invalid.
+ * The owner supplies separate inputs and must revoke on power, policy,
+ * synchronization or peer changes. Never borrow a pointer into a queue. */
+static inline int orchard_aw_replace(mlan_adapter *a,const orchard_aw_grant *remote,
+                                     const orchard_local_aw *local,const t_u8 *request,unsigned size)
+{
+    if (!a) return 0;
+    orchard_aw_state *state=&a->orchard_aw;
+    orchard_aw_revoke(state);
+    if (!local || local->revision<=state->latest) return 0;
+    state->latest=local->revision;
+    orchard_home_slot slot;
+    if (state->latest==~(t_u64)0 ||
+        !orchard_aw_overlap(a,remote,local,state->latest,request,size,&slot)) return 0;
+    state->remote=*remote;
+    state->local=*local;
+    __builtin_memcpy(state->request,request,sizeof(state->request));
+    return 1;
+}
+
+static inline int orchard_aw_slot(mlan_adapter *a,t_u64 revision,
+                                  const orchard_peer_binding *peer,orchard_home_slot *out)
+{
+    if (!a || !peer || !revision || revision!=a->orchard_aw.latest) return 0;
+    const orchard_aw_state *state=&a->orchard_aw;
+    return orchard_aw_same_peer(peer,&state->remote.peer) &&
+        orchard_aw_overlap(a,&state->remote,&state->local,revision,state->request,sizeof(state->request),out);
+}
+
+static inline int orchard_aw_queued(mlan_adapter *a,const orchard_tx_packet *tx)
+{
+    orchard_home_slot slot;
+    const orchard_home_slot *saved=&tx->home;
+    return tx->admitted_ns && orchard_aw_slot(a,tx->revision,&tx->peer,&slot) &&
+        saved->channel==slot.channel && saved->association==slot.association &&
+        saved->start_ns==slot.start_ns && saved->end_ns==slot.end_ns &&
+        saved->worst_ns==slot.worst_ns && !__builtin_memcmp(saved->bssid,slot.bssid,6) &&
+        orchard_home_current(a,&tx->peer,&slot,tx->admitted_ns,0) &&
+        tx->revision==a->orchard_aw.local.revision;
 }

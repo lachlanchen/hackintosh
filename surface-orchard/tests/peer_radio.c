@@ -9,7 +9,7 @@
 #include "mlan_fw.h"
 #include "mlan_main.h"
 #include "PeerArrival.h"
-#include "PeerTimeline.h"
+#include "PeerTransmit.h"
 #include "mlan_pcie.c"
 
 static mlan_adapter adapter;

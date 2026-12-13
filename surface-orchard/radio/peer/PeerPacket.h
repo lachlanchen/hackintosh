@@ -2,17 +2,7 @@
 #ifndef ORCHARD_PEER_PACKET_H
 #define ORCHARD_PEER_PACKET_H
 
-typedef struct {
-    t_u64 epoch[2], association;
-    t_u8 local[6], remote[6], channel;
-} orchard_peer_binding;
-
-/* A synchronized owner must supply this budget. It is not inferred from
- * beacon timing or from a successful remain-on-channel command. */
-typedef struct {
-    t_u64 start_ns, end_ns, worst_ns, association;
-    t_u8 bssid[6], channel;
-} orchard_home_slot;
+#include "PeerOpportunity.h"
 
 /* Experimental MOAL-owned Ethernet packet. Keep the original owner outside
  * MLAN's mutable buffer. The transport may prepend its descriptor in place. */
@@ -25,7 +15,7 @@ typedef struct {
     t_u32 offset, length, port;
     orchard_peer_binding peer;
     orchard_home_slot home;
-    t_u64 admitted_ns;
+    t_u64 admitted_ns, revision;
     t_u16 sequence;
 } orchard_tx_packet;
 
@@ -66,6 +56,7 @@ static inline mlan_status orchard_tx_finish(t_void *owner, pmlan_buffer p,
     p->pdesc = 0;
     tx->owner = 0;
     tx->binding = 0;
+    tx->revision = 0;
     return p->bss_index == *port && *port <= 1 && result == MLAN_STATUS_SUCCESS
         ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;
 }

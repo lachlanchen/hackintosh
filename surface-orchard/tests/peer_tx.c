@@ -23,6 +23,24 @@ static unsigned wireChecks, groupChecks;
 static orchard_home_slot home={.start_ns=1000,.end_ns=12000,.worst_ns=500,
                                      .bssid={2,0,0,0,0,9},.channel=44};
 static t_u64 now=2000;
+static chan_freq_power_t region={.channel=44,.freq=5220};
+
+static t_u64 opportunity(const orchard_peer_binding *link)
+{
+    const orchard_aw_grant remote={.peer=*link,.slot=home};
+    const orchard_local_aw local={.binding=*link,.revision=a.orchard_aw.latest+1,
+        .open_ns=home.start_ns,.close_ns=home.end_ns,.counter=3,.country={'U','S'}};
+    t_u8 schedule[400]={[0]=1,[5]=16,[6]=3,[7]=3,[9]=255};
+    for (unsigned i=0;i<16;++i) {
+        schedule[12+12*i]=1;
+        schedule[16+12*i]=i?6:44;
+        schedule[20+12*i]=i?10:18;
+    }
+    assert(orchard_aw_replace(&a,&remote,&local,schedule,sizeof(schedule)));
+    __builtin_memset(schedule,0,sizeof(schedule)); /* release source */
+    return local.revision;
+}
+
 static mlan_status boot_time(t_void *host, t_u64 *time)
 {
     assert(host==ports);
@@ -156,12 +174,15 @@ static pmlan_buffer prepare(unsigned port, unsigned length)
         __builtin_memcpy(expected+12,envelope,sizeof(envelope));
         __builtin_memcpy(expected+30,eth+14,bytes-14);
         const unsigned limit=MLAN_MIN_DATA_HEADER_LEN+bytes+16;
-        assert(!orchard_peer_encode(tx,&a,storage[port],limit-1,&link,&home,serial,eth,bytes));
-        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,&home,serial,eth,53));
-        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,&home,serial,eth,1499));
-        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,&home,serial,storage[port]+16,bytes));
+        const t_u64 rev=opportunity(&link);
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit-1,&link,rev,serial,eth,bytes));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,rev,serial,eth,53));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,rev,serial,eth,1499));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,rev,serial,storage[port]+16,bytes));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,rev-1,serial,eth,bytes));
+        assert(!orchard_peer_encode(tx,&a,storage[port],limit,&link,rev+1,serial,eth,bytes));
         assert(!tx->owner);
-        assert(orchard_peer_encode(tx,&a,storage[port],limit,&link,&home,serial++,eth,bytes));
+        assert(orchard_peer_encode(tx,&a,storage[port],limit,&link,rev,serial++,eth,bytes));
         assert(tx->length==bytes+16 && !__builtin_memcmp(tx->base+tx->offset+30,eth+14,bytes-14));
         return &tx->packet;
     }
@@ -543,6 +564,93 @@ static void home_changes(void)
     }
 }
 
+// A different revision can have identical channels and times. Once
+// withdrawn, even the original owner cannot re-arm it for a queued frame.
+enum change { Withdraw, Identical, Replay, Shorter, BadRequest, MissedCounter,
+              MovedWindow, DifferentPeer, Passive, Country, ChangedBudget, PlanChanges };
+static enum change policy;
+
+static void change_policy(void)
+{
+    orchard_aw_state previous=a.orchard_aw;
+    orchard_home_slot out;
+    assert(previous.latest==frames[1].revision);
+    switch (policy) {
+    case Withdraw:
+        orchard_aw_revoke(&a.orchard_aw);
+        break;
+    case Identical:
+        assert(opportunity(&previous.remote.peer)==previous.latest+1);
+        break;
+    case Replay:
+        assert(!orchard_aw_replace(&a,&previous.remote,&previous.local,previous.request,400));
+        break;
+    case Shorter:
+        ++previous.local.revision;
+        assert(!orchard_aw_replace(&a,&previous.remote,&previous.local,previous.request,399));
+        assert(!orchard_aw_replace(&a,&previous.remote,&previous.local,previous.request,400));
+        break;
+    case BadRequest: a.orchard_aw.request[16]=149; break;
+    case MissedCounter: a.orchard_aw.local.counter=4; break;
+    case MovedWindow: ++a.orchard_aw.local.open_ns; break;
+    case DifferentPeer: ++a.orchard_aw.remote.peer.remote[5]; break;
+    case Passive: region.dynamic.flags=NXP_CHANNEL_PASSIVE; break;
+    case Country: a.country_code[0]='C'; break;
+    case ChangedBudget: ++a.orchard_aw.remote.slot.worst_ns; break;
+    default: assert(0);
+    }
+    if (policy<=Shorter) assert(!orchard_aw_slot(&a,frames[1].revision,&frames[1].peer,&out));
+}
+
+static t_void *after_build(t_void *priv,pmlan_buffer p)
+{
+    t_void *result=wlan_ops_sta_process_txpd(priv,p);
+    assert(result && p->bss_index==1);
+    change_policy();
+    return result;
+}
+
+static void before_transport(t_void *handle,t_void *buf,t_u32 point)
+{
+    assert(handle==ports && buf==&frames[1].packet && point==4);
+    change_policy();
+}
+
+static void retire_queued(void)
+{
+    for (unsigned phase=0;phase<4;++phase) {
+        for (policy=Withdraw;policy<PlanChanges;++policy) {
+            unsigned sent=handed, count=completed[1], passed=succeeded[1];
+            assert(mlan_send_packet(&a,prepare(0,80))==MLAN_STATUS_PENDING);
+            pmlan_buffer peer=prepare(1,100);
+            if (!phase) {
+                change_policy();
+                assert(mlan_send_packet(&a,peer)==MLAN_STATUS_FAILURE && !queue[1] && !peer->flags);
+                assert(completed[1]==count && !frames[1].binding);
+                assert(complete(ports,peer,MLAN_STATUS_FAILURE)==MLAN_STATUS_FAILURE);
+            } else {
+                assert(mlan_send_packet(&a,peer)==MLAN_STATUS_PENDING);
+                if (phase==1) change_policy();
+                else if (phase==2) ports[1].ops.process_txpd=after_build;
+                else {
+                    a.callbacks.moal_tp_accounting=before_transport;
+                    a.tp_state_on=MTRUE;
+                }
+                assert(dispatch(1)==MLAN_STATUS_FAILURE);
+                a.tp_state_on=MFALSE;
+                a.callbacks.moal_tp_accounting=NULL;
+                ports[1].ops.process_txpd=wlan_ops_sta_process_txpd;
+            }
+            assert(!pending[1] && !queue[1] && !frames[1].revision);
+            assert(handed==sent && completed[1]==count+1 && succeeded[1]==passed);
+            assert(dispatch(0)==MLAN_STATUS_PENDING);
+            finish(0,MLAN_STATUS_SUCCESS);
+            region.dynamic.flags=0;
+            a.country_code[0]='U';
+        }
+    }
+}
+
 static void timed_queue(void)
 {
     const orchard_home_slot saved=home;
@@ -575,6 +683,10 @@ static void timed_queue(void)
 
 int main(void)
 {
+    a.card_type=CARD_TYPE_PCIE8897;
+    a.country_code[0]='U';
+    a.country_code[1]='S';
+    a.region_channel[0]=(region_chan_t){.valid=1,.band=BAND_A,.num_cfp=1,.pcfp=&region};
     a.priv_num=2;
     a.pmoal_handle=ports;
     a.callbacks.moal_memset=fill;
@@ -620,6 +732,9 @@ int main(void)
     puts("Passed: six station priority-queue outcomes with an independent peer packet.");
     home_changes();
     puts("Passed: expired slot, channel change, roam, scan and same-AP reconnect drop queued peer data only.");
+    retire_queued();
+    printf("Passed: %u changes at enqueue, dequeue, TxPD and transport; station traffic preserved.\n",
+           4u*PlanChanges);
     timed_queue();
     puts("Passed: projected TSF window, last eligible dispatch and one ns late with station continuity.");
     exercise_ring();

@@ -12,10 +12,15 @@
 +	pmlan_private priv;
 +	t_u64 orchard_cmd[2], orchard_association;
 +	/** Command number */
-@@ -2553 +2554,2 @@
+@@ -2547 +2548,2 @@
+-struct _mlan_adapter {
++#include "PeerOpportunity.h"
++struct _mlan_adapter {
+@@ -2553 +2555,3 @@
 -	pmlan_private priv[MLAN_MAX_BSS_NUM];
 +	pmlan_private priv[MLAN_MAX_BSS_NUM];
 +	t_u64 orchard_epoch[2], orchard_association;
++	orchard_aw_state orchard_aw;
 --- a/nxp-mwifiex/mlan/mlan_init.c
 +++ b/nxp-mwifiex/mlan/mlan_init.c
 @@ -37 +37,2 @@

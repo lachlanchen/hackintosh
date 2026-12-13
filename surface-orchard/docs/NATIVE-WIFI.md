@@ -1032,9 +1032,10 @@ these frames or preserves their headers over the air.
 
 ### Same-channel peer experiment
 
-The offline TX fixture now requires a supplied slot on the station's
-own channel. It compares the AP address and channel against the MLAN
-association at encode, enqueue, dispatch and descriptor handoff. An
+The offline TX fixture now requires an intersection of local and remote
+windows on the station's own channel. It compares the AP address and
+channel against the MLAN association at encode, enqueue, dispatch,
+descriptor construction and just before transport. An
 awake radio, open port, live peer epochs and remaining continuous-clock
 budget are required. No scan or remain-on-channel may be active.
 The fixture rejects expiration, a different AP, a channel change and
@@ -1181,6 +1182,32 @@ schedule retirement and reconnect. The firmware, peer, owner revision
 and local timing were simulated. No Apple sequence has been received by
 this driver. Obtaining reliable timing and coordinating a real synchronized
 peer remain prerequisites for a two-way AirDrop test.
+
+#### Schedule ownership in the queue
+
+The [test-only adapter](../radio/peer/PeerOpportunity.h) keeps a copy of
+one peer prediction, one independently bounded local window and the
+400-byte channel request. No packet retains a pointer to the caller's
+storage. A new revision replaces the old state even for identical times.
+A rejected update revokes the previous state; the high-water mark
+survives withdrawal, reassociation and interface teardown. Replaying a
+revision or reaching the maximum value cannot reopen it.
+
+The [encoder and queue](../radio/peer/PeerTransmit.h) now require the
+installed revision. They recalculate the overlap and check the station's
+current country plan. A queued frame must still match the complete slot,
+peer and remaining time budget. The [MLAN experiment](../trials/peer-tx.patch)
+repeats the check after the optional accounting callback and before
+transport. It cannot cancel packets already submitted to firmware.
+
+The clock fixture exercised admission just before and at opening, the
+last eligible instant and one nanosecond later. The [queue fixture](../tests/peer_tx.c)
+rejected eleven changes at each of four handoffs (44 cases), preserving
+the ordinary station packet each time. The complete 27-unit build and
+sanitizer tests passed. This is serialized host simulation. A live owner
+must synchronize scheduling with queue access, retire schedules on power
+and policy changes and measure actual dispatch-to-air latency. There is
+no installed transmit path or AirDrop transfer result.
 
 ### Same-LAN alternative
 

@@ -134,11 +134,6 @@ static inline int orchard_aw_home_next(t_u16 mask, unsigned last)
     return past && (!last || !(orchard_aw_next(past) & ~mask));
 }
 
-typedef struct {
-    orchard_peer_binding peer;
-    orchard_home_slot slot;
-} orchard_aw_grant;
-
 /* Two adjacent extended windows, in order, on the same station channel.
  * The observed channel constrains possible sequence offsets. Only use the
  * next AW if *all* remaining offsets predict that channel. This is a

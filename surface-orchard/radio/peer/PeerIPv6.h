@@ -140,35 +140,3 @@ static inline int orchard_home_current(const mlan_adapter *a, const orchard_peer
     if (observed) *observed = now;
     return 1;
 }
-
-/* The serialized owner supplies the sequence, verified neighbor and slot. */
-static inline int orchard_peer_encode(orchard_tx_packet *tx, const mlan_adapter *a,
-                                       t_u8 *base, unsigned capacity, const orchard_peer_binding *link,
-                                       const orchard_home_slot *slot, t_u16 sequence, const t_u8 *eth, unsigned bytes)
-{
-    const t_ptr dst = (t_ptr)base, src = (t_ptr)eth;
-    t_u64 admitted;
-    if (!eth || !base || bytes < 54 || bytes > 1498 ||
-        (src >= dst ? src - dst < capacity : dst - src < bytes) ||
-        eth[12] != 0x86 || eth[13] != 0xdd ||
-        !orchard_home_current(a, link, slot, 0, &admitted) ||
-        !orchard_peer_datagram(eth, eth + 14, bytes - 14, link->local, link->remote) ||
-        !orchard_tx_init(tx, a->pmoal_handle, 1, base, capacity, bytes + 16))
-        return 0;
-    tx->peer = *link;
-    tx->home = *slot;
-    tx->admitted_ns = admitted;
-    tx->sequence = sequence;
-    t_u8 *frame = base + tx->offset;
-    __builtin_memcpy(frame, eth, 12);
-    frame[12] = (t_u8)((bytes + 2) >> 8);
-    frame[13] = (t_u8)(bytes + 2);
-    __builtin_memcpy(frame + 14, orchard_peer_snap, sizeof(orchard_peer_snap));
-    frame[24] = (t_u8)sequence;
-    frame[25] = (t_u8)(sequence >> 8);
-    frame[26] = frame[27] = 0;
-    frame[28] = 0x86;
-    frame[29] = 0xdd;
-    __builtin_memcpy(frame + 30, eth + 14, bytes - 14);
-    return 1;
-}

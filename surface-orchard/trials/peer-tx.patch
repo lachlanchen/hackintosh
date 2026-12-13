@@ -14,19 +14,27 @@
 -#include "mlan_wmm.h"
 +#include "mlan_wmm.h"
 +#include "PeerTransmit.h"
-@@ -209,2 +210,9 @@
+@@ -205,2 +206,10 @@
 -	head_ptr = (t_u8 *)priv->ops.process_txpd(priv, pmbuf);
 -	if (!head_ptr) {
-+	if (pmbuf->flags & MLAN_BUF_FLAG_MOAL_TX_BUF) {
++	const t_bool orchard_moal = !!(pmbuf->flags & MLAN_BUF_FLAG_MOAL_TX_BUF);
++	if (orchard_moal) {
 +		if (!orchard_tx_route(pmadapter, pmbuf, priv)) {
 +			ret = MLAN_STATUS_FAILURE;
 +			goto done;
 +		}
 +	}
 +	head_ptr = (t_u8 *)priv->ops.process_txpd(priv, pmbuf);
-+	if (!head_ptr || ((pmbuf->flags & MLAN_BUF_FLAG_MOAL_TX_BUF) &&
++	if (!head_ptr || (orchard_moal &&
 +	    !orchard_tx_descriptor(priv, pmbuf, head_ptr))) {
-@@ -527,3 +535,2 @@
+@@ -226 +235,5 @@
+-		ret = pmadapter->ops.host_to_card(priv, MLAN_TYPE_DATA, pmbuf,
++		if (orchard_moal && !orchard_tx_descriptor(priv, pmbuf, head_ptr)) {
++			ret = MLAN_STATUS_FAILURE;
++			goto done;
++		}
++		ret = pmadapter->ops.host_to_card(priv, MLAN_TYPE_DATA, pmbuf,
+@@ -527,3 +540,2 @@
 -					status = wlan_process_tx(
 -						pmadapter->priv[pmbuf->bss_index],
 -						pmbuf, &tx_param);

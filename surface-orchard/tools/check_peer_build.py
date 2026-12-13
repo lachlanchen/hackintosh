@@ -225,7 +225,7 @@ def check(source, reference, tmp):
         subprocess.run([test], cwd=tmp, timeout=15, check=True)
     for direction, units, tree in (("clock", ["cmdevt"], source), ("clock", ["cmdevt"], tmp),
                                    ("dwell", ["cmdevt"], source), ("dwell", ["cmdevt"], tmp),
-                                   ("lifetime", ["init"], tmp), ("tx", ["shim", "txrx", "sta_tx"], tmp),
+                                   ("lifetime", ["init"], tmp), ("tx", ["shim", "txrx", "sta_tx", "scan"], tmp),
                                    ("rx", ["txrx", "cmdevt"], tmp)):
         stock = ["-DORCHARD_STOCK_"+direction.upper()] if tree == source else []
         test = tmp / (f"peer-{direction}-stock" if stock else f"peer-{direction}")
