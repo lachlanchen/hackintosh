@@ -286,6 +286,40 @@ The hardware transport and message sink are substitutes, not the Apple
 queue or airportd. The clean build kept the binding-7 digest above. A
 live menu and connection test is still required.
 
+#### Targeted discovery experiment
+
+**Offline, not part of binding-7.** That build filters responses by name
+but submits an unnamed user scan, even for an active WCL search for a
+specific network. This is distinct from its separate directed check at
+association. It does not explain an empty **general** Wi-Fi list.
+
+Set `NATIVE_SOURCE` to the directory printed as `Build directory` by
+the [native build](#rebuild), not the kext. Then run:
+
+```sh
+python3 tools/check_native_search.py "$NATIVE_SOURCE"
+```
+
+The [comparison](../tools/check_native_search.py) patches temporary
+copies only. The [candidate](../trials/native-search.patch) supplies an
+exact name only when disconnected, with a known country and an explicit
+active request whose entire channel list is allowed and active. The
+[MLAN builder](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_scan.c#L1850-L1898)
+uses a terminated string. An embedded zero must not cause a shorter
+name to be sent. Retain the normal result filters and leave these,
+passive, fast, background and mixed requests unnamed.
+
+The [in-memory comparison](../tests/native_search.cpp) checked 1,188
+generated inputs on each build. All were unnamed on binding-7. On the
+candidate, 32 exact names (one through 32 bytes) and 1,156 unnamed
+requests reached the [command builder](../tests/native_search_io.c).
+It verified the name TLV, band, channel, passive flags and dwell times.
+A separate active, passive, then general search reused the same host
+without retaining a name in the next command. The host and controller
+compiled as unlinked objects. No over-the-air tests. A directed request
+can disclose its name and an active request can originate from the OS;
+review the actual system request sequence before any deployment.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional

@@ -1,0 +1,58 @@
+--- a/orchard/NativeScan.hpp
++++ b/orchard/NativeScan.hpp
+@@ -73,6 +73,23 @@
+ struct Sweep {
+     uint8_t types[166];
+     bool preserve;
++    // MLAN uses strlen for user scans. Never turn a binary SSID into
++    // a shorter request or include a name on a passive channel.
++    uint8_t exact[33]{};
++    void direct(const ChannelPlan &plan,const AirportWCL::ScanRequest &r,bool associated) {
++        memset(exact,0,sizeof(exact));
++        if (associated || !plan.known() || r.type!=1 || !r.channelCount ||
++            !r.ssidLength || r.ssidLength>sizeof(r.ssid)) return;
++        unsigned count=0;
++        for (unsigned ch=1;ch<sizeof(types);++ch) {
++            if (!types[ch]) continue;
++            if (types[ch]!=1 || !plan.allowed(ch) || plan.passive(ch)) return;
++            ++count;
++        }
++        if (count!=r.channelCount) return;
++        for (unsigned i=0;i<r.ssidLength;++i) if (!r.ssid[i]) return;
++        memcpy(exact,r.ssid,r.ssidLength);
++    }
+     bool select(const ChannelPlan &plan,const AirportWCL::ScanRequest &request) {
+         bool any=false;
+         preserve=false;
+--- a/orchard/NativeFlow.inc
++++ b/orchard/NativeFlow.inc
+@@ -122,6 +122,7 @@
+     orchard::wifi::Sweep sweep{};
+     if (!AirportWCL::decodeScan(data,0x1550,filter)) return kIOReturnBadArgument;
+     if (!sweep.select(plan,filter)) return kIOReturnUnsupported;
++    sweep.direct(plan,filter,up);
+     phase=Phase::scanning;
+     deadline=afterMS(20000);
+     if (!schedule()) { phase=Phase::idle; return kIOReturnNoResources; }
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -1706,6 +1706,19 @@
+             entry.scan_type=sweep->types[ch];
+         }
+         if (!count) { IOLockUnlock(host->scanLock); return 3; }
++        if (sweep->exact[0]) {
++            static_assert(sizeof(cfg->ssid_list[0].ssid)==sizeof(sweep->exact));
++            if (length || ssid || sweep->exact[sizeof(sweep->exact)-1] ||
++                __atomic_load_n(&host->associated,__ATOMIC_ACQUIRE)) {
++                IOLockUnlock(host->scanLock);
++                return 3;
++            }
++            for (unsigned i=0;i<count;++i) if (cfg->chan_list[i].scan_type!=1) {
++                IOLockUnlock(host->scanLock);
++                return 3;
++            }
++            memcpy(cfg->ssid_list[0].ssid,sweep->exact,sizeof(sweep->exact));
++        }
+     }
+     host->scanPhase = 1;
+     host->sitesValid=false;
