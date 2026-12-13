@@ -957,8 +957,9 @@ pending and acknowledged unicast addresses to agree before a cache update.
 This cannot resolve a delayed identical reply across a full counter wrap
 or prove that two distinct addresses are active. No command reaches the
 card, no interface is created and the installed radio is unchanged.
-Other command families, concurrent addressing, channel timing and a real
-peer data path remain unqualified.
+Concurrent addressing, channel timing and a real peer data path remain
+unqualified. See the [dual startup check](#dual-interface-startup)
+for the limited coverage of initialization commands.
 
 On this Intel Mac start with the native build's printed source directory
 as `NATIVE_SOURCE`. Use the binding-7 host; the checker rejects older
@@ -986,6 +987,40 @@ shared wake event. All 131,072 address reply tags across two interfaces
 were checked, plus startup, failed submission, SET echo, cancellation, stale ownership,
 truncated buffers and invalid addresses. No traffic was sent or received
 over the air.
+
+### Dual interface startup
+
+**Host experiment, not in any boot profile.** The normal and lab radio
+register one station. In the temporary source copy the [profile](../radio/peer/PeerProfile.h)
+changes only the table returned at [hardware-spec completion](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_init.c#L2179-L2220).
+As in [NXP's role table](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_main.c#L2239-L2288),
+the two physical BSS slots are station and Wi-Fi Direct, both numbered
+zero **within their own type**. Both use Ethernet II framing in MLAN.
+The WLAN band bits are a prerequisite, not evidence for two active
+addresses. The Wi-Fi Direct firmware label is not an Apple interface.
+
+The [setup patch](../trials/peer-profile.patch) checks the return from
+secondary lock initialization and the list locks before either port goes
+live. During [initialization](../trials/peer-startup.patch), an unexpected
+reply to the first port's MAC control must not end initialization for
+the second. Validate the transport lengths, command, role, generation and
+original tag [before dispatch](../radio/peer/PeerStartup.h). On a rejected
+reply, cancel queued commands, release initialized ports in reverse order
+and report failure. This requires the serialized worker to own the returned
+response. It is **not** a timeout or in-flight DMA recovery procedure.
+
+The [fixture](../tests/peer_profile.c) starts with the station allocated
+and a simulated hardware-spec reply. It runs the vendor allocator, port
+setup, command builders and response dispatch. Its transport, locks,
+timers and firmware responses are host substitutes. The test configuration
+queued 17 commands, including two rate queries. The secondary MAC read
+completes initialization, not the subsequent rate query. A duplicate
+address kept the peer data gate closed. A distinct synthetic address
+passed the address check without changing the station address. Neither
+case sent a data frame. Checks covered 3,072 single-bit input table
+changes, 34 capability words, 24 lock and three allocation failures, and
+450 rejected command responses or ownership changes. No power-up, BLE,
+Apple Wi-Fi registration, AWDL frames, AirDrop or clipboard exchange.
 
 ### Peer transmit ownership
 

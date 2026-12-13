@@ -1,0 +1,29 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -28,1 +28,2 @@
+-#include "PeerPacket.h"
++#include "PeerPacket.h"
++#include "PeerProfile.h"
+@@ -712,1 +713,1 @@
+-mlan_status completionHw(t_void* value, mlan_status status, pmlan_hw_info, pmlan_bss_tbl)
++mlan_status completionHw(t_void* value, mlan_status status, pmlan_hw_info info, pmlan_bss_tbl table)
+@@ -716,1 +717,2 @@
+-    __atomic_store_n(&host->hwSpecStatus, static_cast<t_u32>(status), __ATOMIC_RELEASE);
++    status = orchard_pair_profile(host->device.card_type, status, info, table);
++    __atomic_store_n(&host->hwSpecStatus, static_cast<t_u32>(status), __ATOMIC_RELEASE);
+@@ -718,3 +720,3 @@
+-    return MLAN_STATUS_SUCCESS;
+-}
+-mlan_status completionInit(t_void* value, mlan_status status)
++    return status;
++}
++mlan_status completionInit(t_void* value, mlan_status status)
+--- a/nxp-mwifiex/mlan/mlan_init.c
++++ b/nxp-mwifiex/mlan/mlan_init.c
+@@ -1826,1 +1826,5 @@
+-	wlan_init_priv_lock_list(pmadapter, 1);
++	if (wlan_init_priv_lock_list(pmadapter, 1) != MLAN_STATUS_SUCCESS)
++		return MLAN_STATUS_FAILURE;
++	for (i = 0; i < pmadapter->priv_num; ++i)
++		if (!orchard_port_locks(pmadapter, i))
++			return MLAN_STATUS_FAILURE;

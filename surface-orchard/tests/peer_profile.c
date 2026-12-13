@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Start at the hardware-spec callback. Run the vendor's table allocator,
+// port setup and command builders without registering any real device.
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "mlan.h"
+#include "mlan_join.h"
+#include "mlan_util.h"
+#include "mlan_fw.h"
+#include "mlan_main.h"
+#include "mlan_pcie.h"
+#include "PeerProfile.h"
+#include "PeerLifetime.h"
+
+static mlan_adapter a;
+static mlan_private station;
+static unsigned allocations, locks, lock_attempts, fail_at, requests, failed_init;
+static unsigned fail_memory, memory_attempts;
+
+static mlan_status reserve(void *ctx,t_u32 n,t_u32 flags,t_u8 **out)
+{
+    assert(ctx==&a && flags==MLAN_MEM_DEF);
+    if (++memory_attempts==fail_memory) return MLAN_STATUS_FAILURE;
+    *out=calloc(1,n);
+    assert(*out && ++allocations<=4);
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status release(void *ctx,t_u8 *p)
+{
+    assert(ctx==&a && allocations && p);
+    --allocations;
+    free(p);
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status make_lock(void *ctx,void **out)
+{
+    assert(ctx==&a && out && !*out);
+    if (++lock_attempts==fail_at) return MLAN_STATUS_FAILURE;
+    *out=calloc(1,1);
+    assert(*out);
+    ++locks;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status drop_lock(void *ctx,void *p)
+{
+    assert(ctx==&a && p && locks && !*(t_u8 *)p);
+    --locks;
+    free(p);
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status acquire(void *ctx,void *p)
+{
+    assert(ctx==&a && p && !*(t_u8 *)p);
+    *(t_u8 *)p=1;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status release_lock(void *ctx,void *p)
+{
+    assert(ctx==&a && p && *(t_u8 *)p);
+    *(t_u8 *)p=0;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static void *fill(void *ctx,void *p,t_u8 byte,t_u32 n)
+{
+    assert(ctx==&a);
+    return __builtin_memset(p,byte,n);
+}
+
+static void *copy(void *ctx,void *to,const void *from,t_u32 n)
+{
+    assert(ctx==&a);
+    return __builtin_memcpy(to,from,n);
+}
+
+static void *bounded(void *ctx,void *to,const void *from,t_u32 n,t_u32 size)
+{
+    assert(n<=size);
+    return copy(ctx,to,from,n);
+}
+
+static void *move_bytes(void *ctx,void *to,const void *from,t_u32 n)
+{
+    assert(ctx==&a);
+    return __builtin_memmove(to,from,n);
+}
+
+static t_u16 read16(const void *p) { t_u16 v; __builtin_memcpy(&v,p,2); return v; }
+static t_u32 read32(const void *p) { t_u32 v; __builtin_memcpy(&v,p,4); return v; }
+static void write16(void *p,t_u16 v) { __builtin_memcpy(p,&v,2); }
+static void write32(void *p,t_u32 v) { __builtin_memcpy(p,&v,4); }
+static mlan_status stamp(t_u64 *ns) { *ns=12000000; return MLAN_STATUS_SUCCESS; }
+static mlan_status boot_time(void *ctx,t_u64 *ns) { assert(ctx==&a); return stamp(ns); }
+static mlan_status wall(void *ctx,t_u32 *s,t_u32 *us)
+{
+    assert(ctx==&a);
+    *s=0; *us=12000;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status hardware(void *ctx,mlan_status status,mlan_hw_info *hw,mlan_bss_tbl *table)
+{
+    assert(ctx==&a && a.priv_num==1 && a.priv[0]==&station && !a.priv[1] && !requests++);
+    return orchard_pair_profile(a.card_type,status,hw,table);
+}
+
+static mlan_status finished(void *ctx,mlan_status status)
+{
+    assert(ctx==&a && status==MLAN_STATUS_FAILURE && !failed_init++);
+    return MLAN_STATUS_SUCCESS;
+}
+
+enum { Depth=20 };
+static cmd_ctrl_node nodes[Depth];
+static mlan_buffer packets[Depth];
+static t_u8 data[Depth][WLAN_UPLD_SIZE];
+
+static void setup(void)
+{
+    assert(!locks && !allocations);
+    mlan_drvdbg=0;
+    fill(&a,&a,0,sizeof(a));
+    fill(&a,&station,0,sizeof(station));
+    fail_at=lock_attempts=requests=failed_init=fail_memory=memory_attempts=0;
+    a.pmoal_handle=&a;
+    a.callbacks=(mlan_callbacks){
+        .moal_get_hw_spec_complete=hardware,.moal_init_fw_complete=finished,
+        .moal_malloc=reserve,.moal_mfree=release,.moal_init_lock=make_lock,.moal_free_lock=drop_lock,
+        .moal_spin_lock=acquire,.moal_spin_unlock=release_lock,
+        .moal_memset=fill,.moal_memcpy=copy,.moal_memcpy_ext=bounded,.moal_memmove=move_bytes,
+        .moal_get_host_time_ns=stamp,.moal_get_system_time=wall,.moal_get_boot_ktime=boot_time,
+        .moal_unaligned_access={read16,read32,write16,write32}
+    };
+    a.card_type=CARD_TYPE_PCIE8897;
+    a.ops=mlan_pcie_ops;
+    assert(wlan_get_pcie_device(&a)==MLAN_STATUS_SUCCESS);
+    a.priv_num=1;
+    a.priv[0]=&station;
+    station.adapter=&a;
+    a.bss_attr[0].active=MTRUE;
+    a.permanent_addr[0]=2;
+    a.permanent_addr[5]=1;
+    a.fw_cap_info=7u<<8;
+    a.hw_status=WlanHardwareStatusInitializing;
+    a.init_para.indrstcfg=0xffffffff;
+    a.max_tx_buf_size=2048;
+    // Model the already-running main worker. Its next pass would normally
+    // take commands from the queue. No transport or register callbacks exist.
+    a.mlan_processing=MTRUE;
+    assert(wlan_init_lock_list(&a)==MLAN_STATUS_SUCCESS);
+    assert(wlan_init_priv_lock_list(&a,0)==MLAN_STATUS_SUCCESS);
+    for (unsigned i=0;i<Depth;++i) {
+        packets[i]=(mlan_buffer){.pbuf=data[i]};
+        nodes[i]=(cmd_ctrl_node){.pmbuf=&packets[i]};
+        util_enqueue_list_tail(&a,&a.cmd_free_q,(mlan_linked_list *)&nodes[i],NULL,NULL);
+    }
+    lock_attempts=memory_attempts=0;
+}
+
+static void cleanup(void)
+{
+    for (unsigned i=a.priv_num;i>0;--i) {
+        if (orchard_epoch(&a,i-1)&1) wlan_free_priv(a.priv[i-1]);
+    }
+    wlan_free_lock_list(&a);
+    if (a.priv[1]) release(&a,(t_u8*)a.priv[1]);
+    release(&a,(t_u8*)a.pcard_pcie);
+    assert(!locks && !allocations);
+}
+
+static unsigned sending, released, timer;
+static mlan_buffer response;
+static t_u8 rx[WLAN_UPLD_SIZE];
+
+static mlan_status timer_start(void *ctx,void *handle,t_u8 periodic,t_u32 ms)
+{
+    assert(ctx==&a && handle==&timer && !periodic && ms && !timer);
+    timer=1;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status timer_stop(void *ctx,void *handle)
+{
+    assert(ctx==&a && handle==&timer && timer);
+    timer=0;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status transport(mlan_private *p,t_u8 type,mlan_buffer *buf,mlan_tx_param *extra)
+{
+    assert(p && p==a.curr_cmd->priv && type==MLAN_TYPE_CMD && !extra && sending==released);
+    assert(buf==a.curr_cmd->cmdbuf && !buf->data_offset && buf->data_len<=sizeof(rx));
+    assert(read16(buf->pbuf+6)+PCIE_INTF_HEADER_LEN==buf->data_len);
+    assert(read16(buf->pbuf+4)==a.curr_cmd->cmd_no);
+    t_u16 tag=read16(buf->pbuf+8);
+    assert(HostCmd_GET_BSS_TYPE(tag)==p->bss_type && !HostCmd_GET_BSS_NO(tag));
+    write16(buf->pbuf,(t_u16)buf->data_len);
+    write16(buf->pbuf+2,type);
+    __builtin_memset(rx,0,sizeof(rx));
+    __builtin_memcpy(rx,buf->pbuf,buf->data_len);
+    write16(rx+4,a.curr_cmd->cmd_no|HostCmd_RET_BIT);
+    response=(mlan_buffer){.pbuf=rx,.data_offset=PCIE_INTF_HEADER_LEN,
+        .data_len=buf->data_len-PCIE_INTF_HEADER_LEN,.total_pcie_buf_len=sizeof(rx)};
+    ++sending;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static mlan_status complete(mlan_adapter *adapter,mlan_buffer *r,mlan_status status)
+{
+    assert(adapter==&a && r==&response && status==MLAN_STATUS_SUCCESS && released+1==sending);
+    ++released;
+    return MLAN_STATUS_SUCCESS;
+}
+
+static void stopped(void)
+{
+    assert(failed_init==1 && a.hw_status==WlanHardwareStatusNotReady);
+    assert(!a.curr_cmd && !timer && !wlan_is_cmd_pending(&a));
+    assert(!(orchard_epoch(&a,0)&1) && !(orchard_epoch(&a,1)&1));
+    assert(allocations==1+(a.priv[1]!=NULL));
+}
+
+static void exchange(unsigned change,unsigned fault,int distinct)
+{
+    const t_u16 order[]={
+        HostCmd_CMD_802_11_FW_WAKE_METHOD, HostCmd_CMD_RECONFIGURE_TX_BUFF, HostCmd_CMD_802_11_PS_MODE_ENH,
+        HostCmd_CMD_802_11_SNMP_MIB, HostCmd_CMD_802_11_RF_ANTENNA, HostCmd_CMD_CHAN_REGION_CFG,
+        HostCmd_CMD_TX_RATE_CFG, HostCmd_CMD_802_11_RF_TX_POWER, HostCmd_CMD_AMSDU_AGGR_CTRL,
+        HostCmd_CMD_MAC_CONTROL, HostCmd_CMD_802_11_TX_RATE_QUERY,
+        HostCmd_CMD_TX_RATE_CFG, HostCmd_CMD_802_11_RF_TX_POWER, HostCmd_CMD_AMSDU_AGGR_CTRL,
+        HostCmd_CMD_MAC_CONTROL, HostCmd_CMD_802_11_MAC_ADDRESS, HostCmd_CMD_802_11_TX_RATE_QUERY
+    };
+    sending=released=timer=0;
+    a.callbacks.moal_start_timer=timer_start;
+    a.callbacks.moal_stop_timer=timer_stop;
+    a.pmlan_cmd_timer=&timer;
+    a.ops.host_to_card=transport;
+    a.ops.cmdrsp_complete=complete;
+    while (wlan_is_cmd_pending(&a)) {
+        assert(!a.curr_cmd && !timer && sending<Depth);
+        assert(wlan_exec_next_cmd(&a)==MLAN_STATUS_SUCCESS);
+        assert(a.curr_cmd && timer && sending==released+1);
+        const unsigned index=a.curr_cmd->priv->bss_index;
+        const t_u16 cmd=a.curr_cmd->cmd_no;
+        assert(sending<=NELEMENTS(order) && order[sending-1]==cmd);
+        assert(index==(sending>11));
+        assert(a.hw_status==(sending<=16 ? WlanHardwareStatusInitializing : WlanHardwareStatusInitdone));
+        if (cmd==HostCmd_CMD_CHAN_REGION_CFG) {
+            // Unknown empty TLV, no regulatory settings or real channel data.
+            assert(!index && response.data_len==11);
+            response.data_len+=4;
+            write16(rx,response.data_len+4);
+            write16(rx+6,response.data_len);
+            write16(rx+14,0xfffe);
+        }
+        if (cmd==HostCmd_CMD_802_11_MAC_ADDRESS) {
+            assert(index==1 && !read16(rx+12));
+            rx[14]=2; rx[19]=distinct ? 2 : 1;
+        }
+        if (change==sending) {
+            assert(sending<=16);
+            if (fault<16) write16(rx+8,read16(rx+8)^(1u<<fault));
+            else switch (fault) {
+            case 16: rx[4]^=1; break;
+            case 17: rx[5]^=0x80; break;
+            case 18: rx[6]^=1; break;
+            case 19: rx[10]=1; break;
+            case 20: rx[2]^=1; break;
+            case 21: rx[0]^=1; break;
+            case 22: --response.data_len; break;
+            case 23: response.total_pcie_buf_len=response.data_len+3; break;
+            case 24: a.curr_cmd->orchard_cmd[1]+=2; break;
+            case 25: a.curr_cmd->orchard_cmd[0]+=2; break;
+            case 26: a.curr_cmd->cmd_flag|=CMD_F_CANCELED; break;
+            case 27: a.curr_cmd->priv=a.priv[1-index]; break;
+            case 28: assert(sending==16); rx[14]=1; break;
+            case 29: assert(sending==16); rx[12]^=1; break;
+            default: assert(0);
+            }
+        }
+        a.curr_cmd->respbuf=&response;
+        mlan_status status=wlan_process_cmdresp(&a);
+        if (change==sending) {
+            assert(status==MLAN_STATUS_FAILURE && released==sending);
+            stopped();
+            return;
+        }
+        assert(status==MLAN_STATUS_SUCCESS || status==MLAN_STATUS_PENDING);
+        assert(!a.curr_cmd && !timer && sending==released);
+    }
+    assert(!change && !failed_init && sending==NELEMENTS(order) && a.hw_status==WlanHardwareStatusInitdone);
+}
+
+static unsigned startup(unsigned change,unsigned fault,int distinct)
+{
+    setup();
+    assert(wlan_get_hw_spec_complete(&a)==MLAN_STATUS_PENDING);
+    assert(requests==1 && a.priv_num==2 && a.priv[1] && a.priv[0]==&station);
+    t_u64 epochs[2];
+    orchard_stamp(&a,epochs);
+    assert(orchard_data_current(&a,&station,epochs));
+    assert(orchard_current(&a,a.priv[1],epochs) && !orchard_data_current(&a,a.priv[1],epochs));
+    assert(!__builtin_memcmp(station.curr_addr,a.priv[1]->curr_addr,6));
+    assert(memory_attempts==3 && lock_attempts && orchard_port_locks(&a,1));
+    exchange(change,fault,distinct);
+    if (!change) {
+        assert(orchard_data_current(&a,&station,epochs));
+        assert(orchard_data_current(&a,a.priv[1],epochs)==distinct);
+        assert(!__builtin_memcmp(station.curr_addr,a.permanent_addr,6));
+    }
+    cleanup();
+    return lock_attempts;
+}
+
+static void check_profile(void)
+{
+    mlan_bss_tbl base={0};
+    base.bss_attr[0].active=MTRUE;
+    mlan_hw_info info={.fw_cap=7u<<8};
+    const unsigned type=CARD_TYPE_PCIE8897;
+    assert(!orchard_pair_profile(type,MLAN_STATUS_SUCCESS,&info,&base));
+    const mlan_bss_tbl paired=base;
+    assert(orchard_pair_profile(type,MLAN_STATUS_SUCCESS,&info,&base)==MLAN_STATUS_FAILURE);
+    assert(!__builtin_memcmp(&paired,&base,sizeof(base)));
+    base.bss_attr[1]=(mlan_bss_attr){0};
+    assert(sizeof(base)==MLAN_MAX_BSS_NUM*6*sizeof(t_u32));
+    for (unsigned i=0;i<sizeof(base)*8;++i) {
+        mlan_bss_tbl table=base;
+        ((t_u8 *)&table)[i>>3]^=1u<<(i&7);
+        const mlan_bss_tbl saved=table;
+        assert(orchard_pair_profile(type,MLAN_STATUS_SUCCESS,&info,&table)==MLAN_STATUS_FAILURE);
+        assert(!__builtin_memcmp(&saved,&table,sizeof(table)));
+    }
+    assert(orchard_pair_profile(type,MLAN_STATUS_FAILURE,NULL,NULL)==MLAN_STATUS_FAILURE);
+    assert(orchard_pair_profile(type,MLAN_STATUS_SUCCESS,NULL,&base)==MLAN_STATUS_FAILURE);
+    assert(orchard_pair_profile(type,MLAN_STATUS_SUCCESS,&info,NULL)==MLAN_STATUS_FAILURE);
+    assert(orchard_pair_profile(type+1,MLAN_STATUS_SUCCESS,&info,&base)==MLAN_STATUS_FAILURE);
+    for (unsigned i=0;i<=33;++i) {
+        setup();
+        a.fw_cap_info=i==32 ? 0 : i==33 ? ~(t_u32)0 : 1u<<i;
+        if (i>=8 && i<=10) {
+            assert(wlan_get_hw_spec_complete(&a)==MLAN_STATUS_PENDING);
+            assert(a.priv_num==2 && a.priv[1] && requests==1 && !failed_init);
+            wlan_cancel_all_pending_cmd(&a,MTRUE);
+        } else {
+            assert(wlan_get_hw_spec_complete(&a)==MLAN_STATUS_FAILURE);
+            assert(a.priv_num==1 && !a.priv[1] && requests==1 && !a.bss_attr[1].active);
+            stopped();
+        }
+        cleanup();
+    }
+    printf("Paired BSS: %zu table mutations and 34 capability reports.\n",sizeof(base)*8);
+}
+
+int main(void)
+{
+    check_profile();
+    const unsigned count=startup(0,0,0);
+    assert(count==24 && startup(0,0,1)==count);
+    for (unsigned i=1;i<=count+3;++i) {
+        setup();
+        if (i<=count) fail_at=i;
+        else fail_memory=i-count;
+        assert(wlan_get_hw_spec_complete(&a)==MLAN_STATUS_FAILURE);
+        stopped();
+        cleanup();
+    }
+    unsigned rejected=0;
+    for (unsigned cmd=1;cmd<=16;++cmd) {
+        for (unsigned fault=0;fault<(cmd==16 ? 30u : 28u);++fault) {
+            assert(startup(cmd,fault,1)==count);
+            ++rejected;
+        }
+    }
+    printf("Paired BSS: 17 startup commands, shared and distinct addresses; "
+           "%u lock failures, 3 allocation failures and %u rejected replies. Simulated.\n",count,rejected);
+    return 0;
+}

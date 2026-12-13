@@ -181,7 +181,8 @@ def stage(source, reference, tmp):
         copy_checked(reference / HEADERS / name, tmp / name, digest)
     shutil.copyfile(tmp/MLAN/"mlan_sta_rx.c", tmp/MLAN/"mlan_legacy_rx.c")
     for patch in ("peer-rx.patch", "peer-tx.patch", "peer-lifetime.patch", "peer-dwell.patch",
-                  "peer-ipv6.patch", "peer-clock.patch", "peer-association.patch"):
+                  "peer-ipv6.patch", "peer-clock.patch", "peer-association.patch",
+                  "peer-profile.patch", "peer-startup.patch"):
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                        cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
 
@@ -232,7 +233,7 @@ def check(source, reference, tmp):
             result.check_returncode()
         return warnings
 
-    direct = ["-DWIFI_DIRECT_SUPPORT"]
+    direct = ["-DWIFI_DIRECT_SUPPORT", "-DORCHARD_PEER_FIXTURE"]
     clang(["-I", ROOT/"radio/native", *cpp, *direct, "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
            "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-DDEBUG_LEVEL1", "-isystem", tmp/MLAN,
            "-Wall", "-Wextra", "-Werror", "-include", "NativeApple.hpp", "-include", "PeerVisit.hpp",
@@ -271,13 +272,15 @@ def check(source, reference, tmp):
                *[tree / MLAN / f"mlan_{u}.c" for u in units],
                ROOT / f"tests/peer_{direction}.c", "-o", test])
         subprocess.run([test], cwd=tmp, timeout=15, check=True)
-    # The fixture includes mlan_pcie.c to drive its file-local response routine.
-    # Compile with the same debug-level declarations as the station kext.
-    radio = tmp/"peer-radio"
-    clang([*core, *direct, "-DDEBUG_LEVEL1", "-I", tmp / MLAN, *sanitize,
-           ROOT/"tests/peer_radio.c", *[tmp / MLAN / f"mlan_{u}.c" for u in UNITS if u != "pcie"],
-           "-o", radio])
-    subprocess.run([radio], cwd=tmp, timeout=15, check=True)
+    # Both fixtures use the station's debug-level declarations. The radio
+    # fixture includes mlan_pcie.c to reach its file-local response routine.
+    flags = [*core, *direct, "-DDEBUG_LEVEL1", "-I", tmp / MLAN, *sanitize]
+    clang([*flags, "-c", *[tmp / MLAN / f"mlan_{u}.c" for u in UNITS]])
+    for name in ("profile", "radio"):
+        objects = [tmp/f"mlan_{u}.o" for u in UNITS if u != "pcie" or name == "profile"]
+        test = tmp/f"peer-{name}"
+        clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test])
+        subprocess.run([test], cwd=tmp, timeout=15, check=True)
     print("No device access, peer registration, address assignment or AWDL transport.")
 
 

@@ -1,0 +1,38 @@
+--- a/nxp-mwifiex/mlan/mlan_init.c
++++ b/nxp-mwifiex/mlan/mlan_init.c
+@@ -38,1 +38,2 @@
+-#include "PeerLifetime.h"
++#include "PeerLifetime.h"
++#include "PeerStartup.h"
+@@ -2229,1 +2230,4 @@
+-		ret = wlan_init_interface(pmadapter);
++		ret = wlan_init_interface(pmadapter);
++	if (pmadapter->hw_status == WlanHardwareStatusInitializing &&
++	    ret == MLAN_STATUS_FAILURE)
++		return orchard_stop_startup(pmadapter);
+--- a/nxp-mwifiex/mlan/mlan_cmdevt.c
++++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
+@@ -40,1 +40,2 @@
+-#include "PeerSampler.h"
++#include "PeerSampler.h"
++#include "PeerStartup.h"
+@@ -2632,1 +2633,5 @@
+-	DBG_HEXDUMP(MCMD_D, "CMD_RESP",
++	if (pmadapter->hw_status == WlanHardwareStatusInitializing &&
++	    pmadapter->priv_num == 2 && !orchard_start_reply(pmadapter))
++		return orchard_stop_startup(pmadapter);
++
++	DBG_HEXDUMP(MCMD_D, "CMD_RESP",
+@@ -2806,2 +2811,5 @@
+-			       "cmd 0x%02x failed during initialization\n",
+-			       cmdresp_no);
++			       "cmd 0x%02x failed during initialization\n",
++			       cmdresp_no);
++			if (pmadapter->hw_status == WlanHardwareStatusInitializing &&
++			    pmadapter->priv_num == 2)
++				return orchard_stop_startup(pmadapter);
+@@ -2885,1 +2893,3 @@
+-			ret = pmpriv_next->ops.init_cmd(pmpriv_next, MFALSE);
++			ret = pmpriv_next->ops.init_cmd(pmpriv_next, MFALSE);
++			if (ret == MLAN_STATUS_FAILURE && pmadapter->priv_num == 2)
++				return orchard_stop_startup(pmadapter);

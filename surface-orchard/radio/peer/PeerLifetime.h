@@ -24,6 +24,25 @@ static inline int orchard_port(const mlan_adapter *a, const mlan_private *p, uns
            p->frame_type == MLAN_DATA_FRAME_TYPE_ETH_II;
 }
 
+/* util_init_list_head has no status result. Check its allocated locks as
+ * well as wlan_init_priv_lock_list before either priority entry goes live. */
+static inline int orchard_port_locks(const mlan_adapter *a, unsigned slot)
+{
+    if (!a || slot>=2) return 0;
+    const mlan_private *p = a->priv[slot];
+    if (!orchard_port(a,p,slot) || !a->bssprio_tbl[slot].bssprio_head.plock ||
+        !p->rx_pkt_lock || !p->wmm.ra_list_spinlock || !p->curr_bcn_buf_lock ||
+        !p->wmm.all_stas.plock || !p->wmm.pending_stas.plock || !p->wmm.active_stas.list.plock ||
+        !p->tx_ba_stream_tbl_ptr.plock || !p->rx_reorder_tbl_ptr.plock ||
+        !p->sta_list.plock || !p->tdls_pending_txq.plock || !p->bypass_txq.plock)
+        return 0;
+    for (unsigned j=0;j<MAX_NUM_TID;++j)
+        if (!p->wmm.tid_tbl_ptr[j].ra_list.plock) return 0;
+    for (unsigned j=0;j<NELEMENTS(p->wmm.pending_txq);++j)
+        if (!p->wmm.pending_txq[j].plock) return 0;
+    return 1;
+}
+
 static inline int orchard_current(const mlan_adapter *a, const mlan_private *p,
                                   const t_u64 stamp[2])
 {
