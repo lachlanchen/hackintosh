@@ -140,7 +140,8 @@ def check(nouveau):
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE", "-DORCHARD_QUEUE_TEST",
                         launch.ROOT/"tests/gp106_fecs.cpp", launch.ROOT/"tests/gp106_queue.cpp",
                         *(launch.ROOT/"gpu/gp106"/f for f in ("FecsExchange.cpp", "Sec2Exchange.cpp",
-                          "TrainingMemory.cpp", "TrainingRun.cpp", "QueueBacking.cpp",
+                          "FrameArena.cpp", "TrainingMemory.cpp", "TrainingRun.cpp",
+                          "QueueBacking.cpp", "QueueControl.cpp", "UserdPort.cpp",
                           "GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
                           "ChannelImage.cpp", "ChannelTrace.cpp")),
                         obj, "-o", exe], check=True, timeout=45)

@@ -50,7 +50,7 @@ case ${1:-identity} in
         "${gr_sources[@]}" -o "$out/gr-context-test"
       "$out/gr-context-test"
       xcrun clang++ "${host_flags[@]}" -DORCHARD_QUEUE_TEST -I"$out/fixture" tests/gp106_{fecs,queue}.cpp \
-        gpu/gp106/{FecsExchange,Sec2Exchange,QueueBacking,QueueControl,UserdPort,TrainingMemory,TrainingRun}.cpp \
+        gpu/gp106/{FecsExchange,Sec2Exchange,FrameArena,QueueBacking,QueueControl,UserdPort,TrainingMemory,TrainingRun}.cpp \
         "${gr_sources[@]}" -o "$out/fecs-test"
       "$out/fecs-test"
       xcrun clang++ "${host_flags[@]}" tests/gp106_distribution.cpp gpu/gp106/GrContext.cpp gpu/gp106/GrDistribution.cpp \
@@ -74,7 +74,9 @@ case ${1:-identity} in
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
         -c gpu/gp106/UserdPort.cpp -o "$out/UserdPort.o"
-      file "$out/FecsExchange.o" "$out/QueueBacking.o" "$out/QueueControl.o" "$out/UserdPort.o"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/FrameArena.cpp -o "$out/FrameArena.o"
+      file "$out/FecsExchange.o" "$out/QueueBacking.o" "$out/QueueControl.o" "$out/UserdPort.o" "$out/FrameArena.o"
     fi
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -I"$out/fixture" -Ibuild/pascal-launch \
       -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \

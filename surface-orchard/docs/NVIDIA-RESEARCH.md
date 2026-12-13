@@ -592,7 +592,8 @@ the same address space. [Pascal VRAM mappings](https://github.com/torvalds/linux
 use the small-page half and privileged linear leaves. No leaf points to
 its own table. The context, pool, bundle, attribute buffer and patch page
 are distinct. The reservation cannot overlap the modeled USERD pool or
-the channel instance. There is **no actual VRAM allocator** here.
+the channel instance. The [two-phase allocator](#framebuffer-placement)
+subdivides a grant; it cannot establish ownership of physical VRAM.
 
 The same commands above build [workspace tests](../tests/gp106_workspace.cpp)
 and compare the alternative instance, directory and leaf bytes with the
@@ -603,6 +604,35 @@ fourteen tables. The checker validates a frozen image, not a live DMA
 mapping or all instruction semantics. The test does not generate an
 authenticated context on the GTX, upload data, schedule the FIFO or
 measure computation. The memory-only driver remained byte-identical.
+
+### Framebuffer placement
+
+[FrameArena](../gpu/gp106/FrameArena.cpp) accepts two independent,
+ordered BOOT0 and size-word samples from the same powered generation.
+This is an offline input contract; **the current driver reads neither
+the size word nor any framebuffer data**. The decoder follows the
+[GP106 selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2098-L2107)
+and [GP102 size calculation](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gp102.c#L41-L52),
+including the optional 15/16 addressable limit. It accepts only the
+nominal 6 GiB profile corresponding to the [15-inch GTX 1060 model](https://support.microsoft.com/en-us/surface/models/surface-book-2-specs-and-features)
+and rejects unreviewed bits. This is not a measurement of this card.
+
+The first 256 KiB and last 1 MiB are [excluded](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgp102.c#L10-L26).
+These exclusions are not a free list. A device owner must still supply
+an exclusive, pinned grant excluding other reservations and protected
+memory. The first allocation aligns the two firmware banks. Only after
+getting the FECS sizes and verifying the routing samples does the allocator
+place a channel instance, USERD pool, runlist page, generation scratch
+space and graphics workspace. A changed grant, invalid transition or short
+range closes the allocator. No mapping or hardware access is performed.
+
+The [frame test](../tests/gp106_frame.inc) checks all 2,048 combinations
+of magnitude, scale and reduction, an exact fit and one page short. Eight
+simulated FECS runs include a placement spanning 4 GiB. The simulated
+protected-region readback must match the calculated banks. The resulting
+workspace and USERD locations feed the queue tests. Run the `memory`
+build and the Nouveau context comparison above. That comparison checks
+the pinned context and FECS behavior, not a physical memory reservation.
 
 ### GP106 work distribution
 

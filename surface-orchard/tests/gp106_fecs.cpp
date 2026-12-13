@@ -23,14 +23,22 @@ constexpr unsigned image = 0x31804;
 static unsigned rejected, passed;
 
 #ifdef ORCHARD_QUEUE_TEST
-void stagedQueue(Input, channel::Image &, Overlay &, uint8_t *, size_t, bool);
+#include "../gpu/gp106/FrameArena.hpp"
+namespace fb=orchard::pascal::frame;
+void stagedQueue(Input, Input, channel::Image &, Overlay &, uint8_t *, size_t, bool);
 #endif
 
-static void boot(Exchange &x) {
+static void boot(Exchange &x,orchard::firmware::BankPlacement target=bank) {
     uint8_t init[32]={1,32,0,0,0,2};
     init[9]=2; init[13]=1;
     init[17]=4; init[21]=1; init[23]=1;
-    assert(x.begin(now,{1,0,true},bank,0x1000002,0x1000203,{init,sizeof(init)},{0,0x4000}));
+    // Simulated WPR readback only. Keep the original crossing-4-GiB
+    // values as an independent check of the generated fields.
+    const uint32_t start=uint32_t((target.shadowStart+0x40000)>>8)|2;
+    const uint32_t last=uint32_t((target.shadowStart+0x60000)>>8)|3;
+    if (target.shadowStart==bank.shadowStart) assert(start==0x1000002 && last==0x1000203);
+    else assert(!orchard::firmware::sec2boot::regionMatches(target,0x1000002,0x1000203));
+    assert(x.begin(now,{1,0,true},target,start,last,{init,sizeof(init)},{0,0x4000}));
     unsigned cmd=0x200, msg=0x400;
     for (unsigned i=0; i<2; ++i) {
         orchard::firmware::sec2boot::Submission s{};
@@ -52,9 +60,9 @@ static Storage storage(unsigned n) {
             {0x20000000,reserved+((n+page-1)&~(page-1))},0x140000000ULL};
 }
 
-static void started(Session &s) {
+static void started(Session &s,orchard::firmware::BankPlacement target=bank) {
     Exchange x;
-    boot(x);
+    boot(x,target);
     assert(s.start(now,x,0) && x.state()==Exchange::State::claimed);
     assert(s.observe(now,0,0) && s.state()==State::starting);
     assert(s.observe(now,0,1) && s.state()==State::ready);
@@ -71,8 +79,9 @@ static void send(Session &s, unsigned i, const uint32_t *trace=nullptr) {
     if (i>1) assert(s.observe(now,i,0) && s.state()==State::pending);
 }
 
-static void sized(Session &s, unsigned n=image, const uint32_t *trace=nullptr) {
-    started(s);
+static void sized(Session &s, unsigned n=image, const uint32_t *trace=nullptr,
+                  orchard::firmware::BankPlacement target=bank) {
+    started(s,target);
     Sizes sizes{};
     assert(!s.sizes(sizes));
     send(s,1,trace);
@@ -249,6 +258,10 @@ static void placements() {
     }
 }
 
+#ifdef ORCHARD_QUEUE_TEST
+#include "gp106_frame.inc"
+#endif
+
 static void bridge(Storage a,unsigned n,bool faults) {
     static Routing route{};
     route.first={now.generation,4,0x136000a1,5,{{0x409604,1},{0x502608,1},
@@ -312,7 +325,10 @@ static void bridge(Storage a,unsigned n,bool faults) {
     assert(inspect(in,base,out,memory.data(),w.bytes));
     assert(channel::trace(in.maps,in.tag,base));
 #ifdef ORCHARD_QUEUE_TEST
-    stagedQueue(in,base,out,memory.data(),memory.size(),faults);
+    fb::Arena arena;
+    const auto placed=frameBridge(arena,in,scratch,second,faults);
+    stagedQueue(in,placed,base,out,memory.data(),memory.size(),faults);
+    arena.invalidate();
 #endif
     ++passed;
 }

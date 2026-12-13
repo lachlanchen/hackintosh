@@ -582,20 +582,22 @@ struct Scene {
 };
 }
 
-void stagedQueue(gr::Input input,channel::Image &base,gr::Overlay &layout,
+void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overlay &layout,
                  uint8_t *workspace,size_t length,bool stress) {
     Scene scene{input,base,layout,workspace,length};
+    Scene mapped{placed,base,layout,workspace,length};
     if (stress) {
         scene.testFailures();
         for (unsigned i=1;i<=static_cast<unsigned>(UserdFault::ambiguousStop);++i)
-            scene.rejectMapped(static_cast<UserdFault>(i));
-        for (unsigned i=0;i<19;++i) scene.wrongLease(i);
+            mapped.rejectMapped(static_cast<UserdFault>(i));
+        for (unsigned i=0;i<19;++i) mapped.wrongLease(i);
     }
     for (unsigned mode=0;mode<8;++mode) {
         bus.buffered=mode&1;
         bus.fifo.buffered=mode&2;
         bus.fifo.first=(1ULL<<vm::dmaBits)-page;
-        scene.exercise(mode&4);
+        if (mode&4) mapped.exercise(true);
+        else scene.exercise(false);
     }
     if (runs==32)
         std::printf("GP106 queue: %u simulated runs x %u steps, %u faults rejected. No GPU execution.\n",

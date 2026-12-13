@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "FecsExchange.hpp"
+
+namespace orchard::pascal::frame {
+
+// Owner-sampled device words, never taken from an application. Reading this
+// register would need a separate qualified BAR0 session; none is installed.
+struct Sample {
+    uint64_t generation, ordinal;
+    uint32_t boot0, sizeWord; // GP106 BOOT0, PFB 0x100ce0
+};
+struct Capacity {
+    uint64_t nominal, addressable;
+    gr::Reservation interior; // bounds only; NOT a statement of free memory
+};
+bool capacity(Sample first, Sample second, Capacity &out);
+
+// One exclusive, contiguous allocation from a future physical VRAM owner.
+// It must exclude every live, protected and firmware-owned allocation.
+// Numeric validation is not a substitute for pinning it.
+struct Grant {
+    uint64_t generation, ticket;
+    gr::Reservation extent;
+    unsigned channels, channel, group, runQueue;
+};
+struct Placement {
+    firmware::BankPlacement banks;
+    gr::fecs::Storage storage;
+    gr::Reservation runlist, workspace;
+    uint64_t userd;
+};
+
+// Two phases: secure banks precede the firmware query for the context
+// size. Only after that query can the rest of the grant be subdivided.
+class Arena final {
+public:
+    Arena() = default;
+    Arena(const Arena &) = delete;
+    Arena &operator=(const Arena &) = delete;
+    bool begin(Sample, Sample, Grant, firmware::BankPlacement &);
+    bool place(Grant, const gr::Routing &, gr::fecs::Sizes, Placement &);
+    bool contains(Grant, const gr::Input &) const;
+    void invalidate();
+private:
+    enum class Phase { empty, bank, placed, closed };
+    bool same(Grant) const;
+    Phase phase_=Phase::empty;
+    Grant grant_{};
+    Placement plan_{};
+    gr::Sample first_{},second_{};
+    unsigned context_=0;
+};
+}
