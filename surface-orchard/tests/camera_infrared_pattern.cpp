@@ -11,12 +11,16 @@ struct Sensor {
     unsigned calls=0,fail=0,off=0,reads=0,writes=0,corrupt=0,mask=0,stops=0;
     bool light=false,clk=false,rst=false,posted=false,running=false;
     bool expired=false,loseLight=false,busy=false;
+    uint16_t resetAddress=0;
+    uint8_t resetValue=0;
+    uint8_t prePattern=0x0c;
     Sensor() { defaults(); }
     void defaults() {
         std::memset(reg,0,sizeof(reg));
         reg[0x300a]=0x77;
         reg[0x300b]=0x50;
         reg[0x3b81]=0xa5;
+        reg[0x5e00]=0x0c;
     }
     bool ok() { return ++calls!=fail; }
     bool inTime() { return ok() && !expired; }
@@ -44,7 +48,7 @@ struct Sensor {
     void wait(unsigned ms) { assert(ms && ms<=15); }
     void protectedAccess() {
         assert(!expired && !busy && light && clk && rst && !reg[0x3005]);
-        assert(!reg[0x0100] || (running && reg[0x5e00]==0x80));
+        assert(!reg[0x0100] || (running && reg[0x5e00]==0x8c));
     }
     bool read(uint16_t k,uint8_t &v) {
         protectedAccess();
@@ -57,11 +61,16 @@ struct Sensor {
         ++writes;
         assert(k!=0x3005 && k>>8!=0x3b && k>>8!=0x3d);
         if (reg[0x0100]) assert(k==0x0100 && v==0);
-        if (k==0x0100 && v) assert(v==1 && running && reg[0x5e00]==0x80);
+        if (k==0x0100 && v) assert(v==1 && running && reg[0x5e00]==0x8c);
+        if (k==0x5e00) assert(v==0x8c && (v^reg[k])==0x80 && !running);
         const bool ack=ok();
         if (ack || posted) {
-            if (k==0x0103) defaults();
-            else reg[k]=v;
+            if (k==0x0103) {
+                assert(writes==1 && v==1);
+                defaults();
+                if (resetAddress) reg[resetAddress]=resetValue;
+            } else reg[k]=v;
+            if (k==0x350b && prePattern!=0x0c) reg[0x5e00]=prePattern;
         }
         return ack;
     }
@@ -70,7 +79,7 @@ struct Receiver {
     Sensor &s;
     bool start() {
         s.protectedAccess();
-        assert(!s.running && !s.reg[0x0100] && s.reg[0x5e00]==0x80);
+        assert(!s.running && !s.reg[0x0100] && s.reg[0x5e00]==0x8c);
         const bool ack=s.ok();
         if (ack || s.posted) s.running=true;
         return ack;
@@ -106,6 +115,23 @@ int main() {
     Sensor good;
     assert(attempt(good)==Pattern::passed && good.stops==1 && good.off==2);
     assert(good.writes==125 && good.reads>140);
+    const uint16_t passive[]={0x3b81,0x3b8c,0x3b8d,0x5e00};
+    unsigned mismatches=0;
+    for (auto address:passive) for (unsigned v=0;v<=255;++v) {
+        Sensor d;
+        if (d.reg[address]==v) continue;
+        d.resetAddress=address;
+        d.resetValue=uint8_t(v);
+        assert(attempt(d)==Pattern::reference && d.writes==1 && d.off==2 && !d.stops);
+        ++mismatches;
+    }
+    assert(mismatches==1020);
+    for (unsigned v=0;v<=255;++v) {
+        if (v==0x0c) continue;
+        Sensor d;
+        d.prePattern=uint8_t(v);
+        assert(attempt(d)==Pattern::readback && d.writes==good.writes-3 && !d.stops && d.off==2);
+    }
     for (unsigned i=1;i<=good.calls;++i) {
         for (unsigned posted=0;posted<2;++posted) {
             Sensor d;
@@ -127,6 +153,6 @@ int main() {
     assert(attempt(busy)==Pattern::busy && !busy.writes);
     assert(attempt(expired)==Pattern::busy && !expired.writes);
     assert(attempt(lost)==Pattern::indicator && lost.stops==1 && lost.off==2);
-    std::printf("OV7251 pattern: %u fixed writes, %u reads; %u faults, %u read-bit changes rejected. No hardware.\n",
-                good.writes,good.reads,2*good.calls,good.reads*8);
+    std::printf("OV7251 pattern: %u fixed writes, %u reads; %u reset and 255 pre-pattern mismatches, %u faults, %u read-bit changes rejected. No hardware.\n",
+                good.writes,good.reads,mismatches,2*good.calls,good.reads*8);
 }

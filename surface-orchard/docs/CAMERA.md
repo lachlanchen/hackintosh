@@ -1575,9 +1575,18 @@ VGA standby data. It omits the output pad register and **all** strobe
 settings, then checks the digest of 105 unique entries. Generated data
 stays under `build/`. See the [sensor's vertical pattern control](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov7251.c#L993-L1013)
 and [Surface strobe report](https://lists.openwall.net/linux-kernel/2026/11/13/270).
-Nothing requests illumination. Reference strobe defaults are required
-on readback, not forced by writing them. A different reset value must
-be investigated, not silently accepted.
+Nothing requests illumination. Immediately after software reset, before
+programming the PLLs, check the idle output pads and the read-only
+observations at 0x3b81, 0x3b8c and 0x3b8d against [table 7-9](https://dlscorp.com/wp-content/uploads/2019/02/ov7750_ov7251_csp3_rev1f_ds_2.12.pdf#page=88).
+Never program these controls to correct a mismatch.
+
+The first simulator incorrectly initialized PRE_ISP 00 to zero.
+[Table 7-18](https://dlscorp.com/wp-content/uploads/2019/02/ov7750_ov7251_csp3_rev1f_ds_2.12.pdf#page=110)
+lists 0x0c for 0x5e00. Check for 0x0c after reset and again just before
+enabling bars. As in the [reference driver's read](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov7251.c#L1739-L1743)
+and test control, change only bit 7 (0x0c to 0x8c), retaining the
+pixel-order bits. This is a documented expectation, not a register
+measurement from the Surface. Investigate any other value before use.
 
 The one-shot path requires the white indicator trial and guarded standby
 on the same instance. The request expires after 60 seconds, a color
@@ -1594,8 +1603,10 @@ observed 90 to less than 600 ms after the stream request and owned by the
 CPU after shutdown. [Validation](../camera/include/InfraredBars.h)
 checks a narrow eight-bar hypothesis; a different actual test pattern
 could fail. No pixel export, preview, virtual device or face recognition.
-The host simulator rejected 4,236 failed operations (including lost
-acknowledgements) and 1,384 read-bit changes. Four synthetic bar
+The host simulator rejected 1,020 single-register reset mismatches
+before the next write, 255 changed pre-pattern values before enabling
+bars, 4,334 failed operations (including lost acknowledgements) and
+1,440 read-bit changes. Four synthetic bar
 arrangements passed; black, white, ramp, corrupted frames and all 399,360
 shorter lengths failed. ASan and UBSan passed. The previous `ir-guard`
 driver and helper still rebuilt byte-identically.

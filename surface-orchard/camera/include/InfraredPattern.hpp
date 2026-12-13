@@ -15,8 +15,10 @@ static constexpr Setting clocks[] = {
 };
 static constexpr Setting controls[] = {
     {0x3500,0},{0x3501,0x1f},{0x3502,0x80}, // 504 lines
-    {0x350a,0},{0x350b,16},{0x5e00,0x80}    // test pattern only
+    {0x350a,0},{0x350b,16}
 };
+// OV7251 table 7-18. Keep the pixel-order bits, changing bit 7 only.
+static constexpr uint8_t preIspReset=0x0c, preIspBars=preIspReset|0x80;
 
 constexpr bool standbyTable() {
     uint32_t hash=2166136261u;
@@ -31,7 +33,7 @@ constexpr bool standbyTable() {
 }
 static_assert(standbyTable(), "Fixed filtered VGA mode required");
 
-enum class Pattern { busy, indicator, power, identity, setup, readback, receiver,
+enum class Pattern { busy, indicator, power, identity, reference, setup, readback, receiver,
                      stream, frame, invalid, shutdown, passed };
 
 template<class Device>
@@ -50,7 +52,7 @@ template<class Device>
 bool checked(Device &d,bool streaming) {
     return oc_ir_check_mode(observed<Device>,&d,30,504,streaming) &&
            observed<Device>(&d,0x350a)==0 && observed<Device>(&d,0x350b)==16 &&
-           observed<Device>(&d,0x5e00)==0x80 && oc_ir_output_state(observed<Device>,&d,streaming);
+           observed<Device>(&d,0x5e00)==preIspBars && oc_ir_output_state(observed<Device>,&d,streaming);
 }
 
 template<class Device>
@@ -65,12 +67,16 @@ Pattern configure(Device &d) {
     if (!id()) return Pattern::identity;
     if (!put({0x0103,1})) return Pattern::setup;
     d.wait(5);
-    if (!id() || observed<Device>(&d,0x5e00)!=0) return Pattern::identity;
+    if (!id()) return Pattern::identity;
+    if (observed<Device>(&d,0x5e00)!=preIspReset || !oc_ir_passive_reference(observed<Device>,&d) ||
+        !oc_ir_output_state(observed<Device>,&d,false)) return Pattern::reference;
     if (!put({0x303b,2})) return Pattern::setup;
     for (auto s:clocks) if (!put(s)) return Pattern::setup;
     if (!oc_ir_output_state(observed<Device>,&d,false)) return Pattern::readback;
     for (auto s:vga) if (!put(s)) return Pattern::setup;
     for (auto s:controls) if (!put(s)) return Pattern::setup;
+    if (observed<Device>(&d,0x5e00)!=preIspReset) return Pattern::readback;
+    if (!put({0x5e00,preIspBars})) return Pattern::setup;
     return checked(d,false) ? Pattern::passed : Pattern::readback;
 }
 

@@ -5,8 +5,8 @@
 #include "oc_ir_timing.h"
 
 /* Read-only OV7251 mode qualification. A read returns one byte or a negative
- * error. No physical adapter is provided. A matching snapshot cannot certify
- * a visible privacy indicator or prove that an emitter is electrically off. */
+ * error. A matching snapshot cannot certify a visible privacy indicator
+ * or prove that an emitter is electrically off. */
 typedef int (*oc_ir_read_byte)(void *context, uint16_t reg);
 
 static inline bool oc_ir_output_state(oc_ir_read_byte read_byte, void *context, bool streaming)
@@ -16,6 +16,14 @@ static inline bool oc_ir_output_state(oc_ir_read_byte read_byte, void *context, 
     return read_byte && read_byte(context, 0x3005) == 0 &&
            read_byte(context, 0x0100) == (streaming ? 1 : 0) &&
            read_byte(context, 0x3005) == 0;
+}
+
+/* These are reference mode values. Never fix a mismatch by programming
+ * a pulse sequence, even when the output pad appears disabled. */
+static inline bool oc_ir_passive_reference(oc_ir_read_byte read_byte, void *context)
+{
+    return read_byte && read_byte(context, 0x3b81) == 0xa5 &&
+           read_byte(context, 0x3b8c) == 0 && read_byte(context, 0x3b8d) == 0;
 }
 
 static inline bool oc_ir_check_mode(oc_ir_read_byte read_byte, void *context, unsigned fps,
@@ -39,11 +47,11 @@ static inline bool oc_ir_check_mode(oc_ir_read_byte read_byte, void *context, un
         {0x380e, (uint8_t)(t.frame_lines >> 8)}, {0x380f, (uint8_t)t.frame_lines},
         {0x3500, (uint8_t)(exposure_lines >> 12)}, {0x3501, (uint8_t)(exposure_lines >> 4)},
         {0x3502, (uint8_t)(exposure_lines << 4)}, {0x3503, 7},
-        {0x3b81, 0xa5}, {0x3b8c, 0}, {0x3b8d, 0},
     };
     for (unsigned i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
         if (read_byte(context, fields[i].reg) != fields[i].expected)
             return false;
-    return oc_ir_output_state(read_byte, context, streaming);
+    return oc_ir_passive_reference(read_byte, context) &&
+           oc_ir_output_state(read_byte, context, streaming);
 }
 #endif

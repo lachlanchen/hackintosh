@@ -178,6 +178,7 @@ IOReturn testIRPattern(IOService *owner,IOPCIDevice *pci,const char *&state,bool
         case IRResult::indicator: state="IR indicator lost"; break;
         case IRResult::power: state="IR power failed"; break;
         case IRResult::identity: state="IR ID or standby failed"; break;
+        case IRResult::reference: state="IR passive reset check failed"; break;
         case IRResult::setup: state="IR fixed configuration failed"; break;
         case IRResult::readback: state="IR output or readback failed"; break;
         case IRResult::receiver: state="IR receiver failed"; break;
