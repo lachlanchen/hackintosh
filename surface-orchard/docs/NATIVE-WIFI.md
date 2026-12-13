@@ -366,6 +366,47 @@ compiled as unlinked objects. No over-the-air tests. A directed request
 can disclose its name and an active request can originate from the OS;
 review the actual system request sequence before any deployment.
 
+#### Confirming a selection
+
+**Offline, not in binding-7.** This affects a join *after* choosing a
+network, not discovery. Run a separate comparison on a temporary copy:
+
+```sh
+python3 tools/check_native_search.py "$NATIVE_SOURCE" --confirm
+```
+
+NXP's [FIND_BSS](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_ioctl.c#L5712-L5741)
+returns a one-based index into the unfiltered table. [BSS_START](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_ioctl.c#L1044-L1074)
+can select by that index. It is not the row number in the Apple menu
+or the station's compact list. The original native host checks the
+address, name and security on the confirmation scan, then only the
+address on the lookup reply. It can retain the first channel even if
+the access point changed channels.
+
+The [candidate](../trials/native-confirm.patch) uses the channel of the
+selected beacon, even when WCL omits the channel. It requires the same
+channel on the directed scan. It records the original row of each parsed
+beacon as an integer, never a pointer. Before BSS_START, require the
+lookup's row, band, channel, address and exact name to match that selection.
+A change requires a fresh selection, not an automatic fallback. Do not
+advertise a lookup result as an associated channel.
+
+The [comparison](../tests/native_confirm.cpp) uses the [vendor scan
+decoder and lookup](../tests/native_confirm_io.c) with synthetic data.
+Station settings are supplied in memory. In particular the
+[NXP initialization](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_init.c#L452-L462)
+sets WEP disabled explicitly. The test changes the confirmation scan or
+the result of the lookup, then intercepts BSS_START. It does not run
+the firmware or join any network.
+
+With rows 1, 2 and 200, two bands, open and WPA2, immediate or delayed
+GET and an explicit or omitted WCL channel, both versions passed 48
+matching selections. Binding-7 submitted 528 of 624 deliberately changed
+inputs to the simulated start handler. The candidate submitted none.
+The mutations include impossible replies to exercise the checks, not an
+estimate of how often a real access point changes or a user sees errors.
+Both controller and host also compiled as unlinked x86-64 kernel objects.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional

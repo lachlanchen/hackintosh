@@ -1,4 +1,4 @@
-"""Compare native station search requests on copies. No kext or radio access."""
+"""Compare native station search or join requests on copies. No kext or radio access."""
 import argparse
 from hashlib import sha256
 from pathlib import Path
@@ -13,6 +13,7 @@ HOST = Path("Contents/MacOS/MarvellW8897MlanHost.cpp")
 CONTROLLER = HOST.with_name("MarvellW8897Controller.cpp")
 MLAN = Path("nxp-mwifiex/mlan")
 INPUTS = {
+    HOST.with_suffix(".hpp"): "a823c6ff600c2b593c4b05c6b8592aa825106416df930031c1ede1dbf9ba783d",
     HOST: "1aca955ce84a464c68fa7bfcb772c1b0caf528c1d3d1abcfabbc9304e05411f6",
     CONTROLLER: "0b0b71e4988fe31a0c8888e37ec3207e8cf9c4d071c641357dbc64bda9dccf96",
     Path("orchard/NativeScan.hpp"): "22d31269e1433b05e640ebd1c6c1aa2496f99bf9af2ef893cdc5a283637abbbd",
@@ -25,11 +26,16 @@ INPUTS = {
     MLAN / "mlan_11ac.c": "0aa80e71ed22f474d87cc030ee95b057301c47eef49f2f39bcfa14c28c04c711",
     MLAN / "mlan_11ax.c": "3e2b99bfef698691ad3eedc2527135e384bdff1bf577e33cf13ff07a7dbecf89",
 }
+LOOKUP = {
+    MLAN / "mlan_sta_ioctl.c": "868afc00cd50667c7fa1260a0bc1bc230d6584fd0dd1137c2c61637c91c32697",
+    MLAN / "mlan_join.c": "26ce99a3b263d823c095d40d3e53647d92dcfec85bccd6cd638f1ee83666859d",
+}
 
 
-def check(source, tmp):
+def check(source, tmp, *, confirm=False):
     source = source.resolve(strict=True)
-    for name, expected in INPUTS.items():
+    inputs = {**INPUTS, **LOOKUP} if confirm else INPUTS
+    for name, expected in inputs.items():
         original = source/name
         require(not original.is_symlink() and sha256(original.read_bytes()).hexdigest() == expected,
                 f"Need binding-7: {name}")
@@ -54,8 +60,11 @@ def check(source, tmp):
               "-fgnu89-inline", "-Wno-pointer-sign", "-Wno-address-of-packed-member",
               "-Dfallthrough=__attribute__((fallthrough))", "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
               "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-isystem", source/MLAN]
-    units = [ROOT/"tests/native_search_io.c", *[source/k for k in INPUTS
-                                               if k.parent == MLAN and k.name != "mlan_scan.c"]]
+    experiment = "confirm" if confirm else "search"
+    if confirm:
+        common.append("-DDEBUG_LEVEL1")
+    units = [ROOT/f"tests/native_{experiment}_io.c", *[source/k for k in inputs
+                                                      if k.parent == MLAN and k.name != "mlan_scan.c"]]
     run(*common, "-c", *units)
     headers = [source/p for p in ("MacKernelSDK/Headers", "wcl/include", "wcl/include/Airport",
                "wcl/AirportItlwm", "wcl/include/Airport/macOS15", MLAN)]
@@ -64,12 +73,12 @@ def check(source, tmp):
            "-fno-exceptions", "-DKERNEL", "-DKERNEL_PRIVATE", "-Wall", "-Wextra", "-Werror",
            "-Wno-deprecated-anon-enum-enum-conversion", "-Wno-inconsistent-missing-override",
            *[flag for path in headers for flag in ("-isystem", path)]]
-    for name in ("original", "search"):
+    for name in ("original", experiment):
         flags = []
-        if name == "search":
-            run("/usr/bin/patch", "-s", "-F", "0", "-p1", "-i", ROOT/"trials/native-search.patch")
-            flags.append("-DORCHARD_SEARCH")
-        run(*cpp, *sanitizers, *flags, "-Wl,-dead_strip", ROOT/"tests/native_search.cpp",
+        if name == experiment:
+            run("/usr/bin/patch", "-s", "-F", "0", "-p1", "-i", ROOT/f"trials/native-{name}.patch")
+            flags.append("-DORCHARD_" + name.upper())
+        run(*cpp, *sanitizers, *flags, "-Wl,-dead_strip", ROOT/f"tests/native_{experiment}.cpp",
             *[u.stem+".o" for u in units], "-o", name)
         run(tmp/name)
     for unit in (HOST, CONTROLLER):
@@ -81,9 +90,11 @@ def check(source, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native_build", type=Path)
+    parser.add_argument("--confirm", action="store_true", help="Test association lookup instead of discovery")
+    args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="orchard-native-search-") as out:
-            check(parser.parse_args().native_build, Path(out))
+            check(args.native_build, Path(out), confirm=args.confirm)
     except subprocess.CalledProcessError as error:
         raise SystemExit(f"Surface Orchard: {Path(error.cmd[0]).name} exited {error.returncode}")
     except (OSError, ValueError, subprocess.SubprocessError) as error:

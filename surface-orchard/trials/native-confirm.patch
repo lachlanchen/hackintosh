@@ -1,0 +1,107 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.hpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.hpp
+@@ -41,4 +41,4 @@
+ unsigned requestConnect(Context* context, const unsigned char* ssid, unsigned ssidLength,
+                         const unsigned char* passphrase, unsigned passphraseLength,
+-                        const unsigned char* fixedBssid=nullptr);
++                        const unsigned char* fixedBssid=nullptr, unsigned fixedChannel=0);
+ bool getConnectStatus(Context* context, unsigned long long out[4]);
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -85,5 +85,9 @@
+     unsigned siteCount;
+     bool sitesValid;
+-    t_u8 fixedBssid[6];
++    t_u8 fixedBssid[6];
++    unsigned fixedChannel, fixedRow;
++    // FIND_BSS and BSS_START use the original, one-based MLAN table row.
++    t_u8 siteRows[orchard::wifi::MaxSites];
++    static_assert(orchard::wifi::MaxSites<=255);
+     mlan_ioctl_req leaveRequest;
+     mlan_ds_bss leaveBss;
+@@ -836,5 +840,6 @@
+         const int dbm=ap.rssi>0 ? -ap.rssi : ap.rssi;
+         if (parse(host->sites[host->siteCount],ap.mac_address,ap.ssid.ssid,
+-                  ap.ssid.ssid_len,ap.channel,dbm,ap.pbeacon_buf,ap.beacon_buf_size)) ++host->siteCount;
++                  ap.ssid.ssid_len,ap.channel,dbm,ap.pbeacon_buf,ap.beacon_buf_size))
++            host->siteRows[host->siteCount++]=static_cast<t_u8>(i+1);
+     }
+     for (unsigned i = 0; i < resp.num_in_scan_table && list.count < 96; ++i) {
+@@ -959,6 +964,7 @@
+         }
+         if (status == MLAN_STATUS_SUCCESS) {
+-            if (oldPhase == 8)
+-                selectedChannel = host->connectBss.param.ssid_bssid.channel;
++            // A lookup result is not evidence of a native association.
++            if (oldPhase == 8 && !orchard::wifi::address(host->fixedBssid))
++                selectedChannel = host->connectBss.param.ssid_bssid.channel;
+             host->connectPhase = oldPhase == 9 ? 10 : oldPhase + 1;
+             next = oldPhase != 9;
+@@ -1008,9 +1014,14 @@
+                 orchard::wifi::Security::wpa2 : orchard::wifi::Security::open;
+             IOLockLock(host->scanLock);
+-            if (host->sitesValid) for (unsigned i=0;i<host->siteCount;++i) {
+-                const auto &ap=host->sites[i];
+-                if (!memcmp(host->fixedBssid,ap.meta.bssid,6)) {
+-                    ++hits;
+-                    if (ap.meta.ssidLength!=host->connectSsidLength ||
++            const unsigned count=host->sitesValid && host->siteCount<=orchard::wifi::MaxSites
++                ? host->siteCount : 0;
++            for (unsigned i=0;i<count;++i) {
++                const auto &ap=host->sites[i];
++                if (!memcmp(host->fixedBssid,ap.meta.bssid,6)) {
++                    ++hits;
++                    host->fixedRow=host->siteRows[i];
++                    if (!host->fixedRow || host->fixedRow>host->scanCount ||
++                        ap.meta.channel!=host->fixedChannel ||
++                        ap.meta.ssidLength!=host->connectSsidLength ||
+                         memcmp(ap.meta.ssid,host->connectSsid,host->connectSsidLength) ||
+                         ap.security()!=security) valid=false;
+@@ -1080,6 +1091,12 @@
+         IOLockUnlock(host->scanLock);
+     }
+-    if (phase == 9 && orchard::wifi::address(host->fixedBssid) &&
+-        memcmp(host->fixedBssid,host->connectBss.param.ssid_bssid.bssid,6)) {
++    const auto &found=host->connectBss.param.ssid_bssid;
++    if (phase == 9 && orchard::wifi::address(host->fixedBssid) &&
++        (!host->fixedRow || found.idx!=host->fixedRow ||
++         found.channel!=host->fixedChannel ||
++         found.bss_band!=(host->fixedChannel>14 ? BAND_A : BAND_G) ||
++         memcmp(host->fixedBssid,found.bssid,6) ||
++         found.ssid.ssid_len!=host->connectSsidLength ||
++         memcmp(found.ssid.ssid,host->connectSsid,host->connectSsidLength))) {
+         host->connectPhase=12;
+         host->connectStatus=MLAN_STATUS_FAILURE;
+@@ -1773,8 +1790,10 @@
+ unsigned requestConnect(Context* host, const unsigned char* ssid, unsigned ssidLength,
+                         const unsigned char* passphrase, unsigned passphraseLength,
+-                        const unsigned char* fixedBssid)
+-{
+-    if (!host || !host->adapter || !host->connectLock || !ssid ||
+-        (fixedBssid && (!orchard::wifi::address(fixedBssid) ||
++                        const unsigned char* fixedBssid, unsigned fixedChannel)
++{
++    if (!host || !host->adapter || !host->connectLock || !ssid ||
++        (!fixedBssid && fixedChannel) ||
++        (fixedBssid && (!orchard::wifi::supportedBand(fixedChannel) ||
++                       !orchard::wifi::address(fixedBssid) ||
+                        (passphraseLength && passphraseLength!=32))) ||
+         ssidLength == 0 || ssidLength > MLAN_MAX_SSID_LENGTH ||
+@@ -1796,5 +1815,7 @@
+     bzero(host->connectSsid, sizeof(host->connectSsid));
+     bzero(host->fixedBssid,sizeof(host->fixedBssid));
+-    if (fixedBssid) bcopy(fixedBssid,host->fixedBssid,sizeof(host->fixedBssid));
++    host->fixedRow=0;
++    host->fixedChannel=fixedChannel;
++    if (fixedBssid) bcopy(fixedBssid,host->fixedBssid,sizeof(host->fixedBssid));
+     bzero(host->connectPassphrase, sizeof(host->connectPassphrase));
+     bcopy(ssid, host->connectSsid, ssidLength);
+--- a/orchard/NativeFlow.inc
++++ b/orchard/NativeFlow.inc
+@@ -196,5 +196,5 @@
+         IOLockLock(card->fFirmwareLock);
+         const auto rc=mlanResult(MarvellW8897MlanHost::requestConnect(card->fMlanContext,
+-            j.ssid,j.ssidLength,j.key,j.keyLength,j.bssid));
++            j.ssid,j.ssidLength,j.key,j.keyLength,j.bssid,target.meta.channel));
+         IOLockUnlock(card->fFirmwareLock);
+         if (!rc) window={};

@@ -308,6 +308,16 @@ static void pump() {
     Host::connectCallFired(&host,nullptr);
 }
 
+static unsigned selectPeer(bool secure) {
+    const auto key=secure ? pmk : nullptr;
+    const unsigned length=secure ? sizeof(pmk) : 0;
+#ifdef ORCHARD_CONFIRM
+    return Host::requestConnect(&host,ssid,sizeof(ssid),key,length,bssid,36);
+#else
+    return Host::requestConnect(&host,ssid,sizeof(ssid),key,length,bssid);
+#endif
+}
+
 static void advanceConnect(bool secure,unsigned failPhase,bool changed,unsigned cancelAt) {
     checkHost(host.scanData.sub_command==MLAN_OID_SCAN_SPECIFIC_SSID);
     if (cancelAt==1) {
@@ -356,7 +366,7 @@ static void advanceConnect(bool secure,unsigned failPhase,bool changed,unsigned 
             checkHost(!memcmp(peer.bssid,bssid,6));
             checkHost(peer.ssid.ssid_len==sizeof(ssid) && !memcmp(peer.ssid.ssid,ssid,sizeof(ssid)));
             checkHost(host.connectBss.sub_command==(phase==8 ? MLAN_OID_BSS_FIND_BSS : MLAN_OID_BSS_START));
-            if (phase==8) peer.channel=36;
+            if (phase==8) { peer.channel=36; peer.idx=1; peer.bss_band=BAND_A; }
             else checkHost(peer.channel==36);
             break;
         }
@@ -364,7 +374,7 @@ static void advanceConnect(bool secure,unsigned failPhase,bool changed,unsigned 
             Host::cancelBeforeAssociation(&host);
             checkHost(host.connectPending && host.connectPhase==12 && !host.published);
             checkHost(!memcmp(host.connectPassphrase,zero,sizeof(zero)));
-            checkHost(Host::requestConnect(&host,ssid,sizeof(ssid),nullptr,0,bssid)==1);
+            checkHost(selectPeer(false)==1);
             checkHost(Host::requestPower(&host,false)==1);
             if (phase==5) checkHost(!memcmp(sec.param.passphrase.psk.pmk.pmk,pmk,sizeof(pmk)));
             finish(host.connectRequest);
@@ -394,8 +404,7 @@ static void advanceConnect(bool secure,unsigned failPhase,bool changed,unsigned 
 }
 
 static void join(bool secure,unsigned failPhase=0,bool changed=false,unsigned cancelAt=0) {
-    checkHost(!Host::requestConnect(&host,ssid,sizeof(ssid),secure?pmk:nullptr,
-                                    secure?sizeof(pmk):0,bssid));
+    checkHost(!selectPeer(secure));
     advanceConnect(secure,failPhase,changed,cancelAt);
 }
 
@@ -515,7 +524,7 @@ static void eventBeforeReturn(bool secure,bool same,bool drop,bool success) {
     if (drop) {
         event(MLAN_EVENT_ID_FW_DISCONNECTED);
         checkHost(!host.associated && host.connectPending);
-        checkHost(Host::requestConnect(&host,ssid,sizeof(ssid),nullptr,0,bssid)==1);
+        checkHost(selectPeer(false)==1);
         checkHost(Host::requestPower(&host,false)==1);
     }
     checkHost(submitted==&host.connectRequest && host.connectRequestPhase==9);

@@ -75,6 +75,7 @@ void scanStore(unsigned index,unsigned channel,int dbm,int extended,
         if (!desc.channel) desc.channel=extra.channel;
     }
     assert(desc.rssi==-dbm && desc.channel==channel);
+    desc.bss_band=radio_type_to_band(channel>14 ? BAND_5GHZ : BAND_2GHZ);
     if (index==adapter.num_in_scan_table) ++adapter.num_in_scan_table;
     wlan_ret_802_11_scan_store_beacon(&station,index,adapter.num_in_scan_table,&desc);
     assert(desc.pbeacon_buf && desc.pbeacon_buf!=packet+skip);
