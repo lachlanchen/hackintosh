@@ -3,7 +3,7 @@ import CoreBluetooth
 import IOBluetooth
 
 // One attempt spans both the main-queue delay and the Bluetooth worker.
-// A late controller may be checked again, a device connection may not.
+// Late power and late pairing records share one budget. Never retry a request.
 final class AirPodsAttempt {
     enum Decision { case stop, wait, inspect }
     private let lock = NSLock()
@@ -38,11 +38,26 @@ final class AirPodsAttempt {
         return .inspect
     }
 
+    func missingPair(otherAudio: Bool, ambiguous: Bool) -> Decision {
+        lock.lock(); defer { lock.unlock() }
+        guard !cancelled, inspected, !requested else { return .stop }
+        inspected = false
+        if ambiguous || otherAudio { checks = 0 }
+        return checks > 0 ? .wait : .stop
+    }
+
     func takeRequest(samePair: Bool, connected: Bool, otherAudio: Bool) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard !cancelled, inspected, !requested else { return false }
         requested = true
         return samePair && !connected && (manual || !otherAudio)
+    }
+
+    // A simultaneous macOS reconnect can return "connection exists".
+    // Check the actual link, not the status of our own command.
+    static func linkMessage(paired: Bool, connected: Bool) -> String {
+        paired && connected ? "Selected AirPods link connected" :
+            "AirPods did not connect; check Bluetooth Settings"
     }
 }
 
@@ -54,31 +69,35 @@ final class AirPods {
     var enabled: Bool { prefs.string(forKey: key) != nil }
     var notify: (String) -> Void = { _ in }
 
-    private func report(_ text: String, _ attempt: AirPodsAttempt? = nil) {
+    private func report(_ text: String, _ attempt: AirPodsAttempt) {
         DispatchQueue.main.async {
-            if attempt?.current != false { self.notify(text) }
+            if attempt.current { self.notify(text) }
         }
     }
     func remember() {
         cancelTimer()
+        let selection = AirPodsAttempt(manual: true)
+        pending = selection
         queue.async {
+            guard selection.current else { return }
             let devices = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []
             let matches = devices.filter { $0.isConnected() && $0.isPaired() &&
                 ($0.name?.localizedCaseInsensitiveContains("AirPods") ?? false) }
-            guard matches.count == 1, let address = matches[0].addressString else {
-                self.report("Connect exactly one pair named AirPods in Bluetooth Settings first")
+            guard matches.count == 1, let address = matches[0].addressString, !address.isEmpty else {
+                self.report("Connect exactly one pair named AirPods in Bluetooth Settings first", selection)
                 return
             }
-            self.prefs.set(address, forKey: self.key)
-            self.report("Selected AirPods: reconnect enabled for login and wake")
+            DispatchQueue.main.async {
+                guard selection.current else { return }
+                self.prefs.set(address, forKey: self.key)
+                self.notify("Selected AirPods: reconnect enabled for login and wake")
+            }
         }
     }
     func forget() {
         cancelTimer()
-        queue.async {
-            self.prefs.removeObject(forKey: self.key)
-            self.report("AirPods reconnect off; macOS pairing unchanged")
-        }
+        prefs.removeObject(forKey: key)
+        notify("AirPods reconnect off; macOS pairing unchanged")
     }
     func cancelTimer() { pending?.cancel(); pending = nil }
     func schedule(_ delay: TimeInterval) {
@@ -96,13 +115,17 @@ final class AirPods {
     }
     private func dispatch(_ attempt: AirPodsAttempt, delay: TimeInterval) {
         queue.asyncAfter(deadline: .now()+delay) {
-            guard attempt.current, let selected = self.prefs.string(forKey: self.key) else { return }
+            guard attempt.current, let selected = self.prefs.string(forKey: self.key), !selected.isEmpty else { return }
             // Do not even query the controller on a background consent failure.
-            let authorized = attempt.manual || CBManager.authorization == .allowedAlways
+            let consent = CBManager.authorization
+            let authorized = consent == .allowedAlways || (attempt.manual && consent == .notDetermined)
             let powered = authorized && IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateON
             switch attempt.check(authorized: authorized, powered: powered) {
             case .stop:
-                if attempt.manual { self.report("Bluetooth controller not ready", attempt) }
+                if attempt.manual {
+                    self.report(authorized ? "Bluetooth controller not ready" :
+                        "Check Bluetooth access in Privacy & Security", attempt)
+                }
                 return
             case .wait:
                 self.dispatch(attempt, delay: 4)
@@ -110,21 +133,31 @@ final class AirPods {
             case .inspect: break
             }
             let devices = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []
-            guard let chosen = devices.first(where: { $0.addressString == selected && $0.isPaired() }) else {
-                self.report("Selected pair unavailable; check Bluetooth Settings", attempt); return
+            let matches = devices.filter { $0.addressString == selected && $0.isPaired() }
+            let other = devices.contains { $0.addressString != selected && $0.isConnected() &&
+                $0.deviceClassMajor == kBluetoothDeviceClassMajorAudio }
+            guard matches.count == 1, let chosen = matches.first else {
+                if attempt.missingPair(otherAudio: other, ambiguous: matches.count > 1) == .wait {
+                    self.dispatch(attempt, delay: 4)
+                } else {
+                    self.report("Selected pair unavailable; check Bluetooth Settings", attempt)
+                }
+                return
             }
-            let other = devices.contains { $0.addressString != selected && $0.isConnected() && $0.deviceClassMajor == 4 }
             let connected = chosen.isConnected()
-            guard attempt.takeRequest(samePair: self.prefs.string(forKey: self.key) == selected,
+            let same = self.prefs.string(forKey: self.key) == selected &&
+                chosen.addressString == selected && chosen.isPaired()
+            guard attempt.takeRequest(samePair: same,
                                       connected: connected, otherAudio: other) else {
+                guard same else { return }
                 if connected { self.report("Selected AirPods link connected", attempt) }
                 else if other { self.report("Another Bluetooth audio device is connected", attempt) }
                 return
             }
             // One authenticated link request, no inquiry, unpair, output switch or retry loop.
-            let result = chosen.openConnection(nil, withPageTimeout: 0x1000, authenticationRequired: true)
-            self.report(result == kIOReturnSuccess && chosen.isConnected()
-                ? "Selected AirPods link connected" : "AirPods did not connect; check Bluetooth Settings", attempt)
+            _ = chosen.openConnection(nil, withPageTimeout: 0x1000, authenticationRequired: true)
+            guard attempt.current else { return }
+            self.report(AirPodsAttempt.linkMessage(paired: chosen.isPaired(), connected: chosen.isConnected()), attempt)
         }
     }
 }

@@ -853,7 +853,31 @@ if CommandLine.arguments.contains("--test-airpods") {
     let blocked = AirPodsAttempt(manual: false)
     precondition(blocked.check(authorized: false, powered: true) == .stop)
     precondition(blocked.check(authorized: true, powered: true) == .stop)
+    for connected in [false, true] {
+        for paired in [false, true] {
+            let status = AirPodsAttempt.linkMessage(paired: paired, connected: connected)
+            precondition((status == "Selected AirPods link connected") == (paired && connected))
+        }
+    }
     for manual in [false, true] {
+        for mask in 0..<8 {
+            let latePair = AirPodsAttempt(manual: manual)
+            let ambiguous = mask & 1 != 0, busy = mask & 2 != 0, cancelled = mask & 4 != 0
+            precondition(latePair.check(authorized: true, powered: true) == .inspect)
+            if cancelled { latePair.cancel() }
+            let retry = !manual && mask == 0
+            precondition(latePair.missingPair(otherAudio: busy, ambiguous: ambiguous) == (retry ? .wait : .stop))
+            precondition(!latePair.takeRequest(samePair: true, connected: false, otherAudio: false))
+            precondition(latePair.check(authorized: true, powered: true) == (retry ? .inspect : .stop))
+            precondition(latePair.takeRequest(samePair: true, connected: false, otherAudio: false) == retry)
+            precondition(latePair.missingPair(otherAudio: false, ambiguous: false) == .stop)
+        }
+        let empty = AirPodsAttempt(manual: manual)
+        for i in 1...(manual ? 1 : 3) {
+            precondition(empty.check(authorized: true, powered: true) == .inspect)
+            precondition(empty.missingPair(otherAudio: false, ambiguous: false) == (manual || i == 3 ? .stop : .wait))
+        }
+        precondition(empty.check(authorized: true, powered: true) == .stop)
         let late = AirPodsAttempt(manual: manual)
         for i in 1...3 {
             precondition(late.check(authorized: true, powered: false) == (manual || i == 3 ? .stop : .wait))
@@ -863,7 +887,8 @@ if CommandLine.arguments.contains("--test-airpods") {
             let attempt = AirPodsAttempt(manual: manual)
             if !manual {
                 precondition(attempt.check(authorized: true, powered: false) == .wait)
-                precondition(attempt.check(authorized: true, powered: false) == .wait)
+                precondition(attempt.check(authorized: true, powered: true) == .inspect)
+                precondition(attempt.missingPair(otherAudio: false, ambiguous: false) == .wait)
             }
             precondition(!attempt.takeRequest(samePair: true, connected: false, otherAudio: false))
             precondition(attempt.check(authorized: true, powered: true) == .inspect)
@@ -875,7 +900,7 @@ if CommandLine.arguments.contains("--test-airpods") {
             precondition(!attempt.takeRequest(samePair: true, connected: false, otherAudio: false))
         }
     }
-    print("PASS: consent, delayed power, one request, other audio, changed pair and cancellation without Bluetooth I/O")
+    print("PASS: shared power/pairing budget, consent, one request, ambiguous peers, competing audio, cancellation and link status without Bluetooth I/O")
     exit(0)
 }
 

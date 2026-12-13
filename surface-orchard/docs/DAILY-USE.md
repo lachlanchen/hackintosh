@@ -120,12 +120,16 @@ mode cycle restored the physical screen without rebooting. See the
   access if macOS asks. Selection requires exactly one connected, paired device
   whose name contains AirPods. The selected address stays in the local user's
   preferences, not this repository. With prior Bluetooth authorization, the
-  menu checks controller power after 12 seconds on launch or 8 on wake,
-  then at most twice more, four seconds apart, if not ready. It makes at
+  menu checks controller power and paired devices after 12 seconds on launch
+  or 8 on wake. A late controller or a still-missing pairing record shares
+  two more checks four seconds apart. Revoked access, ambiguous pairing
+  records or another connected audio device stop automatic reconnect. It makes at
   most one authenticated link request, skips a different connected Bluetooth
   audio device, and never switches audio output or disconnects a peer. A
   manual reconnect checks once. Sleep, changing the selection or turning
-  reconnect off cancels pending checks, not a link command already issued.
+  reconnect off cancels pending checks and late selection results, not a link
+  command already issued. A simultaneous macOS reconnect is reported by the
+  paired device's actual connection state, even if Orchard's own request fails.
   **Turn Off AirPods Reconnect** forgets the selection without unpairing it.
   Keep using Apple's Bluetooth settings for pairing and [automatic switching](https://support.apple.com/en-us/104988).
 - On the earlier normal-radio check Bluetooth was on, three AirPods-named entries were saved, none
