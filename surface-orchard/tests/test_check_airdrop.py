@@ -1,5 +1,6 @@
 import io
 import json
+import struct
 import sys
 from pathlib import Path
 import unittest
@@ -119,6 +120,39 @@ class StationCheck(unittest.TestCase):
                          IOPCIPrimaryMatch="0x2b3811ab",CFBundleIdentifier="brainworks.driver.MarvellW8897",
                          MarvellFirmwareBands=3,OrchardNativeController=True,OrchardNativePort=True,
                          IORegistryEntryChildren=[self.en,self.infra])
+
+    def test_anonymous_counts_only(self):
+        good=(3,0,2,33,30,13,13,3)
+        raw=struct.pack("<9I",1,*good)
+        self.assertEqual(check.scan_totals({"OrchardScanTotals":raw}),good)
+        for bad in (None,True,raw.hex(),raw[:-1],raw+b"x",b"\2"+raw[1:],bytes(36),
+                    struct.pack("<9I",1,3,0,2,33,30,13,14,3),
+                    struct.pack("<9I",1,3,0,2,33,30,13,13,2)):
+            self.assertIsNone(check.scan_totals({"OrchardScanTotals":bad}))
+
+    @patch("check_airdrop.os.geteuid",return_value=501)
+    @patch("check_airdrop.report")
+    @patch("check_airdrop.registry")
+    @patch("check_airdrop.subprocess.run")
+    def test_corewlan_counts_and_recycling(self,run,registry,report,uid):
+        report.return_value=self.data
+        run.return_value.returncode=0
+        updated=self.ctrl|dict(OrchardScanTotals=struct.pack("<9I",1,3,0,2,33,30,13,13,3))
+        for opt in ("--cached","--scan","--target"):
+            with patch("sys.stdout",new=io.StringIO()) as out:
+                registry.side_effect=[[self.ctrl],[self.ctrl],[updated]]
+                args=[] if opt=="--scan" else [opt]
+                self.assertEqual(orchard_setup.main(["wifi-scan",*args]),0)
+                self.assertEqual(run.call_args.args[0][1:],["en6",opt])
+                self.assertIn("result posts=13",out.getvalue())
+                for n in (1,2):
+                    run.reset_mock()
+                    registry.side_effect=[[self.ctrl]]*n+[[updated|dict(IORegistryEntryID=44)]]
+                    self.assertEqual(check.corewlan_scan(opt),77)
+                    self.assertEqual(run.call_count,n)
+        uid.return_value=0
+        with self.assertRaises(ValueError):
+            check.corewlan_scan("--scan")
 
     def test_report_partial_start_without_touching_radio(self):
         cases = [

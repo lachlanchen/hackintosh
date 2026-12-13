@@ -19,6 +19,7 @@ static mlan_buffer tx, rx;
 static t_u8 out[WLAN_UPLD_SIZE], in[WLAN_UPLD_SIZE];
 static t_u64 now;
 static int locked, mapped, timer, writes, completions;
+static int dispatch;
 static orchard_clock_io *pending;
 static orchard_clock_io overlap;
 static mlan_status locked_callback(t_void *context,t_void *lock)
@@ -124,6 +125,8 @@ static void init(void)
     a->priv_num=1;
     a->pmoal_handle=a;
     a->pmlan_cmd_lock=&locked;
+    a->pmain_proc_lock=&locked;
+    util_scalar_init(a,&a->rx_refill_start_index,MLAN_INVALID_TXRX_INDEX_VAL,&locked,NULL);
     a->pmlan_cmd_timer=&timer;
     a->pcard_pcie=&card;
     a->card_type=CARD_TYPE_PCIE8897;
@@ -181,7 +184,13 @@ static void exchange(orchard_clock_io *op,t_ptr id,t_u64 tsf,enum fault fault)
     assert(!orchard_clock_issue(&station,op,id+1));
     assert(!locked && op->sample.request && !adapter.curr_cmd && !mapped);
     assert(!orchard_clock_issue(&station,&overlap,7) && !overlap.sample.before_ns);
-    assert(wlan_exec_next_cmd(&adapter)==MLAN_STATUS_SUCCESS);
+    if (dispatch) {
+        // A station data transfer may still be in flight. The command
+        // processor can run without taking ownership of the TX queue.
+        adapter.data_sent=MTRUE;
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+        assert(!adapter.mlan_processing);
+    } else assert(wlan_exec_next_cmd(&adapter)==MLAN_STATUS_SUCCESS);
     assert(writes==6 && !locked && mapped && timer && adapter.curr_cmd==&node);
     assert(!orchard_clock_issue(&station,&overlap,7) && !overlap.sample.before_ns);
     assert(tx.data_len==20 && load16(out)==20 && load16(out+2)==MLAN_TYPE_CMD &&
@@ -202,12 +211,18 @@ static void exchange(orchard_clock_io *op,t_ptr id,t_u64 tsf,enum fault fault)
     case Invalid: __builtin_memset(in+12,0,8); break;
     }
     adapter.cmd_sent=MFALSE;
-    assert(wlan_pcie_process_cmd_resp(&adapter)==MLAN_STATUS_SUCCESS);
-    assert(adapter.cmd_resp_received && writes==8 && !locked && !mapped && !card.cmdrsp_buf);
-    assert(!orchard_clock_issue(&station,&overlap,7) && !overlap.sample.before_ns);
-    adapter.cmd_resp_received=MFALSE;
-    mlan_status status=wlan_process_cmdresp(&adapter);
-    assert(status==((fault==Valid || fault==Late) ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE));
+    if (dispatch) {
+        mlan_process_pcie_interrupt_cb(&adapter,RX_CMD_RESP);
+        assert(!adapter.mlan_processing && !adapter.cmd_resp_received && writes==8 && adapter.data_sent);
+        adapter.data_sent=MFALSE;
+    } else {
+        assert(wlan_pcie_process_cmd_resp(&adapter)==MLAN_STATUS_SUCCESS);
+        assert(adapter.cmd_resp_received && writes==8 && !locked && !mapped && !card.cmdrsp_buf);
+        assert(!orchard_clock_issue(&station,&overlap,7) && !overlap.sample.before_ns);
+        adapter.cmd_resp_received=MFALSE;
+        mlan_status status=wlan_process_cmdresp(&adapter);
+        assert(status==((fault==Valid || fault==Late) ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE));
+    }
     adapter.scan_processing=MFALSE;
     assert(!locked && !timer && completions==before+1 && !adapter.curr_cmd && card.cmdrsp_buf==&rx);
     assert(op->sample.tsf_us==(fault==Valid ? tsf : 0) && !orchard_clock_issue(&station,op,id+1));
@@ -226,7 +241,8 @@ int main(void)
     orchard_home_slot slot;
     assert(orchard_clock_slot(&station,&io[0].sample,&io[1].sample,3000,19384,100,100000,&slot));
     puts("Passed: MLAN TSF via IOCTL, real command queues, PCIe packaging and serialized completion.");
-    for (unsigned i=0;i<512;++i) {
+    for (unsigned i=0;i<1024;++i) {
+        dispatch=i>=512;
         // The previous pair has been drained and is no longer reachable by MLAN.
         __builtin_memset(io,0,sizeof(io));
         now+=1000000;
@@ -234,6 +250,6 @@ int main(void)
         now+=1000000;
         exchange(io+1,4+2*i,now/1000,Valid);
     }
-    assert(completions==1026);
-    puts("Passed: 512 failed or late reads, each followed by a clean queue reuse.");
+    assert(completions==2050);
+    puts("Passed: 512 direct and 512 main-loop/IRQ failures, each followed by clean queue reuse.");
 }

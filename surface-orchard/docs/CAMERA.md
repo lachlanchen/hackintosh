@@ -1505,7 +1505,9 @@ standby-only kernel adapter has not been extended to read these registers.
 
 #### White indicator and passive standby trial
 
-The separate `ir-guard` build is **not installed**. It reserves CAMF and
+The separate `ir-guard` build is staged only on the optional
+[binding-7 lab](NATIVE-WIFI.md#combined-lab), not on the normal boot.
+It reserves CAMF and
 CAM3 under the existing video lock, refuses a live camera or power
 transition and replaces the old identification action in this variant.
 It does not add IR capture to the app. The [interlock](../camera/include/InfraredSafety.hpp)
@@ -1521,8 +1523,8 @@ build/ir-guard/ir-guard
 ```
 
 The second command observes only. On the standby-only boot it returned
-77 with no request. Do not replace the current camera in place. On a
-future independently verified trial, with someone at the physical panel,
+77 with no request. Do not replace the running camera in place. On the
+independently verified lab trial, with someone at the physical panel,
 both lights off, work saved and no camera clients, an administrator can
 request `--pulse` once. The request checks for idle sensor GPIOs and
 cycles the white lamp alone for about 1.2 seconds. No I2C transactions.

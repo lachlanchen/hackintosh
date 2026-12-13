@@ -1,7 +1,9 @@
 """Check local Wi-Fi and AirDrop prerequisites without scans, peers or transfers."""
 import json
+import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 
@@ -96,6 +98,57 @@ def bluetooth_ready():
         return False
 
 
+def scan_totals(node):
+    """Snapshot of the station queue only. Reused tables can include older rows."""
+    raw = node.get("OrchardScanTotals")
+    if not isinstance(raw, bytes) or len(raw) != 36:
+        return None
+    version, *values = struct.unpack("<9I", raw)
+    finished, failed, continued, rows, parsed, matched, posted, done = values
+    if (version != 1 or not finished or max(failed, continued, done) > finished or
+            finished-done > failed or not posted <= matched <= parsed <= rows <= finished*200):
+        return None
+    return tuple(values)
+
+
+def show_totals(values, title):
+    labels = ("batches", "failed", "continued", "table rows", "parsed", "matched",
+              "result posts", "completion posts")
+    print(title + ":", ", ".join(f"{k}={n}" for k,n in zip(labels, values)))
+
+
+def corewlan_scan(mode):
+    """Ask the Apple client only. Never start firmware, change power or join."""
+    if os.geteuid() == 0 or mode not in ("--cached", "--scan", "--target"):
+        raise ValueError("Use a desktop user and a supported CoreWLAN operation")
+    data = report()
+    nodes = registry("-c", "MarvellW8897Controller", 6)
+    original = port_identity(nodes)
+    if not original or not station_status(data, nodes):
+        return 77
+    with tempfile.TemporaryDirectory() as temp:
+        probe = Path(temp)/"apple-wifi-scan"
+        subprocess.run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+                        Path(__file__).with_name("apple_wifi_scan.m"),
+                        "-framework", "Foundation", "-framework", "CoreWLAN", "-o", probe],
+                       check=True, timeout=60)
+        before = registry("-c", "MarvellW8897Controller", 6)
+        if port_identity(before) != original:
+            print("Station changed before the CoreWLAN request.")
+            return 77
+        result = subprocess.run([probe, original[0], mode], timeout=90).returncode
+        after = registry("-c", "MarvellW8897Controller", 6)
+        if port_identity(after) != original:
+            print("Station changed during the CoreWLAN request.")
+            return 77
+        first, last = scan_totals(before[0]), scan_totals(after[0])
+        if last and "OrchardScanTotals" not in before[0]:
+            first = (0,)*len(last)
+        if first and last and all(b >= a for a,b in zip(first,last)):
+            show_totals([b-a for a,b in zip(first,last)], "Interval including background scans")
+        return result
+
+
 def station_status(data, nodes):
     """Report the furthest successful registration stage, not a guessed boot disk."""
     build = data["marvell_build"]
@@ -127,6 +180,9 @@ def station_status(data, nodes):
         print("Port published; station and BSD binding not confirmed.")
     else:
         print("Firmware and matching station/port binding reported.")
+        totals = scan_totals(node)
+        if totals:
+            show_totals(totals, "Since station start (not distinct networks)")
         return True
     return False
 

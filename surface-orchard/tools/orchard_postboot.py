@@ -25,6 +25,8 @@ BINDING_3_UUID = "8E44602C-C6F6-31AF-88F2-2002BCF086A5"
 BINDING_4_UUID = "3F988B3D-C6B9-3082-ACD2-02D81CF9A67C"
 BINDING_5_UUID = "4837A751-737A-377D-AC5D-90686BF07382"
 BINDING_UUID = "9E810F10-D9C7-3BA9-AE54-2D0026A182F2"
+SCAN_BINDING_UUID = "E5F60EDA-7A02-34CA-BD4A-91EC5EB23D85"
+STATION_REVISIONS = {BINDING_UUID:"binding-6", SCAN_BINDING_UUID:"binding-7"}
 NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
 LAB_MARKER = "orchard,lab-trial"
 LAB_PASSIVE = "station + IR standby + passive GTX 1060"
@@ -125,13 +127,13 @@ def frame_build(loaded):
             }.get(ids[0].upper(),"unknown test-pattern build")
 
 
-def gate_state(gates):
+def gate_state(gates, revision="binding-6"):
     if len(gates)!=1 or not isinstance(gates[0],dict):
         return "absent or ambiguous"
     gate=gates[0]
     if (gate.get("IOObjectClass")!="OrchardNativeGate" or
             gate.get("CFBundleIdentifier")!="brainworks.driver.MarvellW8897" or
-            gate.get("OrchardNativeRevision")!="binding-6"):
+            revision not in STATION_REVISIONS.values() or gate.get("OrchardNativeRevision")!=revision):
         return "unverified"
     if "OrchardClassMismatch" in gate:
         name=gate["OrchardClassMismatch"]
@@ -185,7 +187,8 @@ def lab_state(nodes, loaded, ports, bdf, camera, uuid):
     """Identify the lab independently of volume names. No PCI or radio commands."""
     if not any(LAB_MARKER in n for n in nodes):
         return None
-    if (len(nodes) != 1 or nodes[0].get(LAB_MARKER) != b"\1" or uuid != BINDING_UUID or
+    if (len(nodes) != 1 or nodes[0].get(LAB_MARKER) != b"\1" or uuid not in STATION_REVISIONS or
+            (uuid == SCAN_BINDING_UUID) != ("infrared_light" in camera) or
             camera.get("front_scene") != SCENE_ATTACHED or camera.get("scene_build") != DUAL_VIDEO or
             "infrared_id" not in camera or "art.lazying.driver.OrchardGP106" in loaded):
         return "unexpected driver set"
@@ -211,7 +214,7 @@ def report(only_trial=False):
     nodes = registry("-k","orchard,front-scene-trial",2)
     camera.update(scene_status(nodes, loaded))
     if (only_trial and uuid not in (SCAN_UUID,NATIVE_UUID,THREADED_UUID,BINDING_2_UUID,BINDING_3_UUID,
-                                    BINDING_4_UUID,BINDING_5_UUID,BINDING_UUID)
+                                    BINDING_4_UUID,BINDING_5_UUID,*STATION_REVISIONS)
             and not identity and not camera and
             not any("art.lazying.driver.OrchardGP106"+name in loaded
                     for name in ("Identity","Aperture","Qualification","MemoryTrial"))):
@@ -241,8 +244,10 @@ def report(only_trial=False):
                           BINDING_3_UUID:"native-binding-superseded",
                           BINDING_4_UUID:"native-binding-superseded",
                           BINDING_5_UUID:"native-width-blocked",
-                          BINDING_UUID:"native-binding-trial"}.get(uuid,"absent or unknown"),
-        "native_gate":gate_state(registry("-c","OrchardNativeGate",1)) if uuid==BINDING_UUID else None,
+                          **dict.fromkeys(STATION_REVISIONS,"native-binding-trial")}.get(uuid,"absent or unknown"),
+        "native_revision":STATION_REVISIONS.get(uuid),
+        "native_gate":gate_state(registry("-c","OrchardNativeGate",1),STATION_REVISIONS[uuid])
+                      if uuid in STATION_REVISIONS else None,
         "marvell_controller_attached": len(controllers)==1,
         "marvell_interface_published": marvell_interface(controllers),
         "marvell_bluetooth_usb": any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb),

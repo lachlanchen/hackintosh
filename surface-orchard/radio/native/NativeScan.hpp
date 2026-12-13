@@ -11,6 +11,15 @@ enum class Security : uint8_t { unknown, open, wpa2 };
 constexpr size_t MaxIE=0x800;
 constexpr unsigned MaxSites=200;
 
+// Sequoia WCL capability 46 (byte 5, bit 6) opts in to scan-done events.
+// This station emits 201/237. It does not provide a peer or AP role.
+inline void stationCapabilities(uint8_t (&bits)[19]) {
+    memset(bits,0,sizeof(bits));
+    bits[0]=0x08; // CCMP
+    bits[1]=0x40; // WPA2
+    bits[5]=0x40;
+}
+
 // Also works in the standalone test SDK. Volatile writes survive optimization.
 inline void eraseJoin(AirportWCL::JoinRequest &join) {
     auto bytes=reinterpret_cast<volatile uint8_t *>(&join);
@@ -63,8 +72,10 @@ struct ChannelPlan {
 
 struct Sweep {
     uint8_t types[166];
+    bool preserve;
     bool select(const ChannelPlan &plan,const AirportWCL::ScanRequest &request) {
         bool any=false;
+        preserve=false;
         memset(types,0,sizeof(types));
         if (request.type<1 || request.type>4) return false;
         for (unsigned ch=1;ch<sizeof(types);++ch) {
@@ -74,6 +85,46 @@ struct Sweep {
             any=true;
         }
         return any;
+    }
+};
+
+// WCL splits a single discovery pass into several disjoint channel requests.
+// Keep MLAN's *existing* bounded arena, not a second copy of the beacon data.
+// A new pass, changed target or overlapping channel always starts empty.
+struct ScanWindow {
+    AirportWCL::ScanRequest visible{};
+    uint64_t firstMS=0;
+    bool valid=false;
+
+    bool extends(const AirportWCL::ScanRequest &r,const Sweep &s,uint64_t now) const {
+        if (!valid || now<firstMS || now-firstMS>=10000 || !r.channelCount ||
+            r.ssidLength>sizeof(r.ssid) || r.ssidLength!=visible.ssidLength ||
+            memcmp(r.ssid,visible.ssid,r.ssidLength) ||
+            memcmp(r.bssid,visible.bssid,sizeof(r.bssid))) return false;
+        for (unsigned ch=1;ch<sizeof(s.types);++ch)
+            if (s.types[ch] && AirportWCL::scanChannelSelected(visible.channels,true,ch)) return false;
+        return true;
+    }
+
+    void begin(const AirportWCL::ScanRequest &r,Sweep &s,uint64_t now) {
+        s.preserve=extends(r,s,now);
+        if (!s.preserve) {
+            firstMS=now;
+            visible=r;
+            memset(visible.channels,0,sizeof(visible.channels));
+            visible.channelCount=0;
+        }
+        valid=false; // not joinable until the entire command and readback finish
+        for (unsigned ch=1;ch<sizeof(s.types);++ch) if (s.types[ch]) {
+            visible.channels[ch/8]|=uint8_t(1U<<(ch%8));
+            ++visible.channelCount;
+        }
+    }
+
+    bool joinable(uint64_t now) const {
+        // Menu selection and password entry can take longer than discovery.
+        // requestConnect independently scans and checks the exact peer again.
+        return valid && now>=firstMS && now-firstMS<60000;
     }
 };
 

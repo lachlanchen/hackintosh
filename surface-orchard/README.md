@@ -48,7 +48,7 @@ from the original private checkout. It checks the updated media without restarti
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
-| Native Wi-Fi development | `configfile /lab.cfg` | [Binding-6 lab](docs/NATIVE-WIFI.md#combined-lab). Manual radio, dual RGB video, standby IR ID and passive GPU visibility. Stay at the Surface. |
+| Native Wi-Fi development | `configfile /lab.cfg` | [Binding-7 lab](docs/NATIVE-WIFI.md#combined-lab). Manual radio, dual RGB video, guarded standby checks and passive GTX visibility. Stay at the Surface. |
 | Qualify both cameras for normal startup | `configfile /video.cfg` | [Both RGB cameras](docs/CAMERA.md#dual-video-trial) with the previous normal Marvell and Bluetooth startup. |
 | Orchard network list | `configfile /daily.cfg` | [Manual scan-list radio](docs/DAILY-USE.md#dual-video-with-network-names), not native Wi-Fi. |
 
@@ -112,7 +112,11 @@ doesn't add rear-camera hardware support to an older front-only boot.
 The reader and helper now block it. For cameras with the existing radio,
 the independent [video.cfg profile](docs/CAMERA.md#dual-video-trial)
 on this Kingston keeps the older Wi-Fi driver. The internal default is
-unchanged. Apple Wi-Fi menu operation and AirDrop remain unverified.
+unchanged. On the [binding-6 boot](docs/NATIVE-WIFI.md#apple-scan-handoff)
+macOS recognized and powered the Wi-Fi interface and opened the Apple menu,
+but CoreWLAN had no networks. Binding-7 addresses that path, not AirDrop.
+After activation use `./orchard wifi`, then `./orchard wifi-scan --cached`
+or `./orchard wifi-scan` for one Apple scan. These print counts, never SSIDs.
 The [reproducible station candidate](docs/NATIVE-WIFI.md#station-binding-candidate)
 is a separate manual trial. `./orchard verify-station "$WIFI"` checks a
 locally built kext without loading it or publishing a boot entry.

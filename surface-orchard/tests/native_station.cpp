@@ -25,6 +25,7 @@ static unsigned channelInfo(const ChannelPlan &plan,unsigned ch) { assert(plan.a
 static uint64_t nowMS;
 static uint64_t afterMS(unsigned ms) { return nowMS+ms; }
 static uint64_t mach_absolute_time() { return nowMS; }
+static uint64_t continuousMS() { return nowMS; }
 #define OSDynamicCast(t,p) static_cast<t *>(p)
 static void IOLockLock(bool *v) { assert(!*v); *v=true; }
 static void IOLockUnlock(bool *v) { assert(*v); *v=false; }
@@ -36,12 +37,13 @@ struct Radio {
     int rssi=0,reply=-1,power=-1;
     unsigned powerPolls=0, powerDelay=0;
     bool unavailable=false, leaveBusy=false;
-    bool valid=true;
+    bool valid=true,preserved=false;
 };
 namespace MarvellW8897MlanHost {
 unsigned requestScan(Radio *r,const uint8_t *,unsigned,const Sweep *s) {
-    assert(s->types[36] && !s->types[2]);
+    assert((s->types[36] || s->types[6]) && !s->types[2]);
     if (r->unavailable) return 1;
+    r->preserved=s->preserve;
     r->scan[0]=1;
     r->scan[2]=0;
     return 0;
@@ -85,6 +87,11 @@ struct MarvellW8897Controller {
     bool getMlanConnectStatus(uint64_t *out) { memcpy(out,radio.join,sizeof(radio.join)); return true; }
     bool isCommandProhibited(int) const { return false; }
     void setProperty(const char *,int) { failed=true; }
+    uint32_t counts[9]{};
+    void setProperty(const char *key,const void *p,size_t bytes) {
+        assert(!locked && !strcmp(key,"OrchardScanTotals") && bytes==sizeof(counts));
+        memcpy(counts,p,bytes);
+    }
 };
 struct OrchardInfra : OSObject {
 #include "NativeState.inc"
@@ -93,7 +100,7 @@ struct OrchardInfra : OSObject {
     int finalScan=-1,finalJoin=-1;
     void step(unsigned ms=50) { nowMS+=ms; tick(this,timer); }
 };
-void OrchardInfra::notify(unsigned code,void *p,unsigned n) {
+bool OrchardInfra::notify(unsigned code,void *p,unsigned n) {
     assert(card && !card->locked && !stopped);
     events.push_back(code);
     if (rejected && rejected==code) noticeFailed=true;
@@ -105,6 +112,7 @@ void OrchardInfra::notify(unsigned code,void *p,unsigned n) {
         assert(n==sizeof(AirportWCL::ConnectionEvent));
         finalJoin=static_cast<AirportWCL::ConnectionEvent *>(p)->peers[0].driverStatus;
     }
+    return code!=rejected;
 }
 #include "NativeFlow.inc"
 
@@ -128,6 +136,11 @@ struct Fixture {
         assert(!sta.handle(Cmd::ready,nullptr));
         assert(sta.events.size()==2 && sta.events.back()==AirportWCL::DriverAvailable);
         request[0x40]=1;
+        // Existing join fixtures start with a single completed channel 36 scan.
+        sta.window.firstMS=nowMS;
+        sta.window.visible.channelCount=1;
+        sta.window.visible.channels[4]=16;
+        sta.window.valid=true;
         join[0x10]=1;
         join[0x1c]=4;
         memcpy(join+0x20,name,4);
@@ -141,9 +154,57 @@ struct Fixture {
         sta.step();
         assert(!sta.up && sta.finalJoin<0 && !radio.visible);
     }
+    void batch(uint8_t channel,unsigned raw=1) {
+        request[0x54]=1;
+        request[0x5c]=channel;
+        assert(!sta.handle(Cmd::scan,request));
+        assert(!sta.window.valid);
+        radio.scan[0]=radio.scan[2]=2;
+        radio.scan[3]=raw;
+        sta.step(1200);
+    }
 };
 
 int main() {
+    {
+        Fixture f;
+        f.sta.window={};
+        assert(f.sta.handle(Cmd::join,f.join)==kIOReturnNotReady);
+        f.sta.plan.channels[6]=1;
+        f.batch(36);
+        assert(!f.radio.preserved);
+        f.batch(6); // empty new channel, MLAN retains only the earlier result
+        assert(f.radio.preserved && !f.sta.finalScan);
+        const uint32_t counts[]={1,2,0,1,2,2,1,1,2};
+        assert(!memcmp(counts,f.controller.counts,sizeof(counts)));
+        assert(!f.sta.handle(Cmd::join,f.join) && f.radio.starts==1 && !f.sta.window.valid);
+    }
+    for (unsigned issue=0;issue<7;++issue) {
+        Fixture f;
+        f.sta.plan.channels[6]=1;
+        if (issue==0) f.sta.rejected=AirportWCL::ScanResult;
+        if (issue==1) f.sta.rejected=AirportWCL::ScanDone;
+        if (issue==2) f.radio.valid=false;
+        f.batch(36,issue==3 ? MaxSites+1 : 1);
+        if (issue<4) assert(!f.sta.window.valid && f.sta.scans.failed==1);
+        if (issue==4) nowMS+=60000;
+        if (issue==5) assert(!f.sta.handle(Cmd::leave,nullptr));
+        if (issue==6) {
+            assert(!f.sta.handle(Cmd::scan,f.request));
+            assert(!f.sta.handle(Cmd::abort,nullptr));
+        }
+        assert(f.sta.handle(Cmd::join,f.join)==kIOReturnNotReady && !f.radio.starts);
+    }
+    {
+        Fixture f;
+        f.sta.plan.channels[6]=1;
+        f.batch(36);
+        f.request[0x1c]=4;
+        memcpy(f.request+0x20,"else",4);
+        f.batch(6);
+        assert(!f.radio.preserved && f.sta.scans.posted==1);
+        assert(f.sta.handle(Cmd::join,f.join)==kIOReturnUnsupported && !f.radio.starts);
+    }
     for (unsigned event:{AirportWCL::ResetInterface,AirportWCL::DriverAvailable}) {
         Fixture f;
         f.sta.published=false;

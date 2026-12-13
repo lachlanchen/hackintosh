@@ -83,8 +83,8 @@ IOReturn MarvellW8897Controller::getCARD_CAPABILITIES(IO80211SkywalkInterface *,
     if (!p) return kIOReturnBadArgument;
     *p={};
     p->version=APPLE80211_VERSION;
-    p->capabilities[APPLE80211_CAP_AES_CCM/8]|=1<<(APPLE80211_CAP_AES_CCM%8);
-    p->capabilities[APPLE80211_CAP_WPA2/8]|=1<<(APPLE80211_CAP_WPA2%8);
+    static_assert(APPLE80211_CAP_AES_CCM==3 && APPLE80211_CAP_WPA2==14);
+    orchard::wifi::stationCapabilities(p->capabilities);
     return kIOReturnSuccess;
 }
 

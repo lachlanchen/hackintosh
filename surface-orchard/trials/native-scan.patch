@@ -1,0 +1,16 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -1685,6 +1685,13 @@
+         auto *cfg=reinterpret_cast<wlan_user_scan_cfg*>(host->scanParams+
+             offsetof(mlan_ds_scan,param.user_scan.scan_cfg_buf));
+         cfg->bss_mode=MLAN_SCAN_MODE_BSS;
++        if (sweep->preserve) {
++            if (!host->sitesValid || host->scanPhase!=2 || host->scanResultPhase!=2 ||
++                host->scanRequest.pbuf!=host->scanParams ||
++                host->scanStatus!=MLAN_STATUS_SUCCESS || host->siteCount>orchard::wifi::MaxSites ||
++                length || ssid) { IOLockUnlock(host->scanLock); return 3; }
++            cfg->keep_previous_scan=MTRUE;
++        }
+         unsigned count=0;
+         for (unsigned ch=1;ch<sizeof(sweep->types);++ch) {
+             if (!sweep->types[ch]) continue;

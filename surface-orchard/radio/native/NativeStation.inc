@@ -9,6 +9,12 @@ static uint64_t afterMS(uint32_t ms) {
     return deadline;
 }
 
+static uint64_t continuousMS() {
+    uint64_t ns=0;
+    absolutetime_to_nanoseconds(mach_continuous_time(),&ns);
+    return ns/1000000;
+}
+
 bool OrchardInfra::configure(MarvellW8897Controller *owner) {
     if (!owner || !IO80211InfraInterface::init()) return false;
     IOEthernetAddress hw{};
@@ -53,7 +59,7 @@ IOReturn OrchardInfra::call(Request request,void *data) {
     },this,&request,data,nullptr,nullptr);
 }
 
-void OrchardInfra::notify(unsigned code,void *p,unsigned size) {
+bool OrchardInfra::notify(unsigned code,void *p,unsigned size) {
     if (!stopped && card) {
         const bool nested=announcing;
         announcing=true;
@@ -63,7 +69,9 @@ void OrchardInfra::notify(unsigned code,void *p,unsigned size) {
             noticeFailed=true;
             if (card) card->setProperty("OrchardNoticeError",static_cast<uint32_t>(rc),32);
         }
+        return !rc;
     }
+    return false;
 }
 
 IOReturn OrchardInfra::getHW_ADDR(apple80211_hw_mac_address *out) {

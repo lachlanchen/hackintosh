@@ -11,6 +11,7 @@ SCENE_ATTACHED = "attached; capture not tested"
 DUAL_VIDEO = "front and rear video trial"
 DUAL_UUID = "7D4645E7-A8F8-3ED7-A649-345469FB6241"
 DEVICES_CAMERA_UUID = "E28089BE-288E-3DF9-99D1-8B9575D7BDBF"
+GUARD_CAMERA_UUID = "B8BAEDED-EE3D-338F-A4DC-7C427FB6D382"
 EXT = VIEWER/"Contents/Library/SystemExtensions"/(IDENTIFIER+".systemextension")
 PACKED = "packed video and rear bars trial"
 DUAL_RELEASES = ("5", "6", "7", "8", "9", "10")
@@ -75,13 +76,16 @@ def scene_build(nodes, loaded):
     if len(ids) == 1:
         uuid = ids[0].upper()
         # Do not classify a partial scene interface as a known calibration build.
-        if uuid in (DUAL_UUID, DEVICES_CAMERA_UUID) or any(k in driver for k in
-                ("RearSceneABI", "RearContinuousRate", "RearCaptureStatus", "InfraredIDStatus")):
+        if uuid in (DUAL_UUID, DEVICES_CAMERA_UUID, GUARD_CAMERA_UUID) or any(k in driver for k in
+                ("RearSceneABI", "RearContinuousRate", "RearCaptureStatus", "InfraredIDStatus", "InfraredLightStatus")):
             numbers = {"RearSceneABI":1, "RearContinuousRate":24, "FrontContinuousRate":24,
                        "FrontSceneWarmup":3, "FrontBurstCount":4}
             ir = driver.get("InfraredIDStatus")
-            verified = ((uuid == DUAL_UUID and "InfraredIDStatus" not in driver) or
-                        (uuid == DEVICES_CAMERA_UUID and isinstance(ir, str) and 0 < len(ir) <= 96))
+            light = driver.get("InfraredLightStatus")
+            has_ir = isinstance(ir, str) and 0 < len(ir) <= 96
+            verified = ((uuid == DUAL_UUID and "InfraredIDStatus" not in driver and "InfraredLightStatus" not in driver) or
+                        (uuid == DEVICES_CAMERA_UUID and has_ir and "InfraredLightStatus" not in driver) or
+                        (uuid == GUARD_CAMERA_UUID and has_ir and isinstance(light,str) and 0 < len(light) <= 96))
             if (verified and all(type(driver.get(k)) is int and driver[k] == n for k,n in numbers.items())
                     and driver.get("FrontPackedField") is True and driver.get("FrontNativeField") is True
                     and "RearPatternStatus" not in driver and "RearIDStatus" not in driver
@@ -90,7 +94,7 @@ def scene_build(nodes, loaded):
                             for k in ("FrontCaptureStatus", "RearCaptureStatus"))):
                 return {"scene_build":DUAL_VIDEO, "driver_status":driver["FrontCaptureStatus"],
                         "rear_capture":driver["RearCaptureStatus"], "front_field":driver["FrontField"],
-                        **({"infrared_id":ir} if ir else {})}
+                        **({"infrared_id":ir} if ir else {}), **({"infrared_light":light} if light else {})}
             return {"scene_build":"unknown or inconsistent"}
         if uuid == "73AB5213-A3DB-3931-8F28-66DDE59188FB" and "FrontSceneWarmup" not in driver:
             return {"scene_build":"original, first complete frame"}

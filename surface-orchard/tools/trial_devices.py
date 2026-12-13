@@ -16,8 +16,12 @@ RADIO = Path("/Library/Application Support/SurfaceOrchard/Radio")
 TOOL = RADIO/"marvell_fwupload"
 IMAGE = RADIO/"pcie8897_uapsta.bin"
 ATTACH = ROOT/"build/attach-station-v6"
+SCAN_ATTACH = ROOT/"build/attach-station-v7"
+GUARD = ROOT/"build/ir-guard/ir-guard"
 IR = ROOT/"build/device-video/ir-id"
 PINS = {
+    SCAN_ATTACH:"3d35b4cbe6b56342d6644176fece7361b5c84fd791fdb076e1d154c2451e52ce",
+    GUARD:"921ea85e8dff89eae7f3a5839cf41c5009343bbc644ad0addfc502edd92c2046",
     ATTACH:"c08dd2099d41cf463c5e883543b33e6a90cedaefe44533e9531336dc4731e78c",
     IR:"6db344b1b0dce6ad601ce30461fdbf0003758c13829357c9afdd1b43bae89fc6",
     TOOL:"3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
@@ -119,7 +123,8 @@ def station_phase(data, roots, controllers):
             any(radio.get(k) != v.to_bytes(4,"little") for k,v in fields.items()) or
             not isinstance(children,list) or not all(isinstance(c,dict) for c in children)):
         return None
-    gate = gate_state([c for c in children if c.get("IOObjectClass") == "OrchardNativeGate"])
+    gate = gate_state([c for c in children if c.get("IOObjectClass") == "OrchardNativeGate"],
+                      data.get("native_revision","binding-6"))
     cards = [c for c in children if c.get("IOObjectClass") == "MarvellW8897Controller"]
     if (gate != data.get("native_gate") or len(cards) != len(controllers) or
             data.get("marvell_controller_attached") is not bool(cards)):
@@ -157,14 +162,39 @@ def request(data,action,controllers):
         raise ValueError("Retired binding-5 has a command status ABI mismatch. No request.")
     cam=ready(data)
     lab = data.get("lab_trial") is not None
+    revision=data.get("native_revision","binding-6")
+    guarded=revision=="binding-7"
+    if data.get("marvell_build")=="native-binding-trial":
+        if (revision not in ("binding-6","binding-7") or guarded!=("infrared_light" in cam)
+                or (guarded and not lab)):
+            raise ValueError("Wrong radio and camera pairing. No request.")
+    allowed_ir=("idle","OV7251 ID 0x7750 in standby")
+    if guarded:
+        state=(cam.get("infrared_light"),cam.get("infrared_id"))
+        passed=("white indicator GPIO cycled","OV7251 standby; SC_REG5 zero")
+        if state not in (("idle","idle"),passed,("white indicator GPIO cycled","idle")):
+            raise ValueError("Uncertain indicator or sensor state. Stop and inspect the camera.")
+        if action=="ir-pulse" and state!=("idle","idle"):
+            raise ValueError("Indicator test already attempted")
+        if action=="ir-standby" and state!=("white indicator GPIO cycled","idle"):
+            raise ValueError("Need the completed white indicator test first")
+        if action not in ("ir-pulse","ir-standby") and state not in (("idle","idle"),passed):
+            raise ValueError("Finish the indicator check before another experiment")
+        allowed_ir=("idle",passed[1])
     if lab and (data["lab_trial"] != LAB_PASSIVE or data.get("marvell_build") != "native-binding-trial" or
                 data.get("intel_accelerator_attached") is not True or data.get("gtx_pci") != "0000:02:00.0" or
                 data.get("gpu_aperture") != {"state":"not attached", "silicon_verified":False} or
-                cam.get("infrared_id") not in ("idle", "OV7251 ID 0x7750 in standby") or
+                cam.get("infrared_id") not in allowed_ir or
                 data.get("marvell_interface_published") is not False or
                 data.get("marvell_controller_attached") is not bool(controllers)):
         raise ValueError("Inconsistent lab boot or incomplete trial. No device request.")
+    if action in ("ir-pulse","ir-standby"):
+        if not guarded or not lab or data.get("native_gate")!="waiting" or controllers!=[]:
+            raise ValueError("Guard checks need the idle lab with no radio attached")
+        return [GUARD,"--pulse" if action=="ir-pulse" else "--standby"]
     if action=="infrared":
+        if guarded:
+            raise ValueError("Legacy IR action disabled on the guarded camera")
         if (cam.get("infrared_id")!="idle" or controllers != [] or
                 (data.get("native_gate")!="waiting" if lab else data.get("marvell_build")!="native-attach-blocked")):
             raise ValueError("IR ID not available on this profile or already checked")
@@ -178,7 +208,7 @@ def request(data,action,controllers):
     if (not (native or daily) or ("infrared_id" in cam and not lab) or data.get("marvell_interface_published") is not False):
         raise ValueError("Not an idle matching Wi-Fi trial")
     if native and action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
-        return [ATTACH,"--attach"]
+        return [SCAN_ATTACH if guarded else ATTACH,"--attach"]
     if (daily or (native and action=="start" and data.get("native_gate")=="matching")) and len(controllers)==1:
         if idle_controller(controllers[0], native):
             return [TOOL,"--start-core",IMAGE]
@@ -187,7 +217,7 @@ def request(data,action,controllers):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",nargs="?",choices=("status","infrared","attach","start","start-daily"),default="status")
+    parser.add_argument("action",nargs="?",choices=("status","infrared","ir-pulse","ir-standby","attach","start","start-daily"),default="status")
     action=parser.parse_args().action
     if os.getuid()==0:
         raise SystemExit("Use the login account. Only the selected helper may run as administrator.")
@@ -209,6 +239,8 @@ def observe_or_request(action):
         print("GTX PCI:", data["gtx_pci"], "(visibility only, no compute test)")
     print("Camera build:",data["front_camera_trial"].get("scene_build","unknown"))
     print("IR identification:",data["front_camera_trial"].get("infrared_id","not available"))
+    if "infrared_light" in data["front_camera_trial"]:
+        print("Indicator readback:",data["front_camera_trial"]["infrared_light"])
     print("Radio:",data["marvell_build"],"gate:",data["native_gate"] or "absent")
     if data["marvell_build"]=="native-attach-blocked":
         print("Do not attach: the original devices.cfg radio caused a startup panic.")
@@ -235,7 +267,7 @@ def observe_or_request(action):
                             r"lastEvent=0x[0-9a-fA-F]+ eventCount=0\s*",result):
             raise ValueError("Firmware is already registered or initial state unknown")
     subprocess.run([*admin,*args],check=True,timeout=90)
-    if action!="infrared":
+    if action not in ("infrared","ir-pulse","ir-standby"):
         end=time.monotonic()+15
         while time.monotonic()<end:
             nodes=registry("-c","MarvellW8897Controller",2)

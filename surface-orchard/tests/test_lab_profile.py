@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import orchard_postboot as boot
+import camera_runtime as camera
 from orchard_setup import main
 import stage_lab as lab
 import trial_devices as trial
@@ -93,6 +94,11 @@ class LabTests(unittest.TestCase):
         with patch.object(boot, "run", return_value=b"-v dart=0\n") as cmd, \
                 patch.object(boot, "registry", return_value=[]) as registry:
             self.assertEqual(boot.lab_state(**base), boot.LAB_PASSIVE)
+            guarded=self.camera | dict(infrared_light="idle")
+            self.assertEqual(boot.lab_state(**(base | dict(camera=guarded,uuid=boot.SCAN_BINDING_UUID))),
+                             boot.LAB_PASSIVE)
+            for change in (dict(camera=guarded),dict(uuid=boot.SCAN_BINDING_UUID)):
+                self.assertNotEqual(boot.lab_state(**(base|change)),boot.LAB_PASSIVE)
             self.assertIsNone(boot.lab_state(**(base | dict(nodes=[{}]))))
             for change in (dict(nodes=[{boot.LAB_MARKER:b"\0"}]), dict(ports=[]), dict(uuid=boot.NATIVE_UUID),
                            dict(bdf=None), dict(camera={}), dict(loaded="art.lazying.driver.OrchardGP106Aperture")):
@@ -115,6 +121,11 @@ class LabTests(unittest.TestCase):
                 "subsystem-id":b"\x5e\4\0\0", "IORegistryEntryChildren":[gate]}
         data = self.data
         self.assertIn("waiting", trial.station_phase(data, [root], []))
+        revised=data|dict(native_revision="binding-7")
+        self.assertIsNone(trial.station_phase(revised, [root], []))
+        with patch.dict(gate,OrchardNativeRevision="binding-7"):
+            self.assertIn("waiting",trial.station_phase(revised,[root],[]))
+            self.assertIsNone(trial.station_phase(data,[root],[]))
         for changes in ({"device-id":b""}, {"acpi-path":""}, {"orchard,native-wifi-ready":b"\1"},
                         {"IORegistryEntryChildren":[gate,gate]}, {"IORegistryEntryChildren":[{}]}):
             self.assertIsNone(trial.station_phase(data, [root | changes], []))
@@ -170,6 +181,45 @@ class LabTests(unittest.TestCase):
             for action in ("infrared", "attach"):
                 with self.subTest(action=action, change=change), self.assertRaises(ValueError):
                     trial.request(data | change, action, [])
+
+    def test_guard_identity_is_not_interchangeable(self):
+        driver=dict(IOObjectClass="OrchardFrontVideo",FrontNativeField=True,FrontPackedField=True,
+                    RearSceneABI=1,FrontContinuousRate=24,RearContinuousRate=24,FrontSceneWarmup=3,
+                    FrontBurstCount=4,FrontField="full",FrontCaptureStatus="idle",RearCaptureStatus="idle")
+        for uuid,keys in ((camera.DUAL_UUID,0),(camera.DEVICES_CAMERA_UUID,1),(camera.GUARD_CAMERA_UUID,3)):
+            loaded="art.lazying.driver.OrchardFrontVideo (1.0) "+uuid
+            for mask in range(4):
+                test=dict(driver)
+                if mask&1:
+                    test["InfraredIDStatus"]="idle"
+                if mask&2:
+                    test["InfraredLightStatus"]="idle"
+                status=camera.scene_build([dict(IORegistryEntryChildren=[test])],loaded)
+                self.assertEqual(status["scene_build"]==boot.DUAL_VIDEO,mask==keys)
+                self.assertEqual("infrared_light" in status,mask==keys==3)
+
+    def test_guard_steps_are_optional_but_ordered(self):
+        idle=self.camera|dict(infrared_light="idle")
+        pulse=idle|dict(infrared_light="white indicator GPIO cycled")
+        done=pulse|dict(infrared_id="OV7251 standby; SC_REG5 zero")
+        def step(state,action,**changes):
+            data=dict(self.data,native_revision="binding-7",front_camera_trial=state)
+            return trial.request(data|changes,action,[])
+        self.assertEqual(step(idle,"ir-pulse"),[trial.GUARD,"--pulse"])
+        self.assertEqual(step(pulse,"ir-standby"),[trial.GUARD,"--standby"])
+        for state in (idle,done):
+            self.assertEqual(step(state,"attach"),[trial.SCAN_ATTACH,"--attach"])
+        for state in (idle,pulse,done,self.camera,idle|dict(infrared_id="power failed"),
+                      pulse|dict(infrared_id="IR shutdown unconfirmed")):
+            for action in ("ir-pulse","ir-standby","infrared","attach"):
+                if ((state==idle and action=="ir-pulse") or (state==pulse and action=="ir-standby") or
+                        (state in (idle,done) and action=="attach")):
+                    continue
+                with self.subTest(state=state,action=action),self.assertRaises(ValueError):
+                    step(state,action)
+        for change in (dict(native_revision="binding-6"),dict(lab_trial=None),dict(native_gate="matching")):
+            with self.assertRaises(ValueError):
+                step(idle,"ir-pulse",**change)
 
     def test_busy_request_never_runs(self):
         with patch.object(trial.os, "getuid", return_value=501), patch.object(sys, "argv", ["trial", "attach"]), \
@@ -234,6 +284,34 @@ class LabTests(unittest.TestCase):
                 self.assertEqual(target.read_bytes(), b"fixed")
                 self.assertEqual(lab.inventory(prior.profile), files)
                 self.assertEqual(list(profile.parent.iterdir()), [profile])
+
+    def test_pair_swap_error_after_either_rename(self):
+        with tempfile.TemporaryDirectory() as tmp,patch("update_front_scene.subprocess.run"):
+            old,new,profile=[Path(tmp).resolve()/k for k in ("old","new","usb/lab")]
+            for root in (old,new,profile):
+                for key in (lab.WIFI_BIN,lab.KEY,"config.plist"):
+                    (root/key).parent.mkdir(exist_ok=True,parents=True)
+                    (root/key).write_text("new" if root==new and key!="config.plist" else "old")
+            before,after=lab.inventory(old),lab.inventory(new)
+            def validate(folder,files):
+                self.assertEqual(lab.inventory(folder),files)
+            replace=lab.replace
+            with patch.object(lab,"validate",side_effect=validate):
+                for fail in (lab.KEY,lab.WIFI_BIN):
+                    def write(target,source,*args,key):
+                        replace(target,source,*args,key=key)
+                        if source==new/fail:
+                            raise OSError("interrupted after rename")
+                    with patch.object(lab,"replace",side_effect=write),self.assertRaises(OSError):
+                        lab.switch_pair(profile,old,new,before,after,lambda:None)
+                    validate(profile,before)
+                with self.assertRaises(ValueError):
+                    lab.switch_pair(profile,old,new,before,after|{"config.plist":"bad"},lambda:None)
+                lab.switch_pair(profile,old,new,before,after,lambda:None)
+                validate(profile,after)
+                lab.switch_pair(profile,new,old,after,before,lambda:None)
+                validate(profile,before)
+                self.assertEqual(list(profile.parent.iterdir()),[profile])
 
     def test_old_in_memory_requires_new_media(self):
         old = self.data | dict(marvell_build="native-width-blocked")

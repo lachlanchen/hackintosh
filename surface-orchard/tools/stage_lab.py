@@ -1,6 +1,7 @@
 """Rehearse or add a separate, manually selected Surface Book 2 lab profile."""
 import argparse
 import copy
+import fcntl
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -16,8 +17,8 @@ from stage_daily import add_profile, fingerprint
 from stage_devices import APP, DEVICES, DUAL, KEY, REPLACE, ROOT, WIFI_BIN, WIFI_INFO, WLAN, validate
 from stage_experiments import profiles
 from stage_front_id import CIO2, Trial
-from stage_station import RADIO_6, SOURCES, STATION, stage as verify_station, verify_build
-from trial_devices import ATTACH, IMAGE, IR, PINS, TOOL, station_snapshot
+from stage_station import RADIO_6, RADIO_7, SOURCES, STATION, stage as verify_station, verify_build
+from trial_devices import ATTACH, GUARD, IMAGE, IR, PINS, SCAN_ATTACH, TOOL, station_snapshot
 from update_camera_app import exchange
 from update_front_scene import replace, signature
 from usb_gpu_visibility import inventory
@@ -25,6 +26,9 @@ from verify_recovery import digest
 
 LAB = Trial("lab", DUAL.driver, "Surface RGB video and manual infrared ID", "-1")
 CURRENT = Trial(LAB.slug, LAB.driver, LAB.comment, "-2")
+GUARDED = Trial(LAB.slug, LAB.driver, LAB.comment, "-3")
+GUARD_BINARY = "a229c94a9ccee299f4f282bbbf785fd2c50e9cd19d9671585b8fcd66fe93d21f"
+PAIR_MODES = ("prepare-scan", "check-scan", "update-scan", "rollback-scan")
 STATION_TREE = "bae91fe538fb6f3ef75eab89f6a20e3247cf4b02148da3caaa1a2186151302f8"
 PASSIVE_TREE = "f5439c27de8cbb575ec6319a0229fd71205c82c301ed3dbae868aba5f633c6be"
 PASSIVE = ROOT/"private/experiments/gpu-visibility"
@@ -89,8 +93,8 @@ def expected():
     return encoded, files
 
 
-def prepare(encoded, files, source):
-    target = CURRENT.profile
+def prepare(encoded, files, source, *, camera=None):
+    target = GUARDED.profile if camera else CURRENT.profile
     if target.is_symlink() or target.parent.resolve(strict=True) != target.parent:
         raise ValueError("Unexpected private lab location")
     if not target.exists():
@@ -99,7 +103,7 @@ def prepare(encoded, files, source):
             shutil.copytree(STATION.profile, ready, symlinks=True, copy_function=shutil.copyfile)
             if fingerprint(inventory(ready)) != STATION_TREE:
                 raise ValueError("Station source changed during staging")
-            shutil.copyfile(DEVICES.profile/KEY, ready/KEY, follow_symlinks=False)
+            shutil.copyfile(camera or DEVICES.profile/KEY, ready/KEY, follow_symlinks=False)
             shutil.copyfile(source, ready/WIFI_BIN, follow_symlinks=False)
             (ready/"config.plist").write_bytes(encoded)
             validate(ready, files)
@@ -134,7 +138,7 @@ def update_radio(usb, installed, files, bundle):
     from normal_front import mounted
     from usb_gpu_visibility import verify_inputs
     part, protected, _, _ = verify_inputs(usb, installed)
-    verify_build(bundle)
+    verify_build(bundle, revision=6)
     profiles = usb/"SB2"
     shortcuts = {p:digest(p) for p in usb.glob("*.cfg")}
     if (usb/"lab.cfg").read_bytes() != LAB.shortcut:
@@ -151,17 +155,75 @@ def update_radio(usb, installed, files, bundle):
     switch_radio(profiles/LAB.slug, bundle/SOURCES[WIFI_BIN], files, RADIO_6, media_check)
 
 
+def switch_pair(profile, old, new, before, after, check_media):
+    """Per-file FAT renames. A mixed pair is never authorized by trial_devices."""
+    keys = (KEY, WIFI_BIN)
+    if (before == after or set(before) != set(after) or
+            {k for k in before if before[k]!=after[k]} != set(keys)):
+        raise ValueError("Only the two recorded candidate executables may change")
+    check_media()
+    validate(old, before)
+    validate(new, after)
+    validate(profile, before)
+    try:
+        for key in keys:
+            replace(profile, new/key, before[key], after[key], check_media, key=key)
+        validate(profile, after)
+        check_media()
+    except (Exception, KeyboardInterrupt):
+        check_media()
+        for key in reversed(keys):
+            if digest(profile/key)==after[key]:
+                replace(profile, old/key, after[key], before[key], check_media, key=key)
+        validate(profile, before)
+        raise
+
+
+def update_pair(usb, installed, files, candidate, rollback):
+    from normal_front import mounted
+    from usb_gpu_visibility import verify_inputs
+    part, protected, _, _ = verify_inputs(usb, installed)
+    profile = usb/"SB2"/LAB.slug
+    shortcuts = {p:digest(p) for p in usb.glob("*.cfg")}
+    if (usb/"lab.cfg").read_bytes()!=LAB.shortcut:
+        raise ValueError("Unexpected lab shortcut")
+
+    def media_check():
+        mounted(usb, part, False)
+        if (any(digest(p)!=h for p,h in protected.items()) or
+                {p:digest(p) for p in usb.glob("*.cfg")}!=shortcuts):
+            raise ValueError("Recovery medium or shortcuts changed")
+
+    old,new = CURRENT.profile,GUARDED.profile
+    if rollback:
+        old,new,files,candidate = new,old,candidate,files
+        # Allow recovery after interruption between the two FAT renames.
+        media_check()
+        observed=inventory(profile)
+        if observed==files | {KEY:candidate[KEY]} or observed==files | {WIFI_BIN:candidate[WIFI_BIN]}:
+            validate(new,candidate)
+            for key in (WIFI_BIN,KEY):
+                if observed[key]!=candidate[key]:
+                    replace(profile,new/key,observed[key],candidate[key],media_check,key=key)
+            validate(profile,candidate)
+            media_check()
+            return
+    switch_pair(profile,old,new,files,candidate,media_check)
+
+
 def review(mode, bundle=None):
-    if os.getuid() == 0 or mode not in ("prepare", "publish", "update", "check"):
+    if os.getuid() == 0 or mode not in ("prepare", "publish", "update", "check", *PAIR_MODES):
         raise ValueError("Use the desktop user and select one operation")
-    if (mode == "prepare") != (bundle is not None):
-        raise ValueError("Provide a verified binding-6 bundle for private preparation only")
+    if (mode in ("prepare","prepare-scan")) != (bundle is not None):
+        raise ValueError("Provide a verified bundle for private preparation only")
     media = volumes()
     if not media:
         raise ValueError("Need the distinct mounted Kingston and installed Ubuntu volumes")
     usb, installed = media
     verify_station((STATION.profile/WIFI_INFO).parents[1], usb, installed, check=True)
-    for path in (ATTACH, IMAGE, IR, TOOL):
+    pair = mode in PAIR_MODES or (mode=="check" and digest(usb/"SB2"/LAB.slug/WIFI_BIN)==RADIO_7)
+    helpers = (SCAN_ATTACH,GUARD) if pair else (ATTACH,IR)
+    for path in (*helpers, IMAGE, TOOL):
         mode_bits = os.R_OK if path == IMAGE else os.R_OK | os.X_OK
         if (path.resolve(strict=True) != path or not path.is_file() or
                 not os.access(path, mode_bits) or digest(path) != PINS[path]):
@@ -169,11 +231,25 @@ def review(mode, bundle=None):
     encoded, original = expected()
     files = original | {WIFI_BIN: RADIO_6}
     if mode == "prepare":
-        verify_build(bundle)
+        verify_build(bundle, revision=6)
         prepare(encoded, files, bundle/SOURCES[WIFI_BIN])
         print("385 files verified privately. No changes to the USB or boot settings.")
         return 0
     validate(CURRENT.profile, files)
+    candidate = files | {KEY:GUARD_BINARY, WIFI_BIN:RADIO_7}
+    if pair:
+        if mode=="prepare-scan":
+            verify_build(bundle)
+            camera = GUARD.parent/"OrchardFrontVideo.kext"
+            exe = camera/"Contents/MacOS/OrchardFrontVideo"
+            if exe.resolve(strict=True)!=exe or digest(exe)!=GUARD_BINARY:
+                raise ValueError("Need the exact guarded camera")
+            signature(camera)
+            prepare(encoded,candidate,bundle/SOURCES[WIFI_BIN],camera=exe)
+            print("385 private files verified: guarded IR and binding-7. No USB changes.")
+            return 0
+        validate(GUARDED.profile,candidate)
+        verify_build((GUARDED.profile/WIFI_INFO).parents[1])
     data = report()
     if (data["macos_build"] != "24G720" or data["ac_power"] is not True or
             data["intel_accelerator_attached"] is not True or not route_present() or volumes() != media):
@@ -183,13 +259,19 @@ def review(mode, bundle=None):
         update_radio(usb, installed, original, (CURRENT.profile/WIFI_INFO).parents[1])
     if mode == "publish":
         add_profile(usb, installed, CURRENT, files, validate)
-    if mode in ("publish", "update"):
+    if mode in ("update-scan","rollback-scan"):
+        update_pair(usb,installed,files,candidate,mode=="rollback-scan")
+    if mode in ("publish", "update","update-scan","rollback-scan"):
         verify_station((STATION.profile/WIFI_INFO).parents[1], usb, installed, check=True)
     entry = usb/(LAB.slug+".cfg")
     if volumes() != media or entry.is_symlink() or entry.read_bytes() != LAB.shortcut:
         raise ValueError("Unexpected mount or lab shortcut. Do not boot this entry.")
-    validate(usb/"SB2"/LAB.slug, files)
-    print("Verified optional lab.cfg: binding-6, color cameras, IR standby ID and GTX visibility.")
+    if pair and mode!="rollback-scan":
+        validate(usb/"SB2"/LAB.slug, candidate)
+        print("Verified optional lab.cfg: binding-7, color cameras, white-light guard and passive GTX.")
+    else:
+        validate(usb/"SB2"/LAB.slug, files)
+        print("Verified optional lab.cfg: binding-6, color cameras, IR standby ID and GTX visibility.")
     print("No automatic radio start, GPU probe, IR stream, AirDrop or CUDA. No default change.")
     return 0
 
@@ -229,10 +311,12 @@ def check_boot():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("prepare", "publish", "update", "check"))
+    parser.add_argument("mode", choices=("prepare", "publish", "update", "check", *PAIR_MODES))
     parser.add_argument("bundle", nargs="?", type=Path)
     try:
         args = parser.parse_args()
-        raise SystemExit(review(args.mode, args.bundle.absolute() if args.bundle else None))
+        with Path(__file__).open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            raise SystemExit(review(args.mode, args.bundle.absolute() if args.bundle else None))
     except (ValueError, OSError, subprocess.SubprocessError, plistlib.InvalidFileException) as error:
         raise SystemExit("Stopped: " + str(error))

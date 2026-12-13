@@ -136,6 +136,11 @@ static void scan() {
     orchard::wifi::Sweep sweep{};
     sweep.types[6]=1;
     sweep.types[36]=2;
+    sweep.preserve=true;
+    // A cancelled association's successful directed lookup is not discovery.
+    checkHost(host.sitesValid && host.scanData.sub_command==MLAN_OID_SCAN_SPECIFIC_SSID);
+    checkHost(Host::requestScan(&host,nullptr,0,&sweep)==3 && !submitted);
+    sweep.preserve=false;
     checkHost(!Host::requestScan(&host,nullptr,0,&sweep));
     checkHost(Host::requestScan(&host,nullptr,0,&sweep)==1);
     checkHost(submitted==&host.scanRequest && submitted->action==MLAN_ACT_SET);
@@ -145,6 +150,14 @@ static void scan() {
     checkHost(cfg->chan_list[0].chan_number==6 && cfg->chan_list[0].scan_type==1);
     checkHost(cfg->chan_list[1].chan_number==36 && cfg->chan_list[1].scan_type==2);
     checkHost(!cfg->chan_list[2].chan_number);
+    checkHost(!cfg->keep_previous_scan);
+    completeScan(false);
+    sweep={};
+    sweep.preserve=true;
+    sweep.types[11]=1;
+    checkHost(Host::requestScan(&host,ssid,sizeof(ssid),&sweep)==3 && !submitted);
+    checkHost(!Host::requestScan(&host,nullptr,0,&sweep));
+    checkHost(cfg->keep_previous_scan==MTRUE && cfg->chan_list[0].chan_number==11);
     completeScan(false);
 }
 

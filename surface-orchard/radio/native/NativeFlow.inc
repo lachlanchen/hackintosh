@@ -2,6 +2,8 @@
 IOReturn OrchardInfra::handle(Request cmd,void *p) {
     if (cmd==Request::shutdown) {
         stopped=true;
+        window={};
+        filter={};
         if (timer) timer->cancelTimeout();
         card=nullptr;
         return kIOReturnSuccess;
@@ -108,6 +110,7 @@ IOReturn OrchardInfra::power(bool on) {
     IOLockUnlock(card->fFirmwareLock);
     if (rc) phase=Phase::idle;
     else {
+        window={};
         deadline=limit;
         __atomic_store_n(&card->radioState,-1,__ATOMIC_RELEASE);
     }
@@ -122,6 +125,8 @@ IOReturn OrchardInfra::beginScan(const void *data) {
     phase=Phase::scanning;
     deadline=afterMS(20000);
     if (!schedule()) { phase=Phase::idle; return kIOReturnNoResources; }
+    window.begin(filter,sweep,continuousMS());
+    continuingScan=sweep.preserve;
     IOLockLock(card->fFirmwareLock);
     auto rc=mlanResult(MarvellW8897MlanHost::requestScan(card->fMlanContext,nullptr,0,&sweep));
     IOLockUnlock(card->fFirmwareLock);
@@ -136,20 +141,34 @@ bool OrchardInfra::readBeacon(unsigned index,unsigned &count) {
     return ok;
 }
 
-void OrchardInfra::completeScan(IOReturn rc) {
+void OrchardInfra::completeScan(IOReturn rc,unsigned raw) {
     if (phase!=Phase::scanning) return;
+    ++scans.finished;
+    scans.continued+=continuingScan;
+    scans.raw+=raw;
     if (!rc) {
         unsigned count=0;
         for (unsigned i=0;;++i) {
             if (!readBeacon(i,count)) { rc=kIOReturnError; break; }
             if (i>=count) break;
+            ++scans.parsed;
             if (!plan.allowed(scratch.meta.channel) || !scratch.matches(filter)) continue;
-            notify(AirportWCL::ScanResult,&scratch,static_cast<unsigned>(scratch.bytes()));
+            ++scans.matched;
+            if (notify(AirportWCL::ScanResult,&scratch,static_cast<unsigned>(scratch.bytes())))
+                ++scans.posted;
+            else rc=kIOReturnError;
             if (stopped) return;
+            if (rc) break;
         }
     }
     phase=Phase::idle;
-    notify(AirportWCL::ScanDone,&rc,sizeof(rc));
+    const bool done=notify(AirportWCL::ScanDone,&rc,sizeof(rc));
+    if (stopped || !card) return;
+    scans.completed+=done;
+    window.valid=!rc && done;
+    scans.failed+=!window.valid;
+    static_assert(sizeof(scans)==9*sizeof(uint32_t));
+    card->setProperty("OrchardScanTotals",&scans,sizeof(scans));
 }
 
 IOReturn OrchardInfra::beginJoin(const void *data) {
@@ -158,12 +177,14 @@ IOReturn OrchardInfra::beginJoin(const void *data) {
     // The binary session key must not survive any return path on the kernel stack.
     auto submit=[&]() -> IOReturn {
         if (!AirportWCL::decodeJoin(data,0x2cc,j)) return kIOReturnBadArgument;
+        if (!window.joinable(continuousMS())) return kIOReturnNotReady;
         unsigned count=0, matches=0;
         for (unsigned i=0;;++i) {
             if (!readBeacon(i,count)) return kIOReturnNotReady;
             if (i>=count) break;
             if (memcmp(scratch.meta.bssid,j.bssid,6)) continue;
-            if (++matches>1 || !plan.allowed(scratch.meta.channel) || !scratch.selected(j))
+            if (++matches>1 || !plan.allowed(scratch.meta.channel) ||
+                !scratch.matches(window.visible) || !scratch.selected(j))
                 return kIOReturnUnsupported;
             target=scratch;
         }
@@ -176,6 +197,7 @@ IOReturn OrchardInfra::beginJoin(const void *data) {
         const auto rc=mlanResult(MarvellW8897MlanHost::requestConnect(card->fMlanContext,
             j.ssid,j.ssidLength,j.key,j.keyLength,j.bssid));
         IOLockUnlock(card->fFirmwareLock);
+        if (!rc) window={};
         return rc;
     };
     const auto rc=submit();
@@ -241,6 +263,7 @@ void OrchardInfra::drain() {
 }
 
 IOReturn OrchardInfra::leave(bool lateAssociation) {
+    window={};
     if (phase==Phase::joining) {
         completeJoin(kIOReturnAborted);
         return kIOReturnSuccess;
@@ -275,7 +298,10 @@ void OrchardInfra::poll() {
     uint64_t state[4]{};
     if (phase==Phase::scanning) {
         if (!card->getMlanScanStatus(state) || (state[0]==2 && state[1])) completeScan(kIOReturnError);
-        else if (state[0]==2 && state[2]==2) completeScan(kIOReturnSuccess);
+        else if (state[0]==2 && state[2]==2) {
+            if (state[3]>orchard::wifi::MaxSites) completeScan(kIOReturnError);
+            else completeScan(kIOReturnSuccess,static_cast<unsigned>(state[3]));
+        }
         else if (now>=deadline) completeScan(kIOReturnTimeout);
     }
     if (stopped) return;

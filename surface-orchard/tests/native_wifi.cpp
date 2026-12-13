@@ -114,6 +114,52 @@ static void testChannels() {
     puts("WCL channel formats, firmware restrictions and passive scans passed.");
 }
 
+static void testSeries() {
+    uint8_t caps[19];
+    memset(caps,0xff,sizeof(caps));
+    stationCapabilities(caps);
+    const uint8_t expected[19]={8,64,0,0,0,64};
+    assert(!memcmp(caps,expected,sizeof(caps)));
+    ChannelPlan plan{};
+    plan.channels[6]=plan.channels[36]=plan.channels[149]=1;
+    plan.channels[52]=5;
+    AirportWCL::ScanRequest r{};
+    r.type=r.channelCount=1;
+    r.ssidLength=4;
+    memcpy(r.ssid,name,4);
+    Sweep s{};
+    ScanWindow w{};
+    auto start=[&](unsigned ch,uint64_t ms,bool extend) {
+        memset(r.channels,0,sizeof(r.channels));
+        r.channels[ch/8]=1U<<(ch%8);
+        assert(s.select(plan,r));
+        w.begin(r,s,ms);
+        assert(s.preserve==extend && !w.joinable(ms));
+        w.valid=true;
+    };
+    start(6,100,false);
+    start(36,4300,true);
+    r.type=2;
+    start(52,10099,true);
+    assert(w.visible.channelCount==3 && s.types[52]==2);
+    start(149,10100,false);
+    assert(w.visible.channelCount==1);
+    start(149,10101,false);
+    r.bssid[0]=2;
+    start(6,10102,false);
+    r.ssid[3]^=1; // embedded NUL before changed byte
+    start(36,10103,false);
+    start(52,10,false);
+    assert(!w.joinable(9) && w.joinable(60009) && !w.joinable(60010));
+    w.valid=false;
+    start(6,11,false);
+    r.channelCount=0;
+    assert(s.select(plan,r));
+    w.begin(r,s,12);
+    assert(!s.preserve && w.visible.channelCount==4);
+    puts("WCL capability bytes and disjoint, filtered, time-bounded scan series passed.");
+}
+
 static void testWire() {
     uint8_t request[0x1550]{};
     AirportWCL::ScanRequest scan{};
@@ -262,6 +308,7 @@ static void testPeerWindow() {
 int main() {
     testBeacons();
     testChannels();
+    testSeries();
     testWire();
     testPeerWindow();
 }

@@ -66,6 +66,7 @@ if [[ ${1:-baseline} == native* ]]; then
     orchard/NativeABI.inc --plist Contents/info.plist
   python3 "$root/tools/check_native_drain.py" "$source"
   /usr/bin/patch -F 0 -p1 < "$root/trials/native-drain.patch"
+  /usr/bin/patch -F 0 -p1 < "$root/trials/native-scan.patch"
   if [[ $1 == native-drain ]]; then
     args+=('GCC_PREPROCESSOR_DEFINITIONS=$(inherited) ORCHARD_DRAIN_ONLY=1')
   fi

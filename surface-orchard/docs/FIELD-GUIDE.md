@@ -7,6 +7,16 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
+**2026-12-13, lab:** The owner reported a black panel before a restart
+and confirmed a visible desktop afterwards. Do not infer the cause from
+the boot profile. The [display notes](references/DISPLAY-WAKE.md) distinguish
+physical evidence from software readback. Following one manual attach
+and firmware start, the Apple menu opened and the live Wi-Fi service
+powered on. [CoreWLAN still saw no access points](NATIVE-WIFI.md#apple-scan-handoff).
+Bluetooth was powered; no AirDrop link. The replacement Kingston
+`lab.cfg` contains the next scan and IR guard builds, not a GPU driver.
+The normal boot, default route and working daily service were not changed.
+
 **2026-12-12 update:** the owner confirmed front and rear video on the
 devices trial. CAM3 returned the OV7251 standby ID; no IR image was taken.
 The original native station panicked at controller startup.

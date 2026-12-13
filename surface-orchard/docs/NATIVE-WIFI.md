@@ -39,7 +39,7 @@ with a known recovery path, not normal startup. No system security changes.
 
 ## Station binding candidate
 
-The current binding-6 trial is restricted to the independently marked
+The current binding-7 trial is restricted to the independently marked
 [lab](#combined-lab). The original `station.cfg` uses binding-5 and is
 retained for historical comparison. There is no automatic activation
 or firmware upload at boot. Binding-5 and all earlier revisions are
@@ -163,14 +163,9 @@ use distinct request names. No driver is hot-swapped.
 
 Two clean builds matched. The old and new controllers differed in the
 return-width check as expected. Host tests and a successful build do
-not establish a successful CoreWLAN bind. On the original Surface use
-the [rebuild instructions](#rebuild), then:
-
-```sh
-python3 tools/stage_lab.py prepare "$WIFI"
-python3 tools/stage_lab.py update
-./orchard check-lab-boot
-```
+not establish a successful CoreWLAN bind. These notes cover the historical
+binding-6 rollout. For current builds follow the [rebuild instructions](#rebuild)
+and [combined lab](#combined-lab), not the old update operation.
 
 `prepare` creates a second private tree, leaving the first available as
 a rollback copy. `update` is for the original, verified binding-5 lab
@@ -201,11 +196,62 @@ traffic and Bluetooth independently; use `./orchard airdrop` for local
 prerequisites, not as evidence of a transfer.
 
 The gate sets `matching` before asynchronous registration. That flag alone
-does not qualify an attachment. On a binding-6 boot both preflight commands
+does not qualify an attachment. On either supported boot both preflight commands
 and the operator check compare the tagged RP01 PCI device, gate, controller
 and registered station against a second view of the registry. An incomplete
 attachment, changed registry identity, unexpected firmware startup or
 stopped port fails the check. No failed request should be repeated.
+
+### Apple scan handoff
+
+On 2026-12-13 (24G720), binding-6 attached on the attended lab boot.
+One firmware upload completed: 723,540 bytes, 2,762 blocks, no retries.
+Both station and data port resolved to the same en device. The live
+interface type was IEEE80211 even though the saved service was Ethernet.
+Wi-Fi was off but no longer forced off. After switching it on, CoreWLAN
+reported a powered, active service, System Information listed 26 channels
+and the Apple Wi-Fi menu opened. No change to service order or en1.
+Bluetooth was powered. There was no Marvell AWDL interface.
+
+One explicit CoreWLAN scan saw successive completed MLAN tables with
+7, 6 and 0 records in roughly 6.4 seconds. These are **not** 13 unique
+networks. The Apple cache stayed empty and no usable network list was
+verified in the Apple menu. During testing airportd also reported that it
+wasn't monitoring a scan-done event. The observations do not prove a
+single cause. No Apple association or traffic claim follows from them.
+
+The [Sequoia reference](https://github.com/laobamac/itlwm/blob/83c423ec5e9791d4f0a5a42cc97e98133642230a/AirportItlwm/AirportItlwmV2.cpp#L982-L991)
+sets byte 5 bit 6 of the capability array. [Binding-7](../radio/native/NativeScan.hpp)
+declares that capability alongside CCMP and WPA2. The existing result
+and completion messages are 201 and 237. In addition, each WCL sweep
+previously replaced the table used to validate the next join. The
+[new host change](../trials/native-scan.patch) uses MLAN's bounded table
+only across successful disjoint channel batches for the same SSID and
+BSSID filter within 10 seconds of the first request. It never reuses a
+directed association lookup. New results are filtered for each request.
+The join allowlist expires after 60 seconds on the continuous clock.
+The directed rescan still has to find one matching peer and confirm
+security. No fallback to open, station role change or synthetic peers.
+
+Two builds matched: SHA-256
+`12390ec3f864cc41667637292e99a2d15a45575b584d5e13abe750c335391134`,
+UUID `E5F60EDA-7A02-34CA-BD4A-91EC5EB23D85`. Both passed the 929 imports,
+class and virtual slot checks. The helper checks the new gate revision
+and requests only `AttachStationV7`. It refused a live binding-6 gate.
+The [station tests](../tests/native_station.cpp) use the production
+state machine and simulated callbacks; this is not hardware validation.
+
+Run `./orchard wifi-scan --cached` to count cached results or
+`./orchard wifi-scan` for one [CoreWLAN request](../tools/apple_wifi_scan.m).
+`--target` prompts on a terminal for the name of an authorized network,
+not its password. A directed scan can disclose the name over the air.
+The tools print counts only. The 36-byte little-endian registry snapshot
+is version 1 and eight counters: finished, failed, continued, table rows,
+parsed, matched, posted results and posted completions. Rows can repeat.
+The interval can include system background scans. A post is not proof
+that Apple retained a result. Exit 77 means no usable results or missing
+prerequisites. Inspect the real menu and separately test a permitted
+join and [bound transfer](#verify-station-traffic).
 
 ### Combined lab
 
@@ -216,9 +262,9 @@ with the previous radio. Do not activate the retired `devices.cfg` radio.
 
 | Component | What is present | What is not established |
 | --- | --- | --- |
-| Marvell | Binding-6 manual gate, full-width command status | CoreWLAN recognition, Apple menu, association and traffic on this build |
+| Marvell | Binding-7 manual gate, full-width command status, scan-event flag and batch retention | Network list, association and traffic on this build |
 | Apple sharing | Read-only `./orchard airdrop` check | No AWDL peer path or verified AirDrop or Universal Clipboard exchange |
-| Cameras | Previously tested dual RGB driver with [CAM3 standby ID](CAMERA.md#devices-trial) | No IR stream, illumination, face authentication or new image capture |
+| Cameras | Dual RGB driver and optional white indicator + [CAM3 standby interlock](CAMERA.md#passive-ir-readback) | No IR stream, illumination or face authentication |
 | GTX 1060 | [Passive PCI visibility](NVIDIA-RESEARCH.md#passive-trial-boot-pci-confirmed-compute-unavailable); Intel drives the display | No PCI probe driver, GPU DMA, CUDA runtime or training |
 
 **Before booting:** run `./orchard check-lab-boot` as the desktop user in
@@ -239,8 +285,11 @@ additional failures. Do not attempt an unattended or remote-only restart.
    must pass. If a check contradicts the expected state, stop.
 3. Before considering any hardware request verify a visible display, en1
    connectivity, cameras idle, station gate waiting, no controller and no
-   port. CAM3 ID is optional and was already established on an earlier
-   boot. Only before radio attachment can it be checked once in standby.
+   port. The optional CAM3 guard can be skipped. Only before radio attachment:
+   `python3 tools/trial_devices.py ir-pulse` checks the white indicator
+   alone. Only the person who saw the white light appear alone and go out
+   may continue with `python3 tools/trial_devices.py ir-standby`. This
+   reads the sensor in standby and is not a video test. Stop on uncertainty.
    The [manual station steps](#station-binding-candidate) remain separate,
    attended operations. Wait for each result and never retry an uncertain
    request. These checks do not themselves confirm a working radio.
@@ -250,20 +299,38 @@ additional failures. Do not attempt an unattended or remote-only restart.
 [Staging](../tools/stage_lab.py) uses the recorded station inventory and
 independently verified passive configuration. It disables the GPU removal
 SSDT and removes the iGPU external-GPU disable property only in the lab.
-It tags CIO2 with `orchard,lab-trial` and uses only the pinned signed
-camera executable from the older devices tree. Binding-6 replaces only
+It tags CIO2 with `orchard,lab-trial`. The first lab used only the pinned
+signed camera executable from the older devices tree. Binding-6 replaced only
 the radio executable relative to the first lab. The other 382 files
-match station byte for byte. The existing
+match station byte for byte. Binding-7 pairs the new station with the
+separately verified guarded camera executable. The existing
 `dart=0` and `DisableIoMapper` are preserved. Changing [OpenCore's mapper
 setting](https://github.com/acidanthera/OpenCorePkg/blob/1.0.6/Docs/Configuration.tex#L2498-L2510)
 could disrupt both Ethernet and Wi-Fi. The [GPU mapper test](NVIDIA-RESEARCH.md#two-step-gpu-qualification)
 is a separate offline review, not part of this combined boot.
 
-On the original private tree, `python3 tools/stage_lab.py prepare "$WIFI"` verifies
-the inputs and creates a private copy. After review, `publish` adds only
-`/SB2/lab` and `/lab.cfg` on the matched Kingston and refuses existing
-entries. `check` is read-only. The private EFI and firmware are not
+On the original private tree with the verified binding-6 lab and
+guarded camera build, use the following separate operations. The current
+pair changes two executables, not the picker, shortcuts or config:
+
+```sh
+python3 tools/stage_lab.py prepare-scan "$WIFI"  # private only
+python3 tools/stage_lab.py update-scan           # explicit Kingston update
+python3 tools/stage_lab.py check-scan            # readback only
+# To restore the exact previous pair, including an interrupted swap:
+# python3 tools/stage_lab.py rollback-scan
+```
+
+Each replacement is a verified same-volume rename. The pair is not
+atomic on FAT; never boot while writing. Mismatched pairs block trial
+requests. On media removal recheck identity before rollback. The old
+`prepare` and `publish` operations are for binding-6 only.
+`check` is read-only. The private EFI and firmware are not
 distributed. Passing file checks is not a combined hardware result.
+The binding-7 Kingston update matched 385 files (tree
+`b7a1d06501d429778e8a792edb231083a2a6643b1c2349036f36524b07f8c25c`)
+and verified the 1,042 recovery files before and after replacement.
+The running station was still binding-6; no hot replacement was attempted.
 On 2026-12-13 the 385-file profile and shortcut passed Kingston readback.
 The other profiles, existing shortcuts, recovery files and Ubuntu default
 were preserved. No radio, camera or GPU operation ran during staging.
@@ -510,7 +577,7 @@ git -C build/wcl-83c423ec checkout --detach 83c423ec5e9791d4f0a5a42cc97e98133642
 bash scripts/build_marvell.sh native
 # Set WIFI to the kext path printed by this build:
 ./orchard verify-station "$WIFI"
-xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-station-v6
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-station-v7
 python3 -m unittest discover -s tests
 ```
 
@@ -665,7 +732,7 @@ Other command families, concurrent addressing, channel timing and a real
 peer data path remain unqualified.
 
 On this Intel Mac start with the native build's printed source directory
-as `NATIVE_SOURCE`. Use the binding-5 host; the checker rejects older
+as `NATIVE_SOURCE`. Use the binding-7 host; the checker rejects older
 sources. In addition to individual pins on the fourteen patched inputs and
 eight command, PCIe and layout dependencies, it checks a combined digest
 of all 27 MLAN sources and 24 headers. It patches only copies
@@ -898,7 +965,9 @@ cancel a command.
 The fixture links all 27 modules, including the station IOCTL, command
 queue, PCIe command and response handling. Clock, timer, register and
 mapping callbacks are simulated; no DMA mapping is created. It checked
-1,026 completions, including 512 failures followed by successful reuse.
+2,050 completions. These include 512 direct failures and 512 more through
+the main MLAN loop and simulated PCIe interrupt while station data was
+in flight. Each failure was followed by successful queue reuse.
 Cases include cancellation, firmware status, truncated length, wrong tag,
 invalid time, scan, reconnect and late completion. It also rejected an
 overlapping request in four phases of each exchange. This does not show

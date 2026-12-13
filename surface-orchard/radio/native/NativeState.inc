@@ -12,6 +12,12 @@
     Phase phase=Phase::idle;
     uint64_t deadline=0, nextSignal=0;
     AirportWCL::ScanRequest filter{};
+    orchard::wifi::ScanWindow window{};
+    bool continuingScan=false;
+    struct ScanTotals {
+        uint32_t version=1, finished=0, failed=0, continued=0, raw=0, parsed=0;
+        uint32_t matched=0, posted=0, completed=0;
+    } scans{};
     Beacon target{}, scratch{};
     enum class Request { scan, abort, join, cancel, leave, shutdown, bss, channel, rssi, ready, linked, power };
     IOReturn call(Request,void * = nullptr);
@@ -26,7 +32,7 @@
     bool readBeacon(unsigned,unsigned &);
     void drain();
     bool schedule();
-    void completeScan(IOReturn);
+    void completeScan(IOReturn,unsigned raw=0);
     void completeJoin(IOReturn);
     void link(bool);
-    void notify(unsigned,void *,unsigned);
+    bool notify(unsigned,void *,unsigned);
