@@ -16,7 +16,7 @@ from orchard_postboot import BINDING_UUID, report
 from stage_daily import VIDEO_TREE, add_profile, fingerprint
 from stage_devices import BASE_PINS, WIFI_BIN, WIFI_INFO, settings, validate
 from stage_front_id import DUAL, Trial
-from trial_devices import ATTACH, IMAGE, PINS, TOOL
+from trial_devices import ATTACH, IMAGE, PINS, TOOL, station_snapshot
 from update_camera_app import exchange
 from usb_gpu_visibility import inventory
 from verify_native_imports import verify
@@ -106,7 +106,10 @@ def check_boot():
         raise ValueError("This station build is pinned to 24G720")
     if current["marvell_build"] == "native-binding-trial":
         print("Station driver already loaded. No repeat boot. Inspect ./orchard wifi.")
-        return 0 if current["native_gate"] in ("waiting", "matching") else 77
+        if current["native_gate"] not in ("waiting", "matching"):
+            return 77
+        station_snapshot(current)
+        return 0
     if current["marvell_build"] == "native-attach-blocked":
         print("Retired radio on this boot. Do not attach it.")
     mounted = volumes()

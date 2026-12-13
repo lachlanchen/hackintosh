@@ -8,7 +8,8 @@ import subprocess
 import time
 
 from check_restart import route_present
-from orchard_postboot import DUAL_VIDEO, LAB_PASSIVE, ROOT, SCENE_ATTACHED, marvell_interface, registry, report
+from orchard_postboot import (DUAL_VIDEO, LAB_PASSIVE, ROOT, SCENE_ATTACHED,
+                              gate_state, marvell_interface, registry, report)
 from verify_recovery import digest
 
 RADIO = Path("/Library/Application Support/SurfaceOrchard/Radio")
@@ -91,6 +92,66 @@ def ready(data):
     return cam
 
 
+def idle_controller(card, native):
+    return (isinstance(card,dict) and card.get("IOObjectClass")=="MarvellW8897Controller" and
+            card.get("CFBundleIdentifier")=="brainworks.driver.MarvellW8897" and
+            card.get("IOPCIPrimaryMatch")=="0x2b3811ab" and
+            (card.get("OrchardNativeController") is True if native else "OrchardNativeController" not in card) and
+            "OrchardNoticeError" not in card and "OrchardStationStopped" not in card and
+            card.get("MarvellAutoStart") is False and card.get("MarvellBringupStage")=="unsupported" and
+            card.get("MarvellBringupReason")=="no-grounded-reset-semantic" and
+            "MarvellFirmwareBands" not in card and "OrchardNativePort" not in card and
+            all(card.get(k)=="indexed-resource" for k in ("MarvellBAR0MapStatus","MarvellBAR2MapStatus")))
+
+
+def station_phase(data, roots, controllers):
+    """Cross-check the asynchronous matching flag against the exact RP01 PCI subtree."""
+    from check_airdrop import port_identity
+    if (data.get("marvell_build") != "native-binding-trial" or len(roots) != 1 or
+            not isinstance(roots[0], dict) or len(controllers) > 1):
+        return None
+    radio, = roots
+    fields = {"vendor-id":0x11ab, "device-id":0x2b38, "subsystem-vendor-id":7, "subsystem-id":0x45e}
+    children = radio.get("IORegistryEntryChildren")
+    if (radio.get("IOObjectClass") != "IOPCIDevice" or radio.get("pcidebug") != "1:0:0" or
+            radio.get("acpi-path") != "IOACPIPlane:/_SB/PCI0@0/RP01@1c0000/PXSX@0" or
+            radio.get("orchard,native-wifi-trial") != b"\1" or
+            any(radio.get(k) != v.to_bytes(4,"little") for k,v in fields.items()) or
+            not isinstance(children,list) or not all(isinstance(c,dict) for c in children)):
+        return None
+    gate = gate_state([c for c in children if c.get("IOObjectClass") == "OrchardNativeGate"])
+    cards = [c for c in children if c.get("IOObjectClass") == "MarvellW8897Controller"]
+    if (gate != data.get("native_gate") or len(cards) != len(controllers) or
+            data.get("marvell_controller_attached") is not bool(cards)):
+        return None
+    published = data.get("marvell_interface_published")
+    if not cards:
+        if gate == "waiting" and "orchard,native-wifi-ready" not in radio and published is False:
+            return "waiting; no controller"
+        return None
+    ident = cards[0].get("IORegistryEntryID")
+    if (gate != "matching" or radio.get("orchard,native-wifi-ready") != b"\1" or
+            type(ident) is not int or ident <= 0 or not isinstance(controllers[0], dict) or
+            controllers[0].get("IORegistryEntryID") != ident):
+        return None
+    if published is False and all(idle_controller(c, True) for c in (cards[0], controllers[0])):
+        return "controller attached; firmware bands absent"
+    if (published is True and marvell_interface(cards) and marvell_interface(controllers) and
+            port_identity(cards) and port_identity(cards) == port_identity(controllers)):
+        return "station and port registered; traffic not tested"
+    return None
+
+
+def station_snapshot(data):
+    controllers = registry("-c", "MarvellW8897Controller", 2)
+    roots = registry("-k", "orchard,native-wifi-trial", 3)
+    phase = station_phase(data, roots, controllers)
+    if not phase:
+        raise ValueError("Marvell gate and PCI controller do not confirm a stable stage. Do not retry startup.")
+    print("Station:", phase)
+    return controllers
+
+
 def request(data,action,controllers):
     cam=ready(data)
     lab = data.get("lab_trial") is not None
@@ -117,16 +178,7 @@ def request(data,action,controllers):
     if native and action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
         return [ATTACH,"--attach"]
     if (daily or (native and action=="start" and data.get("native_gate")=="matching")) and len(controllers)==1:
-        card=controllers[0]
-        if (isinstance(card,dict) and card.get("IOObjectClass")=="MarvellW8897Controller" and
-                card.get("CFBundleIdentifier")=="brainworks.driver.MarvellW8897" and
-                card.get("IOPCIPrimaryMatch")=="0x2b3811ab" and
-                (card.get("OrchardNativeController") is True if native else "OrchardNativeController" not in card) and
-                "OrchardNoticeError" not in card and "OrchardStationStopped" not in card and
-                card.get("MarvellAutoStart") is False and card.get("MarvellBringupStage")=="unsupported" and
-                card.get("MarvellBringupReason")=="no-grounded-reset-semantic" and
-                "MarvellFirmwareBands" not in card and "OrchardNativePort" not in card and
-                all(card.get(k)=="indexed-resource" for k in ("MarvellBAR0MapStatus","MarvellBAR2MapStatus"))):
+        if idle_controller(controllers[0], native):
             return [TOOL,"--start-core",IMAGE]
     raise ValueError("No eligible request in this state. Do not retry an incomplete startup.")
 
@@ -162,9 +214,11 @@ def observe_or_request(action):
     if (action in ("status", "infrared") or data.get("lab_trial") is not None) and not camera_wiring():
         print("Cannot confirm the camera controllers. No hardware request.")
         return 77
+    native = data["marvell_build"] == "native-binding-trial"
+    controllers = station_snapshot(data) if native else None
     if action=="status":
-        return 0
-    args=request(data,action,registry("-c","MarvellW8897Controller",1))
+        return 77 if data.get("lab_trial") not in (None, LAB_PASSIVE) else 0
+    args=request(data,action,controllers if native else registry("-c","MarvellW8897Controller",1))
     if not route_present() or registry("-c","OrchardFrontVideoClient",1):
         raise ValueError("Require an independent en1 default route and no open camera clients")
     for path in (p for p in args if isinstance(p,Path)):
@@ -182,6 +236,8 @@ def observe_or_request(action):
         while time.monotonic()<end:
             nodes=registry("-c","MarvellW8897Controller",2)
             if completed(action,nodes):
+                if native:
+                    station_snapshot(report())
                 print("Observed", "controller" if action=="attach" else "firmware and network port",
                       "(not an Apple menu or traffic test).")
                 return 0
@@ -201,7 +257,8 @@ def completed(action,nodes):
                 and marvell_interface(nodes))
     if nodes[0].get("OrchardNativeController") is not True:
         return False
-    return action=="attach" or (action=="start" and marvell_interface(nodes))
+    return ((action=="attach" and idle_controller(nodes[0], True)) or
+            (action=="start" and marvell_interface(nodes)))
 
 
 if __name__=="__main__":

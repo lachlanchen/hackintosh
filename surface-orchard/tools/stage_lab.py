@@ -17,7 +17,7 @@ from stage_devices import APP, DEVICES, DUAL, KEY, REPLACE, ROOT, WIFI_INFO, WLA
 from stage_experiments import profiles
 from stage_front_id import CIO2, Trial
 from stage_station import STATION, stage as verify_station
-from trial_devices import ATTACH, IMAGE, IR, PINS, TOOL
+from trial_devices import ATTACH, IMAGE, IR, PINS, TOOL, station_snapshot
 from update_camera_app import exchange
 from update_front_scene import signature
 from usb_gpu_visibility import inventory
@@ -157,6 +157,7 @@ def check_boot():
                 not route_present()):
             print("Trial prerequisites not confirmed. Do not start devices.")
             return 77
+        station_snapshot(current)
         return 0
     if current["marvell_build"] == "native-binding-trial":
         print("Already on a station build without the lab marker. Finish Wi-Fi checks before changing boots.")

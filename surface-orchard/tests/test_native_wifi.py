@@ -31,6 +31,7 @@ class NativeTests(unittest.TestCase):
                 patch.object(station, "report", return_value=data), \
                 patch("front_frame_on_mount.volumes", return_value=None) as mounts, \
                 patch.object(station, "stage") as verify, \
+                patch.object(station, "station_snapshot") as snapshot, \
                 patch.object(station, "route_present", return_value=True) as route, \
                 patch.object(station, "digest", side_effect=station.PINS.__getitem__) as digest, \
                 patch.object(station.os, "access", return_value=True), \
@@ -57,6 +58,7 @@ class NativeTests(unittest.TestCase):
             mounts.reset_mock()
             data.update(marvell_build="native-binding-trial", native_gate="waiting")
             check(0)
+            snapshot.assert_called_once_with(data)
             data["native_gate"] = "incompatible"
             check(77)
             mounts.assert_not_called()

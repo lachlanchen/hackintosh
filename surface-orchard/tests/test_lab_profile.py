@@ -77,6 +77,11 @@ class LabTests(unittest.TestCase):
                          marvell_build="native-binding-trial", marvell_controller_attached=False,
                          marvell_interface_published=False, front_camera_trial=self.camera, native_gate="waiting")
 
+        self.controller = dict(IOObjectClass="MarvellW8897Controller", CFBundleIdentifier="brainworks.driver.MarvellW8897",
+                    IOPCIPrimaryMatch="0x2b3811ab", OrchardNativeController=True, MarvellAutoStart=False,
+                    MarvellBringupStage="unsupported", MarvellBringupReason="no-grounded-reset-semantic",
+                    MarvellBAR0MapStatus="indexed-resource", MarvellBAR2MapStatus="indexed-resource")
+
     def test_runtime_identity(self):
         values = {"vendor-id":0x10de, "device-id":0x1c20, "subsystem-vendor-id":0x1414,
                   "subsystem-id":0x24, "revision-id":0xa1, "class-code":0x030200}
@@ -100,6 +105,45 @@ class LabTests(unittest.TestCase):
             registry.return_value = [{}]
             self.assertNotEqual(boot.lab_state(**base), boot.LAB_PASSIVE)
 
+    def test_binding_must_agree_across_registry_views(self):
+        gate = dict(IOObjectClass="OrchardNativeGate", CFBundleIdentifier="brainworks.driver.MarvellW8897",
+                    OrchardNativeRevision="binding-5", OrchardNativeState="waiting")
+        root = {"IOObjectClass":"IOPCIDevice", "pcidebug":"1:0:0", "orchard,native-wifi-trial":b"\1",
+                "acpi-path":"IOACPIPlane:/_SB/PCI0@0/RP01@1c0000/PXSX@0", "vendor-id":b"\xab\x11\0\0",
+                "device-id":b"\x38\x2b\0\0", "subsystem-vendor-id":b"\7\0\0\0",
+                "subsystem-id":b"\x5e\4\0\0", "IORegistryEntryChildren":[gate]}
+        data = self.data
+        self.assertIn("waiting", trial.station_phase(data, [root], []))
+        for changes in ({"device-id":b""}, {"acpi-path":""}, {"orchard,native-wifi-ready":b"\1"},
+                        {"IORegistryEntryChildren":[gate,gate]}, {"IORegistryEntryChildren":[{}]}):
+            self.assertIsNone(trial.station_phase(data, [root | changes], []))
+        with patch.object(trial, "registry", side_effect=[[], [root]]) as read, redirect_stdout(StringIO()):
+            self.assertEqual(trial.station_snapshot(data), [])
+            self.assertEqual(read.call_count, 2)
+        gate["OrchardNativeState"] = "matching"
+        root["orchard,native-wifi-ready"] = b"\1"
+        data = data | dict(native_gate="matching")
+        with patch.object(trial, "registry", side_effect=[[], [root]]), self.assertRaisesRegex(ValueError,"stable"):
+            trial.station_snapshot(data)
+        data.update(marvell_controller_attached=True)
+        card = self.controller | dict(IORegistryEntryID=21)
+        root["IORegistryEntryChildren"].append(card)
+        self.assertTrue(trial.completed("attach", [card]))
+        self.assertIn("controller attached", trial.station_phase(data, [root], [card]))
+        for changes in (dict(IORegistryEntryID=20), dict(OrchardNoticeError=0), dict(MarvellFirmwareBands=0),
+                        dict(MarvellAutoStart=True), dict(OrchardStationStopped=True), dict(OrchardNativePort=True)):
+            self.assertIsNone(trial.station_phase(data, [root], [card | changes]))
+        port = {"IOObjectClass":"OrchardPort", "BSD Name":"en6", "OrchardStationReady":True,
+                "IORegistryEntryID":22, "IOInterfaceType":6}
+        sta = dict(IOObjectClass="OrchardInfra", IOInterfaceName="en6", IORegistryEntryID=23)
+        card.update(OrchardNativePort=True, MarvellFirmwareBands=3, IORegistryEntryChildren=[port,sta])
+        self.assertIsNone(trial.station_phase(data, [root], [card]))
+        data.update(marvell_interface_published=True)
+        self.assertIn("registered", trial.station_phase(data, [root], [card]))
+        stale = card | dict(IORegistryEntryChildren=[port, sta | dict(IORegistryEntryID=24)])
+        self.assertIsNone(trial.station_phase(data, [root], [stale]))
+        self.assertIsNone(trial.station_phase(data, [root,root], [card]))
+
     def test_manual_steps_only(self):
         data = self.data
         self.assertEqual(trial.request(data, "infrared", []), [trial.IR, "--probe"])
@@ -108,10 +152,7 @@ class LabTests(unittest.TestCase):
         self.assertEqual(trial.request(checked, "attach", []), [trial.ATTACH, "--attach"])
         with self.assertRaises(ValueError):
             trial.request(checked, "infrared", [])
-        card = dict(IOObjectClass="MarvellW8897Controller", CFBundleIdentifier="brainworks.driver.MarvellW8897",
-                    IOPCIPrimaryMatch="0x2b3811ab", OrchardNativeController=True, MarvellAutoStart=False,
-                    MarvellBringupStage="unsupported", MarvellBringupReason="no-grounded-reset-semantic",
-                    MarvellBAR0MapStatus="indexed-resource", MarvellBAR2MapStatus="indexed-resource")
+        card = self.controller
         matching = checked | dict(native_gate="matching", marvell_controller_attached=True)
         self.assertEqual(trial.request(matching, "start", [card]), [trial.TOOL, "--start-core", trial.IMAGE])
         with self.assertRaises(ValueError):
@@ -140,8 +181,10 @@ class LabTests(unittest.TestCase):
             self.assertEqual("configfile /lab.cfg" in output.getvalue(), show)
         with patch.object(lab.os, "getuid", return_value=501), patch.object(lab, "review") as review, \
                 patch.object(lab, "route_present", return_value=True) as route, \
+                patch.object(lab, "station_snapshot") as snapshot, \
                 patch.object(lab, "report", return_value=self.data) as report:
             advice(0)
+            snapshot.assert_called_once_with(self.data)
             route.return_value = False
             advice(77)
             report.return_value = self.data | dict(lab_trial="invalid")

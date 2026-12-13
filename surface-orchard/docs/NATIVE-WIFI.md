@@ -40,9 +40,10 @@ with a known recovery path, not normal startup. No system security changes.
 
 **Optional Kingston entry verified, not booted.** The retired radio,
 intermediate threaded build and binding revisions 2 through 4 cannot
-pass the current operator check. The `binding-5` gate is for a separate, attended
-trial with the dual color camera build from `video.cfg`. It does not expect
-an IR-capable driver. There is no automatic activation or DMA upload.
+pass the current operator check. The `station.cfg` entry uses `binding-5` with
+the dual color camera build from `video.cfg`. Only the independently marked
+[lab](#combined-lab) permits the standby IR build with this radio. Neither
+profile has automatic activation or a firmware upload at boot.
 
 The [port binding](../radio/native/NativeBinding.inc) keeps separate
 identities for the registered controller and the active Skywalk station.
@@ -166,6 +167,13 @@ tests that can hang or panic. Never retry ambiguous results. The Orchard
 menu skips automatic joins for this build. Check CoreWLAN, association,
 traffic and Bluetooth independently; use `./orchard airdrop` for local
 prerequisites, not as evidence of a transfer.
+
+The gate sets `matching` before asynchronous registration. That flag alone
+does not qualify an attachment. On a binding-5 boot both preflight commands
+and the operator check compare the tagged RP01 PCI device, gate, controller
+and registered station against a second view of the registry. An incomplete
+attachment, changed registry identity, unexpected firmware startup or
+stopped port fails the check. No failed request should be repeated.
 
 ### Combined lab
 

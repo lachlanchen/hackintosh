@@ -30,7 +30,8 @@ class AirDropTests(unittest.TestCase):
                     CFBundleIdentifier="brainworks.driver.MarvellW8897",OrchardNativePort=True,
                     OrchardNativeController=True,IORegistryEntryChildren=[port,station])
         self.assertEqual(check.interface([ctrl]),"en6")
-        self.assertTrue(trial.completed("attach",[ctrl]))
+        # An already-published port cannot confirm the pre-firmware attach step.
+        self.assertFalse(trial.completed("attach",[ctrl]))
         self.assertFalse(trial.completed("start",[ctrl]))
         ctrl["MarvellFirmwareBands"]=3
         self.assertTrue(trial.completed("start",[ctrl]))
