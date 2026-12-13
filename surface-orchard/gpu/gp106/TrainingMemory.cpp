@@ -1,5 +1,6 @@
 #include "TrainingMemory.hpp"
 #include "TrainingVM.hpp"
+#include "DmaWalk.hpp"
 #include "OrchardExpectedWeights.hpp"
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODMACommand.h>
@@ -23,6 +24,7 @@ IOReturn TrainingMemory::discard() {
     if (!memory_) return failed_ ? kIOReturnNotReady : kIOReturnSuccess;
     IOReturn rc=kIOReturnSuccess;
     root_=0;
+    bzero(pages_,sizeof(pages_));
     runBase_=0;
     next_=0;
     clearReference();
@@ -59,25 +61,27 @@ IOReturn TrainingMemory::prepare(IOMapper &mapper, uint32_t tag, IOReturn &clean
     IOReturn rc=command_->setMemoryDescriptor(memory_);
     if (rc!=kIOReturnSuccess) return fail(rc);
     prepared_=true;
-    vm::DmaPages dma{};
-    UInt64 offset=0;
-    for (unsigned i=0;i<vm::pages;++i) {
-        IODMACommand::Segment64 seg{};
-        UInt32 n=1;
-        rc=command_->gen64IOVMSegments(&offset,&seg,&n);
-        if (rc!=kIOReturnSuccess) return fail(rc);
-        if (n!=1 || seg.fLength!=page || offset!=(i+1)*page) return fail(kIOReturnNotAligned);
-        dma[i]=seg.fIOVMAddr;
-    }
+    rc=vm::walk(*command_,*memory_,pages_);
+    if (rc!=kIOReturnSuccess) return fail(rc);
     reference_=static_cast<uint8_t *>(IOMalloc(vm::extent));
     if (!reference_) return fail(kIOReturnNoMemory);
-    if (!vm::build(dma,tag,reference_,vm::extent)) return fail(kIOReturnBadArgument);
+    if (!vm::build(pages_,tag,reference_,vm::extent)) return fail(kIOReturnBadArgument);
     bcopy(reference_,dst,vm::extent);
     rc=command_->synchronize(kIODirectionOut);
     if (rc!=kIOReturnSuccess) return fail(rc);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    root_=dma[vm::root];
+    root_=pages_[vm::root];
     runBase_=tag;
+    return kIOReturnSuccess;
+}
+IOReturn TrainingMemory::checkMapping() {
+    if (!prepared_ || !command_ || !memory_ || !root_ || failed_) return kIOReturnNotReady;
+    vm::DmaPages current{};
+    auto rc=vm::walk(*command_,*memory_,current);
+    if (rc!=kIOReturnSuccess) return fault(rc);
+    if (root_!=current[vm::root]) return fault(kIOReturnIOError);
+    for (unsigned i=0;i<vm::pages;++i)
+        if (current[i]!=pages_[i]) return fault(kIOReturnIOError);
     return kIOReturnSuccess;
 }
 IOReturn TrainingMemory::checkInitialImage() {
@@ -87,6 +91,8 @@ IOReturn TrainingMemory::checkInitialImage() {
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     auto dst=static_cast<const uint8_t *>(memory_->getBytesNoCopy());
     if (!vm::initialImage(dst,memory_->getLength(),reference_)) return fault(kIOReturnIOError);
+    rc=checkMapping();
+    if (rc!=kIOReturnSuccess) return rc;
     clearReference();
     return kIOReturnSuccess;
 }

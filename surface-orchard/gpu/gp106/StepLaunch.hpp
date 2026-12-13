@@ -1,6 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "TrainingLayout.hpp"
 #include "OrchardStepImage.hpp"
 #include "clc1c0qmd.h"
 
@@ -11,11 +12,6 @@ namespace pascal {
 struct Arena {
     uint64_t programRegion, gpuBase, mappedBytes;
 };
-constexpr unsigned page = 4096, code = 0, constants = page, qmd = 2*page;
-constexpr unsigned weights = 4*page, labels = 5*page, commands = 6*page, completion = 7*page;
-constexpr unsigned bytes = 8*page, steps = 24, qmdStride = 256, rowStride = 64, pushWords = 9;
-static_assert(qmd + steps*qmdStride <= weights && steps*rowStride <= page &&
-              4*pushWords <= rowStride, "nonoverlapping training buffers");
 constexpr uint64_t vaLimit = uint64_t{1} << 40; // deliberately narrower than the CB field
 
 inline void put32(uint8_t *dst, uint32_t x) {

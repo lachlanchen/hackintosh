@@ -36,7 +36,7 @@ class GpuAudit(unittest.TestCase):
                     "orchard,gp106-aperture-trial": b"\1", "orchard,gp106-memory-trial": b"\1",
                     "IORegistryEntryChildren": [self.probe]}
         for k, v in (("vendor-id", 0x10de), ("device-id", 0x1c20), ("subsystem-vendor-id", 0x1414),
-                     ("subsystem-id", 0x24)):
+                     ("subsystem-id", 0x24), ("revision-id", 0xa1), ("class-code", 0x030200)):
             self.dev[k] = v.to_bytes(4, "little")
         self.port = {"IOObjectClass": "IOPCIDevice", "IORegistryEntryName": "RP05",
                      "vendor-id": b"\x86\x80\0\0", "pcidebug": "0:28:4",
@@ -100,6 +100,13 @@ class GpuAudit(unittest.TestCase):
 
     def test_mapper_is_not_qualification(self):
         self.assertEqual(self.observe(), 0)
+        for name in ("class-code","revision-id"):
+            expected=self.dev.pop(name)
+            self.assertEqual(self.observe(),77)
+            self.dev[name]=bytes(4)
+            self.assertEqual(self.observe(),77)
+            self.dev[name]=expected
+        self.assertEqual(self.observe(),0)
         self.assertEqual(self.observe(args=b"secret dart=0 other"), 77)
         self.assertEqual(self.observe(args=b"dart=1"), 77)
         self.assertEqual(self.observe(mapper=False), 77)

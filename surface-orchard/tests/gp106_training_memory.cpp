@@ -79,6 +79,16 @@ static void failures() {
     IOReturn cleanup=-1;
     for (int i=0;i<int(vm::pages);++i) {
         TrainingMemory m;
+        assert(m.prepare(mapper,tag,cleanup)==kIOReturnSuccess);
+        bus.shiftSegment=i;
+        assert(m.checkInitialImage()==kIOReturnIOError && !m.rootIOVA());
+        bus.shiftSegment=-1;
+        assert(m.checkInitialImage()==kIOReturnNotReady && !m.rootIOVA());
+        assert(m.discard()==kIOReturnSuccess);
+        clean();
+    }
+    for (int i=0;i<int(vm::pages);++i) {
+        TrainingMemory m;
         bus.badSegment=i;
         bus.failComplete=true;
         assert(m.prepare(mapper,tag,cleanup)==kIOReturnNotAligned);

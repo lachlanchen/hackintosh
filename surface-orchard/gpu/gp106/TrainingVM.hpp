@@ -4,12 +4,8 @@
 namespace orchard::pascal::vm {
 // Private GPU VAs of a fresh Pascal v2 address space, not PCI/bus addresses.
 constexpr Arena arena{0x6300000000ull, 0x633dc03000ull, bytes};
-constexpr unsigned dataPages = bytes/page, root = dataPages, pd2 = root+1,
-                   pd1 = pd2+1, pd0 = pd1+1, small = pd0+1, pages = small+1;
-constexpr unsigned extent = pages*page, dmaBits = 47;
 static_assert(dataPages == 8 && (arena.gpuBase>>21) == ((arena.gpuBase+bytes-1)>>21),
               "single 4 KiB leaf table");
-using DmaPages = uint64_t[pages];
 
 // Compare all 13 pages, including otherwise unused directory entries. The
 // reference must be private CPU memory, not a view of the mapped allocation.

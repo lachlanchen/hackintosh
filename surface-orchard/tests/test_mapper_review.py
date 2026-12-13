@@ -155,6 +155,42 @@ class MapperReviewTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 review.candidate(bad)
 
+    def test_projection_is_separate_and_narrow(self):
+        source=copy.deepcopy(self.config)
+        source["ACPI"]["Quirks"]={"EnableForAll":False}
+        source["Booter"]={"Quirks":{"EnableForAll":False}}
+        key="csr-active-config"
+        source["NVRAM"]["Add"][review.APPLE][key]=b"xy"
+        candidate=review.candidate(source)
+        copy_for_check=review.stock_projection(candidate,b"xy")
+        self.assertNotIn(key,copy_for_check["NVRAM"]["Add"][review.APPLE])
+        self.assertEqual(candidate["NVRAM"]["Add"][review.APPLE][key],b"xy")
+        self.assertEqual(copy_for_check["Kernel"],candidate["Kernel"])
+        self.assertEqual(copy_for_check["NVRAM"]["Add"][review.APPLE]["other"],b"keep")
+        for group in ("ACPI","Booter"):
+            with patch.dict(candidate[group]["Quirks"],EnableForAll=True),self.assertRaises(ValueError):
+                review.stock_projection(candidate,b"xy")
+        with self.assertRaises(ValueError):
+            review.stock_projection(candidate,b"xz")
+        with tempfile.TemporaryDirectory() as tmp,patch.object(review,"validate_pair") as check:
+            root=Path(tmp)
+            a,b=root/"a.plist",root/"b.plist"
+            a.write_bytes(plistlib.dumps(source))
+            b.write_bytes(plistlib.dumps(candidate))
+            for original_ok, projected_ok in ((False,True),(True,False),(True,True)):
+                check.reset_mock()
+                check.side_effect=[dict(no_additional_validation_errors=original_ok),
+                                   dict(fully_validated=projected_ok)]
+                if original_ok and projected_ok:
+                    review.validate_review(a,b)
+                else:
+                    with self.assertRaises(ValueError):
+                        review.validate_review(a,b)
+                self.assertEqual(check.call_count,1+int(original_ok))
+                self.assertEqual(set(root.iterdir()),{a,b})
+                self.assertEqual(plistlib.loads(a.read_bytes()),source)
+                self.assertEqual(plistlib.loads(b.read_bytes()),candidate)
+
     def test_missing_driver_rejected_before_parsing_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

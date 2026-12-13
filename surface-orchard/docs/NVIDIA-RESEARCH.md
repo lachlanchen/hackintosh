@@ -1177,6 +1177,53 @@ findings remain. The helper declined the running non-mapper boot before
 any request. No physical mapper boot, NVIDIA DMA, GPU execution or
 training is demonstrated by these results.
 
+### Device and address checks (2026-12-13)
+
+On the lab boot the GP106 A1 was still present as a 3D controller.
+The firmware DMAR matched, but no device mapper was available. An
+enumerated PCI function with BARs is not an executing GPU. The [audit](../tools/check_gpu.py)
+now requires the recorded revision and class on the actual endpoint even
+if a service reports a successful memory check.
+
+The [manual qualification driver](../gpu/gp106/OrchardGP106Qualification.cpp)
+checks for a stable, initialized system mapper across identification
+and mapping. A non-null value is insufficient: [XNU](https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/iokit/Kernel/IOMapper.cpp#L134-L156)
+and the SDK define transient non-pointer states. The driver does not wait
+for initialization. Once a dedicated device mapper is retained, the PCI
+provider must still be open by this client and its `iommu-parent` must
+still refer to the same active 4 KiB mapper at the pre/post checks.
+The host test covered 65,536 system and endpoint mapper combinations.
+
+The [DMA walk](../gpu/gp106/DmaWalk.hpp) uses the prepared IOKit command,
+not physical addresses. [Starting at offset zero](https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/iokit/Kernel/IODMACommand.cpp#L1219-L1239)
+restarts segment enumeration. The training object records each IOVA
+privately. After inbound synchronization, it compares every page to that
+record before returning the VM root. The root itself has no parent PTE,
+so comparing buffer bytes alone cannot verify its address. The offline
+queue repeats this check, including its separate FIFO mapping, before
+binding and before every publication. A discrepancy invalidates the run.
+This does not measure the IOMMU or address translation on hardware.
+
+`bash scripts/build_gp106.sh memory` passed 32 simulated runs of 24
+steps and rejected 139 fault cases. New cases changed individual page
+addresses while leaving the contents intact. Neither the queue nor a
+GPU command port is part of the qualification kext.
+
+Two clean builds per variant matched with the same 323 import providers
+per driver as before. Current Mach-O SHA-256 (supersedes the previous
+memory trial hashes, no change to the historical aperture probe):
+
+* Manual qualification: `2b07e906f3e93eafbaea4ef4a6b3e9056302525d91385dc45e04e411213ffa21`
+* Older two-driver mapper variant rebuilt with the new walk: `a38d977114b4d1f66259b410e966c1ec3244080b4266fc2925df407be6947ef3`
+
+The [boot review](../tools/review_gpu_mapper.py) retains the raw validator
+comparison. It also checks temporary stock-schema copies of each input:
+omit only the two false Mod quirks and the identical inherited two-byte
+security record. A missing, changed or unexpected field is an error.
+These extra validator inputs are never booted or written back. They do
+not repair the three original findings. No EFI, USB or firmware settings
+changed during these checks.
+
 ### Virtual boot regression
 
 The earlier profile allowed `boot-args` in `LegacySchema`. The

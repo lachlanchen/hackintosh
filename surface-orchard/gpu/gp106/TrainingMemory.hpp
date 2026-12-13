@@ -1,5 +1,6 @@
 #pragma once
 #include <IOKit/IOTypes.h>
+#include "TrainingLayout.hpp"
 
 class IOMapper;
 class IODMACommand;
@@ -27,6 +28,7 @@ public:
 private:
     friend class channel::QueueBacking;
     friend class channel::QueueControl;
+    IOReturn checkMapping();
     void clearReference();
     IOReturn fault(IOReturn reason) { failed_=true; return reason; }
     uint8_t *reference_ = nullptr;
@@ -37,6 +39,7 @@ private:
     bool claimed_ = false;
     unsigned next_ = 0;
     uint64_t root_ = 0;
+    vm::DmaPages pages_{};
     uint32_t runBase_ = 0;
 };
 }

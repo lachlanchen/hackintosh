@@ -41,6 +41,22 @@ static void race(Evidence e) {
 }
 
 int main() {
+    unsigned cases=0,accepted=0;
+    for (uintptr_t original=0;original<16;++original)
+        for (uintptr_t current=0;current<16;++current)
+            for (uintptr_t selected=0;selected<16;++selected)
+                for (uintptr_t parent=0;parent<16;++parent) {
+                    MapperBinding binding{original};
+                    const bool allowed=(original==4 || original==8 || original==12) && original==current;
+                    const bool device=(selected==4 || selected==8 || selected==12) &&
+                                       selected!=original && selected==parent;
+                    assert(binding.ready(current)==allowed);
+                    assert(binding.bound(current,selected,parent)==(allowed && device));
+                    accepted+=allowed && device;
+                    ++cases;
+                }
+    assert(cases==65536 && accepted==6);
+    puts("PASS: 65536 mapper transitions including sentinels and changed device ownership.");
     Evidence one{{true,0,0},0x136000a1,true,true,true};
     for (unsigned cmd=0;cmd<=0xffff;++cmd) {
         one.initial.command=cmd;

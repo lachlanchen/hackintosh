@@ -1,27 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include "QueueBacking.hpp"
+#include "DmaWalk.hpp"
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODMACommand.h>
 #include <IOKit/IOLib.h>
 #include <mach/task.h>
 
 namespace orchard::pascal::channel {
-namespace {
-IOReturn pages(IODMACommand &cmd, uint64_t *out, unsigned count) {
-    UInt64 offset=0;
-    for (unsigned i=0; i<count; ++i) {
-        IODMACommand::Segment64 segment{};
-        UInt32 n=1;
-        const auto rc=cmd.gen64IOVMSegments(&offset,&segment,&n);
-        if (rc!=kIOReturnSuccess) return rc;
-        if (n!=1 || offset!=(i+1)*page || segment.fLength!=page || !segment.fIOVMAddr ||
-            segment.fIOVMAddr >= (1ULL<<vm::dmaBits) || (segment.fIOVMAddr & (page-1)))
-            return kIOReturnNotAligned;
-        out[i]=segment.fIOVMAddr;
-    }
-    return kIOReturnSuccess;
-}
-}
 
 QueueBacking::~QueueBacking() { discard(); }
 
@@ -63,13 +48,13 @@ IOReturn QueueBacking::allocate(IOMapper &mapper, Mappings &mapped) {
     auto rc=command_->setMemoryDescriptor(ring_);
     if (rc!=kIOReturnSuccess) return rc;
     prepared_=true;
-    rc=pages(*command_,&mapped.fifoIOVA,1);
+    uint64_t ringPage[1]{};
+    rc=vm::walk(*command_,*ring_,ringPage);
     if (rc!=kIOReturnSuccess) return rc;
-    // Re-enumerate from offset zero. The original private image independently
-    // encodes all pages except the root, which is checked explicitly.
-    rc=pages(*training_.command_,mapped.training,vm::pages);
+    mapped.fifoIOVA=ringPage[0];
+    rc=training_.checkMapping();
     if (rc!=kIOReturnSuccess) return rc;
-    if (mapped.training[vm::root]!=training_.root_) return kIOReturnBadArgument;
+    bcopy(training_.pages_,mapped.training,sizeof(mapped.training));
     for (uint64_t address : mapped.training)
         if (address==mapped.fifoIOVA) return kIOReturnBadArgument;
     reference_=static_cast<uint8_t *>(IOMalloc(page));
@@ -93,7 +78,13 @@ TrainingMemory *QueueBacking::backing() {
 
 IOReturn QueueBacking::checkQueue(uint64_t root) {
     if (!backing() || !training_.rootIOVA()) return kIOReturnNotReady;
-    const auto rc=root==root_ && training_.rootIOVA()==root ? verifyRing() : kIOReturnIOError;
+    auto rc=root==root_ && training_.rootIOVA()==root ? verifyRing() : kIOReturnIOError;
+    if (rc==kIOReturnSuccess) rc=training_.checkMapping();
+    if (rc==kIOReturnSuccess) {
+        uint64_t ringPage[1]{};
+        rc=vm::walk(*command_,*ring_,ringPage);
+        if (rc==kIOReturnSuccess && ringPage[0]!=identity_.fifo) rc=kIOReturnIOError;
+    }
     if (rc!=kIOReturnSuccess) {
         root_=0;
         return training_.fault(rc);

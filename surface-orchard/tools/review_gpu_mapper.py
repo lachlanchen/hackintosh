@@ -172,6 +172,39 @@ def rehearse(folder, profile, variable, legacy, bundle, files):
     return path
 
 
+def stock_projection(profile, inherited):
+    """Validator input only. Never normalize the machine's settings or boot files."""
+    c = copy.deepcopy(profile)
+    for group in ("ACPI","Booter"):
+        if c[group]["Quirks"].pop("EnableForAll", None) is not False:
+            raise ValueError("Unexpected OpenCore-Mod quirk")
+    value = c["NVRAM"]["Add"][APPLE].pop("csr-active-config", None)
+    if not isinstance(value,bytes) or len(value)!=2 or value!=inherited:
+        raise ValueError("Unexpected inherited security record")
+    return c
+
+
+def validate_review(original, candidate, validator=VALIDATOR):
+    # The shipping validator doesn't recognize two MOD fields. First demand
+    # identical diagnostics on the actual files. Then independently demand
+    # a clean result on the stock-schema portion of *both* private copies.
+    raw=validate_pair(validator, original, candidate)
+    if not raw["no_additional_validation_errors"]:
+        raise ValueError("Additional validation findings. Do not boot this candidate.")
+    initial=plistlib.loads(original.read_bytes())
+    inherited=initial["NVRAM"]["Add"][APPLE].get("csr-active-config")
+    with tempfile.TemporaryDirectory(dir=candidate.parent) as temp:
+        inputs=[]
+        for name, data in (("source",initial), ("review",plistlib.loads(candidate.read_bytes()))):
+            check=Path(temp)/(name+".plist")
+            with check.open("xb") as handle:
+                plistlib.dump(stock_projection(data,inherited),handle,sort_keys=False)
+            inputs.append(check)
+        if not validate_pair(validator,*inputs)["fully_validated"]:
+            raise ValueError("Stock-schema projection failed. Do not boot this candidate.")
+    return raw
+
+
 def review(archive, build, manual=False):
     if os.getuid() == 0 or build.resolve().parent != ROOT/"build" or build.is_symlink():
         raise ValueError("Use a local, unprivileged mapper build")
@@ -196,11 +229,10 @@ def review(archive, build, manual=False):
             path = Path(tmp)/"offline.plist"
             with path.open("xb") as handle:
                 plistlib.dump(candidate(profile), handle, sort_keys=False)
-        result = validate_pair(VALIDATOR, original, path)
-        if not result["no_additional_validation_errors"]:
-            raise ValueError("Additional validation findings. Do not boot this candidate.")
+        result = validate_review(original,path)
     print("Matched August OpenCore-Mod, runtime, probe, manually gated mapper build and helper.")
     print("Stock validator: same findings as original; fully validated:", result["fully_validated"])
+    print("Separate stock-schema copies passed without the three inherited fields. Originals unchanged.")
     print("Offline review only. No bootable output, variable writes or proof of isolation.")
 
 

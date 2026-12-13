@@ -397,6 +397,23 @@ struct Scene {
         q.failPublish=true; bus.failComplete=true; reject(true);
 
         for (unsigned i=0;i<vm::pages+1;++i) {
+            for (unsigned after=0;after<2;++after) {
+                QueueBacking queue;
+                auto in=stage(queue);
+                Port port(in);
+                channel::QueueControl owner(queue,port);
+                TrainingRun run(owner);
+                if (after) run.advance();
+                if (i==vm::pages) q.shiftSegment=0;
+                else bus.shiftSegment=int(i);
+                run.advance();
+                assert(!run.passed() && !port.sent && run.state()==TrainingRun::State::finished);
+                assert(run.release()==TrainingRun::Release::released);
+                ++faults;
+                clean();
+            }
+        }
+        for (unsigned i=0;i<vm::pages+1;++i) {
             QueueBacking queue;
             auto in=sample;
             in.maps={};

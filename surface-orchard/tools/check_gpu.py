@@ -37,6 +37,8 @@ def recorded_dmar(table):
 
 def memory_state(ports, bdf, aperture):
     devices = aperture_devices(ports, bdf)
+    if devices and (len(devices)!=1 or recorded_gtx(ports,bdf) is not devices[0]):
+        return "GPU revision, class or ownership mismatch"
     if (len(devices) == 1 and devices[0].get("orchard,gp106-manual-trial") == b"\1" and
             aperture.get("state") in ("waiting-for-local-request", "checking")):
         return "awaiting identity"
@@ -129,8 +131,10 @@ def observe():
         print("Recorded Microsoft PCI identity not confirmed.")
     print("Aperture:", aperture["state"])
     print("Training memory:", memory)
+    if gpu is not None and (disabled or not mappers):
+        print("GTX visible on PCI only. Device mapping is not established; CUDA is not ready.")
     print("No GPU commands issued. This does not test CUDA or video acceleration.")
-    if disabled or not dmar or not mappers or memory != SUCCESS:
+    if disabled or not dmar or not mappers or gpu is None or memory != SUCCESS:
         print("Memory trial unconfirmed. Expected on normal, camera and passive lab boots.")
         return 77
     return 0

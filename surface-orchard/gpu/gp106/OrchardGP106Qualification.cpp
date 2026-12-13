@@ -9,6 +9,7 @@
 class OrchardGP106Qualification : public IOService {
     OSDeclareDefaultStructors(OrchardGP106Qualification)
     orchard::Qualification gate;
+    orchard::MapperBinding binding{};
     IOReturn identifyOnce(IOPCIDevice *);
     IOReturn mapOnce(IOPCIDevice *);
 public:
@@ -18,6 +19,10 @@ public:
 OSDefineMetaClassAndStructors(OrchardGP106Qualification, IOService)
 
 namespace {
+uintptr_t systemMapper() {
+    return reinterpret_cast<uintptr_t>(__atomic_load_n(&IOMapper::gSystem,__ATOMIC_ACQUIRE));
+}
+
 bool supported(IOPCIDevice *pci) {
     return matchesTrial(pci,true);
 }
@@ -30,10 +35,28 @@ inline bool Session::identified() {
 
 struct CheckedSession : Session {
     orchard::Config expected;
+    orchard::MapperBinding binding;
+    bool stillBound() const {
+        if (!binding.ready(systemMapper()) || pci->isInactive() || client->isInactive() ||
+            client->getProvider()!=pci) return false;
+        if (!mapper) return true;
+        auto parent=pci->copyProperty("iommu-parent");
+        const bool valid=binding.bound(systemMapper(),reinterpret_cast<uintptr_t>(mapper),
+                                       reinterpret_cast<uintptr_t>(OSDynamicCast(IOMapper,parent))) &&
+                         !mapper->isInactive() && mapper->getPageSize()==4096 && pci->isOpen(client);
+        OSSafeReleaseNULL(parent);
+        return valid;
+    }
     orchard::Config sample() {
-        const auto c=Session::sample();
-        if (orchard::same(c,expected)) return c;
+        if (stillBound()) {
+            const auto c=Session::sample();
+            if (orchard::same(c,expected)) return c;
+        }
         return {false,0xffff,-1};
+    }
+    void close() {
+        Session::close();
+        mapper=nullptr;
     }
 };
 }
@@ -50,6 +73,12 @@ bool OrchardGP106Qualification::start(IOService *provider) {
 IOReturn OrchardGP106Qualification::identifyOnce(IOPCIDevice *pci) {
     if (!gate.beginIdentity()) return kIOReturnExclusiveAccess;
     if (!setProperty("OrchardApertureState","checking")) return kIOReturnNoMemory;
+    binding.system=systemMapper();
+    if (!binding.ready(systemMapper())) {
+        setProperty("OrchardApertureState","final-state-not-confirmed");
+        setProperty("OrchardTrainingMemoryState","blocked");
+        return kIOReturnNotReady;
+    }
     orchard::Evidence e;
     const char *state;
     {
@@ -58,7 +87,7 @@ IOReturn OrchardGP106Qualification::identifyOnce(IOPCIDevice *pci) {
     }
     orchard::Config closed{false,0xffff,-1};
     if (e.read && e.changed && e.restored && !isInactive() && getProvider()==pci &&
-        !pci->isOpen() && supported(pci)) closed=orchard::pciState(pci);
+        !pci->isOpen() && supported(pci) && binding.ready(systemMapper())) closed=orchard::pciState(pci);
     const bool ok=orchard::Qualification::confirmed(e,closed);
     if (!ok && !strcmp(state,"GP106-identified"))
         state=e.boot0!=0x136000a1 ? "unexpected-hardware-id" : "final-state-not-confirmed";
@@ -78,7 +107,7 @@ IOReturn OrchardGP106Qualification::mapOnce(IOPCIDevice *pci) {
     orchard::Config expected;
     if (!gate.beginMemory(expected)) return kIOReturnNotReady;
     if (!setProperty("OrchardTrainingMemoryState","checking")) return kIOReturnNoMemory;
-    CheckedSession session{{pci,this,this},expected};
+    CheckedSession session{{pci,this,this},expected,binding};
     const char *state=orchard::qualifyMemory(session);
     if (!setProperty("OrchardTrainingMemoryStatus",static_cast<UInt32>(session.status),32) ||
         !setProperty("OrchardTrainingMemoryState",state)) return kIOReturnNoMemory;
@@ -94,7 +123,8 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
     const bool identity=dict->getObject("IdentifyGP106")==kOSBooleanTrue;
     if (!identity && dict->getObject("QualifyTrainingMemory")!=kOSBooleanTrue)
         return kIOReturnBadArgument;
-    if (isInactive() || !IOMapper::gSystem) return kIOReturnNotReady;
+    const orchard::MapperBinding system{systemMapper()};
+    if (isInactive() || !system.ready(systemMapper())) return kIOReturnNotReady;
     IORegistryEntry *parent=copyParentEntry(gIOServicePlane);
     auto pci=OSDynamicCast(IOPCIDevice,parent);
     IOReturn result=kIOReturnNotReady;

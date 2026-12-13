@@ -2,6 +2,18 @@
 #include "MapperTrial.hpp"
 
 namespace orchard {
+// XNU can publish kUnknown (1) and kHasMapper (2) before it publishes
+// a mapper pointer. Never wait for initialization from a PCI request.
+struct MapperBinding {
+    uintptr_t system;
+    bool ready(uintptr_t current) const {
+        return system && !(system&3) && system==current;
+    }
+    bool bound(uintptr_t current,uintptr_t selected,uintptr_t parent) const {
+        return ready(current) && selected && !(selected&3) && selected!=system && selected==parent;
+    }
+};
+
 // No transition back to Waiting, even on a failed request. Do not use IORegistry
 // properties for synchronization: the two calls can arrive on separate threads.
 class Qualification {
