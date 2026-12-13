@@ -791,6 +791,8 @@ if CommandLine.arguments.contains("--test-refresh") {
     precondition(identify("24G720","8E5EFA30-35A7-308F-9521-6984E761F71B") == .unknown)
     precondition(identify("24G720","770A797A-50BD-3CF3-9695-878C52CFCCDD") == .unknown)
     precondition(identify("24G720","8E44602C-C6F6-31AF-88F2-2002BCF086A5") == .nativeTrial)
+    precondition(identify("24G720","3F988B3D-C6B9-3082-ACD2-02D81CF9A67C") == .nativeTrial)
+    precondition(identify("24G999","3F988B3D-C6B9-3082-ACD2-02D81CF9A67C") == .unknown)
     let idle = Link(present: true, interface: "en5", entry: 18)
     let online = Link(present: true, active: true, interface: "en5", entry: 18)
     let port = idle.port(.normal)!

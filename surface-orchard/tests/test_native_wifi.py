@@ -105,6 +105,8 @@ class NativeTests(unittest.TestCase):
         gate["OrchardNativeRevision"]="binding-2"
         self.assertEqual(boot.gate_state([gate]),"unverified")
         gate["OrchardNativeRevision"]="binding-3"
+        self.assertEqual(boot.gate_state([gate]),"unverified")
+        gate["OrchardNativeRevision"]="binding-4"
         self.assertEqual(boot.gate_state([gate]),"waiting")
         for bad in ([],[gate,gate],[{}],[gate|dict(OrchardClassMismatch="IO80211Controller")]):
             self.assertNotEqual(boot.gate_state(bad),"waiting")

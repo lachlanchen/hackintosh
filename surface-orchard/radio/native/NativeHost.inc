@@ -103,33 +103,16 @@ unsigned requestPower(Context *host,bool on)
     IOLockUnlock(host->connectLock);
     if (joining || __atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) ||
         __atomic_load_n(&host->leavePending,__ATOMIC_ACQUIRE) ||
-        __atomic_load_n(&host->powerPhase,__ATOMIC_ACQUIRE)) return 1;
-    auto &req=host->powerRequest;
-    bzero(&req,sizeof(req));
-    bzero(&host->powerData,sizeof(host->powerData));
-    req.action=MLAN_ACT_SET;
-    req.req_id=MLAN_IOCTL_RADIO_CFG;
-    req.pbuf=reinterpret_cast<t_u8*>(&host->powerData);
-    req.buf_len=sizeof(host->powerData);
-    host->powerData.sub_command=MLAN_OID_RADIO_CTRL;
-    host->powerData.param.radio_on_off=on ? 1 : 0;
-    __atomic_store_n(&host->powerPhase,1U,__ATOMIC_RELEASE);
-    const auto rc=mlan_ioctl(host->adapter,&req);
-    if (rc==MLAN_STATUS_PENDING) thread_call_enter(host->mainCall);
-    else __atomic_store_n(&host->powerPhase,rc==MLAN_STATUS_SUCCESS ? 2U : 3U,__ATOMIC_RELEASE);
+        host->power.state()!=RadioPower::idle) return 1;
+    host->power.expected=on ? 1 : 0;
+    host->power.issue(host->adapter,host->mainCall,true);
     return 0;
 }
 
 int powerResult(Context *host)
 {
     if (!host || !host->adapter || isShuttingDown(host)) return -2;
-    const unsigned phase=__atomic_load_n(&host->powerPhase,__ATOMIC_ACQUIRE);
-    if (phase==1) return -1;
-    int result=-2;
-    if (phase==2 && host->powerData.param.radio_on_off<=1)
-        result=static_cast<int>(host->powerData.param.radio_on_off);
-    __atomic_store_n(&host->powerPhase,0U,__ATOMIC_RELEASE);
-    return result;
+    return host->power.poll(host->adapter,host->mainCall);
 }
 
 unsigned disconnect(Context *host)

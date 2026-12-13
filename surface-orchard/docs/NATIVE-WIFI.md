@@ -38,9 +38,9 @@ with a known recovery path, not normal startup. No system security changes.
 
 ## Station binding candidate
 
-**Private development candidate, not on the USB and not booted.** Neither
-the retired radio, the intermediate threaded build nor binding-2 can pass
-the current operator check. The `binding-3` gate is for a separate, attended
+**Private development candidate, not on the USB and not booted.** The
+retired radio, intermediate threaded build, binding-2 and binding-3 cannot
+pass the current operator check. The `binding-4` gate is for a separate, attended
 trial with the dual color camera build from `video.cfg`. It does not expect
 an IR-capable driver. There is no automatic activation or DMA upload.
 
@@ -66,12 +66,36 @@ Builds from different temporary directories compared byte for byte including
 Info.plist. The native build omits absolute STABS paths, not the Mach-O
 symbols used by the checker. The normal driver build flags did not change.
 
-| Binding-3 pin | Value |
+| Binding-4 pin | Value |
 | --- | --- |
-| Mach-O UUID | `8E44602C-C6F6-31AF-88F2-2002BCF086A5` |
-| Executable SHA-256 | `d8de6a8add2d535430563bea898d8a8d9094ef4e22b24251f977c8dacad8327b` |
+| Mach-O UUID | `3F988B3D-C6B9-3082-ACD2-02D81CF9A67C` |
+| Executable SHA-256 | `e97b0b1900fb2345c4c0c470021ca7d3ab26432adb59923bd511f3c484d7375e` |
 | Info.plist SHA-256 | `460d7ca899e3254422852b3ff770bb1457949492a80b66eed9637f0f89d94765` |
-| Manual helper SHA-256 | `2a268e2477e699dd3f6561a9be40b4c531758b509326167aa3e91cf7e5b105aa` |
+| Manual helper SHA-256 | `8b4b855c941dc5527bc7da25a00527b82ec06cb89dfb9ae6a170aec4516ee44c` |
+
+### Radio power confirmation
+
+Binding-3 (`8E44602C-C6F6-31AF-88F2-2002BCF086A5`) treated a successful
+power SET as confirmation. The pinned [NXP radio ioctl](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_misc.c#L4669-L4705)
+can return success from its cache without sending a command. This was
+reproduced offline. It is separate from the earlier startup panic.
+
+[RadioPower](../radio/native/NativePower.inc) follows each accepted SET
+with a GET using independent request and response storage. A late SET
+completion cannot complete the GET. The station marks power unknown until
+it receives a successful, correctly sized MLAN ioctl response for the same
+request, action, BSS and target. This checks the host response, not the
+raw firmware header. One four-second deadline covers both operations,
+including consumption of the result. A mismatch, timeout or lost timer
+does not publish a powered-on station. A disconnect event is not permission
+to power down while the disconnect request is still outstanding.
+
+The [command fixture](../tests/native_power_io.c) replaces transport but
+uses the pinned ioctl, command builder and [response handler](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cmdevt.c#L7578-L7627).
+Under ASan/UBSan, four combinations of cached state and requested state
+passed and 16 conflicting or invalid replies failed. The patched host
+separately rejected 48 malformed GETs and three unsuccessful SETs. These
+are software checks, not confirmation of physical RF power or sleep/wake.
 
 ### Join lifetime
 
@@ -105,9 +129,9 @@ verification, the offline-only preparation command is:
 python3 tools/stage_station.py "$WIFI" --prepare-private "$KINGSTON" "$INSTALLED_UBUNTU"
 ```
 
-Binding-3 readback verified 1,042 recovery files, the five-second OpenCore
-picker and 385 files under `private/camera-station-3`. The original private
-candidate remains separate. Only the radio executable, radio Info.plist
+Binding-4 readback verified 1,042 recovery files, the five-second OpenCore
+picker and 385 files under `private/camera-station-4`. The previous private
+candidates remain separate. Only the radio executable, radio Info.plist
 and config.plist differ from `video.cfg`. The script has no media publication
 mode. There is no `station.cfg` to select on the stick. Do not substitute
 `devices.cfg`, start the retired gate or switch the default network.
@@ -251,7 +275,7 @@ git -C build/wcl-83c423ec checkout --detach 83c423ec5e9791d4f0a5a42cc97e98133642
 bash scripts/build_marvell.sh native
 # Set WIFI to the kext path printed by this build:
 ./orchard verify-station "$WIFI"
-xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-station-v3
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation radio/attach-native.c -o build/attach-station-v4
 python3 -m unittest discover -s tests
 ```
 
@@ -406,7 +430,7 @@ Other command families, concurrent addressing, channel timing and a real
 peer data path remain unqualified.
 
 On this Intel Mac start with the native build's printed source directory
-as `NATIVE_SOURCE`. Use the binding-3 host; the checker rejects older
+as `NATIVE_SOURCE`. Use the binding-4 host; the checker rejects older
 sources. It pins the ten patched inputs and eight additional command,
 PCIe and layout dependencies. It patches only copies
 in a temporary folder and does not sign or produce a kext.
@@ -473,7 +497,7 @@ MLAN must serialize init/free, retain the adapter and drain hardware work
 before reuse. There is no tag for packets still on the card or for a
 different adapter instance.
 
-Two independent binding-3 source builds gave identical results under
+Two independent binding-4 source builds gave identical results under
 ASan/UBSan. The [lifecycle fixture](../tests/peer_lifetime.c) called the
 actual MLAN private initialization, priority list and free routines for
 1,024 rounds with failed allocations, 3,072 frees and a separate counter

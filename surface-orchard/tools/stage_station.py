@@ -24,7 +24,7 @@ from verify_recovery import digest
 
 STATION = Trial("station", DUAL.driver, "Color cameras and manual station binding")
 STATION_FILES = {
-    WIFI_BIN: "d8de6a8add2d535430563bea898d8a8d9094ef4e22b24251f977c8dacad8327b",
+    WIFI_BIN: "e97b0b1900fb2345c4c0c470021ca7d3ab26432adb59923bd511f3c484d7375e",
     WIFI_INFO: "460d7ca899e3254422852b3ff770bb1457949492a80b66eed9637f0f89d94765",
 }
 SOURCES = {path: path.split(".kext/")[1] for path in STATION_FILES}
@@ -48,7 +48,7 @@ def verify_build(bundle):
     ids = [str(UUID(bytes=image.data[p+8:p+24])).upper()
            for cmd, p in load_commands(image.data, 0) if cmd == 0x1b]
     if (ids != [BINDING_UUID] or b"/Users/" in image.data or
-            any(image.data.count(s+b"\0") != 1 for s in (b"binding-3", b"AttachStationV3"))):
+            any(image.data.count(s+b"\0") != 1 for s in (b"binding-4", b"AttachStationV4"))):
         raise ValueError("Unexpected native UUID, debug paths or activation revision")
     if verify(bundle) != 929:
         raise ValueError("Native imports changed")
@@ -56,8 +56,8 @@ def verify_build(bundle):
 
 
 def stage(bundle, kingston, installed):
-    # Keep the private binding-2 snapshot intact, with no new boot menu entry.
-    folder = STATION.profile.with_name(STATION.profile.name + "-3")
+    # Keep earlier private snapshots intact, with no new boot menu entry.
+    folder = STATION.profile.with_name(STATION.profile.name + "-4")
     parent = folder.parent
     if (os.getuid() == 0 or parent.resolve(strict=True) != parent or parent.stat().st_uid != os.getuid() or
             parent.stat().st_mode & 0o077 or DUAL.profile.is_symlink() or folder.is_symlink()):

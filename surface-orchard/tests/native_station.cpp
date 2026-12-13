@@ -34,6 +34,7 @@ struct Radio {
     uint64_t scan[4]{},join[4]{};
     unsigned count=1,starts=0,leaves=0,visible=0,signal=0,cancels=0;
     int rssi=0,reply=-1,power=-1;
+    unsigned powerPolls=0, powerDelay=0;
     bool unavailable=false, leaveBusy=false;
     bool valid=true;
 };
@@ -65,7 +66,7 @@ unsigned requestPower(Radio *r,bool on) {
     r->power=on;
     return 0;
 }
-int powerResult(Radio *r) { return r->reply; }
+int powerResult(Radio *r) { ++r->powerPolls; nowMS+=r->powerDelay; return r->reply; }
 void cancelBeforeAssociation(Radio *r) { ++r->cancels; }
 int beaconSignal(Radio *r,bool query) { r->signal+=query; return r->rssi; }
 bool publishLink(Radio *r,const uint8_t *a) {
@@ -282,14 +283,14 @@ int main() {
         assert(!f.sta.up && f.sta.offAfterLeave && f.radio.power<0);
         f.radio.unavailable=false;
         f.sta.step();
-        assert(f.radio.power==0 && f.controller.radioState==1);
+        assert(f.radio.power==0 && f.controller.radioState==-1);
         f.radio.reply=0;
         f.sta.step();
         assert(!f.controller.radioState && f.sta.handle(Cmd::scan,f.request)==kIOReturnOffline);
         f.radio.reply=-1;
         assert(!f.sta.handle(Cmd::power,&on) && f.radio.power==1);
         f.sta.step();
-        assert(!f.controller.radioState);
+        assert(f.controller.radioState==-1);
         f.radio.reply=1;
         f.sta.step();
         assert(f.controller.radioState==1 && f.sta.phase==Phase::idle);
@@ -297,6 +298,34 @@ int main() {
         assert(!f.sta.handle(Cmd::power,&off));
         f.sta.step(5000);
         assert(f.controller.radioState==-1 && f.controller.failed);
+    }
+    for (bool on:{false,true}) {
+        for (unsigned issue=0;issue<8;++issue) {
+            Fixture f;
+            f.controller.radioState=!on;
+            const int expected=on ? 1 : 0;
+            f.timer.fail=issue==0;
+            bool target=on,opposite=!on;
+            auto rc=f.sta.handle(Cmd::power,&target);
+            if (!issue) {
+                assert(rc==kIOReturnNoResources && f.controller.radioState==!on && f.radio.power<0);
+                continue;
+            }
+            assert(!rc && f.controller.radioState==-1 && f.radio.power==expected);
+            assert(f.sta.handle(Cmd::power,&opposite)==kIOReturnBusy);
+            assert(!f.sta.handle(Cmd::power,&target));
+            f.radio.reply=issue==1 ? !on : issue==2 ? 2 : issue==3 ? -2 : issue==4 ? -1 : expected;
+            f.timer.fail=issue==4;
+            if (issue==5) f.radio.powerDelay=1;
+            f.sta.step(issue==6 ? 4000 : 3999);
+            assert(f.radio.powerPolls==(issue==6 ? 0 : 1));
+            if (issue==7) {
+                assert(f.sta.phase==Phase::idle && f.controller.radioState==expected);
+            } else {
+                assert(f.sta.phase==Phase::failed && f.controller.radioState==-1 && f.controller.failed);
+                assert(f.sta.handle(Cmd::power,&target)==kIOReturnNotReady);
+            }
+        }
     }
     puts("Native station: scan, association, signal, disconnect, late cancellation, power and timeouts passed.");
 }

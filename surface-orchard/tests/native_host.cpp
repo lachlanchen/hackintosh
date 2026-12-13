@@ -39,6 +39,7 @@ static bool queueTestCall(thread_call_t opaque,uint64_t deadline=0) {
 namespace Host=MarvellW8897MlanHost;
 static Host::Context host;
 static pmlan_ioctl_req submitted;
+static bool cachedSet;
 static Call mainJob,readJob,connectJob,timeoutJob,networkJob;
 static Lock scanLock,connectLock;
 static BSSDescriptor_t ap;
@@ -60,6 +61,8 @@ extern "C" int orchard_scan_arena(void *adapter,const void *table,unsigned count
 extern "C" mlan_status mlan_ioctl(t_void *adapter,pmlan_ioctl_req request) {
     checkHost(adapter==&host && !submitted && request && !request->bss_index);
     checkHost(!scanLock.held && !connectLock.held);
+    if (cachedSet && request->req_id==MLAN_IOCTL_RADIO_CFG && request->action==MLAN_ACT_SET)
+        return MLAN_STATUS_SUCCESS;
     submitted=request;
     return MLAN_STATUS_PENDING;
 }
@@ -311,14 +314,61 @@ static void staleSignal() {
 }
 
 static void power() {
-    checkHost(!Host::requestPower(&host,false) && submitted==&host.powerRequest);
-    checkHost(Host::requestPower(&host,true)==1 && Host::powerResult(&host)==-1);
-    checkHost(host.powerData.sub_command==MLAN_OID_RADIO_CTRL && !host.powerData.param.radio_on_off);
-    finish(host.powerRequest);
-    checkHost(Host::powerResult(&host)==0);
-    checkHost(!Host::requestPower(&host,true) && host.powerData.param.radio_on_off==1);
-    finish(host.powerRequest,MLAN_STATUS_FAILURE);
-    checkHost(Host::powerResult(&host)==-2);
+    for (unsigned mask=0;mask<4;++mask) {
+        const unsigned on=mask&1;
+        cachedSet=mask&2;
+        for (unsigned fault=0;fault<=12;++fault) {
+            auto &r=host.power;
+            checkHost(!Host::requestPower(&host,on));
+            checkHost(Host::requestPower(&host,!on)==1);
+            checkHost(r.setData.sub_command==MLAN_OID_RADIO_CTRL && r.setData.param.radio_on_off==on);
+            if (cachedSet) checkHost(!submitted);
+            else {
+                checkHost(submitted==&r.setRequest && submitted->action==MLAN_ACT_SET);
+                checkHost(Host::powerResult(&host)==-1);
+                // A response of the other type cannot complete this request.
+                checkHost(r.complete(&r.readRequest,MLAN_STATUS_SUCCESS));
+                checkHost(Host::powerResult(&host)==-1);
+                r.setRequest.data_read_written=sizeof(r.setData);
+                finish(r.setRequest);
+            }
+            checkHost(Host::powerResult(&host)==-1 && submitted==&r.readRequest);
+            checkHost(submitted->action==MLAN_ACT_GET && !submitted->data_read_written);
+            checkHost(r.readData.sub_command==MLAN_OID_RADIO_CTRL && !r.readData.param.radio_on_off);
+            checkHost(Host::requestPower(&host,!on)==1);
+            checkHost(r.complete(&r.setRequest,MLAN_STATUS_FAILURE));
+            checkHost(Host::powerResult(&host)==-1);
+            r.readRequest.data_read_written=sizeof(r.readData);
+            r.readData.param.radio_on_off=on;
+            switch (fault) {
+            case 1: r.readData.param.radio_on_off=!on; break;
+            case 2: r.readData.param.radio_on_off=2; break;
+            case 3: r.readRequest.data_read_written=0; break;
+            case 4: --r.readRequest.buf_len; break;
+            case 5: r.readRequest.req_id=MLAN_IOCTL_BSS; break;
+            case 6: r.readRequest.action=MLAN_ACT_SET; break;
+            case 7: r.readRequest.pbuf=r.setRequest.pbuf; break;
+            case 8: r.readData.sub_command=0; break;
+            case 9: r.readRequest.bss_index=1; break;
+            case 10: r.readRequest.status_code=1; break;
+            case 11: ++r.readRequest.data_read_written; break;
+            }
+            finish(r.readRequest,fault==12 ? MLAN_STATUS_FAILURE : MLAN_STATUS_SUCCESS);
+            checkHost(r.complete(&r.readRequest,MLAN_STATUS_SUCCESS));
+            checkHost(Host::powerResult(&host)==(fault ? -2 : int(on)));
+            checkHost(r.state()==Host::RadioPower::idle && !submitted);
+        }
+    }
+    cachedSet=false;
+    for (unsigned fault=0;fault<3;++fault) {
+        auto &r=host.power;
+        checkHost(!Host::requestPower(&host,true));
+        if (fault==1) r.setData.param.radio_on_off=0;
+        if (fault==2) r.setRequest.status_code=1;
+        finish(r.setRequest,fault ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE);
+        checkHost(Host::powerResult(&host)==-2 && !submitted);
+    }
+    puts("Radio power: 4 cached/asynchronous confirmations, 48 invalid GETs and 3 failed SETs.");
 }
 
 int main() {

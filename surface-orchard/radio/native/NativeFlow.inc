@@ -96,11 +96,15 @@ IOReturn OrchardInfra::power(bool on) {
     phase=Phase::power;
     powerTarget=on;
     if (!schedule()) { phase=Phase::idle; return kIOReturnNoResources; }
+    const auto limit=afterMS(4000);
     IOLockLock(card->fFirmwareLock);
     auto rc=mlanResult(MarvellW8897MlanHost::requestPower(card->fMlanContext,on));
     IOLockUnlock(card->fFirmwareLock);
     if (rc) phase=Phase::idle;
-    else deadline=afterMS(4000);
+    else {
+        deadline=limit;
+        __atomic_store_n(&card->radioState,-1,__ATOMIC_RELEASE);
+    }
     return rc;
 }
 
@@ -271,13 +275,16 @@ void OrchardInfra::poll() {
     if (stopped) return;
     if (phase==Phase::power) {
         IOLockLock(card->fFirmwareLock);
-        int value=MarvellW8897MlanHost::powerResult(card->fMlanContext);
+        // The same deadline covers SET, the independent GET and consumption.
+        int value=mach_absolute_time()<deadline ?
+            MarvellW8897MlanHost::powerResult(card->fMlanContext) : -2;
         IOLockUnlock(card->fFirmwareLock);
-        if (value>=0) {
+        if (mach_absolute_time()>=deadline) value=-2;
+        if (value==int(powerTarget)) {
             __atomic_store_n(&card->radioState,value,__ATOMIC_RELEASE);
             phase=Phase::idle;
             availability(value==1);
-        } else if (value!= -1 || now>=deadline) {
+        } else if (value!= -1) {
             __atomic_store_n(&card->radioState,-1,__ATOMIC_RELEASE);
             phase=Phase::failed;
             availability(false);
@@ -333,7 +340,9 @@ void OrchardInfra::poll() {
         }
     }
     if (!stopped && !schedule()) {
+        const bool lostPower=phase==Phase::power;
         phase=Phase::failed;
         card->setProperty("OrchardStationStopped",kOSBooleanTrue);
+        if (lostPower) availability(false);
     }
 }

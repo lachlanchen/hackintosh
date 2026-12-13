@@ -78,6 +78,16 @@ if [[ ${1:-baseline} == native ]]; then
     -isystem wcl/AirportItlwm -isystem wcl/include/Airport/macOS15 -isystem nxp-mwifiex/mlan \
     -isystem Contents/MacOS -isystem orchard -Wl,-dead_strip "$root/tests/native_host.cpp" -o native_host
   ./native_host
+  # Use the real vendor cache and radio command/response routines. LTO keeps
+  # unused transport functions out of this host-side sanitizer binary.
+  power=(-O1 -flto -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
+         -DMLAN_64BIT -DPCIE -DPCIE8897 -DSTA_SUPPORT -DUAP_SUPPORT -isystem nxp-mwifiex/mlan)
+  xcrun clang++ "${power[@]}" -std=c++17 -Wall -Wextra -Werror -Iorchard \
+    -c "$root/tests/native_power.cpp" -o native_power.o
+  xcrun clang "${power[@]}" -std=gnu99 -fgnu89-inline '-Dfallthrough=__attribute__((fallthrough))' \
+    -Wno-pointer-sign -Wno-address-of-packed-member -Wl,-dead_strip native_power.o \
+    nxp-mwifiex/mlan/mlan_cmdevt.c "$root/tests/native_power_io.c" -o native_power
+  ./native_power
   # Omit absolute build paths from the native trial's STABS debug map.
   # Keep normal Mach-O symbols for the ABI and stack trace checks.
   args+=(-jobs 1 GCC_GENERATE_DEBUGGING_SYMBOLS=NO 'OTHER_LDFLAGS=$(inherited) -Wl,-reproducible'
