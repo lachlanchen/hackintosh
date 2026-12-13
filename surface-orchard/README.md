@@ -43,6 +43,8 @@ is a private, offline candidate only.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 On the original private checkout, [`./orchard review-normal-video`](docs/DISTRIBUTION.md#normal-video-rehearsal)
 tests a full-width front and rear camera upgrade and rollback **on copies only**.
+See [what works without a restart](docs/DAILY-USE.md#what-works-without-a-restart)
+for the current camera, Wi-Fi, phone sharing, graphics and IR boundaries.
 
 ## Surface Book 2 camera fix
 

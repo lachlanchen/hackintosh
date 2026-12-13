@@ -5,6 +5,37 @@ update](CAMERA.md#normal-continuous-startup) replaced the camera executable
 and added a standard-field startup selector. The radio pins, five-second
 picker and other EFI drivers were preserved.
 
+## What works without a restart
+
+- **Color cameras:** On the dual-video driver, front and rear can each stream
+  through Orchard Camera and its macOS extension, one at a time. Enhanced is
+  the default in third-party camera clients as well as the viewer. Rear
+  mirroring defaults on; front mirroring defaults off. Both are adjustable
+  in Orchard Camera. The [signed app update](DISTRIBUTION.md) normally does
+  not require a reboot. Quit the viewer and stop camera clients before
+  installing. The recorded internal boot still uses the earlier front driver;
+  the [normal-boot dual-video upgrade rehearsal](DISTRIBUTION.md#normal-video-rehearsal)
+  did not modify it.
+- **Networking and phone sharing:** Keep the working USB network adapter
+  for remote access during driver development. The earlier Orchard Wi-Fi
+  driver joins networks but presents Ethernet, not Apple Wi-Fi. The
+  native station candidate needs a successful hardware attach, association
+  and traffic test before it can replace that driver. Real AirDrop needs
+  Apple's peer Wi-Fi transport and Bluetooth; [Universal Clipboard](https://support.apple.com/en-gb/102430)
+  also requires the Continuity/Handoff path. Neither is restored merely by
+  renaming Ethernet. The [same-LAN workaround](NATIVE-WIFI.md#same-lan-alternative)
+  is optional and does not implement either Apple feature.
+- **Compute:** The [Intel Metal trainer](METAL-TRAINING.md) is already
+  usable in macOS for small regression workloads. It does not use the GTX
+  1060 or support CUDA applications. The Pascal project still needs a
+  stable, verified device mapper and actual GPU execution before a native
+  compute backend can be claimed. See [the mapper qualification](NVIDIA-RESEARCH.md#manual-mapper-gate-and-boot-review-2026-12-12).
+- **Infrared:** The OV7251 identity was read in standby. The IR stream
+  and Windows Hello facial authentication are different milestones.
+  There is no IR stream exposed to macOS and no tested, host-controlled
+  visible capture indicator for that sensor. Leave the emitter off until
+  indicator and capture shutdown are independently verified.
+
 ## Check startup without mounting EFI
 
 On the recorded installation, log in and run

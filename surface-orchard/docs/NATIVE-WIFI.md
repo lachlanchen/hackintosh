@@ -136,6 +136,39 @@ and config.plist differ from `video.cfg`. The script has no media publication
 mode. There is no `station.cfg` to select on the stick. Do not substitute
 `devices.cfg`, start the retired gate or switch the default network.
 
+### Worker shutdown experiment
+
+This is separate from the attach panic. Binding-4 uses ordinary thread calls.
+In this [XNU build family](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/thread_call.c#L1319-L1369),
+canceling a pending ordinary call does not also wait for an active invocation.
+A worker that was already in MLAN can also enqueue work after a different
+worker was canceled. The pinned
+[vendor teardown](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_init.c#L1881-L2012)
+releases DMA and command storage before freeing its timers.
+
+The [offline patch](../trials/native-drain.patch) uses ONCE thread calls for
+the eight workers and MLAN timers. It closes timer admission, drains
+running callbacks and then drains workers twice before releasing the
+adapter. The first pass waits for work already inside MLAN; the second
+clears any work left by those callbacks. It also checks a timer's deadline
+and generation so a stale run cannot replace a newer arm. Stop does not
+wait for the timer while MLAN may hold locks the timer needs.
+
+```sh
+python3 tools/check_native_drain.py /path/to/unchanged/binding-4-build
+```
+
+The fixture calls the real scan, timer and unregister host routines with
+a simulated scheduler and no hardware. The old host missed all eight
+active-plus-pending cases and 36 of 64 callback-enqueue orderings. The
+patched host passed all cases and 136 mixed-ownership timers under
+ASan/UBSan. Both kernel objects compile; the four additional imported
+symbols are present in the pinned 24G720 boot collection. An object is
+not a linked or load-tested kext. The build and staging commands do not
+apply this patch; binding-4 and both installed boot trees are unchanged.
+System sleep/wake, device DMA quiescence and Apple controller attach
+still require separate validation.
+
 ## Historical trial
 
 **Intel macOS 15.7.7 build 24G720 only.** Separate USB test,

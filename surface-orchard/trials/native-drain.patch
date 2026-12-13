@@ -1,0 +1,292 @@
+diff --git a/Contents/MacOS/MarvellW8897MlanHost.cpp b/Contents/MacOS/MarvellW8897MlanHost.cpp
+index ae2cf94..6acc4af 100644
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -29,6 +29,7 @@ extern "C" {
+ namespace MarvellW8897MlanHost {
+ 
+ #include "NativePower.inc"
++namespace { struct Timer; }
+ struct DmaMapping;
+ struct Context {
+     MarvellW8897Controller* controller;
+@@ -49,6 +50,9 @@ struct Context {
+     thread_call_t connectCall;
+     thread_call_t connectTimeoutCall;
+     uint32_t shuttingDown;
++    IOLock* timerLock;
++    Timer* timers;
++    unsigned timerCallbacks;
+     t_u32 lastEventId;
+     t_u64 eventCount;
+     t_u32 hwSpecStatus;
+@@ -122,6 +126,21 @@ bool isShuttingDown(const Context* host)
+ void beginShutdown(Context* host)
+ { __atomic_store_n(&host->shuttingDown, 1U, __ATOMIC_RELEASE); }
+ 
++thread_call_t workerCall(thread_call_func_t action, void* arg)
++{
++    // On 24G720 a pending cancellation otherwise skips the in-flight wait.
++    return thread_call_allocate_with_options(action, arg, THREAD_CALL_PRIORITY_HIGH,
++                                             THREAD_CALL_OPTIONS_ONCE);
++}
++
++void waitWorkers(Context* host)
++{
++    thread_call_t jobs[] = {host->mainCall, host->rxCall, host->txCall,
++        host->commandCall, host->networkCall, host->scanReadCall,
++        host->connectCall, host->connectTimeoutCall};
++    for (auto job : jobs) thread_call_cancel_wait(job);
++}
++
+ struct Allocation {
+     size_t total;
+     uint64_t magic;
+@@ -284,11 +303,15 @@ mlan_status spinUnlockCallback(t_void*, t_void* lock)
+ }
+ 
+ struct Timer {
++    Context* owner;
++    Timer* next;
+     thread_call_t call;
+     IOSimpleLock* lock;
+     void (*callback)(t_void*);
+     t_void* context;
+     t_u32 intervalMs;
++    uint64_t generation;
++    uint64_t deadline;
+     bool active;
+     bool periodic;
+ };
+@@ -296,61 +319,86 @@ struct Timer {
+ void timerFired(thread_call_param_t arg, thread_call_param_t)
+ {
+     auto* timer = static_cast<Timer*>(arg);
++    auto* host = timer->owner;
++    IOLockLock(host->timerLock);
+     IOSimpleLockLock(timer->lock);
+-    const bool active = timer->active;
+-    if (!timer->periodic) timer->active = false;
++    const auto generation = timer->generation;
++    const bool active = timer->active && !isShuttingDown(host) &&
++                        mach_absolute_time() >= timer->deadline;
++    if (active && !timer->periodic) timer->active = false;
+     IOSimpleLockUnlock(timer->lock);
++    if (active) ++host->timerCallbacks;
++    IOLockUnlock(host->timerLock);
+     if (!active) return;
+     timer->callback(timer->context);
+     IOSimpleLockLock(timer->lock);
+-    if (timer->active && timer->periodic) {
+-        uint64_t deadline = 0;
+-        clock_interval_to_deadline(timer->intervalMs, kMillisecondScale, &deadline);
+-        thread_call_enter_delayed(timer->call, deadline);
++    if (timer->active && timer->periodic && timer->generation == generation &&
++        !isShuttingDown(host)) {
++        clock_interval_to_deadline(timer->intervalMs, kMillisecondScale, &timer->deadline);
++        thread_call_enter_delayed(timer->call, timer->deadline);
+     }
+     IOSimpleLockUnlock(timer->lock);
++    IOLockLock(host->timerLock);
++    if (--host->timerCallbacks == 0 && isShuttingDown(host))
++        IOLockWakeup(host->timerLock, &host->timerCallbacks, false);
++    IOLockUnlock(host->timerLock);
+ }
+ 
+-mlan_status initTimerCallback(t_void*, t_void** out,
++mlan_status initTimerCallback(t_void* value, t_void** out,
+                               t_void (*callback)(t_void*), t_void* context)
+ {
+     if (!out || !callback) return MLAN_STATUS_FAILURE;
+     *out = nullptr;
++    auto* host = static_cast<Context*>(value);
++    if (!host || isShuttingDown(host)) return MLAN_STATUS_FAILURE;
+     auto* timer = static_cast<Timer*>(allocate(sizeof(Timer)));
+     if (!timer) return MLAN_STATUS_FAILURE;
++    timer->owner = host;
+     timer->lock = IOSimpleLockAlloc();
+     timer->callback = callback;
+     timer->context = context;
+-    timer->call = thread_call_allocate(timerFired, timer);
++    timer->call = workerCall(timerFired, timer);
+     if (!timer->lock || !timer->call) {
+         if (timer->call) thread_call_free(timer->call);
+         if (timer->lock) IOSimpleLockFree(timer->lock);
+         deallocate(timer);
+         return MLAN_STATUS_FAILURE;
+     }
++    IOLockLock(host->timerLock);
++    timer->next = host->timers;
++    host->timers = timer;
++    IOLockUnlock(host->timerLock);
+     *out = timer;
+     return MLAN_STATUS_SUCCESS;
+ }
+ 
+-mlan_status stopTimerCallback(t_void*, t_void* value)
++mlan_status stopTimerCallback(t_void* host, t_void* value)
+ {
+     if (!value) return MLAN_STATUS_FAILURE;
+     auto* timer = static_cast<Timer*>(value);
++    if (!host || timer->owner != host) return MLAN_STATUS_FAILURE;
+     IOSimpleLockLock(timer->lock);
+     timer->active = false;
+-    IOSimpleLockUnlock(timer->lock);
++    ++timer->generation;
+     // MLAN may stop a timer while holding a lock needed by its callback.
+     // Waiting here can deadlock; only timer destruction waits for completion.
+     thread_call_cancel(timer->call);
++    IOSimpleLockUnlock(timer->lock);
+     return MLAN_STATUS_SUCCESS;
+ }
+ 
+-mlan_status freeTimerCallback(t_void* host, t_void* value)
++mlan_status freeTimerCallback(t_void* owner, t_void* value)
+ {
+     if (!value) return MLAN_STATUS_SUCCESS;
++    auto* host = static_cast<Context*>(owner);
+     auto* timer = static_cast<Timer*>(value);
+-    stopTimerCallback(host, value);
++    if (stopTimerCallback(host, value) != MLAN_STATUS_SUCCESS) return MLAN_STATUS_FAILURE;
+     thread_call_cancel_wait(timer->call);
++    IOLockLock(host->timerLock);
++    Timer** link = &host->timers;
++    while (*link && *link != timer) link = &(*link)->next;
++    if (*link) *link = timer->next;
++    IOLockUnlock(host->timerLock);
+     thread_call_free(timer->call);
+     IOSimpleLockFree(timer->lock);
+     deallocate(timer);
+@@ -361,18 +409,49 @@ mlan_status startTimerCallback(t_void* host, t_void* value, t_u8 periodic, t_u32
+ {
+     if (!value || ms == 0) return MLAN_STATUS_FAILURE;
+     auto* timer = static_cast<Timer*>(value);
+-    stopTimerCallback(host, value);
++    if (!host || timer->owner != host) return MLAN_STATUS_FAILURE;
+     IOSimpleLockLock(timer->lock);
++    if (isShuttingDown(timer->owner)) {
++        IOSimpleLockUnlock(timer->lock);
++        return MLAN_STATUS_FAILURE;
++    }
++    ++timer->generation;
+     timer->active = true;
+     timer->periodic = periodic != 0;
+     timer->intervalMs = ms;
+-    uint64_t deadline = 0;
+-    clock_interval_to_deadline(ms, kMillisecondScale, &deadline);
+-    thread_call_enter_delayed(timer->call, deadline);
++    clock_interval_to_deadline(ms, kMillisecondScale, &timer->deadline);
++    thread_call_enter_delayed(timer->call, timer->deadline);
+     IOSimpleLockUnlock(timer->lock);
+     return MLAN_STATUS_SUCCESS;
+ }
+ 
++// The controller has closed TX, disabled interrupts and excluded external IO.
++// A worker already inside MLAN can enqueue another job behind its first wait.
++void drainCore(Context* host)
++{
++    beginShutdown(host);
++    IOLockLock(host->timerLock);
++    while (host->timerCallbacks)
++        IOLockSleep(host->timerLock, &host->timerCallbacks, THREAD_UNINT);
++    IOLockUnlock(host->timerLock);
++    waitWorkers(host);
++    // No new MLAN entries: timer callbacks and pre-close workers have left.
++    for (auto* timer = host->timers; timer; timer = timer->next) {
++        stopTimerCallback(host, timer);
++        thread_call_cancel_wait(timer->call);
++    }
++    waitWorkers(host);
++}
++
++void finishDrain(Context* host)
++{
++    // The adapter owns command timers; RX reorder timers can outlive its
++    // private state. Never call their MLAN payloads after unregister.
++    while (host->timers) freeTimerCallback(host, host->timers);
++    waitWorkers(host);
++    IOLockFree(host->timerLock);
++}
++
+ mlan_status readRegCallback(t_void* value, t_u32 reg, t_u32* out)
+ {
+     auto* host = static_cast<Context*>(value);
+@@ -1324,7 +1403,9 @@ Context* registerCore(MarvellW8897Controller* controller)
+     host->infoLock = IOLockAlloc();
+     host->scanLock = IOLockAlloc();
+     host->connectLock = IOLockAlloc();
+-    if (!host->mappingLock || !host->infoLock || !host->scanLock || !host->connectLock) {
++    host->timerLock = IOLockAlloc();
++    if (!host->mappingLock || !host->infoLock || !host->scanLock || !host->connectLock || !host->timerLock) {
++        if (host->timerLock) IOLockFree(host->timerLock);
+         if (host->connectLock) IOLockFree(host->connectLock);
+         if (host->scanLock) IOLockFree(host->scanLock);
+         if (host->infoLock) IOLockFree(host->infoLock);
+@@ -1332,14 +1413,14 @@ Context* registerCore(MarvellW8897Controller* controller)
+         IOFree(host, sizeof(*host));
+         return nullptr;
+     }
+-    host->mainCall = thread_call_allocate(mainCallFired, host);
+-    host->rxCall = thread_call_allocate(rxCallFired, host);
+-    host->txCall = thread_call_allocate(txCallFired, host);
+-    host->commandCall = thread_call_allocate(commandCallFired, host);
+-    host->networkCall = thread_call_allocate(networkCallFired, host);
+-    host->scanReadCall = thread_call_allocate(scanReadCallFired, host);
+-    host->connectCall = thread_call_allocate(connectCallFired, host);
+-    host->connectTimeoutCall = thread_call_allocate(connectTimeoutFired, host);
++    host->mainCall = workerCall(mainCallFired, host);
++    host->rxCall = workerCall(rxCallFired, host);
++    host->txCall = workerCall(txCallFired, host);
++    host->commandCall = workerCall(commandCallFired, host);
++    host->networkCall = workerCall(networkCallFired, host);
++    host->scanReadCall = workerCall(scanReadCallFired, host);
++    host->connectCall = workerCall(connectCallFired, host);
++    host->connectTimeoutCall = workerCall(connectTimeoutFired, host);
+     if (!host->mainCall || !host->rxCall || !host->txCall ||
+         !host->commandCall || !host->networkCall || !host->scanReadCall ||
+         !host->connectCall || !host->connectTimeoutCall) {
+@@ -1352,6 +1433,7 @@ Context* registerCore(MarvellW8897Controller* controller)
+         if (host->scanReadCall) thread_call_free(host->scanReadCall);
+         if (host->connectCall) thread_call_free(host->connectCall);
+         if (host->connectTimeoutCall) thread_call_free(host->connectTimeoutCall);
++        IOLockFree(host->timerLock);
+         IOLockFree(host->connectLock);
+         IOLockFree(host->scanLock);
+         IOLockFree(host->infoLock);
+@@ -1441,15 +1523,8 @@ Context* registerCore(MarvellW8897Controller* controller)
+ 
+     if (mlan_register(&device, &host->adapter) != MLAN_STATUS_SUCCESS || !host->adapter) {
+         IOLog("MarvellW8897: MLAN core registration failed\n");
+-        beginShutdown(host);
+-        thread_call_cancel_wait(host->mainCall);
+-        thread_call_cancel_wait(host->rxCall);
+-        thread_call_cancel_wait(host->txCall);
+-        thread_call_cancel_wait(host->commandCall);
+-        thread_call_cancel_wait(host->networkCall);
+-        thread_call_cancel_wait(host->scanReadCall);
+-        thread_call_cancel_wait(host->connectCall);
+-        thread_call_cancel_wait(host->connectTimeoutCall);
++        drainCore(host);
++        finishDrain(host);
+         thread_call_free(host->mainCall);
+         thread_call_free(host->rxCall);
+         thread_call_free(host->txCall);
+@@ -1478,16 +1553,9 @@ Context* registerCore(MarvellW8897Controller* controller)
+ void unregisterCore(Context* host)
+ {
+     if (!host) return;
+-    beginShutdown(host);
+-    thread_call_cancel_wait(host->mainCall);
+-    thread_call_cancel_wait(host->rxCall);
+-    thread_call_cancel_wait(host->txCall);
+-    thread_call_cancel_wait(host->commandCall);
+-    thread_call_cancel_wait(host->networkCall);
+-    thread_call_cancel_wait(host->scanReadCall);
+-    thread_call_cancel_wait(host->connectCall);
+-    thread_call_cancel_wait(host->connectTimeoutCall);
++    drainCore(host);
+     if (host->adapter) mlan_unregister(host->adapter);
++    finishDrain(host);
+     thread_call_free(host->mainCall);
+     thread_call_free(host->rxCall);
+     thread_call_free(host->txCall);
