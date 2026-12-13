@@ -10,6 +10,7 @@ static inline int orchard_neighbor(const mlan_adapter *a, const orchard_peer_bin
 {
     static const t_u8 zero[6] = {0};
     return a && link && orchard_port(a, a->priv[1], 1) &&
+           orchard_same_association(a, link->association) &&
            orchard_data_current(a, a->priv[1], link->epoch) &&
            (link->channel == 6 || link->channel == 44 || link->channel == 149) &&
            !__builtin_memcmp(link->local, a->priv[1]->curr_addr, 6) &&
@@ -32,6 +33,7 @@ static inline int orchard_peer_descriptor(const mlan_adapter *a, const mlan_buff
 {
     if (!a || !p || !p->pbuf || p->buf_type || p->bss_index != 1 ||
         !orchard_data_current(a, a->priv[1], p->orchard_rx) ||
+        !orchard_same_association(a, p->orchard_association) ||
         a->priv[1]->bss_index != 1 || !a->priv[1]->rx_pkt_info ||
         a->enable_net_mon || p->pparent || p->flags ||
         p->data_len < Rx_PD_SIZEOF(a) || a->rx_buf_size < PCIE_INTF_HEADER_LEN ||
@@ -92,6 +94,7 @@ static inline int orchard_peer_receive(const mlan_adapter *a, const mlan_buffer 
     if (!p || !out || p->bss_index != 1 || !p->pbuf || p->buf_type || p->pparent ||
         p->flags || p->data_offset > capacity || p->data_len > capacity - p->data_offset ||
         !orchard_neighbor(a, link) || !orchard_current(a, a->priv[1], p->orchard_rx) ||
+        p->orchard_association != link->association ||
         !a->priv[1]->rx_pkt_info || p->u.rx_info.channel != link->channel)
         return 0;
     const t_u8 *frame = p->pbuf + p->data_offset;
@@ -115,6 +118,7 @@ static inline int orchard_home_current(const mlan_adapter *a, const orchard_peer
 {
     static const t_u8 zero[6] = {0};
     if (!slot || !orchard_neighbor(a, link) || slot->channel != link->channel ||
+        slot->association != link->association ||
         slot->end_ns <= slot->start_ns || slot->end_ns - slot->start_ns > 16384000 ||
         !slot->worst_ns || (slot->bssid[0] & 1) || !__builtin_memcmp(slot->bssid, zero, 6) ||
         !__builtin_memcmp(slot->bssid, link->local, 6) || !__builtin_memcmp(slot->bssid, link->remote, 6) ||

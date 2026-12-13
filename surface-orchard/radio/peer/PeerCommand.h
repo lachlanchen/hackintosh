@@ -9,10 +9,10 @@ static inline t_u16 orchard_read16(const t_u8 *p)
     return (t_u16)(p[0] | (p[1] << 8));
 }
 
-static inline const t_u8 *orchard_command_pair(const mlan_private *priv,
-                                               const HostCmd_DS_COMMAND *reply,
-                                               const mlan_ioctl_req *request,
-                                               t_u16 command, unsigned size)
+static inline const t_u8 *orchard_command_envelope(const mlan_private *priv,
+                                                   const HostCmd_DS_COMMAND *reply,
+                                                   const mlan_ioctl_req *request,
+                                                   t_u16 command, unsigned size)
 {
     const mlan_adapter *adapter = priv ? priv->adapter : MNULL;
     const cmd_ctrl_node *node = adapter ? adapter->curr_cmd : MNULL;
@@ -45,8 +45,20 @@ static inline const t_u8 *orchard_command_pair(const mlan_private *priv,
         orchard_read16(sent + 6) != HostCmd_RESULT_OK ||
         HostCmd_GET_BSS_TYPE(tag) != priv->bss_type || HostCmd_GET_BSS_NO(tag) != priv->bss_num ||
         reply->command != command || reply->size != size ||
-        reply->seq_num != tag || reply->result != HostCmd_RESULT_OK ||
-        orchard_read16((const t_u8 *)reply + S_DS_GEN) != orchard_read16(sent + S_DS_GEN))
+        reply->seq_num != tag || reply->result != HostCmd_RESULT_OK)
         return MNULL;
     return sent + S_DS_GEN;
+}
+
+/* SET/GET action echoes exist in the address and dwell bodies, not in
+ * GET_TSF, whose very first byte is part of the clock reading. */
+static inline const t_u8 *orchard_command_pair(const mlan_private *priv,
+                                               const HostCmd_DS_COMMAND *reply,
+                                               const mlan_ioctl_req *request,
+                                               t_u16 command, unsigned size)
+{
+    const t_u8 *sent = orchard_command_envelope(priv, reply, request, command, size);
+    if (!sent || orchard_read16((const t_u8 *)reply + S_DS_GEN) != orchard_read16(sent))
+        return MNULL;
+    return sent;
 }

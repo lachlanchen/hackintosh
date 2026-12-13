@@ -87,6 +87,7 @@ static RxPD *prepare(unsigned channel, unsigned bytes)
     packet = (mlan_buffer){.pbuf = storage, .data_offset = MLAN_RX_HEADER_LEN + pad + PCIE_INTF_HEADER_LEN,
                            .data_len = sizeof(RxPD) + 70 + bytes, .bss_index = 1};
     orchard_stamp(&adapter, packet.orchard_rx);
+    packet.orchard_association=orchard_association(&adapter);
     __builtin_memset(storage, 0, sizeof(storage));
     RxPD *pd = (RxPD *)(storage + packet.data_offset);
     pd->bss_type = MLAN_BSS_TYPE_WIFIDIRECT;
@@ -222,6 +223,22 @@ static void exercise(void)
     prepare(6, 0);
     deliver(1);
     prepare(6, 0);
+    orchard_association_changed(&station);
+    deliver(0); /* packet completed on the old association */
+    prepare(6, 0);
+    deliver(0); /* current packet, old synchronized peer */
+    link.association=orchard_association(&adapter);
+    prepare(6, 0);
+    orchard_association_changed(&peer); /* a peer event is not an AP change */
+    deliver(1);
+    adapter.orchard_association=~(t_u64)0-1;
+    orchard_association_changed(&station);
+    orchard_association_changed(&station);
+    link.association=orchard_association(&adapter);
+    assert(link.association==~(t_u64)0);
+    prepare(6, 0);
+    deliver(0); /* saturation disables peers, but not ordinary station RX */
+    prepare(6, 0);
     packet.bss_index = 0;
     expect_station = 1;
     deliver(1); /* station callback, never a peer */
@@ -251,6 +268,8 @@ int main(void)
     station.curr_addr[0] = 2;
     __builtin_memcpy(peer.curr_addr, link.local, 6);
     assert(orchard_publish(&station) && orchard_publish(&peer));
+    orchard_association_changed(&station);
+    link.association=orchard_association(&adapter);
     orchard_stamp(&adapter, link.epoch);
     prepare(6, 1);
     deliver(1);

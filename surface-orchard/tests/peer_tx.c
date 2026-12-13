@@ -9,6 +9,7 @@
 #include "mlan_main.h"
 #include "mlan_wmm.h"
 #include "PeerTransmit.h"
+#include "PeerTimebase.h"
 
 static mlan_adapter a;
 static mlan_private ports[2], replacement;
@@ -19,7 +20,7 @@ static unsigned handed, completed[2], succeeded[2];
 static t_u16 serial;
 static t_u8 expected[1514];
 static unsigned wireChecks, groupChecks;
-static const orchard_home_slot home={.start_ns=1000,.end_ns=12000,.worst_ns=500,
+static orchard_home_slot home={.start_ns=1000,.end_ns=12000,.worst_ns=500,
                                      .bssid={2,0,0,0,0,9},.channel=44};
 static t_u64 now=2000;
 static mlan_status boot_time(t_void *host, t_u64 *time)
@@ -131,6 +132,7 @@ static pmlan_buffer prepare(unsigned port, unsigned length)
         t_u8 eth[1498]={0};
         orchard_peer_binding link={.remote={2,3,4,5,6,7},.channel=44};
         orchard_stamp(&a,link.epoch);
+        link.association=home.association=orchard_association(&a);
         __builtin_memcpy(link.local,ports[port].curr_addr,6);
         __builtin_memcpy(eth,link.remote,6);
         __builtin_memcpy(eth+6,link.local,6);
@@ -273,6 +275,8 @@ static void before_queue(unsigned i)
         DENY(frames[i].peer.remote[0],1);
         DENY(frames[i].peer.channel,0);
         DENY(frames[i].peer.channel,149);
+        DENY(frames[i].home.association,0);
+        DENY(frames[i].peer.association,0);
         DENY(ports[0].port_open,0);
         DENY(ports[0].media_connected,0);
         DENY(ports[0].tx_pause,1);
@@ -517,7 +521,7 @@ static void exercise_ring(void)
 
 static void home_changes(void)
 {
-    for (unsigned reason=0;reason<4;++reason) {
+    for (unsigned reason=0;reason<5;++reason) {
         assert(mlan_send_packet(&a,prepare(0,80))==MLAN_STATUS_PENDING);
         assert(mlan_send_packet(&a,prepare(1,80))==MLAN_STATUS_PENDING);
         unsigned before=handed, count=completed[1], passed=succeeded[1];
@@ -526,6 +530,7 @@ static void home_changes(void)
         case 1: ports[0].curr_bss_params.bss_descriptor.channel=149; break;
         case 2: ports[0].curr_bss_params.bss_descriptor.mac_address[5]++; break;
         case 3: a.scan_processing=1; break;
+        case 4: orchard_association_changed(&ports[0]); break;
         }
         assert(dispatch(1)==MLAN_STATUS_FAILURE && completed[1]==count+1);
         assert(handed==before && succeeded[1]==passed);
@@ -536,6 +541,36 @@ static void home_changes(void)
         assert(dispatch(0)==MLAN_STATUS_PENDING);
         finish(0,MLAN_STATUS_SUCCESS);
     }
+}
+
+static void timed_queue(void)
+{
+    const orchard_home_slot saved=home;
+    orchard_clock_sample one={.epoch=orchard_epoch(&a,0),.association=orchard_association(&a),
+                              .before_ns=999900,.after_ns=1000100,.tsf_us=1000,
+                              .channel=home.channel,.token=1};
+    __builtin_memcpy(one.bssid,home.bssid,6);
+    orchard_clock_sample two=one;
+    two.before_ns+=1000000;
+    two.after_ns+=1000000;
+    two.tsf_us+=1000;
+    two.token++;
+    now=two.after_ns;
+    assert(orchard_clock_slot(&ports[0],&one,&two,3000,19384,100,100000,&home));
+    now=home.start_ns;
+    assert(mlan_send_packet(&a,prepare(0,80))==MLAN_STATUS_PENDING);
+    assert(mlan_send_packet(&a,prepare(1,80))==MLAN_STATUS_PENDING);
+    now=home.end_ns-home.worst_ns;
+    assert(dispatch(1)==MLAN_STATUS_PENDING);
+    finish(1,MLAN_STATUS_SUCCESS);
+    assert(mlan_send_packet(&a,prepare(1,80))==MLAN_STATUS_PENDING);
+    ++now;
+    const unsigned sent=handed, count=completed[1];
+    assert(dispatch(1)==MLAN_STATUS_FAILURE && completed[1]==count+1 && handed==sent);
+    assert(dispatch(0)==MLAN_STATUS_PENDING);
+    finish(0,MLAN_STATUS_SUCCESS);
+    home=saved;
+    now=2000;
 }
 
 int main(void)
@@ -569,6 +604,7 @@ int main(void)
         util_init_list_head(ports,&p->bypass_txq,MFALSE,NULL);
         assert(orchard_publish(p));
     }
+    orchard_association_changed(&ports[0]);
     for (unsigned n=14;n<=1514;++n) pair(n);
     assert(handed==3002 && completed[0]==1501 && completed[1]==1501);
     assert(succeeded[0]==1501 && succeeded[1]==1501);
@@ -583,7 +619,9 @@ int main(void)
     station_priority();
     puts("Passed: six station priority-queue outcomes with an independent peer packet.");
     home_changes();
-    puts("Passed: expired home slot, channel change, roam and scan drop queued peer data only.");
+    puts("Passed: expired slot, channel change, roam, scan and same-AP reconnect drop queued peer data only.");
+    timed_queue();
+    puts("Passed: projected TSF window, last eligible dispatch and one ns late with station continuity.");
     exercise_ring();
     puts("Passed: 4096 simulated PCIe transfers, 128 wraps, partial and coalesced completions.");
     assert(wireChecks>=3549 && groupChecks>=1700);

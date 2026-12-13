@@ -1,0 +1,34 @@
+--- a/nxp-mwifiex/mlan/mlan_join.c
++++ b/nxp-mwifiex/mlan/mlan_join.c
+@@ -38 +38,2 @@
+-#include "mlan_main.h"
++#include "mlan_main.h"
++#include "PeerLifetime.h"
+@@ -2053 +2054,2 @@
+-	pmpriv->media_connected = MTRUE;
++	orchard_association_changed(pmpriv);
++	pmpriv->media_connected = MTRUE;
+--- a/nxp-mwifiex/mlan/mlan_sta_event.c
++++ b/nxp-mwifiex/mlan/mlan_sta_event.c
+@@ -34 +34,2 @@
+-#include "mlan_main.h"
++#include "mlan_main.h"
++#include "PeerLifetime.h"
+@@ -448 +449,2 @@
+-		priv->media_connected = MFALSE;
++		orchard_association_changed(priv);
++		priv->media_connected = MFALSE;
+@@ -1049 +1051,2 @@
+-			pmpriv->curr_bss_params.bss_descriptor.channel =
++			orchard_association_changed(pmpriv);
++			pmpriv->curr_bss_params.bss_descriptor.channel =
+--- a/nxp-mwifiex/mlan/mlan_sta_cmdresp.c
++++ b/nxp-mwifiex/mlan/mlan_sta_cmdresp.c
+@@ -35 +35,2 @@
+-#include "mlan_main.h"
++#include "mlan_main.h"
++#include "PeerLifetime.h"
+@@ -1611 +1612,2 @@
+-		pmpriv->curr_bss_params.bss_descriptor.channel = new_channel;
++		orchard_association_changed(pmpriv);
++		pmpriv->curr_bss_params.bss_descriptor.channel = new_channel;

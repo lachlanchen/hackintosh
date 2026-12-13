@@ -1,0 +1,22 @@
+--- a/nxp-mwifiex/mlan/mlan_cmdevt.c
++++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
+@@ -39 +39,2 @@
+-#include "PeerDwell.h"
++#include "PeerDwell.h"
++#include "PeerTimebase.h"
+@@ -9726 +9727,4 @@
+-	cmd->command = wlan_cpu_to_le16(HostCmd_CMD_GET_TSF);
++	if (!cmd || cmd_action != HostCmd_ACT_GEN_GET || !orchard_clock_connected(pmpriv))
++		return MLAN_STATUS_FAILURE;
++	cmd->params.tsf.tsf = 0;
++	cmd->command = wlan_cpu_to_le16(HostCmd_CMD_GET_TSF);
+@@ -9746 +9750,3 @@
+-	HostCmd_DS_TSF *tsf_pointer = (HostCmd_DS_TSF *)&resp->params.tsf;
++	if (!orchard_clock_reply(pmpriv, resp, pioctl_buf))
++		return MLAN_STATUS_FAILURE;
++	HostCmd_DS_TSF *tsf_pointer = (HostCmd_DS_TSF *)&resp->params.tsf;
+@@ -9751 +9757,3 @@
+-		misc_cfg->param.misc_tsf = wlan_le64_to_cpu(tsf_pointer->tsf);
++		misc_cfg->param.misc_tsf = wlan_le64_to_cpu(tsf_pointer->tsf);
++		pioctl_buf->data_read_written = __builtin_offsetof(mlan_ds_misc_cfg, param.misc_tsf) +
++					       sizeof(misc_cfg->param.misc_tsf);

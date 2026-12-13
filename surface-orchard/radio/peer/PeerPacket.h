@@ -3,14 +3,14 @@
 #define ORCHARD_PEER_PACKET_H
 
 typedef struct {
-    t_u64 epoch[2];
+    t_u64 epoch[2], association;
     t_u8 local[6], remote[6], channel;
 } orchard_peer_binding;
 
 /* A synchronized owner must supply this budget. It is not inferred from
  * beacon timing or from a successful remain-on-channel command. */
 typedef struct {
-    t_u64 start_ns, end_ns, worst_ns;
+    t_u64 start_ns, end_ns, worst_ns, association;
     t_u8 bssid[6], channel;
 } orchard_home_slot;
 

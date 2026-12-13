@@ -3,19 +3,19 @@
 @@ -1540 +1540,2 @@
 -	t_u32 total_pcie_buf_len;
 +	t_u32 total_pcie_buf_len;
-+	t_u64 orchard_rx[2];
++	t_u64 orchard_rx[2], orchard_association;
 --- a/nxp-mwifiex/mlan/mlan_main.h
 +++ b/nxp-mwifiex/mlan/mlan_main.h
 @@ -1599,2 +1599,3 @@
 -	pmlan_private priv;
 -	/** Command number */
 +	pmlan_private priv;
-+	t_u64 orchard_cmd[2];
++	t_u64 orchard_cmd[2], orchard_association;
 +	/** Command number */
 @@ -2553 +2554,2 @@
 -	pmlan_private priv[MLAN_MAX_BSS_NUM];
 +	pmlan_private priv[MLAN_MAX_BSS_NUM];
-+	t_u64 orchard_epoch[2];
++	t_u64 orchard_epoch[2], orchard_association;
 --- a/nxp-mwifiex/mlan/mlan_init.c
 +++ b/nxp-mwifiex/mlan/mlan_init.c
 @@ -37 +37,2 @@
@@ -39,21 +39,23 @@
 +	wlan_clean_txrx(pmpriv);
 --- a/nxp-mwifiex/mlan/mlan_cmdevt.c
 +++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
-@@ -1057 +1057,2 @@
+@@ -1057 +1057,3 @@
 -	pcmd_node->priv = pmpriv;
 +	pcmd_node->priv = pmpriv;
 +	orchard_stamp(pmadapter, pcmd_node->orchard_cmd);
++	pcmd_node->orchard_association = orchard_association(pmadapter);
 --- a/nxp-mwifiex/mlan/mlan_pcie.c
 +++ b/nxp-mwifiex/mlan/mlan_pcie.c
 @@ -36 +36,2 @@
 -#include "mlan_main.h"
 +#include "mlan_main.h"
 +#include "PeerLifetime.h"
-@@ -3363,2 +3364,3 @@
+@@ -3363,2 +3364,4 @@
 -			pmbuf->data_offset += PCIE_INTF_HEADER_LEN;
 -			// rx_trace 5
 +			pmbuf->data_offset += PCIE_INTF_HEADER_LEN;
 +			orchard_stamp(pmadapter, pmbuf->orchard_rx);
++			pmbuf->orchard_association = orchard_association(pmadapter);
 +			// rx_trace 5
 --- a/nxp-mwifiex/mlan/mlan_txrx.c
 +++ b/nxp-mwifiex/mlan/mlan_txrx.c

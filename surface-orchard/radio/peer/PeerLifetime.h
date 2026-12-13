@@ -34,6 +34,29 @@ static inline int orchard_current(const mlan_adapter *a, const mlan_private *p,
            (stamp[1] & 1) && stamp[1] == orchard_epoch(a, 1));
 }
 
+/* A reassociation can keep the same port, MAC, channel and AP address.
+ * Advance a separate stamp so pending radio cleanup still owns its port.
+ * MLAN serializes association and channel events. Saturate, never wrap. */
+static inline t_u64 orchard_association(const mlan_adapter *a)
+{
+    return __atomic_load_n(&a->orchard_association, __ATOMIC_ACQUIRE);
+}
+
+static inline int orchard_same_association(const mlan_adapter *a, t_u64 stamp)
+{
+    return stamp && stamp != ~(t_u64)0 && stamp == orchard_association(a);
+}
+
+static inline void orchard_association_changed(const mlan_private *sta)
+{
+    mlan_adapter *a = sta ? sta->adapter : MNULL;
+    if (!orchard_port(a, sta, 0))
+        return;
+    t_u64 before = orchard_association(a);
+    if (before != ~(t_u64)0)
+        __atomic_store_n(&a->orchard_association, before + 1, __ATOMIC_RELEASE);
+}
+
 /* Permit address discovery during initialization. Do not pass peer traffic
  * while firmware still reports the station's address for both ports. */
 static inline int orchard_data_current(const mlan_adapter *a, const mlan_private *p,

@@ -21,6 +21,9 @@ INPUTS = {
     WIFI / "MarvellW8897MlanHost.cpp": "d37928ef55511b078ac475099b110af12379e86a0cc908ee8e8e331be60fa9b0",
 }
 PROTOCOL_INPUTS = {
+    "mlan_sta_event.c": "355c93ee0dfa0fcce75ec9b862f649736d68dbb4ea064f7cb4d619ae927a41b0",
+    "mlan_join.c": "26ce99a3b263d823c095d40d3e53647d92dcfec85bccd6cd638f1ee83666859d",
+    "mlan_hostcmd_ids.h": "15eb63d72eefe6ef297140504f44b36c4b5da9eee98270567a2cf77e2847bf65",
     "mlan_sta_rx.c": "1f6ac2c183cf1ce57a22e17d0cf783559be795b2c5979a94982c1b10222d9536",
     "mlan_init.c": "f74b0041dbec2acd01bcbfa04b0437d4cdf035a56b04ed19b004414273b47efa",
     "mlan_pcie.h": "c1493405c5c0283b9644de89314918f58bb9d8f110e966ada99b54d7b4961be8",
@@ -91,7 +94,7 @@ def check(source, reference, tmp):
         copy_checked(reference / HEADERS / name, tmp / name, digest)
     shutil.copyfile(tmp/MLAN/"mlan_sta_rx.c", tmp/MLAN/"mlan_legacy_rx.c")
     for patch in ("peer-rx.patch", "peer-tx.patch", "peer-lifetime.patch", "peer-dwell.patch",
-                  "peer-ipv6.patch"):
+                  "peer-ipv6.patch", "peer-clock.patch", "peer-association.patch"):
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                        cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
 
@@ -164,10 +167,11 @@ def check(source, reference, tmp):
         clang([*core, *direct, *flags, "-I", tmp / MLAN, *sanitize, tmp/MLAN/f"mlan_{unit}.c",
                ROOT/"tests/peer_ipv6.c", "-o", test])
         subprocess.run([test], cwd=tmp, timeout=15, check=True)
-    for direction, units, tree in (("dwell", ["cmdevt"], source), ("dwell", ["cmdevt"], tmp),
+    for direction, units, tree in (("clock", ["cmdevt"], source), ("clock", ["cmdevt"], tmp),
+                                   ("dwell", ["cmdevt"], source), ("dwell", ["cmdevt"], tmp),
                                    ("lifetime", ["init"], tmp), ("tx", ["shim", "txrx", "sta_tx"], tmp),
                                    ("rx", ["txrx", "cmdevt"], tmp)):
-        stock = ["-DORCHARD_STOCK_DWELL"] if tree == source else []
+        stock = ["-DORCHARD_STOCK_"+direction.upper()] if tree == source else []
         test = tmp / (f"peer-{direction}-stock" if stock else f"peer-{direction}")
         objects = [visit] if direction == "dwell" and not stock else []
         clang([*core, *direct, *stock, "-I", tree / MLAN, *sanitize, *objects,

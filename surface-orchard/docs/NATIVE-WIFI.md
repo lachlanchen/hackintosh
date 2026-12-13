@@ -511,7 +511,7 @@ peer data path remain unqualified.
 
 On this Intel Mac start with the native build's printed source directory
 as `NATIVE_SOURCE`. Use the binding-5 host; the checker rejects older
-sources. It pins the eleven patched inputs and eight additional command,
+sources. It pins the fourteen patched inputs and eight additional command,
 PCIe and layout dependencies. It patches only copies
 in a temporary folder and does not sign or produce a kext.
 
@@ -679,10 +679,10 @@ monitor and aggregate traffic. The caller must copy the borrowed IPv6
 bytes before returning the receive buffer. No discovery, channel change,
 user traffic, AWDL interface or AirDrop transfer is enabled by the checker.
 
-The ASan/UBSan run covered 76,063 buffer completions including 1,850
+The ASan/UBSan run covered 76,067 buffer completions including 1,853
 rejections, all 65,536 sequences and 8,670 unicast/multicast length cases
 across channels 6, 44 and 149. On TX the fixture built its own expected
-wire image separately. All 3,556 handoffs, including 1,778 multicast,
+wire image separately. All 3,557 handoffs, including 1,779 multicast,
 matched byte-for-byte after descriptor construction or at the simulated
 PCIe mapping. Neither direction proves that the 8897 firmware accepts
 these frames or preserves their headers over the air.
@@ -698,10 +698,40 @@ The fixture rejects expiration, a different AP, a channel change and
 a scan while preserving the station packet. A slot is at most 16,384 us.
 
 These are **synthetic** slots. A cached BSS does not establish physical
-channel presence, peer clock synchronization or firmware support. The
-owner must still invalidate the epoch on reconnect, even to the same AP.
-No peer code was added to the station kext. There is no live peer interface
-or confirmed Apple transfer.
+channel presence, peer clock synchronization or firmware support.
+
+### Station clock correlation
+
+The [association patch](../trials/peer-association.patch) stamps a successful
+station join, disconnect and channel-change events independently of interface
+creation. A reconnect to the same AP on the same channel invalidates the old
+clock sample, neighbor, queue entry and received buffer. This does not
+retire the port used for cleanup. Exhaustion blocks further peer use. An
+owner still needs to serialize events, discard samples across sleep and
+drain any pending firmware work.
+
+With a synthetic reply the original [GET_TSF handler](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cmdevt.c#L9703-L9746)
+copied the timestamp but reported zero bytes. The [test patch](../trials/peer-clock.patch)
+zeros the request body, checks both PCIe envelopes, the station lifetime,
+association, request, command and exact completed length. Unlike a dwell
+reply, the first two payload bytes are **not** an echoed action. The
+[fixture](../tests/peer_clock.c) accepted all 65,536 low words of a valid
+timestamp and rejected 131,102 damaged replies or repeats.
+
+[Timebase conversion](../radio/peer/PeerTimebase.h) takes two non-overlapping
+request brackets on the host continuous clock. It checks for clock jumps,
+accounts for microsecond quantization and rounds the opening later and
+the deadline earlier. The synthetic limits (1 ms request, 65,536 us horizon,
+1 to 1,000 ppm tick-duration uncertainty) are test inputs, not measured
+8897 behavior. No sample establishes an AWDL schedule: the caller must
+separately know the peer's window in station time and bound transmission
+latency. The test compares 65,536 projections to an integer reference.
+In the [transmit queue](../tests/peer_tx.c), a packet was admitted at the
+last eligible instant, a second one was rejected one nanosecond later,
+and a queued station packet still completed.
+
+None of the peer patches are in `station.cfg`. No firmware clock query
+was sent, no peer interface created and no Apple transfer verified.
 
 ### Same-LAN alternative
 
