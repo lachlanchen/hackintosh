@@ -286,6 +286,15 @@ The hardware transport and message sink are substitutes, not the Apple
 queue or airportd. The clean build kept the binding-7 digest above. A
 live menu and connection test is still required.
 
+The same fixture passes eight generated mixed tables through MLAN with
+inline or extended signal, immediate or delayed GET and a single channel
+or both bands. Of 48 rows, 24 are infrastructure records with a visible
+name and interval. The rest contain a suppressed name, are IBSS, or lack
+a valid interval. Twenty pass the current channel filter. All twenty
+messages, including eight WPA2 records with more than 255 IE bytes, match
+the expected payload through the last byte. No over-the-air capture or
+Apple cache is involved.
+
 #### Station message checks
 
 The [layout verifier](../tools/native_layout.py) follows the event name

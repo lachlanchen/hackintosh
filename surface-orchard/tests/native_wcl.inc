@@ -42,7 +42,7 @@ struct OrchardInfra : OSObject {
     MarvellW8897Controller controller;
     IOTimerEventSource source;
     unsigned expected=0,seen=0,done=0,connected=0;
-    uint8_t payload[7][160]{};
+    uint8_t payload[7][2112]{};
     unsigned sizes[7]{};
 
     OrchardInfra() {
@@ -59,6 +59,7 @@ struct OrchardInfra : OSObject {
         auto p=payload[expected];
         bzero(p,sizeof(payload[0]));
         p[0]=uint8_t(n-12);
+        p[1]=uint8_t((n-12)>>8);
         p[4]=uint8_t(ch);
         p[5]=ch>14 ? 0xd0 : 0x10;
         memcpy(p+6,body+14,body[13]);

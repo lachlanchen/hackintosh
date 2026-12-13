@@ -216,6 +216,63 @@ static void batches(unsigned formats) {
     checkHost(posted==13);
 }
 
+// Keep the valid infrastructure beacons on both sides of unusable rows.
+// The two-byte IE length matters for modern APs with longer descriptors.
+static void mixedTable(bool extended,bool immediate,bool filterByChannel) {
+    reset();
+    syncRead=immediate;
+    ScanWire::OrchardInfra sta;
+    sta.plan.channels[6]=sta.plan.channels[36]=1;
+    uint8_t raw[0x1550]{};
+    raw[0x40]=1;
+    if (filterByChannel) {
+        raw[0x54]=1;
+        raw[0x5c]=36;
+        raw[0x60]=0x10;
+    }
+    ScanWire::now=1000;
+    checkHost(sta.handle(ScanWire::OrchardInfra::Request::scan,raw)==kIOReturnSuccess);
+    for (unsigned i=0;i<6;++i) {
+        const uint8_t ch=i<3?6:36;
+        uint8_t id[]={2,1,2,3,4,uint8_t(i+1)};
+        uint8_t body[400]={0,0,0,0,0,0,0,0,100,0,1,0,0};
+        const unsigned len=i==0?0:4; // suppressed name
+        body[13]=uint8_t(len);
+        unsigned n=14;
+        if (len) {
+            memcpy(body+n,"lab",3);
+            body[n+3]=uint8_t('A'+i);
+            n+=len;
+        }
+        body[n++]=3; body[n++]=1; body[n++]=ch;
+        if (i==2) body[10]=2;  // IBSS
+        if (i==4) body[8]=0;   // invalid beacon interval
+        if (i==5) {
+            body[10]=0x11;
+            memcpy(body+n,rsn,sizeof(rsn));
+            n+=sizeof(rsn);
+            body[n++]=221;
+            body[n++]=240;
+            body[n]=2;
+            n+=240;
+            checkHost(n-12>255);
+        }
+        scanStore(i,ch,-42-int(i),extended,id,body,n);
+        if ((i==1 && !filterByChannel) || i==3 || i==5)
+            sta.expect(-42-int(i),ch,id,body,n);
+    }
+    finishScan();
+    sta.source.armed=false;
+    ScanWire::now+=500;
+    sta.tick(&sta,sta.timer);
+    const unsigned matched=filterByChannel?2:3;
+    const uint32_t totals[]={1,1,0,0,6,3,matched,matched,1};
+    checkHost(host.siteCount==3 && sta.seen==matched && sta.done==1);
+    checkHost(!memcmp(sta.controller.counts,totals,sizeof(totals)));
+    checkHost(host.sites[2].security()==orchard::wifi::Security::wpa2);
+    checkHost(sta.window.joinable(ScanWire::now));
+}
+
 static void scan() {
     orchard::wifi::Sweep sweep{};
     sweep.types[6]=1;
@@ -528,6 +585,8 @@ static void power() {
 int main() {
     for (unsigned n=0;n<8;++n) batches(n);
     puts("MLAN scan: decoder to station wire, immediate/deferred GET, 104 byte-checked results and 32 ordered completions.");
+    for (unsigned n=0;n<8;++n) mixedTable(n&1,n&2,n&4);
+    puts("Mixed scan: 48 rows, 24 parsed, 20 delivered, including 8 long WPA2 beacons.");
     for (unsigned n=0;n<8;++n) menuJoin(n&1,n&2,n&4);
     puts("Station wire: 8 simulated open/WPA2 selections after empty final batches through fresh signal and link events.");
     reset();
