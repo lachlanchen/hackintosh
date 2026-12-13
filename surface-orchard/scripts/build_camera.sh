@@ -28,6 +28,20 @@ build_kext() {
     -isystem "$deps" -Icamera/include -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -fno-builtin -fno-common)
   local name=OrchardCamera src=OrchardCamera info=Info
   local extra=()
+  if [[ $what == rear-meter ]]; then
+    # Only when explicitly requested with the pinned kernel dependencies.
+    # Compile unlinked objects. Do not emit an installable trial bundle.
+    for hz in 50 60; do
+      xcrun clang++ "${kflags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
+        -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-parameter \
+        -DORCHARD_FIXED_FRAME -DORCHARD_SCENE_FRAME -DORCHARD_SCENE_WARMUP=3 \
+        -DORCHARD_VIDEO_BURST -DORCHARD_VIDEO_LIVE -DORCHARD_NATIVE_FIELD -DORCHARD_PACKED_FIELD \
+        -DORCHARD_REAR_ID -DORCHARD_REAR_LIVE -DORCHARD_REAR_METER_TEST="$hz" \
+        -Icamera/core -I"$out/rear-meter" -c camera/kext/FrontVideo.cpp -o "$obj/rear-$hz.o"
+      file "$obj/rear-$hz.o"
+    done
+    return
+  fi
   if [[ $what == device-video ]]; then
     xcrun clang++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -Icamera/include \
       tests/camera_infrared_id.cpp -o "$out/test-ir-id"
@@ -143,6 +157,25 @@ compile_stream() {
 }
 
 case $what in
+  rear-meter)
+    # No driver output. Exercise both profiles using a simulated sensor.
+    meter="$out/rear-meter"
+    mkdir -p "$meter"
+    python3 tools/ov8865_profile.py "${ORCHARD_OV8865_SOURCE:?provide pinned OV8865 source}" "$meter"
+    flags=(-arch x86_64 -O1 -Wall -Wextra -Werror -DORCHARD_FIXED_FRAME -DORCHARD_SCENE_WARMUP=3
+           -DORCHARD_VIDEO_BURST -DORCHARD_VIDEO_LIVE -DORCHARD_NATIVE_FIELD -DORCHARD_PACKED_FIELD
+           -DORCHARD_REAR_ID -DORCHARD_REAR_LIVE -Icamera/include -Icamera/core -I"$meter"
+           -fsanitize=address,undefined -fno-sanitize-recover=all)
+    xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_rear_meter.cpp -o "$meter/meter"
+    "$meter/meter"
+    xcrun clang -std=c11 "${flags[@]}" -c tests/camera_live_io.c -o "$meter/io.o"
+    for hz in 50 60; do
+      xcrun clang++ -std=c++17 "${flags[@]}" -DORCHARD_REAR_METER_TEST="$hz" \
+        tests/camera_live.cpp "$meter/io.o" -o "$meter/live-$hz"
+      "$meter/live-$hz"
+    done
+    if [[ -n ${ORCHARD_SENSOR_DEPS:-} ]]; then build_kext; fi
+    ;;
   cmio)
     b="$out/art.lazying.orchard-camera-viewer.front.systemextension/Contents"
     mkdir -p "$b/MacOS"
@@ -257,5 +290,5 @@ case $what in
   kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

@@ -3,6 +3,9 @@
 #include "FrontField.hpp"
 #ifdef ORCHARD_REAR_LIVE
 #include "RearVideoControl.hpp"
+#ifdef ORCHARD_REAR_METER_TEST
+#include "RearExposure.hpp"
+#endif
 #if !defined(ORCHARD_PACKED_FIELD) || !defined(ORCHARD_REAR_ID) || defined(ORCHARD_REAR_BARS)
 #error Rear video is isolated from the one-shot colour-bar trial.
 #endif
@@ -35,6 +38,9 @@ struct LiveDevice {
 #ifdef ORCHARD_REAR_LIVE
     bool rearMode=false;
     CalibrationSensor rear{};
+#ifdef ORCHARD_REAR_METER_TEST
+    orchard::rear::meter::Control<ORCHARD_REAR_METER_TEST> meter{};
+#endif
 
     const char *setupRear() {
         using orchard::rear::Pin;
@@ -50,7 +56,11 @@ struct LiveDevice {
         rear.wait(2);
         if (!rear.lit() || !rear.set(Pin::reset,true)) return "rear reset failed";
         rear.wait(12);
-        return orchard::rear::prepareScene(rear);
+        const char *error=orchard::rear::prepareScene(rear);
+#ifdef ORCHARD_REAR_METER_TEST
+        if (!error && !meter.standby(rear)) return "rear exposure setup refused";
+#endif
+        return error;
     }
     const char *next(OCRearPacket &out,uint64_t seq) {
         if (!rearMode || !ring.running || !sensor || rear.nub!=sensor || sensor->isInactive())
@@ -71,6 +81,9 @@ struct LiveDevice {
             return "invalid rear frame";
         if (!rear.lit()) return "rear indicator lost";
         oc_cio2_requeue(&ring,&frame);
+#ifdef ORCHARD_REAR_METER_TEST
+        if (!meter.observe(rear,out)) return "rear exposure update failed";
+#endif
         return nullptr;
     }
 #endif

@@ -122,6 +122,9 @@ struct CalibrationSensor {
         assert(rearMatches(nub) && (addr==0x0100 || pads.pins[Pads::led]));
         assert(addr!=0x0100 || !v);
         if (addr==0x0103) memset(nub->values,0,sizeof(nub->values));
+#ifdef ORCHARD_REAR_METER_TEST
+        if (addr==0x0103) { nub->values[0x3201]=0x10; nub->values[0x320b]=0x11; }
+#endif
         // Even on a lost acknowledgement the sensor may have accepted the write.
         nub->values[addr]=v;
         return ++nub->step!=nub->failAt;
@@ -241,10 +244,30 @@ static void rearStream(Trial &t) {
         assert(rear.raw[0]==255 && rear.raw[OCRearBytes-1]==255);
         stamp=rear.header.hostNS;
     }
+#ifdef ORCHARD_REAR_METER_TEST
+    assert(t.live.meter.setting().lines==24 && t.live.meter.setting().gain==128);
+    assert(back.values[0x3208]==0xa0 && !back.values[0x320b] && back.values[0x3501]==1);
+#endif
     t.rearEnd();
     assert(!back.values[0x0100]);
     stream(t,orchard::Field::full,2560,1920);
     assert(!strcmp(t.live.next(rear,49),"rear sensor unavailable"));
+#ifdef ORCHARD_REAR_METER_TEST
+    // A lost acknowledgement after any group write must stop the session.
+    for (unsigned n=1;n<=12;++n) {
+        assert(!t.rearStart());
+        for (unsigned i=0;i<3;++i) t.complete(i,true);
+        t.complete(3);
+        assert(!t.live.next(rear,1));
+        const auto before=back.step;
+        back.failAt=before+n;
+        t.complete();
+        assert(!strcmp(t.live.next(rear,2),"rear exposure update failed"));
+        assert(back.step==before+n);
+        t.rearEnd();
+        assert(!back.values[0x0100]);
+    }
+#endif
     for (unsigned i=1;i<=steps;++i) {
         assert(t.rearStart(i) && back.step>=i);
         t.rearEnd();

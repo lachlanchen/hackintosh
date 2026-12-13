@@ -1297,6 +1297,47 @@ kernel builds matched, 376 imports resolved and the earlier calibration
 and daily drivers still built to their prior hashes. None of that verifies
 actual rear scene delivery, the physical light, disconnect or sleep.
 
+### Rear exposure experiment
+
+**Host only.** Build 10's Enhanced option changes rendering. It cannot
+recover clipped sensor values. The existing camera driver still uses 20 ms
+and 2x. There is no exposure switch in Zoom, the viewer or the installer.
+This separate experiment leaves both camera packets and the lens window
+unchanged. No IR, focus, front sensor or timing registers are adjusted.
+
+The [meter](../camera/include/RearMeter.hpp) samples green on 1,200
+BGGR tiles of the 800 x 600 RAW10 image. It subtracts the same 64-level
+pedestal as Enhanced, emphasizes the center, limits bright outliers and
+has a dead band around the target. Two matching trends are required before
+changing exposure. For simulated 50/60 Hz lighting it prefers whole
+half-mains periods at 57,600 lines per second. Below one period at 1x,
+shorter shutters can still show bands. Gain is limited to 1x through 4x.
+
+The [sensor controller](../camera/include/RearExposure.hpp) uses the
+[OV8865 group hold and delayed launch](https://www.pdapply.com/upload/OV8865_COB_DS_1.3.pdf#page=43)
+and [manual gain encoding](https://www.pdapply.com/upload/OV8865_COB_DS_1.3.pdf#page=79).
+It checks standby, group layout, real-gain mode, indicator and camera ID.
+During a stream it groups just the five exposure/gain bytes, then waits
+for three subsequent frames spanning at least 80 ms before readback.
+Any failed transaction or mismatch ends capture, including a lost
+acknowledgement after launch. No retry or arbitrary register interface.
+
+Use the pinned OV8865 source from the next section. The optional
+`ORCHARD_SENSOR_DEPS` from the camera builds adds unlinked kernel objects.
+
+```sh
+ORCHARD_OV8865_SOURCE=build/rear-research/ov8865.c bash scripts/build_camera.sh rear-meter
+```
+
+The [fixture](../tests/camera_rear_meter.cpp) passed ASan/UBSan for 960
+RAW levels, 600,000 exposure inputs per profile, eight brightness stages,
+one-frame flash rejection, rapid callbacks, late readback, 31 bus errors
+and 42 indicator failures. The [live simulator](../tests/camera_live.cpp)
+also exercised both profiles through startup, 48 rear frames, 12 interrupted
+update positions, reset, and a full front switch. Both previous driver
+executables rebuilt byte-identically. The experiment produces no kext.
+Real response time, brightness, flicker and continuity remain unmeasured.
+
 ### Reproducing this trial
 
 Use the [signing procedure](#installed-notarized-viewer-and-scene-trial-2026-12-03)
