@@ -10,6 +10,7 @@ import tempfile
 import zipfile
 
 from gp106_aperture import GPU, NEW, OPT_IN, configuration
+from gp106_imports import verify
 from stage_test_efi import ROOT, validate_pair
 from verify_recovery import digest
 
@@ -24,11 +25,7 @@ PROFILE = ROOT / "private/gp106-aperture"
 DRIVERS = frozenset(s + ".efi" for s in (
     "AudioDxe", "CrScreenshotDxe", "Ext4Dxe", "HfsPlus", "HiiDatabase", "NvmExpressDxe",
     "OpenCanopy", "OpenHfsPlus", "OpenLinuxBoot", "OpenRuntime", "ResetNvramEntry", "ToggleSipEntry"))
-MEMORY_FILES = {
-    "request-memory": "529638779a800d54a035944503162727ab8590c68b3b52eb337fe98fc4dccf91",
-    MEMORY + ".kext/Contents/Info.plist": "4928000ebd87e8ff1d9c4ae4778b6b238c4150523fde0ed51263fd242884a58e",
-    MEMORY + ".kext/Contents/MacOS/" + MEMORY: "c271680c3e7a8075ef607aa4bf658c53b71fa2d584957786a2b97641e6cbfa7a",
-}
+HELPER = "529638779a800d54a035944503162727ab8590c68b3b52eb337fe98fc4dccf91"
 
 
 def release(archive, folder):
@@ -118,13 +115,11 @@ def review(archive, build):
     if digest(VALIDATOR) != "bb2be1660a286e23262c7b0bd3b517b305cdf7133715db60f47516d2c62bca43":
         raise ValueError("Unexpected local validator")
     release(archive, PROFILE)
-    if any((build/key).is_symlink() or digest(build/key) != value for key, value in MEMORY_FILES.items()):
-        raise ValueError("Mapper bundle or manual request helper changed")
-    probe = PROFILE / ("Kexts/" + NEW + ".kext/Contents/MacOS/" + NEW)
-    if (digest(probe) != "74ba685cfd1b3a7a85c3f37b5963d9db1c5609bdec2aa12a9a478e5cd067ac35"
-            or digest(probe.parents[1]/"Info.plist") !=
-            "321bfbcfc02df605498996bd4303218ec06acbe08c38619729f7a131e0b4d526"):
-        raise ValueError("Changed aperture probe")
+    helper = build/"request-memory"
+    if helper.is_symlink() or digest(helper) != HELPER:
+        raise ValueError("Manual request helper changed")
+    verify(build/(MEMORY + ".kext"))
+    verify(PROFILE/"Kexts"/(NEW + ".kext"))
     base = ROOT/"private/efi-2026-11-26/EFI/OC/config.plist"
     original = PROFILE/"config.plist"
     profile = plistlib.loads(original.read_bytes())

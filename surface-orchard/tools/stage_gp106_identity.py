@@ -7,9 +7,9 @@ from pathlib import Path
 import plistlib
 import shutil
 import struct
-import subprocess
 import tempfile
 
+from gp106_imports import verify
 from stage_experiments import profiles
 from stage_test_efi import ROOT, validate_pair
 from usb_gpu_visibility import inventory
@@ -45,7 +45,7 @@ def stage(bundle):
     if (bundle.name != NAME + ".kext" or bundle.parent.parent != ROOT / "build" or
             final.is_symlink() or private.stat().st_dev != ROOT.stat().st_dev):
         raise ValueError("Require local build and private destination")
-    files = inventory(bundle)
+    files = verify(bundle)
     info = "Contents/Info.plist"
     exe = "Contents/MacOS/" + NAME
     if set(files) != {info, exe} or files[info] != digest(ROOT / "gpu/gp106/Info.plist"):
@@ -53,12 +53,6 @@ def stage(bundle):
     header = (bundle / exe).read_bytes()[:32]
     if len(header) != 32 or struct.unpack_from("<4I", header) != (0xfeedfacf, 0x01000007, 3, 11):
         raise ValueError("Expected a thin x86_64 Mach-O kernel extension")
-    # Symbol presence is a preflight, not a link, signature or load test.
-    imports = set(subprocess.check_output(["xcrun", "nm", "-uj", bundle / exe], text=True).splitlines())
-    definitions = set(subprocess.check_output(["xcrun", "nm", "-gjU",
-        "/System/Library/KernelCollections/BootKernelExtensions.kc"], text=True).splitlines())
-    if not imports or imports - definitions:
-        raise ValueError("Unresolved imports in installed boot collection; do not stage")
     expected = {k.removeprefix("gpu-visibility/"): v for k, v in
                 json.loads((source.parent / "readback.json").read_bytes()).items()
                 if k.startswith("gpu-visibility/")}

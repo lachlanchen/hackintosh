@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 
+from gp106_imports import verify
 from stage_gp106_identity import GPU, MARKER, NAME, candidate
 from stage_experiments import profiles
 from stage_test_efi import ROOT, validate_pair
@@ -54,14 +55,9 @@ def stage(bundle):
         raise ValueError("Require local build and new private output")
     info = "Contents/Info.plist"
     binary = "Contents/MacOS/" + NEW
-    files = inventory(bundle)
+    files = verify(bundle)
     if set(files) != {info,binary} or plistlib.loads((bundle/info).read_bytes()) != metadata():
         raise ValueError("Unexpected bundle")
-    def nm(flags, path):
-        return set(subprocess.check_output(["xcrun","nm",flags,path],text=True).splitlines())
-    imports = nm("-uj", bundle/binary)
-    if not imports or imports - nm("-gjU","/System/Library/KernelCollections/BootKernelExtensions.kc"):
-        raise ValueError("BootKC import check failed")
     import json
     expected = {k.split("/",1)[1]:v for k,v in json.loads((passive.parent/"readback.json").read_bytes()).items()
                 if k.startswith("gpu-visibility/")}

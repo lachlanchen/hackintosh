@@ -141,6 +141,10 @@ front-only normal boot. `./orchard gpu` and `./orchard airdrop` check local
 prerequisites, without a GPU launch or a file transfer. They provide
 diagnostics, not installations.
 
+For an offline build, [`./orchard verify-gpu "$KEXT"`](NVIDIA-RESEARCH.md#offline-driver-checks)
+checks the exact GP106 trial binary and its BootKC imports. No USB stick
+or private boot profile is required.
+
 Only on the original test Surface, with its previously provisioned Kingston,
 mounted internal Ubuntu volume, local driver profiles and recovery manifest:
 

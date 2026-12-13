@@ -91,6 +91,8 @@ unchanged. Apple Wi-Fi menu operation and AirDrop remain unverified.
 The [reproducible station candidate](docs/NATIVE-WIFI.md#station-binding-candidate)
 is a separate offline build. `./orchard verify-station "$WIFI"` checks a
 locally built kext without loading it or publishing a boot entry.
+For a locally built GP106 probe, see
+[`./orchard verify-gpu "$KEXT"`](docs/NVIDIA-RESEARCH.md#offline-driver-checks).
 
 From the Surface Orchard directory on Intel macOS, with Python 3.10+:
 

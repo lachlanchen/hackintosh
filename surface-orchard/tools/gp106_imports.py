@@ -1,0 +1,36 @@
+"""Verify the three offline Surface GP106 kexts without a boot profile or hardware I/O."""
+from collections import Counter
+
+from boot_imports import resolve
+from usb_gpu_visibility import inventory
+
+# Plist, Mach-O, then exact BootKC provider counts (iokit, libkern, mach, bsd).
+BUILDS = {
+    "OrchardGP106Identity": (
+        "cdf5377e3d05c5744cf6ea02f05812f92cf67d3b6e297b8c19fb5e2e5cdf0d9f",
+        "9a7ed3a4e5ccfbb89ec59298521cb72fc1d28a70cb497a7e201b523c8f570e7a", (237, 56, 1, 0)),
+    "OrchardGP106Aperture": (
+        "321bfbcfc02df605498996bd4303218ec06acbe08c38619729f7a131e0b4d526",
+        "74ba685cfd1b3a7a85c3f37b5963d9db1c5609bdec2aa12a9a478e5cd067ac35", (238, 56, 1, 0)),
+    "OrchardGP106MemoryTrial": (
+        "4928000ebd87e8ff1d9c4ae4778b6b238c4150523fde0ed51263fd242884a58e",
+        "c271680c3e7a8075ef607aa4bf658c53b71fa2d584957786a2b97641e6cbfa7a", (246, 70, 2, 1)),
+}
+
+
+def verify(bundle):
+    bundle = bundle.absolute()
+    name = bundle.stem
+    if bundle.name != name+".kext" or name not in BUILDS or bundle.resolve(strict=True) != bundle:
+        raise ValueError("Expected a local GP106 trial bundle without symlinks")
+    info, executable, counts = BUILDS[name]
+    files = {"Contents/Info.plist": info, "Contents/MacOS/"+name: executable}
+    if inventory(bundle) != files:
+        raise ValueError("GP106 bundle differs from reviewed build")
+    providers = resolve(bundle)
+    expected = {"com.apple.kpi."+key: n for key, n in zip(("iokit", "libkern", "mach", "bsd"), counts) if n}
+    expected["com.apple.iokit.IOPCIFamily"] = 4
+    if Counter(providers.values()) != expected or inventory(bundle) != files:
+        raise ValueError("GP106 import providers or bundle changed")
+    print(f"{name}: matched plist, executable and {len(providers)} boot imports. No driver load or hardware test.")
+    return files

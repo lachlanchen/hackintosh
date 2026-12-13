@@ -1,14 +1,49 @@
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import boot_imports as boot
+import gp106_imports as gpu
 import stage_battery_core as battery
 
 
 class BootImportTests(unittest.TestCase):
+    def test_gpu_requires_exact_bundle_before_and_after_resolution(self):
+        import orchard_setup
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            name = "OrchardGP106Identity"
+            bundle = root/(name+".kext")
+            bundle.mkdir()
+            info, code, counts = gpu.BUILDS[name]
+            files = {"Contents/Info.plist":info, "Contents/MacOS/"+name:code}
+            with patch.object(gpu, "resolve") as resolve:
+                for bad in (root, bundle, root/"renamed.kext"):
+                    with self.assertRaises(ValueError):
+                        gpu.verify(bad)
+                link = root/"link"
+                link.symlink_to(root, target_is_directory=True)
+                with self.assertRaises(ValueError):
+                    gpu.verify(link/bundle.name)
+                resolve.assert_not_called()
+                providers = {str(i)+key: "com.apple.kpi."+key for key, n in zip(
+                    ("iokit", "libkern", "mach", "bsd"), counts) for i in range(n)}
+                providers.update({str(i):"com.apple.iokit.IOPCIFamily" for i in range(4)})
+                resolve.return_value = providers
+                with patch.object(gpu, "inventory", return_value=files):
+                    self.assertEqual(orchard_setup.main(["verify-gpu", str(bundle)]), 0)
+                    resolve.assert_called_once_with(bundle)
+                    resolve.return_value = providers | {"0":"com.apple.kpi.iokit"}
+                    with self.assertRaisesRegex(ValueError, "providers"):
+                        gpu.verify(bundle)
+                resolve.return_value = providers
+                with patch.object(gpu, "inventory", side_effect=[files, files | {"Contents/Info.plist":"changed"}]):
+                    with self.assertRaisesRegex(ValueError, "changed"):
+                        gpu.verify(bundle)
+
     def test_boot_collection_only_exact_version_owner_and_coverage(self):
         def line(name, owner, version="24.6.0"):
             return f"\t\t{name} in {boot.KERNEL}: {owner} ({version})"

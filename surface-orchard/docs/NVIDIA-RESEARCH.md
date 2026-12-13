@@ -944,6 +944,27 @@ decode, and exactly one successful memory trial with integer status zero
 beneath that device's aperture driver. Even that is evidence of a mapping
 exercise only. It is neither a CUDA check nor permission to enable bus mastering.
 
+### Offline driver checks
+
+On the recorded Intel 24G720 build, run `bash scripts/build_gp106.sh mapper`
+from the project directory (or use `identity` or `aperture`). Set `KEXT` to
+the full printed path ending in `.kext`, not its enclosing build directory.
+
+```sh
+./orchard verify-gpu "$KEXT"
+```
+
+The [verifier](../tools/gp106_imports.py) checks the exact executable and
+property list before and after querying `kmutil libraries`. It requires the
+recorded boot collection hash, one declared provider at the recorded
+version for each undefined symbol and the expected per-provider counts.
+Using `nm` directly on the top-level collection under Xcode 16 returned no
+symbols. The resolver found all 298 imports of the identity probe, 299 of
+the aperture probe and 323 of the memory trial. The same checks run before
+private staging or mapper review. They do not publish a profile, access
+PCI, prove that the kext loads or provide CUDA. Use `./orchard gpu` for
+the separate read-only status of the current boot.
+
 ### Manual mapper gate and boot review (2026-12-12)
 
 The new [memory trial](../gpu/gp106/OrchardGP106MemoryTrial.cpp) waits after
