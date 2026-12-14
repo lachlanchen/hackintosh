@@ -37,6 +37,23 @@ class AirDropTests(unittest.TestCase):
                 else:
                     self.assertIsNone(detail)
 
+    def test_selection_refusal_is_not_a_router_password_failure(self):
+        def hint(step, sent=0, connected=0, rc=0xe00002c7):
+            return check.join_hint((6,3,3,3,0,6,sent,connected,step,rc))
+        self.assertIn("No joins submitted",hint("policy"))
+        for step in ("decode","stale","lookup","duplicate","channel","filter","missing","policy",
+                     *check.PERSONAL_STEPS[20:]):
+            self.assertIn("refused locally",hint(step,1,1))
+            self.assertNotIn("No joins submitted",hint(step,1,1))
+            self.assertIsNone(hint(step,6))
+            self.assertIsNone(hint(step,rc=0))
+        self.assertIn("did not complete",hint("rejected",1))
+        self.assertIn("handed to MLAN",hint("pending",1,rc=0))
+        for step in ("rejected","pending","latency","qos","address","identity","submit","associated"):
+            self.assertIsNone(hint(step))
+        self.assertIsNone(hint("rejected",1,1))
+        self.assertIsNone(check.join_hint((6,3,3,2,1,6,0,0,"policy",0xe00002c7)))
+
     def test_only_a_unique_marvell_child(self):
         en = {"IOObjectClass":"IOEthernetInterface", "BSD Name":"en5"}
         controller = {"IOObjectClass":"MarvellW8897Controller", "IOPCIPrimaryMatch":"0x2b3811ab",
@@ -144,6 +161,17 @@ class StationCheck(unittest.TestCase):
                          IOPCIPrimaryMatch="0x2b3811ab",CFBundleIdentifier="brainworks.driver.MarvellW8897",
                          MarvellFirmwareBands=3,OrchardNativeController=True,OrchardNativePort=True,
                          IORegistryEntryChildren=[self.en,self.infra])
+
+    def test_live_refusal_summary_needs_the_matching_build(self):
+        for version,step,note in ((1,11,"policy mismatch"),(2,22,"security advertisement")):
+            raw=struct.pack("<11I",version,6,3,3,3,0,6,0,0,step,0xe00002c7)
+            nodes=[dict(self.ctrl,OrchardJoinTotals=raw)]
+            for revision in ("binding-8","binding-9"):
+                match=revision==f"binding-{version+7}"
+                with patch("sys.stdout",new=io.StringIO()) as out:
+                    self.assertEqual(check.station_status(dict(self.data,native_revision=revision),nodes),match)
+                    self.assertEqual(note in out.getvalue(),match)
+                    self.assertEqual("refused locally" in out.getvalue(),match)
 
     def test_anonymous_counts_only(self):
         good=(3,0,2,33,30,13,13,3)

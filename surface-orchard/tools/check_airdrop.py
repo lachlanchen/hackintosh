@@ -147,6 +147,39 @@ def join_totals(node, *, revision="binding-8"):
     return (latency, addresses, writes, verified, faults, candidates, submitted, connected, steps[step], rc)
 
 
+def join_hint(counts):
+    """Explain a recorded selection without inferring the current association or a bad password."""
+    faults, selected, submitted, connected, step, rc = counts[4:]
+    if faults or not selected:
+        return None
+    if step == "rejected" and rc and submitted > connected:
+        return "A submitted join did not complete. This does not identify a password error."
+    if step == "pending" and not rc and submitted > connected:
+        return "Join handed to MLAN. No completion recorded for that request yet."
+    if not rc or selected <= submitted:
+        return None
+    reason = {
+        "decode": "unsupported Apple join record",
+        "stale": "scan incomplete or expired",
+        "lookup": "scan table unavailable",
+        "duplicate": "ambiguous scan result",
+        "channel": "channel not allowed",
+        "filter": "outside the current scan",
+        "missing": "selection no longer in scan results",
+        "policy": "candidate or security policy mismatch",
+        "candidate": "selected network does not match the scan result",
+        "specification": "channel specification mismatch",
+        "advertisement": "unsupported security advertisement",
+        "authentication": "requested authentication mode not supported",
+        "material": "unsupported key format",
+        "overrideIE": "unsupported security override",
+    }.get(step)
+    if not reason:
+        return None
+    scope = "Last selection" if submitted else "No joins submitted to MLAN. Last selection"
+    return f"{scope} refused locally: {reason}. The router did not check this selection."
+
+
 def scan_interval(before, after):
     last = scan_totals(after)
     first = scan_totals(before) if "OrchardScanTotals" in before else (0,)*8
@@ -260,6 +293,9 @@ def station_status(data, nodes):
         if counts[4]:
             print("Address update unconfirmed. The station is stopped. Do not retry.")
             return False
+        hint = join_hint(counts)
+        if hint:
+            print(hint)
     if node.get("OrchardNativeController") is not True:
         print("Controller startup incomplete.")
     elif "OrchardStationStopped" in node or "OrchardNoticeError" in node:

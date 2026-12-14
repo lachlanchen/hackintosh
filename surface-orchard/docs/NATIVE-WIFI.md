@@ -643,6 +643,21 @@ Orchard menu recognizes both 8 and 9 and leaves native joins to macOS.
 The loaded driver remained binding-8. Replacing a USB file never changes
 the running radio or verifies a connection.
 
+**Before restarting:** `./orchard wifi` translates the most recent station
+decision on a matching build. With six selections and zero submissions
+it reported a local refusal. A later selection can fail locally even if
+an earlier one was submitted; the counters cover the whole station
+lifetime. A pending request is not a link. A rejected completion alone
+cannot distinguish a password failure from other causes.
+
+On the same binding-8 boot the active service had DHCP and automatic
+IPv6 configured, but no Marvell IPv4 address. The independent adapter
+passed a socket-bound HTTPS control request with the default interface
+unchanged. That is **not** a Marvell result. CoreWLAN returned 20 cached
+records but no information-element data to a separate read-only client.
+The new policy tests therefore use representative inputs, not recovered
+beacons. No stored service was deleted or renamed.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional
