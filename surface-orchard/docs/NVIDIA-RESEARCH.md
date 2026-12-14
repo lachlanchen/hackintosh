@@ -1524,6 +1524,25 @@ was not a mapper boot. No device request. None of these checks exercises
 Surface firmware handoff, XNU remapping, display stability or NVIDIA
 execution. A VM pass is not authorization to make this the default boot.
 
+#### Mod schema comparison (2026-12-14)
+
+The manual qualification rehearsal also checks the two sample property
+lists in the pinned Mod archive. It reads them as data, never executing a
+validator from the archive. The normal sample describes the fixed fields;
+the custom sample supplies the inherited serial subdictionary. The original
+profile omits `SkipCustomEntryCheck`; the trial must also omit it. All
+driver entries including disabled ones are checked, and the complete
+candidate must match the generated manual changes including scalar types.
+Both [Mod-specific options](https://github.com/wjz304/OpenCore_Patch_Build/blob/1.0.6_79ea932f/mod.patch)
+remain false.
+
+The private 383-file rehearsal passed, with 323 imports for qualification
+and 299 for the earlier aperture build. The three original stock findings
+remain. The stock sample with a synthetic two-byte zero security record
+failed validation, while four zero bytes passed. This is not a reason to
+rewrite the actual inherited record. No GPU profile was installed, and the
+read-only helper refused the live non-mapper boot. No GPU command was sent.
+
 ## Legacy driver check on 24G720
 
 Static inspection of NVIDIA's [387.10.10.10.40.140 web driver](https://www.nvidia.com/en-us/drivers/details/167084/)

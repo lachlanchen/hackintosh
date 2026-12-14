@@ -74,6 +74,48 @@ class MapperReviewTests(unittest.TestCase):
             with self.subTest(other=other), self.assertRaises(ValueError):
                 review.manual_candidate(bad)
 
+    def test_release_shapes_and_exact_manual_changes(self):
+        original=copy.deepcopy(self.config)
+        original["Kernel"]["Add"][0].update(ExecutablePath="Contents/MacOS/"+review.NEW,
+                                           PlistPath="Contents/Info.plist", Comment="original")
+        original["Misc"]["Serial"]={"Override":False,"Custom":{"BaudRate":115200}}
+        original["Booter"]={"Quirks":{"EnableForAll":False}}
+        original["ACPI"]["Quirks"]={"EnableForAll":False}
+        for driver in original["UEFI"]["Drivers"]:
+            driver["Comment"]="original"
+        original["NVRAM"]["Add"][review.APPLE]["numeric"]=1
+        schema=copy.deepcopy(original)
+        target=review.manual_candidate(original)
+        review.validate_shapes(schema,original,target)
+        for path,value in (
+            (("Misc","Boot","Timeout"),True),
+            (("Misc","Boot","SkipCustomEntryCheck"),True),
+            (("Misc","Serial","Override"),True),
+            (("Misc","Serial","Custom","BaudRate"),9600),
+            (("Booter","Quirks","EnableForAll"),True),
+            (("ACPI","Quirks","EnableForAll"),0),
+            (("UEFI","Drivers",-1,"Enabled"),0),
+            (("UEFI","Drivers",-1,"Path"),"unreviewed.efi"),
+            (("Kernel","Add",0,"Enabled"),False),
+            (("NVRAM","Add",review.APPLE,"numeric"),True),
+            (("DeviceProperties","Add",review.GPU,review.TRIAL),True)):
+            candidate=copy.deepcopy(target)
+            item=candidate
+            for key in path[:-1]:
+                item=item[key]
+            item[path[-1]]=value
+            with self.subTest(path=path),self.assertRaises(ValueError):
+                review.validate_shapes(schema,original,candidate)
+        for area in ("ACPI","Booter"):
+            changed=copy.deepcopy(original)
+            changed[area]["Quirks"]["EnableForAll"]=True
+            with self.assertRaises(ValueError):
+                review.validate_shapes(schema,changed,review.manual_candidate(changed))
+        altered=copy.deepcopy(target)
+        altered["UEFI"]["Drivers"].append(dict(altered["UEFI"]["Drivers"][1]))
+        with self.assertRaises(ValueError):
+            review.validate_shapes(schema,original,altered)
+
     def test_guest_strips_hardware_and_uses_the_candidate_policy(self):
         sample = copy.deepcopy(self.config)
         for name in ("ACPI", "Booter"):

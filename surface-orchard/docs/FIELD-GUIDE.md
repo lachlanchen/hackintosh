@@ -16,6 +16,30 @@ radio attachment. Never carry over a previous boot's indicator result.
 On any ambiguity stop. Rollback to the previous verified pair with
 `python3 tools/stage_lab.py rollback-session` on the original checkout.
 
+**Restart handoff (2026-12-14):** At the end of the binding-9 run the
+native interface had no link or IPv4 lease. The independent en1 service
+was first and passed a bound HTTPS test. Leave it first. The new
+Orchard menu was staged without restarting the live one. On the next
+attended `lab.cfg` boot, close Camera, verify the running pair and
+inspect `python3 tools/trial_devices.py status` before any request.
+Do not restart services or attach a controller that is already attached.
+After the optional guarded IR sequence and a separate manual radio start,
+use the Apple menu and test the connection with
+`./orchard wifi-link --https --sustain` and a separate rejoin.
+Keep real AirDrop, GPU execution and IR preview marked unverified.
+No experimental peer or mapper implementation is installed.
+
+The Kingston FAT volume and installed Ubuntu partition can shadow one
+another on case-insensitive mounts. Verify both physical identities
+before operating on a path. After the two mounts were separated,
+Spotlight was busy indexing the installed Linux filesystem. Indexing was
+disabled for that volume only; the macOS and Kingston settings were left
+enabled. To reverse this on the original machine, first verify the
+distinct installed Ubuntu mount using `front_frame_on_mount.volumes()`
+and use `sudo mdutil -i on` with **only that verified path**. Do not
+reuse a path from before reboot or infer a disk identity from case.
+The observed reduction in load is not a diagnosis of panel blackouts.
+
 **2026-12-14, binding-9 lab:** One [native Apple-menu join and HTTPS
 transfer](NATIVE-WIFI.md#binding-9-live-traffic) succeeded. Traffic
 subsequently stalled despite an active link. The independent USB service

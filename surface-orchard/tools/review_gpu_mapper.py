@@ -19,6 +19,10 @@ from verify_recovery import digest
 
 ARCHIVE_SIZE = 10412739
 ARCHIVE_HASH = "a354b0e6ad39b2f8a998477984b47ba5435e40bf93bb9b0fb75d1515a217d89d"
+SAMPLE_HASHES = {
+    "Docs/Sample.plist": "c1a3a8a6154bebd624b1033a185f579fba624b313d41161d589d2815b6ade13f",
+    "Docs/SampleCustom.plist": "320117baefbbfc4970a1ed67e3b1fcc08152a70432bd74e2cf04961ea5106712",
+}
 VARIABLE = "OpenVariableRuntimeDxe.efi"
 MEMORY = "OrchardGP106MemoryTrial"
 MANUAL = "OrchardGP106Qualification"
@@ -61,6 +65,56 @@ def release(archive, folder):
                 "73410dce63c3098d021a27f1d9d73247513e3c73b225b9b2b85a78b1fe5271d1"):
             raise ValueError("No matching in-memory variable driver")
         return read("Drivers/" + VARIABLE)
+
+
+def release_schema(archive):
+    """Read only two pinned data files. Never execute a validator from the archive."""
+    if archive.is_symlink() or archive.stat().st_size!=ARCHIVE_SIZE or digest(archive)!=ARCHIVE_HASH:
+        raise ValueError("Unexpected Mod archive")
+    with zipfile.ZipFile(archive) as z:
+        samples=[]
+        for name,pin in SAMPLE_HASHES.items():
+            blob=z.read(name)
+            if hashlib.sha256(blob).hexdigest()!=pin:
+                raise ValueError("Unexpected Mod schema")
+            samples.append(plistlib.loads(blob))
+    standard,custom=samples
+    schema={k:v for k,v in standard.items() if not k.startswith("#WARNING - ")}
+    schema["Misc"]["Serial"]["Custom"]=custom["Misc"]["Serial"]["Custom"]
+    if schema["Misc"]["Boot"].pop("SkipCustomEntryCheck",None) is not True:
+        raise ValueError("Unexpected Mod boot sample")
+    return schema
+
+
+def check_shape(schema, actual, path=()):
+    """Check closed dictionaries and every list entry, including disabled drivers."""
+    if type(actual) is not type(schema):
+        raise ValueError("Unexpected type in "+"/".join(path))
+    if isinstance(schema,dict):
+        # Dynamic dictionaries are compared to the exact private input separately.
+        if path in (("DeviceProperties","Add"),("DeviceProperties","Delete"),
+                    ("NVRAM","Add"),("NVRAM","Delete"),("NVRAM","LegacySchema")):
+            return
+        if set(schema)!=set(actual):
+            raise ValueError("Unexpected fields in "+"/".join(path))
+        for key,value in schema.items():
+            check_shape(value,actual[key],(*path,key))
+    elif isinstance(schema,list):
+        if actual and not schema:
+            raise ValueError("No list schema in "+"/".join(path))
+        for entry in actual:
+            check_shape(schema[0],entry,(*path,"*"))
+
+
+def validate_shapes(schema, source, trial):
+    for item in (source,trial):
+        check_shape(schema,item)
+        if (item["Misc"]["Serial"]["Override"] is not False or
+                any(item[k]["Quirks"]["EnableForAll"] is not False for k in ("ACPI","Booter"))):
+            raise ValueError("Unexpected Mod quirk or serial override")
+    # Preserve plist scalar types even inside the dynamic sections (True == 1 in Python).
+    if plistlib.dumps(trial)!=plistlib.dumps(manual_candidate(source)):
+        raise ValueError("Unexpected changes outside the manual GPU trial")
 
 
 def configure_variables(out):
@@ -225,6 +279,8 @@ def review(archive, build, manual=False):
     with tempfile.TemporaryDirectory(dir=ROOT/"private") as tmp:
         if manual:
             path = rehearse(Path(tmp), profile, variable, legacy, bundle, files)
+            validate_shapes(release_schema(archive),profile,plistlib.loads(path.read_bytes()))
+            print("Matched Mod sample types, inherited serial and boot schema, and exact manual delta.")
         else:
             path = Path(tmp)/"offline.plist"
             with path.open("xb") as handle:
