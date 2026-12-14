@@ -279,7 +279,11 @@ static void scan() {
     sweep.types[36]=2;
     sweep.preserve=true;
     // A cancelled association's successful directed lookup is not discovery.
+#ifdef ORCHARD_RECOVERY
+    checkHost(host.sitesValid && host.scanConfirmation && host.scanRequest.pbuf==host.scanParams);
+#else
     checkHost(host.sitesValid && host.scanData.sub_command==MLAN_OID_SCAN_SPECIFIC_SSID);
+#endif
     checkHost(Host::requestScan(&host,nullptr,0,&sweep)==3 && !submitted);
     sweep.preserve=false;
     checkHost(!Host::requestScan(&host,nullptr,0,&sweep));
@@ -319,7 +323,17 @@ static unsigned selectPeer(bool secure) {
 }
 
 static void advanceConnect(bool secure,unsigned failPhase,bool changed,unsigned cancelAt) {
+#ifdef ORCHARD_RECOVERY
+    checkHost(host.scanConfirmation && host.scanRequest.pbuf==host.scanParams);
+    auto scanData=reinterpret_cast<const mlan_ds_scan *>(host.scanRequest.pbuf);
+    auto cfg=reinterpret_cast<const wlan_user_scan_cfg *>(scanData->param.user_scan.scan_cfg_buf);
+    checkHost(scanData->sub_command==MLAN_OID_SCAN_USER_CONFIG && !cfg->keep_previous_scan);
+    checkHost(!memcmp(cfg->specific_bssid,bssid,6) && !cfg->ssid_list[0].ssid[0]);
+    checkHost(cfg->chan_list[0].chan_number==36 && cfg->chan_list[0].scan_type==2 &&
+              cfg->chan_list[0].scan_time==230 && !cfg->chan_list[1].chan_number);
+#else
     checkHost(host.scanData.sub_command==MLAN_OID_SCAN_SPECIFIC_SSID);
+#endif
     if (cancelAt==1) {
         Host::cancelBeforeAssociation(&host);
         checkHost(Host::requestPower(&host,false)==1);

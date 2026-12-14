@@ -420,7 +420,83 @@ static void partialScans() {
 }
 #endif
 
+#ifdef ORCHARD_RECOVERY
+static void recovery() {
+    bool off=false,on=true;
+    for (unsigned scenario=0;scenario<7;++scenario) {
+        Fixture f;
+        auto &s=f.sta;
+        assert(!s.handle(Cmd::scan,f.request));
+        assert(!s.handle(Cmd::power,&off) && s.offAfterScan && f.radio.power<0);
+        assert(!s.handle(Cmd::power,&off));
+        if (scenario==1) {
+            assert(!s.handle(Cmd::power,&on) && !s.offAfterScan);
+        } else if (scenario==2 || scenario==3) {
+            assert(!s.handle(Cmd::abort,nullptr) && s.finalScan==kIOReturnAborted);
+            s.step();
+            assert(s.phase==Phase::idle && s.offAfterScan && f.timer.wait==50 && f.radio.power<0);
+            assert(s.handle(Cmd::join,f.join)==kIOReturnBusy && !f.radio.starts);
+            assert(s.handle(Cmd::scan,f.request)==kIOReturnBusy);
+        } else if (scenario==4) {
+            assert(!s.handle(Cmd::shutdown,nullptr) && !s.offAfterScan && !f.timer.wait);
+            continue;
+        }
+        if (scenario==3 || scenario==5) {
+            s.step(20000);
+            assert(!s.offAfterScan && f.radio.power<0 && f.controller.radioState==1);
+            continue;
+        }
+        f.radio.scan[0]=f.radio.scan[2]=2;
+        f.radio.scan[3]=1;
+        f.radio.unavailable=scenario==6;
+        s.step();
+        if (scenario==1) {
+            assert(s.window.valid && f.radio.power<0 && s.phase==Phase::idle);
+            continue;
+        }
+        if (scenario==6) {
+            assert(s.offAfterScan && f.radio.power<0);
+            f.radio.unavailable=false;
+            s.step();
+        }
+        assert(!s.window.valid && s.finalScan==kIOReturnAborted);
+        assert(!s.offAfterScan && s.phase==Phase::power && f.radio.power==0);
+        f.radio.reply=0;
+        s.step();
+        assert(s.phase==Phase::idle && !f.controller.radioState);
+    }
+    Fixture f;
+    auto &s=f.sta;
+    for (const unsigned delay:{5000,30000,120000,300000,300000}) {
+        f.batch(36);
+        assert(!s.handle(Cmd::join,f.join));
+        f.radio.join[0]=12;
+        s.step();
+        const uint64_t start=nowMS;
+        s.step();
+        assert(s.phase==Phase::idle && !s.up);
+        const auto before=f.radio.starts;
+        nowMS=start+delay-1;
+        assert(s.handle(Cmd::join,f.join)==kIOReturnBusy && f.radio.starts==before);
+        assert(s.joins.step==unsigned(OrchardInfra::Step::cooldown));
+        ++nowMS;
+        assert(!s.retries.waiting(f.join+0x21c,nowMS));
+    }
+    // A different BSSID may be selected even when the previous one is cooling down.
+    s.retries.fail(f.join+0x21c,nowMS);
+    ++f.join[0x221];
+    ++f.radio.ap.meta.bssid[5];
+    f.batch(36);
+    assert(!s.handle(Cmd::join,f.join) && f.radio.starts==6);
+    assert(!s.handle(Cmd::leave,nullptr) && !s.retries.waiting(f.join+0x21c,nowMS));
+    puts("Recovery: repeated failures back off per AP; scan abort, power-off and reversal tested.");
+}
+#endif
+
 int main() {
+#ifdef ORCHARD_RECOVERY
+    recovery();
+#endif
 #ifdef ORCHARD_SESSION
     partialScans();
 #endif

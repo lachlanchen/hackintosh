@@ -1,0 +1,256 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -68,5 +68,5 @@
+         if (!setProperty("OrchardNativeRevision","drain-offline")) return false;
+ #else
+-        if (!setProperty("OrchardNativeRevision","binding-11")) return false;
++        if (!setProperty("OrchardNativeRevision","binding-12")) return false;
+ #endif
+         setProperty("OrchardNativeState",mismatch ? "incompatible" : "waiting");
+@@ -84,5 +84,5 @@
+             return kIOReturnNotPrivileged;
+         auto d=OSDynamicCast(OSDictionary,value);
+-        if (!d || d->getCount()!=1 || d->getObject("AttachStationV11")!=kOSBooleanTrue)
++        if (!d || d->getCount()!=1 || d->getObject("AttachStationV12")!=kOSBooleanTrue)
+             return kIOReturnBadArgument;
+         auto device=OSDynamicCast(IOPCIDevice,getProvider());
+--- a/orchard/NativeState.inc
++++ b/orchard/NativeState.inc
+@@ -22,4 +22,7 @@
+     Beacon target{}, scratch{};
+     orchard::wifi::StationHistory history{};
++    orchard::wifi::StationRetry retries{};
++    bool offAfterScan=false;
++    uint64_t offDeadline=0;
+     bool fromHistory=false;
+     bool refresh();
+--- a/orchard/NativeFlow.inc
++++ b/orchard/NativeFlow.inc
+@@ -5,4 +5,6 @@
+     if (cmd==Request::shutdown) {
+         stopped=true;
++        offAfterScan=false;
++        retries={};
+         history.clear();
+         window={};
+@@ -18,4 +20,5 @@
+         return record(Step::latency,kIOReturnSuccess);
+     case Request::address:
++        if (offAfterScan) return kIOReturnBusy;
+         return changeAddress(static_cast<const uint8_t *>(p));
+     case Request::ready: {
+@@ -74,4 +77,5 @@
+     if (announcing) return kIOReturnBusy;
+     if (cmd==Request::power) return p ? power(*static_cast<bool *>(p)) : kIOReturnBadArgument;
++    if (offAfterScan && cmd!=Request::abort) return kIOReturnBusy;
+     if (__atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)!=1) return kIOReturnOffline;
+     switch (cmd) {
+@@ -116,4 +120,15 @@
+ 
+ IOReturn OrchardInfra::power(bool on) {
++    if (offAfterScan) {
++        if (on) offAfterScan=false;
++        return kIOReturnSuccess;
++    }
++    if (!on && phase==Phase::scanning) {
++        // An Apple scan abort does not return the MLAN buffer. Keep the
++        // existing timer and wait for the actual completion or deadline.
++        offAfterScan=true;
++        offDeadline=deadline;
++        return kIOReturnSuccess;
++    }
+     if (phase==Phase::power) return on==powerTarget ? kIOReturnSuccess : kIOReturnBusy;
+     if (offAfterLeave) return on ? kIOReturnBusy : kIOReturnSuccess;
+@@ -171,4 +186,5 @@
+ void OrchardInfra::completeScan(IOReturn rc,unsigned raw) {
+     if (phase!=Phase::scanning) return;
++    if (offAfterScan) rc=kIOReturnAborted;
+     ++scans.finished;
+     scans.continued+=continuingScan;
+@@ -208,4 +224,5 @@
+     auto submit=[&]() -> IOReturn {
+         if (!AirportWCL::decodeJoin(data,0x2cc,j)) return record(Step::decode,kIOReturnBadArgument);
++        if (retries.waiting(j.bssid,continuousMS())) return record(Step::cooldown,kIOReturnBusy);
+         if (!window.joinable(continuousMS())) return record(Step::stale,kIOReturnNotReady);
+         unsigned count=0, matches=0;
+@@ -269,6 +286,13 @@
+         if (!ok) rc=kIOReturnOffline;
+     }
+-    if (!rc) { phase=Phase::idle; ++joins.connected; }
+-    else drain();
++    if (!rc) {
++        retries.succeeded(target.meta.bssid);
++        phase=Phase::idle;
++        ++joins.connected;
++    } else {
++        if (rc==kIOReturnError || rc==kIOReturnTimeout)
++            retries.fail(target.meta.bssid,continuousMS());
++        drain();
++    }
+     record(rc ? Step::rejected : Step::associated,rc);
+     AirportWCL::AssociationEvent association{};
+@@ -325,6 +349,6 @@
+ bool OrchardInfra::schedule() {
+     if (stopped || !timer || phase==Phase::failed) return false;
+-    if (phase==Phase::idle && !up) return true;
+-    return timer->setTimeoutMS(phase==Phase::idle ? 1000 : 50)==kIOReturnSuccess;
++    if (phase==Phase::idle && !up && !offAfterScan) return true;
++    return timer->setTimeoutMS(phase==Phase::idle && !offAfterScan ? 1000 : 50)==kIOReturnSuccess;
+ }
+ 
+@@ -346,4 +370,18 @@
+     }
+     if (stopped) return;
++    if (offAfterScan && phase==Phase::idle) {
++        const bool finished=card->getMlanScanStatus(state) && state[0]==2 &&
++                            (state[1]!=0 || state[2]==2);
++        if (now>=offDeadline) {
++            offAfterScan=false;
++            availability(true);
++        } else if (finished) {
++            offAfterScan=false;
++            const auto rc=power(false);
++            if (rc==kIOReturnBusy) offAfterScan=true;
++            else if (rc) availability(true);
++        }
++        if (stopped) return;
++    }
+     if (phase==Phase::power) {
+         IOLockLock(card->fFirmwareLock);
+@@ -354,4 +392,5 @@
+         if (mach_absolute_time()>=deadline) value=-2;
+         if (value==int(powerTarget)) {
++            if (!value) retries={};
+             __atomic_store_n(&card->radioState,value,__ATOMIC_RELEASE);
+             phase=Phase::idle;
+--- a/orchard/NativeScan.hpp
++++ b/orchard/NativeScan.hpp
+@@ -74,4 +74,5 @@
+     uint8_t types[166];
+     bool preserve;
++    uint8_t confirm[6]{};
+     bool select(const ChannelPlan &plan,const AirportWCL::ScanRequest &request) {
+         bool any=false;
+@@ -218,2 +219,3 @@
+ }
+ #include "StationHistory.hpp"
++#include "StationRetry.hpp"
+--- a/orchard/StationPolicy.inc
++++ b/orchard/StationPolicy.inc
+@@ -6,5 +6,5 @@
+     duplicate, channel, filter, policy, missing, submit, pending, associated, rejected,
+     extended, linkUpdate, qos, candidate, specification, advertisement, authentication,
+-    material, overrideIE
++    material, overrideIE, cooldown
+ };
+ 
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -32,8 +32,10 @@
+ #include "StationAddress.inc"
+ #include "StationMetrics.inc"
++#include "StationAssociation.inc"
+ namespace { struct Timer; }
+ struct DmaMapping;
+ struct Context {
+     StationMetrics metrics;
++    StationAssociation association;
+     MarvellW8897Controller* controller;
+     mlan_device device;
+@@ -78,4 +80,5 @@
+     mlan_ioctl_req scanRequest;
+     mlan_ds_scan scanData;
++    bool scanConfirmation;
+     alignas(mlan_ds_scan) uint8_t scanParams[sizeof(mlan_ds_scan)+sizeof(wlan_user_scan_cfg)];
+     mlan_ioctl_req scanReadRequest;
+@@ -948,4 +951,6 @@
+     // Firmware can announce the link from its response handler before
+     // returning the corresponding ioctl. Only this callback retires it.
++    if (expectedPhase==9 && host->connectPending && host->connectRequestPhase==9 &&
++        status!=MLAN_STATUS_SUCCESS) host->association.failed(host->connectBss);
+     if (host->connectPending && host->connectRequestPhase==expectedPhase &&
+         expectedPhase>=2 && expectedPhase<=9 && host->connectPhase!=expectedPhase) {
+@@ -1199,4 +1204,5 @@
+     host->connectPending = 1;
+     host->connectRequestPhase = phase;
++    if (phase==9) host->association.begin();
+     const t_u16 publishedPreferredChannel = preferredChannel;
+     IOLockUnlock(host->connectLock);
+@@ -1261,4 +1267,12 @@
+     case MLAN_EVENT_ID_DRV_DEFER_CMDRESP:
+         thread_call_enter(host->commandCall);
++        break;
++    case MLAN_EVENT_ID_DRV_ASSOC_FAILURE_LOGGER:
++        if (host->connectLock) {
++            IOLockLock(host->connectLock);
++            if (host->connectPending && host->connectRequestPhase==9)
++                host->association.logger(*event);
++            IOLockUnlock(host->connectLock);
++        }
+         break;
+     case MLAN_EVENT_ID_DRV_CONNECTED:
+@@ -1655,4 +1669,7 @@
+         host->metrics.snapshot(snapshot);
+         host->controller->setProperty("OrchardSessionTotals",snapshot,sizeof(snapshot));
++        t_u32 failures[StationAssociation::count+2];
++        host->association.snapshot(failures);
++        host->controller->setProperty("OrchardAssociationFailures",failures,sizeof(failures));
+         host->controller->setProperty("MarvellRxMappingReuseHits",
+             __atomic_load_n(&host->reusableRxHits, __ATOMIC_RELAXED), 64);
+@@ -1721,4 +1738,5 @@
+         return 1;
+     }
++    bool confirming=false;
+     if (sweep) {
+         // Keep a complete, aligned, persistent buffer for MLAN's flexible member.
+@@ -1733,5 +1751,5 @@
+         if (sweep->preserve) {
+             if (!host->sitesValid || host->scanPhase!=2 || host->scanResultPhase!=2 ||
+-                host->scanRequest.pbuf!=host->scanParams ||
++                host->scanRequest.pbuf!=host->scanParams || host->scanConfirmation ||
+                 host->scanStatus!=MLAN_STATUS_SUCCESS || host->siteCount>orchard::wifi::MaxSites ||
+                 length || ssid) { IOLockUnlock(host->scanLock); return 3; }
+@@ -1752,5 +1770,19 @@
+         }
+         if (!count) { IOLockUnlock(host->scanLock); return 3; }
++        const uint8_t none[6]={};
++        confirming=memcmp(sweep->confirm,none,sizeof(none))!=0;
++        if (confirming) {
++            if (sweep->preserve || length || ssid || count!=1 ||
++                cfg->chan_list[0].scan_type!=2 || !orchard::wifi::address(sweep->confirm) ||
++                __atomic_load_n(&host->associated,__ATOMIC_ACQUIRE)) {
++                IOLockUnlock(host->scanLock);
++                return 3;
++            }
++            // Two 100 TU beacon intervals plus guard time. No name or probes.
++            cfg->chan_list[0].scan_time=230;
++            bcopy(sweep->confirm,cfg->specific_bssid,sizeof(cfg->specific_bssid));
++        }
+     }
++    host->scanConfirmation=confirming;
+     host->scanPhase = 1;
+     host->sitesValid=false;
+@@ -1859,5 +1891,13 @@
+     IOLockUnlock(host->connectLock);
+ 
+-    const unsigned scan = requestScan(host, ssid, ssidLength);
++    // Apple has already chosen an exact peer and primary channel. Replace
++    // the discovery table, then repeat all identity and security checks.
++    orchard::wifi::Sweep confirm{};
++    if (fixedBssid) {
++        confirm.types[fixedChannel]=2;
++        bcopy(fixedBssid,confirm.confirm,sizeof(confirm.confirm));
++    }
++    const unsigned scan = fixedBssid ? requestScan(host,nullptr,0,&confirm)
++                                     : requestScan(host,ssid,ssidLength);
+     if (scan != 0) {
+         IOLockLock(host->connectLock);
+--- a/nxp-mwifiex/mlan/mlan_join.c
++++ b/nxp-mwifiex/mlan/mlan_join.c
+@@ -2246,5 +2246,5 @@
+ 			if (passoc_rsp->status_code)
+ 				pioctl_req->status_code =
+-					(wlan_le16_to_cpu(read_u16_unaligned(
++					((t_u32)wlan_le16_to_cpu(read_u16_unaligned(
+ 						 pmpriv->adapter,
+ 						 &passoc_rsp->capability))

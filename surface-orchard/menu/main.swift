@@ -210,6 +210,8 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastScan = Date.distantPast
     private var lastSnapshot = Date.distantPast
     private var radio = RadioBuild.unknown
+    private lazy var nativePower = NativePower(UserDefaults(suiteName: "art.lazying.surface-orchard.wifi")!)
+    private var powerSupported = false
     private let keychain = MenuKeychain()
     private var menuPresented = false
     private var saved = [String]()
@@ -233,6 +235,8 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         radio = testing ? .scanList : RadioBuild.running()
+        powerSupported = !testing && radio == .nativeTrial && RadioBuild.loginPowerSupported()
+        if powerSupported { nativePower.observe(Link.read()) }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = " Orchard"
         item.button?.imagePosition = .imageLeading
@@ -268,7 +272,9 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             guard let self = self else { return }
-            self.icon(self.linkState())
+            let link = self.linkState()
+            self.icon(link)
+            if self.powerSupported { self.nativePower.observe(link) }
         }
         timer?.tolerance = 5
         if CommandLine.arguments.contains("--test-radio-menu") {
@@ -442,6 +448,10 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if apple {
             let settings = row("Wi-Fi Settings...", #selector(wifiSettings))
             settings.image = NSImage(systemSymbolName: "wifi", accessibilityDescription: nil)
+            if powerSupported {
+                let power = row("Turn On Wi-Fi at Login", #selector(toggleLoginPower))
+                power.state = nativePower.enabled ? .on : .off
+            }
         }
         for network in networks where !apple {
             let available = network.protected || Network.canJoinOpen(network.name, rows: networks, saved: saved)
@@ -521,6 +531,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !testing { pods.schedule(8); scheduleAutoJoin(8); refreshSaved() }
     }
     @objc func sleeping() {
+        if powerSupported { nativePower.cancel() }
         awake.cancel()
         menuPresented = false
         keychain.cancelRefresh()
@@ -577,6 +588,11 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func bluetooth() {
         guard !testing else { return }
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!)
+    }
+    @objc func toggleLoginPower() {
+        guard !testing, powerSupported else { return }
+        nativePower.enabled.toggle()
+        rebuild()
     }
     @objc func wifiSettings() {
         guard !testing, radio == .nativeTrial else { return }
@@ -1009,6 +1025,34 @@ if CommandLine.arguments.contains("--test-autojoin") {
     policy.schedule(0, attempt: attempt)
     RunLoop.main.run(until: Date().addingTimeInterval(3))
     exit(1)
+}
+
+if CommandLine.arguments.contains("--test-native-power") {
+    let domain = "test." + UUID().uuidString
+    let prefs = UserDefaults(suiteName: domain)!
+    let power = NativePower(prefs, boot: "A")
+    precondition(power.enabled && power.consume() && !power.consume())
+    precondition(!NativePower(prefs, boot: "A").consume())
+    precondition(!NativePower(prefs, boot: nil).consume())
+    power.enabled = false
+    let off = NativePower(prefs, boot: "B")
+    precondition(!off.enabled && !off.consume())
+    off.enabled = true
+    off.cancel()
+    precondition(!off.consume())
+    precondition(NativePower(prefs, boot: "B").consume())
+    let ready = Link(present: true, interface: "en6", entry: 7, native: true)
+    precondition(NativePower.matches(ready, ready))
+    var changed = ready
+    changed.active = true
+    for wrong in [changed, Link(), Link(present: true, interface: "en6", entry: 7),
+                  Link(present: true, interface: "en6", entry: 8, native: true),
+                  Link(present: true, interface: "en7", entry: 7, native: true)] {
+        precondition(!NativePower.matches(wrong, ready) && !NativePower.matches(ready, wrong))
+    }
+    prefs.removePersistentDomain(forName: domain)
+    print("PASS: one Apple power decision per boot, cancellation, active link and port identity")
+    exit(0)
 }
 
 if CommandLine.arguments.contains("--test-open") {

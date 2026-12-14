@@ -119,7 +119,7 @@ its radio helpers and Xcode, inspect this checkout and run as the desktop user:
 ./orchard install-menu
 ```
 
-This builds the menu locally with Swift, runs six offline policy tests
+This builds the menu locally with Swift, runs seven offline policy tests
 (including a delayed Keychain simulation),
 checks the existing launch path and both executable identifiers, keeps a
 verified previous copy and atomically swaps the menu for **next launch**.
@@ -127,6 +127,16 @@ It does not restart the agent, join a network, request a password, open
 Bluetooth, create a privileged helper or enable a driver. Local ad hoc
 signatures check integrity, not publisher identity. Use only reviewed
 source. For immediate activation or rollback, see [daily use](DAILY-USE.md#auto-join-after-login-or-wake).
+
+On the exact [binding-12 lab](NATIVE-WIFI.md#binding-12-recovery-trial)
+only, **Turn On Wi-Fi at Login** defaults to enabled. It requires the
+station to have been started separately. After the Marvell port appears
+the menu checks for one matching CoreWLAN interface, at most three times
+on its existing status timer. It requests power at most once per boot
+and never selects a network, powers up after sleep, or runs a privileged
+command. A connected interface consumes the decision without requesting
+power. Manual power-off after that decision is respected across menu
+restarts. This does not start a lab driver during normal boot.
 
 On the binding-6/7 native Wi-Fi trial, the menu delegates network
 selection to **Wi-Fi Settings...** instead of offering disabled Orchard

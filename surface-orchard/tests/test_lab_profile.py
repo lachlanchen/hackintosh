@@ -221,6 +221,7 @@ class LabTests(unittest.TestCase):
         expired=armed|dict(infrared_pattern="expired")
         for state in (idle,passed,expired):
             self.assertEqual(step(state,"attach"),[trial.SESSION_ATTACH,"--attach"])
+            self.assertEqual(step(state,"attach",native_revision="binding-12"),[trial.RECOVERY_ATTACH,"--attach"])
             with self.assertRaises(ValueError):
                 step(state,"ir-pattern")
         for state in (idle,pulse,armed,passed):
@@ -350,6 +351,10 @@ class LabTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("ORCHARD_REHEARSE_CHANNEL")=="1", "requires both private 385-file profiles")
     def test_private_channel_rollback_on_scratch_only(self):
         self.rehearse_radio(lab.PERSONAL,lab.CHANNEL,lab.RADIO_9,lab.RADIO_10)
+
+    @unittest.skipUnless(os.getenv("ORCHARD_REHEARSE_RECOVERY")=="1", "requires both private 385-file profiles")
+    def test_private_recovery_radio_rollback_on_scratch_only(self):
+        self.rehearse_radio(lab.SESSION,lab.RECOVERY,lab.RADIO_11,lab.RADIO_12)
 
     @unittest.skipUnless(os.getenv("ORCHARD_REHEARSE_SESSION")=="1", "requires both private 385-file profiles")
     def test_private_session_pair_and_interrupted_rollback(self):

@@ -76,6 +76,7 @@ def main(argv=None):
     build.add_argument("--personal", action="store_true", help="verify the exact binding-9 trial")
     build.add_argument("--channel", action="store_true", help="verify the exact binding-10 trial")
     build.add_argument("--session", action="store_true", help="verify the exact binding-11 trial")
+    build.add_argument("--recovery", action="store_true", help="verify the exact binding-12 Wi-Fi trial")
     commands.add_parser("check-station-boot", help="verify the mounted Kingston station trial without starting it")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
@@ -90,6 +91,8 @@ def main(argv=None):
                           help="check the running binding-10 lab only, without joining or checking the USB")
     revision.add_argument("--require-session", action="store_true",
                           help="check the running binding-11 and IR pattern pair without starting either device")
+    revision.add_argument("--require-recovery", action="store_true",
+                          help="check the running binding-12 Wi-Fi trial without starting it")
     gpu = commands.add_parser("verify-gpu", help="check a GP106 trial kext without installing or starting it")
     gpu.add_argument("bundle", type=Path)
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
@@ -113,7 +116,7 @@ def main(argv=None):
         return 0
     if args.action == "verify-station":
         from stage_station import verify_build
-        rev = 11 if args.session else 10 if args.channel else 9 if args.personal else 8 if args.join else 7
+        rev = 12 if args.recovery else 11 if args.session else 10 if args.channel else 9 if args.personal else 8 if args.join else 7
         verify_build(args.bundle.absolute(), revision=rev)
         return 0
     if args.action == "verify-gpu":
@@ -127,7 +130,7 @@ def main(argv=None):
         from stage_lab import check_boot
         return check_boot(require_scan=args.require_scan, require_join=args.require_join,
                           require_personal=args.require_personal, require_channel=args.require_channel,
-                          require_session=args.require_session)
+                          require_session=args.require_session, require_recovery=args.require_recovery)
     if args.action == "wifi":
         from check_airdrop import observe
         return observe(station_only=True)

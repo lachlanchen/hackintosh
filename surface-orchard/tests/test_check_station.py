@@ -38,7 +38,8 @@ class StationTests(unittest.TestCase):
         self.assertNotEqual(first,read(join(2,2)))
         for ctrl in (NATIVE,join(1,0),join(2,2,1),join(2,2,1,1),dict(join(),IORegistryEntryID=101)):
             self.assertIsNone(read(ctrl))
-        for change in (dict(OrchardNativeRevision="binding-12"),dict(OrchardNativeState="waiting"),
+        self.assertEqual(read(join(),gate|dict(OrchardNativeRevision="binding-12")),(100,"binding-12",2,1,1))
+        for change in (dict(OrchardNativeRevision="binding-13"),dict(OrchardNativeState="waiting"),
                        dict(IORegistryEntryID=True),dict(OrchardClassMismatch="IOTest")):
             self.assertIsNone(read(join(),gate|change))
 

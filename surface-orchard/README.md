@@ -50,13 +50,13 @@ or restart. If it fails, do not repeat it.
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.
 For an attended Wi-Fi trial, verify the Kingston from the original private
-checkout with `python3 tools/stage_lab.py check-personal`. **After login**, run
-`./orchard check-lab-boot --require-personal` to verify the running driver.
+checkout with `python3 tools/stage_lab.py check-recovery`. **After login**, run
+`./orchard check-lab-boot --require-recovery` to verify the running driver.
 The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
-| Native Wi-Fi development | `configfile /lab.cfg` | [Binding-11 lab](docs/NATIVE-WIFI.md#binding-11-session-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |
+| Native Wi-Fi development | `configfile /lab.cfg` | [Binding-12 lab](docs/NATIVE-WIFI.md#binding-12-recovery-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |
 | Qualify both cameras for normal startup | `configfile /video.cfg` | [Both RGB cameras](docs/CAMERA.md#dual-video-trial) with the previous normal Marvell and Bluetooth startup. |
 | Orchard network list | `configfile /daily.cfg` | [Manual scan-list radio](docs/DAILY-USE.md#dual-video-with-network-names), not native Wi-Fi. |
 
@@ -78,15 +78,20 @@ Apple's menu joined, obtained a lease and passed one bound HTTPS test.
 Keep the independent adapter first. Do not install this trial on normal boot.
 The [binding-11 trial](docs/NATIVE-WIFI.md#binding-11-session-trial)
 includes the channel fix, partial scan handling and a receive timer fix.
-Check the running pair with `./orchard check-lab-boot --require-session`.
+On the [attended test](docs/NATIVE-WIFI.md#binding-11-hardware-result)
+Apple showed networks, but the firmware reported association failures.
+Leave the existing normal radio in place.
+Binding-12 narrows confirmation to the chosen channel, limits repeated
+submissions and handles power-off during a scan. It is a trial, **not
+a verified fix**. Apple's power switch and firmware startup are separate.
 After a new join, `./orchard wifi-link --https --sustain` checks six
 bound transfers over two minutes. No sustained result is claimed.
 Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 No entry enables AirDrop or CUDA. The [manual GPU profile](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification)
 is an offline rehearsal only. Neither `gpu.cfg` nor `aperture.cfg` is that profile.
-The [infrared pattern test](docs/CAMERA.md#ir-vertical-pattern) is staged
-on that USB only. [Peer timing tests](docs/NATIVE-WIFI.md#peer-availability-windows)
+The [infrared pattern test](docs/CAMERA.md#ir-vertical-pattern) passed
+on that USB, not a scene preview. [Peer timing tests](docs/NATIVE-WIFI.md#peer-availability-windows)
 are offline only.
 
 On the original private checkout, [`./orchard review-normal-video`](docs/DISTRIBUTION.md#normal-video-rehearsal)
@@ -124,7 +129,8 @@ the devices trial. AVFoundation advertised 800 x 600 rear and 640 x 480
 front, both at 24 fps. Both stopped cleanly. The physical infrared sensor
 answered with ID 0x7750 in standby. The [white indicator and guarded
 standby test](docs/CAMERA.md#white-indicator-and-passive-standby-trial)
-passed. This is not an IR image.
+passed. The lab captured and validated a 640 x 480 sensor-generated
+IR pattern. There is no IR scene feed in the app yet.
 
 **Processing for video calls:** [Orchard Camera 10](docs/CAMERA.md#camera-processing)
 starts both cameras in Enhanced, with adaptive white balance, rear colour

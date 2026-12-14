@@ -5,6 +5,7 @@ import IOKit.kext
 enum RadioBuild {
     case normal, scanList, retired, nativeTrial, unknown
     enum Refresh { case none, snapshot, scan }
+    static let recovery = "7fea12995fcf3d868d5e4526459c9cb3"
 
     static func identify(build: String, uuid: Data) -> RadioBuild {
         guard build == "24G720" else { return .unknown }
@@ -18,19 +19,30 @@ enum RadioBuild {
         case "605d4a0f7ca436478eacf6e7b8b13cb9", "094be1f2fdd437b7815af7dff02bf9c3": return .nativeTrial
         case "68fd9e773dfd39e3be4ba4aeb8245dd6": return .nativeTrial
         case "f916b2e07dda3178af2be7209c9626ad": return .nativeTrial
+        case recovery: return .nativeTrial
         default: return .unknown
         }
     }
 
-    static func running() -> RadioBuild {
+    private static func loaded() -> (String, Data)? {
         var build = [CChar](repeating: 0, count: 64)
         var size = build.count
         let id = "brainworks.driver.MarvellW8897"
         guard sysctlbyname("kern.osversion", &build, &size, nil, 0) == 0,
               let info = KextManagerCopyLoadedKextInfo([id] as CFArray, ["OSBundleUUID"] as CFArray)?
                 .takeRetainedValue() as? [String: [String: Any]],
-              let uuid = info[id]?["OSBundleUUID"] as? Data else { return .unknown }
-        return identify(build: String(cString: build), uuid: uuid)
+              let uuid = info[id]?["OSBundleUUID"] as? Data else { return nil }
+        return (String(cString: build), uuid)
+    }
+
+    static func running() -> RadioBuild {
+        guard let (build, uuid) = loaded() else { return .unknown }
+        return identify(build: build, uuid: uuid)
+    }
+
+    static func loginPowerSupported() -> Bool {
+        guard let (build, uuid) = loaded(), identify(build: build, uuid: uuid) == .nativeTrial else { return false }
+        return uuid.map { String(format: "%02x", $0) }.joined() == recovery
     }
 
     func ready(_ link: Link) -> Bool {

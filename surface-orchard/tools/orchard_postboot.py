@@ -30,10 +30,13 @@ JOIN_BINDING_UUID = "605D4A0F-7CA4-3647-8EAC-F6E7B8B13CB9"
 PERSONAL_BINDING_UUID = "094BE1F2-FDD4-37B7-815A-F7DFF02BF9C3"
 CHANNEL_BINDING_UUID = "68FD9E77-3DFD-39E3-BE4B-A4AEB8245DD6"
 SESSION_BINDING_UUID = "F916B2E0-7DDA-3178-AF2B-E7209C9626AD"
+RECOVERY_BINDING_UUID = "7FEA1299-5FCF-3D86-8D5E-4526459C9CB3"
 STATION_REVISIONS = {BINDING_UUID:"binding-6", SCAN_BINDING_UUID:"binding-7",
                      JOIN_BINDING_UUID:"binding-8", PERSONAL_BINDING_UUID:"binding-9",
-                     CHANNEL_BINDING_UUID:"binding-10", SESSION_BINDING_UUID:"binding-11"}
-GUARDED_REVISIONS = frozenset(("binding-7", "binding-8", "binding-9", "binding-10", "binding-11"))
+                     CHANNEL_BINDING_UUID:"binding-10", SESSION_BINDING_UUID:"binding-11",
+                     RECOVERY_BINDING_UUID:"binding-12"}
+PATTERN_REVISIONS = frozenset(("binding-11","binding-12"))
+GUARDED_REVISIONS = frozenset(("binding-7", "binding-8", "binding-9", "binding-10", *PATTERN_REVISIONS))
 NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
 LAB_MARKER = "orchard,lab-trial"
 LAB_PASSIVE = "station + IR standby + passive GTX 1060"
@@ -196,7 +199,7 @@ def lab_state(nodes, loaded, ports, bdf, camera, uuid):
         return None
     if (len(nodes) != 1 or nodes[0].get(LAB_MARKER) != b"\1" or uuid not in STATION_REVISIONS or
             (STATION_REVISIONS[uuid] in GUARDED_REVISIONS) != ("infrared_light" in camera) or
-            (uuid == SESSION_BINDING_UUID) != ("infrared_pattern" in camera) or
+            (STATION_REVISIONS[uuid] in PATTERN_REVISIONS) != ("infrared_pattern" in camera) or
             camera.get("front_scene") != SCENE_ATTACHED or camera.get("scene_build") != DUAL_VIDEO or
             "infrared_id" not in camera or "art.lazying.driver.OrchardGP106" in loaded):
         return "unexpected driver set"

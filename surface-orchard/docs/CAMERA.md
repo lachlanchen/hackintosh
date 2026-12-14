@@ -14,7 +14,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
 | macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | [enhancement and rear mirror](#camera-processing) confirmed by property readback; other apps unverified |
 | Rear OV8865 | physical ID, RAW10 bars and shutdown passed; owner confirmed live scene on devices.cfg |
-| Infrared OV7251 | [White indicator and guarded standby ID 0x7750](#white-indicator-and-passive-standby-trial) passed; [offline receiver and Y10 conversion](#infrared-receiver-simulation), no physical stream |
+| Infrared OV7251 | [White indicator and guarded standby ID 0x7750](#white-indicator-and-passive-standby-trial) and [physical vertical bars](#ir-vertical-pattern) passed. No scene preview yet. |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 
@@ -1563,7 +1563,17 @@ the attended rear preview; a test pattern cannot validate optics.
 
 #### IR vertical pattern
 
-**Built, no physical frame verified.** The [test variant](../camera/kext/InfraredTrial.hpp)
+**Attended result, 2026-12-14, 24G720, binding-11:** The owner saw
+only the white indicator pulse and go out. Guarded standby confirmed
+the OV7251 and disabled output pads. One pattern request completed
+three warmup frames, accepted a 640 x 480 RAW10 frame with vertical
+bars, and verified shutdown. The read-only helper confirmed the result
+on the same driver instance. The owner confirmed both lights were off
+and the panel was visible afterwards. No image was exported, no
+illuminator was requested and no scene or CMIO IR device was tested.
+Do not repeat this sequence on that boot.
+
+The [test variant](../camera/kext/InfraredTrial.hpp)
 can be built either as an unlinked object (`ir-pattern`) or as a signed
 private lab driver and [one-shot helper](../camera/tools/ir_pattern.c)
 (`ir-trial`). Neither command installs or activates the driver.
@@ -1625,8 +1635,8 @@ The first simulator incorrectly initialized PRE_ISP 00 to zero.
 lists 0x0c for 0x5e00. Check for 0x0c after reset and again just before
 enabling bars. As in the [reference driver's read](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov7251.c#L1739-L1743)
 and test control, change only bit 7 (0x0c to 0x8c), retaining the
-pixel-order bits. This is a documented expectation, not a register
-measurement from the Surface. Investigate any other value before use.
+pixel-order bits. These checks passed on the attended binding-11 boot.
+Investigate any other value before use.
 
 The one-shot path requires the white indicator trial and guarded standby
 on the same instance. The request expires after 60 seconds, a color

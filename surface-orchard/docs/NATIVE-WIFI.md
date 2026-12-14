@@ -878,6 +878,103 @@ by an explicit firmware status request. Version 1 reports cumulative TX,
 RX, worker, connection and failure totals. The counters advance
 independently; the last failure is historical, not a password diagnosis.
 
+### Binding-11 hardware result
+
+**2026-12-14, 24G720, attended lab.** The independent en1 default
+passed bound HTTPS first. The [guarded IR pattern](CAMERA.md#ir-vertical-pattern)
+passed before attaching Wi-Fi. The gate started in `waiting`, with no
+controller. The installed normal startup service correctly ignored this
+different driver. One attach and one firmware start transferred 723,540
+bytes in 2,762 blocks without retries. The Apple power switch was
+initially **off**, independently of the firmware registration.
+
+With the switch on, the live interface was IEEE80211 and the saved
+service type was Ethernet. Bluetooth powered up. CoreWLAN cached 18 BSS
+records, and a single scan returned four per band. This command-line
+client received no names. The owner network was selectable in Apple's
+menu. A single selection led to automatic retries: a snapshot showed
+28 selection callbacks, 14 submissions, 14 successful directed
+confirmations, 14 failures at BSS start, **zero** association or port
+release events, and no IPv4 lease. All three address writes passed
+readback. No Marvell traffic test was possible.
+
+The association failure logger event was observed but this build does
+not retain its status. A later `stale` selection code does not explain
+the earlier firmware failure. Neither is proof of an incorrect
+password. Do not loop joins, restart firmware or promote this revision
+to normal boot. en1 remained first. There was no AWDL interface.
+
+An off request during a busy period left the switch reporting on, but
+the next scan produced no new batch. Once idle, one confirmed off/on
+cycle restored discovery (19 records across five batches). A separate
+selection after that cycle again failed at BSS start. Stopping automatic
+retries left 18 confirmed selections, no association and no port release.
+
+### Binding-12 recovery trial
+
+This is a radio-only change from 11. Keep the same guarded IR camera,
+passive GTX visibility, five-second picker, independent network and
+manual firmware gate. No native station build qualifies for automatic
+firmware at normal startup. The [login preference](DISTRIBUTION.md#orchard-menu)
+can request Apple power **after** an attended start.
+
+* Replace the second, all-band scan with a fresh 230 ms passive scan
+  on the selected primary channel, filtered by the selected BSSID.
+  No SSID in this scan. Reject stale data and changed peers, channel
+  or security; never reuse a confirmation table for discovery.
+* [Back off](../radio/personal/StationRetry.hpp) the same failed AP
+  for 5, 30, 120, then 300 seconds. No retry is scheduled. Successful
+  association, a confirmed power-off or ten minutes of inactivity clear
+  the relevant history. No password or AP identifier in the counters.
+* If power-off arrives during a scan, wait for MLAN to finish, including
+  after Apple aborts. A reversal before dispatch cancels the request.
+  Expiration does not imply the radio is off. Require readback.
+* [Classify](../radio/personal/StationAssociation.inc) an association
+  failure only after the request returns, using the firmware status and
+  matching logger event. See the [Marvell response layout](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/marvell/mwifiex/join.c#L556-L612).
+  Incomplete or inconsistent responses remain unclassified. The status
+  snapshot is historical and cannot diagnose a wrong password.
+
+The offline tests exercise the actual MLAN scan command builder,
+20 simulated failed association replies, a per-peer cooldown, power
+reversal and late completion. UBSan caught a signed shift when packing
+negative firmware results. Widening the high word to unsigned before
+the shift fixed the reproducer. These are not live association results.
+27 MLAN objects and 930 kernel imports checked. Driver UUID
+`7FEA1299-5FCF-3D86-8D5E-4526459C9CB3`, executable SHA-256
+`a7917c5014c0e8826e6fdea98d77ba70a67031878302c53a1aea8d913cf05bee`.
+
+On the original checkout with the known archives and both distinct
+recovery mounts:
+
+```sh
+bash scripts/build_marvell.sh native-recovery
+# WIFI is the absolute MarvellW8897Kext.kext path from this build.
+./orchard verify-station --recovery "$WIFI"
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation -DORCHARD_RECOVERY radio/attach-native.c -o build/attach-station-v12
+python3 tools/stage_lab.py prepare-recovery "$WIFI"
+ORCHARD_REHEARSE_RECOVERY=1 ORCHARD_NATIVE_BINARY="$WIFI/Contents/MacOS/MarvellW8897Kext" python3 -m unittest discover -s tests
+```
+
+Only `python3 tools/stage_lab.py update-recovery` replaces the known
+binding-11 executable in the optional lab. Use `check-recovery` for
+readback and `rollback-recovery` to restore 11. Do not boot a partial
+write. The private rehearsal checked the 385-file tree and rollback
+after an interrupted replacement. After an attended `configfile /lab.cfg`
+boot check `./orchard check-lab-boot --require-recovery` before a
+[manual startup](#combined-lab). For Wi-Fi only, skip IR. Check the
+Apple power state, network list and one saved selection. On success
+require [interface-bound traffic](#verify-station-traffic) over time
+and after a separate rejoin. Do not repeatedly start the firmware.
+
+2026-12-14 staging record: 263 tests passed with the recovery rehearsal
+enabled. The USB update verified 1,042 recovery files. Independent
+readback matched the 385-file lab tree (inventory SHA-256
+`755e30e32d7fd928db68242ce66ae65614fc4b4a60f06f6d24ad6c6b7548964d`),
+the unchanged shortcut and five-second picker. The running driver was
+still binding-11. This verifies the medium, not a binding-12 connection.
+Internal EFI was not changed.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional

@@ -7,6 +7,27 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
+**2026-12-14, normal boot read-only audit:** The recorded ESP had
+all 385 expected front-only files, with 11 additional files outside
+the injection directories. The five-second picker, radio and front
+startup jobs, viewer and active extension 10 passed their checks.
+Normal boot still has the continuous front camera with standard field
+and the count-only Marvell driver. No EFI write. Use the separate
+[dual profile qualification](DISTRIBUTION.md#promote-dual-video)
+before replacing that camera executable.
+
+**Next Wi-Fi test:** [Binding-12](NATIVE-WIFI.md#binding-12-recovery-trial)
+keeps `lab.cfg`. Verify the running version after boot with
+`./orchard check-lab-boot --require-recovery`. Do not confuse the
+one-shot Apple power preference with attaching or starting the radio.
+
+**2026-12-14, binding-11 hardware:** [IR test bars and shutdown passed](CAMERA.md#ir-vertical-pattern)
+before the single radio startup. [Apple Wi-Fi listed networks](NATIVE-WIFI.md#binding-11-hardware-result)
+but association did not complete. No AWDL or CUDA. Keep the independent
+connection first. Do not issue a second attach or firmware start.
+The normal dual-camera rehearsal and exact rollback passed on private
+copies only; the lab is **not** the normal video qualification profile.
+
 **2026-12-14, optional lab media:** [Binding-11 and the IR pattern driver](NATIVE-WIFI.md#binding-11-session-trial)
 passed readback on the Kingston. No automatic startup or default change.
 Check the running pair with `./orchard check-lab-boot --require-session`.

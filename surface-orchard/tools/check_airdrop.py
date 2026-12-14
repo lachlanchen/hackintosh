@@ -139,10 +139,27 @@ SESSION_LABELS = ("TX calls", "queued", "completed", "failed", "RX calls", "deli
                   "disconnects", "confirmed selections", "join failures")
 
 
+ASSOCIATION_REASONS = ("unclassified", "firmware association error", "unhandled authentication response",
+                       "authentication refused", "association response timeout", "authentication response timeout",
+                       "firmware authentication error", "association rejected")
+
+
+def association_totals(node, *, revision):
+    raw = node.get("OrchardAssociationFailures")
+    if revision!="binding-12" or not isinstance(raw,bytes) or len(raw)!=40:
+        return None
+    version,last,*values=struct.unpack("<10I",raw)
+    kind,code=divmod(last,65536)
+    if (version!=1 or kind>=len(ASSOCIATION_REASONS) or code>255 or bool(kind)!=bool(code) or
+            (kind and not values[kind]) or (kind==4 and code!=1) or (kind==5 and code!=2)):
+        return None
+    return tuple(values),ASSOCIATION_REASONS[kind],code
+
+
 def session_totals(node, *, revision):
     """A sample taken by the manual status call. Counters can advance independently."""
     raw = node.get("OrchardSessionTotals")
-    if revision!="binding-11" or not isinstance(raw,bytes) or len(raw)!=64:
+    if revision not in ("binding-11","binding-12") or not isinstance(raw,bytes) or len(raw)!=64:
         return None
     version,*values,failure = struct.unpack("<16I",raw)
     if version!=1 or failure>=len(SESSION_FAILURES) or (values[-1] and not failure):
@@ -158,7 +175,8 @@ def join_totals(node, *, revision="binding-8"):
     version, latency, addresses, writes, verified, faults, candidates, submitted, connected, step, rc = (
         struct.unpack("<11I", raw))
     steps = {("binding-8",1):JOIN_STEPS, ("binding-9",2):PERSONAL_STEPS,
-             ("binding-10",2):PERSONAL_STEPS, ("binding-11",2):PERSONAL_STEPS}.get((revision,version))
+             ("binding-10",2):PERSONAL_STEPS, ("binding-11",2):PERSONAL_STEPS,
+             ("binding-12",2):PERSONAL_STEPS+("cooldown",)}.get((revision,version))
     if (not steps or not 0 < step < len(steps) or faults > 1 or
             not verified+faults <= writes <= addresses or not connected <= submitted <= candidates):
         return None
@@ -191,6 +209,7 @@ def join_hint(counts):
         "authentication": "requested authentication mode not supported",
         "material": "unsupported key format",
         "overrideIE": "unsupported security override",
+        "cooldown": "waiting after repeated association failures on this access point",
     }.get(step)
     if not reason:
         return None
@@ -307,7 +326,17 @@ def station_status(data, nodes):
         print("Last explicit status sample (cumulative, not link status):",
               ", ".join(f"{k}={n}" for k,n in zip(SESSION_LABELS,sample)))
         print("Last recorded join failure stage:", sample[-1])
-    if data.get("native_revision") in ("binding-8","binding-9","binding-10","binding-11") and "OrchardJoinTotals" in node:
+    if "OrchardAssociationFailures" in node:
+        failures=association_totals(node,revision=data.get("native_revision"))
+        if failures is None:
+            print("Unexpected association record. No further checks.")
+            return False
+        values,reason,code=failures
+        if any(values):
+            print("Association failure sample:",", ".join(
+                f"{k}={n}" for k,n in zip(ASSOCIATION_REASONS,values) if n))
+            print(f"Last failure: {reason}, status {code}. Not a password diagnosis.")
+    if data.get("native_revision") in ("binding-8","binding-9","binding-10","binding-11","binding-12") and "OrchardJoinTotals" in node:
         counts = join_totals(node,revision=data["native_revision"])
         if counts is None:
             print("Unexpected join record. No further checks.")

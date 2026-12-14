@@ -29,11 +29,13 @@ class AirDropTests(unittest.TestCase):
     def test_personal_steps_do_not_reinterpret_earlier_versions(self):
         for revision,version in (("binding-7",2),("binding-8",2),("binding-9",1),("binding-9",2),
                                  ("binding-10",1),("binding-10",2),("binding-11",1),("binding-11",2),
-                                 ("binding-12",2)):
-            for step in range(20,27):
+                                 ("binding-12",1),("binding-12",2),("binding-13",2)):
+            for step in range(20,28):
                 raw=struct.pack("<11I",version,2,1,1,1,0,1,0,0,step,0xe00002c7)
                 detail=check.join_totals({"OrchardJoinTotals":raw},revision=revision)
-                if revision in ("binding-9","binding-10","binding-11") and version==2 and step<26:
+                if revision=="binding-12" and version==2 and step==26:
+                    self.assertEqual(detail[8],"cooldown")
+                elif revision in ("binding-9","binding-10","binding-11","binding-12") and version==2 and step<26:
                     self.assertEqual(detail[8],("candidate","specification","advertisement","authentication",
                                                 "material","overrideIE")[step-20])
                 else:
@@ -194,6 +196,21 @@ class StationCheck(unittest.TestCase):
             self.assertIsNone(check.session_totals(ctrl,revision="binding-11"))
             with patch("sys.stdout",new=io.StringIO()):
                 self.assertFalse(check.station_status(data,[ctrl]))
+
+    def test_association_failures_bound_to_recovery_build(self):
+        def parse(raw, revision="binding-12"):
+            return check.association_totals({"OrchardAssociationFailures":raw},revision=revision)
+        counts=tuple(range(1,9))
+        for kind,label in enumerate(check.ASSOCIATION_REASONS):
+            code={0:0,4:1,5:2}.get(kind,17)
+            raw=struct.pack("<10I",1,(kind<<16)+code,*counts)
+            self.assertEqual(parse(raw),(counts,label,code))
+            self.assertIsNone(parse(raw,"binding-11"))
+        for invalid in (None,raw[:39],raw+b".",bytes(40),raw.hex(),b"\2"+raw[1:]):
+            self.assertIsNone(parse(invalid))
+        for field in (1,0x10000,0x10100,0x40002,0x50001,0x80001):
+            self.assertIsNone(parse(struct.pack("<10I",1,field,*counts)))
+        self.assertIsNone(parse(struct.pack("<10I",1,0x10001,*([0]*8))))
 
     def test_anonymous_counts_only(self):
         good=(3,0,2,33,30,13,13,3)

@@ -290,6 +290,29 @@ void stationLeave(void *adapter,mlan_ioctl_req *req) {
     events=releases=key.sets=key.queries=0;
 }
 
+#ifdef ORCHARD_RECOVERY
+void stationReject(void *adapter,mlan_ioctl_req *request,unsigned capability,unsigned status,unsigned aid) {
+    mlan_adapter *a=adapter;
+    mlan_private *p=a->priv[0];
+    assert(allocated && locks && p->pattempted_bss_desc && !p->port_open && !events);
+    a->callbacks.moal_malloc=reserve_bytes;
+    a->callbacks.moal_mfree=free_bytes;
+    HostCmd_DS_COMMAND reply={0};
+    reply.command=HostCmd_CMD_802_11_ASSOCIATE|HostCmd_RET_BIT;
+    reply.size=S_DS_GEN+sizeof(IEEEtypes_AssocRsp_t);
+    t_u16 fields[]={(t_u16)capability,(t_u16)status,(t_u16)aid};
+    __builtin_memcpy(&reply.params,fields,sizeof(fields));
+    assert(wlan_ret_802_11_associate(p,&reply,request)==MLAN_STATUS_FAILURE);
+    assert(!p->media_connected && !p->port_open && !events && !releases && request->status_code);
+    wlan_free_priv(p);
+    wlan_free_lock_list(a);
+    assert(!allocated && !locks);
+    __builtin_memset(&key,0,sizeof(key));
+    __builtin_memset(p,0,sizeof(*p));
+    __builtin_memset(a,0,sizeof(*a));
+}
+#endif
+
 void stationDone(void *adapter) {
     mlan_adapter *a=adapter;
     mlan_private *p=a->priv[0];

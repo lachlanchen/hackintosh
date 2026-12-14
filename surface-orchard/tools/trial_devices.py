@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from check_restart import route_present
-from orchard_postboot import (DUAL_VIDEO, GUARDED_REVISIONS, LAB_PASSIVE, ROOT, SCENE_ATTACHED,
+from orchard_postboot import (DUAL_VIDEO, GUARDED_REVISIONS, LAB_PASSIVE, PATTERN_REVISIONS, ROOT, SCENE_ATTACHED,
                               gate_state, marvell_interface, registry, report)
 from verify_recovery import digest
 
@@ -21,6 +21,7 @@ JOIN_ATTACH = ROOT/"build/attach-station-v8"
 PERSONAL_ATTACH = ROOT/"build/attach-station-v9"
 CHANNEL_ATTACH = ROOT/"build/attach-station-v10"
 SESSION_ATTACH = ROOT/"build/attach-station-v11"
+RECOVERY_ATTACH = ROOT/"build/attach-station-v12"
 GUARD = ROOT/"build/ir-guard/ir-guard"
 IR_PATTERN = ROOT/"build/ir-trial/ir-pattern"
 IR = ROOT/"build/device-video/ir-id"
@@ -28,6 +29,7 @@ IR_STEPS = ("ir-pulse","ir-standby","ir-pattern")
 PATTERN_ARMED = "awaiting local request"
 PATTERN_OK = "OV7251 vertical bars verified"
 PINS = {
+    RECOVERY_ATTACH:"9fd2f5ff58eef6bb00a4248cf81f525ea45fec0fa63e47b7ae8a70a9ec5861d2",
     SESSION_ATTACH:"1ba8ac8460e073e3ff455dc4f3a645c90c242b44d598c25ed572fb0a45e62052",
     IR_PATTERN:"f07e84b264d71291efd417e6381e65365a96f3032be6f21f28a456adf7cca2fd",
     CHANNEL_ATTACH:"ba520109415e1cd8b95bbafddb0a79bd7631d384cb122347345a6868920523e4",
@@ -177,7 +179,7 @@ def request(data,action,controllers):
     lab = data.get("lab_trial") is not None
     revision=data.get("native_revision","binding-6")
     guarded=revision in GUARDED_REVISIONS
-    session=revision=="binding-11"
+    session=revision in PATTERN_REVISIONS
     if session!=("infrared_pattern" in cam) or (session and not lab):
         raise ValueError("Mismatched IR pattern and station builds")
     if data.get("marvell_build")=="native-binding-trial":
@@ -236,7 +238,8 @@ def request(data,action,controllers):
         raise ValueError("Not an idle matching Wi-Fi trial")
     if native and action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
         helpers={"binding-6":ATTACH,"binding-7":SCAN_ATTACH,"binding-8":JOIN_ATTACH,
-                 "binding-9":PERSONAL_ATTACH,"binding-10":CHANNEL_ATTACH,"binding-11":SESSION_ATTACH}
+                 "binding-9":PERSONAL_ATTACH,"binding-10":CHANNEL_ATTACH,"binding-11":SESSION_ATTACH,
+                 "binding-12":RECOVERY_ATTACH}
         return [helpers[revision],"--attach"]
     if (daily or (native and action=="start" and data.get("native_gate")=="matching")) and len(controllers)==1:
         if idle_controller(controllers[0], native):

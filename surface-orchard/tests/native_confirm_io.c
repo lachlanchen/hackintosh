@@ -3,6 +3,32 @@
 // station lookup. Do not invoke BSS_START or any command transport.
 #include "native_scan_io.c"
 
+#ifdef ORCHARD_RECOVERY
+void verifySelectedScan(mlan_ioctl_req *request,const t_u8 *peer,unsigned channel) {
+    assert(request && request->req_id==MLAN_IOCTL_SCAN && request->action==MLAN_ACT_SET);
+    mlan_ds_scan *scan=(mlan_ds_scan *)request->pbuf;
+    assert(scan && scan->sub_command==MLAN_OID_SCAN_USER_CONFIG);
+    assert(request->buf_len>=sizeof(wlan_user_scan_cfg)+
+           __builtin_offsetof(mlan_ds_scan,param.user_scan.scan_cfg_buf));
+    wlan_user_scan_cfg *cfg=(wlan_user_scan_cfg *)scan->param.user_scan.scan_cfg_buf;
+    assert(scan->param.user_scan.scan_cfg_len==sizeof(*cfg) && !cfg->keep_previous_scan);
+    for (unsigned i=0;i<sizeof(cfg->ssid_list);++i) assert(!((const t_u8 *)cfg->ssid_list)[i]);
+    assert(!__builtin_memcmp(cfg->specific_bssid,peer,6) && !cfg->chan_list[1].chan_number);
+    station.bss_mode=MLAN_BSS_MODE_INFRA;
+    station.config_bands=adapter.fw_bands=BAND_B|BAND_G|BAND_A;
+    wlan_scan_cmd_config_tlv output={0};
+    ChanScanParamSet_t entries[WLAN_USER_SCAN_CHAN_MAX]={0};
+    MrvlIEtypes_ChanListParamSet_t *last=MNULL;
+    t_u8 maximum=0,filtered=0,current=0;
+    assert(wlan_scan_setup_scan_config(&station,cfg,&output.config,&last,entries,
+                                       &maximum,&filtered,&current)==MLAN_STATUS_SUCCESS);
+    assert(maximum && filtered && !cfg->ssid_filter && !__builtin_memcmp(output.config.specific_bssid,peer,6));
+    assert(entries[0].chan_number==channel && entries[0].bandcfg.chanBand==(channel>14));
+    assert(entries[0].chan_scan_mode.passive_scan && !entries[0].chan_scan_mode.passive_to_active_scan);
+    assert(entries[0].min_scan_time==230 && entries[0].max_scan_time==230 && !entries[1].chan_number);
+}
+#endif
+
 #ifdef ORCHARD_CHANNEL
 int metadataChannel(unsigned ch,int five) {
     BSSDescriptor_t bss={0};

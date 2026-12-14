@@ -84,6 +84,16 @@ extern "C" void hostSent(mlan_buffer *packet) {
 }
 
 static unsigned openLinks,secureLinks;
+#ifdef ORCHARD_RECOVERY
+extern "C" void verifySelectedScan(mlan_ioctl_req *,const uint8_t *,unsigned);
+extern "C" void stationReject(void *,mlan_ioctl_req *,unsigned,unsigned,unsigned);
+using Outcome=Host::StationAssociation;
+struct FailedAssociation {
+    unsigned cap,code,aid;
+    Outcome::Reason reason;
+};
+static const FailedAssociation *failure;
+#endif
 static void handoff(ScanWire::OrchardInfra &sta,bool secure,bool early,unsigned channel) {
     stationResponse(host.adapter,submitted,secure);
     checkHost(host.associated && host.connectPending && !host.published && !sta.up);
@@ -215,6 +225,9 @@ static bool confirmOn(ScanWire::OrchardInfra &sta,unsigned row,unsigned selected
         memcpy(selection+80,pmk,sizeof(pmk));
     }
     checkHost(!sta.handle(Request::join,selection) && !sta.window.valid);
+#ifdef ORCHARD_RECOVERY
+    verifySelectedScan(submitted,bssid,selected);
+#endif
 #ifdef ORCHARD_SESSION
     checkHost(sta.fromHistory==partial && bool(sta.target.meta.ieLength)!=partial);
 #endif
@@ -239,6 +252,21 @@ static bool confirmOn(ScanWire::OrchardInfra &sta,unsigned row,unsigned selected
                 startCandidate(host.adapter,submitted);
 #endif
 #ifdef ORCHARD_RELEASE
+#ifdef ORCHARD_RECOVERY
+                if (failure) {
+                    stationReject(host.adapter,submitted,failure->cap,failure->code,failure->aid);
+                    checkHost(!host.associated && !host.authorized && host.connectPending);
+                    finish(host.connectRequest,MLAN_STATUS_FAILURE);
+                    checkHost(!host.connectPending && host.connectPhase==12 && !host.published);
+                    t_u32 summary[Outcome::count+2]{};
+                    host.association.snapshot(summary);
+                    checkHost(summary[0]==1 && summary[1]==(failure->reason ?
+                        (unsigned(failure->reason)<<16)|failure->code : 0));
+                    for (unsigned n=0;n<Outcome::count;++n)
+                        checkHost(summary[n+2]==unsigned(n==failure->reason));
+                    return false;
+                }
+#endif
                 handoff(sta,secure,immediate,selected);
                 return true;
 #endif
@@ -405,6 +433,28 @@ int main() {
         }
     }
     puts("Menu retained after partial sweep: 16 fresh links, 32 changed peers rejected. Simulated.");
+#ifdef ORCHARD_RECOVERY
+    const FailedAssociation cases[]={
+        {0xffff,6,0xffff,Outcome::internalAssociation},
+        {0xfffe,13,0xffff,Outcome::unhandledAuthentication},
+        {0xfffd,17,0xffff,Outcome::refusedAuthentication},
+        {0xfffc,1,0xffff,Outcome::associationTimeout},
+        {0xfffc,2,0xffff,Outcome::authenticationTimeout},
+        {0xfffb,1,0xffff,Outcome::internalAuthentication},
+        {0x431,17,0,Outcome::rejected},
+        {0xfffc,3,0xffff,Outcome::unknown},
+        {0xfffd,13,0,Outcome::unknown},
+        {0x431,2048,0,Outcome::unknown},
+    };
+    partial=false;
+    const unsigned bands[]={6,36};
+    for (const auto &row:cases) {
+        failure=&row;
+        for (unsigned channel:bands) checkHost(!confirm(1,channel,true,false,true,Change::none));
+    }
+    failure=nullptr;
+    puts("Recovery: passive single-channel confirmations, 20 vendor association failures, no false link.");
+#endif
 #endif
 #endif
 #endif
