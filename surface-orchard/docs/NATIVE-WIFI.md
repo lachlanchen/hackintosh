@@ -857,6 +857,16 @@ Do not boot after an incomplete write. No mixed combination is authorized by
 the device helpers. After an attended boot check `./orchard check-lab-boot
 --require-session` **before** any hardware requests.
 
+**USB readback, 2026-12-14:** the scratch rehearsal verified both
+interrupted pairs, both single-file interruption points, the complete
+switch and rollback. All 260 tests passed. The Kingston then changed from
+binding-9 directly to 11. The 385-file lab fingerprint is
+`575c03a9759da072a041f3abe6d3342292d302b47e124d41990b7e09905b65f6`.
+Only the camera and station executables differ from the previous copy.
+The same shortcut, five-second picker and 1,042 recovery files passed
+readback. The new menu passed its six checks and was staged for the next
+login. These are media and software checks, **not** a binding-11 boot.
+
 After a successful Apple-menu join with the independent en1 default, run
 `./orchard wifi-link --https --sustain`. Six new TLS transfers are bound
 to Marvell at 0, 10, 30, 60, 90 and 120 seconds. Require a stable set of

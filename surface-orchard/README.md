@@ -56,7 +56,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
-| Native Wi-Fi development | `configfile /lab.cfg` | [Binding-9 lab](docs/NATIVE-WIFI.md#combined-lab). Manual radio, dual RGB video, guarded standby checks and passive GTX visibility. Keep the independent adapter connected. |
+| Native Wi-Fi development | `configfile /lab.cfg` | [Binding-11 lab](docs/NATIVE-WIFI.md#binding-11-session-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |
 | Qualify both cameras for normal startup | `configfile /video.cfg` | [Both RGB cameras](docs/CAMERA.md#dual-video-trial) with the previous normal Marvell and Bluetooth startup. |
 | Orchard network list | `configfile /daily.cfg` | [Manual scan-list radio](docs/DAILY-USE.md#dual-video-with-network-names), not native Wi-Fi. |
 
@@ -85,8 +85,9 @@ Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 No entry enables AirDrop or CUDA. The [manual GPU profile](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification)
 is an offline rehearsal only. Neither `gpu.cfg` nor `aperture.cfg` is that profile.
-The [infrared pattern test](docs/CAMERA.md#ir-vertical-pattern) and
-[peer timing tests](docs/NATIVE-WIFI.md#peer-availability-windows) are offline only.
+The [infrared pattern test](docs/CAMERA.md#ir-vertical-pattern) is staged
+on that USB only. [Peer timing tests](docs/NATIVE-WIFI.md#peer-availability-windows)
+are offline only.
 
 On the original private checkout, [`./orchard review-normal-video`](docs/DISTRIBUTION.md#normal-video-rehearsal)
 tests a full-width front and rear camera upgrade and rollback **on copies only**.

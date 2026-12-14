@@ -7,6 +7,15 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
+**2026-12-14, optional lab media:** [Binding-11 and the IR pattern driver](NATIVE-WIFI.md#binding-11-session-trial)
+passed readback on the Kingston. No automatic startup or default change.
+Check the running pair with `./orchard check-lab-boot --require-session`.
+For Wi-Fi only skip every IR step. For both, the [attended white-light,
+standby and pattern sequence](CAMERA.md#ir-vertical-pattern) must precede
+radio attachment. Never carry over a previous boot's indicator result.
+On any ambiguity stop. Rollback to the previous verified pair with
+`python3 tools/stage_lab.py rollback-session` on the original checkout.
+
 **2026-12-14, binding-9 lab:** One [native Apple-menu join and HTTPS
 transfer](NATIVE-WIFI.md#binding-9-live-traffic) succeeded. Traffic
 subsequently stalled despite an active link. The independent USB service
