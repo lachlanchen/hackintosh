@@ -6,6 +6,7 @@
 #include "InfraredPattern.hpp"
 #include "InfraredBars.h"
 #include "InfraredMappings.hpp"
+#include "InfraredReceiver.h"
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODMACommand.h>
 
@@ -54,14 +55,15 @@ struct IRReceiver {
     bool resumed=false;
     bool start() {
         if (!orchard::infrared::mapped<IODMACommand,IOBufferMemoryDescriptor>(ring,kIODirectionOut) ||
-            !oc_ir_table(&ring,nullptr)) return false;
+            !oc_ir_table(&ring,nullptr) || !oc_ir_channels(&dev,false)) return false;
         idle=oc_rd(&dev,0,0x1408);
         if (idle==UINT32_MAX) return false;
         resumed=true;
         oc_wr(&dev,0,0x1408,8);
         IOSleep(1);
-        return oc_rd(&dev,0,OC_CIO2_CDMAC0(0))!=UINT32_MAX && !oc_cio2_start(&ring);
+        return oc_ir_channels(&dev,false) && !oc_cio2_start(&ring);
     }
+    bool ready() const { return oc_ir_receiving(&ring); }
     bool collect(IRSensor &sensor) {
         // Three complete warmup frames before the test descriptor. Reject stale
         // data and late completion. No rearming or export of image memory.
@@ -76,13 +78,16 @@ struct IRReceiver {
         return false;
     }
     bool stop() {
-        if (ring.running) oc_cio2_stop(&ring);
+        const bool started=ring.running;
+        if (started) oc_cio2_stop(&ring);
         else if (dev.master) { bool halted=false; oc_stop_cio2(&dev,&halted); }
         if (dev.master || dev.quarantine) return false;
-        if (resumed) {
-            oc_wr(&dev,0,0x1500,0);
-            if (idle&4) oc_wr(&dev,0,0x1408,4);
+        if (started && !oc_ir_detach_table(&ring)) {
+            dev.quarantine=true;
+            return false;
         }
+        if (resumed && !oc_ir_channels(&dev,false)) return false;
+        if (resumed && (idle&4)) oc_wr(&dev,0,0x1408,4);
         return true;
     }
     bool valid() const {
@@ -111,15 +116,13 @@ IRResult runIRPattern(IRSensor &sensor) {
     oc_dev dev{};
     dev.pci=pci;
     dev.reg[0]=reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress());
+    dev.regLen[0]=map->getLength();
     auto test=[&]() {
         if (pm&3) { pci->configWrite16(cap+4,pm&~0x8003u); IOSleep(10); }
         if ((pci->configRead16(cap+4)&3) || pci->configRead16(4)!=cmd) return IRResult::receiver;
         pci->configWrite16(4,cmd|0x402);
         if (pci->configRead16(4)!=(cmd|0x402)) return IRResult::receiver;
-        for (unsigned i=0;i<20;++i)
-            if (oc_rd(&dev,0,OC_CIO2_CDMAC0(i))&OC_CIO2_CDMAC0_DMA_EN) return IRResult::busy;
-        for (unsigned i=0;i<4;++i)
-            if (oc_rd(&dev,0,OC_CIO2_PIPE_BASE(i)+OC_CIO2_CSIRX_ENABLE)) return IRResult::busy;
+        if (!oc_ir_channels(&dev,false)) return IRResult::busy;
         if (oc_ir_prepare(ring,&dev)) return IRResult::receiver;
         IRReceiver rx{dev,*ring};
         sensor.began=oc_now_us();

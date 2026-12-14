@@ -3,6 +3,7 @@
 #include "oc_isp.h"
 #include "oc_ir_timing.h"
 #include "InfraredBars.h"
+#include "InfraredReceiver.h"
 #include <math.h>
 
 static unsigned value(unsigned x, unsigned y) {
@@ -182,15 +183,71 @@ static void descriptors(oc_cio2 *ring, const oc_cio2_frame *frame) {
     printf("IR descriptors: %u %s faults rejected.\n",faults,frame?"post-stop":"pre-start");
 }
 
+static void channel_checks(oc_cio2 *ring, bool stopped) {
+    oc_dev *d=ring->dev;
+    const bool active=ring->running;
+    assert(!active || !stopped);
+    assert(oc_ir_channels(d,active) && !oc_ir_channels(d,!active));
+    assert(oc_ir_receiving(ring)==active);
+    const uint32_t table=regs[CDMABA(0)/4];
+    unsigned faults=0;
+#define REFUSE(field,value) do { \
+    __typeof__(field) orig=(field); \
+    (field)=(value); \
+    const uint32_t expected=regs[CDMABA(0)/4]; \
+    assert(!oc_ir_receiving(ring)); \
+    if (stopped) assert(!oc_ir_detach_table(ring)); \
+    else if (!active) assert(!oc_ir_channels(d,false)); \
+    assert(regs[CDMABA(0)/4]==expected); \
+    (field)=orig; ++faults; \
+} while (0)
+    REFUSE(d->regLen[0],65535);
+    REFUSE(d->reg[0],NULL);
+    REFUSE(d->quarantine,true);
+    REFUSE(d->master,!active);
+    for (unsigned i=0;i<20;++i) {
+        REFUSE(regs[CDMAC0(i)/4],UINT32_MAX);
+        REFUSE(regs[CDMAC0(i)/4],regs[CDMAC0(i)/4]^CDMAC0_DMA_EN);
+    }
+    for (unsigned i=0;i<4;++i) {
+        const unsigned base=PIPE_BASE(i);
+        REFUSE(regs[(base+CSIRX_ENABLE)/4],!(active && i==2));
+        REFUSE(regs[(base+MIPIBE_ENABLE)/4],!(active && i==2));
+    }
+    if (active || stopped) {
+        REFUSE(ring->fbpt.pa[0],0);
+        REFUSE(ring->fbpt.pa[0],ring->fbpt.pa[0]+1);
+        REFUSE(ring->fbpt.valid,false);
+        REFUSE(regs[CDMABA(0)/4],table+1);
+        REFUSE(regs[CDMABA(0)/4],UINT32_MAX);
+    }
+    if (active) {
+        REFUSE(regs[(PIPE_BASE(2)+CSIRX_NOF_ENABLED_LANES)/4],2);
+        REFUSE(regs[INT_EN/4],1);
+        assert(!oc_ir_detach_table(ring) && regs[CDMABA(0)/4]==table);
+    }
+    if (stopped) {
+        REFUSE(regs[CDMAC0(0)/4],0);
+        assert(table && oc_ir_detach_table(ring) && !regs[CDMABA(0)/4]);
+        assert(!oc_ir_detach_table(ring));
+    }
+#undef REFUSE
+    printf("IR channel ownership: %u %s changes rejected.\n",faults,
+           active ? "running" : stopped ? "post-stop" : "idle");
+}
+
 static void pattern(void) {
     oc_dev device={0};
     device.reg[kOCRegionCIO2]=regs;
+    device.regLen[kOCRegionCIO2]=sizeof(regs);
     failAt=UINT_MAX;
     memset(regs,0,sizeof(regs));
     oc_cio2 ring;
     assert(!oc_ir_prepare(&ring,&device));
     descriptors(&ring,NULL);
+    channel_checks(&ring,false);
     assert(!oc_cio2_start(&ring) && master);
+    channel_checks(&ring,false);
     for (unsigned i=0;i<4;++i) {
         fbpt_entry *slot=slot_entries(&ring,i);
         slot[0].first.ctrl=0;
@@ -202,6 +259,7 @@ static void pattern(void) {
     vertical_bars(raw,false,false);
     assert(!oc_ir_bars(&ring,&frame));
     oc_cio2_stop(&ring);
+    channel_checks(&ring,true);
     assert(!master && oc_ir_bars(&ring,&frame));
     descriptors(&ring,&frame);
     for (unsigned i=0;i<4;++i) {

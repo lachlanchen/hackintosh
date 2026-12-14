@@ -1618,6 +1618,25 @@ observation. An incomplete first frame must not shorten the warmup.
 or hardware: 3,642 mapping faults, 176 pre-start and 156 post-stop faults
 were rejected under ASan and UBSan.
 
+**IR receiver ownership (2026-12-14, offline).** A successful idle sample
+before configuring the sensor is not enough. The [receiver checks](../camera/include/InfraredReceiver.h)
+repeat after preparing the buffers and again after resuming the receiver.
+All 20 DMA channels and all four CSI inputs and backends must be idle.
+Before enabling the test stream, after enabling it and after collecting
+the frame, only channel 0 and input 2 may be active. Check the programmed
+table address, one lane and disabled top-level interrupts. Compare the
+[CIO2 start sequence](https://github.com/torvalds/linux/blob/v6.12/drivers/media/pci/intel/ipu3/ipu3-cio2.c#L435-L469)
+and [DMA register layout](https://github.com/torvalds/linux/blob/v6.12/drivers/media/pci/intel/ipu3/ipu3-cio2.h#L219-L233).
+
+After stop, confirm the halt and the exact table address before removing
+that reference. Do not clear an unexpected pointer or free potentially
+active buffers. The [memory-backed receiver](../tests/camera_infrared_receiver.c)
+rejected 52 idle, 59 running and 58 post-stop changes, including a second
+attempt to detach an already cleared table as a separate negative check.
+These are sampled values, not evidence that the physical controller
+will return the expected register values. Only the unlinked IR pattern
+object contains these changes. No test light or camera was activated.
+
 Three complete frames are skipped. The next descriptor must be complete,
 observed 90 to less than 600 ms after the stream request and owned by the
 CPU after shutdown. [Validation](../camera/include/InfraredBars.h)
@@ -1625,7 +1644,7 @@ checks a narrow eight-bar hypothesis; a different actual test pattern
 could fail. No pixel export, preview, virtual device or face recognition.
 The host simulator rejected 1,020 single-register reset mismatches
 before the next write, 255 changed pre-pattern values before enabling
-bars, 4,334 failed operations (including lost acknowledgements) and
+bars, 4,340 failed operations (including lost acknowledgements) and
 1,440 read-bit changes. Four synthetic bar
 arrangements passed; black, white, ramp, corrupted frames and all 399,360
 shorter lengths failed. ASan and UBSan passed. The previous `ir-guard`

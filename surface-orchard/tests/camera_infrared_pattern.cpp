@@ -84,6 +84,10 @@ struct Receiver {
         if (ack || s.posted) s.running=true;
         return ack;
     }
+    bool ready() {
+        assert(s.running && s.light && s.clk && s.rst);
+        return s.ok();
+    }
     bool collect(Sensor &d) {
         assert(&d==&s && s.running && s.reg[0x0100]==1);
         s.protectedAccess();

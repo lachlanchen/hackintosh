@@ -99,10 +99,13 @@ Pattern patternTrial(Device &d,Receiver &rx) {
         receiver=true;
         if (!rx.start()) return Pattern::receiver;
         if (!checked(d,false) || !guarded(d)) return Pattern::readback;
+        if (!rx.ready()) return Pattern::receiver;
         stream=true; // Failure to acknowledge can still mean streaming.
         if (!d.write(0x0100,1)) return Pattern::stream;
         if (!checked(d,true)) return Pattern::readback;
+        if (!rx.ready()) return Pattern::receiver;
         if (!guarded(d) || !rx.collect(d) || !guarded(d)) return Pattern::frame;
+        if (!rx.ready()) return Pattern::receiver;
         return checked(d,true) ? Pattern::passed : Pattern::readback;
     };
     const Pattern result=run();
