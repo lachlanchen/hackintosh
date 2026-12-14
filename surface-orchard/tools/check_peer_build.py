@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
-from native_layout import Image, KERNEL, require, signature
+from native_layout import Image, KERNEL, check_class_size, require, signature
 
 ROOT = Path(__file__).resolve().parents[1]
 MLAN = Path("nxp-mwifiex/mlan")
@@ -50,8 +50,11 @@ SESSION_DELTA = {
     "mlan_sta_ioctl.c": "d55c3b10765b37e73cb968e0afb800ec0134adc9999b253ad23a72aad064abb5",
     "mlan_main.h": "4bde3962b5b878bb34b828879950af70c7992d12f06b6b622c5698392202b203",
 }
+RECOVERY_HOST = "44203b6befb1234b2750997b27c696ea31065eef06edbc42856423d52ca46be8"
+RECOVERY_JOIN = "4a77aa837fdd2ac84bb00c436f994c7eff8932cdd0708cd801e06ed8c3383c31"
 TREES = {7:"13115cc512cf0089599a0d32a97f58e04910e5f5c3f7226c305412f336d5df7b",
-         11:"d840406a17727afb6ce56dc464c9690026cf4fd5fb2fa5f2596b1ec91753e218"}
+         11:"d840406a17727afb6ce56dc464c9690026cf4fd5fb2fa5f2596b1ec91753e218",
+         12:"67490638473fc865021b4af1bcff22a5060dd6f65fb9862f862d2bea3e371648"}
 PEER = {
     "IO80211AWDLProtocol.h": "ba02a5a2fd4b0aa37030be93a350d675e5f8468292c8f6aa5c9941b4588de823",
     "IO80211VirtualInterface.h": "791f4cbf9e5027d00673b15f3bcf3f8792e68c6fc495b2c37f9417703ea5e96e",
@@ -140,6 +143,8 @@ def verify_timeline(kernel):
 def verify_peer(kernel, ast):
     verify_timeline(kernel)
     verify_controls(kernel)
+    for name in ("IO80211VirtualInterface", "IO80211AWDLProtocol"):
+        check_class_size(kernel, name, 0x120)
     require(ast.get("kind") == "CXXRecordDecl" and ast.get("completeDefinition") and
             ast.get("name") == "IO80211AWDLProtocol", "Missing typed peer declaration")
     methods = [decl for decl in ast["inner"] if decl.get("pure")]
@@ -165,14 +170,23 @@ def copy_checked(src, dest, digest):
     require(sha256(dest.read_bytes()).hexdigest() == digest, f"Unexpected input: {src.name}")
 
 
-def stage(source, reference, tmp):
+def station_inputs(host_digest):
     host = WIFI/"MarvellW8897MlanHost.cpp"
-    require(not (source/host).is_symlink(), "Unexpected host symlink")
-    revision = 11 if sha256((source/host).read_bytes()).hexdigest()==SESSION_HOST else 7
+    revision = {INPUTS[host]: 7, SESSION_HOST: 11, RECOVERY_HOST: 12}.get(host_digest)
+    require(revision in TREES, "Unexpected station host")
     inputs = {MLAN/k:v for k,v in PROTOCOL_INPUTS.items()} | INPUTS
-    if revision==11:
+    if revision in (11, 12):
         inputs.update({MLAN/k:v for k,v in SESSION_DELTA.items()})
-        inputs[host] = SESSION_HOST
+        inputs[host] = host_digest
+    if revision == 12:
+        inputs[MLAN/"mlan_join.c"] = RECOVERY_JOIN
+    return revision, inputs
+
+
+def stage(source, reference, tmp):
+    host = source/WIFI/"MarvellW8897MlanHost.cpp"
+    require(not host.is_symlink() and host.is_file(), "Unexpected station host path")
+    revision, inputs = station_inputs(sha256(host.read_bytes()).hexdigest())
     for path, digest in inputs.items():
         copy_checked(source / path, tmp / path, digest)
     # All translation units must resolve the patched command prototype.
@@ -193,7 +207,7 @@ def stage(source, reference, tmp):
         tree.update(p.name.encode()+b"\0"+sha256(p.read_bytes()).digest())
     require(tree.hexdigest() == TREES[revision],
             "Unexpected MLAN unit or header set")
-    if revision==11:
+    if revision in (11, 12):
         # The station exports copies of these pragma-once headers. The peer
         # headers include their siblings, so use one physical file per name.
         for name in ("PeerCommand.h","PeerAddress.h"):
@@ -206,7 +220,9 @@ def stage(source, reference, tmp):
     shutil.copyfile(tmp/MLAN/"mlan_sta_rx.c", tmp/MLAN/"mlan_legacy_rx.c")
     # The session tree already includes the station MAC readback patch.
     first = ("station-mac.patch",) if revision==7 else ()
-    for patch in (*first, "peer-rx.patch", "peer-tx.patch", f"peer-complete-{revision}.patch",
+    # Binding-12 retained the binding-11 completion callback.
+    completion = 7 if revision == 7 else 11
+    for patch in (*first, "peer-rx.patch", "peer-tx.patch", f"peer-complete-{completion}.patch",
                   "peer-lifetime.patch", "peer-dwell.patch",
                   "peer-ipv6.patch", "peer-clock.patch", "peer-association.patch",
                   "peer-profile.patch", "peer-startup.patch"):
@@ -234,6 +250,8 @@ def check(source, reference, tmp):
                  "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter=IO80211AWDLProtocol",
                  "-x", "c++", "/dev/null"], cxx=True)
     verify_peer(Image(KERNEL, 12), json.loads(ast))
+    clang([*cpp, "-I", tmp, ROOT/"tests/peer_protocol.cpp"], cxx=True)
+    print("Matched both peer class sizes and five typed timing setters.", flush=True)
     print("Matched 63 peer declarations and the additional address slot on 24G720.", flush=True)
     print("Matched six AWDL envelope lengths and both channel sequence readers.", flush=True)
     print("Matched eleven reviewed AWDL synchronization routines.", flush=True)
@@ -269,7 +287,7 @@ def check(source, reference, tmp):
            "-x", "c++", "/dev/null"], cxx=True)
     # Binding-11 already uses PeerCommand for the station address readback.
     # Match its kernel flags only in the unmodified, single-interface tree.
-    station = ["-DORCHARD_SINGLE_STATION"] if revision==11 else []
+    station = ["-DORCHARD_SINGLE_STATION"] if revision in (11, 12) else []
     baseline = diagnostics(source, station)
     trial = diagnostics(tmp, direct)
     for warning, count in (trial - baseline).items():
@@ -282,6 +300,10 @@ def check(source, reference, tmp):
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all", "-flto"]
     visit = tmp/"visit.o"
+    protocol = tmp/"protocol.o"
+    clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
+           "-I", ROOT/"radio/peer", *sanitize, "-c", ROOT/"tests/peer_protocol.cpp",
+           "-o", protocol], cxx=True)
     clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
            "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897", "-DSTA_SUPPORT", "-DUAP_SUPPORT", *direct,
            "-D__IO80211_TARGET=150200", "-D__MAC_15_2=150200", "-isystem", tmp/MLAN,
@@ -310,6 +332,8 @@ def check(source, reference, tmp):
     clang([*flags, "-c", *[tmp / MLAN / f"mlan_{u}.c" for u in UNITS]])
     for name in ("profile", "radio"):
         objects = [tmp/f"mlan_{u}.o" for u in UNITS if u != "pcie" or name == "profile"]
+        if name == "radio":
+            objects.append(protocol)
         test = tmp/f"peer-{name}"
         # Whole-driver sanitizer LTO can take over two minutes at low priority.
         clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test],timeout=420)

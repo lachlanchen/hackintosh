@@ -1000,18 +1000,19 @@ additional failures. Do not attempt an unattended or remote-only restart.
 1. Boot from the Kingston (Volume Down + Power). At Ubuntu GRUB press
    `c`, enter `configfile /lab.cfg`, then choose macOS without setting
    a default. The five seconds apply to OpenCore, not the GRUB menu.
-2. After login run `./orchard check-lab-boot --require-personal`, `python3 tools/trial_devices.py status`,
+2. After login run `./orchard check-lab-boot --require-recovery`, `python3 tools/trial_devices.py status`,
    `./orchard gpu`, `./orchard wifi` and `./orchard airdrop`. No hardware
    requests are necessary for these checks. Unavailable (77) on GPU memory,
    Wi-Fi service and AirDrop is expected on an idle lab. The lab check itself
-   must pass. With `--require-personal` it checks for the loaded binding-9
+   must pass. With `--require-recovery` it checks for the loaded binding-12
    driver and matching camera guard, never the USB contents. For the channel
    trial substitute `--require-channel` (binding-10 only). The earlier
-   `--require-join` checks only binding-8; `--require-scan` accepts 7 through 11.
+   `--require-join` checks only binding-8; `--require-scan` accepts 7 through 12.
+   `--require-personal` checks binding-9.
    Use `--require-session` for the binding-11 and guarded pattern pair. A verified
    replacement on disk does not change the currently loaded driver.
    Without that option the general check also recognizes a good binding-6
-   boot. Use `python3 tools/stage_lab.py check` separately for the
+   boot. Use `python3 tools/stage_lab.py check-recovery` separately for the
    replacement media. If a check contradicts the expected state, stop.
 3. Before considering any hardware request verify a visible display, en1
    connectivity, cameras idle, station gate waiting, no controller and no
@@ -1302,6 +1303,16 @@ test. No addresses or body are logged. DNS uses the system resolver; this
 does not verify DNS over Marvell. A VPN, blocked endpoint, IPv6-only network
 or captive portal may prevent a pass. Leave the independent route connected.
 
+On a failed transfer the helper now reports a fixed category, not an
+address, certificate, error string or response body. In particular,
+distinguish system name resolution, interface binding, TCP, TLS and the
+HTTP status check. A positive [connect time](https://curl.se/libcurl/c/CURLINFO_CONNECT_TIME.html)
+or [TLS time](https://curl.se/libcurl/c/CURLINFO_APPCONNECT_TIME.html)
+is evidence of progress on this fresh request; absence of a timing is
+not a diagnosis. No extra network request is made. On 2026-12-14 the
+offline socket and ten error cases passed under ASan/UBSan, and the
+revised helper returned 200 on the independent USB adapter only.
+
 On the calibration boot the CLI stopped at the unaddressed Marvell port
 (77, no request); an explicit **control** run of the C probe on the separate
 adapter returned 200. That control is not a Marvell result. Driver changes,
@@ -1554,6 +1565,22 @@ diagnostics and no new warnings. The simulated receive ring passed 3,072
 peer and 1,024 station frames and rejected 17 changed conditions. This
 code is not in the USB driver. No AWDL interface or AirDrop transfer was
 observed by these tests.
+
+**Binding-12 offline rerun (2026-12-14):** The host, association unit
+and full tree have separate pins for this revision. A binding-11/12
+mixture is not accepted. Both peer interface classes had size 0x120 in
+the 24G720 collection. Five [typed setters](../radio/peer/PeerSetters.hpp)
+compiled against the reviewed peer declaration. The [runtime fixture](../tests/peer_protocol.cpp)
+used synthetic envelopes only. The owner must independently verify the
+request kind, pointer and length before copying; a typed pointer alone
+is insufficient. The Marvell test accepted all five records after
+overwriting the input, rejected 140 mismatched envelopes and 15 stale
+port/association updates, and retained no old airtime grant on rejection.
+All 27 units, 3,072 simulated peer receives and 1,024 station receives
+passed the full run (608 baseline diagnostics, 607 experimental; none new).
+The test class is abstract against IOKit: no live caller, verified
+envelope owner, dual firmware configuration, peer registration or
+over-the-air delivery is provided by this check. No change to the USB.
 
 ### Dual interface startup
 

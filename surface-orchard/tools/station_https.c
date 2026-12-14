@@ -68,6 +68,22 @@ static size_t discard(char *data, size_t size, size_t count, void *context) {
     return count * size;
 }
 
+// Report the highest observed stage, not the network or a guessed cause.
+// A zero duration does not prove that a handshake failed.
+static const char *failure(CURLcode result, unsigned bindings, double tcp, double tls, long code) {
+    if (result == CURLE_COULDNT_RESOLVE_HOST) return "system name resolution failed";
+    if (!bindings) return "no confirmed interface binding";
+    if (result == CURLE_PEER_FAILED_VERIFICATION) return "TLS peer verification failed";
+    if (result == CURLE_SSL_CONNECT_ERROR) return "TLS negotiation failed";
+    if (code) return code == 200 ? "HTTP 200 but response or path check failed" :
+                                 "HTTP response other than 200";
+    if (tls > 0) return "TLS completed; no HTTP status";
+    if (tcp > 0) return "TCP completed; TLS not confirmed";
+    if (result == CURLE_COULDNT_CONNECT) return "TCP connection failed";
+    if (result == CURLE_OPERATION_TIMEDOUT) return "timeout; TCP not confirmed";
+    return "bound socket; TCP not confirmed";
+}
+
 #ifndef ORCHARD_STATION_TEST
 static int probe(CURL *client, struct path *p) {
     size_t bytes = 0;
@@ -87,10 +103,17 @@ static int probe(CURL *client, struct path *p) {
     OPTION(WRITEDATA, &bytes);
     OPTION(WRITEFUNCTION, discard);
 #undef OPTION
-    return curl_easy_perform(client) == CURLE_OK && p->bindings && bytes &&
-           curl_easy_getinfo(client, CURLINFO_RESPONSE_CODE, &code) == CURLE_OK && code == 200 &&
-           curl_easy_getinfo(client, CURLINFO_LOCAL_IP, &local) == CURLE_OK && local &&
-           inet_pton(AF_INET, local, &source) == 1 && source.s_addr == p->address.s_addr && current(p);
+    CURLcode result = curl_easy_perform(client);
+    if (curl_easy_getinfo(client, CURLINFO_RESPONSE_CODE, &code) != CURLE_OK) code = 0;
+    if (result == CURLE_OK && p->bindings && bytes && code == 200 &&
+        curl_easy_getinfo(client, CURLINFO_LOCAL_IP, &local) == CURLE_OK && local &&
+        inet_pton(AF_INET, local, &source) == 1 && source.s_addr == p->address.s_addr && current(p))
+        return 1;
+    double tcp = 0, tls = 0;
+    if (curl_easy_getinfo(client, CURLINFO_CONNECT_TIME, &tcp) != CURLE_OK) tcp = 0;
+    if (curl_easy_getinfo(client, CURLINFO_APPCONNECT_TIME, &tls) != CURLE_OK) tls = 0;
+    fprintf(stderr, "Bound HTTPS: %s.\n", failure(result, p->bindings, tcp, tls, code));
+    return 0;
 }
 
 int main(int argc, const char **argv) {

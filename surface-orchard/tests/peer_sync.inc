@@ -1,9 +1,60 @@
 // SPDX-License-Identifier: GPL-2.0-only
+extern int peer_setter(orchard_sync_request *, enum orchard_sync_key,
+                       enum orchard_sync_key, const void *, unsigned, void *);
+
+static void typed_controls(const orchard_aw_grant *g)
+{
+    orchard_aw_state *state=&adapter.orchard_aw;
+    const orchard_peer_binding *peer=&g->peer;
+    t_u8 bytes[26],*p=bytes+1;
+    orchard_sync_request copy;
+    unsigned denied=0;
+    orchard_aw_revoke(state);
+    for (unsigned i=0;i<5;++i) {
+        const unsigned n=sync_record(g,i,p);
+        const enum orchard_sync_key key=fields_sync[i];
+        assert(peer_setter(&copy,key,key,p,n,p));
+        assert(copy.key==key && copy.count==n && !__builtin_memcmp(copy.bytes,p,n));
+        __builtin_memset(p,0xcc,n);
+        for (unsigned j=n;j<sizeof(copy.bytes);++j) assert(!copy.bytes[j]);
+        assert(orchard_aw_update(&adapter,peer,copy.key,copy.bytes,copy.count));
+        assert(orchard_aw_configured(&state->control,g)==(i==4));
+    }
+    for (unsigned i=0;i<5;++i) {
+        unsigned n=sync_record(g,i,p);
+        enum orchard_sync_key key=fields_sync[i];
+        for (unsigned j=0;j<29;++j) {
+            if (j==n) continue;
+            sync_setup(&adapter,g);
+            state->local.revision=state->latest;
+            enum orchard_sync_key envelope=j==26 ? fields_sync[(i+1)%5] : key;
+            void *arg=j==27 ? p+1 : j==28 ? NULL : p;
+            assert(!peer_setter(&copy,key,envelope,p,j<26 ? j : n,arg));
+            assert(copy.key==key && !copy.count);
+            for (unsigned k=0;k<sizeof(copy.bytes);++k) assert(!copy.bytes[k]);
+            assert(!orchard_aw_update(&adapter,peer,copy.key,copy.bytes,copy.count));
+            assert(!state->control.seen && !state->local.revision);
+            ++denied;
+        }
+        for (unsigned j=0;j<3;++j) {
+            orchard_peer_binding stale=*peer;
+            if (j<2) ++stale.epoch[j]; else ++stale.association;
+            sync_setup(&adapter,g);
+            assert(peer_setter(&copy,key,key,p,n,p));
+            assert(!orchard_aw_update(&adapter,&stale,copy.key,copy.bytes,copy.count));
+            assert(!state->control.seen && !state->local.revision);
+        }
+    }
+    assert(denied==140);
+    puts("Passed: five typed setters, 140 mismatched envelopes, 15 stale owner updates.");
+}
+
 static void controls(const orchard_aw_grant *g,orchard_local_aw local,const t_u8 *schedule)
 {
     orchard_aw_state *state=&adapter.orchard_aw;
     const orchard_peer_binding *peer=&g->peer;
     assert(state->latest==5 && !state->control.seen);
+    typed_controls(g);
     t_u8 bytes[26],*r=bytes+1;
     unsigned orders=0, length_faults=0;
     for (unsigned i=0;i<3125;++i) {

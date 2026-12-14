@@ -121,21 +121,27 @@ class Image:
         return names
 
 
+def check_class_size(kernel, name, expected):
+    # The registration constructor passes (name, superclass, sizeof(T))
+    # to OSMetaClass. Verify both the referenced name and call target.
+    entry = kernel.symbols[f"__ZN{len(name)}{name}9MetaClassC1Ev"]
+    code = kernel.read(entry, 33)
+    literal = entry + 16 + struct.unpack_from("<i", code, 12)[0]
+    actual, delta = struct.unpack_from("<Ixi", code, 24)
+    text = name.encode("ascii") + b"\0"
+    require(code[23] == 0xb9 and code[28] == 0xe8 and
+            entry + 33 + delta == kernel.symbols["__ZN11OSMetaClassC2EPKcPKS_j"] and
+            kernel.read(literal, len(text)) == text and actual == expected,
+            "Class size or registration mismatch: " + name)
+
+
 def check_sizes(kernel, driver):
     base = driver.symbols["__ZZN12_GLOBAL__N_114differentClassEvE7classes"]
     for i, name in enumerate(CLASSES):
         pointer, expected = struct.unpack("<QI4x", driver.read(base + 16 * i, 16))
-        # This build's registration constructor passes (name, superclass, sizeof(T))
-        # to OSMetaClass. Check both the referenced class name and call destination.
-        entry = kernel.symbols[f"__ZN{len(name)}{name}9MetaClassC1Ev"]
-        code = kernel.read(entry, 33)
-        literal = entry + 16 + struct.unpack_from("<i", code, 12)[0]
-        actual, delta = struct.unpack_from("<Ixi", code, 24)
         text = name.encode("ascii") + b"\0"
-        require(code[23] == 0xb9 and code[28] == 0xe8 and
-                entry + 33 + delta == kernel.symbols["__ZN11OSMetaClassC2EPKcPKS_j"] and
-                kernel.read(literal, len(text)) == driver.read(pointer, len(text)) == text and
-                actual == expected, "Class size or registration mismatch: " + name)
+        require(driver.read(pointer, len(text)) == text, "Driver class name mismatch: " + name)
+        check_class_size(kernel, name, expected)
 
 
 def signature(symbol):

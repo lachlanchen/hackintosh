@@ -36,6 +36,17 @@ int main(void) {
     assert(!discard(NULL, SIZE_MAX, 2, &used));
     assert(!discard(NULL, 1, 1, &used));
     assert(used == 4096);
+    const CURLcode timeout = CURLE_OPERATION_TIMEDOUT;
+    assert(!strcmp(failure(CURLE_COULDNT_RESOLVE_HOST,0,0,0,0),"system name resolution failed"));
+    assert(!strcmp(failure(timeout,0,0,0,0),"no confirmed interface binding"));
+    assert(!strcmp(failure(timeout,1,0,0,0),"timeout; TCP not confirmed"));
+    assert(!strcmp(failure(timeout,1,0.1,0,0),"TCP completed; TLS not confirmed"));
+    assert(!strcmp(failure(timeout,1,0.1,0.2,0),"TLS completed; no HTTP status"));
+    assert(!strcmp(failure(CURLE_COULDNT_CONNECT,1,0,0,0),"TCP connection failed"));
+    assert(!strcmp(failure(CURLE_PEER_FAILED_VERIFICATION,1,1,0,0),"TLS peer verification failed"));
+    assert(!strcmp(failure(CURLE_SSL_CONNECT_ERROR,1,1,0,0),"TLS negotiation failed"));
+    assert(!strcmp(failure(CURLE_OK,1,1,2,302),"HTTP response other than 200"));
+    assert(!strcmp(failure(CURLE_WRITE_ERROR,1,1,2,200),"HTTP 200 but response or path check failed"));
     puts("Station address, binding and size checks passed; no connection attempted.");
     return 0;
 }

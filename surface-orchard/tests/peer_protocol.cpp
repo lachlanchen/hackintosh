@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#ifdef KERNEL
+#include "NativeApple.hpp"
+#include "IO80211AWDLProtocol.h"
+#else
+// The runtime fixture does not link IOKit or manufacture an OSObject.
+using IOReturn = int;
+struct apple80211_awdl_sync_enabled;
+struct apple80211_awdl_sync_params;
+struct apple80211_awdl_sync_state;
+struct apple80211_awdl_presence_mode;
+struct apple80211_awdl_master_channel;
+struct IO80211AWDLProtocol {
+    virtual IOReturn setAWDL_SYNC_ENABLED(apple80211_awdl_sync_enabled *) = 0;
+    virtual IOReturn setAWDL_SYNC_PARAMS(apple80211_awdl_sync_params *) = 0;
+    virtual IOReturn setAWDL_SYNC_STATE(apple80211_awdl_sync_state *) = 0;
+    virtual IOReturn setAWDL_PRESENCE_MODE(apple80211_awdl_presence_mode *) = 0;
+    virtual IOReturn setAWDL_MASTER_CHANNEL(apple80211_awdl_master_channel *) = 0;
+};
+#endif
+#include "PeerSetters.hpp"
+
+class PeerCase : public OrchardPeerSetters<IO80211AWDLProtocol, PeerCase> {
+public:
+    orchard_sync_key key;
+    const void *span;
+    unsigned length;
+    orchard_sync_request record{};
+    bool matchesEnvelope(orchard_sync_key field, const void *base, unsigned size) const {
+        return field == key && base == span && size == length;
+    }
+    IOReturn commitSync(const orchard_sync_request &copy) {
+        record = copy;
+        return copy.count ? 0 : 1;
+    }
+};
+template class OrchardPeerSetters<IO80211AWDLProtocol, PeerCase>;
+
+#ifdef KERNEL
+static_assert(__is_abstract(PeerCase), "No concrete kernel peer in the fixture");
+static_assert(sizeof(OrchardPeerSetters<IO80211AWDLProtocol,PeerCase>) == 0x120);
+#else
+extern "C" int peer_setter(orchard_sync_request *out, orchard_sync_key which,
+                           orchard_sync_key envelope, const void *span, unsigned n, void *arg) {
+    PeerCase fixture{};
+    fixture.key = envelope;
+    fixture.span = span;
+    fixture.length = n;
+    IO80211AWDLProtocol &api = fixture;
+    int result;
+    switch (which) {
+    case OrchardSyncEnable:
+        result = api.setAWDL_SYNC_ENABLED(static_cast<apple80211_awdl_sync_enabled *>(arg)); break;
+    case OrchardSyncParams:
+        result = api.setAWDL_SYNC_PARAMS(static_cast<apple80211_awdl_sync_params *>(arg)); break;
+    case OrchardSyncState:
+        result = api.setAWDL_SYNC_STATE(static_cast<apple80211_awdl_sync_state *>(arg)); break;
+    case OrchardSyncPresence:
+        result = api.setAWDL_PRESENCE_MODE(static_cast<apple80211_awdl_presence_mode *>(arg)); break;
+    case OrchardSyncChannel:
+        result = api.setAWDL_MASTER_CHANNEL(static_cast<apple80211_awdl_master_channel *>(arg)); break;
+    default: return 0;
+    }
+    *out = fixture.record;
+    return result == 0;
+}
+#endif

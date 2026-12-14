@@ -11,10 +11,28 @@ import check_peer_build as peer
 
 
 class LayoutTests(unittest.TestCase):
+    def test_peer_station_and_firmware_inputs_travel_together(self):
+        host = peer.WIFI/"MarvellW8897MlanHost.cpp"
+        join = peer.MLAN/"mlan_join.c"
+        for revision, digest, expected in (
+            (12, peer.RECOVERY_HOST, peer.RECOVERY_JOIN),
+            (11, peer.SESSION_HOST, peer.SESSION_DELTA[join.name]),
+            (7, peer.INPUTS[host], peer.PROTOCOL_INPUTS[join.name]),
+        ):
+            version, files = peer.station_inputs(digest)
+            self.assertEqual((version, files[host], files[join]), (revision, digest, expected))
+        self.assertEqual(len(set(peer.TREES.values())), 3)
+        with self.assertRaisesRegex(ValueError, "Unexpected station host"):
+            peer.station_inputs("0" * 64)
+
     @unittest.skipUnless(os.getenv("ORCHARD_NATIVE_BINARY"), "needs local 24G720 kernel")
     def test_peer_sync_field_readers(self):
         kernel = layout.Image(layout.KERNEL, 12)
         peer.verify_controls(kernel)
+        for name in ("IO80211VirtualInterface", "IO80211AWDLProtocol"):
+            layout.check_class_size(kernel, name, 0x120)
+            with self.assertRaisesRegex(ValueError, name):
+                layout.check_class_size(kernel, name, 0x128)
         read = kernel.read
         self.assertEqual(len({key for key, _, _ in peer.SYNC_METHODS}), 11)
         for key, span, _ in peer.SYNC_METHODS:

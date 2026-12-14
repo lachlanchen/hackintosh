@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerSchedule.h"
-
-/* Internal discriminants, not command numbers. The reviewed 24G720
- * records are larger than some versions of the public fallback headers. */
-enum orchard_sync_key {
-    OrchardSyncEnable = 1, OrchardSyncParams = 2, OrchardSyncState = 4,
-    OrchardSyncPresence = 8, OrchardSyncChannel = 16, OrchardSyncComplete = 31
-};
+#include "PeerRequest.h"
 
 static inline t_u32 orchard_local_word(const t_u8 *p)
 {
@@ -25,13 +19,13 @@ static inline int orchard_sync_master(const t_u8 *p,const orchard_peer_binding *
 static inline int orchard_sync_field(orchard_aw_control *c,enum orchard_sync_key key,
                                       const t_u8 *p,unsigned n)
 {
-    if (!p || n<8 || orchard_local_word(p)!=1) return 0;
+    if (!p || !n || n!=orchard_sync_size(key) || orchard_local_word(p)!=1) return 0;
     const t_u32 value=orchard_local_word(p+4);
     switch (key) {
     case OrchardSyncEnable:
-        return n==12 && !value && orchard_local_word(p+8)==1;
+        return !value && orchard_local_word(p+8)==1;
     case OrchardSyncParams: {
-        if (n!=24 || orchard_local_word(p+20)) return 0;
+        if (orchard_local_word(p+20)) return 0;
         const int prior=(c->seen&OrchardSyncParams) && c->period;
         for (unsigned i=4;i<=12;i+=4) {
             t_u32 tu=orchard_local_word(p+i);
@@ -44,7 +38,7 @@ static inline int orchard_sync_field(orchard_aw_control *c,enum orchard_sync_key
         return 1;
     }
     case OrchardSyncState: {
-        if (n!=24 || value!=1 || !orchard_sync_master(p+8,&c->binding) ||
+        if (value!=1 || !orchard_sync_master(p+8,&c->binding) ||
             orchard_aw16(p+14) || orchard_local_word(p+20)) return 0;
         t_u32 mode=orchard_local_word(p+16);
         if (!mode || mode>255) return 0;
@@ -53,9 +47,9 @@ static inline int orchard_sync_field(orchard_aw_control *c,enum orchard_sync_key
         return 1;
     }
     case OrchardSyncPresence:
-        return n==8 && value==4;
+        return value==4;
     case OrchardSyncChannel:
-        if (n!=8 || value!=c->binding.channel) return 0;
+        if (value!=c->binding.channel) return 0;
         c->channel=(t_u8)value;
         return 1;
     default:
