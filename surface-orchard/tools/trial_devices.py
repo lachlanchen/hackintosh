@@ -20,9 +20,16 @@ SCAN_ATTACH = ROOT/"build/attach-station-v7"
 JOIN_ATTACH = ROOT/"build/attach-station-v8"
 PERSONAL_ATTACH = ROOT/"build/attach-station-v9"
 CHANNEL_ATTACH = ROOT/"build/attach-station-v10"
+SESSION_ATTACH = ROOT/"build/attach-station-v11"
 GUARD = ROOT/"build/ir-guard/ir-guard"
+IR_PATTERN = ROOT/"build/ir-trial/ir-pattern"
 IR = ROOT/"build/device-video/ir-id"
+IR_STEPS = ("ir-pulse","ir-standby","ir-pattern")
+PATTERN_ARMED = "awaiting local request"
+PATTERN_OK = "OV7251 vertical bars verified"
 PINS = {
+    SESSION_ATTACH:"1ba8ac8460e073e3ff455dc4f3a645c90c242b44d598c25ed572fb0a45e62052",
+    IR_PATTERN:"f07e84b264d71291efd417e6381e65365a96f3032be6f21f28a456adf7cca2fd",
     CHANNEL_ATTACH:"ba520109415e1cd8b95bbafddb0a79bd7631d384cb122347345a6868920523e4",
     PERSONAL_ATTACH:"2d16bb900f1c463a598c530fecf639cbeda1cdae65cf5d216cf8882379b13fc1",
     JOIN_ATTACH:"b6834745c3f5be95fc213c465765e6b74e320f8545e89bd6570109a7b088bcf2",
@@ -170,6 +177,9 @@ def request(data,action,controllers):
     lab = data.get("lab_trial") is not None
     revision=data.get("native_revision","binding-6")
     guarded=revision in GUARDED_REVISIONS
+    session=revision=="binding-11"
+    if session!=("infrared_pattern" in cam) or (session and not lab):
+        raise ValueError("Mismatched IR pattern and station builds")
     if data.get("marvell_build")=="native-binding-trial":
         if ((revision!="binding-6" and not guarded) or guarded!=("infrared_light" in cam)
                 or (guarded and not lab)):
@@ -186,6 +196,13 @@ def request(data,action,controllers):
             raise ValueError("Need the completed white indicator test first")
         if action not in ("ir-pulse","ir-standby") and state not in (("idle","idle"),passed):
             raise ValueError("Finish the indicator check before another experiment")
+        if session:
+            pattern=cam["infrared_pattern"]
+            if action=="ir-pattern":
+                if state!=passed or pattern!=PATTERN_ARMED:
+                    raise ValueError("Need fresh guarded standby on this boot. Never retry a pattern.")
+            elif (state==passed and pattern not in (PATTERN_OK,"expired")) or (state!=passed and pattern!="locked"):
+                raise ValueError("Incomplete or failed IR pattern. Do not start another experiment.")
         allowed_ir=("idle",passed[1])
     if lab and (data["lab_trial"] != LAB_PASSIVE or data.get("marvell_build") != "native-binding-trial" or
                 data.get("intel_accelerator_attached") is not True or data.get("gtx_pci") != "0000:02:00.0" or
@@ -194,9 +211,13 @@ def request(data,action,controllers):
                 data.get("marvell_interface_published") is not False or
                 data.get("marvell_controller_attached") is not bool(controllers)):
         raise ValueError("Inconsistent lab boot or incomplete trial. No device request.")
-    if action in ("ir-pulse","ir-standby"):
+    if action in IR_STEPS:
         if not guarded or not lab or data.get("native_gate")!="waiting" or controllers!=[]:
             raise ValueError("Guard checks need the idle lab with no radio attached")
+        if action=="ir-pattern":
+            if not session:
+                raise ValueError("This camera has no pattern trial")
+            return [IR_PATTERN,"--bars"]
         return [GUARD,"--pulse" if action=="ir-pulse" else "--standby"]
     if action=="infrared":
         if guarded:
@@ -215,7 +236,7 @@ def request(data,action,controllers):
         raise ValueError("Not an idle matching Wi-Fi trial")
     if native and action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
         helpers={"binding-6":ATTACH,"binding-7":SCAN_ATTACH,"binding-8":JOIN_ATTACH,
-                 "binding-9":PERSONAL_ATTACH,"binding-10":CHANNEL_ATTACH}
+                 "binding-9":PERSONAL_ATTACH,"binding-10":CHANNEL_ATTACH,"binding-11":SESSION_ATTACH}
         return [helpers[revision],"--attach"]
     if (daily or (native and action=="start" and data.get("native_gate")=="matching")) and len(controllers)==1:
         if idle_controller(controllers[0], native):
@@ -225,7 +246,7 @@ def request(data,action,controllers):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",nargs="?",choices=("status","infrared","ir-pulse","ir-standby","attach","start","start-daily"),default="status")
+    parser.add_argument("action",nargs="?",choices=("status","infrared",*IR_STEPS,"attach","start","start-daily"),default="status")
     action=parser.parse_args().action
     if os.getuid()==0:
         raise SystemExit("Use the login account. Only the selected helper may run as administrator.")
@@ -249,6 +270,8 @@ def observe_or_request(action):
     print("IR identification:",data["front_camera_trial"].get("infrared_id","not available"))
     if "infrared_light" in data["front_camera_trial"]:
         print("Indicator readback:",data["front_camera_trial"]["infrared_light"])
+    if "infrared_pattern" in data["front_camera_trial"]:
+        print("IR test pattern:",data["front_camera_trial"]["infrared_pattern"])
     print("Radio:",data["marvell_build"],"gate:",data["native_gate"] or "absent")
     if data["marvell_build"]=="native-attach-blocked":
         print("Do not attach: the original devices.cfg radio caused a startup panic.")
@@ -275,7 +298,7 @@ def observe_or_request(action):
                             r"lastEvent=0x[0-9a-fA-F]+ eventCount=0\s*",result):
             raise ValueError("Firmware is already registered or initial state unknown")
     subprocess.run([*admin,*args],check=True,timeout=90)
-    if action not in ("infrared","ir-pulse","ir-standby"):
+    if action not in ("infrared",*IR_STEPS):
         end=time.monotonic()+15
         while time.monotonic()<end:
             nodes=registry("-c","MarvellW8897Controller",2)

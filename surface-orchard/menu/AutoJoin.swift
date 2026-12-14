@@ -17,6 +17,7 @@ enum RadioBuild {
         case "9e810f10d9c73ba9ae542d0026a182f2", "e5f60eda7a0234cabd4a91ec5eb23d85": return .nativeTrial
         case "605d4a0f7ca436478eacf6e7b8b13cb9", "094be1f2fdd437b7815af7dff02bf9c3": return .nativeTrial
         case "68fd9e773dfd39e3be4ba4aeb8245dd6": return .nativeTrial
+        case "f916b2e07dda3178af2be7209c9626ad": return .nativeTrial
         default: return .unknown
         }
     }

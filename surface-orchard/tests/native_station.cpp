@@ -356,7 +356,74 @@ static void preflight() {
 }
 #endif
 
+#ifdef ORCHARD_SESSION
+static void partialScans() {
+    for (unsigned fault=0;fault<=20;++fault) {
+        Fixture f;
+        auto &r=f.radio;
+        auto &s=f.sta;
+        s.plan.channels[6]=1;
+        if (fault==1) r.count=2;
+        if (fault==2) s.rejected=AirportWCL::ScanResult;
+        if (fault==3) s.rejected=AirportWCL::ScanDone;
+        f.batch(36,r.count);
+        s.rejected=0;
+        // After a new pass, the last MLAN table has no row for the
+        // earlier network. WCL can still select it from its own cache.
+        nowMS+=11000;
+        r.count=0;
+        f.batch(fault==4 ? 36 : 6,0);
+        assert(!r.preserved);
+        if (fault==5) nowMS+=49000;
+        if (fault==6) s.plan.channels[36]=0;
+        if (fault==7) f.join[0x21d]^=1;
+        if (fault==8) f.join[0x22]^=1;
+        if (fault==9) f.join[20]=8;
+        if (fault==10) {
+            auto other=r.ap;
+            for (unsigned i=0;i<StationHistory::capacity;++i) {
+                other.meta.bssid[1]=uint8_t(i+1);
+                s.history.posted(other,nowMS);
+            }
+            assert(s.history.overflow);
+        }
+        const auto rc=s.handle(Cmd::join,f.join);
+        if (fault && fault<=10) {
+            assert(rc && !r.starts && !r.visible);
+            continue;
+        }
+        assert(!rc && r.starts==1 && s.fromHistory && !s.target.meta.ieLength);
+        r.join[0]=11;
+        r.join[3]=1;
+        r.rssi=-48;
+        r.count=1;
+        if (fault==11) r.count=0;
+        if (fault==12) r.count=2;
+        if (fault==13) r.count=MaxSites+1;
+        if (fault==14) r.ap.meta.ssid[1]^=1;
+        if (fault==15) r.ap.meta.bssid[1]^=1;
+        if (fault==16) r.ap.meta.channel=6;
+        if (fault==17) r.ap.meta.channelSpec=0;
+        if (fault==18) r.ap.meta.capability|=0x10;
+        if (fault==19) r.valid=false;
+        if (fault==20) s.plan.channels[36]=0;
+        s.step();
+        if (fault) {
+            assert(!s.up && !r.visible && r.cancels==1 && s.finalJoin==kIOReturnOffline);
+        } else {
+            assert(s.up && r.visible==1 && !s.finalJoin && s.target.meta.rssi==-48);
+            assert(s.target.meta.ieLength==r.ap.meta.ieLength && s.target.meta.ieLength);
+            assert(!memcmp(s.target.elements,r.ap.elements,r.ap.meta.ieLength));
+        }
+    }
+    puts("Partial scan: fresh confirmation required; 10 invalid hints and 10 changed readbacks blocked.");
+}
+#endif
+
 int main() {
+#ifdef ORCHARD_SESSION
+    partialScans();
+#endif
 #ifdef ORCHARD_JOIN
     preflight();
     linkUpdates();

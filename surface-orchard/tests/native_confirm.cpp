@@ -25,14 +25,29 @@ static bool mixed;
 #include "native_channel.inc"
 static bool metadata,legacy;
 #endif
+#ifdef ORCHARD_SESSION
+static bool partial;
+#endif
 #ifdef ORCHARD_RELEASE
 extern "C" void stationInit(void *);
 extern "C" void stationResponse(void *,mlan_ioctl_req *,int);
 extern "C" void stationRelease(void *);
 extern "C" void stationTraffic(void *,unsigned);
+extern "C" void stationLeave(void *,mlan_ioctl_req *);
 extern "C" void stationDone(void *);
 extern "C" void stationEvent(mlan_event *e) {
     checkHost(Host::completionEvent(&host,e)==MLAN_STATUS_SUCCESS);
+}
+extern "C" void hostFlush() {
+    Call job{};
+    checkHost(!host.rxCall);
+    host.rxCall=reinterpret_cast<thread_call_t>(&job);
+    event(MLAN_EVENT_ID_DRV_DEFER_RX_WORK);
+    checkHost(job.queued);
+    job.queued=false;
+    Host::rxCallFired(&host,nullptr);
+    checkHost(!job.queued);
+    host.rxCall=nullptr;
 }
 
 // The host sees its normal aligned allocation and packet-copy interfaces.
@@ -94,7 +109,15 @@ static void handoff(ScanWire::OrchardInfra &sta,bool secure,bool early,unsigned 
     checkHost(!sta.handle(Request::bss,&current) && current.meta.channel==channel);
     checkHost(current.meta.rssi==-47 && !memcmp(current.meta.bssid,bssid,6));
     stationTraffic(host.adapter,channel);
-    stationDone(host.adapter);
+#ifdef ORCHARD_SESSION
+    t_u32 stats[16]{};
+    host.metrics.snapshot(stats);
+    const unsigned n=sta.joins.connected;
+    checkHost(stats[0]==1 && stats[1]==9*n && stats[2]==3*n && stats[3]==3*n && !stats[4]);
+    checkHost(stats[7]==12*n && !stats[8] && !stats[9] && stats[10]==n);
+    checkHost(stats[11]<=n && stats[11]>=unsigned(secure) && stats[12]+1==n);
+    checkHost(stats[13]==n && !stats[14] && !stats[15]);
+#endif
     if (secure) ++secureLinks; else ++openLinks;
 }
 #endif
@@ -149,12 +172,11 @@ static void reply(unsigned row,unsigned channel,bool secure,ScanWire::OrchardInf
     checkHost(host.siteCount==1 && host.scanCount==row);
 }
 
-static bool confirm(unsigned row,unsigned selected,bool secure,bool immediate,bool specify,Change fault) {
-    reset();
+static bool confirmOn(ScanWire::OrchardInfra &sta,unsigned row,unsigned selected,bool secure,
+                      bool immediate,bool specify,Change fault) {
     syncRead=immediate;
     using Request=ScanWire::OrchardInfra::Request;
-    ScanWire::OrchardInfra sta;
-    ScanWire::now=100;
+    const auto previous=sta.done;
     sta.plan.channels[selected]=sta.plan.channels[149]=1;
     uint8_t raw[0x1550]{};
     raw[0x40]=1; raw[0x54]=1; raw[0x5c]=selected; raw[0x60]=selected>14 ? 16 : 8;
@@ -162,7 +184,21 @@ static bool confirm(unsigned row,unsigned selected,bool secure,bool immediate,bo
     reply(1,selected,secure,&sta);
     ScanWire::now+=1200;
     sta.tick(&sta,sta.timer);
-    checkHost(sta.seen==1 && sta.done==1);
+    checkHost(sta.seen==previous+1 && sta.done==previous+1);
+#ifdef ORCHARD_SESSION
+    if (partial) {
+        ScanWire::now+=11000;
+        raw[0x5c]=149;
+        raw[0x60]=16;
+        checkHost(!sta.handle(Request::scan,raw));
+        checkHost(scanReset(sizeof(BSSDescriptor_t),sizeof(mlan_scan_resp))==host.adapter);
+        finishScan();
+        ScanWire::now+=1200;
+        sta.tick(&sta,sta.timer);
+        checkHost(sta.seen==1 && sta.done==2 && sta.window.valid && !sta.continuingScan);
+        checkHost(!host.scanCount && !host.siteCount);
+    }
+#endif
     uint8_t selection[988]{};
     selection[16]=1; selection[28]=sizeof(ssid); selection[532]=1;
     memcpy(selection+32,ssid,sizeof(ssid));
@@ -179,11 +215,14 @@ static bool confirm(unsigned row,unsigned selected,bool secure,bool immediate,bo
         memcpy(selection+80,pmk,sizeof(pmk));
     }
     checkHost(!sta.handle(Request::join,selection) && !sta.window.valid);
+#ifdef ORCHARD_SESSION
+    checkHost(sta.fromHistory==partial && bool(sta.target.meta.ieLength)!=partial);
+#endif
     bzero(selection,sizeof(selection));
     const unsigned channel=fault==Change::moved ? 149 : selected;
     reply(row,channel,secure!=(fault==Change::security));
 #ifdef ORCHARD_RELEASE
-    if (fault==Change::none) stationInit(host.adapter);
+    if (fault==Change::none && !previous) stationInit(host.adapter);
 #endif
     for (unsigned attempt=0;attempt<8;++attempt) {
         pump();
@@ -237,9 +276,51 @@ static bool confirm(unsigned row,unsigned selected,bool secure,bool immediate,bo
     }
     const uint8_t empty[32]{};
     checkHost(host.connectPhase==12 && !host.connectPending && !host.associated && !host.published);
+#ifdef ORCHARD_SESSION
+    t_u32 stats[16]{};
+    host.metrics.snapshot(stats);
+    const bool rescan=fault==Change::moved || fault==Change::security;
+    checkHost(stats[0]==1 && stats[13]==unsigned(!rescan) && stats[14]==1);
+    checkHost(stats[15]==(rescan ? Host::StationMetrics::changed : Host::StationMetrics::lookupChanged));
+#endif
     checkHost(!memcmp(host.connectPassphrase,empty,sizeof(empty)) && !connectJob.queued && !sta.up);
     return false;
 }
+
+static bool confirm(unsigned row,unsigned selected,bool secure,bool immediate,bool specify,Change fault) {
+    reset();
+    ScanWire::now=100;
+    ScanWire::OrchardInfra sta;
+    const bool ok=confirmOn(sta,row,selected,secure,immediate,specify,fault);
+#ifdef ORCHARD_RELEASE
+    if (ok) stationDone(host.adapter);
+#endif
+    return ok;
+}
+
+#ifdef ORCHARD_RELEASE
+static void reconnect(bool initial,bool next,bool early,unsigned channel) {
+    reset();
+    ScanWire::now=100;
+    ScanWire::OrchardInfra sta;
+    checkHost(confirmOn(sta,2,channel,initial,early,true,Change::none));
+    const auto generation=host.linkGeneration;
+    using Request=ScanWire::OrchardInfra::Request;
+    checkHost(!sta.handle(Request::leave,nullptr) && submitted==&host.leaveRequest && host.leavePending);
+    if (early) finish(host.leaveRequest);
+    stationLeave(host.adapter,&host.leaveRequest);
+    checkHost(!host.associated && !host.authorized && !host.published && host.linkGeneration!=generation);
+    ScanWire::now+=50;
+    sta.tick(&sta,sta.timer);
+    checkHost(!sta.up && !sta.connected && !sta.window.valid);
+    if (!early) finish(host.leaveRequest);
+    checkHost(!host.leavePending && !submitted);
+    ScanWire::now+=62000;
+    checkHost(confirmOn(sta,1,channel,next,!early,false,Change::none));
+    checkHost(sta.joins.submitted==2 && sta.joins.connected==2);
+    stationDone(host.adapter);
+}
+#endif
 
 int main() {
     checkHost(!baseline());
@@ -287,6 +368,11 @@ int main() {
     puts("MLAN replies: 24 open and 48 WPA2 links after vendor responses, port release and fresh signal. Simulated.");
     puts("Synthetic firmware: one PMK SET and name-only lookup per WPA2 link. Empty cache rejected. Cold open skipped both.");
     puts("Simulated traffic: 216 TX, 432 RX, 432 short records refused. No PCIe or network.");
+#ifdef ORCHARD_SESSION
+    puts("Reorder timer: queued records delivered exactly once even with no new RX data.");
+#else
+    puts("Reference: quiet RX ring stranded deferred records until explicit drain.");
+#endif
 #ifdef ORCHARD_CHANNEL
     channelChecks();
     metadata=true;
@@ -297,6 +383,28 @@ int main() {
     }
     checkHost(openLinks==40 && secureLinks==80);
     puts("Metadata only: 48 more handoffs across both scan formats and both bands, with or without HT.");
+    metadata=false;
+#endif
+    for (auto mode=0;mode<8;++mode) {
+        mixed=mode&1;
+        const unsigned channel=mode&2 ? 36 : 6;
+        reconnect(true,true,mode&4,channel);
+        reconnect(true,false,mode&4,channel);
+        reconnect(false,true,mode&4,channel);
+        reconnect(false,false,mode&4,channel);
+    }
+    puts("Warm station: 32 second joins with disconnect before or after completion. Simulated.");
+#ifdef ORCHARD_SESSION
+    partial=true;
+    const Change changed[]={Change::none,Change::security,Change::moved};
+    for (unsigned mode=0;mode<16;++mode) {
+        mixed=mode&8;
+        for (const auto fault:changed) {
+            const auto ok=confirm(mode&2 ? 200 : 1,mode&4 ? 36 : 6,mode&1,mode&2,mode&8,fault);
+            checkHost(ok==(fault==Change::none));
+        }
+    }
+    puts("Menu retained after partial sweep: 16 fresh links, 32 changed peers rejected. Simulated.");
 #endif
 #endif
 #endif

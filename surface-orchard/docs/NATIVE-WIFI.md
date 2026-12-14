@@ -635,6 +635,24 @@ commands; this does not describe a reused station after a secure join.
 The test does not inspect a real firmware cache, network name or key.
 It does not establish which capabilities the running firmware reports.
 
+**Reusing the station (offline).** [32 warm joins](../tests/native_confirm.cpp)
+keep the vendor station, host and Apple protocol object after a simulated
+disconnect. The fixture covers both bands, both completion orders,
+both protected advertisement styles, and all four open/WPA2 transitions.
+The vendor disconnect clears EWPA enable but retains the key-query flag.
+An explicitly selected open network after WPA2 issued a name-only query
+and no SET. An empty reply let the open case proceed, but could not
+authorize a protected selection. The second connection also required
+new authorization, signal and traffic checks. This is not an AP, PCIe
+or Wi-Fi firmware test.
+
+The pinned Apple linker could move the sanitizer type prefix from the
+function it describes (observed at the 11h disconnect callback). Verify
+the eight bytes preceding the symbol in both object and executable when
+diagnosing such a discrepancy. The full host fixture links C++ with LTO
+and the classic linker without dead stripping. ASan and UBSan remain on.
+Do not use these host-test flags for the kext.
+
 Two independent builds matched byte for byte, including the plist.
 UUID `094BE1F2-FDD4-37B7-815A-F7DFF02BF9C3`, executable SHA-256
 `dd9b27365fd6f4b7dbe78802db8a6dfe1ba9efd5c650c5056dea86358dedb305`.
@@ -781,6 +799,75 @@ login. The running binding-8 driver was correctly refused by the
 binding-10 helper in read-only mode. The new channel profile was **not**
 written by this rehearsal. It left the USB, normal boot and firmware alone.
 
+### Binding-11 session trial
+
+**Built and tested offline on 24G720.** This combines the binding-10 channel
+fix with two changes prompted by the [short-lived link](#binding-9-live-traffic).
+Neither explains the loss of traffic on real hardware until retested.
+
+* A later, partial scan can displace a row that is still visible in Apple's
+  menu. Keep up to 48 [hints](../radio/personal/StationHistory.hpp) from
+  rows actually posted, for less than a minute. No keys or raw beacon
+  bodies. Forget a channel when swept, and reject overflow, ambiguity,
+  conflicting security, power transitions and failed scans. A hint only
+  permits a new directed lookup. Require the fresh matching beacon before
+  joining and [recheck it](../radio/personal/StationRefresh.inc) before
+  publishing the link. No fallback to WPA1 or an unencrypted network.
+* In the [MLAN RX worker](../trials/native-session.patch), a reorder timer
+  can request a flush when the PCIe ring has no new data. The older path
+  skipped `mlan_rx_process` if the packet queue was empty. A held packet
+  then stayed behind a sequence gap. The new path also services a pending
+  flush. The [queue test](../tests/native_release_io.c) reproduces the
+  original hold and checks one delivery despite repeated wakeups.
+
+The [host fixture](../tests/native_confirm.cpp) exercises 32 second joins
+after real MLAN state teardown, 16 partial-sweep selections and 32 changed
+peer refusals. These are synthetic frames and replies. The full sanitized
+host link uses the classic linker in the pinned toolchain to keep the
+indirect-call type prefixes intact. The kernel build does not use that
+linker change. Binding-9 still rebuilds to its original hash.
+
+Two fresh binding-11 builds matched: 27 MLAN units, 930 imports, UUID
+`F916B2E0-7DDA-3178-AF2B-E7209C9626AD`, SHA-256
+`c6b4145b2d5fe7069c6e4b9df8414dc262f8a692a309f8e61cd6a25ef2b2b5f1`.
+
+```sh
+bash scripts/build_marvell.sh native-session
+# WIFI is the absolute kext path from this build.
+./orchard verify-station --session "$WIFI"
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation -DORCHARD_SESSION radio/attach-native.c -o build/attach-station-v11
+```
+
+On the original private checkout, first build the [guarded IR test](CAMERA.md#ir-vertical-pattern).
+The existing binding-9 lab and recovery volumes must both pass their checks.
+There is **no intermediate boot** into the channel-only profile.
+
+```sh
+python3 tools/stage_lab.py check-personal
+python3 tools/stage_lab.py prepare-session "$WIFI"
+ORCHARD_REHEARSE_SESSION=1 python3 -m unittest discover -s tests -p test_lab_profile.py
+```
+
+Only `python3 tools/stage_lab.py update-session` switches the optional
+Kingston lab from 9 to 11. It changes two executable files, not the picker,
+GRUB shortcut, normal boot or any other profile. FAT does not provide an
+atomic two-file swap. Use `check-session` for media readback and
+`rollback-session` to restore 9, including either interrupted mixed pair.
+Do not boot after an incomplete write. No mixed combination is authorized by
+the device helpers. After an attended boot check `./orchard check-lab-boot
+--require-session` **before** any hardware requests.
+
+After a successful Apple-menu join with the independent en1 default, run
+`./orchard wifi-link --https --sustain`. Six new TLS transfers are bound
+to Marvell at 0, 10, 30, 60, 90 and 120 seconds. Require a stable set of
+registry objects, join and address-write counters, IPv4 address and
+default interface around each transfer. This samples traffic, not DNS,
+continuous availability, or AirDrop. Retest after a separate rejoin.
+The optional `OrchardSessionTotals` property is a **snapshot** refreshed
+by an explicit firmware status request. Version 1 reports cumulative TX,
+RX, worker, connection and failure totals. The counters advance
+independently; the last failure is historical, not a password diagnosis.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional
@@ -813,10 +900,11 @@ additional failures. Do not attempt an unattended or remote-only restart.
    must pass. With `--require-personal` it checks for the loaded binding-9
    driver and matching camera guard, never the USB contents. For the channel
    trial substitute `--require-channel` (binding-10 only). The earlier
-   `--require-join` checks only binding-8; `--require-scan` accepts 7 through 10. A verified
+   `--require-join` checks only binding-8; `--require-scan` accepts 7 through 11.
+   Use `--require-session` for the binding-11 and guarded pattern pair. A verified
    replacement on disk does not change the currently loaded driver.
    Without that option the general check also recognizes a good binding-6
-   boot. Use `python3 tools/stage_lab.py check-personal` separately for the
+   boot. Use `python3 tools/stage_lab.py check` separately for the
    replacement media. If a check contradicts the expected state, stop.
 3. Before considering any hardware request verify a visible display, en1
    connectivity, cameras idle, station gate waiting, no controller and no
@@ -825,6 +913,8 @@ additional failures. Do not attempt an unattended or remote-only restart.
    alone. Only the person who saw the white light appear alone and go out
    may continue with `python3 tools/trial_devices.py ir-standby`. This
    reads the sensor in standby and is not a video test. Stop on uncertainty.
+   On the pattern pair only, follow the [separate test](CAMERA.md#ir-vertical-pattern)
+   before any radio request. To test Wi-Fi alone, skip **all** IR steps.
    The [manual station steps](#station-binding-candidate) remain separate,
    attended operations. Wait for each result and never retry an uncertain
    request. These checks do not themselves confirm a working radio.

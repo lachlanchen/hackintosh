@@ -1,0 +1,143 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -31,7 +31,9 @@
+ #include "NativePower.inc"
+ #include "StationAddress.inc"
++#include "StationMetrics.inc"
+ namespace { struct Timer; }
+ struct DmaMapping;
+ struct Context {
++    StationMetrics metrics;
+     MarvellW8897Controller* controller;
+     mlan_device device;
+@@ -735,8 +737,9 @@
+ }
+ mlan_status completionShutdown(t_void*, mlan_status) { return MLAN_STATUS_SUCCESS; }
+-mlan_status completionPacket(t_void* value, pmlan_buffer packet, mlan_status)
++mlan_status completionPacket(t_void* value, pmlan_buffer packet, mlan_status result)
+ {
+     auto* host = static_cast<Context*>(value);
+     if (!host || !packet || packet->pdesc != host) return MLAN_STATUS_FAILURE;
++    host->metrics.add(result==MLAN_STATUS_SUCCESS ? StationMetrics::txCompleted : StationMetrics::txFailed);
+     deallocate(packet);
+     return MLAN_STATUS_SUCCESS;
+@@ -747,11 +750,13 @@
+ {
+     auto* host = static_cast<Context*>(value);
++    if (host) host->metrics.add(StationMetrics::rxCalls);
+     if (!host || !host->controller || !packet || !packet->pbuf ||
+         packet->data_len < 14 || packet->data_len > 4096 ||
+         !packetDataWithinAllocation(packet) || isShuttingDown(host))
+         return MLAN_STATUS_FAILURE;
+-    return host->controller->receiveEthernetFrame(
+-        packet->pbuf + packet->data_offset, packet->data_len)
+-        ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;
++    const bool delivered=host->controller->receiveEthernetFrame(
++        packet->pbuf + packet->data_offset, packet->data_len);
++    if (delivered) host->metrics.add(StationMetrics::rxDelivered);
++    return delivered ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;
+ }
+ void networkCallFired(thread_call_param_t value, thread_call_param_t)
+@@ -922,4 +927,5 @@
+             retryOn2GHz = true;
+         } else {
++            host->metrics.failed(StationMetrics::timedOut);
+             host->connectPhase = 12;
+             host->connectStatus = MLAN_STATUS_FAILURE;
+@@ -947,4 +953,5 @@
+         if (expectedPhase!=9 || status!=MLAN_STATUS_SUCCESS || host->connectPhase!=11 ||
+             !__atomic_load_n(&host->associated,__ATOMIC_ACQUIRE)) {
++            host->metrics.failed(expectedPhase);
+             host->connectPhase=12;
+             host->connectStatus=MLAN_STATUS_FAILURE;
+@@ -981,4 +988,5 @@
+             next = true;
+         } else {
++            host->metrics.failed(oldPhase);
+             host->connectPhase = 12;
+             bzero(host->connectPassphrase, sizeof(host->connectPassphrase));
+@@ -1010,7 +1018,8 @@
+             return;
+         }
++        unsigned hits=0;
+         bool valid=true;
+         if (orchard::wifi::address(host->fixedBssid)) {
+-            unsigned hits=0;
++            // Count exact BSSID matches independently of parsed table size.
+             const auto security=host->connectPassphraseLength ?
+                 orchard::wifi::Security::wpa2 : orchard::wifi::Security::open;
+@@ -1034,4 +1043,6 @@
+         }
+         if (!valid || scan[1] != MLAN_STATUS_SUCCESS || scan[3] == 0) {
++            host->metrics.failed(scan[1]!=MLAN_STATUS_SUCCESS ? StationMetrics::scanFailed :
++                !hits ? StationMetrics::missing : hits>1 ? StationMetrics::ambiguous : StationMetrics::changed);
+             host->connectStatus = MLAN_STATUS_FAILURE;
+             host->connectPhase = 12;
+@@ -1040,4 +1051,5 @@
+             return;
+         }
++        host->metrics.add(StationMetrics::confirmed);
+         host->connectPhase = 2;
+     }
+@@ -1101,4 +1113,5 @@
+          found.ssid.ssid_len!=host->connectSsidLength ||
+          memcmp(found.ssid.ssid,host->connectSsid,host->connectSsidLength))) {
++        host->metrics.failed(StationMetrics::lookupChanged);
+         host->connectPhase=12;
+         host->connectStatus=MLAN_STATUS_FAILURE;
+@@ -1237,8 +1250,11 @@
+     case MLAN_EVENT_ID_DRV_DEFER_RX_WORK:
+     case MLAN_EVENT_ID_DRV_DEFER_RX_DATA:
++        host->metrics.add(event->event_id==MLAN_EVENT_ID_DRV_DEFER_RX_WORK ?
++                          StationMetrics::rxWork : StationMetrics::rxData);
+         thread_call_enter(host->rxCall);
+         break;
+     case MLAN_EVENT_ID_DRV_DEFER_TX_COMPLTE:
+     case MLAN_EVENT_ID_DRV_DELAY_TX_COMPLETE:
++        host->metrics.add(StationMetrics::txWork);
+         thread_call_enter(host->txCall);
+         break;
+@@ -1256,4 +1272,5 @@
+                  host->connectPhase==10) &&
+                 event->event_len==6 && !memcmp(host->fixedBssid,event->event_buf,6)) {
++                host->metrics.add(StationMetrics::associations);
+                 host->connectPhase = 11;
+                 host->connectStatus = MLAN_STATUS_SUCCESS;
+@@ -1261,4 +1278,5 @@
+                     __atomic_store_n(&host->authorized,1U,__ATOMIC_RELEASE);
+             } else {
++                host->metrics.failed(StationMetrics::unexpectedPeer);
+                 host->connectPhase=12;
+                 host->connectStatus=MLAN_STATUS_FAILURE;
+@@ -1270,4 +1288,5 @@
+         break;
+     case MLAN_EVENT_ID_FW_PORT_RELEASE:
++        host->metrics.add(StationMetrics::portReleases);
+         if (host->connectLock) {
+             IOLockLock(host->connectLock);
+@@ -1278,4 +1297,5 @@
+         break;
+     case MLAN_EVENT_ID_FW_DISCONNECTED:
++        host->metrics.add(StationMetrics::disconnects);
+         if (host->connectLock) IOLockLock(host->connectLock);
+         __atomic_store_n(&host->associated, 0U, __ATOMIC_RELEASE);
+@@ -1632,4 +1652,7 @@
+     if (!host || !out) return false;
+     if (host->controller) {
++        t_u32 snapshot[StationMetrics::count+1];
++        host->metrics.snapshot(snapshot);
++        host->controller->setProperty("OrchardSessionTotals",snapshot,sizeof(snapshot));
+         host->controller->setProperty("MarvellRxMappingReuseHits",
+             __atomic_load_n(&host->reusableRxHits, __ATOMIC_RELAXED), 64);
+@@ -1648,4 +1671,5 @@
+ bool sendEthernetFrame(Context* host, mbuf_t source, unsigned length)
+ {
++    if (host) host->metrics.add(StationMetrics::txCalls);
+     if (!host || !host->adapter || !source || length < 14 || length > 1514 ||
+         isShuttingDown(host) ||
+@@ -1674,4 +1698,5 @@
+     const mlan_status status = mlan_send_packet(host->adapter, packet);
+     if (status == MLAN_STATUS_PENDING) {
++        host->metrics.add(StationMetrics::txQueued);
+         thread_call_enter(host->mainCall);
+         return true;

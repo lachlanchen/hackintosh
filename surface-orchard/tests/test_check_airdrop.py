@@ -28,11 +28,12 @@ class AirDropTests(unittest.TestCase):
 
     def test_personal_steps_do_not_reinterpret_earlier_versions(self):
         for revision,version in (("binding-7",2),("binding-8",2),("binding-9",1),("binding-9",2),
-                                 ("binding-10",1),("binding-10",2),("binding-11",2)):
+                                 ("binding-10",1),("binding-10",2),("binding-11",1),("binding-11",2),
+                                 ("binding-12",2)):
             for step in range(20,27):
                 raw=struct.pack("<11I",version,2,1,1,1,0,1,0,0,step,0xe00002c7)
                 detail=check.join_totals({"OrchardJoinTotals":raw},revision=revision)
-                if revision in ("binding-9","binding-10") and version==2 and step<26:
+                if revision in ("binding-9","binding-10","binding-11") and version==2 and step<26:
                     self.assertEqual(detail[8],("candidate","specification","advertisement","authentication",
                                                 "material","overrideIE")[step-20])
                 else:
@@ -167,12 +168,32 @@ class StationCheck(unittest.TestCase):
         for version,step,note in ((1,11,"policy mismatch"),(2,22,"security advertisement")):
             raw=struct.pack("<11I",version,6,3,3,3,0,6,0,0,step,0xe00002c7)
             nodes=[dict(self.ctrl,OrchardJoinTotals=raw)]
-            for revision in ("binding-8","binding-9","binding-10"):
+            for revision in ("binding-8","binding-9","binding-10","binding-11"):
                 match=(revision=="binding-8")==(version==1)
                 with patch("sys.stdout",new=io.StringIO()) as out:
                     self.assertEqual(check.station_status(dict(self.data,native_revision=revision),nodes),match)
                     self.assertEqual(note in out.getvalue(),match)
                     self.assertEqual("refused locally" in out.getvalue(),match)
+
+    def test_session_samples_are_not_live_link_or_credential_evidence(self):
+        def record(stage,failed=1):
+            return struct.pack("<16I",1,*range(13),failed,stage)
+        data=dict(self.data,native_revision="binding-11")
+        for stage,label in enumerate(check.SESSION_FAILURES):
+            ctrl=dict(self.ctrl,OrchardSessionTotals=record(stage,int(stage!=0)))
+            sample=check.session_totals(ctrl,revision="binding-11")
+            self.assertEqual(sample,(*range(13),int(stage!=0),label))
+            with patch("sys.stdout",new=io.StringIO()) as out:
+                self.assertTrue(check.station_status(data,[ctrl]))
+                self.assertIn("not link status",out.getvalue())
+                self.assertIn("failure stage: "+label,out.getvalue())
+                self.assertFalse(check.station_status(dict(data,native_revision="binding-10"),[ctrl]))
+        raw=record(3)
+        for bad in (None,raw.hex(),raw[:-1],raw+b"x",bytes(64),record(16),record(0),b"\2"+raw[1:]):
+            ctrl=dict(self.ctrl,OrchardSessionTotals=bad)
+            self.assertIsNone(check.session_totals(ctrl,revision="binding-11"))
+            with patch("sys.stdout",new=io.StringIO()):
+                self.assertFalse(check.station_status(data,[ctrl]))
 
     def test_anonymous_counts_only(self):
         good=(3,0,2,33,30,13,13,3)

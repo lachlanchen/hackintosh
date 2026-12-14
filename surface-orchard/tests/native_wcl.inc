@@ -110,9 +110,22 @@ bool OrchardInfra::notify(unsigned code,void *p,unsigned n) {
         checkHost(!static_cast<AirportWCL::AssociationEvent *>(p)->status);
         break;
     case 216:
+        if (!up) {
+            checkHost(connected++==5 && p && n==sizeof(AirportWCL::LinkStatusEvent));
+            checkHost(!static_cast<AirportWCL::LinkStatusEvent *>(p)->up);
+            checkHost(!host.associated && !host.authorized && !host.published);
+            break;
+        }
         checkHost(connected++==1 && up && n==sizeof(AirportWCL::LinkStatusEvent));
         checkHost(static_cast<AirportWCL::LinkStatusEvent *>(p)->up);
         break;
+    case 203: {
+        checkHost(connected==6 && !up && p && n==sizeof(AirportWCL::DeauthEvent));
+        auto down=static_cast<AirportWCL::DeauthEvent *>(p);
+        checkHost(down->reason==3 && down->disassociation && !memcmp(down->bssid,bssid,6));
+        connected=0;
+        break;
+    }
     case 212:
         checkHost(connected++==2 && up && n==sizeof(AirportWCL::FirstBeaconEvent));
         checkHost(!memcmp(static_cast<AirportWCL::FirstBeaconEvent *>(p)->peer.bssid,bssid,6));

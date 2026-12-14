@@ -1,4 +1,6 @@
 import io
+import struct
+import subprocess
 import sys
 from pathlib import Path
 import unittest
@@ -19,6 +21,68 @@ NATIVE = dict(CTRL, OrchardNativeController=True, OrchardNativePort=True, Marvel
 
 
 class StationTests(unittest.TestCase):
+    @patch("check_station.registry")
+    def test_join_fingerprint_tracks_the_record_not_an_en_number(self,registry):
+        gate=dict(IOObjectClass="OrchardNativeGate",IORegistryEntryID=100,
+                  CFBundleIdentifier="brainworks.driver.MarvellW8897",
+                  OrchardNativeRevision="binding-11",OrchardNativeState="matching")
+        expected=check.linked_port([NATIVE])
+        def join(sent=1,connected=1,verified=2,failed=0):
+            raw=struct.pack("<11I",2,20,2,2,verified,failed,5,sent,connected,15,0)
+            return dict(NATIVE,OrchardJoinTotals=raw)
+        def read(ctrl,g=gate):
+            registry.side_effect=[[g],[ctrl]]
+            return check.join_generation(expected)
+        first=read(join())
+        self.assertEqual(first,(100,"binding-11",2,1,1))
+        self.assertNotEqual(first,read(join(2,2)))
+        for ctrl in (NATIVE,join(1,0),join(2,2,1),join(2,2,1,1),dict(join(),IORegistryEntryID=101)):
+            self.assertIsNone(read(ctrl))
+        for change in (dict(OrchardNativeRevision="binding-12"),dict(OrchardNativeState="waiting"),
+                       dict(IORegistryEntryID=True),dict(OrchardClassMismatch="IOTest")):
+            self.assertIsNone(read(join(),gate|change))
+
+    @patch("check_station.time.sleep")
+    @patch("check_station.time.monotonic",return_value=0)
+    @patch("check_station.subprocess.run")
+    @patch("check_station.observe",return_value=0)
+    @patch("check_station.default_port",return_value=b"en1")
+    @patch("check_station.join_generation")
+    @patch("check_station.ipv4",return_value="test-address")
+    @patch("check_station.registry",return_value=[NATIVE])
+    def test_sustained_link_stops_on_changes(self,registry,addr,join,route,observe,run,clock,sleep):
+        def test():
+            run.reset_mock()
+            return orchard_setup.main(["wifi-link","--https","--sustain"])
+        with patch("sys.stdout",new=io.StringIO()) as log:
+            self.assertEqual(check.connection(sustain=True),77)
+            for port in (None,b"en7",b"other"):
+                route.return_value=port
+                self.assertEqual(test(),77)
+            route.return_value=b"en1"
+            join.return_value=None
+            self.assertEqual(test(),77)
+            run.assert_not_called()
+            observe.assert_not_called()
+            join.return_value=(123,)
+            run.return_value.returncode=0
+            self.assertEqual(test(),0)
+            self.assertEqual(run.call_count,7)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list],[10,30,60,90,120])
+            self.assertNotIn("test-address",log.getvalue())
+            for step in range(1,13):
+                join.side_effect=[(123,)]*step+[(124,)]
+                self.assertEqual(test(),77)
+                self.assertEqual(run.call_count,1+step//2)
+            join.side_effect=None
+            clock.side_effect=(0,0,21)
+            self.assertEqual(test(),77)
+            self.assertEqual(run.call_count,1)
+            clock.side_effect=None
+            run.side_effect=(None,subprocess.TimeoutExpired("probe",18))
+            self.assertEqual(test(),77)
+            self.assertEqual(run.call_count,2)
+
     @patch("check_station.subprocess.check_output")
     def test_one_default_interface_only(self, read):
         for output in (b"", b"interface: en1 \ninterface: en1\n", b"interface: en5?\n",

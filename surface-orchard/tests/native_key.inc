@@ -31,9 +31,11 @@ static mlan_status keyCommand(mlan_private *p,t_u16 command,t_u16 action,t_u32 o
         ++key.sets;
         at+=keyBytes;
     } else {
-        assert(key.sets==1 && action==HostCmd_ACT_GEN_GET && pass->psk_type==MLAN_PSK_QUERY);
-        assert(wire.size>=at && wire.size+keyBytes==key.set.size);
-        assert(!__builtin_memcmp(raw+at,(const t_u8 *)&key.set+at+keyBytes,wire.size-at));
+        assert(action==HostCmd_ACT_GEN_GET && pass->psk_type==MLAN_PSK_QUERY);
+        if (key.sets) {
+            assert(key.sets==1 && wire.size>=at && wire.size+keyBytes==key.set.size);
+            assert(!__builtin_memcmp(raw+at,(const t_u8 *)&key.set+at+keyBytes,wire.size-at));
+        } else assert(p->ewpa_query && !p->sec_info.ewpa_enabled);
         ++key.queries;
     }
     assert(pass->ssid.ssid_len && pass->ssid.ssid_len<=MLAN_MAX_SSID_LENGTH);
@@ -46,15 +48,17 @@ static mlan_status keyCommand(mlan_private *p,t_u16 command,t_u16 action,t_u32 o
 
 static void stationKey(mlan_adapter *a,mlan_ioctl_req *req) {
     mlan_private *p=a->priv[0];
-    assert(key.station==p && !p->ewpa_query && !IS_FW_SUPPORT_SUPPLICANT(a));
-    // Without embedded supplicant support MLAN reports immediate success
-    // but doesn't prepare any command. Don't count that as a completed SET.
-    assert(wlan_sec_ioctl_passphrase(a,req)==MLAN_STATUS_SUCCESS);
-    assert(!key.sets && !p->ewpa_query);
-    a->fw_cap_info|=FW_CAPINFO_SUPPLICANT_SUPPORT;
+    const t_u8 warm=p->ewpa_query;
+    assert(key.station==p && !key.sets && !key.queries);
+    if (!IS_FW_SUPPORT_SUPPLICANT(a)) {
+        // MLAN reports immediate success without preparing a command.
+        assert(!warm && wlan_sec_ioctl_passphrase(a,req)==MLAN_STATUS_SUCCESS);
+        assert(!key.sets && !p->ewpa_query);
+        a->fw_cap_info|=FW_CAPINFO_SUPPLICANT_SUPPORT;
+    }
     key.expected=req;
     assert(wlan_sec_ioctl_passphrase(a,req)==MLAN_STATUS_PENDING);
-    assert(!key.expected && key.sets==1 && !p->ewpa_query);
+    assert(!key.expected && key.sets==1 && p->ewpa_query==warm);
     HostCmd_DS_COMMAND reply={0};
     reply.command=HostCmd_CMD_SUPPLICANT_PMK|HostCmd_RET_BIT;
     reply.size=keyHeader;
@@ -82,22 +86,34 @@ static void checkEmptyReply(mlan_private *p,const mlan_ioctl_req *req) {
         copy.action=MLAN_ACT_SET;
         bss.sub_command=MLAN_OID_BSS_START;
         const t_u8 prior=p->port_open;
+        BSSDescriptor_t *const before=p->pattempted_bss_desc;
         assert(wlan_bss_ioctl_start(p->adapter,&copy)==MLAN_STATUS_FAILURE);
         assert(copy.status_code==MLAN_ERROR_INVALID_PARAMETER && p->port_open==prior);
-        assert(!p->pattempted_bss_desc);
+        assert(p->pattempted_bss_desc==before);
     } else assert(rc==MLAN_STATUS_FAILURE && copy.status_code==MLAN_ERROR_INVALID_PARAMETER);
 }
 
 void stationFind(mlan_private *p,mlan_ioctl_req *req,int secure) {
-    if (!key.station || !secure) {
+    if (!key.station || (!secure && !p->ewpa_query)) {
         assert(!p->ewpa_query && !key.sets && !key.queries);
         assert(wlan_bss_ioctl_find_bss(p->adapter,req)==MLAN_STATUS_SUCCESS);
         return;
     }
-    assert(key.station==p && key.sets==1 && !key.queries && p->ewpa_query);
+    assert(key.station==p && key.sets==(unsigned)secure && !key.queries && p->ewpa_query);
     key.expected=req;
     assert(wlan_bss_ioctl_find_bss(p->adapter,req)==MLAN_STATUS_PENDING);
     assert(!key.expected && key.queries==1);
+    if (!secure) {
+        // After a protected connection ewpa_query stays set. A new
+        // explicit open selection still issues GET, but never a SET.
+        HostCmd_DS_COMMAND empty={0};
+        empty.command=HostCmd_CMD_SUPPLICANT_PMK|HostCmd_RET_BIT;
+        empty.size=keyHeader;
+        empty.params.esupplicant_psk.action=HostCmd_ACT_GEN_GET;
+        assert(wlan_ret_802_11_supplicant_pmk(p,&empty,req)==MLAN_STATUS_SUCCESS);
+        assert(!p->sec_info.ewpa_enabled && !p->sec_info.wpa2_enabled && !req->status_code);
+        return;
+    }
     checkEmptyReply(p,req);
     // Return only the synthetic TLVs remembered by the in-memory SET.
     key.set.command|=HostCmd_RET_BIT;

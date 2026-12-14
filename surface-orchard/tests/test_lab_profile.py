@@ -191,17 +191,56 @@ class LabTests(unittest.TestCase):
         driver=dict(IOObjectClass="OrchardFrontVideo",FrontNativeField=True,FrontPackedField=True,
                     RearSceneABI=1,FrontContinuousRate=24,RearContinuousRate=24,FrontSceneWarmup=3,
                     FrontBurstCount=4,FrontField="full",FrontCaptureStatus="idle",RearCaptureStatus="idle")
-        for uuid,keys in ((camera.DUAL_UUID,0),(camera.DEVICES_CAMERA_UUID,1),(camera.GUARD_CAMERA_UUID,3)):
+        for uuid,keys in ((camera.DUAL_UUID,0),(camera.DEVICES_CAMERA_UUID,1),(camera.GUARD_CAMERA_UUID,3),
+                          (camera.PATTERN_CAMERA_UUID,7)):
             loaded="art.lazying.driver.OrchardFrontVideo (1.0) "+uuid
-            for mask in range(4):
+            for mask in range(8):
                 test=dict(driver)
                 if mask&1:
                     test["InfraredIDStatus"]="idle"
                 if mask&2:
                     test["InfraredLightStatus"]="idle"
+                if mask&4:
+                    test["InfraredPatternStatus"]="locked"
                 status=camera.scene_build([dict(IORegistryEntryChildren=[test])],loaded)
                 self.assertEqual(status["scene_build"]==boot.DUAL_VIDEO,mask==keys)
-                self.assertEqual("infrared_light" in status,mask==keys==3)
+                self.assertEqual("infrared_light" in status,mask==keys and keys in (3,7))
+                self.assertEqual("infrared_pattern" in status,mask==keys==7)
+
+    def test_pattern_only_after_guarded_standby_or_skip_ir_entirely(self):
+        idle=self.camera|dict(infrared_light="idle",infrared_pattern="locked")
+        pulse=idle|dict(infrared_light="white indicator GPIO cycled")
+        armed=pulse|dict(infrared_id="OV7251 standby; SC_REG5 zero",infrared_pattern=trial.PATTERN_ARMED)
+        session=self.data|dict(native_revision="binding-11")
+        def step(state,action,**changes):
+            return trial.request(session|dict(front_camera_trial=state)|changes,action,[])
+        self.assertEqual(step(idle,"ir-pulse"),[trial.GUARD,"--pulse"])
+        self.assertEqual(step(pulse,"ir-standby"),[trial.GUARD,"--standby"])
+        self.assertEqual(step(armed,"ir-pattern"),[trial.IR_PATTERN,"--bars"])
+        passed=armed|dict(infrared_pattern=trial.PATTERN_OK)
+        expired=armed|dict(infrared_pattern="expired")
+        for state in (idle,passed,expired):
+            self.assertEqual(step(state,"attach"),[trial.SESSION_ATTACH,"--attach"])
+            with self.assertRaises(ValueError):
+                step(state,"ir-pattern")
+        for state in (idle,pulse,armed,passed):
+            for action in (*trial.IR_STEPS,"attach"):
+                with self.assertRaises(ValueError):
+                    step(state,action,native_revision="binding-9")
+                with self.assertRaises(ValueError):
+                    step(state,action,lab_trial=None)
+        for action in (*trial.IR_STEPS,"attach"):
+            for state in (self.camera|dict(infrared_light="idle"),armed|dict(infrared_pattern="failed"),
+                          armed|dict(infrared_pattern="locked"),idle|dict(infrared_pattern=trial.PATTERN_ARMED)):
+                with self.assertRaises(ValueError):
+                    step(state,action)
+        with self.assertRaises(ValueError):
+            step(armed,"attach")
+        for change in (dict(native_gate="matching"),dict(ac_power=False),dict(gtx_pci=None)):
+            with self.assertRaises(ValueError):
+                step(armed,"ir-pattern",**change)
+        with self.assertRaises(ValueError):
+            step(armed|dict(rear_capture="streaming"),"ir-pattern")
 
     def test_guard_steps_are_optional_but_ordered(self):
         idle=self.camera|dict(infrared_light="idle")
@@ -312,6 +351,52 @@ class LabTests(unittest.TestCase):
     def test_private_channel_rollback_on_scratch_only(self):
         self.rehearse_radio(lab.PERSONAL,lab.CHANNEL,lab.RADIO_9,lab.RADIO_10)
 
+    @unittest.skipUnless(os.getenv("ORCHARD_REHEARSE_SESSION")=="1", "requires both private 385-file profiles")
+    def test_private_session_pair_and_interrupted_rollback(self):
+        old,new=lab.PERSONAL.profile,lab.SESSION.profile
+        before,after=lab.inventory(old),lab.inventory(new)
+        self.assertEqual(len(before),385)
+        self.assertEqual(before[lab.WIFI_BIN],lab.RADIO_9)
+        self.assertEqual(before[lab.KEY],lab.GUARD_BINARY)
+        self.assertEqual(after,before|{lab.KEY:lab.PATTERN_BINARY,lab.WIFI_BIN:lab.RADIO_11})
+        with tempfile.TemporaryDirectory(dir=lab.ROOT/"build") as tmp, \
+                patch("normal_front.mounted") as mounted, \
+                patch("usb_gpu_visibility.verify_inputs",return_value=({}, {}, None, None)):
+            scratch=Path(tmp).resolve()
+            self.assertEqual(scratch.parent,lab.ROOT/"build")
+            profile=scratch/"SB2"/"lab"
+            shutil.copytree(old,profile,symlinks=True,copy_function=shutil.copyfile)
+            (scratch/"lab.cfg").write_bytes(lab.LAB.shortcut)
+            def run(rollback=False,files=after):
+                lab.update_pair(scratch,None,before,files,rollback,trial=lab.SESSION)
+            for key in (lab.KEY,lab.WIFI_BIN,"config.plist"):
+                with self.assertRaisesRegex(ValueError,"transition"):
+                    run(files=after|{key:"changed"})
+            real=lab.replace
+            for key in (lab.KEY,lab.WIFI_BIN):
+                def interrupted(target,source,*args,**kwargs):
+                    self.assertEqual(target,profile)
+                    real(target,source,*args,**kwargs)
+                    if source==new/key:
+                        raise KeyboardInterrupt
+                with patch.object(lab,"replace",side_effect=interrupted),self.assertRaises(KeyboardInterrupt):
+                    run()
+                self.assertEqual(lab.inventory(profile),before)
+                # Power lost between FAT renames: a fresh process can only go back.
+                shutil.copyfile(new/key,profile/key)
+                with self.assertRaisesRegex(ValueError,"profile"):
+                    run()
+                self.assertEqual(lab.inventory(profile),before|{key:after[key]})
+                run(True)
+                self.assertEqual(lab.inventory(profile),before)
+            run()
+            self.assertEqual(lab.inventory(profile),after)
+            run(True)
+            self.assertEqual(lab.inventory(profile),before)
+            self.assertEqual(lab.inventory(old),before)
+            self.assertEqual(lab.inventory(new),after)
+            self.assertTrue(mounted.called)
+
     def rehearse_radio(self,previous,next_trial,old,new):
         before,after=lab.inventory(previous.profile),lab.inventory(next_trial.profile)
         self.assertEqual(len(before),385)
@@ -411,11 +496,17 @@ class LabTests(unittest.TestCase):
         with patch.object(lab.os,"getuid",return_value=501), patch.object(lab,"review") as review, \
                 patch.object(lab,"route_present",return_value=True), patch.object(lab,"station_snapshot"), \
                 patch.object(lab,"report") as report:
-            for expected,option in ((9,"--require-personal"),(10,"--require-channel")):
-                for revision in (8,9,10,11):
+            for expected,option in ((9,"--require-personal"),(10,"--require-channel"),(11,"--require-session")):
+                for revision in (8,9,10,11,12):
+                    camera_state=current["front_camera_trial"]
+                    if revision==11:
+                        camera_state=camera_state|dict(infrared_pattern="locked")
                     for change in ({},{"native_gate":"matching"},{"lab_trial":None},
-                                   {"front_camera_trial":self.camera},{"ac_power":False}):
-                        report.return_value=current|dict(native_revision=f"binding-{revision}")|change
+                                   {"front_camera_trial":self.camera},{"ac_power":False},
+                                   {"front_camera_trial":current["front_camera_trial"] if revision==11 else
+                                    camera_state|dict(infrared_pattern="locked")}):
+                        report.return_value=current|dict(native_revision=f"binding-{revision}",
+                                                         front_camera_trial=camera_state)|change
                         ok=revision==expected and (not change or change=={"native_gate":"matching"})
                         with self.subTest(option=option,revision=revision,change=change),redirect_stdout(StringIO()) as output:
                             self.assertEqual(main(["check-lab-boot",option]),0 if ok else 77)

@@ -9,7 +9,7 @@ results="$root/results"
 case "${1:-baseline}" in
   baseline) ;;
   scan-list) results="$results/scan-list" ;;
-  native|native-drain|native-join|native-personal|native-channel)
+  native|native-drain|native-join|native-personal|native-channel|native-session)
     results="$results/$1"
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
@@ -19,7 +19,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -59,7 +59,7 @@ if [[ ${1:-baseline} == native* ]]; then
   join_flags=()
   personal=false
   join=false
-  if [[ $1 == native-personal || $1 == native-channel ]]; then personal=true; fi
+  if [[ $1 == native-personal || $1 == native-channel || $1 == native-session ]]; then personal=true; fi
   if [[ $1 == native-join || $personal == true ]]; then
     join=true
     abi+=(--join)
@@ -91,10 +91,16 @@ if [[ ${1:-baseline} == native* ]]; then
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-personal.patch"
       join_flags+=(-DORCHARD_PERSONAL)
     fi
-    if [[ $1 == native-channel ]]; then
+    if [[ $1 == native-channel || $1 == native-session ]]; then
       cp "$root/radio/personal/StationChannel.h" nxp-mwifiex/mlan/
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-channel.patch"
       join_flags+=(-DORCHARD_CHANNEL)
+    fi
+    if [[ $1 == native-session ]]; then
+      cp "$root"/radio/personal/Station{History.hpp,Refresh.inc,Metrics.inc} orchard/
+      /usr/bin/patch -F 0 -p1 < "$root/trials/native-session.patch"
+      /usr/bin/patch -F 0 -p1 < "$root/trials/native-metrics.patch"
+      join_flags+=(-DORCHARD_SESSION)
     fi
   fi
   for test in native_wifi native_station native_workers native_binding; do
@@ -116,8 +122,8 @@ if [[ ${1:-baseline} == native* ]]; then
     -Wall -Wextra -Werror -Wno-deprecated-anon-enum-enum-conversion -Wno-inconsistent-missing-override
     -isystem MacKernelSDK/Headers -isystem wcl/include -isystem wcl/include/Airport
     -isystem wcl/AirportItlwm -isystem wcl/include/Airport/macOS15 -isystem nxp-mwifiex/mlan
-    -isystem Contents/MacOS -isystem orchard -Wl,-dead_strip)
-  xcrun clang++ "${host_flags[@]}" "$root/tests/native_host.cpp" \
+    -isystem Contents/MacOS -isystem orchard)
+  xcrun clang++ "${host_flags[@]}" -Wl,-dead_strip "$root/tests/native_host.cpp" \
     ${join_flags[@]+"${join_flags[@]}"} native_scan_io.o native_scan_11h.o -o native_host
   ./native_host
   if [[ $personal == true ]]; then
@@ -131,7 +137,11 @@ if [[ ${1:-baseline} == native* ]]; then
     xcrun clang "${handoff[@]}" -c "$root"/tests/native_{confirm,release}_io.c "${sources[@]/%/.c}"
     # Always trap an unexpected command rather than contacting a transport.
     xcrun clang "${handoff[@]}" -Dwlan_prepare_cmd=fixture_unused_prepare_cmd -c nxp-mwifiex/mlan/mlan_cmdevt.c
-    xcrun clang++ "${host_flags[@]}" "${join_flags[@]}" -DORCHARD_START -DORCHARD_RELEASE \
+    # On the pinned Xcode, dead stripping or the new linker moves UBSan
+    # prefixes away from their callbacks. Drop unused C++ kernel methods
+    # at LTO instead; keep all sanitizer checks and the C objects intact.
+    xcrun clang++ "${host_flags[@]}" -flto -fvisibility=hidden -Wl,-ld_classic \
+      "${join_flags[@]}" -DORCHARD_START -DORCHARD_RELEASE \
       "$root/tests/native_confirm.cpp" native_{confirm,release}_io.o mlan_cmdevt.o "${units[@]/%/.o}" -o native_confirm
     ./native_confirm
   fi

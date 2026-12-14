@@ -1,0 +1,121 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -68,5 +68,5 @@
+         if (!setProperty("OrchardNativeRevision","drain-offline")) return false;
+ #else
+-        if (!setProperty("OrchardNativeRevision","binding-10")) return false;
++        if (!setProperty("OrchardNativeRevision","binding-11")) return false;
+ #endif
+         setProperty("OrchardNativeState",mismatch ? "incompatible" : "waiting");
+@@ -84,5 +84,5 @@
+             return kIOReturnNotPrivileged;
+         auto d=OSDynamicCast(OSDictionary,value);
+-        if (!d || d->getCount()!=1 || d->getObject("AttachStationV10")!=kOSBooleanTrue)
++        if (!d || d->getCount()!=1 || d->getObject("AttachStationV11")!=kOSBooleanTrue)
+             return kIOReturnBadArgument;
+         auto device=OSDynamicCast(IOPCIDevice,getProvider());
+--- a/orchard/StationPolicy.inc
++++ b/orchard/StationPolicy.inc
+@@ -41,5 +41,5 @@
+ }
+
+-inline StationStep selection(const BeaconMetadata &meta,const uint8_t (&ies)[MaxIE],
++inline StationStep checkSelection(const BeaconMetadata &meta,Security security,
+                              const AirportWCL::JoinRequest &request) {
+     using Auth=AirportWCL::LegacyAuth;
+@@ -49,5 +49,4 @@
+         memcmp(request.ssid,meta.ssid,meta.ssidLength)) return Step::candidate;
+     if (request.channelSpec && request.channelSpec!=meta.channelSpec) return Step::specification;
+-    const auto security=advertised(meta,ies);
+     if (security==Security::unknown) return Step::advertisement;
+     if (!AirportWCL::validRSNOverride(request.rsn,request.rsnLength)) return Step::overrideIE;
+@@ -66,2 +65,7 @@
+     return Step::none;
+ }
++
++inline StationStep selection(const BeaconMetadata &meta,const uint8_t (&ies)[MaxIE],
++                             const AirportWCL::JoinRequest &request) {
++    return checkSelection(meta,advertised(meta,ies),request);
++}
+--- a/orchard/NativeScan.hpp
++++ b/orchard/NativeScan.hpp
+@@ -217,2 +217,3 @@
+ }
+ }
++#include "StationHistory.hpp"
+--- a/orchard/NativeState.inc
++++ b/orchard/NativeState.inc
+@@ -21,4 +21,7 @@
+     } scans{};
+     Beacon target{}, scratch{};
++    orchard::wifi::StationHistory history{};
++    bool fromHistory=false;
++    bool refresh();
+     enum class Request { scan, abort, join, cancel, leave, shutdown, bss, channel, rssi, ready, linked, power, latency, address, extended, linkUpdate, qos };
+     IOReturn call(Request,void * = nullptr);
+--- a/orchard/NativeFlow.inc
++++ b/orchard/NativeFlow.inc
+@@ -1,7 +1,9 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include "StationBss.inc"
++#include "StationRefresh.inc"
+ IOReturn OrchardInfra::handle(Request cmd,void *p) {
+     if (cmd==Request::shutdown) {
+         stopped=true;
++        history.clear();
+         window={};
+         filter={};
+@@ -134,4 +136,5 @@
+     else {
+         window={};
++        history.clear();
+         deadline=limit;
+         __atomic_store_n(&card->radioState,-1,__ATOMIC_RELEASE);
+@@ -148,5 +151,7 @@
+     deadline=afterMS(20000);
+     if (!schedule()) { phase=Phase::idle; return kIOReturnNoResources; }
+-    window.begin(filter,sweep,continuousMS());
++    const auto now=continuousMS();
++    window.begin(filter,sweep,now);
++    history.begin(sweep,now);
+     continuingScan=sweep.preserve;
+     IOLockLock(card->fFirmwareLock);
+@@ -177,7 +182,8 @@
+             if (!plan.allowed(scratch.meta.channel) || !scratch.matches(filter)) continue;
+             ++scans.matched;
+-            if (notify(AirportWCL::ScanResult,&scratch,static_cast<unsigned>(scratch.bytes())))
++            if (notify(AirportWCL::ScanResult,&scratch,static_cast<unsigned>(scratch.bytes()))) {
+                 ++scans.posted;
+-            else rc=kIOReturnError;
++                history.posted(scratch,continuousMS());
++            } else rc=kIOReturnError;
+             if (stopped) return;
+             if (rc) break;
+@@ -189,4 +195,5 @@
+     scans.completed+=done;
+     window.valid=!rc && done;
++    if (!window.valid) history.clear();
+     scans.failed+=!window.valid;
+     static_assert(sizeof(scans)==9*sizeof(uint32_t));
+@@ -214,5 +221,7 @@
+             target=scratch;
+         }
+-        if (!matches) return record(Step::missing,kIOReturnNotFound);
++        fromHistory=!matches;
++        if (fromHistory && !history.find(plan,window,continuousMS(),j,target))
++            return record(Step::missing,kIOReturnNotFound);
+         if (!addressReady()) return record(Step::identity,kIOReturnNotReady);
+         phase=Phase::joining;
+@@ -252,4 +261,5 @@
+ void OrchardInfra::completeJoin(IOReturn rc) {
+     if (phase!=Phase::joining) return;
++    if (!rc && fromHistory && !refresh()) rc=kIOReturnOffline;
+     if (!rc && !addressReady()) rc=kIOReturnOffline;
+     if (!rc) {
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -2437,1 +2437,3 @@
+-		if (pmadapter->rx_pkts_queued) {
++		/* A reorder timer can be the only reason for this work.
++		 * Drain its expired window even if the PCIe ring was quiet. */
++		if (pmadapter->rx_pkts_queued || pmadapter->flush_data) {

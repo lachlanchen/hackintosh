@@ -4,9 +4,12 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 
-from check_airdrop import linked_port, observe, port_identity
-from orchard_postboot import registry
+from check_airdrop import join_totals, linked_port, observe, port_identity
+from orchard_postboot import gate_state, registry
+
+SAMPLE_TIMES = (0, 10, 30, 60, 90, 120)
 
 
 def station(*, linked=False):
@@ -36,12 +39,42 @@ def ipv4(name):
     return addr
 
 
-def connection(*, https=False):
+def join_generation(expected):
+    """Registry IDs alone survive a disconnect and reconnect to the same AP."""
+    gates = registry("-c", "OrchardNativeGate", 1)
+    if len(gates)!=1 or not isinstance(gates[0],dict):
+        return None
+    revision = gates[0].get("OrchardNativeRevision")
+    identity = gates[0].get("IORegistryEntryID")
+    if type(identity) is not int or identity<=0 or gate_state(gates,revision)!="matching":
+        return None
+    nodes = registry("-c","MarvellW8897Controller",2)
+    if linked_port(nodes)!=expected:
+        return None
+    counts = join_totals(nodes[0],revision=revision)
+    if not counts or counts[4] or not counts[7] or counts[2]!=counts[3]:
+        return None
+    return identity, revision, counts[2], counts[6], counts[7]
+
+
+def connection(*, https=False, sustain=False):
+    if sustain and not https:
+        print("Use --sustain with --https to request six bound transfers.")
+        return 77
     original = station(linked=True)
     if not original:
         print("No active Marvell native Wi-Fi link. No join or traffic test.")
         return 77
     route = default_port() if https else None
+    generation = None
+    if sustain:
+        if route!=b"en1" or original[0]=="en1":
+            print("The sustained test needs the independent en1 default. No requests.")
+            return 77
+        generation = join_generation(original)
+        if not generation:
+            print("No confirmed station join record. No HTTPS request.")
+            return 77
     if https and not route:
         print("No unique IPv4 default interface. No HTTPS request.")
         return 77
@@ -54,7 +87,7 @@ def connection(*, https=False):
     if not https:
         print("Usable Marvell IPv4 address present. No traffic test.")
         return 0
-    return _transfer(original, address, route)
+    return _transfer(original, address, route, generation)
 
 
 def verify():
@@ -71,26 +104,43 @@ def verify():
     return _transfer(original, address)
 
 
-def _transfer(original, address, route=None):
+def _transfer(original, address, route=None, generation=None):
     name = original[0]
 
     def current():
         return (station(linked=route is not None) == original and ipv4(name) == address and
-                (route is None or default_port() == route))
+                (route is None or default_port() == route) and
+                (generation is None or join_generation(original) == generation))
 
     with tempfile.TemporaryDirectory() as tmp:
         probe = Path(tmp) / "station-https"
         subprocess.run(["/usr/bin/xcrun", "clang", "-std=c11", "-Wall", "-Wextra", "-Werror",
                         Path(__file__).with_name("station_https.c"), "-lcurl", "-o", probe],
                        timeout=60, check=True)
-        if not current():
-            print("Controller, link, address or default interface changed. No HTTPS request.")
-            return 77
-        result = subprocess.run([probe, name], input=f"{address}\n".encode("ascii"), timeout=18)
-        if result.returncode or not current():
-            print("Could not verify Marvell IPv4 HTTPS traffic on a stable interface.")
-            return 77
-    print("Apple HTTPS test: HTTP 200 via the Marvell port with matching local IPv4.")
+        schedule = SAMPLE_TIMES if generation else (0,)
+        start = time.monotonic()
+        for index,offset in enumerate(schedule,1):
+            remaining = start + offset - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
+            if not current():
+                print("Controller, link, join, address or default interface changed. Stopped.")
+                return 77
+            if generation and time.monotonic() - start > offset + 20:
+                print("Missed the traffic sampling window. Stopped.")
+                return 77
+            try:
+                result = subprocess.run([probe, name], input=f"{address}\n".encode("ascii"), timeout=18)
+            except subprocess.TimeoutExpired:
+                print("Marvell HTTPS request timed out. Stopped.")
+                return 77
+            if result.returncode or not current():
+                print(f"Could not verify Marvell IPv4 HTTPS on a stable interface at sample {index}.")
+                return 77
+            print(f"Apple HTTPS {index}/{len(schedule)}: HTTP 200 via the Marvell port with matching local IPv4.",
+                  flush=True)
+    if generation:
+        print("Six successful samples over two minutes, same recorded join. Not a continuous measurement.")
     if route is None:
         print("This verifies IP traffic only, not CoreWLAN, AirDrop or DNS routing.")
     else:

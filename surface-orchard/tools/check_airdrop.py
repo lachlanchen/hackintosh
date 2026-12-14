@@ -131,6 +131,23 @@ JOIN_STEPS = ("none", "latency", "address", "readback", "identity", "decode", "s
 
 PERSONAL_STEPS = JOIN_STEPS + ("candidate", "specification", "advertisement", "authentication",
                                "material", "overrideIE")
+SESSION_FAILURES = ("none", "scan", "clear IE", "authentication mode", "cipher mode",
+                    "key setup", "embedded supplicant", "RSN", "BSS lookup", "BSS start",
+                    "timeout", "missing", "ambiguous", "changed", "lookup changed", "unexpected peer")
+SESSION_LABELS = ("TX calls", "queued", "completed", "failed", "RX calls", "delivered",
+                  "RX work", "RX data", "TX work", "associations", "port releases",
+                  "disconnects", "confirmed selections", "join failures")
+
+
+def session_totals(node, *, revision):
+    """A sample taken by the manual status call. Counters can advance independently."""
+    raw = node.get("OrchardSessionTotals")
+    if revision!="binding-11" or not isinstance(raw,bytes) or len(raw)!=64:
+        return None
+    version,*values,failure = struct.unpack("<16I",raw)
+    if version!=1 or failure>=len(SESSION_FAILURES) or (values[-1] and not failure):
+        return None
+    return (*values,SESSION_FAILURES[failure])
 
 
 def join_totals(node, *, revision="binding-8"):
@@ -141,7 +158,7 @@ def join_totals(node, *, revision="binding-8"):
     version, latency, addresses, writes, verified, faults, candidates, submitted, connected, step, rc = (
         struct.unpack("<11I", raw))
     steps = {("binding-8",1):JOIN_STEPS, ("binding-9",2):PERSONAL_STEPS,
-             ("binding-10",2):PERSONAL_STEPS}.get((revision,version))
+             ("binding-10",2):PERSONAL_STEPS, ("binding-11",2):PERSONAL_STEPS}.get((revision,version))
     if (not steps or not 0 < step < len(steps) or faults > 1 or
             not verified+faults <= writes <= addresses or not connected <= submitted <= candidates):
         return None
@@ -282,7 +299,15 @@ def station_status(data, nodes):
         print("Native controller not confirmed. No request made.")
         return False
     node = nodes[0]
-    if data.get("native_revision") in ("binding-8","binding-9","binding-10") and "OrchardJoinTotals" in node:
+    if "OrchardSessionTotals" in node:
+        sample = session_totals(node,revision=data.get("native_revision"))
+        if sample is None:
+            print("Unexpected session record. No further checks.")
+            return False
+        print("Last explicit status sample (cumulative, not link status):",
+              ", ".join(f"{k}={n}" for k,n in zip(SESSION_LABELS,sample)))
+        print("Last recorded join failure stage:", sample[-1])
+    if data.get("native_revision") in ("binding-8","binding-9","binding-10","binding-11") and "OrchardJoinTotals" in node:
         counts = join_totals(node,revision=data["native_revision"])
         if counts is None:
             print("Unexpected join record. No further checks.")

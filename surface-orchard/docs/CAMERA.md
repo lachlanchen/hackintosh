@@ -1563,8 +1563,10 @@ the attended rear preview; a test pattern cannot validate optics.
 
 #### IR vertical pattern
 
-**Offline, not installed, not in any boot menu.** The [test variant](../camera/kext/InfraredTrial.hpp)
-builds an unlinked x86-64 kernel object. There is no request tool for it.
+**Built, no physical frame verified.** The [test variant](../camera/kext/InfraredTrial.hpp)
+can be built either as an unlinked object (`ir-pattern`) or as a signed
+private lab driver and [one-shot helper](../camera/tools/ir_pattern.c)
+(`ir-trial`). Neither command installs or activates the driver.
 The [guarded standby build](#white-indicator-and-passive-standby-trial)
 is for the earlier physical checks. A successful ID, white LED or test
 pattern would not establish that a real IR scene is visible.
@@ -1576,7 +1578,37 @@ camera build and the original Linux v6.12 camera source files:
 export ORCHARD_OV7251_SOURCE="$LINUX_6_12/drivers/media/i2c/ov7251.c"
 export ORCHARD_OV8865_SOURCE="$LINUX_6_12/drivers/media/i2c/ov8865.c"
 bash scripts/build_camera.sh ir-pattern
+# For the linked variant also set ORCHARD_CAMERA_SIGNED_EXTENSION as for ir-guard.
+bash scripts/build_camera.sh ir-trial
+build/ir-trial/ir-pattern
 ```
+
+The no-argument helper is read-only; it returned 77 on the older guarded
+boot. Two clean builds matched UUID `A71AFDC5-667E-3E38-B87D-48FA88123404`,
+SHA-256 `3df9be0c8c6bff7439e5aa44793f05d5c1a5a8bb34edfc1e9bfdccb8160b5ab5`
+and the same 379 kernel imports as the guarded standby driver. The
+signature and property list were checked. The [paired lab](NATIVE-WIFI.md#binding-11-session-trial)
+requires exactly this camera and station revision, not a live replacement.
+
+On a separately verified, attended boot with work saved, camera clients
+closed and the radio still detached, start with `./orchard check-lab-boot
+--require-session`. Stop unless the camera is idle and the pattern locked.
+For Wi-Fi only, skip the entire sequence. Otherwise an administrator must
+be present for each explicit operation:
+
+1. `python3 tools/trial_devices.py ir-pulse`: confirm the white indicator
+   alone lit and went out. A prior boot's observation is not sufficient.
+2. `python3 tools/trial_devices.py ir-standby`: the observer confirms
+   the light at the prompt. Require a successful OV7251 standby read.
+3. Only with that fresh confirmation, within 60 seconds, run
+   `python3 tools/trial_devices.py ir-pattern` at a local terminal. Verify
+   the indicator turns off. Stop on any unexpected light or status.
+   A power transition or RGB capture cancels the pending test. Do not
+   retry on an uncertain result or start another hardware experiment.
+
+The helper requests only a fixed vertical pattern. It cannot request an
+exposure setting, a register change, an image or illumination. The
+existing signed extension still exposes only the two color devices.
 
 The [reference tool](../tools/ov7251_profile.py) selects only the 30 fps
 VGA standby data. It omits the output pad register and **all** strobe

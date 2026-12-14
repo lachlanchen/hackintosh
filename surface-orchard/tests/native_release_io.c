@@ -107,7 +107,7 @@ void stationResponse(void *adapter,mlan_ioctl_req *req,int secure) {
     mlan_adapter *a=adapter;
     mlan_private *p=a->priv[0];
     assert(allocated && locks && p->pattempted_bss_desc && p->port_ctrl_mode && !p->port_open);
-    assert(key.station==p && key.sets==(unsigned)secure && key.queries==key.sets && !key.expected);
+    assert(key.station==p && key.sets==(unsigned)secure && key.queries==p->ewpa_query && !key.expected);
     // The command-building fixture uses a bounded rates buffer.
     a->callbacks.moal_malloc=reserve_bytes;
     a->callbacks.moal_mfree=free_bytes;
@@ -178,9 +178,41 @@ static mlan_status return_rx(mlan_adapter *a,mlan_buffer *m,mlan_status rc) {
     return MLAN_STATUS_SUCCESS;
 }
 
+extern void hostFlush(void);
+static mlan_status quiet_ring(mlan_adapter *a,t_u8 type) {
+    assert(type==RX_DATA && !a->rx_pkts_queued);
+    return MLAN_STATUS_SUCCESS;
+}
+
+// A timer expired with one real record behind a sequence gap. No new
+// hardware data is available. The worker must still deliver the record.
+static void flush_gap(mlan_adapter *a,mlan_buffer *packet) {
+    mlan_private *p=a->priv[0];
+    void *slots[4]={NULL,packet,NULL,NULL};
+    RxReorderTbl table={.start_win=41,.win_size=4,.rx_reorder_ptr=slots,.flush_data=MTRUE};
+    assert(!a->rx_pkts_queued && !a->flush_data && !a->mlan_rx_processing);
+    a->ops.process_int_status=quiet_ring;
+    util_enqueue_list_tail(a->pmoal_handle,&p->rx_reorder_tbl_ptr,(pmlan_linked_list)&table,
+                           a->callbacks.moal_spin_lock,a->callbacks.moal_spin_unlock);
+    a->flush_data=MTRUE;
+    hostFlush();
+#ifndef ORCHARD_SESSION
+    // Reproduce the old stall, then explicitly drain before teardown.
+    assert(!delivered && !returned && slots[1]==packet && a->flush_data && table.flush_data);
+    assert(mlan_rx_process(a,MNULL)==MLAN_STATUS_SUCCESS);
+#endif
+    assert(delivered==1 && returned==1 && !a->flush_data && !table.flush_data);
+    assert(!slots[1] && table.start_win==43 && !a->rx_pkts_queued);
+    hostFlush();
+    assert(delivered==1 && returned==1);
+    assert(util_dequeue_list(a->pmoal_handle,&p->rx_reorder_tbl_ptr,
+                             a->callbacks.moal_spin_lock,a->callbacks.moal_spin_unlock)==
+           (pmlan_linked_list)&table);
+}
+
 // Both a direct Ethernet II frame and the firmware's LLC/SNAP encoding
 // must reach the host as the same bytes, exactly once.
-static void inject(mlan_adapter *a,int snap,int truncated) {
+static void inject(mlan_adapter *a,int snap,int truncated,int deferred) {
     union { RxPD rx; t_u8 bytes[sizeof(RxPD)+8+sizeof(frame)]; } record={0};
     RxPD *d=&record.rx;
     d->rx_pkt_offset=Rx_PD_SIZEOF(a);
@@ -197,6 +229,11 @@ static void inject(mlan_adapter *a,int snap,int truncated) {
     mlan_buffer m={.buf_type=MLAN_BUF_TYPE_DATA,.pbuf=record.bytes,
                    .data_len=d->rx_pkt_offset+d->rx_pkt_length-truncated};
     delivered=returned=0;
+    if (deferred) {
+        assert(!truncated);
+        flush_gap(a,&m);
+        return;
+    }
     const mlan_status rc=wlan_ops_sta_process_rx_packet(a,&m);
     assert(rc==(truncated ? MLAN_STATUS_FAILURE : MLAN_STATUS_SUCCESS));
     assert(returned==1 && delivered==!truncated);
@@ -231,10 +268,26 @@ void stationTraffic(void *adapter,unsigned channel) {
         if (!arp) __builtin_memcpy(frame,p->curr_addr,6);
         __builtin_memcpy(frame+6,p->curr_bss_params.bss_descriptor.mac_address,6);
         for (int snap=0;snap<2;++snap) {
-            inject(a,snap,0);
-            inject(a,snap,1);
+            inject(a,snap,0,0);
+            inject(a,snap,1,0);
+            inject(a,snap,0,1);
         }
     }
+}
+
+void stationLeave(void *adapter,mlan_ioctl_req *req) {
+    mlan_adapter *a=adapter;
+    mlan_private *p=a->priv[0];
+    assert(req->req_id==MLAN_IOCTL_BSS && req->action==MLAN_ACT_SET && !req->bss_index);
+    assert(((mlan_ds_bss *)req->pbuf)->sub_command==MLAN_OID_BSS_STOP);
+    assert(p==key.station && !key.expected && p->port_open && p->media_connected);
+    assert(events==1 && !pending && wlan_bypass_tx_list_empty(a) && wlan_wmm_lists_empty(a));
+    // The firmware is simulated. Keep the actual vendor disconnect state
+    // and all host objects alive for the next scan and BSS_START.
+    wlan_reset_connect_state(p,MTRUE);
+    assert(!p->port_open && !p->media_connected && !p->sec_info.ewpa_enabled && !p->wpa_ie_len);
+    assert(!a->scan_block && !p->tx_pause && !a->tx_lock_flag);
+    events=releases=key.sets=key.queries=0;
 }
 
 void stationDone(void *adapter) {

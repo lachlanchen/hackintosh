@@ -76,9 +76,11 @@ selects only WPA2-CCMP on that type of network. On the [live test](docs/NATIVE-W
 Apple's menu joined, obtained a lease and passed one bound HTTPS test.
 **Traffic then stopped while still associated, and rejoining failed.**
 Keep the independent adapter first. Do not install this trial on normal boot.
-The separate [binding-10 channel fix](docs/NATIVE-WIFI.md#binding-10-channel-trial)
-also handles a missing channel tag in simulated beacons. Verify that
-specific boot with `./orchard check-lab-boot --require-channel`.
+The [binding-11 trial](docs/NATIVE-WIFI.md#binding-11-session-trial)
+includes the channel fix, partial scan handling and a receive timer fix.
+Check the running pair with `./orchard check-lab-boot --require-session`.
+After a new join, `./orchard wifi-link --https --sustain` checks six
+bound transfers over two minutes. No sustained result is claimed.
 Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 No entry enables AirDrop or CUDA. The [manual GPU profile](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification)
