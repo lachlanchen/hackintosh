@@ -685,6 +685,45 @@ records but no information-element data to a separate read-only client.
 The new policy tests therefore use representative inputs, not recovered
 beacons. No stored service was deleted or renamed.
 
+### Binding-9 live traffic
+
+**2026-12-14, 24G720, attended Kingston lab.** The running revision
+matched `--require-personal`. A single manual attach and start sent
+723,540 bytes in 2,762 blocks without retries. Apple's Wi-Fi was on and
+seven network rows were enabled. Selecting the owner's saved 5 GHz
+network once produced one selection, one submission and one completed
+join. Both requested address changes passed firmware readback. The live
+interface was IEEE80211 even though the stored service retained its
+earlier Ethernet description. No service was renamed.
+
+1. DHCP assigned a separate IPv4 lease. `./orchard wifi-link --https`
+   returned HTTP 200 with the Marvell interface pinned on the socket
+   and its local address verified. This is a real transfer, not proof
+   of sustained connectivity or DNS on that port.
+2. The following check failed within about a minute. The station
+   remained associated and the lease was present. The Wi-Fi gateway
+   neighbor was incomplete. Three outbound ARP requests used the
+   current private address; no reply to that address was observed at
+   the host. This does not establish whether they reached the radio,
+   the access point or the router. No packet recording was retained.
+3. The trial had become the default route. After the failed test the
+   independent adapter was moved back ahead of the Marvell service
+   using macOS network service order. This is persistent. Only those
+   two positions were exchanged. The independent adapter passed its
+   own gateway, resolver and interface-bound HTTPS checks.
+4. One explicit leave and rejoin through Apple's menu led to automatic
+   retries. The first rejoin decision was `missing`: the selected BSSID
+   was not in the current table. Further attempts included `stale`.
+   Totals reached 13 candidates, four submissions and only the one
+   original completed join. No second link or lease during the
+   observation. These are not 13 password attempts.
+
+Do not enable this build at normal startup. Retain the independent
+adapter and require repeated bound transfers **after** scans, idle and
+rejoin before considering promotion. Do not infer a bad password, a
+channel error, or a radio hang just from the latest decision. Bluetooth
+was powered; there was no `awdl0`. No AirDrop transfer was demonstrated.
+
 ### Binding-10 channel trial
 
 **Reproduced offline, not diagnosed on the owner's access point.** On
@@ -751,9 +790,9 @@ with the previous radio. Do not activate the retired `devices.cfg` radio.
 
 | Component | What is present | What is not established |
 | --- | --- | --- |
-| Marvell | [Apple scan cache and menu](#binding-7-boot-2026-12-13), [binding-9 WPA2 selection](#binding-9-wpa2-trial) | Live association and traffic on binding-9 |
+| Marvell | [Menu, WPA2 join, DHCP and one bound HTTPS transfer](#binding-9-live-traffic) | Sustained traffic and rejoin failed on binding-9 |
 | Apple sharing | Read-only `./orchard airdrop` check | No AWDL peer path or verified AirDrop or Universal Clipboard exchange |
-| Cameras | Dual RGB driver and optional white indicator + [CAM3 standby interlock](CAMERA.md#passive-ir-readback) | No IR stream, illumination or face authentication |
+| Cameras | Dual RGB driver and verified [white indicator + CAM3 standby interlock](CAMERA.md#white-indicator-and-passive-standby-trial) | No IR stream, illumination or face authentication |
 | GTX 1060 | [Passive PCI visibility](NVIDIA-RESEARCH.md#passive-trial-boot-pci-confirmed-compute-unavailable); Intel drives the display | No PCI probe driver, GPU DMA, CUDA runtime or training |
 
 **Before booting:** run `./orchard check-lab-boot` as the desktop user in

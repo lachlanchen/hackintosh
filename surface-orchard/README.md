@@ -50,13 +50,13 @@ or restart. If it fails, do not repeat it.
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.
 For an attended Wi-Fi trial, verify the Kingston from the original private
-checkout with `python3 tools/stage_lab.py check-scan`. **After login**, run
-`./orchard check-lab-boot --require-scan` to verify the running driver.
+checkout with `python3 tools/stage_lab.py check-personal`. **After login**, run
+`./orchard check-lab-boot --require-personal` to verify the running driver.
 The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
-| Native Wi-Fi development | `configfile /lab.cfg` | [Binding-7 lab](docs/NATIVE-WIFI.md#combined-lab). Manual radio, dual RGB video, guarded standby checks and passive GTX visibility. Stay at the Surface. |
+| Native Wi-Fi development | `configfile /lab.cfg` | [Binding-9 lab](docs/NATIVE-WIFI.md#combined-lab). Manual radio, dual RGB video, guarded standby checks and passive GTX visibility. Keep the independent adapter connected. |
 | Qualify both cameras for normal startup | `configfile /video.cfg` | [Both RGB cameras](docs/CAMERA.md#dual-video-trial) with the previous normal Marvell and Bluetooth startup. |
 | Orchard network list | `configfile /daily.cfg` | [Manual scan-list radio](docs/DAILY-USE.md#dual-video-with-network-names), not native Wi-Fi. |
 
@@ -72,9 +72,10 @@ join returned unsupported before reaching firmware. The
 Apple preflight and verified three station address changes on hardware,
 but rejected a mixed WPA/WPA2 access point before contacting it.
 The [binding-9 WPA2 trial](docs/NATIVE-WIFI.md#binding-9-wpa2-trial)
-selects only WPA2-CCMP on that type of network. Offline command tests
-passed; **a live connection and traffic still need verification**.
-Use `./orchard check-lab-boot --require-personal` on the original lab.
+selects only WPA2-CCMP on that type of network. On the [live test](docs/NATIVE-WIFI.md#binding-9-live-traffic)
+Apple's menu joined, obtained a lease and passed one bound HTTPS test.
+**Traffic then stopped while still associated, and rejoining failed.**
+Keep the independent adapter first. Do not install this trial on normal boot.
 The separate [binding-10 channel fix](docs/NATIVE-WIFI.md#binding-10-channel-trial)
 also handles a missing channel tag in simulated beacons. Verify that
 specific boot with `./orchard check-lab-boot --require-channel`.
@@ -118,8 +119,9 @@ without opening a camera.
 **Rear camera:** the owner saw both live cameras with notarized build 5 on
 the devices trial. AVFoundation advertised 800 x 600 rear and 640 x 480
 front, both at 24 fps. Both stopped cleanly. The physical infrared sensor
-answered with ID 0x7750 in standby; this is not an IR image. See
-[camera evidence](docs/CAMERA.md#devices-trial).
+answered with ID 0x7750 in standby. The [white indicator and guarded
+standby test](docs/CAMERA.md#white-indicator-and-passive-standby-trial)
+passed. This is not an IR image.
 
 **Processing for video calls:** [Orchard Camera 10](docs/CAMERA.md#camera-processing)
 starts both cameras in Enhanced, with adaptive white balance, rear colour

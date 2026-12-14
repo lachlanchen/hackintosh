@@ -19,9 +19,9 @@ picker and other EFI drivers were preserved.
 - **Networking and phone sharing:** Keep the working USB network adapter
   for remote access during driver development. The earlier Orchard Wi-Fi
   driver joins networks but presents Ethernet, not Apple Wi-Fi. The
-  [native trial](NATIVE-WIFI.md#binding-9-wpa2-trial) has attached and
-  shown networks, but still needs association and traffic tests before
-  it can replace that driver. Real AirDrop needs
+  [native trial](NATIVE-WIFI.md#binding-9-live-traffic) passed one
+  HTTPS transfer, then stalled and failed to rejoin. Do not rely on it
+  for remote access. Real AirDrop needs
   Apple's peer Wi-Fi transport and Bluetooth; [Universal Clipboard](https://support.apple.com/en-gb/102430)
   also requires the Continuity/Handoff path. Neither is restored merely by
   renaming Ethernet. The [same-LAN workaround](NATIVE-WIFI.md#same-lan-alternative)
@@ -33,9 +33,9 @@ picker and other EFI drivers were preserved.
   compute backend can be claimed. See [the mapper qualification](NVIDIA-RESEARCH.md#manual-mapper-gate-and-boot-review-2026-12-12).
 - **Infrared:** The OV7251 identity was read in standby. The IR stream
   and Windows Hello facial authentication are different milestones.
-  There is no IR stream exposed to macOS and no tested, host-controlled
-  visible capture indicator for that sensor. Leave the emitter off until
-  indicator and capture shutdown are independently verified.
+  The [white indicator](CAMERA.md#white-indicator-and-passive-standby-trial)
+  was tested for standby only. There is no IR camera stream exposed to
+  macOS. Keep the emitter off.
 
 ## Check startup without mounting EFI
 

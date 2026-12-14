@@ -14,7 +14,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
 | macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | [enhancement and rear mirror](#camera-processing) confirmed by property readback; other apps unverified |
 | Rear OV8865 | physical ID, RAW10 bars and shutdown passed; owner confirmed live scene on devices.cfg |
-| Infrared OV7251 | physical standby ID 0x7750 passed; [offline receiver and Y10 conversion](#infrared-receiver-simulation), no verified indicator or physical stream |
+| Infrared OV7251 | [White indicator and guarded standby ID 0x7750](#white-indicator-and-passive-standby-trial) passed; [offline receiver and Y10 conversion](#infrared-receiver-simulation), no physical stream |
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 
@@ -1506,14 +1506,14 @@ standby-only kernel adapter has not been extended to read these registers.
 #### White indicator and passive standby trial
 
 The separate `ir-guard` build is staged only on the optional
-[binding-7 lab](NATIVE-WIFI.md#combined-lab), not on the normal boot.
+[combined lab](NATIVE-WIFI.md#combined-lab), not on the normal boot.
 It reserves CAMF and
 CAM3 under the existing video lock, refuses a live camera or power
 transition and replaces the old identification action in this variant.
 It does not add IR capture to the app. The [interlock](../camera/include/InfraredSafety.hpp)
 uses the front white indicator, not an illuminator. This follows
 [Microsoft's guidance for RGB and IR](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/camera-privacy-controls)
-but needs independent physical confirmation on this unit.
+and requires independent physical confirmation on this unit.
 
 With the same signed extension and OV8865 inputs as the dual build:
 
@@ -1546,7 +1546,15 @@ Apple collection and three to the trial's VoodooSerial binary. The
 [sanitizer fixture](../tests/camera_infrared_safety.cpp) rejected 196
 single-fault cases including lost acknowledgements, 14 initially busy
 states and five bad reads. The original `device-video` executable rebuilt
-unchanged. There has been no physical guarded pulse or standby test.
+unchanged.
+
+**Attended hardware check, 2026-12-14, binding-9 lab:** The owner
+confirmed the white pulse. The driver recorded a completed indicator
+cycle. One separate guarded standby operation then identified the OV7251
+and reported zero for SC_REG5. No stream, frame DMA, scene capture or
+illumination was requested. These results do not validate the lamp or
+shutdown during capture. Do not repeat either single-use check on the
+same boot or extend this observation to an untested camera build.
 
 For comparison the rear OV8865 uses [automatic sizing, binning and subsampling](https://github.com/torvalds/linux/blob/v6.12/drivers/media/i2c/ov8865.c#L1120-L1151)
 for its 800 x 600 output. The output width alone does not imply a centered

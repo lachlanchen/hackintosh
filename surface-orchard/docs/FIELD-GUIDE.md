@@ -7,6 +7,15 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
+**2026-12-14, binding-9 lab:** One [native Apple-menu join and HTTPS
+transfer](NATIVE-WIFI.md#binding-9-live-traffic) succeeded. Traffic
+subsequently stalled despite an active link. The independent USB service
+was moved ahead of the native trial; both services remain enabled. No
+internal EFI change. The [infrared interlock](CAMERA.md#white-indicator-and-passive-standby-trial)
+passed one witnessed white-light pulse and a separate guarded OV7251
+standby read, not video. Bluetooth was powered; no AWDL interface. The
+GTX was visible on PCI only.
+
 **2026-12-14, binding-8 lab:** Apple Wi-Fi was initially off as designed.
 After manual startup and power-on the Apple menu had seven enabled rows.
 The chosen AP advertised both WPA and WPA2. The station rejected this

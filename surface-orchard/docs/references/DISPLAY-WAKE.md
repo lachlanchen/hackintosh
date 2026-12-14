@@ -116,3 +116,9 @@ One `./orchard panel --restore` at 11:29 returned both mode checks as
 one. The subsequent read-only panel check passed; the backlight display
 reported 3/3 and brightness 244/1388. Software readback alone does not
 prove physical recovery. No permanent display or power setting changed.
+
+On the later binding-8 lab boot the owner reported another black panel.
+After one read-only check and one `./orchard panel --restore`, the owner
+reported a flash and a stable picture before restarting into binding-9.
+No change to the GPU plan, normal boot or power settings was needed for
+that recovery. A working temporary modeset is not a fix for the cause.
