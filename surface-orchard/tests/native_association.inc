@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // In-memory association only. No command queue, hardware or workspace keys.
+#ifdef ORCHARD_RELEASE
+#include "native_key.inc"
+#endif
 mlan_status wlan_prepare_cmd(pmlan_private priv,t_u16 command,t_u16 action,
                              t_u32 oid,t_void *request,t_void *data) {
+#ifdef ORCHARD_RELEASE
+    if (key.expected) return keyCommand(priv,command,action,oid,request,data);
+#endif
     (void)priv; (void)command; (void)action; (void)oid; (void)request; (void)data;
     assert(0 && "unexpected transport request");
     return MLAN_STATUS_FAILURE;
@@ -35,10 +41,13 @@ void applyPersonal(void *adapter,mlan_ioctl_req *req,unsigned phase) {
     case 3: rc=wlan_sec_ioctl_auth_mode(adapter,req); break;
     case 4: rc=wlan_sec_ioctl_encrypt_mode(adapter,req); break;
     case 5: {
-        // Only check the type. The simulated PMK is not sent.
+        // No radio access. The full fixture exercises the command in memory.
         mlan_ds_sec_cfg *sec=(mlan_ds_sec_cfg *)req->pbuf;
         assert(sec->sub_command==MLAN_OID_SEC_CFG_PASSPHRASE);
         assert(sec->param.passphrase.psk_type==MLAN_PSK_PMK);
+#ifdef ORCHARD_RELEASE
+        if (key.station) stationKey(adapter,req);
+#endif
         return;
     }
     case 6: rc=wlan_sec_ioctl_ewpa_enable(adapter,req); break;

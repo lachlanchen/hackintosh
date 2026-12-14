@@ -285,6 +285,7 @@ int main() {
 #ifdef ORCHARD_RELEASE
     checkHost(openLinks==24 && secureLinks==48);
     puts("MLAN replies: 24 open and 48 WPA2 links after vendor responses, port release and fresh signal. Simulated.");
+    puts("Synthetic firmware: one PMK SET and name-only lookup per WPA2 link. Empty cache rejected. Cold open skipped both.");
     puts("Simulated traffic: 216 TX, 432 RX, 432 short records refused. No PCIe or network.");
 #ifdef ORCHARD_CHANNEL
     channelChecks();

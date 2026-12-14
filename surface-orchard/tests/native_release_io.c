@@ -72,6 +72,8 @@ void stationInit(void *adapter) {
     mlan_adapter *a=adapter;
     mlan_private *p=a->priv[0];
     assert(!allocated && !locks && !p->media_connected);
+    assert(!key.station && !key.expected);
+    key.station=p;
     events=releases=0;
     a->card_type=CARD_TYPE_PCIE8897;
     a->pcard_pcie=&card;
@@ -105,6 +107,7 @@ void stationResponse(void *adapter,mlan_ioctl_req *req,int secure) {
     mlan_adapter *a=adapter;
     mlan_private *p=a->priv[0];
     assert(allocated && locks && p->pattempted_bss_desc && p->port_ctrl_mode && !p->port_open);
+    assert(key.station==p && key.sets==(unsigned)secure && key.queries==key.sets && !key.expected);
     // The command-building fixture uses a bounded rates buffer.
     a->callbacks.moal_malloc=reserve_bytes;
     a->callbacks.moal_mfree=free_bytes;
@@ -241,6 +244,7 @@ void stationDone(void *adapter) {
     wlan_free_priv(p);
     wlan_free_lock_list(a);
     assert(!allocated && !locks);
+    __builtin_memset(&key,0,sizeof(key));
     __builtin_memset(p,0,sizeof(*p));
     __builtin_memset(a,0,sizeof(*a));
 }

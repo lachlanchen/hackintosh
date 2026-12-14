@@ -620,6 +620,21 @@ frames to the receive callback and rejected 432 truncated records.
 The tests check one buffer return each. They do **not** run the WPA
 handshake, exercise PCIe, feed a live macOS interface or prove DHCP.
 
+**Firmware key handoff (synthetic only).** The [key fixture](../tests/native_key.inc)
+drives the NXP passphrase ioctl, command builder and reply handler
+instead of assuming that the host's phase-5 request installed a key.
+Without the embedded supplicant capability, this vendor revision reports
+immediate success without preparing a command. With the bit set, each of
+48 protected binding-9 cases and 80 protected binding-10 cases prepared
+one SET with the synthetic 32-byte PMK and SSID. The SET reply enables
+an additional name-only GET inside the actual BSS lookup. The fixture
+first checks an empty GET reply on a separate request: in all cases,
+no association command was allowed. A simulated populated reply then
+allowed the normal lookup. Fresh open-network cases skipped both key
+commands; this does not describe a reused station after a secure join.
+The test does not inspect a real firmware cache, network name or key.
+It does not establish which capabilities the running firmware reports.
+
 Two independent builds matched byte for byte, including the plist.
 UUID `094BE1F2-FDD4-37B7-815A-F7DFF02BF9C3`, executable SHA-256
 `dd9b27365fd6f4b7dbe78802db8a6dfe1ba9efd5c650c5056dea86358dedb305`.

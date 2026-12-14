@@ -63,5 +63,10 @@ void findCandidate(mlan_ioctl_req *request,int secure) {
     station.sec_info.ewpa_enabled=secure;
 #endif
     assert(!station.media_connected && !station.wps.session_enable);
+#ifdef ORCHARD_RELEASE
+    extern void stationFind(mlan_private *,mlan_ioctl_req *,int);
+    stationFind(&station,request,secure);
+#else
     assert(wlan_find_bss(&station,request)==MLAN_STATUS_SUCCESS);
+#endif
 }
