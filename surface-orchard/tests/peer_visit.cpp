@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "PeerVisit.hpp"
+#include "../radio/personal/StationMetrics.inc"
+#include "PeerCompletion.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -10,6 +12,41 @@ using orchard::wifi::PeerWindow;
 using Op=PeerVisit::Operation;
 
 extern "C" mlan_status test_dwell(mlan_ioctl_req *, unsigned);
+
+static unsigned releases;
+static void releasePacket(void *p) {
+    const auto &tx=*static_cast<const orchard_tx_packet *>(p);
+    assert(!tx.owner && !tx.binding && !tx.packet.pdesc && !tx.revision);
+    ++releases;
+}
+
+static void completions() {
+    struct Host { StationMetrics metrics; } host{},foreign{};
+    alignas(DMA_ALIGNMENT) t_u8 frame[MLAN_MIN_DATA_HEADER_LEN+14]{};
+    unsigned passed=0,failed=0,total=0;
+    for (t_u32 port : {0u,1u}) for (unsigned label=0;label<256;++label)
+        for (auto result : {MLAN_STATUS_SUCCESS,MLAN_STATUS_FAILURE,MLAN_STATUS_PENDING}) {
+            orchard_tx_packet tx{};
+            assert(orchard_tx_init(&tx,&host,port,frame,sizeof(frame),14));
+            tx.packet.bss_index=label;
+            tx.revision=7;
+            tx.binding=reinterpret_cast<const t_void *>(1); // departed interface; never dereference
+            auto finish=[&](Host *owner) {
+                return orchard_station_complete(owner,&tx.packet,result,releasePacket);
+            };
+            assert(finish(&foreign)==MLAN_STATUS_FAILURE && releases==total && tx.owner==&host);
+            bool sent=!port && !label && result==MLAN_STATUS_SUCCESS;
+            assert(finish(&host)==(sent ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE));
+            ++total;
+            if (!port) ++(sent ? passed : failed);
+            assert(finish(&host)==MLAN_STATUS_FAILURE && releases==total);
+            assert(host.metrics.values[StationMetrics::txCompleted]==passed);
+            assert(host.metrics.values[StationMetrics::txFailed]==failed);
+        }
+    for (auto n:foreign.metrics.values) assert(!n);
+    assert(total==1536 && passed==1 && failed==767);
+    std::puts("Completion isolation: 1536 releases, including 768 peer completions outside station totals.");
+}
 
 static void visits(const ChannelPlan &p) {
     PeerVisit v;
@@ -104,6 +141,7 @@ static void transfers(const ChannelPlan &plan) {
 }
 
 extern "C" void test_visit(void) {
+    completions();
     ChannelPlan plan{};
     plan.country[0]='U'; plan.country[1]='S';
     plan.channels[6]=plan.channels[36]=plan.channels[44]=plan.channels[149]=1;

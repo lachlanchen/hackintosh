@@ -1,0 +1,16 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -35 +35,2 @@
+-#include "StationMetrics.inc"
++#include "StationMetrics.inc"
++#include "PeerCompletion.hpp"
+@@ -740,8 +741,5 @@
+ mlan_status completionPacket(t_void* value, pmlan_buffer packet, mlan_status result)
+ {
+     auto* host = static_cast<Context*>(value);
+-    if (!host || !packet || packet->pdesc != host) return MLAN_STATUS_FAILURE;
+-    host->metrics.add(result==MLAN_STATUS_SUCCESS ? StationMetrics::txCompleted : StationMetrics::txFailed);
+-    deallocate(packet);
+-    return MLAN_STATUS_SUCCESS;
++    return orchard_station_complete(host,packet,result,deallocate);
+ }

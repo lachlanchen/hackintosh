@@ -46,20 +46,6 @@
 -#include "PeerEvents.h"
 +#include "PeerEvents.h"
 +#include "PeerPacket.h"
-@@ -654,7 +655,9 @@
--mlan_status completionPacket(t_void* value, pmlan_buffer packet, mlan_status)
-+mlan_status completionPacket(t_void* value, pmlan_buffer packet, mlan_status status)
- {
--    auto* host = static_cast<Context*>(value);
--    if (!host || !packet || packet->pdesc != host) return MLAN_STATUS_FAILURE;
-+    if (!orchard_tx_owned(value, packet)) return MLAN_STATUS_FAILURE;
-+    t_u32 port;
-+    const auto result = orchard_tx_finish(value, packet, status, &port);
-     deallocate(packet);
--    return MLAN_STATUS_SUCCESS;
-+    // No peer port is registered in this host.
-+    return !port ? result : MLAN_STATUS_FAILURE;
- }
 @@ -1560,12 +1563,12 @@
 -    const size_t allocation = sizeof(mlan_buffer) + kAlignment + kHeadroom + length;
 -    auto* packet = static_cast<pmlan_buffer>(allocate(allocation));

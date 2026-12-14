@@ -1,0 +1,16 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -654,7 +655,9 @@
+-mlan_status completionPacket(t_void* value, pmlan_buffer packet, mlan_status)
++mlan_status completionPacket(t_void* value, pmlan_buffer packet, mlan_status status)
+ {
+-    auto* host = static_cast<Context*>(value);
+-    if (!host || !packet || packet->pdesc != host) return MLAN_STATUS_FAILURE;
++    if (!orchard_tx_owned(value, packet)) return MLAN_STATUS_FAILURE;
++    t_u32 port;
++    const auto result = orchard_tx_finish(value, packet, status, &port);
+     deallocate(packet);
+-    return MLAN_STATUS_SUCCESS;
++    // No peer port is registered in this host.
++    return !port ? result : MLAN_STATUS_FAILURE;
+ }

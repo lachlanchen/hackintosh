@@ -1421,10 +1421,9 @@ unqualified. See the [dual startup check](#dual-interface-startup)
 for the limited coverage of initialization commands.
 
 On this Intel Mac start with the native build's printed source directory
-as `NATIVE_SOURCE`. Use the binding-7 host; the checker rejects older
-sources. In addition to individual pins on the fourteen patched inputs and
-eight command, PCIe and layout dependencies, it checks a combined digest
-of all 27 MLAN sources and 24 headers. It patches only copies
+as `NATIVE_SOURCE`. Use the binding-7 or binding-11 host; each has a
+separate source digest. The checker pins the host and critical inputs
+and checks a combined digest of all 27 MLAN sources and headers. It patches only copies
 in a temporary folder and does not sign or produce a kext.
 
 ```sh
@@ -1446,6 +1445,18 @@ shared wake event. All 131,072 address reply tags across two interfaces
 were checked, plus startup, failed submission, SET echo, cancellation, stale ownership,
 truncated buffers and invalid addresses. No traffic was sent or received
 over the air.
+
+**Binding-11 offline rerun (2026-12-14):** Reuse the existing station
+address checks instead of applying them twice. Require identical shared
+headers. The two-interface copy uses the [original TX owner](../radio/peer/PeerCompletion.hpp)
+to account for a completion, even when its mutable label changes.
+All 1,536 ownership cases passed, including 768 peer callbacks outside
+the station counters. Both patch sets applied to their pinned sources.
+The complete binding-11 run passed with 608 baseline vs 607 experimental
+diagnostics and no new warnings. The simulated receive ring passed 3,072
+peer and 1,024 station frames and rejected 17 changed conditions. This
+code is not in the USB driver. No AWDL interface or AirDrop transfer was
+observed by these tests.
 
 ### Dual interface startup
 
