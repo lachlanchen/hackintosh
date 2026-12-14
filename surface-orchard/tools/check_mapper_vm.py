@@ -18,23 +18,56 @@ CODE = "33090cc07675baa5190d9f1e84bf5176b33bcbfa9bacac522961150cdb6dbb2a"
 STORE = "5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
 VALIDATOR = "bb2be1660a286e23262c7b0bd3b517b305cdf7133715db60f47516d2c62bca43"
 INITIAL = "orchard-vm-test=1 dart=0"
+BOOT_NAME = "boot-args\0".encode("utf-16-le")
+RECORD_OFFSET = 72 + 28  # FV header and variable-store header in the pinned OVMF template
 VARIABLE_PATH = "Drivers/" + mapper.VARIABLE
 OBSERVER = mapper.ROOT / "tests/oc_vm_observer.c"
+GRUB_FILES = {
+    "bootx64.efi": (966664, "6fe6e1bcbe6cf6baec8e056d40361ca1aa715cc04ddcc2855351de060b84350b"),
+    "grubx64.efi": (2320264, "1f24ea5de841e14577a729b6dc29a6763ebffaee4f3df1d34c5408bff6e985e8"),
+}
+
+
+def grub_files(folder):
+    """Only the two pinned Ubuntu 24.04.2 loader files. Never import a boot configuration."""
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("Expected an ordinary Ubuntu loader directory")
+    files = {}
+    for name, (size, digest) in GRUB_FILES.items():
+        path = folder / name
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+            raise ValueError("Unexpected Ubuntu loader file")
+        with path.open("rb") as source:
+            data = source.read(size + 1)
+        if len(data) != size or sha256(data).hexdigest() != digest:
+            raise ValueError("Ubuntu loader digest mismatch")
+        files["EFI/BOOT/" + name] = data
+    return files
+
+
+def boot_record():
+    data = INITIAL.encode("ascii") + b"\0"
+    header = struct.pack("<HBBIQ16sIII16s", 0x55aa, 0x3f, 0, 7, 0, bytes(16), 0,
+                         len(BOOT_NAME), len(data), UUID(mapper.APPLE).bytes_le)
+    return header + BOOT_NAME + data
 
 
 def seeded(blank):
     """Insert one synthetic authenticated-store record in the exact empty OVMF template."""
     if sha256(blank).hexdigest() != STORE:
         raise ValueError("Unexpected virtual variable template")
-    name = "boot-args\0".encode("utf-16-le")
-    data = INITIAL.encode("ascii") + b"\0"
-    # EDK II: a 72-byte FV header, then 28-byte variable-store header.
-    header = struct.pack("<HBBIQ16sIII16s", 0x55aa, 0x3f, 0, 7, 0, bytes(16), 0,
-                         len(name), len(data), UUID(mapper.APPLE).bytes_le)
-    record = header + name + data
-    if blank[100:100 + len(record)] != b"\xff" * len(record):
+    record = boot_record()
+    end = RECORD_OFFSET + len(record)
+    if blank[RECORD_OFFSET:end] != b"\xff" * len(record):
         raise ValueError("OVMF store is not empty")
-    return blank[:100] + record + blank[100 + len(record):]
+    return blank[:RECORD_OFFSET] + record + blank[end:]
+
+
+def retained(store, size):
+    # Check the raw record, including state, and reject a second name even
+    # if GetVariable would still return the expected value on a later boot.
+    return (len(store) == size and store.startswith(boot_record(), RECORD_OFFSET) and
+            store.count(BOOT_NAME) == 1)
 
 
 def driver(path, early):
@@ -71,9 +104,11 @@ def profile(sample, emulate):
     return plistlib.dumps(p, sort_keys=False)
 
 
-def observer(work, llvm):
-    obj, exe = work / "After.obj", work / "After.efi"
+def observer(work, llvm, *, alternate=False):
+    stem = "Trial" if alternate else "After"
+    obj, exe = work / (stem + ".obj"), work / (stem + ".efi")
     subprocess.run([llvm / "clang", "--target=x86_64-pc-windows-msvc", "-ffreestanding",
+                    "-DORCHARD_VM_ALTERNATE=" + str(int(alternate)),
                     "-mno-red-zone", "-fno-stack-protector", "-std=c11", "-Os", "-Wall", "-Wextra",
                     "-Werror", "-c", OBSERVER, "-o", obj], check=True, timeout=30)
     subprocess.run([llvm / "lld-link", "/subsystem:efi_boot_service_driver", "/entry:observe",
@@ -81,23 +116,39 @@ def observer(work, llvm):
     return exe.read_bytes()
 
 
-def media(work, archive, probe, emulate, saved, old_policy):
+def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
-    config = profile(archive.read("Docs/Sample.plist"), emulate)
-    if old_policy:
-        p = plistlib.loads(config)
-        p["NVRAM"]["LegacySchema"] = {mapper.APPLE: ["boot-args"]}
-        config = plistlib.dumps(p, sort_keys=False)
-    path = work / "config.plist"
-    path.write_bytes(config)
-    subprocess.run([mapper.VALIDATOR, path], check=True, timeout=20, stdout=subprocess.PIPE)
-    files = {"EFI/BOOT/BOOTX64.EFI": archive.read("X64/EFI/BOOT/BOOTx64.efi"),
-             "EFI/OC/config.plist": config}
-    for name in ["OpenCore.efi", "Drivers/OpenRuntime.efi"] + ([VARIABLE_PATH] if emulate else []):
-        files["EFI/OC/" + name] = archive.read("X64/EFI/OC/" + name)
-    files["EFI/OC/Drivers/After.efi"] = probe
+    files = {}
+
+    def install(base, variables, marker):
+        config = profile(archive.read("Docs/Sample.plist"), variables)
+        if variables and old_policy:
+            p = plistlib.loads(config)
+            p["NVRAM"]["LegacySchema"] = {mapper.APPLE: ["boot-args"]}
+            config = plistlib.dumps(p, sort_keys=False)
+        path = work / "config.plist"
+        path.write_bytes(config)
+        subprocess.run([mapper.VALIDATOR, path], check=True, timeout=20, stdout=subprocess.PIPE)
+        files[base + "/config.plist"] = config
+        for name in ["OpenCore.efi", "Drivers/OpenRuntime.efi"] + ([VARIABLE_PATH] if variables else []):
+            files[base + "/" + name] = archive.read("X64/EFI/OC/" + name)
+        files[base + "/Drivers/After.efi"] = marker
+
+    if grub is None:
+        files["EFI/BOOT/BOOTX64.EFI"] = archive.read("X64/EFI/BOOT/BOOTx64.efi")
+        install("EFI/OC", emulate, probe)
+    else:
+        if not trial or trial == probe:
+            raise ValueError("Each profile needs a distinct observer")
+        files.update(grub)
+        # Always keep both profiles, so an unintended fallback is observable.
+        install("EFI/OC", False, probe)
+        install("SB2/mapper", True, trial)
+        base = "SB2/mapper" if emulate else "EFI/OC"
+        files["boot/grub/grub.cfg"] = b"configfile /vm-only.cfg\n"
+        files["vm-only.cfg"] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
     if saved:
         if saved not in ("nvram.plist", "nvram.fallback"):
             raise ValueError("Unexpected synthetic NVRAM file")
@@ -111,6 +162,9 @@ def media(work, archive, probe, emulate, saved, old_policy):
     with PyFatFS(str(image)) as disk:
         disk.makedirs("EFI/BOOT")
         disk.makedirs("EFI/OC/Drivers")
+        if grub is not None:
+            disk.makedirs("boot/grub")
+            disk.makedirs("SB2/mapper/Drivers")
         # The driver creates this directory if missing. Pre-create it so any
         # subsequent disk change, including a new variable file, fails the test.
         if emulate:
@@ -167,7 +221,7 @@ def guest(qemu, bios, work, image):
     return out.read_bytes()
 
 
-def run(qemu, bios, archive, llvm):
+def run(qemu, bios, archive, llvm, *, grub_dir=None):
     if os.getuid() == 0:
         raise ValueError("Do not use root")
     if (archive.is_symlink() or not archive.is_file() or archive.stat().st_size != mapper.ARCHIVE_SIZE or
@@ -178,11 +232,13 @@ def run(qemu, bios, archive, llvm):
         raise ValueError("OpenCore-Mod archive hash mismatch")
     code = firmware(bios, "edk2-x86_64-code.fd.bz2", CODE)
     blank = firmware(bios, "edk2-i386-vars.fd.bz2", STORE)
+    grub = grub_files(grub_dir) if grub_dir is not None else None
     with tempfile.TemporaryDirectory(prefix="orchard-vm.") as d:
         work = Path(d)
         (work / "code.fd").write_bytes(code)
         (work / "vars.fd").write_bytes(seeded(blank))
         probe = observer(work, llvm)
+        trial = observer(work, llvm, alternate=True) if grub else None
         # One shared virtual variable store; a clean FAT image for every case.
         cases = (
             ("control", False, None, False, b"after:old:nv\n"),
@@ -195,15 +251,20 @@ def run(qemu, bios, archive, llvm):
         )
         with zipfile.ZipFile(BytesIO(data)) as z:
             for label, emulate, saved, legacy, expected in cases:
-                disk = media(work, z, probe, emulate, saved, legacy)
+                disk = media(work, z, probe, emulate, saved, legacy, grub=grub, trial=trial)
+                if grub and emulate:
+                    expected = expected.replace(b"after:", b"trial:")
                 before = sha256(disk.read_bytes()).digest()
                 result = guest(qemu, bios, work, disk)
                 if result != expected:
                     raise ValueError(f"{label}: unexpected virtual variable result {result[:32]!r}")
                 if sha256(disk.read_bytes()).digest() != before:
                     raise ValueError(f"{label}: virtual boot media changed during test")
+                if not retained((work / "vars.fd").read_bytes(), len(blank)):
+                    raise ValueError(f"{label}: unexpected change to stored synthetic boot arguments")
                 print(f"{label}: {result.decode().strip()}", flush=True)
                 disk.unlink()
+    print("Stored synthetic boot argument record unchanged after each VM boot.")
     print("VM only. No Surface boot, GPU, OS handoff or physical DMA tested.")
 
 
@@ -213,5 +274,7 @@ if __name__ == "__main__":
     parser.add_argument("bios", type=Path)
     parser.add_argument("archive", type=Path)
     parser.add_argument("llvm", type=Path)
+    parser.add_argument("--grub-dir", type=Path, help="Use the two pinned Ubuntu EFI loaders in the VM")
     args = parser.parse_args()
-    run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm)
+    run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
+        grub_dir=args.grub_dir)

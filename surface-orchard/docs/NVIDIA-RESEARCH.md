@@ -1486,9 +1486,43 @@ build/mapper-vm/bin/python -Es tools/check_mapper_vm.py \
   "$QEMU_SYSTEM_X86_64" "$QEMU_PC_BIOS" "$MOD_ARCHIVE" "$LLVM_BIN"
 ```
 
-The experiment does not exercise the Kingston GRUB path, the Surface
-firmware, XNU, the mapper itself, the display or the NVIDIA card. A VM
-pass is not authorization to make this the default boot.
+#### GRUB path check (2026-12-14)
+
+The optional second route uses the exact Ubuntu 24.04.2 amd64 release
+loader pair observed on the Kingston. Point `UBUNTU_BOOT` at a local
+directory containing the original `bootx64.efi` and `grubx64.efi`. Only
+those two files are read. The fixture checks their lengths and SHA-256
+hashes, rejects symlinks and never imports the machine's GRUB config.
+
+```sh
+build/mapper-vm/bin/python -Es tools/check_mapper_vm.py \
+  "$QEMU_SYSTEM_X86_64" "$QEMU_PC_BIOS" "$MOD_ARCHIVE" "$LLVM_BIN" \
+  --grub-dir "$UBUNTU_BOOT"
+```
+
+The test disk contains **two** synthetic OpenCore installations. The
+[GRUB chainloader](https://www.gnu.org/software/grub/manual/grub/grub.pdf#page=85)
+is selected through a second configuration file, as on the recovery
+drive. The control uses `EFI/OC`; the alternate uses a virtual-only
+subdirectory under `SB2`. Neither directory comes from a real EFI.
+Each has a different observer marker. The expected value under the wrong
+marker fails. This is not a new Kingston shortcut.
+
+Both paths passed all seven cases above. The GRUB route reported the
+control marker on the first and last boots and the alternate marker on
+the five intervening boots. All 14 FAT images remained byte-identical
+after guest execution. After **every** run the raw synthetic boot argument
+record remained intact at its original offset with exactly one occurrence
+of its UTF-16 name. The test rejects a change to any of its 105 bytes,
+duplicate names and truncation. Other firmware variables may change.
+
+The local qualification rebuild matched the previous hash and 323
+imports, and the private rehearsal matched all 383 temporary files. The
+three inherited stock validator findings remain. On the running Wi-Fi
+lab, the read-only request helper returned 77: DMAR matched, but this
+was not a mapper boot. No device request. None of these checks exercises
+Surface firmware handoff, XNU remapping, display stability or NVIDIA
+execution. A VM pass is not authorization to make this the default boot.
 
 ## Legacy driver check on 24G720
 

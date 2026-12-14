@@ -107,8 +107,48 @@ class MapperReviewTests(unittest.TestCase):
             self.assertEqual(after[160:180], "boot-args\0".encode("utf-16-le"))
             self.assertEqual(after[180:205], b"orchard-vm-test=1 dart=0\0")
             self.assertEqual(after[205:], blank[205:])
+            self.assertTrue(vm.retained(after, len(blank)))
+            for i in range(100,205):
+                change = bytearray(after)
+                change[i] ^= 1
+                self.assertFalse(vm.retained(change, len(blank)))
+            self.assertFalse(vm.retained(after[:-1], len(blank)))
+            duplicate = after[:-len(vm.BOOT_NAME)] + vm.BOOT_NAME
+            self.assertFalse(vm.retained(duplicate, len(blank)))
             with self.assertRaises(ValueError):
                 vm.seeded(after)
+
+    def test_guest_imports_only_the_pinned_ubuntu_loaders(self):
+        samples = {"bootx64.efi": b"shim", "grubx64.efi": b"grub"}
+        pins = {k:(len(v), hashlib.sha256(v).hexdigest()) for k,v in samples.items()}
+        with tempfile.TemporaryDirectory() as d, patch.object(vm, "GRUB_FILES", pins):
+            root = Path(d)
+            for name, data in samples.items():
+                (root / name).write_bytes(data)
+            (root / "grub.cfg").write_bytes(b"host config must not enter the guest")
+            expected = {"EFI/BOOT/" + k:v for k,v in samples.items()}
+            self.assertEqual(vm.grub_files(root), expected)
+            for name, data in samples.items():
+                path = root / name
+                for bad in (data[:-1], data + b"!", data[::-1]):
+                    path.write_bytes(bad)
+                    with self.subTest(name=name, bad=bad), self.assertRaises(ValueError):
+                        vm.grub_files(root)
+                path.unlink()
+                with self.assertRaises(ValueError):
+                    vm.grub_files(root)
+                original = root / (name + ".original")
+                original.write_bytes(data)
+                path.symlink_to(original)
+                with self.assertRaises(ValueError):
+                    vm.grub_files(root)
+                path.unlink()
+                path.write_bytes(data)
+            alias = root / "alias"
+            alias.symlink_to(root, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                vm.grub_files(alias)
+            self.assertEqual(vm.grub_files(root), expected)
 
     def test_guest_cannot_pass_on_missing_exit_or_stale_observation(self):
         with tempfile.TemporaryDirectory() as d, patch.object(vm.subprocess, "run") as launch:

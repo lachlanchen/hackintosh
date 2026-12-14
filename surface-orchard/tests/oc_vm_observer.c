@@ -54,7 +54,11 @@ Status observe(void *image, System *system) {
     uint64_t size = sizeof(buf);
     uint32_t flags = 0;
     Status result = system->services->get(name, &apple, &flags, &size, buf);
+#if ORCHARD_VM_ALTERNATE
+    emit("trial:");
+#else
     emit("after:");
+#endif
     if (result == 0x800000000000000eULL) emit("absent");
     else if (result) emit("error");
     else if (matches(buf, size, initial, sizeof(initial))) emit("old");
