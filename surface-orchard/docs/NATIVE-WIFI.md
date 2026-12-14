@@ -606,8 +606,20 @@ every 16-bit mask across four arrangements plus malformed records
 (eight allowed, 262,516 refused). The [association fixture](../tests/native_association.inc)
 uses the actual vendor IE setters, BSS lookup, start and command builder.
 All 24 mixed cases emitted exactly one RSN TLV and no WPA TLV. All
-24 changed security confirmations were refused. The simulated transport
-aborts on unexpected submission; these are not over-the-air results.
+24 changed security confirmations were refused. The fixture aborts on
+unexpected command submission. These are not over-the-air results.
+
+The [response and data fixture](../tests/native_release_io.c) supplies
+successful association replies to MLAN. It runs the actual vendor event
+handler with a simulated port release before or after the host's request
+completion. The station may publish only after authorization and a
+fresh signal sample. In 24 open and 48 WPA2 cases, the host sent 216
+synthetic frames through the ARP bypass and normal WMM queues to a mock
+PCIe boundary. Ethernet II and LLC/SNAP reception delivered 432 exact
+frames to the receive callback and rejected 432 truncated records.
+The tests check one buffer return each. They do **not** run the WPA
+handshake, exercise PCIe, feed a live macOS interface or prove DHCP.
+
 Two independent builds matched byte for byte, including the plist.
 UUID `094BE1F2-FDD4-37B7-815A-F7DFF02BF9C3`, executable SHA-256
 `dd9b27365fd6f4b7dbe78802db8a6dfe1ba9efd5c650c5056dea86358dedb305`.

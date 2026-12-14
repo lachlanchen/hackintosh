@@ -112,11 +112,18 @@ if [[ ${1:-baseline} == native* ]]; then
     ${join_flags[@]+"${join_flags[@]}"} native_scan_io.o native_scan_11h.o -o native_host
   ./native_host
   if [[ $1 == native-personal ]]; then
-    # Construct real MLAN association commands in memory; assert on any transport call.
-    xcrun clang "${scan[@]}" -DDEBUG_LEVEL1 -DORCHARD_PERSONAL -DORCHARD_SINGLE_STATION -c \
-      "$root"/tests/native_{confirm,start}_io.c nxp-mwifiex/mlan/mlan_{11d,11h,11n,11ac,11ax,cfp,join,misc,wmm}.c
-    xcrun clang++ "${host_flags[@]}" "${join_flags[@]}" -DORCHARD_START "$root/tests/native_confirm.cpp" \
-      native_{confirm,start}_io.o mlan_{11d,11h,11n,11ac,11ax,cfp,join,misc,wmm}.o -o native_confirm
+    # Keep the vendor response, port-release, WMM, TX and RX paths. Scan
+    # and station ioctl are included by the fixtures to reach static APIs.
+    # All 27 vendor units are present here, so this fixture needs no LTO.
+    handoff=("${scan[@]}" -O0 -fno-lto -DDEBUG_LEVEL1 -DORCHARD_PERSONAL -DORCHARD_SINGLE_STATION -DORCHARD_RELEASE)
+    units=(mlan_{11d,11h,11n,11ac,11ax,cfp,join,misc,wmm,11n_aggr,11n_rxreorder,init,meas,pcie,shim}
+           mlan_{sta_cmd,sta_cmdresp,sta_event,sta_rx,sta_tx,txrx,uap_cmdevent,uap_ioctl,uap_txrx})
+    sources=("${units[@]/#/nxp-mwifiex/mlan/}")
+    xcrun clang "${handoff[@]}" -c "$root"/tests/native_{confirm,release}_io.c "${sources[@]/%/.c}"
+    # Always trap an unexpected command rather than contacting a transport.
+    xcrun clang "${handoff[@]}" -Dwlan_prepare_cmd=fixture_unused_prepare_cmd -c nxp-mwifiex/mlan/mlan_cmdevt.c
+    xcrun clang++ "${host_flags[@]}" "${join_flags[@]}" -DORCHARD_START -DORCHARD_RELEASE \
+      "$root/tests/native_confirm.cpp" native_{confirm,release}_io.o mlan_cmdevt.o "${units[@]/%/.o}" -o native_confirm
     ./native_confirm
   fi
   # Use the real vendor cache and radio command/response routines. LTO keeps

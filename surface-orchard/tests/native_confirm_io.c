@@ -4,8 +4,10 @@
 #include "native_scan_io.c"
 
 // Compile the same feature paths as the native host, without a log sink.
+#ifndef ORCHARD_RELEASE
 t_u32 mlan_drvdbg=0;
 __typeof__(print_callback) print_callback=MNULL;
+#endif
 #ifdef ORCHARD_PERSONAL
 // Keep the indirect call in C for Clang's function sanitizer, then call
 // the C++ driver's native unaligned reader through a direct C interface.

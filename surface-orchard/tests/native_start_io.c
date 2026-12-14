@@ -76,7 +76,9 @@ void startCandidate(void *adapter,mlan_ioctl_req *req) {
 #endif
 #undef REFUSE
     assert(wlan_bss_ioctl_start(a,req)==MLAN_STATUS_PENDING && accepted==1 && !p->port_open);
+#ifndef ORCHARD_RELEASE
     p->port_ctrl_mode=MFALSE;
+#endif
     expected=MNULL;
     selected=MNULL;
 }

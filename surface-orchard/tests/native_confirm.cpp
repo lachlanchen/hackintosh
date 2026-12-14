@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // A WCL selection, directed confirmation, and MLAN FIND_BSS response.
-// Only in-memory data. Stop before any simulated association can complete.
+// Only in-memory data. ORCHARD_RELEASE also feeds the vendor response and port event.
+#ifdef ORCHARD_RELEASE
+#define mlan_ioctl simulated_ioctl
+#endif
 #define main baseline
 #include "native_host.cpp"
 #undef main
+#ifdef ORCHARD_RELEASE
+#undef mlan_ioctl
+#endif
 
 extern "C" void findCandidate(mlan_ioctl_req *,int);
 #ifdef ORCHARD_START
@@ -14,6 +20,79 @@ extern "C" void applyPersonal(void *,mlan_ioctl_req *,unsigned);
 extern "C" t_u16 testRead16(const void *p) { return Host::read16(p); }
 extern "C" void checkCompanion(void *,unsigned,int);
 static bool mixed;
+#endif
+#ifdef ORCHARD_RELEASE
+extern "C" void stationInit(void *);
+extern "C" void stationResponse(void *,mlan_ioctl_req *,int);
+extern "C" void stationRelease(void *);
+extern "C" void stationTraffic(void *,unsigned);
+extern "C" void stationDone(void *);
+extern "C" void stationEvent(mlan_event *e) {
+    checkHost(Host::completionEvent(&host,e)==MLAN_STATUS_SUCCESS);
+}
+
+// The host sees its normal aligned allocation and packet-copy interfaces.
+extern "C" void *malloc(size_t);
+extern "C" void free(void *);
+static unsigned activePackets;
+extern "C" void *IOMalloc(vm_size_t n) {
+    void *p=malloc(n);
+    checkHost(p && n>sizeof(Host::Allocation));
+    ++activePackets;
+    return p;
+}
+extern "C" void IOFree(void *p,vm_size_t n) {
+    checkHost(p && n>sizeof(Host::Allocation) && activePackets);
+    --activePackets;
+    free(p);
+}
+extern "C" errno_t mbuf_copydata(mbuf_t source,size_t first,size_t length,void *out) {
+    checkHost(!first && source && out && length>=14 && length<=1514);
+    memcpy(out,source,length);
+    return 0;
+}
+extern "C" void hostSend(uint8_t *bytes,unsigned n) {
+    checkHost(host.published && !mainJob.queued && !activePackets);
+    auto mb=reinterpret_cast<mbuf_t>(bytes);
+    checkHost(!Host::sendEthernetFrame(&host,mb,13) && !Host::sendEthernetFrame(&host,mb,1515));
+    checkHost(Host::sendEthernetFrame(&host,mb,n) && mainJob.queued && activePackets==1);
+    mainJob.queued=false;
+}
+extern "C" void hostSent(mlan_buffer *packet) {
+    checkHost(activePackets==1 && Host::packetDataWithinAllocation(packet));
+    checkHost(Host::completionPacket(&host,packet,MLAN_STATUS_SUCCESS)==MLAN_STATUS_SUCCESS);
+    checkHost(!activePackets);
+}
+
+static unsigned openLinks,secureLinks;
+static void handoff(ScanWire::OrchardInfra &sta,bool secure,bool early,unsigned channel) {
+    stationResponse(host.adapter,submitted,secure);
+    checkHost(host.associated && host.connectPending && !host.published && !sta.up);
+    checkHost(bool(host.authorized)==!secure);
+    if (secure && early) stationRelease(host.adapter);
+    checkHost(!Host::publishLink(&host,bssid));
+    finish(host.connectRequest);
+    if (secure && !early) {
+        checkHost(!host.authorized && !Host::beaconSignal(&host,true) && !submitted);
+        checkHost(!Host::publishLink(&host,bssid));
+        stationRelease(host.adapter);
+    }
+    checkHost(host.authorized && !host.published && !sta.connected);
+    sta.tick(&sta,sta.timer);
+    checkHost(!sta.up && !sta.connected && submitted==&host.signalRequest);
+    host.signalData.param.signal.bcn_rssi_last=-47;
+    finish(host.signalRequest);
+    ScanWire::now+=50;
+    sta.tick(&sta,sta.timer);
+    using Request=ScanWire::OrchardInfra::Request;
+    checkHost(sta.up && sta.connected==5 && host.published && !sta.handle(Request::linked,nullptr));
+    orchard::wifi::Beacon current{};
+    checkHost(!sta.handle(Request::bss,&current) && current.meta.channel==channel);
+    checkHost(current.meta.rssi==-47 && !memcmp(current.meta.bssid,bssid,6));
+    stationTraffic(host.adapter,channel);
+    stationDone(host.adapter);
+    if (secure) ++secureLinks; else ++openLinks;
+}
 #endif
 
 enum class Change {
@@ -86,6 +165,9 @@ static bool confirm(unsigned row,unsigned selected,bool secure,bool immediate,bo
     bzero(selection,sizeof(selection));
     const unsigned channel=fault==Change::moved ? 149 : selected;
     reply(row,channel,secure!=(fault==Change::security));
+#ifdef ORCHARD_RELEASE
+    if (fault==Change::none) stationInit(host.adapter);
+#endif
     for (unsigned attempt=0;attempt<8;++attempt) {
         pump();
         if (!submitted) break;
@@ -99,6 +181,10 @@ static bool confirm(unsigned row,unsigned selected,bool secure,bool immediate,bo
                 checkHost(p.ssid.ssid_len==sizeof(ssid) && !memcmp(p.ssid.ssid,ssid,sizeof(ssid)));
 #ifdef ORCHARD_START
                 startCandidate(host.adapter,submitted);
+#endif
+#ifdef ORCHARD_RELEASE
+                handoff(sta,secure,immediate,selected);
+                return true;
 #endif
             }
             finish(host.connectRequest,MLAN_STATUS_FAILURE);
@@ -179,6 +265,11 @@ int main() {
         checkHost(!confirm(row,mode&4 ? 6 : 36,true,mode&2,mode&1,Change::security));
     }
     puts("Mixed: 24 WPA2-only association commands; 24 changed security confirmations refused.");
+#ifdef ORCHARD_RELEASE
+    checkHost(openLinks==24 && secureLinks==48);
+    puts("MLAN replies: 24 open and 48 WPA2 links after vendor responses, port release and fresh signal. Simulated.");
+    puts("Simulated traffic: 216 TX, 432 RX, 432 short records refused. No PCIe or network.");
+#endif
 #endif
 #else
     checkHost(mismatches==528);

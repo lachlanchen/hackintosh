@@ -79,5 +79,7 @@ static void checkCommand(mlan_private *p,BSSDescriptor_t *bss) {
         pos+=size;
     }
     assert(rsns==(unsigned)secure);
+#ifndef ORCHARD_RELEASE
     p->pattempted_bss_desc=MNULL;
+#endif
 }
