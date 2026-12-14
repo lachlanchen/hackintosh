@@ -4,7 +4,7 @@
 
 /* Optional 8897 RX evidence, not a request for extra headers. The base
  * ToA/ToD pair and a PCIe dequeue time cannot serve as a TSF. The caller
- * owns the buffer and has already validated its peer action and TLV span. */
+ * owns an immutable buffer and a matching peer binding for this operation. */
 typedef struct {
     t_u64 early_ns, late_ns;
 } orchard_rx_stamp;
@@ -26,6 +26,29 @@ static inline int orchard_rx_timestamp(const t_u8 *raw, unsigned bytes, orchard_
     return 1;
 }
 
+/* Narrow receive profile: one complete broadcast PSF or MIF. NXP includes
+ * addr4 storage even on three-address frames. Never interpret the two
+ * sender timestamps at bytes 8..15 as a local receive-time measurement. */
+enum { ORCHARD_ACTION_BYTES=16 };
+static inline int orchard_aw_action(const wlan_mgmt_pkt *frame,unsigned length,
+                                    const orchard_peer_binding *link)
+{
+    static const t_u8 broadcast[]={255,255,255,255,255,255};
+    static const t_u8 cluster[]={0,0x25,0,0xff,0x94,0x73};
+    static const t_u8 action[]={0x7f,0,0x17,0xf2,8,0x10};
+    if (!frame || !link || length<=sizeof(*frame)+ORCHARD_ACTION_BYTES ||
+        length>sizeof(*frame)+ORCHARD_ACTION_BYTES+2048 ||
+        wlan_le16_to_cpu(frame->frm_len)!=length-sizeof(*frame) ||
+        wlan_le16_to_cpu(frame->wlan_header.frm_ctl)!=0xd0 ||
+        (wlan_le16_to_cpu(frame->wlan_header.seq_ctl)&15) ||
+        __builtin_memcmp(frame->wlan_header.addr1,broadcast,6) ||
+        __builtin_memcmp(frame->wlan_header.addr2,link->remote,6) ||
+        __builtin_memcmp(frame->wlan_header.addr3,cluster,6)) return 0;
+    const t_u8 *body=(const t_u8 *)frame+sizeof(*frame);
+    return !__builtin_memcmp(body,action,sizeof(action)) &&
+           (body[6]==0 || body[6]==3) && !body[7];
+}
+
 /* Only an independently authorized peer management buffer on the same
  * channel, before MLAN strips the descriptor. Do not enable monitor mode
  * or broaden the normal data-port filter to collect timing information. */
@@ -33,6 +56,7 @@ static inline int orchard_rx_evidence(const mlan_adapter *a, const mlan_buffer *
                                       const orchard_peer_binding *link, orchard_rx_stamp *out)
 {
     if (!p || !out || !p->pbuf || p->buf_type || p->pparent || p->flags || p->bss_index!=1 ||
+        p->status_code || p->orchard_rx_seen || p->orchard_rx_revision ||
         !orchard_neighbor(a,link) || a->card_type!=CARD_TYPE_PCIE8897 || a->enable_net_mon ||
         !orchard_clock_connected(a->priv[0]) ||
         a->priv[0]->curr_bss_params.bss_descriptor.channel!=link->channel ||
@@ -48,15 +72,13 @@ static inline int orchard_rx_evidence(const mlan_adapter *a, const mlan_buffer *
     const unsigned flags=RXPD_FLAG_EXTRA_HEADER|RXPD_FLAG_RADIOTAP_HEADER_EXTRA;
     const t_u32 info=wlan_le32_to_cpu(r->rx_info);
     if (r->bss_type!=MLAN_BSS_TYPE_WIFIDIRECT || r->bss_num ||
-        (r->flags & ~RXPD_FLAG_UCAST_PKT)!=flags || wlan_le16_to_cpu(r->rx_pkt_type)!=PKT_TYPE_MGMT_FRAME ||
+        r->flags!=flags || wlan_le16_to_cpu(r->rx_pkt_type)!=PKT_TYPE_MGMT_FRAME ||
         ((info & RXPD_CHAN_MASK)>>5)!=link->channel ||
         (info & 15)!=(link->channel==6 ? BAND_2GHZ : BAND_5GHZ) ||
         offset<base+extra || len<=sizeof(wlan_mgmt_pkt) || offset+len!=p->data_len ||
         raw[base+__builtin_offsetof(rxpd_extra_info,plcp_crc_failed)]) return 0;
     const wlan_mgmt_pkt *frame=(const wlan_mgmt_pkt *)(raw+offset);
-    if (wlan_le16_to_cpu(frame->frm_len)!=len-sizeof(*frame) ||
-        wlan_le16_to_cpu(frame->wlan_header.frm_ctl)!=0xd0 ||
-        __builtin_memcmp(frame->wlan_header.addr2,link->remote,6)) return 0;
+    if (!orchard_aw_action(frame,len,link)) return 0;
     return orchard_rx_timestamp(raw+base+__builtin_offsetof(rxpd_extra_info,timestamp),
                                 sizeof(radiotap_timestamp),out);
 }
@@ -102,22 +124,51 @@ static inline int orchard_rx_bounds(orchard_rx_stamp stamp, const orchard_rx_lat
     return 1;
 }
 
-/* Existing owner supplies the validated subrange, not a second packet. */
-static inline int orchard_aw_receive_time(orchard_aw_observation *out, const mlan_adapter *a,
-         const mlan_buffer *p, t_u32 capacity, const orchard_peer_binding *link,
-         unsigned ie_offset, unsigned ie_bytes, const orchard_rx_latch *first,
-         const orchard_rx_latch *second, t_u32 ppm)
-{
+/* A future cross-timestamp may arrive after MLAN has already returned
+ * this packet to the ring. Retain only decoded fields in an initially
+ * empty, owner-serialized slot. No pointers into packet memory survive. */
+typedef struct {
     orchard_rx_stamp stamp;
-    t_u64 early,late;
-    if (!out || !orchard_rx_evidence(a,p,capacity,link,&stamp) ||
-        !orchard_rx_bounds(stamp,first,second,link,ppm,&early,&late)) return 0;
+    orchard_aw_timing timing;
+    orchard_peer_binding binding;
+    t_u8 station[6], ap[6], country[COUNTRY_CODE_LEN];
+} orchard_aw_pending;
+
+static inline int orchard_aw_take(orchard_aw_pending *slot,const mlan_adapter *a,
+        const mlan_buffer *p,t_u32 capacity,const orchard_peer_binding *link)
+{
+    orchard_aw_pending next={0};
+    if (!slot || slot->stamp.early_ns || !orchard_rx_evidence(a,p,capacity,link,&next.stamp)) return 0;
     const t_u8 *raw=p->pbuf+p->data_offset;
     const RxPD *r=(const RxPD *)raw;
-    const unsigned body=wlan_le16_to_cpu(r->rx_pkt_offset)+sizeof(wlan_mgmt_pkt);
-    if (ie_offset<body || ie_offset>=p->data_len || ie_bytes!=p->data_len-ie_offset) return 0;
-    if (late>second->last_us ||
-        !orchard_aw_note(out,a,link,link->remote,raw+ie_offset,ie_bytes,early,late)) return 0;
+    const unsigned ies=wlan_le16_to_cpu(r->rx_pkt_offset)+sizeof(wlan_mgmt_pkt)+ORCHARD_ACTION_BYTES;
+    if (!orchard_aw_decode(raw+ies,p->data_len-ies,link->channel,&next.timing) ||
+        !orchard_aw_interior(&next.timing)) return 0;
+    next.binding=*link;
+    __builtin_memcpy(next.station,a->priv[0]->curr_addr,6);
+    __builtin_memcpy(next.ap,a->priv[0]->curr_bss_params.bss_descriptor.mac_address,6);
+    __builtin_memcpy(next.country,a->country_code,sizeof(next.country));
+    *slot=next;
+    return 1;
+}
+
+/* A confirmation attempt consumes the sample, including on failure.
+ * Caller holds the same owner lock as association and policy changes. */
+static inline int orchard_aw_confirm(orchard_aw_observation *out,orchard_aw_pending *slot,
+        const mlan_adapter *a,const orchard_peer_binding *link,const orchard_rx_latch *first,
+        const orchard_rx_latch *second,t_u32 ppm)
+{
+    if (!slot || !slot->stamp.early_ns) return 0;
+    const orchard_aw_pending saved=*slot;
+    *slot=(orchard_aw_pending){0};
+    t_u64 early,late;
+    if (!out || !orchard_neighbor(a,link) || a->card_type!=CARD_TYPE_PCIE8897 || a->enable_net_mon ||
+        !orchard_aw_same_peer(&saved.binding,link) ||
+        __builtin_memcmp(saved.station,a->priv[0]->curr_addr,6) ||
+        __builtin_memcmp(saved.ap,a->priv[0]->curr_bss_params.bss_descriptor.mac_address,6) ||
+        __builtin_memcmp(saved.country,a->country_code,sizeof(saved.country)) ||
+        !orchard_rx_bounds(saved.stamp,first,second,link,ppm,&early,&late) ||
+        late>second->last_us || !orchard_aw_finish(out,a,link,&saved.timing,early,late)) return 0;
     out->confirmed=second->last_us;
     return 1;
 }

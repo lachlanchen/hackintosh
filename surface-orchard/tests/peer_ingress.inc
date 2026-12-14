@@ -11,6 +11,8 @@ static struct {
     t_u64 clock[3];
     unsigned limit,clock_fault;
     const orchard_peer_binding *link;
+    orchard_aw_pending pending;
+    unsigned sampled;
     int normal;
 } ingress;
 
@@ -115,6 +117,22 @@ static mlan_status rx_release(mlan_adapter *a,mlan_buffer *p,mlan_status rc)
     return rc;
 }
 
+// Only on the bound peer worker. Never route a management frame to
+// Ethernet or report it as an accepted peer data packet.
+static mlan_status rx_observe(void *ctx,mlan_buffer *p)
+{
+    assert(ctx==&adapter && p==ingress.detached && !locked && p->bss_index==1);
+    const RxPD *pd=orchard_ring_descriptor(&adapter,p);
+    if (pd && pd->rx_pkt_type==PKT_TYPE_MGMT_FRAME) {
+        assert(!p->orchard_rx_seen && !p->orchard_rx_revision);
+        if (orchard_aw_take(&ingress.pending,&adapter,p,Storage,ingress.link)) {
+            ++ingress.sampled;
+            assert(!orchard_aw_take(&ingress.pending,&adapter,p,Storage,ingress.link));
+        }
+    }
+    return wlan_ops_sta_process_rx_packet(ctx,p);
+}
+
 static void ingress_setup(void)
 {
     adapter.rx_buf_size=RxBytes;
@@ -136,8 +154,8 @@ static void ingress_setup(void)
     cb->moal_hist_data_add=rx_histogram;
     adapter.ops.data_complete=rx_release;
     adapter.priv[1]->rx_pkt_info=1;
-    for (unsigned i=0;i<2;++i)
-        adapter.priv[i]->ops.process_rx_packet=wlan_ops_sta_process_rx_packet;
+    adapter.priv[0]->ops.process_rx_packet=wlan_ops_sta_process_rx_packet;
+    adapter.priv[1]->ops.process_rx_packet=rx_observe;
     util_init_list_head(&adapter,&adapter.rx_data_queue,MFALSE,NULL);
     adapter.rx_data_queue.plock=&locked;
     for (unsigned i=0;i<RingSize;++i) {
@@ -148,6 +166,19 @@ static void ingress_setup(void)
         assert(!ingress.spare && p==card.rx_buf_list[i]);
     }
     ingress.spare=&ingress.buffers[RingSize];
+}
+
+static mlan_buffer *queue_buffer(mlan_buffer *p)
+{
+    const unsigned index=ingress.progressed%RingSize;
+    p->orchard_rx_revision=~(t_u64)0; /* recycled private metadata */
+    p->orchard_rx_seen=~(t_u64)0;
+    ++ingress.progressed;
+    assert(wlan_pcie_process_recv_data(&adapter)==MLAN_STATUS_SUCCESS);
+    assert(!locked && ingress.detached==p && card.rx_buf_list[index]!=p);
+    assert(card.rxbd_rdptr==ring_position(ingress.progressed));
+    assert(adapter.rx_pkts_queued==1 && ingress.write_count==ingress.progressed);
+    return p;
 }
 
 static mlan_buffer *ring_arrival(unsigned payload)
@@ -182,17 +213,80 @@ static mlan_buffer *ring_arrival(unsigned payload)
     ip[8]=ip[24]=0xfe; ip[9]=ip[25]=0x80;
     ip[23]=2; ip[39]=3;
     __builtin_memset(ip+40,0x5a,payload);
-    p->orchard_rx_revision=~(t_u64)0; /* recycled private metadata */
-    p->orchard_rx_seen=~(t_u64)0;
-    ++ingress.progressed;
-    assert(wlan_pcie_process_recv_data(&adapter)==MLAN_STATUS_SUCCESS);
-    assert(!locked && ingress.detached==p && card.rx_buf_list[index]!=p);
-    assert(card.rxbd_rdptr==ring_position(ingress.progressed));
-    assert(adapter.rx_pkts_queued==1 && ingress.write_count==ingress.progressed);
-    return p;
+    return queue_buffer(p);
 }
 
-static void ingress_cases(const orchard_aw_grant *remote,orchard_local_aw owner,const t_u8 *request)
+static void action_cases(const t_u8 fields[77])
+{
+    const orchard_peer_binding *link=ingress.link;
+    const unsigned start=ingress.released, delivered=ingress.received;
+    const unsigned checked=ingress.checks;
+    const t_u64 tsf=now/1000, device=(tsf+7654321)*1000;
+    const orchard_rx_latch first={*link,device-10000000,tsf-10001,tsf-9999};
+    unsigned confirmed=0;
+    assert(!ingress.sampled && !ingress.pending.stamp.early_ns);
+    for (unsigned i=0;i<80;++i) {
+        const unsigned fault=i<64 ? 0 : i-63;
+        mlan_buffer *p=card.rx_buf_list[ingress.progressed%RingSize];
+        t_u8 *hdr=p->pbuf+p->data_offset;
+        __builtin_memset(hdr,0,RxBytes);
+        t_u8 *raw=hdr+PCIE_INTF_HEADER_LEN;
+        unsigned bytes=action_frame(raw,RxBytes-PCIE_INTF_HEADER_LEN,link,fields,device,i&1);
+        store16(hdr,bytes+PCIE_INTF_HEADER_LEN);
+        store16(hdr+2,MLAN_TYPE_DATA);
+        if (fault==1) raw[bytes-77-16]^=1;
+        if (fault==2) raw[bytes-77]=0;
+        if (fault==3) --((RxPD *)raw)->rx_pkt_length;
+        const unsigned samples=ingress.sampled;
+        queue_buffer(p);
+        if (fault==4) ++p->orchard_association;
+        if (fault==5) ++p->orchard_rx[1];
+        if (fault==6) adapter.scan_processing=MTRUE;
+        t_u8 count=1;
+        adapter.rx_lock_flag=MTRUE;
+        assert(mlan_rx_process(&adapter,&count)==MLAN_STATUS_SUCCESS && !count && !ingress.spare);
+        count=1;
+        adapter.rx_lock_flag=MFALSE;
+        assert(mlan_rx_process(&adapter,&count)==MLAN_STATUS_SUCCESS && count==1);
+        adapter.scan_processing=MFALSE;
+        assert(ingress.spare==p && !ingress.detached && ingress.released==start+i+1);
+        assert(!adapter.rx_pkts_queued && ingress.received==delivered && ingress.checks==checked);
+        for (unsigned j=0;j<Storage;++j) assert(p->pbuf[j]==0xdd);
+        assert(ingress.sampled==samples+(!fault || fault>6));
+        orchard_rx_latch second={*link,device+100000,tsf+99,tsf+101};
+        orchard_aw_observation result={.late=17};
+        orchard_peer_binding bound=*link;
+        if (fault==7) ++bound.remote[5];
+        if (fault==8) ++bound.association;
+        if (fault==9) ++second.binding.epoch[0];
+        if (fault==10) ++station.curr_bss_params.bss_descriptor.mac_address[3];
+        if (fault==11) ++station.curr_addr[4];
+        if (fault==12) ++adapter.country_code[0];
+        if (fault==13) adapter.radio_on=MFALSE;
+        if (fault==14) station.curr_bss_params.bss_descriptor.channel=6;
+        if (fault==15) second.first_us=0;
+        if (fault==16) adapter.enable_net_mon=1;
+        int ok=orchard_aw_confirm(&result,&ingress.pending,&adapter,&bound,&first,&second,100);
+        assert(ok==!fault && !ingress.pending.stamp.early_ns);
+        if (ok) {
+            assert(result.early<tsf && result.late>tsf && result.confirmed==tsf+101);
+            assert(result.timing.counter==3 && orchard_aw_same_peer(&result.binding,link));
+            ++confirmed;
+        } else assert(result.late==17 && !result.early);
+        if (fault==10) --station.curr_bss_params.bss_descriptor.mac_address[3];
+        if (fault==11) --station.curr_addr[4];
+        if (fault==12) --adapter.country_code[0];
+        adapter.radio_on=MTRUE;
+        station.curr_bss_params.bss_descriptor.channel=link->channel;
+        adapter.enable_net_mon=0;
+        assert(!orchard_aw_confirm(&result,&ingress.pending,&adapter,link,&first,&second,100));
+    }
+    assert(confirmed==64 && ingress.sampled==74);
+    puts("Passed: 64 action timestamps after buffer release, 16 failures, no data delivery or slot reuse.");
+}
+
+static void ingress_cases(const orchard_aw_grant *remote,orchard_local_aw owner,const t_u8 *request,
+                          const t_u8 fields[77])
 {
     ingress_setup();
     ingress.link=&remote->peer;
@@ -264,6 +358,7 @@ static void ingress_cases(const orchard_aw_grant *remote,orchard_local_aw owner,
         }
     }
     assert(ingress.accepted==3072 && ingress.received==4112 && ingress.released==4113);
+    action_cases(fields);
     adapter.callbacks.moal_get_boot_ktime=continuous;
     puts("Passed: PCIe RX 3072 peer and 1024 station frames, 17 timing, lifetime and policy failures.");
 }

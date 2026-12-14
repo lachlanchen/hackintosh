@@ -1523,6 +1523,24 @@ The test accepts only a bound peer on the station channel, both metadata
 flags and a 64-bit first-bit-of-MPDU timestamp with known nonzero accuracy
 in microseconds or nanoseconds. It does not request headers or monitor mode.
 
+The receiver derives the field offset from the
+[NXP management layout](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_rx.c#L724-L746)
+and the [16-byte action header](https://github.com/seemoo-lab/owl/blob/master/src/frame.h#L26-L53).
+In this narrow profile it requires a complete, unfragmented broadcast PSF
+or MIF from the bound sender, the AWDL cluster address and the reviewed
+[protocol version](https://github.com/seemoo-lab/owl/blob/master/src/version.c#L21-L23).
+The sender's two clock fields are not local timestamps. The next window
+and master must both name the home channel. This is a conservative filter,
+not a claim that all Apple peers stay on that channel. A matching source
+address is not proof of peer identity.
+
+The [arrival test](../tests/peer_arrival.inc) varies all 256 values of
+the first eight header bytes individually, checks 93 shorter bodies with
+internally consistent lengths and repeats with zero and all-one sender
+clocks. The [schedule test](../tests/peer_radio.c) checks every value of
+both channel fields and the reserved byte, including a sequence that
+would otherwise match channel 149 despite announcing 44.
+
 Two independent hardware observations must bracket the arrival on the
 same association and correlate that clock with the station clock. At most
 131,072 us may separate them. Both projections must overlap, their union
@@ -1646,6 +1664,17 @@ and 1,024 station frames passed. All 17 changed cases failed, including
 clock failures, a country change and a same-address schedule replacement.
 One stale association was rejected before the host callback. There were
 4,112 callbacks and 4,113 single buffer releases; ASan and UBSan passed.
+
+**Additional offline management frames (2026-12-14):** a test-only
+receive wrapper takes a single sample before descriptor removal, then
+runs the existing MLAN worker. A serialized slot retains decoded timing
+and identity fields, not a packet pointer. After release and overwrite,
+the second clock observation consumes that slot, even on failure.
+It must still match the station, AP, peer, both generations, association,
+channel and country. Of 80 generated records, 64 succeeded, six were
+rejected at intake and ten at confirmation. All 80 buffers were released
+once, none reached the data callback and no slot could be reused without
+a fresh sample. No running controller contains this test wrapper.
 
 This bounds **host queue residency**, not when a packet was on air.
 The simulation serializes policy changes. The actual host still refuses

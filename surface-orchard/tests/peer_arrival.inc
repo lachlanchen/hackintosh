@@ -1,37 +1,67 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// In-memory extra header, already bound peer and test TLVs. Not a radio
+// In-memory descriptor, action envelope and test TLVs. Not a radio
 // capture or a sender. The two synthetic clocks have a deliberate offset.
-static void arrived(orchard_aw_observation *out, const orchard_peer_binding *link,
-                    const t_u8 fields[77], t_u64 tsf, int nanos)
+static int orchard_aw_receive_time(orchard_aw_observation *out,const mlan_adapter *a,
+        const mlan_buffer *p,t_u32 capacity,const orchard_peer_binding *link,
+        const orchard_rx_latch *first,const orchard_rx_latch *second,t_u32 ppm)
 {
-    t_u8 bytes[280]={0};
-    mlan_buffer p={.pbuf=bytes,.data_offset=3,.bss_index=1,.orchard_association=link->association};
-    orchard_stamp(&adapter,p.orchard_rx);
-    const t_u32 saved=adapter.rx_buf_size;
-    adapter.rx_buf_size=sizeof(bytes);
-    t_u8 *raw=bytes+p.data_offset;
+    orchard_aw_pending pending={0};
+    return orchard_aw_take(&pending,a,p,capacity,link) &&
+           orchard_aw_confirm(out,&pending,a,link,first,second,ppm);
+}
+
+static unsigned action_frame(t_u8 *raw,unsigned space,const orchard_peer_binding *link,
+                             const t_u8 fields[77],t_u64 device,int nanos)
+{
     RxPD *r=(RxPD *)raw;
     const unsigned base=Rx_PD_SIZEOF((&adapter)), offset=base+sizeof(rxpd_extra_info);
-    const unsigned ies=offset+sizeof(wlan_mgmt_pkt);
-    p.data_len=ies+77;
+    const unsigned ies=offset+sizeof(wlan_mgmt_pkt)+16;
+    assert(ies+77<=space);
     r->bss_type=MLAN_BSS_TYPE_WIFIDIRECT;
     r->rx_pkt_type=PKT_TYPE_MGMT_FRAME;
     r->flags=RXPD_FLAG_EXTRA_HEADER|RXPD_FLAG_RADIOTAP_HEADER_EXTRA;
     r->rx_info=(44<<5)|BAND_5GHZ;
     r->rx_pkt_offset=offset;
-    r->rx_pkt_length=p.data_len-offset;
+    r->rx_pkt_length=ies+77-offset;
     wlan_mgmt_pkt *f=(wlan_mgmt_pkt *)(raw+offset);
-    f->frm_len=77;
+    f->frm_len=16+77;
     f->wlan_header.frm_ctl=0xd0;
+    f->wlan_header.seq_ctl=0xabc0;
+    const t_u8 cluster[]={0,0x25,0,0xff,0x94,0x73};
+    __builtin_memset(f->wlan_header.addr1,255,6);
     __builtin_memcpy(f->wlan_header.addr2,link->remote,6);
+    __builtin_memcpy(f->wlan_header.addr3,cluster,6);
+    const t_u8 prefix[]={127,0,23,242,8,16,0,0};
+    t_u8 *action=raw+ies-16;
+    __builtin_memcpy(action,prefix,sizeof(prefix));
+    action[6]=nanos ? 3 : 0;
+    __builtin_memset(action+8,0xff,8);
     __builtin_memcpy(raw+ies,fields,77);
     t_u8 *t=raw+base+__builtin_offsetof(rxpd_extra_info,timestamp);
-    const t_u64 device=(tsf+7654321)*1000;
     const t_u64 tick=nanos ? device : device/1000;
     __builtin_memcpy(t,&tick,8);
     store16(t+8,nanos ? 2000 : 2);
     t[10]=nanos ? 2 : 1;
     t[11]=2;
+    return ies+77;
+}
+
+static void arrived(orchard_aw_observation *out, const orchard_peer_binding *link,
+                    const t_u8 fields[77], t_u64 tsf, int nanos)
+{
+    t_u8 bytes[320]={0};
+    mlan_buffer p={.pbuf=bytes,.data_offset=3,.bss_index=1,.orchard_association=link->association};
+    orchard_stamp(&adapter,p.orchard_rx);
+    const t_u32 saved=adapter.rx_buf_size;
+    adapter.rx_buf_size=sizeof(bytes);
+    t_u8 *raw=bytes+p.data_offset;
+    const t_u64 device=(tsf+7654321)*1000;
+    p.data_len=action_frame(raw,sizeof(bytes)-p.data_offset,link,fields,device,nanos);
+    RxPD *r=(RxPD *)raw;
+    const unsigned base=Rx_PD_SIZEOF((&adapter)),offset=r->rx_pkt_offset,ies=p.data_len-77;
+    wlan_mgmt_pkt *f=(wlan_mgmt_pkt *)(raw+offset);
+    t_u8 *action=raw+ies-16;
+    t_u8 *t=raw+base+__builtin_offsetof(rxpd_extra_info,timestamp);
     orchard_rx_latch l={*link,device-10000000,tsf-10001,tsf-9999};
     orchard_rx_latch h={*link,device+100000,tsf+99,tsf+101};
     orchard_rx_stamp stamp={0};
@@ -51,13 +81,36 @@ static void arrived(orchard_aw_observation *out, const orchard_peer_binding *lin
     t[11]=2;
     for (unsigned i=0;i<p.data_len+p.data_offset;++i)
         assert(!orchard_rx_evidence(&adapter,&p,i,link,&stamp));
-    const unsigned errors=24;
+    // Keep the descriptor, body and buffer lengths mutually consistent.
+    // No shorter envelope can supply both required timing fields.
+    for (unsigned i=0;i<16+77;++i) {
+        orchard_aw_observation unused={.late=17};
+        f->frm_len=i;
+        r->rx_pkt_length=sizeof(*f)+i;
+        p.data_len=offset+r->rx_pkt_length;
+        assert(!orchard_aw_receive_time(&unused,&adapter,&p,sizeof(bytes),link,&l,&h,100));
+        assert(unused.late==17 && !unused.early);
+    }
+    f->frm_len=16+77;
+    p.data_len=ies+77;
+    r->rx_pkt_length=p.data_len-offset;
+    for (unsigned byte=0;byte<8;++byte) {
+        const t_u8 old=action[byte];
+        for (unsigned value=0;value<256;++value) {
+            action[byte]=value;
+            const int valid=byte==6 ? value==0 || value==3 : value==old;
+            orchard_aw_observation check={.late=17};
+            assert(orchard_aw_receive_time(&check,&adapter,&p,sizeof(bytes),link,&l,&h,100)==valid);
+            if (!valid) assert(check.late==17 && !check.early);
+        }
+        action[byte]=old;
+    }
+    const unsigned errors=31;
     for (unsigned fault=0;fault<errors;++fault) {
         t_u8 copy[sizeof(bytes)];
         __builtin_memcpy(copy,bytes,sizeof(copy));
         orchard_rx_latch x=l,y=h;
         mlan_buffer trial=p;
-        unsigned start=ies;
         switch (fault) {
         case 0: ++x.binding.association; break;
         case 1: ++y.binding.epoch[0]; break;
@@ -80,16 +133,27 @@ static void arrived(orchard_aw_observation *out, const orchard_peer_binding *lin
         case 18: raw[base+__builtin_offsetof(rxpd_extra_info,plcp_crc_failed)]=1; break;
         case 19: ++trial.orchard_rx[1]; break;
         case 20: ++trial.orchard_association; break;
-        case 21: --start; break;
+        case 21: ++f->wlan_header.addr1[2]; break;
         case 22: trial.bss_index=0; break;
         case 23: trial.data_offset=~(t_u32)0; break;
+        case 24: ++f->wlan_header.addr3[2]; break;
+        case 25: ++f->wlan_header.seq_ctl; break;
+        case 26: f->wlan_header.frm_ctl|=0x400; break;
+        case 27: f->wlan_header.frm_ctl|=0x100; break;
+        case 28: r->flags|=RXPD_FLAG_UCAST_PKT; break;
+        case 29: __builtin_memcpy(f->wlan_header.addr1,link->local,6); break;
+        case 30: f->wlan_header.frm_ctl|=0x4000; break;
         }
         orchard_aw_observation unused={.late=17};
-        assert(!orchard_aw_receive_time(&unused,&adapter,&trial,sizeof(bytes),link,start,77,&x,&y,100));
+        assert(!orchard_aw_receive_time(&unused,&adapter,&trial,sizeof(bytes),link,&x,&y,100));
         assert(unused.late==17 && !unused.early);
         __builtin_memcpy(bytes,copy,sizeof(bytes));
     }
-    assert(orchard_aw_receive_time(out,&adapter,&p,sizeof(bytes),link,ies,77,&l,&h,100));
+    assert(orchard_aw_receive_time(out,&adapter,&p,sizeof(bytes),link,&l,&h,100));
     assert(out->early<=tsf-3 && out->late>=tsf+3 && out->late-out->early<20);
+    orchard_aw_observation again={0};
+    __builtin_memset(action+8,0,8);
+    assert(orchard_aw_receive_time(&again,&adapter,&p,sizeof(bytes),link,&l,&h,100));
+    assert(again.early==out->early && again.late==out->late && again.confirmed==out->confirmed);
     adapter.rx_buf_size=saved;
 }

@@ -76,7 +76,9 @@ static inline int orchard_aw_decode(const t_u8 *data, unsigned bytes, t_u8 home,
     __builtin_memcpy(value.master,sync+21,6);
     __builtin_memcpy(value.sequence,seq+6,sizeof(value.sequence));
     value.home = orchard_aw_channels(value.sequence,home);
-    if (orchard_aw16(sync+5)!=16 || orchard_aw16(sync+11)!=16 || orchard_aw16(sync+13)!=16 ||
+    // This profile cannot follow a master or a next window off channel.
+    if (sync[0]!=home || sync[3]!=home || sync[28] ||
+        orchard_aw16(sync+5)!=16 || orchard_aw16(sync+11)!=16 || orchard_aw16(sync+13)!=16 ||
         sync[17]!=3 || sync[18]!=3 || sync[19]!=3 || sync[20]!=3 || sync[27]!=4 ||
         !orchard_aw_consistent(&value,home))
         return 0;
@@ -105,21 +107,16 @@ static inline int orchard_aw_same_peer(const orchard_peer_binding *a, const orch
 
 /* Bounds must include RX latency and timestamp uncertainty. Only evidence
  * well inside an AW is usable. A frame alone cannot choose a schedule phase. */
-static inline int orchard_aw_note(orchard_aw_observation *out, const mlan_adapter *a,
-                                  const orchard_peer_binding *link, const t_u8 *source,
-                                  const t_u8 *tlvs, unsigned bytes, t_u64 early, t_u64 late)
+static inline int orchard_aw_finish(orchard_aw_observation *out, const mlan_adapter *a,
+                                   const orchard_peer_binding *link, const orchard_aw_timing *timing,
+                                   t_u64 early, t_u64 late)
 {
-    orchard_aw_observation next = {0};
-    if (!out || !source || !orchard_neighbor(a,link) || __builtin_memcmp(source,link->remote,6) ||
+    if (!out || !timing || !orchard_neighbor(a,link) ||
         !orchard_clock_connected(a->priv[0]) ||
         a->priv[0]->curr_bss_params.bss_descriptor.channel!=link->channel ||
         !early || late<early || late-early>1000 || late>~(t_u64)0-131072 ||
-        !orchard_aw_decode(tlvs,bytes,link->channel,&next.timing)) return 0;
-    if (!orchard_aw_interior(&next.timing)) return 0;
-    next.early = early;
-    next.late = late;
-    next.binding = *link;
-    *out = next;
+        !orchard_aw_consistent(timing,link->channel) || !orchard_aw_interior(timing)) return 0;
+    *out=(orchard_aw_observation){.timing=*timing,.binding=*link,.early=early,.late=late,.confirmed=0};
     return 1;
 }
 

@@ -343,7 +343,7 @@ static void schedules(void)
     orchard_peer_binding link={.remote={2,8,0,0,0,2},.channel=44,.association=orchard_association(&adapter)};
     orchard_stamp(&adapter,link.epoch);
     __builtin_memcpy(link.local,peer.curr_addr,6);
-    // Sync and operating-class sequence, no private capture or frame header.
+    // Synthetic sync and operating-class sequence; arrived() supplies the action header.
     t_u8 fields[77]={4,33,0};
     t_u8 *s=fields+3,*seq=fields+39;
     s[0]=s[3]=44;
@@ -358,6 +358,17 @@ static void schedules(void)
     for (unsigned i=0;i<sizeof(fields);++i)
         assert(!orchard_aw_decode(fields,i,44,&t));
     assert(orchard_aw_decode(fields,sizeof(fields),44,&t) && t.home==65535);
+    for (unsigned value=0;value<256;++value) {
+        s[0]=(t_u8)value;
+        assert(orchard_aw_decode(fields,sizeof(fields),44,&t)==(value==44));
+        s[0]=44;
+        s[3]=(t_u8)value;
+        assert(orchard_aw_decode(fields,sizeof(fields),44,&t)==(value==44));
+        s[3]=44;
+        s[28]=(t_u8)value;
+        assert(orchard_aw_decode(fields,sizeof(fields),44,&t)==(value==0));
+        s[28]=0;
+    }
     t_u8 extended[120]={4,73,0};
     __builtin_memcpy(extended+3,s,33);
     __builtin_memcpy(extended+36,seq,38);
@@ -376,9 +387,16 @@ static void schedules(void)
     __builtin_memcpy(duplicate+77,fields+36,41);
     assert(!orchard_aw_decode(duplicate,118,44,&t));
     for (unsigned i=0;i<16;++i) { seq[6+i*2]=149; seq[7+i*2]=131; }
+    s[0]=s[3]=149;
     assert(!orchard_aw_decode(fields,sizeof(fields),149,&t));
     seq[7]=124; seq[9]=125;
     assert(orchard_aw_decode(fields,sizeof(fields),149,&t) && t.home==3);
+    s[0]=s[3]=44;
+    assert(!orchard_aw_decode(fields,sizeof(fields),149,&t));
+    s[0]=s[3]=6;
+    seq[10]=6; seq[11]=81;
+    assert(orchard_aw_decode(fields,sizeof(fields),6,&t) && t.home==4);
+    s[0]=s[3]=44;
     for (unsigned i=0;i<16;++i) { seq[6+i*2]=44; seq[7+i*2]=115; }
     for (unsigned i=0;i<65536;++i) {
         unsigned match=0,away=0;
@@ -402,8 +420,8 @@ static void schedules(void)
     orchard_aw_observation a={0},b={0};
     arrived(&a,&link,fields,time1,0);
     store16(s+29,0); // extended counter wrapped
-    assert(!orchard_aw_note(&b,&adapter,&link,link.local,fields,sizeof(fields),time2,time2));
-    assert(!orchard_aw_note(&b,&adapter,&link,link.remote,fields,sizeof(fields),time2,time2+1001));
+    assert(orchard_aw_decode(fields,sizeof(fields),link.channel,&t));
+    assert(!orchard_aw_finish(&b,&adapter,&link,&t,time2,time2+1001));
     arrived(&b,&link,fields,time2,1);
     orchard_aw_grant result={0};
     for (unsigned i=0;i<14;++i) {
@@ -422,7 +440,7 @@ static void schedules(void)
         case 10: bad.timing.remaining=64; break;
         case 11: bad.confirmed=anchor+1; break;
         case 12: bad.confirmed=bad.late-1; break;
-        case 13: assert(orchard_aw_note(&bad,&adapter,&link,link.remote,fields,sizeof(fields),b.early,b.late)); break;
+        case 13: assert(orchard_aw_finish(&bad,&adapter,&link,&t,b.early,b.late)); break;
         }
         assert(!orchard_aw_project(pair,&station,&link,&a,&bad,100,100000,&result));
         assert(!result.slot.end_ns && !pair->consumed);
@@ -456,10 +474,10 @@ static void schedules(void)
     assert(!orchard_home_current(&adapter,&result.peer,&result.slot,0,NULL));
     ++now;
     assert(orchard_home_current(&adapter,&result.peer,&result.slot,0,NULL));
-    timeline(&result);
+    timeline(&result,fields);
     assert(!orchard_home_current(&adapter,&result.peer,&result.slot,0,NULL));
     pair=NULL;
-    puts("Passed: synthetic RX metadata in us and ns, 65536 flag pairs each, clock bounds and stale latches.");
+    puts("Passed: PSF and MIF headers, consistent truncations, 65536 timestamp flags, clock bounds and stale latches.");
     puts("Passed: 65536 AW counters and masks, adjacent observations, phase ambiguity, clock projection and reconnect.");
 }
 

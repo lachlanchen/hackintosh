@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Generated local schedule and bounded owner window, never an Apple IOCTL.
-static void timeline(const orchard_aw_grant *remote)
+static void timeline(const orchard_aw_grant *remote,const t_u8 fields[77])
 {
     t_u8 buf[401]={0},*r=buf+1;
     r[0]=1; r[5]=16; r[6]=r[7]=3; r[9]=255;
@@ -87,7 +87,7 @@ static void timeline(const orchard_aw_grant *remote)
         [22]=0xfe,[23]=0x80,[37]=3,[38]=0xfe,[39]=0x80,[53]=2};
     __builtin_memcpy(eth,remote->peer.remote,6);
     __builtin_memcpy(eth+6,remote->peer.local,6);
-    ingress_cases(remote,owner,r);
+    ingress_cases(remote,owner,r,fields);
     controls(remote,owner,r);
     sync_setup(&adapter,remote);
     assert(orchard_aw_replace(&adapter,remote,&owner,r,400));
