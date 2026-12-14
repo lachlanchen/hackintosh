@@ -32,6 +32,12 @@ struct MarvellW8897Controller {
     bool isCommandProhibited(int) const { return false; }
     void setProperty(const char *,const OSBoolean *) { checkHost(false); }
     void setProperty(const char *key,const void *p,size_t bytes) {
+#ifdef ORCHARD_JOIN
+        if (!strcmp(key,"OrchardJoinTotals")) {
+            checkHost(!firmware.held && p && bytes==44);
+            return;
+        }
+#endif
         checkHost(!firmware.held && !strcmp(key,"OrchardScanTotals") && bytes==sizeof(counts));
         memcpy(counts,p,bytes);
     }
@@ -39,6 +45,11 @@ struct MarvellW8897Controller {
 
 struct OrchardInfra : OSObject {
 #include "NativeState.inc"
+#ifdef ORCHARD_JOIN
+    void IOSleep(unsigned) { checkHost(false); }
+    void setCurrentApAddress(ether_addr *) { checkHost(false); }
+    IOReturn setLinkStateInternal(unsigned,unsigned,bool,unsigned) { checkHost(false); return kIOReturnError; }
+#endif
     MarvellW8897Controller controller;
     IOTimerEventSource source;
     unsigned expected=0,seen=0,done=0,connected=0;
@@ -119,6 +130,10 @@ bool OrchardInfra::notify(unsigned code,void *p,unsigned n) {
     return true;
 }
 
+#ifdef ORCHARD_JOIN
+// AddressAgent and BSD are exercised separately in native_station.
+bool OrchardInfra::addressReady() { return true; }
+#endif
 #pragma push_macro("OSDynamicCast")
 #undef OSDynamicCast
 #define OSDynamicCast(t,p) static_cast<t *>(p)

@@ -304,7 +304,39 @@ def check_scan_requests(kernel):
                 f"Unreviewed station scan request fields: {key}")
 
 
+# 24G720: JoinManager needs GET 427 (4 bytes) then SET 368 (6)
+# before SET 442. NetManager consumes GET 460 (480), SET 454 (16)
+# and SET 502 (2) after the association. These are kernel calls, not
+# user-process ioctl buffers. Reject changed sizes, branches or dispatch.
+JOIN_PATH = (
+    ("__ZN14WCLJoinManager17handleJoinRequestEPv", 1056,
+     "7ce36e79a510fa03451940b433a38d5d41dc6c6e002604c35f68cbd036b90423"),
+    ("__Z33apple80211getWCL_LOW_LATENCY_INFOP23IO80211SkywalkInterfaceP27apple80211_low_latency_info", 85,
+     "97159d8c6f7e9496ef3525bba29791d4eb513a3e806a2da9254f77aa55f484ea"),
+    ("__ZN23IO80211SkywalkInterface18setSET_MAC_ADDRESSEP26apple80211_set_mac_address", 104,
+     "6a50999f4ac2e9bc0dd1e0d8b1e8620064e5b983d7707b247665851c5b84a724"),
+    ("__ZN22IO80211MacAddressAgent13setMacAddressER10ether_addrjb", 690,
+     "acd030d1411d2f91e636d0a95edc096f2a10f7d63b4d8f9d4b7c0a6267150937"),
+    ("__ZN22IO80211MacAddressAgent16updateMacAddressER10ether_addrjb", 516,
+     "46020b3132967f6e05885096fde23f85c07c0f4def436950b4bde2d85c2c585b"),
+    ("__ZN23IO80211SkywalkInterface14getSelfMacAddrEv", 44,
+     "d813821035620ecfb7d1055cf9c64a0bafc1180d79049e2529f2cdcd1e72e17e"),
+    ("__ZN26IOSkywalkEthernetInterface19setLinkLayerAddressEP10ether_addr", 124,
+     "fe32cbb24b86771a4cfc37c43bafe5ccad46d5c790a7269120d66e074c6c0387"),
+    ("__ZN13WCLNetManager13setCurrentBSSEP12WCLBSSBeaconbR30apple80211_bssid_change_reason", 1370,
+     "3b29244109fb4030aa26204775a32d0649b80283356653ec3dc931087055700f"),
+    ("__ZN13WCLNetManager15updateLinkStateEbbbj", 262,
+     "34fbdf16700391b942a7ea0e6369d1409694b3528a4373989feea159a9f1b468"),
+    ("__ZN21IO80211InfraInterface20setLinkStateInternalE16IO80211LinkStatejbj", 1502,
+     "42239dcf9acb76263a176f8853dae0e4be55a2f8d5aa6489e4cb0a825e93404b"),
+)
+
+
 def check_join_messages(kernel):
+    for method, size, digest in JOIN_PATH:
+        require(method in kernel.symbols and
+                sha256(kernel.read(kernel.symbols[method], size)).hexdigest() == digest,
+                f"Unreviewed station join path: {method}")
     # The 24G720 command is larger than decodeJoin's bounded 716-byte prefix.
     # Pin the producer as well as the length: 536 + 10 * 18 ends at the first
     # byte the driver does not need. Never inspect a user's association data.

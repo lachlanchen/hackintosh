@@ -83,6 +83,12 @@ def check(source, tmp, *, confirm=False, targets=False):
     for name in ("original", experiment):
         flags = []
         if name == experiment:
+            if confirm:
+                (tmp/MLAN).mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source/MLAN/"mlan_sta_ioctl.c", tmp/MLAN/"mlan_sta_ioctl.c")
+                run("/usr/bin/patch", "-s", "-F", "0", "-p1", "-i", ROOT/"trials/native-start.patch")
+                run(*common, "-I", tmp/MLAN, "-c", ROOT/"tests/native_start_io.c", "-o", "mlan_sta_ioctl.o")
+                flags.append("-DORCHARD_START")
             if targets:
                 shutil.copyfile(ROOT/"trials/NativeTargets.hpp", tmp/"orchard/NativeTargets.hpp")
             run("/usr/bin/patch", "-s", "-F", "0", "-p1", "-i", ROOT/f"trials/native-{name}.patch")

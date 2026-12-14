@@ -45,6 +45,12 @@ static inline int orchard_address_reply(const mlan_private *priv,
     if (orchard_read16(sent) != action)
         return 0;
     const t_u8 *a = reply->params.mac_addr.mac_addr;
+    /* A readback after startup is not a request to change an interface.
+     * Reject a different address before MLAN updates its live cache. The
+     * internal GET above still discovers the secondary startup address. */
+    if (request && action == HostCmd_ACT_GEN_GET && orchard_valid_address(priv->curr_addr) &&
+        __builtin_memcmp(priv->curr_addr, a, MLAN_MAC_ADDR_LENGTH))
+        return 0;
     if (action == HostCmd_ACT_GEN_SET) {
         const t_u8 *requested = sent + sizeof(t_u16);
         const mlan_ds_bss *bss = (const mlan_ds_bss *)request->pbuf;

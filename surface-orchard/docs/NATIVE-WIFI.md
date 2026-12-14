@@ -39,7 +39,7 @@ with a known recovery path, not normal startup. No system security changes.
 
 ## Station binding candidate
 
-The current binding-7 trial is restricted to the independently marked
+The binding-7 scan and [binding-8 join](#binding-8-join-trial) trials are restricted to the independently marked
 [lab](#combined-lab). The original `station.cfg` uses binding-5 and is
 retained for historical comparison. There is no automatic activation
 or firmware upload at boot. Binding-5 and all earlier revisions are
@@ -421,7 +421,7 @@ promote the candidate without checking the actual request shapes.
 
 #### Confirming a selection
 
-**Offline, not in binding-7.** This affects a join *after* choosing a
+**Included in the binding-8 candidate, not in binding-7.** This affects a join *after* choosing a
 network, not discovery. Run a separate comparison on a temporary copy:
 
 ```sh
@@ -460,6 +460,109 @@ The mutations include impossible replies to exercise the checks, not an
 estimate of how often a real access point changes or a user sees errors.
 Both controller and host also compiled as unlinked x86-64 kernel objects.
 
+The [last check](../trials/native-start.patch) repeats the selection
+against the live station table before NXP can close the port or pick
+another entry. The [start fixture](../tests/native_start_io.c) retains
+NXP's compatibility checks but substitutes the final association call.
+All 48 matching selections reached that boundary. It refused 576 stale
+rows, invalid counts or changed requests with the port still open.
+
+### Binding-8 join trial
+
+**2026-12-14, 24G720, binding-7 running.** After the unexpected power-off
+the lab and separate AC and wired connection were confirmed. One manual
+attach and firmware start completed (723,540 bytes in 2,762 blocks, zero
+retries). Apple Wi-Fi power was initially off. After enabling it once
+and opening the Apple menu, a ten-second observation went from 0 to 21
+cached BSS records (12 on 2.4 GHz and 9 on 5 GHz). Five new batches,
+21 result posts, five completions, no failures. There were eight enabled
+menu rows, not 21 distinct networks. The owner confirmed the list.
+
+Selecting a permitted WPA2-Personal network and submitting credentials
+in Apple's own dialog failed before an MLAN connection command. The
+system reported `APPLE80211_IOC_ASSOCIATE` (20), `0xe00002c7`
+(unsupported). The firmware connection phase stayed zero. There was no
+station IP, bound transfer or `awdl0`. The separate route remained
+available. **This is not evidence of an incorrect password.** No private
+address setting was disabled. A [black panel after display idle](references/DISPLAY-WAKE.md#join-investigation-2026-12-14)
+was also reported; it is not proof of a radio fault.
+
+The [pinned call path](../tools/native_layout.py) shows why scanning is
+insufficient. On this build JoinManager requires four bytes from GET
+427 *before* selecting a candidate, applying an address (368) and
+submitting the selection (442). Binding-7 returned unsupported for 427
+and for an address change. The OS had selected a different locally
+administered address. This does not show that the old join reached 368.
+
+The [trial patch](../trials/native-join.patch) addresses both stages:
+
+* [Preflight](../radio/join/StationApple.inc) returns no active
+  low-latency session, consistent with the [Sequoia reference](https://github.com/laobamac/itlwm/blob/83c423ec5e9791d4f0a5a42cc97e98133642230a/AirportItlwm/WCL/WCL.cpp#L913-L920).
+  Permanent and active addresses remain distinct. Only the factory
+  address or a valid local unicast address can be requested.
+* The [station command](../radio/join/StationAddress.inc) sends a real
+  [MLAN SET](../trials/station-mac.patch), verifies the response, then
+  issues an independent GET. The [reply check](../radio/peer/PeerAddress.h)
+  compares the command envelope, station, sequence, action and address.
+  The serialized call waits at most 400 ms across both commands without
+  sleeping under a firmware lock. Timeout or a bad readback blocks
+  further requests; ownership does not revert on a timeout. Firmware,
+  the macOS address agent and the BSD interface must agree before
+  submission and again before publishing. No fallback to a permanent
+  address on a failed private address request.
+* After authorization, [network details](../radio/join/StationBss.inc)
+  for GET 460 come from the selected BSS, not a fabricated data rate.
+  SET 454 checks the AP before updating link state. SET 502 records the
+  AP advertisement, not packet prioritization. No new authentication
+  schemes or hidden-network probes are enabled.
+* `./orchard wifi` reads versioned station counters and a bounded step
+  name. They contain no credentials, AP identities or station addresses.
+  They are diagnostic observations, not evidence of working traffic.
+
+The [station tests](../tests/native_station.cpp) cover the four-byte
+latency output, changed and unchanged addresses, busy, late and failed
+requests, a stale BSD port and 480-byte extended BSS output. The
+[address fixture](../tests/native_address_io.c) links the patched vendor
+IOCTL, encoder and decoder against a simulated PCIe reply. Matching SET
+and GET passed, and all 42 malformed command or completion cases failed.
+No hardware operation is part of the build.
+
+For this original private checkout only, after the [pinned dependencies](#rebuild)
+are available:
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+bash scripts/build_marvell.sh native-join
+# WIFI is the full path to MarvellW8897Kext.kext from the build report.
+./orchard verify-station --join "$WIFI"
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation -DORCHARD_JOIN radio/attach-native.c -o build/attach-station-v8
+python3 tools/stage_lab.py prepare-join "$WIFI"  # private copy only
+ORCHARD_REHEARSE_JOIN=1 ORCHARD_NATIVE_BINARY="$WIFI/Contents/MacOS/MarvellW8897Kext" python3 -m unittest discover -s tests
+```
+
+Binding-8 UUID `605D4A0F-7CA4-3647-8EAC-F6E7B8B13CB9`, executable SHA-256
+`3c767e8a57ede115b98f42b1b12d5eff718b0ddd4f50b3012631ef28d81459c2`.
+The manual helper accepts only the same gate, never an earlier one.
+Both versions use the same camera guard and 24G720-only configuration.
+The import check requires 930 symbols on binding-8, 929 on binding-7.
+
+Starting with the exact binding-7 Kingston and original rollback tree,
+`python3 tools/stage_lab.py update-join` updates only the optional
+`lab.cfg` profile's radio executable. Do not disconnect or boot during
+replacement. `check-join` is read-only; `rollback-join` restores the
+previous binding-7 radio on the same medium. Neither changes the running
+kernel, startup disk, camera, firmware image or normal profile. Confirm a
+visible panel and saved work before any reboot or hardware test.
+
+On 2026-12-14 two clean builds were byte-identical and all 248 tests
+passed with the layout and private rollback fixtures enabled. The scratch
+test also restored the original radio after a simulated interruption.
+The optional Kingston profile was then updated and read back: 385 files,
+tree `e4dd43197ea54b851b944434aacd1b2accbd0da0b7bf2793eba4911bbb100160`.
+Only the Marvell executable differed from binding-7. The 1,042 recovery
+files and helpers passed verification before and after. The loaded driver
+was still binding-7. This is staging evidence, not a hardware result.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional
@@ -469,7 +572,7 @@ with the previous radio. Do not activate the retired `devices.cfg` radio.
 
 | Component | What is present | What is not established |
 | --- | --- | --- |
-| Marvell | Binding-7 manual gate, full-width command status, scan-event flag and batch retention | Network list, association and traffic on this build |
+| Marvell | [Binding-7 Apple scan cache and menu](#binding-7-boot-2026-12-13), [binding-8 join trial](#binding-8-join-trial) | Live association and traffic on binding-8 |
 | Apple sharing | Read-only `./orchard airdrop` check | No AWDL peer path or verified AirDrop or Universal Clipboard exchange |
 | Cameras | Dual RGB driver and optional white indicator + [CAM3 standby interlock](CAMERA.md#passive-ir-readback) | No IR stream, illumination or face authentication |
 | GTX 1060 | [Passive PCI visibility](NVIDIA-RESEARCH.md#passive-trial-boot-pci-confirmed-compute-unavailable); Intel drives the display | No PCI probe driver, GPU DMA, CUDA runtime or training |
@@ -485,15 +588,16 @@ additional failures. Do not attempt an unattended or remote-only restart.
 1. Boot from the Kingston (Volume Down + Power). At Ubuntu GRUB press
    `c`, enter `configfile /lab.cfg`, then choose macOS without setting
    a default. The five seconds apply to OpenCore, not the GRUB menu.
-2. After login run `./orchard check-lab-boot --require-scan`, `python3 tools/trial_devices.py status`,
+2. After login run `./orchard check-lab-boot --require-join`, `python3 tools/trial_devices.py status`,
    `./orchard gpu`, `./orchard wifi` and `./orchard airdrop`. No hardware
    requests are necessary for these checks. Unavailable (77) on GPU memory,
    Wi-Fi service and AirDrop is expected on an idle lab. The lab check itself
-   must pass. With `--require-scan` it checks the loaded binding-7
-   driver and matching camera guard, never the USB contents. A verified
+   must pass. With `--require-join` it checks for the loaded binding-8
+   driver and matching camera guard, never the USB contents. The earlier
+   `--require-scan` accepts either binding-7 or binding-8. A verified
    replacement on disk does not change the currently loaded driver.
    Without that option the general check also recognizes a good binding-6
-   boot. Use `python3 tools/stage_lab.py check-scan` separately for the
+   boot. Use `python3 tools/stage_lab.py check-join` separately for the
    replacement media. If a check contradicts the expected state, stop.
 3. Before considering any hardware request verify a visible display, en1
    connectivity, cameras idle, station gate waiting, no controller and no
@@ -546,6 +650,37 @@ The running station was still binding-6; no hot replacement was attempted.
 On 2026-12-13 the 385-file profile and shortcut passed Kingston readback.
 The other profiles, existing shortcuts, recovery files and Ubuntu default
 were preserved. No radio, camera or GPU operation ran during staging.
+
+#### Binding-7 boot, 2026-12-13
+
+After the restart into `lab.cfg`, the running build passed
+`./orchard check-lab-boot --require-scan` on 24G720. The second registry
+view showed a waiting gate, no controller or port, both color streams
+idle and the white-indicator guard idle. AC and the independent en1
+route were available. No sensor request was needed. The accessible
+Kingston matched the 385-file lab fingerprint and the expected shortcut.
+The installed Ubuntu mount was shadowed, so this is **not** another
+verification of both recovery volumes. No disk needed to be remounted.
+
+**Live scan:** With the owner present, work saved and the screen
+visible, one manual attach left a controller with no firmware or port.
+One start transferred 723,540 bytes in 2,762 blocks, no retries. The
+firmware and hardware-spec status were successful. The port appeared
+as IEEE80211 in the live configuration, still Ethernet in the saved
+service. The radio started off. After switching it on once, CoreWLAN
+confirmed power and an active service. No network service edits.
+
+The initial cache was empty. After opening the Apple Wi-Fi menu, the
+station's first 13 completed batches showed 40 result posts and no
+failed batches. A ten-second passive observation started with 21 cached
+BSS records, counted five cache notifications on the same interface,
+and ended with 21 records (11 on 2.4 GHz, 10 on 5 GHz). During that
+interval the driver reported five batches, 18 result posts and five
+completion posts. The menu showed seven network rows, **not** 21
+distinct networks. The command-line client saw zero names and returned
+77 despite the populated cache. No privacy setting was changed.
+Bluetooth powered up. The independent en1 route remained in use, and
+there was no system `awdl0`. A scan is not a join or a transfer.
 
 #### First lab boot, 2026-12-13
 
@@ -1026,6 +1161,29 @@ case sent a data frame. Checks covered 3,072 single-bit input table
 changes, 34 capability words, 24 lock and three allocation failures, and
 450 rejected command responses or ownership changes. No power-up, BLE,
 Apple Wi-Fi registration, AWDL frames, AirDrop or clipboard exchange.
+
+#### Independent address readback
+
+The [readback owner](../radio/peer/PeerIdentity.h) requests a station,
+peer and second station MAC read after the simulated link is up. It
+uses three separate, nonmoving request buffers. The command callback
+only records completion: the next request waits for the worker to drain
+the PCIe response. A normal GET cannot replace a previously valid
+cached address. The separate internal initialization GET can still
+discover the Wi-Fi Direct address. This matters because the [NXP
+handler](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cmdevt.c#L10688-L10714)
+normally writes the address back into the interface.
+
+The [host test](../tests/peer_identity.inc) exercised 174 GETs through
+the MLAN command and PCIe paths with a simulated card, in direct and
+main-loop dispatch. Six matching triples passed. All 78 altered,
+late, cancelled or invalidated attempts failed without changing either
+cached address. The 100 ms budget is a test limit, not a measurement.
+The owner must discard the observation on sleep or teardown and keep
+the storage until the queued request returns. A successful readback is
+not authorization to transmit and does not show that the firmware
+receives or acknowledges unicast on both addresses. No MAC address
+was changed and no peer was published on the Surface.
 
 ### Peer transmit ownership
 

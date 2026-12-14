@@ -180,7 +180,7 @@ def stage(source, reference, tmp):
     for name, digest in PEER.items():
         copy_checked(reference / HEADERS / name, tmp / name, digest)
     shutil.copyfile(tmp/MLAN/"mlan_sta_rx.c", tmp/MLAN/"mlan_legacy_rx.c")
-    for patch in ("peer-rx.patch", "peer-tx.patch", "peer-lifetime.patch", "peer-dwell.patch",
+    for patch in ("station-mac.patch", "peer-rx.patch", "peer-tx.patch", "peer-lifetime.patch", "peer-dwell.patch",
                   "peer-ipv6.patch", "peer-clock.patch", "peer-association.patch",
                   "peer-profile.patch", "peer-startup.patch"):
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],

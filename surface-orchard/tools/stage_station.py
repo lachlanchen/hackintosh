@@ -12,7 +12,7 @@ from uuid import UUID
 from check_restart import route_present, verify_media
 from check_startup import radio_job
 from native_layout import Image, load_commands
-from orchard_postboot import BINDING_5_UUID, BINDING_UUID, SCAN_BINDING_UUID, report
+from orchard_postboot import BINDING_5_UUID, BINDING_UUID, SCAN_BINDING_UUID, JOIN_BINDING_UUID, report
 from stage_daily import VIDEO_TREE, fingerprint
 from stage_devices import BASE_PINS, WIFI_BIN, WIFI_INFO, settings, validate
 from stage_front_id import DUAL, Trial
@@ -30,6 +30,7 @@ STATION_FILES = {
 SOURCES = {path: path.split(".kext/")[1] for path in STATION_FILES}
 RADIO_6 = "b22cd3328ae2c1007da9a3afa0e2d3b4663a31ea4ce97e4e6128b8cfc82f7855"
 RADIO_7 = "12390ec3f864cc41667637292e99a2d15a45575b584d5e13abe750c335391134"
+RADIO_8 = "3c767e8a57ede115b98f42b1b12d5eff718b0ddd4f50b3012631ef28d81459c2"
 
 
 def expected(video, config):
@@ -43,10 +44,11 @@ def expected(video, config):
 
 
 def verify_build(bundle, *, revision=7):
-    if revision not in (5,6,7):
+    binaries = {5:STATION_FILES[WIFI_BIN], 6:RADIO_6, 7:RADIO_7, 8:RADIO_8}
+    if revision not in binaries:
         raise ValueError("Unknown wireless revision")
-    pins = STATION_FILES if revision==5 else STATION_FILES | {WIFI_BIN: RADIO_6 if revision==6 else RADIO_7}
-    identity = {5:BINDING_5_UUID, 6:BINDING_UUID, 7:SCAN_BINDING_UUID}[revision]
+    pins = STATION_FILES | {WIFI_BIN: binaries[revision]}
+    identity = {5:BINDING_5_UUID, 6:BINDING_UUID, 7:SCAN_BINDING_UUID, 8:JOIN_BINDING_UUID}[revision]
     if (bundle.resolve(strict=True) != bundle or
             inventory(bundle) != {path: pins[key] for key, path in SOURCES.items()}):
         raise ValueError("Expected the exact 24G720 station build and property list")
@@ -57,9 +59,10 @@ def verify_build(bundle, *, revision=7):
     if (ids != [identity] or b"/Users/" in image.data or
             any(image.data.count(s.encode()+b"\0") != 1 for s in tags)):
         raise ValueError("Unexpected native UUID, debug paths or activation revision")
-    if verify(bundle, archived=revision==5) != 929:
+    imports = 930 if revision==8 else 929
+    if verify(bundle, archived=revision==5) != imports:
         raise ValueError("Native imports changed")
-    print(f"Binding-{revision} binary, plist, manual gate and 929 imports verified. No radio access.")
+    print(f"Binding-{revision} binary, plist, manual gate and {imports} imports verified. No radio access.")
 
 
 def stage(bundle, kingston, installed, *, publish=False, check=False):

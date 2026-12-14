@@ -38,8 +38,24 @@ struct Radio {
     unsigned powerPolls=0, powerDelay=0;
     bool unavailable=false, leaveBusy=false;
     bool valid=true,preserved=false;
+#ifdef ORCHARD_JOIN
+    int addressReply=0;
+    unsigned writes=0,polls=0;
+#endif
 };
 namespace MarvellW8897MlanHost {
+#ifdef ORCHARD_JOIN
+unsigned requestAddress(Radio *r,const uint8_t *requested) {
+    assert(address(requested));
+    if (r->unavailable) return 1;
+    ++r->writes;
+    return 0;
+}
+int addressResult(Radio *r) {
+    ++r->polls;
+    return r->addressReply;
+}
+#endif
 unsigned requestScan(Radio *r,const uint8_t *,unsigned,const Sweep *s) {
     assert((s->types[36] || s->types[6]) && !s->types[2]);
     if (r->unavailable) return 1;
@@ -54,7 +70,12 @@ bool copyBeacon(Radio *r,unsigned i,Beacon &b,unsigned &count) {
     return r->valid;
 }
 unsigned requestConnect(Radio *r,const uint8_t *ssid,unsigned n,const uint8_t *,unsigned key,
+#ifdef ORCHARD_CONFIRM
+                        const uint8_t *bssid,unsigned channel) {
+    assert(channel==r->ap.meta.channel);
+#else
                         const uint8_t *bssid) {
+#endif
     assert(n==4 && !memcmp(ssid,"test",4) && !memcmp(r->ap.meta.bssid,bssid,6));
     assert(key==0 || key==32);
     ++r->starts;
@@ -89,12 +110,51 @@ struct MarvellW8897Controller {
     void setProperty(const char *,int) { failed=true; }
     uint32_t counts[9]{};
     void setProperty(const char *key,const void *p,size_t bytes) {
+#ifdef ORCHARD_JOIN
+        if (!strcmp(key,"OrchardJoinTotals")) { assert(!locked && bytes==44 && p); return; }
+#endif
         assert(!locked && !strcmp(key,"OrchardScanTotals") && bytes==sizeof(counts));
         memcpy(counts,p,bytes);
     }
 };
+#ifdef ORCHARD_JOIN
+struct ether_addr { uint8_t bytes[6]; };
+struct apple80211_low_latency_info { uint32_t word; };
+struct apple80211_rate_set_data { uint8_t bytes[188]; };
+struct apple80211_mcs_index_set_data { uint8_t bytes[16]; };
+struct apple80211_extended_bss_info { uint8_t bytes[480]; };
+struct apple80211_wcl_update_link_state { uint8_t bytes[16]; };
+struct apple80211_fastlane { uint8_t bytes[2]; };
+enum { kIO80211NetworkLinkDown=1,kIO80211NetworkLinkUp };
+static int ifnet_lladdr_copy_bytes(ether_addr *p,void *out,size_t n) {
+    assert(n==sizeof(*p));
+    memcpy(out,p,n);
+    return 0;
+}
+#endif
 struct OrchardInfra : OSObject {
 #include "NativeState.inc"
+#ifdef ORCHARD_JOIN
+    ether_addr agent{}, port{};
+    bool attachedPort=true, rejectChange=false;
+    ether_addr *getBSDInterface() { return attachedPort ? &port : nullptr; }
+    IOReturn getHardwareAddress(ether_addr *out) { *out=agent; return kIOReturnSuccess; }
+    void setLinkLayerAddress(ether_addr *p) { assert(announcing); if (!rejectChange) port=*p; }
+    IOReturn setMacAddress(ether_addr &);
+    IOReturn getWCL_LOW_LATENCY_INFO(apple80211_low_latency_info *);
+    IOReturn getWCL_EXTENDED_BSS_INFO(apple80211_extended_bss_info *);
+    IOReturn setWCL_LINK_STATE_UPDATE(apple80211_wcl_update_link_state *);
+    IOReturn setWCL_UPDATE_FAST_LANE(apple80211_fastlane *);
+    unsigned linkStatus=0;
+    ether_addr peer{};
+    void setCurrentApAddress(ether_addr *p) { peer=p ? *p : ether_addr{}; }
+    IOReturn setLinkStateInternal(unsigned value,unsigned,bool delay,unsigned ms) {
+        assert(delay==(ms!=0) && !card->locked);
+        linkStatus=value;
+        return kIOReturnSuccess;
+    }
+    void IOSleep(unsigned ms) { assert(!card->locked && ms==1); nowMS+=ms; }
+#endif
     std::vector<unsigned> events;
     unsigned rejected=0;
     int finalScan=-1,finalJoin=-1;
@@ -114,6 +174,10 @@ bool OrchardInfra::notify(unsigned code,void *p,unsigned n) {
     }
     return code!=rejected;
 }
+#ifdef ORCHARD_JOIN
+IOReturn OrchardInfra::call(Request r,void *p) { return handle(r,p); }
+#include "StationApple.inc"
+#endif
 #include "NativeFlow.inc"
 
 using Cmd=OrchardInfra::Request;
@@ -165,7 +229,138 @@ struct Fixture {
     }
 };
 
+#ifdef ORCHARD_JOIN
+static void linkUpdates() {
+    Fixture f;
+    auto &s=f.sta;
+    s.target=f.radio.ap;
+    struct { unsigned before; apple80211_extended_bss_info value; unsigned after; } out{123,{},456};
+    assert(s.getWCL_EXTENDED_BSS_INFO(&out.value)==kIOReturnNotReady);
+    s.publishing=true;
+    assert(s.getWCL_EXTENDED_BSS_INFO(nullptr)==kIOReturnBadArgument);
+    auto &b=s.target;
+    auto append=[&](const uint8_t *ie,size_t n) {
+        assert(n<=sizeof(b.elements)-b.meta.ieLength);
+        memcpy(b.elements+b.meta.ieLength,ie,n);
+        b.meta.ieLength+=n;
+    };
+    uint8_t rates[]={1,4,0x8c,18,24,0xff,50,3,0x98,108,0};
+    uint8_t ht[]={45,26,0,0,0,0xff,0xf0,0,0,0,0,0,0,0,0xff,0,0,0,0,0,0,0,0,0,0,0,0,0};
+    uint8_t vht[]={191,12,0,0,0,0,0,0,0,0,0xf0,0xff,0,0};
+    append(rates,sizeof(rates)); append(ht,sizeof(ht)); append(vht,sizeof(vht));
+    assert(!s.getWCL_EXTENDED_BSS_INFO(&out.value));
+    const auto p=out.value.bytes;
+    assert(out.before==123 && out.after==456 && p[4]==4 && p[12]==12 && p[16]==1);
+    assert(p[24]==18 && p[36]==24 && p[40]==1 && p[48]==108);
+    assert(p[188]==1 && p[192]==0xff && p[193]==0xf0 && p[201]==0x1f && !p[202]);
+    assert(p[204]==1 && p[208]==0xf0 && p[209]==0xff && p[212]==1 && p[216]==0xff);
+    assert(!p[220] && !p[221] && !p[479]);
+    uint8_t security[]={48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,0,0};
+    append(security,sizeof(security));
+    b.meta.capability|=16;
+    assert(!s.getWCL_EXTENDED_BSS_INFO(&out.value) && !memcmp(p+221,security,sizeof(security)));
+    const unsigned size=b.meta.ieLength;
+    for (unsigned i=1;i<=sizeof(security);++i) {
+        b.meta.ieLength=size-i;
+        assert(s.getWCL_EXTENDED_BSS_INFO(&out.value)==kIOReturnError);
+    }
+    b.meta.ieLength=size;
+    append(security,sizeof(security));
+    assert(s.getWCL_EXTENDED_BSS_INFO(&out.value)==kIOReturnError);
+    assert(out.before==123 && out.after==456);
+    apple80211_fastlane qos{};
+    assert(!s.setWCL_UPDATE_FAST_LANE(&qos) && !s.fastLaneAdvertised);
+    qos.bytes[0]=1;
+    assert(s.setWCL_UPDATE_FAST_LANE(&qos)==kIOReturnBadArgument);
+    qos.bytes[1]=1;
+    assert(!s.setWCL_UPDATE_FAST_LANE(&qos) && s.fastLaneAdvertised);
+    apple80211_wcl_update_link_state msg{};
+    msg.bytes[6]=msg.bytes[7]=msg.bytes[8]=1;
+    assert(s.setWCL_LINK_STATE_UPDATE(&msg)==kIOReturnNotReady && !s.linkStatus);
+    memcpy(msg.bytes,b.meta.bssid,6);
+    assert(!s.setWCL_LINK_STATE_UPDATE(&msg) && s.linkStatus==kIO80211NetworkLinkUp);
+    assert(!memcmp(&s.peer,b.meta.bssid,6));
+    msg.bytes[6]=0; msg.bytes[12]=45;
+    assert(!s.setWCL_LINK_STATE_UPDATE(&msg) && s.linkStatus==kIO80211NetworkLinkDown);
+    assert(!address(s.peer.bytes));
+    msg.bytes[6]=2;
+    assert(s.setWCL_LINK_STATE_UPDATE(&msg)==kIOReturnBadArgument);
+    s.publishing=false;
+    msg.bytes[6]=1;
+    assert(s.setWCL_LINK_STATE_UPDATE(&msg)==kIOReturnNotReady);
+    puts("WCL link: 480-byte BSS, bounded rates and RSN, AP policy, address and state transitions passed.");
+}
+
+static void preflight() {
+    ether_addr factory{{0x00,1,2,3,4,5}}, local{{0x02,6,7,8,9,10}};
+    for (unsigned issue=0;issue<15;++issue) {
+        Fixture f;
+        auto &s=f.sta;
+        memcpy(s.mac,&factory,6);
+        memcpy(s.activeMac,s.mac,6);
+        s.port=s.agent=factory;
+        struct { unsigned before; apple80211_low_latency_info value; unsigned after; } data{17,{9},34};
+        assert(s.getWCL_LOW_LATENCY_INFO(nullptr)==kIOReturnBadArgument);
+        assert(!s.getWCL_LOW_LATENCY_INFO(&data.value) && !data.value.word);
+        assert(data.before==17 && data.after==34 && s.joins.latency==1);
+        assert(!s.setMacAddress(factory) && !f.radio.writes);
+        if (issue<=2) {
+            ether_addr invalid{};
+            if (issue==1) invalid.bytes[0]=3;
+            if (issue==2) invalid.bytes[0]=4;
+            assert(s.setMacAddress(invalid)==kIOReturnBadArgument && !f.radio.writes);
+            continue;
+        }
+        if (issue==3) s.up=true;
+        if (issue==4) s.phase=Phase::scanning;
+        if (issue==5) s.announcing=true;
+        if (issue==6) f.radio.unavailable=true;
+        if (issue<=6) {
+            assert(s.setMacAddress(local)==kIOReturnBusy && !f.radio.writes);
+            continue;
+        }
+        if (issue==7 || issue==8) {
+            f.radio.addressReply=issue==7 ? -1 : -2;
+            assert(s.setMacAddress(local)==(issue==7 ? kIOReturnTimeout : kIOReturnError));
+            assert(s.phase==Phase::failed && s.joins.faults==1 && f.radio.polls<=400);
+            assert(!memcmp(s.activeMac,&factory,6) && !s.window.valid);
+            f.radio.addressReply=0;
+            assert(s.setMacAddress(local)==kIOReturnNotReady && f.radio.writes==1);
+            assert(s.handle(Cmd::join,f.join)==kIOReturnNotReady && !f.radio.starts);
+            continue;
+        }
+        assert(!s.setMacAddress(local) && !s.setMacAddress(local) && f.radio.writes==1);
+        assert(s.joins.verified==1 && !memcmp(&factory,s.mac,6) && !memcmp(&local,s.activeMac,6));
+        if (issue!=9) s.agent=local;
+        if (issue==10) s.attachedPort=false;
+        if (issue==11) s.rejectChange=true;
+        if (issue<=11) {
+            assert(s.handle(Cmd::join,f.join)==kIOReturnNotReady && !f.radio.starts);
+            assert(s.joins.step==uint32_t(OrchardInfra::Step::identity));
+            continue;
+        }
+        if (issue==12) {
+            assert(!s.setMacAddress(factory) && f.radio.writes==2);
+            s.agent=factory;
+        }
+        if (issue==13) s.port=local;
+        assert(!s.handle(Cmd::join,f.join) && s.joins.submitted==1 && f.radio.starts==1);
+        assert(!memcmp(s.activeMac,&s.port,6));
+        if (issue==14) {
+            s.agent=factory;
+            s.completeJoin(kIOReturnSuccess);
+            assert(!s.joins.connected && !f.radio.visible && s.phase==Phase::canceling);
+        }
+    }
+    puts("WCL preflight: latency envelope, 15 identity, timeout, readback and link guards passed.");
+}
+#endif
+
 int main() {
+#ifdef ORCHARD_JOIN
+    preflight();
+    linkUpdates();
+#endif
     {
         Fixture f;
         f.sta.window={};

@@ -124,6 +124,24 @@ def scan_totals(node):
     return tuple(values)
 
 
+JOIN_STEPS = ("none", "latency", "address", "readback", "identity", "decode", "stale", "lookup",
+              "duplicate", "channel", "filter", "policy", "missing", "submit", "pending", "associated",
+              "rejected", "extended", "linkUpdate", "qos")
+
+
+def join_totals(node):
+    """The binding-8 counter record contains no addresses, network names or keys."""
+    raw = node.get("OrchardJoinTotals")
+    if not isinstance(raw, bytes) or len(raw) != 44:
+        return None
+    version, latency, addresses, writes, verified, faults, candidates, submitted, connected, step, rc = (
+        struct.unpack("<11I", raw))
+    if (version != 1 or not 0 < step < len(JOIN_STEPS) or faults > 1 or
+            not verified+faults <= writes <= addresses or not connected <= submitted <= candidates):
+        return None
+    return (latency, addresses, writes, verified, faults, candidates, submitted, connected, JOIN_STEPS[step], rc)
+
+
 def scan_interval(before, after):
     last = scan_totals(after)
     first = scan_totals(before) if "OrchardScanTotals" in before else (0,)*8
@@ -219,12 +237,24 @@ def station_status(data, nodes):
             print("Orchard Ethernet-style driver. Apple Wi-Fi is not provided by this build.")
         return False
     print("Native gate:", data.get("native_gate"))
-    if data.get("native_revision") in ("binding-6","binding-7"):
+    if data.get("native_revision") in ("binding-6","binding-7","binding-8"):
         print("Running revision:", data["native_revision"])
     if data.get("native_gate") != "matching" or len(nodes) != 1 or not isinstance(nodes[0], dict):
         print("Native controller not confirmed. No request made.")
         return False
     node = nodes[0]
+    if data.get("native_revision")=="binding-8" and "OrchardJoinTotals" in node:
+        counts = join_totals(node)
+        if counts is None:
+            print("Unexpected join record. No further checks.")
+            return False
+        labels = ("latency reads", "address requests", "writes", "readbacks", "faults",
+                  "selections", "submitted", "driver connections")
+        print("Join totals:", ", ".join(f"{k}={n}" for k,n in zip(labels,counts[:8])))
+        print(f"Last station step: {counts[8]} (0x{counts[9]:08x}). Traffic not established by these counters.")
+        if counts[4]:
+            print("Address update unconfirmed. The station is stopped. Do not retry.")
+            return False
     if node.get("OrchardNativeController") is not True:
         print("Controller startup incomplete.")
     elif "OrchardStationStopped" in node or "OrchardNoticeError" in node:

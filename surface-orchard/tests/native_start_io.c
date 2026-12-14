@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Exercise the vendor station entry down to, but not including, its transport.
+#include <assert.h>
+#include "mlan.h"
+#include "mlan_join.h"
+#include "mlan_util.h"
+#include "mlan_fw.h"
+#include "mlan_main.h"
+
+static mlan_ioctl_req *expected;
+static BSSDescriptor_t *selected;
+static unsigned accepted;
+
+static mlan_status capture_start(mlan_private *priv,t_void *request,BSSDescriptor_t *row) {
+    assert(priv && priv->adapter->priv[0]==priv && request==expected && selected==row);
+    ++accepted;
+    return MLAN_STATUS_SUCCESS;
+}
+
+#define wlan_associate capture_start
+#include "mlan_sta_ioctl.c"
+#undef wlan_associate
+
+void startCandidate(void *adapter,mlan_ioctl_req *req) {
+    mlan_adapter *a=adapter;
+    mlan_private *p=a->priv[0];
+    assert(req && req->action==MLAN_ACT_SET && req->req_id==MLAN_IOCTL_BSS && !req->bss_index);
+    mlan_ds_bss *bss=(mlan_ds_bss *)req->pbuf;
+    assert(bss->sub_command==MLAN_OID_BSS_START);
+    mlan_ssid_bssid *wanted=&bss->param.ssid_bssid;
+    assert(wanted->idx && wanted->idx<=a->num_in_scan_table);
+    selected=&a->pscan_table[wanted->idx-1];
+    expected=req;
+    p->port_ctrl_mode=MTRUE;
+    p->port_open=MTRUE;
+    accepted=0;
+#define REFUSE(field,value) do { \
+    __typeof__(field) original=(field); (field)=(value); \
+    assert(wlan_bss_ioctl_start(a,req)==MLAN_STATUS_FAILURE); \
+    assert(!accepted && p->port_open && req->status_code==MLAN_ERROR_INVALID_PARAMETER); \
+    req->status_code=0; (field)=original; \
+} while (0)
+    REFUSE(selected->mac_address[5],selected->mac_address[5]^1);
+    REFUSE(selected->ssid.ssid[0],selected->ssid.ssid[0]^1);
+    REFUSE(selected->ssid.ssid_len,0);
+    REFUSE(selected->channel,149);
+    REFUSE(selected->bss_band,0);
+    REFUSE(selected->bss_mode,MLAN_BSS_MODE_IBSS);
+    REFUSE(p->bss_mode,MLAN_BSS_MODE_IBSS);
+    REFUSE(a->num_in_scan_table,wanted->idx-1);
+    REFUSE(a->num_in_scan_table,MRVDRV_MAX_BSSID_LIST+1);
+    REFUSE(a->pscan_table,MNULL);
+    REFUSE(wanted->idx,0);
+    REFUSE(wanted->ssid.ssid_len,33);
+#undef REFUSE
+    assert(wlan_bss_ioctl_start(a,req)==MLAN_STATUS_PENDING && accepted==1 && !p->port_open);
+    p->port_ctrl_mode=MFALSE;
+    expected=MNULL;
+    selected=MNULL;
+}

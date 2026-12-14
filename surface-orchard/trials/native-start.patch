@@ -1,0 +1,26 @@
+--- a/nxp-mwifiex/mlan/mlan_sta_ioctl.c
++++ b/nxp-mwifiex/mlan/mlan_sta_ioctl.c
+@@ -1032,1 +1032,22 @@
+-	ENTER();
++	ENTER();
++
++	/* This station always selects one identified infrastructure BSS.
++	 * Validate the live row before closing the port or searching for
++	 * an alternative with the same name. FIND_BSS indices start at 1. */
++	const mlan_ssid_bssid *wanted = &bss->param.ssid_bssid;
++	const BSSDescriptor_t *row = MNULL;
++	if (pmpriv->bss_mode == MLAN_BSS_MODE_INFRA && pmadapter->pscan_table &&
++	    pmadapter->num_in_scan_table <= MRVDRV_MAX_BSSID_LIST &&
++	    wanted->idx && wanted->idx <= pmadapter->num_in_scan_table)
++		row = &pmadapter->pscan_table[wanted->idx - 1];
++	if (!row || !wanted->ssid.ssid_len ||
++	    wanted->ssid.ssid_len > sizeof(wanted->ssid.ssid) ||
++	    row->ssid.ssid_len != wanted->ssid.ssid_len ||
++	    row->channel != wanted->channel || row->bss_band != wanted->bss_band ||
++	    row->bss_mode != MLAN_BSS_MODE_INFRA ||
++	    memcmp(pmadapter, row->mac_address, wanted->bssid, MLAN_MAC_ADDR_LENGTH) ||
++	    memcmp(pmadapter, row->ssid.ssid, wanted->ssid.ssid, wanted->ssid.ssid_len)) {
++		pioctl_req->status_code = MLAN_ERROR_INVALID_PARAMETER;
++		LEAVE();
++		return MLAN_STATUS_FAILURE;
++	}

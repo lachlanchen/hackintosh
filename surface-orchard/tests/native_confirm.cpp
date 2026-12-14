@@ -6,6 +6,9 @@
 #undef main
 
 extern "C" void findCandidate(mlan_ioctl_req *,int);
+#ifdef ORCHARD_START
+extern "C" void startCandidate(void *,mlan_ioctl_req *);
+#endif
 
 enum class Change {
     none, moved, wrongChannel, zeroChannel, wrongBand, otherBand, wrongRow, noRow,
@@ -73,6 +76,9 @@ static bool confirm(unsigned row,unsigned selected,bool secure,bool immediate,bo
             if (fault==Change::none) {
                 checkHost(p.idx==row && p.channel==selected && !memcmp(p.bssid,bssid,6));
                 checkHost(p.ssid.ssid_len==sizeof(ssid) && !memcmp(p.ssid.ssid,ssid,sizeof(ssid)));
+#ifdef ORCHARD_START
+                startCandidate(host.adapter,submitted);
+#endif
             }
             finish(host.connectRequest,MLAN_STATUS_FAILURE);
             return true;
@@ -136,6 +142,9 @@ int main() {
 #ifdef ORCHARD_CONFIRM
     checkHost(!mismatches);
     puts("Confirm: 48 matching lookups reached BSS_START. All 624 changes rejected.");
+#ifdef ORCHARD_START
+    puts("Start: 48 matching table rows reached the simulated association boundary. 576 stale rows rejected.");
+#endif
 #else
     checkHost(mismatches==528);
     puts("Binding-7: 48 matching and 528 changed selections reached simulated BSS_START.");

@@ -7,7 +7,17 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
-**2026-12-13, lab:** The owner reported a black panel before a restart
+**2026-12-14, binding-7 lab:** [Apple's join path](NATIVE-WIFI.md#binding-8-join-trial)
+returned unsupported before MLAN started a connection. No Marvell IP or
+AirDrop transfer. A separate [black panel after display idle](references/DISPLAY-WAKE.md#join-investigation-2026-12-14)
+was reported. Do not restart the radio or cycle the panel repeatedly.
+
+**2026-12-13, binding-7 lab:** [The Apple menu showed network rows](NATIVE-WIFI.md#binding-7-boot-2026-12-13)
+after a manual attach, start and power-on. CoreWLAN cached 21 access
+points across both bands. A normal boot still uses the earlier driver.
+Do not treat this scan result as association, IP traffic or AirDrop.
+
+**2026-12-13, binding-6 lab:** The owner reported a black panel before a restart
 and confirmed a visible desktop afterwards. Do not infer the cause from
 the boot profile. The [display notes](references/DISPLAY-WAKE.md) distinguish
 physical evidence from software readback. Following one manual attach

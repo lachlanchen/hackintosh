@@ -12,13 +12,13 @@ import tempfile
 
 from check_restart import check_picker, route_present
 from front_frame_on_mount import volumes
-from orchard_postboot import LAB_MARKER, LAB_PASSIVE, report
+from orchard_postboot import GUARDED_REVISIONS, LAB_MARKER, LAB_PASSIVE, report
 from stage_daily import add_profile, fingerprint
 from stage_devices import APP, DEVICES, DUAL, KEY, REPLACE, ROOT, WIFI_BIN, WIFI_INFO, WLAN, validate
 from stage_experiments import profiles
 from stage_front_id import CIO2, Trial
-from stage_station import RADIO_6, RADIO_7, SOURCES, STATION, stage as verify_station, verify_build
-from trial_devices import ATTACH, GUARD, IMAGE, IR, PINS, SCAN_ATTACH, TOOL, station_snapshot
+from stage_station import RADIO_6, RADIO_7, RADIO_8, SOURCES, STATION, stage as verify_station, verify_build
+from trial_devices import ATTACH, GUARD, IMAGE, IR, JOIN_ATTACH, PINS, SCAN_ATTACH, TOOL, station_snapshot
 from update_camera_app import exchange
 from update_front_scene import replace, signature
 from usb_gpu_visibility import inventory
@@ -27,8 +27,11 @@ from verify_recovery import digest
 LAB = Trial("lab", DUAL.driver, "Surface RGB video and manual infrared ID", "-1")
 CURRENT = Trial(LAB.slug, LAB.driver, LAB.comment, "-2")
 GUARDED = Trial(LAB.slug, LAB.driver, LAB.comment, "-3")
+JOIN = Trial(LAB.slug, LAB.driver, LAB.comment, "-4")
 GUARD_BINARY = "a229c94a9ccee299f4f282bbbf785fd2c50e9cd19d9671585b8fcd66fe93d21f"
 PAIR_MODES = ("prepare-scan", "check-scan", "update-scan", "rollback-scan")
+JOIN_MODES = ("prepare-join", "check-join", "update-join", "rollback-join")
+MODES = ("prepare", "publish", "update", "check", *PAIR_MODES, *JOIN_MODES)
 STATION_TREE = "bae91fe538fb6f3ef75eab89f6a20e3247cf4b02148da3caaa1a2186151302f8"
 PASSIVE_TREE = "f5439c27de8cbb575ec6319a0229fd71205c82c301ed3dbae868aba5f633c6be"
 PASSIVE = ROOT/"private/experiments/gpu-visibility"
@@ -93,8 +96,8 @@ def expected():
     return encoded, files
 
 
-def prepare(encoded, files, source, *, camera=None):
-    target = GUARDED.profile if camera else CURRENT.profile
+def prepare(encoded, files, source, *, camera=None, join=False):
+    target = JOIN.profile if join else GUARDED.profile if camera else CURRENT.profile
     if target.is_symlink() or target.parent.resolve(strict=True) != target.parent:
         raise ValueError("Unexpected private lab location")
     if not target.exists():
@@ -111,12 +114,12 @@ def prepare(encoded, files, source, *, camera=None):
     validate(target, files)
 
 
-def switch_radio(profile, source, files, target_hash, check_media):
+def switch_radio(profile, source, files, target_hash, check_media, *, backup=None):
     """Replace one known binary and verify the complete tree. The old copy stays private."""
     before = files[WIFI_BIN]
     after = files | {WIFI_BIN: target_hash}
     target = profile/WIFI_BIN
-    saved = LAB.profile/WIFI_BIN
+    saved = backup if backup is not None else LAB.profile/WIFI_BIN
     check_media()
     validate(profile, files)
     if (saved.is_symlink() or digest(saved) != before or source.is_symlink() or
@@ -179,7 +182,7 @@ def switch_pair(profile, old, new, before, after, check_media):
         raise
 
 
-def update_pair(usb, installed, files, candidate, rollback):
+def update_pair(usb, installed, files, candidate, rollback, *, join=False):
     from normal_front import mounted
     from usb_gpu_visibility import verify_inputs
     part, protected, _, _ = verify_inputs(usb, installed)
@@ -194,6 +197,18 @@ def update_pair(usb, installed, files, candidate, rollback):
                 {p:digest(p) for p in usb.glob("*.cfg")}!=shortcuts):
             raise ValueError("Recovery medium or shortcuts changed")
 
+    if join:
+        old,new = GUARDED.profile,JOIN.profile
+        if rollback:
+            old,new,files,candidate = new,old,candidate,files
+        if (files[WIFI_BIN], candidate[WIFI_BIN]) != ((RADIO_8,RADIO_7) if rollback else (RADIO_7,RADIO_8)):
+            raise ValueError("Unexpected lab join transition")
+        if candidate != files | {WIFI_BIN:candidate[WIFI_BIN]} or files[KEY]!=GUARD_BINARY:
+            raise ValueError("Only the radio may change in the guarded lab")
+        validate(old,files)
+        validate(new,candidate)
+        switch_radio(profile,new/WIFI_BIN,files,candidate[WIFI_BIN],media_check,backup=old/WIFI_BIN)
+        return
     old,new = CURRENT.profile,GUARDED.profile
     if rollback:
         old,new,files,candidate = new,old,candidate,files
@@ -212,17 +227,19 @@ def update_pair(usb, installed, files, candidate, rollback):
 
 
 def review(mode, bundle=None):
-    if os.getuid() == 0 or mode not in ("prepare", "publish", "update", "check", *PAIR_MODES):
+    if os.getuid() == 0 or mode not in MODES:
         raise ValueError("Use the desktop user and select one operation")
-    if (mode in ("prepare","prepare-scan")) != (bundle is not None):
+    if (mode in ("prepare","prepare-scan","prepare-join")) != (bundle is not None):
         raise ValueError("Provide a verified bundle for private preparation only")
     media = volumes()
     if not media:
         raise ValueError("Need the distinct mounted Kingston and installed Ubuntu volumes")
     usb, installed = media
     verify_station((STATION.profile/WIFI_INFO).parents[1], usb, installed, check=True)
-    pair = mode in PAIR_MODES or (mode=="check" and digest(usb/"SB2"/LAB.slug/WIFI_BIN)==RADIO_7)
-    helpers = (SCAN_ATTACH,GUARD) if pair else (ATTACH,IR)
+    observed = digest(usb/"SB2"/LAB.slug/WIFI_BIN) if mode=="check" else None
+    join = mode in JOIN_MODES or observed==RADIO_8
+    pair = join or mode in PAIR_MODES or observed==RADIO_7
+    helpers = (JOIN_ATTACH,SCAN_ATTACH,GUARD) if join else (SCAN_ATTACH,GUARD) if pair else (ATTACH,IR)
     for path in (*helpers, IMAGE, TOOL):
         mode_bits = os.R_OK if path == IMAGE else os.R_OK | os.X_OK
         if (path.resolve(strict=True) != path or not path.is_file() or
@@ -250,6 +267,15 @@ def review(mode, bundle=None):
             return 0
         validate(GUARDED.profile,candidate)
         verify_build((GUARDED.profile/WIFI_INFO).parents[1])
+    if join:
+        joined = candidate | {WIFI_BIN:RADIO_8}
+        if mode=="prepare-join":
+            verify_build(bundle,revision=8)
+            prepare(encoded,joined,bundle/SOURCES[WIFI_BIN],camera=GUARDED.profile/KEY,join=True)
+            print("385 private files verified: only the lab radio differs. No USB changes.")
+            return 0
+        validate(JOIN.profile,joined)
+        verify_build((JOIN.profile/WIFI_INFO).parents[1],revision=8)
     data = report()
     if (data["macos_build"] != "24G720" or data["ac_power"] is not True or
             data["intel_accelerator_attached"] is not True or not route_present() or volumes() != media):
@@ -261,12 +287,17 @@ def review(mode, bundle=None):
         add_profile(usb, installed, CURRENT, files, validate)
     if mode in ("update-scan","rollback-scan"):
         update_pair(usb,installed,files,candidate,mode=="rollback-scan")
-    if mode in ("publish", "update","update-scan","rollback-scan"):
+    if mode in ("update-join","rollback-join"):
+        update_pair(usb,installed,candidate,joined,mode=="rollback-join",join=True)
+    if mode in ("publish", "update","update-scan","rollback-scan","update-join","rollback-join"):
         verify_station((STATION.profile/WIFI_INFO).parents[1], usb, installed, check=True)
     entry = usb/(LAB.slug+".cfg")
     if volumes() != media or entry.is_symlink() or entry.read_bytes() != LAB.shortcut:
         raise ValueError("Unexpected mount or lab shortcut. Do not boot this entry.")
-    if pair and mode!="rollback-scan":
+    if join and mode!="rollback-join":
+        validate(usb/"SB2"/LAB.slug, joined)
+        print("Verified optional lab.cfg: binding-8, guarded camera and passive GTX. Join not yet tested.")
+    elif pair and mode!="rollback-scan":
         validate(usb/"SB2"/LAB.slug, candidate)
         print("Verified optional lab.cfg: binding-7, color cameras, white-light guard and passive GTX.")
     else:
@@ -276,7 +307,7 @@ def review(mode, bundle=None):
     return 0
 
 
-def check_boot(*, require_scan=False):
+def check_boot(*, require_scan=False, require_join=False):
     """Observe the current lab or check the optional media. Never start a device."""
     if os.getuid() == 0:
         raise ValueError("Run as the desktop user")
@@ -284,7 +315,7 @@ def check_boot(*, require_scan=False):
     if current["macos_build"] != "24G720":
         raise ValueError("The lab is qualified for build 24G720 only")
     revision = current.get("native_revision")
-    if require_scan and current.get("lab_trial") is None:
+    if (require_scan or require_join) and current.get("lab_trial") is None:
         print("The running system has no lab marker. A prepared USB is not a running scan driver.")
         return 77
     if current["marvell_build"] == "native-width-blocked":
@@ -293,25 +324,30 @@ def check_boot(*, require_scan=False):
         print("Current lab:", current["lab_trial"], "GTX PCI:", current["gtx_pci"])
         print("IR identity:", current["front_camera_trial"].get("infrared_id", "unavailable"))
         print("Marvell gate:", current["native_gate"] or "not verified")
-        known = revision in ("binding-6", "binding-7")
+        known = revision=="binding-6" or revision in GUARDED_REVISIONS
         print("Running Wi-Fi driver:", revision if known else "unverified")
         if (current["lab_trial"] != LAB_PASSIVE or current["marvell_build"] != "native-binding-trial" or
                 not known or current["native_gate"] not in ("waiting", "matching") or
-                (revision == "binding-7") != ("infrared_light" in current["front_camera_trial"]) or
+                (revision in GUARDED_REVISIONS) != ("infrared_light" in current["front_camera_trial"]) or
                 current["intel_accelerator_attached"] is not True or current["ac_power"] is not True or
                 not route_present()):
             print("Trial prerequisites not confirmed. Do not start devices.")
             return 77
         station_snapshot(current)
+        if require_join and revision!="binding-8":
+            print("The binding-8 join trial is not loaded. This does not check the USB.")
+            return 77
         if revision == "binding-6":
             print("Older lab: the binding-7 scan changes are not loaded. Check the USB before switching boots.")
             if require_scan:
                 return 77
+        elif revision=="binding-8":
+            print("Binding-8 scan driver loaded, including join preflight. No association confirmed.")
         else:
             print("Binding-7 scan driver loaded. No restart needed for the network-list test.")
         print("No scan, join, IR video or CUDA test performed.")
         return 0
-    if require_scan:
+    if require_scan or require_join:
         print("The current radio cannot run the network-list test. No media check or hardware request.")
         return 77
     if current["marvell_build"] == "native-binding-trial":
@@ -328,7 +364,7 @@ def check_boot(*, require_scan=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("prepare", "publish", "update", "check", *PAIR_MODES))
+    parser.add_argument("mode", choices=MODES)
     parser.add_argument("bundle", nargs="?", type=Path)
     try:
         args = parser.parse_args()

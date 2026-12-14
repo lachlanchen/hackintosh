@@ -13,11 +13,7 @@
 +		pmadapter->ops.data_complete(pmadapter, pmbuf, MLAN_STATUS_FAILURE);
 --- a/nxp-mwifiex/mlan/mlan_cmdevt.c
 +++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
-@@ -37 +37,2 @@
--#include "mlan_main.h"
-+#include "mlan_main.h"
-+#include "PeerAddress.h"
-@@ -2077,2 +2078,15 @@
+@@ -2078,2 +2078,15 @@
 -	if (!priv)
 -		priv = wlan_get_priv(pmadapter, MLAN_BSS_ROLE_ANY);
 +	if (!priv) {
@@ -35,55 +31,6 @@
 +			break;
 +		}
 +	}
-@@ -10659 +10673,2 @@
--					t_u16 cmd_action)
-+					t_u16 cmd_action,
-+					const mlan_ioctl_req *request)
-@@ -10661 +10676,5 @@
--	ENTER();
-+	ENTER();
-+	if (request ? !orchard_address_request(pmpriv, request, cmd_action) :
-+	    cmd_action != HostCmd_ACT_GEN_GET)
-+		return MLAN_STATUS_FAILURE;
-+	/* Only the matching response can commit curr_addr. */
-@@ -10670,2 +10689,3 @@
--		memcpy_ext(pmpriv->adapter, cmd->params.mac_addr.mac_addr,
--			   pmpriv->curr_addr, MLAN_MAC_ADDR_LENGTH,
-+		const mlan_ds_bss *bss = (const mlan_ds_bss *)request->pbuf;
-+		memcpy_ext(pmpriv->adapter, cmd->params.mac_addr.mac_addr,
-+			   &bss->param.mac_addr, MLAN_MAC_ADDR_LENGTH,
-@@ -10697 +10717,3 @@
--	memcpy_ext(pmpriv->adapter, pmpriv->curr_addr, pmac_addr->mac_addr,
-+	if (!orchard_address_reply(pmpriv, resp, pioctl_buf))
-+		return MLAN_STATUS_FAILURE;
-+	memcpy_ext(pmpriv->adapter, pmpriv->curr_addr, pmac_addr->mac_addr,
---- a/nxp-mwifiex/mlan/mlan_main.h
-+++ b/nxp-mwifiex/mlan/mlan_main.h
-@@ -4538 +4538,2 @@
--					t_u16 cmd_action);
-+					t_u16 cmd_action,
-+					const mlan_ioctl_req *request);
---- a/nxp-mwifiex/mlan/mlan_sta_cmd.c
-+++ b/nxp-mwifiex/mlan/mlan_sta_cmd.c
-@@ -3706 +3706,2 @@
--		ret = wlan_cmd_802_11_mac_address(pmpriv, cmd_ptr, cmd_action);
-+		ret = wlan_cmd_802_11_mac_address(pmpriv, cmd_ptr, cmd_action,
-+						 pioctl_buf);
---- a/nxp-mwifiex/mlan/mlan_sta_ioctl.c
-+++ b/nxp-mwifiex/mlan/mlan_sta_ioctl.c
-@@ -666 +666,0 @@
--	mlan_ds_bss *bss = MNULL;
-@@ -672 +671,0 @@
--	bss = (mlan_ds_bss *)pioctl_req->pbuf;
-@@ -675,4 +673,4 @@
--	} else {
--		cmd_action = HostCmd_ACT_GEN_SET;
--		memcpy_ext(pmadapter, pmpriv->curr_addr, &bss->param.mac_addr,
--			   MLAN_MAC_ADDR_LENGTH, MLAN_MAC_ADDR_LENGTH);
-+	} else if (pioctl_req->action == MLAN_ACT_SET) {
-+		cmd_action = HostCmd_ACT_GEN_SET;
-+	} else {
-+		return MLAN_STATUS_FAILURE;
 --- a/Contents/MacOS/MarvellW8897MlanHost.cpp
 +++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
 @@ -26,2 +26,3 @@

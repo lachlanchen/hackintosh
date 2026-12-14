@@ -102,3 +102,17 @@ also [tested with a mock](../../tests/test_panel_recovery.py).
 
 The timing points to a display-wake problem but does not establish when
 the physical screen went black or which component is responsible.
+
+### Join investigation, 2026-12-14
+
+On AC, lab binding-7, the user saw the Apple Wi-Fi list but reported a
+black physical display. The power history showed display-off at 11:10:56
+and display-on at 11:26:56 (UTC+8), without a recorded system sleep
+between them. AC display idle was 15 minutes. The wrangler reported 4/4.
+No live GTX or IR operation was running. Neither the previous unexpected
+power-off nor the display issue has a proven cause.
+
+One `./orchard panel --restore` at 11:29 returned both mode checks as
+one. The subsequent read-only panel check passed; the backlight display
+reported 3/3 and brightness 244/1388. Software readback alone does not
+prove physical recovery. No permanent display or power setting changed.

@@ -64,8 +64,15 @@ The [first lab boot](docs/NATIVE-WIFI.md#first-lab-boot-2026-12-13) reached
 IEEE80211 registration and Bluetooth audio routing, but CoreWLAN did not
 bind. With [binding-6](docs/NATIVE-WIFI.md#apple-scan-handoff) CoreWLAN
 recognized the active, powered interface and the Apple menu opened.
-Firmware returned scan records but the Apple list was empty. Binding-7
-is staged for testing that handoff. Do not activate the older radio in `station.cfg`.
+Firmware returned scan records but the Apple list was empty. With
+[binding-7](docs/NATIVE-WIFI.md#binding-7-boot-2026-12-13), CoreWLAN cached
+21 access points and Apple's menu showed seven network rows. An actual
+join returned unsupported before reaching firmware. The
+[binding-8 join trial](docs/NATIVE-WIFI.md#binding-8-join-trial) adds
+the missing preflight, private address and link handling. It has passed
+offline tests, **not** a live connection or transfer. Use
+`./orchard check-lab-boot --require-join` to identify the running trial.
+Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 No entry enables AirDrop or CUDA. The [manual GPU profile](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification)
 is an offline rehearsal only. Neither `gpu.cfg` nor `aperture.cfg` is that profile.

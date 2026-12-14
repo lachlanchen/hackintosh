@@ -111,6 +111,7 @@ class LayoutTests(unittest.TestCase):
         req = "__ZN14WCLJoinRequest"
         candidates = "P25apple80211AssocCandidates"
         cases = (
+            *((kernel.symbols[key], span-1, "station join path") for key, span, _ in layout.JOIN_PATH),
             (event + 204, 0, "table reference"),
             (kernel.symbols[scan + "11sendRequestEP14WCLScanRequest"] + 52, 1, "message size"),
             (kernel.symbols[scan + "16handleScanResultEPv"] + 17, 3, "message size"),

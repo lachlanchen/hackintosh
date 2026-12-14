@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from check_restart import route_present
-from orchard_postboot import (DUAL_VIDEO, LAB_PASSIVE, ROOT, SCENE_ATTACHED,
+from orchard_postboot import (DUAL_VIDEO, GUARDED_REVISIONS, LAB_PASSIVE, ROOT, SCENE_ATTACHED,
                               gate_state, marvell_interface, registry, report)
 from verify_recovery import digest
 
@@ -17,9 +17,11 @@ TOOL = RADIO/"marvell_fwupload"
 IMAGE = RADIO/"pcie8897_uapsta.bin"
 ATTACH = ROOT/"build/attach-station-v6"
 SCAN_ATTACH = ROOT/"build/attach-station-v7"
+JOIN_ATTACH = ROOT/"build/attach-station-v8"
 GUARD = ROOT/"build/ir-guard/ir-guard"
 IR = ROOT/"build/device-video/ir-id"
 PINS = {
+    JOIN_ATTACH:"b6834745c3f5be95fc213c465765e6b74e320f8545e89bd6570109a7b088bcf2",
     SCAN_ATTACH:"3d35b4cbe6b56342d6644176fece7361b5c84fd791fdb076e1d154c2451e52ce",
     GUARD:"921ea85e8dff89eae7f3a5839cf41c5009343bbc644ad0addfc502edd92c2046",
     ATTACH:"c08dd2099d41cf463c5e883543b33e6a90cedaefe44533e9531336dc4731e78c",
@@ -163,9 +165,9 @@ def request(data,action,controllers):
     cam=ready(data)
     lab = data.get("lab_trial") is not None
     revision=data.get("native_revision","binding-6")
-    guarded=revision=="binding-7"
+    guarded=revision in GUARDED_REVISIONS
     if data.get("marvell_build")=="native-binding-trial":
-        if (revision not in ("binding-6","binding-7") or guarded!=("infrared_light" in cam)
+        if ((revision!="binding-6" and not guarded) or guarded!=("infrared_light" in cam)
                 or (guarded and not lab)):
             raise ValueError("Wrong radio and camera pairing. No request.")
     allowed_ir=("idle","OV7251 ID 0x7750 in standby")
@@ -208,7 +210,7 @@ def request(data,action,controllers):
     if (not (native or daily) or ("infrared_id" in cam and not lab) or data.get("marvell_interface_published") is not False):
         raise ValueError("Not an idle matching Wi-Fi trial")
     if native and action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
-        return [SCAN_ATTACH if guarded else ATTACH,"--attach"]
+        return [{"binding-6":ATTACH,"binding-7":SCAN_ATTACH,"binding-8":JOIN_ATTACH}[revision],"--attach"]
     if (daily or (native and action=="start" and data.get("native_gate")=="matching")) and len(controllers)==1:
         if idle_controller(controllers[0], native):
             return [TOOL,"--start-core",IMAGE]

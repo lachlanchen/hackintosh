@@ -9,6 +9,7 @@
 #include "mlan_fw.h"
 #include "mlan_main.h"
 #include "PeerArrival.h"
+#include "PeerIdentity.h"
 #include "PeerTransmit.h"
 #include "mlan_pcie.c"
 
@@ -24,6 +25,7 @@ static int dispatch;
 static orchard_clock_io *pending;
 static orchard_clock_io overlap;
 static orchard_clock_pair *pair;
+static orchard_identity *readback;
 static mlan_status locked_callback(t_void *context,t_void *lock)
 {
     assert(context==&adapter && lock==&locked && !locked);
@@ -111,7 +113,15 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
 }
 static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
 {
-    assert(c==&adapter && locked && !mapped && !timer && pending && !card.cmdrsp_buf);
+    assert(c==&adapter && locked && !mapped && !timer && !card.cmdrsp_buf);
+    if (readback) {
+        assert(!pending && !pair && !orchard_clock_idle(&adapter));
+        assert(!orchard_identity_completed(readback,&adapter,r,MLAN_STATUS_PENDING));
+        assert(orchard_identity_completed(readback,&adapter,r,status));
+        assert(!orchard_identity_completed(readback,&adapter,r,status));
+        return MLAN_STATUS_SUCCESS;
+    }
+    assert(pending);
     if (pair) {
         assert(orchard_pair_completed(pair,&station,r,status));
         assert(!orchard_pair_completed(pair,&station,r,status));
@@ -307,6 +317,7 @@ static void pairs(void)
     puts("Passed: 1024 paired clock attempts; 1664 completions; 192 single-use projections.");
 }
 
+#include "peer_identity.inc"
 #include "peer_arrival.inc"
 #include "peer_control.inc"
 #include "peer_ingress.inc"
@@ -475,5 +486,6 @@ int main(void)
     assert(completions==2050);
     puts("Passed: 512 direct and 512 main-loop/IRQ failures, each followed by clean queue reuse.");
     pairs();
+    addresses();
     schedules();
 }

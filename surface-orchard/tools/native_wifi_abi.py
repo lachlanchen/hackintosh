@@ -14,7 +14,11 @@ HANDLERS = frozenset((
 ))
 
 
-def declarations(ast):
+JOIN_HANDLERS = HANDLERS | {"getWCL_LOW_LATENCY_INFO", "getWCL_EXTENDED_BSS_INFO",
+                           "setWCL_LINK_STATE_UPDATE", "setWCL_UPDATE_FAST_LANE"}
+
+
+def declarations(ast, handlers=HANDLERS):
     if (ast.get("kind") != "CXXRecordDecl" or ast.get("name") != "IO80211InfraProtocol"
             or not ast.get("completeDefinition")):
         raise ValueError("Missing IO80211InfraProtocol definition")
@@ -31,8 +35,8 @@ def declarations(ast):
             raise ValueError("Unexpected Wi-Fi method: " + name)
         names.add(name)
         stem = f"IOReturn {name}({signature[1]}) override"
-        lines.append(stem + (";" if name in HANDLERS else " { return kIOReturnUnsupported; }"))
-    if len(names) != 190 or not HANDLERS <= names:
+        lines.append(stem + (";" if name in handlers else " { return kIOReturnUnsupported; }"))
+    if len(names) != 190 or not handlers <= names:
         raise ValueError("Unexpected Apple Wi-Fi protocol version")
     return "\n".join(lines) + "\n"
 
@@ -64,11 +68,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--plist", type=Path)
+    parser.add_argument("--join", action="store_true", help="Generate the isolated binding-8 interface")
     args = parser.parse_args()
-    contents = declarations(json.load(sys.stdin))
+    handlers = JOIN_HANDLERS if args.join else HANDLERS
+    contents = declarations(json.load(sys.stdin), handlers)
     with args.out.open("x") as output:
         output.write(contents)
     if args.plist:
         source = native_plist(plistlib.loads(args.plist.read_bytes()))
         args.plist.write_bytes(plistlib.dumps(source))
-    print(f"Sequoia Wi-Fi: {len(HANDLERS)} declared handlers; other requests explicitly unsupported.")
+    print(f"Sequoia Wi-Fi: {len(handlers)} declared handlers; other requests explicitly unsupported.")

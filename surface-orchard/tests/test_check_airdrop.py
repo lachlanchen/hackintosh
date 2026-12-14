@@ -13,6 +13,19 @@ import trial_devices as trial
 
 
 class AirDropTests(unittest.TestCase):
+    def test_join_totals_use_only_the_fixed_version_and_valid_phases(self):
+        sample=(1,2,1,1,1,0,1,0,0,11,0xe00002c7)
+        node=lambda raw: {"OrchardJoinTotals":raw}
+        record=lambda values: struct.pack("<11I",*values)
+        self.assertEqual(check.join_totals(node(record(sample))), (*sample[1:9],"policy",sample[10]))
+        for raw in (None,0,bytearray(record(sample)),record(sample)[1:],record(sample)+b"x"):
+            self.assertIsNone(check.join_totals(node(raw)))
+        for index,value in ((0,2),(2,0),(4,2),(5,1),(7,2),(8,1),(9,0),(9,20)):
+            values=list(sample)
+            values[index]=value
+            with self.subTest(index=index,value=value):
+                self.assertIsNone(check.join_totals(node(record(values))))
+
     def test_only_a_unique_marvell_child(self):
         en = {"IOObjectClass":"IOEthernetInterface", "BSD Name":"en5"}
         controller = {"IOObjectClass":"MarvellW8897Controller", "IOPCIPrimaryMatch":"0x2b3811ab",

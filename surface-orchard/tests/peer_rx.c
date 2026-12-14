@@ -130,6 +130,8 @@ static void address_replies(mlan_private *priv, mlan_private *other)
     assert(!__builtin_memcmp(priv->curr_addr, addr, sizeof(addr)));
     assert(!__builtin_memcmp(&bss.param.mac_addr, addr, sizeof(addr)));
     assert(other->curr_addr[0] == 0);
+    REJECT(rx.cmd.params.mac_addr.mac_addr[5], 99);
+    assert(copies == 2 && !__builtin_memcmp(priv->curr_addr, addr, sizeof(addr)));
 
     node.pioctl_buf = NULL;
     assert(wlan_ret_802_11_mac_address(priv, &rx.cmd, NULL) == MLAN_STATUS_FAILURE);
