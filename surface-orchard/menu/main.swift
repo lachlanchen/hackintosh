@@ -836,7 +836,8 @@ if CommandLine.arguments.contains("--test-refresh") {
     precondition(identify("24G720","3F988B3D-C6B9-3082-ACD2-02D81CF9A67C") == .nativeTrial)
     precondition(identify("24G720","4837A751-737A-377D-AC5D-90686BF07382") == .nativeTrial)
     for uuid in ["9E810F10-D9C7-3BA9-AE54-2D0026A182F2", "E5F60EDA-7A02-34CA-BD4A-91EC5EB23D85",
-                 "605D4A0F-7CA4-3647-8EAC-F6E7B8B13CB9", "094BE1F2-FDD4-37B7-815A-F7DFF02BF9C3"] {
+                 "605D4A0F-7CA4-3647-8EAC-F6E7B8B13CB9", "094BE1F2-FDD4-37B7-815A-F7DFF02BF9C3",
+                 "68FD9E77-3DFD-39E3-BE4B-A4AEB8245DD6"] {
         precondition(identify("24G720", uuid) == .nativeTrial)
         precondition(identify("24G999", uuid) == .unknown)
     }

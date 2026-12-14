@@ -3,6 +3,33 @@
 // station lookup. Do not invoke BSS_START or any command transport.
 #include "native_scan_io.c"
 
+#ifdef ORCHARD_CHANNEL
+int metadataChannel(unsigned ch,int five) {
+    BSSDescriptor_t bss={0};
+    const t_u16 band=five ? BAND_A : BAND_G;
+    bss.bss_band=band;
+    orchard_scan_channel(&bss,band,(t_u8)ch);
+    const int valid=orchard_station_channel(&bss);
+    IEEEtypes_DsParamSet_t *ds=&bss.phy_param_set.ds_param_set;
+    assert(bss.channel==ch && !ds->len && !ds->element_id && !bss.pbeacon_buf);
+    if (!valid) return 0;
+    ds->element_id=DS_PARAM_SET;
+    assert(!orchard_station_channel(&bss));
+    ds->len=1;
+    orchard_scan_channel(&bss,band,(t_u8)ch);
+    assert(orchard_station_channel(&bss));
+    orchard_scan_channel(&bss,band,(t_u8)(ch+1));
+    assert(!orchard_station_channel(&bss) && ds->current_chan==ch);
+    bss.channel=ch+256;
+    assert(!orchard_station_channel(&bss));
+    bss.channel=0;
+    ds->element_id=FH_PARAM_SET;
+    orchard_scan_channel(&bss,band,(t_u8)ch);
+    assert(!orchard_station_channel(&bss));
+    return 1;
+}
+#endif
+
 // Compile the same feature paths as the native host, without a log sink.
 #ifndef ORCHARD_RELEASE
 t_u32 mlan_drvdbg=0;

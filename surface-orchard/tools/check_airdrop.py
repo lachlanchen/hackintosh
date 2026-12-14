@@ -140,7 +140,8 @@ def join_totals(node, *, revision="binding-8"):
         return None
     version, latency, addresses, writes, verified, faults, candidates, submitted, connected, step, rc = (
         struct.unpack("<11I", raw))
-    steps = {("binding-8",1):JOIN_STEPS, ("binding-9",2):PERSONAL_STEPS}.get((revision,version))
+    steps = {("binding-8",1):JOIN_STEPS, ("binding-9",2):PERSONAL_STEPS,
+             ("binding-10",2):PERSONAL_STEPS}.get((revision,version))
     if (not steps or not 0 < step < len(steps) or faults > 1 or
             not verified+faults <= writes <= addresses or not connected <= submitted <= candidates):
         return None
@@ -281,7 +282,7 @@ def station_status(data, nodes):
         print("Native controller not confirmed. No request made.")
         return False
     node = nodes[0]
-    if data.get("native_revision") in ("binding-8","binding-9") and "OrchardJoinTotals" in node:
+    if data.get("native_revision") in ("binding-8","binding-9","binding-10") and "OrchardJoinTotals" in node:
         counts = join_totals(node,revision=data["native_revision"])
         if counts is None:
             print("Unexpected join record. No further checks.")

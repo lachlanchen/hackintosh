@@ -19,9 +19,11 @@ ATTACH = ROOT/"build/attach-station-v6"
 SCAN_ATTACH = ROOT/"build/attach-station-v7"
 JOIN_ATTACH = ROOT/"build/attach-station-v8"
 PERSONAL_ATTACH = ROOT/"build/attach-station-v9"
+CHANNEL_ATTACH = ROOT/"build/attach-station-v10"
 GUARD = ROOT/"build/ir-guard/ir-guard"
 IR = ROOT/"build/device-video/ir-id"
 PINS = {
+    CHANNEL_ATTACH:"ba520109415e1cd8b95bbafddb0a79bd7631d384cb122347345a6868920523e4",
     PERSONAL_ATTACH:"2d16bb900f1c463a598c530fecf639cbeda1cdae65cf5d216cf8882379b13fc1",
     JOIN_ATTACH:"b6834745c3f5be95fc213c465765e6b74e320f8545e89bd6570109a7b088bcf2",
     SCAN_ATTACH:"3d35b4cbe6b56342d6644176fece7361b5c84fd791fdb076e1d154c2451e52ce",
@@ -212,7 +214,8 @@ def request(data,action,controllers):
     if (not (native or daily) or ("infrared_id" in cam and not lab) or data.get("marvell_interface_published") is not False):
         raise ValueError("Not an idle matching Wi-Fi trial")
     if native and action=="attach" and data.get("native_gate")=="waiting" and controllers==[]:
-        helpers={"binding-6":ATTACH,"binding-7":SCAN_ATTACH,"binding-8":JOIN_ATTACH,"binding-9":PERSONAL_ATTACH}
+        helpers={"binding-6":ATTACH,"binding-7":SCAN_ATTACH,"binding-8":JOIN_ATTACH,
+                 "binding-9":PERSONAL_ATTACH,"binding-10":CHANNEL_ATTACH}
         return [helpers[revision],"--attach"]
     if (daily or (native and action=="start" and data.get("native_gate")=="matching")) and len(controllers)==1:
         if idle_controller(controllers[0], native):

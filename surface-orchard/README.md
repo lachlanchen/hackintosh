@@ -75,6 +75,9 @@ The [binding-9 WPA2 trial](docs/NATIVE-WIFI.md#binding-9-wpa2-trial)
 selects only WPA2-CCMP on that type of network. Offline command tests
 passed; **a live connection and traffic still need verification**.
 Use `./orchard check-lab-boot --require-personal` on the original lab.
+The separate [binding-10 channel fix](docs/NATIVE-WIFI.md#binding-10-channel-trial)
+also handles a missing channel tag in simulated beacons. Verify that
+specific boot with `./orchard check-lab-boot --require-channel`.
 Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 No entry enables AirDrop or CUDA. The [manual GPU profile](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification)

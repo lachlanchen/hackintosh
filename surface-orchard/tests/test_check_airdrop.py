@@ -27,11 +27,12 @@ class AirDropTests(unittest.TestCase):
                 self.assertIsNone(check.join_totals(node(record(values))))
 
     def test_personal_steps_do_not_reinterpret_earlier_versions(self):
-        for revision,version in (("binding-7",2),("binding-8",2),("binding-9",1),("binding-9",2)):
+        for revision,version in (("binding-7",2),("binding-8",2),("binding-9",1),("binding-9",2),
+                                 ("binding-10",1),("binding-10",2),("binding-11",2)):
             for step in range(20,27):
                 raw=struct.pack("<11I",version,2,1,1,1,0,1,0,0,step,0xe00002c7)
                 detail=check.join_totals({"OrchardJoinTotals":raw},revision=revision)
-                if revision=="binding-9" and version==2 and step<26:
+                if revision in ("binding-9","binding-10") and version==2 and step<26:
                     self.assertEqual(detail[8],("candidate","specification","advertisement","authentication",
                                                 "material","overrideIE")[step-20])
                 else:
@@ -166,8 +167,8 @@ class StationCheck(unittest.TestCase):
         for version,step,note in ((1,11,"policy mismatch"),(2,22,"security advertisement")):
             raw=struct.pack("<11I",version,6,3,3,3,0,6,0,0,step,0xe00002c7)
             nodes=[dict(self.ctrl,OrchardJoinTotals=raw)]
-            for revision in ("binding-8","binding-9"):
-                match=revision==f"binding-{version+7}"
+            for revision in ("binding-8","binding-9","binding-10"):
+                match=(revision=="binding-8")==(version==1)
                 with patch("sys.stdout",new=io.StringIO()) as out:
                     self.assertEqual(check.station_status(dict(self.data,native_revision=revision),nodes),match)
                     self.assertEqual(note in out.getvalue(),match)

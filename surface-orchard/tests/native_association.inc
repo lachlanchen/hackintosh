@@ -61,24 +61,35 @@ static void checkCommand(mlan_private *p,BSSDescriptor_t *bss) {
     assert(wlan_cmd_802_11_associate(p,&buffer.cmd,bss)==MLAN_STATUS_FAILURE);
     assert(!buffer.cmd.command && !p->pattempted_bss_desc);
     p->sec_info.wpa2_enabled=secure;
+#ifdef ORCHARD_CHANNEL
+    t_u8 original=bss->phy_param_set.ds_param_set.current_chan;
+    bss->phy_param_set.ds_param_set.current_chan=0;
+    assert(wlan_cmd_802_11_associate(p,&buffer.cmd,bss)==MLAN_STATUS_FAILURE);
+    assert(!buffer.cmd.command && !p->pattempted_bss_desc);
+    bss->phy_param_set.ds_param_set.current_chan=original;
+#endif
     assert(wlan_cmd_802_11_associate(p,&buffer.cmd,bss)==MLAN_STATUS_SUCCESS);
     assert(!outstanding && p->pattempted_bss_desc==bss && buffer.cmd.command==HostCmd_CMD_802_11_ASSOCIATE);
     unsigned n=buffer.cmd.size, pos=S_DS_GEN+sizeof(HostCmd_DS_802_11_ASSOCIATE);
     assert(pos<n && n<=sizeof(buffer.bytes));
-    unsigned rsns=0;
+    unsigned rsns=0,channels=0;
     while (pos<n) {
         assert(n-pos>=4);
         const t_u8 *q=buffer.bytes+pos;
         const unsigned type=q[0]+256U*q[1], size=q[2]+256U*q[3];
         pos+=4;
         assert(size<=n-pos && type!=WPA_IE);
+        if (type==TLV_TYPE_PHY_DS) {
+            assert(size==1 && q[4]==bss->channel);
+            ++channels;
+        }
         if (type==RSN_IE) {
             assert(secure && size==20 && !__builtin_memcmp(q+4,p->wpa_ie+2,size));
             ++rsns;
         }
         pos+=size;
     }
-    assert(rsns==(unsigned)secure);
+    assert(rsns==(unsigned)secure && channels==1);
 #ifndef ORCHARD_RELEASE
     p->pattempted_bss_desc=MNULL;
 #endif

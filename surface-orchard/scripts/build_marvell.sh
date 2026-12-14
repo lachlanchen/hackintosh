@@ -9,7 +9,7 @@ results="$root/results"
 case "${1:-baseline}" in
   baseline) ;;
   scan-list) results="$results/scan-list" ;;
-  native|native-drain|native-join|native-personal)
+  native|native-drain|native-join|native-personal|native-channel)
     results="$results/$1"
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
@@ -19,7 +19,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -57,7 +57,11 @@ if [[ ${1:-baseline} == native* ]]; then
   cp -R "$root/radio/native" orchard
   abi=()
   join_flags=()
-  if [[ $1 == native-join || $1 == native-personal ]]; then
+  personal=false
+  join=false
+  if [[ $1 == native-personal || $1 == native-channel ]]; then personal=true; fi
+  if [[ $1 == native-join || $personal == true ]]; then
+    join=true
     abi+=(--join)
     join_flags+=(-DORCHARD_CONFIRM -DORCHARD_JOIN -DORCHARD_SINGLE_STATION)
   fi
@@ -75,17 +79,22 @@ if [[ ${1:-baseline} == native* ]]; then
   /usr/bin/patch -F 0 -p1 < "$root/trials/native-scan.patch"
   if [[ $1 == native-drain ]]; then
     args+=('GCC_PREPROCESSOR_DEFINITIONS=$(inherited) ORCHARD_DRAIN_ONLY=1')
-  elif [[ $1 == native-join || $1 == native-personal ]]; then
+  elif [[ $join == true ]]; then
     cp "$root"/radio/join/*.inc orchard/
     cp "$root"/radio/peer/{PeerAddress,PeerCommand}.h nxp-mwifiex/mlan/
     for name in native-confirm native-start station-mac native-join; do
       /usr/bin/patch -F 0 -p1 < "$root/trials/$name.patch"
     done
-    if [[ $1 == native-personal ]]; then
+    if [[ $personal == true ]]; then
       cp "$root/radio/personal/StationPolicy.inc" orchard/
       cp "$root/radio/personal/StationSecurity.h" nxp-mwifiex/mlan/
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-personal.patch"
       join_flags+=(-DORCHARD_PERSONAL)
+    fi
+    if [[ $1 == native-channel ]]; then
+      cp "$root/radio/personal/StationChannel.h" nxp-mwifiex/mlan/
+      /usr/bin/patch -F 0 -p1 < "$root/trials/native-channel.patch"
+      join_flags+=(-DORCHARD_CHANNEL)
     fi
   fi
   for test in native_wifi native_station native_workers native_binding; do
@@ -111,11 +120,11 @@ if [[ ${1:-baseline} == native* ]]; then
   xcrun clang++ "${host_flags[@]}" "$root/tests/native_host.cpp" \
     ${join_flags[@]+"${join_flags[@]}"} native_scan_io.o native_scan_11h.o -o native_host
   ./native_host
-  if [[ $1 == native-personal ]]; then
+  if [[ $personal == true ]]; then
     # Keep the vendor response, port-release, WMM, TX and RX paths. Scan
     # and station ioctl are included by the fixtures to reach static APIs.
     # All 27 vendor units are present here, so this fixture needs no LTO.
-    handoff=("${scan[@]}" -O0 -fno-lto -DDEBUG_LEVEL1 -DORCHARD_PERSONAL -DORCHARD_SINGLE_STATION -DORCHARD_RELEASE)
+    handoff=("${scan[@]}" -O0 -fno-lto -DDEBUG_LEVEL1 "${join_flags[@]}" -DORCHARD_RELEASE)
     units=(mlan_{11d,11h,11n,11ac,11ax,cfp,join,misc,wmm,11n_aggr,11n_rxreorder,init,meas,pcie,shim}
            mlan_{sta_cmd,sta_cmdresp,sta_event,sta_rx,sta_tx,txrx,uap_cmdevent,uap_ioctl,uap_txrx})
     sources=("${units[@]/#/nxp-mwifiex/mlan/}")
@@ -136,7 +145,7 @@ if [[ ${1:-baseline} == native* ]]; then
     -Wno-pointer-sign -Wno-address-of-packed-member -Wl,-dead_strip native_power.o \
     ${join_flags[@]+"${join_flags[@]}"} nxp-mwifiex/mlan/mlan_cmdevt.c "$root/tests/native_power_io.c" -o native_power
   ./native_power
-  if [[ $1 == native-join || $1 == native-personal ]]; then
+  if [[ $join == true ]]; then
     xcrun clang++ "${power[@]}" -std=c++17 -Wall -Wextra -Werror -Iorchard \
       -Wno-gnu-variable-sized-type-not-at-end -c "$root/tests/native_address.cpp" -o native_address.o
     xcrun clang "${power[@]}" -DORCHARD_SINGLE_STATION -std=gnu99 -fgnu89-inline \

@@ -216,11 +216,14 @@ class LabTests(unittest.TestCase):
             self.assertEqual(step(state,"attach"),[trial.SCAN_ATTACH,"--attach"])
             self.assertEqual(step(state,"attach",native_revision="binding-8"),[trial.JOIN_ATTACH,"--attach"])
             self.assertEqual(step(state,"attach",native_revision="binding-9"),[trial.PERSONAL_ATTACH,"--attach"])
+            self.assertEqual(step(state,"attach",native_revision="binding-10"),[trial.CHANNEL_ATTACH,"--attach"])
         for state in (pulse,self.camera,idle|dict(infrared_id="power failed")):
             with self.assertRaises(ValueError):
                 step(state,"attach",native_revision="binding-8")
             with self.assertRaises(ValueError):
                 step(state,"attach",native_revision="binding-9")
+            with self.assertRaises(ValueError):
+                step(state,"attach",native_revision="binding-10")
         for state in (idle,pulse,done,self.camera,idle|dict(infrared_id="power failed"),
                       pulse|dict(infrared_id="IR shutdown unconfirmed")):
             for action in ("ir-pulse","ir-standby","infrared","attach"):
@@ -304,6 +307,10 @@ class LabTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("ORCHARD_REHEARSE_PERSONAL")=="1", "requires both private 385-file profiles")
     def test_private_personal_rollback_on_scratch_only(self):
         self.rehearse_radio(lab.JOIN,lab.PERSONAL,lab.RADIO_8,lab.RADIO_9)
+
+    @unittest.skipUnless(os.getenv("ORCHARD_REHEARSE_CHANNEL")=="1", "requires both private 385-file profiles")
+    def test_private_channel_rollback_on_scratch_only(self):
+        self.rehearse_radio(lab.PERSONAL,lab.CHANNEL,lab.RADIO_9,lab.RADIO_10)
 
     def rehearse_radio(self,previous,next_trial,old,new):
         before,after=lab.inventory(previous.profile),lab.inventory(next_trial.profile)
@@ -399,18 +406,20 @@ class LabTests(unittest.TestCase):
             review.assert_not_called()
             self.assertEqual(snapshot.call_count,3)
 
-    def test_require_personal_needs_the_exact_live_driver(self):
-        current=self.data|dict(native_revision="binding-9",front_camera_trial=self.camera|dict(infrared_light="idle"))
+    def test_personal_and_channel_need_the_exact_live_driver(self):
+        current=self.data|dict(front_camera_trial=self.camera|dict(infrared_light="idle"))
         with patch.object(lab.os,"getuid",return_value=501), patch.object(lab,"review") as review, \
                 patch.object(lab,"route_present",return_value=True), patch.object(lab,"station_snapshot"), \
                 patch.object(lab,"report") as report:
-            for change in ({},{"native_gate":"matching"},{"lab_trial":None},{"native_revision":"binding-8"},
-                           {"front_camera_trial":self.camera},{"ac_power":False},{"native_revision":"binding-10"}):
-                report.return_value=current|change
-                with self.subTest(change=change),redirect_stdout(StringIO()) as output:
-                    self.assertEqual(main(["check-lab-boot","--require-personal"]),
-                                     0 if not change or change=={"native_gate":"matching"} else 77)
-                    self.assertNotIn("configfile",output.getvalue())
+            for expected,option in ((9,"--require-personal"),(10,"--require-channel")):
+                for revision in (8,9,10,11):
+                    for change in ({},{"native_gate":"matching"},{"lab_trial":None},
+                                   {"front_camera_trial":self.camera},{"ac_power":False}):
+                        report.return_value=current|dict(native_revision=f"binding-{revision}")|change
+                        ok=revision==expected and (not change or change=={"native_gate":"matching"})
+                        with self.subTest(option=option,revision=revision,change=change),redirect_stdout(StringIO()) as output:
+                            self.assertEqual(main(["check-lab-boot",option]),0 if ok else 77)
+                            self.assertNotIn("configfile",output.getvalue())
             review.assert_not_called()
 
     def test_require_join_is_running_only_and_never_uses_the_usb_as_proof(self):

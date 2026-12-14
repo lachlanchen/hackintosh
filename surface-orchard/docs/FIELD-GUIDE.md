@@ -13,6 +13,9 @@ The chosen AP advertised both WPA and WPA2. The station rejected this
 before contacting the router. Do not infer an incorrect password.
 See [the binding-9 command tests](NATIVE-WIFI.md#binding-9-wpa2-trial).
 Bluetooth was powered, but there was no `awdl0` or AirDrop transfer.
+The subsequent [channel fix](NATIVE-WIFI.md#binding-10-channel-trial)
+is an offline result, not evidence that this AP lacked a DS parameter
+or that a native connection passed traffic.
 
 **2026-12-14, binding-7 lab:** [Apple's join path](NATIVE-WIFI.md#binding-8-join-trial)
 returned unsupported before MLAN started a connection. No Marvell IP or

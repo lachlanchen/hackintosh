@@ -670,6 +670,63 @@ records but no information-element data to a separate read-only client.
 The new policy tests therefore use representative inputs, not recovered
 beacons. No stored service was deleted or renamed.
 
+### Binding-10 channel trial
+
+**Reproduced offline, not diagnosed on the owner's access point.** On
+binding-9, removing the DS parameter IE from a simulated 5 GHz beacon
+still let the vendor lookup select channel 36. The firmware scan record
+carried the channel, but the PHY command field and post-association
+channel came from a separate, empty DS field. A test that checked only
+the Apple station record missed this. This cannot explain the earlier
+binding-8 refusal, which occurred before command construction.
+
+[Channel handling](../radio/personal/StationChannel.h) now covers both
+ordinary and extended scan records. It uses the band-checked firmware
+channel when DS is absent, without adding an IE to the raw beacon. It
+rejects contradictions and checks the derived field at BSS start and
+command construction. The [native parser](../trials/native-channel.patch)
+checks DS and HT operation for duplicate, malformed or conflicting
+primary channels. The firmware channel plan, directed confirmation,
+RSN-only selection on mixed networks and manual attach gate still apply.
+
+The [sanitizer fixture](../tests/native_channel.inc) compared all 512
+band/channel combinations to the host plan (39 supported, 473 rejected).
+In addition to the 72 original handoffs, 48 metadata-only cases passed
+through BSS start, the PHY TLV, the vendor association reply, the host
+link event and the data queues. No firmware, wireless handshake or
+live IP traffic was involved. Two clean builds matched byte for byte.
+All 27 MLAN objects, 930 imports and the pinned layout were checked.
+UUID `68FD9E77-3DFD-39E3-BE4B-A4AEB8245DD6`, executable SHA-256
+`2ffc313c0c26c0a7c11b5cf0ffae9d9ab3a0be35b39ee8668cea81e8553e6410`.
+
+Build and verify without loading the driver:
+
+```sh
+bash scripts/build_marvell.sh native-channel
+# WIFI is the absolute path to the kext printed by the build.
+./orchard verify-station --channel "$WIFI"
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation -DORCHARD_CHANNEL radio/attach-native.c -o build/attach-station-v10
+```
+
+On the original checkout only, with both recovery volumes verified
+and the complete private binding-9 history, `python3 tools/stage_lab.py
+prepare-channel "$WIFI"` prepares a **private** copy. Run
+`ORCHARD_REHEARSE_CHANNEL=1 python3 -m unittest discover -s tests`
+to rehearse interruption and rollback on scratch. Only the explicit
+`update-channel` operation switches a verified binding-9 lab to 10.
+`check-channel` checks the medium and `rollback-channel` restores 9.
+No command changes the profile name or normal boot. Verify the **running**
+build separately with `./orchard check-lab-boot --require-channel`.
+Do not attempt a second attachment on a running radio.
+
+**Private rehearsal, 2026-12-14:** the new 385-file tree differed from
+the binding-9 copy only at the radio executable. All 255 repository
+tests passed with the three scratch rollback exercises and native binary
+check enabled. The menu passed all six checks and was staged for next
+login. The running binding-8 driver was correctly refused by the
+binding-10 helper in read-only mode. The new channel profile was **not**
+written by this rehearsal. It left the USB, normal boot and firmware alone.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional
@@ -700,8 +757,9 @@ additional failures. Do not attempt an unattended or remote-only restart.
    requests are necessary for these checks. Unavailable (77) on GPU memory,
    Wi-Fi service and AirDrop is expected on an idle lab. The lab check itself
    must pass. With `--require-personal` it checks for the loaded binding-9
-   driver and matching camera guard, never the USB contents. The earlier
-   `--require-join` checks only binding-8; `--require-scan` accepts 7, 8 or 9. A verified
+   driver and matching camera guard, never the USB contents. For the channel
+   trial substitute `--require-channel` (binding-10 only). The earlier
+   `--require-join` checks only binding-8; `--require-scan` accepts 7 through 10. A verified
    replacement on disk does not change the currently loaded driver.
    Without that option the general check also recognizes a good binding-6
    boot. Use `python3 tools/stage_lab.py check-personal` separately for the

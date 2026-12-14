@@ -21,6 +21,10 @@ extern "C" t_u16 testRead16(const void *p) { return Host::read16(p); }
 extern "C" void checkCompanion(void *,unsigned,int);
 static bool mixed;
 #endif
+#ifdef ORCHARD_CHANNEL
+#include "native_channel.inc"
+static bool metadata,legacy;
+#endif
 #ifdef ORCHARD_RELEASE
 extern "C" void stationInit(void *);
 extern "C" void stationResponse(void *,mlan_ioctl_req *,int);
@@ -111,6 +115,19 @@ static void reply(unsigned row,unsigned channel,bool secure,ScanWire::OrchardInf
     }
     uint8_t body[96]={0,0,0,0,0,0,0,0,100,0,1,0,0,sizeof(ssid),'S','B','2',3,1,uint8_t(channel)};
     unsigned n=20;
+    bool extended=true;
+#ifdef ORCHARD_CHANNEL
+    if (metadata) {
+        n-=3; // No DS IE. Channel comes from the firmware's scan record.
+        extended=!legacy;
+        if (row!=1) {
+            body[n]=61;
+            body[n+1]=22;
+            body[n+2]=uint8_t(channel);
+            n+=24;
+        }
+    }
+#endif
     if (secure) {
         body[10]|=0x10;
         memcpy(body+n,rsn,sizeof(rsn));
@@ -126,7 +143,7 @@ static void reply(unsigned row,unsigned channel,bool secure,ScanWire::OrchardInf
         n+=sizeof(wpa);
     }
 #endif
-    scanStore(row-1,channel,-52,true,bssid,body,n);
+    scanStore(row-1,channel,-52,extended,bssid,body,n);
     if (sta) sta->expect(-52,channel,bssid,body,n);
     finishScan();
     checkHost(host.siteCount==1 && host.scanCount==row);
@@ -269,6 +286,17 @@ int main() {
     checkHost(openLinks==24 && secureLinks==48);
     puts("MLAN replies: 24 open and 48 WPA2 links after vendor responses, port release and fresh signal. Simulated.");
     puts("Simulated traffic: 216 TX, 432 RX, 432 short records refused. No PCIe or network.");
+#ifdef ORCHARD_CHANNEL
+    channelChecks();
+    metadata=true;
+    for (unsigned policy=0;policy<3;++policy) for (unsigned mode=0;mode<16;++mode) {
+        mixed=policy==2;
+        legacy=mode&1;
+        checkHost(confirm(mode&2 ? 2 : 1,mode&4 ? 6 : 36,policy!=0,mode&2,mode&8,Change::none));
+    }
+    checkHost(openLinks==40 && secureLinks==80);
+    puts("Metadata only: 48 more handoffs across both scan formats and both bands, with or without HT.");
+#endif
 #endif
 #endif
 #else

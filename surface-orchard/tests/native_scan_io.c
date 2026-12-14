@@ -72,7 +72,15 @@ void scanStore(unsigned index,unsigned channel,int dbm,int extended,
         extra.rssi=(t_s16)dbm;
         extra.channel=(t_u8)channel;
         desc.rssi=-(t_s32)(wlan_le16_to_cpu(extra.rssi));
+#ifdef ORCHARD_CHANNEL
+        orchard_scan_channel(&desc,channel>14 ? BAND_A : BAND_G,extra.channel);
+    } else {
+        ChanBandParamSet_t data={0};
+        data.chan_number=(t_u8)channel;
+        orchard_scan_channel(&desc,channel>14 ? BAND_A : BAND_G,data.chan_number);
+#else
         if (!desc.channel) desc.channel=extra.channel;
+#endif
     }
     assert(desc.rssi==-dbm && desc.channel==channel);
     desc.bss_band=radio_type_to_band(channel>14 ? BAND_5GHZ : BAND_2GHZ);

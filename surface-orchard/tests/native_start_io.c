@@ -54,6 +54,12 @@ void startCandidate(void *adapter,mlan_ioctl_req *req) {
     REFUSE(selected->ssid.ssid[0],selected->ssid.ssid[0]^1);
     REFUSE(selected->ssid.ssid_len,0);
     REFUSE(selected->channel,149);
+#ifdef ORCHARD_CHANNEL
+    REFUSE(selected->phy_param_set.ds_param_set.current_chan,0);
+    REFUSE(selected->phy_param_set.ds_param_set.current_chan,149);
+    REFUSE(selected->phy_param_set.ds_param_set.len,2);
+    REFUSE(selected->phy_param_set.ds_param_set.element_id,FH_PARAM_SET);
+#endif
     REFUSE(selected->bss_band,0);
     REFUSE(selected->bss_mode,MLAN_BSS_MODE_IBSS);
     REFUSE(p->bss_mode,MLAN_BSS_MODE_IBSS);
