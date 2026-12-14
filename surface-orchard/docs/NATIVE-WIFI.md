@@ -39,7 +39,8 @@ with a known recovery path, not normal startup. No system security changes.
 
 ## Station binding candidate
 
-The binding-7 scan and [binding-8 join](#binding-8-join-trial) trials are restricted to the independently marked
+The binding-7 scan, [binding-8 join](#binding-8-join-trial) and
+[binding-9 WPA2](#binding-9-wpa2-trial) trials are restricted to the independently marked
 [lab](#combined-lab). The original `station.cfg` uses binding-5 and is
 retained for historical comparison. There is no automatic activation
 or firmware upload at boot. Binding-5 and all earlier revisions are
@@ -563,6 +564,85 @@ Only the Marvell executable differed from binding-7. The 1,042 recovery
 files and helpers passed verification before and after. The loaded driver
 was still binding-7. This is staging evidence, not a hardware result.
 
+### Binding-9 WPA2 trial
+
+**Hardware observation, 2026-12-14, binding-8 running on 24G720.**
+After the owner rebooted, the gate was waiting and the controller absent.
+One attended attachment and firmware start completed (723,540 bytes,
+2,762 blocks, zero retries). The Apple radio was initially off. After
+power-on, CoreWLAN cached 21 BSS records: 11 on 2.4 GHz, 10 on 5 GHz,
+six supporting WPA2-Personal. Apple's menu exposed seven enabled rows.
+The command-line client could not read names. Do not weaken privacy
+settings to turn these counts into a list.
+
+All three requested station address updates were written and verified.
+The earlier preflight failure was gone. Six candidate calls reached
+the `policy` check; none reached MLAN. No usable link or IP transfer.
+An aggregate check of the selected AP's advertised suites showed
+RSN-AES-PSK and a second WPA-CCMP-PSK advertisement. Binding-8 rejects
+every beacon containing the latter, even with valid RSN. Its single
+error code cannot exclude additional mismatches. These are **not six
+failed password attempts**. No credential, AP identifier, private
+address or raw system log is needed in the repository.
+
+The separate `native-personal` build retains the original beacon for
+Apple. [Selection](../radio/personal/StationPolicy.inc) requires exactly
+one supported RSN element on a protected BSS. It tolerates one companion
+WPA v1 CCMP/PSK advertisement, not WPA alone, TKIP, a legacy override,
+mandatory protected management frames or ambiguous duplicates. The
+Apple mask must allow WPA2-PSK and at most also WPA-PSK. The selected
+protocol is **always WPA2** in this case. No fallback to an open join.
+
+The [NXP command builder](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_join.c#L1323-L1425)
+can copy both advertised elements when only EWPA is enabled. The new
+[guard](../radio/personal/StationSecurity.h) requires the exact phase-7
+RSN override and CCMP state before closing the port and again at command
+construction. Version 2 of the join counters distinguishes identity,
+channel specification, advertisement, authentication, key format and
+override failures without exporting any of their contents.
+
+**Offline tests:** the [selector](../tests/native_personal.inc) checked
+every 16-bit mask across four arrangements plus malformed records
+(eight allowed, 262,516 refused). The [association fixture](../tests/native_association.inc)
+uses the actual vendor IE setters, BSS lookup, start and command builder.
+All 24 mixed cases emitted exactly one RSN TLV and no WPA TLV. All
+24 changed security confirmations were refused. The simulated transport
+aborts on unexpected submission; these are not over-the-air results.
+Two independent builds matched byte for byte, including the plist.
+UUID `094BE1F2-FDD4-37B7-815A-F7DFF02BF9C3`, executable SHA-256
+`dd9b27365fd6f4b7dbe78802db8a6dfe1ba9efd5c650c5056dea86358dedb305`.
+All 930 imports and the pinned layout were checked.
+
+On the original private checkout only, with the prior verified copies:
+
+```sh
+bash scripts/build_marvell.sh native-personal
+# WIFI is the absolute path to the new kext from the build report.
+./orchard verify-station --personal "$WIFI"
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework IOKit -framework CoreFoundation -DORCHARD_PERSONAL radio/attach-native.c -o build/attach-station-v9
+python3 tools/stage_lab.py prepare-personal "$WIFI"
+ORCHARD_REHEARSE_PERSONAL=1 ORCHARD_REHEARSE_JOIN=1 ORCHARD_NATIVE_BINARY="$WIFI/Contents/MacOS/MarvellW8897Kext" python3 -m unittest discover -s tests
+```
+
+Only `update-personal` changes the optional binding-8 lab to binding-9.
+`check-personal` verifies that medium; `rollback-personal` restores the
+previous radio. These are explicit `python3 tools/stage_lab.py` actions.
+Do not point them at a guessed mount path. Verify a different device
+number for the Kingston and the internal Linux volume first. On this
+boot the two case-colliding paths initially resolved to the internal disk.
+After a normal unmount and distinct remount the volume identities matched.
+Neither a forced unmount nor a change of boot order was necessary.
+
+**Media readback, 2026-12-14:** all 251 tests passed with both private
+rollback exercises and the local ABI check enabled. The Kingston lab
+matched all 385 private files, tree
+`dbb26b7990d3fdb596fde1ab5f9b0c2f205102d2c5507bb4061e88b2b30d9d07`.
+Only the Marvell executable changed. The recovery check covered 1,042
+files and the USB rollback helpers before and after the write. The new
+Orchard menu recognizes both 8 and 9 and leaves native joins to macOS.
+The loaded driver remained binding-8. Replacing a USB file never changes
+the running radio or verifies a connection.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional
@@ -572,7 +652,7 @@ with the previous radio. Do not activate the retired `devices.cfg` radio.
 
 | Component | What is present | What is not established |
 | --- | --- | --- |
-| Marvell | [Binding-7 Apple scan cache and menu](#binding-7-boot-2026-12-13), [binding-8 join trial](#binding-8-join-trial) | Live association and traffic on binding-8 |
+| Marvell | [Apple scan cache and menu](#binding-7-boot-2026-12-13), [binding-9 WPA2 selection](#binding-9-wpa2-trial) | Live association and traffic on binding-9 |
 | Apple sharing | Read-only `./orchard airdrop` check | No AWDL peer path or verified AirDrop or Universal Clipboard exchange |
 | Cameras | Dual RGB driver and optional white indicator + [CAM3 standby interlock](CAMERA.md#passive-ir-readback) | No IR stream, illumination or face authentication |
 | GTX 1060 | [Passive PCI visibility](NVIDIA-RESEARCH.md#passive-trial-boot-pci-confirmed-compute-unavailable); Intel drives the display | No PCI probe driver, GPU DMA, CUDA runtime or training |
@@ -588,16 +668,16 @@ additional failures. Do not attempt an unattended or remote-only restart.
 1. Boot from the Kingston (Volume Down + Power). At Ubuntu GRUB press
    `c`, enter `configfile /lab.cfg`, then choose macOS without setting
    a default. The five seconds apply to OpenCore, not the GRUB menu.
-2. After login run `./orchard check-lab-boot --require-join`, `python3 tools/trial_devices.py status`,
+2. After login run `./orchard check-lab-boot --require-personal`, `python3 tools/trial_devices.py status`,
    `./orchard gpu`, `./orchard wifi` and `./orchard airdrop`. No hardware
    requests are necessary for these checks. Unavailable (77) on GPU memory,
    Wi-Fi service and AirDrop is expected on an idle lab. The lab check itself
-   must pass. With `--require-join` it checks for the loaded binding-8
+   must pass. With `--require-personal` it checks for the loaded binding-9
    driver and matching camera guard, never the USB contents. The earlier
-   `--require-scan` accepts either binding-7 or binding-8. A verified
+   `--require-join` checks only binding-8; `--require-scan` accepts 7, 8 or 9. A verified
    replacement on disk does not change the currently loaded driver.
    Without that option the general check also recognizes a good binding-6
-   boot. Use `python3 tools/stage_lab.py check-join` separately for the
+   boot. Use `python3 tools/stage_lab.py check-personal` separately for the
    replacement media. If a check contradicts the expected state, stop.
 3. Before considering any hardware request verify a visible display, en1
    connectivity, cameras idle, station gate waiting, no controller and no

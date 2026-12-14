@@ -9,7 +9,7 @@ results="$root/results"
 case "${1:-baseline}" in
   baseline) ;;
   scan-list) results="$results/scan-list" ;;
-  native|native-drain|native-join)
+  native|native-drain|native-join|native-personal)
     results="$results/$1"
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
@@ -19,7 +19,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -57,7 +57,7 @@ if [[ ${1:-baseline} == native* ]]; then
   cp -R "$root/radio/native" orchard
   abi=()
   join_flags=()
-  if [[ $1 == native-join ]]; then
+  if [[ $1 == native-join || $1 == native-personal ]]; then
     abi+=(--join)
     join_flags+=(-DORCHARD_CONFIRM -DORCHARD_JOIN -DORCHARD_SINGLE_STATION)
   fi
@@ -75,12 +75,18 @@ if [[ ${1:-baseline} == native* ]]; then
   /usr/bin/patch -F 0 -p1 < "$root/trials/native-scan.patch"
   if [[ $1 == native-drain ]]; then
     args+=('GCC_PREPROCESSOR_DEFINITIONS=$(inherited) ORCHARD_DRAIN_ONLY=1')
-  elif [[ $1 == native-join ]]; then
+  elif [[ $1 == native-join || $1 == native-personal ]]; then
     cp "$root"/radio/join/*.inc orchard/
     cp "$root"/radio/peer/{PeerAddress,PeerCommand}.h nxp-mwifiex/mlan/
     for name in native-confirm native-start station-mac native-join; do
       /usr/bin/patch -F 0 -p1 < "$root/trials/$name.patch"
     done
+    if [[ $1 == native-personal ]]; then
+      cp "$root/radio/personal/StationPolicy.inc" orchard/
+      cp "$root/radio/personal/StationSecurity.h" nxp-mwifiex/mlan/
+      /usr/bin/patch -F 0 -p1 < "$root/trials/native-personal.patch"
+      join_flags+=(-DORCHARD_PERSONAL)
+    fi
   fi
   for test in native_wifi native_station native_workers native_binding; do
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -D__IO80211_TARGET=150200 -D__MAC_15_2=150200 \
@@ -96,14 +102,23 @@ if [[ ${1:-baseline} == native* ]]; then
         -Wno-pointer-sign -Wno-address-of-packed-member -target x86_64-apple-macos15.4)
   xcrun clang "${scan[@]}" -c "$root/tests/native_scan_io.c" -o native_scan_io.o
   xcrun clang "${scan[@]}" -c nxp-mwifiex/mlan/mlan_11h.c -o native_scan_11h.o
-  xcrun clang++ -target x86_64-apple-macos15.4 -O1 -std=gnu++20 -nostdinc -fno-rtti -fno-exceptions \
-    -DKERNEL -DKERNEL_PRIVATE -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -Wall -Wextra -Werror -Wno-deprecated-anon-enum-enum-conversion -Wno-inconsistent-missing-override \
-    -isystem MacKernelSDK/Headers -isystem wcl/include -isystem wcl/include/Airport \
-    -isystem wcl/AirportItlwm -isystem wcl/include/Airport/macOS15 -isystem nxp-mwifiex/mlan \
-    -isystem Contents/MacOS -isystem orchard -Wl,-dead_strip "$root/tests/native_host.cpp" \
+  host_flags=(-target x86_64-apple-macos15.4 -O1 -std=gnu++20 -nostdinc -fno-rtti -fno-exceptions
+    -DKERNEL -DKERNEL_PRIVATE -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
+    -Wall -Wextra -Werror -Wno-deprecated-anon-enum-enum-conversion -Wno-inconsistent-missing-override
+    -isystem MacKernelSDK/Headers -isystem wcl/include -isystem wcl/include/Airport
+    -isystem wcl/AirportItlwm -isystem wcl/include/Airport/macOS15 -isystem nxp-mwifiex/mlan
+    -isystem Contents/MacOS -isystem orchard -Wl,-dead_strip)
+  xcrun clang++ "${host_flags[@]}" "$root/tests/native_host.cpp" \
     ${join_flags[@]+"${join_flags[@]}"} native_scan_io.o native_scan_11h.o -o native_host
   ./native_host
+  if [[ $1 == native-personal ]]; then
+    # Construct real MLAN association commands in memory; assert on any transport call.
+    xcrun clang "${scan[@]}" -DDEBUG_LEVEL1 -DORCHARD_PERSONAL -DORCHARD_SINGLE_STATION -c \
+      "$root"/tests/native_{confirm,start}_io.c nxp-mwifiex/mlan/mlan_{11d,11h,11n,11ac,11ax,cfp,join,misc,wmm}.c
+    xcrun clang++ "${host_flags[@]}" "${join_flags[@]}" -DORCHARD_START "$root/tests/native_confirm.cpp" \
+      native_{confirm,start}_io.o mlan_{11d,11h,11n,11ac,11ax,cfp,join,misc,wmm}.o -o native_confirm
+    ./native_confirm
+  fi
   # Use the real vendor cache and radio command/response routines. LTO keeps
   # unused transport functions out of this host-side sanitizer binary.
   power=(-O1 -flto -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
@@ -114,7 +129,7 @@ if [[ ${1:-baseline} == native* ]]; then
     -Wno-pointer-sign -Wno-address-of-packed-member -Wl,-dead_strip native_power.o \
     ${join_flags[@]+"${join_flags[@]}"} nxp-mwifiex/mlan/mlan_cmdevt.c "$root/tests/native_power_io.c" -o native_power
   ./native_power
-  if [[ $1 == native-join ]]; then
+  if [[ $1 == native-join || $1 == native-personal ]]; then
     xcrun clang++ "${power[@]}" -std=c++17 -Wall -Wextra -Werror -Iorchard \
       -Wno-gnu-variable-sized-type-not-at-end -c "$root/tests/native_address.cpp" -o native_address.o
     xcrun clang "${power[@]}" -DORCHARD_SINGLE_STATION -std=gnu99 -fgnu89-inline \

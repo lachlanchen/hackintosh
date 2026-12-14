@@ -10,9 +10,15 @@
 static mlan_ioctl_req *expected;
 static BSSDescriptor_t *selected;
 static unsigned accepted;
+#ifdef ORCHARD_PERSONAL
+static void checkCommand(mlan_private *,BSSDescriptor_t *);
+#endif
 
 static mlan_status capture_start(mlan_private *priv,t_void *request,BSSDescriptor_t *row) {
     assert(priv && priv->adapter->priv[0]==priv && request==expected && selected==row);
+#ifdef ORCHARD_PERSONAL
+    checkCommand(priv,row);
+#endif
     ++accepted;
     return MLAN_STATUS_SUCCESS;
 }
@@ -20,6 +26,10 @@ static mlan_status capture_start(mlan_private *priv,t_void *request,BSSDescripto
 #define wlan_associate capture_start
 #include "mlan_sta_ioctl.c"
 #undef wlan_associate
+
+#ifdef ORCHARD_PERSONAL
+#include "native_association.inc"
+#endif
 
 void startCandidate(void *adapter,mlan_ioctl_req *req) {
     mlan_adapter *a=adapter;
@@ -52,6 +62,18 @@ void startCandidate(void *adapter,mlan_ioctl_req *req) {
     REFUSE(a->pscan_table,MNULL);
     REFUSE(wanted->idx,0);
     REFUSE(wanted->ssid.ssid_len,33);
+#ifdef ORCHARD_PERSONAL
+    REFUSE(p->wps.session_enable,MTRUE);
+    REFUSE(p->sec_info.wpa_enabled,MTRUE);
+    REFUSE(p->sec_info.ewpa_enabled,!p->sec_info.ewpa_enabled);
+    REFUSE(p->sec_info.wpa2_enabled,!p->sec_info.wpa2_enabled);
+    REFUSE(p->sec_info.encryption_mode,MLAN_ENCRYPTION_MODE_TKIP);
+    if (selected->prsn_ie) {
+        REFUSE(selected->prsn_ie,MNULL);
+        REFUSE(p->wpa_ie_len,0);
+        for (unsigned i=0;i<p->wpa_ie_len;++i) REFUSE(p->wpa_ie[i],p->wpa_ie[i]^1);
+    }
+#endif
 #undef REFUSE
     assert(wlan_bss_ioctl_start(a,req)==MLAN_STATUS_PENDING && accepted==1 && !p->port_open);
     p->port_ctrl_mode=MFALSE;

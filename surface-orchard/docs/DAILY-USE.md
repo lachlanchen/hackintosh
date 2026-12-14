@@ -19,8 +19,9 @@ picker and other EFI drivers were preserved.
 - **Networking and phone sharing:** Keep the working USB network adapter
   for remote access during driver development. The earlier Orchard Wi-Fi
   driver joins networks but presents Ethernet, not Apple Wi-Fi. The
-  native station candidate needs a successful hardware attach, association
-  and traffic test before it can replace that driver. Real AirDrop needs
+  [native trial](NATIVE-WIFI.md#binding-9-wpa2-trial) has attached and
+  shown networks, but still needs association and traffic tests before
+  it can replace that driver. Real AirDrop needs
   Apple's peer Wi-Fi transport and Bluetooth; [Universal Clipboard](https://support.apple.com/en-gb/102430)
   also requires the Continuity/Handoff path. Neither is restored merely by
   renaming Ethernet. The [same-LAN workaround](NATIVE-WIFI.md#same-lan-alternative)
@@ -144,8 +145,8 @@ mode cycle restored the physical screen without rebooting. See the
 - The observed normal driver completed a scan reporting 24 BSS entries, but
   its ABI cannot return names. It does not fabricate a list from prior profiles.
   The administrative scan reader returns unsupported on that build. The menu
-  can be used for manual joins now. Native Control Center and AirDrop/AWDL
-  remain unimplemented.
+  can be used for manual joins now. This normal driver does not provide
+  native Control Center Wi-Fi or AirDrop/AWDL.
 - **AirPods:** Connect one pair in Bluetooth Settings first, then choose
   **Orchard > Remember Connected AirPods for Login and Wake**. Grant Bluetooth
   access if macOS asks. Selection requires exactly one connected, paired device
@@ -204,7 +205,7 @@ profiles, or a cached snapshot when connected or with saved profiles.
 build starts a new scan while connected or the join window is open. This
 is the Orchard menu, not Apple's Wi-Fi provider or AirDrop.
 
-**Apple Wi-Fi trials (24G720).** On binding-6 and binding-7 Orchard uses
+**Apple Wi-Fi trials (24G720).** On binding-6 through binding-9 the updated Orchard uses
 a leaf symbol beside its name, leaving the Wi-Fi symbol to macOS. Open
 **Orchard > Wi-Fi Settings...** for Apple's network list and passwords.
 The status row checks the Marvell station and its matching data port.

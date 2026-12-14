@@ -326,8 +326,15 @@ static void testPeerWindow() {
     printf("Peer window: 32768 timing cases, %u bounded leases with late, early and silent events.\n",exercised);
 }
 
+#ifdef ORCHARD_PERSONAL
+#include "native_personal.inc"
+#endif
+
 int main() {
     testBeacons();
+#ifdef ORCHARD_PERSONAL
+    testPersonal();
+#endif
     testChannels();
     testSeries();
     testWire();

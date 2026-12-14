@@ -7,7 +7,7 @@ import struct
 import subprocess
 import tempfile
 
-from orchard_postboot import marvell_interface, registry, report
+from orchard_postboot import STATION_REVISIONS, marvell_interface, registry, report
 
 PEER_CLASSES = ("IO80211Interface", "IO80211VirtualInterface", "IO80211AWDLInterface")
 
@@ -129,17 +129,22 @@ JOIN_STEPS = ("none", "latency", "address", "readback", "identity", "decode", "s
               "rejected", "extended", "linkUpdate", "qos")
 
 
-def join_totals(node):
-    """The binding-8 counter record contains no addresses, network names or keys."""
+PERSONAL_STEPS = JOIN_STEPS + ("candidate", "specification", "advertisement", "authentication",
+                               "material", "overrideIE")
+
+
+def join_totals(node, *, revision="binding-8"):
+    """Keep decision codes bound to the loaded revision, not just the byte length."""
     raw = node.get("OrchardJoinTotals")
     if not isinstance(raw, bytes) or len(raw) != 44:
         return None
     version, latency, addresses, writes, verified, faults, candidates, submitted, connected, step, rc = (
         struct.unpack("<11I", raw))
-    if (version != 1 or not 0 < step < len(JOIN_STEPS) or faults > 1 or
+    steps = {("binding-8",1):JOIN_STEPS, ("binding-9",2):PERSONAL_STEPS}.get((revision,version))
+    if (not steps or not 0 < step < len(steps) or faults > 1 or
             not verified+faults <= writes <= addresses or not connected <= submitted <= candidates):
         return None
-    return (latency, addresses, writes, verified, faults, candidates, submitted, connected, JOIN_STEPS[step], rc)
+    return (latency, addresses, writes, verified, faults, candidates, submitted, connected, steps[step], rc)
 
 
 def scan_interval(before, after):
@@ -237,14 +242,14 @@ def station_status(data, nodes):
             print("Orchard Ethernet-style driver. Apple Wi-Fi is not provided by this build.")
         return False
     print("Native gate:", data.get("native_gate"))
-    if data.get("native_revision") in ("binding-6","binding-7","binding-8"):
+    if data.get("native_revision") in STATION_REVISIONS.values():
         print("Running revision:", data["native_revision"])
     if data.get("native_gate") != "matching" or len(nodes) != 1 or not isinstance(nodes[0], dict):
         print("Native controller not confirmed. No request made.")
         return False
     node = nodes[0]
-    if data.get("native_revision")=="binding-8" and "OrchardJoinTotals" in node:
-        counts = join_totals(node)
+    if data.get("native_revision") in ("binding-8","binding-9") and "OrchardJoinTotals" in node:
+        counts = join_totals(node,revision=data["native_revision"])
         if counts is None:
             print("Unexpected join record. No further checks.")
             return False

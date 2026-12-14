@@ -69,7 +69,9 @@ def main(argv=None):
     commands.add_parser("install-menu", help="build, test and stage an existing Orchard menu for next login")
     station = commands.add_parser("verify-station", help="verify a locally built native Wi-Fi trial without loading it")
     station.add_argument("bundle", type=Path)
-    station.add_argument("--join", action="store_true", help="verify the exact binding-8 trial")
+    build = station.add_mutually_exclusive_group()
+    build.add_argument("--join", action="store_true", help="verify the exact binding-8 trial")
+    build.add_argument("--personal", action="store_true", help="verify the exact binding-9 trial")
     commands.add_parser("check-station-boot", help="verify the mounted Kingston station trial without starting it")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
@@ -78,6 +80,8 @@ def main(argv=None):
                           help="check the running scan-capable lab, without scanning or checking the USB")
     revision.add_argument("--require-join", action="store_true",
                           help="check the running binding-8 lab only, without joining or checking the USB")
+    revision.add_argument("--require-personal", action="store_true",
+                          help="check the running binding-9 lab only, without joining or checking the USB")
     gpu = commands.add_parser("verify-gpu", help="check a GP106 trial kext without installing or starting it")
     gpu.add_argument("bundle", type=Path)
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
@@ -101,7 +105,7 @@ def main(argv=None):
         return 0
     if args.action == "verify-station":
         from stage_station import verify_build
-        verify_build(args.bundle.absolute(), revision=8 if args.join else 7)
+        verify_build(args.bundle.absolute(), revision=9 if args.personal else 8 if args.join else 7)
         return 0
     if args.action == "verify-gpu":
         from gp106_imports import verify
@@ -112,7 +116,8 @@ def main(argv=None):
         return check_boot()
     if args.action == "check-lab-boot":
         from stage_lab import check_boot
-        return check_boot(require_scan=args.require_scan, require_join=args.require_join)
+        return check_boot(require_scan=args.require_scan, require_join=args.require_join,
+                          require_personal=args.require_personal)
     if args.action == "wifi":
         from check_airdrop import observe
         return observe(station_only=True)

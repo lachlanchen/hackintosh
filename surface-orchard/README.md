@@ -68,10 +68,13 @@ Firmware returned scan records but the Apple list was empty. With
 [binding-7](docs/NATIVE-WIFI.md#binding-7-boot-2026-12-13), CoreWLAN cached
 21 access points and Apple's menu showed seven network rows. An actual
 join returned unsupported before reaching firmware. The
-[binding-8 join trial](docs/NATIVE-WIFI.md#binding-8-join-trial) adds
-the missing preflight, private address and link handling. It has passed
-offline tests, **not** a live connection or transfer. Use
-`./orchard check-lab-boot --require-join` to identify the running trial.
+[binding-8 join trial](docs/NATIVE-WIFI.md#binding-8-join-trial) passed
+Apple preflight and verified three station address changes on hardware,
+but rejected a mixed WPA/WPA2 access point before contacting it.
+The [binding-9 WPA2 trial](docs/NATIVE-WIFI.md#binding-9-wpa2-trial)
+selects only WPA2-CCMP on that type of network. Offline command tests
+passed; **a live connection and traffic still need verification**.
+Use `./orchard check-lab-boot --require-personal` on the original lab.
 Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 No entry enables AirDrop or CUDA. The [manual GPU profile](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification)

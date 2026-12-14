@@ -1,0 +1,96 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -70,1 +70,1 @@
+-        if (!setProperty("OrchardNativeRevision","binding-8")) return false;
++        if (!setProperty("OrchardNativeRevision","binding-9")) return false;
+@@ -86,1 +86,1 @@
+-        if (!d || d->getCount()!=1 || d->getObject("AttachStationV8")!=kOSBooleanTrue)
++        if (!d || d->getCount()!=1 || d->getObject("AttachStationV9")!=kOSBooleanTrue)
+--- a/orchard/NativeScan.hpp
++++ b/orchard/NativeScan.hpp
+@@ -142,1 +142,2 @@
+-struct Beacon {
++#include "StationPolicy.inc"
++struct Beacon {
+@@ -147,33 +148,8 @@
+-    Security security() const {
+-        if (meta.ieLength>sizeof(elements)) return Security::unknown;
+-        bool secure=false, rsn=false;
+-        for (size_t at=0;at<meta.ieLength;) {
+-            if (meta.ieLength-at<2) return Security::unknown;
+-            const unsigned type=elements[at], n=elements[at+1];
+-            at+=2;
+-            if (n>meta.ieLength-at) return Security::unknown;
+-            if (type==48) {
+-                if (rsn || !ccmpPersonal(elements+at,n)) return Security::unknown;
+-                rsn=true;
+-            }
+-            if (type==221 && n>=4 && !memcmp(elements+at,"\x00\x50\xf2\x01",4)) secure=true;
+-            at+=n;
+-        }
+-        if (!(meta.capability&0x10)) return !secure && !rsn ? Security::open : Security::unknown;
+-        return rsn && !secure ? Security::wpa2 : Security::unknown;
+-    }
+-
+-    bool selected(const AirportWCL::JoinRequest &request) const {
+-        if (!meta.ssidLength || meta.ssidLength>32 || request.ssidLength!=meta.ssidLength ||
+-            !address(request.bssid) || memcmp(request.bssid,meta.bssid,6) ||
+-            memcmp(request.ssid,meta.ssid,meta.ssidLength) ||
+-            (request.channelSpec && request.channelSpec!=meta.channelSpec)) return false;
+-        using Auth=AirportWCL::LegacyAuth;
+-        const auto auth=AirportWCL::classifyLegacyAuth(request);
+-        if (auth==Auth::Open) return security()==Security::open && !request.rsnLength;
+-        if (auth!=Auth::Personal || request.upperAuth!=8 || security()!=Security::wpa2) return false;
+-        return !request.rsnLength || (request.rsn[0]==48 &&
+-               ccmpPersonal(request.rsn+2,request.rsnLength-2));
+-    }
+-
+-    bool matches(const AirportWCL::ScanRequest &request) const {
++    Security security() const { return advertised(meta,elements); }
++    StationStep decision(const AirportWCL::JoinRequest &request) const {
++        return selection(meta,elements,request);
++    }
++    bool selected(const AirportWCL::JoinRequest &request) const {
++        return decision(request)==StationStep::none;
++    }
++    bool matches(const AirportWCL::ScanRequest &request) const {
+--- a/orchard/StationJoinState.inc
++++ b/orchard/StationJoinState.inc
+@@ -3,5 +3,1 @@
+-    enum class Step : uint32_t {
+-        none, latency, address, readback, identity, decode, stale, lookup,
+-        duplicate, channel, filter, policy, missing, submit, pending, associated, rejected,
+-        extended, linkUpdate, qos
+-    };
++    using Step=orchard::wifi::StationStep;
+@@ -9,1 +5,1 @@
+-        uint32_t version=1, latency=0, addresses=0, writes=0, verified=0, faults=0;
++        uint32_t version=2, latency=0, addresses=0, writes=0, verified=0, faults=0;
+--- a/orchard/NativeFlow.inc
++++ b/orchard/NativeFlow.inc
+@@ -212,1 +212,2 @@
+-            if (!scratch.selected(j)) return record(Step::policy,kIOReturnUnsupported);
++            const auto failed=scratch.decision(j);
++            if (failed!=Step::none) return record(failed,kIOReturnUnsupported);
+--- a/nxp-mwifiex/mlan/mlan_sta_ioctl.c
++++ b/nxp-mwifiex/mlan/mlan_sta_ioctl.c
+@@ -34,1 +34,2 @@
+-#include "mlan_main.h"
++#include "mlan_main.h"
++#include "StationSecurity.h"
+@@ -1041,1 +1042,1 @@
+-	if (!row || !wanted->ssid.ssid_len ||
++	if (!orchard_station_security(pmpriv, row) || !wanted->ssid.ssid_len ||
+--- a/nxp-mwifiex/mlan/mlan_join.c
++++ b/nxp-mwifiex/mlan/mlan_join.c
+@@ -38,1 +38,2 @@
+-#include "mlan_main.h"
++#include "mlan_main.h"
++#include "StationSecurity.h"
+@@ -1106,1 +1107,5 @@
+-	pbss_desc = (BSSDescriptor_t *)pdata_buf;
++	pbss_desc = (BSSDescriptor_t *)pdata_buf;
++	if (!orchard_station_security(pmpriv, pbss_desc)) {
++		LEAVE();
++		return MLAN_STATUS_FAILURE;
++	}

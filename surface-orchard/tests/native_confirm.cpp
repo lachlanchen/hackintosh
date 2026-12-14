@@ -9,6 +9,12 @@ extern "C" void findCandidate(mlan_ioctl_req *,int);
 #ifdef ORCHARD_START
 extern "C" void startCandidate(void *,mlan_ioctl_req *);
 #endif
+#ifdef ORCHARD_PERSONAL
+extern "C" void applyPersonal(void *,mlan_ioctl_req *,unsigned);
+extern "C" t_u16 testRead16(const void *p) { return Host::read16(p); }
+extern "C" void checkCompanion(void *,unsigned,int);
+static bool mixed;
+#endif
 
 enum class Change {
     none, moved, wrongChannel, zeroChannel, wrongBand, otherBand, wrongRow, noRow,
@@ -24,13 +30,25 @@ static void reply(unsigned row,unsigned channel,bool secure,ScanWire::OrchardInf
         uint8_t id[]={2,0,0,0,1,uint8_t(i)};
         scanStore(i-1,6,-55,true,id,hidden,sizeof(hidden));
     }
-    uint8_t body[64]={0,0,0,0,0,0,0,0,100,0,1,0,0,sizeof(ssid),'S','B','2',3,1,uint8_t(channel)};
+    uint8_t body[96]={0,0,0,0,0,0,0,0,100,0,1,0,0,sizeof(ssid),'S','B','2',3,1,uint8_t(channel)};
+    unsigned n=20;
     if (secure) {
         body[10]|=0x10;
-        memcpy(body+20,rsn,sizeof(rsn));
+        memcpy(body+n,rsn,sizeof(rsn));
+        n+=sizeof(rsn);
     }
-    scanStore(row-1,channel,-52,true,bssid,body,20+(secure?sizeof(rsn):0));
-    if (sta) sta->expect(-52,channel,bssid,body,20+(secure?sizeof(rsn):0));
+#ifdef ORCHARD_PERSONAL
+    const uint8_t rates[]={1,3,12,24,48};
+    const uint8_t wpa[]={221,22,0,80,242,1,1,0,0,80,242,4,1,0,0,80,242,4,1,0,0,80,242,2};
+    memcpy(body+n,rates,sizeof(rates));
+    n+=sizeof(rates);
+    if (secure && mixed) {
+        memcpy(body+n,wpa,sizeof(wpa));
+        n+=sizeof(wpa);
+    }
+#endif
+    scanStore(row-1,channel,-52,true,bssid,body,n);
+    if (sta) sta->expect(-52,channel,bssid,body,n);
     finishScan();
     checkHost(host.siteCount==1 && host.scanCount==row);
 }
@@ -59,6 +77,9 @@ static bool confirm(unsigned row,unsigned selected,bool secure,bool immediate,bo
     }
     if (secure) {
         selection[20]=8; selection[68]=sizeof(pmk); selection[72]=6;
+#ifdef ORCHARD_PERSONAL
+        if (mixed) selection[20]|=2;
+#endif
         memcpy(selection+80,pmk,sizeof(pmk));
     }
     checkHost(!sta.handle(Request::join,selection) && !sta.window.valid);
@@ -84,9 +105,15 @@ static bool confirm(unsigned row,unsigned selected,bool secure,bool immediate,bo
             return true;
         }
         checkHost(phase>=2 && phase<=8);
+#ifdef ORCHARD_PERSONAL
+        if (phase<8) applyPersonal(host.adapter,submitted,phase);
+#endif
         if (phase==8) {
             checkHost(host.connectBss.sub_command==MLAN_OID_BSS_FIND_BSS);
             findCandidate(submitted,secure);
+#ifdef ORCHARD_PERSONAL
+            checkCompanion(host.adapter,row,mixed && secure);
+#endif
             checkHost(p.idx==row && p.channel==channel && p.bss_band==(channel>14 ? BAND_A : BAND_G));
             switch (fault) {
                 case Change::wrongChannel: p.channel=149; break;
@@ -144,6 +171,14 @@ int main() {
     puts("Confirm: 48 matching lookups reached BSS_START. All 624 changes rejected.");
 #ifdef ORCHARD_START
     puts("Start: 48 matching table rows reached the simulated association boundary. 576 stale rows rejected.");
+#endif
+#ifdef ORCHARD_PERSONAL
+    mixed=true;
+    for (auto row:rows) for (unsigned mode=0;mode<8;++mode) {
+        checkHost(confirm(row,mode&4 ? 6 : 36,true,mode&2,mode&1,Change::none));
+        checkHost(!confirm(row,mode&4 ? 6 : 36,true,mode&2,mode&1,Change::security));
+    }
+    puts("Mixed: 24 WPA2-only association commands; 24 changed security confirmations refused.");
 #endif
 #else
     checkHost(mismatches==528);

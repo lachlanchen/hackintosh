@@ -7,7 +7,10 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
-#ifdef ORCHARD_JOIN
+#if defined(ORCHARD_PERSONAL)
+#define STATION_REVISION "binding-9"
+#define STATION_ATTACH "AttachStationV9"
+#elif defined(ORCHARD_JOIN)
 #define STATION_REVISION "binding-8"
 #define STATION_ATTACH "AttachStationV8"
 #else

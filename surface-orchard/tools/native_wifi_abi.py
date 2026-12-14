@@ -68,7 +68,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--plist", type=Path)
-    parser.add_argument("--join", action="store_true", help="Generate the isolated binding-8 interface")
+    parser.add_argument("--join", action="store_true", help="Generate the isolated station join interface")
     args = parser.parse_args()
     handlers = JOIN_HANDLERS if args.join else HANDLERS
     contents = declarations(json.load(sys.stdin), handlers)

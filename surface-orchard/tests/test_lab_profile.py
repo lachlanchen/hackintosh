@@ -215,9 +215,12 @@ class LabTests(unittest.TestCase):
         for state in (idle,done):
             self.assertEqual(step(state,"attach"),[trial.SCAN_ATTACH,"--attach"])
             self.assertEqual(step(state,"attach",native_revision="binding-8"),[trial.JOIN_ATTACH,"--attach"])
+            self.assertEqual(step(state,"attach",native_revision="binding-9"),[trial.PERSONAL_ATTACH,"--attach"])
         for state in (pulse,self.camera,idle|dict(infrared_id="power failed")):
             with self.assertRaises(ValueError):
                 step(state,"attach",native_revision="binding-8")
+            with self.assertRaises(ValueError):
+                step(state,"attach",native_revision="binding-9")
         for state in (idle,pulse,done,self.camera,idle|dict(infrared_id="power failed"),
                       pulse|dict(infrared_id="IR shutdown unconfirmed")):
             for action in ("ir-pulse","ir-standby","infrared","attach"):
@@ -296,27 +299,34 @@ class LabTests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("ORCHARD_REHEARSE_JOIN")=="1", "requires both private 385-file profiles")
     def test_private_join_rollback_on_scratch_only(self):
-        before,after=lab.inventory(lab.GUARDED.profile),lab.inventory(lab.JOIN.profile)
+        self.rehearse_radio(lab.GUARDED,lab.JOIN,lab.RADIO_7,lab.RADIO_8)
+
+    @unittest.skipUnless(os.getenv("ORCHARD_REHEARSE_PERSONAL")=="1", "requires both private 385-file profiles")
+    def test_private_personal_rollback_on_scratch_only(self):
+        self.rehearse_radio(lab.JOIN,lab.PERSONAL,lab.RADIO_8,lab.RADIO_9)
+
+    def rehearse_radio(self,previous,next_trial,old,new):
+        before,after=lab.inventory(previous.profile),lab.inventory(next_trial.profile)
         self.assertEqual(len(before),385)
-        self.assertEqual(after,before|{lab.WIFI_BIN:lab.RADIO_8})
-        self.assertEqual(before[lab.WIFI_BIN],lab.RADIO_7)
+        self.assertEqual(after,before|{lab.WIFI_BIN:new})
+        self.assertEqual(before[lab.WIFI_BIN],old)
         with tempfile.TemporaryDirectory(dir=lab.ROOT/"build") as tmp, \
                 patch("normal_front.mounted") as mounted, \
                 patch("usb_gpu_visibility.verify_inputs",return_value=({}, {}, None, None)):
             scratch=Path(tmp).resolve()
             profile=scratch/"SB2"/"lab"
             self.assertEqual(scratch.parent,lab.ROOT/"build")
-            shutil.copytree(lab.GUARDED.profile,profile,symlinks=True,copy_function=shutil.copyfile)
+            shutil.copytree(previous.profile,profile,symlinks=True,copy_function=shutil.copyfile)
             (scratch/"lab.cfg").write_bytes(lab.LAB.shortcut)
             def run(rollback=False,files=after):
-                lab.update_pair(scratch,None,before,files,rollback,join=True)
+                lab.update_pair(scratch,None,before,files,rollback,trial=next_trial)
             with self.assertRaisesRegex(ValueError,"Only the radio"):
                 run(files=after|{"config.plist":"different"})
             actual=lab.replace
             def interrupt(target,source,*args,**kwargs):
                 self.assertEqual(target,profile)
                 actual(target,source,*args,**kwargs)
-                if source==lab.JOIN.profile/lab.WIFI_BIN:
+                if source==next_trial.profile/lab.WIFI_BIN:
                     raise OSError("interrupted after replacement")
             with patch.object(lab,"replace",side_effect=interrupt),self.assertRaisesRegex(OSError,"interrupted"):
                 run()
@@ -325,8 +335,8 @@ class LabTests(unittest.TestCase):
             self.assertEqual(lab.inventory(profile),after)
             run(True)
             self.assertEqual(lab.inventory(profile),before)
-            self.assertEqual(lab.inventory(lab.GUARDED.profile),before)
-            self.assertEqual(lab.inventory(lab.JOIN.profile),after)
+            self.assertEqual(lab.inventory(previous.profile),before)
+            self.assertEqual(lab.inventory(next_trial.profile),after)
             self.assertTrue(mounted.called)
 
     def test_pair_swap_error_after_either_rename(self):
@@ -388,6 +398,20 @@ class LabTests(unittest.TestCase):
                     self.assertNotIn("configfile", output.getvalue())
             review.assert_not_called()
             self.assertEqual(snapshot.call_count,3)
+
+    def test_require_personal_needs_the_exact_live_driver(self):
+        current=self.data|dict(native_revision="binding-9",front_camera_trial=self.camera|dict(infrared_light="idle"))
+        with patch.object(lab.os,"getuid",return_value=501), patch.object(lab,"review") as review, \
+                patch.object(lab,"route_present",return_value=True), patch.object(lab,"station_snapshot"), \
+                patch.object(lab,"report") as report:
+            for change in ({},{"native_gate":"matching"},{"lab_trial":None},{"native_revision":"binding-8"},
+                           {"front_camera_trial":self.camera},{"ac_power":False},{"native_revision":"binding-10"}):
+                report.return_value=current|change
+                with self.subTest(change=change),redirect_stdout(StringIO()) as output:
+                    self.assertEqual(main(["check-lab-boot","--require-personal"]),
+                                     0 if not change or change=={"native_gate":"matching"} else 77)
+                    self.assertNotIn("configfile",output.getvalue())
+            review.assert_not_called()
 
     def test_require_join_is_running_only_and_never_uses_the_usb_as_proof(self):
         current=self.data|dict(native_revision="binding-8",front_camera_trial=self.camera|dict(infrared_light="idle"))

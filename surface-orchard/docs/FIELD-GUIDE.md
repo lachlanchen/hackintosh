@@ -7,6 +7,13 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
+**2026-12-14, binding-8 lab:** Apple Wi-Fi was initially off as designed.
+After manual startup and power-on the Apple menu had seven enabled rows.
+The chosen AP advertised both WPA and WPA2. The station rejected this
+before contacting the router. Do not infer an incorrect password.
+See [the binding-9 command tests](NATIVE-WIFI.md#binding-9-wpa2-trial).
+Bluetooth was powered, but there was no `awdl0` or AirDrop transfer.
+
 **2026-12-14, binding-7 lab:** [Apple's join path](NATIVE-WIFI.md#binding-8-join-trial)
 returned unsupported before MLAN started a connection. No Marvell IP or
 AirDrop transfer. A separate [black panel after display idle](references/DISPLAY-WAKE.md#join-investigation-2026-12-14)

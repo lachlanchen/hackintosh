@@ -26,6 +26,17 @@ class AirDropTests(unittest.TestCase):
             with self.subTest(index=index,value=value):
                 self.assertIsNone(check.join_totals(node(record(values))))
 
+    def test_personal_steps_do_not_reinterpret_earlier_versions(self):
+        for revision,version in (("binding-7",2),("binding-8",2),("binding-9",1),("binding-9",2)):
+            for step in range(20,27):
+                raw=struct.pack("<11I",version,2,1,1,1,0,1,0,0,step,0xe00002c7)
+                detail=check.join_totals({"OrchardJoinTotals":raw},revision=revision)
+                if revision=="binding-9" and version==2 and step<26:
+                    self.assertEqual(detail[8],("candidate","specification","advertisement","authentication",
+                                                "material","overrideIE")[step-20])
+                else:
+                    self.assertIsNone(detail)
+
     def test_only_a_unique_marvell_child(self):
         en = {"IOObjectClass":"IOEthernetInterface", "BSD Name":"en5"}
         controller = {"IOObjectClass":"MarvellW8897Controller", "IOPCIPrimaryMatch":"0x2b3811ab",
