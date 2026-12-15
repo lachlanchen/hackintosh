@@ -5,11 +5,13 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import native_startup as boot
 import check_startup
 import check_native_startup as audit
+import orchard_setup
 
 
 class NativeStartup(unittest.TestCase):
@@ -49,6 +51,77 @@ class NativeStartup(unittest.TestCase):
                 link.return_value = result
                 self.assertEqual(audit.check(), result)
             link.assert_called_with()
+
+    @patch("check_native_startup.subprocess.run")
+    def test_power_observation_belongs_to_this_boot(self, run):
+        session = uuid4()
+        run.return_value.returncode = 0
+        run.return_value.stdout = (str(session).upper() + "\n").encode()
+        self.assertTrue(audit.power_observed(str(session)))
+        self.assertEqual(run.call_args.args[0][-1], "appleWiFiPowerBoot")
+        self.assertFalse(audit.power_observed(str(uuid4())))
+        run.return_value.returncode = 1
+        self.assertFalse(audit.power_observed(str(session)))
+
+    @patch("builtins.print")
+    @patch("check_native_startup.agent", return_value=True)
+    @patch("check_native_startup.power_observed", return_value=True)
+    @patch("check_native_startup.registry", return_value=[])
+    @patch("check_native_startup.route_present", return_value=True)
+    @patch("check_native_startup.linked_port")
+    @patch("check_native_startup.join_generation")
+    @patch("check_native_startup.ipv4", return_value="test-ip")
+    def test_first_join_inputs(self, ip, gen, link, route, clients, power, job, log):
+        idle = dict(driver_status="idle", rear_capture="idle")
+        data = dict(ac_power=True, boot_session="A", front_camera_trial=idle)
+        port = ("en5", (52, 53, 54), "OrchardPort")
+        first = (50, "binding-12", 1, 1, 1)
+        gen.return_value, link.return_value = first, port
+        self.assertEqual(audit.first_join(data, []), ("A", (port, first, "test-ip")))
+        for obj, values in ((job, [False]), (power, [False]), (route, [False]), (clients, [[{}]]),
+                            (link, [None, ("en1", *port[1:])]), (ip, [None]),
+                            (gen, [None, (50, "binding-11", 1, 1, 1), (*first[:3], 1, 0),
+                                   (*first[:3], 2, 1), (*first[:3], 2, 2)])):
+            prior = obj.return_value
+            for invalid in values:
+                obj.return_value = invalid
+                self.assertIsNone(audit.first_join(data, []))
+            obj.return_value = prior
+        self.assertIsNone(audit.first_join(data | dict(ac_power=False), []))
+        for key in idle:
+            self.assertIsNone(audit.first_join(data | dict(front_camera_trial=idle | {key:"streaming"}), []))
+        self.assertNotIn("test-ip", str(log.call_args_list))
+
+    @patch("builtins.print")
+    @patch("check_native_startup.connection")
+    @patch("check_native_startup.first_join")
+    @patch("check_native_startup.startup")
+    def test_bound_first_join_stops_on_mismatch(self, startup, first, traffic, log):
+        inputs = ({}, [])
+        stamp = ("A", ("port", "join", "local-address"))
+        def test():
+            return orchard_setup.main(["check-native-boot", "--sustain"])
+        startup.return_value = None
+        self.assertEqual(test(), 77)
+        first.assert_not_called()
+        startup.return_value = inputs
+        first.return_value = None
+        self.assertEqual(test(), 77)
+        traffic.assert_not_called()
+        first.return_value = stamp
+        traffic.return_value = 77
+        self.assertEqual(test(), 77)
+        traffic.assert_called_once_with(https=True, sustain=True, expected=stamp[1])
+        traffic.return_value = 0
+        startup.side_effect = [inputs, None]
+        self.assertEqual(test(), 77)
+        startup.side_effect = None
+        for change in (None, ("B", stamp[1]), ("A", ("port", "different", "local-address"))):
+            first.side_effect = [stamp, change]
+            self.assertEqual(test(), 77)
+        first.side_effect = None
+        self.assertEqual(test(), 0)
+        self.assertNotIn("local-address", str(log.call_args_list))
 
     def setUp(self):
         self.original = boot.ROOT/"radio"/boot.SCRIPT

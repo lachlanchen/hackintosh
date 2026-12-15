@@ -1024,7 +1024,11 @@ automatic rejoin was still active for six more successful samples about
 A further Marvell-bound HTTPS check about an hour after rejoining
 returned HTTP 200. A fresh firmware status sample then showed all
 1,819 submissions completed, zero failed transmissions and the same
-three associations. The independent adapter remained first.
+three associations. A further six of six passed 111 to 113 minutes
+after automatic rejoin. A fresh status check showed 2,967 of 2,967 TX
+completions, none failed, still three associations and two intentional
+disconnects. A separate HTTPS control on the USB adapter passed too.
+The independent adapter remained first.
 This does **not** prove a hardware power cycle, boot-time attachment,
 default-route or DNS behavior, roaming, sleep recovery, or continuous
 throughput. No AWDL interface appeared. Keep the independent adapter.
@@ -1084,16 +1088,28 @@ experiments have frozen the computer. This is not a remote restart path.
    three minutes for a desktop, AC and an active independent en1 primary
    route. Allow another minute after login for startup and the first
    Orchard refresh. **Do not run a manual attachment or firmware command.**
-4. Run `./orchard check-native-boot`. Check the physical display and the
-   Apple menu. If already connected, run
-   `./orchard wifi-link --https --sustain` before any manual network
-   selection. Verify Bluetooth audio, touch and each color preview
-   separately. A recorded attempt does not prove success or auto-join.
+4. Check the physical display, then run `./orchard check-native-boot`
+   for a local inspection. To include traffic, run
+   `./orchard check-native-boot --sustain` **before** selecting a network
+   or opening a camera. This also performs the local checks. Verify
+   Bluetooth audio, touch and each color preview separately afterwards.
 5. On a failure, keep the backup adapter connected. Do not restart the
    service. The internal default and the existing `video.cfg` entry have
    no startup marker. To undo the dispatch from the desktop run `sudo -v`
    then `python3 tools/native_startup.py rollback`. This restores the exact
    old script for subsequent boots and leaves two inert helpers on disk.
+
+The optional traffic check requires a same-boot menu power observation,
+the startup attempt token, a successful radio job, matching services,
+AC, idle cameras, active en1 backup, usable IPv4 and exactly one submitted
+and completed join. It sends six HTTPS requests to Apple over two minutes,
+bound to the Marvell port. The controller, station, interface, join counters,
+address and default route must agree at sample boundaries. It checks the
+startup state again at the end. A failure does not imply a bad password.
+If macOS already retried or you selected a network manually, use
+`./orchard wifi-link --https --sustain` to test the current link instead.
+Neither command proves who selected the network, changes network settings
+or authorizes a normal-boot installation.
 
 The [stager](../tools/stage_native.py) starts from the unmodified dual
 profile. Only the radio binary, its Info.plist and config change. Intel

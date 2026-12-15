@@ -50,7 +50,10 @@ or restart. If it fails, do not repeat it.
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.
 For the [automatic startup trial](docs/NATIVE-WIFI.md#native-startup-trial),
-keep the Kingston inserted, sign in and run `./orchard check-native-boot`.
+keep the Kingston inserted, sign in promptly and leave the cameras closed.
+Wait one minute without choosing a network. Run `./orchard check-native-boot`
+for a local check or `./orchard check-native-boot --sustain` to also
+test the first connection with six Apple HTTPS requests over two minutes.
 **Do not issue a manual attachment or firmware request on this profile.**
 For the manual lab instead, verify the Kingston from the original private
 checkout with `python3 tools/stage_lab.py check-recovery`. **After login**, run
@@ -91,7 +94,7 @@ Leave the existing normal radio in place.
 Apple's menu joined the saved 5 GHz network, rejoined after a deliberate
 disconnect and reconnected automatically after Off/On requests. Six
 Marvell-bound HTTPS samples over two minutes passed on both the first
-and third connections. A further bound request passed about 82 minutes
+and third connections. All six samples passed again nearly two hours
 after the automatic rejoin. Off dropped the link but still read On.
 The [binding-13 fix](docs/NATIVE-WIFI.md#binding-13-power-candidate)
 passes the disconnect-first replay offline. It is not in a boot profile.

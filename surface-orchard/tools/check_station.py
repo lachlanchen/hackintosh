@@ -57,7 +57,9 @@ def join_generation(expected):
     return identity, revision, counts[2], counts[6], counts[7]
 
 
-def connection(*, https=False, sustain=False):
+def connection(*, https=False, sustain=False, expected=None):
+    if expected is not None and not sustain:
+        return 77
     if sustain and not https:
         print("Use --sustain with --https to request six bound transfers.")
         return 77
@@ -83,6 +85,9 @@ def connection(*, https=False, sustain=False):
     address = ipv4(original[0])
     if not address or station(linked=True) != original:
         print("No stable native link with usable IPv4. No HTTPS request.")
+        return 77
+    if expected is not None and (original, generation, address) != expected:
+        print("Startup link, join or IPv4 address changed before testing. No HTTPS request.")
         return 77
     if not https:
         print("Usable Marvell IPv4 address present. No traffic test.")

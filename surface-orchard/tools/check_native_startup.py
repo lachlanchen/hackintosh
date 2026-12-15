@@ -1,11 +1,13 @@
-"""Separate a selected USB station profile, startup attempt and Wi-Fi link. Read-only."""
+"""Separate a marked boot, startup attempt and working first join. No driver requests."""
 from pathlib import Path
 import stat
+import subprocess
 from uuid import UUID
 
-from check_airdrop import bluetooth_ready
-from check_startup import camera_job, radio_job
-from check_station import connection
+from check_airdrop import bluetooth_ready, linked_port
+from check_restart import route_present
+from check_startup import agent, camera_job, radio_job
+from check_station import connection, ipv4, join_generation
 from native_startup import NATIVE_SCRIPT, RADIO, SCRIPT, trusted
 from orchard_postboot import DUAL_VIDEO, SCENE_ATTACHED, registry, report
 from stage_native import START
@@ -32,12 +34,12 @@ def selected(data, radios):
             "infrared_id" not in camera and data.get("intel_accelerator_attached") is True)
 
 
-def check():
+def startup():
     data = report()
     roots = registry("-k", "orchard,native-wifi-trial", 3)
     if not selected(data, roots):
         print("Not the marked native station and dual video build. No activation or retry.")
-        return 77
+        return None
     controllers = registry("-c", "MarvellW8897Controller", 2)
     phase = station_phase(data, roots, controllers)
     print("Station:", phase or "registration incomplete or inconsistent")
@@ -53,6 +55,50 @@ def check():
         print(("  OK: " if ok else "  CHECK: ") + name)
     if not all(checks.values()):
         print("Do not repeat attach or firmware startup. Check power, recovery USB and the independent adapter.")
+        return None
+    return data, controllers
+
+
+def power_observed(session):
+    # The menu records the boot even when Apple already had power on. Read
+    # only the marker, never the saved network preference or Keychain.
+    value = subprocess.run(["/usr/bin/defaults", "read", "art.lazying.surface-orchard.wifi",
+                            "appleWiFiPowerBoot"], capture_output=True, timeout=5)
+    return value.returncode == 0 and value.stdout.strip() == str(UUID(session)).upper().encode("ascii")
+
+
+def first_join(data, controllers):
+    camera = data["front_camera_trial"]
+    session = data["boot_session"]
+    link = linked_port(controllers)
+    if (data.get("ac_power") is not True or not route_present() or not link or link[0] == "en1" or
+            any(camera.get(k) != "idle" for k in ("driver_status", "rear_capture")) or
+            registry("-c", "OrchardFrontVideoClient", 1) or not power_observed(session) or
+            not agent("wifi-menu", "Menu", "OrchardWiFi") or not agent("touch", "Touch", "OrchardTouch")):
+        print("Need AC, active en1, idle cameras, login jobs, a power observation and a linked station.")
+        return None
+    generation = join_generation(link)
+    address = ipv4(link[0])
+    if not address or not generation or generation[1] != "binding-12" or generation[3:] != (1, 1):
+        print("Need IPv4 and exactly one submitted and completed join for the startup sample.")
+        return None
+    return session, (link, generation, address)
+
+
+def check(*, sustain=False):
+    initial = startup()
+    if not initial:
         return 77
     print("Startup observed. No proof of how a network was selected, traffic, audio, preview or AirDrop.")
-    return connection()
+    if not sustain:
+        return connection()
+    before = first_join(*initial)
+    if not before or connection(https=True, sustain=True, expected=before[1]):
+        return 77
+    final = startup()
+    if not final or first_join(*final) != before:
+        print("Startup or first station snapshot changed. Result not confirmed.")
+        return 77
+    print("First recorded join and startup checks matched before and after all six samples.")
+    print("Confirm no manual network selection at login. No change to normal boot.")
+    return 0

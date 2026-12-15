@@ -67,6 +67,11 @@ class StationTests(unittest.TestCase):
             observe.assert_not_called()
             join.return_value=(123,)
             run.return_value.returncode=0
+            original=check.linked_port([NATIVE])
+            for changed in ((original,(124,),"test-address"),(original,(123,),"changed"),
+                            (("en8",*original[1:]), (123,), "test-address")):
+                self.assertEqual(check.connection(https=True,sustain=True,expected=changed),77)
+            run.assert_not_called()
             self.assertEqual(test(),0)
             self.assertEqual(run.call_count,7)
             self.assertEqual([c.args[0] for c in sleep.call_args_list],[10,30,60,90,120])
