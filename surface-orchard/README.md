@@ -47,17 +47,22 @@ Save work and run [`./orchard panel --restore`](docs/references/DISPLAY-WAKE.md)
 `--restore`, `./orchard panel` only checks the recovery modes. No sudo
 or restart. If it fails, do not repeat it.
 
-**Normal startup on the recorded Surface (2026-12-15).** The internal
-profile now points to binding-12 native Wi-Fi and the dual color camera
-driver. The owner confirmed automatic Wi-Fi, both previews, touch and
-Bluetooth audio on the separate `native.cfg` boot. **First ordinary boot
-pending.** Keep AC and the backup adapter connected, sign in promptly
-and leave Camera closed until the radio starts. Check with
+**Everyday boot on the recorded Surface.** Power on normally, without
+Volume Down or a GRUB command. Use internal macOS at the five-second
+OpenCore picker. The USB shortcuts `normal.cfg` and `daily.cfg` are
+**older recovery and development profiles**, not the internal default.
+The installed binding-12 station, combo Bluetooth support and dual color
+video passed readback. The owner confirmed automatic Wi-Fi, both previews,
+touch and Bluetooth audio on the separate `native.cfg` boot.
+**First ordinary login pending.** Connect AC, sign in within three
+minutes and leave Camera closed until the radio starts. Neither the
+Kingston nor the independent adapter is required for daily startup.
+Keep the adapter for the first attended traffic check. Run
 `./orchard check-normal-boot` or add `--sustain` for the six-sample
 traffic test before manual joins. [Recovery and limits](docs/NATIVE-WIFI.md#normal-station-recovery).
 No GPU, AWDL or infrared experiment is enabled on normal boot.
 
-**Built-in Wi-Fi off on compute.cfg?** The GPU driver uses a different
+**Built-in Wi-Fi off on compute.cfg or pair.cfg?** The GPU driver uses a different
 memory-mapping configuration. The compute test deliberately omits the
 Marvell and dual-video drivers. Use ordinary macOS for automatic startup.
 `./orchard startup` checks the selected normal or native marker and
@@ -69,10 +74,10 @@ restored. The second check mapped, compared and released the training
 image. This tests host memory mapping, not GPU execution or CUDA. Use
 `./orchard gpu` for results. Do not repeat a request. The
 [three-stage size reader](docs/NVIDIA-RESEARCH.md#three-stage-capacity-experiment)
-and [firmware and engine inventory](docs/NVIDIA-RESEARCH.md#firmware-and-engine-inventory)
-are separate builds, neither installed nor verified on hardware. The
-[8897 host mapping review](docs/NATIVE-WIFI.md#isolated-radio-mapper-bundle)
-also runs on copies only. It cannot connect Wi-Fi on a compute boot.
+remains offline. The [firmware and engine inventory](docs/NVIDIA-RESEARCH.md#firmware-and-engine-inventory)
+and [8897 host mapper](docs/NATIVE-WIFI.md#isolated-radio-mapper-bundle)
+passed file verification on a separate Kingston entry, not hardware tests.
+The latter cannot connect Wi-Fi on a compute boot.
 
 **Offline driver work:** the [copy command check](docs/NVIDIA-RESEARCH.md#isolated-copy-experiment)
 and [engine routing checks](docs/NVIDIA-RESEARCH.md#engine-routing) run
@@ -98,6 +103,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 | Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Automatic join and bound traffic verified. |
 | Native Wi-Fi development | `configfile /lab.cfg` | [Binding-12 lab](docs/NATIVE-WIFI.md#binding-12-recovery-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |
 | One attended IR still | `configfile /preview.cfg` | [Preview trial](docs/CAMERA.md#one-passive-ir-still) only after USB verification. Run `./orchard check-preview-boot` first. Manual radio, no IR illumination, hardware result pending. |
+| Inspect the GPU and radio mapper | `configfile /pair.cfg` | [Attended inventory](docs/NVIDIA-RESEARCH.md#firmware-and-engine-inventory). Independent network required. Check `./orchard check-compute-boot --inventory` first. No Wi-Fi, combo Bluetooth, dual cameras or CUDA on this entry. |
 | Qualify the GTX manually | `configfile /compute.cfg` | [On site only](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification). Independent network required. No automatic GPU probe, Marvell Wi-Fi, combo Bluetooth or camera trial. Run `./orchard check-compute-boot` first. Not CUDA. |
 | Qualify both cameras for normal startup | `configfile /video.cfg` | [Both RGB cameras](docs/CAMERA.md#dual-video-trial) with the previous normal Marvell and Bluetooth startup. |
 | Orchard network list | `configfile /daily.cfg` | [Manual scan-list radio](docs/DAILY-USE.md#dual-video-with-network-names), not native Wi-Fi. |

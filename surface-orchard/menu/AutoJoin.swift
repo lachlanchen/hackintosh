@@ -26,11 +26,14 @@ enum RadioBuild {
 
     private static let stationID = "brainworks.driver.MarvellW8897"
     private static let computeID = "art.lazying.driver.OrchardGP106Qualification"
+    private static let mapperID = "art.lazying.driver.OrchardRadioQualification"
 
     static func computeOnly(build: String, drivers: [String: [String: Any]]) -> Bool {
         guard build == "24G720", drivers[stationID] == nil,
               let id = drivers[computeID]?["OSBundleUUID"] as? Data else { return false }
-        return ["afcccd76e3173f538abd77cf3524ab0c", "039c3028a99d30c19fccf01c52f38d48"]
+        // The companion mapper on pair.cfg never publishes a Wi-Fi station.
+        return ["afcccd76e3173f538abd77cf3524ab0c", "039c3028a99d30c19fccf01c52f38d48",
+                "63461224074634f0acd2a3a146bf0d81", "0400a2a77f8f3489aabfa7d53b5c4abb"]
             .contains(id.map { String(format: "%02x", $0) }.joined())
     }
 
@@ -38,7 +41,7 @@ enum RadioBuild {
         var build = [CChar](repeating: 0, count: 64)
         var size = build.count
         guard sysctlbyname("kern.osversion", &build, &size, nil, 0) == 0,
-              let info = KextManagerCopyLoadedKextInfo([stationID, computeID] as CFArray, ["OSBundleUUID"] as CFArray)?
+              let info = KextManagerCopyLoadedKextInfo([stationID, computeID, mapperID] as CFArray, ["OSBundleUUID"] as CFArray)?
                 .takeRetainedValue() as? [String: [String: Any]] else { return nil }
         return (String(cString: build), info)
     }
@@ -46,13 +49,19 @@ enum RadioBuild {
     static func running() -> RadioBuild {
         guard let (build, info) = loaded() else { return .unknown }
         if computeOnly(build: build, drivers: info) { return .compute }
-        guard info[computeID] == nil, let uuid = info[stationID]?["OSBundleUUID"] as? Data else { return .unknown }
+        guard info[computeID] == nil, info[mapperID] == nil,
+              let uuid = info[stationID]?["OSBundleUUID"] as? Data else { return .unknown }
         return identify(build: build, uuid: uuid)
     }
 
     static func loginPowerSupported() -> Bool {
-        guard let (build, info) = loaded(), info[computeID] == nil,
-              let uuid = info[stationID]?["OSBundleUUID"] as? Data,
+        guard let (build, info) = loaded() else { return false }
+        return loginPowerSupported(build: build, drivers: info)
+    }
+
+    static func loginPowerSupported(build: String, drivers: [String: [String: Any]]) -> Bool {
+        guard drivers[computeID] == nil, drivers[mapperID] == nil,
+              let uuid = drivers[stationID]?["OSBundleUUID"] as? Data,
               identify(build: build, uuid: uuid) == .nativeTrial else { return false }
         return uuid.map { String(format: "%02x", $0) }.joined() == recovery
     }

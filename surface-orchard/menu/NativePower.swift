@@ -53,13 +53,29 @@ final class NativePower {
         return true
     }
 
-    func observe(_ original: Link) {
-        guard enabled, !finished, checksLeft > 0, pending == nil, let boot = boot, prefs.string(forKey: completed) != boot,
-              original.native, original.validPort else { return }
-        guard !original.active else { _ = consume(); return }
+    func beginCheck(_ original: Link) -> DispatchWorkItem? {
+        guard enabled, !finished, let boot = boot, prefs.string(forKey: completed) != boot,
+              original.native, original.validPort else { return nil }
+        // An automatic join can win the race with the last readiness query.
+        // Remember it even when no further power queries are allowed.
+        if original.active {
+            _ = consume()
+            cancel()
+            return nil
+        }
+        guard checksLeft > 0, pending == nil else { return nil }
         checksLeft -= 1
         let ticket = DispatchWorkItem {}
         pending = ticket
+        return ticket
+    }
+
+    func notReady(_ ticket: DispatchWorkItem) {
+        if pending === ticket { pending = nil }
+    }
+
+    func observe(_ original: Link) {
+        guard let ticket = beginCheck(original) else { return }
         DispatchQueue.global(qos: .utility).async {
             let client = CWWiFiClient.shared()
             let name = original.interface
@@ -69,7 +85,7 @@ final class NativePower {
                 RadioBuild.loginPowerSupported() && NativePower.matches(Link.read(), original)
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.pending === ticket else { return }
-                guard ready, let port = port else { self.pending = nil; return }
+                guard ready, let port = port else { self.notReady(ticket); return }
                 guard self.consume() else { self.cancel(); return }
                 DispatchQueue.global(qos: .utility).async {
                     guard !ticket.isCancelled, client.interfaceNames() == [name],

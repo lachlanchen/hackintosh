@@ -7,6 +7,22 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
+**2026-12-16 local, direct startup recheck:** From the still-running
+physical-v2 boot, read-only verification of the internal ESP matched all
+401 OpenCore files, both loaders, the five-second picker and the exact
+normal-station configuration. The previous internal fallback and Kingston
+recovery files passed. The ESP was unmounted without a write. The installed
+camera release and the existing radio, camera, touch and menu jobs checked
+out. The updated menu passed eight local checks, including the AppKit
+menu, late automatic join and isolated GPU builds. It was staged and read
+back for next login with a verified backup. No restart, radio action or
+camera capture. These are file and service checks, not a normal login test.
+
+The additional `pair.cfg` entry has the inventory-v1 driver and a
+mapper-only companion. It is **not** a daily profile. The original
+`compute.cfg` remains physical-v2; its two requests on this boot are
+spent. Neither of these entries has a working onboard station.
+
 **2026-12-15, compute.cfg:** The Intel panel, independent en1 route,
 system mapper and GP106 PCI identity were present. The [first attended
 request](NVIDIA-RESEARCH.md#first-compute-boot) stopped before BOOT0.

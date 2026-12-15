@@ -881,13 +881,21 @@ if CommandLine.arguments.contains("--test-refresh") {
     native.native = true
     precondition(RadioBuild.nativeTrial.title(idle) == "Apple Wi-Fi: station not ready")
     precondition(RadioBuild.nativeTrial.title(native) == "Apple Wi-Fi: not connected")
-    for uuid in ["AFCCCD76-E317-3F53-8ABD-77CF3524AB0C", "039C3028-A99D-30C1-9FCC-F01C52F38D48"] {
+    for uuid in ["AFCCCD76-E317-3F53-8ABD-77CF3524AB0C", "039C3028-A99D-30C1-9FCC-F01C52F38D48",
+                 "63461224-0746-34F0-ACD2-A3A146BF0D81", "0400A2A7-7F8F-3489-AABF-A7D53B5C4ABB"] {
         var value = UUID(uuidString: uuid)!.uuid
         var info = ["art.lazying.driver.OrchardGP106Qualification": ["OSBundleUUID": Data(bytes: &value, count: 16)]]
         precondition(RadioBuild.computeOnly(build: "24G720", drivers: info))
         precondition(!RadioBuild.computeOnly(build: "24G999", drivers: info))
-        info["brainworks.driver.MarvellW8897"] = [:]
+        var station = UUID(uuidString: "7FEA1299-5FCF-3D86-8D5E-4526459C9CB3")!.uuid
+        info["brainworks.driver.MarvellW8897"] = ["OSBundleUUID": Data(bytes: &station, count: 16)]
         precondition(!RadioBuild.computeOnly(build: "24G720", drivers: info))
+        precondition(!RadioBuild.loginPowerSupported(build: "24G720", drivers: info))
+        info.removeValue(forKey: "art.lazying.driver.OrchardGP106Qualification")
+        precondition(RadioBuild.loginPowerSupported(build: "24G720", drivers: info))
+        precondition(!RadioBuild.loginPowerSupported(build: "24G999", drivers: info))
+        info["art.lazying.driver.OrchardRadioQualification"] = [:]
+        precondition(!RadioBuild.loginPowerSupported(build: "24G720", drivers: info))
     }
     for build in [RadioBuild.normal, .scanList, .unknown, .retired, .nativeTrial, .compute] {
         precondition(native.port(build) == nil)
@@ -1070,6 +1078,18 @@ if CommandLine.arguments.contains("--test-native-power") {
     precondition(NativePower.matches(ready, ready))
     var changed = ready
     changed.active = true
+    let late = NativePower(prefs, boot: "C")
+    for _ in 0..<3 {
+        let ticket = late.beginCheck(ready)!
+        precondition(late.beginCheck(ready) == nil)
+        late.notReady(ticket)
+    }
+    precondition(late.beginCheck(ready) == nil && late.beginCheck(changed) == nil)
+    precondition(!NativePower(prefs, boot: "C").consume())
+    let race = NativePower(prefs, boot: "D")
+    let waiting = race.beginCheck(ready)!
+    precondition(race.beginCheck(changed) == nil && waiting.isCancelled)
+    precondition(!NativePower(prefs, boot: "D").consume())
     for wrong in [changed, Link(), Link(present: true, interface: "en6", entry: 7),
                   Link(present: true, interface: "en6", entry: 8, native: true),
                   Link(present: true, interface: "en7", entry: 7, native: true)] {

@@ -140,8 +140,11 @@ the menu checks for one matching CoreWLAN interface, at most three times
 on its existing status timer. It requests power at most once per boot
 and never selects a network, powers up after sleep, or runs a privileged
 command. A connected interface consumes the decision without requesting
-power. Manual power-off after that decision is respected across menu
-restarts. This does not start a lab driver during normal boot.
+power. Even a join observed during the last readiness query or after
+all three queries cancels any pending check and records the boot.
+Manual power-off after that decision is respected across menu restarts.
+A loaded GTX qualification or radio-mapper driver blocks the power
+request. This does not start a lab driver during normal boot.
 
 On the binding-6/7 native Wi-Fi trial, the menu delegates network
 selection to **Wi-Fi Settings...** instead of offering disabled Orchard
