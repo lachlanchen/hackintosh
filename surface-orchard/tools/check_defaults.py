@@ -25,6 +25,15 @@ MENU = "a995c09387ade1e81a50f3df439abd0a2c64471931ba08e3a5fc5c7207aa8069"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
+def verify_payload(root):
+    for name, pin in LOADERS.items():
+        checked_source(root/name, pin)
+    files = inventory(root/"EFI/OC")
+    if len(files) != 401 or files.get("config.plist") != AFTER or fingerprint(files) != NORMAL_TREE:
+        raise ValueError("Normal OpenCore tree changed")
+    return {"EFI/OC/"+name for name in files} | set(LOADERS)
+
+
 def verify_efi(esp):
     """Only an existing read-only internal mount. No recovery USB required."""
     if esp.parent != Path("/Volumes") or esp.resolve(strict=True) != esp or not esp.is_mount():
@@ -40,11 +49,7 @@ def verify_efi(esp):
             raise ValueError("Need internal disk0s1 already mounted read-only")
 
     guard()
-    for name, pin in LOADERS.items():
-        checked_source(esp/name, pin)
-    files = inventory(esp/"EFI/OC")
-    if len(files) != 401 or files.get("config.plist") != AFTER or fingerprint(files) != NORMAL_TREE:
-        raise ValueError("Normal OpenCore tree changed")
+    verify_payload(esp)
     guard()
     return True
 

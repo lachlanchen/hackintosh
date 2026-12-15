@@ -74,6 +74,11 @@ internal EFI mount. It does not mount anything, choose a boot device or
 power on hardware. A pass without `--efi` covers the installed services,
 not the boot disk. Repeat the live checks above after an ordinary restart.
 
+**Future changes:** use the [private daily reference](docs/FIELD-GUIDE.md#daily-reference),
+not a GPU or recovery entry, as the starting point for this machine.
+`./orchard daily-base` verifies it without mounting a disk. This is
+maintenance only, not a command to run at sign-in.
+
 **Built-in Wi-Fi off on compute.cfg or pair.cfg?** The GPU driver uses a different
 memory-mapping configuration. The compute test deliberately omits the
 Marvell and dual-video drivers. Use ordinary macOS for automatic startup.

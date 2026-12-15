@@ -55,13 +55,19 @@ def check_tree(profile, expected, fingerprint_pin):
     signature(profile/PREFIX)
 
 
-def checked_workspace():
+def private_folder():
     private = ROOT/"private"
     if (not os.getuid() or private.resolve(strict=True) != private or
             private.stat().st_uid != os.getuid() or private.stat().st_mode & 0o077 or
-            private.stat().st_dev != ROOT.stat().st_dev or
-            DUAL.profile.resolve(strict=True) != DUAL.profile):
+            private.stat().st_dev != ROOT.stat().st_dev):
         raise ValueError("Use this Surface's private desktop checkout without sudo")
+    return private
+
+
+def checked_workspace():
+    private = private_folder()
+    if DUAL.profile.resolve(strict=True) != DUAL.profile:
+        raise ValueError("Expected the original dual-camera profile")
     return private
 
 

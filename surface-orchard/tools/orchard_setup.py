@@ -50,6 +50,13 @@ def main(argv=None):
                                    help="verify installed daily services independently of the running profile")
     defaults.add_argument("--efi", type=Path, metavar="MOUNT",
                           help="also check an already mounted, read-only internal EFI")
+    base = commands.add_parser("daily-base", allow_abbrev=False,
+                               help="verify the private 24G720 normal-boot reference, not the boot disk")
+    action = base.add_mutually_exclusive_group()
+    action.add_argument("--prepare", action="store_true",
+                        help="if missing, reconstruct the reference once from this machine's saved inputs")
+    action.add_argument("--rehearse", action="store_true",
+                        help="read the verified Kingston kit and test rollback on a disposable private copy")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
     bt = commands.add_parser("bluetooth", allow_abbrev=False, help="inspect Marvell USB and Bluetooth service launches")
     bt.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
@@ -151,6 +158,9 @@ def main(argv=None):
     if args.action == "check-defaults":
         from check_defaults import check
         return check(args.efi)
+    if args.action == "daily-base":
+        from daily_base import run
+        return run(prepare=args.prepare, rehearse=args.rehearse)
     if args.action == "review-normal-native":
         from review_normal_video import review
         review(with_station=True)

@@ -5,6 +5,38 @@ Test machine: 15-inch Surface Book 2, Intel x86-64, macOS 15.7.7 build
 The earlier [investigation](INVESTIGATION.md) records the state before driver
 attachment. **Use this guide for the subsequent hardware test.**
 
+## Daily reference
+
+For daily use, turn on the Surface normally on AC, without Volume Down
+or a GRUB command. If the firmware picks USB first, remove the Kingston
+while powered off. Sign in within three minutes and keep Camera closed
+until the radio starts. Use [the normal checks](NATIVE-WIFI.md#normal-station-recovery)
+after sign-in. The tools below are **not** startup requirements.
+
+The original private checkout now has a reference at
+`private/daily-24G720`. A developer preparing a future everyday
+profile should start from a disposable copy of this reference and
+account for every change. It contains this machine's private identifiers
+and firmware. Never publish, redistribute, or copy it onto another Mac.
+It is not a whole-disk backup, an installer or an independent boot disk.
+
+| Command | Scope |
+| --- | --- |
+| `./orchard check-defaults` | Installed jobs, files and viewer. Only checks the internal disk with an explicit read-only `--efi` mount. |
+| `./orchard daily-base` | Private reference only. No mounted boot volume required. |
+| `./orchard daily-base --prepare` | Reconstruct once from pinned local inputs if absent. Never repairs or replaces an existing copy. |
+| `./orchard daily-base --rehearse` | With separate Kingston and internal Ubuntu mounts, read the rescue kit and exercise the actual recovery code on a temporary private copy. No writes to either volume. |
+
+**2026-12-16 local:** The copied 401-file OpenCore tree and both
+loaders matched the internal readback. This includes the normal
+station marker, the active Wi-Fi and dual video bundles, Bluetooth
+support, touch dependencies, the previous fallback bundles and the
+five-second picker. The rehearsal restored the previous configuration,
+interrupted the next activation after replacement, confirmed automatic
+rollback, then successfully activated the exact normal profile, all on
+disposable files. These tests do not establish bootability on a different
+macOS build. Keep build and hardware gates in place across upgrades.
+
 ## What actually happened
 
 **2026-12-16 local, direct startup recheck:** From the still-running
