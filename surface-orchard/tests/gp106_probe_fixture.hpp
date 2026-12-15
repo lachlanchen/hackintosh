@@ -57,7 +57,7 @@ struct IOMemoryMap {
 struct IODeviceMemory {
     unsigned base=0xe0000000,length=0x1000000,calls=0,fail=0;
     uint64_t shift=0,extent=0x1000000;
-    bool topology=false;
+    bool topology=false,routing=false;
     IOMemoryMap pages[6];
     unsigned getLength() { return length; }
     uint64_t getPhysicalSegment(uint64_t off,IOByteCount *size,unsigned opts) {
@@ -68,7 +68,9 @@ struct IODeviceMemory {
     IOMemoryMap *createMappingInTask(unsigned task,unsigned addr,unsigned mode,unsigned off,unsigned bytes) {
         constexpr unsigned offsets[]={0,0x409000,0x502000,0x500000,0x50a000,0x508000};
         assert(task==kernel_task && !addr && bytes==4096);
-        if (topology) assert(calls<6 && off==offsets[calls]);
+        constexpr unsigned routes[]={0,0x22000,0x2000};
+        if (routing) assert(calls<3 && off==routes[calls]);
+        else if (topology) assert(calls<6 && off==offsets[calls]);
         else assert(calls<2 && off==calls*0x100000);
         assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
         auto &page=pages[calls++];

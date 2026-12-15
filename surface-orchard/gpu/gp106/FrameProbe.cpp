@@ -51,6 +51,10 @@ struct Source {
 
     View identity() { return map(pages[0],0); }
     View size() { return map(pages[1],sizePage); }
+#ifdef ORCHARD_ROUTE_PROBE
+    View top() { return map(pages[1],0x22000); }
+    View fifo() { return map(pages[2],0x2000); }
+#endif
 #ifndef ORCHARD_CAPACITY_ONLY
     View engine(unsigned i) { return i<pageCount ? map(pages[i],grPages[i]) : View{}; }
 #endif
@@ -85,6 +89,75 @@ bool measure(Probe &probe,Device device,Lease lease,Reading &out) {
     Source source{device};
     return probe.take(source,lease,out);
 }
+
+#ifdef ORCHARD_ROUTE_PROBE
+bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
+                      const Reading &prior,RouteEvidence &out) {
+    Capacity cap{};
+    if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.valid() ||
+        &fifoReady==&device.epoch || !capacity(prior.first,prior.second,cap) ||
+        prior.second.generation!=lease.generation || prior.second.ordinal!=lease.previous)
+        return false;
+    Source source{device};
+    auto ready=[&]() {
+        return __atomic_load_n(&fifoReady,__ATOMIC_ACQUIRE)==lease.generation &&
+               __atomic_load_n(&device.epoch,__ATOMIC_ACQUIRE)==lease.generation;
+    };
+    auto current=[&]() {
+        if (!ready()) return false;
+        const auto c=source.state(lease.generation,lease.base);
+        return c.card && !c.power && c.command==lease.command && ready();
+    };
+    RouteEvidence pair{};
+    auto read=[&]() {
+        if (!current()) return false;
+        const auto id=source.identity();
+        if (!id.valid(lease.base) || !current()) return false;
+        uint32_t enabled=0;
+        const auto live=[&]() {
+            if (!ready() || Probe::load(id.words)!=prior.second.boot0 || !ready()) return false;
+            const auto word=Probe::load(id.words+0x200/4);
+            if (word==UINT32_MAX || !(word&0x100) || (enabled && word!=enabled)) return false;
+            enabled=word;
+            return ready();
+        };
+        if (!live() || !current()) return false;
+        const auto top=source.top();
+        if (!top.valid(lease.base+0x22000) || top.words==id.words || !current() || !live()) return false;
+        const auto fifo=source.fifo();
+        if (!fifo.valid(lease.base+0x2000) || fifo.words==id.words || fifo.words==top.words ||
+            !current() || !live()) return false;
+
+        auto snapshot=[&](route::Snapshot &s,uint64_t ordinal) {
+            s.generation=lease.generation;
+            s.ordinal=ordinal;
+            s.boot=prior.second.boot0;
+            s.queueInfo=Probe::load(fifo.words+1);
+            const auto count=s.queueInfo&255;
+            if (!count || count>route::queues || !ready()) return false;
+            s.channels=Probe::load(fifo.words+2);
+            if (!s.channels || s.channels>4096 || !current() || !live()) return false;
+            for (unsigned i=0;i<route::entries;++i) {
+                if (!ready()) return false;
+                s.device[i]=Probe::load(top.words+0x700/4+i);
+                if (i%8==7 && (!current() || !live())) return false;
+            }
+            for (unsigned i=0;i<count;++i) {
+                if (!ready()) return false;
+                s.runMask[i]=Probe::load(fifo.words+0x390/4+i);
+                if (i%8==7 && (!current() || !live())) return false;
+            }
+            return current() && live();
+        };
+        return snapshot(pair.first,lease.previous+1) && snapshot(pair.second,lease.previous+2);
+    };
+    const bool ok=read();
+    if (!source.release() || !ok || !current() ||
+        !route::decode(pair.first,pair.second,pair.routes) || !ready()) return false;
+    out=pair;
+    return true;
+}
+#endif
 
 #ifndef ORCHARD_CAPACITY_ONLY
 bool TopologyProbe::take(Device device,Lease lease,const uint64_t &grReady,

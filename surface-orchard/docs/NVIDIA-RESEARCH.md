@@ -11,7 +11,7 @@ Sequoia with known limitations, including dual-GPU graphics switching problems.
 
 This is a concrete research route, but it has not been tested on this Surface
 Book 2. Its internal display uses Intel graphics, the NVIDIA device is powered
-off/hidden by the current boot setup, and graphics switching/power management are
+off/hidden by the normal boot setup, and graphics switching/power management are
 separate from binary patch compatibility. The reviewed patch set does not establish
 a working CUDA runtime or model-training framework on this machine. Do not label
 non-Metal desktop acceleration or OpenCL as CUDA.
@@ -1341,6 +1341,90 @@ the Linux reference both below and above 4 GiB. All 39 negative cases
 (12 invalid reservations and 27 adapter failures) were rejected.
 These results cover address arithmetic and the software state machine,
 not a GTX instruction fetch, cache flush or CUDA result.
+
+### Isolated copy experiment
+
+The [GP106 device table](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2177-L2208)
+selects the [GP102 copy implementation](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/ce/gp102.c#L27-L36),
+which lists PASCAL_DMA_COPY_B. A checked copy would exercise page
+translation, command fetch and completion without first launching a
+GR kernel. It would **not** demonstrate CUDA. The device table is not
+a measurement of the installed engines or permission to start one.
+
+The [host image](../gpu/gp106/CopyTrial.cpp) uses the same unprivileged
+[channel control](../gpu/gp106/ChannelControl.hpp) as the training
+queue, but a different address space. Four 4 KiB mappings have guard
+gaps. Source and command ring are read-only. Only the destination and
+completion pages are writable. The five page-table pages are not leaf
+mappings. The control words require reserved framebuffer offsets,
+not a DMA address, for the channel instance and USERD pool.
+
+Two FIFO entries bind the copy class and request three 1,024-byte
+rows with different input and output pitches and a one-word release.
+The [reference encoder](../tests/gp106_copy_reference.c) uses the
+published [C06F](https://github.com/NVIDIA/open-gpu-doc/blob/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/classes/host/clc06f.h)
+and [C1B5](https://github.com/NVIDIA/open-gpu-doc/blob/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/classes/dma-copy/clc1b5.h)
+fields. The CPU keeps its own private reference. The returned memory
+must be independently synchronized and quiescent. A correct tag alone
+cannot pass, nor is a successful comparison a hardware idle guarantee.
+
+```sh
+bash scripts/build_gp106.sh copy
+python3 tools/check_gp106_copy.py "$OPEN_GPU_DOC"
+```
+
+The first command needs the same macOS SDK as the other kernel
+objects. The second pins both input files by SHA-256. On 24G720 the
+full 4,096-byte command page matched, and the host model rejected all
+36,864 single-byte changes, including padding, table entries and the
+completion page. The existing training-channel comparison also passed.
+There is no user client, GPU submission, release interrupt or change
+to either qualification extension. Actual use still requires verified
+routing, exclusive engine ownership, synchronization and reset.
+
+### Engine routing
+
+The isolated [decoder](../gpu/gp106/EngineRoute.cpp) distinguishes a
+copy instance, Host engine, scheduling list, physical PBDMA and the
+channel's local queue selector. Never substitute one number for another.
+The [Pascal controller](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gp100.c#L113-L132)
+uses the [GM200 count reads](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gm200.c#L28-L38),
+not a probe that writes an enable mask. The
+[TOP table](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/top/gk104.c#L28-L106)
+identifies each device. [Runlist construction](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c#L755-L799)
+relates devices to the membership words of the available queues.
+
+For the first copy experiment, require a list with no other engine,
+exactly one member queue and no other list served by that queue. The
+local selector must be zero. An unknown routed engine still counts
+as an owner. Two identical observations are not a runtime reservation.
+There is no assumption that this Surface actually offers such a lane.
+
+Only the separate `ORCHARD_ROUTE_PROBE` build includes
+[the adapter](../gpu/gp106/FrameProbe.cpp). Its caller must hold
+independent evidence that PFIFO is powered, idle and exclusively owned,
+plus a current capacity record. The [GP100 reset mapping](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mc/gp100.c#L89-L98)
+uses the [GK104 FIFO bit](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mc/gk104.c#L26-L30)
+in the [device enable word](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mc/nv04.c#L33-L58).
+A clear or changed bit vetoes a sample. A set bit is not proof of
+ownership. The reader checks three fixed read-only pages, the full
+physical BAR binding and two consecutive samples. It cannot enable
+an engine, create a lease or submit a command. No live owner yet.
+
+```sh
+bash scripts/build_gp106.sh route
+python3 tools/check_gp106_route.py "$LINUX_V612/drivers/gpu/drm/nouveau"
+```
+
+On 2026-12-15, [the reference harness](../tests/gp106_route_reference.c)
+compiled five unmodified routines from pinned files in a temporary
+directory. All 3,584 dedicated layouts agreed, and five shared layouts
+were denied for the copy test. All 96 single-word disagreements were
+rejected. The [IOKit fixture](../tests/gp106_route_probe.cpp) rejected
+78 state losses, 33 map faults and 72 changes between reads. Both
+qualification builds still matched their pinned binaries and helpers.
+No read was made on the GTX. The reference harness uses synthetic
+tables and host arrays, not Linux device access.
 
 ### Compute-only submission deadlines
 

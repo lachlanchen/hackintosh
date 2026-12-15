@@ -73,6 +73,11 @@ is a separate build, not installed or verified on hardware. The
 [8897 host mapping review](docs/NATIVE-WIFI.md#isolated-radio-mapper-bundle)
 also runs on copies only. It cannot connect Wi-Fi on a compute boot.
 
+**Offline driver work:** the [copy command check](docs/NVIDIA-RESEARCH.md#isolated-copy-experiment)
+and [engine routing checks](docs/NVIDIA-RESEARCH.md#engine-routing) run
+without a reboot or access to the GTX. The [Wi-Fi peer interface](docs/NATIVE-WIFI.md#virtual-interface-handoff)
+is also isolated. These checks do not enable CUDA or AirDrop.
+
 **Optional USB profiles.** On the recorded Kingston only, save work,
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.

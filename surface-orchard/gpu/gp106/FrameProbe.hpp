@@ -2,6 +2,12 @@
 #pragma once
 #include "FrameArena.hpp"
 #include "Qualification.hpp"
+#ifdef ORCHARD_ROUTE_PROBE
+#ifdef ORCHARD_CAPACITY_ONLY
+#error "Routing is not part of size qualification"
+#endif
+#include "EngineRoute.hpp"
+#endif
 
 class IOPCIDevice;
 class IOService;
@@ -34,6 +40,9 @@ struct View {
 
 class Probe final {
     friend class TopologyProbe;
+#ifdef ORCHARD_ROUTE_PROBE
+    friend class RouteProbe;
+#endif
     bool used=false;
     static uint32_t load(const volatile uint32_t *p) {
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -90,6 +99,23 @@ struct Device {
     const uint64_t &epoch;
 };
 bool measure(Probe &,Device,Lease,Reading &);
+
+#ifdef ORCHARD_ROUTE_PROBE
+// Private, inactive build only. Caller pins an independently powered,
+// idle PFIFO. The enable bit by itself cannot establish this lease.
+struct RouteEvidence {
+    route::Snapshot first,second;
+    route::Routes routes;
+};
+class RouteProbe final {
+    bool used=false;
+public:
+    RouteProbe()=default;
+    RouteProbe(const RouteProbe &)=delete;
+    RouteProbe &operator=(const RouteProbe &)=delete;
+    bool take(Device,Lease,const uint64_t &fifoReady,const Reading &,RouteEvidence &);
+};
+#endif
 
 // Separate owner evidence: a PCI D0 observation does not establish that
 // GR is powered, out of reset or quiesced. No live owner exists yet.

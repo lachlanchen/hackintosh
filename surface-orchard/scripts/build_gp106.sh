@@ -11,7 +11,40 @@ flags=(-target x86_64-apple-macos15.2 -isysroot "$sdk" -mkernel -Os -DKERNEL
        -nostdinc -isystem "$sdk/System/Library/Frameworks/Kernel.framework/Headers" -mno-red-zone -mno-mmx -mno-sse -mno-sse2
        -fno-builtin -fno-common)
 extra=()
+probe_headers() {
+  local header
+  mkdir -p "$out/probe"/{IOKit/pci,mach}
+  for header in IOKit/{pci/IOPCIDevice,IOMapper,IOMemoryDescriptor}.h mach/task.h; do
+    ln -s "$PWD/tests/gp106_probe_fixture.hpp" "$out/probe/$header"
+  done
+}
 case ${1:-identity} in
+  route)
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+      -fno-sanitize-recover=all tests/gp106_route.cpp gpu/gp106/EngineRoute.cpp -o "$out/route-test"
+    "$out/route-test"
+    xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+      -Wframe-larger-than=2048 -c gpu/gp106/EngineRoute.cpp -o "$out/EngineRoute.o"
+    file "$out/EngineRoute.o"
+    python3 tools/build_pascal_launch.py
+    probe_headers
+    route_flags=(-std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch -DORCHARD_ROUTE_PROBE)
+    xcrun clang++ "${route_flags[@]}" -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+      -I"$out/probe" -Wl,-dead_strip tests/gp106_route_probe.cpp \
+      gpu/gp106/{FrameProbe,FrameArena,EngineRoute,GrDistribution,GrContext}.cpp -o "$out/route-probe-test"
+    "$out/route-probe-test"
+    xcrun clang++ "${flags[@]}" "${route_flags[@]}" -fno-rtti -fno-exceptions -fapple-kext \
+      -Wframe-larger-than=2048 -Wno-deprecated-declarations -c gpu/gp106/FrameProbe.cpp -o "$out/RouteProbe.o"
+    file "$out/RouteProbe.o"
+    exit 0 ;;
+  copy)
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+      -fno-sanitize-recover=all tests/gp106_copy.cpp gpu/gp106/CopyTrial.cpp -o "$out/copy-test"
+    "$out/copy-test"
+    xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+      -Wframe-larger-than=2048 -c gpu/gp106/CopyTrial.cpp -o "$out/CopyTrial.o"
+    file "$out/CopyTrial.o"
+    exit 0 ;;
   firmware)
     xcrun clang++ -std=c++11 -Wall -Wextra -Werror tests/gp106_firmware.cpp gpu/gp106/FirmwareBank.cpp -o "$out/firmware-test"
     "$out/firmware-test"
@@ -46,10 +79,7 @@ case ${1:-identity} in
       gr_sources=(gpu/gp106/{GrContext,GrDistribution,GrWorkspace,ChannelImage,ChannelTrace}.cpp)
       host_flags=(-std=c++17 -Wall -Wextra -Werror -O1 -Ibuild/pascal-launch
                   -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
-      mkdir -p "$out/probe"/{IOKit/pci,mach}
-      for header in IOKit/{pci/IOPCIDevice,IOMapper,IOMemoryDescriptor}.h mach/task.h; do
-        ln -s "$PWD/tests/gp106_probe_fixture.hpp" "$out/probe/$header"
-      done
+      probe_headers
       xcrun clang++ "${host_flags[@]}" -I"$out/probe" -Wl,-dead_strip tests/gp106_probe.cpp \
         gpu/gp106/{FrameProbe,FrameArena,GrDistribution,GrContext}.cpp -o "$out/probe-test"
       "$out/probe-test"
@@ -152,7 +182,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|copy|route]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
