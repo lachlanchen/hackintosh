@@ -6,18 +6,18 @@
  * agreement. It is not an echo of a SET buffer and must not activate one.
  * Serialize this with policy updates, queue handling and power transitions.
  * The output is a private record supplied by the owner, not IOCTL storage. */
-static inline int orchard_aw_answer(mlan_adapter *a,const orchard_peer_binding *peer,
-                                    t_u64 policy,t_u64 revision,enum orchard_sync_key key,
-                                    orchard_sync_request *out)
+static inline int orchard_aw_answer_at(mlan_adapter *a,const orchard_peer_binding *peer,
+                                       t_u64 policy,t_u64 revision,enum orchard_sync_key key,
+                                       orchard_sync_request *out,t_u64 *sampled)
 {
-    if (!out) return 0;
+    if (!out || !sampled) return 0;
     __builtin_memset(out,0,sizeof(*out));
     const unsigned count=orchard_sync_size(key);
     orchard_home_slot slot;
     t_u64 now=0;
     if (!a || !count || !policy || policy!=orchard_aw_policy(a,peer) ||
         !orchard_aw_slot(a,revision,peer,&slot) ||
-        !orchard_home_current(a,peer,&slot,0,&now) ||
+        !orchard_home_current(a,peer,&slot,*sampled,&now) ||
         revision!=a->orchard_aw.local.revision || policy!=a->orchard_aw.policy) return 0;
     const orchard_aw_state *s=&a->orchard_aw;
     const orchard_aw_control *c=&s->control;
@@ -50,7 +50,7 @@ static inline int orchard_aw_answer(mlan_adapter *a,const orchard_peer_binding *
         return 0;
     }
     if (!orchard_aw_slot(a,revision,peer,&slot) ||
-        !orchard_home_current(a,peer,&slot,now,0) ||
+        !orchard_home_current(a,peer,&slot,now,&now) ||
         !orchard_aw_slot(a,revision,peer,&slot) || policy!=s->local.policy ||
         policy!=orchard_aw_policy(a,peer)) {
         __builtin_memset(out,0,sizeof(*out));
@@ -58,5 +58,14 @@ static inline int orchard_aw_answer(mlan_adapter *a,const orchard_peer_binding *
     }
     out->key=key;
     out->count=count;
+    *sampled=now;
     return 1;
+}
+
+static inline int orchard_aw_answer(mlan_adapter *a,const orchard_peer_binding *peer,
+                                    t_u64 policy,t_u64 revision,enum orchard_sync_key key,
+                                    orchard_sync_request *out)
+{
+    t_u64 now=0;
+    return orchard_aw_answer_at(a,peer,policy,revision,key,out,&now);
 }

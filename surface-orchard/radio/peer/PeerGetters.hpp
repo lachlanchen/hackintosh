@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerSetters.hpp"
+#include <stdint.h>
 
 // Require an independent writable envelope for this synchronous call.
 // Nothing is written on a stale request, including its version field.
@@ -10,10 +11,12 @@ class OrchardPeerTiming : public OrchardPeerSetters<Family,Owner> {
         auto &owner=*static_cast<Owner *>(this);
         const auto n=orchard_sync_size(key);
         orchard_sync_request response{};
+        uint64_t serial=0;
         if (!destination || !n || n>sizeof(response.bytes) ||
             !owner.matchesOutput(key,destination,n)) return kIOReturnBadArgument;
-        if (!owner.readSync(key,response) || response.key!=key || response.count!=n ||
-            !owner.matchesOutput(key,destination,n)) return kIOReturnNotReady;
+        if (!owner.readSync(key,serial,&response) || !serial || response.key!=key || response.count!=n ||
+            !owner.matchesOutput(key,destination,n) || !owner.readSync(key,serial,nullptr))
+            return kIOReturnNotReady;
         __builtin_memcpy(destination,response.bytes,n);
         return kIOReturnSuccess;
     }

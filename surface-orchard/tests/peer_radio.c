@@ -369,6 +369,7 @@ static void pairs(void)
 #include "peer_ingress.inc"
 #include "peer_sync.inc"
 #include "peer_answer.inc"
+#include "peer_publish.inc"
 #include "peer_timeline.inc"
 
 static void schedules(void)

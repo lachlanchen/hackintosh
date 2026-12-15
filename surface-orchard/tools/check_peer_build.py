@@ -265,7 +265,7 @@ def stage(source, reference, tmp):
         copy_checked(source/"orchard/NativeHost.inc", tmp/WIFI/"NativeHost.inc",
                      "905b26cf116cb6b48a3535c606b705710a7bd63a6c7cd16fa62f3c85f3fd37fc")
         for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch", "peer-secondary.patch",
-                      "peer-renew.patch"):
+                      "peer-renew.patch", "peer-publish.patch"):
             subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                            cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
     return revision
@@ -376,10 +376,11 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
     check_combined(tmp, obj, combined, names("-ju", reference), names("-ju", combined), names("-jgU", combined))
 
 
-def check(source, reference, tmp, *, slow_host=False):
+def check(source, reference, tmp, *, slow_host=False, threads=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     revision = stage(source, reference, tmp)
+    require(not threads or revision == 12, "Concurrent timing fixtures require the binding-12 tree")
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
 
     # Only host timeouts: simulators still use their original device deadlines.
@@ -468,6 +469,9 @@ def check(source, reference, tmp, *, slow_host=False):
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all", "-flto"]
+    if threads:
+        sanitize = ["-O1", "-gline-tables-only", "-fno-omit-frame-pointer", "-fsanitize=thread", "-flto"]
+        print("Host fixtures under ThreadSanitizer (separate from ASan/UBSan).", flush=True)
     if revision == 12:
         test_flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", ROOT/"radio/peer", *sanitize]
         for folder, options in ((source/WIFI, []), (tmp/"controller"/WIFI, ["-DORCHARD_SCRATCH_TEST"])):
@@ -495,11 +499,16 @@ def check(source, reference, tmp, *, slow_host=False):
                "-I", ROOT/"radio/peer", *sanitize, "-c", ROOT/f"tests/peer_{role}.cpp",
                "-o", output], cxx=True)
         protocol.append(output)
-    clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
-           "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897", "-DSTA_SUPPORT", "-DUAP_SUPPORT", *direct,
-           "-D__IO80211_TARGET=150200", "-D__MAC_15_2=150200", "-isystem", tmp/MLAN,
-           "-I", source/"wcl/AirportItlwm", "-I", ROOT/"radio/native", "-I", ROOT/"radio/peer",
-           *sanitize, "-c", ROOT/"tests/peer_visit.cpp", "-o", visit], cxx=True)
+    host_flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
+                  "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897", "-DSTA_SUPPORT", "-DUAP_SUPPORT", *direct,
+                  "-D__IO80211_TARGET=150200", "-D__MAC_15_2=150200", "-isystem", tmp/MLAN,
+                  "-I", source/"wcl/AirportItlwm", "-I", ROOT/"radio/native", "-I", ROOT/"radio/peer",
+                  *sanitize, "-c"]
+    clang([*host_flags, ROOT/"tests/peer_visit.cpp", "-o", visit], cxx=True)
+    if revision == 12:
+        gate = tmp/"gate.o"
+        clang([*host_flags, "-DDEBUG_LEVEL1", ROOT/"tests/peer_gate.cpp", "-o", gate], cxx=True)
+        protocol.append(gate)
     for unit in ("legacy_rx", "sta_rx"):
         test = tmp / ("peer-" + unit)
         flags = ["-DORCHARD_LEGACY_RX"] if unit == "legacy_rx" else []
@@ -542,7 +551,8 @@ if __name__ == "__main__":
     parser.add_argument("native_source", type=Path)
     parser.add_argument("peer_reference", type=Path)
     parser.add_argument("--slow-host", action="store_true", help="Allow longer compiler and host fixture wall times")
+    parser.add_argument("--thread-sanitizer", action="store_true", help="Run the binding-12 host fixtures with TSan")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         check(args.native_source.resolve(strict=True), args.peer_reference.resolve(strict=True), Path(tmp),
-              slow_host=args.slow_host)
+              slow_host=args.slow_host, threads=args.thread_sanitizer)

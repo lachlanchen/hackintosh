@@ -2562,7 +2562,7 @@ caller buffer, the keep-existing sentinel or the unused schedule tail.
 For comparison, see the [Intel timing getters](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp).
 
 Under ASan and UBSan the [fixture](../tests/peer_answer.inc) returned
-all six generated replies, rejected 2,454 wrong output envelopes and
+all six generated replies, rejected 2,466 wrong or stale output envelopes and
 150 stale agreements (including 72 in-callback changes), and preserved
 the caller's output on failure. Both the unoptimized run and the full
 27-unit optimized build passed. These are synthetic, serialized calls.
@@ -2649,7 +2649,7 @@ applies only to a new temporary source tree. No firmware, module entry
 point, kext, load request or startup call is produced. Its
 [registration owner](../radio/peer/PeerOwner.inc) is inactive until an
 independent owner supplies an actual MLAN context, recorded request
-span and timing callbacks. It does not advertise AWDL support.
+span and an owner for timing updates. It does not advertise AWDL support.
 
 1. Prepare an AWDL Skywalk object and two distinct registration records
    on the Wi-Fi gate. The [BSD client](../radio/peer/PeerPort.inc)
@@ -2694,6 +2694,39 @@ four lifetimes, eight setup and 33 attachment failures. The
 Bluetooth and the native Wi-Fi picker were not modified. Real activation
 still needs firmware and scheduling evidence, validated callbacks and
 an attended Apple-device transfer in each direction.
+
+#### Timing replies across the two queues
+
+The [worker patch](../trials/peer-publish.patch) withdraws old answers
+before MLAN runs. Only the owner of the main-processing token follows
+adapter pointers. It checks both completed registration probes, the
+current station, peer and window before [publishing](../radio/peer/PeerPublish.h)
+all six normalized replies together. The last usable time is the end
+of the shared window less the worst-case operation budget. A new
+window must supply its own clock evidence; a renewed registration
+alone cannot keep the old window alive.
+
+The [record](../radio/peer/PeerPublication.h) lives in the second
+probe until both queues drain. Neither side waits for the other.
+If busy, the reader fails or the publisher withdraws and skips this
+pass. The [gate](../radio/peer/PeerRenew.inc) verifies the host,
+generation and probe history around its continuous clock read. The
+[getter](../radio/peer/PeerGetters.hpp) requires the same publication
+serial and field after the final caller-span check, before copying
+to the caller. Even replacing the agreement with identical bytes
+invalidates the old ticket. Clock reversal, expiry, link loss or
+policy withdrawal closes the gate. This is read-only and grants
+no transmit permission.
+
+The [host fixture](../tests/peer_gate.cpp) runs the actual gate code.
+The [worker tests](../tests/peer_publish.inc) inject 52 interruptions
+over 13 clock reads. The [two-thread test](../tests/peer_threads.inc)
+checks 600 ordered handoffs (200 unchanged, 200 revoked, 200 replaced)
+then races 16,384 attempts per queue. Run the binding-12 checker normally
+for AddressSanitizer and UndefinedBehaviorSanitizer, and separately with
+`--thread-sanitizer` for race detection. These tests use synthetic peers
+and windows. They do not supply a trusted Apple request span, a source
+of real peer timings or a working AirDrop link.
 
 #### Schedule ownership in the queue
 

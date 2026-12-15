@@ -8,14 +8,18 @@
 #include "PeerGetters.hpp"
 #include "PeerBSD.hpp"
 
+namespace MarvellW8897MlanHost { struct Context; }
+
 // All callbacks run synchronously in the controller gate. In particular,
 // an envelope supplied by the caller must independently establish both
 // its span and direction; a protocol method has no length argument.
 struct OrchardPeerCallbacks {
     bool (*current)(IO80211Controller *,const orchard_peer_registration &);
     bool (*envelope)(IO80211Controller *,orchard_sync_key,const void *,unsigned,bool);
-    bool (*read)(IO80211Controller *,orchard_sync_key,orchard_sync_request &);
     IOReturn (*update)(IO80211Controller *,const orchard_sync_request &);
+    MarvellW8897MlanHost::Context *host=nullptr;
+    bool (*reply)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
+                  orchard_sync_key,uint64_t &,orchard_sync_request *)=nullptr;
 };
 
 class OrchardPeerInterface;
@@ -35,7 +39,7 @@ class OrchardPeerInterface final : public OrchardPeerBase {
     bool permitted(orchard_sync_key);
     bool matchesEnvelope(orchard_sync_key,const void *,unsigned);
     bool matchesOutput(orchard_sync_key,void *,unsigned);
-    bool readSync(orchard_sync_key,orchard_sync_request &);
+    bool readSync(orchard_sync_key,uint64_t &,orchard_sync_request *);
     IOReturn commitSync(const orchard_sync_request &);
 public:
     bool configure(IO80211Controller *,const orchard_peer_registration &,OrchardPeerCallbacks);

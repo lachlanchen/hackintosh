@@ -43,11 +43,14 @@ public:
     bool matchesOutput(orchard_sync_key field,void *base,unsigned size) const {
         return reading && field==key && base==span && size==length;
     }
-    bool readSync(orchard_sync_key field,orchard_sync_request &response) {
+    bool readSync(orchard_sync_key field,uint64_t &serial,orchard_sync_request *response) {
         if (!reading || field!=key || fault==1) return false;
-        response=record;
-        if (fault==2) response.key=OrchardSyncComplete;
-        if (fault==3) ++response.count;
+        if (!response) return fault!=6 && serial==73;
+        if (serial) return false;
+        serial=fault==7 ? 0 : 73;
+        *response=record;
+        if (fault==2) response->key=OrchardSyncComplete;
+        if (fault==3) ++response->count;
         if (fault==4) reading=false;
         return true;
     }

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "PeerRegistration.h"
+#include "PeerRequest.h"
 
 using IOReturn=int;
 enum { kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnBadArgument=2,kIOReturnUnsupported=3,
@@ -105,8 +106,12 @@ struct Registration {
 };
 using IOSkywalkEthernetInterface=Registration;
 using IOSkywalkNetworkInterface=Registration;
+namespace MarvellW8897MlanHost { struct Context; }
 struct OrchardPeerCallbacks {
     bool (*current)(IO80211Controller *,const orchard_peer_registration &);
+    MarvellW8897MlanHost::Context *host=nullptr;
+    bool (*reply)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,orchard_sync_key,
+                  uint64_t &,orchard_sync_request *)=nullptr;
 };
 struct OrchardPeerInterface: IO80211SkywalkInterface {
     Registration first,second;
@@ -115,8 +120,8 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
     bool attached=false,defer=false,started=false,withdrawn=false;
     unsigned unit=8;
     orchard_peer_registration identity{};
-    bool configure(IO80211Controller *c,const orchard_peer_registration &r,OrchardPeerCallbacks) {
-        assert(c->work.gate && !controller);
+    bool configure(IO80211Controller *c,const orchard_peer_registration &r,OrchardPeerCallbacks callbacks) {
+        assert(c->work.gate && !controller && callbacks.host && callbacks.reply);
         identity=r;
         controller=c;
         role=6;
@@ -173,6 +178,8 @@ class MarvellW8897Controller;
 #include "PeerOwner.hpp"
 
 namespace MarvellW8897MlanHost {
+bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,
+               uint64_t &,orchard_sync_request *) { return false; }
 struct Context {
     orchard_peer_registration first{},second{};
     bool ready=false,accept=true;

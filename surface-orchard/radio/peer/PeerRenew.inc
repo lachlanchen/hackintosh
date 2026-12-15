@@ -30,3 +30,24 @@ bool renewPeer(Context *host,t_ptr generation,t_u64 attached) {
     if (armed) thread_call_enter(host->mainCall);
     return armed;
 }
+
+// Gate-side checks use only atomic lifetime markers and immutable
+// published results. The 100 ms registration read is not a radio lease.
+bool replyPeer(Context *host,const orchard_peer_registration &initial,orchard_sync_key key,
+               uint64_t &serial,orchard_sync_request *out) {
+    const uint64_t token=initial.probe;
+    if (!host || token>UINT32_MAX || !samePeerHost(host,token)) return false;
+    auto &first=host->peerProbe;
+    auto &fresh=host->peerRenew;
+    const auto current=[&]() {
+        return samePeerHost(host,token) &&
+            orchard_host_probe_history(&first,host->adapter,token)==ORCHARD_MATCHED &&
+            orchard_host_probe_history(&fresh,host->adapter,token+3)==ORCHARD_MATCHED &&
+            fresh.original==&first && orchard_registration_same(&initial,&first.result) &&
+            initial.sampled_ns==first.result.sampled_ns &&
+            orchard_registration_renewed(&initial,&fresh.result,fresh.bound_ns);
+    };
+    t_u64 now=0;
+    return current() && bootTimeCallback(nullptr,&now)==MLAN_STATUS_SUCCESS && current() &&
+        orchard_reply(&fresh.publication,&fresh.result,key,now,&serial,out) && current();
+}

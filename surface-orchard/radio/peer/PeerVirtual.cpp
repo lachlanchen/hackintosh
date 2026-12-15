@@ -24,7 +24,8 @@ bool OrchardPeerInterface::current() const {
 bool OrchardPeerInterface::configure(IO80211Controller *owner,const orchard_peer_registration &r,
                                      OrchardPeerCallbacks callbacks) {
     if (!owner || card || closed || !orchard_registration_valid(&r) ||
-        !callbacks.current || !callbacks.envelope || !callbacks.read || !callbacks.update) return false;
+        !callbacks.current || !callbacks.envelope || !callbacks.host ||
+        !callbacks.reply || !callbacks.update) return false;
     auto work=owner->getWorkQueue();
     if (!work || !work->inGate() || owner->isInactive() || owner->isCommandProhibited(0) ||
         !callbacks.current(owner,r)) return false;
@@ -97,8 +98,9 @@ bool OrchardPeerInterface::matchesOutput(orchard_sync_key key,void *p,unsigned n
     return permitted(key) && ops.envelope(card,key,p,n,true) && permitted(key);
 }
 
-bool OrchardPeerInterface::readSync(orchard_sync_key key,orchard_sync_request &response) {
-    return permitted(key) && ops.read(card,key,response) && permitted(key);
+bool OrchardPeerInterface::readSync(orchard_sync_key key,uint64_t &serial,orchard_sync_request *response) {
+    return permitted(key) && ops.reply(ops.host,binding,key,serial,response) &&
+        (response ? permitted(key) : !closed);
 }
 
 IOReturn OrchardPeerInterface::commitSync(const orchard_sync_request &request) {

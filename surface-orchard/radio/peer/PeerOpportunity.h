@@ -48,10 +48,25 @@ typedef struct {
     orchard_aw_grant remote;
     orchard_local_aw local;
     t_u8 request[OrchardSequenceBytes];
+#ifdef ORCHARD_HOST_MAILBOX
+    /* Only the cancellation word is shared with the generic MLAN units. */
+    t_u32 *publication_state;
+#endif
 } orchard_aw_state;
+
+#ifdef ORCHARD_HOST_MAILBOX
+static inline void orchard_aw_withdraw(orchard_aw_state *s)
+{
+    t_u32 *word=__atomic_load_n(&s->publication_state,__ATOMIC_ACQUIRE);
+    if (word) __atomic_store_n(word,0,__ATOMIC_RELEASE);
+}
+#endif
 
 static inline void orchard_aw_retire_slot(orchard_aw_state *state)
 {
+#ifdef ORCHARD_HOST_MAILBOX
+    orchard_aw_withdraw(state);
+#endif
     __builtin_memset(&state->remote,0,sizeof(state->remote));
     __builtin_memset(&state->local,0,sizeof(state->local));
 }

@@ -68,6 +68,8 @@ bool OrchardPeerOwner::prepare(MarvellW8897Controller *controller,uint64_t token
     station->retain();
     host=card->fMlanContext;
     callbacks=ops;
+    callbacks.host=host;
+    callbacks.reply=MarvellW8897MlanHost::replyPeer;
     generation=token;
     accepts=check;
     if (!startSkywalk()) {

@@ -97,6 +97,9 @@ static void timeline(const orchard_aw_grant *remote,const t_u8 fields[77])
     ++now;
     assert(orchard_aw_present(&adapter,remote,&owner,9,r,400,0,&accepted) && accepted==now);
     check_answers(remote,&owner,r);
+#ifdef ORCHARD_HOST_MAILBOX
+    check_publication(remote,&owner);
+#endif
     assert(orchard_peer_encode(&packet,&adapter,memory,sizeof(memory),&remote->peer,9,0,eth,sizeof(eth)));
     assert(packet.home.start_ns==owner.open_ns && packet.home.end_ns==owner.close_ns &&
            packet.admitted_ns==accepted && packet.revision==9);

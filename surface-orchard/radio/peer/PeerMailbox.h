@@ -6,6 +6,7 @@
 #ifdef ORCHARD_HOST_MAILBOX
 #include "PeerSecondaryHost.h"
 #include "PeerRegistration.h"
+#include "PeerPublication.h"
 #endif
 
 /* Fixed addresses for all three reads. A callback never dereferences a
@@ -36,6 +37,7 @@ typedef struct orchard_probe {
     const orchard_secondary *startup;
     const struct orchard_probe *original;
     orchard_peer_registration result;
+    orchard_publication publication;
     t_u64 bound_ns;
 #endif
     unsigned retired;
