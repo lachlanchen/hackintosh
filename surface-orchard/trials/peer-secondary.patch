@@ -1,0 +1,94 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -30,2 +30,3 @@
+ #include "PeerMailbox.h"
++#include "PeerSecondaryHost.h"
+ }
+@@ -43,2 +44,3 @@
+     orchard_probe peerProbe;
++    orchard_secondary secondary;
+     StationMetrics metrics;
+@@ -145,2 +147,3 @@
+     __atomic_store_n(&host->shuttingDown, 1U, __ATOMIC_RELEASE);
++    orchard_secondary_cancel(&host->secondary);
+     orchard_mailbox_cancel(&host->peerProbe.box);
+@@ -739,13 +742,25 @@
+-mlan_status completionInit(t_void* value, mlan_status status)
++void secondaryFinished(void* value,int matched)
+ {
+     auto* host = static_cast<Context*>(value);
+-    if (!host) return MLAN_STATUS_FAILURE;
++    if (!host || isShuttingDown(host)) return;
++    auto status = matched && !__atomic_load_n(&host->secondary.cancelled,__ATOMIC_ACQUIRE)
++        ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;
+     __atomic_store_n(&host->initStatus, static_cast<t_u32>(status), __ATOMIC_RELEASE);
+     __atomic_store_n(&host->initComplete, 1U, __ATOMIC_RELEASE);
+     if (status == MLAN_STATUS_SUCCESS && host->networkCall)
+         thread_call_enter(host->networkCall);
+-    IOLog("MarvellW8897: MLAN firmware initialization status=%u\n",
+-          static_cast<unsigned>(status));
++}
++mlan_status completionInit(t_void* value, mlan_status status)
++{
++    auto* host = static_cast<Context*>(value);
++    if (!host || isShuttingDown(host)) return MLAN_STATUS_FAILURE;
++    if (status != MLAN_STATUS_SUCCESS || !host->mainCall ||
++        !orchard_host_secondary_start(&host->secondary,host->adapter,secondaryFinished)) {
++        orchard_secondary_cancel(&host->secondary);
++        secondaryFinished(host,0);
++        return MLAN_STATUS_FAILURE;
++    }
++    thread_call_enter(host->mainCall);
+     return MLAN_STATUS_SUCCESS;
+ }
+ mlan_status completionShutdown(t_void*, mlan_status) { return MLAN_STATUS_SUCCESS; }
+@@ -1365,1 +1380,3 @@
++    if (orchard_host_secondary_return(&host->secondary,host->adapter,request,status))
++        return MLAN_STATUS_SUCCESS;
+     if (orchard_mailbox_complete(&host->peerProbe.box,host->adapter,request,status)
+@@ -1628,2 +1645,3 @@
++    orchard_secondary_cancel(&host->secondary);
+     orchard_mailbox_cancel(&host->peerProbe.box);
+     drainCore(host);
+@@ -1647,2 +1665,3 @@
++    bzero(&host->secondary,sizeof(host->secondary));
+     bzero(&host->peerProbe,sizeof(host->peerProbe));
+     bzero(host->connectPassphrase,sizeof(host->connectPassphrase));
+@@ -1668,2 +1687,3 @@
+     else if (status == MLAN_STATUS_SUCCESS &&
++             !__atomic_load_n(&host->secondary.armed,__ATOMIC_ACQUIRE) &&
+              __atomic_load_n(&host->initComplete, __ATOMIC_ACQUIRE) == 0)
+--- a/nxp-mwifiex/mlan/mlan_main.h
++++ b/nxp-mwifiex/mlan/mlan_main.h
+@@ -2558,1 +2558,2 @@
+-	t_void *orchard_probe_slot;
++	t_void *orchard_probe_slot;
++	t_void *orchard_secondary_owner;
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -38,1 +38,17 @@
+-#include "PeerWorker.h"
++#include "PeerWorker.h"
++#include "PeerSecondary.h"
++
++int orchard_host_secondary_start(orchard_secondary *p,void *a,void (*done)(void *,int))
++{
++	return orchard_secondary_arm(p,(mlan_adapter *)a,done);
++}
++
++int orchard_host_secondary_return(orchard_secondary *p,void *a,const mlan_ioctl_req *r,mlan_status status)
++{
++	if (!p || !r) return 0;
++	for (unsigned i=0;i<5;++i) if (r==&p->requests[i]) {
++		orchard_secondary_complete(p,(mlan_adapter *)a,r,status);
++		return 1;
++	}
++	return 0;
++}
+@@ -1774,2 +1790,4 @@
+-	if (ret == MLAN_STATUS_SUCCESS && orchard_worker_step(pmadapter))
+-		goto process_start;
++	if (ret == MLAN_STATUS_SUCCESS && orchard_secondary_worker(pmadapter))
++		goto process_start;
++	if (ret == MLAN_STATUS_SUCCESS && orchard_worker_step(pmadapter))
++		goto process_start;

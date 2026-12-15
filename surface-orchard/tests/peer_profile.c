@@ -12,11 +12,31 @@
 #include "mlan_pcie.h"
 #include "PeerProfile.h"
 #include "PeerLifetime.h"
+#ifdef ORCHARD_HOST_MAILBOX
+#include "PeerSecondary.h"
+#endif
 
 static mlan_adapter a;
 static mlan_private station;
 static unsigned allocations, locks, lock_attempts, fail_at, requests, failed_init;
 static unsigned fail_memory, memory_attempts;
+#ifdef ORCHARD_HOST_MAILBOX
+static orchard_secondary secondary;
+static int published;
+
+static void publish(void *ctx,int ok)
+{
+    assert(ctx==&a && ok && !published && orchard_commands_drained(&a,MTRUE));
+    ++published;
+}
+
+static mlan_status returned(void *ctx,mlan_ioctl_req *request,mlan_status status)
+{
+    assert(ctx==&a && !published && status==MLAN_STATUS_SUCCESS);
+    assert(orchard_host_secondary_return(&secondary,&a,request,status));
+    return MLAN_STATUS_SUCCESS;
+}
+#endif
 
 static mlan_status reserve(void *ctx,t_u32 n,t_u32 flags,t_u8 **out)
 {
@@ -112,6 +132,13 @@ static mlan_status hardware(void *ctx,mlan_status status,mlan_hw_info *hw,mlan_b
 
 static mlan_status finished(void *ctx,mlan_status status)
 {
+#ifdef ORCHARD_HOST_MAILBOX
+    if (status==MLAN_STATUS_SUCCESS) {
+        assert(ctx==&a && !published && !failed_init && wlan_is_cmd_pending(&a));
+        assert(orchard_host_secondary_start(&secondary,&a,publish));
+        return MLAN_STATUS_SUCCESS;
+    }
+#endif
     assert(ctx==&a && status==MLAN_STATUS_FAILURE && !failed_init++);
     return MLAN_STATUS_SUCCESS;
 }
@@ -140,6 +167,14 @@ static void setup(void)
     a.card_type=CARD_TYPE_PCIE8897;
     a.ops=mlan_pcie_ops;
     assert(wlan_get_pcie_device(&a)==MLAN_STATUS_SUCCESS);
+#ifdef ORCHARD_HOST_MAILBOX
+    __builtin_memset(&secondary,0,sizeof(secondary));
+    published=0;
+    a.callbacks.moal_ioctl_complete=returned;
+    // Adapter defaults installed before the hardware-spec callback.
+    a.radio_on=RADIO_ON;
+    a.ps_state=PS_STATE_AWAKE;
+#endif
     a.priv_num=1;
     a.priv[0]=&station;
     station.adapter=&a;
@@ -226,6 +261,41 @@ static void stopped(void)
     assert(allocations==1+(a.priv[1]!=NULL));
 }
 
+#ifdef ORCHARD_HOST_MAILBOX
+// Feed the vendor-allocated ports directly into the pre-network worker,
+// after both the last rate query and the WMM update queued by
+// wlan_init_fw_complete have consumed the shared command response.
+static void prepare_addresses(int distinct)
+{
+    const unsigned count=distinct ? 3 : 5;
+    assert(!published && !secondary.issued && secondary.armed && sending==18);
+    for (unsigned i=0;i<count;++i) {
+        assert(!published && !timer && !a.curr_cmd && !wlan_is_cmd_pending(&a));
+        assert(orchard_secondary_worker(&a) && wlan_is_cmd_pending(&a));
+        assert(wlan_exec_next_cmd(&a)==MLAN_STATUS_SUCCESS && a.curr_cmd && timer);
+        assert(a.curr_cmd->cmd_no==HostCmd_CMD_802_11_MAC_ADDRESS && response.data_len==16);
+        unsigned peer=i && i+1<count;
+        assert(a.curr_cmd->priv==a.priv[peer]);
+        if (!distinct && i==2) {
+            assert(peer && read16(rx+12)==HostCmd_ACT_GEN_SET);
+            const t_u8 expected[]={2,0,0,0,128,1};
+            assert(!__builtin_memcmp(rx+14,expected,sizeof(expected)));
+        } else {
+            assert(read16(rx+12)==HostCmd_ACT_GEN_GET);
+            __builtin_memcpy(rx+14,a.priv[peer]->curr_addr,6);
+        }
+        a.curr_cmd->respbuf=&response;
+        assert(wlan_process_cmdresp(&a)==MLAN_STATUS_SUCCESS && !timer && !a.curr_cmd);
+        assert(!published && sending==released && !secondary.failed);
+        assert(!__builtin_memcmp(station.curr_addr,a.permanent_addr,6));
+    }
+    assert(!orchard_secondary_worker(&a) && published==1 && sending==18+count);
+    assert(!orchard_secondary_worker(&a) && published==1);
+    assert(orchard_data_current(&a,a.priv[1],secondary.epoch));
+    a.pcard_pcie->cmdrsp_buf=NULL;
+}
+#endif
+
 static void exchange(unsigned change,unsigned fault,int distinct)
 {
     const t_u16 order[]={
@@ -234,7 +304,10 @@ static void exchange(unsigned change,unsigned fault,int distinct)
         HostCmd_CMD_TX_RATE_CFG, HostCmd_CMD_802_11_RF_TX_POWER, HostCmd_CMD_AMSDU_AGGR_CTRL,
         HostCmd_CMD_MAC_CONTROL, HostCmd_CMD_802_11_TX_RATE_QUERY,
         HostCmd_CMD_TX_RATE_CFG, HostCmd_CMD_802_11_RF_TX_POWER, HostCmd_CMD_AMSDU_AGGR_CTRL,
-        HostCmd_CMD_MAC_CONTROL, HostCmd_CMD_802_11_MAC_ADDRESS, HostCmd_CMD_802_11_TX_RATE_QUERY
+        HostCmd_CMD_MAC_CONTROL, HostCmd_CMD_802_11_MAC_ADDRESS, HostCmd_CMD_802_11_TX_RATE_QUERY,
+#ifdef ORCHARD_HOST_MAILBOX
+        HostCmd_CMD_WMM_PARAM_CONFIG,
+#endif
     };
     sending=released=timer=0;
     a.callbacks.moal_start_timer=timer_start;
@@ -249,8 +322,12 @@ static void exchange(unsigned change,unsigned fault,int distinct)
         const unsigned index=a.curr_cmd->priv->bss_index;
         const t_u16 cmd=a.curr_cmd->cmd_no;
         assert(sending<=NELEMENTS(order) && order[sending-1]==cmd);
-        assert(index==(sending>11));
+        assert(index==(sending>11 && sending<=17));
+#ifdef ORCHARD_HOST_MAILBOX
+        assert(a.hw_status==(sending<=16 ? WlanHardwareStatusInitializing : WlanHardwareStatusReady));
+#else
         assert(a.hw_status==(sending<=16 ? WlanHardwareStatusInitializing : WlanHardwareStatusInitdone));
+#endif
         if (cmd==HostCmd_CMD_CHAN_REGION_CFG) {
             // Unknown empty TLV, no regulatory settings or real channel data.
             assert(!index && response.data_len==11);
@@ -293,8 +370,25 @@ static void exchange(unsigned change,unsigned fault,int distinct)
         }
         assert(status==MLAN_STATUS_SUCCESS || status==MLAN_STATUS_PENDING);
         assert(!a.curr_cmd && !timer && sending==released);
+#ifdef ORCHARD_HOST_MAILBOX
+        if (sending==16) {
+            assert(a.hw_status==WlanHardwareStatusInitdone && wlan_is_cmd_pending(&a));
+            a.hw_status=WlanHardwareStatusReady;
+            a.pcard_pcie->cmdrsp_buf=&response;
+            assert(wlan_init_fw_complete(&a)==MLAN_STATUS_SUCCESS);
+        }
+        if (sending==16 || sending==17) {
+            assert(wlan_is_cmd_pending(&a));
+            assert(!orchard_secondary_worker(&a) && !secondary.issued && !published);
+        }
+#endif
     }
-    assert(!change && !failed_init && sending==NELEMENTS(order) && a.hw_status==WlanHardwareStatusInitdone);
+    assert(!change && !failed_init && sending==NELEMENTS(order));
+#ifdef ORCHARD_HOST_MAILBOX
+    assert(a.hw_status==WlanHardwareStatusReady);
+#else
+    assert(a.hw_status==WlanHardwareStatusInitdone);
+#endif
 }
 
 static unsigned startup(unsigned change,unsigned fault,int distinct)
@@ -313,6 +407,9 @@ static unsigned startup(unsigned change,unsigned fault,int distinct)
         assert(orchard_data_current(&a,&station,epochs));
         assert(orchard_data_current(&a,a.priv[1],epochs)==distinct);
         assert(!__builtin_memcmp(station.curr_addr,a.permanent_addr,6));
+#ifdef ORCHARD_HOST_MAILBOX
+        prepare_addresses(distinct);
+#endif
     }
     cleanup();
     return lock_attempts;
@@ -363,6 +460,9 @@ int main(void)
     check_profile();
     const unsigned count=startup(0,0,0);
     assert(count==24 && startup(0,0,1)==count);
+#ifdef ORCHARD_HOST_MAILBOX
+    puts("Vendor startup: 18 commands including WMM, then 3 or 5 address commands before publication.");
+#endif
     for (unsigned i=1;i<=count+3;++i) {
         setup();
         if (i<=count) fail_at=i;
@@ -378,7 +478,7 @@ int main(void)
             ++rejected;
         }
     }
-    printf("Paired BSS: 17 startup commands, shared and distinct addresses; "
+    printf("Paired BSS: shared and distinct addresses; "
            "%u lock failures, 3 allocation failures and %u rejected replies. Simulated.\n",count,rejected);
     return 0;
 }

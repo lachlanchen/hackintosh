@@ -53,7 +53,8 @@ SESSION_DELTA = {
 RECOVERY_HOST = "44203b6befb1234b2750997b27c696ea31065eef06edbc42856423d52ca46be8"
 RECOVERY_CPP = "913caacc96915c95afab1f9174cf067f636fbe056e8c30bf86f0bae122617ea6"
 IMAGE_SYMBOL = "__ZN25MarvellW8897FirmwareImage9kEmbeddedE"
-PROBES = {"_orchard_host_probe_arm", "_orchard_host_probe_bind", "_orchard_host_probe_history"}
+PROBES = {"_orchard_host_probe_arm", "_orchard_host_probe_bind", "_orchard_host_probe_history",
+          "_orchard_host_secondary_start", "_orchard_host_secondary_return"}
 RECOVERY_JOIN = "4a77aa837fdd2ac84bb00c436f994c7eff8932cdd0708cd801e06ed8c3383c31"
 TREES = {7:"13115cc512cf0089599a0d32a97f58e04910e5f5c3f7226c305412f336d5df7b",
          11:"d840406a17727afb6ce56dc464c9690026cf4fd5fb2fa5f2596b1ec91753e218",
@@ -250,7 +251,7 @@ def stage(source, reference, tmp):
     if revision == 12:
         copy_checked(source/"orchard/NativeHost.inc", tmp/WIFI/"NativeHost.inc",
                      "905b26cf116cb6b48a3535c606b705710a7bd63a6c7cd16fa62f3c85f3fd37fc")
-        for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch"):
+        for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch", "peer-secondary.patch"):
             subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                            cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
     return revision
@@ -315,7 +316,7 @@ def link_host(source, tmp, core, cpp, direct, checked):
     for warning, count in (warnings - checked).items():
         print(f"New at link ({count}): {warning}")
     require(not warnings - checked, "New diagnostics building the peer object")
-    print(f"Linked {len(sources)} C++ and {len(units)} C units. All three probe callbacks resolved. "
+    print(f"Linked {len(sources)} C++ and {len(units)} C units. All {len(PROBES)} probe callbacks resolved. "
           "Matched all 930 station imports; firmware deliberately absent.", flush=True)
 
 
@@ -364,6 +365,8 @@ def check(source, reference, tmp):
         return warnings
 
     direct = ["-DWIFI_DIRECT_SUPPORT", "-DORCHARD_PEER_FIXTURE"]
+    if revision == 12:
+        direct.append("-DORCHARD_HOST_MAILBOX")
     clang(["-I", ROOT/"radio/native", *cpp, *direct, "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
            "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-DDEBUG_LEVEL1", "-isystem", tmp/MLAN,
            "-Wall", "-Wextra", "-Werror", "-include", "NativeApple.hpp", "-include", "PeerVisit.hpp",
@@ -414,18 +417,21 @@ def check(source, reference, tmp):
     # Both fixtures use the station's debug-level declarations. The radio
     # fixture includes mlan_pcie.c to reach its file-local response routine.
     flags = [*core, *direct, "-DDEBUG_LEVEL1", "-I", tmp / MLAN, *sanitize]
-    if revision == 12:
-        flags.append("-DORCHARD_HOST_MAILBOX")
-    clang([*flags, "-c", *[tmp / MLAN / f"mlan_{u}.c" for u in UNITS]])
+    # One compiler and one timeout per source.  A throttled Surface can
+    # exceed a single invocation's timeout even with every unit healthy.
+    for index, unit in enumerate(UNITS, 1):
+        clang([*flags, "-c", tmp / MLAN / f"mlan_{unit}.c"])
+        if index % 9 == 0 or index == len(UNITS):
+            print(f"Sanitized MLAN objects: {index}/{len(UNITS)}", flush=True)
     for name in ("profile", "radio"):
         objects = [tmp/f"mlan_{u}.o" for u in UNITS if u != "pcie" or name == "profile"]
         if name == "radio":
             objects.append(protocol)
         test = tmp/f"peer-{name}"
         # Whole-driver sanitizer LTO can take over two minutes at low priority.
-        clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test],timeout=420)
+        clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test],timeout=900)
         subprocess.run([test], cwd=tmp, timeout=15, check=True)
-    print("No device access, peer registration, address assignment or AWDL transport.")
+    print("No device access, peer registration, physical address assignment or AWDL transport.")
 
 
 if __name__ == "__main__":

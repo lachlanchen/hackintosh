@@ -1880,6 +1880,38 @@ changes, 34 capability words, 24 lock and three allocation failures, and
 450 rejected command responses or ownership changes. No power-up, BLE,
 Apple Wi-Fi registration, AWDL frames, AirDrop or clipboard exchange.
 
+#### Secondary address setup
+
+**2026-12-15, binding-12 host fixture only.** This is not an AirDrop
+implementation or an upgrade to the running station. The [host
+patch](../trials/peer-secondary.patch) delays network publication until
+the [address worker](../radio/peer/PeerSecondary.h) observes the
+station and the second port, before either is associated. The 17
+commands above are not the whole initialization: the [vendor completion
+callback](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_init.c#L2121-L2149)
+adds a station WMM update. The worker waits for both the final rate
+query and that update to drain, including the PCIe response buffer.
+
+The first two commands read the station and secondary addresses. If
+distinct, read the station again. If identical, submit **one** write to
+the secondary port, read it back, then recheck the station. The local
+bit and byte-four discriminator follow the [physical and virtual Wi-Fi
+Direct conventions](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_main.c#L9476-L9529).
+Using the virtual discriminator on an already-local duplicate is a
+test hypothesis, not observed firmware behavior. No caller supplies an
+address. An uncertain response, changed controller, port, address or
+association, or expiration of the 100 ms budget from arming vetoes
+publication. No retry, fallback write or change to the station address.
+
+The [initialization fixture](../tests/peer_profile.c) ran both address
+paths using the ports allocated by MLAN. The [PCIe fixture](../tests/peer_secondary.inc)
+ran 962 simulated commands with 160 secondary-only writes, six accepted
+sequences and 338 refusals. The serialized worker stopped eight changed
+starts before transmission, then processed another 281 commands, with
+two ready notifications and 104 refusals. The card and callbacks are
+simulated. Neither test publishes an Apple peer port, contacts a phone
+or proves simultaneous reception on two hardware addresses.
+
 #### Independent address readback
 
 The [readback owner](../radio/peer/PeerIdentity.h) requests a station,
@@ -1935,7 +1967,9 @@ It runs at the end of MLAN's main processing loop before releasing the
 processing token, outside the command and main spin locks. Only a new
 pending submission restarts the loop. An outstanding callback or held
 PCIe response buffer must leave the worker free to exit. No background
-polling, channel change, address assignment or peer data permission.
+polling, channel change, address assignment or peer data permission in
+this post-association sequence. The earlier [startup step](#secondary-address-setup)
+is separate.
 
 The [fixture](../tests/peer_identity.inc) exercises that MLAN loop with
 one initial kick, then simulated PCIe response interrupts. Five blocked
@@ -1957,7 +1991,8 @@ revision was rejected before patching.
 In a temporary directory, compile eight C++ and 27 C translation units
 with the station kernel flags. Omit the firmware and module entry point.
 Link only a relocatable object (`ld -r`). Check that the host references
-all three observation callbacks, MLAN resolves them and the result has the
+the three observation and two startup callbacks, MLAN resolves all five
+and the result has the
 exact 930 imports of the pinned station binary plus just the deliberately
 absent firmware image. No driver bundle is built, signed or loaded.
 This checks the C/C++ boundary and symbol dependencies. It cannot test

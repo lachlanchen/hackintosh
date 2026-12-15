@@ -10,6 +10,7 @@
 #include "mlan_main.h"
 #include "PeerArrival.h"
 #include "PeerIdentity.h"
+#include "PeerSecondary.h"
 #include "PeerTransmit.h"
 #include "mlan_pcie.c"
 
@@ -27,6 +28,7 @@ static orchard_clock_io overlap;
 static orchard_clock_pair *pair;
 static orchard_identity *readback;
 static orchard_probe *probe;
+static orchard_secondary *secondary;
 static mlan_status locked_callback(t_void *context,t_void *lock)
 {
     assert(context==&adapter && lock==&locked && !locked);
@@ -103,6 +105,11 @@ static mlan_status unmap_cmd(t_void *c,t_u8 *p,t_u64 token,t_u32 size,t_u32 dire
 static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
 {
 #ifdef ORCHARD_HOST_MAILBOX
+    if (writes==8 && adapter.orchard_secondary_owner) {
+        assert(mapped && adapter.mlan_processing && card.cmdrsp_buf==&rx);
+        assert(secondary && adapter.orchard_secondary_owner==secondary && secondary->completed);
+        writes=0;
+    }
     if (writes==8 && adapter.orchard_probe_slot) {
         assert(mapped && adapter.mlan_processing && card.cmdrsp_buf==&rx);
         assert(probe && adapter.orchard_probe_slot==probe && readback->completed);
@@ -122,6 +129,27 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
 static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
 {
     assert(c==&adapter && locked && !mapped && !timer && !card.cmdrsp_buf);
+    if (secondary) {
+        assert(!readback && !pending && !probe && !pair);
+#ifdef ORCHARD_HOST_MAILBOX
+        if (dispatch==2) {
+            assert(!orchard_host_secondary_return(secondary,&adapter,&overlap.request,status));
+            assert(orchard_host_secondary_return(secondary,NULL,r,status));
+            assert(orchard_host_secondary_return(secondary,&adapter,r,MLAN_STATUS_PENDING));
+            assert(secondary->active && secondary->completed+1==secondary->issued);
+            assert(orchard_host_secondary_return(secondary,&adapter,r,status));
+            assert(orchard_host_secondary_return(secondary,&adapter,r,status));
+            assert(!secondary->active && secondary->completed==secondary->issued);
+            return MLAN_STATUS_SUCCESS;
+        }
+#endif
+        assert(!orchard_secondary_complete(secondary,NULL,r,status));
+        assert(!orchard_secondary_complete(secondary,&adapter,r,MLAN_STATUS_PENDING));
+        assert(!orchard_secondary_complete(secondary,&adapter,&overlap.request,status));
+        assert(orchard_secondary_complete(secondary,&adapter,r,status));
+        assert(!orchard_secondary_complete(secondary,&adapter,r,status));
+        return MLAN_STATUS_SUCCESS;
+    }
     if (readback) {
         assert(!pending && !pair && !orchard_clock_idle(&adapter));
         if (probe) {
@@ -334,6 +362,7 @@ static void pairs(void)
 }
 
 #include "peer_identity.inc"
+#include "peer_secondary.inc"
 #include "peer_arrival.inc"
 #include "peer_control.inc"
 #include "peer_ingress.inc"
@@ -501,6 +530,8 @@ int main(void)
 {
     static orchard_clock_io io[2];
     init();
+    now=1000000;
+    secondary_addresses();
     now=1000000;
     exchange(io,1,1000,Valid);
     now=2000000;
