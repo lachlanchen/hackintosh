@@ -70,6 +70,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     private let quality = NSSegmentedControl(labels: ["Original", "Enhanced"], trackingMode: .selectOne,
                                               target: nil, action: nil)
     private var qualityRequest = 0
+    private var infraredStill: SurfaceFrame?
     private let mirror = NSButton(checkboxWithTitle: "Mirror", target: nil, action: nil)
     let message = NSTextField(labelWithString: ""), footer = NSTextField(wrappingLabelWithString: "")
     let stripView = NSImageView()
@@ -224,6 +225,11 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     }
     @objc private func changeQuality() {
         guard CameraQuality.allCases.indices.contains(quality.selectedSegment) else { return }
+        if let still = infraredStill, let contrast = still.infraredContrast {
+            let display = quality.selectedSegment == 1 ? contrast : still.image
+            surfaceView.image = NSImage(cgImage: display, size: .zero)
+            return
+        }
         updateQuality(CameraQuality.allCases[quality.selectedSegment])
     }
     @objc private func changeMirror() {
@@ -231,6 +237,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     }
     private func updateQuality(_ choice: CameraQuality? = nil, orientation: CameraMirror? = nil) {
         qualityRequest += 1
+        // Refreshing unrelated devices must not reset a displayed IR still.
+        guard infraredStill == nil else { return }
         let ticket = qualityRequest
         quality.isEnabled = false; mirror.isEnabled = false
         if choice == nil && orientation == nil { quality.isHidden = true; mirror.isHidden = true }
@@ -269,6 +277,11 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     }
     func stop() {
         generation += 1; requested = false; waitingForFrame = false; appearance(false)
+        if infraredStill != nil {
+            infraredStill = nil
+            quality.isEnabled = false; quality.isHidden = true
+            quality.toolTip = "Camera processing for all video apps"
+        }
         frameTimeout?.cancel(); frameTimeout = nil
         mailbox?.stop(); mailbox = nil
         surfaceView.image = nil; surfaceView.isHidden = true; frameCount = 0
@@ -335,6 +348,12 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                             DispatchQueue.main.async {
                                 guard let self, self.generation == ticket, let frame = box.take() else { return }
                                 if sensor == .infrared {
+                                    if frame.infraredContrast != nil {
+                                        self.infraredStill = frame
+                                        self.quality.toolTip = "Contrast for this still only"
+                                        self.quality.selectedSegment = 0
+                                        self.quality.isHidden = false; self.quality.isEnabled = true
+                                    }
                                     self.start.title = "Clear"
                                     self.start.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
                                     self.frameTimeout?.cancel()

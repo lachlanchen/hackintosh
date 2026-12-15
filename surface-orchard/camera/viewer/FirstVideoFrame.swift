@@ -48,6 +48,7 @@ enum SurfaceVideo: String {
 // Keep an owned copy for display so we don't retain a slot in the CMIO buffer pool.
 struct SurfaceFrame {
     let image: CGImage
+    let infraredContrast: CGImage?
     let minimum, maximum, average: Int
 
     init?(_ pixel: CVPixelBuffer, from sensor: SurfaceVideo) {
@@ -76,6 +77,48 @@ struct SurfaceFrame {
                   bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: layout,
                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
         self.image = image
+        infraredContrast = sensor == .infrared
+            ? Self.contrast(base, width: w, height: h, stride: stride) : nil
+    }
+
+    // Adjust only the displayed monochrome still. Exclude the outer
+    // 0.5% at each end so a few stuck pixels cannot set the contrast.
+    // Reject flat/noisy or already full-range images and cap gain at 4x.
+    private static func contrast(_ base: UnsafeRawPointer, width: Int, height: Int,
+                                 stride: Int) -> CGImage? {
+        var counts = [Int](repeating: 0, count: 256)
+        let pixels = base.assumingMemoryBound(to: UInt8.self)
+        for y in 0..<height {
+            let row = pixels.advanced(by: y * stride)
+            for x in 0..<width {
+                let i = 4 * x
+                guard row[i] == row[i+1], row[i] == row[i+2] else { return nil }
+                counts[Int(row[i])] += 1
+            }
+        }
+        let tail = width * height / 200
+        func edge(_ first: Int, _ step: Int) -> Int {
+            var left = tail, i = first
+            while left >= counts[i] { left -= counts[i]; i += step }
+            return i
+        }
+        let low = edge(0, 1), high = edge(255, -1)
+        guard (8..<248).contains(high - low) else { return nil }
+        let span = max(64, high - low)
+        let black = max(0, min(255 - span, (low + high - span) / 2))
+        let lut = (0..<256).map { UInt8(clamping: (($0 - black) * 255 + span / 2) / span) }
+        var gray = Data(count: width * height)
+        gray.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            for y in 0..<height {
+                let row = pixels.advanced(by: y * stride)
+                for x in 0..<width { buffer[y * width + x] = lut[Int(row[4*x])] }
+            }
+        }
+        guard let provider = CGDataProvider(data: gray as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
+                       bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }
 

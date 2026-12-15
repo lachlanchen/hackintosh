@@ -13,6 +13,50 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
 }
 
 @main struct ViewerFrameTest {
+    static func infraredContrast() {
+        var pixel: CVPixelBuffer?
+        let options = [kCVPixelBufferBytesPerRowAlignmentKey as String: 4096] as CFDictionary
+        precondition(CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_32BGRA, options, &pixel) == 0)
+        let p = pixel!
+        func make(_ low: UInt8, _ high: UInt8, colored: Bool = false) -> SurfaceFrame {
+            precondition(CVPixelBufferLockBaseAddress(p, []) == 0)
+            let bpl = CVPixelBufferGetBytesPerRow(p)
+            let base = CVPixelBufferGetBaseAddress(p)!
+            memset(base, 238, bpl * 480)
+            for y in 0..<480 {
+                let row = base.advanced(by: y * bpl)
+                memset(row, Int32(low), 4*320)
+                memset(row.advanced(by: 4*320), Int32(high), 4*320)
+                memset(row, 0, 4)
+                memset(row.advanced(by: 4*639), 255, 4)
+            }
+            if colored { base.storeBytes(of: UInt8(1), as: UInt8.self) }
+            precondition(CVPixelBufferUnlockBaseAddress(p, []) == 0)
+            return SurfaceFrame(p, from: .infrared)!
+        }
+        for (a,b) in [(0,0),(100,100),(100,107),(255,255),(0,255),(7,255)] {
+            precondition(make(UInt8(a),UInt8(b)).infraredContrast == nil)
+        }
+        precondition(make(20,80,colored: true).infraredContrast == nil)
+        let frame = make(20,40)
+        precondition(frame.minimum == 0 && frame.maximum == 255)
+        let contrast = frame.infraredContrast!
+        precondition(contrast.width == 640 && contrast.height == 480 && contrast.bytesPerRow == 640)
+        precondition(SurfaceFrame(p, from: .front)?.infraredContrast == nil)
+        _ = make(0,0) // Both displays must be independent of the original CMIO slot.
+        let raw = frame.image.dataProvider!.data!
+        let adjusted = contrast.dataProvider!.data!
+        precondition(CFDataGetBytePtr(raw)[4] == 20 && CFDataGetBytePtr(raw)[320*4] == 40)
+        withExtendedLifetime(adjusted) {
+            let result = CFDataGetBytePtr(adjusted)!
+            for y in 0..<480 {
+                precondition(result[640*y] == 0 && result[640*y+639] == 255)
+                precondition(result[640*y+1] == 80 && result[640*y+320] == 159)
+            }
+        }
+        print("IR still: original, bounded contrast, outliers, padding and pool reuse passed.")
+    }
+
     static func infrared() {
         func check(_ deadline: Any?, _ status: String? = "armed",
                    _ pattern: String? = "OV7251 vertical bars verified") -> InfraredStatus {
@@ -98,6 +142,7 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
         precondition(!PublishedVideo.check([disconnected], .front, required: true))
 #endif
         infrared()
+        infraredContrast()
         precondition(SurfaceFrame(CMSampleBufferGetImageBuffer(sample())!, from: .front) == nil)
         precondition(SurfaceVideo(deviceID: "Surface Rear Camera") == nil)
         precondition(SurfaceVideo(deviceID: "0a359d7e-f6bf-4793-922c-4ec2a896fbe0") == .front)

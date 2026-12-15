@@ -1771,6 +1771,22 @@ on the existing lab, the native Wi-Fi startup trial or a normal boot.
    Check the status with `python3 tools/trial_devices.py` after Clear.
    Do not start a radio test on an incomplete camera result.
 
+#### Passive still contrast
+
+**Viewer source, not in the installed build 11.** The first display is
+the unmodified linear still. When that still has usable contrast, the
+viewer offers Original and Enhanced for the same image. No additional
+sensor request, light, frame or saved preference. This changes neither
+the driver nor the front/rear processing used by meeting apps.
+
+The [display converter](../camera/viewer/FirstVideoFrame.swift) checks
+for a monochrome input, excludes 0.5% at each end of the histogram, caps
+gain at 4x and skips nearly flat or already full-range images. It ignores
+row padding. The synthetic viewer test covers padded rows, isolated
+outliers, flat/colour inputs and reusing the original capture buffer
+after creating both displays. This is display contrast, not black-level
+calibration or evidence that the physical sensor sees a usable scene.
+
 ### Camera processing
 
 **Build 10.** Enhanced now meters white balance over a wider range of
