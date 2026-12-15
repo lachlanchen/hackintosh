@@ -2,7 +2,8 @@
 #import <Foundation/Foundation.h>
 
 typedef enum {
-    Stop, WaitingForIdentity, WaitingForMemory, Released, WaitingForSize
+    Stop, WaitingForIdentity, WaitingForMemory, Released, WaitingForSize,
+    InitNeeded, UnknownEngines
 } QualificationReport;
 
 static bool exactNumber(id value, unsigned expected) {
@@ -15,7 +16,14 @@ static bool exactNumber(id value, unsigned expected) {
 // must not cause a request or be interpreted as a completed transaction.
 static QualificationReport report(NSDictionary *d) {
 #ifdef ORCHARD_CAPACITY_ONLY
+#ifdef ORCHARD_INVENTORY_ONLY
+    if (![d[@"OrchardAperturePolicy"] isEqual:@"inventory-v1"]) return Stop;
+    id mask=d[@"OrchardCopyMask"], unshared=d[@"OrchardUnsharedMask"];
+    if (![d[@"OrchardCapacityState"] isEqual:@"size-confirmed-and-released"] &&
+        (mask || unshared)) return Stop;
+#else
     if (![d[@"OrchardAperturePolicy"] isEqual:@"capacity-v1"]) return Stop;
+#endif
     id size=d[@"OrchardCapacityState"], nominal=d[@"OrchardVRAMMiB"], limit=d[@"OrchardAddressableMiB"];
     if (![d[@"OrchardTrainingMemoryState"] isEqual:@"training-memory-prepared-and-released"] &&
         (![size isEqual:@"awaiting-memory"] || nominal || limit)) return Stop;
@@ -39,6 +47,17 @@ static QualificationReport report(NSDictionary *d) {
 #ifdef ORCHARD_CAPACITY_ONLY
     if ([memory isEqual:@"training-memory-prepared-and-released"] && exactNumber(code,0)) {
         if ([size isEqual:@"waiting-for-local-request"] && !nominal && !limit) return WaitingForSize;
+#ifdef ORCHARD_INVENTORY_ONLY
+        if (!nominal && !limit) {
+            if ([size isEqual:@"init-needed-and-released"]) return InitNeeded;
+            if ([size isEqual:@"unknown-table-and-released"]) return UnknownEngines;
+        }
+        if (![mask isKindOfClass:NSNumber.class] || ![unshared isKindOfClass:NSNumber.class])
+            return Stop;
+        unsigned present=[mask unsignedIntValue], alone=[unshared unsignedIntValue];
+        if (!present || present>=16 || (alone&~present) ||
+            !exactNumber(mask,present) || !exactNumber(unshared,alone)) return Stop;
+#endif
         if ([size isEqual:@"size-confirmed-and-released"] && exactNumber(nominal,6144) &&
             (exactNumber(limit,6144) || exactNumber(limit,5760))) return Released;
     }

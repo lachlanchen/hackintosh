@@ -23,16 +23,17 @@ BUILDS = {
 
 CAPACITY = (BUILDS["OrchardGP106Qualification"][0],
             "f07be593ea5fa0558718750a5c7d3ee395bb4f9721e2f4395624a0a8d4e51c89", (245, 69, 2, 1))
+INVENTORY = (CAPACITY[0], "db15090691bcb16b284bcdf1ed7cc6b7e2977470ae8d0b211345f0ae045b55c6", CAPACITY[2])
 
 
-def verify(bundle, *, capacity=False):
+def verify(bundle, *, capacity=False, survey=False):
     bundle = bundle.absolute()
     name = bundle.stem
     if bundle.name != name+".kext" or name not in BUILDS or bundle.resolve(strict=True) != bundle:
         raise ValueError("Expected a local GP106 trial bundle without symlinks")
-    if capacity and name != "OrchardGP106Qualification":
-        raise ValueError("Capacity requires the separate qualification build")
-    info, executable, counts = CAPACITY if capacity else BUILDS[name]
+    if (capacity and survey) or ((capacity or survey) and name != "OrchardGP106Qualification"):
+        raise ValueError("Choose one separate qualification build")
+    info, executable, counts = INVENTORY if survey else CAPACITY if capacity else BUILDS[name]
     files = {"Contents/Info.plist": info, "Contents/MacOS/"+name: executable}
     if inventory(bundle) != files:
         raise ValueError("GP106 bundle differs from reviewed build")

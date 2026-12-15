@@ -158,6 +158,19 @@ class GpuAudit(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(gpu.check_compute_boot(),0)
             self.assertEqual(gpu.check_compute_boot(capacity=True),77)
+            inv = loaded.replace(gpu.MANUAL_UUID,gpu.INVENTORY_UUID)
+            with patch.dict(node,OrchardAperturePolicy="inventory-v1",OrchardCapacityState="awaiting-memory"), \
+                    patch.dict(result,{"--list-only":inv.encode()}):
+                self.assertEqual(gpu.check_compute_boot(survey=True),77)
+                with patch.dict(snapshot,compute_trial="inventory-v1"):
+                    self.assertEqual(gpu.check_compute_boot(survey=True),0)
+                    self.assertEqual(gpu.check_compute_boot(),77)
+                    self.assertEqual(gpu.check_compute_boot(capacity=True),77)
+                    self.assertIsNone(gpu.waiting([self.port],loaded,survey=True))
+                    for field in ("OrchardVRAMMiB","OrchardAddressableMiB","OrchardCapacityState",
+                                  "OrchardCopyMask","OrchardUnsharedMask"):
+                        with patch.dict(node,{field:0}):
+                            self.assertIsNone(gpu.waiting([self.port],inv,survey=True))
             cap = loaded.replace(gpu.MANUAL_UUID,gpu.CAPACITY_UUID)
             with patch.dict(node,OrchardAperturePolicy="capacity-v1",OrchardCapacityState="awaiting-memory"), \
                     patch.dict(result,{"--list-only":cap.encode()}):
@@ -304,6 +317,38 @@ class GpuAudit(unittest.TestCase):
                 self.assertNotIn("qualification test is complete",self.output)
         for change in (dict(OrchardAddressableMiB=5760), dict(IORegistryEntryID=104),
                        dict(OrchardAperturePolicy="physical-v2"),dict(OrchardCapacityState=None)):
+            other = self.dev | dict(IORegistryEntryChildren=[self.probe|change])
+            last = self.port | dict(IORegistryEntryChildren=[other])
+            self.assertEqual(self.observe(second=last,**context),77)
+            self.assertNotIn("qualification test is complete",self.output)
+
+    def test_inventory_requires_same_paired_evidence(self):
+        del self.dev["orchard,gp106-aperture-trial"]
+        self.dev["orchard,gp106-manual-trial"] = b"\1"
+        self.probe.update(self.memory,IOObjectClass=gpu.MANUAL,IORegistryEntryChildren=[],
+                          CFBundleIdentifier="art.lazying.driver."+gpu.MANUAL, IORegistryEntryID=103,
+                          OrchardAperturePolicy="inventory-v1", OrchardBAR0Check="physical-confirmed")
+        context=self.manual_context("inventory-v1",gpu.INVENTORY_UUID)
+        for state in ("init-needed-and-released","unknown-table-and-released"):
+            with patch.dict(self.probe,OrchardCapacityState=state):
+                self.assertEqual(self.observe(**context),77)
+                self.assertIn("Do not retry",self.output)
+                for field in ("OrchardCopyMask","OrchardUnsharedMask","OrchardVRAMMiB","OrchardAddressableMiB"):
+                    self.assertIsNone(gpu.verified_inventory(self.probe|{field:None}))
+        self.probe.update(OrchardCapacityState="size-confirmed-and-released",OrchardVRAMMiB=6144,
+                          OrchardAddressableMiB=5760,OrchardCopyMask=4,OrchardUnsharedMask=0)
+        self.assertEqual(self.observe(**context),0)
+        self.assertIn("Not queue ownership",self.output)
+        self.assertEqual(self.observe(**self.manual_context("inventory-v1",gpu.CAPACITY_UUID)),77)
+        for present in range(17):
+            for alone in range(-1,17):
+                node = self.probe|dict(OrchardCopyMask=present,OrchardUnsharedMask=alone)
+                self.assertEqual(bool(gpu.verified_inventory(node)),
+                                 0<present<16 and alone>=0 and present|alone==present)
+        for field in ("OrchardCopyMask","OrchardUnsharedMask","OrchardVRAMMiB","OrchardAddressableMiB"):
+            for bad in (None,False,True,4.0,0.0,6144.0,"4"):
+                self.assertIsNone(gpu.verified_inventory(self.probe|{field:bad}))
+        for change in (dict(OrchardAddressableMiB=6144),dict(OrchardUnsharedMask=4),dict(OrchardCopyMask=12)):
             other = self.dev | dict(IORegistryEntryChildren=[self.probe|change])
             last = self.port | dict(IORegistryEntryChildren=[other])
             self.assertEqual(self.observe(second=last,**context),77)

@@ -69,7 +69,8 @@ restored. The second check mapped, compared and released the training
 image. This tests host memory mapping, not GPU execution or CUDA. Use
 `./orchard gpu` for results. Do not repeat a request. The
 [three-stage size reader](docs/NVIDIA-RESEARCH.md#three-stage-capacity-experiment)
-is a separate build, not installed or verified on hardware. The
+and [firmware and engine inventory](docs/NVIDIA-RESEARCH.md#firmware-and-engine-inventory)
+are separate builds, neither installed nor verified on hardware. The
 [8897 host mapping review](docs/NATIVE-WIFI.md#isolated-radio-mapper-bundle)
 also runs on copies only. It cannot connect Wi-Fi on a compute boot.
 

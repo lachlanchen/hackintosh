@@ -2,6 +2,12 @@
 #pragma once
 #include "FrameArena.hpp"
 #include "Qualification.hpp"
+#ifdef ORCHARD_INVENTORY_ONLY
+#ifndef ORCHARD_CAPACITY_ONLY
+#error "Inventory requires the read-only capacity subset"
+#endif
+#include "EngineInventory.hpp"
+#endif
 #ifdef ORCHARD_ROUTE_PROBE
 #ifdef ORCHARD_CAPACITY_ONLY
 #error "Routing is not part of size qualification"
@@ -40,6 +46,9 @@ struct View {
 
 class Probe final {
     friend class TopologyProbe;
+#ifdef ORCHARD_INVENTORY_ONLY
+    friend class InventoryProbe;
+#endif
 #ifdef ORCHARD_ROUTE_PROBE
     friend class RouteProbe;
 #endif
@@ -98,7 +107,27 @@ struct Device {
     MapperBinding binding;
     const uint64_t &epoch;
 };
+#ifdef ORCHARD_INVENTORY_ONLY
+enum class Observation { None, NeedsInit, UnknownTable, Complete };
+struct Survey {
+    Observation state;
+    unsigned present,unshared;
+    Reading size;
+};
+
+// The firmware marker and TOP reside on one page. A stable clear bit
+// is useful evidence too: stop there, without even mapping PFB.
+class InventoryProbe final {
+    bool used=false;
+public:
+    InventoryProbe()=default;
+    InventoryProbe(const InventoryProbe &)=delete;
+    InventoryProbe &operator=(const InventoryProbe &)=delete;
+    bool take(Device,Lease,Survey &);
+};
+#else
 bool measure(Probe &,Device,Lease,Reading &);
+#endif
 
 #ifdef ORCHARD_ROUTE_PROBE
 // Private, inactive build only. Caller pins an independently powered,

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "ChannelControl.hpp"
+#include "EngineInventory.hpp"
 
 namespace orchard::pascal::route {
-constexpr unsigned entries=64, queues=32, copies=4;
+constexpr unsigned entries=top::entries, queues=32, copies=top::copies;
 struct Snapshot {
     uint64_t generation,ordinal;
     uint32_t boot,queueInfo,channels;

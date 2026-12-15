@@ -7,7 +7,9 @@
 
 namespace orchard::pascal::frame {
 namespace {
-#ifdef ORCHARD_CAPACITY_ONLY
+#ifdef ORCHARD_INVENTORY_ONLY
+constexpr unsigned pageCount=3;
+#elif defined(ORCHARD_CAPACITY_ONLY)
 constexpr unsigned pageCount=2;
 #else
 // Two GP106 clusters. Limit this experiment to the count and three
@@ -50,7 +52,12 @@ struct Source {
     }
 
     View identity() { return map(pages[0],0); }
+#ifdef ORCHARD_INVENTORY_ONLY
+    View table() { return map(pages[1],0x22000); }
+    View size() { return map(pages[2],sizePage); }
+#else
     View size() { return map(pages[1],sizePage); }
+#endif
 #ifdef ORCHARD_ROUTE_PROBE
     View top() { return map(pages[1],0x22000); }
     View fifo() { return map(pages[2],0x2000); }
@@ -85,10 +92,14 @@ private:
 };
 }
 
+#ifdef ORCHARD_INVENTORY_ONLY
+#include "InventoryProbe.inc"
+#else
 bool measure(Probe &probe,Device device,Lease lease,Reading &out) {
     Source source{device};
     return probe.take(source,lease,out);
 }
+#endif
 
 #ifdef ORCHARD_ROUTE_PROBE
 bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,

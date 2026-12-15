@@ -10,6 +10,12 @@ int main(void) {
 #ifdef ORCHARD_CAPACITY_ONLY
         assert(report(d)==Stop);
         d[@"OrchardAperturePolicy"]=@"capacity-v1";
+#ifdef ORCHARD_INVENTORY_ONLY
+        d[@"OrchardCapacityState"]=@"awaiting-memory";
+        assert(report(d)==Stop);
+        [d removeObjectForKey:@"OrchardCapacityState"];
+        d[@"OrchardAperturePolicy"]=@"inventory-v1";
+#endif
         assert(report(d)==Stop);
         d[@"OrchardCapacityState"]=@"awaiting-memory";
         d[@"OrchardVRAMMiB"]=@6144;
@@ -40,11 +46,37 @@ int main(void) {
         assert(report(d)==Stop);
         d[@"OrchardCapacityState"]=@"waiting-for-local-request";
         assert(report(d)==WaitingForSize);
+#ifdef ORCHARD_INVENTORY_ONLY
+        for (NSString *state in @[@"init-needed-and-released",@"unknown-table-and-released"]) {
+            d[@"OrchardCapacityState"]=state;
+            assert(report(d)==([state hasPrefix:@"init-"] ? InitNeeded : UnknownEngines));
+            for (NSString *field in @[@"OrchardVRAMMiB",@"OrchardAddressableMiB",
+                                     @"OrchardCopyMask",@"OrchardUnsharedMask"]) {
+                d[field]=@0;
+                assert(report(d)==Stop);
+                [d removeObjectForKey:field];
+            }
+        }
+        d[@"OrchardCapacityState"]=@"waiting-for-local-request";
+        d[@"OrchardCopyMask"]=@4;
+        assert(report(d)==Stop);
+        [d removeObjectForKey:@"OrchardCopyMask"];
+#endif
         d[@"OrchardVRAMMiB"]=@6144;
         assert(report(d)==Stop);
         d[@"OrchardCapacityState"]=@"size-confirmed-and-released";
         assert(report(d)==Stop);
         d[@"OrchardAddressableMiB"]=@5760;
+#ifdef ORCHARD_INVENTORY_ONLY
+        assert(report(d)==Stop);
+        for (unsigned mask=0;mask<=16;++mask) for (unsigned alone=0;alone<=16;++alone) {
+            d[@"OrchardCopyMask"]=@(mask);
+            d[@"OrchardUnsharedMask"]=@(alone);
+            assert(report(d)==(mask && mask<16 && !(alone&~mask) ? Released : Stop));
+        }
+        d[@"OrchardCopyMask"]=@4;
+        d[@"OrchardUnsharedMask"]=@4;
+#endif
         assert(report(d)==Released);
         d[@"OrchardAddressableMiB"]=@6144;
 #endif

@@ -31,6 +31,8 @@ PHYSICAL_TREE = "2edf65a8327588f461a57c48299a3c153d69664e623446d6f68fc470635ffa5
 PHYSICAL = COMPUTE.profile.with_name("compute-physical")
 CAPACITY_TREE = "7d51edb6c152c84e8946ce08faf623237d8922034a9f513ab0aa7d27ec9db289"
 CAPACITY = COMPUTE.profile.with_name("compute-capacity")
+INVENTORY_TREE = "4a851429f3ccca5cab72edd64952009264e6d05d054902a62b61646baf9d93f6"
+INVENTORY = COMPUTE.profile.with_name("compute-inventory")
 KEY = "Kexts/"+MANUAL+".kext/Contents/MacOS/"+MANUAL
 
 
@@ -59,16 +61,26 @@ def policy(cfg):
 
 
 def validate(folder, files, *, tree=PHYSICAL_TREE):
-    if (folder.is_symlink() or len(files)!=383 or tree not in (TREE,PHYSICAL_TREE,CAPACITY_TREE) or
+    if (folder.is_symlink() or len(files)!=383 or tree not in (TREE,PHYSICAL_TREE,CAPACITY_TREE,INVENTORY_TREE) or
             fingerprint(files)!=tree or
             inventory(folder)!=files):
         raise ValueError("Not the reviewed manual-only profile")
     policy(plistlib.loads((folder/"config.plist").read_bytes()))
 
 
-def prepare(archive, build, *, capacity=False):
-    target, tree = (CAPACITY,CAPACITY_TREE) if capacity else (PHYSICAL,PHYSICAL_TREE)
-    with reviewed_copy(archive,build,manual=True,capacity=capacity) as (config,result):
+def selection(*, capacity=False, survey=False):
+    if capacity and survey:
+        raise ValueError("Select one driver pair")
+    if survey:
+        return INVENTORY, INVENTORY_TREE, PHYSICAL, PHYSICAL_TREE
+    if capacity:
+        return CAPACITY, CAPACITY_TREE, PHYSICAL, PHYSICAL_TREE
+    return PHYSICAL, PHYSICAL_TREE, COMPUTE.profile, TREE
+
+
+def prepare(archive, build, *, capacity=False, survey=False):
+    target, tree, previous, prior = selection(capacity=capacity, survey=survey)
+    with reviewed_copy(archive,build,manual=True,capacity=capacity,survey=survey) as (config,result):
         original = result["baseline"]
         findings = normalized_validation(original["output"], PROFILE/"config.plist")
         if (not result["no_additional_validation_errors"] or original["exit_code"]!=1 or
@@ -76,9 +88,9 @@ def prepare(archive, build, *, capacity=False):
             raise ValueError("Different validator findings")
         files = inventory(config.parent)
         validate(config.parent,files,tree=tree)
-        if capacity:
-            original_files=inventory(PHYSICAL)
-            validate(PHYSICAL,original_files,tree=PHYSICAL_TREE)
+        if capacity or survey:
+            original_files=inventory(previous)
+            validate(previous,original_files,tree=prior)
             require_adjacent(original_files,files)
         if not target.exists() and not target.is_symlink():
             with tempfile.TemporaryDirectory(dir=target.parent) as work:
@@ -92,7 +104,7 @@ def prepare(archive, build, *, capacity=False):
 
 def require_adjacent(old,new):
     prior, after = fingerprint(old),fingerprint(new)
-    if ({prior,after} not in ({TREE,PHYSICAL_TREE},{PHYSICAL_TREE,CAPACITY_TREE}) or
+    if ({prior,after} not in ({TREE,PHYSICAL_TREE},{PHYSICAL_TREE,CAPACITY_TREE},{PHYSICAL_TREE,INVENTORY_TREE}) or
             old.keys()!=new.keys() or
             {k for k in old if old[k]!=new[k]}!={KEY}):
         raise ValueError("Only the reviewed qualification executable can change")
@@ -120,11 +132,10 @@ def transition(folder, old, new, source, backup, guard, sync):
         raise
 
 
-def media(mode, *, capacity=False):
+def media(mode, *, capacity=False, survey=False):
     if mode not in ("check","upgrade","rollback"):
         raise ValueError("Unknown media operation")
-    origin, fallback = (CAPACITY,PHYSICAL) if capacity else (PHYSICAL,COMPUTE.profile)
-    current_tree, prior_tree = (CAPACITY_TREE,PHYSICAL_TREE) if capacity else (PHYSICAL_TREE,TREE)
+    origin, current_tree, fallback, prior_tree = selection(capacity=capacity, survey=survey)
     files = inventory(origin)
     validate(origin,files,tree=current_tree)
     mounted = volumes()
@@ -168,7 +179,8 @@ def media(mode, *, capacity=False):
         transition(target,old,new,origin/KEY,fallback/KEY,guard,
                    lambda: subprocess.run(["/bin/sync"],check=True,timeout=60))
     guard()
-    label = {TREE:"old driver (do not activate)",PHYSICAL_TREE:"physical-v2",CAPACITY_TREE:"capacity-v1"}
+    label = {TREE:"old driver (do not activate)",PHYSICAL_TREE:"physical-v2",
+             CAPACITY_TREE:"capacity-v1",INVENTORY_TREE:"inventory-v1"}
     print("Verified compute.cfg:", label[prior_tree if original else current_tree],
           "No default, boot variable, hardware or internal EFI change.")
 
@@ -176,13 +188,14 @@ def media(mode, *, capacity=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action",required=True)
-    private = commands.add_parser("prepare")
-    private.add_argument("--capacity",action="store_true")
+    private = commands.add_parser("prepare",allow_abbrev=False)
     private.add_argument("archive",type=Path)
     private.add_argument("build",type=Path)
-    for action in ("upgrade","rollback","check"):
-        sub = commands.add_parser(action)
-        sub.add_argument("--capacity",action="store_true",help="physical-v2 / capacity-v1 pair only")
+    media_commands = [commands.add_parser(action,allow_abbrev=False) for action in ("upgrade","rollback","check")]
+    for sub in [private,*media_commands]:
+        group=sub.add_mutually_exclusive_group()
+        group.add_argument("--capacity",action="store_true",help="physical-v2 / capacity-v1 pair only")
+        group.add_argument("--inventory",action="store_true",help="physical-v2 / inventory-v1 pair only")
     args = parser.parse_args()
     folder = COMPUTE.profile.parent
     if (os.getuid()==0 or folder.resolve(strict=True)!=ROOT/"private" or
@@ -190,9 +203,9 @@ def main():
             subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"]).strip()!=b"24G720"):
         raise ValueError("Use the original private checkout on the 24G720 desktop")
     if args.action=="prepare":
-        prepare(args.archive,args.build.absolute(),capacity=args.capacity)
+        prepare(args.archive,args.build.absolute(),capacity=args.capacity,survey=args.inventory)
     else:
-        media(args.action,capacity=args.capacity)
+        media(args.action,capacity=args.capacity,survey=args.inventory)
 
 
 if __name__=="__main__":

@@ -7,7 +7,7 @@ import struct
 import subprocess
 import tempfile
 
-from orchard_postboot import STATION_REVISIONS, marvell_interface, registry, report
+from orchard_postboot import COMPUTE_REVISIONS, STATION_REVISIONS, marvell_interface, registry, report
 
 PEER_CLASSES = ("IO80211Interface", "IO80211VirtualInterface", "IO80211AWDLInterface")
 
@@ -437,7 +437,7 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
         return 77
     if not original:
         if (not station_only and not nodes and registry("-c","OrchardGP106Qualification",1) and
-                report().get("compute_trial") in ("physical-v2", "capacity-v1")):
+                report().get("compute_trial") in COMPUTE_REVISIONS.values()):
             print("Isolated GTX boot: no Marvell station or peer Wi-Fi. Normal macOS has the station driver.")
             print("The AirDrop menu item alone does not provide a peer connection.")
             return 77

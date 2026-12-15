@@ -7,7 +7,7 @@
 
 namespace {
 // Bound to the same open PCI provider as the training-memory owner.
-// The only CPU mappings are created and torn down by frame::measure.
+// The selected probe owns and releases all CPU mappings.
 struct CapacitySession : Session {
     using Receipt=orchard::pascal::frame::Receipt;
     orchard::MapperBinding binding;
@@ -32,11 +32,18 @@ struct CapacitySession : Session {
                bar->getPhysicalSegment(0,&length,kIOMemoryMapperNone)==base && length==0x1000000;
     }
     bool memoryEnable(bool enable) { return pci->setMemoryEnable(enable); }
+#ifdef ORCHARD_INVENTORY_ONLY
+    bool read(orchard::pascal::frame::Lease lease,orchard::pascal::frame::Survey &out) {
+        orchard::pascal::frame::InventoryProbe probe;
+        return probe.take({*pci,*client,*mapper,binding,generation},lease,out);
+    }
+#else
     bool read(orchard::pascal::frame::Lease lease,orchard::pascal::frame::Reading &out) {
         orchard::pascal::frame::Probe probe;
         return orchard::pascal::frame::measure(probe,{*pci,*client,*mapper,binding,generation},
                                                lease,out);
     }
+#endif
     void close() {
         Session::close();
         mapper=nullptr;

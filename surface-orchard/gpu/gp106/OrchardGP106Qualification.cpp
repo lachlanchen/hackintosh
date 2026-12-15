@@ -105,7 +105,11 @@ bool OrchardGP106Qualification::start(IOService *provider) {
     auto pci=OSDynamicCast(IOPCIDevice,provider);
     if (!supported(pci) || !IOService::start(provider) ||
 #ifdef ORCHARD_CAPACITY_ONLY
+#ifdef ORCHARD_INVENTORY_ONLY
+        !setProperty("OrchardAperturePolicy","inventory-v1") ||
+#else
         !setProperty("OrchardAperturePolicy","capacity-v1") ||
+#endif
         !setProperty("OrchardCapacityState","awaiting-memory") ||
 #else
         !setProperty("OrchardAperturePolicy","physical-v2") ||
@@ -191,12 +195,25 @@ IOReturn OrchardGP106Qualification::capacityOnce(IOPCIDevice *pci) {
     if (!capacity.take(receipt)) return kIOReturnNotReady;
     if (!setProperty("OrchardCapacityState","checking")) return kIOReturnNoMemory;
     CapacitySession session{{pci,this,this},binding,powerGeneration};
-    Capacity out{};
-    const char *error=readCapacity(session,receipt,out);
+    Measurement result{};
+    const char *error=readCapacity(session,receipt,result);
     if (error) {
         setProperty("OrchardCapacityState",error);
         return kIOReturnIOError;
     }
+#ifdef ORCHARD_INVENTORY_ONLY
+    if (result.state==Observation::NeedsInit || result.state==Observation::UnknownTable) {
+        const char *state=result.state==Observation::NeedsInit
+            ? "init-needed-and-released" : "unknown-table-and-released";
+        return setProperty("OrchardCapacityState",state) ? kIOReturnSuccess : kIOReturnNoMemory;
+    }
+    if (result.state!=Observation::Complete) return kIOReturnIOError;
+    if (!setProperty("OrchardCopyMask",result.present,32) ||
+        !setProperty("OrchardUnsharedMask",result.unshared,32)) return kIOReturnNoMemory;
+    const auto &out=result.size;
+#else
+    const auto &out=result;
+#endif
     if (!setProperty("OrchardVRAMMiB",out.nominal>>20,32) ||
         !setProperty("OrchardAddressableMiB",out.addressable>>20,32) ||
         !setProperty("OrchardCapacityState","size-confirmed-and-released")) return kIOReturnNoMemory;
@@ -213,7 +230,11 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
     const bool identity=dict->getObject("IdentifyGP106")==kOSBooleanTrue;
 #ifdef ORCHARD_CAPACITY_ONLY
     const bool memory=dict->getObject("QualifyTrainingMemory")==kOSBooleanTrue;
+#ifdef ORCHARD_INVENTORY_ONLY
+    if (!identity && !memory && dict->getObject("InspectGP106Inventory")!=kOSBooleanTrue)
+#else
     if (!identity && !memory && dict->getObject("MeasureGP106Capacity")!=kOSBooleanTrue)
+#endif
 #else
     if (!identity && dict->getObject("QualifyTrainingMemory")!=kOSBooleanTrue)
 #endif

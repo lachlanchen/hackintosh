@@ -7,7 +7,8 @@ import struct
 import subprocess
 from uuid import UUID
 
-from orchard_postboot import (CAPACITY_UUID, LAB_PASSIVE, LAB_PREVIEW, MANUAL, MANUAL_UUID, ROOT, aperture_devices,
+from orchard_postboot import (CAPACITY_UUID, COMPUTE_REVISIONS, INVENTORY_UUID, LAB_PASSIVE, LAB_PREVIEW,
+                              MANUAL, MANUAL_UUID, ROOT, aperture_devices,
                               aperture_state, camera_clients_present, compute_owner,
                               gtx_generation, recorded_gtx, registry, run)
 from cuda_pascal import surface_endpoint, surface_ports
@@ -71,7 +72,7 @@ def memory_state(ports, bdf, aperture):
     if len(trials) != 1:
         return "missing or ambiguous attachment"
     if (devices[0].get("orchard,gp106-manual-trial") == b"\1" and
-            (trials[0].get("OrchardAperturePolicy") not in ("physical-v2","capacity-v1") or
+            (trials[0].get("OrchardAperturePolicy") not in COMPUTE_REVISIONS.values() or
              trials[0].get("OrchardBAR0Check") != "physical-confirmed")):
         return "physical BAR0 not confirmed"
     state = trials[0].get("OrchardTrainingMemoryState")
@@ -156,17 +157,38 @@ def verified_capacity(node):
     return None
 
 
-def waiting(ports, loaded, *, capacity=False):
+def verified_inventory(node):
+    if node.get("OrchardAperturePolicy")!="inventory-v1":
+        return None
+    state = node.get("OrchardCapacityState")
+    keys = ("OrchardCopyMask","OrchardUnsharedMask","OrchardVRAMMiB","OrchardAddressableMiB")
+    if state in ("init-needed-and-released","unknown-table-and-released") and not any(k in node for k in keys):
+        return state,0,0,0
+    present,unshared,nominal,limit = (node.get(k) for k in keys)
+    if (state=="size-confirmed-and-released" and all(type(node.get(k)) is int for k in keys) and
+            0<present<16 and 0<=unshared and not unshared & ~present and nominal==6144 and limit in (5760,6144)):
+        return state,present,unshared,limit
+    return None
+
+
+def compute_policy(capacity,survey):
+    if capacity and survey:
+        raise ValueError("Select one compute profile")
+    return "inventory-v1" if survey else "capacity-v1" if capacity else "physical-v2"
+
+
+def waiting(ports, loaded, *, capacity=False, survey=False):
     """No inference from the USB name, the mapper count or the root-port link."""
     bdf,_ = surface_endpoint(ports)
     owner = compute_owner(ports,bdf,loaded)
-    expected="capacity-v1" if capacity else "physical-v2"
+    expected=compute_policy(capacity,survey)
     if not owner or owner[0]!=expected or aperture_state(ports,bdf)["state"]!="waiting-for-local-request":
         return None
     node = owner[1]
     if ("OrchardVRAMMiB" in node or "OrchardAddressableMiB" in node or
-            (capacity and node.get("OrchardCapacityState")!="awaiting-memory") or
-            (not capacity and "OrchardCapacityState" in node)):
+            "OrchardCopyMask" in node or "OrchardUnsharedMask" in node or
+            ((capacity or survey) and node.get("OrchardCapacityState")!="awaiting-memory") or
+            (not (capacity or survey) and "OrchardCapacityState" in node)):
         return None
     if ("OrchardBAR0Check" in node or
             node.get("OrchardTrainingMemoryState")!="awaiting-identity" or
@@ -176,19 +198,19 @@ def waiting(ports, loaded, *, capacity=False):
     return gtx_generation(ports,bdf)
 
 
-def check_compute_boot(*, capacity=False):
+def check_compute_boot(*, capacity=False, survey=False):
     """Initial read-only state only. Does not grant or submit GPU actions."""
     from check_restart import route_present
     from stage_native import NORMAL_START, START
     login = login_snapshot()
     if (not login or not login.get("gtx_generation") or
-            login.get("compute_trial")!=("capacity-v1" if capacity else "physical-v2") or
+            login.get("compute_trial")!=compute_policy(capacity,survey) or
             login.get("gpu_aperture")!={"state":"waiting-for-local-request","silicon_verified":False} or
             login.get("intel_accelerator_attached") is not True or login.get("ac_power") is not True):
         print("No same-boot manual GTX login baseline. No GPU request.")
         return 77
     loaded = run("/usr/bin/kmutil","showloaded","--list-only").decode()
-    first = waiting(surface_ports(registry("-n","RP05")),loaded,capacity=capacity)
+    first = waiting(surface_ports(registry("-n","RP05")),loaded,capacity=capacity,survey=survey)
     if (not first or first!=login["gtx_generation"] or
             any(registry("-k", key, 1) for key in (START, NORMAL_START, "orchard,native-wifi-trial",
                                                     "orchard,front-scene-trial")) or
@@ -197,7 +219,7 @@ def check_compute_boot(*, capacity=False):
             not registry("-c","IOMapper",1) or not route_present() or
             not registry("-c","IntelAccelerator",1) or b"AC Power" not in run("/usr/bin/pmset","-g","ps") or
             not recorded_dmar(run(str(READER),"--dmar-stdout")) or camera_clients_present() or
-            waiting(surface_ports(registry("-n","RP05")),loaded,capacity=capacity)!=first):
+            waiting(surface_ports(registry("-n","RP05")),loaded,capacity=capacity,survey=survey)!=first):
         print("Missing or changed GPU, boot policy, mapper, display, AC, fallback or camera in use. No request.")
         return 77
     print("Manual GP106 driver waiting, same PCI identities as login. No hardware request.")
@@ -249,7 +271,7 @@ def observe():
         clients = [n for n in gpu.get("IORegistryEntryChildren",[]) if n.get("IOObjectClass")==MANUAL]
         if len(clients)==1:
             node = clients[0]
-            if node.get("OrchardAperturePolicy") not in ("physical-v2","capacity-v1"):
+            if node.get("OrchardAperturePolicy") not in COMPUTE_REVISIONS.values():
                 print("Previous BAR0 qualification build. Do not repeat the identity request.")
             else:
                 check = node.get("OrchardBAR0Check")
@@ -277,7 +299,21 @@ def observe():
         if type(first_id) is not int or not 0 < first_id < 1 << 64 or type(last_id) is not int or first_id!=last_id:
             print("Manual trial service changed or not identified.")
             return 77
-        if owner[0]=="capacity-v1":
+        if owner[0]=="inventory-v1":
+            result = verified_inventory(owner[1])
+            if not result or result!=verified_inventory(last[1]):
+                print("Separate inventory not confirmed or changed. No VRAM allocation or execution.")
+                return 77
+            state,present,unshared,limit=result
+            if state=="init-needed-and-released":
+                print("Firmware marker clear. PCI restored. No engine table or VRAM read. Do not retry.")
+                return 77
+            if state=="unknown-table-and-released":
+                print("Unrecognized engine table. PCI restored. No VRAM read. Do not retry.")
+                return 77
+            print(f"Firmware marker set. Copy mask {present:#x}, unshared lists {unshared:#x}. Not queue ownership.")
+            print(f"Capacity: 6144 MiB nominal, {limit} MiB addressable. Not a free-memory measurement.")
+        elif owner[0]=="capacity-v1":
             limit = verified_capacity(owner[1])
             if not limit or verified_capacity(last[1])!=limit:
                 print("Separate capacity result not confirmed. No VRAM allocation or execution.")

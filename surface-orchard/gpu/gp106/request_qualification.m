@@ -3,12 +3,36 @@
 
 #ifdef ORCHARD_CAPACITY_ONLY
 static int sizeResult(io_service_t s) {
+#ifdef ORCHARD_INVENTORY_ONLY
+    CFMutableDictionaryRef dict=NULL;
+    if (!markedParent(s) || IORegistryEntryCreateCFProperties(s,&dict,NULL,0)!=KERN_SUCCESS)
+        return 77;
+    NSDictionary *d=CFBridgingRelease(dict);
+    switch (report(d)) {
+    case InitNeeded:
+        puts("Firmware marker clear. PCI restored; no engine table or VRAM read. Do not retry.");
+        return 77;
+    case UnknownEngines:
+        puts("Unrecognized engine table. PCI restored; no VRAM read. Do not retry.");
+        return 77;
+    case Released:
+        printf("Firmware marker set. Copy mask 0x%x, unshared lists 0x%x; "
+               "6144 MiB nominal, %u MiB addressable. PCI restored. No queue or execution.\n",
+               [d[@"OrchardCopyMask"] unsignedIntValue],[d[@"OrchardUnsharedMask"] unsignedIntValue],
+               [d[@"OrchardAddressableMiB"] unsignedIntValue]);
+        return 0;
+    default:
+        puts("Inventory not confirmed. Stop. Do not retry.");
+        return 77;
+    }
+#else
     id limit=property(s,CFSTR("OrchardAddressableMiB"));
     if ((!exactNumber(limit,6144) && !exactNumber(limit,5760)) || snapshot(s)!=Released)
         return 77;
     printf("Verified 6144 MiB nominal, %u MiB addressable. PCI restored. No allocation or execution.\n",
            [limit unsignedIntValue]);
     return 0;
+#endif
 }
 
 static int measure(io_service_t s) {
@@ -17,8 +41,12 @@ static int measure(io_service_t s) {
         puts("Capacity preflight refused. No request.");
         return 77;
     }
+#ifdef ORCHARD_INVENTORY_ONLY
+    if (IORegistryEntrySetCFProperty(s,CFSTR("InspectGP106Inventory"),kCFBooleanTrue)!=KERN_SUCCESS) {
+#else
     if (IORegistryEntrySetCFProperty(s,CFSTR("MeasureGP106Capacity"),kCFBooleanTrue)!=KERN_SUCCESS ||
         snapshot(s)!=Released) {
+#endif
         puts("Capacity not confirmed. Stop. Do not retry.");
         return 1;
     }
@@ -34,9 +62,16 @@ static int inspect(io_service_t s, bool identify, bool map) {
     }
     if (!identify && !map) {
 #ifdef ORCHARD_CAPACITY_ONLY
+#ifdef ORCHARD_INVENTORY_ONLY
+        if (before==InitNeeded || before==UnknownEngines) return sizeResult(s);
+#endif
         if (before==Released) return sizeResult(s);
         if (before==WaitingForSize) {
+#ifdef ORCHARD_INVENTORY_ONLY
+            puts("Mapping released. Waiting for a separate inventory check. No request.");
+#else
             puts("Mapping released. Waiting for a separate capacity check. No request.");
+#endif
             return 0;
         }
 #endif
@@ -72,7 +107,11 @@ int main(int argc, const char **argv) {
         bool identify=argc==2 && !strcmp(argv[1],"--identify");
         bool map=argc==2 && !strcmp(argv[1],"--map-and-release");
 #ifdef ORCHARD_CAPACITY_ONLY
+#ifdef ORCHARD_INVENTORY_ONLY
+        bool size=argc==2 && !strcmp(argv[1],"--inspect-engines");
+#else
         bool size=argc==2 && !strcmp(argv[1],"--measure-capacity");
+#endif
         if (argc!=1 && !identify && !map && !size) return 2;
 #else
         if (argc!=1 && !identify && !map) return 2;

@@ -91,8 +91,8 @@ def main(argv=None):
                                      help=f"inspect {label} startup, radio, Bluetooth and IPv4 without joining")
         native.add_argument("--sustain", action="store_true",
                             help="verify the first join with six Marvell-bound Apple HTTPS requests over two minutes")
-    compute = commands.add_parser("check-compute-boot", help="check a fresh compute.cfg boot without a GPU request")
-    compute.add_argument("--capacity", action="store_true", help="require the capacity-v1 driver at login and now")
+    compute = commands.add_parser("check-compute-boot",allow_abbrev=False,
+                                  help="check a fresh compute.cfg boot without a GPU request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
@@ -109,8 +109,12 @@ def main(argv=None):
                           help="check the running binding-11 and IR pattern pair without starting either device")
     revision.add_argument("--require-recovery", action="store_true",
                           help="check the running binding-12 Wi-Fi trial without starting it")
-    gpu = commands.add_parser("verify-gpu", help="check a GP106 trial kext without installing or starting it")
-    gpu.add_argument("--capacity", action="store_true", help="verify the three-stage capacity build only")
+    gpu = commands.add_parser("verify-gpu",allow_abbrev=False,
+                              help="check a GP106 trial kext without installing or starting it")
+    for sub in (compute,gpu):
+        mode = sub.add_mutually_exclusive_group()
+        mode.add_argument("--capacity",action="store_true",help="require the capacity-v1 driver")
+        mode.add_argument("--inventory",action="store_true",help="require the inventory-v1 driver")
     gpu.add_argument("bundle", type=Path)
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
     video.add_argument("kingston", type=Path)
@@ -144,7 +148,7 @@ def main(argv=None):
         return 0
     if args.action == "verify-gpu":
         from gp106_imports import verify
-        verify(args.bundle.absolute(), capacity=args.capacity)
+        verify(args.bundle.absolute(), capacity=args.capacity, survey=args.inventory)
         return 0
     if args.action == "check-station-boot":
         from stage_station import check_boot
@@ -154,7 +158,7 @@ def main(argv=None):
         return check(sustain=args.sustain, normal=args.action == "check-normal-boot")
     if args.action == "check-compute-boot":
         from check_gpu import check_compute_boot
-        return check_compute_boot(capacity=args.capacity)
+        return check_compute_boot(capacity=args.capacity,survey=args.inventory)
     if args.action == "check-preview-boot":
         from stage_preview import check_boot
         return check_boot()

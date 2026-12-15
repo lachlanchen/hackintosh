@@ -39,16 +39,42 @@ public:
     }
 };
 
+#ifdef ORCHARD_INVENTORY_ONLY
+struct InventoryResult {
+    Observation state;
+    unsigned present,unshared;
+    Capacity size;
+};
+template<class Bus> bool observe(Bus &bus,Lease lease,InventoryResult &result) {
+    Survey r{};
+    if (!bus.read(lease,r)) return false;
+    if (r.state==Observation::NeedsInit || r.state==Observation::UnknownTable) {
+        auto empty=[](Sample s) { return !s.generation && !s.ordinal && !s.boot0 && !s.sizeWord; };
+        if (r.present || r.unshared || !empty(r.size.first) || !empty(r.size.second)) return false;
+    } else if (r.state!=Observation::Complete || !r.present ||
+               r.present>=(1u<<top::copies) || (r.unshared&~r.present) ||
+               r.size.first.generation!=lease.generation || r.size.first.ordinal!=1 ||
+               !capacity(r.size.first,r.size.second,result.size)) return false;
+    result.state=r.state;
+    result.present=r.present;
+    result.unshared=r.unshared;
+    return true;
+}
+using Measurement=InventoryResult;
+#else
+using Measurement=Capacity;
+#endif
+
 // One fixed read-only measurement. Keep PCI recovery independent from
 // mapper lifetime: after losing the mapper it can still be necessary to
 // restore *our* decode bit on the exact same live D0 device.
-template<class Bus> const char *readCapacity(Bus &bus,Receipt receipt,Capacity &out) {
+template<class Bus> const char *readCapacity(Bus &bus,Receipt receipt,Measurement &out) {
     const auto initial=receipt.initial;
     const Config decoding{true,static_cast<uint16_t>(initial.command|2),0};
     if (!receipt.valid() || !same(initial,bus.pciState(receipt.endpoint)))
         return "endpoint-not-idle";
     if (!bus.open()) return "provider-busy";
-    Capacity result{};
+    Measurement result{};
     auto attempt=[&]() -> const char * {
         uint32_t base=0;
         if (!same(initial,bus.pciState(receipt.endpoint)) || !bus.pin(receipt,base) ||
@@ -57,11 +83,15 @@ template<class Bus> const char *readCapacity(Bus &bus,Receipt receipt,Capacity &
         if (bus.memoryEnable(true)) return "decode-already-held";
         bool ok=false;
         if (same(decoding,bus.pciState(receipt.endpoint)) && bus.bound(receipt)) {
-            Reading data{};
             const Lease lease{receipt.generation,0,base,decoding.command};
+#ifdef ORCHARD_INVENTORY_ONLY
+            ok=observe(bus,lease,result) && bus.bound(receipt);
+#else
+            Reading data{};
             ok=bus.read(lease,data) && data.first.generation==receipt.generation &&
                data.first.ordinal==1 && capacity(data.first,data.second,result) &&
                bus.bound(receipt);
+#endif
         }
         const auto after=bus.pciState(receipt.endpoint);
         if (same(decoding,after)) bus.memoryEnable(false);

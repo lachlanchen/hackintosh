@@ -31,7 +31,7 @@ class BluetoothServiceTests(unittest.TestCase):
                (start,start[:3]+(bt.Service(10,9123,True,False),),77),
                (start,start[:3]+(bt.Service(12,9999,True,True),),77),
                (start,start[:2]+(False,start[3]),77)]
-        for trial in ("physical-v2","capacity-v1"):
+        for trial in ("physical-v2","capacity-v1","inventory-v1"):
             missing=(start[0],trial,False,start[3])
             cases.extend([(missing,None,77),(missing,missing,77),(missing,(*missing[:3],after[3]),2)])
         for first,last,expected in cases:

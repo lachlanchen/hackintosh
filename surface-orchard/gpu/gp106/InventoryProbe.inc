@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MIT
+// Included by FrameProbe.cpp only in the separate inventory build.
+bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
+    if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.valid()) return false;
+    Source source{device};
+    auto current=[&]() {
+        auto c=source.state(lease.generation,lease.base);
+        return c.card && !c.power && c.command==lease.command;
+    };
+    if (!current()) return false;
+    Survey r{};
+    auto read=[&]() {
+        const auto id=source.identity();
+        if (!id.valid(lease.base) || !current()) return false;
+        const auto boot=Probe::load(id.words);
+        if (boot!=0x136000a1 || !current()) return false;
+        const auto table=source.table();
+        if (!table.valid(lease.base+0x22000) || table.words==id.words ||
+            !current() || Probe::load(id.words)!=boot || !current()) return false;
+        const auto status=table.words+0x40c/4;
+        const auto marker=Probe::load(status);
+        auto unchanged=[&]() {
+            return current() && Probe::load(id.words)==boot && current() &&
+                   Probe::load(status)==marker && current();
+        };
+        if (marker==UINT32_MAX || !unchanged()) return false;
+        if (!(marker&2)) {
+            r.state=Observation::NeedsInit;
+            return true;
+        }
+
+        // Check configuration and identity between groups of eight reads.
+        // Compare in place on the second pass to limit kernel stack use.
+        uint32_t words[top::entries];
+        for (unsigned pass=0;pass<2;++pass) {
+            for (unsigned i=0;i<top::entries;++i) {
+                const auto w=Probe::load(table.words+0x700/4+i);
+                if (w==UINT32_MAX || (pass && w!=words[i])) return false;
+                if (!pass) words[i]=w;
+                if (i%8==7 && !unchanged()) return false;
+            }
+        }
+        top::Inventory engines{};
+        if (!top::parse(words,engines)) {
+            r.state=Observation::UnknownTable;
+            return unchanged();
+        }
+        r.present=engines.present;
+        for (unsigned i=0;i<top::copies;++i) {
+            if ((engines.present&(1u<<i)) && !(engines.shared&(1u<<engines.copy[i].list)))
+                r.unshared|=1u<<i;
+        }
+        if (!unchanged()) return false;
+        const auto pfb=source.size();
+        if (!pfb.valid(lease.base+sizePage) || pfb.words==id.words ||
+            pfb.words==table.words || !unchanged()) return false;
+        const auto size=pfb.words+(sizeOffset-sizePage)/4;
+        r.size.first={lease.generation,lease.previous+1,boot,Probe::load(size)};
+        if (!unchanged()) return false;
+        r.size.second={lease.generation,lease.previous+2,boot,Probe::load(size)};
+        Capacity checked{};
+        if (!unchanged() || !capacity(r.size.first,r.size.second,checked)) return false;
+        r.state=Observation::Complete;
+        return true;
+    };
+    const bool ok=read();
+    if (!source.release() || !ok || !current()) return false;
+    out=r;
+    return true;
+}

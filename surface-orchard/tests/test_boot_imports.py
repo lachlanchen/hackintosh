@@ -66,6 +66,13 @@ class BootImportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"differs"):
                     gpu.verify(bundle,capacity=True)
                 resolve.assert_called_once_with(bundle)
+                files["Contents/MacOS/"+name]=gpu.INVENTORY[1]
+                for mode in ({},{"capacity":True},{"capacity":True,"survey":True}):
+                    with self.assertRaises(ValueError):
+                        gpu.verify(bundle,**mode)
+                resolve.assert_called_once_with(bundle)
+                self.assertEqual(orchard_setup.main(["verify-gpu","--inventory",str(bundle)]),0)
+                self.assertEqual(resolve.call_count,2)
 
     def test_boot_collection_only_exact_version_owner_and_coverage(self):
         def line(name, owner, version="24.6.0"):

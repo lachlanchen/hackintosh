@@ -205,6 +205,27 @@ class MapperReviewTests(unittest.TestCase):
                 write.assert_not_called()
             self.assertEqual(shortcut.read_bytes(),b"existing")
 
+    def test_inventory_pair_has_no_implicit_sideways_upgrade(self):
+        self.assertEqual(compute.selection(survey=True),
+                         (compute.INVENTORY,compute.INVENTORY_TREE,compute.PHYSICAL,compute.PHYSICAL_TREE))
+        with self.assertRaises(ValueError):
+            compute.selection(capacity=True,survey=True)
+        old={compute.KEY:"a"*64,"config.plist":"b"*64}
+        cap={**old,compute.KEY:"c"*64}
+        inv={**old,compute.KEY:"d"*64}
+        changed={**inv,"config.plist":"e"*64}
+        with patch.object(compute,"PHYSICAL_TREE",compute.fingerprint(old)), \
+                patch.object(compute,"CAPACITY_TREE",compute.fingerprint(cap)), \
+                patch.object(compute,"INVENTORY_TREE",compute.fingerprint(inv)):
+            for a,b in ((old,inv),(inv,old)):
+                self.assertEqual(compute.require_adjacent(a,b),(compute.fingerprint(a),compute.fingerprint(b)))
+            for a,b in ((cap,inv),(inv,cap),(inv,inv),(old,changed)):
+                with self.assertRaisesRegex(ValueError,"executable"):
+                    compute.require_adjacent(a,b)
+            with patch.object(compute,"INVENTORY_TREE",compute.fingerprint(changed)), \
+                    self.assertRaisesRegex(ValueError,"executable"):
+                compute.require_adjacent(old,changed)
+
     def test_compute_swap_and_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -203,12 +203,12 @@ class StationCheck(unittest.TestCase):
     @patch("check_airdrop.registry")
     @patch("check_airdrop.subprocess.run")
     def test_compute_explanation_is_not_a_capability(self,run,registry,report,bluetooth):
-        for kind in ("physical-v2","capacity-v1","retired",None):
+        for kind in ("physical-v2","capacity-v1","inventory-v1","retired",None):
             registry.side_effect=[[],[{}]]
             report.return_value={"compute_trial":kind}
             with patch("sys.stdout",new=io.StringIO()) as out:
                 self.assertEqual(check.observe(),77)
-                self.assertEqual("Isolated GTX boot" in out.getvalue(),kind in ("physical-v2","capacity-v1"))
+                self.assertEqual("Isolated GTX boot" in out.getvalue(),kind in ("physical-v2","capacity-v1","inventory-v1"))
         run.assert_not_called()
         bluetooth.assert_not_called()
 

@@ -51,6 +51,26 @@ struct Surface {
         }
         return true;
     }
+#ifdef ORCHARD_INVENTORY_ONLY
+    bool read(Lease lease,Survey &r) {
+        if (!read(lease,r.size)) return false;
+        r.state=Observation::Complete;
+        r.present=r.unshared=4;
+        switch (fault) {
+        case 17: r.state=Observation::None; break;
+        case 18: r.present=0; break;
+        case 19: r.present=0x14; break;
+        case 20: r.unshared=2; break;
+        case 21: r.state=Observation::NeedsInit; break;
+        case 22: r={Observation::UnknownTable,0,1,{}}; break;
+        case 23: r={Observation::NeedsInit,0,0,{}}; ++r.size.first.sizeWord; break;
+        case 24: r={Observation::UnknownTable,0,0,{}}; ++r.size.second.ordinal; break;
+        case 25: r={Observation::NeedsInit,0,0,{}}; break;
+        case 26: r={Observation::UnknownTable,0,0,{}}; break;
+        }
+        return true;
+    }
+#endif
     void close() { assert(opened && !closed); opened=false; closed=true; }
     bool released(Receipt r) {
         assert(!opened && closed && !decoded && !removed && r.endpoint==fixed.endpoint);
@@ -58,7 +78,21 @@ struct Surface {
     }
     void check(bool success=false) {
         Capacity out{7,8,{9,10}};
+#ifdef ORCHARD_INVENTORY_ONLY
+        Measurement result{Observation::None,97,93,out};
+        auto status=readCapacity(*this,fixed,result);
+        if (success && fault>=25) {
+            assert(!status && !opened && !decoded && reads==1 && writes==2 && closed);
+            assert(result.state==(fault==25 ? Observation::NeedsInit : Observation::UnknownTable));
+            assert(!result.present && !result.unshared && !result.size.nominal && !result.size.addressable);
+            return;
+        }
+        if (success) assert(result.state==Observation::Complete && result.present==4 && result.unshared==4);
+        else assert(result.state==Observation::None && result.present==97 && result.unshared==93);
+        out=result.size;
+#else
         auto status=readCapacity(*this,fixed,out);
+#endif
         assert((status==nullptr)==success && !opened && reads<=1 && writes<=2);
         if (success) {
             assert(closed && reads==1 && writes==2 && !decoded);
@@ -78,6 +112,15 @@ int main() {
         Surface good;
         good.fixed.initial.command=mask;
         good.check(true);
+#ifdef ORCHARD_INVENTORY_ONLY
+        for (unsigned i=17;i<=26;++i) {
+            Surface s;
+            s.fixed=good.fixed;
+            s.fault=i;
+            s.check(i>=25);
+            rejected+=i<25;
+        }
+#endif
         for (unsigned i=1;i<=16;++i) {
             Surface s;
             s.fixed=good.fixed;

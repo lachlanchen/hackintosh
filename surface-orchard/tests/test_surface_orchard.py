@@ -74,7 +74,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("transfer not tested",text.getvalue())
 
     def test_compute_is_not_daily_or_a_missing_installation(self):
-        for revision in ("retired", "physical-v2", "capacity-v1"):
+        for revision in ("retired", "physical-v2", "capacity-v1", "inventory-v1"):
             with self.subTest(revision=revision), \
                     patch.object(app,"report",return_value={"compute_trial":revision}), \
                     patch.object(app.platform,"system",return_value="Darwin"), \
@@ -102,6 +102,10 @@ class DiagnosticsTests(unittest.TestCase):
             with self.subTest(capacity=phase), contextlib.redirect_stdout(io.StringIO()) as output:
                 app.describe({"compute_trial":"capacity-v1","gpu_aperture":phase},"11",False,"11")
                 self.assertEqual("check-compute-boot --capacity" in output.getvalue(),phase==waiting)
+                self.assertEqual("./orchard gpu" in output.getvalue(),phase!=waiting)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                app.describe({"compute_trial":"inventory-v1","gpu_aperture":phase},"11",False,"11")
+                self.assertEqual("check-compute-boot --inventory" in output.getvalue(),phase==waiting)
                 self.assertEqual("./orchard gpu" in output.getvalue(),phase!=waiting)
 
     def test_automatic_station_audits_only_the_matching_marker(self):

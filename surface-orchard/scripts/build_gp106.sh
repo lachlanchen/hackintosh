@@ -92,7 +92,7 @@ case ${1:-identity} in
     exit 0 ;;
   identity) name=OrchardGP106Identity; source=gpu/gp106/OrchardGP106.cpp; test=tests/gp106_identity.cpp; define=() ;;
   aperture) name=OrchardGP106Aperture; source=gpu/gp106/OrchardGP106Aperture.cpp; test=tests/gp106_aperture.cpp; define=(-DORCHARD_APERTURE) ;;
-  memory|mapper|qualification|capacity)
+  memory|mapper|qualification|capacity|inventory)
     python3 tools/build_pascal_launch.py
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch tests/gp106_training_vm.cpp -o "$out/vm-test"
     "$out/vm-test"
@@ -181,13 +181,22 @@ case ${1:-identity} in
       exit 0
     fi
     extra+=("$out/TrainingMemory.o")
-    if [[ $1 == qualification || $1 == capacity ]]; then
+    if [[ $1 == qualification || $1 == capacity || $1 == inventory ]]; then
       name=OrchardGP106Qualification; source=gpu/gp106/OrchardGP106Qualification.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_QUALIFICATION)
       objc=(-fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible -framework Foundation)
-      if [[ $1 == capacity ]]; then
+      if [[ $1 == capacity || $1 == inventory ]]; then
         opts=(-DORCHARD_CAPACITY_ONLY -Ibuild/pascal-launch)
         objc+=(-DORCHARD_CAPACITY_ONLY)
+        if [[ $1 == inventory ]]; then
+          opts+=(-DORCHARD_INVENTORY_ONLY)
+          objc+=(-DORCHARD_INVENTORY_ONLY)
+          probe_headers
+          xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+            -fno-sanitize-recover=all "${opts[@]}" -I"$out/probe" tests/gp106_inventory.cpp \
+            gpu/gp106/{FrameProbe,FrameArena}.cpp -o "$out/inventory-test"
+          "$out/inventory-test"
+        fi
         flags+=("${opts[@]}" -Wframe-larger-than=2048)
         xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
           -fno-sanitize-recover=all "${opts[@]}" tests/gp106_capacity.cpp gpu/gp106/FrameArena.cpp \
@@ -214,7 +223,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|copy|route]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|copy|route]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

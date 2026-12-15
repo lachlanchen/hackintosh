@@ -1936,6 +1936,72 @@ The separate [private radio mapper review](NATIVE-WIFI.md#isolated-radio-mapper-
 uses a copy of this profile. It does not change the USB transition
 above. Neither the capacity nor the mapper review runs automatically.
 
+#### Firmware and engine inventory
+
+**Built offline, not booted.** This alternative third stage checks
+whether power-on initialization is still needed before trying the size
+register. The Surface's earlier BOOT0 and DMA mapping results do not
+answer this question. Neither the internal EFI nor the Kingston has
+been changed to this version.
+
+Linux v6.12 selects [GM200 devinit and GK104 TOP for GP106](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2177-L2206).
+[GM200](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/devinit/gm200.c#L179-L191)
+uses [the GF100 pre-initialization check](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/devinit/gf100.c#L91-L102).
+It tests bit 1 of BAR0 offset `0x2240c`; this indication can be lost
+across suspend. The [64 TOP entries](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/top/gk104.c#L32-L106)
+at `0x22700` occupy the same 4 KiB page.
+
+The [inventory probe](../gpu/gp106/InventoryProbe.inc) uses the same
+exclusive receipt and temporary PCI memory-decode change as the
+capacity experiment. The CPU mappings are uncached and read-only.
+It checks the exact identity, physical BAR, generation, D0, PCI
+command and device mapper between groups of reads. A changed marker,
+all-ones read, mismatch between passes, failed cleanup or lost ownership
+invalidates the result. A stable report is published only after
+releasing the mappings, restoring PCI state and closing the provider.
+
+| Result | Consequence |
+|---|---|
+| Initialization needed | Stop before reading TOP or mapping PFB. No firmware upload or reset. |
+| Unknown table | The two reads agree but the [strict decoder](../gpu/gp106/EngineInventory.hpp) cannot identify unambiguous graphics and copy entries. No PFB mapping. |
+| Complete | Report the copy-instance mask, which of those instances have unshared lists, and the two-read capacity result. No queue, engine, or video memory ownership follows. |
+
+The engine decoder is shared with the [routing experiment](#engine-routing).
+The inventory build does **not** map PFIFO or GR, infer a dedicated
+queue, enable bus mastering or submit work. A set marker is not a
+firmware health check. Even a complete result is not a CUDA test.
+
+Rebuild and review on the recorded 24G720 machine only, with the inputs
+described above. These commands do not mount, install or start a driver:
+
+```sh
+bash scripts/build_gp106.sh inventory
+./orchard verify-gpu --inventory "$BUILD/OrchardGP106Qualification.kext"
+python3 tools/stage_compute.py prepare --inventory "$MOD_ARCHIVE" "$BUILD"
+```
+
+Two fresh builds matched (driver UUID `0400A2A7-7F8F-3489-AABF-A7D53B5C4ABB`,
+321 resolved imports, identical helpers). Rebuilding the two previous
+variants reproduced both original drivers and helpers. The
+[simulated hardware test](../tests/gp106_inventory.cpp) rejected 138
+lost-owner states, 36 map faults, 67 changing words and 64 all-ones
+table reads. The [session tests](../tests/gp106_capacity.cpp) exercised
+84 refusals. All 383 files matched on the private profile after a
+round trip and an injected sync failure. The three inherited validation
+findings remain. None of these tests establish that a real BAR read is
+safe during a platform power transition.
+
+For a future **attended** trial the reviewed pair is physical-v2 and
+inventory-v1, not capacity-v1 and inventory-v1. Use the same recovery
+and on-site precautions as above, substituting `--inventory` for the
+profile flag. The shortcut stays `compute.cfg`. Check the helper with
+no arguments after `./orchard check-compute-boot --inventory`.
+The first two requests are unchanged. Only after both succeed on that
+same boot and the panel, AC, thermal and network checks pass again is
+the single third action `--inspect-engines` applicable. Do not use
+`--measure-capacity` or chain the actions. An incomplete inventory
+or exit 77 means stop, not retry. Keep ordinary startup separate.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.
