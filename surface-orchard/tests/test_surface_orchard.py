@@ -89,6 +89,17 @@ class DiagnosticsTests(unittest.TestCase):
                 self.assertNotIn("Check docs/CAMERA.md",text)
                 self.assertEqual("Retired GPU driver" in text, revision=="retired")
 
+    def test_compute_preflight_hint_only_while_waiting(self):
+        waiting={"state":"waiting-for-local-request","silicon_verified":False}
+        for phase in (waiting, None, {}, {"state":"checking"}, {"state":"BAR0-not-confirmed"},
+                      {"state":"GP106-identified","silicon_verified":True}):
+            with self.subTest(phase=phase), contextlib.redirect_stdout(io.StringIO()) as output:
+                app.describe({"compute_trial":"physical-v2","gpu_aperture":phase},"11",False,"11")
+                text=output.getvalue()
+                self.assertEqual("check-compute-boot" in text,phase==waiting)
+                self.assertEqual("./orchard gpu" in text,phase!=waiting)
+                self.assertIn("Do not repeat",text)
+
     def test_automatic_station_audits_only_the_matching_marker(self):
         data={"marvell_build":"native-binding-trial"}
         with patch.object(app,"report",return_value=data), \

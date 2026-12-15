@@ -247,4 +247,5 @@ def observe():
     if changed or not epoch or disabled or not dmar or not mappers or gpu is None or memory != SUCCESS:
         print("Memory trial unconfirmed. Expected on normal, camera and passive lab boots.")
         return 77
+    print("Training image mapped, compared and released. The qualification test is complete.")
     return 0

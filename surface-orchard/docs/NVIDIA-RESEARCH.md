@@ -1461,7 +1461,7 @@ discarded even on failure. See [boot provenance](SETUP-CHECKPOINT.md#boot-valida
 ### Two-step GPU qualification
 
 **Optional compute.cfg trial.** The [first hardware attempt](#first-compute-boot)
-stopped before BOOT0. The physical-v2 revision needs a fresh boot. Do not select
+stopped before BOOT0. [Physical-v2 passed both checks](#physical-v2-on-the-surface) on a fresh boot. Do not select
 `gpu.cfg`, `aperture.cfg` or a combined camera/radio profile to run
 it. This is a compute prerequisite, not a display driver or a CUDA runtime.
 
@@ -1602,7 +1602,34 @@ all 383 files (inventory SHA-256
 `2edf65a8327588f461a57c48299a3c153d69664e623446d6f68fc470635ffa51`).
 Only the qualification executable changed. The shortcut, other 382
 files and normal-boot recovery kit were verified. Both directions were
-rehearsed on private copies. This is not a live test of physical-v2.
+rehearsed on private copies. This file check preceded the live test.
+
+#### Physical-v2 on the Surface
+
+**2026-12-15, macOS 24G720, separate Kingston compute boot.** The
+read-only preflight initially returned 77 while the login observer was
+still starting. Once the existing observer finished, the PCI identities
+matched its same-boot snapshot. No replacement snapshot was created.
+Driver UUID `039C3028-A99D-30C1-9FCC-F01C52F38D48`, recorded DMAR,
+no dart override, Intel display, en1, AC and idle camera clients passed.
+The owner confirmed that the physical desktop was visible.
+
+1. The single identity request returned `physical-confirmed` and
+   `GP106-identified`, BOOT0 `0x136000a1`, initial D0 and command
+   zero. Decode enable and restore were both reported true. The
+   owner confirmed a stable screen afterward. The independent route
+   and login identities still matched.
+2. The separate memory request returned
+   `training-memory-prepared-and-released`, status zero. A subsequent
+   read-only helper check and `./orchard gpu` agreed. The latter
+   returned zero. Do not call either action again on this boot.
+
+This proves that the physical adapter was identified and the test
+image passed the host-side mapping, comparison and release checks.
+It does **not** demonstrate a GPU read of that memory, VRAM allocation,
+working firmware, a submitted kernel, CUDA, or sustained display
+stability. The two actions are exhausted. The normal station and
+camera drivers remain separate from this experiment.
 Only use the matching helper built with the physical-v2 policy. A prior
 helper may accept stale evidence from the previous build.
 

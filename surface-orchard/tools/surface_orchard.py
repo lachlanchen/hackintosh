@@ -72,8 +72,10 @@ def describe(data, version, awdl, active=None):
         print("For automatic Wi-Fi and dual cameras, boot ordinary macOS or native.cfg.")
         if compute == "retired":
             print("Retired GPU driver. Do not issue or repeat a request.")
-        else:
+        elif data.get("gpu_aperture") == {"state":"waiting-for-local-request", "silicon_verified":False}:
             print("Use ./orchard check-compute-boot before testing. Do not repeat a request.")
+        else:
+            print("Not waiting for identification. Use ./orchard gpu for read-only results. Do not repeat a request.")
     print("Front camera:", scene or camera.get("front_scene","no scene transport"))
     print("Last capture:",camera.get("driver_status","not reported"))
     if scene == DUAL_VIDEO:

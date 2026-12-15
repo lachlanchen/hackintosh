@@ -62,6 +62,12 @@ Marvell and dual-video drivers. Use ordinary macOS for automatic startup.
 `./orchard startup` checks the selected normal or native marker and
 returns 77 on a recognized compute boot. It never starts a radio.
 
+**GTX 1060 progress:** [the two attended checks](docs/NVIDIA-RESEARCH.md#physical-v2-on-the-surface)
+passed on the Surface on 2026-12-15. The chip ID was read and PCI state
+restored. The second check mapped, compared and released the training
+image. This tests host memory mapping, not GPU execution or CUDA. Use
+`./orchard gpu` for results. Do not repeat a request.
+
 **Optional USB profiles.** On the recorded Kingston only, save work,
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.
