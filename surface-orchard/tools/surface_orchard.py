@@ -63,7 +63,14 @@ def describe(data, version, awdl, active=None):
     print("macOS build:", data.get("macos_build","unknown"))
     compute = data.get("compute_trial")
     if compute in ("retired", *COMPUTE_REVISIONS.values()):
-        print("Compute profile (compute.cfg):", compute)
+        mapper = data.get("radio_map_trial")
+        if compute == "inventory-v1" and mapper in ("waiting", "released"):
+            print("Paired profile (pair.cfg):", compute)
+            print("Marvell host mapping:", mapper, "(not Wi-Fi)")
+        elif mapper is not None:
+            print("Compute profile:", compute, "Radio mapping unconfirmed. Stop before any request.")
+        else:
+            print("Compute profile (compute.cfg):", compute)
         print("Marvell Wi-Fi, combo Bluetooth and dual video are omitted for the GPU mapper test.")
         if data.get("compute_camera_clients"):
             print("Camera client open. Stop before any GPU request.")
@@ -72,7 +79,7 @@ def describe(data, version, awdl, active=None):
         print("For automatic Wi-Fi and dual cameras, boot ordinary macOS or native.cfg.")
         if compute == "retired":
             print("Retired GPU driver. Do not issue or repeat a request.")
-        elif data.get("gpu_aperture") == {"state":"waiting-for-local-request", "silicon_verified":False}:
+        elif mapper in (None, "waiting") and data.get("gpu_aperture") == {"state":"waiting-for-local-request", "silicon_verified":False}:
             flag = {"capacity-v1":" --capacity","inventory-v1":" --inventory"}.get(compute,"")
             print(f"Use ./orchard check-compute-boot{flag} before testing. Do not repeat a request.")
         else:

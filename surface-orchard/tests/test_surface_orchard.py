@@ -89,6 +89,39 @@ class DiagnosticsTests(unittest.TestCase):
                 self.assertNotIn("Check docs/CAMERA.md",text)
                 self.assertEqual("Retired GPU driver" in text, revision=="retired")
 
+    def test_paired_status_does_not_claim_radio(self):
+        from orchard_postboot import RADIO_MAP_UUID, radio_map_state
+        bundle = "art.lazying.driver.OrchardRadioQualification"
+        loaded = f"{bundle} (0.1.0) {RADIO_MAP_UUID} <18 7>"
+        service = dict(IOObjectClass="OrchardRadioQualification", CFBundleIdentifier=bundle,
+                       IOPCIUseDeviceMapper=True, OrchardRadioMapPolicy="host-only-v1",
+                       OrchardRadioMapState="waiting-for-local-request")
+        pci = {"IOObjectClass":"IOPCIDevice", "pcidebug":"1:0:0", "IORegistryEntryChildren":[service],
+               "orchard,8897-map-trial":b"\1", "iommu-selection":bytes(4)}
+        pci.update({k:v.to_bytes(4, "little") for k,v in (("vendor-id", 0x11ab), ("device-id", 0x2b38),
+                    ("subsystem-vendor-id", 7), ("subsystem-id", 0x045e), ("revision-id", 0), ("class-code", 0x020000))})
+        self.assertIsNone(radio_map_state([], ""))
+        self.assertEqual(radio_map_state([pci], loaded), "waiting")
+        for key in pci:
+            self.assertEqual(radio_map_state([{k:v for k,v in pci.items() if k != key}], loaded), "unconfirmed")
+        for wrong in ("", loaded+"\n"+loaded, loaded.replace(RADIO_MAP_UUID, "0"*36)):
+            self.assertEqual(radio_map_state([pci], wrong), "unconfirmed")
+        self.assertEqual(radio_map_state([pci, pci], loaded), "unconfirmed")
+        for key in service:
+            with patch.dict(service, {key:None}):
+                self.assertEqual(radio_map_state([pci], loaded), "unconfirmed")
+        service["OrchardRadioMapState"] = "host-span-checked-and-released"
+        del pci["iommu-selection"]
+        self.assertEqual(radio_map_state([pci], loaded), "released")
+        for state in ("waiting", "released", "unconfirmed"):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                app.describe({"compute_trial":"inventory-v1", "radio_map_trial":state,
+                              "gpu_aperture":{"state":"waiting-for-local-request","silicon_verified":False}},
+                             "11", False, "11")
+            self.assertEqual("check-compute-boot --inventory" in output.getvalue(), state == "waiting")
+            self.assertEqual("pair.cfg" in output.getvalue(), state != "unconfirmed")
+            self.assertIn("Marvell Wi-Fi, combo Bluetooth and dual video are omitted", output.getvalue())
+
     def test_compute_preflight_hint_only_while_waiting(self):
         waiting={"state":"waiting-for-local-request","silicon_verified":False}
         for phase in (waiting, None, {}, {"state":"checking"}, {"state":"BAR0-not-confirmed"},

@@ -48,7 +48,41 @@ CAPACITY_UUID = "63461224-0746-34F0-ACD2-A3A146BF0D81"
 INVENTORY_UUID = "0400A2A7-7F8F-3489-AABF-A7D53B5C4ABB"
 COMPUTE_REVISIONS = {MANUAL_UUID:"physical-v2", CAPACITY_UUID:"capacity-v1", INVENTORY_UUID:"inventory-v1"}
 RETIRED_UUID = "AFCCCD76-E317-3F53-8ABD-77CF3524AB0C"
+RADIO_MAP_UUID = "3711A18F-1AF3-3B4E-B50F-A56D9BA61D4B"
 sys.path.insert(0, str(ROOT / "gpu"))
+
+
+def radio_map_state(devices, loaded):
+    """Describe the manual mapping client, not a Wi-Fi station or a request gate."""
+    bundle = "art.lazying.driver.OrchardRadioQualification"
+    lines = [line for line in loaded.splitlines() if bundle in line]
+    if not devices and not lines:
+        return None
+    if (len(lines) != 1 or len(devices) != 1 or
+            not re.search(r"\b"+re.escape(bundle)+r"\s+\(0\.1\.0\)\s+"+RADIO_MAP_UUID+r"\b", lines[0], re.I)):
+        return "unconfirmed"
+    pci, = devices
+    children = [c for c in pci.get("IORegistryEntryChildren", [])
+                if c.get("IOObjectClass") == "OrchardRadioQualification"]
+    if (len(children) != 1 or pci.get("IOObjectClass") != "IOPCIDevice" or
+            pci.get("orchard,8897-map-trial") != b"\1" or pci.get("pcidebug") != "1:0:0" or
+            "IOPCIUseDeviceMapper" in pci or
+            any(pci.get(k) != v.to_bytes(4, "little") for k, v in (
+                ("vendor-id", 0x11ab), ("device-id", 0x2b38), ("subsystem-vendor-id", 7),
+                ("subsystem-id", 0x045e), ("revision-id", 0), ("class-code", 0x020000)))):
+        return "unconfirmed"
+    service, = children
+    if (service.get("CFBundleIdentifier") != bundle or
+            service.get("OrchardRadioMapPolicy") != "host-only-v1" or
+            service.get("IOPCIUseDeviceMapper") is not True):
+        return "unconfirmed"
+    state = service.get("OrchardRadioMapState")
+    if state == "host-span-checked-and-released":
+        return "released"
+    if (state == "waiting-for-local-request" and pci.get("iommu-selection") == bytes(4)
+            and "iommu-parent" not in pci):
+        return "waiting"
+    return "unconfirmed"
 
 
 def gpu_state(nodes):
@@ -302,6 +336,8 @@ def report(only_trial=False):
         "gtx_generation": gtx_generation(surface_ports(roots),bdf),
         "gpu_aperture":aperture_state(surface_ports(roots),bdf),
         "compute_trial":compute[0] if compute and not (camera or controllers or nodes) else None,
+        "radio_map_trial":radio_map_state(registry("-k", "orchard,8897-map-trial", 2), loaded)
+                          if compute and compute[0] == "inventory-v1" else None,
         "compute_camera_clients":camera_clients_present() if compute else None,
         "lab_trial":lab_state(nodes, loaded, surface_ports(roots), bdf, camera, uuid),
         "front_camera_trial":camera,
