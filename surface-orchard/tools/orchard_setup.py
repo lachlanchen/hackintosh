@@ -46,6 +46,10 @@ def main(argv=None):
               "gpu": ["--check-gpu"], "airdrop": ["--check-airdrop"]}
     for action in checks:
         commands.add_parser(action, help=f"read-only {action} checks")
+    defaults = commands.add_parser("check-defaults", allow_abbrev=False,
+                                   help="verify installed daily services independently of the running profile")
+    defaults.add_argument("--efi", type=Path, metavar="MOUNT",
+                          help="also check an already mounted, read-only internal EFI")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
     bt = commands.add_parser("bluetooth", allow_abbrev=False, help="inspect Marvell USB and Bluetooth service launches")
     bt.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
@@ -139,6 +143,9 @@ def main(argv=None):
             cmd.add_argument("--check", action="store_true",
                              help="check the archive, idle driver and installation prerequisites without installing")
     args = p.parse_args(argv)
+    if args.action == "check-defaults":
+        from check_defaults import check
+        return check(args.efi)
     if args.action == "review-normal-native":
         from review_normal_video import review
         review(with_station=True)

@@ -62,6 +62,15 @@ Keep the adapter for the first attended traffic check. Run
 traffic test before manual joins. [Recovery and limits](docs/NATIVE-WIFI.md#normal-station-recovery).
 No GPU, AWDL or infrared experiment is enabled on normal boot.
 
+**Check what is installed without rebooting:** run `./orchard check-defaults`
+as the desktop user, even from a GPU test boot. It checks the recorded OS,
+normal radio dispatch, Wi-Fi menu, touch agent, camera job, viewer and active
+extension. Optional `--efi "/Volumes/NO NAME"` also checks the two loaders
+and all 401 OpenCore files **only if** that is the existing read-only
+internal EFI mount. It does not mount anything, choose a boot device or
+power on hardware. A pass without `--efi` covers the installed services,
+not the boot disk. Repeat the live checks above after an ordinary restart.
+
 **Built-in Wi-Fi off on compute.cfg or pair.cfg?** The GPU driver uses a different
 memory-mapping configuration. The compute test deliberately omits the
 Marvell and dual-video drivers. Use ordinary macOS for automatic startup.
