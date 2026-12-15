@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from native_layout import Image, KERNEL, check_class_size, require, signature
+from peer_dispatch import verify_dispatch
 
 ROOT = Path(__file__).resolve().parents[1]
 MLAN = Path("nxp-mwifiex/mlan")
@@ -156,6 +157,7 @@ def verify_timeline(kernel):
 
 
 def verify_peer(kernel, ast):
+    verify_dispatch(kernel)
     verify_timeline(kernel)
     verify_controls(kernel)
     for name in ("IO80211VirtualInterface", "IO80211AWDLProtocol"):
@@ -319,7 +321,7 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
                        if p.name not in (host.name, "MarvellW8897EmbeddedFirmware.cpp"))]
     cxx = [*(arg for arg in cpp if arg != "-fsyntax-only"), "-Os", "-DDRIVER_PRIVATE",
            "-DAPPLE", "-DNeXT", "-fapple-kext", "-fasm-blocks", "-Wframe-larger-than=2048"]
-    run("clang++", *common, *cxx, "-c", *sources)
+    run("clang++", *common, *cxx, "-fstack-usage", "-c", *sources)
     reference_cpp = warnings.copy()
     frames = Counter({text:n for text,n in reference_cpp.items() if "[-Wframe-larger-than]" in text})
     require(len(frames)==2 and sum(frames.values())==2 and
@@ -327,7 +329,7 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
             any("stack frame size (2680)" in s and "MarvellW8897FirmwareProtocol::upload(" in s for s in frames),
             "Recheck binding-12 kernel stack sizes")
     for warning in frames:
-        print(f"Reference kernel stack (also checked against combined build): {warning}", flush=True)
+        print(f"Reference kernel stack: {warning}", flush=True)
     warnings.subtract(frames)
     units = [tmp/MLAN/f"mlan_{u}.c" for u in UNITS]
     run("clang", *common, *core, "-target", "x86_64-apple-macos15.4", "-mkernel", "-DKERNEL",
@@ -350,7 +352,7 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
     outputs = []
     for path in changed:
         output = "owner-"+path.stem+".o"
-        run("clang++", *flags, "-c", path, "-o", output)
+        run("clang++", *flags, "-fstack-usage", "-c", path, "-o", output)
         outputs.append(output)
     combined = work/"controller.o"
     run("ld", "-r", "-arch", "x86_64", "-o", combined, *outputs, *(p.stem+".o" for p in units))
@@ -358,8 +360,19 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
     for warning, count in (warnings - reference_cpp).items():
         print(f"New in combined controller ({count}): {warning}")
     require(not warnings - reference_cpp, "New diagnostics building the integrated controller")
-    require(Counter({text:n for text,n in warnings.items() if "[-Wframe-larger-than]" in text}) == frames,
-            "Kernel stack diagnostics changed between builds")
+    require(not any("[-Wframe-larger-than]" in text for text in warnings),
+            "Combined kernel stack frame exceeds 2 KiB")
+    for unit, symbol, previous in (("MlanHost", "16connectCallFired", 2296),
+                                    ("FirmwareProtocol", "6upload", 2680)):
+        sizes = []
+        for prefix in ("", "owner-"):
+            report = work/f"{prefix}MarvellW8897{unit}.su"
+            rows = [line.split("\t") for line in report.read_text().splitlines() if symbol in line]
+            require(len(rows) == 1 and len(rows[0]) == 3 and rows[0][2] == "static",
+                    "Unexpected static stack report")
+            sizes.append(int(rows[0][1]))
+        require(sizes[0] == previous and 0 < sizes[1] <= 512, "Recheck radio stack budgets")
+        print(f"{unit}: {sizes[0]} to {sizes[1]} stack bytes in controller build.", flush=True)
     check_combined(tmp, obj, combined, names("-ju", reference), names("-ju", combined), names("-jgU", combined))
 
 
@@ -455,6 +468,19 @@ def check(source, reference, tmp, *, slow_host=False):
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all", "-flto"]
+    if revision == 12:
+        test_flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", ROOT/"radio/peer", *sanitize]
+        for folder, options in ((source/WIFI, []), (tmp/"controller"/WIFI, ["-DORCHARD_SCRATCH_TEST"])):
+            test = tmp/("peer-upload" if options else "reference-upload")
+            clang([*test_flags, *options, "-I", folder, ROOT/"tests/firmware_fault_test.cpp",
+                   folder/"MarvellW8897FirmwareProtocol.cpp", "-o", test], cxx=True)
+            subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
+        test = tmp/"peer-scratch"
+        clang([*test_flags, "-I", tmp/"controller"/WIFI, "-DORCHARD_SCRATCH_TEST",
+               "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
+               "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-DDEBUG_LEVEL1", *direct, "-isystem", tmp/MLAN,
+               ROOT/"tests/peer_scratch.cpp", "-o", test], cxx=True)
+        subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
     for name in ("port", "owner"):
         test = tmp/f"peer-{name}-test"
         clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",

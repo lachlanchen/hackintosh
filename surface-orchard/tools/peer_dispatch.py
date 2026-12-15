@@ -1,0 +1,103 @@
+"""Offline checks for the 24G720 Apple80211 routes used by the peer fixture."""
+from hashlib import sha256
+from struct import unpack
+
+from native_layout import Image, KERNEL, require
+from peer_layout import READERS, WRITERS
+
+
+# Request number, method suffix, typed payload, internal GET and SET slots.
+ROUTES = (
+    (94, "VIRTUAL_IF_CREATE", "virt_if_create_data", None, 546),
+    (116, "AWDL_SYNC_PARAMS", "awdl_sync_params", 504, 529),
+    (117, "AWDL_SYNC_ENABLED", "awdl_sync_enabled", 505, 530),
+    (129, "AWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE", "awdl_sync_channel_sequence", 509, 535),
+    (132, "AWDL_MASTER_CHANNEL", "awdl_master_channel", 511, 536),
+    (134, "AWDL_SYNC_STATE", "awdl_sync_state", 512, 537),
+    (136, "AWDL_PRESENCE_MODE", "awdl_presence_mode", 514, 539),
+)
+
+# In the virtual BSD path, 32/40-byte envelopes are normalized and routed
+# through the legacy tables. Gated Skywalk requests take a different branch.
+# Pin the selectors as well as the indexed tables. Do not call these methods.
+DISPATCH = (
+    ("__Z50IO80211InterfaceUserSpaceToKernelApple80211RequestPvP13apple80211reqmRb", 109,
+     "c4e37322e245a00a474e9819276acab51e84aa6b84ebeb87b378c36be5d46a76"),
+    ("__ZN23IO80211VirtualInterface17processBSDCommandEP7__ifnetjPv", 20,
+     "129dc20a03f0751a92227cb746d73d6837890462ff08438164fa58b2f145a452"),
+    ("__ZN23IO80211VirtualInterface11handleIoctlEP7__ifnetmPv", 152,
+     "6e200aa6f3dc232a5f87817c75f092cc347b36171b777f160239e7e6d5e0e802"),
+    ("__ZN23IO80211VirtualInterface16handleIoctlGatedEPvS0_S0_S0_S0_", 378,
+     "3cdc3543033a59b9f3beea50dfac052c2a17e0020952ce1bb318ba4e179fa464"),
+    ("__ZN23IO80211SkywalkInterface23performGatedCommandIOUCEjPv", 98,
+     "1bdf3d5589107650a02eb10255d4dd786bad0da404a5efacaf02bfe65b679fef"),
+    ("__Z23apple80211RouteExternalP23IO80211SkywalkInterfacemP13apple80211reqbb", 660,
+     "61531e2e704509fdb4653a15dc2a4565865b9a6aec01105df53d24fd9aa2a4c6"),
+    ("__ZN18IO80211PeerManager8do_ioctlEjjPvb", 156,
+     "599eb7c7fee6963a3066168a6255fe3eb431feff6a57af6e4e2e1086d956b7f4"),
+    ("__Z23apple80211RouteInternaljiP23IO80211SkywalkInterfacePv", 608,
+     "928061290d32115f97e8caaee224887ad92eb94b84974af073371c1213d166eb"),
+)
+
+
+def targets(number, suffix, record, operation):
+    if operation == "get" and number == 94:
+        return None, None, None
+    ext = operation + suffix
+    core = "apple80211" + ext
+    payload = "apple80211_" + record
+    legacy = ("__ZL25setVirtualInterfaceCreateP17IO80211ControllerP23IO80211SkywalkInterface"
+              "P13apple80211reqb" if number == 94 else None)
+    return (f"__ZL{len(ext)}{ext}P17IO80211ControllerP23IO80211SkywalkInterfaceP13apple80211req",
+            f"__Z{len(core)}{core}P23IO80211SkywalkInterfaceP{len(payload)}{payload}", legacy)
+
+
+def check_entry(kernel, table, number, expected):
+    require(table in kernel.symbols, f"Missing {table}")
+    entry, = unpack("<Q", kernel.read(kernel.symbols[table] + 8 * (number - 1), 8))
+    if expected is None:
+        require(not entry, f"Unexpected {table} handler {number}")
+    else:
+        require(entry and expected in kernel.family_names(entry), f"Wrong {table} handler {number}")
+
+
+def check_thunk(code, number, slot):
+    # The reviewed internal handlers check the specific command before
+    # casting the interface, then tail-call a typed operation. This does
+    # not establish the length or direction of any live pointer.
+    require(len(code) == 85 and code[16:21] == b"\xbe" + number.to_bytes(4, "little")
+            and code[21:27] == bytes.fromhex("ff90c00c0000")
+            and code[59:66] == bytes.fromhex("488b80") + (8 * slot).to_bytes(4, "little"),
+            f"Unexpected internal dispatch for request {number} slot {slot}")
+
+
+def verify_dispatch(kernel):
+    for name, size, digest in DISPATCH:
+        require(name in kernel.symbols and sha256(kernel.read(kernel.symbols[name], size)).hexdigest() == digest,
+                "Unreviewed Wi-Fi dispatch: " + name)
+    digest = sha256()
+    for operation, slots in (("get", READERS), ("set", WRITERS)):
+        action = operation.title()
+        tables = (f"__ZL16g{action}HandlerTable", f"__ZL24gInternal{action}HandlerTable",
+                  f"_g{action}HandlerTableLegacy")
+        timing = set()
+        for number, suffix, record, reader, writer in ROUTES:
+            expected = targets(number, suffix, record, operation)
+            for table, name in zip(tables, expected):
+                check_entry(kernel, table, number, name)
+            slot = reader if operation == "get" else writer
+            if slot is None:
+                continue
+            if number != 94:
+                timing.add(slot)
+            code = kernel.read(kernel.symbols[expected[1]], 85)
+            check_thunk(code, number, slot)
+            digest.update(code)
+        require(timing == slots, "Mismatch between Apple timing dispatch and peer slots")
+    require(digest.hexdigest() == "25d9bf268089b71e725e12a36a9cdc5338feabfa26a1e82fa6f0bb4184c31d40",
+            "Recheck typed peer handlers")
+
+
+if __name__ == "__main__":
+    verify_dispatch(Image(KERNEL, 12))
+    print("Peer routing: 42 table entries and 13 typed operations. No IOCTL or interface request.")

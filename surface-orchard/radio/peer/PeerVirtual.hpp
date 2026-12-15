@@ -32,8 +32,9 @@ class OrchardPeerInterface final : public OrchardPeerBase {
     OrchardPeerCallbacks ops{};
     bool closed=false;
     bool current() const;
-    bool matchesEnvelope(orchard_sync_key,const void *,unsigned) const;
-    bool matchesOutput(orchard_sync_key,void *,unsigned) const;
+    bool permitted(orchard_sync_key);
+    bool matchesEnvelope(orchard_sync_key,const void *,unsigned);
+    bool matchesOutput(orchard_sync_key,void *,unsigned);
     bool readSync(orchard_sync_key,orchard_sync_request &);
     IOReturn commitSync(const orchard_sync_request &);
 public:

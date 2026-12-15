@@ -1,0 +1,19 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -69,3 +69,3 @@
+ #else
+-        if (!setProperty("OrchardNativeRevision","binding-13")) return false;
++        if (!setProperty("OrchardNativeRevision","binding-14")) return false;
+ #endif
+@@ -85,3 +85,3 @@
+         auto d=OSDynamicCast(OSDictionary,value);
+-        if (!d || d->getCount()!=1 || d->getObject("AttachStationV13")!=kOSBooleanTrue)
++        if (!d || d->getCount()!=1 || d->getObject("AttachStationV14")!=kOSBooleanTrue)
+             return kIOReturnBadArgument;
+--- a/scripts/build_mlan_core.sh
++++ b/scripts/build_mlan_core.sh
+@@ -33,3 +33,3 @@
+     -isysroot "$sdk" \
+-    -std=gnu99 -fgnu89-inline -O2 -mkernel -mno-red-zone \
++    -std=gnu99 -fgnu89-inline -O2 -mkernel -mno-red-zone -fstack-usage \
+     -mno-mmx -mno-sse -mno-sse2 -fno-builtin -fno-stack-protector -fno-common \

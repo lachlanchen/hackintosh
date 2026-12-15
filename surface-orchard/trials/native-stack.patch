@@ -1,0 +1,45 @@
+--- a/Contents/MacOS/MarvellW8897FirmwareProtocol.cpp
++++ b/Contents/MacOS/MarvellW8897FirmwareProtocol.cpp
+@@ -1,2 +1,3 @@
+ #include "MarvellW8897FirmwareProtocol.hpp"
++#include "StationScratch.hpp"
+ #include <string.h>
+@@ -100,2 +101,8 @@
++    OrchardUploadBlock<kDmaBufferSize> storage;
++    auto *block = storage.get();
++    if (!block) {
++        result.status = Status::DmaTransferFailed;
++        return result;
++    }
+     if (!device.write32(kHostInterruptMask, 0)) {
+         result.status = Status::RegisterAccessFailed;
+@@ -105,3 +112,2 @@
+     // One reusable transfer buffer is retained for an explicit CRC retry.
+-    uint8_t block[kDmaBufferSize];
+     uint32_t previousDmaLength = 0;
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -4,2 +4,3 @@
+ #include "MarvellW8897Controller.hpp"
++#include "StationScratch.hpp"
+ #include "NativeScan.hpp"
+@@ -1098,3 +1099,2 @@
+     const t_u32 phase = host->connectPhase;
+-    mlan_ssid_bssid foundBss {};
+     t_u8 preferredBssid[MLAN_MAC_ADDR_LENGTH] = {};
+@@ -1153,7 +1153,5 @@
+-    if (phase == 9)
+-        foundBss = host->connectBss.param.ssid_bssid;
+     bzero(&host->connectRequest, sizeof(host->connectRequest));
+     bzero(&host->connectSecurity, sizeof(host->connectSecurity));
+     bzero(&host->connectMisc, sizeof(host->connectMisc));
+-    bzero(&host->connectBss, sizeof(host->connectBss));
++    orchardResetBss(host->connectBss, phase == 9);
+     auto& req = host->connectRequest;
+@@ -1217,5 +1215,3 @@
+         auto& bss = host->connectBss.param.ssid_bssid;
+-        if (phase == 9) {
+-            bss = foundBss;
+-        } else {
++        if (phase != 9) {
+             bss.ssid.ssid_len = host->connectSsidLength;

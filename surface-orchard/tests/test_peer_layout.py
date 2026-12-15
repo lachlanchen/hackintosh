@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 from native_wifi_abi import peer_unsupported
 from peer_controller import CREATE, check_station
 import peer_layout as layout
+import peer_dispatch as dispatch
 
 
 class Family:
@@ -35,6 +36,38 @@ def complete():
 
 
 class PeerLayoutTests(unittest.TestCase):
+    def test_timing_table_and_slot(self):
+        code = bytearray(85)
+        code[16:21] = bytes.fromhex("be75000000")
+        code[21:27] = bytes.fromhex("ff90c00c0000")
+        code[59:66] = bytes.fromhex("488b80c80f0000")
+        dispatch.check_thunk(code, 117, 505)
+        for number, slot in ((116, 505), (117, 530), (117, 504), (94, 546)):
+            with self.assertRaises(ValueError):
+                dispatch.check_thunk(code, number, slot)
+        for i in [*range(16, 27), *range(59, 66)]:
+            damaged = code[:]
+            damaged[i] ^= 1
+            with self.assertRaises(ValueError):
+                dispatch.check_thunk(damaged, 117, 505)
+
+    def test_one_based_tables_and_empty_legacy(self):
+        family = Family()
+        family.symbols = {"T": 80}
+        family.read = lambda address, size: (81 if address == 80+8*116 else 0).to_bytes(size, "little")
+        family.family_names = lambda value: {"typed"} if value == 81 else set()
+        dispatch.check_entry(family, "T", 117, "typed")
+        dispatch.check_entry(family, "T", 116, None)
+        for number, expected in ((116, "typed"), (118, "typed"), (117, "wrong"), (117, None)):
+            with self.assertRaises(ValueError):
+                dispatch.check_entry(family, "T", number, expected)
+        self.assertEqual(dispatch.targets(94, "VIRTUAL_IF_CREATE", "virt_if_create_data", "get"),
+                         (None, None, None))
+        for number, suffix, record, *_ in dispatch.ROUTES:
+            for op in ("get", "set"):
+                legacy = dispatch.targets(number, suffix, record, op)[2]
+                self.assertEqual(bool(legacy), number == 94 and op == "set")
+
     def test_port_and_output_routing(self):
         family = Family()
         family.symbols = {f"kernel{i}": i for i in range(372)}

@@ -15,7 +15,7 @@
  };
 --- a/Contents/MacOS/MarvellW8897Controller.cpp
 +++ b/Contents/MacOS/MarvellW8897Controller.cpp
-@@ -867,2 +867,10 @@
+@@ -867,2 +867,11 @@
 -#undef super
 -#include "NativeApple.inc"
 +#undef super
@@ -24,7 +24,8 @@
 +
 +IOReturn OrchardInfra::setVIRTUAL_IF_CREATE(apple80211_virt_if_create_data *data) {
 +    if (!queue || !queue->inGate() || !card || stopped || !up || !published ||
-+        phase!=Phase::idle || card->isCommandProhibited(0) || card->wifi!=this)
++        phase!=Phase::idle || card->isCommandProhibited(0) || card->wifi!=this ||
++        isCommandProhibited(APPLE80211_IOC_VIRTUAL_IF_CREATE))
 +        return kIOReturnNotReady;
 +    return card->peerOwner.create(this,data);
 +}

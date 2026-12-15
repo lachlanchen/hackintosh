@@ -1,11 +1,31 @@
 #include "MarvellW8897FirmwareProtocol.hpp"
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <vector>
 
 using namespace MarvellW8897FirmwareProtocol;
 
 #define CHECK(value) do { if (!(value)) throw std::runtime_error(#value); } while (0)
+
+#ifdef ORCHARD_SCRATCH_TEST
+static bool failAllocation;
+static void *held;
+static unsigned allocations;
+void *IOMalloc(size_t size) {
+    CHECK(!held && size==kDmaBufferSize);
+    if (failAllocation) return nullptr;
+    ++allocations;
+    held=std::malloc(size);
+    return held;
+}
+void IOFree(void *p,size_t size) {
+    CHECK(held && p==held && size==kDmaBufferSize);
+    for (size_t i=0;i<size;++i) CHECK(static_cast<uint8_t *>(p)[i]==0);
+    std::free(held);
+    held=nullptr;
+}
+#endif
 
 class ScriptedDevice final : public Device {
 public:
@@ -43,6 +63,9 @@ public:
         }
     }
     bool transmit(const uint8_t* data, uint32_t size) override {
+#ifdef ORCHARD_SCRATCH_TEST
+        CHECK(data==held);
+#endif
         CHECK(!inFlight);
         CHECK(size > 0 && size <= kDmaBufferSize && size % kDownloadBlockSize == 0);
         if (transferFailure) return false;
@@ -62,7 +85,14 @@ public:
 Result run(ScriptedDevice& device) {
     std::vector<uint8_t> image(2048);
     for (size_t i = 0; i < image.size(); ++i) image[i] = static_cast<uint8_t>(i);
+#ifdef ORCHARD_SCRATCH_TEST
+    allocations=0;
+#endif
     const Result result = upload(device, image.data(), image.size());
+#ifdef ORCHARD_SCRATCH_TEST
+    CHECK(!held && allocations<=1);
+    if (!device.blocks.empty()) CHECK(allocations==1);
+#endif
     CHECK(!device.inFlight);
     CHECK(device.finishes == device.blocks.size());
     CHECK(device.delay <= 31000000);
@@ -70,6 +100,13 @@ Result run(ScriptedDevice& device) {
 }
 
 void checkStatuses() {
+#ifdef ORCHARD_SCRATCH_TEST
+    ScriptedDevice unavailable;
+    failAllocation=true;
+    CHECK(run(unavailable).status==Status::DmaTransferFailed);
+    CHECK(!unavailable.writes && unavailable.blocks.empty() && !allocations);
+    failAllocation=false;
+#endif
     ScriptedDevice firstRetry;
     firstRetry.requests = {1025};
     CHECK(run(firstRetry).status == Status::RetryWithoutBlock);
@@ -128,6 +165,33 @@ void checkStatuses() {
     CHECK(alreadyReady.writes == 0);
 }
 
+void checkPaddedRetries() {
+    std::vector<uint8_t> image(kMaxHelperRequest+1);
+    for (size_t i=0;i<image.size();++i) image[i]=static_cast<uint8_t>(i*97+7);
+    for (uint32_t n=2;n<=kMaxHelperRequest;n+=2) {
+        ScriptedDevice device;
+        device.requests={n,n-1,n-1,kMaxHelperRequest};
+#ifdef ORCHARD_SCRATCH_TEST
+        allocations=0;
+#endif
+        const auto result=upload(device,image.data(),image.size());
+        CHECK(result.status==Status::Complete && result.retryCount==2);
+        CHECK(!device.inFlight && device.finishes==4 && device.blocks.size()==4);
+        CHECK(device.blocks[0]==device.blocks[1] && device.blocks[1]==device.blocks[2]);
+        const auto checkBlock=[&](size_t index,size_t begin,size_t count) {
+            const auto &bytes=device.blocks[index];
+            CHECK(bytes.size()==(count+255)/256*256);
+            for (size_t i=0;i<bytes.size();++i)
+                CHECK(bytes[i]==(i<count ? image[begin+i] : 0));
+        };
+        checkBlock(0,0,n);
+        checkBlock(3,n,image.size()-n);
+#ifdef ORCHARD_SCRATCH_TEST
+        CHECK(!held && allocations==1);
+#endif
+    }
+}
+
 void checkEveryRegisterFailure() {
     ScriptedDevice baseline;
     CHECK(run(baseline).status == Status::Complete);
@@ -147,6 +211,7 @@ void checkEveryRegisterFailure() {
 int main() {
     try {
         checkStatuses();
+        checkPaddedRetries();
         checkEveryRegisterFailure();
         std::puts("firmware fault-injection tests passed");
         return 0;

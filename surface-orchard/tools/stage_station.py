@@ -40,6 +40,8 @@ RADIO_12 = "a7917c5014c0e8826e6fdea98d77ba70a67031878302c53a1aea8d913cf05bee"
 # Offline only: this does not admit the candidate to a startup or attachment path.
 RADIO_13 = "2a712312c9d7836220624977f3fc1d8c6195a26df976ce0bbaee15b7684c5dfe"
 TOGGLE_UUID = "FBFADD32-A089-3180-A00A-9B3E387BACC9"
+RADIO_14 = "576b681fe863d19945ec84df4a6ad5dc9fbdcec6dd241d4c0fb96281b34bf3b5"
+COMPACT_UUID = "47C2FFD5-9472-3A01-981B-78EA8610E196"
 
 
 def expected(video, config):
@@ -54,13 +56,13 @@ def expected(video, config):
 
 def verify_build(bundle, *, revision=7):
     binaries = {5:STATION_FILES[WIFI_BIN], 6:RADIO_6, 7:RADIO_7, 8:RADIO_8, 9:RADIO_9,
-                10:RADIO_10, 11:RADIO_11, 12:RADIO_12, 13:RADIO_13}
+                10:RADIO_10, 11:RADIO_11, 12:RADIO_12, 13:RADIO_13, 14:RADIO_14}
     if revision not in binaries:
         raise ValueError("Unknown wireless revision")
     pins = STATION_FILES | {WIFI_BIN: binaries[revision]}
     identity = {5:BINDING_5_UUID, 6:BINDING_UUID, 7:SCAN_BINDING_UUID,
                 8:JOIN_BINDING_UUID, 9:PERSONAL_BINDING_UUID, 10:CHANNEL_BINDING_UUID,
-                11:SESSION_BINDING_UUID, 12:RECOVERY_BINDING_UUID, 13:TOGGLE_UUID}[revision]
+                11:SESSION_BINDING_UUID, 12:RECOVERY_BINDING_UUID, 13:TOGGLE_UUID, 14:COMPACT_UUID}[revision]
     if (bundle.resolve(strict=True) != bundle or
             inventory(bundle) != {path: pins[key] for key, path in SOURCES.items()}):
         raise ValueError("Expected the exact 24G720 station build and property list")

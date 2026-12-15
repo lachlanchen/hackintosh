@@ -29,8 +29,10 @@ def stage_owner(source, tmp, work):
                 read = tmp/WIFI/path.name
             require(read.is_file() and not read.is_symlink(), "Invalid peer build source")
             shutil.copyfile(read, work/folder/path.name)
-    subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-owner.patch"],
-                   cwd=work, stdin=subprocess.DEVNULL, check=True, timeout=30)
+    shutil.copyfile(ROOT/"radio/personal/StationScratch.hpp", work/WIFI/"StationScratch.hpp")
+    for patch in ("peer-owner.patch", "native-stack.patch"):
+        subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
+                       cwd=work, stdin=subprocess.DEVNULL, check=True, timeout=30)
     return sorted((work/WIFI).glob("*.cpp"))+[ROOT/"radio/peer"/f"Peer{name}.cpp" for name in ("Virtual", "Port")]
 
 

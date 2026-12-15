@@ -1071,6 +1071,41 @@ SETs. No new driver was loaded, no power cycle was repeated on hardware,
 and neither the USB startup helper nor the internal default accepts this
 candidate.
 
+### Compact station candidate
+
+**Binding 14, offline only.** The normal boot and the automatic USB
+station still use binding 12. This build includes the binding-13 power
+transition change, but not the experimental peer controller. It has a
+distinct manual attach selector (`AttachStationV14`); neither startup
+path accepts it.
+
+```sh
+bash scripts/build_marvell.sh native-compact
+./orchard verify-station --compact "$BUILD/build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
+```
+
+Set `BUILD` to the directory printed by the first command. Two clean
+24G720 builds matched byte for byte, with the same 930 imports and
+SHA-256 `576b681fe863d19945ec84df4a6ad5dc9fbdcec6dd241d4c0fb96281b34bf3b5`.
+
+The [patch](../trials/native-stack.patch) removes two large temporaries
+from kernel stacks. The [upload block](../radio/personal/StationScratch.hpp)
+is a single 2,560-byte CPU allocation, separate from device DMA. Allocate
+it before the first register write, keep it for all CRC retries, and
+clear and free it on exit. A failed allocation produced no register
+writes in the [fixture](../tests/firmware_fault_test.cpp). All 1,156 even
+helper lengths passed two retries, padded tail and completion checks.
+The connection worker preserves the selected BSS in place under its
+existing lock for phase 9 only. The [comparison](../tests/peer_scratch.cpp)
+matched every byte of the old copy/clear/restore behavior in 512 cases.
+
+The [build check](../tools/verify_marvell_build.py) requires a static
+report from each translation unit, no individual frame above 2,048 bytes
+and neither changed function above 512 bytes. On this compiler 528 C++
+frames peaked at 1,800 bytes and 859 MLAN C frames at 904 bytes. This
+does not bound a nested call chain or demonstrate a fix for stalls.
+Association and power transitions still need an attended trial.
+
 ### Native startup trial
 
 **2026-12-15: automatic power and first join confirmed on native.cfg.**
@@ -2564,6 +2599,24 @@ Neither an isolated subclass nor a name is sufficient for AirDrop.
 The next section describes the isolated owner build. No live attach,
 simultaneous Marvell address operation or peer traffic is established.
 
+#### Command routing
+
+Run `python3 tools/peer_dispatch.py` on the pinned 24G720 collection.
+The [offline check](../tools/peer_dispatch.py) verifies 42 entries across
+the legacy, external and internal GET and SET tables, including expected
+empty entries. It checks the individual command and final virtual slot
+in 13 typed operations: creation and six pairs of timing methods.
+The 32- and 40-byte virtual BSD envelopes use a different route from
+internal Skywalk calls. The legacy tables lack the six timing pairs.
+Do not use a header's fallback ioctl size as evidence of a valid span.
+
+The isolated interface checks the specific command before and after
+callbacks. A refused update retires the agreement. None of these
+checks grants access to the address in a request header. A runtime
+owner must still supply a verified kernel buffer with the correct
+direction, lifetime and exact length. The checker sends no requests
+and cannot establish that macOS has called the driver.
+
 #### Second address check
 
 An interface number may arrive after the first 100 ms readback is
@@ -2628,9 +2681,11 @@ slot 546 changed from an inline unsupported stub to the typed creation
 handler. All 930 original dependencies were retained, 127 additional
 system names were found and the firmware symbol stayed unresolved by
 design. Symbol presence does not establish a usable kext export.
-With identical kernel flags the same two stack warnings appeared:
-2,680 bytes in the existing firmware upload and 2,296 in the station
-connection worker. No new stack warning was accepted.
+With identical kernel flags the binding-12 reference has two warnings.
+Applying the same compact station changes to the isolated controller
+reduced firmware upload from 2,680 to 120 stack bytes and the station
+connection worker from 2,296 to 136. The checker rejects a new frame
+warning over 2 KiB and measures both functions against 512-byte limits.
 
 Under ASan and UBSan the [port test](../tests/peer_port.cpp) exercised
 four lifetimes, eight setup and 33 attachment failures. The

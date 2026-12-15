@@ -14,9 +14,42 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
+def stack_frames(paths, expected):
+    check(len(paths) == len(expected) and {p.stem for p in paths} == expected,
+          "Missing, extra or duplicate stack report")
+    frames = []
+    for path in paths:
+        check(not path.is_symlink() and path.is_file(), "Invalid stack report")
+        lines = path.read_text().splitlines()
+        check(bool(lines), f"Empty stack report: {path.name}")
+        for line in lines:
+            fields = line.split("\t")
+            check(len(fields) == 3 and fields[2] == "static" and fields[1].isascii() and fields[1].isdigit(),
+                  f"Unexpected stack report: {path.name}")
+            symbol = fields[0].rsplit(":", 1)[-1]
+            size = int(fields[1])
+            check(symbol and size <= 2048, f"Missing function or excessive stack frame in {path.name}")
+            frames.append((symbol, size))
+    return frames
+
+
+def check_stack(source, objects):
+    cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
+                       {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
+                        "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
+    core = stack_frames(list((source/"build/mlan-core").glob("*.su")), {p.stem for p in objects})
+    check(len(cpp) == 528 and len(core) == 859, "Recheck compiled station function coverage")
+    for key in ("16connectCallFired", "6upload"):
+        sizes = [size for symbol, size in cpp if key in symbol]
+        check(len(sizes) == 1 and 0 < sizes[0] <= 512, f"Recheck scratch budget: {key}")
+    return {name: {"static_frames": len(rows), "largest_bytes": max(n for _, n in rows)}
+            for name, rows in (("cpp", cpp), ("mlan", core))}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
+    parser.add_argument("--stack", action="store_true", help="check the additional binding-14 build reports")
     args = parser.parse_args()
     source = args.source.resolve()
     kext = source / "build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
@@ -43,6 +76,8 @@ def main():
               "no_simd_registers_in_disassembly": True,
               "automatic_firmware_start": False, "pci_match": "11ab:2b38",
               "hardware_tested": False, "installed": False}
+    if args.stack:
+        result["stack"] = check_stack(source, objects)
     print(json.dumps(result, indent=2))
 
 

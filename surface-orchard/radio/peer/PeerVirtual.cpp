@@ -5,6 +5,16 @@
 // owns registration, BSD lifetime, transport and final detach.
 OSDefineMetaClassAndStructors(OrchardPeerInterface, OrchardPeerBase)
 
+// Normalized x86-64 kernel metadata only. Neither the request struct nor
+// the target SDK's SIOC constants authorize access to a payload.
+static_assert(sizeof(apple80211req)==40 && __builtin_offsetof(apple80211req,req_type)==16 &&
+              __builtin_offsetof(apple80211req,req_len)==24 && __builtin_offsetof(apple80211req,req_data)==32);
+static_assert(APPLE80211_IOC_VIRTUAL_IF_CREATE==94 && APPLE80211_IOC_AWDL_SYNC_PARAMS==116 &&
+              APPLE80211_IOC_AWDL_SYNC_ENABLED==117 &&
+              APPLE80211_IOC_AWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE==129 &&
+              APPLE80211_IOC_AWDL_MASTER_CHANNEL==132 && APPLE80211_IOC_AWDL_SYNC_STATE==134 &&
+              APPLE80211_IOC_AWDL_PRESENCE_MODE==136);
+
 bool OrchardPeerInterface::current() const {
     return queue && queue->inGate() && !closed && card && !card->isInactive() &&
         !isInactive() && card->getWorkQueue()==queue && !card->isCommandProhibited(0) &&
@@ -65,21 +75,41 @@ IOReturn OrchardPeerInterface::setMacAddress(ether_addr &address) {
     return __builtin_memcmp(&address,binding.local[1],6) ? kIOReturnUnsupported : kIOReturnSuccess;
 }
 
-bool OrchardPeerInterface::matchesEnvelope(orchard_sync_key key,const void *p,unsigned n) const {
-    return current() && ops.envelope(card,key,p,n,false) && current();
+bool OrchardPeerInterface::permitted(orchard_sync_key key) {
+    int command;
+    switch (key) {
+    case OrchardSyncEnable: command=APPLE80211_IOC_AWDL_SYNC_ENABLED; break;
+    case OrchardSyncParams: command=APPLE80211_IOC_AWDL_SYNC_PARAMS; break;
+    case OrchardSyncState: command=APPLE80211_IOC_AWDL_SYNC_STATE; break;
+    case OrchardSyncPresence: command=APPLE80211_IOC_AWDL_PRESENCE_MODE; break;
+    case OrchardSyncChannel: command=APPLE80211_IOC_AWDL_MASTER_CHANNEL; break;
+    case OrchardSyncSequence: command=APPLE80211_IOC_AWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE; break;
+    default: return false;
+    }
+    return current() && !isCommandProhibited(command) && current();
 }
 
-bool OrchardPeerInterface::matchesOutput(orchard_sync_key key,void *p,unsigned n) const {
-    return current() && ops.envelope(card,key,p,n,true) && current();
+bool OrchardPeerInterface::matchesEnvelope(orchard_sync_key key,const void *p,unsigned n) {
+    return permitted(key) && ops.envelope(card,key,p,n,false) && permitted(key);
+}
+
+bool OrchardPeerInterface::matchesOutput(orchard_sync_key key,void *p,unsigned n) {
+    return permitted(key) && ops.envelope(card,key,p,n,true) && permitted(key);
 }
 
 bool OrchardPeerInterface::readSync(orchard_sync_key key,orchard_sync_request &response) {
-    return current() && ops.read(card,key,response) && current();
+    return permitted(key) && ops.read(card,key,response) && permitted(key);
 }
 
 IOReturn OrchardPeerInterface::commitSync(const orchard_sync_request &request) {
     if (!current()) return kIOReturnNotReady;
     // Forward a zero count too: an invalid update retires the agreement.
+    if (!request.count || !permitted(request.key)) {
+        orchard_sync_request invalid{};
+        invalid.key=request.key;
+        if (current()) ops.update(card,invalid);
+        return kIOReturnBadArgument;
+    }
     const IOReturn status=ops.update(card,request);
-    return current() ? status : kIOReturnNotReady;
+    return permitted(request.key) ? status : kIOReturnNotReady;
 }
