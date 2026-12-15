@@ -1725,8 +1725,9 @@ unqualified. See the [dual startup check](#dual-interface-startup)
 for the limited coverage of initialization commands.
 
 On this Intel Mac start with the native build's printed source directory
-as `NATIVE_SOURCE`. Use the binding-7 or binding-11 host; each has a
-separate source digest. The checker pins the host and critical inputs
+as `NATIVE_SOURCE`. Use binding-12 for the full host link; the historical
+binding-7 and binding-11 checks omit that step. Each has a separate
+source digest. The checker pins the host and critical inputs
 and checks a combined digest of all 27 MLAN sources and headers. It patches only copies
 in a temporary folder and does not sign or produce a kext.
 
@@ -1877,6 +1878,23 @@ positions. All buffers drained. The C++ host compiled, and the C loop,
 interrupt dispatch and command callbacks ran on synthetic hardware.
 No physical concurrent-address readback or Apple peer transfer yet.
 The existing single-station driver does not contain these test hooks.
+
+#### Controller link check
+
+For binding-12 the [checker](../tools/check_peer_build.py) also pins
+the controller, its headers and all the included station files. The
+binding-13 power experiment shares the same main host source and MLAN
+tree but must not pass this check. A real candidate directory for that
+revision was rejected before patching.
+
+In a temporary directory, compile eight C++ and 27 C translation units
+with the station kernel flags. Omit the firmware and module entry point.
+Link only a relocatable object (`ld -r`). Check that the host references
+both observation callbacks, MLAN resolves them and the result has the
+exact 930 imports of the pinned station binary plus just the deliberately
+absent firmware image. No driver bundle is built, signed or loaded.
+This checks the C/C++ boundary and symbol dependencies. It cannot test
+card concurrency, interrupt timing or macOS peer-interface registration.
 
 ### Peer transmit ownership
 

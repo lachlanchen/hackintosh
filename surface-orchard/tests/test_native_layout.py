@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +12,46 @@ import check_peer_build as peer
 
 
 class LayoutTests(unittest.TestCase):
+    def test_peer_host_digest_covers_controller_and_included_station_code(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            code = root/peer.WIFI
+            code.mkdir(parents=True)
+            includes = root/"orchard"
+            includes.mkdir()
+            controller = code/"MarvellW8897Controller.cpp"
+            controller.write_bytes(b"station")
+            pin = peer.host_sources(root)
+            # Firmware is never compiled in the relocatable link.
+            (code/"MarvellW8897EmbeddedFirmware.cpp").write_bytes(b"fixture")
+            self.assertEqual(peer.host_sources(root), pin)
+            controller.write_bytes(b"changed")
+            self.assertNotEqual(peer.host_sources(root), pin)
+            controller.write_bytes(b"station")
+            extra = includes/"StationToggle.inc"
+            extra.write_bytes(b"changed")
+            self.assertNotEqual(peer.host_sources(root), pin)
+            extra.unlink()
+            extra.symlink_to(controller)
+            with self.assertRaises(ValueError):
+                peer.host_sources(root)
+
+    def test_peer_relocatable_link_needs_both_sides_and_no_image(self):
+        baseline = {f"_input{i}" for i in range(930)}
+        bindings = peer.PROBES
+        imports = baseline | {peer.IMAGE_SYMBOL}
+        peer.check_link(baseline, bindings, bindings, imports)
+        for name in bindings:
+            for host, provided in ((bindings - {name}, bindings), (bindings, bindings - {name})):
+                with self.assertRaises(ValueError):
+                    peer.check_link(baseline, host, provided, imports)
+        for bad in (baseline, imports | {"_extra"}, imports - {"_input0"}):
+            with self.assertRaises(ValueError):
+                peer.check_link(baseline, bindings, bindings, bad)
+        for unwanted in (peer.IMAGE_SYMBOL, "_kmod_info", "_MarvellW8897_start", "_MarvellW8897_stop"):
+            with self.assertRaises(ValueError):
+                peer.check_link(baseline, bindings, bindings | {unwanted}, imports)
+
     def test_peer_station_and_firmware_inputs_travel_together(self):
         host = peer.WIFI/"MarvellW8897MlanHost.cpp"
         join = peer.MLAN/"mlan_join.c"

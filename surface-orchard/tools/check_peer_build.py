@@ -51,6 +51,9 @@ SESSION_DELTA = {
     "mlan_main.h": "4bde3962b5b878bb34b828879950af70c7992d12f06b6b622c5698392202b203",
 }
 RECOVERY_HOST = "44203b6befb1234b2750997b27c696ea31065eef06edbc42856423d52ca46be8"
+RECOVERY_CPP = "913caacc96915c95afab1f9174cf067f636fbe056e8c30bf86f0bae122617ea6"
+IMAGE_SYMBOL = "__ZN25MarvellW8897FirmwareImage9kEmbeddedE"
+PROBES = {"_orchard_host_probe_arm", "_orchard_host_probe_bind"}
 RECOVERY_JOIN = "4a77aa837fdd2ac84bb00c436f994c7eff8932cdd0708cd801e06ed8c3383c31"
 TREES = {7:"13115cc512cf0089599a0d32a97f58e04910e5f5c3f7226c305412f336d5df7b",
          11:"d840406a17727afb6ce56dc464c9690026cf4fd5fb2fa5f2596b1ec91753e218",
@@ -183,10 +186,26 @@ def station_inputs(host_digest):
     return revision, inputs
 
 
+def host_sources(source):
+    # The power candidate has the same MLAN tree and main host file as
+    # binding-12 but a different controller and included station code.
+    paths = [*(source/WIFI).glob("*.cpp"), *(source/WIFI).glob("*.hpp"),
+             *(source/"orchard").glob("*")]
+    tree = sha256()
+    for file in sorted(paths):
+        if file == source/WIFI/"MarvellW8897EmbeddedFirmware.cpp":
+            continue
+        require(file.is_file() and file.resolve(strict=True) == file, "Unexpected host input")
+        tree.update(file.relative_to(source).as_posix().encode()+b"\0"+sha256(file.read_bytes()).digest())
+    return tree.hexdigest()
+
+
 def stage(source, reference, tmp):
     host = source/WIFI/"MarvellW8897MlanHost.cpp"
     require(not host.is_symlink() and host.is_file(), "Unexpected station host path")
     revision, inputs = station_inputs(sha256(host.read_bytes()).hexdigest())
+    if revision == 12:
+        require(host_sources(source) == RECOVERY_CPP, "Unexpected binding-12 controller or station sources")
     for path, digest in inputs.items():
         copy_checked(source / path, tmp / path, digest)
     # All translation units must resolve the patched command prototype.
@@ -237,6 +256,69 @@ def stage(source, reference, tmp):
     return revision
 
 
+def check_link(baseline, host, provided, imports):
+    require(len(baseline) == 930 and IMAGE_SYMBOL not in baseline, "Unexpected binding-12 import set")
+    require(PROBES <= host and PROBES <= provided, "Missing C++ to MLAN worker binding")
+    require(imports == baseline | {IMAGE_SYMBOL}, "Unexpected peer object dependencies")
+    require(not provided.intersection({IMAGE_SYMBOL, "_MarvellW8897_start", "_MarvellW8897_stop",
+                                       "_kmod_info", "__realmain", "__antimain"}),
+            "Unexpected firmware or driver entry point")
+
+
+def warnings_from(log):
+    warnings = Counter()
+    for line in log.splitlines():
+        if "error:" in line:
+            raise ValueError(line)
+        if "warning:" in line:
+            key = re.sub(r"^.*?/([^/]+):\d+:\d+: warning: ", r"\1: ", line)
+            warnings[key] += 1
+    return warnings
+
+
+def link_host(source, tmp, core, cpp, direct, checked):
+    """An MH_OBJECT, never a kext. No firmware, entry point, bundle or loader."""
+    from stage_station import RADIO_12
+    reference = source/"build/xcode/Build/Products/Release/MarvellW8897Kext.kext/Contents/MacOS/MarvellW8897Kext"
+    require(reference.resolve(strict=True) == reference and sha256(reference.read_bytes()).hexdigest() == RADIO_12,
+            "Need the verified binding-12 binary for import comparison")
+    work = tmp/"objects"
+    work.mkdir()
+    warnings = Counter()
+
+    def run(*args):
+        result = subprocess.run(["/usr/bin/xcrun", *args], text=True, capture_output=True, timeout=180, cwd=work)
+        if result.returncode:
+            raise ValueError(f"{args[0]} failed: {result.stderr[-1800:]}")
+        warnings.update(warnings_from(result.stderr))
+        return result.stdout
+
+    def names(flags, obj):
+        return set(run("nm", flags, obj).splitlines())
+
+    # Only MLAN C is built without the stack protector. Keep the station's
+    # C++ ABI and stack checks, and force all units to see the patched MLAN.
+    common = [*direct, "-I", tmp/MLAN, "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2",
+              "-fno-builtin", "-fno-common", "-fno-caret-diagnostics"]
+    host = tmp/WIFI/"MarvellW8897MlanHost.cpp"
+    sources = [host, *(p for p in sorted((source/WIFI).glob("*.cpp"))
+                       if p.name not in (host.name, "MarvellW8897EmbeddedFirmware.cpp"))]
+    run("clang++", *common, *(arg for arg in cpp if arg != "-fsyntax-only"), "-Os",
+        "-DDRIVER_PRIVATE", "-DAPPLE", "-DNeXT", "-fapple-kext", "-fasm-blocks", "-c", *sources)
+    units = [tmp/MLAN/f"mlan_{u}.c" for u in UNITS]
+    run("clang", *common, *core, "-target", "x86_64-apple-macos15.4", "-mkernel", "-DKERNEL",
+        "-DDEBUG_LEVEL1", "-O2", "-fno-stack-protector", "-c", *units)
+    obj = work/"peer.o"
+    run("ld", "-r", "-arch", "x86_64", "-o", obj, *(p.stem+".o" for p in sources + units))
+    require(host_sources(source) == RECOVERY_CPP, "Station changed while compiling")
+    check_link(names("-ju", reference), names("-ju", host.stem+".o"), names("-jgU", obj), names("-ju", obj))
+    for warning, count in (warnings - checked).items():
+        print(f"New at link ({count}): {warning}")
+    require(not warnings - checked, "New diagnostics building the peer object")
+    print(f"Linked {len(sources)} C++ and {len(units)} C units. Both probe callbacks resolved. "
+          "Matched all 930 station imports; firmware deliberately absent.", flush=True)
+
+
 def check(source, reference, tmp):
     revision = stage(source, reference, tmp)
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
@@ -277,12 +359,7 @@ def check(source, reference, tmp):
             result = subprocess.run(["/usr/bin/xcrun", compiler, "-fno-caret-diagnostics",
                                      "-I", base / MLAN, *flags, *args],
                                     cwd=tmp, timeout=120, capture_output=True, text=True)
-            for line in result.stderr.splitlines():
-                if "error:" in line:
-                    raise ValueError(line)
-                if "warning:" in line:
-                    key = re.sub(r"^.*?/([^/]+):\d+:\d+: warning: ", r"\1: ", line)
-                    warnings[key] += 1
+            warnings.update(warnings_from(result.stderr))
             result.check_returncode()
         return warnings
 
@@ -301,6 +378,8 @@ def check(source, reference, tmp):
     require(not trial - baseline, "New compiler diagnostics in the peer experiment")
     print(f"Syntax checked {len(UNITS)} MLAN units + C++ host. Warnings: {sum(baseline.values())} normal,"
           f" {sum(trial.values())} experimental.", flush=True)
+    if revision == 12:
+        link_host(source, tmp, core, cpp, direct, trial)
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
