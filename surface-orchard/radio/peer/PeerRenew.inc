@@ -33,21 +33,60 @@ bool renewPeer(Context *host,t_ptr generation,t_u64 attached) {
 
 // Gate-side checks use only atomic lifetime markers and immutable
 // published results. The 100 ms registration read is not a radio lease.
-bool replyPeer(Context *host,const orchard_peer_registration &initial,orchard_sync_key key,
-               uint64_t &serial,orchard_sync_request *out) {
+static bool samePeerPair(Context *host,const orchard_peer_registration &initial) {
     const uint64_t token=initial.probe;
     if (!host || token>UINT32_MAX || !samePeerHost(host,token)) return false;
     auto &first=host->peerProbe;
     auto &fresh=host->peerRenew;
-    const auto current=[&]() {
-        return samePeerHost(host,token) &&
-            orchard_host_probe_history(&first,host->adapter,token)==ORCHARD_MATCHED &&
-            orchard_host_probe_history(&fresh,host->adapter,token+3)==ORCHARD_MATCHED &&
-            fresh.original==&first && orchard_registration_same(&initial,&first.result) &&
-            initial.sampled_ns==first.result.sampled_ns &&
-            orchard_registration_renewed(&initial,&fresh.result,fresh.bound_ns);
-    };
+    return orchard_host_probe_history(&first,host->adapter,token)==ORCHARD_MATCHED &&
+        orchard_host_probe_history(&fresh,host->adapter,token+3)==ORCHARD_MATCHED &&
+        fresh.original==&first && orchard_registration_same(&initial,&first.result) &&
+        initial.sampled_ns==first.result.sampled_ns &&
+        orchard_registration_renewed(&initial,&fresh.result,fresh.bound_ns);
+}
+
+bool replyPeer(Context *host,const orchard_peer_registration &initial,orchard_sync_key key,
+               uint64_t &serial,orchard_sync_request *out) {
     t_u64 now=0;
-    return current() && bootTimeCallback(nullptr,&now)==MLAN_STATUS_SUCCESS && current() &&
-        orchard_reply(&fresh.publication,&fresh.result,key,now,&serial,out) && current();
+    if (!samePeerPair(host,initial)) return false;
+    auto &fresh=host->peerRenew;
+    return bootTimeCallback(nullptr,&now)==MLAN_STATUS_SUCCESS && samePeerPair(host,initial) &&
+        orchard_reply(&fresh.publication,&fresh.result,key,now,&serial,out) && samePeerPair(host,initial);
+}
+
+orchard_change_progress peerProgress(Context *host,const orchard_peer_registration &initial,
+                                     uint64_t ticket) {
+    t_u64 now=0;
+    if (!ticket || !samePeerPair(host,initial) ||
+        bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || !samePeerPair(host,initial))
+        return OrchardChangeInvalid;
+    auto &fresh=host->peerRenew;
+    auto result=orchard_change_status(&fresh.change,&fresh.result,now,ticket);
+    return samePeerPair(host,initial) ? result : OrchardChangeInvalid;
+}
+
+// No MLAN locks or waits on the Wi-Fi gate. A null input also withdraws
+// the old agreement when a request loses its independent span proof.
+bool changePeer(Context *host,const orchard_peer_registration &initial,bool queue,
+                uint64_t &ticket,const orchard_sync_request *input) {
+    if (!host) return false;
+    auto &fresh=host->peerRenew;
+    t_u64 now=0;
+    uint64_t proof=ticket;
+    if (input && host->mainCall && samePeerPair(host,initial) &&
+        bootTimeCallback(nullptr,&now)==MLAN_STATUS_SUCCESS && samePeerPair(host,initial)) {
+        const int ok=queue ?
+            orchard_change_offer(&fresh.change,&fresh.publication,&fresh.result,input,now,&proof) :
+            orchard_change_confirm(&fresh.change,&fresh.publication,&fresh.result,input,now,proof);
+        if (ok && samePeerPair(host,initial)) {
+            if (queue) thread_call_enter(host->mainCall);
+            if (samePeerPair(host,initial)) {
+                ticket=proof;
+                return true;
+            }
+        }
+    }
+    orchard_change_cancel(&fresh.change,&fresh.publication);
+    if (host->mainCall && samePeerHost(host,initial.probe)) thread_call_enter(host->mainCall);
+    return false;
 }

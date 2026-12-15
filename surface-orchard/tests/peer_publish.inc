@@ -2,6 +2,7 @@
 #ifdef ORCHARD_HOST_MAILBOX
 #include "PeerPublish.h"
 #include "peer_threads.inc"
+#include "peer_change.inc"
 
 extern void peer_gate(orchard_probe *,orchard_probe *,t_u64);
 
@@ -152,6 +153,13 @@ static void check_publication(const orchard_aw_grant *g,const orchard_local_aw *
     box->serial=UINT64_MAX>>6;
     orchard_worker_publish(&adapter);
     assert(box->state==OrchardReplyEmpty && box->serial==(UINT64_MAX>>6));
+    adapter.orchard_aw=saved;
+    box->serial=0;
+    change_orders(&second,g,*local,saved.request);
+    change_refusals(&second,g,saved.request);
+    change_interrupt(&second,g);
+    change_host(&second,g,saved.request);
+    change_threads_test(&second,g);
     adapter.orchard_aw=saved;
     adapter.mlan_processing=processing;
     adapter.orchard_probe_slot=old;

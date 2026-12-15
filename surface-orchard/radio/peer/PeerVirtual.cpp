@@ -25,7 +25,7 @@ bool OrchardPeerInterface::configure(IO80211Controller *owner,const orchard_peer
                                      OrchardPeerCallbacks callbacks) {
     if (!owner || card || closed || !orchard_registration_valid(&r) ||
         !callbacks.current || !callbacks.envelope || !callbacks.host ||
-        !callbacks.reply || !callbacks.update) return false;
+        !callbacks.reply || !callbacks.change) return false;
     auto work=owner->getWorkQueue();
     if (!work || !work->inGate() || owner->isInactive() || owner->isCommandProhibited(0) ||
         !callbacks.current(owner,r)) return false;
@@ -58,6 +58,10 @@ bool OrchardPeerInterface::inspect(IO80211SkywalkInterface *station,
 
 bool OrchardPeerInterface::withdraw() {
     if (!queue || !queue->inGate()) return false;
+    if (!closed && ops.change && ops.host) {
+        uint64_t none=0;
+        ops.change(ops.host,binding,false,none,nullptr);
+    }
     closed=true;
     return true;
 }
@@ -90,12 +94,12 @@ bool OrchardPeerInterface::permitted(orchard_sync_key key) {
     return current() && !isCommandProhibited(command) && current();
 }
 
-bool OrchardPeerInterface::matchesEnvelope(orchard_sync_key key,const void *p,unsigned n) {
-    return permitted(key) && ops.envelope(card,key,p,n,false) && permitted(key);
+bool OrchardPeerInterface::matchesEnvelope(orchard_sync_key key,const void *p,unsigned n,uint64_t &ticket) {
+    return !ticket && permitted(key) && ops.envelope(card,key,p,n,false,&ticket) && permitted(key);
 }
 
 bool OrchardPeerInterface::matchesOutput(orchard_sync_key key,void *p,unsigned n) {
-    return permitted(key) && ops.envelope(card,key,p,n,true) && permitted(key);
+    return permitted(key) && ops.envelope(card,key,p,n,true,nullptr) && permitted(key);
 }
 
 bool OrchardPeerInterface::readSync(orchard_sync_key key,uint64_t &serial,orchard_sync_request *response) {
@@ -103,15 +107,12 @@ bool OrchardPeerInterface::readSync(orchard_sync_key key,uint64_t &serial,orchar
         (response ? permitted(key) : !closed);
 }
 
-IOReturn OrchardPeerInterface::commitSync(const orchard_sync_request &request) {
-    if (!current()) return kIOReturnNotReady;
-    // Forward a zero count too: an invalid update retires the agreement.
-    if (!request.count || !permitted(request.key)) {
-        orchard_sync_request invalid{};
-        invalid.key=request.key;
-        if (current()) ops.update(card,invalid);
-        return kIOReturnBadArgument;
-    }
-    const IOReturn status=ops.update(card,request);
-    return permitted(request.key) ? status : kIOReturnNotReady;
+IOReturn OrchardPeerInterface::commitSync(const orchard_sync_request &request,uint64_t ticket) {
+    if (!queue || !queue->inGate() || closed || !ops.change || !ops.host) return kIOReturnNotReady;
+    const bool valid=request.count && ticket;
+    if (valid && permitted(request.key) &&
+        ops.change(ops.host,binding,false,ticket,&request) && permitted(request.key))
+        return kIOReturnSuccess;
+    if (!closed) ops.change(ops.host,binding,false,ticket,nullptr);
+    return valid ? kIOReturnNotReady : kIOReturnBadArgument;
 }

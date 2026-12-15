@@ -109,9 +109,12 @@ using IOSkywalkNetworkInterface=Registration;
 namespace MarvellW8897MlanHost { struct Context; }
 struct OrchardPeerCallbacks {
     bool (*current)(IO80211Controller *,const orchard_peer_registration &);
+    bool (*envelope)(IO80211Controller *,orchard_sync_key,const void *,unsigned,bool,uint64_t *);
     MarvellW8897MlanHost::Context *host=nullptr;
     bool (*reply)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,orchard_sync_key,
                   uint64_t &,orchard_sync_request *)=nullptr;
+    bool (*change)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
+                   bool,uint64_t &,const orchard_sync_request *)=nullptr;
 };
 struct OrchardPeerInterface: IO80211SkywalkInterface {
     Registration first,second;
@@ -121,7 +124,7 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
     unsigned unit=8;
     orchard_peer_registration identity{};
     bool configure(IO80211Controller *c,const orchard_peer_registration &r,OrchardPeerCallbacks callbacks) {
-        assert(c->work.gate && !controller && callbacks.host && callbacks.reply);
+        assert(c->work.gate && !controller && callbacks.host && callbacks.reply && callbacks.change);
         identity=r;
         controller=c;
         role=6;
@@ -184,7 +187,25 @@ struct Context {
     orchard_peer_registration first{},second{};
     bool ready=false,accept=true;
     unsigned reads=0,changeAt=0;
+    unsigned queued=0,cancelled=0;
 };
+bool changePeer(Context *ctx,const orchard_peer_registration &r,bool queue,
+                uint64_t &ticket,const orchard_sync_request *input) {
+    assert(orchard_registration_same(&r,&ctx->first));
+    if (!queue) {
+        assert(!input);
+        ++ctx->cancelled;
+        return false;
+    }
+    assert(input && !ticket && input->key==OrchardSyncPresence && input->count==8);
+    assert(input->bytes[0]==1 && input->bytes[4]==4);
+    ticket=++ctx->queued;
+    return true;
+}
+orchard_change_progress peerProgress(Context *ctx,const orchard_peer_registration &r,uint64_t ticket) {
+    assert(orchard_registration_same(&r,&ctx->first));
+    return ctx->queued==ticket && !ctx->cancelled ? OrchardChangeCanConfirm : OrchardChangeInvalid;
+}
 bool readPeer(Context *ctx,uint64_t token,bool fresh,orchard_peer_registration &out) {
     assert(token==21);
     if ((fresh && !ctx->ready) || (!fresh && fault==1)) return false;
@@ -220,6 +241,9 @@ static bool allow(IO80211Controller *,const void *data,unsigned size) {
 static bool current(IO80211Controller *c,const orchard_peer_registration &r) {
     return fault!=11 && c->work.gate && r.association==5;
 }
+static bool envelope(IO80211Controller *c,orchard_sync_key key,const void *p,unsigned n,bool out,uint64_t *ticket) {
+    return grant && c->work.gate && !out && !ticket && key==OrchardSyncPresence && n==8 && p;
+}
 struct Scenario {
     MarvellW8897Controller c;
     IO80211SkywalkInterface station;
@@ -239,7 +263,7 @@ struct Scenario {
     bool begin() {
         IONetworkInterface *out=nullptr;
         assert(!c.get(out) && !out && !owner.publish());
-        return owner.prepare(&c,21,{current},allow);
+        return owner.prepare(&c,21,{current,envelope},allow);
     }
     void build() {
         assert(begin() && !owner.publish());
@@ -357,11 +381,25 @@ int main() {
         Scenario s;
         s.verify();
         if (i) now+=99999999;
+        const uint8_t value[]={1,0,0,0,4,0,0,0};
+        uint64_t ticket=0;
+        assert(!s.owner.queueChange(OrchardSyncPresence,value,sizeof(value),ticket));
         assert(s.owner.create(s.client()->peer,&s.request)!=kIOReturnSuccess);
         assert(s.owner.create(&s.station,&s.request)==kIOReturnSuccess && !strcmp(s.request.bsd_name,"awdl8"));
+        assert(s.owner.queueChange(OrchardSyncPresence,value,sizeof(value),ticket) && ticket==1);
+        assert(s.owner.progress(ticket)==OrchardChangeCanConfirm && s.owner.progress(ticket+1)==OrchardChangeInvalid);
+        assert(!s.owner.queueChange(OrchardSyncPresence,value,sizeof(value),ticket));
+        assert(s.owner.progress(ticket)==OrchardChangeInvalid);
+        ticket=0;
+        assert(!s.owner.queueChange(OrchardSyncPresence,value,7,ticket));
+        grant=false;
+        assert(!s.owner.queueChange(OrchardSyncPresence,value,8,ticket) && !ticket);
+        grant=true;
+        assert(s.host.queued==1 && s.host.cancelled==3);
         memset(s.request.bsd_name,0,sizeof(s.request.bsd_name));
         s.client()->blocked=true;
         assert(!s.owner.stop() && s.owner.create(&s.station,&s.request)!=kIOReturnSuccess);
+        assert(s.host.cancelled==4 && !s.owner.queueChange(OrchardSyncPresence,value,sizeof(value),ticket));
         s.client()->blocked=false;
         s.close();
     }

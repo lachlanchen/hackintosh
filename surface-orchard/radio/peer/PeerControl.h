@@ -136,6 +136,6 @@ static inline t_u64 orchard_aw_policy(const mlan_adapter *a,const orchard_peer_b
 {
     if (!orchard_neighbor(a,peer)) return 0;
     const orchard_aw_state *s=&a->orchard_aw;
-    return s->control.seen==OrchardSyncComplete && orchard_aw_same_peer(&s->control.binding,peer)
+    return orchard_aw_settled(s) && s->control.seen==OrchardSyncComplete && orchard_aw_same_peer(&s->control.binding,peer)
         ? s->policy : 0;
 }

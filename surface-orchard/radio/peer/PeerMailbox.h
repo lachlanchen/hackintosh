@@ -7,6 +7,7 @@
 #include "PeerSecondaryHost.h"
 #include "PeerRegistration.h"
 #include "PeerPublication.h"
+#include "PeerChange.h"
 #endif
 
 /* Fixed addresses for all three reads. A callback never dereferences a
@@ -38,6 +39,7 @@ typedef struct orchard_probe {
     const struct orchard_probe *original;
     orchard_peer_registration result;
     orchard_publication publication;
+    orchard_change change;
     t_u64 bound_ns;
 #endif
     unsigned retired;

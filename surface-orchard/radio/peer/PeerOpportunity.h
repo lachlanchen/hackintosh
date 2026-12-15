@@ -49,18 +49,32 @@ typedef struct {
     orchard_local_aw local;
     t_u8 request[OrchardSequenceBytes];
 #ifdef ORCHARD_HOST_MAILBOX
-    /* Only the cancellation word is shared with the generic MLAN units. */
+    /* The queues share only cancellation and readiness markers here. */
     t_u32 *publication_state;
+    t_u32 *change_phase;
 #endif
 } orchard_aw_state;
 
 #ifdef ORCHARD_HOST_MAILBOX
+enum { OrchardChangeUnbound, OrchardChangeIdle, OrchardChangeQueued,
+       OrchardChangeApplied, OrchardChangeCancelled };
 static inline void orchard_aw_withdraw(orchard_aw_state *s)
 {
     t_u32 *word=__atomic_load_n(&s->publication_state,__ATOMIC_ACQUIRE);
     if (word) __atomic_store_n(word,0,__ATOMIC_RELEASE);
 }
 #endif
+
+static inline int orchard_aw_settled(const orchard_aw_state *s)
+{
+#ifdef ORCHARD_HOST_MAILBOX
+    t_u32 *phase=__atomic_load_n(&s->change_phase,__ATOMIC_ACQUIRE);
+    return !phase || __atomic_load_n(phase,__ATOMIC_ACQUIRE)==OrchardChangeIdle;
+#else
+    (void)s;
+    return 1;
+#endif
+}
 
 static inline void orchard_aw_retire_slot(orchard_aw_state *state)
 {
@@ -77,4 +91,13 @@ static inline void orchard_aw_revoke(orchard_aw_state *state)
     orchard_aw_retire_slot(state);
     __builtin_memset(&state->control,0,sizeof(state->control));
     __builtin_memset(state->request,0,sizeof(state->request));
+}
+
+static inline void orchard_aw_disconnected(orchard_aw_state *s)
+{
+#ifdef ORCHARD_HOST_MAILBOX
+    t_u32 *phase=__atomic_load_n(&s->change_phase,__ATOMIC_ACQUIRE);
+    if (phase) __atomic_store_n(phase,OrchardChangeCancelled,__ATOMIC_RELEASE);
+#endif
+    orchard_aw_revoke(s);
 }

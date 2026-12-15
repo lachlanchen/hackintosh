@@ -59,11 +59,12 @@ static inline int orchard_aw_replace(mlan_adapter *a,const orchard_aw_grant *rem
     if (!local || local->revision<=state->latest) return 0;
     state->latest=local->revision;
     orchard_home_slot slot;
-    if (state->latest==~(t_u64)0 || !local->policy || local->policy!=state->policy ||
+    if (!orchard_aw_settled(state) || state->latest==~(t_u64)0 ||
+        !local->policy || local->policy!=state->policy ||
         !orchard_aw_configured(&state->control,remote) ||
         !orchard_aw_overlap(a,remote,local,state->latest,state->request,sizeof(state->request),&slot) ||
         local->policy!=state->policy || local->revision!=state->latest ||
-        !orchard_aw_configured(&state->control,remote)) return 0;
+        !orchard_aw_configured(&state->control,remote) || !orchard_aw_settled(state)) return 0;
     state->remote=*remote;
     state->local=*local;
     return 1;
@@ -75,11 +76,13 @@ static inline int orchard_aw_slot(mlan_adapter *a,t_u64 revision,
     if (!a || !peer || !revision || revision!=a->orchard_aw.latest) return 0;
     const orchard_aw_state *state=&a->orchard_aw;
     orchard_home_slot slot;
-    if (!out || out==&state->remote.slot || !state->local.policy || state->policy!=state->local.policy ||
+    if (!out || out==&state->remote.slot || !orchard_aw_settled(state) ||
+        !state->local.policy || state->policy!=state->local.policy ||
         !orchard_aw_configured(&state->control,&state->remote) ||
         !orchard_aw_same_peer(peer,&state->remote.peer) ||
         !orchard_aw_overlap(a,&state->remote,&state->local,revision,state->request,sizeof(state->request),&slot) ||
-        revision!=state->local.revision || revision!=state->latest || state->policy!=state->local.policy) return 0;
+        revision!=state->local.revision || revision!=state->latest || state->policy!=state->local.policy ||
+        !orchard_aw_settled(state)) return 0;
     *out=slot;
     return 1;
 }
@@ -93,5 +96,5 @@ static inline int orchard_aw_queued(mlan_adapter *a,const orchard_tx_packet *tx)
         saved->start_ns==slot.start_ns && saved->end_ns==slot.end_ns &&
         saved->worst_ns==slot.worst_ns && !__builtin_memcmp(saved->bssid,slot.bssid,6) &&
         orchard_home_current(a,&tx->peer,&slot,tx->admitted_ns,0) &&
-        tx->revision==a->orchard_aw.local.revision;
+        tx->revision==a->orchard_aw.local.revision && orchard_aw_settled(&a->orchard_aw);
 }

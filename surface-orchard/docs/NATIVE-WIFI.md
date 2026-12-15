@@ -2648,8 +2648,9 @@ binding-12 source. The [controller patch](../trials/peer-owner.patch)
 applies only to a new temporary source tree. No firmware, module entry
 point, kext, load request or startup call is produced. Its
 [registration owner](../radio/peer/PeerOwner.inc) is inactive until an
-independent owner supplies an actual MLAN context, recorded request
-span and an owner for timing updates. It does not advertise AWDL support.
+independent owner supplies an actual MLAN context, verified request
+spans and a way to schedule and complete the original Apple operation.
+It does not advertise AWDL support.
 
 1. Prepare an AWDL Skywalk object and two distinct registration records
    on the Wi-Fi gate. The [BSD client](../radio/peer/PeerPort.inc)
@@ -2727,6 +2728,46 @@ for AddressSanitizer and UndefinedBehaviorSanitizer, and separately with
 `--thread-sanitizer` for race detection. These tests use synthetic peers
 and windows. They do not supply a trusted Apple request span, a source
 of real peer timings or a working AirDrop link.
+
+#### Timing updates across the two queues
+
+**A queued SET is not a successful SET.** The Wi-Fi gate cannot change
+MLAN state directly, nor can it wait for the worker while holding the
+gate. In the isolated build each renewal owns a [single request slot](../radio/peer/PeerChange.h).
+The slot carries no borrowed buffer and no user address.
+
+1. The [worker](../radio/peer/PeerApply.h) must first bind an independently
+   projected peer inside the current home interval. It checks both
+   registrations, the association, master, radio state, country and
+   remaining budget. Only the current channel (6, 44 or 149) is eligible.
+   A target is not an authorization to send.
+2. A trusted caller must supply an independently bounded request before
+   final dispatch. The [owner](../radio/peer/PeerOwner.inc) copies only
+   the active fields, withdraws the old replies and schedules MLAN. Of
+   the 400 channel bytes only 204 are active. The rest are zeroed.
+   A one-use ticket identifies this operation, not just its contents.
+3. Under the main-processing token, after pending events, recheck the
+   clock and station on both sides of the change. Only one policy
+   revision may be consumed. Rechecking a completed update never
+   applies it again. Reads, scheduling and data delivery are blocked
+   until confirmation. Disconnect or a failed check cancels the change.
+4. Only after `OrchardChangeCanConfirm` may the original caller present
+   that ticket to the [typed setter](../radio/peer/PeerSetters.hpp).
+   Recheck ownership, span, contents, deadline and ticket before
+   reporting success. A later identical request cannot stand in for it.
+
+The [order tests](../tests/peer_change.inc) cover all 720 permutations
+of six settings (4,320 changes), 20 rejected handoffs, ticket exhaustion
+and 26 clock interruptions. The [C++ fixture](../tests/peer_gate.cpp)
+passes six updates and a disable through the actual MLAN main loop and
+interrupts 25 gate checks. Both sanitizer builds also exercise 256
+threaded applications against 16,384 concurrent queries.
+
+The tests supply the outer caller and observations. The pinned dispatch
+tables do **not** establish that Apple provides an asynchronous owner
+before the synchronous setter, or that a failed call will be retried.
+No live caller is connected, no firmware behavior is inferred, and
+this is not evidence of an AirDrop transfer.
 
 #### Schedule ownership in the queue
 

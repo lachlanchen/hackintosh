@@ -37,8 +37,10 @@ public:
     bool reading=false;
     unsigned fault=0;
     orchard_sync_request record{};
-    bool matchesEnvelope(orchard_sync_key field, const void *base, unsigned size) const {
-        return !reading && field == key && base == span && size == length;
+    bool matchesEnvelope(orchard_sync_key field,const void *base,unsigned size,uint64_t &ticket) const {
+        if (ticket || reading || field!=key || base!=span || size!=length) return false;
+        ticket=73;
+        return true;
     }
     bool matchesOutput(orchard_sync_key field,void *base,unsigned size) const {
         return reading && field==key && base==span && size==length;
@@ -54,9 +56,9 @@ public:
         if (fault==4) reading=false;
         return true;
     }
-    IOReturn commitSync(const orchard_sync_request &copy) {
+    IOReturn commitSync(const orchard_sync_request &copy,uint64_t ticket) {
         record = copy;
-        return copy.count ? 0 : 1;
+        return copy.count && ticket==73 ? 0 : 1;
     }
 };
 template class OrchardPeerSetters<IO80211AWDLProtocol, PeerCase>;

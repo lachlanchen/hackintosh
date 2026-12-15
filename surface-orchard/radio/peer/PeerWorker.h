@@ -90,6 +90,21 @@ static inline unsigned orchard_worker_history(const orchard_probe *p,const void 
     return ORCHARD_MATCHED;
 }
 
+/* Only the main worker can follow the live station behind a completed
+ * pair. The completed observations alone do not keep a radio lease. */
+static inline int orchard_worker_pair(const orchard_probe *p,const mlan_adapter *a)
+{
+    return p && a && p->original && p->retired && p->original->retired &&
+        __atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE)==p &&
+        orchard_worker_history(p,a,p->token)==ORCHARD_MATCHED &&
+        orchard_worker_history(p->original,a,p->original->token)==ORCHARD_MATCHED &&
+        p->result.adapter==(uintptr_t)a && p->result.association==p->link &&
+        p->result.epoch[0]==p->generation[0] && p->result.epoch[1]==p->generation[1] &&
+        p->result.probe==p->token && p->original->result.probe==p->original->token &&
+        orchard_registration_renewed(&p->original->result,&p->result,p->bound_ns) &&
+        orchard_worker_continuity(p,a);
+}
+
 /* The host reads only a release-published value. The adapter is an
  * identity, not permission to read fields outside the main worker. */
 static inline int orchard_worker_read(const orchard_probe *p,const void *adapter,t_ptr token,

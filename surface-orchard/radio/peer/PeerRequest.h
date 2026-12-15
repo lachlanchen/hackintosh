@@ -10,6 +10,8 @@ enum orchard_sync_key {
 
 enum { OrchardSequenceBytes = 400, OrchardActiveSequenceBytes = 12 + 16*12 };
 
+enum orchard_change_progress { OrchardChangeInvalid, OrchardChangePending, OrchardChangeCanConfirm };
+
 typedef struct {
     enum orchard_sync_key key;
     unsigned count;

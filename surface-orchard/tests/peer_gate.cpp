@@ -19,11 +19,15 @@ struct Context {
 };
 static Context *active;
 static t_u64 clockNs;
-static unsigned fault;
+static unsigned fault,scheduled;
 static bool isShuttingDown(Context *host) { return host->closing; }
 static void IOLockLock(void *) { assert(false); }
 static void IOLockUnlock(void *) { assert(false); }
-static void thread_call_enter(void *) { assert(false); }
+static void thread_call_enter(void *call) {
+    assert(active && call==active && call==active->mainCall);
+    ++scheduled;
+    if (fault==13) active->closing=true;
+}
 static mlan_status bootTimeCallback(t_void *,t_u64 *now) {
     *now=clockNs;
     switch (fault) {
@@ -69,4 +73,37 @@ extern "C" void peer_gate(orchard_probe *first,orchard_probe *second,t_u64 sampl
         }
     }
     std::puts("C++ reply gate: 6 confirmed records, 72 stale proofs including 42 clock interruptions.");
+}
+
+extern "C" int peer_gate_change(orchard_probe *second,t_u64 clock,const orchard_sync_request *input,
+                                uint64_t *ticket,int queue,unsigned interrupt) {
+    using namespace MarvellW8897MlanHost;
+    auto *first=const_cast<orchard_probe *>(second->original);
+    Context host{*first,*second,first->reads.owner,t_u32(first->token)};
+    active=&host;
+    host.mainCall=active;
+    clockNs=clock;
+    scheduled=0;
+    fault=interrupt;
+    auto r=first->result;
+    switch (fault) {
+    case 1: ++host.linkGeneration; break;
+    case 2: ++r.channel; break;
+    case 3: --r.sampled_ns; break;
+    case 4: host.adapter=nullptr; break;
+    case 5: host.mainCall=nullptr; break;
+    }
+    const auto before=*ticket;
+    if (!fault && !queue && input)
+        assert(peerProgress(&host,r,before)==OrchardChangeCanConfirm);
+    bool ok=changePeer(&host,r,queue,*ticket,input);
+    if (!ok) assert(before==*ticket);
+    else {
+        assert(!fault && scheduled==unsigned(queue) && *ticket);
+        assert(peerProgress(&host,r,*ticket+1)==OrchardChangeInvalid);
+        assert(peerProgress(&host,r,*ticket)==(queue ? OrchardChangePending : OrchardChangeInvalid));
+    }
+    first->box.cancelled=second->box.cancelled=0;
+    active=nullptr;
+    return ok;
 }

@@ -72,12 +72,7 @@ static inline void orchard_worker_publish(mlan_adapter *a)
     t_u32 *prior=__atomic_load_n(&s->publication_state,__ATOMIC_ACQUIRE);
     orchard_aw_withdraw(s);
     orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
-    if (!s->local.revision || !p || !p->original || !p->retired || !p->original->retired ||
-        orchard_worker_history(p,a,p->token)!=ORCHARD_MATCHED ||
-        orchard_worker_history(p->original,a,p->original->token)!=ORCHARD_MATCHED ||
-        p->result.probe!=p->token || p->original->result.probe!=p->original->token ||
-        !orchard_registration_renewed(&p->original->result,&p->result,p->bound_ns) ||
-        !orchard_worker_continuity(p,a)) return;
+    if (!s->local.revision || !orchard_aw_settled(s) || !orchard_worker_pair(p,a)) return;
     if (prior && prior!=&p->publication.state) return;
     __atomic_store_n(&s->publication_state,&p->publication.state,__ATOMIC_RELEASE);
     if (!orchard_aw_publish(a,&p->publication,&p->result) ||

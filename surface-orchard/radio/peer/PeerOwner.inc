@@ -70,6 +70,7 @@ bool OrchardPeerOwner::prepare(MarvellW8897Controller *controller,uint64_t token
     callbacks=ops;
     callbacks.host=host;
     callbacks.reply=MarvellW8897MlanHost::replyPeer;
+    callbacks.change=MarvellW8897MlanHost::changePeer;
     generation=token;
     accepts=check;
     if (!startSkywalk()) {
@@ -170,7 +171,40 @@ IOReturn OrchardPeerOwner::create(IO80211SkywalkInterface *sender,apple80211_vir
     requested=true;
     const auto result=orchard::wifi::createPeer(*this,data);
     requested=false;
+    if (result==kIOReturnSuccess) claimed=true;
     return result;
+}
+
+// The dispatcher must keep the original operation alive outside both
+// queues and return its ticket to that same operation, never a retry.
+bool OrchardPeerOwner::queueChange(orchard_sync_key key,const void *src,unsigned n,uint64_t &ticket) {
+    Guard guard(busy);
+    if (!guard || !claimed || stage!=Stage::checking || !queue->inGate() || stopping()) return false;
+    orchard::wifi::PeerPortReport ports{};
+    orchard_sync_request input{};
+    uint64_t proof=0;
+    if (!ticket && src && n && n==orchard_sync_size(key) && n<=sizeof(input.bytes) &&
+        matches(ports) && callbacks.envelope && callbacks.envelope(card,key,src,n,false,nullptr) &&
+        valid()) {
+        input.key=key;
+        input.count=n;
+        __builtin_memcpy(input.bytes,src,n);
+        if (callbacks.change(host,initial,true,proof,&input) && proof && matches(ports)) {
+            ticket=proof;
+            return true;
+        }
+    }
+    callbacks.change(host,initial,false,proof,nullptr);
+    return false;
+}
+
+orchard_change_progress OrchardPeerOwner::progress(uint64_t ticket) {
+    Guard guard(busy);
+    orchard::wifi::PeerPortReport ports{};
+    if (!guard || !ticket || !claimed || stage!=Stage::checking || !matches(ports))
+        return OrchardChangeInvalid;
+    auto result=MarvellW8897MlanHost::peerProgress(host,initial,ticket);
+    return valid() ? result : OrchardChangeInvalid;
 }
 
 bool OrchardPeerOwner::stop() {
@@ -178,6 +212,11 @@ bool OrchardPeerOwner::stop() {
     Guard guard(busy);
     if (!guard) return false;
     if (stage==Stage::idle || stage==Stage::retired) return true;
+    if (claimed && queue->inGate()) {
+        uint64_t none=0;
+        callbacks.change(host,initial,false,none,nullptr);
+        claimed=false;
+    }
     if (stage==Stage::stopped || stage==Stage::detached || !queue->inGate() ||
         !port->quiesce() || !peer->withdraw() || peer->getBSDInterface()) return false;
     stage=Stage::stopped;

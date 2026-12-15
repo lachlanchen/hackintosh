@@ -18,7 +18,7 @@ static inline int orchard_peer_encode(orchard_tx_packet *tx, mlan_adapter *a,
         eth[12] != 0x86 || eth[13] != 0xdd ||
         !orchard_aw_slot(a, revision, link, &slot) ||
         !orchard_home_current(a, link, &slot, 0, &admitted) ||
-        revision != a->orchard_aw.local.revision ||
+        revision != a->orchard_aw.local.revision || !orchard_aw_settled(&a->orchard_aw) ||
         !orchard_peer_datagram(eth, eth + 14, bytes - 14, link->local, link->remote) ||
         !orchard_tx_init(tx, a->pmoal_handle, 1, base, capacity, bytes + 16))
         return 0;

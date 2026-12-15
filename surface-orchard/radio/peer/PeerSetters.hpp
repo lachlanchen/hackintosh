@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#include <stdint.h>
 #include "PeerRequest.h"
 
 // A synchronous, serialized IO80211 owner must attest the exact envelope.
@@ -11,15 +12,16 @@ class OrchardPeerSetters : public Family {
     IOReturn accept(orchard_sync_key key, const void *source) {
         auto &owner = *static_cast<Owner *>(this);
         orchard_sync_request request{};
+        uint64_t ticket=0;
         request.key = key;
         const auto size = orchard_sync_size(key);
         if (source && size && size <= sizeof(request.bytes) &&
-            owner.matchesEnvelope(key, source, size)) {
+            owner.matchesEnvelope(key,source,size,ticket) && ticket) {
             __builtin_memcpy(request.bytes, source, size);
             request.count = size;
         }
         // An invalid update must also withdraw any previous agreement.
-        return owner.commitSync(request);
+        return owner.commitSync(request,ticket);
     }
 public:
     using Family::Family;

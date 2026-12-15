@@ -17,7 +17,7 @@ static inline void orchard_rx_mark(mlan_adapter *a, mlan_buffer *p)
     const orchard_aw_state *state=&a->orchard_aw;
     const t_u64 revision=state->local.revision;
     t_u64 ns=0;
-    if (!revision || revision!=state->latest ||
+    if (!revision || revision!=state->latest || !orchard_aw_settled(state) ||
         !orchard_same_association(a,p->orchard_association) ||
         !orchard_clock_now(a,&ns) || !ns || revision!=state->local.revision ||
         ns<state->local.open_ns || ns>=state->local.close_ns ||
@@ -43,7 +43,7 @@ static inline int orchard_rx_window(mlan_adapter *a, const mlan_buffer *p,
         p->orchard_rx_seen<slot.start_ns || p->orchard_rx_seen>=slot.end_ns ||
         !orchard_home_current(a,link,&slot,previous>p->orchard_rx_seen ? previous : p->orchard_rx_seen,&now) ||
         revision!=a->orchard_aw.local.revision || revision!=a->orchard_aw.latest ||
-        !orchard_neighbor(a,link)) return 0;
+        !orchard_neighbor(a,link) || !orchard_aw_settled(&a->orchard_aw)) return 0;
     if (observed) *observed=now;
     return 1;
 }
