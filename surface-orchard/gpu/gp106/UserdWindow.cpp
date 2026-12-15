@@ -1,22 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "UserdWindow.hpp"
+#include "Pramin.hpp"
 
 namespace orchard::pascal::channel {
-namespace {
-constexpr uint32_t control=0x1700, aperture=0x700000;
-constexpr uint64_t span=1u<<20;
-static_assert(page==4096 && userdBytes==512 && __BYTE_ORDER__==__ORDER_LITTLE_ENDIAN__);
-
-bool exactWindow(FifoPage p,uint64_t offset) {
-    const auto base=reinterpret_cast<uintptr_t>(p.words);
-    return base && !(base%page) && base<=~uintptr_t(0)-page &&
-           p.length==page && p.barOffset==offset;
-}
-
-// Align to a whole MiB. The register encodes bits 39:16, not a page
-// number. Bits selecting non-VRAM targets must always be zero.
-uint32_t window(uint64_t userd) { return uint32_t((userd&~(span-1))>>16); }
-}
+using pramin::window;
+using pramin::selector;
 
 UserdWindow::UserdWindow(WindowProvider &o,const frame::Arena &a,frame::Grant g,const gr::Input &in)
     :owner_(o),arena_(a),grant_(g),in_(in) {}
@@ -34,7 +22,7 @@ bool UserdWindow::matches(const Binding &b) const {
 bool UserdWindow::selected(uint32_t value) const {
     if (lost_ || !owner_.current(id_,pages_)) return fail();
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    const uint32_t actual=pages_.selector.words[control%page/4];
+    const uint32_t actual=pages_.selector.words[selector%page/4];
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return (actual==value && owner_.current(id_,pages_)) || fail();
 }
@@ -43,7 +31,7 @@ bool UserdWindow::change(uint32_t before,uint32_t after,SubmissionWindow deadlin
     if (!selected(before) || !owner_.drain(id_,pages_,true) ||
         !selected(before) || !deadline.open(nowUs())) return fail();
     if (before!=after) {
-        pages_.selector.words[control%page/4]=after;
+        pages_.selector.words[selector%page/4]=after;
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
     }
     return (selected(after) && deadline.open(nowUs())) || fail();
@@ -56,10 +44,9 @@ bool UserdWindow::acquire(const Binding &id,UserdBlock &out) {
     state_=State::rejected;
     if (!matches(id)) return false;
     state_=State::reserving;
-    const auto offset=aperture+(id.userd&(span-page));
     if (!owner_.reserve(id_,pages_) || pages_.generation!=id.generation ||
-        pages_.ticket!=grant_.ticket || !exactWindow(pages_.selector,control&~(page-1)) ||
-        !exactWindow(pages_.data,offset) || pages_.selector.words==pages_.data.words ||
+        pages_.ticket!=grant_.ticket || !pages_.selector.exact(selector&~(page-1)) ||
+        !pages_.data.exact(pramin::aperturePage(id.userd)) || pages_.selector.words==pages_.data.words ||
         !matches(id) || !deadline.open(nowUs())) return false;
     // This profile only borrows an idle, zero selector. Never restore
     // an arbitrary previous target or retry after ambiguous ownership.

@@ -8,6 +8,12 @@ namespace orchard::pascal::channel {
 struct FifoPage {
     volatile uint32_t *words;
     uint64_t barOffset, length;
+
+    bool exact(uint64_t offset) const {
+        const auto start=reinterpret_cast<uintptr_t>(words);
+        return start && !(start%page) && start<=~uintptr_t(0)-page &&
+               length==page && barOffset==offset;
+    }
 };
 struct FifoViews {
     FifoPage global, slot;

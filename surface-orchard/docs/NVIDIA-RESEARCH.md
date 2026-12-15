@@ -1470,6 +1470,48 @@ IOMMU mapping does not establish VRAM ownership, power, isolation, or
 that the installed card exposes a dedicated route. Do not convert the
 fixture offsets or observations into defaults for a hardware test.
 
+### Copy control window
+
+The [window owner](../gpu/gp106/CopyWindow.cpp) now implements the
+control-memory side of the copy queue. It shares the device-local
+[address split](../gpu/gp106/Pramin.hpp) with the training path. As in
+[Linux v6.12](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/instmem/nv50.c#L52-L87),
+the selector is global. A CPU address in the aperture changes meaning
+when that selector changes. The owner requires the same mapping for
+the same aperture page, even across different windows. Two different
+pages may never share a pointer.
+
+The [device contract](../gpu/gp106/CopyWindow.hpp) requires a pinned,
+exclusive reservation, not merely unused-looking bytes. It must exclude
+other window users and power transitions and supply independent engine
+observations and cache drains. The lease counters and mapper stay live
+through the final DMA verification. The two readback pages are separate
+from the registers, source image and DMA storage. Keep them off stack.
+
+1. Require a zero selector, unbound channel, idle engine and no pending
+   runlist or preemption. Verify three zeroed ranges before writing
+   anything into VRAM. Never infer free memory from this check.
+2. Write the 4 KiB instance and 16-byte runlist. Read both back only
+   after both writes, check the rest of the runlist page, then hold the
+   selector fixed at the chosen 512-byte USERD throughout submission.
+3. Require the original channel binding just before PUT. Wait for
+   both GET and the dedicated engine to finish, then drain once more.
+   An idle engine without GET, GET without idle, a backwards cursor
+   or an ambiguous observation cannot be used as completion evidence.
+4. After confirmed unbind, zero only the three owned ranges, verify
+   all three and restore the selector to zero before returning the
+   mappings. Loss of ownership stops writes, including cleanup, until
+   an independent owner confirms reset. No speculative restoration.
+
+The [aperture fixture](../tests/gp106_copy_window.cpp) ran under ASan
+and UBSan with direct and buffered DMA, 11 channel IDs, boundary
+crossings and synthetic locations above 4 GiB. It checked all adjacent
+USERD blocks, 90 complete transfers, 82 faults and 110 interruptions
+across all device observations. The resulting x86-64 object retained
+the exact 12 imports. Both `bash scripts/build_gp106.sh memory` and
+the separate Linux context comparison also passed. These results do
+not qualify a physical reservation, copy, CUDA kernel or display mode.
+
 ### Compute-only submission deadlines
 
 The runner rechecks elapsed time after cursor reads, then passes the

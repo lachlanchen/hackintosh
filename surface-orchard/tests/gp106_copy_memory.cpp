@@ -112,6 +112,7 @@ static void pagesAndLeases(bool buffered) {
 }
 
 void copyQueueTests();
+void copyWindowTests();
 
 int main() {
     IOMapper system;
@@ -121,6 +122,7 @@ int main() {
     pagesAndLeases(false);
     pagesAndLeases(true);
     copyQueueTests();
+    copyWindowTests();
     std::puts("GP106 copy mapping: guarded route, direct and buffered views, 106 bad page cases, "
               "12 stale holders, 3 teardown errors. Simulated only.");
 }

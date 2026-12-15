@@ -18,7 +18,8 @@ struct InstanceReadback {
 // No mapping or even partial stage may be released on an ambiguous stop.
 class Owner : public channel::EngineOwner {
 public:
-    virtual bool stage(const channel::Binding &,const Placement &,Controls,InstanceReadback &)=0;
+    virtual bool stage(const channel::Binding &,const Placement &,Controls,SubmissionWindow,InstanceReadback &)=0;
+    virtual bool beforePut(const channel::Binding &,const channel::UserdBlock &,SubmissionWindow)=0;
     // A consumed GPFIFO entry is not proof that the copy engine finished.
     // Must also check the dedicated engine, faults, and posted writes.
     virtual bool awaitIdle(const channel::Binding &,const route::Lane &,SubmissionWindow)=0;

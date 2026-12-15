@@ -30,8 +30,8 @@ struct Board final : Owner, channel::FifoOwner {
     explicit Board(Fixture &fixture,Fault fault):f(fixture),fault(fault) {}
     uint64_t nowUs() const override { return now; }
 
-    bool stage(const Binding &id,const Placement &p,Controls c,InstanceReadback &out) override {
-        assert(!staged && f.dma.discard()==kIOReturnBusy);
+    bool stage(const Binding &id,const Placement &p,Controls c,SubmissionWindow w,InstanceReadback &out) override {
+        assert(!staged && f.dma.discard()==kIOReturnBusy && w.open(now));
         staged=true;
         bound=id;
         assert(id.root==bus.first+2*root*page && id.fifo==bus.first+2*ring*page);
@@ -88,6 +88,9 @@ struct Board final : Owner, channel::FifoOwner {
     }
     bool pause(SubmissionWindow w) override { ++now; return w.open(now); }
 
+    bool beforePut(const Binding &id,const UserdBlock &b,SubmissionWindow w) override {
+        return samples==4 && current(id,b) && w.open(now);
+    }
     bool awaitIdle(const Binding &id,const route::Lane &lane,SubmissionWindow w) override {
         assert(staged && !seen && id==bound && lane.list==3 && w.open(now));
         seen=true;

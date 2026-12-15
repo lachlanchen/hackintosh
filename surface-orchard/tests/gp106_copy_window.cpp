@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: MIT
+#include "gp106_copy_fixture.hpp"
+#include "gp106_copy_model.hpp"
+#include "../gpu/gp106/CopyWindow.hpp"
+#include <cstdio>
+
+using namespace orchard::pascal;
+using namespace orchard::pascal::copy;
+using channel::Binding;
+using fixture::bus;
+
+namespace {
+enum class Fault {
+    none, reserve, generation, ticket, shortPage, wrongPage, alias, separateMapping, shadow,
+    selected, bound, pending, preempt, dirtyRam, dirtyList, dirtyUser, wrongLane, revoked, error, clock, expire,
+    beforePut, unbound, activePreempt, activePending,
+    stale, moved, timeout, corruptRam, corruptList, corruptTail, neverIdle, neverFetched,
+    rewind, overshoot, put, pause, lateFault, losePower, leaveBusy, clear, release, count
+};
+struct alignas(page) Page { uint32_t words[page/4]; };
+constexpr uint32_t guard=0x5a5a5a5a;
+
+// Three physical pages. The host aperture reuses the same addresses as
+// the window changes. Any write outside the selected extent is an error.
+struct Board final : copy::Device {
+    Fixture &f;
+    Fault fault;
+    Readbacks &readback;
+    Binding id{};
+    Placement p{};
+    Page global{},slot{},selector{},port[3]{},store[3]{};
+    unsigned alias[3]{},offsets[3]{},selected=0,observations=0,changes=0,progress=0,pauses=0;
+    unsigned interrupt=0,online=0;
+    uint64_t now=17,addresses[3]{};
+    bool opened=false,isolated=false,released=false,reset=false,transferred=false,injected=false;
+
+    Board(Fixture &f,Fault fault,Readbacks &r):f(f),fault(fault),readback(r) {}
+    uint64_t nowUs() const override { return now; }
+
+    void flush() {
+        for (unsigned i=0;i<3;++i) {
+            if (alias[i]!=i) continue;
+            bool mapped=false;
+            for (unsigned n=0;n<3;++n) {
+                if (alias[n]!=i || addresses[n]/0x100000*16!=selected) continue;
+                assert(!mapped);
+                mapped=true;
+                store[n]=port[i];
+            }
+            if (!mapped) for (auto word:port[i].words) assert(word==guard);
+        }
+        const unsigned base=id.userd%page/4;
+        for (unsigned i=0;i<page/4;++i)
+            if (i<base || i>=base+128) assert(store[2].words[i]==guard);
+    }
+    void select() {
+        const auto value=selector.words[0x700/4];
+        if (value==selected) return;
+        assert(!(value&15) && !slot.words[id.channel%512*2]);
+        selected=value;
+        ++changes;
+        for (auto &view:port) for (auto &word:view.words) word=guard;
+        for (unsigned n=0;n<3;++n)
+            if (addresses[n]/0x100000*16==selected) port[alias[n]]=store[n];
+    }
+    bool reserve(const Binding &b,const Placement &plan,Views &v) override {
+        assert(!opened && !released && !isolated && f.dma.discard()==kIOReturnBusy);
+        opened=true;
+        id=b;
+        p=plan;
+        assert(id.instance==f.grant.extent.offset && id.userd==id.instance+4096+id.channel*512);
+        assert(p.runlist==id.instance+0x201000 && p.lane.instance==2 && p.lane.list==3);
+        addresses[0]=b.instance;
+        addresses[1]=p.runlist;
+        addresses[2]=b.userd/4096*4096;
+        for (unsigned i=0;i<3;++i) {
+            offsets[i]=0x700000+addresses[i]%0x100000;
+            alias[i]=i;
+            for (unsigned j=0;j<i;++j) if (offsets[j]==offsets[i]) alias[i]=alias[j];
+            for (auto &word:port[i].words) word=guard;
+        }
+        auto data=[&](unsigned i) { return channel::FifoPage{port[alias[i]].words,offsets[i],page}; };
+        v={{selector.words,0x1000,page},data(0),data(1),data(2),
+           {{global.words,0x2000,page},{slot.words,0x800000u+b.channel/512*4096,page},f.epoch,f.ticket}};
+        for (auto &x:store[2].words) x=guard;
+        auto *user=store[2].words+b.userd%page/4;
+        std::memset(user,0,512);
+        switch (fault) {
+        case Fault::reserve: return false;
+        case Fault::generation: --v.fifo.generation; break;
+        case Fault::ticket: --v.fifo.ticket; break;
+        case Fault::shortPage: --v.userd.length; break;
+        case Fault::wrongPage: v.list.barOffset^=4096; break;
+        case Fault::alias: v.instance.words=v.fifo.slot.words; break;
+        case Fault::separateMapping:
+            assert(alias[2]!=2);
+            v.userd.words=port[2].words;
+            break;
+        case Fault::shadow: v.instance.words=reinterpret_cast<uint32_t *>(readback.instance); break;
+        case Fault::selected: selector.words[0x700/4]=0x2000000; break;
+        case Fault::bound: slot.words[id.channel%512*2]=1; break;
+        case Fault::pending: global.words[(0x284+3*8)/4]=0x100000; break;
+        case Fault::preempt: global.words[0x634/4]=0x100000; break;
+        case Fault::dirtyRam: store[0].words[1023]=8; break;
+        case Fault::dirtyList: store[1].words[456]=23; break;
+        case Fault::dirtyUser: user[127]=42; break;
+        default: break;
+        }
+        return true;
+    }
+    bool current(const Binding &b,const Views &v) const override {
+        return b==id && opened && !released && !isolated && v.selector.words==selector.words;
+    }
+
+    void execute(Observation &o) {
+        auto *user=port[alias[2]].words+id.userd%page/4;
+        assert(viewsUserSelected() && slot.words[id.channel%512*2]==(0x80000000u|uint32_t(id.instance>>12)));
+        assert(global.words[0x270/4]==p.runlist/4096 && global.words[0x274/4]==0x300002);
+        assert(store[1].words[2]==id.channel && store[1].words[3]==id.instance/4096);
+        const auto ram=reinterpret_cast<uint8_t *>(store[0].words);
+        assert(model::read(ram+8)==id.userd && model::read(ram+0x200)==(id.root|0xc06));
+        ++progress;
+        auto &get=user[0x88/4], &put=user[0x8c/4];
+        if (fault==Fault::put) { put=1; return; }
+        if (fault==Fault::overshoot) { get=3; return; }
+        if (fault==Fault::neverFetched) return;
+        if (fault==Fault::neverIdle) { get=2; o.idle=false; return; }
+        if (progress==1) { get=1; o.idle=false; return; }
+        if (fault==Fault::rewind) { get=0; return; }
+        get=2;
+        if (progress==2) { o.idle=false; return; }
+        if (!transferred) {
+            auto &d=*reinterpret_cast<Data *>(bus.deviceBytes());
+            model::transfer(id.tag,d);
+            std::memcpy(d.block[fence]+releaseOffset,&id.tag,4);
+            transferred=true;
+            if (fault==Fault::losePower) ++f.epoch;
+        } else if (progress==4) {
+            if (fault==Fault::leaveBusy) o.idle=false;
+            if (fault==Fault::lateFault) o.faultFree=false;
+        }
+    }
+    bool viewsUserSelected() const { return id.userd/0x100000*16==selected; }
+    bool observe(const Binding &b,const Views &v,Observation &o) override {
+        assert(current(b,v) && f.dma.discard()==kIOReturnBusy);
+        flush();
+        select();
+        ++observations;
+        o={p.generation,p.ticket,p.ordinal+observations,p.lane,true,true,true};
+        if (interrupt==observations) { ++f.ready; return true; }
+        if (observations==4) switch (fault) {
+        case Fault::wrongLane: ++o.lane.pbdma; break;
+        case Fault::revoked: o.exclusive=false; break;
+        case Fault::error: o.faultFree=false; break;
+        case Fault::clock: --now; break;
+        case Fault::expire: now+=channel::Runlist::budgetUs; break;
+        case Fault::stale: --o.ordinal; break;
+        case Fault::moved: selector.words[0x700/4]^=16; break;
+        case Fault::timeout: return false;
+        default: break;
+        }
+        if (!injected && store[1].words[0] && !transferred) {
+            if (fault==Fault::corruptRam) store[0].words[1000]=4;
+            if (fault==Fault::corruptList) port[alias[1]].words[0]^=1;
+            if (fault==Fault::corruptTail) port[alias[1]].words[1023]=1;
+            injected=true;
+        }
+        if (viewsUserSelected()) {
+            auto user=port[alias[2]].words+id.userd%page/4;
+            if (!user[0x8c/4] && global.words[0x274/4]==0x300002 && ++online==2) {
+                if (fault==Fault::beforePut) o.idle=false;
+                if (fault==Fault::unbound) slot.words[id.channel%512*2]=0;
+                if (fault==Fault::activePreempt) global.words[0x634/4]=0x100000;
+                if (fault==Fault::activePending) global.words[(0x284+3*8)/4]=0x100000;
+            }
+            if (user[0x8c/4]==2 && global.words[0x274/4]==0x300002 &&
+                slot.words[id.channel%512*2+1]==0x400) execute(o);
+            if (fault==Fault::clear && transferred && !user[0x8c/4]) user[123]=15;
+        }
+        return true;
+    }
+    bool pause(SubmissionWindow w) override {
+        ++pauses;
+        return fault!=Fault::pause && w.open(++now);
+    }
+    bool release(const Binding &b) override {
+        assert(b==id && transferred && !selected && !selector.words[0x700/4] && !released && !isolated);
+        assert(!slot.words[id.channel%512*2] && global.words[0x274/4]==0x300000);
+        flush();
+        for (unsigned i=0;i<page/4;++i) assert(!store[0].words[i] && !store[1].words[i]);
+        const auto user=store[2].words+id.userd%page/4;
+        for (unsigned i=0;i<128;++i) assert(!user[i]);
+        released=fault!=Fault::release;
+        return released;
+    }
+    void isolate(const Binding &b) override {
+        assert(b==id && !released && !isolated);
+        isolated=true;
+    }
+    bool resetConfirmed(const Binding &b) const override { return b==id && isolated && reset; }
+};
+
+unsigned check(Fault fault,unsigned channelId,uint64_t base,bool buffered,unsigned interrupt=0) {
+    Fixture f(buffered);
+    f.grant.extent.offset=base;
+    f.grant.channel=channelId;
+    alignas(page) Readbacks copies{};
+    Board board(f,fault,copies);
+    board.interrupt=interrupt;
+    assert(f.prepare()==kIOReturnSuccess);
+    Window window(f.dma,f.hold,board,copies);
+    const bool good=fault==Fault::none && !interrupt;
+    const auto result=window.run();
+    if (result!=(good?Outcome::copied:Outcome::isolated))
+        std::fprintf(stderr,"Window: fault %u, interruption %u, channel %u, result %d, observation %u\n",
+                     unsigned(fault),interrupt,channelId,int(result),board.observations);
+    assert(result==(good?Outcome::copied:Outcome::isolated));
+    assert(window.run()==Outcome::refused && !window.releaseAfterReset());
+    if (good) {
+        assert(board.released && !board.isolated && board.pauses==2 && board.changes>=6);
+        for (unsigned i=0;i<page;++i) assert(!copies.list[i] && !copies.instance[i]);
+    } else {
+        assert(board.isolated && !board.released && f.dma.discard()==kIOReturnBusy && !bus.detaches);
+        if (fault>=Fault::reserve && fault<=Fault::dirtyUser) {
+            assert(!board.store[0].words[4] && !board.store[1].words[0]);
+            assert(!board.slot.words[channelId%512*2+1] && !board.transferred);
+        }
+        if (fault==Fault::neverIdle || fault==Fault::neverFetched) {
+            assert(!board.transferred && board.pauses==channel::Runlist::maxWaits);
+        }
+        if (fault>=Fault::beforePut && fault<=Fault::activePending) {
+            assert(board.online==2 && !board.progress);
+            assert(!board.port[board.alias[2]].words[board.id.userd%page/4+0x8c/4]);
+        }
+        board.reset=true;
+        assert(window.releaseAfterReset() && !window.releaseAfterReset());
+    }
+    f.released();
+    return board.observations;
+}
+}
+
+void copyWindowTests() {
+    unsigned transfers=0,failures=0,interruptions=0;
+    for (bool buffered:{false,true}) {
+        for (auto base:{0x400000ull,0x4ff000ull,0x100100000ull,0x1400ff000ull}) {
+            for (unsigned id:{0,7,8,12,511,512,2039,2040,2047,2048,4095}) {
+                check(Fault::none,id,base,buffered);
+                ++transfers;
+            }
+        }
+        for (unsigned i=1;i<unsigned(Fault::count);++i) {
+            check(static_cast<Fault>(i),0,0x400000,buffered);
+            ++failures;
+        }
+        const auto count=check(Fault::none,4095,0x100100000,buffered);
+        ++transfers;
+        for (unsigned n=1;n<=count;++n) {
+            assert(check(Fault::none,4095,0x100100000,buffered,n)==n);
+            ++interruptions;
+        }
+    }
+    std::printf("GP106 copy window: %u transfers, %u faults, %u interruptions. Simulated apertures only.\n",
+                transfers,failures,interruptions);
+}

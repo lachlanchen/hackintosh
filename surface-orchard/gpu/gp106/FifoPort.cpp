@@ -7,12 +7,6 @@ constexpr uint32_t global=0x2000, slotBase=0x800000, busy=0x100000;
 constexpr uint32_t list=0x2270, pending=0x2284, preempt=0x2634;
 static_assert(page==4096 && pending+15*8<global+page && preempt<global+page);
 
-bool exact(FifoPage p,uint64_t offset) {
-    auto start=reinterpret_cast<uintptr_t>(p.words);
-    return start && !(start%page) && start<=~uintptr_t(0)-page &&
-           p.length==page && p.barOffset==offset;
-}
-
 bool separate(const uint8_t *snapshot,FifoPage io) {
     const auto address=reinterpret_cast<uintptr_t>(snapshot);
     const auto base=reinterpret_cast<uintptr_t>(io.words);
@@ -50,7 +44,7 @@ bool FifoPort::inspect(const Binding &id,ScheduleReadback &out) {
     if (!owner_.inspect(id_,views_,data)) return fail();
     const auto &a=data.before, &b=data.after;
     const uint64_t slotPage=slotBase+(id.channel*8/page)*page;
-    if (!exact(views_.global,global) || !exact(views_.slot,slotPage) ||
+    if (!views_.global.exact(global) || !views_.slot.exact(slotPage) ||
         views_.global.words==views_.slot.words || views_.generation!=id.generation ||
         !views_.ticket || views_.ticket!=a.ticket || a.ticket!=b.ticket ||
         a.generation!=id.generation || a.generation!=b.generation ||

@@ -39,6 +39,7 @@ public:
     IOReturn discard();
 private:
     friend class Queue;
+    friend class Window;
     struct Reference;
     bool current(Hold) const;
     bool separate(const volatile void *,size_t) const;

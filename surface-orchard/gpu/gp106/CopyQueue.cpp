@@ -47,7 +47,7 @@ bool Queue::start(SubmissionWindow w) {
     const auto &image=*memory_.image_;
     InstanceReadback i{};
     channel::ScheduleReadback list{};
-    if (!timely(w) || !owner_.stage(id_,p,{image.instance,image.userd,image.runlist},i) ||
+    if (!timely(w) || !owner_.stage(id_,p,{image.instance,image.userd,image.runlist},w,i) ||
         !timely(w) || !owner_.acquire(id_,block_) || !block_.valid(id_) ||
         block_.ticket!=p.ticket || !active(w) || !fifo_.inspect(id_,list) || !active(w) ||
         !check(i,list) || !active(w) ||
@@ -72,7 +72,8 @@ bool Queue::drive(bool retiring,SubmissionWindow w) {
 
 bool Queue::transfer(SubmissionWindow w) {
     auto &get=block_.words[channel::gpGet/4],&put=block_.words[channel::gpPut/4];
-    if (!active(w) || get || put || !active(w)) return false;
+    if (!active(w) || !owner_.beforePut(id_,block_,w) || !active(w) || get || put || !active(w))
+        return false;
     // Exactly two private descriptors. There is no API to advance PUT again.
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     put=2;
