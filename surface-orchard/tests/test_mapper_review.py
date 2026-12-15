@@ -14,6 +14,7 @@ import review_radio_mapper as radio
 import check_mapper_vm as vm
 import stage_compute as compute
 import stage_daily as daily
+import stage_pair as pair
 
 
 class MapperReviewTests(unittest.TestCase):
@@ -141,6 +142,31 @@ class MapperReviewTests(unittest.TestCase):
             bad["Kernel"]["Add"].insert(0, dict(BundlePath=name+".kext", Enabled=True))
             with self.assertRaises(ValueError):
                 radio.candidate(bad)
+
+    def test_pair_is_additive_and_exact(self):
+        self.assertEqual(pair.PAIR.profile, radio.SURVEY_TARGET)
+        self.assertNotEqual(pair.PAIR.profile, compute.INVENTORY)
+        self.assertEqual(pair.PAIR.shortcut, b"if chainloader /SB2/pair/OpenCore.efi; then\n  boot\nfi\n")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            target = root/"pair"
+            target.mkdir()
+            files = {str(i): "fixture" for i in range(385)}
+            with patch.object(pair, "SURVEY_TREE", daily.fingerprint(files)), \
+                    patch.object(pair, "inventory", return_value=files) as contents:
+                pair.check(target, files)
+                link = root/"redirect"
+                link.symlink_to(target)
+                with self.assertRaises(ValueError):
+                    pair.check(link, files)
+                with self.assertRaises(ValueError):
+                    pair.check(target, files | {"1":"capacity"})
+                contents.return_value = files | {"additional":"unexpected"}
+                with self.assertRaises(ValueError):
+                    pair.check(target, files)
+                contents.return_value = {k:v for k,v in files.items() if k != "0"}
+                with self.assertRaises(ValueError):
+                    pair.check(target, files)
 
     def test_radio_mapping_file_scope(self):
         source = plistlib.dumps(self.radio_base())

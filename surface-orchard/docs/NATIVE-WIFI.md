@@ -1440,6 +1440,26 @@ private reviews matched all 385 files and 313 radio dependencies.
 Each helper and source profile was refused in the opposite mode.
 No physical test of either combination has occurred.
 
+#### Paired Kingston trial
+
+`pair.cfg` is the additive, manual inventory variant only. The private
+review above must already have succeeded. On the recorded desktop,
+`python3 -B tools/stage_pair.py review "$GPU_BUILD" "$RADIO_BUILD"`
+checks the two matching inventory helpers, not the capacity helpers.
+The explicit `publish` mode additionally requires the original verified
+Kingston and separate installed recovery filesystem. It refuses to replace
+an existing profile. Use `check` to verify it without writing. The original
+physical-v2 `compute.cfg`, native station and boot defaults stay intact.
+
+On an attended boot use `./orchard check-compute-boot --inventory`
+before the [manual engine checks](NVIDIA-RESEARCH.md#firmware-and-engine-inventory).
+The radio helper without arguments must report waiting after a complete,
+released GPU result. Only then is a single local `--check-radio-host`
+applicable, after rechecking the physical panel, AC and en1. Stop on
+any other result. There is no firmware start, station, camera capture,
+AWDL or CUDA dispatch in either helper. For everyday use boot internal
+macOS, or `native.cfg` on the original USB. Do not use retired trials.
+
 ### AirDrop menu bar
 
 On 24G720, open System Settings > Control Center > AirDrop and choose
