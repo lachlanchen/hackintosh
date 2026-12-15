@@ -2578,6 +2578,60 @@ that the real card supports the command or can meet the time budget.
 None of the peer patches are in `station.cfg` or `lab.cfg`. No firmware clock query
 was sent, no peer interface created and no Apple transfer verified.
 
+#### Separate station clock trial
+
+**Built on 24G720, not installed.** Binding-17 tests one prerequisite
+for measuring peer timing. It has one station, no secondary interface
+and no peer transmission. There is no clock client in the internal
+station, `native.cfg`, `compute.cfg` or `pair.cfg`. The last of these
+tests mapping only. Do not put the new bundle on a working profile.
+
+```sh
+bash scripts/build_marvell.sh native-clock
+./orchard verify-station --clock "$BUILD/build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
+```
+
+Use the printed build directory for `BUILD`. Both personalities need
+the additional `orchard,station-clock` marker and binding-16 mapper policy.
+Neither normal nor USB automatic-start markers are permitted.
+[The helper](../radio/clock/request_clock.m) inspects without arguments.
+It is not an installer. A future attended trial would first have to
+qualify the device mapper and the station **separately**. Attachment
+is distinct from firmware startup. Only a published link on its first
+completed join can qualify for one `--measure-clock` request. Read its
+result separately with `--status`; never repeat the request. There is
+no background poll, scan, change of channel or management-frame filter.
+
+The [MLAN station IOCTL](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_misc.c#L7072-L7099)
+prepares [GET_TSF](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cmdevt.c#L9703-L9746).
+The [clock patch](../trials/native-clock.patch) and
+[worker](../radio/clock/StationWorker.h) check the queue outside
+the command completion and retain two distinct requests through cleanup.
+The command must have the original tag, exact lengths, a zeroed payload
+on submission and a non-sentinel reply on the same association.
+The completion cannot issue another command. After PCIe returns the
+first buffer and the command queue drains, the worker checks ownership
+again before the second request. Reconnection, shutdown or a different
+station address, AP, country or channel invalidates the measurement.
+
+Only two durations and a clock difference leave the driver on success.
+The 1 ms request limit, 65 ms total limit and 1,000 ppm consistency
+test account for a whole microsecond of quantization on either side.
+These limits are test criteria, not established firmware performance.
+Neither this station clock nor the [descriptor's 32-bit arrival field](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_fw.h#L1747-L1751)
+supplies an independently latched peer reception time.
+
+Two clean builds matched for the helper, property list and executable.
+All 936 imports, nine class sizes and 1,458 virtual slots matched.
+The build checks 561 C++ and 862 C stack records. The
+[single-station test](../tests/station_clock.inc) links all 27 MLAN
+units, including the main worker, PCIe interrupt path and actual IOCTL.
+With simulated I/O and firmware it completed 256 pairs and rejected
+50 cases. The command, port, marker and result tests use a separate
+[host fixture](../tests/station_clock.m). No real firmware answer,
+clock accuracy, AWDL interface, transfer or Universal Clipboard result
+has been established.
+
 ### Peer availability windows
 
 The [paired sampler](../radio/peer/PeerCalibration.h) issues two ordinary

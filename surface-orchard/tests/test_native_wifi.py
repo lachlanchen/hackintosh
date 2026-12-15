@@ -174,6 +174,21 @@ class NativeTests(unittest.TestCase):
                 modified["IOKitPersonalities"][key]["IOPropertyMatch"]["orchard,normal-station"] = b"\x0c"
                 with self.assertRaises(ValueError):
                     check_personalities(modified, mapped=mapped)
+            with self.assertRaises(ValueError):
+                check_personalities(info, mapped=mapped, clock=True)
+        with self.assertRaises(ValueError):
+            gen.native_plist(source(), clock=True)
+        trial = gen.native_plist(source(), mapped=True, clock=True)
+        check_personalities(trial, mapped=True, clock=True)
+        for mode in ({}, {"mapped":True}, {"clock":True}):
+            with self.assertRaises(ValueError):
+                check_personalities(trial, **mode)
+        for driver in ("MarvellW8897-PCIe","OrchardNativeGate"):
+            changed = gen.native_plist(source(), mapped=True, clock=True)
+            tag = changed["IOKitPersonalities"][driver]["IOPropertyMatch"]
+            self.assertEqual(tag.pop("orchard,station-clock"), b"\1")
+            with self.assertRaises(ValueError):
+                check_personalities(changed, mapped=True, clock=True)
         legacy = source()
         legacy["IOKitPersonalities"]["MarvellW8897-PCIe"][selection] = False
         with self.assertRaises(ValueError):

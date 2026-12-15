@@ -8,11 +8,16 @@
 #include "mlan_util.h"
 #include "mlan_fw.h"
 #include "mlan_main.h"
+#ifdef ORCHARD_STATION_TIMEBASE
+#include "StationClock.h"
+#include "PeerCommand.h"
+#else
 #include "PeerArrival.h"
 #include "PeerIdentity.h"
 #include "PeerSecondary.h"
 #include "PeerTransmit.h"
 #include "PeerAnswer.h"
+#endif
 #include "mlan_pcie.c"
 
 static mlan_adapter adapter;
@@ -23,6 +28,11 @@ static mlan_buffer tx, rx;
 static t_u8 out[WLAN_UPLD_SIZE], in[WLAN_UPLD_SIZE];
 static t_u64 now;
 static int locked, mapped, timer, writes, completions;
+#ifdef ORCHARD_STATION_TIMEBASE
+static orchard_tsf_trial clock_trial;
+static t_u32 clock_generation;
+static int responses;
+#else
 static int dispatch;
 static orchard_clock_io *pending;
 static orchard_clock_io overlap;
@@ -30,6 +40,7 @@ static orchard_clock_pair *pair;
 static orchard_identity *readback;
 static orchard_probe *probe;
 static orchard_secondary *secondary;
+#endif
 static mlan_status locked_callback(t_void *context,t_void *lock)
 {
     assert(context==&adapter && lock==&locked && !locked);
@@ -57,7 +68,11 @@ static mlan_status stop_timer(t_void *c,t_void *t)
 static mlan_status continuous(t_void *c,t_u64 *stamp)
 {
     assert(c==&adapter);
+#ifdef ORCHARD_STATION_TIMEBASE
+    *stamp=++now;
+#else
     *stamp=now;
+#endif
     return MLAN_STATUS_SUCCESS;
 }
 static mlan_status wall(t_void *c,t_u32 *sec,t_u32 *us)
@@ -105,6 +120,12 @@ static mlan_status unmap_cmd(t_void *c,t_u8 *p,t_u64 token,t_u32 size,t_u32 dire
 }
 static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
 {
+#ifdef ORCHARD_STATION_TIMEBASE
+    if (writes==8) {
+        assert(responses==1 && completions==1 && !locked && mapped && card.cmdrsp_buf==&rx);
+        writes=0;
+    }
+#endif
 #ifdef ORCHARD_HOST_MAILBOX
     if (writes==8 && adapter.orchard_secondary_owner && !adapter.orchard_probe_slot) {
         assert(mapped && adapter.mlan_processing && card.cmdrsp_buf==&rx);
@@ -130,6 +151,13 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
 static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
 {
     assert(c==&adapter && locked && !mapped && !timer && !card.cmdrsp_buf);
+#ifdef ORCHARD_STATION_TIMEBASE
+    assert(r==&clock_trial.io[completions].request && completions<2);
+    assert(orchard_tsf_complete(&clock_trial,r,status,clock_generation,++now));
+    t_u32 phase=orchard_tsf_phase(&clock_trial);
+    assert(orchard_tsf_complete(&clock_trial,r,status,clock_generation,++now));
+    assert(orchard_tsf_phase(&clock_trial)==phase);
+#else
     if (secondary) {
         assert(!readback && !pending && !probe && !pair);
 #ifdef ORCHARD_HOST_MAILBOX
@@ -175,6 +203,7 @@ static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
     assert(!orchard_clock_completed(&station,pending,r,status));
     assert(!orchard_clock_issue(&station,&overlap,7) && !overlap.sample.before_ns);
     assert(!pending->sample.request);
+#endif
     ++completions;
     return MLAN_STATUS_SUCCESS;
 }
@@ -230,10 +259,15 @@ static void init(void)
     station.ops.ioctl=wlan_ops_sta_ioctl;
     station.ops.prepare_cmd=wlan_ops_sta_prepare_cmd;
     station.ops.process_cmdresp=wlan_ops_sta_process_cmdresp;
+#ifndef ORCHARD_STATION_TIMEBASE
     assert(orchard_publish(&station));
     orchard_association_changed(&station);
+#endif
 }
 
+#ifdef ORCHARD_STATION_TIMEBASE
+#include "station_clock.inc"
+#else
 enum fault {Valid, Tag, Short, Failed, Late, Rejoin, Scan, Cancel, Invalid};
 
 static void exchange(orchard_clock_io *op,t_ptr id,t_u64 tsf,enum fault fault)
@@ -569,3 +603,4 @@ int main(void)
     event_cases();
 #endif
 }
+#endif

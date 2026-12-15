@@ -59,7 +59,9 @@ def peer_unsupported(ast):
     return "\n".join(lines) + "\n"
 
 
-def native_plist(info, *, mapped=False):
+def native_plist(info, *, mapped=False, clock=False):
+    if clock and not mapped:
+        raise ValueError("Clock measurement requires the manual mapper trial")
     card = info["IOKitPersonalities"]["MarvellW8897-PCIe"]
     if (card["IOPCIPrimaryMatch"] != "0x2b3811ab" or card["MarvellAutoStart"] is not False
             or card["IOProviderClass"] != "IOPCIDevice" or "IONameMatch" in card
@@ -71,6 +73,8 @@ def native_plist(info, *, mapped=False):
     if mapped:
         marker["orchard,station-mapped"] = b"\1"
         card["IOPCIUseDeviceMapper"] = True
+    if clock:
+        marker["orchard,station-clock"] = b"\1"
     card["IOPropertyMatch"] = {**marker, "orchard,native-wifi-ready": b"\1"}
     info["IOKitPersonalities"]["OrchardNativeGate"] = {
         "CFBundleIdentifier": card["CFBundleIdentifier"],
@@ -92,7 +96,10 @@ if __name__ == "__main__":
     parser.add_argument("--plist", type=Path)
     parser.add_argument("--join", action="store_true", help="Generate the isolated station join interface")
     parser.add_argument("--mapped", action="store_true", help="Require a distinct manual device-mapper marker")
+    parser.add_argument("--clock", action="store_true", help="Require the separate station clock marker")
     args = parser.parse_args()
+    if args.clock and not args.mapped:
+        parser.error("--clock requires --mapped")
     if args.mapped and not (args.join and args.plist):
         parser.error("--mapped requires --join and --plist")
     handlers = JOIN_HANDLERS if args.join else HANDLERS
@@ -100,6 +107,6 @@ if __name__ == "__main__":
     with args.out.open("x") as output:
         output.write(contents)
     if args.plist:
-        source = native_plist(plistlib.loads(args.plist.read_bytes()), mapped=args.mapped)
+        source = native_plist(plistlib.loads(args.plist.read_bytes()), mapped=args.mapped, clock=args.clock)
         args.plist.write_bytes(plistlib.dumps(source))
     print(f"Sequoia Wi-Fi: {len(handlers)} declared handlers; other requests explicitly unsupported.")

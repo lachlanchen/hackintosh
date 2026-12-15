@@ -33,13 +33,26 @@ def stack_frames(paths, expected):
     return frames
 
 
-def check_stack(source, objects, *, buffer=False, mapped=False):
+def check_stack(source, objects, *, buffer=False, mapped=False, clock=False):
     cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
                        {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
                         "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
     core = stack_frames(list((source/"build/mlan-core").glob("*.su")), {p.stem for p in objects})
-    check(len(cpp) == (554 if mapped else 532 if buffer else 528) and len(core) == 859,
+    check(len(cpp) == (561 if clock else 554 if mapped else 532 if buffer else 528)
+          and len(core) == (862 if clock else 859),
           "Recheck compiled station function coverage")
+    if clock:
+        check(mapped, "The station clock client needs a retained device mapper")
+        for key, count in (("15stationTimebase", 2), ("10clockOwner", 1), ("15clockGeneration", 1),
+                           ("sReportStationClock", 1), ("sMeasureStationClock", 1), ("11clockCaller", 1)):
+            sizes = [size for symbol, size in cpp if key in symbol]
+            check(len(sizes) == count and all(0 < size <= 128 for size in sizes),
+                  f"Recheck station timebase budget: {key}")
+        for key in ("mlan_main_process", "wlan_cmd_get_tsf", "wlan_ret_get_tsf",
+                    "orchard_tsf_link", "orchard_tsf_compare", "orchard_command_envelope"):
+            sizes = [size for symbol, size in core if key == symbol]
+            check(bool(sizes) and all(0 < size <= 128 for size in sizes),
+                  f"Recheck MLAN clock budget: {key}")
     if buffer or mapped:
         for key in ("11stationSpan", "11mapCallback", "13unmapCallback", "15receiveCallback",
                     "11takeMapping", "12syncMappedIn", "16allocDmaCallback"):
@@ -70,6 +83,7 @@ def main():
     profile.add_argument("--stack", action="store_true", help="check the binding-14 build reports")
     profile.add_argument("--buffer", action="store_true", help="check the binding-15 build reports")
     profile.add_argument("--mapped", action="store_true", help="check the device-mapped station reports")
+    profile.add_argument("--clock", action="store_true", help="check the device-mapped station clock trial")
     args = parser.parse_args()
     source = args.source.resolve()
     kext = source / "build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
@@ -96,8 +110,9 @@ def main():
               "no_simd_registers_in_disassembly": True,
               "automatic_firmware_start": False, "pci_match": "11ab:2b38",
               "hardware_tested": False, "installed": False}
-    if args.stack or args.buffer or args.mapped:
-        result["stack"] = check_stack(source, objects, buffer=args.buffer, mapped=args.mapped)
+    if args.stack or args.buffer or args.mapped or args.clock:
+        result["stack"] = check_stack(source, objects, buffer=args.buffer,
+                                      mapped=args.mapped or args.clock, clock=args.clock)
     print(json.dumps(result, indent=2))
 
 

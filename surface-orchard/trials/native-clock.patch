@@ -1,0 +1,123 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -17,1 +17,2 @@
+-        !marked(device,"orchard,station-mapped") || device->getProperty("orchard,normal-station") ||
++        !marked(device,"orchard,station-clock") ||
++        !marked(device,"orchard,station-mapped") || device->getProperty("orchard,normal-station") ||
+@@ -74,1 +75,1 @@
+-        if (!setProperty("OrchardNativeRevision","binding-16")) return false;
++        if (!setProperty("OrchardNativeRevision","binding-17")) return false;
+@@ -90,1 +91,1 @@
+-        if (!d || d->getCount()!=1 || d->getObject("AttachStationV16")!=kOSBooleanTrue)
++        if (!d || d->getCount()!=1 || d->getObject("AttachStationV17")!=kOSBooleanTrue)
+--- a/nxp-mwifiex/mlan/mlan_decl.h
++++ b/nxp-mwifiex/mlan/mlan_decl.h
+@@ -2869,1 +2869,2 @@
+-} mlan_callbacks, *pmlan_callbacks;
++	t_void *(*orchard_clock_owner)(t_void *pmoal, t_u32 *generation);
++} mlan_callbacks, *pmlan_callbacks;
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -49,1 +49,2 @@
+-#include "mlan_11n_rxreorder.h"
++#include "mlan_11n_rxreorder.h"
++#include "StationWorker.h"
+@@ -1755,1 +1756,3 @@
+-	} while (MTRUE);
++	} while (MTRUE);
++	if (ret == MLAN_STATUS_SUCCESS && orchard_tsf_worker(pmadapter))
++		goto process_start;
+--- a/nxp-mwifiex/mlan/mlan_cmdevt.c
++++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
+@@ -50,1 +50,2 @@
+-#include "mlan_init.h"
++#include "mlan_init.h"
++#include "StationTimebase.h"
+@@ -9716,1 +9717,4 @@
+-	cmd->command = wlan_cpu_to_le16(HostCmd_CMD_GET_TSF);
++	if (!cmd || cmd_action != HostCmd_ACT_GEN_GET)
++		return MLAN_STATUS_FAILURE;
++	cmd->params.tsf.tsf = 0;
++	cmd->command = wlan_cpu_to_le16(HostCmd_CMD_GET_TSF);
+@@ -9736,1 +9740,3 @@
+-	HostCmd_DS_TSF *tsf_pointer = (HostCmd_DS_TSF *)&resp->params.tsf;
++	if (!orchard_tsf_reply(pmpriv, resp, pioctl_buf))
++		return MLAN_STATUS_FAILURE;
++	HostCmd_DS_TSF *tsf_pointer = (HostCmd_DS_TSF *)&resp->params.tsf;
+@@ -9741,1 +9747,3 @@
+-		misc_cfg->param.misc_tsf = wlan_le64_to_cpu(tsf_pointer->tsf);
++		misc_cfg->param.misc_tsf = wlan_le64_to_cpu(tsf_pointer->tsf);
++		pioctl_buf->data_read_written = __builtin_offsetof(mlan_ds_misc_cfg, param.misc_tsf) +
++					       sizeof(misc_cfg->param.misc_tsf);
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -28,1 +28,2 @@
+-#include "mlan.h"
++#include "mlan.h"
++#include "StationClock.h"
+@@ -40,1 +41,2 @@
+-    StationMetrics metrics;
++    StationMetrics metrics;
++    orchard_tsf_trial timebase;
+@@ -279,1 +281,2 @@
+-mlan_status systemTimeCallback(t_void*, t_u32* seconds, t_u32* microseconds)
++#include "StationOwner.inc"
++mlan_status systemTimeCallback(t_void*, t_u32* seconds, t_u32* microseconds)
+@@ -1407,1 +1410,2 @@
+-    if (host->power.complete(request,status)) return MLAN_STATUS_SUCCESS;
++    if (clockCompletion(host,request,status)) return MLAN_STATUS_SUCCESS;
++    if (host->power.complete(request,status)) return MLAN_STATUS_SUCCESS;
+@@ -1606,1 +1610,2 @@
+-    c.moal_get_boot_ktime = bootTimeCallback;
++    c.moal_get_boot_ktime = bootTimeCallback;
++    c.orchard_clock_owner = clockOwner;
+@@ -1979,1 +1984,2 @@
+-#include "NativeHost.inc"
++#include "NativeHost.inc"
++#include "StationRequest.inc"
+--- a/Contents/MacOS/MarvellW8897MlanHost.hpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.hpp
+@@ -15,1 +15,2 @@
+-struct Context;
++struct Context;
++bool stationTimebase(Context*,bool,unsigned long long*);
+--- a/Contents/MacOS/MarvellW8897Controller.hpp
++++ b/Contents/MacOS/MarvellW8897Controller.hpp
+@@ -90,1 +90,2 @@
+-    bool copyScanNames(struct OrchardScanList* out);
++    bool copyScanNames(struct OrchardScanList* out);
++    IOReturn stationTimebase(bool,uint64_t*);
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -822,1 +822,2 @@
+-bool MarvellW8897Controller::getMlanConnectStatus(uint64_t out[4])
++#include "StationController.inc"
++bool MarvellW8897Controller::getMlanConnectStatus(uint64_t out[4])
+--- a/Contents/MacOS/MarvellW8897UserClient.hpp
++++ b/Contents/MacOS/MarvellW8897UserClient.hpp
+@@ -33,1 +33,3 @@
+-    kMarvellMethodCopyScanNames = 17,
++    kMarvellMethodCopyScanNames = 17,
++    kMarvellMethodMeasureStationClock = 18,
++    kMarvellMethodReportStationClock = 19,
+@@ -47,1 +49,3 @@
+-    static IOReturn sCopyScanNames(MarvellW8897UserClient*, void*, IOExternalMethodArguments*);
++    static IOReturn sCopyScanNames(MarvellW8897UserClient*, void*, IOExternalMethodArguments*);
++    static IOReturn sMeasureStationClock(MarvellW8897UserClient*, void*, IOExternalMethodArguments*);
++    static IOReturn sReportStationClock(MarvellW8897UserClient*, void*, IOExternalMethodArguments*);
+--- a/Contents/MacOS/MarvellW8897UserClient.cpp
++++ b/Contents/MacOS/MarvellW8897UserClient.cpp
+@@ -14,1 +14,3 @@
+-#include <IOKit/IOMemoryDescriptor.h>
++#include <IOKit/IOMemoryDescriptor.h>
++#include <sys/kauth.h>
++#include <kern/task.h>
+@@ -140,1 +142,3 @@
+-        0, 0, 0, sizeof(OrchardScanList)}
++     0, 0, 0, sizeof(OrchardScanList)},
++    {(IOExternalMethodAction)&MarvellW8897UserClient::sMeasureStationClock, 0, 0, 0, 0},
++    {(IOExternalMethodAction)&MarvellW8897UserClient::sReportStationClock, 0, 0, 4, 0}
+@@ -143,1 +147,2 @@
+-IOReturn MarvellW8897UserClient::sCopyScanNames(MarvellW8897UserClient* target,
++#include "StationClient.inc"
++IOReturn MarvellW8897UserClient::sCopyScanNames(MarvellW8897UserClient* target,

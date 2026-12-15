@@ -34,6 +34,10 @@ static bool queueTestCall(thread_call_t opaque,uint64_t deadline=0) {
 #define thread_call_cancel(c) checkHost(false)
 #define clock_interval_to_deadline(ms,scale,p) (*(p)=ms)
 #define IOLog(...) ((void)0)
+#if __has_include("StationClock.h")
+static uint64_t simulatedTime;
+#define absolutetime_to_nanoseconds(t,out) ((void)(t),*(out)=++simulatedTime)
+#endif
 #include "MarvellW8897MlanHost.cpp"
 
 namespace Host=MarvellW8897MlanHost;
@@ -632,6 +636,33 @@ static void power() {
 }
 
 int main() {
+#if __has_include("StationClock.h")
+    for (unsigned i=0;i<=7;++i) {
+        reset();
+        t_u64 out[4]={};
+        t_u32 generation=0;
+        host.linkGeneration=i==1 ? 0 : 7;
+        host.authorized=i!=2;
+        host.published=i!=3;
+        host.associated=i!=4;
+        host.leavePending=i==5;
+        host.initComplete=i!=6;
+        host.shuttingDown=i==7;
+        checkHost(!Host::clockOwner(&host,&generation));
+        checkHost(Host::stationTimebase(&host,true,nullptr)==!i);
+        checkHost(!submitted && mainJob.queued==!i);
+        if (i) continue;
+        checkHost(Host::clockOwner(&host,&generation)==&host.timebase && generation==7);
+        checkHost(!Host::stationTimebase(&host,true,nullptr));
+        checkHost(Host::stationTimebase(&host,false,out) && out[0]==1);
+        ++host.linkGeneration;
+        checkHost(Host::stationTimebase(&host,false,out) && out[0]==2);
+        checkHost(!Host::stationTimebase(&host,true,nullptr));
+        checkHost(!Host::clockCompletion(&host,&host.signalRequest,MLAN_STATUS_SUCCESS));
+    }
+    reset();
+    puts("Station clock: manual arm only, 7 readiness failures and generation change; no direct command.");
+#endif
     for (unsigned n=0;n<8;++n) batches(n);
     puts("MLAN scan: decoder to station wire, immediate/deferred GET, 104 byte-checked results and 32 ordered completions.");
     for (unsigned n=0;n<8;++n) mixedTable(n&1,n&2,n&4);

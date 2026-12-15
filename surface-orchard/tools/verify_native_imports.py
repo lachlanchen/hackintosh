@@ -36,13 +36,17 @@ def check_symbols(required, report, libraries):
     return len(found)
 
 
-def check_personalities(info, *, mapped=False):
+def check_personalities(info, *, mapped=False, clock=False):
+    if clock and not mapped:
+        raise ValueError("Clock trial requires the device mapper")
     drivers=info["IOKitPersonalities"]
     station=drivers["MarvellW8897-PCIe"]
     gate=drivers["OrchardNativeGate"]
     marker={"orchard,native-wifi-trial":b"\x01"}
     if mapped:
         marker["orchard,station-mapped"]=b"\x01"
+    if clock:
+        marker["orchard,station-clock"]=b"\x01"
     # IOPCIFamily looks up the property by presence; false isn't absence.
     if ("IOPCIUseDeviceMapper" in gate or
             (mapped and station.get("IOPCIUseDeviceMapper") is not True) or
@@ -57,13 +61,13 @@ def check_personalities(info, *, mapped=False):
         raise ValueError("Not the gated, manual Wi-Fi trial")
 
 
-def verify(bundle, *, archived=False, mapped=False):
+def verify(bundle, *, archived=False, mapped=False, clock=False):
     if subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip()!="24G720":
         raise ValueError("Can qualify only on the recorded macOS build")
     if archived and mapped:
         raise ValueError("There is no archived mapped station")
     info=plistlib.loads((bundle/"Contents/Info.plist").read_bytes())
-    check_personalities(info, mapped=mapped)
+    check_personalities(info, mapped=mapped, clock=clock)
     binary=bundle/"Contents/MacOS/MarvellW8897Kext"
     required=set(subprocess.check_output(["/usr/bin/xcrun","nm","-ju",binary],text=True).splitlines())
     raw=subprocess.check_output(["/usr/bin/kmutil","libraries","-a","x86_64","-p",bundle],
@@ -80,6 +84,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle",type=Path)
     parser.add_argument("--mapped", action="store_true")
+    parser.add_argument("--clock", action="store_true")
     args=parser.parse_args()
-    count=verify(args.bundle, mapped=args.mapped)
+    count=verify(args.bundle, mapped=args.mapped, clock=args.clock)
     print(f"Matched all {count} native Wi-Fi imports. No runtime or hardware test.")

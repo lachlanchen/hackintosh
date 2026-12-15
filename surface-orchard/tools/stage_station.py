@@ -47,6 +47,9 @@ BUFFER_UUID = "B2CE06EC-0E5A-3D97-B25C-35D04BBF5891"
 RADIO_16 = "419313678356899007a34430766d6fc805ef720385a7a082d60244e7f4827d40"
 MAPPED_INFO = "9b8b65354e295105a696334d4e4f921cf7686c4437c902247085cfaf924d6cc6"
 MAPPED_UUID = "35581FE5-1CDA-3691-A980-78CC9D08FEB6"
+RADIO_17 = "1c4f9485c2099c65a3840bfc37a1730a2dc9a8825aba760e1fd717e63cc11738"
+CLOCK_INFO = "63aa63b245a4f66af0fe106dc111f4ba5e3f587804b018ccac9616e10fb669a4"
+CLOCK_UUID = "FF7EA82F-99B5-3E45-AE09-024E96745327"
 
 
 def expected(video, config):
@@ -61,16 +64,18 @@ def expected(video, config):
 
 def verify_build(bundle, *, revision=7):
     binaries = {5:STATION_FILES[WIFI_BIN], 6:RADIO_6, 7:RADIO_7, 8:RADIO_8, 9:RADIO_9,
-                10:RADIO_10, 11:RADIO_11, 12:RADIO_12, 13:RADIO_13, 14:RADIO_14, 15:RADIO_15, 16:RADIO_16}
+                10:RADIO_10, 11:RADIO_11, 12:RADIO_12, 13:RADIO_13, 14:RADIO_14, 15:RADIO_15,
+                16:RADIO_16, 17:RADIO_17}
     if revision not in binaries:
         raise ValueError("Unknown wireless revision")
     pins = STATION_FILES | {WIFI_BIN: binaries[revision]}
-    if revision == 16:
-        pins[WIFI_INFO] = MAPPED_INFO
+    mapped = revision in (16, 17)
+    if mapped:
+        pins[WIFI_INFO] = CLOCK_INFO if revision == 17 else MAPPED_INFO
     identity = {5:BINDING_5_UUID, 6:BINDING_UUID, 7:SCAN_BINDING_UUID,
                 8:JOIN_BINDING_UUID, 9:PERSONAL_BINDING_UUID, 10:CHANNEL_BINDING_UUID,
                 11:SESSION_BINDING_UUID, 12:RECOVERY_BINDING_UUID, 13:TOGGLE_UUID,
-                14:COMPACT_UUID, 15:BUFFER_UUID, 16:MAPPED_UUID}[revision]
+                14:COMPACT_UUID, 15:BUFFER_UUID, 16:MAPPED_UUID, 17:CLOCK_UUID}[revision]
     if (bundle.resolve(strict=True) != bundle or
             inventory(bundle) != {path: pins[key] for key, path in SOURCES.items()}):
         raise ValueError("Expected the exact 24G720 station build and property list")
@@ -78,14 +83,16 @@ def verify_build(bundle, *, revision=7):
     ids = [str(UUID(bytes=image.data[p+8:p+24])).upper()
            for cmd, p in load_commands(image.data, 0) if cmd == 0x1b]
     tags = (f"binding-{revision}", f"AttachStationV{revision}")
-    if revision == 16:
+    if mapped:
         tags += ("device-v1", "OrchardStationMapper", "IOPCIUseDeviceMapper",
                  "AppleVTDDeviceMapper", "orchard,station-mapped")
+    if revision == 17:
+        tags += ("orchard,station-clock",)
     if (ids != [identity] or b"/Users/" in image.data or
             any(image.data.count(s.encode()+b"\0") != 1 for s in tags)):
         raise ValueError("Unexpected native UUID, debug paths or activation revision")
-    imports = 936 if revision == 16 else 930 if revision >= 8 else 929
-    if verify(bundle, archived=revision==5, mapped=revision==16) != imports:
+    imports = 936 if mapped else 930 if revision >= 8 else 929
+    if verify(bundle, archived=revision==5, mapped=mapped, clock=revision==17) != imports:
         raise ValueError("Native imports changed")
     print(f"Binding-{revision} binary, plist, manual gate and {imports} imports verified. No radio access.")
 

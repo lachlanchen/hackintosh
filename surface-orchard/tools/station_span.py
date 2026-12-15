@@ -25,14 +25,31 @@ def station_callbacks(work, output):
         out.write(source+"\n")
 
 
-def check(source, *, mapped=False):
+def clock_queue(mlan, tmp):
+    from check_peer_build import UNITS
+    # The fixture includes mlan_pcie.c so it can use the real response path.
+    test = tmp/"station-clock"
+    units = [mlan/f"mlan_{u}.c" for u in UNITS if u != "pcie"]
+    subprocess.run(["xcrun", "clang", "-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign",
+                    "-Wno-address-of-packed-member", "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
+                    "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-Dfallthrough=__attribute__((fallthrough))",
+                    "-DDEBUG_LEVEL1", "-DORCHARD_SINGLE_STATION", "-DORCHARD_STATION_TIMEBASE",
+                    "-isystem", mlan, "-O0", "-fsanitize=address,undefined",
+                    "-fno-sanitize-recover=all", "-fno-omit-frame-pointer",
+                    ROOT/"tests/peer_radio.c", *units, "-o", test], check=True, timeout=1200)
+    subprocess.run([test], check=True, timeout=180)
+
+
+def check(source, *, mapped=False, clock=False):
     # Do not put test includes or stand-in objects in the driver's source
     # tree. A native station must never contain the separate peer build.
     mlan = source/"nxp-mwifiex/mlan"
     gate = (source/"orchard/NativeGate.inc").read_text()
-    revision = 16 if mapped else 15
+    require(not clock or mapped, "Clock build requires the manual mapper profile")
+    revision = 17 if clock else 16 if mapped else 15
     require(f'"binding-{revision}"' in gate and f'"AttachStationV{revision}"' in gate and
-            ('"orchard,station-mapped"' in gate) == mapped, "Missing manual gate")
+            ('"orchard,station-mapped"' in gate) == mapped and
+            ('"orchard,station-clock"' in gate) == clock, "Missing manual gate")
     require((mlan/"mlan_decl.h").read_text().count("(*orchard_receive)") == 1,
             "Expected one MLAN receipt callback")
     pci = (mlan/"mlan_pcie.c").read_text()
@@ -63,11 +80,14 @@ def check(source, *, mapped=False):
                        check=True, timeout=300)
         result = subprocess.run([ring], text=True, stdout=subprocess.PIPE, check=True, timeout=120)
         print(result.stdout.splitlines()[-1])
+        if clock:
+            clock_queue(mlan, tmp)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--mapped", action="store_true")
+    parser.add_argument("--clock", action="store_true")
     args = parser.parse_args()
-    check(args.source.resolve(strict=True), mapped=args.mapped)
+    check(args.source.resolve(strict=True), mapped=args.mapped, clock=args.clock)

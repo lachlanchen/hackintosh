@@ -91,6 +91,7 @@ def main(argv=None):
     build.add_argument("--compact", action="store_true", help="verify the offline binding-14 stack candidate")
     build.add_argument("--buffer", action="store_true", help="verify the offline binding-15 packet candidate")
     build.add_argument("--mapped", action="store_true", help="verify the isolated binding-16 device-mapper candidate")
+    build.add_argument("--clock", action="store_true", help="verify the isolated binding-17 station clock candidate")
     commands.add_parser("check-station-boot", help="verify the mounted Kingston station trial without starting it")
     for mode, label in (("native", "native.cfg"), ("normal", "normal station")):
         native = commands.add_parser("check-" + mode + "-boot", allow_abbrev=False,
@@ -156,7 +157,8 @@ def main(argv=None):
         return 0
     if args.action == "verify-station":
         from stage_station import verify_build
-        rev = next((n for n, selected in ((16,args.mapped), (15,args.buffer), (14,args.compact), (13,args.toggle), (12,args.recovery), (11,args.session),
+        rev = next((n for n, selected in ((17,args.clock), (16,args.mapped), (15,args.buffer),
+                                         (14,args.compact), (13,args.toggle), (12,args.recovery), (11,args.session),
                                           (10,args.channel), (9,args.personal), (8,args.join)) if selected), 7)
         verify_build(args.bundle.absolute(), revision=rev)
         return 0
