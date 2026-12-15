@@ -1426,6 +1426,50 @@ qualification builds still matched their pinned binaries and helpers.
 No read was made on the GTX. The reference harness uses synthetic
 tables and host arrays, not Linux device access.
 
+### Copy memory and queue
+
+The copy build now includes [device-mapper backing](../gpu/gp106/CopyMemory.cpp)
+and a [single-use transfer](../gpu/gp106/CopyQueue.cpp). This is **not**
+a boot extension. The separate physical-v2 and capacity builds have no
+entry point to this code. Run `bash scripts/build_gp106.sh copy` to
+exercise it offline and emit the relocatable `CopyPreflight.o`.
+
+1. Require two consecutive size readings immediately followed by two
+   raw engine observations in the same generation. Recompute the route;
+   a cached engine number is not evidence. Fit one instance, the entire
+   rounded USERD pool and one runlist page inside a private grant. The
+   board limit alone cannot supply a grant.
+2. Map nine pages with a device-specific IODMACommand. Build the image
+   from the returned IOVAs. Keep the reference on a different allocation.
+   Compare the initial synchronized bytes and walk all nine mappings
+   again, including the root, before accepting a claim and after staging.
+3. Check the owner readbacks independently, including runlist padding,
+   the instance and an all-zero selected USERD. The copy and training
+   paths share [channel transitions](../gpu/gp106/ChannelSteps.cpp)
+   and [FIFO access](../gpu/gp106/FifoPort.cpp), not a graphics context.
+   Only one PUT of 2 is allowed. Require engine idle, a device drain,
+   GET and PUT both at 2, retirement, unbind and confirmed revocation.
+4. Compare the synchronized result and IOVAs after the channel is
+   stopped. A good tag without the rows, or the rows without the tag,
+   cannot pass. An ambiguous transition isolates the channel. The same
+   owner must retain the queue, leases and mappings until independent
+   reset. Neither a new wrapper nor a timeout can free a live mapping.
+
+On 2026-12-15 the [memory fixture](../tests/gp106_copy_memory.cpp)
+rejected 106 bad page cases and 12 lost or substituted leases and
+preserved three cleanup errors. The [queue fixture](../tests/gp106_copy_queue.cpp)
+used the fixed command decoder, direct and buffered memory, and RAM
+standing in for the register pages. Two complete simulated transfers
+passed, 62 faults were refused or isolated and 18 interruptions retained
+the mapping. The 12 imports of the x86-64 relocatable object were present
+by name in the reviewed 24G720 boot collection. This is not a load test.
+
+There is still no physical framebuffer allocator, exclusive engine
+owner or live mapping provider for this build. In particular, a working
+IOMMU mapping does not establish VRAM ownership, power, isolation, or
+that the installed card exposes a dedicated route. Do not convert the
+fixture offsets or observations into defaults for a hardware test.
+
 ### Compute-only submission deadlines
 
 The runner rechecks elapsed time after cursor reads, then passes the

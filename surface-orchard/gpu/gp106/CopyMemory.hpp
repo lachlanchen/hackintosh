@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#ifndef ORCHARD_ROUTE_PROBE
+#error "Copy memory requires the isolated engine-route build"
+#endif
+#include <IOKit/IOTypes.h>
+#include "FrameProbe.hpp"
+#include "CopyTrial.hpp"
+
+class IOBufferMemoryDescriptor;
+class IODMACommand;
+
+namespace orchard::pascal::copy {
+// The private owner must keep all three independent leases and the mapper
+// pinned through cleanup. No value in this API comes from a user request.
+struct Hold {
+    IOMapper &mapper;
+    const uint64_t &epoch, &fifoReady, &ticket;
+};
+struct Placement {
+    uint64_t generation, ticket, ordinal, runlist;
+    channel::Slots slots;
+    route::Lane lane;
+};
+bool place(const frame::Reading &,const frame::RouteEvidence &,frame::Grant,
+           unsigned instance,Placement &);
+
+// One transfer, one owner, sleepable context. No MMIO or submission.
+// Destruction must never unmap a possibly active or isolated channel.
+class Memory final {
+public:
+    Memory()=default;
+    ~Memory();
+    Memory(const Memory &)=delete;
+    Memory &operator=(const Memory &)=delete;
+    IOReturn prepare(Hold,const frame::Reading &,const frame::RouteEvidence &,
+                     frame::Grant,unsigned instance,uint32_t tag,IOReturn &cleanup);
+    IOReturn verifyInitial(Hold);
+    IOReturn discard();
+private:
+    friend class Queue;
+    struct Reference;
+    bool current(Hold) const;
+    bool separate(const volatile void *,size_t) const;
+    IOReturn verify(Hold,State);
+    IOReturn fault(IOReturn rc) { failed_=true; return rc; }
+    IOMapper *mapper_=nullptr;
+    const uint64_t *epoch_=nullptr,*ready_=nullptr,*ticket_=nullptr;
+    IOBufferMemoryDescriptor *memory_=nullptr;
+    IODMACommand *command_=nullptr;
+    Reference *reference_=nullptr;
+    const Image *image_=nullptr;
+    Placement placement_{};
+    uint64_t io_[pages]{};
+    uint32_t tag_=0;
+    IOReturn cleanup_=kIOReturnSuccess;
+    bool used_=false, prepared_=false, failed_=false, pinned_=false, attempted_=false;
+};
+}

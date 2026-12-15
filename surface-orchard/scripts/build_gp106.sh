@@ -11,6 +11,13 @@ flags=(-target x86_64-apple-macos15.2 -isysroot "$sdk" -mkernel -Os -DKERNEL
        -nostdinc -isystem "$sdk/System/Library/Frameworks/Kernel.framework/Headers" -mno-red-zone -mno-mmx -mno-sse -mno-sse2
        -fno-builtin -fno-common)
 extra=()
+dma_headers() {
+  local header
+  mkdir -p "$out/fixture"/{IOKit,libkern,mach}
+  for header in IOKit/{IOTypes,IOBufferMemoryDescriptor,IODMACommand,IOLib}.h libkern/OSByteOrder.h mach/task.h; do
+    ln -s "$PWD/tests/gp106_dma_fixture.hpp" "$out/fixture/$header"
+  done
+}
 probe_headers() {
   local header
   mkdir -p "$out/probe"/{IOKit/pci,mach}
@@ -44,6 +51,32 @@ case ${1:-identity} in
     xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
       -Wframe-larger-than=2048 -c gpu/gp106/CopyTrial.cpp -o "$out/CopyTrial.o"
     file "$out/CopyTrial.o"
+    python3 tools/build_pascal_launch.py
+    probe_headers
+    dma_headers
+    copy_flags=(-std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch -DORCHARD_ROUTE_PROBE)
+    xcrun clang++ "${copy_flags[@]}" -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+      -I"$out/probe" -I"$out/fixture" -iquote tests -Wl,-dead_strip tests/gp106_copy_{memory,queue}.cpp \
+      gpu/gp106/{CopyMemory,CopyTrial,CopyQueue,FifoPort,ChannelSteps,EngineRoute,FrameProbe,FrameArena,GrDistribution,GrContext}.cpp \
+      -o "$out/copy-memory-test"
+    "$out/copy-memory-test"
+    for unit in CopyMemory CopyQueue FifoPort ChannelSteps EngineRoute; do
+      xcrun clang++ "${flags[@]}" "${copy_flags[@]}" -fno-rtti -fno-exceptions -fapple-kext \
+        -Wframe-larger-than=2048 -Wno-deprecated-declarations -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
+      file "$out/$unit.o"
+    done
+    xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+      -Wframe-larger-than=2048 -DORCHARD_CAPACITY_ONLY -Ibuild/pascal-launch \
+      -c gpu/gp106/FrameArena.cpp -o "$out/FrameSize.o"
+    xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 \
+      "$out"/{CopyTrial,CopyMemory,CopyQueue,FifoPort,ChannelSteps,EngineRoute,FrameSize}.o \
+      -o "$out/CopyPreflight.o"
+    file "$out/CopyPreflight.o"
+    imports=$(xcrun nm -ju "$out/CopyPreflight.o")
+    if [[ -z "$imports" || "$imports" == *orchard* ]]; then
+      echo "missing import table or unresolved Orchard copy symbols" >&2
+      exit 1
+    fi
     exit 0 ;;
   firmware)
     xcrun clang++ -std=c++11 -Wall -Wextra -Werror tests/gp106_firmware.cpp gpu/gp106/FirmwareBank.cpp -o "$out/firmware-test"
@@ -63,10 +96,7 @@ case ${1:-identity} in
     python3 tools/build_pascal_launch.py
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch tests/gp106_training_vm.cpp -o "$out/vm-test"
     "$out/vm-test"
-    mkdir -p "$out/fixture"/{IOKit,libkern,mach}
-    for header in IOKit/{IOTypes,IOBufferMemoryDescriptor,IODMACommand,IOLib}.h libkern/OSByteOrder.h mach/task.h; do
-      ln -s "$PWD/tests/gp106_dma_fixture.hpp" "$out/fixture/$header"
-    done
+    dma_headers
     if [[ $1 == memory ]]; then
       xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -Ibuild/pascal-launch \
         -fsanitize=address,undefined -fno-sanitize-recover=all \
@@ -88,7 +118,7 @@ case ${1:-identity} in
       "$out/gr-context-test"
       xcrun clang++ "${host_flags[@]}" -DORCHARD_QUEUE_TEST -iquote tests -I"$out/fixture" -I"$out/probe" \
         tests/gp106_{fecs,queue}.cpp gpu/gp106/{FecsExchange,Sec2Exchange,FrameArena,FirstSpace,FrameProbe}.cpp \
-        gpu/gp106/{QueueBacking,QueueControl,UserdPort,Runlist,ScheduledEngine,FifoPort,UserdWindow,TrainingMemory,TrainingRun}.cpp \
+        gpu/gp106/{QueueBacking,QueueControl,UserdPort,Runlist,ChannelSteps,ScheduledEngine,FifoPort,UserdWindow,TrainingMemory,TrainingRun}.cpp \
         "${gr_sources[@]}" -o "$out/fecs-test"
       "$out/fecs-test"
       xcrun clang++ "${host_flags[@]}" tests/gp106_distribution.cpp gpu/gp106/GrContext.cpp gpu/gp106/GrDistribution.cpp \
@@ -118,6 +148,8 @@ case ${1:-identity} in
         -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
         -c gpu/gp106/Runlist.cpp -o "$out/Runlist.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/ChannelSteps.cpp -o "$out/ChannelSteps.o"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
         -c gpu/gp106/ScheduledEngine.cpp -o "$out/ScheduledEngine.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
@@ -132,7 +164,7 @@ case ${1:-identity} in
         -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
         -c gpu/gp106/FrameProbe.cpp -o "$out/FrameProbe.o"
       file "$out/FecsExchange.o" "$out/QueueBacking.o" "$out/QueueControl.o" "$out/UserdPort.o" "$out/Runlist.o" \
-        "$out/ScheduledEngine.o" "$out/FifoPort.o" "$out/UserdWindow.o" "$out/FrameArena.o" \
+        "$out/ChannelSteps.o" "$out/ScheduledEngine.o" "$out/FifoPort.o" "$out/UserdWindow.o" "$out/FrameArena.o" \
         "$out/FirstSpace.o" "$out/FrameProbe.o" "$out/GrBound.o"
     fi
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -iquote tests -I"$out/fixture" -Ibuild/pascal-launch \

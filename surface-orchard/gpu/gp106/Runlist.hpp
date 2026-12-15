@@ -3,6 +3,7 @@
 #include "FrameArena.hpp"
 #include "QueueBacking.hpp"
 
+namespace orchard::pascal::copy { class Queue; }
 namespace orchard::pascal::channel {
 // Evidence from a serialized owner, not a PCI address or an application
 // argument. The runlist ID routes the engine. runQueue selects a queue
@@ -34,9 +35,31 @@ struct ChannelCommand {
     uint32_t offset=0, mask=0, data=0, tail=0;
 };
 
+// Common Pascal channel handling. Only the two image validators can arm
+// it. Memory pinning and reset proof remain with the respective owners.
+class ChannelSteps {
+    friend class Runlist;
+    friend class orchard::pascal::copy::Queue;
+    ChannelSteps()=default;
+    ChannelSteps(const ChannelSteps &)=delete;
+    ChannelSteps &operator=(const ChannelSteps &)=delete;
+    enum class Phase { idle, prepared, binding, starting, inserting, live,
+                       stopping, preempting, removing, unbinding, done, failed };
+    void arm(RunlistCommand command,uint64_t ordinal) {
+        commit_=command;
+        ordinal_=ordinal;
+        phase_=Phase::prepared;
+    }
+    ChannelCommand transition(const Binding &,uint64_t ticket,ChannelReading,bool retiring);
+    Phase phase_=Phase::idle;
+    RunlistCommand commit_{};
+    uint64_t ordinal_=0, lastUs_=0, beganUs_=0;
+    unsigned waits_=0;
+};
+
 // Verify a frozen one-group/one-channel image. This produces two data
 // words, not an MMIO interface. The owner must keep all inputs pinned.
-class Runlist final {
+class Runlist final : private ChannelSteps {
 public:
     Runlist(QueueBacking &,const frame::Arena &,frame::Grant);
     Runlist(const Runlist &)=delete;
@@ -50,17 +73,11 @@ public:
     static constexpr uint64_t budgetUs=150000;
     static constexpr unsigned maxWaits=128;
 private:
-    enum class Phase { idle, prepared, binding, starting, inserting, live,
-                       stopping, preempting, removing, unbinding, done, failed };
     ChannelCommand refuse();
     QueueBacking &queue_;
     const frame::Arena &arena_;
     const frame::Grant grant_;
     const uint64_t serial_;
     bool consumed_=false;
-    Phase phase_=Phase::idle;
-    RunlistCommand commit_{};
-    uint64_t ordinal_=0, lastUs_=0, beganUs_=0;
-    unsigned waits_=0;
 };
 }

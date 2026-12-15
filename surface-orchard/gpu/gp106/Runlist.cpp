@@ -40,9 +40,7 @@ bool Runlist::encode(const gr::Input &in,const Image &base,const gr::Overlay &ov
 
     // Pascal VRAM target is zero. Count entries, not bytes or channels.
     out={uint32_t(a.offset>>12),(a.id<<20)|2u};
-    commit_=out;
-    ordinal_=b.ordinal;
-    phase_=Phase::prepared;
+    arm(out,b.ordinal);
     return true;
 }
 
@@ -60,79 +58,20 @@ ChannelCommand Runlist::advance(const gr::Input &in,ChannelReading r,bool retiri
     if (phase_==Phase::idle || phase_==Phase::failed || phase_==Phase::done ||
         !serial_ || queue_.serial_!=serial_ || !queue_.claimed() ||
         !queue_.runlistAttempted_ || !arena_.contains(grant_,in) ||
-        !queue_.matchesPages(in.maps) || b.tag!=in.tag ||
-        r.generation!=b.generation || r.ticket!=grant_.ticket ||
-        r.channel!=b.channel || r.group!=b.group || r.route!=commit_.idCount>>20 ||
-        !r.exclusive || !r.drained || !r.faultFree ||
-        r.schedule==UINT32_MAX || r.preemption==UINT32_MAX ||
-        !r.ordinal || r.ordinal!=ordinal_+1 || r.nowUs<lastUs_ ||
-        retiring!=(phase_>=Phase::live)) return refuse();
+        !queue_.matchesPages(in.maps) || b.tag!=in.tag) return refuse();
     const bool initial=phase_==Phase::prepared;
     const auto wanted=initial ? Dispatch::idle : phase_==Phase::live ? Dispatch::online : Dispatch::uncertain;
-    if (queue_.dispatch_!=wanted) return refuse();
-    if (initial || phase_==Phase::live) {
-        beganUs_=r.nowUs;
-        waits_=0;
+    if (queue_.dispatch_!=wanted || (initial && queue_.verified()) ||
+        (phase_<Phase::live && !queue_.backing())) return refuse();
+    auto c=transition(b,grant_.ticket,r,retiring);
+    switch (c.action) {
+    case Action::refused: return refuse();
+    case Action::bind:
+    case Action::stop: queue_.dispatch_=Dispatch::uncertain; break;
+    case Action::online: queue_.dispatch_=Dispatch::online; break;
+    case Action::released: queue_.dispatch_=Dispatch::idle; break;
+    default: break;
     }
-    if (r.nowUs-beganUs_>=budgetUs) return refuse();
-    lastUs_=r.nowUs;
-    ordinal_=r.ordinal;
-
-    const uint32_t bind=0x80000000u | uint32_t(b.instance>>12);
-    const uint32_t slot=0x800000u + b.channel*8;
-    if (r.instance!=((initial || phase_==Phase::unbinding) ? 0u : bind)) return refuse();
-    if (r.schedule&0x100000u) {
-        if ((phase_!=Phase::inserting && phase_!=Phase::removing) ||
-            (r.preemption&0x100000u) || ++waits_>maxWaits) return refuse();
-        return {Action::wait};
-    }
-    if (r.preemption&0x100000u) {
-        if (phase_!=Phase::preempting || ++waits_>maxWaits) return refuse();
-        return {Action::wait};
-    }
-    // GP106 uses the GM107 channel operations: bind the instance only.
-    // The runlist selector is in the commit, not the channel control.
-    switch (phase_) {
-    case Phase::prepared:
-        if (!r.enginesIdle || queue_.verified() || !queue_.backing()) return refuse();
-        queue_.dispatch_=Dispatch::uncertain;
-        phase_=Phase::binding;
-        return {Action::bind,slot,0,bind};
-    case Phase::binding:
-        if (!r.enginesIdle || !queue_.backing()) return refuse();
-        phase_=Phase::starting;
-        return {Action::start,slot+4,0x400,0x400};
-    case Phase::starting:
-        if (!r.enginesIdle || !queue_.backing()) return refuse();
-        phase_=Phase::inserting;
-        return {Action::insert,0x2270,0,commit_.vramPage,commit_.idCount};
-    case Phase::inserting:
-        if (!queue_.backing()) return refuse();
-        queue_.dispatch_=Dispatch::online;
-        phase_=Phase::live;
-        return {Action::online};
-    case Phase::live:
-        queue_.dispatch_=Dispatch::uncertain;
-        phase_=Phase::stopping;
-        return {Action::stop,slot+4,0x800,0x800};
-    case Phase::stopping:
-        phase_=Phase::preempting;
-        return {Action::preempt,0x2634,0,0x01000000u|b.group};
-    case Phase::preempting:
-        // No entries remain in this exclusive runlist. Reuse the pinned
-        // page without rewriting it, and commit a count of zero.
-        phase_=Phase::removing;
-        return {Action::remove,0x2270,0,commit_.vramPage,commit_.idCount & ~0xfffffu};
-    case Phase::removing:
-        if (!r.enginesIdle) return refuse();
-        phase_=Phase::unbinding;
-        return {Action::unbind,slot};
-    case Phase::unbinding:
-        if (!r.enginesIdle) return refuse();
-        queue_.dispatch_=Dispatch::idle;
-        phase_=Phase::done;
-        return {Action::released};
-    default: return refuse();
-    }
+    return c;
 }
 }

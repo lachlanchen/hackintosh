@@ -7,6 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include "gp106_probe_fixture.hpp"
+#ifdef ORCHARD_ROUTE_PROBE
+#include "../gpu/gp106/CopyTrial.hpp"
+#endif
 
 using UInt64=uint64_t;
 using UInt32=uint32_t;
@@ -22,7 +25,7 @@ struct Mapping {
     IOMapper *mapper=nullptr;
     int allocations=0, commands=0, releases=0, detaches=0, reads=0;
     int walks=0, shiftSegment=-1, writes=0, failWrite=-1;
-    int badSegment=-1, failRead=-1, changeRead=-1;
+    int badSegment=-1, duplicateSegment=-1, failRead=-1, changeRead=-1;
     unsigned changeOffset=0;
     bool failPublish=false, failComplete=false, failDetach=false, failReference=false;
     bool failBuffer=false, failCommand=false, failAttach=false;
@@ -35,6 +38,10 @@ struct Bus : Mapping {
 };
 inline Bus bus;
 inline Mapping &mapping(size_t n) {
+#ifdef ORCHARD_ROUTE_PROBE
+    using namespace orchard::pascal::copy;
+    if (n==sizeof(Data) || n==sizeof(Trial)) return bus;
+#endif
     assert(n==4096 || n==4096*13);
     return n==4096 ? bus.fifo : static_cast<Mapping &>(bus);
 }
@@ -109,6 +116,7 @@ public:
         if (!*offset) ++mapping->walks;
         if (mapping->badSegment==int(*offset/4096)) return kIOReturnNotAligned;
         segments[0]={mapping->first+2*(*offset),4096};
+        if (mapping->duplicateSegment==int(*offset/4096)) segments[0].fIOVMAddr=mapping->first;
         if (mapping->walks>1 && mapping->shiftSegment==int(*offset/4096)) segments[0].fIOVMAddr+=4096;
         *offset+=4096;
         return kIOReturnSuccess;
@@ -137,7 +145,7 @@ public:
         ++mapping->releases;
         return mapping->failComplete ? kIOReturnNoResources : kIOReturnSuccess;
     }
-    IOReturn clearMemoryDescriptor() {
+    IOReturn clearMemoryDescriptor(bool=true) {
         assert(!active && buffer);
         buffer=nullptr;
         ++mapping->detaches;

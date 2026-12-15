@@ -5,22 +5,7 @@
 using namespace orchard::pascal;
 using namespace orchard::pascal::frame;
 namespace {
-struct Fixture : EngineFixture {
-    Fixture() {
-        auto &bar=pci.bar;
-        bar.topology=false;
-        bar.routing=true;
-        for (auto &p:bar.pages) std::memset(p.words,0,sizeof(p.words));
-        auto id=bar.pages[0].words;
-        id[0]=0x136000a1;
-        id[0x200/4]=0x1100;
-        auto top=bar.pages[1].words+0x700/4;
-        top[0]=0x80000032; top[1]=0x80104001; top[2]=3;
-        top[3]=0x84600032; top[4]=0x88104001; top[5]=0x4f;
-        auto fifo=bar.pages[2].words;
-        fifo[1]=0x500004; fifo[2]=4096;
-        fifo[0x390/4+1]=1; fifo[0x390/4+3]=8;
-    }
+struct Fixture : RouteFixture {
     void check(bool expected=false) {
         RouteEvidence value{};
         value.first.generation=20;
