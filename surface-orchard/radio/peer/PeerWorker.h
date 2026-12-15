@@ -26,6 +26,35 @@ static inline int orchard_worker_arm(orchard_probe *p,mlan_adapter *a,t_ptr toke
     return 1;
 }
 
+/* A queued request can be older than the first GET. Bound the entire
+ * observation and recheck ownership after draining the final command. */
+static inline int orchard_worker_confirm(const orchard_probe *p,mlan_adapter *a,t_u64 sampled)
+{
+    t_u64 end=0;
+    return p && a && p->retired && p->reads.issued==3 && p->reads.completed==3 &&
+        p->reads.token==p->token && p->reads.association==p->link &&
+        p->reads.epoch[0]==p->generation[0] && p->reads.epoch[1]==p->generation[1] &&
+        p->requested_ns<=p->reads.start_ns && p->reads.start_ns<=sampled &&
+        __atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE)==p &&
+        orchard_identity_current(&p->reads,a) && orchard_commands_drained(a,MTRUE) &&
+        orchard_clock_now(a,&end) && end>=sampled && end-p->requested_ns<100000000 &&
+        !__atomic_load_n(&p->box.active,__ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE);
+}
+
+/* The host may only read immutable fields after publication. It cannot
+ * dereference the adapter here: the observation is not a radio lease. */
+static inline unsigned orchard_worker_history(const orchard_probe *p,const void *adapter,t_ptr token)
+{
+    if (!p) return ORCHARD_UNOBSERVED;
+    const t_u32 status=__atomic_load_n(&p->observation,__ATOMIC_ACQUIRE);
+    if (status==ORCHARD_UNOBSERVED) return status;
+    if (status!=ORCHARD_MATCHED || !adapter || !token || token!=p->token ||
+        p->reads.owner!=adapter || p->box.owner!=&p->reads ||
+        __atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE)) return ORCHARD_REJECTED;
+    return ORCHARD_MATCHED;
+}
+
 /* Still holding the main processing token but no spin lock. Only a new
  * pending command warrants another dispatch. WAIT must not spin the loop. */
 static inline int orchard_worker_step(mlan_adapter *a)
@@ -44,7 +73,7 @@ static inline int orchard_worker_step(mlan_adapter *a)
     if (state==ORCHARD_PAIR_WAIT) return 0;
     /* Historical observation only. Never unlock data, select a channel,
      * change an address or advertise an AWDL interface from this result. */
-    int ok=state==ORCHARD_PAIR_READY && !__atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE);
+    int ok=state==ORCHARD_PAIR_READY && orchard_worker_confirm(p,a,now);
     __atomic_store_n(&p->observation,ok ? ORCHARD_MATCHED : ORCHARD_REJECTED,__ATOMIC_RELEASE);
     return 0;
 }

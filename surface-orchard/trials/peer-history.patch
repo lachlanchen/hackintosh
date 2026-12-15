@@ -1,0 +1,23 @@
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -48,2 +48,7 @@
+ }
++
++unsigned orchard_host_probe_history(const orchard_probe *p,const void *adapter,t_ptr token)
++{
++	return orchard_worker_history(p,adapter,token);
++}
+ #include "mlan_wmm.h"
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -1682,2 +1682,10 @@
+         host->controller->setProperty("OrchardSessionTotals",snapshot,sizeof(snapshot));
++        const auto generation=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
++        unsigned history=orchard_host_probe_history(&host->peerProbe,host->adapter,generation);
++        if (history==ORCHARD_MATCHED && (isShuttingDown(host) ||
++            !__atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) ||
++            !__atomic_load_n(&host->published,__ATOMIC_ACQUIRE) ||
++            generation!=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE)))
++            history=ORCHARD_REJECTED;
++        host->controller->setProperty("OrchardPeerAddressHistory",history,32);
+         t_u32 failures[StationAssociation::count+2];

@@ -36,6 +36,7 @@ typedef struct {
 
 int orchard_host_probe_bind(orchard_probe *probe);
 int orchard_host_probe_arm(orchard_probe *probe,void *adapter,t_ptr token);
+unsigned orchard_host_probe_history(const orchard_probe *probe,const void *adapter,t_ptr token);
 
 enum { ORCHARD_UNOBSERVED, ORCHARD_MATCHED, ORCHARD_REJECTED };
 

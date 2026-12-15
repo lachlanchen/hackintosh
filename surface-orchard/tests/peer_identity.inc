@@ -124,6 +124,29 @@ static void mailbox_returns(void)
 }
 
 #ifdef ORCHARD_HOST_MAILBOX
+#include "PeerWorker.h"
+static void history_result(orchard_probe *p,int matched)
+{
+    assert(orchard_host_probe_history(NULL,&adapter,33)==ORCHARD_UNOBSERVED);
+    assert(orchard_host_probe_history(p,NULL,33)==ORCHARD_REJECTED);
+    assert(orchard_host_probe_history(p,&station,33)==ORCHARD_REJECTED);
+    assert(orchard_host_probe_history(p,&adapter,0)==ORCHARD_REJECTED);
+    assert(orchard_host_probe_history(p,&adapter,34)==ORCHARD_REJECTED);
+    assert(orchard_host_probe_history(p,&adapter,33)==(matched ? ORCHARD_MATCHED : ORCHARD_REJECTED));
+    if (!matched) return;
+    assert(!adapter.mlan_processing && !orchard_worker_confirm(p,&adapter,now));
+    adapter.mlan_processing=MTRUE;
+    assert(orchard_worker_confirm(p,&adapter,now));
+    assert(!orchard_worker_confirm(p,&adapter,now+1));
+    now=p->requested_ns+99999999;
+    assert(orchard_worker_confirm(p,&adapter,now));
+    ++now;
+    assert(!orchard_worker_confirm(p,&adapter,now-1));
+    adapter.mlan_processing=MFALSE;
+    orchard_host_probe_abort(p);
+    assert(orchard_host_probe_history(p,&adapter,33)==ORCHARD_REJECTED);
+}
+
 /* One kick, then interrupts only. The fixture supplies replies, never a
  * second submit, so the worker must notice completion and buffer release. */
 static void worker_returns(void)
@@ -173,6 +196,7 @@ static void worker_returns(void)
             for (unsigned i=0;i<3;++i) {
                 unsigned issue=stage==i ? fault : 0;
                 assert(!adapter.mlan_processing && !probe->observation);
+                assert(orchard_host_probe_history(probe,&adapter,33)==ORCHARD_UNOBSERVED);
                 assert(readback->issued==i+1 && readback->completed==i);
                 if (issue==NumIdentityFaults) orchard_host_probe_abort(probe);
                 identity_response(i&1,issue==NumIdentityFaults ? Matching : (enum identity_fault)issue);
@@ -188,6 +212,7 @@ static void worker_returns(void)
             assert(probe->retired && !probe->box.active && writes==8 && !timer && !mapped);
             assert(!node.pioctl_buf && !node.respbuf && orchard_clock_idle(&adapter));
             assert(probe->observation==(fault ? ORCHARD_REJECTED : ORCHARD_MATCHED));
+            history_result(probe,!fault);
             assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && writes==8);
             if (fault) ++rejected; else ++matches;
             adapter.data_sent=MFALSE;
@@ -198,6 +223,7 @@ static void worker_returns(void)
     readback=NULL;
     assert(matches==3 && rejected==42 && commands==93);
     puts("MLAN main worker: 5 pre-submit refusals, 93 reads, 3 matching triples, 42 faulted drains.");
+    puts("History: 45 drained observations, wrong host/link rejected, 3 expiry and withdrawal checks.");
 }
 #endif
 

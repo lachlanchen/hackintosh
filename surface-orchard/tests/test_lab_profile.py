@@ -407,6 +407,10 @@ class LabTests(unittest.TestCase):
                 report.return_value=data|bad
                 self.assertEqual(main(["check-preview-boot"]),77)
             report.return_value=data
+            for name in (preview.START, preview.NORMAL_START):
+                reg.side_effect=lambda kind, key, depth: [{}] if key==name else []
+                self.assertEqual(main(["check-preview-boot"]),77)
+            reg.side_effect=None
             reg.return_value=[{}]
             self.assertEqual(main(["check-preview-boot"]),77)
             launch.assert_not_called()

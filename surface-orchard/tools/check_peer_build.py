@@ -53,7 +53,7 @@ SESSION_DELTA = {
 RECOVERY_HOST = "44203b6befb1234b2750997b27c696ea31065eef06edbc42856423d52ca46be8"
 RECOVERY_CPP = "913caacc96915c95afab1f9174cf067f636fbe056e8c30bf86f0bae122617ea6"
 IMAGE_SYMBOL = "__ZN25MarvellW8897FirmwareImage9kEmbeddedE"
-PROBES = {"_orchard_host_probe_arm", "_orchard_host_probe_bind"}
+PROBES = {"_orchard_host_probe_arm", "_orchard_host_probe_bind", "_orchard_host_probe_history"}
 RECOVERY_JOIN = "4a77aa837fdd2ac84bb00c436f994c7eff8932cdd0708cd801e06ed8c3383c31"
 TREES = {7:"13115cc512cf0089599a0d32a97f58e04910e5f5c3f7226c305412f336d5df7b",
          11:"d840406a17727afb6ce56dc464c9690026cf4fd5fb2fa5f2596b1ec91753e218",
@@ -250,7 +250,7 @@ def stage(source, reference, tmp):
     if revision == 12:
         copy_checked(source/"orchard/NativeHost.inc", tmp/WIFI/"NativeHost.inc",
                      "905b26cf116cb6b48a3535c606b705710a7bd63a6c7cd16fa62f3c85f3fd37fc")
-        for patch in ("peer-mailbox.patch", "peer-worker.patch"):
+        for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch"):
             subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                            cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
     return revision
@@ -315,7 +315,7 @@ def link_host(source, tmp, core, cpp, direct, checked):
     for warning, count in (warnings - checked).items():
         print(f"New at link ({count}): {warning}")
     require(not warnings - checked, "New diagnostics building the peer object")
-    print(f"Linked {len(sources)} C++ and {len(units)} C units. Both probe callbacks resolved. "
+    print(f"Linked {len(sources)} C++ and {len(units)} C units. All three probe callbacks resolved. "
           "Matched all 930 station imports; firmware deliberately absent.", flush=True)
 
 

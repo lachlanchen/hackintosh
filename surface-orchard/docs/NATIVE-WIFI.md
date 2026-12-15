@@ -1943,11 +1943,39 @@ revision was rejected before patching.
 In a temporary directory, compile eight C++ and 27 C translation units
 with the station kernel flags. Omit the firmware and module entry point.
 Link only a relocatable object (`ld -r`). Check that the host references
-both observation callbacks, MLAN resolves them and the result has the
+all three observation callbacks, MLAN resolves them and the result has the
 exact 930 imports of the pinned station binary plus just the deliberately
 absent firmware image. No driver bundle is built, signed or loaded.
 This checks the C/C++ boundary and symbol dependencies. It cannot test
 card concurrency, interrupt timing or macOS peer-interface registration.
+
+#### Address observation handoff
+
+The [worker](../radio/peer/PeerWorker.h) now rechecks both port
+generations, the association, all three completions, the original owner,
+command drain and cancellation after the final response. The final clock
+sample must be at least as new as the worker's observation and strictly
+less than 100 ms from the **original arm**, not from the first GET.
+Release/acquire publication makes the terminal result visible to the host.
+The reader compares the pinned identity and generation token without
+dereferencing the adapter or exposing an address. A cancellation or a
+changed token vetoes a previously successful result.
+
+The [temporary status patch](../trials/peer-history.patch) records
+`OrchardPeerAddressHistory` only on status refresh: 0 not observed,
+1 matched, 2 rejected. It also checks host association, publication and
+shutdown. This is a historical observation, not a lease, a new interface,
+an assurance that both addresses receive traffic or an AirDrop result.
+It is **not present** in the installed binding-12 station.
+
+On 2026-12-15 the sanitized worker test ran 93 synthetic address reads,
+three matched triples and 42 failed attempts. It checked all 45 histories,
+early queries, changed adapters, stale sessions and all three withdrawal
+and final-time boundaries. The eight C++ and 27 C units linked with the
+same 930 station imports and the single unlinked firmware image. Nothing
+was loaded. The next physical evidence required is independent address
+readback on a separately qualified dual-port build, not a phone transfer
+against the current single station.
 
 ### Peer transmit ownership
 

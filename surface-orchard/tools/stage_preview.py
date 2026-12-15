@@ -13,7 +13,7 @@ from stage_daily import add_profile, fingerprint
 from stage_devices import APP, KEY, WIFI_BIN, WLAN, validate
 from stage_front_id import CIO2, Trial
 from stage_lab import PATTERN_BINARY, RECOVERY, prepare, review
-from stage_native import START, run as check_native
+from stage_native import NORMAL_START, START, run as check_native
 from stage_station import RADIO_12
 from trial_devices import (GUARD, IR_PATTERN, IR_STILL, PINS, RECOVERY_ATTACH, TOOL, IMAGE,
                            camera_wiring, request, station_snapshot)
@@ -64,7 +64,8 @@ def check_boot():
         return 77
     if (os.getuid()==0 or current.get("marvell_bluetooth_usb") is not False or
             current.get("front_camera_trial",{}).get("front_field")!="full" or
-            registry("-k", START, 1) or registry("-c", "OrchardFrontVideoClient", 1) or
+            registry("-k", START, 1) or registry("-k", NORMAL_START, 1) or
+            registry("-c", "OrchardFrontVideoClient", 1) or
             not camera_wiring() or not route_present()):
         print("Need an idle camera, independent network and no automatic radio.")
         return 77
