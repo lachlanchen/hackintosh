@@ -1,13 +1,21 @@
 """Read-only Surface Book 2 mapper audit. No PCI reads, power requests or CUDA calls."""
+import json
+import os
+import re
+import stat
 import struct
 import subprocess
+from uuid import UUID
 
-from orchard_postboot import ROOT, aperture_devices, aperture_state, recorded_gtx, registry, run
+from orchard_postboot import (LAB_PASSIVE, LAB_PREVIEW, ROOT, aperture_devices, aperture_state,
+                              gtx_generation, recorded_gtx, registry, run)
 from cuda_pascal import surface_endpoint, surface_ports
 
 
 READER = ROOT / "build/gpu-read-dmar"
 SUCCESS = "training-memory-prepared-and-released"
+MANUAL = "OrchardGP106Qualification"
+MANUAL_UUID = "AFCCCD76-E317-3F53-8ABD-77CF3524AB0C"
 FAILURES = {
     "checking", "waiting-for-local-request", "state-changed-during-map",
     "identity-not-confirmed", "device-not-quiescent", "provider-busy", "state-changed-on-open",
@@ -104,6 +112,83 @@ def memory_windows(payload):
     return ", ".join(str(v) for v in values) + " MiB (" + note + "; not VRAM)"
 
 
+def login_snapshot():
+    """Use an owner-only local observation only to report or veto, never to enable."""
+    try:
+        path = ROOT/"private/last-trial-login.json"
+        if path.resolve(strict=True) != path:
+            return None
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            info = os.fstat(f.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or
+                    info.st_size > 65536):
+                return None
+            row = json.loads(f.read(65537))
+        if not isinstance(row, dict) or row.get("macos_build") != "24G720":
+            return None
+        tag = row.get("gtx_generation")
+        if tag is not None and (not isinstance(tag, str) or not re.fullmatch("[0-9a-f]{64}",tag)):
+            return None
+        if (row.get("observation_status") == "complete" and
+                row.get("gtx_pci") == "0000:02:00.0" and
+                (tag or row.get("lab_trial") in (LAB_PASSIVE, LAB_PREVIEW)) and
+                UUID(str(row.get("boot_session"))) ==
+                UUID(run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip())):
+            return row
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def waiting(ports, loaded):
+    """No inference from the USB name, the mapper count or the root-port link."""
+    names = [line for line in loaded.splitlines() if "art.lazying.driver.OrchardGP106" in line]
+    if (len(names)!=1 or not re.search(r"\bart\.lazying\.driver\." + MANUAL +
+            r"\s+\(0\.1\.0\)\s+" + MANUAL_UUID + r"\b",names[0],re.I) or
+            "brainworks.driver.MarvellW8897" in loaded or "art.lazying.driver.OrchardFront" in loaded):
+        return None
+    bdf,_ = surface_endpoint(ports)
+    gpu = recorded_gtx(ports,bdf)
+    if not gpu or aperture_state(ports,bdf)["state"]!="waiting-for-local-request":
+        return None
+    services = [n for n in gpu.get("IORegistryEntryChildren",[])
+                if str(n.get("IOObjectClass","")).startswith("OrchardGP106")]
+    if len(services)!=1:
+        return None
+    node = services[0]
+    if (node.get("IOObjectClass")!=MANUAL or node.get("CFBundleIdentifier")!="art.lazying.driver."+MANUAL or
+            node.get("OrchardTrainingMemoryState")!="awaiting-identity" or
+            any(k in node for k in ("OrchardPCICommand","OrchardPCIDState","OrchardBoot0",
+                "OrchardTrainingMemoryStatus","OrchardDecodeEnableIssued","OrchardDecodeRestored"))):
+        return None
+    return gtx_generation(ports,bdf)
+
+
+def check_compute_boot():
+    """Initial read-only state only. Does not grant or submit either GPU action."""
+    from check_restart import route_present
+    login = login_snapshot()
+    if (not login or not login.get("gtx_generation") or
+            login.get("gpu_aperture")!={"state":"waiting-for-local-request","silicon_verified":False} or
+            login.get("intel_accelerator_attached") is not True or login.get("ac_power") is not True):
+        print("No same-boot manual GTX login baseline. No GPU request.")
+        return 77
+    loaded = run("/usr/bin/kmutil","showloaded","--list-only").decode()
+    first = waiting(surface_ports(registry("-n","RP05")),loaded)
+    if (not first or first!=login["gtx_generation"] or
+            run("/usr/bin/sw_vers","-buildVersion").strip()!=b"24G720" or
+            any(a.startswith(b"dart=") for a in run("/usr/sbin/sysctl","-n","kern.bootargs").split()) or
+            not registry("-c","IOMapper",1) or not route_present() or
+            not registry("-c","IntelAccelerator",1) or b"AC Power" not in run("/usr/bin/pmset","-g","ps") or
+            not recorded_dmar(run(str(READER),"--dmar-stdout")) or
+            waiting(surface_ports(registry("-n","RP05")),loaded)!=first):
+        print("Missing or changed GPU, boot policy, mapper, display, AC or fallback. No request.")
+        return 77
+    print("Manual GP106 driver waiting, same PCI identities as login. No hardware request.")
+    print("Mapper service present. Device mapping, physical display and recovery still require verification.")
+    return 0
+
+
 def observe():
     ports = surface_ports(registry("-n", "RP05"))
     bdf, note = surface_endpoint(ports)
@@ -124,6 +209,23 @@ def observe():
     print("IOMapper services:", len(mappers), "(not proof of GPU isolation)")
     print("Surface GTX:", bdf.decode() if bdf else note)
     gpu = recorded_gtx(ports, bdf)
+    login = login_snapshot()
+    epoch = gtx_generation(ports,bdf)
+    latest = surface_ports(registry("-n", "RP05"))
+    after, reason = surface_endpoint(latest)
+    final = aperture_state(latest,after)
+    changed = ((after,reason,gtx_generation(latest,after)) != (bdf,note,epoch) or
+               final != aperture or memory_state(latest,after,final) != memory)
+    if changed:
+        print("GP106 enumeration or trial changed during this check. Do not issue a GPU request.")
+    elif login and gpu is None:
+        print("GTX was present at login this boot, now unconfirmed. Do not reset or request power.")
+        if len(ports)==1:
+            print("RP05 cached link (not evidence of an endpoint):",
+                  link_status(ports[0].get("IOPCIExpressLinkStatus")))
+    elif login and login.get("gtx_generation") and login["gtx_generation"] != epoch:
+        print("GP106 or RP05 registry identity changed since login. Do not issue a GPU request.")
+        changed = True
     if gpu is not None:
         print("Microsoft GP106 A1, PCIe:", link_status(gpu.get("IOPCIExpressLinkStatus")))
         print("BAR0, BAR1 and BAR3:", memory_windows(gpu.get("assigned-addresses")))
@@ -134,7 +236,7 @@ def observe():
     if gpu is not None and (disabled or not mappers):
         print("GTX visible on PCI only. Device mapping is not established; CUDA is not ready.")
     print("No GPU commands issued. This does not test CUDA or video acceleration.")
-    if disabled or not dmar or not mappers or gpu is None or memory != SUCCESS:
+    if changed or not epoch or disabled or not dmar or not mappers or gpu is None or memory != SUCCESS:
         print("Memory trial unconfirmed. Expected on normal, camera and passive lab boots.")
         return 77
     return 0

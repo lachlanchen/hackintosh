@@ -145,10 +145,11 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         files.update(grub)
         # Always keep both profiles, so an unintended fallback is observable.
         install("EFI/OC", False, probe)
-        install("SB2/mapper", True, trial)
-        base = "SB2/mapper" if emulate else "EFI/OC"
-        files["boot/grub/grub.cfg"] = b"configfile /vm-only.cfg\n"
-        files["vm-only.cfg"] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
+        install("SB2/compute", True, trial)
+        base = "SB2/compute" if emulate else "EFI/OC"
+        shortcut = "compute.cfg" if emulate else "control.cfg"
+        files["boot/grub/grub.cfg"] = f"configfile /{shortcut}\n".encode("ascii")
+        files[shortcut] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
     if saved:
         if saved not in ("nvram.plist", "nvram.fallback"):
             raise ValueError("Unexpected synthetic NVRAM file")
@@ -164,7 +165,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         disk.makedirs("EFI/OC/Drivers")
         if grub is not None:
             disk.makedirs("boot/grub")
-            disk.makedirs("SB2/mapper/Drivers")
+            disk.makedirs("SB2/compute/Drivers")
         # The driver creates this directory if missing. Pre-create it so any
         # subsequent disk change, including a new variable file, fails the test.
         if emulate:

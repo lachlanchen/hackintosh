@@ -1,6 +1,7 @@
 """Observe trials without hardware commands; optionally open the idle viewer once after reboot."""
 import argparse
 import datetime
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -194,6 +195,17 @@ def recorded_gtx(ports, bdf):
     return candidates[0]
 
 
+def gtx_generation(ports, bdf):
+    """Per-boot IOKit lifetime, not a serial number or an authorization."""
+    gpu = recorded_gtx(ports, bdf)
+    if gpu is None:
+        return None
+    ids = [n.get("IORegistryEntryID") for n in (ports[0], gpu)]
+    if ids[0] == ids[1] or not all(type(n) is int and 0 < n < 1 << 64 for n in ids):
+        return None
+    return sha256(b"".join(n.to_bytes(8,"little") for n in ids)).hexdigest()
+
+
 def lab_state(nodes, loaded, ports, bdf, camera, uuid):
     """Identify the lab independently of volume names. No PCI or radio commands."""
     if not any(LAB_MARKER in n or PREVIEW_MARKER in n for n in nodes):
@@ -248,6 +260,7 @@ def report(only_trial=False):
         "macos_build": run("/usr/bin/sw_vers", "-buildVersion").decode().strip(),
         "intel_accelerator_attached": bool(registry("-c", "IntelAccelerator", 1)),
         "gtx_pci": bdf.decode() if bdf else note, "gpu_identity": gpu_state(identity),
+        "gtx_generation": gtx_generation(surface_ports(roots),bdf),
         "gpu_aperture":aperture_state(surface_ports(roots),bdf),
         "lab_trial":lab_state(nodes, loaded, surface_ports(roots), bdf, camera, uuid),
         "front_camera_trial":camera,

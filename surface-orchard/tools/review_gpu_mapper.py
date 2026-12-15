@@ -1,6 +1,7 @@
 """Offline-only GP106 mapper profile review. No bootable output or NVRAM access."""
 import argparse
 import copy
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -259,7 +260,8 @@ def validate_review(original, candidate, validator=VALIDATOR):
     return raw
 
 
-def review(archive, build, manual=False):
+@contextmanager
+def reviewed_copy(archive, build, manual=False):
     if os.getuid() == 0 or build.resolve().parent != ROOT/"build" or build.is_symlink():
         raise ValueError("Use a local, unprivileged mapper build")
     if digest(VALIDATOR) != "bb2be1660a286e23262c7b0bd3b517b305cdf7133715db60f47516d2c62bca43":
@@ -286,9 +288,14 @@ def review(archive, build, manual=False):
             with path.open("xb") as handle:
                 plistlib.dump(candidate(profile), handle, sort_keys=False)
         result = validate_review(original,path)
-    print("Matched August OpenCore-Mod, runtime, probe, manually gated mapper build and helper.")
-    print("Stock validator: same findings as original; fully validated:", result["fully_validated"])
-    print("Separate stock-schema copies passed without the three inherited fields. Originals unchanged.")
+        yield path, result
+
+
+def review(archive, build, manual=False):
+    with reviewed_copy(archive, build, manual) as (_, result):
+        print("Matched August OpenCore-Mod, runtime, probe, manually gated mapper build and helper.")
+        print("Stock validator: same findings as original; fully validated:", result["fully_validated"])
+        print("Separate stock-schema copies passed without the three inherited fields. Originals unchanged.")
     print("Offline review only. No bootable output, variable writes or proof of isolation.")
 
 

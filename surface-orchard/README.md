@@ -62,6 +62,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 | Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Not yet boot-verified. |
 | Native Wi-Fi development | `configfile /lab.cfg` | [Binding-12 lab](docs/NATIVE-WIFI.md#binding-12-recovery-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |
 | One attended IR still | `configfile /preview.cfg` | [Preview trial](docs/CAMERA.md#one-passive-ir-still) only after USB verification. Run `./orchard check-preview-boot` first. Manual radio, no IR illumination, hardware result pending. |
+| Qualify the GTX manually | `configfile /compute.cfg` | [On site only](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification). No automatic GPU probe, camera or radio trial. Run `./orchard check-compute-boot` first. Not CUDA. |
 | Qualify both cameras for normal startup | `configfile /video.cfg` | [Both RGB cameras](docs/CAMERA.md#dual-video-trial) with the previous normal Marvell and Bluetooth startup. |
 | Orchard network list | `configfile /daily.cfg` | [Manual scan-list radio](docs/DAILY-USE.md#dual-video-with-network-names), not native Wi-Fi. |
 
@@ -101,7 +102,7 @@ startup. Recheck a fresh join with `./orchard wifi-link --https --sustain`.
 Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 No entry enables AirDrop or CUDA. The [manual GPU profile](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification)
-is an offline rehearsal only. Neither `gpu.cfg` nor `aperture.cfg` is that profile.
+has passed USB readback, not a physical boot. Neither `gpu.cfg` nor `aperture.cfg` is that profile.
 The [infrared pattern test](docs/CAMERA.md#ir-vertical-pattern) passed
 on that USB, not a scene preview. [Peer timing tests](docs/NATIVE-WIFI.md#peer-availability-windows)
 are offline only.

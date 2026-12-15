@@ -247,6 +247,25 @@ It does not map or print addresses. A malformed length, missing BAR,
 duplicate memory window or ambiguous device is not a match. Exit 77 on
 the passive lab boot is expected even if PCI enumeration matches.
 
+### Lost endpoint during a passive boot
+
+**2026-12-15.** The private login record from the binding-12 lab saw the
+expected Microsoft endpoint. Later on the **same boot**, the owner
+reported that the base remained attached. The RP05 bridge still reported
+a cached 8 GT/s x4 link and the Intel accelerator was present, but the
+downstream bridge had no PCI child. No system sleeps or wakes were
+reported. The endpoint was already absent before this session's Marvell
+firmware start. The cause and exact removal time are unknown. No rescan,
+power method or GPU operation was attempted.
+
+`./orchard gpu` now compares two live observations and checks the
+owner-only login report for the same macOS boot. A complete earlier lab
+record can flag a disappearance. New login reports also include a digest
+of the two transient IOKit IDs, so a change at the same address can be
+detected. These samples do not prove continuous presence between reads.
+The log cannot qualify a device. A changed driver result or registry
+generation blocks even a nominally successful mapper report.
+
 ### Next driver test: identify GP106 through BAR0
 
 [OrchardGP106Identity](../gpu/gp106/OrchardGP106.cpp) is a native x86_64
@@ -1363,12 +1382,12 @@ discarded even on failure. See [boot provenance](SETUP-CHECKPOINT.md#boot-valida
 
 ### Two-step GPU qualification
 
-**Offline only.** There is no Kingston shortcut for this build. Do not
-select `gpu.cfg`, `aperture.cfg` or a combined camera/radio profile to run
+**Optional compute.cfg trial, physical test pending.** Do not select
+`gpu.cfg`, `aperture.cfg` or a combined camera/radio profile to run
 it. This is a compute prerequisite, not a display driver or a CUDA runtime.
 
 The [manual driver](../gpu/gp106/OrchardGP106Qualification.cpp) replaces
-the automatic identity probe and its memory child in a temporary copy.
+the automatic identity probe and its memory child in this separate profile.
 The sole new service attaches to the recorded GP106 with two explicit
 trial markers and rejects the legacy markers. It checks the recorded
 kernel and sets waiting states at attachment. It does not open PCI, read
@@ -1412,6 +1431,42 @@ picker and had no additional stock validator findings. The original
 findings remain. The helper declined the running non-mapper boot before
 any request. No physical mapper boot, NVIDIA DMA, GPU execution or
 training is demonstrated by these results.
+
+#### Optional compute entry (2026-12-15)
+
+On the original 24G720 checkout only, a new qualification build matched
+the reviewed 323 imports. The [explicit stager](../tools/stage_compute.py)
+reconstructs the 383-file payload and requires the exact original three
+stock validator findings and the separately validated stock projections.
+The Kingston readback matched inventory SHA-256
+`0ed0ad04f2226eae0f0c674aa930cc195b94acd7db64fa6c7de5be50a0da0956`.
+The recovery helpers, earlier SB2 profiles and shortcuts were preserved.
+The USB default and internal EFI were not modified. No variable reset.
+The in-memory boot policy passed all seven virtual GRUB cases again with
+the exact `compute.cfg` shortcut and `SB2/compute` path. The VM has no GPU
+or macOS guest. This is **not** evidence of a successful physical boot.
+
+```sh
+python3 tools/stage_compute.py prepare "$MOD_ARCHIVE" "$BUILD"
+# Only to add the entry once, never to replace it:
+python3 tools/stage_compute.py publish
+# For an already prepared stick:
+python3 tools/stage_compute.py check
+```
+
+Only use this entry **on site**, with the base attached, saved work,
+charger, independent USB network and a tested recovery path. Graphics
+and USB availability during a physical mapper boot are unknown. There
+is no camera or wireless trial here. On this Kingston use GRUB's command
+line and `configfile /compute.cfg`, then macOS. Do not set a default.
+If unavailable, start the ordinary internal boot without the Kingston.
+At login run `./orchard check-compute-boot` as the desktop user **before**
+either manual step. This checks the waiting state, driver UUID, matching
+device identities at login and now, Intel display driver, independent
+route, AC and mapper prerequisites. It cannot verify the physical panel
+or the per-device mapping. On a refusal stop. No automatic probe,
+recovery retry or training launch. This command intentionally stops
+matching after a probe. Use `./orchard gpu` for subsequent observations.
 
 ### Device and address checks (2026-12-13)
 

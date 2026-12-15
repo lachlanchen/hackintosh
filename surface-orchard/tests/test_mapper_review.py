@@ -11,6 +11,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import review_gpu_mapper as review
 import check_mapper_vm as vm
+import stage_compute as compute
+import stage_daily as daily
 
 
 class MapperReviewTests(unittest.TestCase):
@@ -73,6 +75,53 @@ class MapperReviewTests(unittest.TestCase):
             bad["Kernel"]["Add"].insert(0, dict(BundlePath=other.lower()+".kext", Enabled=True))
             with self.subTest(other=other), self.assertRaises(ValueError):
                 review.manual_candidate(bad)
+
+    def test_compute_stays_manual(self):
+        self.config["Misc"]["Boot"]["ShowPicker"] = True
+        self.config["Kernel"]["Add"][0].update(
+            ExecutablePath="Contents/MacOS/"+review.NEW, PlistPath="Contents/Info.plist")
+        ready = review.manual_candidate(self.config)
+        compute.policy(ready)
+        for path,value in (
+            (("NVRAM","WriteFlash"), True), (("NVRAM","LegacyOverwrite"),True),
+            (("NVRAM","Delete"),{review.APPLE:["boot-args"]}),
+            (("NVRAM","LegacySchema"),{review.APPLE:["boot-args"]}),
+            (("NVRAM","Add",review.APPLE,"boot-args"),"dart=0"),
+            (("UEFI","Quirks","ForceOcWriteFlash"),True),
+            (("Misc","Boot","Timeout"),0), (("Misc","Security","AllowSetDefault"),True),
+            (("UEFI","Drivers",0,"Enabled"),False), (("UEFI","Drivers",2,"Enabled"),True),
+            (("Kernel","Add",0,"Enabled"), False),
+            (("Kernel","Quirks","DisableIoMapper"),True),
+            (("DeviceProperties","Add",review.GPU), {review.OPT_IN:b"\1"}),
+            (("Kernel","Add"),[dict(BundlePath="OrchardCamera.kext")]+ready["Kernel"]["Add"])):
+            changed=copy.deepcopy(ready)
+            row=changed
+            for step in path[:-1]:
+                row=row[step]
+            row[path[-1]]=value
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                compute.policy(changed)
+
+    def test_compute_rejects_changed_media_or_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(ValueError):
+                compute.validate(root,{"config.plist":"changed"})
+            mounted = (root,root/"other")
+            with patch.object(compute,"inventory",return_value={}), patch.object(compute,"validate"), \
+                    patch.object(compute,"check_preview"), patch.object(compute,"add_profile") as add, \
+                    patch.object(compute,"volumes",side_effect=[mounted,mounted[::-1]]):
+                with self.assertRaises(ValueError):
+                    compute.media("publish")
+                add.assert_not_called()
+            shortcut = root/"compute.cfg"
+            shortcut.write_bytes(b"existing")
+            with patch.object(daily,"verify_inputs",return_value=({}, {}, {}, {})), \
+                    patch.object(daily,"publish_verified") as write:
+                with self.assertRaises(FileExistsError):
+                    daily.add_profile(*mounted,compute.COMPUTE,{},compute.validate)
+                write.assert_not_called()
+            self.assertEqual(shortcut.read_bytes(),b"existing")
 
     def test_release_shapes_and_exact_manual_changes(self):
         original=copy.deepcopy(self.config)

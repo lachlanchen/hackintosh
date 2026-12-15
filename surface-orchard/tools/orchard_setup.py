@@ -82,6 +82,7 @@ def main(argv=None):
     build.add_argument("--toggle", action="store_true", help="verify the offline binding-13 power candidate")
     commands.add_parser("check-station-boot", help="verify the mounted Kingston station trial without starting it")
     commands.add_parser("check-native-boot", help="inspect native.cfg startup, radio, Bluetooth and IPv4 without joining")
+    commands.add_parser("check-compute-boot", help="check a fresh compute.cfg boot without a GPU request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
@@ -140,6 +141,9 @@ def main(argv=None):
     if args.action == "check-native-boot":
         from check_native_startup import check
         return check()
+    if args.action == "check-compute-boot":
+        from check_gpu import check_compute_boot
+        return check_compute_boot()
     if args.action == "check-preview-boot":
         from stage_preview import check_boot
         return check_boot()

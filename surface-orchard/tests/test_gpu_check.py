@@ -1,8 +1,10 @@
 import contextlib
 import io
+import json
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -32,17 +34,17 @@ class GpuAudit(unittest.TestCase):
                           OrchardPCICommand=0, OrchardPCIDState=0, OrchardBoot0=0x136000a1,
                           OrchardDecodeEnableIssued=True, OrchardDecodeRestored=True,
                           IORegistryEntryChildren=[self.memory])
-        self.dev = {"IOObjectClass": "IOPCIDevice", "pcidebug": "2:0:0",
+        self.dev = {"IOObjectClass": "IOPCIDevice", "pcidebug": "2:0:0", "IORegistryEntryID":102,
                     "orchard,gp106-aperture-trial": b"\1", "orchard,gp106-memory-trial": b"\1",
                     "IORegistryEntryChildren": [self.probe]}
         for k, v in (("vendor-id", 0x10de), ("device-id", 0x1c20), ("subsystem-vendor-id", 0x1414),
                      ("subsystem-id", 0x24), ("revision-id", 0xa1), ("class-code", 0x030200)):
             self.dev[k] = v.to_bytes(4, "little")
-        self.port = {"IOObjectClass": "IOPCIDevice", "IORegistryEntryName": "RP05",
+        self.port = {"IOObjectClass": "IOPCIDevice", "IORegistryEntryName": "RP05", "IORegistryEntryID":101,
                      "vendor-id": b"\x86\x80\0\0", "pcidebug": "0:28:4",
                      "IORegistryEntryChildren": [self.dev]}
 
-    def observe(self, *, args=b"", mapper=True, table=header(BODY), extra=()):
+    def observe(self, *, args=b"", mapper=True, table=header(BODY), extra=(), login=None, second=None):
         def reader(cmd, *params):
             if cmd == "/usr/sbin/sysctl" and params == ("-n", "kern.bootargs"):
                 return args
@@ -51,12 +53,94 @@ class GpuAudit(unittest.TestCase):
                 raise FileNotFoundError
             return table
         data = {("-n", "RP05"): [self.port, *extra], ("-c", "IOMapper", 1): [{}] if mapper else []}
-        with patch.object(gpu, "registry", side_effect=lambda *key: data[key]), \
+        def registry(*key):
+            snapshot = data[key]
+            if second is not None and key == ("-n", "RP05"):
+                data[key] = [second]
+            return snapshot
+        with patch.object(gpu, "registry", side_effect=registry), \
+                patch.object(gpu, "login_snapshot", return_value=login), \
                 patch.object(gpu, "run", side_effect=reader), contextlib.redirect_stdout(io.StringIO()) as out:
             result = gpu.observe()
         self.assertNotIn("secret", out.getvalue())
         self.output = out.getvalue()
         return result
+
+    def test_enumeration_continuity(self):
+        key = gpu.gtx_generation([self.port],b"0000:02:00.0")
+        self.assertRegex(key, "^[0-9a-f]{64}$")
+        self.assertEqual(self.observe(login={"gtx_generation":key}),0)
+        self.assertEqual(self.observe(login={"gtx_generation":"a"*64}),77)
+        self.assertIn("identity changed",self.output)
+        self.assertNotIn("a"*64,self.output)
+        for entry in (0,-1,True,101,2**64,None):
+            with patch.dict(self.dev,IORegistryEntryID=entry):
+                self.assertEqual(self.observe(),77)
+        for nodes in ([], [self.dev | {"IORegistryEntryID":200}], [self.dev | {"IORegistryEntryChildren":[]}] ):
+            self.assertEqual(self.observe(second=self.port | {"IORegistryEntryChildren":nodes}),77)
+            self.assertIn("changed during",self.output)
+        self.port.update(IORegistryEntryChildren=[],IOPCIExpressLinkStatus=0x7043)
+        self.assertEqual(self.observe(login={"gtx_generation":key}),77)
+        self.assertIn("present at login",self.output)
+        self.assertIn("cached link",self.output)
+        self.assertEqual(self.observe(),77)
+        self.assertNotIn("at login",self.output)
+
+    def test_login_record_is_private_and_for_this_boot(self):
+        session="00000000-0000-4000-8000-000000000001"
+        sample = dict(boot_session=session,observation_status="complete",macos_build="24G720",
+                      lab_trial=gpu.LAB_PASSIVE,gtx_pci="0000:02:00.0")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(gpu,"ROOT",Path(tmp).resolve()), \
+                patch.object(gpu,"run",return_value=session.encode()):
+            file = gpu.ROOT/"private/last-trial-login.json"
+            file.parent.mkdir()
+            self.assertIsNone(gpu.login_snapshot())
+            file.touch(mode=0o600)
+            for invalid in ([], {}, "bad", sample|dict(boot_session=session[:-1]+"2"),
+                            sample|dict(lab_trial=None), sample|dict(gtx_generation=1),
+                            sample|dict(observation_status="incomplete"),sample|dict(gtx_pci=None),
+                            sample|dict(macos_build="24G721")):
+                file.write_text(json.dumps(invalid))
+                self.assertIsNone(gpu.login_snapshot())
+            file.write_text(json.dumps(sample))
+            self.assertEqual(gpu.login_snapshot(),sample)
+            file.chmod(0o644)
+            self.assertIsNone(gpu.login_snapshot())
+            file.chmod(0o600)
+            file.symlink_to(file.rename(file.with_suffix(".moved")))
+            self.assertIsNone(gpu.login_snapshot())
+
+    def test_compute_boot_only_accepts_fresh_manual_driver(self):
+        del self.dev["orchard,gp106-aperture-trial"]
+        self.dev["orchard,gp106-manual-trial"] = b"\1"
+        node = dict(IOObjectClass=gpu.MANUAL, CFBundleIdentifier="art.lazying.driver."+gpu.MANUAL,
+                    OrchardApertureState="waiting-for-local-request",OrchardTrainingMemoryState="awaiting-identity")
+        self.dev["IORegistryEntryChildren"] = [node]
+        loaded = "art.lazying.driver."+gpu.MANUAL+" (0.1.0) "+gpu.MANUAL_UUID
+        initial = gpu.waiting([self.port],loaded)
+        self.assertTrue(initial)
+        for bad in ("", loaded[:-1], loaded+"\n"+loaded, loaded+"\nbrainworks.driver.MarvellW8897",
+                    loaded+"\nart.lazying.driver.OrchardFrontVideo",loaded.replace("0.1.0","0.1.1")):
+            self.assertIsNone(gpu.waiting([self.port],bad))
+        for field in ("OrchardBoot0","OrchardPCICommand","OrchardTrainingMemoryStatus",
+                      "OrchardApertureState","CFBundleIdentifier","OrchardTrainingMemoryState"):
+            with patch.dict(node,{field:0}):
+                self.assertIsNone(gpu.waiting([self.port],loaded))
+        snapshot = dict(gtx_generation=initial, gpu_aperture=gpu.aperture_state([self.port],b"0000:02:00.0"),
+                        ac_power=True,intel_accelerator_attached=True)
+        result = {"--list-only":loaded.encode(),"-buildVersion":b"24G720", "kern.bootargs":b"-v",
+                  "ps":b"AC Power","--dmar-stdout":header(BODY)}
+        with patch.object(gpu,"login_snapshot",return_value=snapshot), \
+                patch.object(gpu,"run",side_effect=lambda *args:result[args[-1]]), \
+                patch.object(gpu,"registry",side_effect=lambda *args:[self.port] if args[0]=="-n" else [{}]), \
+                patch("check_restart.route_present",return_value=True) as route, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gpu.check_compute_boot(),0)
+            for field in result:
+                with patch.dict(result,{field:b"dart=0"}):
+                    self.assertEqual(gpu.check_compute_boot(),77)
+            route.return_value=False
+            self.assertEqual(gpu.check_compute_boot(),77)
 
     def test_passive_link_and_memory_windows(self):
         self.assertEqual(gpu.link_status(0x3043), "8 GT/s x4")
