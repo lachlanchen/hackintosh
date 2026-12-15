@@ -19,6 +19,18 @@ boot the internal macOS entry, not the GPU test. The [Apple AirDrop
 item](NATIVE-WIFI.md#airdrop-menu-bar) was made visible in Control Center
 settings. No AWDL interface or iPhone transfer was verified.
 
+The first compute boot also loaded the older auxiliary `OrchardCamera`
+driver. An attached legacy driver with zero clients is **not** a working
+dual-camera installation. The preflight checks for open legacy and video
+clients. `./orchard doctor` and `./orchard startup` now recognize the
+isolated GPU driver by its UUID, service and Microsoft endpoint markers.
+The latter exits 77 instead of auditing it as a daily installation.
+The installed Orchard menu shows `GPU test: built-in Wi-Fi off` on the
+two recorded compute builds. It does not offer station joins, read saved
+networks on open or schedule AirPods reconnects on that profile. Network
+and Bluetooth settings are still available. Neither the label nor the
+USB filename authorizes a hardware test.
+
 **2026-12-15, native.cfg and normal installation:** The owner confirmed
 automatic Wi-Fi after login without selecting a network, both Orchard
 Camera previews, Bluetooth audio and touch. The first Marvell join passed

@@ -120,9 +120,19 @@ class GpuAudit(unittest.TestCase):
         loaded = "art.lazying.driver."+gpu.MANUAL+" (0.1.0) "+gpu.MANUAL_UUID
         initial = gpu.waiting([self.port],loaded)
         self.assertTrue(initial)
+        addr = b"0000:02:00.0"
+        self.assertEqual(gpu.compute_owner([self.port],addr,loaded),("physical-v2",node))
+        self.assertEqual(gpu.waiting([self.port],loaded+"\nart.lazying.driver.OrchardCamera (0.1.0)"), initial)
+        retired = loaded.replace(gpu.MANUAL_UUID,"AFCCCD76-E317-3F53-8ABD-77CF3524AB0C")
+        self.assertIsNone(gpu.compute_owner([self.port],addr,retired))
+        with patch.dict(node):
+            del node["OrchardAperturePolicy"]
+            self.assertEqual(gpu.compute_owner([self.port],addr,retired),("retired",node))
+            self.assertIsNone(gpu.waiting([self.port],retired))
         for bad in ("", loaded[:-1], loaded.replace(gpu.MANUAL_UUID,"AFCCCD76-E317-3F53-8ABD-77CF3524AB0C"),
                     loaded+"\n"+loaded, loaded+"\nbrainworks.driver.MarvellW8897",
                     loaded+"\nart.lazying.driver.OrchardFrontVideo",loaded.replace("0.1.0","0.1.1")):
+            self.assertIsNone(gpu.compute_owner([self.port],addr,bad))
             self.assertIsNone(gpu.waiting([self.port],bad))
         for field in ("OrchardBAR0Check","OrchardAperturePolicy","OrchardBoot0","OrchardPCICommand","OrchardTrainingMemoryStatus",
                       "OrchardApertureState","CFBundleIdentifier","OrchardTrainingMemoryState"):
@@ -140,11 +150,12 @@ class GpuAudit(unittest.TestCase):
         with patch.object(gpu,"login_snapshot",return_value=snapshot), \
                 patch.object(gpu,"run",side_effect=lambda *args:result[args[-1]]), \
                 patch.object(gpu,"registry",side_effect=registry), \
+                patch("orchard_postboot.registry",side_effect=lambda kind,key,*args: [{}] if key in marked else []), \
                 patch("check_restart.route_present",return_value=True) as route, \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(gpu.check_compute_boot(),0)
             for name in ("orchard,normal-station", "orchard,station-start", "orchard,native-wifi-trial",
-                         "orchard,front-scene-trial"):
+                         "orchard,front-scene-trial", "OrchardCameraUserClient","OrchardFrontVideoClient"):
                 marked.add(name)
                 self.assertEqual(gpu.check_compute_boot(),77)
                 marked.clear()

@@ -1552,6 +1552,20 @@ command zero were recorded. No decode enable was issued, no restoration
 was necessary, and there was no BOOT0 reading. The memory gate stayed
 blocked. Do not try a second request or infer a training result.
 
+After that attempt, the cached GTX node showed an AppleVTDDeviceMapper
+parent. This is evidence of mapper selection, not a tested DMA mapping.
+The [controller open path](https://github.com/apple-oss-distributions/IOPCIFamily/blob/IOPCIFamily-681.140.3/IOPCIDevice.cpp#L1919-L1940)
+copies the driver's mapper request before obtaining resources; the
+[VT-d implementation](https://github.com/apple-oss-distributions/IOPCIFamily/blob/IOPCIFamily-681.140.3/AppleVTD.cpp#L618-L703)
+selects a mapper for the DMA originator. Do not infer the mapper a
+different driver will receive from an unopened PCI node.
+
+The auxiliary legacy `OrchardCamera` service was present, with no clients.
+There was no `OrchardFrontVideo` driver, Marvell controller or peer port.
+The compute preflight vetoes an active client of either camera driver.
+This does not change the stricter daily camera requirement that the
+legacy kext be absent.
+
 The cached descriptor and assigned addresses agreed; the first build
 could not distinguish a descriptor mismatch from a mapping failure.
 Apple's [PCI bridge](https://github.com/apple-oss-distributions/IOPCIFamily/blob/IOPCIFamily-681.140.3/IOPCIBridge.cpp#L3843-L3852)

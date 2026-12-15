@@ -61,6 +61,19 @@ def describe(data, version, awdl, active=None):
     camera = data.get("front_camera_trial") or {}
     scene = camera.get("scene_build")
     print("macOS build:", data.get("macos_build","unknown"))
+    compute = data.get("compute_trial")
+    if compute in ("retired", "physical-v2"):
+        print("Compute profile (compute.cfg):", compute)
+        print("Marvell Wi-Fi, combo Bluetooth and dual video are omitted for the GPU mapper test.")
+        if data.get("compute_camera_clients"):
+            print("Camera client open. Stop before any GPU request.")
+        elif data.get("legacy_camera_kext_loaded") and data.get("compute_camera_clients") is False:
+            print("Legacy camera driver loaded, no open camera client. This is not dual video.")
+        print("For automatic Wi-Fi and dual cameras, boot ordinary macOS or native.cfg.")
+        if compute == "retired":
+            print("Retired GPU driver. Do not issue or repeat a request.")
+        else:
+            print("Use ./orchard check-compute-boot before testing. Do not repeat a request.")
     print("Front camera:", scene or camera.get("front_scene","no scene transport"))
     print("Last capture:",camera.get("driver_status","not reported"))
     if scene == DUAL_VIDEO:
@@ -82,7 +95,7 @@ def describe(data, version, awdl, active=None):
     print("Active camera extension:", active or "not confirmed")
     if active and version and active != version:
         print("App and extension builds differ. Check Camera Extensions before changing boot files.")
-    if camera.get("front_scene") != SCENE_ATTACHED:
+    if camera.get("front_scene") != SCENE_ATTACHED and not compute:
         print("No live front camera confirmed. Check docs/CAMERA.md before changing any boot files.")
     elif scene=="original, first complete frame":
         print("Original black-frame candidate. Test the warmup USB profile before normal repair.")
@@ -196,12 +209,16 @@ def main(argv=None):
         return check_cameras(data, version, active)
     describe(data,version,"awdl0" in links,active)
     if args.check_startup:
+        if data.get("compute_trial") in ("retired", "physical-v2"):
+            print("Daily startup checks do not apply to this boot.")
+            return 77
         if data.get("marvell_build") == "native-binding-trial":
-            from check_native_startup import startup
-            if version != "11" or active != version or not startup(normal=True):
-                print("Normal station and camera startup not confirmed. Check the boot profile.")
+            from check_native_startup import startup, startup_profile
+            profile = startup_profile(data)
+            if not profile or version != "11" or active != version or not startup(normal=profile=="normal"):
+                print("Automatic station and camera startup not confirmed. Check the boot profile.")
                 return 77
-            print("Normal station and camera jobs verified. Use check-normal-boot for the link.")
+            print(f"{profile.capitalize()} station and camera jobs verified. Use check-{profile}-boot for the link.")
             return 0
         from check_startup import audit
         return audit(data, version, active, dual=data["front_camera_trial"].get("scene_build")==DUAL_VIDEO)

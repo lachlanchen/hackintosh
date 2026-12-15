@@ -25,6 +25,11 @@ class NativeStartup(unittest.TestCase):
         normal = [{audit.NORMAL_START: b"\x0c"}]
         both = [normal[0] | props[0]]
         self.assertTrue(audit.selected(current, normal, normal=True))
+        for value, expected in ((normal,"normal"), (props,"native"), (both,None),
+                                (normal+props,None), ([],None), ([{audit.NORMAL_START:True}],None)):
+            with patch.object(audit,"registry",return_value=value):
+                self.assertEqual(audit.startup_profile(current),expected)
+                self.assertIsNone(audit.startup_profile(current | {"lab_trial":"passive"}))
         self.assertFalse(audit.selected(current, props, normal=True))
         self.assertFalse(audit.selected(current, normal))
         for mode in (True, False):

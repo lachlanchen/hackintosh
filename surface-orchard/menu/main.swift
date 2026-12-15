@@ -248,7 +248,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         center.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.willSleepNotification, object: nil)
         let testingChoice = CommandLine.arguments.contains("--test-choice")
         let testingSaved = CommandLine.arguments.contains("--test-saved-menu")
-        if !testing { pods.schedule(12); scheduleAutoJoin(10); refreshSaved() }
+        if !testing && radio != .compute { pods.schedule(12); scheduleAutoJoin(10); refreshSaved() }
         panel.submit = { [weak self] n,p,remember in
             guard let self = self, !self.testing, !self.awake.isCancelled else { return "No connection requested." }
             let link = self.linkState()
@@ -279,6 +279,12 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timer?.tolerance = 5
         if CommandLine.arguments.contains("--test-radio-menu") {
             saved = ["Remembered"]
+            radio = .compute
+            rebuild()
+            precondition(menu.items.first?.title == "GPU test: built-in Wi-Fi off")
+            precondition(!menu.items.contains { $0.title == "Remembered" || $0.action == #selector(showJoin)
+                || $0.action == #selector(scan) || $0.action == #selector(joinSaved(_:)) })
+            precondition(item.button?.image != nil)
             for driver in [RadioBuild.normal, .scanList, .unknown, .nativeTrial, .retired] {
                 radio = driver
                 rebuild()
@@ -387,7 +393,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     private func icon(_ link: Link) {
         let label = "Orchard: " + radio.title(link)
-        let symbol = radio == .nativeTrial ? "leaf" :
+        let symbol = radio == .compute ? "cpu" : radio == .nativeTrial ? "leaf" :
             (!radio.ready(link) ? "wifi.exclamationmark" : (link.active ? "wifi" : "wifi.slash"))
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         image?.isTemplate = true; item.button?.image = image; item.button?.toolTip = label
@@ -400,6 +406,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshSaved()
     }
     private func refreshSaved() {
+        guard radio != .compute else { return }
         keychain.submit(awake, latestOnly: true, { store in
             (store.namesIfAvailable(), RadioBuild.running())
         }) { [weak self] result in
@@ -442,6 +449,12 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return entry
         }
         row(radio.title(link))
+        if radio == .compute {
+            menu.addItem(.separator())
+            row("Network Settings...", #selector(networkSettings))
+            row("Bluetooth Settings...", #selector(bluetooth))
+            return
+        }
         if !note.isEmpty { row(note) }
         menu.addItem(.separator())
         let apple = radio == .nativeTrial
@@ -521,6 +534,10 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             row("Turn Off AirPods Reconnect",#selector(forget))
         } else { row("Remember Connected AirPods for Login and Wake",#selector(remember)) }
     }
+    @objc func networkSettings() {
+        guard !testing, radio == .compute else { return }
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension")!)
+    }
     @objc func remember() { if !testing { pods.remember() } }
     @objc func forget() { if !testing { pods.forget() } }
     @objc func reconnect() { if !testing { pods.reconnect() } }
@@ -528,7 +545,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !awake.isCancelled { sleeping() }
         awake = DispatchWorkItem {}
         radio = testing ? .scanList : RadioBuild.running()
-        if !testing { pods.schedule(8); scheduleAutoJoin(8); refreshSaved() }
+        if !testing && radio != .compute { pods.schedule(8); scheduleAutoJoin(8); refreshSaved() }
     }
     @objc func sleeping() {
         if powerSupported { nativePower.cancel() }
@@ -864,7 +881,15 @@ if CommandLine.arguments.contains("--test-refresh") {
     native.native = true
     precondition(RadioBuild.nativeTrial.title(idle) == "Apple Wi-Fi: station not ready")
     precondition(RadioBuild.nativeTrial.title(native) == "Apple Wi-Fi: not connected")
-    for build in [RadioBuild.normal, .scanList, .unknown, .retired, .nativeTrial] {
+    for uuid in ["AFCCCD76-E317-3F53-8ABD-77CF3524AB0C", "039C3028-A99D-30C1-9FCC-F01C52F38D48"] {
+        var value = UUID(uuidString: uuid)!.uuid
+        var info = ["art.lazying.driver.OrchardGP106Qualification": ["OSBundleUUID": Data(bytes: &value, count: 16)]]
+        precondition(RadioBuild.computeOnly(build: "24G720", drivers: info))
+        precondition(!RadioBuild.computeOnly(build: "24G999", drivers: info))
+        info["brainworks.driver.MarvellW8897"] = [:]
+        precondition(!RadioBuild.computeOnly(build: "24G720", drivers: info))
+    }
+    for build in [RadioBuild.normal, .scanList, .unknown, .retired, .nativeTrial, .compute] {
         precondition(native.port(build) == nil)
         precondition(build.onOpen(link: native, saved: false, busy: false) == .none)
     }
@@ -875,7 +900,7 @@ if CommandLine.arguments.contains("--test-refresh") {
     precondition(port != Link(present: true, interface: "en5", entry: 19).port(.normal))
     precondition(port != Link(present: true, interface: "en7", entry: 18).port(.normal))
     precondition(Link(present: true, interface: "en5").port(.normal) == nil)
-    for build in [RadioBuild.normal, .unknown, .scanList, .retired, .nativeTrial] {
+    for build in [RadioBuild.normal, .unknown, .scanList, .retired, .nativeTrial, .compute] {
         for name in ["", "en", "en-1", "awdl0", "en0\n", "en999999999999999"] {
             precondition(!build.ready(Link(present: true, interface: name, entry: 18)))
         }

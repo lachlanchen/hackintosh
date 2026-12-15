@@ -73,6 +73,44 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("cannot request frame groups",text.getvalue())
         self.assertIn("transfer not tested",text.getvalue())
 
+    def test_compute_is_not_daily_or_a_missing_installation(self):
+        for revision in ("retired", "physical-v2"):
+            with self.subTest(revision=revision), \
+                    patch.object(app,"report",return_value={"compute_trial":revision}), \
+                    patch.object(app.platform,"system",return_value="Darwin"), \
+                    patch.object(app.platform,"machine",return_value="x86_64"), \
+                    patch.object(app.subprocess,"check_output",return_value="en1"), \
+                    patch("check_startup.audit") as daily, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(app.main(["--check-startup"]),77)
+                daily.assert_not_called()
+                text=output.getvalue()
+                self.assertIn("ordinary macOS or native.cfg",text)
+                self.assertNotIn("Check docs/CAMERA.md",text)
+                self.assertEqual("Retired GPU driver" in text, revision=="retired")
+
+    def test_automatic_station_audits_only_the_matching_marker(self):
+        data={"marvell_build":"native-binding-trial"}
+        with patch.object(app,"report",return_value=data), \
+                patch.object(app.platform,"system",return_value="Darwin"), \
+                patch.object(app.platform,"machine",return_value="x86_64"), \
+                patch.object(app.subprocess,"check_output",return_value="en1"), \
+                patch.object(app,"active_extension",return_value="11"), \
+                patch.object(app,"VIEWER") as viewer, patch.object(app.plistlib,"loads",return_value={"CFBundleVersion":"11"}), \
+                patch("check_native_startup.startup_profile") as profile, \
+                patch("check_native_startup.startup",return_value=True) as audit, \
+                contextlib.redirect_stdout(io.StringIO()):
+            viewer.__truediv__.return_value.is_file.return_value=True
+            profile.return_value=None
+            self.assertEqual(app.main(["--check-startup"]),77)
+            audit.assert_not_called()
+            for label in ("native","normal"):
+                profile.return_value=label
+                self.assertEqual(app.main(["--check-startup"]),0)
+                audit.assert_called_with(normal=label=="normal")
+            audit.return_value=None
+            self.assertEqual(app.main(["--check-startup"]),77)
+
     def test_only_one_activated_build_counts(self):
         old=f"TEAM {app.IDENTIFIER} (0.1/1) Orchard Front Camera [terminated waiting to uninstall on reboot]"
         live=f"*\t*\tTEAM {app.IDENTIFIER} (0.1/3) Orchard Front Camera [activated enabled]"

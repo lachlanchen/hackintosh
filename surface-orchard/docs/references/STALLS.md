@@ -123,3 +123,27 @@ guidance](https://support.microsoft.com/en-us/surface/performance/fan-behavior-a
 and check the physical cooling system before a sustained GPU experiment.
 Do not disable PROCHOT, force fan settings, alter power limits or flash
 firmware on the strength of these samples.
+
+## Compute boot, 2026-12-15
+
+On AC with Intel graphics active, the same two patterns occurred with
+no GPU command submission. File Provider, Spotlight and a low-priority
+local build were busy. The ordinary power summary did not flag a
+performance warning. The sensor sample did:
+
+| Window | CPU MHz | Die reading | Flags |
+| --- | --- | --- | --- |
+| Busy, 5 seconds | 2524-2549 | 100 C | THERMAL |
+| After compilation, 4 seconds | 402 | 65-66 C | PROCHOT |
+| After recovery, 5 seconds | 2936-3066 | 89-93 C | Neither |
+| Follow-up, 4 seconds | 2930-3079 | 87-89 C | Neither |
+
+Both Ubuntu mounts reported Spotlight indexing enabled on this boot.
+The worker sample included 19 open data paths on the internal Linux
+volume. No filenames were saved. The internal 184318689280-byte
+UFSD ExtFS volume was checked against the recovery kit, volume identity,
+PCI-Express bus and mount device, and its previous exclusion was
+restored. Readback: internal Ubuntu disabled, Kingston enabled. No
+global indexing, sync, power, fan or thermal policy changes. Check
+the current mount again after restarting. Neither open files nor the
+timing of recovery proves a cause. See the reversal steps above.

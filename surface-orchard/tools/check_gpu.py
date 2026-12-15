@@ -7,15 +7,14 @@ import struct
 import subprocess
 from uuid import UUID
 
-from orchard_postboot import (LAB_PASSIVE, LAB_PREVIEW, ROOT, aperture_devices, aperture_state,
+from orchard_postboot import (LAB_PASSIVE, LAB_PREVIEW, MANUAL, MANUAL_UUID, ROOT, aperture_devices,
+                              aperture_state, camera_clients_present, compute_owner,
                               gtx_generation, recorded_gtx, registry, run)
 from cuda_pascal import surface_endpoint, surface_ports
 
 
 READER = ROOT / "build/gpu-read-dmar"
 SUCCESS = "training-memory-prepared-and-released"
-MANUAL = "OrchardGP106Qualification"
-MANUAL_UUID = "039C3028-A99D-30C1-9FCC-F01C52F38D48"
 BAR_CHECKS = ("not-attempted", "no-descriptor", "register", "descriptor-length", "descriptor-physical",
               "map-failed", "map-protection", "map-range", "map-physical", "owner-changed",
               "physical-confirmed", "unmap-failed")
@@ -149,22 +148,12 @@ def login_snapshot():
 
 def waiting(ports, loaded):
     """No inference from the USB name, the mapper count or the root-port link."""
-    names = [line for line in loaded.splitlines() if "art.lazying.driver.OrchardGP106" in line]
-    if (len(names)!=1 or not re.search(r"\bart\.lazying\.driver\." + MANUAL +
-            r"\s+\(0\.1\.0\)\s+" + MANUAL_UUID + r"\b",names[0],re.I) or
-            "brainworks.driver.MarvellW8897" in loaded or "art.lazying.driver.OrchardFront" in loaded):
-        return None
     bdf,_ = surface_endpoint(ports)
-    gpu = recorded_gtx(ports,bdf)
-    if not gpu or aperture_state(ports,bdf)["state"]!="waiting-for-local-request":
+    owner = compute_owner(ports,bdf,loaded)
+    if not owner or owner[0]!="physical-v2" or aperture_state(ports,bdf)["state"]!="waiting-for-local-request":
         return None
-    services = [n for n in gpu.get("IORegistryEntryChildren",[])
-                if str(n.get("IOObjectClass","")).startswith("OrchardGP106")]
-    if len(services)!=1:
-        return None
-    node = services[0]
-    if (node.get("IOObjectClass")!=MANUAL or node.get("CFBundleIdentifier")!="art.lazying.driver."+MANUAL or
-            node.get("OrchardAperturePolicy")!="physical-v2" or "OrchardBAR0Check" in node or
+    node = owner[1]
+    if ("OrchardBAR0Check" in node or
             node.get("OrchardTrainingMemoryState")!="awaiting-identity" or
             any(k in node for k in ("OrchardPCICommand","OrchardPCIDState","OrchardBoot0",
                 "OrchardTrainingMemoryStatus","OrchardDecodeEnableIssued","OrchardDecodeRestored"))):
@@ -191,9 +180,9 @@ def check_compute_boot():
             any(a.startswith(b"dart=") for a in run("/usr/sbin/sysctl","-n","kern.bootargs").split()) or
             not registry("-c","IOMapper",1) or not route_present() or
             not registry("-c","IntelAccelerator",1) or b"AC Power" not in run("/usr/bin/pmset","-g","ps") or
-            not recorded_dmar(run(str(READER),"--dmar-stdout")) or
+            not recorded_dmar(run(str(READER),"--dmar-stdout")) or camera_clients_present() or
             waiting(surface_ports(registry("-n","RP05")),loaded)!=first):
-        print("Missing or changed GPU, boot policy, mapper, display, AC or fallback. No request.")
+        print("Missing or changed GPU, boot policy, mapper, display, AC, fallback or camera in use. No request.")
         return 77
     print("Manual GP106 driver waiting, same PCI identities as login. No hardware request.")
     print("Mapper service present. Device mapping, physical display and recovery still require verification.")

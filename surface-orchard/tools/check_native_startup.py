@@ -35,6 +35,16 @@ def selected(data, radios, *, normal=False):
             "infrared_id" not in camera and data.get("intel_accelerator_attached") is True)
 
 
+def startup_profile(data):
+    """A hint for the generic report. The selected audit repeats the check."""
+    roots = registry("-k", "orchard,native-wifi-trial", 3)
+    if selected(data, roots, normal=True):
+        return "normal"
+    if selected(data, roots):
+        return "native"
+    return None
+
+
 def startup(*, normal=False):
     data = report()
     roots = registry("-k", "orchard,native-wifi-trial", 3)

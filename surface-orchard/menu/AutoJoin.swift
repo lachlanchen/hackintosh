@@ -3,7 +3,7 @@ import CryptoKit
 import IOKit.kext
 
 enum RadioBuild {
-    case normal, scanList, retired, nativeTrial, unknown
+    case normal, scanList, retired, nativeTrial, compute, unknown
     enum Refresh { case none, snapshot, scan }
     static let recovery = "7fea12995fcf3d868d5e4526459c9cb3"
 
@@ -24,24 +24,36 @@ enum RadioBuild {
         }
     }
 
-    private static func loaded() -> (String, Data)? {
+    private static let stationID = "brainworks.driver.MarvellW8897"
+    private static let computeID = "art.lazying.driver.OrchardGP106Qualification"
+
+    static func computeOnly(build: String, drivers: [String: [String: Any]]) -> Bool {
+        guard build == "24G720", drivers[stationID] == nil,
+              let id = drivers[computeID]?["OSBundleUUID"] as? Data else { return false }
+        return ["afcccd76e3173f538abd77cf3524ab0c", "039c3028a99d30c19fccf01c52f38d48"]
+            .contains(id.map { String(format: "%02x", $0) }.joined())
+    }
+
+    private static func loaded() -> (String, [String: [String: Any]])? {
         var build = [CChar](repeating: 0, count: 64)
         var size = build.count
-        let id = "brainworks.driver.MarvellW8897"
         guard sysctlbyname("kern.osversion", &build, &size, nil, 0) == 0,
-              let info = KextManagerCopyLoadedKextInfo([id] as CFArray, ["OSBundleUUID"] as CFArray)?
-                .takeRetainedValue() as? [String: [String: Any]],
-              let uuid = info[id]?["OSBundleUUID"] as? Data else { return nil }
-        return (String(cString: build), uuid)
+              let info = KextManagerCopyLoadedKextInfo([stationID, computeID] as CFArray, ["OSBundleUUID"] as CFArray)?
+                .takeRetainedValue() as? [String: [String: Any]] else { return nil }
+        return (String(cString: build), info)
     }
 
     static func running() -> RadioBuild {
-        guard let (build, uuid) = loaded() else { return .unknown }
+        guard let (build, info) = loaded() else { return .unknown }
+        if computeOnly(build: build, drivers: info) { return .compute }
+        guard info[computeID] == nil, let uuid = info[stationID]?["OSBundleUUID"] as? Data else { return .unknown }
         return identify(build: build, uuid: uuid)
     }
 
     static func loginPowerSupported() -> Bool {
-        guard let (build, uuid) = loaded(), identify(build: build, uuid: uuid) == .nativeTrial else { return false }
+        guard let (build, info) = loaded(), info[computeID] == nil,
+              let uuid = info[stationID]?["OSBundleUUID"] as? Data,
+              identify(build: build, uuid: uuid) == .nativeTrial else { return false }
         return uuid.map { String(format: "%02x", $0) }.joined() == recovery
     }
 
@@ -51,6 +63,7 @@ enum RadioBuild {
 
     func title(_ link: Link) -> String {
         switch self {
+        case .compute: return "GPU test: built-in Wi-Fi off"
         case .retired: return "Wi-Fi paused: retired driver after a kernel panic"
         case .nativeTrial:
             guard link.native, link.validPort else { return "Apple Wi-Fi: station not ready" }

@@ -56,6 +56,12 @@ and leave Camera closed until the radio starts. Check with
 traffic test before manual joins. [Recovery and limits](docs/NATIVE-WIFI.md#normal-station-recovery).
 No GPU, AWDL or infrared experiment is enabled on normal boot.
 
+**Built-in Wi-Fi off on compute.cfg?** The GPU driver uses a different
+memory-mapping configuration. The compute test deliberately omits the
+Marvell and dual-video drivers. Use ordinary macOS for automatic startup.
+`./orchard startup` checks the selected normal or native marker and
+returns 77 on a recognized compute boot. It never starts a radio.
+
 **Optional USB profiles.** On the recorded Kingston only, save work,
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.

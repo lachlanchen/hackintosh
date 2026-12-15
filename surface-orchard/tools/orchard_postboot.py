@@ -42,6 +42,9 @@ NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
 LAB_MARKER = "orchard,lab-trial"
 LAB_PASSIVE = "station + IR standby + passive GTX 1060"
 LAB_PREVIEW = "station + one passive IR still + passive GTX 1060"
+MANUAL = "OrchardGP106Qualification"
+MANUAL_UUID = "039C3028-A99D-30C1-9FCC-F01C52F38D48"
+RETIRED_UUID = "AFCCCD76-E317-3F53-8ABD-77CF3524AB0C"
 sys.path.insert(0, str(ROOT / "gpu"))
 
 
@@ -195,6 +198,33 @@ def recorded_gtx(ports, bdf):
     return candidates[0]
 
 
+def compute_owner(ports, bdf, loaded):
+    """Identify the isolated driver even after a request. Never authorize a request here."""
+    names = [line for line in loaded.splitlines() if "art.lazying.driver.OrchardGP106" in line]
+    if (len(names) != 1 or "brainworks.driver.MarvellW8897" in loaded or
+            "art.lazying.driver.OrchardFront" in loaded):
+        return None
+    match = re.search(r"\bart\.lazying\.driver\." + MANUAL + r"\s+\(0\.1\.0\)\s+([\da-f-]{36})\b",
+                      names[0], re.I)
+    gpu = recorded_gtx(ports, bdf)
+    if (not match or not gpu or gpu.get("orchard,gp106-manual-trial") != b"\1" or
+            gpu.get("orchard,gp106-memory-trial") != b"\1" or "orchard,gp106-id-trial" in gpu or
+            "orchard,gp106-aperture-trial" in gpu):
+        return None
+    services = [n for n in gpu.get("IORegistryEntryChildren", [])
+                if str(n.get("IOObjectClass", "")).startswith("OrchardGP106")]
+    if (len(services) != 1 or services[0].get("IOObjectClass") != MANUAL or
+            services[0].get("CFBundleIdentifier") != "art.lazying.driver." + MANUAL):
+        return None
+    node = services[0]
+    uuid = match.group(1).upper()
+    if uuid == MANUAL_UUID and node.get("OrchardAperturePolicy") == "physical-v2":
+        return "physical-v2", node
+    if uuid == RETIRED_UUID and "OrchardAperturePolicy" not in node:
+        return "retired", node
+    return None
+
+
 def gtx_generation(ports, bdf):
     """Per-boot IOKit lifetime, not a serial number or an authorization."""
     gpu = recorded_gtx(ports, bdf)
@@ -204,6 +234,10 @@ def gtx_generation(ports, bdf):
     if ids[0] == ids[1] or not all(type(n) is int and 0 < n < 1 << 64 for n in ids):
         return None
     return sha256(b"".join(n.to_bytes(8,"little") for n in ids)).hexdigest()
+
+
+def camera_clients_present():
+    return any(registry("-c", key, 1) for key in ("OrchardCameraUserClient", "OrchardFrontVideoClient"))
 
 
 def lab_state(nodes, loaded, ports, bdf, camera, uuid):
@@ -254,6 +288,7 @@ def report(only_trial=False):
         return proc.returncode == 0 and b"state = running" in proc.stdout
     usb = registry("-c", "IOUSBHostDevice", 1)
     controllers = registry("-c", "MarvellW8897Controller", 2)
+    compute = compute_owner(surface_ports(roots), bdf, loaded)
     return {
         "observed_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "boot_session": run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip(),
@@ -262,6 +297,8 @@ def report(only_trial=False):
         "gtx_pci": bdf.decode() if bdf else note, "gpu_identity": gpu_state(identity),
         "gtx_generation": gtx_generation(surface_ports(roots),bdf),
         "gpu_aperture":aperture_state(surface_ports(roots),bdf),
+        "compute_trial":compute[0] if compute and not (camera or controllers or nodes) else None,
+        "compute_camera_clients":camera_clients_present() if compute else None,
         "lab_trial":lab_state(nodes, loaded, surface_ports(roots), bdf, camera, uuid),
         "front_camera_trial":camera,
         "legacy_camera_kext_loaded":legacy_loaded(loaded),
