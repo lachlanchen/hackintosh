@@ -1787,6 +1787,34 @@ outliers, flat/colour inputs and reusing the original capture buffer
 after creating both displays. This is display contrast, not black-level
 calibration or evidence that the physical sensor sees a usable scene.
 
+The viewer copies only the visible BGRA bytes from each row, never the
+padding. Front and rear retain the newest complete frame while the UI
+is busy. The infrared mailbox closes on the first valid delivery. Stop
+or a camera switch discards pending frames immediately. Hiding,
+minimizing or closing the window also stops capture. The session queue
+removes the delegate, outputs and inputs after stopping, including
+after delivery of an infrared still. Clear drops both display copies.
+Opening the camera rechecks cancellation after access approval, during
+configuration and before starting, including the infrared deadline.
+The extension and driver remain responsible for hardware authorization.
+
+To check the source with Xcode, XcodeGen and the matching SDK:
+
+```sh
+bash scripts/build_camera.sh test
+python3 tools/check_camera_app.py
+```
+
+The [sample tests](../tests/camera_viewer_frame.swift) exercise real
+Core Media buffers with synthetic pixels, including wrong sizes, late
+delivery, a blocked UI and pool reuse. The [app check](../tools/check_camera_app.py)
+generates an isolated Xcode project, builds both release targets with
+signing disabled and checks the exact unsigned file list, metadata,
+icon, embedded extension and x86-64 executable headers. The working
+directory is temporary. Neither command requests camera access,
+installs software or uses a developer account. Passing them is not
+approval to distribute an update with the installed build number.
+
 ### Camera processing
 
 **Build 10.** Enhanced now meters white balance over a wider range of

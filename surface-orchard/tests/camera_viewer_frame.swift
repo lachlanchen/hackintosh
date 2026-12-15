@@ -46,6 +46,8 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
         _ = make(0,0) // Both displays must be independent of the original CMIO slot.
         let raw = frame.image.dataProvider!.data!
         let adjusted = contrast.dataProvider!.data!
+        precondition(frame.image.bytesPerRow == 4*640 && CFDataGetLength(raw) == 4*640*480)
+        precondition(CFDataGetBytePtr(raw)[4*640] == 0 && CFDataGetBytePtr(raw)[4*640+4] == 20)
         precondition(CFDataGetBytePtr(raw)[4] == 20 && CFDataGetBytePtr(raw)[320*4] == 40)
         withExtendedLifetime(adjusted) {
             let result = CFDataGetBytePtr(adjusted)!
@@ -104,9 +106,12 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
         device.live = nil
         precondition(front.apply(.enhanced, to: device) == nil && device.writes == 5)
     }
-    static func sample() -> CMSampleBuffer {
+    static func sample(_ width: Int = 4, _ height: Int = 4, value: Int32 = 0) -> CMSampleBuffer {
         var image: CVPixelBuffer?
-        precondition(CVPixelBufferCreate(nil, 4, 4, kCVPixelFormatType_32BGRA, nil, &image) == 0)
+        precondition(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &image) == 0)
+        precondition(CVPixelBufferLockBaseAddress(image!, []) == 0)
+        memset(CVPixelBufferGetBaseAddress(image!)!, value, height * CVPixelBufferGetBytesPerRow(image!))
+        precondition(CVPixelBufferUnlockBaseAddress(image!, []) == 0)
         var format: CMVideoFormatDescription?
         precondition(CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image!,
                                                                   formatDescriptionOut: &format) == 0)
@@ -117,8 +122,34 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
             formatDescription: format!, sampleTiming: &timing, sampleBufferOut: &result) == 0)
         return result!
     }
+    static func delivery() {
+        for sensor in [SurfaceVideo.front, .rear, .infrared] {
+            let width = sensor == .rear ? 800 : 640, height = sensor == .rear ? 600 : 480
+            let once = sensor == .infrared
+            let mailbox = PreviewMailbox(firstOnly: once)
+            var reports = 0
+            let witness = FirstVideoFrame(sensor: sensor, mailbox: mailbox) { reports += 1 }
+            func send(_ s: CMSampleBuffer) { witness.accept(s) { preconditionFailure() } }
+            let bad = sample(width, height)
+            CMSampleBufferInvalidate(bad)
+            send(bad)
+            send(sample())
+            send(sample(sensor == .rear ? 640 : 800, sensor == .rear ? 480 : 600))
+            precondition(reports == 0 && mailbox.accepting)
+            send(sample(width, height, value: 80))
+            send(sample(width, height, value: 90))
+            precondition(reports == 1 && mailbox.take()?.average == (once ? 80 : 90))
+            send(sample(width, height, value: 100))
+            precondition(reports == (once ? 1 : 2))
+            mailbox.stop()
+            send(sample(width, height, value: 110))
+            precondition(mailbox.take() == nil && reports == (once ? 1 : 2))
+        }
+        print("Sensor delegates: invalid, superseded, single-shot and late samples passed.")
+    }
     static func main() {
         quality()
+        delivery()
 #if ORCHARD_FORMAT_TEST
         func valid(_ sensor: SurfaceVideo, _ w: Int, _ h: Int,
                    _ min: Double = 24, _ max: Double = 24, _ codec: FourCharCode = kCVPixelFormatType_32BGRA) -> Bool {
@@ -181,17 +212,26 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
         precondition(SurfaceFrame(rear!, from: .front) == nil)
         let frame = SurfaceFrame(rear!, from: .rear)!
         precondition(frame.image.width == 800 && frame.image.height == 600)
+        precondition(frame.image.bytesPerRow == 3200)
+        let single = PreviewMailbox(firstOnly: true)
+        precondition(single.accepting && single.offer(black) && !single.accepting)
+        precondition(!single.offer(split) && single.take()?.maximum == 0)
+        precondition(!single.offer(black) && single.take() == nil)
+        let canceled = PreviewMailbox(firstOnly: true)
+        precondition(canceled.offer(black))
+        canceled.stop()
+        precondition(!canceled.accepting && canceled.take() == nil)
         let box = PreviewMailbox()
         precondition(box.offer(black))
         for _ in 0..<240 { precondition(!box.offer(black)) }
         precondition(!box.offer(split) && box.take()?.average == 127 && box.take() == nil)
         precondition(box.offer(black))
         box.stop()
-        precondition(box.take() == nil && !box.offer(split))
+        precondition(!box.accepting && box.take() == nil && !box.offer(split))
         let next = PreviewMailbox()
         precondition(next.offer(frame) && next.take()?.image.height == 600)
         var reported = 0, disabled = 0
-        let witness = FirstVideoFrame { reported += 1 }
+        let witness = FirstVideoFrame(sensor: nil, mailbox: PreviewMailbox()) { reported += 1 }
         let bad = sample()
         CMSampleBufferInvalidate(bad)
         witness.accept(bad) { disabled += 1 }

@@ -174,6 +174,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     func windowDidResize(_ notification: Notification) { preview.frame = canvas.bounds }
     func windowWillMiniaturize(_ notification: Notification) { stop() }
     func windowWillClose(_ notification: Notification) { stop() }
+    func applicationWillHide(_ notification: Notification) { stop() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     @objc func refreshDevices() {
         let old = selected
@@ -284,6 +285,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         }
         frameTimeout?.cancel(); frameTimeout = nil
         mailbox?.stop(); mailbox = nil
+        preview.isHidden = true
         surfaceView.image = nil; surfaceView.isHidden = true; frameCount = 0
         surfaceView.toolTip = nil
         window.title = "Orchard Camera"
@@ -291,10 +293,21 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         if selected.flatMap(SurfaceVideo.init(deviceID:)) == .infrared {
             message.stringValue = infraredStatus().label
         }
-        queue.async {
-            if self.session.isRunning { self.session.stopRunning() }
-            self.witness = nil
+        queue.async { self.endSession() }
+    }
+    // Session queue only. Do not leave an idle input or delegate attached
+    // after the user stops, switches cameras, or receives an infrared still.
+    private func endSession() {
+        if session.isRunning { session.stopRunning() }
+        witness = nil
+        guard !session.outputs.isEmpty || !session.inputs.isEmpty else { return }
+        session.beginConfiguration()
+        for output in session.outputs {
+            (output as? AVCaptureVideoDataOutput)?.setSampleBufferDelegate(nil, queue: nil)
+            session.removeOutput(output)
         }
+        for input in session.inputs { session.removeInput(input) }
+        session.commitConfiguration()
     }
     @objc func toggle() {
         if requested { stop(); return }
@@ -317,12 +330,12 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
             }
             self.waitingForFrame = true
             self.message.stringValue = "Waiting for the first video frame"
-            let box = sensor == nil ? nil : PreviewMailbox()
+            let box = PreviewMailbox(firstOnly: sensor == .infrared)
             self.mailbox = box
             let timer = DispatchSource.makeTimerSource(queue: .main)
             self.frameTimeout = timer
             timer.setEventHandler { [weak self] in
-                guard let self, self.generation == ticket else { return }
+                guard let self, self.generation == ticket, self.frameTimeout != nil else { return }
                 let first = self.waitingForFrame
                 self.stop()
                 self.message.stringValue = first ? "No video frame arrived. Preview stopped." : "Camera stopped sending frames"
@@ -330,6 +343,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
             timer.schedule(deadline: .now() + 15)
             timer.activate()
             self.queue.async {
+                guard box.accepting else { return }
                 do {
                     let input = try AVCaptureDeviceInput(device: d)
                     let output = AVCaptureVideoDataOutput()
@@ -337,16 +351,15 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                     if sensor != nil {
                         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
                     }
-                    let witness = FirstVideoFrame(sensor: sensor) { [weak self] in DispatchQueue.main.async {
-                        guard let self, self.generation == ticket else { return }
-                        self.frameTimeout?.cancel(); self.frameTimeout = nil
-                        self.waitingForFrame = false; self.message.stringValue = ""
-                    } }
-                    if let box {
-                        witness.surfaceDisplay = { [weak self] frame in
-                            guard box.offer(frame) else { return }
-                            DispatchQueue.main.async {
-                                guard let self, self.generation == ticket, let frame = box.take() else { return }
+                    let witness = FirstVideoFrame(sensor: sensor, mailbox: box) { [weak self] in
+                        DispatchQueue.main.async {
+                            guard let self, self.generation == ticket else { return }
+                            guard let sensor else {
+                                self.frameTimeout?.cancel(); self.frameTimeout = nil
+                                self.waitingForFrame = false; self.message.stringValue = ""
+                                return
+                            }
+                            if let frame = box.take() {
                                 if sensor == .infrared {
                                     if frame.infraredContrast != nil {
                                         self.infraredStill = frame
@@ -359,10 +372,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                                     self.frameTimeout?.cancel()
                                     self.frameTimeout = nil
                                     box.stop()
-                                    self.queue.async {
-                                        if self.session.isRunning { self.session.stopRunning() }
-                                        self.witness = nil
-                                    }
+                                    self.queue.async { self.endSession() }
                                 } else {
                                     self.frameTimeout?.schedule(deadline: .now() + 10)
                                 }
@@ -386,6 +396,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                             }
                         }
                     }
+                    guard box.accepting else { return }
                     self.session.beginConfiguration()
                     for o in self.session.outputs { self.session.removeOutput(o) }
                     for i in self.session.inputs { self.session.removeInput(i) }
@@ -397,6 +408,12 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                         self.session.addOutput(output)
                     }
                     self.session.commitConfiguration()
+                    guard box.accepting else { return }
+                    if sensor == .infrared && infraredStatus() != .ready {
+                        DispatchQueue.main.async { if self.generation == ticket { self.stop() } }
+                        return
+                    }
+                    guard box.accepting else { return }
                     if ok { self.session.startRunning() }
                     let running = ok && self.session.isRunning
                     DispatchQueue.main.async { guard ticket == self.generation else { return }

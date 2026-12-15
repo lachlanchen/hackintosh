@@ -70,11 +70,26 @@ struct SurfaceFrame {
             }
         }
         minimum = low; maximum = high; average = sum/(w*h)
-        let bytes = Data(bytes: base, count: stride*h)
+        // Pixel buffers can carry unrelated bytes between rows. Keep only
+        // visible pixels in the independently owned display copy.
+        let rowBytes = w * 4
+        let bytes: Data
+        if stride == rowBytes {
+            bytes = Data(bytes: base, count: rowBytes*h)
+        } else {
+            var packed = Data(count: rowBytes*h)
+            packed.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+                for y in 0..<h {
+                    out.baseAddress!.advanced(by: y*rowBytes)
+                        .copyMemory(from: base.advanced(by: y*stride), byteCount: rowBytes)
+                }
+            }
+            bytes = packed
+        }
         let layout = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue))
         guard let provider = CGDataProvider(data: bytes as CFData),
               let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
-                  bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: layout,
+                  bytesPerRow: rowBytes, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: layout,
                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
         self.image = image
         infraredContrast = sensor == .infrared
@@ -126,8 +141,16 @@ struct SurfaceFrame {
 // Each preview gets its own mailbox, including when switching sensors.
 final class PreviewMailbox {
     private let lock = NSLock()
+    private let firstOnly: Bool
     private var latest: SurfaceFrame?
     private var stopped = false
+
+    init(firstOnly: Bool = false) { self.firstOnly = firstOnly }
+
+    var accepting: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !stopped
+    }
 
     // Only the transition from empty to full needs a main-queue callback.
     func offer(_ frame: SurfaceFrame) -> Bool {
@@ -135,6 +158,7 @@ final class PreviewMailbox {
         guard !stopped else { return false }
         let schedule = latest == nil
         latest = frame
+        if firstOnly { stopped = true }
         return schedule
     }
 
@@ -155,31 +179,28 @@ final class PreviewMailbox {
 final class FirstVideoFrame: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var received: (() -> Void)?
     private let sensor: SurfaceVideo?
-    var surfaceDisplay: ((SurfaceFrame) -> Void)?
-    init(sensor: SurfaceVideo? = nil, _ received: @escaping () -> Void) {
+    private let mailbox: PreviewMailbox
+    init(sensor: SurfaceVideo?, mailbox: PreviewMailbox, _ received: @escaping () -> Void) {
         self.sensor = sensor
+        self.mailbox = mailbox
         self.received = received
     }
 
     func accept(_ sample: CMSampleBuffer, disableOutput: () -> Void) {
-        guard let received, CMSampleBufferIsValid(sample), CMSampleBufferDataIsReady(sample),
+        guard let received, mailbox.accepting, CMSampleBufferIsValid(sample), CMSampleBufferDataIsReady(sample),
               CMSampleBufferGetNumSamples(sample) == 1,
-              CMSampleBufferGetImageBuffer(sample) != nil else { return }
-        self.received = nil
-        disableOutput()
+              let pixel = CMSampleBufferGetImageBuffer(sample) else { return }
+        if let sensor {
+            guard let frame = SurfaceFrame(pixel, from: sensor), mailbox.offer(frame) else { return }
+        } else {
+            self.received = nil
+            disableOutput()
+        }
         received()
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
-        if let sensor {
-            guard let surfaceDisplay, CMSampleBufferIsValid(sampleBuffer), CMSampleBufferDataIsReady(sampleBuffer),
-                  CMSampleBufferGetNumSamples(sampleBuffer) == 1,
-                  let pixel = CMSampleBufferGetImageBuffer(sampleBuffer),
-                  let frame = SurfaceFrame(pixel, from: sensor) else { return }
-            surfaceDisplay(frame)
-        } else {
-            accept(sampleBuffer) { connection.isEnabled = false }
-        }
+        accept(sampleBuffer) { connection.isEnabled = false }
     }
 }
