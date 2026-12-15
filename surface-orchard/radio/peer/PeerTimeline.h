@@ -59,6 +59,10 @@ static inline int orchard_aw_replace(mlan_adapter *a,const orchard_aw_grant *rem
     if (!local || local->revision<=state->latest) return 0;
     state->latest=local->revision;
     orchard_home_slot slot;
+#ifdef ORCHARD_HOST_MAILBOX
+    const orchard_prediction_slot *target=__atomic_load_n(&state->prediction,__ATOMIC_ACQUIRE);
+    if (target && remote!=&target->grant) return 0;
+#endif
     if (!orchard_aw_settled(state) || state->latest==~(t_u64)0 ||
         !local->policy || local->policy!=state->policy ||
         !orchard_aw_configured(&state->control,remote) ||

@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+#if !defined(ORCHARD_HOST_MAILBOX) || !defined(ORCHARD_PEER_FIXTURE)
+#error "Serialized station experiment only"
+#endif
+#include "PeerApply.h"
+#include "PeerArrival.h"
+
+/* One nonmoving renewal, one prediction, no discovery or retuning.
+ * The RX and main workers never wait for each other. The station owner
+ * serializes policy changes, confirmations and clock IOCTL dispatch. */
+static inline int orchard_predict_move(orchard_prediction *s,t_u32 from,t_u32 to)
+{
+    return __atomic_compare_exchange_n(&s->target.phase,&from,to,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+}
+
+static inline int orchard_predict_publish(orchard_prediction *s,t_u32 next)
+{
+    const int moved=orchard_predict_move(s,OrchardPredictOwned,next);
+    return moved && next!=OrchardPredictRetired;
+}
+
+static inline int orchard_predict_mark(mlan_adapter *a,orchard_probe *p)
+{
+    orchard_prediction *s=&p->prediction;
+    t_u64 now=0;
+    if (!orchard_predict_current(a,p) || !orchard_clock_now(a,&now) || now<s->last_ns ||
+        now-s->registration.requested_ns>=100000000 || !orchard_predict_current(a,p)) return 0;
+    s->last_ns=now;
+    return 1;
+}
+
+/* Explicit approval of an existing address. No packet can start this
+ * operation or supply a clock calibration, deadline or dispatch budget. */
+static inline int orchard_predict_begin(mlan_adapter *a,const orchard_peer_binding *link,
+                                         t_u32 ppm,t_u64 worst_ns)
+{
+    if (!a || !link || !ppm || ppm>1000 || !worst_ns || worst_ns>=16384000 ||
+        a->mlan_rx_processing || !orchard_clock_idle(a)) return 0;
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!orchard_worker_pair(p,a)) return 0;
+    orchard_prediction *s=&p->prediction;
+    if (!orchard_predict_move(s,OrchardPredictOff,OrchardPredictOwned)) return 0;
+    orchard_prediction_slot *empty=MNULL;
+    if (!__atomic_compare_exchange_n(&a->orchard_aw.prediction,&empty,&s->target,0,
+            __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+        return orchard_predict_publish(s,OrchardPredictRetired);
+    s->peer=*link;
+    s->registration=p->result;
+    s->ppm=ppm;
+    s->worst_ns=worst_ns;
+    s->last_ns=s->registration.sampled_ns;
+    s->latest=a->orchard_aw.latest;
+    s->policy=a->orchard_aw.policy;
+    __builtin_memcpy(s->country,a->country_code,sizeof(s->country));
+    return orchard_predict_publish(s,orchard_predict_mark(a,p) ?
+        OrchardPredictListening : OrchardPredictRetired);
+}
+
+/* Before MLAN strips the RX descriptor. No clock reads, allocations,
+ * waiting, IOCTLs, data delivery, or references to a returned buffer. */
+static inline void orchard_predict_receive(mlan_adapter *a,const mlan_buffer *packet)
+{
+    if (!a || !packet || packet->bss_index!=1 || a->mlan_rx_processing!=MTRUE ||
+        a->rx_buf_size!=MLAN_RX_DATA_BUF_SIZE_4K ||
+        packet->total_pcie_buf_len!=a->rx_buf_size+DMA_ALIGNMENT+MLAN_RX_HEADER_LEN) return;
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!p || !orchard_predict_move(&p->prediction,OrchardPredictListening,
+                                     OrchardPredictOwned)) return;
+    orchard_prediction *s=&p->prediction;
+    t_u32 state=OrchardPredictRetired;
+    if (s->count<2 && orchard_predict_current(a,p)) {
+        const int taken=orchard_aw_take(&s->pending,a,packet,packet->total_pcie_buf_len,&s->peer);
+        if (orchard_predict_current(a,p))
+            state=taken ? OrchardPredictReceived : OrchardPredictListening;
+    }
+    orchard_predict_publish(s,state);
+}
+
+/* Between dispatches, after the captured buffer has been returned. */
+static inline int orchard_predict_confirm(mlan_adapter *a,const orchard_rx_latch *first,
+                                          const orchard_rx_latch *second)
+{
+    if (!a || a->mlan_processing || a->mlan_rx_processing) return 0;
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!p || !orchard_predict_move(&p->prediction,OrchardPredictReceived,
+                                     OrchardPredictOwned)) return 0;
+    orchard_prediction *s=&p->prediction;
+    if (s->count>=2 || !first || !second || first->device_ns<=s->device_ns ||
+        (s->count && first->first_us<=s->samples[0].confirmed) || !orchard_predict_current(a,p) ||
+        !orchard_aw_confirm(&s->samples[s->count],&s->pending,a,&s->peer,first,second,s->ppm) ||
+        !orchard_predict_mark(a,p)) return orchard_predict_publish(s,OrchardPredictRetired);
+    s->device_ns=second->device_ns;
+    ++s->count;
+    return orchard_predict_publish(s,s->count==1 ? OrchardPredictListening : OrchardPredictMeasured);
+}
+
+/* A ready, separate station TSF pair must postdate the last confirmation.
+ * Nothing here starts a command. Discarding the prediction must not free a
+ * command object still owned by the transport. */
+static inline int orchard_predict_project(mlan_adapter *a,orchard_clock_pair *pair)
+{
+    if (!a || !pair || a->mlan_rx_processing || !orchard_clock_idle(a)) return 0;
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!p || !orchard_predict_move(&p->prediction,OrchardPredictMeasured,
+                                     OrchardPredictOwned)) return 0;
+    orchard_prediction *s=&p->prediction;
+    orchard_aw_grant *g=&s->target.grant;
+    if (s->count!=2 || pair->issued!=2 || pair->adapter!=a || !pair->sequence ||
+        pair->sequence==(t_ptr)-1 || pair->sequence<=p->token+2 ||
+        pair->io[0].sample.token!=pair->sequence || pair->io[1].sample.token!=pair->sequence+1 ||
+        pair->io[0].sample.before_ns<s->last_ns || !orchard_predict_current(a,p) ||
+        !orchard_aw_project(pair,a->priv[0],&s->peer,&s->samples[0],&s->samples[1],
+                            s->ppm,s->worst_ns,g) ||
+        !orchard_predict_mark(a,p) || s->last_ns<pair->io[1].sample.after_ns ||
+        !orchard_home_usable(a,&s->peer,&g->slot) || s->last_ns>g->slot.end_ns-s->worst_ns ||
+        g->slot.end_ns-s->worst_ns-s->registration.requested_ns>=100000000)
+        return orchard_predict_publish(s,OrchardPredictRetired);
+    return orchard_predict_publish(s,OrchardPredictWaiting);
+}
+
+/* Called under the real main token after events. Early means wait for a
+ * separate dispatch, not spin or grant time. This only binds a target for
+ * policy controls. A local owner must independently supply its own window. */
+static inline int orchard_predict_step(mlan_adapter *a)
+{
+    if (!a || a->mlan_processing!=MTRUE) return 0;
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!p || !orchard_predict_move(&p->prediction,OrchardPredictWaiting,
+                                     OrchardPredictOwned)) return 0;
+    orchard_prediction *s=&p->prediction;
+    const orchard_aw_grant *g=&s->target.grant;
+    t_u8 cc[2]={s->country[0],s->country[1]};
+    if (!orchard_predict_mark(a,p) || !orchard_change_station(a,p,g,cc) ||
+        s->last_ns>g->slot.end_ns-s->worst_ns)
+        return orchard_predict_publish(s,OrchardPredictRetired);
+    if (s->last_ns<g->slot.start_ns || !orchard_commands_drained(a,MTRUE)) {
+        orchard_predict_publish(s,OrchardPredictWaiting);
+        return 0;
+    }
+    if (!orchard_worker_target_since(a,g,s->last_ns))
+        return orchard_predict_publish(s,OrchardPredictRetired);
+    if (orchard_predict_publish(s,OrchardPredictArmed)) return 1;
+    orchard_change_cancel(&p->change,&p->publication);
+    orchard_aw_revoke(&a->orchard_aw);
+    return 0;
+}

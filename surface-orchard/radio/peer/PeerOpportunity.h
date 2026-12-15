@@ -20,6 +20,13 @@ typedef struct {
     t_u8 master[6];
 } orchard_aw_grant;
 
+#ifdef ORCHARD_HOST_MAILBOX
+typedef struct {
+    t_u32 phase;
+    orchard_aw_grant grant;
+} orchard_prediction_slot;
+#endif
+
 /* No raw Apple IOCTL pointers outlive the setter. An incomplete profile
  * never supplies a TX/RX window. */
 typedef struct {
@@ -52,10 +59,16 @@ typedef struct {
     /* The queues share only cancellation and readiness markers here. */
     t_u32 *publication_state;
     t_u32 *change_phase;
+    orchard_prediction_slot *prediction;
 #endif
 } orchard_aw_state;
 
 #ifdef ORCHARD_HOST_MAILBOX
+enum {
+    OrchardPredictOff, OrchardPredictOwned, OrchardPredictListening,
+    OrchardPredictReceived, OrchardPredictMeasured, OrchardPredictWaiting,
+    OrchardPredictArmed, OrchardPredictRetired
+};
 enum { OrchardChangeUnbound, OrchardChangeIdle, OrchardChangeQueued,
        OrchardChangeApplied, OrchardChangeCancelled };
 static inline void orchard_aw_withdraw(orchard_aw_state *s)
@@ -68,6 +81,8 @@ static inline void orchard_aw_withdraw(orchard_aw_state *s)
 static inline int orchard_aw_settled(const orchard_aw_state *s)
 {
 #ifdef ORCHARD_HOST_MAILBOX
+    const orchard_prediction_slot *slot=__atomic_load_n(&s->prediction,__ATOMIC_ACQUIRE);
+    if (slot && __atomic_load_n(&slot->phase,__ATOMIC_ACQUIRE)!=OrchardPredictArmed) return 0;
     t_u32 *phase=__atomic_load_n(&s->change_phase,__ATOMIC_ACQUIRE);
     return !phase || __atomic_load_n(phase,__ATOMIC_ACQUIRE)==OrchardChangeIdle;
 #else
@@ -96,6 +111,8 @@ static inline void orchard_aw_revoke(orchard_aw_state *state)
 static inline void orchard_aw_disconnected(orchard_aw_state *s)
 {
 #ifdef ORCHARD_HOST_MAILBOX
+    orchard_prediction_slot *slot=__atomic_load_n(&s->prediction,__ATOMIC_ACQUIRE);
+    if (slot) __atomic_store_n(&slot->phase,OrchardPredictRetired,__ATOMIC_RELEASE);
     t_u32 *phase=__atomic_load_n(&s->change_phase,__ATOMIC_ACQUIRE);
     if (phase) __atomic_store_n(phase,OrchardChangeCancelled,__ATOMIC_RELEASE);
 #endif

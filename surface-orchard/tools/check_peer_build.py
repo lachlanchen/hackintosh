@@ -266,7 +266,7 @@ def stage(source, reference, tmp):
                      "905b26cf116cb6b48a3535c606b705710a7bd63a6c7cd16fa62f3c85f3fd37fc")
         for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch", "peer-secondary.patch",
                       "peer-renew.patch", "peer-publish.patch", "station-submit.patch",
-                      "station-receive.patch"):
+                      "station-receive.patch", "peer-prediction.patch"):
             subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                            cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
     return revision

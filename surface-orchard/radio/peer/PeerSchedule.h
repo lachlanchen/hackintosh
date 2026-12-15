@@ -2,17 +2,12 @@
 #pragma once
 #include "PeerIPv6.h"
 #include "PeerCalibration.h"
+#include "PeerEvidence.h"
 
 /* Offline same-channel experiment. The caller, not this parser, must
  * authorize a peer and establish the origin and station-TSF uncertainty
  * of its timing data. No discovery or packet submission is done here.
  * Narrow subset: 16 TU windows, presence 4, 16 operating-class entries. */
-typedef struct {
-    t_u16 counter, remaining;
-    t_u8 master[6], guard, sequence[32];
-    t_u16 home;
-} orchard_aw_timing;
-
 static inline t_u16 orchard_aw16(const t_u8 *p)
 {
     return (t_u16)(p[0] | ((unsigned)p[1] << 8));
@@ -85,12 +80,6 @@ static inline int orchard_aw_decode(const t_u8 *data, unsigned bytes, t_u8 home,
     *out = value;
     return 1;
 }
-
-typedef struct {
-    orchard_aw_timing timing;
-    orchard_peer_binding binding;
-    t_u64 early, late, confirmed;
-} orchard_aw_observation;
 
 static inline int orchard_aw_interior(const orchard_aw_timing *t)
 {

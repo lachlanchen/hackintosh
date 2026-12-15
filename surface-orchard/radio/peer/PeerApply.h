@@ -38,13 +38,42 @@ static inline int orchard_change_clock(mlan_adapter *a,orchard_probe *p,
         orchard_change_station(a,p,g,country);
 }
 
+/* Recheck the registered prediction under the change lock too, before
+ * making its target visible to the independent IO80211 queue. */
+static inline int orchard_predict_current(const mlan_adapter *a,const orchard_probe *p)
+{
+    const orchard_prediction *s=&p->prediction;
+    const orchard_peer_binding *link=&s->peer;
+    const orchard_peer_registration *r=&s->registration;
+    return __atomic_load_n(&a->orchard_aw.prediction,__ATOMIC_ACQUIRE)==&s->target &&
+        __atomic_load_n(&s->target.phase,__ATOMIC_ACQUIRE)==OrchardPredictOwned &&
+        orchard_worker_pair(p,a) && orchard_registration_same(r,&p->result) &&
+        r->sampled_ns==p->result.sampled_ns && orchard_neighbor(a,link) &&
+        link->association==r->association && link->epoch[0]==r->epoch[0] &&
+        link->epoch[1]==r->epoch[1] && link->channel==r->channel &&
+        !__builtin_memcmp(link->local,r->local[1],6) &&
+        __builtin_memcmp(link->remote,r->bssid,6) &&
+        !__builtin_memcmp(a->priv[0]->curr_bss_params.bss_descriptor.mac_address,r->bssid,6) &&
+        orchard_clock_connected(a->priv[0]) &&
+        a->priv[0]->curr_bss_params.bss_descriptor.channel==link->channel &&
+        a->card_type==CARD_TYPE_PCIE8897 && !a->enable_net_mon && !a->priv[1]->tx_pause &&
+        !__builtin_memcmp(s->country,a->country_code,sizeof(s->country)) &&
+        s->policy<~(t_u64)0-6 && s->latest<~(t_u64)0-1 &&
+        a->orchard_aw.policy==s->policy && a->orchard_aw.latest==s->latest &&
+        !a->orchard_aw.control.seen && !a->orchard_aw.local.revision &&
+        __atomic_load_n(&p->change.phase,__ATOMIC_ACQUIRE)==OrchardChangeUnbound;
+}
+
 /* Arm once per independently projected home interval. A replacement
  * always retires all earlier controls, even for the same addresses. */
-static inline int orchard_worker_target(mlan_adapter *a,const orchard_aw_grant *g)
+static inline int orchard_worker_target_since(mlan_adapter *a,const orchard_aw_grant *g,t_u64 floor)
 {
     if (!a || a->mlan_processing!=MTRUE) return 0;
     orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
     orchard_aw_state *s=&a->orchard_aw;
+    const orchard_prediction_slot *bound=__atomic_load_n(&s->prediction,__ATOMIC_ACQUIRE);
+    if (bound && (!p || bound!=&p->prediction.target || g!=&bound->grant ||
+                  !orchard_predict_current(a,p))) return 0;
     orchard_aw_revoke(s);
     t_u32 *owner=__atomic_load_n(&s->change_phase,__ATOMIC_ACQUIRE);
     if (!p || !p->original || (owner && owner!=&p->change.phase)) {
@@ -60,8 +89,13 @@ static inline int orchard_worker_target(mlan_adapter *a,const orchard_aw_grant *
     const t_u32 prior=__atomic_load_n(&c->phase,__ATOMIC_ACQUIRE);
     t_u8 country[2]={0};
     t_u64 mark=c->last_ns>p->result.sampled_ns ? c->last_ns : p->result.sampled_ns;
+    if (floor>mark) mark=floor;
+    const t_u64 policy=s->policy,revision=s->latest;
     int ok=(prior==OrchardChangeUnbound || prior==OrchardChangeIdle) &&
-           c->ticket!=~(t_u64)0 && orchard_change_clock(a,p,g,country,&mark);
+           c->ticket!=~(t_u64)0 && orchard_change_clock(a,p,g,country,&mark) &&
+           s->policy==policy && s->latest==revision &&
+           bound==__atomic_load_n(&s->prediction,__ATOMIC_ACQUIRE) &&
+           (!bound || orchard_predict_current(a,p));
     if (ok) {
         c->target=*g;
         c->registration=p->result;
@@ -75,6 +109,11 @@ static inline int orchard_worker_target(mlan_adapter *a,const orchard_aw_grant *
     if (!ok) orchard_change_cancel(c,&p->publication);
     orchard_change_drop(c);
     return ok;
+}
+
+static inline int orchard_worker_target(mlan_adapter *a,const orchard_aw_grant *g)
+{
+    return orchard_worker_target_since(a,g,0);
 }
 
 static inline int orchard_worker_apply(mlan_adapter *a)

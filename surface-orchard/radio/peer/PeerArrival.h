@@ -5,10 +5,6 @@
 /* Optional 8897 RX evidence, not a request for extra headers. The base
  * ToA/ToD pair and a PCIe dequeue time cannot serve as a TSF. The caller
  * owns an immutable buffer and a matching peer binding for this operation. */
-typedef struct {
-    t_u64 early_ns, late_ns;
-} orchard_rx_stamp;
-
 static inline int orchard_rx_timestamp(const t_u8 *raw, unsigned bytes, orchard_rx_stamp *out)
 {
     if (!raw || !out || bytes!=12 || sizeof(radiotap_timestamp)!=12 ||
@@ -127,13 +123,6 @@ static inline int orchard_rx_bounds(orchard_rx_stamp stamp, const orchard_rx_lat
 /* A future cross-timestamp may arrive after MLAN has already returned
  * this packet to the ring. Retain only decoded fields in an initially
  * empty, owner-serialized slot. No pointers into packet memory survive. */
-typedef struct {
-    orchard_rx_stamp stamp;
-    orchard_aw_timing timing;
-    orchard_peer_binding binding;
-    t_u8 station[6], ap[6], country[COUNTRY_CODE_LEN];
-} orchard_aw_pending;
-
 static inline int orchard_aw_take(orchard_aw_pending *slot,const mlan_adapter *a,
         const mlan_buffer *p,t_u32 capacity,const orchard_peer_binding *link)
 {

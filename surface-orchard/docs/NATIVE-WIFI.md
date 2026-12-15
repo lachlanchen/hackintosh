@@ -2918,6 +2918,55 @@ secondary data, and there is no AWDL registration or Apple delivery path.
 A live owner would need independent synchronization, on-card address
 and filtering evidence, and a verified transport before attempting that.
 
+#### From two arrivals to one worker target
+
+**Binding-12 host experiment, not an AirDrop service.** The
+[isolated patch](../trials/peer-prediction.patch) saves the host buffer
+capacity and connects the [prediction](../radio/peer/PeerPrediction.h)
+to MLAN before descriptor removal and at the main worker's drain point.
+It does not authorize an address or request a firmware filter. Run
+the [peer build check](#peer-interface-isolation-experiment) on the
+binding-12 source, once with `--slow-host` and again with
+`--slow-host --thread-sanitizer`. The build drops all changes when its
+temporary directory goes away.
+
+1. A serialized owner must explicitly select the peer after both address
+   readbacks, in the same association. One renewal owns one attempt, and
+   remains allocated until the workers and callbacks drain. A packet
+   cannot create an owner or choose its dispatch budget. RX requires
+   the exact 4 KiB allocation profile and captures only copied fields.
+2. Outside both workers, confirm each observation using two independent
+   receive-clock latches. A later frame cannot replace a pending one.
+   After the second confirmation, a fresh pair of station clock commands
+   must drain before projecting a home-channel window. These samples
+   cannot be repurposed as the receive-clock latches.
+3. An early main-loop call leaves the prediction pending. A later
+   dispatch must already be inside the interval and have sufficient
+   time left. No spin, timer or retune is requested. Recheck the clock,
+   registrations, country, channel, policy and lifetime on the way into
+   the change lock and again before publishing a target. Disconnect
+   retires the prediction even if an earlier callback resumes.
+4. Only the worker's original prediction can supply the remote window.
+   The six local settings, confirmations and independently bounded local
+   period are still necessary. A target alone permits neither a timing
+   reply nor data transmission.
+
+The [integration test](../tests/peer_prediction.inc) runs the secondary
+startup and both address triples, RX ring, actual STA and main loops,
+station GETs and the C++ timing gate. It overwrites each of 224 returned
+buffers, covers 27 failed cases and the final admissible nanosecond,
+and completes two independent sets of six settings and replies. A
+policy replacement during the final clock read originally armed an
+obsolete target. That regression now has an explicit check.
+
+Card replies, clock correlations, owner dispatch and local timing are
+synthetic. The [GPIO report](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_fw.h#L4140-L4153)
+describes a pin event relative to beacon time, not the device clock
+of an individual receive descriptor. No GPIO, monitor mode, peer
+discovery, network change or over-the-air transmission is involved.
+The test cannot establish a live Apple control caller, usable timestamps,
+an `awdl0` interface, AirDrop or Universal Clipboard.
+
 ### Same-LAN alternative
 
 An optional workaround uses [LocalSend](https://localsend.org/) on both

@@ -8,6 +8,19 @@
 #include "PeerRegistration.h"
 #include "PeerPublication.h"
 #include "PeerChange.h"
+#include "PeerEvidence.h"
+
+/* Mutable only by the phase owner. Single attempt per registration. */
+typedef struct {
+    orchard_prediction_slot target;
+    t_u32 ppm;
+    t_u64 worst_ns,last_ns,policy,latest,device_ns;
+    orchard_peer_binding peer;
+    orchard_peer_registration registration;
+    orchard_aw_pending pending;
+    orchard_aw_observation samples[2];
+    t_u8 country[COUNTRY_CODE_LEN],count;
+} orchard_prediction;
 #endif
 
 /* Fixed addresses for all three reads. A callback never dereferences a
@@ -40,6 +53,7 @@ typedef struct orchard_probe {
     orchard_peer_registration result;
     orchard_publication publication;
     orchard_change change;
+    orchard_prediction prediction;
     t_u64 bound_ns;
 #endif
     unsigned retired;

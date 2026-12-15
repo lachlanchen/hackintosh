@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The only fabricated time sources are the card replies and two independent
+// cross-latches per frame. Nothing is delivered to an Apple interface.
+#include "PeerPrediction.h"
+
+static void prediction_commands(void)
+{
+    adapter.callbacks.moal_map_memory=map_cmd;
+    adapter.callbacks.moal_unmap_memory=unmap_cmd;
+    adapter.callbacks.moal_write_reg=register_sink;
+    adapter.callbacks.moal_get_boot_ktime=continuous;
+    adapter.priv[1]->ops=station.ops;
+}
+
+static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned index)
+{
+    prediction_commands();
+    startup_for_join(index&1);
+    __builtin_memset(first,0,sizeof(*first));
+    __builtin_memset(second,0,sizeof(*second));
+    adapter.data_sent=MTRUE;
+    for (unsigned i=0;i<2;++i) {
+        probe=i ? second : first;
+        assert(orchard_host_probe_bind(probe));
+        const t_ptr token=30000+10*index;
+        if (!i) assert(orchard_host_probe_arm(first,&adapter,token));
+        else assert(orchard_host_probe_renew(second,first,&adapter,token,now));
+        readback=&probe->reads;
+        writes=0;
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+        for (unsigned j=0;j<3;++j) {
+            identity_response(j&1,Matching);
+            mlan_process_pcie_interrupt_cb(&adapter,RX_CMD_RESP);
+        }
+        orchard_peer_registration port={0};
+        assert(orchard_host_probe_read(probe,&adapter,token+i*3,now,&port));
+        assert(orchard_clock_idle(&adapter));
+        now+=100000;
+    }
+    assert(orchard_worker_pair(second,&adapter));
+    probe=NULL;
+    readback=NULL;
+    adapter.data_sent=MFALSE;
+}
+
+static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77],
+                           t_u64 device,unsigned second,unsigned fault)
+{
+    const unsigned before=ingress.released;
+    adapter.callbacks.moal_map_memory=rx_map;
+    adapter.callbacks.moal_write_reg=rx_write;
+    adapter.priv[1]->ops.process_rx_packet=wlan_ops_sta_process_rx_packet;
+    mlan_buffer *p=card.rx_buf_list[ingress.progressed%RingSize];
+    t_u8 *hdr=rx_device_bytes(p);
+    __builtin_memset(hdr,0,RxBytes);
+    t_u8 *raw=hdr+PCIE_INTF_HEADER_LEN;
+    unsigned bytes=action_frame(raw,RxBytes-PCIE_INTF_HEADER_LEN,link,fields,device,second);
+    store16(hdr,bytes+PCIE_INTF_HEADER_LEN);
+    store16(hdr+2,MLAN_TYPE_DATA);
+    if (fault==1) raw[bytes-77-16]^=1;
+    queue_buffer(p);
+    if (fault==2) --p->total_pcie_buf_len;
+    t_u8 n=1;
+    assert(mlan_rx_process(&adapter,&n)==MLAN_STATUS_SUCCESS && n==1);
+    assert(!ingress.detached && ingress.spare==p && ingress.released==before+1);
+    assert(!ingress.received && !ingress.sampled && !adapter.rx_pkts_queued);
+    for (unsigned i=0;i<Storage;++i) assert(p->pbuf[i]==0xdd);
+}
+
+static void predict_main(void)
+{
+    assert(!adapter.data_sent && !adapter.mlan_processing);
+    adapter.data_sent=MTRUE;
+    assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+    assert(adapter.data_sent && !adapter.mlan_processing && !locked);
+    adapter.data_sent=MFALSE;
+}
+
+static void predict_controls(orchard_probe *p,t_u64 first_ns)
+{
+    const orchard_aw_grant *g=&p->prediction.target.grant;
+    orchard_home_slot usable={0};
+    orchard_aw_state *a=&adapter.orchard_aw;
+    assert(!orchard_aw_slot(&adapter,1,&g->peer,&usable));
+    t_u8 schedule[OrchardSequenceBytes]={1};
+    schedule[5]=16;
+    schedule[6]=schedule[7]=3;
+    schedule[9]=255;
+    for (unsigned i=0;i<16;++i) {
+        schedule[12+12*i]=1;
+        schedule[16+12*i]=44;
+        schedule[20+12*i]=0x12;
+    }
+    for (unsigned j=0;j<6;++j) {
+        orchard_sync_request r=changing_request(g,j,schedule);
+        uint64_t ticket=0;
+        assert(peer_gate_change(p,now,&r,&ticket,1,0));
+        predict_main();
+        assert(p->change.phase==OrchardChangeApplied);
+        assert(peer_gate_change(p,now,&r,&ticket,0,0));
+        assert(p->change.phase==OrchardChangeIdle && !p->publication.state);
+        assert(!orchard_aw_slot(&adapter,1,&g->peer,&usable));
+    }
+    /* A separate local fixture, not a copy of the peer's endpoints. */
+    orchard_local_aw local={.binding=g->peer,.revision=1,.policy=orchard_aw_policy(&adapter,&g->peer),
+        .counter=124,.country={'U','S'},.open_ns=first_ns+75000000,.close_ns=first_ns+87000000};
+    assert(local.policy && !a->local.revision);
+    orchard_aw_grant copy=*g;
+    assert(!orchard_aw_replace(&adapter,&copy,&local));
+    ++copy.slot.end_ns;
+    ++local.revision;
+    assert(!orchard_aw_replace(&adapter,&copy,&local));
+    ++local.revision;
+    assert(orchard_aw_replace(&adapter,g,&local));
+    now=local.open_ns;
+    predict_main();
+    assert(orchard_aw_slot(&adapter,local.revision,&g->peer,&usable));
+    assert(usable.start_ns==local.open_ns && usable.end_ns==local.close_ns);
+    assert(p->publication.state==OrchardReplyReady);
+    for (unsigned j=0;j<6;++j) {
+        orchard_sync_request reply={0};
+        uint64_t ticket=0;
+        assert(orchard_reply(&p->publication,&p->result,fields_sync[j],now,&ticket,&reply));
+        assert(reply.key==fields_sync[j] && ticket);
+        assert(orchard_reply(&p->publication,&p->result,fields_sync[j],now,&ticket,NULL));
+    }
+    now=local.close_ns-usable.worst_ns+1;
+    predict_main();
+    assert(!p->publication.state);
+}
+
+enum predict_fault {
+    Normal, Shared, LastInstant, BadPeer, BadBudget, DisconnectRX, WrongStamp,
+    NoSecond, OldTime, CountryRX, DifferentMaster, SameCounter, WrongOwner,
+    TokenSwap, PriorClock, AlreadyUsed, TooLate, Reverse, Disconnect, RejoinNow,
+    PolicyMoved, CountryMoved, ChannelMoved, CancelledProbe, AddressMoved,
+    InterruptedStart, InterruptedBind, StaleBind, NewPolicyBind, LostTimeBind,
+    PredictEnd
+};
+
+static unsigned clock_scenario,clock_read;
+static mlan_status predict_clock(void *ctx,t_u64 *stamp)
+{
+    assert(ctx==&adapter);
+    *stamp=now;
+    ++clock_read;
+    if (clock_read==(clock_scenario==InterruptedStart ? 1u : 2u)) {
+        switch (clock_scenario) {
+        case InterruptedStart:
+        case InterruptedBind: orchard_aw_disconnected(&adapter.orchard_aw); break;
+        case StaleBind: --*stamp; break;
+        case NewPolicyBind: ++adapter.orchard_aw.policy; break;
+        case LostTimeBind: return MLAN_STATUS_FAILURE;
+        default: assert(0);
+        }
+    }
+    return MLAN_STATUS_SUCCESS;
+}
+
+static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i)
+{
+    orchard_prediction *s=&p->prediction;
+    orchard_peer_binding link={.remote={2,8,0,0,0,2},.channel=44,.association=p->link};
+    __builtin_memcpy(link.epoch,p->generation,sizeof(link.epoch));
+    __builtin_memcpy(link.local,p->result.local[1],6);
+    assert(!orchard_predict_begin(&adapter,&link,0,100000));
+    if (i==BadPeer) {
+        __builtin_memcpy(link.remote,link.local,6);
+        assert(!orchard_predict_begin(&adapter,&link,100,100000));
+        return;
+    }
+    if (i==BadBudget) {
+        assert(!orchard_predict_begin(&adapter,&link,100,16384000));
+        return;
+    }
+    assert(orchard_predict_begin(&adapter,&link,100,100000));
+    assert(!orchard_predict_begin(&adapter,&link,100,100000));
+    now=(now/1000+1000)*1000;
+    const t_u64 anchor=now/1000;
+    for (unsigned j=0;j<2;++j) {
+        const t_u64 tsf=anchor+j*65536,device=(tsf+8765432)*1000;
+        orchard_rx_latch left={link,device-500000,tsf-501,tsf-499};
+        orchard_rx_latch right={link,device+100000,tsf+99,tsf+101};
+        now=tsf*1000+150000;
+        store16(fields+3+29,j ? 3 : 65535);
+        for (unsigned bad=1;bad<=2;++bad) {
+            predict_packet(&link,fields,device,j,bad);
+            assert(s->target.phase==OrchardPredictListening);
+        }
+        if (j && i==DifferentMaster) ++fields[3+26];
+        if (j && i==SameCounter) store16(fields+3+29,65535);
+        predict_packet(&link,fields,device,j,0);
+        if (j && i==DifferentMaster) --fields[3+26];
+        assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns<device);
+        predict_packet(&link,fields,device+200000,j,0); // must not replace the captured sample
+        assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns<device);
+        if (j && i>=DisconnectRX && i<=CountryRX) {
+            if (i==DisconnectRX) orchard_aw_disconnected(&adapter.orchard_aw);
+            if (i==WrongStamp) ++right.binding.epoch[0];
+            if (i==OldTime) left.device_ns=s->device_ns;
+            if (i==CountryRX) ++adapter.country_code[2];
+            assert(!orchard_predict_confirm(&adapter,&left,i==NoSecond ? NULL : &right));
+            if (i==CountryRX) --adapter.country_code[2];
+            assert(!orchard_predict_confirm(&adapter,&left,&right));
+            return;
+        }
+        assert(orchard_predict_confirm(&adapter,&left,&right));
+        assert(!orchard_predict_confirm(&adapter,&left,&right));
+        assert(s->count==j+1 && !s->pending.stamp.early_ns);
+    }
+    assert(s->target.phase==OrchardPredictMeasured);
+    prediction_commands();
+    static orchard_clock_pair requests;
+    __builtin_memset(&requests,0,sizeof(requests));
+    dispatch=1;
+    pair=&requests;
+    for (unsigned j=0;j<2;++j) {
+        now+=400000;
+        exchange(&pair->io[j],30006+10*i,now/1000,Valid);
+    }
+    if (i>=DifferentMaster && i<=AlreadyUsed) {
+        if (i==WrongOwner) pair->adapter=NULL;
+        if (i==TokenSwap) ++pair->io[1].sample.token;
+        if (i==PriorClock) pair->io[0].sample.before_ns=s->last_ns-1;
+        if (i==AlreadyUsed) pair->consumed=1;
+        assert(!orchard_predict_project(&adapter,pair));
+        assert(!orchard_predict_project(&adapter,pair));
+        pair=NULL;
+        return;
+    }
+    assert(orchard_predict_project(&adapter,pair));
+    assert(pair->consumed && !orchard_predict_project(&adapter,pair));
+    pair=NULL;
+    assert(s->target.phase==OrchardPredictWaiting && !p->change.phase);
+    const orchard_home_slot slot=s->target.grant.slot;
+    now=slot.start_ns-1;
+    predict_main();
+    assert(s->target.phase==OrchardPredictWaiting && !p->change.phase);
+    ++now;
+    const t_u64 end=slot.end_ns-slot.worst_ns;
+    if (i==LastInstant) now=end;
+    if (i>=TooLate) {
+        if (i==TooLate) now=end+1;
+        if (i==Reverse) now-=2;
+        if (i==Disconnect) orchard_aw_disconnected(&adapter.orchard_aw);
+        if (i==RejoinNow) orchard_association_changed(&station);
+        if (i==PolicyMoved) ++adapter.orchard_aw.policy;
+        if (i==CountryMoved) ++adapter.country_code[0];
+        if (i==ChannelMoved) ++station.curr_bss_params.bss_descriptor.channel;
+        if (i==CancelledProbe) orchard_host_probe_abort(p);
+        if (i==AddressMoved) ++adapter.priv[1]->curr_addr[5];
+        if (i>=InterruptedStart) {
+            clock_read=0;
+            clock_scenario=i;
+            adapter.callbacks.moal_get_boot_ktime=predict_clock;
+        }
+        predict_main();
+        adapter.callbacks.moal_get_boot_ktime=continuous;
+        if (i==CountryMoved) --adapter.country_code[0];
+        if (i==ChannelMoved) --station.curr_bss_params.bss_descriptor.channel;
+        if (i==AddressMoved) --adapter.priv[1]->curr_addr[5];
+        return;
+    }
+    predict_main();
+    assert(s->target.phase==OrchardPredictArmed && p->change.phase==OrchardChangeIdle);
+    assert(p->change.last_ns==now && p->change.target.slot.start_ns==slot.start_ns);
+    assert(p->change.target.slot.end_ns==slot.end_ns && !p->change.ticket);
+    assert(orchard_aw_same_peer(&p->change.target.peer,&link));
+    if (i==LastInstant) {
+        assert(p->change.until_ns==now);
+        return;
+    }
+    ++now;
+    predict_main();
+    assert(p->change.last_ns+1==now && !p->publication.state && !adapter.orchard_aw.local.revision);
+    predict_controls(p,anchor*1000);
+}
+
+static void prediction_cases(t_u8 fields[77])
+{
+    static orchard_probe first,second;
+    chan_freq_power_t region={.channel=44,.freq=5220};
+    adapter.region_channel[0]=(region_chan_t){.valid=1,.band=BAND_A,.num_cfp=1,.pcfp=&region};
+    __builtin_memset(&ingress,0,sizeof(ingress));
+    ingress_setup();
+    for (unsigned i=0;i<PredictEnd;++i) {
+        adapter.orchard_aw=(orchard_aw_state){0};
+        predict_identity(&first,&second,i);
+        predict_run(&second,fields,i);
+        if (i>LastInstant) {
+            if (second.prediction.target.phase!=(i==BadBudget ? OrchardPredictOff : OrchardPredictRetired))
+                fprintf(stderr,"unexpected prediction %u in phase %u\n",i,second.prediction.target.phase);
+            assert(second.prediction.target.phase==(i==BadBudget ? OrchardPredictOff : OrchardPredictRetired));
+            assert(!second.change.phase && !second.publication.state && !adapter.orchard_aw.local.revision);
+        }
+        assert(!locked && !mapped && !timer && orchard_clock_idle(&adapter));
+        orchard_aw_disconnected(&adapter.orchard_aw);
+        if (i!=BadBudget) assert(second.prediction.target.phase==OrchardPredictRetired);
+        adapter.orchard_probe_slot=NULL;
+        adapter.orchard_secondary_owner=NULL;
+    }
+    adapter.region_channel[0]=(region_chan_t){0};
+    for (unsigned i=0;i<RingSize;++i) {
+        const mlan_buffer *p=card.rx_buf_list[i];
+        assert(station_test_unmap(p->pbuf+p->data_offset,p->buf_pa,RxBytes,PCI_DMA_FROMDEVICE));
+        card.rx_buf_list[i]=NULL;
+    }
+    station_test_drained(0,ingress.progressed,RingSize);
+    assert(ingress.progressed==224 && ingress.released==ingress.progressed);
+    puts("Peer prediction: 224 frames, 27 refusals, last ns, two sets of six controls and replies, no TX.");
+}

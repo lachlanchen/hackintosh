@@ -373,6 +373,9 @@ static void pairs(void)
 #include "peer_sync.inc"
 #include "peer_answer.inc"
 #include "peer_publish.inc"
+#ifdef ORCHARD_STATION_RING
+#include "peer_prediction.inc"
+#endif
 #include "peer_timeline.inc"
 
 static void schedules(void)
@@ -528,6 +531,9 @@ static void schedules(void)
     timeline(&result,fields);
     assert(!orchard_home_current(&adapter,&result.peer,&result.slot,0,NULL));
     pair=NULL;
+#ifdef ORCHARD_STATION_RING
+    prediction_cases(fields);
+#endif
     puts("Passed: PSF and MIF headers, consistent truncations, 65536 timestamp flags, clock bounds and stale latches.");
     puts("Passed: 65536 AW counters and masks, adjacent observations, phase ambiguity, clock projection and reconnect.");
 }
