@@ -1023,6 +1023,80 @@ This does **not** prove a hardware power cycle, boot-time attachment,
 default-route or DNS behavior, roaming, sleep recovery, or continuous
 throughput. No AWDL interface appeared. Keep the independent adapter.
 
+### Native startup trial
+
+**2026-12-15: installed for a separate USB entry; first boot pending.**
+This applies only to the original 24G720 installation and its private
+checkout. No EFI image, firmware, network name or password is included.
+Keep the base, charger, independent USB adapter and Kingston connected.
+Be at the Surface with work saved and the camera apps closed. Earlier
+experiments have frozen the computer. This is not a remote restart path.
+
+1. Verify the entry with `python3 tools/stage_native.py check` and
+   `python3 tools/native_startup.py check`. Do not proceed on failure.
+2. At Kingston GRUB press `c`, enter `configfile /native.cfg` and select
+   macOS in the five-second OpenCore picker. The USB default is unchanged.
+3. Sign in. Leave the camera closed. The existing system job waits up to
+   three minutes for a desktop, AC and an active independent en1 primary
+   route. Allow another minute after login for startup and the first
+   Orchard refresh. **Do not run a manual attachment or firmware command.**
+4. Run `./orchard check-native-boot`. Check the physical display and the
+   Apple menu. If already connected, run
+   `./orchard wifi-link --https --sustain` before any manual network
+   selection. Verify Bluetooth audio, touch and each color preview
+   separately. A recorded attempt does not prove success or auto-join.
+5. On a failure, keep the backup adapter connected. Do not restart the
+   service. The internal default and the existing `video.cfg` entry have
+   no startup marker. To undo the dispatch from the desktop run `sudo -v`
+   then `python3 tools/native_startup.py rollback`. This restores the exact
+   old script for subsequent boots and leaves two inert helpers on disk.
+
+The [stager](../tools/stage_native.py) starts from the unmodified dual
+profile. Only the radio binary, its Info.plist and config change. Intel
+display policy, the camera executable and both picker rules stay intact.
+The lab and normal profiles remain separate. USB readback matched 385
+files (inventory SHA-256
+`8fd43c3d045fa452bb0e4eb09afce78ce39689fac9da07ad03e5c3d3eb5e294f`),
+all earlier shortcuts and 1,042 recovery files. The kernel firmware flag
+remains off. No GPU trial, IR stream, AWDL or CUDA driver is included.
+
+The [installed dispatch](../radio/start-native.sh) precedes the unchanged
+legacy script in the existing one-shot job; no launchd reload or new job.
+Only a marked boot dispatches to the [local helper](../radio/NativeBoot.swift).
+It checks the OS, safe boot, boot flags, two loaded UUIDs, idle dual
+camera, PCI device and gate, independent network, USB device IDs, input
+hashes and ownership. The USB IDs are presence checks, not a fresh
+recovery audit. It records one attempt before attachment, matches the
+controller across registry views and requires a pristine firmware status
+before upload. No retry or hardware reset. The separate login preference
+requests power once on a matching published port; macOS manages joins.
+
+For review only: `sh scripts/build_native_boot.sh` builds and runs the
+simulated policy tests without installing anything. Two local builds
+matched. The private stager has separate `prepare`, `publish` and `check`
+modes. The [installer](../tools/native_startup.py) requires the exact
+reviewed local builds, a verified rejoin, USB readback and unchanged live
+connection for `rehearse` and `enable`. The live lab declined the new
+helper in read-only mode as expected. The job and startup timing are
+unproven until a marked boot has run.
+
+### Normal boot rehearsal
+
+`./orchard review-normal-native` works only on temporary private copies.
+It checks the original normal boot and the two differences in the USB
+picker policy. It copies five files to two distinct bundle paths while
+leaving every driver referenced by the old configuration intact. After
+one simulated config switch it restores the original config, confirms
+the old rescue helper recognizes the result, then removes the unused
+aliases from the copy. The 385-file inventory, both loaders and the three
+existing OpenCore validator findings matched. There were no new findings.
+
+This is **not** a deployment tool. The old rescue helper does not know
+the proposed active config. Real promotion needs a verified new recovery
+path, successful boot and rejoin tests, and a separately qualified policy
+for use without the Kingston and backup adapter. Do not copy the USB
+config onto the internal disk.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional

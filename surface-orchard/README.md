@@ -49,13 +49,17 @@ or restart. If it fails, do not repeat it.
 **Which Surface Book 2 boot?** On the recorded Kingston only, save work,
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.
-For an attended Wi-Fi trial, verify the Kingston from the original private
+For the [automatic startup trial](docs/NATIVE-WIFI.md#native-startup-trial),
+keep the Kingston inserted, sign in and run `./orchard check-native-boot`.
+**Do not issue a manual attachment or firmware request on this profile.**
+For the manual lab instead, verify the Kingston from the original private
 checkout with `python3 tools/stage_lab.py check-recovery`. **After login**, run
 `./orchard check-lab-boot --require-recovery` to verify the running driver.
 The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
+| Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Not yet boot-verified. |
 | Native Wi-Fi development | `configfile /lab.cfg` | [Binding-12 lab](docs/NATIVE-WIFI.md#binding-12-recovery-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |
 | Qualify both cameras for normal startup | `configfile /video.cfg` | [Both RGB cameras](docs/CAMERA.md#dual-video-trial) with the previous normal Marvell and Bluetooth startup. |
 | Orchard network list | `configfile /daily.cfg` | [Manual scan-list radio](docs/DAILY-USE.md#dual-video-with-network-names), not native Wi-Fi. |
@@ -98,6 +102,8 @@ are offline only.
 
 On the original private checkout, [`./orchard review-normal-video`](docs/DISTRIBUTION.md#normal-video-rehearsal)
 tests a full-width front and rear camera upgrade and rollback **on copies only**.
+The separate [`./orchard review-normal-native`](docs/NATIVE-WIFI.md#normal-boot-rehearsal)
+checks an alternate driver pair and configuration-only rollback, also on copies.
 The [normal upgrade](docs/DISTRIBUTION.md#promote-dual-video) requires live
 verification first. No machine-specific EFI or firmware is in the package.
 See [what works without a restart](docs/DAILY-USE.md#what-works-without-a-restart)

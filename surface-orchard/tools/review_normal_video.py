@@ -65,7 +65,7 @@ def checked_workspace():
     return private
 
 
-def review():
+def review(*, with_station=False):
     private = checked_workspace()
     usb = inventory(DUAL.profile)
     if len(usb) != 385 or fingerprint(usb) != VIDEO_TREE or usb.get(KEY) != DUAL_SHA:
@@ -128,6 +128,11 @@ def review():
         config.write_bytes(normal)
         unchanged()
         rehearse(LIVE_BUNDLE/EXE, DUAL_SHA, LIVE, front, FRONT)
+        if with_station:
+            from review_normal_native import exercise
+            exercise(root, front, normal, unchanged)
+            unchanged()
+            check_tree(profile, front, FRONT)
     print("Private rehearsal: 385 files; the dual-camera executable was the only change.")
     print("Restored the exact front-only tree and recognized the camera-disabled fallback.")
     print("OpenCore 1.0.6: the three recorded validator findings are unchanged.")

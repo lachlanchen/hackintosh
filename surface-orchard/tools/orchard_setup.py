@@ -78,6 +78,7 @@ def main(argv=None):
     build.add_argument("--session", action="store_true", help="verify the exact binding-11 trial")
     build.add_argument("--recovery", action="store_true", help="verify the exact binding-12 Wi-Fi trial")
     commands.add_parser("check-station-boot", help="verify the mounted Kingston station trial without starting it")
+    commands.add_parser("check-native-boot", help="inspect native.cfg startup, radio, Bluetooth and IPv4 without joining")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
     revision = lab.add_mutually_exclusive_group()
@@ -99,6 +100,7 @@ def main(argv=None):
     video.add_argument("kingston", type=Path)
     video.add_argument("installed_ubuntu", type=Path)
     commands.add_parser("review-normal-video", help="rehearse the dual-camera change in a private temporary copy only")
+    commands.add_parser("review-normal-native", help="rehearse the dual camera and native station on temporary copies")
     for action, description in (
         ("verify-camera", "verify a notarized camera ZIP without checking local drivers"),
         ("install-camera", "install or update the camera app; use --check to test readiness only"),
@@ -110,6 +112,10 @@ def main(argv=None):
             cmd.add_argument("--check", action="store_true",
                              help="check the archive, idle driver and installation prerequisites without installing")
     args = p.parse_args(argv)
+    if args.action == "review-normal-native":
+        from review_normal_video import review
+        review(with_station=True)
+        return 0
     if args.action == "review-normal-video":
         from review_normal_video import review
         review()
@@ -126,6 +132,9 @@ def main(argv=None):
     if args.action == "check-station-boot":
         from stage_station import check_boot
         return check_boot()
+    if args.action == "check-native-boot":
+        from check_native_startup import check
+        return check()
     if args.action == "check-lab-boot":
         from stage_lab import check_boot
         return check_boot(require_scan=args.require_scan, require_join=args.require_join,

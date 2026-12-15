@@ -2,6 +2,7 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 from io import StringIO
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import sys
@@ -14,6 +15,7 @@ import orchard_postboot as boot
 import camera_runtime as camera
 from orchard_setup import main
 import stage_lab as lab
+import stage_native as native
 import trial_devices as trial
 import resume_station as resume
 
@@ -37,6 +39,33 @@ def config():
 
 
 class LabTests(unittest.TestCase):
+    def test_native_keeps_display_and_arms_only_the_station(self):
+        station, _ = config()
+        cfg = plistlib.loads(native.configuration(deepcopy(station)))
+        self.assertEqual(cfg["DeviceProperties"]["Add"][lab.WLAN].pop(native.START), b"\x0c")
+        self.assertIn("opt-in", cfg["Kernel"]["Add"][-2].pop("Comment"))
+        self.assertEqual(cfg, station)
+        self.assertEqual(native.NATIVE.shortcut, b"if chainloader /SB2/native/OpenCore.efi; then\n  boot\nfi\n")
+
+    def test_native_rejects_lab_or_prearmed_device(self):
+        for prop, values in ((lab.WLAN, {"orchard,native-wifi-ready": b"\1"}),
+                             (lab.WLAN, {native.START: b"\x0c"}),
+                             (lab.CIO2, {boot.LAB_MARKER: b"\1"}),
+                             (lab.IGPU, {native.START: b"\x0c"}),
+                             (lab.IGPU, {"disable-external-gpu": b"\0"})):
+            cfg, _ = config()
+            cfg["DeviceProperties"]["Add"][prop].update(values)
+            with self.assertRaises(ValueError):
+                native.configuration(cfg)
+        cfg, _ = config()
+        cfg["ACPI"]["Add"][0]["Enabled"] = False
+        with self.assertRaises(ValueError):
+            native.configuration(cfg)
+        cfg, _ = config()
+        cfg["Kernel"]["Add"].insert(0, dict(BundlePath="OrchardGP106Aperture.kext"))
+        with self.assertRaises(ValueError):
+            native.configuration(cfg)
+
     def test_limited_change(self):
         station, passive = config()
         cfg = lab.configuration(station, passive)

@@ -12,6 +12,12 @@ from verify_recovery import digest
 PREFIX = "art.lazying.surface-orchard."
 RADIO = FIELD_DIR.parent / "Radio"
 RADIO_JOB = FIELD_JOB.with_name(PREFIX + "radio.plist")
+LEGACY_SCRIPT = "f90027b27e9424a5de20d93cc2a3e0fa25f3a3b7a59d19442d10d2aa1f418f1d"
+NATIVE_SCRIPT = "a5a75e604d298b584badadd8f29c06479cbfc84bad633a151e6620108906600a"
+NATIVE_PINS = {
+    "native-boot": "2ff16d21eb40656f00a4fa619542854502782a9ea27c3c4804d6cb87ccbbf874",
+    "attach-station-v12": "9fd2f5ff58eef6bb00a4248cf81f525ea45fec0fa63e47b7ae8a70a9ec5861d2",
+}
 RADIO_PINS = {
     "marvell_fwupload": "3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     "orchard_scan_reader": "3b0fb204be75bc69b02dc22509659f127a565d4dcd69c5440703f664cfaa8f0d",
@@ -60,13 +66,21 @@ def camera_job():
 
 def radio_job():
     files = {RADIO / name: sha for name, sha in RADIO_PINS.items()}
-    for path in (RADIO_JOB, RADIO / "start-trial.sh"):
-        files[path] = digest(ROOT / "radio" / path.name)
+    files[RADIO_JOB] = digest(ROOT / "radio" / RADIO_JOB.name)
+    script = RADIO / "start-trial.sh"
+    if script.is_symlink() or not script.is_file():
+        return False
+    files[script] = digest(script)
+    if files[script] == NATIVE_SCRIPT:
+        files.update({RADIO / name: sha for name, sha in NATIVE_PINS.items()})
+    elif files[script] != LEGACY_SCRIPT:
+        return False
     for path, sha in files.items():
         if any(p.is_symlink() or p.stat().st_uid or p.stat().st_mode & 0o6022
                for p in (path, *path.parents)):
             return False
-        if not path.is_file() or digest(path) != sha:
+        if (not path.is_file() or digest(path) != sha or
+                (path.name in NATIVE_PINS and not os.access(path, os.X_OK))):
             return False
     return check_job(RADIO_JOB, ["/bin/sh", str(RADIO / "start-trial.sh")], oneshot=True)
 

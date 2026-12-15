@@ -19,9 +19,11 @@ picker and other EFI drivers were preserved.
 - **Networking and phone sharing:** Keep the working USB network adapter
   for remote access during driver development. The earlier Orchard Wi-Fi
   driver joins networks but presents Ethernet, not Apple Wi-Fi. The
-  [native trial](NATIVE-WIFI.md#binding-9-live-traffic) passed one
-  HTTPS transfer, then stalled and failed to rejoin. Do not rely on it
-  for remote access. Real AirDrop needs
+  [binding-12 lab](NATIVE-WIFI.md#binding-12-live-traffic) passed repeated
+  bound HTTPS samples and rejoined through the Apple menu. The
+  [native.cfg trial](NATIVE-WIFI.md#native-startup-trial) separates startup
+  testing from the GPU and IR experiments. Keep independent remote access.
+  Real AirDrop needs
   Apple's peer Wi-Fi transport and Bluetooth; [Universal Clipboard](https://support.apple.com/en-gb/102430)
   also requires the Continuity/Handoff path. Neither is restored merely by
   renaming Ethernet. The [same-LAN workaround](NATIVE-WIFI.md#same-lan-alternative)
@@ -213,6 +215,9 @@ The status row checks the Marvell station and its matching data port.
 can be expected before an attended manual start. The menu never starts
 that radio. The settings shortcut does not populate Apple's cache or fix
 an empty list; see [scan checks](NATIVE-WIFI.md#apple-scan-handoff).
+On the optional native.cfg boot, allow the system startup job to run after
+login. Do not attach or upload manually. Run `./orchard check-native-boot`
+and check the result before doing a [traffic test](NATIVE-WIFI.md#verify-station-traffic).
 
 **Forget an Orchard Network** removes the old Orchard password and its
 Auto-Join selection only. It does not remove a network saved in macOS.

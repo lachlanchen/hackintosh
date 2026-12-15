@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import orchard_setup
 import review_normal_video as video
+import review_normal_native as native
 import undo_front
 
 
@@ -30,6 +31,38 @@ def configs():
 
 
 class ReviewTests(unittest.TestCase):
+    def test_station_projection_keeps_normal_picker_and_aliases_only_two_drivers(self):
+        normal, usb = configs()
+        for cfg in (normal, usb):
+            cfg["Kernel"]["Add"] = [dict(BundlePath=name, Comment="test") for name in native.NAMES]
+        marked = deepcopy(usb)
+        marked["DeviceProperties"]["Add"][native.WLAN] = {"orchard,native-wifi-trial": b"\1", native.START: b"\x0c"}
+        marked["Kernel"]["Add"][0]["Comment"] = "station"
+        out = plistlib.loads(native.projected(plistlib.dumps(normal), usb, marked))
+        self.assertEqual([row["BundlePath"] for row in out["Kernel"]["Add"]], list(native.NAMES.values()))
+        self.assertEqual(out["Misc"], normal["Misc"])
+        for keys, value in (
+                (("DeviceProperties", "Add", native.WLAN, native.START), b"\1"),
+                (("DeviceProperties", "Add", native.WLAN, "orchard,native-wifi-ready"), b"\1"),
+                (("Kernel", "Add", 1, "BundlePath"), "other.kext"),
+                (("Kernel", "Add", 0, "ExecutablePath"), "other"),
+                (("Misc", "Boot", "Timeout"), 0)):
+            bad = deepcopy(marked)
+            entry = bad
+            for key in keys[:-1]:
+                entry = entry[key]
+            entry[keys[-1]] = value
+            with self.assertRaises(ValueError):
+                native.projected(plistlib.dumps(normal), usb, bad)
+
+    def test_native_cli_only_accepts_rehearsal(self):
+        with patch.object(video, "review") as run, patch.object(sys, "stderr", StringIO()):
+            self.assertEqual(orchard_setup.main(["review-normal-native"]), 0)
+            for arg in ("--install", "--restart", "/Volumes/EFI"):
+                with self.assertRaises(SystemExit):
+                    orchard_setup.main(["review-normal-native", arg])
+            run.assert_called_once_with(with_station=True)
+
     def test_only_two_typed_policy_differences(self):
         normal, usb = configs()
         video.compare_policy(normal, usb)
