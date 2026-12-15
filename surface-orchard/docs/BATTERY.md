@@ -30,6 +30,15 @@ this matches 5,706 mAh for remaining, full and design, 7,570 mV and one
 cycle. Under BigSurface the reader withholds this exact combination as
 ambiguous. This is a heuristic, not proof a specific EC request failed.
 
+The [BigSurface adapter key](https://github.com/Xiashangning/BigSurface/blob/a7f87e343e431304b741c096e677bc72aabd2bc7/BigSurface/BigSurface/SurfaceBattery/KeyImplementations.cpp#L11-L29)
+also has a fixed external-power record. On the 2026-12-15 compute boot,
+the single BigSurface driver, AC flag, family 0xba and 60 W field matched
+that pattern. The reader flags this as a possible placeholder, without
+retaining an adapter identifier. It does not measure the charger.
+[Microsoft lists 95 W](https://support.microsoft.com/en-us/surface/battery/surface-charging-requirements-and-power-supplies-surface-book)
+for the 15-inch Surface Book 2. A macOS report of 60 W here does not
+prove the charger is undersized or explain the CPU's 402 MHz limit.
+
 ## Compare with Windows without rebooting
 
 `python3 tools/battery_status.py` reports the live macOS view without

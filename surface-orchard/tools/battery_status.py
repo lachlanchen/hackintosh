@@ -149,6 +149,17 @@ def mac_report(rows, drivers, hubs=(), uptime_ns=None):
             "driver_battery_count": number(driver.get("BatteryCount")),
             "whole_device_charge_pct": None, "whole_device_health_pct": None,
             "note": "Per published pack only. No verified energy-weighted dual-pack provider on this boot."}
+    # ACID::readAccess uses a fixed record on external power. Compare
+    # non-identifying fields only, never copy adapter details to the report.
+    if driver.get("CFBundleIdentifier") == "com.xavier.BigSurface":
+        for node in rows:
+            if not isinstance(node, dict) or node.get("ExternalConnected") is not True:
+                continue
+            details = node.get("AdapterDetails")
+            if (isinstance(details, dict) and number(details.get("FamilyCode")) == 0xba and
+                    number(details.get("Watts")) == 0x3c):
+                result["possible_adapter_placeholder"] = True
+                break
     sample = hub_snapshot(hubs, time.monotonic_ns() if uptime_ns is None else uptime_ns)
     if sample is not None:
         result.update(sample, source="macOS AppleSmartBattery + SB2 EC snapshot",
@@ -178,6 +189,8 @@ def check():
         return f"charge {charge}; full/design {ratio}; cycles {cycles if cycles is not None else 'unknown'}"
 
     report = read_mac()
+    if report.get("possible_adapter_placeholder"):
+        print("AC: 60 W matches BigSurface placeholder data. Actual charger power unknown.")
     if not report["visible_packs"]:
         print("macOS: no installed battery published.")
     for index, pack in enumerate(report["visible_packs"], 1):

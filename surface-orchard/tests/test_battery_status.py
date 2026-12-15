@@ -45,6 +45,28 @@ class BatteryTests(unittest.TestCase):
                 self.assertIn("estimated with design voltage", text)
                 self.assertIn("charge 83.3%; full/design 54.5%", text)
 
+    def test_adapter_placeholder_is_not_a_charger_measurement(self):
+        driver = {"CFBundleIdentifier": "com.xavier.BigSurface"}
+        data = {"Watts": 60, "FamilyCode": 0xba, "SerialNumber": "private-marker"}
+        node = {"AdapterDetails": data, "ExternalConnected": True}
+        report = mac_report([node], [driver])
+        self.assertTrue(report["possible_adapter_placeholder"])
+        self.assertNotIn("private-marker", str(report))
+        with patch.object(battery_status, "read_mac", return_value=report), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(battery_status.check(), 77)
+        self.assertIn("Actual charger power unknown", out.getvalue())
+        self.assertNotIn("private-marker", out.getvalue())
+        for details in (None, [], {}, data | {"Watts": 95}, data | {"FamilyCode": 1},
+                        data | {"Watts": "60"}, data | {"Watts": 60.0}):
+            self.assertNotIn("possible_adapter_placeholder",
+                             mac_report([node | {"AdapterDetails": details}], [driver]))
+        for drivers in ([], [{}], [driver, driver]):
+            self.assertNotIn("possible_adapter_placeholder", mac_report([node], drivers))
+        for state in (False, None, 1):
+            self.assertNotIn("possible_adapter_placeholder",
+                             mac_report([node | {"ExternalConnected": state}], [driver]))
+
     def test_bigsurface_placeholder_is_not_a_measurement(self):
         driver = dict(CFBundleIdentifier="com.xavier.BigSurface", BatteryCount=1)
         raw = dict(AppleRawCurrentCapacity=5706, AppleRawMaxCapacity=5706, DesignCapacity=5706,
