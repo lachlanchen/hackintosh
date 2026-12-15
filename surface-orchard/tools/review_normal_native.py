@@ -8,7 +8,7 @@ from review_normal_video import (FINDINGS, FRONT, LOADERS, VALIDATOR, checked_so
                                   compare_policy, normalized_validation, validate_pair)
 from stage_daily import fingerprint
 from stage_devices import DUAL, WLAN
-from stage_native import NATIVE, START, TREE
+from stage_native import NATIVE, NORMAL_START, START, TREE
 from update_front_scene import signature
 from usb_gpu_visibility import inventory
 from verify_recovery import digest
@@ -32,9 +32,11 @@ def projected(original, video, native):
             [e["BundlePath"] for e in add[-2:]] != list(NAMES)):
         raise ValueError("Unexpected driver entries")
     add[-2]["Comment"] = entries[0]["Comment"]
-    # The only allowed changes beyond the known picker delta are aliases
-    # to the *same* bytes; never replace a file referenced by the fallback.
     compare_policy(normal, native)
+    # Select the normal startup helper, not the USB-only dispatch. Keep
+    # the identical driver bytes beside the untouched fallback bundles.
+    props[WLAN] = target.copy()
+    props[WLAN][NORMAL_START] = props[WLAN].pop(START)
     for row in add[-2:]:
         row["BundlePath"] = NAMES[row["BundlePath"]]
     return plistlib.dumps(normal, sort_keys=False)

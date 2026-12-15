@@ -22,6 +22,13 @@ class NativeStartup(unittest.TestCase):
                        marvell_build="native-binding-trial", intel_accelerator_attached=True,
                        legacy_camera_kext_loaded=False, front_camera_trial=camera)
         self.assertTrue(audit.selected(current, props))
+        normal = [{audit.NORMAL_START: b"\x0c"}]
+        both = [normal[0] | props[0]]
+        self.assertTrue(audit.selected(current, normal, normal=True))
+        self.assertFalse(audit.selected(current, props, normal=True))
+        self.assertFalse(audit.selected(current, normal))
+        for mode in (True, False):
+            self.assertFalse(audit.selected(current, both, normal=mode))
         for key in current:
             self.assertFalse(audit.selected({k:v for k,v in current.items() if k != key}, props))
         for change in (dict(front_field="standard"), dict(infrared_id="idle")):
@@ -121,6 +128,8 @@ class NativeStartup(unittest.TestCase):
             self.assertEqual(test(), 77)
         first.side_effect = None
         self.assertEqual(test(), 0)
+        self.assertEqual(orchard_setup.main(["check-normal-boot", "--sustain"]), 0)
+        startup.assert_called_with(normal=True)
         self.assertNotIn("local-address", str(log.call_args_list))
 
     def setUp(self):

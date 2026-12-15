@@ -133,8 +133,8 @@ Bluetooth, create a privileged helper or enable a driver. Local ad hoc
 signatures check integrity, not publisher identity. Use only reviewed
 source. For immediate activation or rollback, see [daily use](DAILY-USE.md#auto-join-after-login-or-wake).
 
-On the exact [binding-12 lab](NATIVE-WIFI.md#binding-12-recovery-trial)
-only, **Turn On Wi-Fi at Login** defaults to enabled. It requires the
+On the exact [binding-12 station](NATIVE-WIFI.md#native-startup-trial),
+**Turn On Wi-Fi at Login** defaults to enabled. It requires the
 station to have been started separately. After the Marvell port appears
 the menu checks for one matching CoreWLAN interface, at most three times
 on its existing status timer. It requests power at most once per boot
@@ -159,8 +159,11 @@ owns the output. No powered controller means the menu cannot reconnect it.
 
 ## Boot checks
 
-`./orchard startup` compares the running services and drivers with the recorded
-front-only normal boot. `./orchard gpu` and `./orchard airdrop` check local
+`./orchard startup` checks the [normal station and dual cameras](NATIVE-WIFI.md#normal-station-recovery)
+on a marked normal boot or the previous radio policy on a fallback.
+Use `./orchard check-normal-boot` to include the current station link
+and IPv4. The corresponding USB command is `./orchard check-native-boot`.
+`./orchard gpu` and `./orchard airdrop` check local
 prerequisites, without a GPU launch or a file transfer. They provide
 diagnostics, not installations.
 
@@ -216,13 +219,17 @@ The three recorded OpenCore 1.0.6 validator findings did not change.
 No USB, EFI mount, reboot, firmware transfer or administrator access
 is required. There is no install option.
 
-Success is **not boot approval**. The normal profile still has the
-front-only standard field. Before promotion, verify an attended
+Success is **not boot approval**. For a front-only system with the
+earlier radio, the camera-only path requires an attended
 `video.cfg` boot with both physical previews, Wi-Fi traffic and Bluetooth
 audio, then recheck the actual ESP and independent rollback media.
 Do not replace the boot configuration or use the retired radio trial.
 
 ### Promote dual video
+
+**Historical camera-only path.** Do not use this on the installed
+[normal station pair](NATIVE-WIFI.md#normal-station-recovery). It
+specifically requires the older radio and configuration.
 
 The local maintenance tool has two additional actions on the recorded
 Surface. These are **not** part of installation or the rehearsal. The

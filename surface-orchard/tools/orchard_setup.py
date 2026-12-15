@@ -81,10 +81,11 @@ def main(argv=None):
     build.add_argument("--recovery", action="store_true", help="verify the exact binding-12 Wi-Fi trial")
     build.add_argument("--toggle", action="store_true", help="verify the offline binding-13 power candidate")
     commands.add_parser("check-station-boot", help="verify the mounted Kingston station trial without starting it")
-    native = commands.add_parser("check-native-boot", allow_abbrev=False,
-                                 help="inspect native.cfg startup, radio, Bluetooth and IPv4 without joining")
-    native.add_argument("--sustain", action="store_true",
-                        help="also verify the first join with six Marvell-bound Apple HTTPS requests over two minutes")
+    for mode, label in (("native", "native.cfg"), ("normal", "normal station")):
+        native = commands.add_parser("check-" + mode + "-boot", allow_abbrev=False,
+                                     help=f"inspect {label} startup, radio, Bluetooth and IPv4 without joining")
+        native.add_argument("--sustain", action="store_true",
+                            help="verify the first join with six Marvell-bound Apple HTTPS requests over two minutes")
     commands.add_parser("check-compute-boot", help="check a fresh compute.cfg boot without a GPU request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
@@ -141,9 +142,9 @@ def main(argv=None):
     if args.action == "check-station-boot":
         from stage_station import check_boot
         return check_boot()
-    if args.action == "check-native-boot":
+    if args.action in ("check-native-boot", "check-normal-boot"):
         from check_native_startup import check
-        return check(sustain=args.sustain)
+        return check(sustain=args.sustain, normal=args.action == "check-normal-boot")
     if args.action == "check-compute-boot":
         from check_gpu import check_compute_boot
         return check_compute_boot()

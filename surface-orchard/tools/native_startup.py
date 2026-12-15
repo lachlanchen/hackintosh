@@ -8,8 +8,8 @@ import tempfile
 from uuid import uuid4
 
 from check_restart import route_present
-from check_startup import (LEGACY_SCRIPT, NATIVE_PINS, NATIVE_SCRIPT, RADIO, RADIO_JOB,
-                           ROOT, radio_job)
+from check_startup import (LEGACY_SCRIPT, NATIVE_PINS, NATIVE_SCRIPT, NORMAL_PINS,
+                           NORMAL_SCRIPT, RADIO, RADIO_JOB, ROOT, radio_job)
 from check_station import ipv4, join_generation, station
 from orchard_postboot import report
 from stage_native import run as review
@@ -40,7 +40,7 @@ def replace(source, name, pin, old):
     """Check root-owned bytes before atomic rename. No execution or job reload."""
     target = RADIO/name
     tmp = RADIO/(".stage-" + uuid4().hex)
-    if name not in (SCRIPT, *NATIVE_PINS) or source.is_symlink() or digest(source) != pin:
+    if name not in (SCRIPT, *NATIVE_PINS, *NORMAL_PINS) or source.is_symlink() or digest(source) != pin:
         raise ValueError("Unexpected input")
     def unchanged():
         if old is None:
@@ -104,7 +104,7 @@ def run(mode):
     if not radio_job():
         raise ValueError("Radio job, its files or previous exit were not verified")
     if mode == "check":
-        if not trusted(target, NATIVE_SCRIPT):
+        if not (trusted(target, NATIVE_SCRIPT) or trusted(target, NORMAL_SCRIPT)):
             raise ValueError("No native dispatch installed")
         print("Pinned native startup dispatch and original fallback present. No firmware test.")
         return

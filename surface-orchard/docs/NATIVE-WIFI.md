@@ -1073,7 +1073,14 @@ candidate.
 
 ### Native startup trial
 
-**2026-12-15: installed for a separate USB entry; first boot pending.**
+**2026-12-15: automatic power and first join confirmed on native.cfg.**
+The owner reported no click or network selection at login. The first
+join passed all six Marvell-bound HTTPS samples (HTTP 200) over two
+minutes with the same IPv4 address, counters and independent en1 default.
+The owner separately confirmed the front and rear previews, Bluetooth
+audio and touchscreen input. Later bound requests also succeeded.
+This does not establish AirDrop, sleep recovery or internal boot.
+
 This applies only to the original 24G720 installation and its private
 checkout. No EFI image, firmware, network name or password is included.
 Keep the base, charger, independent USB adapter and Kingston connected.
@@ -1094,10 +1101,10 @@ experiments have frozen the computer. This is not a remote restart path.
    or opening a camera. This also performs the local checks. Verify
    Bluetooth audio, touch and each color preview separately afterwards.
 5. On a failure, keep the backup adapter connected. Do not restart the
-   service. The internal default and the existing `video.cfg` entry have
-   no startup marker. To undo the dispatch from the desktop run `sudo -v`
-   then `python3 tools/native_startup.py rollback`. This restores the exact
-   old script for subsequent boots and leaves two inert helpers on disk.
+   service. The existing `video.cfg` and `normal.cfg` USB entries have
+   no automatic station marker. See [normal recovery](#normal-station-recovery)
+   for the internal configuration; the original USB-only dispatcher
+   rollback must not be used on the extended dispatch.
 
 The optional traffic check requires a same-boot menu power observation,
 the startup attempt token, a successful radio job, matching services,
@@ -1137,8 +1144,8 @@ matched. The private stager has separate `prepare`, `publish` and `check`
 modes. The [installer](../tools/native_startup.py) requires the exact
 reviewed local builds, a verified rejoin, USB readback and unchanged live
 connection for `rehearse` and `enable`. The live lab declined the new
-helper in read-only mode as expected. The job and startup timing are
-unproven until a marked boot has run.
+helper in read-only mode as expected. The marked USB boot subsequently
+completed the one-shot job and recorded exactly one successful join.
 
 ### Normal boot rehearsal
 
@@ -1151,11 +1158,56 @@ the old rescue helper recognizes the result, then removes the unused
 aliases from the copy. The 385-file inventory, both loaders and the three
 existing OpenCore validator findings matched. There were no new findings.
 
-This is **not** a deployment tool. The old rescue helper does not know
-the proposed active config. Real promotion needs a verified new recovery
-path, successful boot and rejoin tests, and a separately qualified policy
-for use without the Kingston and backup adapter. Do not copy the USB
-config onto the internal disk.
+This is **not** a deployment tool. Do not copy the USB configuration
+onto the internal disk. The old rescue helper cannot restore this pair.
+
+### Normal station recovery
+
+Only for the recorded Surface on 24G720. The normal profile uses the
+same five driver files as `native.cfg` at two additional bundle paths
+and a separate `orchard,normal-station` property. The prior files
+remain intact. The five-second picker, internal launcher, Intel graphics,
+Safe Mode exclusion and one-attempt limit are retained. The recovery
+stick and en1 are mandatory for installation, not for ordinary startup.
+**Connect AC and sign in within three minutes. Leave Camera closed
+until the radio starts.** The helper does not reset or retry the card.
+Never start another firmware upload on a marked boot.
+
+Use `./orchard startup` for the normal jobs, `./orchard check-normal-boot`
+for the station and IPv4. With the independent adapter active and first,
+add `--sustain` before opening cameras or selecting a network. This
+requires one completed join. A passing USB test does not pass this check.
+
+If the new profile fails, use the verified Kingston. `configfile /normal.cfg`
+at its GRUB prompt boots the previous radio without the custom cameras;
+`configfile /video.cfg` retains the dual cameras with the older radio.
+For the **exact previous internal configuration** choose Try Ubuntu in
+UEFI mode, leave the internal EFI unmounted and run:
+
+```sh
+sudo python3 -B /cdrom/SB2/undo_station.py
+sudo python3 -B /cdrom/SB2/undo_station.py --restore
+```
+
+The first command only inspects. The second checks the recorded partition,
+two loaders, old bundles, backup and current config, restores the prior
+file, syncs and unmounts. It rejects unknown configs. It leaves inactive
+files in place: an unmarked boot runs the original startup policy. Do not
+delete the extra bundles or remove a dispatcher to recover. These commands
+are for this private kit only. Neither the backup nor firmware is in Git.
+
+[Installation logic](../tools/normal_station.py) has separate read-only
+review, USB preparation, explicit install and read-only verification modes.
+On 2026-12-15, preparation verified the new helper and backup on the
+Kingston. After repeating the six-sample first-join check, the installer
+verified all 396 existing OpenCore files, added five files, installed
+the separate dispatch and selected the new configuration. Read-only
+remount verified all 401 files and both loaders. It did not restart
+macOS. The first internal boot remains unverified. The
+switch and full rollback were exercised on a private copy of the actual
+EFI; the new Linux command has not run against the real ESP. The original
+Ubuntu recovery path remains available. An OS update or different driver
+UUID requires fresh qualification before use.
 
 ### Combined lab
 
@@ -1340,8 +1392,8 @@ uses the hardware field when resolving an absent interface. A temporary
 hardware-only projection and reversal preserved all copied interface
 dictionaries and service order, independent USB first. No protocols,
 credentials or names are printed. The check refuses the wired port.
-No preferences are committed or applied. The ordinary boot still needs
-the older driver; changing the field alone would not implement AWDL.
+No preferences are committed or applied. Recovery profiles retain the
+older driver; changing the field alone would not implement AWDL.
 
 During an attended test, `python3 tools/check_wifi_binding.py --seconds 10`
 counts specific diagnostics in a bounded live airportd stream. The
@@ -1643,10 +1695,11 @@ exact digest for deployment and recovery; do not normalize either file on disk.
 
 ## iPhone sharing
 
-The daily radio still reports Ethernet. CoreWLAN did not return an interface
-list and `awdl0` was absent. AppKit offered AirDrop for a stock file anyway:
+The previous daily radio reported Ethernet. CoreWLAN on the native station
+now recognizes the Marvell Wi-Fi interface but `awdl0` is still absent.
+AppKit offered AirDrop for a stock file anyway:
 a Share action is not evidence of transport. [Apple's design](https://support.apple.com/en-ie/guide/security-pdf/sec2261183f4/web)
-uses Bluetooth discovery and peer-to-peer Wi-Fi. This station-only trial
+uses Bluetooth discovery and peer-to-peer Wi-Fi. This station-only build
 does not advertise AWDL. Do not fabricate a peer interface, disable signing
 checks or treat working AirPods as evidence of AirDrop. See the
 [two-direction transfer test](HARDWARE-TRIAL.md#airdrop-acceptance).

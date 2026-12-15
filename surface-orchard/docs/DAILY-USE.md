@@ -1,9 +1,11 @@
 # Surface Orchard daily-use checkpoint
 
-macOS 15.7.7 (24G720), Surface Book 2 15-inch. The [normal front camera
-update](CAMERA.md#normal-continuous-startup) replaced the camera executable
-and added a standard-field startup selector. The radio pins, five-second
-picker and other EFI drivers were preserved.
+macOS 15.7.7 (24G720), Surface Book 2 15-inch. The [normal station
+pair](NATIVE-WIFI.md#normal-station-recovery) has been installed and
+verified on disk. Its first ordinary boot is pending. Keep AC connected,
+sign in promptly, leave Camera closed and wait for the Wi-Fi menu.
+Use `./orchard check-normal-boot` before changing any network selection.
+The earlier front-only camera and radio remain available for recovery.
 
 ## What works without a restart
 
@@ -13,16 +15,14 @@ picker and other EFI drivers were preserved.
   mirroring defaults on; front mirroring defaults off. Both are adjustable
   in Orchard Camera. The [signed app update](DISTRIBUTION.md) normally does
   not require a reboot. Quit the viewer and stop camera clients before
-  installing. The recorded internal boot still uses the earlier front driver;
-  the [normal-boot dual-video upgrade rehearsal](DISTRIBUTION.md#normal-video-rehearsal)
-  did not modify it.
+  installing. Both previews were confirmed on the automatic native USB boot.
 - **Networking and phone sharing:** Keep the working USB network adapter
   for remote access during driver development. The earlier Orchard Wi-Fi
   driver joins networks but presents Ethernet, not Apple Wi-Fi. The
   [binding-12 lab](NATIVE-WIFI.md#binding-12-live-traffic) passed repeated
   bound HTTPS samples and rejoined through the Apple menu. The
-  [native.cfg trial](NATIVE-WIFI.md#native-startup-trial) separates startup
-  testing from the GPU and IR experiments. Keep independent remote access.
+  [native.cfg trial](NATIVE-WIFI.md#native-startup-trial) also passed
+  automatic power, first join and traffic. Keep independent remote access.
   Real AirDrop needs
   Apple's peer Wi-Fi transport and Bluetooth; [Universal Clipboard](https://support.apple.com/en-gb/102430)
   also requires the Continuity/Handoff path. Neither is restored merely by
@@ -46,8 +46,8 @@ On the recorded installation, log in and run
 This reads the running drivers, current front field, active extension, radio
 and camera startup files, launch configuration, disabled overrides and job
 status. It expects the radio and field selectors to have exited successfully
-and the per-user touch and menu jobs to be running. A **CHECK** line and
-exit status 1 indicate a mismatch or missing evidence. A deliberate trial
+and the per-user touch and menu jobs to be running. A **CHECK** line or
+nonzero exit indicates a mismatch or missing evidence. A deliberate trial
 or a locally rebuilt radio binary may differ. Do not reinstall on this
 result alone.
 

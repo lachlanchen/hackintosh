@@ -46,7 +46,17 @@ Save work and run [`./orchard panel --restore`](docs/references/DISPLAY-WAKE.md)
 `--restore`, `./orchard panel` only checks the recovery modes. No sudo
 or restart. If it fails, do not repeat it.
 
-**Which Surface Book 2 boot?** On the recorded Kingston only, save work,
+**Normal startup on the recorded Surface (2026-12-15).** The internal
+profile now points to binding-12 native Wi-Fi and the dual color camera
+driver. The owner confirmed automatic Wi-Fi, both previews, touch and
+Bluetooth audio on the separate `native.cfg` boot. **First ordinary boot
+pending.** Keep AC and the backup adapter connected, sign in promptly
+and leave Camera closed until the radio starts. Check with
+`./orchard check-normal-boot` or add `--sustain` for the six-sample
+traffic test before manual joins. [Recovery and limits](docs/NATIVE-WIFI.md#normal-station-recovery).
+No GPU, AWDL or infrared experiment is enabled on normal boot.
+
+**Optional USB profiles.** On the recorded Kingston only, save work,
 connect AC and the independent USB network adapter, then press `c` at GRUB.
 Choose **one** command below. The five-second OpenCore timer starts after GRUB.
 For the [automatic startup trial](docs/NATIVE-WIFI.md#native-startup-trial),
@@ -62,7 +72,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
-| Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Not yet boot-verified. |
+| Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Automatic join and bound traffic verified. |
 | Native Wi-Fi development | `configfile /lab.cfg` | [Binding-12 lab](docs/NATIVE-WIFI.md#binding-12-recovery-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |
 | One attended IR still | `configfile /preview.cfg` | [Preview trial](docs/CAMERA.md#one-passive-ir-still) only after USB verification. Run `./orchard check-preview-boot` first. Manual radio, no IR illumination, hardware result pending. |
 | Qualify the GTX manually | `configfile /compute.cfg` | [On site only](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification). No automatic GPU probe, camera or radio trial. Run `./orchard check-compute-boot` first. Not CUDA. |
@@ -89,7 +99,7 @@ The [binding-11 trial](docs/NATIVE-WIFI.md#binding-11-session-trial)
 includes the channel fix, partial scan handling and a receive timer fix.
 On the [attended test](docs/NATIVE-WIFI.md#binding-11-hardware-result)
 Apple showed networks, but the firmware reported association failures.
-Leave the existing normal radio in place.
+Do not install binding-11 on normal boot.
 **[Binding-12 live result](docs/NATIVE-WIFI.md#binding-12-live-traffic):**
 Apple's menu joined the saved 5 GHz network, rejoined after a deliberate
 disconnect and reconnected automatically after Off/On requests. Six
@@ -100,7 +110,7 @@ The [binding-13 fix](docs/NATIVE-WIFI.md#binding-13-power-candidate)
 passes the disconnect-first replay offline. It is not in a boot profile.
 Use `./orchard wifi --review-service` to compare Apple's generated
 Wi-Fi settings with the saved service without changing either.
-This is a USB trial. Apple's power switch is separate from firmware
+Apple's power switch is separate from firmware
 startup. Recheck a fresh join with `./orchard wifi-link --https --sustain`.
 Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
@@ -114,8 +124,8 @@ On the original private checkout, [`./orchard review-normal-video`](docs/DISTRIB
 tests a full-width front and rear camera upgrade and rollback **on copies only**.
 The separate [`./orchard review-normal-native`](docs/NATIVE-WIFI.md#normal-boot-rehearsal)
 checks an alternate driver pair and configuration-only rollback, also on copies.
-The [normal upgrade](docs/DISTRIBUTION.md#promote-dual-video) requires live
-verification first. No machine-specific EFI or firmware is in the package.
+The [older camera-only upgrade](docs/DISTRIBUTION.md#promote-dual-video)
+does not apply to the station pair. No private EFI or firmware is in the package.
 See [what works without a restart](docs/DAILY-USE.md#what-works-without-a-restart)
 for the current camera, Wi-Fi, phone sharing, graphics and IR boundaries.
 
@@ -126,9 +136,9 @@ waiting for the fourth complete sensor frame after each power-up produced
 a visible scene. The owner confirmed it in Orchard Camera. Notarized
 [build 4 with the continuous USB driver](docs/CAMERA.md#continuous-front-trial)
 delivered **640 x 480 at 23.9 to 24.1 fps** after settling, in the standard
-centre crop. [Normal startup](docs/CAMERA.md#normal-continuous-startup)
-now has that same executable and a one-time standard-field selector.
-Readback passed; a physical normal-boot preview is pending.
+centre crop. The [previous normal startup](docs/CAMERA.md#normal-continuous-startup)
+retains that executable and its standard-field selector as a fallback.
+The promoted pair selects the full front field instead.
 
 **Only your face is visible?** The verified crop uses just **24.7% of the
 front sensor width**. The matching [Windows profile](docs/CAMERA.md#windows-reference)
@@ -166,8 +176,8 @@ doesn't add rear-camera hardware support to an older front-only boot.
 [kernel panic during startup](docs/NATIVE-WIFI.md#startup-panic).
 The reader and helper now block it. For cameras with the existing radio,
 the independent [video.cfg profile](docs/CAMERA.md#dual-video-trial)
-on this Kingston keeps the older Wi-Fi driver. The internal default is
-unchanged. On the [binding-6 boot](docs/NATIVE-WIFI.md#apple-scan-handoff)
+on this Kingston keeps the older Wi-Fi driver.
+On the [binding-6 boot](docs/NATIVE-WIFI.md#apple-scan-handoff)
 macOS recognized and powered the Wi-Fi interface and opened the Apple menu,
 but CoreWLAN had no networks. Binding-7 addresses that path, not AirDrop.
 After activation use `./orchard wifi`, then `./orchard wifi-scan --cached`
@@ -253,7 +263,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Area | Verified | Not yet achieved |
 | --- | --- | --- |
 | Intel GPU | 4,096 compute outputs checked; 200-step MPSGraph training converges | General-purpose framework compatibility or large-model performance |
-| Built-in Wi-Fi | Apple menu list, WPA2, DHCP, rejoin and repeated Marvell HTTPS on the lab boot. Normal Orchard supports saved WPA2, password changes, [opt-in Auto-Join](docs/DAILY-USE.md#auto-join-after-login-or-wake), forget and manual open joins | Native startup, Off readback, live open-AP transfer, wake and promotion to normal |
+| Built-in Wi-Fi | Apple menu list, WPA2, DHCP, rejoin, automatic startup on native.cfg and repeated Marvell HTTPS. [Normal pair installed](docs/NATIVE-WIFI.md#normal-station-recovery). | First internal boot, Off readback, live open-AP transfer and wake |
 | Bluetooth | Owner observed automatic AirPods reconnect; macOS reported the Bluetooth audio output selected | Repeated cold-boot and sleep/wake cycles |
 | [Battery](docs/BATTERY.md) | One pack published on macOS; optional read-only historical Windows two-pack comparison | Live base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |

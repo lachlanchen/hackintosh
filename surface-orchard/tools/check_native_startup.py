@@ -8,9 +8,9 @@ from check_airdrop import bluetooth_ready, linked_port
 from check_restart import route_present
 from check_startup import agent, camera_job, radio_job
 from check_station import connection, ipv4, join_generation
-from native_startup import NATIVE_SCRIPT, RADIO, SCRIPT, trusted
+from native_startup import NATIVE_SCRIPT, NORMAL_SCRIPT, RADIO, SCRIPT, trusted
 from orchard_postboot import DUAL_VIDEO, SCENE_ATTACHED, registry, report
-from stage_native import START
+from stage_native import NORMAL_START, START
 from trial_devices import station_phase
 
 
@@ -24,9 +24,10 @@ def token(session):
             stat.S_IMODE(f.st_mode) == 0o600 and f.st_size == 0)
 
 
-def selected(data, radios):
+def selected(data, radios, *, normal=False):
+    required, forbidden = (NORMAL_START, START) if normal else (START, NORMAL_START)
     camera = data.get("front_camera_trial") or {}
-    return (len(radios) == 1 and radios[0].get(START) == b"\x0c" and
+    return (len(radios) == 1 and radios[0].get(required) == b"\x0c" and forbidden not in radios[0] and
             data.get("macos_build") == "24G720" and "lab_trial" in data and data["lab_trial"] is None and
             data.get("marvell_build") == "native-binding-trial" and data.get("native_revision") == "binding-12" and
             data.get("legacy_camera_kext_loaded") is False and camera.get("scene_build") == DUAL_VIDEO and
@@ -34,17 +35,18 @@ def selected(data, radios):
             "infrared_id" not in camera and data.get("intel_accelerator_attached") is True)
 
 
-def startup():
+def startup(*, normal=False):
     data = report()
     roots = registry("-k", "orchard,native-wifi-trial", 3)
-    if not selected(data, roots):
-        print("Not the marked native station and dual video build. No activation or retry.")
+    if not selected(data, roots, normal=normal):
+        print("Not the requested station marker and dual video build. No activation or retry.")
         return None
     controllers = registry("-c", "MarvellW8897Controller", 2)
     phase = station_phase(data, roots, controllers)
     print("Station:", phase or "registration incomplete or inconsistent")
+    dispatch = trusted(RADIO/SCRIPT, NORMAL_SCRIPT) or (not normal and trusted(RADIO/SCRIPT, NATIVE_SCRIPT))
     checks = {
-        "Native startup dispatch and successful job exit": trusted(RADIO/SCRIPT, NATIVE_SCRIPT) and radio_job(),
+        "Native startup dispatch and successful job exit": dispatch and radio_job(),
         "This boot's one-shot attempt recorded": token(data["boot_session"]),
         "Firmware bands and matching Apple station": phase == "station and port registered; traffic not tested",
         "Built-in Bluetooth USB and power": data.get("marvell_bluetooth_usb") and bluetooth_ready(),
@@ -85,8 +87,8 @@ def first_join(data, controllers):
     return session, (link, generation, address)
 
 
-def check(*, sustain=False):
-    initial = startup()
+def check(*, sustain=False, normal=False):
+    initial = startup(normal=normal)
     if not initial:
         return 77
     print("Startup observed. No proof of how a network was selected, traffic, audio, preview or AirDrop.")
@@ -95,10 +97,10 @@ def check(*, sustain=False):
     before = first_join(*initial)
     if not before or connection(https=True, sustain=True, expected=before[1]):
         return 77
-    final = startup()
+    final = startup(normal=normal)
     if not final or first_join(*final) != before:
         print("Startup or first station snapshot changed. Result not confirmed.")
         return 77
     print("First recorded join and startup checks matched before and after all six samples.")
-    print("Confirm no manual network selection at login. No change to normal boot.")
+    print("Confirm no manual network selection at login. No boot changes made.")
     return 0

@@ -21,6 +21,7 @@ from usb_gpu_visibility import inventory
 
 NATIVE = Trial("native", DUAL.driver, "Surface native station 12 and dual color video", "-12")
 START = "orchard,station-start"
+NORMAL_START = "orchard,normal-station"
 TREE = "8fd43c3d045fa452bb0e4eb09afce78ce39689fac9da07ad03e5c3d3eb5e294f"
 
 
@@ -34,7 +35,7 @@ def configuration(cfg):
             props[IGPU].get("disable-external-gpu") != b"\1\0\0\0" or
             props.get(WLAN) != {"orchard,native-wifi-trial": b"\1"} or
             props.get(CIO2) != {"orchard,front-scene-trial": b"\1"} or
-            any({START, LAB_MARKER, "orchard,native-wifi-ready"}.intersection(p) for p in props.values()) or
+            any({START, NORMAL_START, LAB_MARKER, "orchard,native-wifi-ready"}.intersection(p) for p in props.values()) or
             cfg["Kernel"]["Quirks"]["DisableIoMapper"] is not True or
             any("gp106" in e["BundlePath"].casefold() for e in add)):
         raise ValueError("Require the dual camera, Intel-only, unarmed station profile")

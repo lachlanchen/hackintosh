@@ -56,10 +56,23 @@ import Foundation
             changed[key] = "other"
             precondition(read(dev, [changed], [card], true) == nil)
         }
-        var usb: [Node] = [["idVendor": 0x0951, "idProduct": 0x1666], ["idVendor": 0x0bda, "idProduct": 0xc811]]
+        let surface: Node = ["idVendor": 0x045e, "idProduct": 0x0942]
+        var usb: [Node] = [["idVendor": 0x0951, "idProduct": 0x1666], ["idVendor": 0x0bda, "idProduct": 0xc811], surface]
         precondition(StationBoot.media(plist(usb)))
         precondition(!StationBoot.media([usb[0]]))
+        precondition(!StationBoot.media([]) && !StationBoot.media([[:]]))
+#if ORCHARD_NORMAL
+        precondition(StationBoot.marker == "orchard,normal-station" && StationBoot.media([surface]))
+        precondition(!StationBoot.media([usb[0], usb[1]]))
+        var mixed = dev
+        mixed["orchard,station-start"] = Data([12])
+        precondition(read(mixed, [gate], [card], true) == nil)
+        mixed.removeValue(forKey: StationBoot.marker)
+        precondition(read(mixed, [gate], [card], true) == nil)
+#else
+        precondition(StationBoot.marker == "orchard,station-start" && !StationBoot.media([surface]))
         precondition(!StationBoot.media(usb + [usb[1]]))
+#endif
         usb.append(["idVendor": 0x1286, "idProduct": 0x204c])
         precondition(!StationBoot.media(usb))
         var cam: Node = ["CFBundleIdentifier": StationBoot.camera, "FrontCaptureStatus": "idle",

@@ -41,7 +41,11 @@ class ReviewTests(unittest.TestCase):
         out = plistlib.loads(native.projected(plistlib.dumps(normal), usb, marked))
         self.assertEqual([row["BundlePath"] for row in out["Kernel"]["Add"]], list(native.NAMES.values()))
         self.assertEqual(out["Misc"], normal["Misc"])
+        self.assertEqual(out["DeviceProperties"]["Add"][native.WLAN],
+                         {"orchard,native-wifi-trial": b"\1", native.NORMAL_START: b"\x0c"})
+        self.assertNotIn(native.NORMAL_START, marked["DeviceProperties"]["Add"][native.WLAN])
         for keys, value in (
+                (("DeviceProperties", "Add", native.WLAN, native.NORMAL_START), b"\x0c"),
                 (("DeviceProperties", "Add", native.WLAN, native.START), b"\1"),
                 (("DeviceProperties", "Add", native.WLAN, "orchard,native-wifi-ready"), b"\1"),
                 (("Kernel", "Add", 1, "BundlePath"), "other.kext"),

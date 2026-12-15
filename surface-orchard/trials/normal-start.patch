@@ -1,0 +1,41 @@
+--- a/radio/NativeBoot.swift
++++ b/radio/NativeBoot.swift
+@@ -88,8 +88,3 @@ import SystemConfiguration
+               let src = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+-              IOPSGetProvidingPowerSourceType(src)?.takeUnretainedValue() as String? == "AC Power",
+-              let store = SCDynamicStoreCreate(nil, "OrchardStation" as CFString, nil, nil),
+-              let ipv4 = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? Node,
+-              ipv4["PrimaryInterface"] as? String == "en1",
+-              let link = SCDynamicStoreCopyValue(store, "State:/Network/Interface/en1/Link" as CFString) as? Node,
+-              link["Active"] as? Bool == true else { return false }
++              IOPSGetProvidingPowerSourceType(src)?.takeUnretainedValue() as String? == "AC Power" else { return false }
+         return true
+@@ -122,3 +117,3 @@ import SystemConfiguration
+     static func boot() throws {
+-        guard getuid() == 0, geteuid() == 0, getppid() == 1, CommandLine.arguments[0] == root+"native-boot",
++        guard getuid() == 0, geteuid() == 0, getppid() == 1, CommandLine.arguments[0] == root+"normal-boot",
+               platform(), ProcessInfo.processInfo.systemUptime < 900 else { throw Stop.platform }
+@@ -148,3 +143,3 @@ import SystemConfiguration
+             case ["--check"]:
+-                print("Build pair:", platform(), "AC and independent login:", desktop())
++                print("Build pair:", platform(), "AC and desktop:", desktop())
+                 print("Pinned files:", (try? files()) != nil)
+--- a/radio/StationBoot.swift
++++ b/radio/StationBoot.swift
+@@ -7,3 +7,3 @@ enum StationBoot {
+     static let camera = "art.lazying.driver.OrchardFrontVideo"
+-    static let marker = "orchard,station-start"
++    static let marker = "orchard,normal-station"
+     static let builds = [radio: "7fea12995fcf3d868d5e4526459c9cb3",
+@@ -35,2 +35,3 @@ enum StationBoot {
+     static func owner(pci: [Node], gates: [Node], controllers: [Node], attached: Bool) -> Owner? {
++        guard single(pci)?["orchard,station-start"] == nil else { return nil }
+         guard let device = single(pci),
+@@ -84,3 +85,6 @@ enum StationBoot {
+         }
+-        return count(0x0951, 0x1666) == 1 && count(0x0bda, 0xc811) == 1 && count(0x1286, 0x204c) == 0
++        // Recovery and en1 are required during installation, not on each
++        // normal login. Never start over an already present combo radio.
++        return usb.contains { $0["idVendor"] as? Int == 0x045e && $0["idProduct"] as? Int != nil } &&
++            count(0x1286, 0x204c) == 0
+     }

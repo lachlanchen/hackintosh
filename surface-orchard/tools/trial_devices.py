@@ -309,11 +309,13 @@ def observe_or_request(action):
     controllers = station_snapshot(data) if native else None
     if action=="status":
         return 77 if data.get("lab_trial") not in (None, LAB_PASSIVE, LAB_PREVIEW) else 0
+    if registry("-k","orchard,normal-station",1) or registry("-k","orchard,station-start",1):
+        raise ValueError("Manual requests are disabled on automatic station boots")
     if data.get("lab_trial")==LAB_PREVIEW and action in IR_STEPS:
         from camera_runtime import verify_stream_release
         verify_stream_release(("11",))
         current=report()
-        if (registry("-k","orchard,station-start",1) or current.get("marvell_bluetooth_usb") is not False
+        if (current.get("marvell_bluetooth_usb") is not False
                 or current.get("lab_trial")!=LAB_PREVIEW or current["boot_session"]!=data["boot_session"]
                 or current["front_camera_trial"]!=data["front_camera_trial"] or not camera_wiring()):
             raise ValueError("Preview checks require no automatic startup and no active radio")

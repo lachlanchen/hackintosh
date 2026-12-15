@@ -196,6 +196,13 @@ def main(argv=None):
         return check_cameras(data, version, active)
     describe(data,version,"awdl0" in links,active)
     if args.check_startup:
+        if data.get("marvell_build") == "native-binding-trial":
+            from check_native_startup import startup
+            if version != "11" or active != version or not startup(normal=True):
+                print("Normal station and camera startup not confirmed. Check the boot profile.")
+                return 77
+            print("Normal station and camera jobs verified. Use check-normal-boot for the link.")
+            return 0
         from check_startup import audit
         return audit(data, version, active, dual=data["front_camera_trial"].get("scene_build")==DUAL_VIDEO)
     if args.check_video_boot:

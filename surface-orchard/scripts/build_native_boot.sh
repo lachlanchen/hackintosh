@@ -1,15 +1,27 @@
 #!/bin/sh
-# Build and test the local USB trial helper only. No installation or startup.
+# Build and test one local policy. No installation or startup.
 set -eu
+case "${1:-usb}" in
+    usb) name=native-boot; set -- ;;
+    normal) name=normal-boot; set -- -DORCHARD_NORMAL ;;
+    *) exit 2 ;;
+esac
 cd "$(dirname "$0")/.."
 mkdir -p build
 tmp=$(/usr/bin/mktemp -d "$PWD/build/native.XXXXXXXX")
-/usr/bin/xcrun swiftc -warnings-as-errors -parse-as-library \
-    radio/StationBoot.swift tests/station_boot.swift -o "$tmp/test-boot"
+src=radio
+if [ "$name" = normal-boot ]; then
+    src="$tmp/radio"
+    mkdir "$src"
+    cp radio/StationBoot.swift radio/NativeBoot.swift "$src"
+    /usr/bin/patch -d "$tmp" -F 0 -p1 -i "$PWD/trials/normal-start.patch"
+fi
+/usr/bin/xcrun swiftc "$@" -warnings-as-errors -parse-as-library \
+    "$src/StationBoot.swift" tests/station_boot.swift -o "$tmp/test-boot"
 "$tmp/test-boot"
-/usr/bin/xcrun swiftc -O -warnings-as-errors -parse-as-library \
-    radio/StationBoot.swift radio/NativeBoot.swift -o "$tmp/native-boot"
-/usr/bin/codesign --sign - --identifier art.lazying.surface-orchard.native-boot \
-    --timestamp=none --options runtime "$tmp/native-boot"
-/usr/bin/codesign --verify --strict "$tmp/native-boot"
-/usr/bin/shasum -a 256 "$tmp/native-boot"
+/usr/bin/xcrun swiftc "$@" -O -warnings-as-errors -parse-as-library \
+    "$src/StationBoot.swift" "$src/NativeBoot.swift" -o "$tmp/$name"
+/usr/bin/codesign --sign - --identifier "art.lazying.surface-orchard.$name" \
+    --timestamp=none --options runtime "$tmp/$name"
+/usr/bin/codesign --verify --strict "$tmp/$name"
+/usr/bin/shasum -a 256 "$tmp/$name"

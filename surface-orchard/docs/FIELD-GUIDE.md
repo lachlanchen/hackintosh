@@ -7,6 +7,23 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
+**2026-12-15, native.cfg and normal installation:** The owner confirmed
+automatic Wi-Fi after login without selecting a network, both Orchard
+Camera previews, Bluetooth audio and touch. The first Marvell join passed
+six interface-bound HTTPS samples twice, with independent en1 still first.
+This qualifies the tested pair, not AirDrop or sleep recovery.
+
+The [normal station installation](NATIVE-WIFI.md#normal-station-recovery)
+added two parallel bundles and selected the same five files as the USB
+trial. It changed one internal configuration, preserving the five-second
+picker, original bootloaders, Intel display and old bundles. A separate
+start marker selects the normal helper through the existing one-shot job.
+No job reload or firmware operation was part of installation. The exact
+rollback was rehearsed on a copy. Recovery files on the Kingston and
+the internal EFI were verified again after a read-only remount of the EFI.
+**Pending:** first ordinary boot, actual automatic startup without the
+Kingston, an open-network transfer, switch Off readback and resume.
+
 **2026-12-15, binding-12 lab:** [Three joins, two deliberate disconnects,
 two complete traffic checks](NATIVE-WIFI.md#binding-12-live-traffic).
 Automatic reconnection worked after requesting On. Off dropped the link
