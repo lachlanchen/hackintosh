@@ -2,6 +2,8 @@
 .build/
 build/
 private/
+*.[rR][oO][mM]
+*.[vV][bB][iI][oO][sS]
 results/
 __pycache__/
 .venv/

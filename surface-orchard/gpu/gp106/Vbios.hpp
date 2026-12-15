@@ -1,0 +1,30 @@
+#pragma once
+#include "Firmware.hpp"
+
+namespace orchard {
+namespace vbios {
+// Offline metadata only. No returned pointer, firmware payload or upload
+// operation. A PCI device ID match does not establish board provenance.
+constexpr uint32_t maxBytes = 2 * 1024 * 1024;
+struct Extent {
+    uint32_t offset, bytes; // file offsets, after PCI image translation
+};
+struct Application {
+    Extent boot, code, data;
+    uint32_t entry, args, imem, dmem;
+};
+struct Layout {
+    Extent primary, extension, bit, directory, tables, scripts;
+    uint32_t images, version;
+    uint8_t oem;
+    Application devinit, preos;
+    uint32_t tableBase, scriptBase; // PMU data-memory offsets, not physical host addresses
+};
+enum class Result : uint8_t {
+    malformed, wrongDevice, ambiguous, checksum, missingBit, unsupportedBit,
+    initData, falconTable, application, layoutOnly
+};
+
+Result inspect(firmware::Bytes input, Layout &output);
+}
+}

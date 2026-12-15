@@ -2002,6 +2002,64 @@ the single third action `--inspect-engines` applicable. Do not use
 `--measure-capacity` or chain the actions. An incomplete inventory
 or exit 77 means stop, not retry. Keep ordinary startup separate.
 
+#### If the card needs initialization
+
+The first question is whether this specific card was initialized at
+power-on. Do not attempt to answer that from a Windows driver name.
+For GP106, [Linux v6.12 devinit](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/devinit/gm200.c#L82-L171)
+looks up the DEVINIT program and the board's table and script ranges
+in the video BIOS. The PRE_OS program is optional. These are separate
+from the [graphics firmware bank](#gp106-relative-firmware-bank).
+
+On this SB2 the installed Windows NVIDIA manifest lists the exact
+`10de:1c20` / `1414:0024` combination. A read-only review found no
+matching PCI option ROM in the ten large Surface Base 2 update resources
+or SurfaceUEFI 394.651.768 and 394.779.768, including their two
+[EDK II LZMA](https://github.com/tianocore/edk2/blob/master/MdeModulePkg/Include/Guid/LzmaDecompress.h)
+volumes each. The raw PCIR strings in the firmware occurred in code,
+not matching image headers. This only describes the reviewed packages;
+it does **not** rule out an on-board ROM. No driver or updater was run,
+and no Microsoft or NVIDIA image is included here.
+
+The [GP106 reference reader](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L188-L224)
+can change the shadow-ROM setting before and after its read. This is
+not a passive PCI identity check. The [offline reader](../gpu/gp106/Vbios.cpp)
+has no access to a GPU, raw disk or firmware service. It reports file
+extents, not callable code. Use only a previously saved file from
+the same card, outside the checkout or under the ignored `private/`.
+
+```sh
+bash scripts/build_gp106.sh vbios
+python3 tools/check_gp106_vbios.py --reference "$NOUVEAU" --nvgpu "$NVGPU"
+python3 tools/check_gp106_vbios.py --image "$SAVED_ROM"
+```
+
+- `NOUVEAU` is `drivers/gpu/drm/nouveau` in Linux v6.12. The
+  [PCI chain](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/bios/image.c#L30-L82)
+  can override the size and final flag via NPDE. For logical addresses
+  beyond the first image, use the [E0 extension](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/bios/base.c#L31-L46),
+  never the intervening EFI image.
+- `NVGPU` is `drivers/gpu/nvgpu` in [linux-nvgpu, revision 25bddffb](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/vbios/bios.c#L451-L644).
+  Accept only the uncompressed, fixed 48-byte v1 format addressed to
+  the PMU. The IMEM split, addressing and DEVINIT interface lookup must
+  agree under both interpretations. A program for another target,
+  overlapping records or an unknown format cannot supply a result.
+- The [BIT header](https://download.nvidia.com/open-gpu-doc/BIOS-Information-Table/1/BIOS-Information-Table.html) and legacy image checksums
+  detect some format errors, not tampering. The primary must identify
+  NVIDIA device 1C20. Its PCIR fields do not prove the Microsoft subsystem
+  or the identity of the physical card. Unsupported saved layouts exit
+  77; matching layouts establish **neither** trust nor permission to POST.
+
+The [checker](../tools/check_gp106_vbios.py) verifies the reference
+source hashes and runs the two reference parsers **only** on synthetic
+valid fixtures. All 576 combinations matched 34 Nouveau fields and 20
+nvgpu fields; the [native tests](../tests/gp106_vbios.cpp) also rejected
+10,321 invalid inputs, including every shorter prefix of a three-image
+fixture. ASan, UBSan and a separate 24G720 kernel-header object build
+passed. The optional saved file goes only through the bounded reader.
+No SB2 firmware image, PMU start, display change or CUDA result was
+obtained by these host tests.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

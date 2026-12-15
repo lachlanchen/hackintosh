@@ -1,0 +1,315 @@
+#include "../gpu/gp106/Vbios.hpp"
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+using namespace orchard::vbios;
+using Buffer = std::vector<uint8_t>;
+#ifdef ORCHARD_VBIOS_REFERENCE
+extern "C" void vbios_reference(const uint8_t *, uint32_t, uint32_t *);
+#endif
+#ifdef ORCHARD_VBIOS_NVGPU
+extern "C" void nvgpu_reference(const uint8_t *, uint32_t, uint32_t, uint32_t *);
+#endif
+
+namespace {
+constexpr unsigned primary = 4096, bit = 128, version = 256, init = 288, falcon = 352;
+constexpr unsigned directory = 768, app = 1024, preos = 2304, npde = 96, pcir = 64;
+void word(Buffer &b, unsigned at, unsigned v) {
+    b.at(at) = uint8_t(v);
+    b.at(at + 1) = uint8_t(v >> 8);
+}
+void dword(Buffer &b, unsigned at, uint32_t v) {
+    word(b, at, v);
+    word(b, at + 2, v >> 16);
+}
+void checksum(Buffer &b, unsigned off, unsigned size) {
+    uint8_t sum = 0;
+    for (unsigned i = 0; i < size; ++i) sum += b.at(off + i);
+    b.at(off + size - 1) -= sum;
+}
+void image(Buffer &b, unsigned base, uint8_t type, unsigned blocks, bool last, bool extend) {
+    const unsigned d = base + pcir;
+    word(b, base, type == 0xe0 ? 0x4e56 : 0xaa55);
+    word(b, base + 24, pcir);
+    dword(b, d, type == 0xe0 ? 0x5344504e : 0x52494350);
+    dword(b, d + 4, 0x1c2010de);
+    word(b, d + 10, 24);
+    b.at(d + 15) = 3;
+    word(b, d + 16, extend ? 1 : blocks);
+    b.at(d + 20) = type;
+    b.at(d + 21) = (last != extend) ? 128 : 0;
+    if (extend) {
+        dword(b, base + npde, 0x4544504e);
+        word(b, base + npde + 8, blocks);
+        b.at(base + npde + 10) = last ? 128 : 0;
+    }
+}
+void token(Buffer &b, unsigned prefix, unsigned i, char key, unsigned ver, unsigned bytes, unsigned offset) {
+    const unsigned ptr = prefix + bit + 12 + i * 6;
+    b.at(ptr) = key;
+    b.at(ptr + 1) = ver;
+    word(b, ptr + 2, bytes);
+    word(b, ptr + 4, offset);
+}
+void descriptor(Buffer &b, unsigned at, unsigned n, bool main) {
+    const unsigned start = 0x100 * n;
+    const unsigned boot = 256, code = 256 + n * 4, data = 128;
+    const unsigned gap = (n % 7) * 4;
+    dword(b, at, boot + code + gap + data);
+    dword(b, at + 4, boot + code + gap + data);
+    dword(b, at + 8, 4);
+    dword(b, at + 12, 4);
+    dword(b, at + 16, start);
+    dword(b, at + 20, boot + code);
+    dword(b, at + 24, 0);
+    dword(b, at + 28, boot);
+    dword(b, at + 32, code);
+    dword(b, at + 36, boot + code + gap);
+    dword(b, at + 40, 0);
+    dword(b, at + 44, data);
+    const unsigned mem = at + 48 + boot + code + gap;
+    dword(b, mem + 4, main ? 0x01080401 : 0x00080401);
+    if (!main) return;
+    dword(b, mem + 8, 1);
+    dword(b, mem + 12, 32);
+    word(b, mem + 32, 1);
+    word(b, mem + 34, 56);
+    dword(b, mem + 40, 1024 + 4 * n);
+    dword(b, mem + 48, 2048 + 4 * n);
+    word(b, mem + 60, 76);
+}
+
+Buffer fixture(unsigned prefix, unsigned gap, bool extend, bool both, unsigned n) {
+    const unsigned logical = gap ? primary : 0, phys = prefix + logical + gap;
+    Buffer b(phys + primary);
+    image(b, prefix, 0, 8, !gap, extend);
+    if (gap) {
+        image(b, prefix + primary, 3, gap / 512, false, false);
+        image(b, phys, 0xe0, 8, true, extend);
+    }
+    std::memcpy(b.data() + prefix + bit, "\xff\xb8" "BIT\0\x00\x01\x0c\x06\x03", 11);
+    checksum(b, prefix + bit, 12);
+    token(b, prefix, 0, 'i', 2, 5, version);
+    token(b, prefix, 1, 'I', 1, 28, init);
+    token(b, prefix, 2, 'p', 2, 4, falcon);
+    dword(b, prefix + version, 0x86061234);
+    b.at(prefix + version + 4) = 7;
+    word(b, prefix + init + 20, logical + 512);
+    word(b, prefix + init + 22, 64);
+    word(b, prefix + init + 24, 640);
+    word(b, prefix + init + 26, 76);
+    dword(b, prefix + falcon, logical + directory);
+    const unsigned d = phys + directory;
+    b.at(d) = 1;
+    b.at(d + 1) = 6;
+    b.at(d + 2) = 6;
+    b.at(d + 3) = both ? 2 : 1;
+    b.at(d + 4) = 1;
+    b.at(d + 5) = 48;
+    b.at(d + 6) = 4;
+    b.at(d + 7) = 1;
+    dword(b, d + 8, logical + app);
+    descriptor(b, phys + app, n, true);
+    if (both) {
+        b.at(d + 12) = 1;
+        b.at(d + 13) = 1;
+        dword(b, d + 14, logical + preos);
+        descriptor(b, phys + preos, 17, false);
+    }
+    checksum(b, prefix, primary);
+    return b;
+}
+
+void compare(const Buffer &b, unsigned prefix, unsigned gap, bool both, unsigned n) {
+    Layout out{};
+    const unsigned base = gap ? prefix + primary + gap : prefix;
+    assert(inspect({b.data(), b.size()}, out) == Result::layoutOnly);
+    assert(out.primary.offset == prefix && out.primary.bytes == primary);
+    assert(out.images == (gap ? 3u : 1u));
+    assert(out.extension.offset == (gap ? base : 0) && out.extension.bytes == (gap ? primary : 0));
+    assert(out.bit.offset == prefix + bit && out.bit.bytes == 30);
+    assert(out.version == 0x86061234 && out.oem == 7);
+    assert(out.tables.offset == base + 512 && out.tables.bytes == 64);
+    assert(out.scripts.offset == prefix + 640 && out.scripts.bytes == 76);
+    assert(out.directory.offset == base + directory && out.directory.bytes == (both ? 18u : 12u));
+    assert(out.devinit.boot.offset == base + app + 48 && out.devinit.boot.bytes == 256);
+    assert(out.devinit.code.bytes == 256 + n * 4 && out.devinit.data.bytes == 128);
+    assert(out.devinit.imem == n * 256 && out.devinit.dmem == 0);
+    assert(out.tableBase == 1024 + 4 * n && out.scriptBase == 2048 + 4 * n);
+    assert(out.preos.boot.bytes == (both ? 256u : 0u));
+#ifdef ORCHARD_VBIOS_NVGPU
+    uint32_t nv[20]{};
+    nvgpu_reference(b.data(), base + app, both ? base + preos : 0, nv);
+    for (unsigned i = 0; i < 2; ++i) {
+        const Application &a = i ? out.preos : out.devinit;
+        const uint32_t fields[] = {a.boot.offset, a.boot.bytes, a.code.offset, a.code.bytes,
+            a.data.offset, a.data.bytes, a.entry, a.imem, a.dmem};
+        assert(!std::memcmp(fields, nv + i * 9, sizeof(fields)));
+    }
+    assert(nv[18] == out.tableBase && nv[19] == out.scriptBase);
+#endif
+#ifdef ORCHARD_VBIOS_REFERENCE
+    uint32_t ref[34]{};
+    vbios_reference(b.data() + prefix, unsigned(b.size()) - prefix, ref);
+    const uint32_t values[] = {out.primary.bytes, gap ? out.extension.offset - prefix : 0,
+        out.extension.bytes, out.images, out.bit.offset - prefix, out.version, out.oem,
+        out.tables.offset - prefix, out.tables.bytes, out.scripts.offset - prefix, out.scripts.bytes,
+        out.directory.offset - prefix, out.directory.bytes, out.bit.bytes};
+    assert(!std::memcmp(values, ref, sizeof(values)));
+    for (unsigned i = 0; i < 2; ++i) {
+        const Application &a = i ? out.preos : out.devinit;
+        const unsigned off = a.boot.bytes ? prefix : 0;
+        const uint32_t fields[] = {a.boot.offset - off, a.boot.bytes, a.code.offset - off, a.code.bytes,
+            a.data.offset - off, a.data.bytes, a.entry, a.args, a.imem, a.dmem};
+        assert(!std::memcmp(fields, ref + 14 + i * 10, sizeof(fields)));
+    }
+#endif
+}
+
+unsigned rejected = 0;
+Result refuse(const uint8_t *bytes, size_t size) {
+    Layout out{};
+    std::memset(&out, 0x55, sizeof(out));
+    Result result = inspect({bytes, size}, out);
+    assert(result != Result::layoutOnly);
+    assert(!out.primary.bytes && !out.images && !out.bit.offset && !out.oem && !out.scripts.bytes &&
+           !out.devinit.code.offset && !out.devinit.entry && !out.preos.data.bytes && !out.preos.dmem);
+    ++rejected;
+    return result;
+}
+
+void invalid() {
+    const Buffer b = fixture(0, 0, true, true, 0);
+    auto expect = [&b](unsigned at, uint32_t v, unsigned len, Result why) {
+        Buffer bad = b;
+        for (unsigned k = 0; k < len; ++k) bad.at(at + k) = uint8_t(v >> (k * 8));
+        checksum(bad, 0, primary);
+        assert(refuse(bad.data(), bad.size()) == why);
+    };
+    assert(refuse(nullptr, 512) == Result::malformed);
+    assert(refuse(b.data(), maxBytes + 1) == Result::malformed);
+    expect(0, 0, 1, Result::malformed);
+    expect(0x18, 0xffff, 2, Result::malformed);
+    expect(pcir, 0, 1, Result::malformed);
+    expect(pcir + 4, 0x1234, 2, Result::wrongDevice);
+    expect(pcir + 6, 0x1c60, 2, Result::wrongDevice);
+    expect(pcir + 15, 2, 1, Result::wrongDevice);
+    expect(pcir + 10, 1, 2, Result::malformed);
+    expect(pcir + 16, 0, 2, Result::malformed);
+    expect(npde + 8, 0, 2, Result::malformed);
+    expect(npde + 8, 9, 2, Result::malformed);
+    expect(npde + 10, 0, 1, Result::malformed);
+    expect(bit, 0, 1, Result::missingBit);
+    expect(bit + 6, 1, 1, Result::unsupportedBit);
+    expect(bit + 9, 5, 1, Result::unsupportedBit);
+    expect(bit + 11, 0, 1, Result::checksum);
+    expect(bit + 13, 4, 1, Result::unsupportedBit);
+    expect(bit + 14, 4, 2, Result::unsupportedBit);
+    expect(bit + 19, 2, 1, Result::initData);
+    expect(bit + 20, 27, 2, Result::initData);
+    expect(bit + 25, 1, 1, Result::falconTable);
+    expect(bit + 26, 3, 2, Result::falconTable);
+    expect(bit + 28, version, 2, Result::unsupportedBit);
+    expect(bit + 24, 'i', 1, Result::unsupportedBit);
+    expect(bit + 24, 'x', 1, Result::missingBit);
+    expect(init + 20, 12, 2, Result::initData);
+    expect(init + 22, 0, 2, Result::initData);
+    expect(init + 24, 513, 2, Result::initData);
+    expect(init + 26, 0xffff, 2, Result::initData);
+    expect(falcon, 0xffffffff, 4, Result::falconTable);
+    expect(directory + 1, 2, 1, Result::falconTable);
+    expect(directory + 2, 5, 1, Result::falconTable);
+    expect(directory + 3, 0, 1, Result::falconTable);
+    expect(directory, 2, 1, Result::falconTable);
+    expect(directory + 4, 2, 1, Result::falconTable);
+    expect(directory + 5, 60, 1, Result::falconTable);
+    expect(directory + 6, 9, 1, Result::application);
+    expect(directory + 7, 2, 1, Result::falconTable);
+    expect(directory + 8, 0xffffffff, 4, Result::application);
+    expect(directory + 12, 4, 1, Result::ambiguous);
+    expect(directory + 13, 2, 1, Result::falconTable);
+    expect(directory + 14, app, 4, Result::application);
+    for (unsigned i = 0; i <= 44; i += 4)
+        expect(app + i, 0xffffffff, 4, Result::application);
+    expect(app, 0x003c0201, 4, Result::application);
+    expect(app + 4, 641, 4, Result::application);
+    expect(app + 20, 511, 4, Result::application);
+    expect(app + 28, 0, 4, Result::application);
+    expect(app + 36, 511, 4, Result::application);
+    expect(app + 44, 0, 4, Result::application);
+    const unsigned mem = app + 48 + 512;
+    for (unsigned i : {4u, 5u, 6u, 7u, 8u, 12u, 32u, 34u, 40u, 48u, 60u})
+        expect(mem + i, 0xff, 1, Result::application);
+    expect(mem + 12, 4, 4, Result::application);
+    expect(mem + 40, 64, 4, Result::application);
+    expect(mem + 48, 1028, 4, Result::application);
+    expect(mem + 48, 0xfffffffc, 4, Result::application);
+
+    Buffer bad = b;
+    bad.at(3200) ^= 1;
+    assert(refuse(bad.data(), bad.size()) == Result::checksum);
+    bad = b;
+    bad.insert(bad.end(), b.begin(), b.end());
+    assert(refuse(bad.data(), bad.size()) == Result::ambiguous);
+    bad = b;
+    std::memcpy(bad.data() + 570, bad.data() + bit, 12);
+    checksum(bad, 0, primary);
+    assert(refuse(bad.data(), bad.size()) == Result::ambiguous);
+    bad = b;
+    token(bad, 0, 2, 'i', 1, 5, 378);
+    checksum(bad, 0, primary);
+    assert(refuse(bad.data(), bad.size()) == Result::ambiguous);
+    bad = fixture(0, 512, true, true, 1);
+    word(bad, init + 24, primary - 6);
+    checksum(bad, 0, primary);
+    assert(refuse(bad.data(), bad.size()) == Result::initData);
+    bad = fixture(512, 1536, true, true, 1);
+    for (size_t len = 0; len < bad.size(); ++len) refuse(bad.data(), len);
+}
+
+int saved() {
+    Buffer bytes(maxBytes + 1);
+    const size_t n = std::fread(bytes.data(), 1, bytes.size(), stdin);
+    if (std::ferror(stdin) || n > maxBytes) return 1;
+    Layout out{};
+    Result why = inspect({bytes.data(), n}, out);
+    if (why != Result::layoutOnly) {
+        const char *reason[] = {"image structure", "device mismatch", "ambiguous record",
+            "checksum", "missing BIT data", "unsupported BIT", "initialization data",
+            "Falcon directory", "program descriptor"};
+        std::fprintf(stderr, "No supported GP106 layout: %s.\n", reason[unsigned(why)]);
+        return 77;
+    }
+    std::printf("GP106 layout only: %u PCI images; BIOS %08x.%02x; DEVINIT %u+%u+%u bytes; "
+                "tables %u, scripts %u, PREOS %s.\n", out.images, out.version, out.oem,
+                out.devinit.boot.bytes, out.devinit.code.bytes, out.devinit.data.bytes,
+                out.tables.bytes, out.scripts.bytes, out.preos.boot.bytes ? "listed" : "not listed");
+    std::puts("No board identification, authenticity check, power-on test or CUDA result.");
+    return 0;
+}
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !std::strcmp(argv[1], "--saved")) return saved();
+    if (argc != 1) return 1;
+    unsigned accepted = 0;
+    for (unsigned prefix : {0u, 512u, 1024u})
+        for (unsigned gap : {0u, 512u, 1536u})
+            for (bool extended : {false, true})
+                for (bool both : {false, true})
+                    for (unsigned n = 0; n < 16; ++n) {
+                        compare(fixture(prefix, gap, extended, both, n), prefix, gap, both, n);
+                        ++accepted;
+                    }
+    invalid();
+    std::printf("GP106 ROM metadata: %u synthetic layouts, %u refusals. No hardware.\n",
+                accepted, rejected);
+#ifdef ORCHARD_VBIOS_REFERENCE
+    std::puts("All 34 metadata fields agree with Linux v6.12 on each accepted fixture.");
+#endif
+#ifdef ORCHARD_VBIOS_NVGPU
+    std::puts("All 20 program and table fields agree with nvgpu on each accepted fixture.");
+#endif
+}

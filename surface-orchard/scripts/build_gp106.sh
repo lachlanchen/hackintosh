@@ -26,6 +26,14 @@ probe_headers() {
   done
 }
 case ${1:-identity} in
+  vbios)
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+      -fno-sanitize-recover=all tests/gp106_vbios.cpp gpu/gp106/Vbios.cpp -o "$out/vbios-test"
+    "$out/vbios-test"
+    xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
+      -Wall -Wextra -Werror -Wframe-larger-than=1024 -c gpu/gp106/Vbios.cpp -o "$out/Vbios.o"
+    file "$out/Vbios.o"
+    exit 0 ;;
   route)
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
       -fno-sanitize-recover=all tests/gp106_route.cpp gpu/gp106/EngineRoute.cpp -o "$out/route-test"
@@ -223,7 +231,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|copy|route]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|copy|route|vbios]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

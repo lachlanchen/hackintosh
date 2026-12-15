@@ -1,0 +1,247 @@
+#include "Vbios.hpp"
+
+namespace orchard {
+namespace vbios {
+namespace {
+using firmware::Bytes;
+
+uint16_t le16(const uint8_t *p) {
+    return uint16_t(p[0] | (uint16_t(p[1]) << 8));
+}
+uint32_t le32(const uint8_t *p) {
+    return le16(p) | (uint32_t(le16(p + 2)) << 16);
+}
+bool sumZero(const uint8_t *p, uint32_t bytes) {
+    uint8_t sum = 0;
+    for (uint32_t i = 0; i < bytes; ++i) sum += p[i];
+    return !sum;
+}
+
+struct Reader {
+    Bytes file;
+    Layout layout;
+    Extent reserved[20];
+    unsigned count;
+
+    bool claim(Extent region) {
+        if (!region.bytes || !file.has(region.offset, region.bytes) || count == 20) return false;
+        for (unsigned i = 0; i < count; ++i) {
+            const Extent other = reserved[i];
+            if (region.offset < other.offset + other.bytes &&
+                other.offset < region.offset + region.bytes) return false;
+        }
+        reserved[count++] = region;
+        return true;
+    }
+
+    // Logical offsets above the primary map to the E0 image, skipping
+    // intervening EFI images. Do not let a field straddle the boundary.
+    bool resolve(uint32_t addr, uint32_t size, Extent &out) const {
+        if (!addr || !size) return false;
+        Extent image = layout.primary;
+        if (addr >= image.bytes) {
+            addr -= image.bytes;
+            image = layout.extension;
+        }
+        if (addr >= image.bytes || size > image.bytes - addr) return false;
+        out = {image.offset + addr, size};
+        return true;
+    }
+
+    Result images();
+    Result records();
+    bool app(uint32_t addr, Application &app);
+    bool devinitInterface();
+    Result directory(uint32_t addr);
+};
+
+Result Reader::images() {
+    uint32_t start = maxBytes;
+    bool foreign = false;
+    for (uint32_t i = 0; file.has(i, 512); i += 512) {
+        if (le16(file.p + i) != 0xaa55) continue;
+        const uint32_t pcir = i + le16(file.p + i + 0x18);
+        if (!file.has(pcir, 24) || !file.is(pcir, 0x52494350) || file.p[pcir + 20]) continue;
+        if (!file.is(pcir + 4, 0x1c2010de)) { foreign = true; continue; }
+        if (start != maxBytes) return Result::ambiguous;
+        start = i;
+    }
+    if (start == maxBytes) return foreign ? Result::wrongDevice : Result::malformed;
+
+    for (unsigned index = 0; index < 8; ++index) {
+        if (!file.has(start, 512)) return Result::malformed;
+        const uint8_t *head = file.p + start;
+        const uint16_t sig = le16(head);
+        if (sig != 0xaa55 && sig != 0xbb77 && sig != 0x4e56) return Result::malformed;
+        const uint32_t pcir = start + le16(head + 0x18);
+        if (pcir < start + 0x1a || !file.has(pcir, 24) ||
+            (!file.is(pcir, 0x52494350) && !file.is(pcir, 0x5344504e) &&
+             !file.is(pcir, 0x53494752))) return Result::malformed;
+        const uint8_t *data = file.p + pcir;
+        if (!file.is(pcir + 4, 0x1c2010de) || data[15] != 3) return Result::wrongDevice;
+        const uint32_t hdr = le16(data + 10);
+        const uint8_t type = data[20];
+        uint32_t bytes = le16(data + 16) * 512u;
+        bool last = (data[21] & 0x80) || type == 0x70;
+        if (hdr < 24 || !bytes || !file.has(start, bytes) || pcir + hdr > start + bytes)
+            return Result::malformed;
+        uint32_t end = pcir + hdr;
+        const uint32_t npde = (end + 15) & ~15u;
+        if (type != 0x70 && npde < start + bytes && file.is(npde, 0x4544504e)) {
+            if (npde + 11 > start + bytes) return Result::malformed;
+            bytes = le16(file.p + npde + 8) * 512u;
+            last = file.p[npde + 10] & 0x80;
+            end = npde + 11;
+        }
+        if (end > start + bytes || !file.has(start, bytes) ||
+            !claim({start, end - start})) return Result::malformed;
+        if (!index) {
+            if (type) return Result::malformed;
+            if (!sumZero(head, bytes)) return Result::checksum;
+            layout.primary = {start, bytes};
+        } else if (type == 0xe0) {
+            if (layout.extension.bytes) return Result::ambiguous;
+            layout.extension = {start, bytes};
+        } else if (type != 3 && type != 0x70) return Result::malformed;
+        layout.images++;
+        if (last) return Result::layoutOnly;
+        start += bytes;
+    }
+    return Result::malformed;
+}
+
+Result Reader::records() {
+    const uint32_t start = layout.primary.offset, end = start + layout.primary.bytes;
+    uint32_t pos = 0;
+    for (uint32_t i = start; i + 6 <= end; ++i) {
+        if (le16(file.p + i) != 0xb8ff || !file.is(i + 2, 0x00544942)) continue;
+        if (pos) return Result::ambiguous;
+        pos = i;
+    }
+    if (!pos) return Result::missingBit;
+    if (pos + 12 > end) return Result::unsupportedBit;
+    const uint8_t *p = file.p + pos;
+    layout.bit = {pos, 12u + 6u * p[10]};
+    if (le16(p + 6) != 0x100 || p[8] != 12 || p[9] != 6 ||
+        pos + layout.bit.bytes > end || !claim(layout.bit)) return Result::unsupportedBit;
+    if (!sumZero(p, 12)) return Result::checksum;
+
+    Extent version{}, init{}, falcon{};
+    for (unsigned i = 0; i < p[10]; ++i) {
+        const uint8_t *t = p + 12 + i * 6;
+        Extent *record;
+        switch (t[0]) {
+        case 'i':
+            if ((t[1] != 1 && t[1] != 2) || le16(t + 2) < 5) return Result::unsupportedBit;
+            record = &version;
+            break;
+        case 'I':
+            if (t[1] != 1 || le16(t + 2) < 28) return Result::initData;
+            record = &init;
+            break;
+        case 'p':
+            if (t[1] != 2 || le16(t + 2) < 4) return Result::falconTable;
+            record = &falcon;
+            break;
+        default:
+            continue;
+        }
+        if (record->bytes) return Result::ambiguous;
+        if (!resolve(le16(t + 4), le16(t + 2), *record) || !claim(*record))
+            return Result::unsupportedBit;
+    }
+    if (!version.bytes || !init.bytes || !falcon.bytes) return Result::missingBit;
+    layout.version = le32(file.p + version.offset);
+    layout.oem = file.p[version.offset + 4];
+    const uint8_t *r = file.p + init.offset;
+    if (!resolve(le16(r + 20), le16(r + 22), layout.tables) ||
+        !resolve(le16(r + 24), le16(r + 26), layout.scripts) ||
+        !claim(layout.tables) || !claim(layout.scripts)) return Result::initData;
+    return directory(le32(file.p + falcon.offset));
+}
+
+bool Reader::app(uint32_t addr, Application &app) {
+    Extent desc{};
+    if (!resolve(addr, 0x30, desc)) return false;
+    const uint8_t *p = file.p + desc.offset;
+    const uint32_t stored = le32(p), loaded = le32(p + 0x14);
+    const uint32_t origin = le32(p + 0x10), begin = le32(p + 0x18);
+    const uint32_t secure = le32(p + 0x1c), code = le32(p + 0x20);
+    const uint32_t delta = le32(p + 0x24), dmem = le32(p + 0x28), data = le32(p + 0x2c);
+    const uint32_t boot = secure - begin;
+    // In v1 a clear low bit denotes a size, not a versioned header.
+    // Require the Nouveau and nvgpu interpretations of the boot split,
+    // IMEM base and file offsets to agree, including gaps and padding.
+    if ((stored & 1) || !stored || stored > maxBytes || stored != le32(p + 4) ||
+        begin || secure <= begin || boot > stored || !code || code > stored - boot ||
+        loaded != boot + code || delta < loaded || delta > stored ||
+        !data || data > stored - delta ||
+        !resolve(addr, 0x30 + stored, desc) || !claim(desc) ||
+        secure > UINT32_MAX - code || origin > UINT32_MAX - (secure + code) ||
+        dmem > UINT32_MAX - data) return false;
+    const uint32_t start = desc.offset + 0x30;
+    app = {{start, boot}, {start + boot, code}, {start + delta, data},
+           le32(p + 8), le32(p + 12), origin + begin, dmem};
+    return app.entry < loaded && app.args <= data && data - app.args >= 4;
+}
+
+bool Reader::devinitInterface() {
+    const Application &a = layout.devinit;
+    // Nouveau reads the first entry pointer at args + 8 as a PMU
+    // address. nvgpu treats it as a byte offset into the data image.
+    // Accept only records for which the two lookups are equivalent.
+    if (a.dmem || (a.args & 3) || a.data.bytes - a.args < 12) return false;
+    const uint8_t *data = file.p + a.data.offset;
+    const uint8_t *table = data + a.args;
+    if (table[0] != 1 || table[1] != 4 || table[2] != 8 || !table[3] ||
+        4u + 8u * table[3] > a.data.bytes - a.args || le32(table + 4) != 1) return false;
+    for (unsigned i = 1; i < table[3]; ++i)
+        if (le32(table + 4 + 8 * i) == 1) return false;
+    const uint32_t offset = le32(table + 8);
+    if ((offset & 3) || offset > a.data.bytes || a.data.bytes - offset < 56) return false;
+    const uint8_t *record = data + offset;
+    const uint32_t size = le16(record + 2);
+    if (le16(record) != 1 || size < 56 || size > a.data.bytes - offset ||
+        (offset < a.args + 4 + 8 * table[3] && a.args < offset + size) ||
+        le16(record + 28) != layout.scripts.bytes) return false;
+    const uint32_t t = le32(record + 8), s = le32(record + 16);
+    if (t < a.data.bytes || s < a.data.bytes || ((t | s) & 3) ||
+        t > UINT32_MAX - layout.tables.bytes || s > UINT32_MAX - layout.scripts.bytes ||
+        (t < s + layout.scripts.bytes && s < t + layout.tables.bytes)) return false;
+    layout.tableBase = t;
+    layout.scriptBase = s;
+    return true;
+}
+
+Result Reader::directory(uint32_t addr) {
+    Extent &dir = layout.directory;
+    if (!resolve(addr, 4, dir)) return Result::falconTable;
+    const uint8_t *p = file.p + dir.offset;
+    const unsigned header = p[1], stride = p[2], entries = p[3];
+    if (p[0] != 1 || header < 6 || stride < 6 || !entries ||
+        !resolve(addr, header + stride * entries, dir) || !claim(dir))
+        return Result::falconTable;
+    if ((p[4] || p[5]) && (p[4] != 1 || p[5] != 48)) return Result::falconTable;
+    for (unsigned i = 0; i < entries; ++i) {
+        const uint8_t *row = p + header + i * stride;
+        if (row[0] != 4 && row[0] != 1) continue;
+        if (row[1] != 1) return Result::falconTable;
+        Application &record = row[0] == 4 ? layout.devinit : layout.preos;
+        if (record.boot.bytes) return Result::ambiguous;
+        if (!app(le32(row + 2), record)) return Result::application;
+    }
+    return layout.devinit.boot.bytes && devinitInterface() ? Result::layoutOnly : Result::application;
+}
+}
+
+Result inspect(Bytes file, Layout &output) {
+    output = {};
+    if (!file.p || file.size > maxBytes) return Result::malformed;
+    Reader reader{file, {}, {}, 0};
+    Result result = reader.images();
+    if (result == Result::layoutOnly) result = reader.records();
+    if (result == Result::layoutOnly) output = reader.layout;
+    return result;
+}
+}
+}
