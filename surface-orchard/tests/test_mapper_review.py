@@ -148,6 +148,17 @@ class MapperReviewTests(unittest.TestCase):
         base["config.plist"] = hashlib.sha256(source).hexdigest()
         with patch.object(radio, "CAPACITY_TREE", daily.fingerprint(base)):
             files, config = radio.manifest(base, source)
+            with self.assertRaises(ValueError):
+                radio.manifest(base, source, survey=True)
+            revised = base | {"7": "inventory binary"}
+            with patch.object(radio, "INVENTORY_TREE", daily.fingerprint(revised)):
+                with self.assertRaises(ValueError):
+                    radio.manifest(revised, source)
+                both, combined = radio.manifest(revised, source, survey=True)
+                self.assertEqual(combined, config)
+                self.assertEqual(both, files | {"7": "inventory binary"})
+                self.assertNotEqual(radio.TARGET, radio.SURVEY_TARGET)
+                self.assertNotEqual(radio.TREE, radio.SURVEY_TREE)
             self.assertEqual({k for k in base if base[k] != files[k]}, {"config.plist"})
             self.assertEqual(files.keys()-base.keys(),
                              {"Kexts/"+radio.NAME+".kext/"+k for k in radio.FILES})
@@ -170,6 +181,15 @@ class MapperReviewTests(unittest.TestCase):
                     patch.object(radio,"digest",return_value=radio.HELPER), \
                     patch.object(radio,"resolve",return_value=providers):
                 self.assertEqual(radio.inputs(path), path/(radio.NAME+".kext"))
+                with self.assertRaises(ValueError):
+                    radio.inputs(path, survey=True)
+                with patch.object(radio, "digest", return_value=radio.SURVEY_HELPER):
+                    self.assertEqual(radio.inputs(path, survey=True), path/(radio.NAME+".kext"))
+                    with self.assertRaises(ValueError):
+                        radio.inputs(path)
+                with patch.object(radio, "digest", side_effect=[radio.SURVEY_HELPER, radio.HELPER]):
+                    with self.assertRaises(ValueError):
+                        radio.inputs(path, survey=True)
                 read.side_effect = [radio.FILES,radio.FILES | {"extra": "unexpected"}]
                 with self.assertRaises(ValueError):
                     radio.inputs(path)

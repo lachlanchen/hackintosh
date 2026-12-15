@@ -1,8 +1,8 @@
 #!/bin/bash
 # Host checks, optionally link an offline bundle. Never opens a controller.
 set -euo pipefail
-if (( $# > 1 )) || [[ $# == 1 && $1 != --bundle ]]; then
-    echo "Usage: $0 [--bundle]" >&2
+if (( $# > 2 )) || [[ $# -ge 1 && $1 != --bundle ]] || [[ $# == 2 && $2 != --inventory ]]; then
+    echo "Usage: $0 [--bundle [--inventory]]" >&2
     exit 2
 fi
 cd "$(dirname "$0")/.."
@@ -34,6 +34,14 @@ file "$out/RadioMapper.o"
 objc=(-fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible -framework Foundation)
 xcrun clang "${objc[@]}" tests/radio_report.m -o "$out/radio-report"
 "$out/radio-report"
+if [[ ${2:-} == --inventory ]]; then
+    objc+=(-DORCHARD_INVENTORY_ONLY)
+fi
+xcrun clang "${objc[@]}" -DORCHARD_CAPACITY_ONLY tests/gp106_report.m -o "$out/gpu-report"
+"$out/gpu-report"
+xcrun clang "${objc[@]}" -DORCHARD_CAPACITY_ONLY -fsanitize=address,undefined \
+    -fno-sanitize-recover=all tests/radio_action.m -o "$out/radio-action"
+"$out/radio-action"
 xcrun clang "${objc[@]}" -framework IOKit -framework CoreGraphics -framework SystemConfiguration \
     radio/mapper/request_radio.m -o "$out/request-radio-map"
 name=OrchardRadioQualification

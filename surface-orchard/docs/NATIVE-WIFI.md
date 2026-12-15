@@ -1334,6 +1334,41 @@ check returned 77 on physical-v2. Both existing GPU helpers were rebuilt
 byte-identically after the environment checks were shared. No physical
 8897 mapping has been attempted.
 
+#### Inventory alternative
+
+To review the newer [GPU engine inventory](NVIDIA-RESEARCH.md#firmware-and-engine-inventory)
+and the radio host check together, first prepare the separate 383-file
+inventory copy. Use a new build directory for the matching helper:
+
+```sh
+bash scripts/check_radio_mapper.sh --bundle --inventory
+python3 tools/review_radio_mapper.py --inventory "$RADIO_BUILD"
+```
+
+This creates or verifies only `private/compute-host-inventory`. It
+adds the same radio bundle and one-byte property as the capacity
+variant. Both builds keep the same five-second picker and radio driver.
+The combined copies differ only in the GPU executable. Their manual
+helpers are **not** interchangeable. Neither the default 383-file
+transition nor ordinary startup accepts these two 385-file profiles.
+There is no USB installation step here.
+
+The [helper](../radio/mapper/RadioAction.inc) permits its single
+mapping request only after the inventory reports validated masks,
+capacity and release. A result of initialization needed or unknown
+engines is a stop, even when the GPU was released. Check AC, panel,
+the separate network and the same devices before and after the
+request. Do not repeat an unconfirmed request. These are checks in
+the local helper; the kernel service does not orchestrate the GPU.
+
+The [host test](../tests/radio_action.m) runs the same sequence
+without IOKit service calls, including 33 interruptions per variant,
+incomplete reports, policy changes, missing local terminal and a
+failed submission. Both ASan/UBSan builds passed. On 24G720 both
+private reviews matched all 385 files and 313 radio dependencies.
+Each helper and source profile was refused in the opposite mode.
+No physical test of either combination has occurred.
+
 ### AirDrop menu bar
 
 On 24G720, open System Settings > Control Center > AirDrop and choose
