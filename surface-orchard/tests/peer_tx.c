@@ -383,9 +383,13 @@ static void after_queue(unsigned i)
     }
 }
 
-// Pull in the file-local 8897 PCIe operations. The "bus" below is a pair
-// of counters and two fixed, non-address tokens. Nothing is DMA-mapped.
+// File-local 8897 PCIe operations with simulated MMIO. Binding-12 uses the
+// station callbacks over a host pool, older trees use index tokens.
 #include "mlan_pcie.c"
+#ifdef ORCHARD_STATION_RING
+#include "station_ring.h"
+#endif
+static t_u64 deviceToken[2];
 static mlan_pcie_card card;
 static mlan_pcie_data_buf ring[MAX_TXRX_BD];
 static t_u32 pushed, consumed;
@@ -417,18 +421,30 @@ static mlan_status map(t_void *handle, t_u8 *base, t_u64 *token, t_u32 length, t
     assert(read16(base)==length && read16(base+2)==MLAN_TYPE_DATA);
     assert(length==frames[i].packet.data_len);
     if (i) verify_wire(base,length);
+#ifdef ORCHARD_STATION_RING
+    *token=station_test_map(base,length,direction);
+    if (!*token) return MLAN_STATUS_FAILURE;
+    assert(!__builtin_memcmp(base,station_test_device(*token,length),length));
+#else
     *token=41+i;
+#endif
+    deviceToken[i]=*token;
     mapped[i]=MTRUE;
     return MLAN_STATUS_SUCCESS;
 }
 
 static mlan_status unmap(t_void *handle, t_u8 *base, t_u64 token, t_u32 length, t_u32 direction)
 {
-    assert(handle==ports && direction==PCI_DMA_TODEVICE && token>=41 && token<=42);
-    unsigned i=(unsigned)(token-41);
+    assert(handle==ports && direction==PCI_DMA_TODEVICE && token);
+    unsigned i=token==deviceToken[0] ? 0 : 1;
+    assert(deviceToken[i]==token);
     assert(mapped[i] && length==frames[i].packet.data_len);
     assert(base==storage[i]+frames[i].packet.data_offset);
+#ifdef ORCHARD_STATION_RING
+    assert(station_test_unmap(base,token,length,direction));
+#endif
     mapped[i]=MFALSE;
+    deviceToken[i]=0;
     ++transfers;
     return MLAN_STATUS_SUCCESS;
 }
@@ -514,12 +530,27 @@ static void exercise_ring(void)
         unsigned first=(n>>1)&1;
         for (unsigned j=0;j<2;++j) {
             unsigned i=first^j, slot=(n+j)%MAX_TXRX_BD;
+#ifdef ORCHARD_STATION_RING
+            if (n<8) {
+                const unsigned done=completed[i], rd=card.txbd_rdptr, wr=card.txbd_wrptr;
+                const t_bool busy=a.data_sent;
+                assert(j || !busy);
+                station_test_refuse_tx(n/2);
+                assert(mlan_send_packet(&a,prepare(i,750))==MLAN_STATUS_PENDING);
+                assert(dispatch(i)==MLAN_STATUS_FAILURE);
+                assert(completed[i]==done+1 && succeeded[i]==before[i]);
+                assert(!mapped[i] && !locked && card.txbd_pending==j && pushed==pointer(n+j));
+                assert(!card.tx_buf_list[slot] && !ring[slot].paddr);
+                assert(a.data_sent==busy && rd==card.txbd_rdptr && wr==card.txbd_wrptr);
+                if (j) assert(mapped[first] && ring[n%MAX_TXRX_BD].paddr==deviceToken[first]);
+            }
+#endif
             pmlan_buffer p=prepare(i,14+(n+j)%1501);
             assert(mlan_send_packet(&a,p)==MLAN_STATUS_PENDING);
             assert(dispatch(i)==MLAN_STATUS_PENDING);
             assert(pushed==pointer(n+j+1) && card.txbd_pending==j+1);
             assert(card.tx_buf_list[slot]==p && !locked);
-            assert(ring[slot].paddr==41+i && ring[slot].len==p->data_len);
+            assert(ring[slot].paddr==deviceToken[i] && ring[slot].len==p->data_len);
             assert(ring[slot].flags==(MLAN_BD_FLAG_SOP|MLAN_BD_FLAG_EOP));
         }
         assert(wlan_pcie_send_data_complete(&a)==MLAN_STATUS_SUCCESS);
@@ -758,6 +789,10 @@ int main(void)
     timed_queue();
     puts("Passed: projected TSF window, last eligible dispatch and one ns late with station continuity.");
     exercise_ring();
+#ifdef ORCHARD_STATION_RING
+    station_test_drained(4096,0,0);
+    puts("Passed: eight pre-submit failures, idle and occupied rings retained and reused.");
+#endif
     puts("Passed: 4096 simulated PCIe transfers, 128 wraps, partial and coalesced completions.");
     assert(wireChecks>=3549 && groupChecks>=1700);
     printf("Passed: %u byte-exact peer frames (%u multicast) after descriptor creation or simulated PCIe mapping.\n",

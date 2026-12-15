@@ -3,4 +3,6 @@ patches/*.patch whitespace=-blank-at-eol,-space-before-tab
 touch/*.patch whitespace=-blank-at-eol,-space-before-tab
 trials/native-drain.patch whitespace=-blank-at-eol,-space-before-tab
 trials/native-recovery.patch whitespace=-blank-at-eol,-space-before-tab
+trials/station-submit.patch whitespace=-blank-at-eol,-space-before-tab
+trials/station-receive.patch whitespace=-blank-at-eol,-space-before-tab
 gpu/*.cubin binary

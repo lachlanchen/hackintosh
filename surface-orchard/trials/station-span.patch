@@ -1,0 +1,188 @@
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -11,2 +11,3 @@
+ #include <IOKit/IOBufferMemoryDescriptor.h>
++#include "StationSpan.hpp"
+ #include <IOKit/IODMACommand.h>
+@@ -99,15 +100,6 @@
+         prepared_ = true;
+-
+-        UInt64 offset = 0;
+-        IODMACommand::Segment64 segment {};
+-        UInt32 segments = 1;
+-        if (dma_->gen64IOVMSegments(&offset, &segment, &segments) != kIOReturnSuccess ||
+-            segments != 1 || segment.fLength < dmaLength) {
+-            finish(false);
+-            return false;
+-        }
+-
+-        const UInt64 address = segment.fIOVMAddr;
+-        if (address > 0xffffffffULL ||
+-            dma_->synchronize(kIODirectionOut) != kIOReturnSuccess) {
++
++        const UInt64 address = orchard::radio::stationSpan(dma_, dmaLength);
++        if (!address || dma_->synchronize(kIODirectionOut) != kIOReturnSuccess ||
++            orchard::radio::stationSpan(dma_, dmaLength) != address) {
+             finish(false);
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -9,2 +9,3 @@
+ #include <IOKit/IODMACommand.h>
++#include "StationSpan.hpp"
+ #include <IOKit/IOLib.h>
+@@ -540,11 +541,7 @@
+     mapping->descriptorSet = true;
+-    UInt64 offset = 0;
+-    IODMACommand::Segment64 segment {};
+-    UInt32 count = 1;
+-    if (mapping->command->gen64IOVMSegments(&offset, &segment, &count) != kIOReturnSuccess ||
+-        count != 1 || segment.fLength < size || segment.fIOVMAddr > 0xffffffffULL) {
+-        releaseMapping(mapping);
+-        return nullptr;
+-    }
+-    mapping->address = segment.fIOVMAddr;
++    mapping->address = orchard::radio::stationSpan(mapping->command, size);
++    if (!mapping->address) {
++        releaseMapping(mapping);
++        return nullptr;
++    }
+     return mapping;
+@@ -559,4 +556,5 @@
+ }
+-
+-DmaMapping* takeMapping(Context* host, t_u8* bytes, t_u64 address, t_u32 size, bool owned)
++
++DmaMapping* takeMapping(Context* host, t_u8* bytes, t_u64 address, t_u32 size,
++                        bool owned, t_u32 direction = 0)
+ {
+@@ -566,3 +564,4 @@
+     while (*link && ((*link)->caller != bytes || (*link)->address != address ||
+-                     (*link)->size != size || (*link)->owned != owned)) {
++                     (*link)->size != size || (*link)->owned != owned ||
++                     (!owned && (*link)->direction != direction))) {
+         link = &(*link)->next;
+@@ -621,5 +620,6 @@
+     auto* host = static_cast<Context*>(value);
+-    if (!host || !out || !address) return MLAN_STATUS_FAILURE;
+-    *out = nullptr;
+-    *address = 0;
++    if (out) *out = nullptr;
++    if (address) *address = 0;
++    if (!host || !host->mappingLock || !out || !address || isShuttingDown(host))
++        return MLAN_STATUS_FAILURE;
+     DmaMapping* mapping = createMapping(size);
+@@ -646,4 +646,5 @@
+     auto* host = static_cast<Context*>(value);
+-    if (!host || !bytes || !address || direction > 2) return MLAN_STATUS_FAILURE;
+-    *address = 0;
++    if (address) *address = 0;
++    if (!host || !host->mappingLock || !bytes || !address || !size || direction > 2 ||
++        isShuttingDown(host)) return MLAN_STATUS_FAILURE;
+     DmaMapping* mapping = direction == kDmaFromDevice
+@@ -650,3 +651,7 @@
+         ? takeReusableRxMapping(host, size) : nullptr;
+-    if (!mapping) {
++    if (mapping && orchard::radio::stationSpan(mapping->command, size) != mapping->address) {
++        releaseMapping(mapping);
++        return MLAN_STATUS_FAILURE;
++    }
++    if (!mapping) {
+         mapping = createMapping(size);
+@@ -661,3 +666,4 @@
+         bcopy(bytes, mapping->bytes, size);
+-        if (mapping->command->synchronize(kIODirectionOut) != kIOReturnSuccess) {
++        if (mapping->command->synchronize(kIODirectionOut) != kIOReturnSuccess ||
++            orchard::radio::stationSpan(mapping->command, size) != mapping->address) {
+             releaseMapping(mapping);
+@@ -670,21 +676,45 @@
+ }
+-
+-mlan_status unmapCallback(t_void* value, t_u8* bytes, t_u64 address,
+-                          t_u32 size, t_u32 direction)
+-{
+-    auto* mapping = takeMapping(static_cast<Context*>(value), bytes, address, size, false);
+-    if (!mapping) return MLAN_STATUS_FAILURE;
+-    mlan_status result = MLAN_STATUS_SUCCESS;
+-    if (direction != mapping->direction) result = MLAN_STATUS_FAILURE;
+-    if (mapping->direction == 0 || mapping->direction == 2) {
+-        if (mapping->command->synchronize(kIODirectionIn) != kIOReturnSuccess)
+-            result = MLAN_STATUS_FAILURE;
+-        else bcopy(mapping->bytes, bytes, size);
+-    }
+-    if (result != MLAN_STATUS_SUCCESS || mapping->direction != kDmaFromDevice ||
+-        !cacheRxMapping(static_cast<Context*>(value), mapping))
+-        releaseMapping(mapping);
+-    return result;
+-}
+-
++
++bool syncMappedIn(DmaMapping* mapping)
++{
++    return orchard::radio::stationSpan(mapping->command, mapping->size) == mapping->address &&
++           mapping->command->synchronize(kIODirectionIn) == kIOReturnSuccess &&
++           orchard::radio::stationSpan(mapping->command, mapping->size) == mapping->address;
++}
++
++// A receive interrupt is not teardown. Keep a failed receipt attached
++// so the same ring position can be checked again or explicitly released.
++mlan_status receiveCallback(t_void* value, t_u8* bytes, t_u64 address,
++                            t_u32 size, t_u32 direction)
++{
++    auto* host = static_cast<Context*>(value);
++    if (!host || isShuttingDown(host) || direction != kDmaFromDevice)
++        return MLAN_STATUS_FAILURE;
++    auto* mapping = takeMapping(host, bytes, address, size, false, direction);
++    if (!mapping) return MLAN_STATUS_FAILURE;
++    if (!syncMappedIn(mapping) || isShuttingDown(host)) {
++        addMapping(host, mapping);
++        return MLAN_STATUS_FAILURE;
++    }
++    bcopy(mapping->bytes, bytes, size);
++    if (!cacheRxMapping(host, mapping)) releaseMapping(mapping);
++    return MLAN_STATUS_SUCCESS;
++}
++
++mlan_status unmapCallback(t_void* value, t_u8* bytes, t_u64 address,
++                          t_u32 size, t_u32 direction)
++{
++    auto* mapping = takeMapping(static_cast<Context*>(value), bytes, address, size, false, direction);
++    if (!mapping) return MLAN_STATUS_FAILURE;
++    mlan_status result = MLAN_STATUS_SUCCESS;
++    // From-device slots here are being torn down, never delivered.
++    if (direction == 0) {
++        if (!syncMappedIn(mapping))
++            result = MLAN_STATUS_FAILURE;
++        else bcopy(mapping->bytes, bytes, size);
++    }
++    releaseMapping(mapping);
++    return result;
++}
++
+ mlan_status syncDmaCallback(t_void* value, t_u32 size, t_u64 address,
+@@ -699,3 +729,5 @@
+         mapping = mapping->next;
+-    if (!mapping) {
++    if (!mapping || !size ||
++        !orchard::radio::stationDirection(mapping->owned ? 0 : mapping->direction, direction, toDevice) ||
++        orchard::radio::stationSpan(mapping->command, mapping->size) != address) {
+         IOLockUnlock(host->mappingLock);
+@@ -704,8 +736,9 @@
+     if (toDevice && !mapping->owned) bcopy(mapping->caller, mapping->bytes, size);
+-    const IOReturn status = mapping->command->synchronize(
+-        toDevice ? kIODirectionOut : kIODirectionIn);
+-    if (status == kIOReturnSuccess && !toDevice && !mapping->owned)
+-        bcopy(mapping->bytes, mapping->caller, size);
+-    IOLockUnlock(host->mappingLock);
+-    return status == kIOReturnSuccess ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;
++    const bool synced = mapping->command->synchronize(
++        toDevice ? kIODirectionOut : kIODirectionIn) == kIOReturnSuccess &&
++        orchard::radio::stationSpan(mapping->command, mapping->size) == address;
++    if (synced && !toDevice && !mapping->owned)
++        bcopy(mapping->bytes, mapping->caller, size);
++    IOLockUnlock(host->mappingLock);
++    return synced ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;
+ }
+@@ -1544,2 +1578,3 @@
+     c.moal_unmap_memory = unmapCallback;
++    c.orchard_receive = receiveCallback;
+     c.moal_memset = memsetCallback;

@@ -30,10 +30,29 @@ def stage_owner(source, tmp, work):
             require(read.is_file() and not read.is_symlink(), "Invalid peer build source")
             shutil.copyfile(read, work/folder/path.name)
     shutil.copyfile(ROOT/"radio/personal/StationScratch.hpp", work/WIFI/"StationScratch.hpp")
-    for patch in ("peer-owner.patch", "native-stack.patch"):
+    for name in ("StationSpan.hpp", "RadioTrial.hpp"):
+        shutil.copyfile(ROOT/"radio/mapper"/name, work/WIFI/name)
+    for patch in ("peer-owner.patch", "native-stack.patch", "station-span.patch"):
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                        cwd=work, stdin=subprocess.DEVNULL, check=True, timeout=30)
     return sorted((work/WIFI).glob("*.cpp"))+[ROOT/"radio/peer"/f"Peer{name}.cpp" for name in ("Virtual", "Port")]
+
+
+def station_callbacks(work):
+    """Exercise the patched methods themselves, substituting only host I/O."""
+    from check_peer_build import WIFI
+
+    host = (work/WIFI/"MarvellW8897MlanHost.cpp").read_text()
+    controller = (work/WIFI/"MarvellW8897Controller.cpp").read_text()
+    begin = host.index("struct DmaMapping {")
+    firmware = controller.index("class PcieFirmwareDevice final")
+    source = (host[begin:host.index("\n};", begin)+3] + "\n" +
+              host[host.index("void releaseMapping("):host.index("mlan_status completionHw(")] +
+              controller[firmware:controller.index("\n};", firmware)+3])
+    require(source.count("stationSpan(") == 9, "Unexpected mapping callbacks")
+    require(host.count("c.orchard_receive = receiveCallback;") == 1, "Missing receive handoff")
+    with (work/"station-span.inc").open("x") as out:
+        out.write(source+"\n")
 
 
 def check_station(old, new, cls):

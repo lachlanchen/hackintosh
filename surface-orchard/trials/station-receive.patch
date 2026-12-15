@@ -1,0 +1,48 @@
+--- a/nxp-mwifiex/mlan/mlan_decl.h
++++ b/nxp-mwifiex/mlan/mlan_decl.h
+@@ -2867,2 +2867,5 @@
+ 			       unsigned long len);
++	/** Successful receipt is distinct from unconditional ring teardown. */
++	mlan_status (*orchard_receive)(t_void *pmoal, t_u8 *pbuf,
++				       t_u64 buf_pa, t_u32 size, t_u32 flag);
+ } mlan_callbacks, *pmlan_callbacks;
+--- a/nxp-mwifiex/mlan/mlan_pcie.c
++++ b/nxp-mwifiex/mlan/mlan_pcie.c
+@@ -3331,9 +3331,9 @@
+ 				   pmadapter->rx_buf_size);
+-		} else if (pcb->moal_unmap_memory(
+-				   pmadapter->pmoal_handle,
+-				   pmbuf->pbuf + pmbuf->data_offset,
+-				   pmbuf->buf_pa, pmadapter->rx_buf_size,
+-				   PCI_DMA_FROMDEVICE) == MLAN_STATUS_FAILURE) {
+-			PRINTM(MERROR,
+-			       "RECV DATA: moal_unmap_memory failed.\n");
++		} else if (!pcb->orchard_receive ||
++			   pcb->orchard_receive(
++				   pmadapter->pmoal_handle,
++				   pmbuf->pbuf + pmbuf->data_offset,
++				   pmbuf->buf_pa, pmadapter->rx_buf_size,
++				   PCI_DMA_FROMDEVICE) != MLAN_STATUS_SUCCESS) {
++			PRINTM(MERROR, "RECV DATA: receive sync failed.\n");
+ 			ret = MLAN_STATUS_FAILURE;
+@@ -3881,9 +3881,13 @@
+ 		pmbuf_evt = pmadapter->pcard_pcie->evt_buf_list[rd_index];
+-
+-		/*unmap the pmbuf for CPU Access*/
+-		pcb->moal_unmap_memory(pmadapter->pmoal_handle,
+-				       pmbuf_evt->pbuf + pmbuf_evt->data_offset,
+-				       pmbuf_evt->buf_pa, MAX_EVENT_SIZE,
+-				       PCI_DMA_FROMDEVICE);
+-
++
++		/* On failed receipt the ring still owns the same mapped slot. */
++		if (!pmbuf_evt || !pmbuf_evt->pbuf || !pcb->orchard_receive ||
++		    pcb->orchard_receive(pmadapter->pmoal_handle,
++					 pmbuf_evt->pbuf + pmbuf_evt->data_offset,
++					 pmbuf_evt->buf_pa, MAX_EVENT_SIZE,
++					 PCI_DMA_FROMDEVICE) != MLAN_STATUS_SUCCESS) {
++			LEAVE();
++			return MLAN_STATUS_FAILURE;
++		}
++
+ 		/* Take the pointer and set it to event pointer in adapter

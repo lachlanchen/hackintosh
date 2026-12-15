@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Exercise wlan_pcie_process_recv_data through MLAN's STA path. No card,
-// peer discovery or network endpoint. DMA tokens are indices into a pool.
-enum { RingSize=32, RxBytes=2048, Storage=RxBytes+DMA_ALIGNMENT+MLAN_RX_HEADER_LEN };
+// peer discovery or network endpoint. Binding-12 uses a host-only DMA pool.
+#ifdef ORCHARD_STATION_RING
+#include "station_ring.h"
+enum { RxBytes=MLAN_RX_DATA_BUF_SIZE_4K };
+#else
+enum { RxBytes=2048 };
+#endif
+enum { RingSize=MAX_TXRX_BD, Storage=RxBytes+DMA_ALIGNMENT+MLAN_RX_HEADER_LEN };
 static struct {
     mlan_buffer buffers[RingSize+1], *spare, *detached;
     mlan_pcie_data_buf descriptors[RingSize];
@@ -40,20 +46,43 @@ static mlan_status rx_map(void *ctx,t_u8 *memory,t_u64 *token,t_u32 n,t_u32 dir)
         const mlan_buffer *p=&ingress.buffers[i];
         if (token!=&p->buf_pa) continue;
         assert(memory==p->pbuf+p->data_offset && (t_ptr)memory%DMA_ALIGNMENT==0);
+#ifdef ORCHARD_STATION_RING
+        *token=station_test_map(memory,n,dir);
+#else
         *token=i+1;
+#endif
         return MLAN_STATUS_SUCCESS;
     }
     assert(0);
     return MLAN_STATUS_FAILURE;
 }
 
-static mlan_status rx_unmap(void *ctx,t_u8 *memory,t_u64 token,t_u32 n,t_u32 dir)
+static mlan_status rx_complete(void *ctx,t_u8 *memory,t_u64 token,t_u32 n,t_u32 dir)
 {
     assert(ctx==&adapter && n==RxBytes && dir==PCI_DMA_FROMDEVICE);
-    assert(token && token<=RingSize+1 && !ingress.detached);
-    ingress.detached=&ingress.buffers[token-1];
-    assert(memory==ingress.detached->pbuf+ingress.detached->data_offset);
+    assert(token && !ingress.detached && ingress.progressed);
+    mlan_buffer *p=card.rx_buf_list[(ingress.progressed-1)%RingSize];
+    assert(p && p->buf_pa==token);
+    assert(memory==p->pbuf+p->data_offset);
+#ifdef ORCHARD_STATION_RING
+    if (!station_test_receive(memory,token,n,dir)) return MLAN_STATUS_FAILURE;
+#else
+    assert(token<=RingSize+1 && p==&ingress.buffers[token-1]);
+#endif
+    ingress.detached=p;
     return MLAN_STATUS_SUCCESS;
+}
+
+static t_u8 *rx_device_bytes(mlan_buffer *p)
+{
+#ifdef ORCHARD_STATION_RING
+    const unsigned index=ingress.progressed%RingSize;
+    assert(ingress.descriptors[index].paddr==p->buf_pa);
+    __builtin_memset(p->pbuf+p->data_offset,0xcc,RxBytes);
+    return station_test_device(p->buf_pa,RxBytes);
+#else
+    return p->pbuf+p->data_offset;
+#endif
 }
 
 static mlan_status rx_read(void *ctx,t_u32 reg,t_u32 *value)
@@ -146,7 +175,11 @@ static void ingress_setup(void)
     cb->moal_get_boot_ktime=rx_time;
     cb->moal_memcmp=rx_compare;
     cb->moal_map_memory=rx_map;
-    cb->moal_unmap_memory=rx_unmap;
+#ifdef ORCHARD_STATION_RING
+    cb->orchard_receive=rx_complete;
+#else
+    cb->moal_unmap_memory=rx_complete;
+#endif
     cb->moal_read_reg=rx_read;
     cb->moal_write_reg=rx_write;
     cb->moal_alloc_mlan_buffer=rx_allocate;
@@ -174,6 +207,20 @@ static mlan_buffer *queue_buffer(mlan_buffer *p)
     p->orchard_rx_revision=~(t_u64)0; /* recycled private metadata */
     p->orchard_rx_seen=~(t_u64)0;
     ++ingress.progressed;
+#ifdef ORCHARD_STATION_RING
+    const unsigned previous=ingress.progressed-1;
+    /* Repeat the same failures for data frames and management actions. */
+    const unsigned fault=previous>=4113 ? previous-4113 : previous;
+    if (fault<3) {
+        const mlan_pcie_data_buf descriptor=ingress.descriptors[index];
+        station_test_refuse_rx(fault);
+        assert(wlan_pcie_process_recv_data(&adapter)==MLAN_STATUS_FAILURE);
+        assert(!locked && !ingress.detached && !adapter.rx_pkts_queued);
+        assert(card.rx_buf_list[index]==p && card.rxbd_rdptr==ring_position(previous));
+        assert(card.rxbd_wrptr==ring_position(previous+RingSize) && ingress.write_count==previous);
+        assert(!__builtin_memcmp(&descriptor,&ingress.descriptors[index],sizeof(descriptor)));
+    }
+#endif
     assert(wlan_pcie_process_recv_data(&adapter)==MLAN_STATUS_SUCCESS);
     assert(!locked && ingress.detached==p && card.rx_buf_list[index]!=p);
     assert(card.rxbd_rdptr==ring_position(ingress.progressed));
@@ -188,7 +235,7 @@ static mlan_buffer *ring_arrival(unsigned payload)
     const unsigned index=ingress.progressed%RingSize;
     mlan_buffer *p=card.rx_buf_list[index];
     assert(p && p->buf_pa && !adapter.rx_pkts_queued && payload<=1444);
-    t_u8 *header=p->pbuf+p->data_offset;
+    t_u8 *header=rx_device_bytes(p);
     __builtin_memset(header,0,RxBytes);
     const unsigned frame_len=70+payload;
     store16(header,PCIE_INTF_HEADER_LEN+descriptor+frame_len);
@@ -228,7 +275,7 @@ static void action_cases(const t_u8 fields[77])
     for (unsigned i=0;i<80;++i) {
         const unsigned fault=i<64 ? 0 : i-63;
         mlan_buffer *p=card.rx_buf_list[ingress.progressed%RingSize];
-        t_u8 *hdr=p->pbuf+p->data_offset;
+        t_u8 *hdr=rx_device_bytes(p);
         __builtin_memset(hdr,0,RxBytes);
         t_u8 *raw=hdr+PCIE_INTF_HEADER_LEN;
         unsigned bytes=action_frame(raw,RxBytes-PCIE_INTF_HEADER_LEN,link,fields,device,i&1);
@@ -359,6 +406,15 @@ static void ingress_cases(const orchard_aw_grant *remote,orchard_local_aw owner,
     }
     assert(ingress.accepted==3072 && ingress.received==4112 && ingress.released==4113);
     action_cases(fields);
+#ifdef ORCHARD_STATION_RING
+    assert(ingress.progressed==4193);
+    for (unsigned i=0;i<RingSize;++i) {
+        const mlan_buffer *p=card.rx_buf_list[i];
+        assert(station_test_unmap(p->pbuf+p->data_offset,p->buf_pa,RxBytes,PCI_DMA_FROMDEVICE));
+        card.rx_buf_list[i]=NULL;
+    }
+    station_test_drained(0,ingress.progressed,RingSize);
+#endif
     adapter.callbacks.moal_get_boot_ktime=continuous;
     puts("Passed: PCIe RX 3072 peer and 1024 station frames, 17 timing, lifetime and policy failures.");
 }

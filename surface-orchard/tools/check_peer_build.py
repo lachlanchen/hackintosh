@@ -265,7 +265,8 @@ def stage(source, reference, tmp):
         copy_checked(source/"orchard/NativeHost.inc", tmp/WIFI/"NativeHost.inc",
                      "905b26cf116cb6b48a3535c606b705710a7bd63a6c7cd16fa62f3c85f3fd37fc")
         for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch", "peer-secondary.patch",
-                      "peer-renew.patch", "peer-publish.patch"):
+                      "peer-renew.patch", "peer-publish.patch", "station-submit.patch",
+                      "station-receive.patch"):
             subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                            cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
     return revision
@@ -472,6 +473,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
     if threads:
         sanitize = ["-O1", "-gline-tables-only", "-fno-omit-frame-pointer", "-fsanitize=thread", "-flto"]
         print("Host fixtures under ThreadSanitizer (separate from ASan/UBSan).", flush=True)
+    ring = []
     if revision == 12:
         test_flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", ROOT/"radio/peer", *sanitize]
         for folder, options in ((source/WIFI, []), (tmp/"controller"/WIFI, ["-DORCHARD_SCRATCH_TEST"])):
@@ -485,6 +487,16 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
                "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-DDEBUG_LEVEL1", *direct, "-isystem", tmp/MLAN,
                ROOT/"tests/peer_scratch.cpp", "-o", test], cxx=True)
         subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
+        from peer_controller import station_callbacks
+        station_callbacks(tmp/"controller")
+        test = tmp/"station-span"
+        clang([*test_flags, "-I", tmp/"controller", "-I", tmp/"controller"/WIFI,
+               ROOT/"tests/station_span.cpp", "-o", test], cxx=True)
+        subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
+        clang([*test_flags, "-I", tmp/"controller", "-I", tmp/"controller"/WIFI,
+               "-DORCHARD_STATION_RING", "-c", ROOT/"tests/station_span.cpp",
+               "-o", tmp/"station-ring.o"], cxx=True)
+        ring = ["-DORCHARD_STATION_RING", tmp/"station-ring.o", "-lc++"]
     for name in ("port", "owner"):
         test = tmp/f"peer-{name}-test"
         clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
@@ -522,6 +534,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
         stock = ["-DORCHARD_STOCK_"+direction.upper(), *station] if tree == source else []
         test = tmp / (f"peer-{direction}-stock" if stock else f"peer-{direction}")
         objects = [visit] if direction == "dwell" and not stock else []
+        if direction == "tx":
+            objects.extend(ring)
         clang([*core, *direct, *stock, "-I", tree / MLAN, *sanitize, *objects,
                *[tree / MLAN / f"mlan_{u}.c" for u in units],
                ROOT / f"tests/peer_{direction}.c", "-o", test])
@@ -538,7 +552,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
     for name in ("profile", "radio"):
         objects = [tmp/f"mlan_{u}.o" for u in UNITS if u != "pcie" or name == "profile"]
         if name == "radio":
-            objects.extend((*protocol, "-lc++"))
+            objects.extend((*protocol, *(ring or ["-lc++"])))
         test = tmp/f"peer-{name}"
         # Whole-driver sanitizer LTO can take over two minutes at low priority.
         clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test], timeout=1800 if slow_host else 900)

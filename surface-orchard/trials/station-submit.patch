@@ -1,0 +1,12 @@
+--- a/nxp-mwifiex/mlan/mlan_pcie.c
++++ b/nxp-mwifiex/mlan/mlan_pcie.c
+@@ -2660,4 +2660,2 @@
+ 	if (wlan_check_txbd_not_full(pmadapter)) {
+-		pmadapter->data_sent = MTRUE;
+-
+ 		payload = pmbuf->pbuf + pmbuf->data_offset;
+@@ -2708,2 +2706,4 @@
++		/* A failed map has no descriptor and no completion interrupt. */
++		pmadapter->data_sent = MTRUE;
+ 		pmadapter->pcard_pcie->tx_buf_list[wrindx] = pmbuf;
+ #if defined(PCIE8897)

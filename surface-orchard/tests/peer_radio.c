@@ -367,6 +367,9 @@ static void pairs(void)
 #include "peer_arrival.inc"
 #include "peer_control.inc"
 #include "peer_ingress.inc"
+#ifdef ORCHARD_STATION_RING
+#include "station_event.inc"
+#endif
 #include "peer_sync.inc"
 #include "peer_answer.inc"
 #include "peer_publish.inc"
@@ -556,4 +559,7 @@ int main(void)
     pairs();
     addresses();
     schedules();
+#ifdef ORCHARD_STATION_RING
+    event_cases();
+#endif
 }

@@ -1285,6 +1285,49 @@ driver. Packet rings, cache lifetime, physical BAR addressing, interrupt
 delivery, actual device DMA and simultaneous operation with the GTX
 remain unverified. No radio or GPU boot policy was changed.
 
+### Station buffer handoff
+
+**Host experiment, no station installed.** The [binding-12 peer
+check](#peer-interface-isolation-experiment) applies these changes to
+temporary copies. The version on normal boot has not changed. The
+[span check](../radio/mapper/StationSpan.hpp) requires one aligned
+segment, the requested length, a matching final offset and *all* bytes
+in the card's 32-bit address space. It uses [the I/O
+view](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/iokit/Kernel/IODMACommand.cpp#L1065-L1099)
+again after synchronization and when checking out a cached buffer.
+
+Two failure paths in the direct 8897 ring matter here:
+
+1. A failed transmit mapping could leave the station busy without a
+   descriptor that could complete. Reproduced before the
+   [submit change](../trials/station-submit.patch). The busy bit now
+   changes under the lock at descriptor insertion. A previously pending
+   transmission stays pending.
+2. The [vendor PCIe path](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_pcie.c)
+   can leave the same data slot on failure, while the event path can
+   proceed despite a failed unmap. A [separate receipt
+   callback](../trials/station-receive.patch) must succeed before
+   either path consumes a slot. The [host](../trials/station-span.patch)
+   retains a failed receipt for a later call or teardown. Teardown does
+   not deliver data. The callback changes a private structure; rebuild
+   **all** C and C++ units together. Never mix objects with the old ABI.
+
+The [fixtures](../tests/station_span.cpp) compile the patched firmware
+and packet callbacks with host stand-ins for IOKit. In the linked ring
+tests, the simulated card receives or supplies bytes only through the
+mapped buffer. The CPU's separate receive buffer starts poisoned.
+
+| Test | Host result |
+| --- | --- |
+| [Transmit](../tests/peer_tx.c) | 8 failed submissions with zero or one frame pending, 4,096 sends |
+| [Data and actions](../tests/peer_ingress.inc) | 6 failed receipts then retry, 4,193 frames including 80 actions, 32 slots drained |
+| [Firmware events](../tests/station_event.inc) | 1,024 refusals (callback absent, query, sync, changed address), 256 successful completions, 8 slots drained |
+
+This does not request a device-specific mapper. No card, firmware,
+interrupt or AirDrop transfer is involved. A later hardware interrupt
+after failure is **not** guaranteed. The test drives retries explicitly
+and does not establish the cause of any observed system stall.
+
 ### Isolated radio mapper bundle
 
 **Private build only.** This experiment checks whether the PCI framework
