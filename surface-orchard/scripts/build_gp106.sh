@@ -20,12 +20,28 @@ dma_headers() {
 }
 probe_headers() {
   local header
-  mkdir -p "$out/probe"/{IOKit/pci,mach}
-  for header in IOKit/{pci/IOPCIDevice,IOMapper,IOMemoryDescriptor}.h mach/task.h; do
+  mkdir -p "$out/probe"/{IOKit/pci,mach,kern}
+  for header in IOKit/{pci/IOPCIDevice,IOMapper,IOMemoryDescriptor}.h mach/task.h kern/clock.h; do
     ln -s "$PWD/tests/gp106_probe_fixture.hpp" "$out/probe/$header"
   done
 }
 case ${1:-identity} in
+  board-window)
+    python3 tools/build_pascal_launch.py
+    probe_headers
+    opts=(-std=c++17 -Wall -Wextra -Werror -DORCHARD_CAPACITY_ONLY -DORCHARD_INVENTORY_ONLY
+          -DORCHARD_BOARD_WINDOW -Ibuild/pascal-launch)
+    xcrun clang++ "${opts[@]}" -I"$out/probe" -O1 -fsanitize=address,undefined \
+      -fno-sanitize-recover=all tests/gp106_vbios.cpp \
+      gpu/gp106/{Vbios,Devinit,FrameProbe,FrameArena}.cpp -o "$out/board-test"
+    "$out/board-test"
+    for source in FrameProbe FrameArena Vbios; do
+      xcrun clang++ "${flags[@]}" "${opts[@]}" -fno-rtti -fno-exceptions -fapple-kext \
+        -Wno-deprecated-declarations -Wframe-larger-than=1024 -fstack-usage \
+        -c "gpu/gp106/$source.cpp" -o "$out/$source.o"
+    done
+    printf 'Board window kernel objects only: %s. No installed client or hardware access.\n' "$out"
+    exit 0 ;;
   vbios)
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
       -fno-sanitize-recover=all tests/gp106_vbios.cpp gpu/gp106/{Vbios,Devinit}.cpp -o "$out/vbios-test"
@@ -102,7 +118,7 @@ case ${1:-identity} in
     exit 0 ;;
   identity) name=OrchardGP106Identity; source=gpu/gp106/OrchardGP106.cpp; test=tests/gp106_identity.cpp; define=() ;;
   aperture) name=OrchardGP106Aperture; source=gpu/gp106/OrchardGP106Aperture.cpp; test=tests/gp106_aperture.cpp; define=(-DORCHARD_APERTURE) ;;
-  memory|mapper|qualification|capacity|inventory)
+  memory|mapper|qualification|capacity|inventory|board)
     python3 tools/build_pascal_launch.py
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch tests/gp106_training_vm.cpp -o "$out/vm-test"
     "$out/vm-test"
@@ -191,20 +207,33 @@ case ${1:-identity} in
       exit 0
     fi
     extra+=("$out/TrainingMemory.o")
-    if [[ $1 == qualification || $1 == capacity || $1 == inventory ]]; then
+    if [[ $1 == qualification || $1 == capacity || $1 == inventory || $1 == board ]]; then
       name=OrchardGP106Qualification; source=gpu/gp106/OrchardGP106Qualification.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_QUALIFICATION)
       objc=(-fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible -framework Foundation)
-      if [[ $1 == capacity || $1 == inventory ]]; then
+      if [[ $1 == capacity || $1 == inventory || $1 == board ]]; then
+        units=(FrameArena FrameProbe)
         opts=(-DORCHARD_CAPACITY_ONLY -Ibuild/pascal-launch)
         objc+=(-DORCHARD_CAPACITY_ONLY)
-        if [[ $1 == inventory ]]; then
+        if [[ $1 == inventory || $1 == board ]]; then
           opts+=(-DORCHARD_INVENTORY_ONLY)
           objc+=(-DORCHARD_INVENTORY_ONLY)
           probe_headers
+          sources=(gpu/gp106/{FrameProbe,FrameArena}.cpp)
+          if [[ $1 == board ]]; then
+            opts+=(-DORCHARD_BOARD_WINDOW)
+            objc+=(-DORCHARD_BOARD_WINDOW)
+            units+=(Vbios)
+            sources+=(gpu/gp106/Vbios.cpp)
+            flags+=(-fstack-usage)
+            xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+              -fno-sanitize-recover=all "${opts[@]}" -I"$out/probe" tests/gp106_vbios.cpp \
+              gpu/gp106/{Vbios,Devinit,FrameProbe,FrameArena}.cpp -o "$out/board-test"
+            "$out/board-test"
+          fi
           xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
             -fno-sanitize-recover=all "${opts[@]}" -I"$out/probe" tests/gp106_inventory.cpp \
-            gpu/gp106/{FrameProbe,FrameArena}.cpp -o "$out/inventory-test"
+            "${sources[@]}" -o "$out/inventory-test"
           "$out/inventory-test"
         fi
         flags+=("${opts[@]}" -Wframe-larger-than=2048)
@@ -212,7 +241,7 @@ case ${1:-identity} in
           -fno-sanitize-recover=all "${opts[@]}" tests/gp106_capacity.cpp gpu/gp106/FrameArena.cpp \
           -o "$out/capacity-test"
         "$out/capacity-test"
-        for unit in FrameArena FrameProbe; do
+        for unit in "${units[@]}"; do
           xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
             -Wall -Wextra -Werror -Wno-deprecated-declarations -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
           extra+=("$out/$unit.o")
@@ -233,7 +262,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|copy|route|vbios]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|copy|route|vbios|board-window]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -251,6 +280,10 @@ elif [[ $name = OrchardGP106MemoryTrial ]]; then
   cp gpu/gp106/MemoryTrial.plist "$bundle/Info.plist"
 elif [[ $name = OrchardGP106Qualification ]]; then
   cp gpu/gp106/Qualification.plist "$bundle/Info.plist"
+  if [[ $1 == board ]]; then
+    plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-board-trial' \
+      -data AQ== "$bundle/Info.plist"
+  fi
 else
   python3 tools/gp106_aperture.py --info "$bundle/Info.plist"
 fi

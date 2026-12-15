@@ -2108,6 +2108,58 @@ and ordered writes are checkable offline. Reset effects, a trustworthy
 SB2 ROM, controller access, physical completion, trained VRAM, and a
 GPU-produced answer remain unverified.
 
+#### Separate board layout reader (2026-12-16)
+
+The physical-v2 identity and memory receipts are already consumed. On that
+boot the registry did not expose an option ROM on the GPU. None of the
+14 saved ACPI tables contained an `_ROM` method name. This limits the
+[ACPI approach](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/bios/shadowacpi.c#L98-L112);
+it does not tell us whether the card was initialized. The existing
+Kingston inventory remains the first test. **No board reader was installed
+or run on the card.** Do not issue another request on physical-v2.
+
+```sh
+scripts/build_gp106.sh board
+./orchard verify-gpu --board "$BUILD/OrchardGP106Qualification.kext"
+```
+
+Use the printed build directory for `BUILD`. [The reader](../gpu/gp106/BoardWindow.inc)
+is a conditional alternative for a later attended trial, not an update
+to either automatic startup or `pair.cfg`. It requires a third device
+marker and the exact `board-v1` helper. Only a distinct, successful
+inventory on **that boot** with the initialization bit clear, no reported
+engine or size data, all maps released and the original PCI state restored
+can arm one separate `--inspect-board` request. A posted card, unknown
+engine list, partial report or different owner stops the sequence.
+
+The [GP106 reader](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L188-L224)
+uses a [fixed 576 KiB window](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L44)
+at BAR0 + 0x300000. Unlike that implementation, this one never changes
+[XVE](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/xve/xve_gp106.c#L36-L46)
+[ROM shadow control](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_xve_gp106.h#L57-L72).
+Only the already-disabled value is accepted. This is **not** a no-risk
+operation: the owner still temporarily enables PCI memory decode before
+accessing the card. It does not enable bus mastering or change power state.
+
+Three read-only guard pages and one read-only ROM page are live at most.
+Two passes must agree byte for byte, including the preliminary header.
+Ownership, generation, marker, shadow and identity checks bound each
+group to 32 words. A two-second elapsed budget does not interrupt a
+blocked PCI transaction. After unmapping the pages, the parser accepts
+only a primary image at zero. The scratch image is cleared before freeing;
+the only positive output is version, image count and PRE_OS presence,
+after release. A shadow, missing signature or unrecognized layout is a
+stop, not authorization to change a register or run firmware.
+
+Two separate builds matched for the kext and helper. All 324 imports
+resolved on 24G720. All four qualification builds matched their own
+verification modes and failed the other twelve combinations. The previous
+inventory binary and helper were byte-identical to the Kingston pair.
+[Host tests](../tests/gp106_board.inc) changed every page in turn on
+the second pass, lost the mapper, changed generation and exercised failed
+unmaps and time bounds. The combined [session tests](../tests/gp106_capacity.cpp)
+rejected 144 cases. No simulated result qualifies a ROM, VRAM or CUDA.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

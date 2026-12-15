@@ -6,6 +6,9 @@
 #endif
 #include <IOKit/IOUserClient.h>
 #include <sys/kauth.h>
+#ifdef ORCHARD_BOARD_WINDOW
+#include <IOKit/IOLib.h>
+#endif
 
 // Only the isolated mapper profile can match this service. It has no display,
 // engine, power, bus-master or command submission interface.
@@ -20,6 +23,10 @@ class OrchardGP106Qualification : public IOService {
     uint64_t powerGeneration=1;
     void invalidate() { __atomic_add_fetch(&powerGeneration,1,__ATOMIC_ACQ_REL); }
     IOReturn capacityOnce(IOPCIDevice *);
+#ifdef ORCHARD_BOARD_WINDOW
+    orchard::pascal::frame::CapacityGate board;
+    IOReturn boardOnce(IOPCIDevice *);
+#endif
 #endif
 public:
     bool start(IOService *provider) override;
@@ -105,7 +112,10 @@ bool OrchardGP106Qualification::start(IOService *provider) {
     auto pci=OSDynamicCast(IOPCIDevice,provider);
     if (!supported(pci) || !IOService::start(provider) ||
 #ifdef ORCHARD_CAPACITY_ONLY
-#ifdef ORCHARD_INVENTORY_ONLY
+#ifdef ORCHARD_BOARD_WINDOW
+        !setProperty("OrchardAperturePolicy","board-v1") ||
+        !setProperty("OrchardBoardState","awaiting-inventory") ||
+#elif defined(ORCHARD_INVENTORY_ONLY)
         !setProperty("OrchardAperturePolicy","inventory-v1") ||
 #else
         !setProperty("OrchardAperturePolicy","capacity-v1") ||
@@ -205,9 +215,24 @@ IOReturn OrchardGP106Qualification::capacityOnce(IOPCIDevice *pci) {
     if (result.state==Observation::NeedsInit || result.state==Observation::UnknownTable) {
         const char *state=result.state==Observation::NeedsInit
             ? "init-needed-and-released" : "unknown-table-and-released";
+#ifdef ORCHARD_BOARD_WINDOW
+        if (boardEligible(result)) {
+            if (!setProperty("OrchardCapacityState",state) ||
+                !setProperty("OrchardBoardState","waiting-for-local-request") ||
+                !board.arm(receipt,session.released(receipt))) {
+                setProperty("OrchardBoardState","blocked");
+                return kIOReturnNotReady;
+            }
+            return kIOReturnSuccess;
+        }
+        if (!setProperty("OrchardBoardState","not-applicable")) return kIOReturnNoMemory;
+#endif
         return setProperty("OrchardCapacityState",state) ? kIOReturnSuccess : kIOReturnNoMemory;
     }
     if (result.state!=Observation::Complete) return kIOReturnIOError;
+#ifdef ORCHARD_BOARD_WINDOW
+    if (!setProperty("OrchardBoardState","not-applicable")) return kIOReturnNoMemory;
+#endif
     if (!setProperty("OrchardCopyMask",result.present,32) ||
         !setProperty("OrchardUnsharedMask",result.unshared,32)) return kIOReturnNoMemory;
     const auto &out=result.size;
@@ -221,6 +246,10 @@ IOReturn OrchardGP106Qualification::capacityOnce(IOPCIDevice *pci) {
 }
 #endif
 
+#ifdef ORCHARD_BOARD_WINDOW
+#include "BoardRequest.inc"
+#endif
+
 IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
     if (kauth_getuid()!=0 ||
         IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)!=kIOReturnSuccess)
@@ -230,7 +259,10 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
     const bool identity=dict->getObject("IdentifyGP106")==kOSBooleanTrue;
 #ifdef ORCHARD_CAPACITY_ONLY
     const bool memory=dict->getObject("QualifyTrainingMemory")==kOSBooleanTrue;
-#ifdef ORCHARD_INVENTORY_ONLY
+#ifdef ORCHARD_BOARD_WINDOW
+    const bool inspectBoard=dict->getObject("CheckGP106BoardLayout")==kOSBooleanTrue;
+    if (!identity && !memory && !inspectBoard && dict->getObject("InspectGP106Inventory")!=kOSBooleanTrue)
+#elif defined(ORCHARD_INVENTORY_ONLY)
     if (!identity && !memory && dict->getObject("InspectGP106Inventory")!=kOSBooleanTrue)
 #else
     if (!identity && !memory && dict->getObject("MeasureGP106Capacity")!=kOSBooleanTrue)
@@ -248,6 +280,9 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
     if (supported(pci) && !isInactive() && getProvider()==pci) {
         if (identity) result=identifyOnce(pci);
         else if (memory) result=mapOnce(pci);
+#ifdef ORCHARD_BOARD_WINDOW
+        else if (inspectBoard) result=boardOnce(pci);
+#endif
         else result=capacityOnce(pci);
     }
 #else

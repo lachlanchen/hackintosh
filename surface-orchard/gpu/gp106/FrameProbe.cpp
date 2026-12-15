@@ -4,10 +4,19 @@
 #include <IOKit/IOMapper.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <mach/task.h>
+#ifdef ORCHARD_BOARD_WINDOW
+#include "Vbios.hpp"
+#include <kern/clock.h>
+#ifndef ORCHARD_INVENTORY_ONLY
+#error "Board window requires the bounded inventory probe"
+#endif
+#endif
 
 namespace orchard::pascal::frame {
 namespace {
-#ifdef ORCHARD_INVENTORY_ONLY
+#ifdef ORCHARD_BOARD_WINDOW
+constexpr unsigned pageCount=4;
+#elif defined(ORCHARD_INVENTORY_ONLY)
 constexpr unsigned pageCount=3;
 #elif defined(ORCHARD_CAPACITY_ONLY)
 constexpr unsigned pageCount=2;
@@ -52,6 +61,14 @@ struct Source {
     }
 
     View identity() { return map(pages[0],0); }
+#ifdef ORCHARD_BOARD_WINDOW
+    View control() { return map(pages[2],0x88000); }
+    View board(uint32_t offset) {
+        if ((offset & 4095) || offset >= sizeof(BoardScratch)) return {};
+        return map(pages[3],0x300000+offset);
+    }
+    bool unmapBoard() { return drop(pages[3]); }
+#endif
 #ifdef ORCHARD_INVENTORY_ONLY
     View table() { return map(pages[1],0x22000); }
     View size() { return map(pages[2],sizePage); }
@@ -94,6 +111,9 @@ private:
 
 #ifdef ORCHARD_INVENTORY_ONLY
 #include "InventoryProbe.inc"
+#ifdef ORCHARD_BOARD_WINDOW
+#include "BoardWindow.inc"
+#endif
 #else
 bool measure(Probe &probe,Device device,Lease lease,Reading &out) {
     Source source{device};

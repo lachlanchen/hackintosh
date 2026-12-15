@@ -6,6 +6,18 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#ifdef ORCHARD_BOARD_WINDOW
+namespace board_clock {
+inline uint64_t step=1;
+inline unsigned calls=0,back=0;
+}
+inline void clock_get_uptime(uint64_t *result) {
+    using namespace board_clock;
+    ++calls;
+    *result=(calls==back) ? 0 : calls*step;
+}
+inline void absolutetime_to_nanoseconds(uint64_t input,uint64_t *output) { *output=input; }
+#endif
 
 using UInt8=uint8_t;
 using UInt16=uint16_t;
@@ -58,6 +70,10 @@ struct IODeviceMemory {
     unsigned base=0xe0000000,length=0x1000000,calls=0,fail=0;
     uint64_t shift=0,extent=0x1000000;
     bool topology=false,routing=false,inventory=false;
+#ifdef ORCHARD_BOARD_WINDOW
+    const uint8_t *rom=nullptr;
+    unsigned change=0,failedDrop=0;
+#endif
     IOMemoryMap pages[6];
     unsigned getLength() { return length; }
     uint64_t getPhysicalSegment(uint64_t off,IOByteCount *size,unsigned opts) {
@@ -70,6 +86,29 @@ struct IODeviceMemory {
         assert(task==kernel_task && !addr && bytes==4096);
         constexpr unsigned routes[]={0,0x22000,0x2000};
         constexpr unsigned survey[]={0,0x22000,0x100000};
+#ifdef ORCHARD_BOARD_WINDOW
+        if (rom) {
+            assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
+            constexpr unsigned guards[]={0,0x22000,0x88000};
+            const auto index=calls++;
+            if (index<3) assert(off==guards[index]);
+            else assert(index<291 && off==0x300000+((index-3)%144)*4096);
+            if (calls==fail) return nullptr;
+            auto &page=pages[index<3 ? index : 3];
+            if (index>3) {
+                assert(page.acquired && page.unmapped && page.released);
+                page.unmapped=page.released=false;
+            }
+            if (index>=3) {
+                std::memcpy(page.words,rom+(off-0x300000),4096);
+                if (change==calls) page.words[1023]^=1;
+            }
+            page.physical=base+off;
+            page.acquired=true;
+            if (calls==failedDrop) page.fail=true;
+            return &page;
+        }
+#endif
         if (inventory) assert(calls<3 && off==survey[calls]);
         else if (routing) assert(calls<3 && off==routes[calls]);
         else if (topology) assert(calls<6 && off==offsets[calls]);

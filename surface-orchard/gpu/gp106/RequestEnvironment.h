@@ -33,6 +33,9 @@ static bool markedParent(io_service_t s) {
         [property(pci,CFSTR("pcidebug")) isEqual:@"2:0:0"] &&
         [property(pci,CFSTR("orchard,gp106-manual-trial")) isEqual:marker] &&
         [property(pci,CFSTR("orchard,gp106-memory-trial")) isEqual:marker] &&
+#ifdef ORCHARD_BOARD_WINDOW
+        [property(pci,CFSTR("orchard,gp106-board-trial")) isEqual:marker] &&
+#endif
         !property(pci,CFSTR("orchard,gp106-aperture-trial")) && !property(pci,CFSTR("orchard,gp106-id-trial"));
     IOObjectRelease(pci);
     return ok;

@@ -48,6 +48,9 @@ class Probe final {
     friend class TopologyProbe;
 #ifdef ORCHARD_INVENTORY_ONLY
     friend class InventoryProbe;
+#ifdef ORCHARD_BOARD_WINDOW
+    friend class BoardWindow;
+#endif
 #endif
 #ifdef ORCHARD_ROUTE_PROBE
     friend class RouteProbe;
@@ -114,6 +117,26 @@ struct Survey {
     unsigned present,unshared;
     Reading size;
 };
+
+#ifdef ORCHARD_BOARD_WINDOW
+// Offline-only, separate from the inventory driver. The caller owns
+// wired scratch, never the kernel stack or a user-provided range.
+enum class BoardStatus { None, Initialized, Shadowed, NoHeader, Unrecognized, Layout };
+struct BoardEvidence {
+    BoardStatus state;
+    uint32_t version, images;
+    bool preos;
+};
+struct BoardScratch { uint8_t bytes[0x90000]; };
+class BoardWindow final {
+    bool used=false;
+public:
+    BoardWindow()=default;
+    BoardWindow(const BoardWindow &)=delete;
+    BoardWindow &operator=(const BoardWindow &)=delete;
+    bool take(Device,Lease,BoardScratch &,BoardEvidence &);
+};
+#endif
 
 // The firmware marker and TOP reside on one page. A stable clear bit
 // is useful evidence too: stop there, without even mapping PFB.

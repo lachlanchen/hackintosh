@@ -61,6 +61,29 @@ template<class Bus> bool observe(Bus &bus,Lease lease,InventoryResult &result) {
     return true;
 }
 using Measurement=InventoryResult;
+#ifdef ORCHARD_BOARD_WINDOW
+// Do not read a ROM as part of the inventory. Only a completed,
+// released NeedsInit observation can arm a separate board request.
+inline bool boardEligible(const Measurement &result) {
+    return result.state==Observation::NeedsInit && !result.present && !result.unshared &&
+           !result.size.nominal && !result.size.addressable;
+}
+
+template<class Bus> bool observe(Bus &bus,Lease lease,BoardEvidence &result) {
+    if (!bus.readBoard(lease,result)) return false;
+    switch (result.state) {
+    case BoardStatus::Layout:
+        return result.version && result.version!=UINT32_MAX && result.images && result.images<=8;
+    case BoardStatus::Shadowed:
+    case BoardStatus::Unrecognized:
+    case BoardStatus::NoHeader:
+        return !result.version && !result.images && !result.preos;
+    default:
+        // Includes a changed DEVINIT bit after the previous observation.
+        return false;
+    }
+}
+#endif
 #else
 using Measurement=Capacity;
 #endif
@@ -68,13 +91,18 @@ using Measurement=Capacity;
 // One fixed read-only measurement. Keep PCI recovery independent from
 // mapper lifetime: after losing the mapper it can still be necessary to
 // restore *our* decode bit on the exact same live D0 device.
+#ifdef ORCHARD_BOARD_WINDOW
+template<class Bus, class Evidence> const char *readCapacity(Bus &bus,Receipt receipt,Evidence &out) {
+#else
 template<class Bus> const char *readCapacity(Bus &bus,Receipt receipt,Measurement &out) {
+    using Evidence=Measurement;
+#endif
     const auto initial=receipt.initial;
     const Config decoding{true,static_cast<uint16_t>(initial.command|2),0};
     if (!receipt.valid() || !same(initial,bus.pciState(receipt.endpoint)))
         return "endpoint-not-idle";
     if (!bus.open()) return "provider-busy";
-    Measurement result{};
+    Evidence result{};
     auto attempt=[&]() -> const char * {
         uint32_t base=0;
         if (!same(initial,bus.pciState(receipt.endpoint)) || !bus.pin(receipt,base) ||

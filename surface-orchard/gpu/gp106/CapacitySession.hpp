@@ -33,6 +33,13 @@ struct CapacitySession : Session {
     }
     bool memoryEnable(bool enable) { return pci->setMemoryEnable(enable); }
 #ifdef ORCHARD_INVENTORY_ONLY
+#ifdef ORCHARD_BOARD_WINDOW
+    orchard::pascal::frame::BoardScratch *scratch=nullptr;
+    bool readBoard(orchard::pascal::frame::Lease lease,orchard::pascal::frame::BoardEvidence &out) {
+        orchard::pascal::frame::BoardWindow probe;
+        return scratch && probe.take({*pci,*client,*mapper,binding,generation},lease,*scratch,out);
+    }
+#endif
     bool read(orchard::pascal::frame::Lease lease,orchard::pascal::frame::Survey &out) {
         orchard::pascal::frame::InventoryProbe probe;
         return probe.take({*pci,*client,*mapper,binding,generation},lease,out);

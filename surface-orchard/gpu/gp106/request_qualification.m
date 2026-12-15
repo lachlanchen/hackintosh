@@ -10,8 +10,23 @@ static int sizeResult(io_service_t s) {
     NSDictionary *d=CFBridgingRelease(dict);
     switch (report(d)) {
     case InitNeeded:
+#ifdef ORCHARD_BOARD_WINDOW
+        puts("Firmware marker clear. PCI restored. Separate board request eligible. No ROM read.");
+        return 0;
+    case BoardBlocked:
+        printf("Board layout unavailable (%s). PCI restored. Stop; do not retry.\n",
+               [d[@"OrchardBoardState"] UTF8String]);
+        return 77;
+    case BoardChecked:
+        printf("Board layout only: version 0x%08x, %u image(s), pre-OS %s. "
+               "PCI restored. No initialization or execution.\n",
+               [d[@"OrchardBoardVersion"] unsignedIntValue],[d[@"OrchardBoardImages"] unsignedIntValue],
+               [d[@"OrchardBoardPreOS"] boolValue] ? "present" : "absent");
+        return 0;
+#else
         puts("Firmware marker clear. PCI restored; no engine table or VRAM read. Do not retry.");
         return 77;
+#endif
     case UnknownEngines:
         puts("Unrecognized engine table. PCI restored; no VRAM read. Do not retry.");
         return 77;
@@ -52,6 +67,25 @@ static int measure(io_service_t s) {
     }
     return sizeResult(s);
 }
+#ifdef ORCHARD_BOARD_WINDOW
+static int inspectBoard(io_service_t s) {
+    if (snapshot(s)!=InitNeeded || geteuid()!=0 || !isatty(STDIN_FILENO) ||
+        !recordedTable() || !allowedBoot() || !fallbackReady() || snapshot(s)!=InitNeeded) {
+        puts("Board preflight refused. No request.");
+        return 77;
+    }
+    if (IORegistryEntrySetCFProperty(s,CFSTR("CheckGP106BoardLayout"),kCFBooleanTrue)!=KERN_SUCCESS) {
+        puts("Board check not confirmed. Stop. Do not retry.");
+        return 1;
+    }
+    QualificationReport after=snapshot(s);
+    if (after!=BoardChecked && after!=BoardBlocked) {
+        puts("Missing final board report. Stop. Do not retry.");
+        return 77;
+    }
+    return sizeResult(s);
+}
+#endif
 #endif
 
 static int inspect(io_service_t s, bool identify, bool map) {
@@ -63,6 +97,9 @@ static int inspect(io_service_t s, bool identify, bool map) {
     if (!identify && !map) {
 #ifdef ORCHARD_CAPACITY_ONLY
 #ifdef ORCHARD_INVENTORY_ONLY
+#ifdef ORCHARD_BOARD_WINDOW
+        if (before==BoardChecked || before==BoardBlocked) return sizeResult(s);
+#endif
         if (before==InitNeeded || before==UnknownEngines) return sizeResult(s);
 #endif
         if (before==Released) return sizeResult(s);
@@ -112,7 +149,12 @@ int main(int argc, const char **argv) {
 #else
         bool size=argc==2 && !strcmp(argv[1],"--measure-capacity");
 #endif
+#ifdef ORCHARD_BOARD_WINDOW
+        bool board=argc==2 && !strcmp(argv[1],"--inspect-board");
+        if (argc!=1 && !identify && !map && !size && !board) return 2;
+#else
         if (argc!=1 && !identify && !map && !size) return 2;
+#endif
 #else
         if (argc!=1 && !identify && !map) return 2;
 #endif
@@ -128,7 +170,9 @@ int main(int argc, const char **argv) {
             puts("No unique manual GPU trial. No request.");
             return 77;
         }
-#ifdef ORCHARD_CAPACITY_ONLY
+#ifdef ORCHARD_BOARD_WINDOW
+        int status=board ? inspectBoard(s) : size ? measure(s) : inspect(s,identify,map);
+#elif defined(ORCHARD_CAPACITY_ONLY)
         int status=size ? measure(s) : inspect(s,identify,map);
 #else
         int status=inspect(s,identify,map);

@@ -74,6 +74,34 @@ class BootImportTests(unittest.TestCase):
                 self.assertEqual(orchard_setup.main(["verify-gpu","--inventory",str(bundle)]),0)
                 self.assertEqual(resolve.call_count,2)
 
+    def test_board_binary_and_extra_marker_must_both_match(self):
+        import orchard_setup
+        name="OrchardGP106Qualification"
+        files={"Contents/Info.plist":gpu.INVENTORY[0],"Contents/MacOS/"+name:gpu.INVENTORY[1]}
+        with tempfile.TemporaryDirectory() as temp, patch.object(gpu,"resolve") as resolve, \
+                patch.object(gpu,"inventory",return_value=files):
+            bundle=Path(temp).resolve()/(name+".kext")
+            bundle.mkdir()
+            with self.assertRaisesRegex(ValueError,"differs"):
+                gpu.verify(bundle,board=True)
+            info,code,counts=gpu.BOARD
+            files["Contents/MacOS/"+name]=code
+            with self.assertRaisesRegex(ValueError,"differs"):
+                gpu.verify(bundle,board=True)
+            files["Contents/Info.plist"]=info
+            for mode in ({},{"capacity":True},{"survey":True},{"board":True,"survey":True},
+                         {"board":True,"capacity":True}):
+                with self.assertRaises(ValueError):
+                    gpu.verify(bundle,**mode)
+            resolve.assert_not_called()
+            with self.assertRaisesRegex(ValueError,"providers"):
+                gpu.verify(bundle,board=True)
+            providers={str(i)+key:"com.apple.kpi."+key for key,n in zip(
+                ("iokit","libkern","mach","bsd"),counts) for i in range(n)}
+            resolve.return_value=providers|{str(i):"com.apple.iokit.IOPCIFamily" for i in range(4)}
+            self.assertEqual(orchard_setup.main(["verify-gpu","--board",str(bundle)]),0)
+            self.assertEqual(resolve.call_count,2)
+
     def test_boot_collection_only_exact_version_owner_and_coverage(self):
         def line(name, owner, version="24.6.0"):
             return f"\t\t{name} in {boot.KERNEL}: {owner} ({version})"

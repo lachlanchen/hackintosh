@@ -52,6 +52,28 @@ struct Surface {
         return true;
     }
 #ifdef ORCHARD_INVENTORY_ONLY
+#ifdef ORCHARD_BOARD_WINDOW
+    BoardEvidence evidence{BoardStatus::Layout,0x86061234,2,true};
+    bool readBoard(Lease lease,BoardEvidence &r) {
+        Reading tmp{};
+        if (!read(lease,tmp)) return false;
+        r=evidence;
+        return true;
+    }
+    void checkBoard(bool success=false) {
+        BoardEvidence r{BoardStatus::None,13,14,true};
+        const auto error=readCapacity(*this,fixed,r);
+        assert((!error)==success && !opened && reads<=1 && writes<=2);
+        if (success) {
+            assert(closed && !decoded && reads==1 && writes==2);
+            assert(r.state==evidence.state && r.version==evidence.version &&
+                   r.images==evidence.images && r.preos==evidence.preos);
+        } else {
+            assert(r.state==BoardStatus::None && r.version==13 && r.images==14 && r.preos);
+            if (!removed && fault!=7) assert(!decoded);
+        }
+    }
+#endif
     bool read(Lease lease,Survey &r) {
         if (!read(lease,r.size)) return false;
         r.state=Observation::Complete;
@@ -81,6 +103,9 @@ struct Surface {
 #ifdef ORCHARD_INVENTORY_ONLY
         Measurement result{Observation::None,97,93,out};
         auto status=readCapacity(*this,fixed,result);
+#ifdef ORCHARD_BOARD_WINDOW
+        assert(boardEligible(result)==(success && fault==25));
+#endif
         if (success && fault>=25) {
             assert(!status && !opened && !decoded && reads==1 && writes==2 && closed);
             assert(result.state==(fault==25 ? Observation::NeedsInit : Observation::UnknownTable));
@@ -112,6 +137,43 @@ int main() {
         Surface good;
         good.fixed.initial.command=mask;
         good.check(true);
+#ifdef ORCHARD_BOARD_WINDOW
+        Surface board;
+        board.fixed=good.fixed;
+        board.checkBoard(true);
+        for (unsigned i=1;i<=board.checks+board.pins;++i) {
+            Surface s;
+            s.fixed=good.fixed;
+            if (i<=board.checks) s.lose=i;
+            else s.stale=i-board.checks;
+            s.checkBoard();
+            ++rejected;
+        }
+        for (unsigned i=1;i<=15;++i) {
+            if (i>=9 && i<=13) continue;
+            Surface s;
+            s.fixed=good.fixed;
+            s.fault=i;
+            s.checkBoard();
+            ++rejected;
+        }
+        const BoardEvidence variants[]={
+            {BoardStatus::Shadowed,0,0,false}, {BoardStatus::NoHeader,0,0,false},
+            {BoardStatus::Unrecognized,0,0,false}, {BoardStatus::Layout,1,8,false},
+            {}, {BoardStatus::Initialized,0,0,false}, {BoardStatus::Layout,0,2,true},
+            {BoardStatus::Layout,UINT32_MAX,2,false}, {BoardStatus::Layout,10,9,true},
+            {BoardStatus::Layout,10,0,true}, {BoardStatus::Shadowed,1,0,false},
+            {BoardStatus::NoHeader,0,1,false}, {BoardStatus::Unrecognized,0,0,true}
+        };
+        unsigned variant=0;
+        for (auto r:variants) {
+            Surface s;
+            s.fixed=good.fixed;
+            s.evidence=r;
+            s.checkBoard(variant<4);
+            rejected+=variant++>=4;
+        }
+#endif
 #ifdef ORCHARD_INVENTORY_ONLY
         for (unsigned i=17;i<=26;++i) {
             Surface s;

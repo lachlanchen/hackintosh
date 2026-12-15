@@ -316,9 +316,16 @@ int saved() {
 }
 }
 
+#ifdef ORCHARD_BOARD_WINDOW
+#include "gp106_board.inc"
+#endif
+
 int main(int argc, char **argv) {
     if (argc == 2 && !std::strcmp(argv[1], "--saved")) return saved();
     if (argc != 1) return 1;
+#ifdef ORCHARD_BOARD_WINDOW
+    checkBoard();
+#endif
     unsigned accepted = 0;
     for (unsigned prefix : {0u, 512u, 1024u})
         for (unsigned gap : {0u, 512u, 1536u})

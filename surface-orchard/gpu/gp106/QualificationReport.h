@@ -4,6 +4,9 @@
 typedef enum {
     Stop, WaitingForIdentity, WaitingForMemory, Released, WaitingForSize,
     InitNeeded, UnknownEngines
+#ifdef ORCHARD_BOARD_WINDOW
+    , BoardBlocked, BoardChecked
+#endif
 } QualificationReport;
 
 static bool exactNumber(id value, unsigned expected) {
@@ -14,10 +17,18 @@ static bool exactNumber(id value, unsigned expected) {
 
 // Read one registry snapshot. Partial evidence or a stale final result
 // must not cause a request or be interpreted as a completed transaction.
+#ifdef ORCHARD_BOARD_WINDOW
+static QualificationReport inventoryReport(NSDictionary *d) {
+#else
 static QualificationReport report(NSDictionary *d) {
+#endif
 #ifdef ORCHARD_CAPACITY_ONLY
 #ifdef ORCHARD_INVENTORY_ONLY
+#ifdef ORCHARD_BOARD_WINDOW
+    if (![d[@"OrchardAperturePolicy"] isEqual:@"board-v1"]) return Stop;
+#else
     if (![d[@"OrchardAperturePolicy"] isEqual:@"inventory-v1"]) return Stop;
+#endif
     id mask=d[@"OrchardCopyMask"], unshared=d[@"OrchardUnsharedMask"];
     if (![d[@"OrchardCapacityState"] isEqual:@"size-confirmed-and-released"] &&
         (mask || unshared)) return Stop;
@@ -66,3 +77,27 @@ static QualificationReport report(NSDictionary *d) {
 #endif
     return Stop;
 }
+
+#ifdef ORCHARD_BOARD_WINDOW
+static QualificationReport report(NSDictionary *d) {
+    const QualificationReport prior=inventoryReport(d);
+    id state=d[@"OrchardBoardState"], version=d[@"OrchardBoardVersion"];
+    id images=d[@"OrchardBoardImages"], preos=d[@"OrchardBoardPreOS"];
+    if (prior==InitNeeded && [state isEqual:@"layout-checked-and-released"]) {
+        if (![version isKindOfClass:NSNumber.class] || ![images isKindOfClass:NSNumber.class] ||
+            (preos!=(__bridge id)kCFBooleanTrue && preos!=(__bridge id)kCFBooleanFalse)) return Stop;
+        unsigned v=[version unsignedIntValue], count=[images unsignedIntValue];
+        return v && v!=UINT32_MAX && exactNumber(version,v) &&
+               count && count<=8 && exactNumber(images,count) ? BoardChecked : Stop;
+    }
+    if (version || images || preos) return Stop;
+    if (prior==InitNeeded) {
+        if ([state isEqual:@"waiting-for-local-request"]) return InitNeeded;
+        if ([state isEqual:@"shadowed-and-released"] || [state isEqual:@"no-header-and-released"] ||
+            [state isEqual:@"unrecognized-and-released"]) return BoardBlocked;
+        return Stop;
+    }
+    NSString *expected=prior==Released || prior==UnknownEngines ? @"not-applicable" : @"awaiting-inventory";
+    return [state isEqual:expected] ? prior : Stop;
+}
+#endif
