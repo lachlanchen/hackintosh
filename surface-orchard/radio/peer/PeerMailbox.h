@@ -5,6 +5,7 @@
 #endif
 #ifdef ORCHARD_HOST_MAILBOX
 #include "PeerSecondaryHost.h"
+#include "PeerRegistration.h"
 #endif
 
 /* Fixed addresses for all three reads. A callback never dereferences a
@@ -28,11 +29,14 @@ typedef struct {
     unsigned issued, completed, discard;
 } orchard_identity;
 
-typedef struct {
+typedef struct orchard_probe {
     orchard_mailbox box;
     orchard_identity reads;
 #ifdef ORCHARD_HOST_MAILBOX
     const orchard_secondary *startup;
+    const struct orchard_probe *original;
+    orchard_peer_registration result;
+    t_u64 bound_ns;
 #endif
     unsigned retired;
     t_u32 armed, observation;
@@ -43,6 +47,12 @@ typedef struct {
 int orchard_host_probe_bind(orchard_probe *probe);
 int orchard_host_probe_arm(orchard_probe *probe,void *adapter,t_ptr token);
 unsigned orchard_host_probe_history(const orchard_probe *probe,const void *adapter,t_ptr token);
+#ifdef ORCHARD_HOST_MAILBOX
+int orchard_host_probe_renew(orchard_probe *fresh,const orchard_probe *initial,
+                             void *adapter,t_ptr token,t_u64 bound_ns);
+int orchard_host_probe_read(const orchard_probe *probe,const void *adapter,t_ptr token,
+                            t_u64 now,orchard_peer_registration *result);
+#endif
 
 enum { ORCHARD_UNOBSERVED, ORCHARD_MATCHED, ORCHARD_REJECTED };
 

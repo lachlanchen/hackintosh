@@ -54,6 +54,7 @@ RECOVERY_HOST = "44203b6befb1234b2750997b27c696ea31065eef06edbc42856423d52ca46be
 RECOVERY_CPP = "913caacc96915c95afab1f9174cf067f636fbe056e8c30bf86f0bae122617ea6"
 IMAGE_SYMBOL = "__ZN25MarvellW8897FirmwareImage9kEmbeddedE"
 PROBES = {"_orchard_host_probe_arm", "_orchard_host_probe_bind", "_orchard_host_probe_history",
+          "_orchard_host_probe_renew", "_orchard_host_probe_read",
           "_orchard_host_secondary_start", "_orchard_host_secondary_return"}
 RECOVERY_JOIN = "4a77aa837fdd2ac84bb00c436f994c7eff8932cdd0708cd801e06ed8c3383c31"
 TREES = {7:"13115cc512cf0089599a0d32a97f58e04910e5f5c3f7226c305412f336d5df7b",
@@ -261,7 +262,8 @@ def stage(source, reference, tmp):
     if revision == 12:
         copy_checked(source/"orchard/NativeHost.inc", tmp/WIFI/"NativeHost.inc",
                      "905b26cf116cb6b48a3535c606b705710a7bd63a6c7cd16fa62f3c85f3fd37fc")
-        for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch", "peer-secondary.patch"):
+        for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch", "peer-secondary.patch",
+                      "peer-renew.patch"):
             subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                            cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
     return revision
@@ -315,8 +317,18 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
     host = tmp/WIFI/"MarvellW8897MlanHost.cpp"
     sources = [host, *(p for p in sorted((source/WIFI).glob("*.cpp"))
                        if p.name not in (host.name, "MarvellW8897EmbeddedFirmware.cpp"))]
-    run("clang++", *common, *(arg for arg in cpp if arg != "-fsyntax-only"), "-Os",
-        "-DDRIVER_PRIVATE", "-DAPPLE", "-DNeXT", "-fapple-kext", "-fasm-blocks", "-c", *sources)
+    cxx = [*(arg for arg in cpp if arg != "-fsyntax-only"), "-Os", "-DDRIVER_PRIVATE",
+           "-DAPPLE", "-DNeXT", "-fapple-kext", "-fasm-blocks", "-Wframe-larger-than=2048"]
+    run("clang++", *common, *cxx, "-c", *sources)
+    reference_cpp = warnings.copy()
+    frames = Counter({text:n for text,n in reference_cpp.items() if "[-Wframe-larger-than]" in text})
+    require(len(frames)==2 and sum(frames.values())==2 and
+            any("stack frame size (2296)" in s and "connectCallFired(" in s for s in frames) and
+            any("stack frame size (2680)" in s and "MarvellW8897FirmwareProtocol::upload(" in s for s in frames),
+            "Recheck binding-12 kernel stack sizes")
+    for warning in frames:
+        print(f"Reference kernel stack (also checked against combined build): {warning}", flush=True)
+    warnings.subtract(frames)
     units = [tmp/MLAN/f"mlan_{u}.c" for u in UNITS]
     run("clang", *common, *core, "-target", "x86_64-apple-macos15.4", "-mkernel", "-DKERNEL",
         "-DDEBUG_LEVEL1", "-O2", "-fno-stack-protector", "-c", *units)
@@ -330,10 +342,30 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
     print(f"Linked {len(sources)} C++ and {len(units)} C units. All {len(PROBES)} probe callbacks resolved. "
           "Matched all 930 station imports; firmware deliberately absent.", flush=True)
 
+    from peer_controller import check_combined, stage_owner
+    overlay = tmp/"controller"
+    changed = stage_owner(source, tmp, overlay)
+    warnings.clear()
+    flags = [*common, "-I", overlay/WIFI, "-I", overlay/"orchard", "-I", tmp, *cxx]
+    outputs = []
+    for path in changed:
+        output = "owner-"+path.stem+".o"
+        run("clang++", *flags, "-c", path, "-o", output)
+        outputs.append(output)
+    combined = work/"controller.o"
+    run("ld", "-r", "-arch", "x86_64", "-o", combined, *outputs, *(p.stem+".o" for p in units))
+    require(host_sources(source) == RECOVERY_CPP, "Station changed during controller comparison")
+    for warning, count in (warnings - reference_cpp).items():
+        print(f"New in combined controller ({count}): {warning}")
+    require(not warnings - reference_cpp, "New diagnostics building the integrated controller")
+    require(Counter({text:n for text,n in warnings.items() if "[-Wframe-larger-than]" in text}) == frames,
+            "Kernel stack diagnostics changed between builds")
+    check_combined(tmp, obj, combined, names("-ju", reference), names("-ju", combined), names("-jgU", combined))
+
 
 def check(source, reference, tmp, *, slow_host=False):
     from native_wifi_abi import peer_unsupported
-    from peer_layout import verify_object
+    from peer_layout import PORT, check_port, entries, verify_object
     revision = stage(source, reference, tmp)
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
 
@@ -361,14 +393,20 @@ def check(source, reference, tmp, *, slow_host=False):
     clang([*cpp, "-I", tmp, ROOT/"tests/peer_create.cpp"], cxx=True)
     with (tmp/"PeerUnsupported.inc").open("x") as output:
         output.write(peer_unsupported(peer))
-    peer_object = tmp/"peer-if.o"
-    clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
-           "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",
-           "-Os", "-DDRIVER_PRIVATE", "-DAPPLE", "-DNeXT", "-fapple-kext", "-fasm-blocks",
-           "-Werror", "-Wframe-larger-than=2048", "-DORCHARD_PEER_FIXTURE", "-c",
-           ROOT/"radio/peer/PeerVirtual.cpp", "-o", peer_object], cxx=True)
-    imports = subprocess.check_output(["/usr/bin/xcrun", "nm", "-ju", peer_object], text=True, timeout=60)
-    verify_object(kernel, peer_object, set(imports.splitlines()))
+    def peer_symbols(flags, obj):
+        result = subprocess.check_output(["/usr/bin/xcrun", "nm", flags, obj], text=True, timeout=60)
+        return set(result.splitlines())
+
+    peer_object, port_object = tmp/"peer-if.o", tmp/"peer-port.o"
+    for name, obj in (("PeerVirtual", peer_object), ("PeerPort", port_object)):
+        clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
+               "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",
+               "-Os", "-DDRIVER_PRIVATE", "-DAPPLE", "-DNeXT", "-fapple-kext", "-fasm-blocks",
+               "-Werror", "-Wframe-larger-than=2048", "-DORCHARD_PEER_FIXTURE", "-c",
+               ROOT/f"radio/peer/{name}.cpp", "-o", obj], cxx=True)
+    verify_object(kernel, peer_object, peer_symbols("-ju", peer_object))
+    check_port(kernel, entries(Image(port_object, 1), PORT, 340), peer_symbols("-ju", port_object),
+               peer_symbols("-jgU", peer_object))
     del kernel
     print("Matched both peer class sizes and six typed timing setter/getter pairs.", flush=True)
     print("Matched 63 peer declarations and the additional address slot on 24G720.", flush=True)
@@ -417,6 +455,12 @@ def check(source, reference, tmp, *, slow_host=False):
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all", "-flto"]
+    for name in ("port", "owner"):
+        test = tmp/f"peer-{name}-test"
+        clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
+               "-DORCHARD_PEER_FIXTURE", "-I", ROOT/"radio/peer", *sanitize, ROOT/f"tests/peer_{name}.cpp",
+               "-o", test], cxx=True)
+        subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
     visit = tmp/"visit.o"
     protocol = []
     for role in ("protocol", "create"):

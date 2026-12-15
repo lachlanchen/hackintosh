@@ -38,13 +38,13 @@ def sections(image):
                 yield addr, size, rel, n
 
 
-def entries(image):
+def entries(image, cls=CLASS, slots=COUNT):
     data = image.data
-    start, words = image.table(CLASS, COUNT)
+    start, words = image.table(cls, slots)
     require(not any(words), "Unexpected method addend")
     first, count, names, length = struct.unpack_from("<4I", data, image.commands[2]+8)
     require(first+16*count <= len(data) and names+length <= len(data), "Bad peer object symbols")
-    tables = [s for s in sections(image) if s[0] <= start and start+8*COUNT <= s[0]+s[1]]
+    tables = [s for s in sections(image) if s[0] <= start and start+8*slots <= s[0]+s[1]]
     require(len(tables) == 1, "Peer table is outside __DATA,__const")
     addr, size, rel, number = tables[0]
     require(rel+8*number <= len(data), "Truncated peer relocations")
@@ -52,7 +52,7 @@ def entries(image):
     for pos, flags in struct.iter_unpack("<iI", data[rel:rel+8*number]):
         require(0 <= pos < size, "Unexpected section-relative relocation")
         displacement = addr+pos-start
-        if not 0 <= displacement < 8*COUNT:
+        if not 0 <= displacement < 8*slots:
             continue
         # X86_64_RELOC_UNSIGNED, external symbol index, 8 bytes, no PC-relative addend.
         index, slot = flags & 0xffffff, displacement//8
@@ -63,7 +63,7 @@ def entries(image):
         zero = data.find(b"\0", names+key, names+length)
         require(zero > names+key, "Missing peer method name")
         result[slot] = (tag, data[names+key:zero].decode("ascii"))
-    require(set(result) == set(range(COUNT)), "Incomplete peer method table")
+    require(set(result) == set(range(slots)), "Incomplete peer method table")
     return result
 
 
@@ -101,3 +101,25 @@ def verify_object(kernel, path, imports):
             "Unreviewed peer dependencies")
     print("Peer MH_OBJECT: 563 slots, 68 local, 495 inherited. 538 symbol names present, not load-tested.",
           flush=True)
+
+
+PORT = "OrchardPeerPort"
+PORT_LOCAL = frozenset((0, 1, 7, 18, 208, 275, 276, 300, 308, 309, 312))
+PORT_LINK = frozenset(("__ZNK20OrchardPeerInterface7currentEv",
+                       "__ZN20OrchardPeerInterface7inspectEP23IO80211SkywalkInterfaceRN7orchard4wifi14PeerPortReportE"))
+
+
+def check_port(kernel, table, imports, peer_symbols):
+    require(set(table) == set(range(340)), "Missing peer port method")
+    for i, entry in enumerate(kernel.table("IOEthernetInterface", 340)[1]):
+        tag, name = table[i]
+        family = kernel.family_names(entry)
+        if i not in PORT_LOCAL:
+            require(tag == 1 and name in family and name != "___cxa_pure_virtual",
+                    f"Unexpected parent method at port slot {i}")
+        else:
+            require(tag == (14 if i == 276 else 15) and name.startswith(("__ZN15"+PORT, "__ZNK15"+PORT))
+                    and signature(name) in {signature(n) for n in family}, f"Bad port override at slot {i}")
+    require(len(imports) == 374 and imports - kernel.symbols.keys() == PORT_LINK and PORT_LINK <= peer_symbols,
+            "Unreviewed port dependencies")
+    print("Peer BSD port: 340 slots, 11 local, 329 inherited. Two peer imports. Not load-tested.", flush=True)

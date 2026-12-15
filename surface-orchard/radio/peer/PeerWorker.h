@@ -8,6 +8,9 @@
 static inline int orchard_worker_origin(const orchard_probe *p,const mlan_adapter *a)
 {
     const orchard_secondary *s=p->startup;
+    const orchard_probe *before=p->original;
+    if (before && (before->original || before->startup!=s || before->link!=p->link ||
+        __atomic_load_n(&before->box.cancelled,__ATOMIC_ACQUIRE))) return 0;
     return s && __atomic_load_n(&a->orchard_secondary_owner,__ATOMIC_ACQUIRE)==s &&
         __atomic_load_n(&s->verified,__ATOMIC_ACQUIRE)==1 && s->owner==a &&
         s->host==a->pmoal_handle && s->finished && !s->failed && s->notified &&
@@ -82,8 +85,80 @@ static inline unsigned orchard_worker_history(const orchard_probe *p,const void 
     if (status!=ORCHARD_MATCHED || !adapter || !token || token!=p->token ||
         p->reads.owner!=adapter || p->box.owner!=&p->reads || !p->startup ||
         __atomic_load_n(&p->startup->cancelled,__ATOMIC_ACQUIRE) ||
+        (p->original && __atomic_load_n(&p->original->box.cancelled,__ATOMIC_ACQUIRE)) ||
         __atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE)) return ORCHARD_REJECTED;
     return ORCHARD_MATCHED;
+}
+
+/* The host reads only a release-published value. The adapter is an
+ * identity, not permission to read fields outside the main worker. */
+static inline int orchard_worker_read(const orchard_probe *p,const void *adapter,t_ptr token,
+                                       t_u64 now,orchard_peer_registration *out)
+{
+    if (!out || !p || out==&p->result || orchard_worker_history(p,adapter,token)!=ORCHARD_MATCHED ||
+        (p->original && out==&p->original->result)) return 0;
+    const orchard_peer_registration current=p->result;
+    if (!orchard_registration_valid(&current) || current.probe!=token ||
+        current.adapter!=(uintptr_t)adapter || now<current.sampled_ns ||
+        now-current.requested_ns>=100000000 ||
+        orchard_worker_history(p,adapter,token)!=ORCHARD_MATCHED) return 0;
+    *out=current;
+    return 1;
+}
+
+/* One replacement under the connection lock. Never recycle request
+ * storage: late callbacks from the first triple keep their own mailbox. */
+static inline int orchard_worker_renew(orchard_probe *p,const orchard_probe *first,
+                                        mlan_adapter *a,t_ptr token,t_u64 bound_ns)
+{
+    t_u32 unused=0;
+    if (!p || !first || !a || first==p || !token || token>(t_ptr)-6 ||
+        p->box.owner!=&p->reads || __atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE)!=first ||
+        orchard_worker_history(first,a,token)!=ORCHARD_MATCHED || first->original || !first->retired ||
+        !orchard_registration_valid(&first->result) || first->result.sampled_ns>bound_ns ||
+        !__atomic_compare_exchange_n(&p->armed,&unused,1,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return 0;
+    p->original=first;
+    p->startup=first->startup;
+    p->bound_ns=bound_ns;
+    p->link=first->link;
+    p->token=token+3;
+    orchard_stamp(a,p->generation);
+    void *expected=(void *)first;
+    if (!orchard_same_association(a,p->link) || !orchard_worker_origin(p,a) ||
+        !orchard_clock_now(a,&p->requested_ns) || p->requested_ns<bound_ns ||
+        __atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE) ||
+        !__atomic_compare_exchange_n(&a->orchard_probe_slot,&expected,p,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED)) {
+        orchard_mailbox_cancel(&p->box);
+        return 0;
+    }
+    return 1;
+}
+
+static inline int orchard_worker_record(mlan_adapter *a,const orchard_probe *p,
+                                        orchard_peer_registration *out)
+{
+    t_u64 now=0;
+    if (!orchard_clock_now(a,&now) || !orchard_worker_confirm(p,a,now) ||
+        !orchard_worker_continuity(p,a) || !orchard_commands_drained(a,MTRUE) ||
+        !orchard_clock_connected(a->priv[0]) || a->priv[1]->tx_pause ||
+        a->priv[0]->curr_bss_params.bss_descriptor.channel!=p->reads.channel ||
+        __builtin_memcmp(a->priv[0]->curr_bss_params.bss_descriptor.mac_address,p->reads.bssid,6))
+        return 0;
+    orchard_peer_registration r={0};
+    r.epoch[0]=p->generation[0];
+    r.epoch[1]=p->generation[1];
+    r.association=p->link;
+    r.probe=p->token;
+    r.adapter=(uintptr_t)a;
+    r.requested_ns=p->requested_ns;
+    r.sampled_ns=now;
+    r.channel=p->reads.channel;
+    __builtin_memcpy(r.local,p->reads.local,sizeof(r.local));
+    __builtin_memcpy(r.bssid,p->reads.bssid,6);
+    if (!orchard_registration_valid(&r) || (p->original &&
+        !orchard_registration_renewed(&p->original->result,&r,p->bound_ns))) return 0;
+    *out=r;
+    return 1;
 }
 
 /* Still holding the main processing token but no spin lock. Only a new
@@ -103,7 +178,8 @@ static inline int orchard_worker_step(mlan_adapter *a)
     if (state==ORCHARD_PAIR_WAIT) return 0;
     /* Historical observation only. Never unlock data, select a channel,
      * change an address or advertise an AWDL interface from this result. */
-    int ok=state==ORCHARD_PAIR_READY && orchard_worker_confirm(p,a,now);
+    int ok=state==ORCHARD_PAIR_READY && orchard_worker_confirm(p,a,now) &&
+        orchard_worker_record(a,p,&p->result) && p->result.sampled_ns>=now;
     __atomic_store_n(&p->observation,ok ? ORCHARD_MATCHED : ORCHARD_REJECTED,__ATOMIC_RELEASE);
     return 0;
 }

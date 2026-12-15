@@ -1,0 +1,59 @@
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -69,2 +69,14 @@
+ }
++
++int orchard_host_probe_renew(orchard_probe *fresh,const orchard_probe *initial,
++                             void *adapter,t_ptr token,t_u64 bound_ns)
++{
++	return orchard_worker_renew(fresh,initial,(mlan_adapter *)adapter,token,bound_ns);
++}
++
++int orchard_host_probe_read(const orchard_probe *probe,const void *adapter,t_ptr token,
++                            t_u64 now,orchard_peer_registration *result)
++{
++	return orchard_worker_read(probe,adapter,token,now,result);
++}
+ #include "mlan_wmm.h"
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -44,2 +44,3 @@
+     orchard_probe peerProbe;
++    orchard_probe peerRenew;
+     orchard_secondary secondary;
+@@ -148,3 +149,4 @@
+     orchard_secondary_cancel(&host->secondary);
+     orchard_mailbox_cancel(&host->peerProbe.box);
++    orchard_mailbox_cancel(&host->peerRenew.box);
+ }
+@@ -1307,2 +1309,3 @@
+             orchard_host_probe_abort(&host->peerProbe);
++            orchard_host_probe_abort(&host->peerRenew);
+             __atomic_store_n(&host->published,0U,__ATOMIC_RELEASE);
+@@ -1342,2 +1345,3 @@
+         orchard_host_probe_abort(&host->peerProbe);
++        orchard_host_probe_abort(&host->peerRenew);
+         __atomic_store_n(&host->associated, 0U, __ATOMIC_RELEASE);
+@@ -1384,2 +1388,5 @@
++    if (orchard_mailbox_complete(&host->peerRenew.box,host->adapter,request,status)
++        != ORCHARD_FOREIGN)
++        return MLAN_STATUS_SUCCESS;
+     if (orchard_mailbox_complete(&host->peerProbe.box,host->adapter,request,status)
+         != ORCHARD_FOREIGN)
+@@ -1488,2 +1495,3 @@
+-    if (!orchard_host_probe_bind(&host->peerProbe)) {
++    if (!orchard_host_probe_bind(&host->peerProbe) ||
++        !orchard_host_probe_bind(&host->peerRenew)) {
+         IOFree(host, sizeof(*host));
+@@ -1648,2 +1656,3 @@
+     orchard_mailbox_cancel(&host->peerProbe.box);
++    orchard_mailbox_cancel(&host->peerRenew.box);
+     drainCore(host);
+@@ -1667,2 +1676,3 @@
+     bzero(&host->secondary,sizeof(host->secondary));
++    bzero(&host->peerRenew,sizeof(host->peerRenew));
+     bzero(&host->peerProbe,sizeof(host->peerProbe));
+@@ -1975,2 +1985,3 @@
+ #include "NativeHost.inc"
++#include "PeerRenew.inc"
+ #include "StationHost.inc"

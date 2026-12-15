@@ -2561,9 +2561,84 @@ The [host fixture](../tests/peer_create.cpp) exercises two simulated
 unit assignments and rejects 144 mutations per matched association.
 The installed station still returns unsupported for this request.
 Neither an isolated subclass nor a name is sufficient for AirDrop.
-Pending: real serialized port ownership, attach and teardown, proof of
-Marvell dual-address operation and scheduled peer traffic, then an
-attended Apple-device transfer in each direction.
+The next section describes the isolated owner build. No live attach,
+simultaneous Marvell address operation or peer traffic is established.
+
+#### Second address check
+
+An interface number may arrive after the first 100 ms readback is
+already stale. **Do not lengthen that window.** On the first connection
+only, keep the original completed GET requests alive, wait for a verified
+BSD attachment, then use [a second fixed mailbox](../trials/peer-renew.patch).
+The [worker](../radio/peer/PeerWorker.h) replaces the active slot once
+under the connection lock. An old callback cannot complete a new GET.
+Both mailboxes remain owned until worker and command teardown. A
+disconnect, cancelled original check or change in the adapter, either
+generation, station, secondary address, BSSID, channel or association
+invalidates the handoff.
+
+The [C++ adapter](../radio/peer/PeerRenew.inc) only copies immutable
+results after publication by the MLAN worker. It checks continuous
+boot time, not wall time, against the start of the new three-command
+sequence. There is no synchronous call from the Wi-Fi command gate
+into an MLAN command. A record can never authorize a transmit.
+
+The simulated BSD delay was 500 ms. The PCIe fixture handled 138 GETs,
+rejected 57 stale completions, completed three fresh triples and drained
+24 interrupted checks. It rejected a third attempt and expired the renewed
+record at 100 ms. This tests ownership and timing, not firmware behavior.
+
+#### Controller integration
+
+Two separate x86-64 relocatable objects are built from the checked
+binding-12 source. The [controller patch](../trials/peer-owner.patch)
+applies only to a new temporary source tree. No firmware, module entry
+point, kext, load request or startup call is produced. Its
+[registration owner](../radio/peer/PeerOwner.inc) is inactive until an
+independent owner supplies an actual MLAN context, recorded request
+span and timing callbacks. It does not advertise AWDL support.
+
+1. Prepare an AWDL Skywalk object and two distinct registration records
+   on the Wi-Fi gate. The [BSD client](../radio/peer/PeerPort.inc)
+   is separate from the station. Only the network worker may claim it
+   and only once. Registration is asynchronous.
+2. Apple's [network controller](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkController.cpp#L885-L917)
+   normally selects the controller or its output queue. Override both
+   initial and subsequent handler assignments. Until peer transport is
+   qualified, every peer output is freed and dropped. Reject interface
+   commands that could bring up or change the station. The
+   [hidden interface property](https://github.com/apple-oss-distributions/configd/blob/main/SystemConfiguration.fproj/SCNetworkInterface.c#L4020-L4045)
+   is limited to this new client.
+3. BSD [starts with the controller's address](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkInterface.cpp#L2074-L2105).
+   Require a different, down, private interface. On this interface
+   alone, accept the independently observed address or replace a copy
+   of the station address with the secondary address and read it back.
+   Never accept an unrelated address or change the controller MAC.
+4. Observe the actual port, renew the address evidence and only then
+   accept the 32-byte request. A call before readiness or after expiry
+   does not return a fabricated name. A real system may not retry.
+5. On shutdown, close admission first. Finalize the bound ifnet before
+   requesting asynchronous termination off the Wi-Fi gate. Retain the
+   objects until the data link, network open and registry parent are
+   all gone. A concurrent attach or failed finalization prevents release.
+
+[The link check](../tools/peer_controller.py) compared 1,458 station
+slots and 903 peer slots against the separate builds. Only station
+slot 546 changed from an inline unsupported stub to the typed creation
+handler. All 930 original dependencies were retained, 127 additional
+system names were found and the firmware symbol stayed unresolved by
+design. Symbol presence does not establish a usable kext export.
+With identical kernel flags the same two stack warnings appeared:
+2,680 bytes in the existing firmware upload and 2,296 in the station
+connection worker. No new stack warning was accepted.
+
+Under ASan and UBSan the [port test](../tests/peer_port.cpp) exercised
+four lifetimes, eight setup and 33 attachment failures. The
+[owner test](../tests/peer_owner.cpp) exercised two successful claims,
+16 interrupted setups and 24 rejected claims. The shipping interface,
+Bluetooth and the native Wi-Fi picker were not modified. Real activation
+still needs firmware and scheduling evidence, validated callbacks and
+an attended Apple-device transfer in each direction.
 
 #### Schedule ownership in the queue
 

@@ -1,0 +1,44 @@
+--- a/Contents/MacOS/MarvellW8897Controller.hpp
++++ b/Contents/MacOS/MarvellW8897Controller.hpp
+@@ -15,2 +15,7 @@
+ #include <kern/thread_call.h>
++#include <kern/thread.h>
++#include <mach/mach_time.h>
++#include "PeerVirtual.hpp"
++#include "PeerPort.hpp"
++#include "PeerOwner.hpp"
+ #include "MarvellW8897Bringup.hpp"
+@@ -107,2 +112,4 @@
+     uint8_t  fInterruptPin { 0 };
++    friend class OrchardPeerOwner;
++    OrchardPeerOwner peerOwner;
+ };
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -867,2 +867,10 @@
+-#undef super
+-#include "NativeApple.inc"
++#undef super
++#include "NativeApple.inc"
++#include "PeerOwner.inc"
++
++IOReturn OrchardInfra::setVIRTUAL_IF_CREATE(apple80211_virt_if_create_data *data) {
++    if (!queue || !queue->inGate() || !card || stopped || !up || !published ||
++        phase!=Phase::idle || card->isCommandProhibited(0) || card->wifi!=this)
++        return kIOReturnNotReady;
++    return card->peerOwner.create(this,data);
++}
+--- a/orchard/NativeABI.inc
++++ b/orchard/NativeABI.inc
+@@ -81,3 +81,3 @@
+ IOReturn setCLEAR_PMKSA_CACHE(void *) override { return kIOReturnUnsupported; }
+-IOReturn setVIRTUAL_IF_CREATE(apple80211_virt_if_create_data *) override { return kIOReturnUnsupported; }
++IOReturn setVIRTUAL_IF_CREATE(apple80211_virt_if_create_data *) override;
+ IOReturn setHT_CAPABILITY(apple80211_ht_capability *) override { return kIOReturnUnsupported; }
+--- a/orchard/NativeBinding.inc
++++ b/orchard/NativeBinding.inc
+@@ -62,2 +62,4 @@
+ IONetworkInterface *MarvellW8897Controller::createInterface() {
++    IONetworkInterface *candidate=nullptr;
++    if (peerOwner.offer(candidate)) return candidate;
+     auto port=new OrchardPort;

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+#ifndef ORCHARD_PEER_FIXTURE
+#error "Do not publish a peer from the normal station"
+#endif
+
+namespace MarvellW8897MlanHost {
+struct Context;
+bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
+bool renewPeer(Context *,uint64_t,uint64_t);
+}
+
+// One owner per controller, one attachment per power lifetime. The
+// network worker pins the station and its MLAN context through retire().
+// No command gate waits for that worker or for BSD registration.
+class OrchardPeerOwner final {
+public:
+    using Admission=bool (*)(IO80211Controller *,const void *,unsigned);
+    OrchardPeerOwner()=default;
+    OrchardPeerOwner(const OrchardPeerOwner &)=delete;
+    OrchardPeerOwner &operator=(const OrchardPeerOwner &)=delete;
+
+    // Wi-Fi work queue.
+    bool prepare(MarvellW8897Controller *,uint64_t,OrchardPeerCallbacks,Admission);
+    bool witness();
+    IOReturn create(IO80211SkywalkInterface *,apple80211_virt_if_create_data *);
+    bool stop();
+    bool retire();
+    // Serialized worker, outside both command gates.
+    bool publish();
+    bool refresh();
+    bool disconnect();
+    // Synchronous client factory during IONetworkController::attachInterface.
+    bool offer(IONetworkInterface *&);
+
+    struct Hold { bool valid=false; };
+    bool writable(const void *,unsigned);
+    bool snapshot(orchard_peer_registration &);
+    bool acquire(const orchard_peer_registration &,Hold &);
+    bool inspect(Hold &,orchard::wifi::PeerPortReport &);
+    bool commit(Hold &,const orchard_peer_registration &);
+    void cancel(Hold &hold) { hold.valid=false; }
+private:
+    enum class Stage { idle, staged, failed, waiting, observed, checking, stopped, detached, retired };
+    // IOKit can reenter while preparing or terminating an interface.
+    // An interrupting stop latches closing; the original worker drains.
+    class Guard {
+        bool *flag;
+    public:
+        explicit Guard(bool &f):flag(__atomic_exchange_n(&f,true,__ATOMIC_ACQ_REL) ? nullptr : &f) {}
+        ~Guard() { if (flag) __atomic_store_n(flag,false,__ATOMIC_RELEASE); }
+        Guard(const Guard &)=delete;
+        Guard &operator=(const Guard &)=delete;
+        explicit operator bool() const { return flag!=nullptr; }
+    };
+    bool stopping() const { return __atomic_load_n(&closing,__ATOMIC_ACQUIRE); }
+    bool valid() const;
+    bool startSkywalk();
+    void releaseSkywalk();
+    bool matches(orchard::wifi::PeerPortReport &);
+    Stage stage=Stage::idle;
+    bool busy=false,closing=false,attached=false,started=false,network=false,requested=false;
+    bool offered=false;
+    thread_t actor=nullptr;
+    MarvellW8897Controller *card=nullptr;
+    IO80211WorkQueue *queue=nullptr;
+    IO80211SkywalkInterface *station=nullptr;
+    MarvellW8897MlanHost::Context *host=nullptr;
+    OrchardPeerInterface *peer=nullptr;
+    OrchardPeerPort *port=nullptr;
+    OrchardPeerCallbacks callbacks{};
+    Admission accepts=nullptr;
+    orchard_peer_registration initial{};
+    orchard::wifi::PeerPortReport assigned{};
+    uint64_t generation=0,bound=0;
+};

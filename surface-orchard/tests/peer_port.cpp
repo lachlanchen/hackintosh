@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#ifdef KERNEL
+#error "Host-only data-link fixture"
+#endif
+#include <cassert>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <cstdint>
+#include "PeerRegistration.h"
+
+using IOReturn=int;
+using UInt32=uint32_t;
+using SInt32=int32_t;
+using IOOptionBits=unsigned;
+using mbuf_t=unsigned *;
+enum { kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnOutputDropped=2,APPLE80211_VIF_AWDL=6,
+       IFF_UP=1,IFNAMSIZ=16 };
+constexpr bool kOSBooleanTrue=true;
+constexpr auto kIOMACAddress="IOMACAddress",kIOInterfaceUnit="Unit",kIOInterfaceNamePrefix="Prefix";
+constexpr uint8_t mainMac[]={2,0,0,0,0,1},otherMac[]={2,0,0,0,0,2};
+static void mbuf_freem(mbuf_t m) { assert(m && !*m); ++*m; }
+
+struct Ifnet {
+    const char *prefix="awdl";
+    unsigned index=2,unit=7,flags=0,length=6;
+    uint8_t addr[6]{};
+    bool unreadable=false,noWrite=false,ignore=false;
+    unsigned changes=0;
+    void (*during)(void *)=nullptr;
+    void *object=nullptr;
+};
+using ifnet_t=Ifnet *;
+static auto ifnet_name(ifnet_t n) { return n->prefix; }
+static auto ifnet_flags(ifnet_t n) { return n->flags; }
+static auto ifnet_unit(ifnet_t n) { return n->unit; }
+static auto ifnet_index(ifnet_t n) { return n->index; }
+static auto ifnet_addrlen(ifnet_t n) { return n->length; }
+static int ifnet_lladdr_copy_bytes(ifnet_t n,void *dst,unsigned k) {
+    assert(n && k==6);
+    if (n->unreadable) return -1;
+    memcpy(dst,n->addr,k);
+    return 0;
+}
+static int ifnet_set_lladdr(ifnet_t n,void *src,unsigned k) {
+    assert(k==6 && !strcmp(n->prefix,"awdl") && !n->flags && !memcmp(src,otherMac,6));
+    ++n->changes;
+    if (n->noWrite) return -1;
+    if (!n->ignore) memcpy(n->addr,src,6);
+    if (n->during) n->during(n->object);
+    return 0;
+}
+struct ifnet_init_params { const void *uniqueid; unsigned uniqueid_len; };
+
+struct OSObject {
+    int refs=1;
+    unsigned calls=0,fail=0;
+    bool inactive=false;
+    virtual void free() {}
+    void retain() { assert(refs>0); ++refs; }
+    void release() { assert(refs>1); --refs; }
+    bool isInactive() const { return inactive; }
+    template<class... Args> bool setProperty(const char *,Args...) { return ++calls!=fail; }
+};
+#define OSDeclareDefaultStructors(t)
+#define OSSafeReleaseNULL(p) do { if (p) (p)->release(); (p)=nullptr; } while (0)
+using IOOutputAction=UInt32(OSObject::*)(mbuf_t,void *);
+struct IOService: OSObject {};
+struct IONetworkController: IOService {
+    unsigned sent=0;
+    UInt32 output(mbuf_t,void *) { ++sent; return 0; }
+};
+struct Work {
+    bool gated=false,thread=false;
+    unsigned actions=0,refuse=0;
+    bool inGate() const { return gated; }
+    bool onThread() const { return thread; }
+    template<class F> IOReturn runAction(F fn,OSObject *self,void *arg,void *,void *,void *) {
+        assert(!gated);
+        if (++actions==refuse) return kIOReturnNotReady;
+        gated=true;
+        auto rc=fn(self,arg,nullptr,nullptr,nullptr);
+        gated=false;
+        return rc;
+    }
+};
+struct IO80211SkywalkInterface: IOService {
+    IONetworkController *card=nullptr;
+    ifnet_t network=nullptr;
+    unsigned role=1;
+    IONetworkController *getController() const { return card; }
+    unsigned getInterfaceRole() const { return role; }
+    ifnet_t getBSDInterface() const { return network; }
+};
+namespace orchard::wifi { struct PeerPortReport {}; }
+struct OrchardPeerInterface: IO80211SkywalkInterface {
+    Work *queue=nullptr;
+    orchard_peer_registration binding{};
+    bool valid=true,failed=false,partial=false,stale=false,up=false,hold=false;
+    unsigned prepares=0,finalizes=0;
+    bool current() const { return queue->gated && valid && !inactive; }
+    bool inspect(IO80211SkywalkInterface *station,orchard::wifi::PeerPortReport &) {
+        assert(current() && network && station->network!=network);
+        return !stale && !memcmp(network->addr,binding.local[1],6);
+    }
+    IOReturn prepareBSDInterface(ifnet_t n,unsigned) {
+        assert(current() && !network);
+        ++prepares;
+        if (!failed || partial) network=n;
+        if (up) n->flags|=IFF_UP;
+        return failed;
+    }
+    void finalizeBSDInterface(ifnet_t n,unsigned) {
+        assert(queue->gated && n==network);
+        ++finalizes;
+        if (!hold) network=nullptr;
+    }
+};
+struct IOEthernetInterface: IOService {
+    IONetworkController *driver=nullptr;
+    OSObject *target=nullptr;
+    IOOutputAction action=nullptr;
+    ifnet_t fn=nullptr;
+    bool baseFailure=false,baseParams=false;
+    unsigned joins=0,leaves=0;
+    bool init(IONetworkController *x) {
+        driver=x;
+        return registerOutputHandler(x,static_cast<IOOutputAction>(&IONetworkController::output));
+    }
+    virtual bool registerOutputHandler(OSObject *t,IOOutputAction a) { target=t; action=a; return true; }
+    IONetworkController *getController() const { return driver; }
+    ifnet_t getIfnet() const { return fn; }
+    virtual const char *getNamePrefix() const { return "en"; }
+    virtual IOService *getProvider() const { return driver; }
+    virtual SInt32 performCommand(IONetworkController *,unsigned long,void *,void *) { assert(false); }
+    virtual bool initIfnetParams(ifnet_init_params *) { return !baseParams; }
+    virtual IOReturn attachToDataLinkLayer(IOOptionBits,void *) { ++joins; return baseFailure; }
+    virtual void detachFromDataLinkLayer(IOOptionBits,void *) { assert(joins && !leaves); ++leaves; }
+};
+#include "PeerPort.hpp"
+#include "PeerPort.inc"
+
+struct Harness {
+    IONetworkController card,foreign;
+    Ifnet sta,child;
+    IO80211SkywalkInterface station;
+    OrchardPeerInterface peer;
+    OrchardPeerPort port;
+    Work queue;
+    Harness() {
+        sta.prefix="en"; sta.index=1;
+        memcpy(sta.addr,mainMac,6);
+        memcpy(child.addr,mainMac,6);
+        station.card=peer.card=&card;
+        station.network=&sta;
+        peer.queue=&queue;
+        peer.role=6;
+        port.fn=&child;
+        memcpy(peer.binding.local[0],mainMac,6);
+        memcpy(peer.binding.local[1],otherMac,6);
+    }
+    bool configure() {
+        queue.gated=true;
+        const bool ok=port.configure(&peer,&station);
+        queue.gated=false;
+        return ok;
+    }
+    void blocked() {
+        unsigned packet=0;
+        assert(port.target==&port && port.action);
+        assert((port.target->*port.action)(&packet,nullptr)==kIOReturnOutputDropped);
+        assert((port.target->*port.action)(nullptr,nullptr)==kIOReturnOutputDropped);
+        assert(packet==1 && card.sent==0 && !card.calls);
+        assert(port.performCommand(&card,0,nullptr,nullptr)==EOPNOTSUPP);
+    }
+    void bind() {
+        assert(configure() && !configure());
+        assert(port.getProvider()==&card && !strcmp(port.getNamePrefix(),"awdl"));
+        assert(port.calls==2 && !station.calls && !peer.calls);
+        ifnet_init_params params{};
+        assert(port.initIfnetParams(&params) && params.uniqueid_len==6 && !memcmp(params.uniqueid,otherMac,6));
+        blocked();
+        assert(port.registerOutputHandler(&card,static_cast<IOOutputAction>(&IONetworkController::output)));
+        blocked();
+    }
+    ~Harness() {
+        assert(!sta.changes && !card.sent && !foreign.sent && !card.calls && !station.calls);
+        port.free();
+        assert(peer.refs==1 && station.refs==1);
+    }
+};
+
+int main() {
+    for (unsigned i=0;i<4;++i) {
+        Harness h;
+        h.bind();
+        if (i&1) memcpy(h.child.addr,otherMac,6);
+        h.child.unit=i?7:0;
+        assert(!h.port.attachToDataLinkLayer(0,nullptr) && h.port.published());
+        assert(!h.port.drained());
+        assert(h.port.getProvider()==&h.peer && h.child.changes==1-(i&1));
+        assert(h.peer.network==&h.child && h.peer.prepares==1 && h.peer.calls==3);
+        assert(h.port.attachToDataLinkLayer(0,nullptr) && h.port.joins==1);
+        h.blocked();
+        h.peer.valid=false;
+        if (i==1) h.queue.gated=true;
+        if (i==2) h.queue.refuse=h.queue.actions+1;
+        if (i==3) h.peer.hold=true;
+        if (i>=2) {
+            assert(!h.port.quiesce() && h.peer.network==&h.child && !h.port.published());
+            assert(!h.port.leaves && h.port.getProvider()==&h.peer);
+            h.peer.hold=false;
+        }
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained());
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(!h.peer.network && !h.port.published() && h.port.getProvider()==&h.card);
+        assert(h.port.leaves==1 && h.peer.finalizes==(i==3?2u:1u));
+        assert(h.port.quiesce() && !h.port.initIfnetParams(nullptr));
+    }
+    for (unsigned i=0;i<8;++i) {
+        Harness h;
+        switch (i) {
+        case 0: h.station.inactive=true; break;
+        case 1: h.peer.inactive=true; break;
+        case 2: h.station.role=6; break;
+        case 3: h.station.card=&h.foreign; break;
+        case 4: h.station.network=nullptr; break;
+        case 5: h.peer.valid=false; break;
+        case 6: h.port.fail=1; break;
+        case 7: h.port.fail=2; break;
+        }
+        assert(!h.configure());
+    }
+    for (unsigned i=0;i<33;++i) {
+        Harness h;
+        h.bind();
+        switch (i) {
+        case 0: h.port.baseFailure=true; break;
+        case 1: h.port.fn=nullptr; break;
+        case 2: h.port.fn=&h.sta; break;
+        case 3: h.sta.index=0; break;
+        case 4: h.child.index=0; break;
+        case 5: h.child.index=h.sta.index; break;
+        case 6: h.sta.length=5; break;
+        case 7: h.child.length=7; break;
+        case 8: h.child.prefix="en"; break;
+        case 9: h.child.prefix=nullptr; break;
+        case 10: h.child.flags=IFF_UP; break;
+        case 11: h.sta.unreadable=true; break;
+        case 12: h.child.unreadable=true; break;
+        case 13: h.sta.addr[0]^=2; break;
+        case 14: h.child.addr[0]^=2; break;
+        case 15: h.child.noWrite=true; break;
+        case 16: h.child.ignore=true; break;
+        case 17: h.peer.valid=false; break;
+        case 18: h.peer.failed=true; break;
+        case 19: h.peer.failed=h.peer.partial=true; break;
+        case 20: h.peer.stale=true; break;
+        case 21: h.peer.up=true; break;
+        case 22: h.queue.refuse=1; break;
+        case 23: h.queue.refuse=2; break;
+        case 24: h.peer.fail=1; break;
+        case 25: h.peer.fail=2; break;
+        case 26: h.peer.fail=3; break;
+        case 27: h.peer.role=1; break;
+        case 28: h.station.role=6; break;
+        case 29: h.station.card=&h.foreign; break;
+        case 30: h.peer.network=&h.sta; break;
+        case 31:
+            h.child.object=&h;
+            h.child.during=[](void *p) {
+                auto &a=*static_cast<Harness *>(p);
+                assert(!a.queue.gated && !a.port.quiesce());
+            };
+            break;
+        case 32: h.port.inactive=true; break;
+        }
+        assert(h.port.attachToDataLinkLayer(0,nullptr) && !h.port.published());
+        assert(h.port.joins==1 && h.port.leaves==(i?1u:0u));
+        assert(h.peer.network==(i==30 ? &h.sta : nullptr));
+        assert(h.peer.finalizes==unsigned(i>=19 && i<=21));
+        assert(h.port.quiesce() && h.port.drained() && h.port.attachToDataLinkLayer(0,nullptr));
+        h.blocked();
+    }
+    puts("Peer BSD: 4 lifetimes, 8 initialization and 33 attach failures, no station output. Host only.");
+}

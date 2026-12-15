@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+#ifndef ORCHARD_PEER_FIXTURE
+#error "No peer port in the station target"
+#endif
+
+// The port owns a different ifnet, not a second station. Never route a
+// peer packet, multicast command or link change to the controller's STA.
+class OrchardPeerPort final : public IOEthernetInterface {
+    OSDeclareDefaultStructors(OrchardPeerPort)
+    enum class Step { inspect, publish, withdraw };
+    OrchardPeerInterface *peer=nullptr;
+    IO80211SkywalkInterface *station=nullptr;
+    uint8_t address[6]{};
+    bool attached=false,closed=false,busy=false,claimed=false,prepared=false,baseAttached=false;
+    UInt32 discard(mbuf_t,void *);
+    IOReturn gated(Step);
+    bool eligible(ifnet_t) const;
+public:
+    bool configure(OrchardPeerInterface *,IO80211SkywalkInterface *);
+    bool published() const {
+        return __atomic_load_n(&attached,__ATOMIC_ACQUIRE) && !__atomic_load_n(&closed,__ATOMIC_ACQUIRE);
+    }
+    bool quiesce();
+    bool drained() const {
+        return __atomic_load_n(&closed,__ATOMIC_ACQUIRE) && !__atomic_load_n(&busy,__ATOMIC_ACQUIRE) &&
+            !__atomic_load_n(&attached,__ATOMIC_ACQUIRE) && !__atomic_load_n(&baseAttached,__ATOMIC_ACQUIRE);
+    }
+    const char *getNamePrefix() const override { return "awdl"; }
+    IOService *getProvider() const override;
+    bool registerOutputHandler(OSObject *,IOOutputAction) override;
+    SInt32 performCommand(IONetworkController *,unsigned long,void *,void *) override;
+    bool initIfnetParams(struct ifnet_init_params *) override;
+    IOReturn attachToDataLinkLayer(IOOptionBits,void *) override;
+    void detachFromDataLinkLayer(IOOptionBits,void *) override;
+    void free() override;
+};

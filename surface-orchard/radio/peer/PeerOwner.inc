@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-2.0-only
+bool OrchardPeerOwner::valid() const {
+    return !stopping() && queue && queue->inGate() && card && !card->isInactive() &&
+        card->getWorkQueue()==queue && !card->isCommandProhibited(0) && host && card->fMlanContext==host &&
+        station && card->wifi==station && !station->isInactive() && station->getController()==card &&
+        station->getInterfaceRole()==1 && station->getBSDInterface() && callbacks.current &&
+        callbacks.current(card,initial) && !stopping();
+}
+
+bool OrchardPeerOwner::startSkywalk() {
+    using Ether=IOSkywalkEthernetInterface::RegistrationInfo;
+    using Net=IOSkywalkNetworkInterface::RegistrationInfo;
+    static_assert(sizeof(Net)==sizeof(Ether) && sizeof(Net)==0x130);
+    if (!valid()) return false;
+    peer=new OrchardPeerInterface;
+    if (!peer || !peer->configure(card,initial,callbacks) || !valid()) return false;
+    attached=peer->attach(card);
+    if (!attached || !valid()) return false;
+    Ether info{};
+    if (!peer->initRegistrationInfo(&info,1,sizeof(info)) || !valid() ||
+        peer->getInterfaceRole()!=APPLE80211_VIF_AWDL) return false;
+    auto net=peer->mExpansionData;
+    auto ether=peer->mExpansionData2;
+    if (!net || !ether || net->fRegistrationInfo || ether->fRegistrationInfo) return false;
+    auto a=static_cast<Net *>(IOMalloc(sizeof(Net)));
+    if (!a) return false;
+    auto b=static_cast<Ether *>(IOMalloc(sizeof(Ether)));
+    if (!b) { IOFree(a,sizeof(Net)); return false; }
+    memcpy(a,&info,sizeof(info));
+    *b=info;
+    net->fRegistrationInfo=a;
+    ether->fRegistrationInfo=b;
+    peer->deferBSDAttach(true);
+    if (!valid()) return false;
+    started=peer->start(card);
+    if (!started || !valid() || peer->getBSDInterface()) return false;
+    port=new OrchardPeerPort;
+    return port && port->configure(peer,station) && valid();
+}
+
+void OrchardPeerOwner::releaseSkywalk() {
+    OSSafeReleaseNULL(port);
+    if (started) peer->stop(card);
+    if (attached) peer->detach(card);
+    OSSafeReleaseNULL(peer);
+    OSSafeReleaseNULL(station);
+    card=nullptr;
+    queue=nullptr;
+    host=nullptr;
+    callbacks={};
+    accepts=nullptr;
+    initial={};
+    assigned={};
+    stage=Stage::retired;
+}
+
+bool OrchardPeerOwner::prepare(MarvellW8897Controller *controller,uint64_t token,
+                               OrchardPeerCallbacks ops,Admission check) {
+    Guard guard(busy);
+    if (!guard || stopping() || stage!=Stage::idle || !controller || !token || !check ||
+        !controller->getWorkQueue() || !controller->getWorkQueue()->inGate() ||
+        !controller->wifi || !controller->fMlanContext ||
+        !MarvellW8897MlanHost::readPeer(controller->fMlanContext,token,false,initial) ||
+        !orchard_registration_valid(&initial) || initial.probe!=token) return false;
+    card=controller;
+    queue=card->getWorkQueue();
+    station=card->wifi;
+    station->retain();
+    host=card->fMlanContext;
+    callbacks=ops;
+    generation=token;
+    accepts=check;
+    if (!startSkywalk()) {
+        releaseSkywalk();
+        return false;
+    }
+    stage=Stage::staged;
+    return true;
+}
+
+bool OrchardPeerOwner::offer(IONetworkInterface *&out) {
+    auto who=__atomic_load_n(&actor,__ATOMIC_ACQUIRE);
+    if (!who) return false;
+    out=nullptr;
+    if (who!=current_thread() || offered || stopping()) return true;
+    offered=true;
+    port->retain(); // the network factory owns exactly one reference
+    out=port;
+    return true;
+}
+
+bool OrchardPeerOwner::publish() {
+    Guard guard(busy);
+    if (!guard || stopping() || stage!=Stage::staged || queue->inGate() || queue->onThread() ||
+        !current_thread() || card->isCommandProhibited(0)) return false;
+    stage=Stage::failed;
+    IONetworkInterface *out=nullptr;
+    __atomic_store_n(&actor,current_thread(),__ATOMIC_RELEASE);
+    const bool attachedOK=card->IONetworkController::attachInterface(&out,false);
+    __atomic_store_n(&actor,static_cast<thread_t>(nullptr),__ATOMIC_RELEASE);
+    if (!offered || !attachedOK || out!=port) return false;
+    network=true;
+    out->release();
+    if (stopping() || card->isCommandProhibited(0)) return false;
+    port->registerService();
+    if (stopping() || card->isCommandProhibited(0)) return false;
+    stage=Stage::waiting;
+    return true;
+}
+
+bool OrchardPeerOwner::witness() {
+    Guard guard(busy);
+    if (!guard || stage!=Stage::waiting || !valid() || !port->published() ||
+        port->getProvider()!=peer || !peer->inspect(station,assigned) || !assigned.matches(initial))
+        return false;
+    absolutetime_to_nanoseconds(mach_continuous_time(),&bound);
+    if (!bound || bound<initial.sampled_ns || !valid()) return false;
+    stage=Stage::observed;
+    return true;
+}
+
+bool OrchardPeerOwner::refresh() {
+    Guard guard(busy);
+    if (!guard || stopping() || stage!=Stage::observed || queue->inGate() || queue->onThread() ||
+        !port->published() || card->isCommandProhibited(0)) return false;
+    stage=Stage::failed;
+    if (!MarvellW8897MlanHost::renewPeer(host,generation,bound) || stopping()) return false;
+    stage=Stage::checking;
+    return true;
+}
+
+bool OrchardPeerOwner::matches(orchard::wifi::PeerPortReport &r) {
+    return valid() && port->published() && port->getProvider()==peer &&
+        peer->inspect(station,r) && r.matches(initial) && r.station==assigned.station &&
+        r.peer==assigned.peer && r.stationIndex==assigned.stationIndex &&
+        r.peerIndex==assigned.peerIndex && r.unit==assigned.unit && valid();
+}
+
+bool OrchardPeerOwner::writable(const void *p,unsigned n) {
+    return requested && valid() && accepts(card,p,n) && valid();
+}
+
+bool OrchardPeerOwner::snapshot(orchard_peer_registration &r) {
+    return requested && valid() && MarvellW8897MlanHost::readPeer(host,generation,true,r) &&
+        orchard_registration_renewed(&initial,&r,bound) && valid();
+}
+
+bool OrchardPeerOwner::acquire(const orchard_peer_registration &r,Hold &hold) {
+    hold.valid=requested && valid() && orchard_registration_renewed(&initial,&r,bound);
+    return hold.valid;
+}
+
+bool OrchardPeerOwner::inspect(Hold &hold,orchard::wifi::PeerPortReport &r) {
+    return hold.valid && requested && matches(r);
+}
+
+bool OrchardPeerOwner::commit(Hold &hold,const orchard_peer_registration &r) {
+    orchard::wifi::PeerPortReport now{};
+    orchard_peer_registration fresh{};
+    if (!inspect(hold,now) || !snapshot(fresh) || !orchard_registration_same(&r,&fresh)) return false;
+    hold.valid=false;
+    return true;
+}
+
+IOReturn OrchardPeerOwner::create(IO80211SkywalkInterface *sender,apple80211_virt_if_create_data *data) {
+    Guard guard(busy);
+    if (!guard || stage!=Stage::checking || sender!=station || !valid()) return kIOReturnNotReady;
+    requested=true;
+    const auto result=orchard::wifi::createPeer(*this,data);
+    requested=false;
+    return result;
+}
+
+bool OrchardPeerOwner::stop() {
+    __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
+    Guard guard(busy);
+    if (!guard) return false;
+    if (stage==Stage::idle || stage==Stage::retired) return true;
+    if (stage==Stage::stopped || stage==Stage::detached || !queue->inGate() ||
+        !port->quiesce() || !peer->withdraw() || peer->getBSDInterface()) return false;
+    stage=Stage::stopped;
+    return true;
+}
+
+bool OrchardPeerOwner::disconnect() {
+    Guard guard(busy);
+    if (!guard || stage!=Stage::stopped || queue->inGate() || queue->onThread()) return false;
+    if (network) card->IONetworkController::detachInterface(port,false);
+    stage=Stage::detached;
+    return true;
+}
+
+bool OrchardPeerOwner::retire() {
+    Guard guard(busy);
+    if (!guard || stage!=Stage::detached || !queue->inGate() || peer->getBSDInterface() || !port->drained() ||
+        (network && (!port->isInactive() || port->isOpen() || port->getParentEntry(gIOServicePlane))))
+        return false;
+    releaseSkywalk();
+    return true;
+}

@@ -1,9 +1,12 @@
 import sys
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 from native_wifi_abi import peer_unsupported
+from peer_controller import CREATE, check_station
 import peer_layout as layout
 
 
@@ -32,6 +35,43 @@ def complete():
 
 
 class PeerLayoutTests(unittest.TestCase):
+    def test_port_and_output_routing(self):
+        family = Family()
+        family.symbols = {f"kernel{i}": i for i in range(372)}
+        imports = family.symbols.keys() | layout.PORT_LINK
+        table = {}
+        for i in range(340):
+            if i in layout.PORT_LOCAL:
+                table[i] = 14 if i == 276 else 15, "__ZN15OrchardPeerPort9method%03dEv" % i
+            else:
+                table[i] = 1, "__ZN6Family9method%03dEv" % i
+        with redirect_stdout(StringIO()):
+            layout.check_port(family, table, imports, layout.PORT_LINK)
+        for i in range(340):
+            wrong = table | {i: table[(i+1)%340]}
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                layout.check_port(family, wrong, imports, layout.PORT_LINK)
+        for link in layout.PORT_LINK:
+            with self.assertRaises(ValueError):
+                layout.check_port(family, table, imports, layout.PORT_LINK-{link})
+        with self.assertRaises(ValueError):
+            layout.check_port(family, table, imports-{"kernel1"} | {"foreign"}, layout.PORT_LINK)
+        with self.assertRaises(ValueError):
+            layout.check_port(family, table | {275: (1,"__ZN6Family9method275Ev")}, imports, layout.PORT_LINK)
+
+    def test_controller_overlay_preserves_station(self):
+        for cls,count in (("OrchardInfra",655), ("MarvellW8897Controller",463), ("OrchardPort",340)):
+            old = {i:(1,f"signature{i}") for i in range(count)}
+            new = old.copy()
+            if cls == "OrchardInfra":
+                old[546],new[546] = (14, CREATE),(15, CREATE)
+            check_station(old, new, cls)
+            for i in range(count):
+                with self.subTest(cls=cls, slot=i), self.assertRaises(ValueError):
+                    check_station(old, new | {i:(15,"otherMethod")}, cls)
+            with self.assertRaises(ValueError):
+                check_station(old, new | {count:(15,"extraMethod")}, cls)
+
     def test_all_slots(self):
         valid = complete()
         layout.check_entries(Family(), valid)

@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-2.0-only
+bool OrchardPeerPort::configure(OrchardPeerInterface *p,IO80211SkywalkInterface *sta) {
+    if (peer || !p || !sta || sta==p || !p->current() || sta->isInactive() ||
+        sta->getController()!=p->card || sta->getInterfaceRole()!=1 || !sta->getBSDInterface() ||
+        !IOEthernetInterface::init(p->card)) return false;
+    p->retain();
+    sta->retain();
+    peer=p;
+    station=sta;
+    memcpy(address,p->binding.local[1],sizeof(address));
+    return setProperty("HiddenInterface",kOSBooleanTrue) &&
+           setProperty(kIOMACAddress,address,sizeof(address)) && p->current();
+}
+
+// IOEthernetInterface::init AND configureInterface can both install the
+// station's default output action. Neither may send on this port.
+bool OrchardPeerPort::registerOutputHandler(OSObject *target,IOOutputAction action) {
+    return target && action && IOEthernetInterface::registerOutputHandler(
+        this,static_cast<IOOutputAction>(&OrchardPeerPort::discard));
+}
+
+UInt32 OrchardPeerPort::discard(mbuf_t packet,void *) {
+    if (packet) mbuf_freem(packet);
+    return kIOReturnOutputDropped;
+}
+
+SInt32 OrchardPeerPort::performCommand(IONetworkController *,unsigned long,void *,void *) {
+    return EOPNOTSUPP;
+}
+
+bool OrchardPeerPort::initIfnetParams(struct ifnet_init_params *params) {
+    if (!params || !peer || !station || __atomic_load_n(&closed,__ATOMIC_ACQUIRE) ||
+        !IOEthernetInterface::initIfnetParams(params)) return false;
+    params->uniqueid=address;
+    params->uniqueid_len=sizeof(address);
+    return true;
+}
+
+IOService *OrchardPeerPort::getProvider() const {
+    if (__atomic_load_n(&attached,__ATOMIC_ACQUIRE)) return peer;
+    return IOEthernetInterface::getProvider();
+}
+
+bool OrchardPeerPort::eligible(ifnet_t fn) const {
+    if (!fn || !peer || !station || !peer->current() || !peer->queue->inGate() ||
+        isInactive() || station->isInactive() || peer->getBSDInterface() || published() ||
+        __atomic_load_n(&closed,__ATOMIC_ACQUIRE) ||
+        getController()!=peer->card || station->getController()!=peer->card ||
+        station->getInterfaceRole()!=1 || peer->getInterfaceRole()!=APPLE80211_VIF_AWDL) return false;
+    auto main=station->getBSDInterface();
+    auto name=ifnet_name(fn);
+    uint8_t hardware[6]{};
+    return main && main!=fn && name && !strcmp(name,"awdl") && ifnet_addrlen(fn)==6 &&
+        !(ifnet_flags(fn)&IFF_UP) && ifnet_index(fn) && ifnet_index(main) &&
+        ifnet_index(fn)!=ifnet_index(main) && ifnet_addrlen(main)==6 &&
+        !ifnet_lladdr_copy_bytes(main,hardware,6) && !memcmp(hardware,peer->binding.local[0],6) &&
+        peer->current() && station->getBSDInterface()==main;
+}
+
+IOReturn OrchardPeerPort::gated(Step step) {
+    if (!peer || !peer->queue) return kIOReturnNotReady;
+    auto operation=[](OSObject *obj,void *context,void *,void *,void *) -> IOReturn {
+        auto self=static_cast<OrchardPeerPort *>(obj);
+        auto p=self->peer;
+        auto fn=self->getIfnet();
+        if (!p || !p->queue || !p->queue->inGate()) return kIOReturnNotReady;
+        const auto requested=*static_cast<Step *>(context);
+        if (requested==Step::withdraw) {
+            if (!self->prepared) return kIOReturnNotReady;
+            if (p->getBSDInterface()) {
+                if (!fn || p->getBSDInterface()!=fn) return kIOReturnNotReady;
+                p->finalizeBSDInterface(fn,0);
+                if (p->getBSDInterface()) return kIOReturnNotReady;
+            }
+            self->prepared=false;
+            __atomic_store_n(&self->attached,false,__ATOMIC_RELEASE);
+            return kIOReturnSuccess;
+        }
+        if (!self->eligible(fn)) return kIOReturnNotReady;
+        if (requested==Step::inspect) return kIOReturnSuccess;
+        char name[IFNAMSIZ]{};
+        int n=snprintf(name,sizeof(name),"awdl%u",unsigned(ifnet_unit(fn)));
+        uint8_t live[6]{};
+        if (n<1 || size_t(n)>=sizeof(name) || ifnet_lladdr_copy_bytes(fn,live,6) ||
+            memcmp(live,self->address,6) || !p->setProperty("IOInterfaceName",name) ||
+            !p->setProperty(kIOInterfaceNamePrefix,"awdl") ||
+            !p->setProperty(kIOInterfaceUnit,ifnet_unit(fn),32) || !self->eligible(fn))
+            return kIOReturnNotReady;
+        const auto result=p->prepareBSDInterface(fn,0);
+        self->prepared=p->getBSDInterface()==fn;
+        orchard::wifi::PeerPortReport report{};
+        if (result || !self->prepared || !p->inspect(self->station,report) ||
+            (ifnet_flags(fn)&IFF_UP) || __atomic_load_n(&self->closed,__ATOMIC_ACQUIRE))
+            return kIOReturnNotReady;
+        __atomic_store_n(&self->attached,true,__ATOMIC_RELEASE);
+        return kIOReturnSuccess;
+    };
+    auto q=peer->queue;
+    if (q->inGate()) return operation(this,&step,nullptr,nullptr,nullptr);
+    return q->runAction(operation,this,&step,nullptr,nullptr,nullptr);
+}
+
+IOReturn OrchardPeerPort::attachToDataLinkLayer(IOOptionBits opts,void *arg) {
+    if (!peer || !peer->queue || peer->queue->onThread() || peer->queue->inGate() ||
+        __atomic_exchange_n(&busy,true,__ATOMIC_ACQ_REL))
+        return kIOReturnNotReady;
+    auto finish=[&](IOReturn rc) {
+        __atomic_store_n(&busy,false,__ATOMIC_RELEASE);
+        return rc;
+    };
+    if (claimed || __atomic_load_n(&closed,__ATOMIC_ACQUIRE)) return finish(kIOReturnNotReady);
+    claimed=true;
+    auto status=IOEthernetInterface::attachToDataLinkLayer(opts,arg);
+    if (status) return finish(status);
+    __atomic_store_n(&baseAttached,true,__ATOMIC_RELEASE);
+    // The base attachment uses the controller MAC. Only replace it on
+    // this new, down, private ifnet, with the verified firmware address.
+    // The networking call must not hold the Wi-Fi gate.
+    auto fn=getIfnet();
+    uint8_t original[6]{};
+    if (fn && !gated(Step::inspect) && fn==getIfnet() && !ifnet_lladdr_copy_bytes(fn,original,6) &&
+        !__atomic_load_n(&closed,__ATOMIC_ACQUIRE) && !(ifnet_flags(fn)&IFF_UP) &&
+        (!memcmp(original,address,6) ||
+         (!memcmp(original,peer->binding.local[0],6) && !ifnet_set_lladdr(fn,address,6))) &&
+        !gated(Step::publish) && published()) return finish(kIOReturnSuccess);
+    __atomic_store_n(&closed,true,__ATOMIC_RELEASE);
+    if (!prepared || !gated(Step::withdraw)) {
+        IOEthernetInterface::detachFromDataLinkLayer(opts,arg);
+        __atomic_store_n(&baseAttached,false,__ATOMIC_RELEASE);
+    }
+    return finish(kIOReturnNotReady);
+}
+
+bool OrchardPeerPort::quiesce() {
+    __atomic_store_n(&closed,true,__ATOMIC_RELEASE);
+    // Do not wait for an asynchronous attach while holding the work
+    // queue. The owner must retain the port on any inconclusive drain.
+    if (__atomic_exchange_n(&busy,true,__ATOMIC_ACQ_REL)) return false;
+    const bool done=!prepared || !gated(Step::withdraw);
+    __atomic_store_n(&busy,false,__ATOMIC_RELEASE);
+    return done;
+}
+
+void OrchardPeerPort::detachFromDataLinkLayer(IOOptionBits opts,void *arg) {
+    if (quiesce() && __atomic_load_n(&baseAttached,__ATOMIC_ACQUIRE)) {
+        IOEthernetInterface::detachFromDataLinkLayer(opts,arg);
+        __atomic_store_n(&baseAttached,false,__ATOMIC_RELEASE);
+    }
+}
+
+void OrchardPeerPort::free() {
+    OSSafeReleaseNULL(station);
+    OSSafeReleaseNULL(peer);
+    IOEthernetInterface::free();
+}

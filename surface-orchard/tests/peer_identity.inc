@@ -158,6 +158,99 @@ static void history_result(orchard_probe *p,int matched)
     assert(orchard_host_probe_history(p,&adapter,33)==ORCHARD_REJECTED);
 }
 
+static void renewal_returns(void)
+{
+    static orchard_probe first,renewal,extra;
+    static mlan_adapter wrong;
+    unsigned issued=0,late=0,ok=0;
+    for (unsigned stage=0;stage<3;++stage) for (unsigned fault=0;fault<9;++fault) {
+        startup_for_join((stage+fault)&1);
+        __builtin_memset(&first,0,sizeof(first));
+        __builtin_memset(&renewal,0,sizeof(renewal));
+        __builtin_memset(&extra,0,sizeof(extra));
+        assert(orchard_host_probe_bind(&first) && orchard_host_probe_bind(&renewal) &&
+               orchard_host_probe_bind(&extra));
+        assert(orchard_host_probe_arm(&first,&adapter,71));
+        assert(!orchard_host_probe_renew(&renewal,&first,&adapter,71,now));
+        adapter.data_sent=MTRUE;
+        readback=&first.reads;
+        probe=&first;
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+        for (unsigned i=0;i<3;++i) {
+            identity_response(i&1,Matching);
+            mlan_process_pcie_interrupt_cb(&adapter,RX_CMD_RESP);
+            ++issued;
+        }
+        orchard_peer_registration original={0},fresh={0};
+        assert(orchard_host_probe_read(&first,&adapter,71,now,&original));
+        assert(!orchard_host_probe_read(&first,&adapter,71,now-1,&fresh));
+        assert(!orchard_host_probe_read(&first,&adapter,71,now,&first.result));
+        now+=500000000; /* The BSD port arrived after the original observation expired. */
+        assert(!orchard_host_probe_read(&first,&adapter,71,now,&fresh));
+        const t_u64 bound=now;
+        assert(!orchard_host_probe_renew(&renewal,&first,&adapter,72,bound));
+        assert(!orchard_host_probe_renew(&renewal,&first,&adapter,71,original.sampled_ns-1));
+        assert(!orchard_host_probe_renew(&first,&first,&adapter,71,bound));
+        assert(!orchard_host_probe_renew(&renewal,&first,&wrong,71,bound));
+        assert(!renewal.armed && adapter.orchard_probe_slot==&first);
+        assert(orchard_host_probe_renew(&renewal,&first,&adapter,71,bound));
+        assert(renewal.token==74 && renewal.original==&first && adapter.orchard_probe_slot==&renewal);
+        assert(!orchard_host_probe_renew(&extra,&first,&adapter,71,bound));
+        writes=0;
+        readback=&renewal.reads;
+        probe=&renewal;
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+        for (unsigned i=0;i<3;++i) {
+            assert(readback->issued==i+1 && readback->completed==i && !probe->observation);
+            assert(!orchard_host_probe_read(probe,&adapter,74,now,&fresh));
+            assert(orchard_mailbox_complete(&first.box,&adapter,&first.reads.req[i],
+                                           MLAN_STATUS_SUCCESS)==ORCHARD_STALE);
+            assert(orchard_mailbox_complete(&renewal.box,&adapter,&first.reads.req[i],
+                                           MLAN_STATUS_SUCCESS)==ORCHARD_FOREIGN);
+            ++late;
+            const unsigned faultAt=i==stage ? fault : 0;
+            enum identity_fault faultCode=Matching;
+            switch (faultAt) {
+            case 1: orchard_host_probe_abort(&first); break;
+            case 2: orchard_host_probe_abort(&renewal); break;
+            case 3: faultCode=Reconnected; break;
+            case 4: faultCode=Expired; break;
+            case 5: faultCode=BadToken; break;
+            case 6: faultCode=Changed; break;
+            case 7: faultCode=OtherPort; break;
+            case 8: orchard_secondary_cancel(&startup); break;
+            }
+            identity_response(i&1,faultCode);
+            mlan_process_pcie_interrupt_cb(&adapter,RX_CMD_RESP);
+            ++issued;
+            if (faultAt) break;
+        }
+        assert(probe->retired && !probe->box.active && !mapped && !locked && !timer);
+        assert(!node.pioctl_buf && !node.respbuf && orchard_clock_idle(&adapter));
+        assert(!orchard_host_probe_read(probe,&adapter,71,now,&fresh));
+        assert(!orchard_host_probe_read(probe,&station,74,now,&fresh));
+        assert(orchard_host_probe_read(probe,&adapter,74,now,&fresh)==!fault);
+        if (!fault) {
+            ++ok;
+            assert(orchard_registration_renewed(&original,&fresh,bound));
+            assert(!orchard_registration_renewed(&original,&fresh,bound+1));
+            assert(!orchard_registration_same(&original,&fresh));
+            assert(!orchard_host_probe_renew(&extra,probe,&adapter,74,now));
+            assert(orchard_host_probe_read(probe,&adapter,74,bound+99999999,&fresh));
+            assert(!orchard_host_probe_read(probe,&adapter,74,bound+100000000,&fresh));
+            orchard_host_probe_abort(&first);
+            assert(!orchard_host_probe_read(probe,&adapter,74,now,&fresh));
+        }
+        adapter.data_sent=MFALSE;
+        adapter.orchard_probe_slot=MNULL;
+        adapter.orchard_secondary_owner=MNULL;
+    }
+    probe=NULL;
+    readback=NULL;
+    assert(ok==3 && issued==138 && late==57);
+    puts("Peer revalidation: 138 reads, 57 stale replies, 3 fresh triples, 24 interrupted.");
+}
+
 /* One kick, then interrupts only. The fixture supplies replies, never a
  * second submit, so the worker must notice completion and buffer release. */
 static void worker_returns(void)
@@ -308,6 +401,7 @@ static void addresses(void)
     mailbox_returns();
 #ifdef ORCHARD_HOST_MAILBOX
     worker_returns();
+    renewal_returns();
 #endif
     readback=NULL;
     orchard_retire(&peer);

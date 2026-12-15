@@ -23,6 +23,7 @@ using OrchardPeerBase=OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface
 
 class OrchardPeerInterface final : public OrchardPeerBase {
     OSDeclareDefaultStructors(OrchardPeerInterface)
+    friend class OrchardPeerPort;
     friend class OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface>;
     friend class OrchardPeerSetters<IO80211AWDLProtocol,OrchardPeerInterface>;
     IO80211Controller *card=nullptr;
