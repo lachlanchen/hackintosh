@@ -75,7 +75,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 | Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Automatic join and bound traffic verified. |
 | Native Wi-Fi development | `configfile /lab.cfg` | [Binding-12 lab](docs/NATIVE-WIFI.md#binding-12-recovery-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |
 | One attended IR still | `configfile /preview.cfg` | [Preview trial](docs/CAMERA.md#one-passive-ir-still) only after USB verification. Run `./orchard check-preview-boot` first. Manual radio, no IR illumination, hardware result pending. |
-| Qualify the GTX manually | `configfile /compute.cfg` | [On site only](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification). No automatic GPU probe, camera or radio trial. Run `./orchard check-compute-boot` first. Not CUDA. |
+| Qualify the GTX manually | `configfile /compute.cfg` | [On site only](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification). Independent network required. No automatic GPU probe, Marvell Wi-Fi, combo Bluetooth or camera trial. Run `./orchard check-compute-boot` first. Not CUDA. |
 | Qualify both cameras for normal startup | `configfile /video.cfg` | [Both RGB cameras](docs/CAMERA.md#dual-video-trial) with the previous normal Marvell and Bluetooth startup. |
 | Orchard network list | `configfile /daily.cfg` | [Manual scan-list radio](docs/DAILY-USE.md#dual-video-with-network-names), not native Wi-Fi. |
 
@@ -114,8 +114,11 @@ Apple's power switch is separate from firmware
 startup. Recheck a fresh join with `./orchard wifi-link --https --sustain`.
 Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
-No entry enables AirDrop or CUDA. The [manual GPU profile](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification)
-has passed USB readback, not a physical boot. Neither `gpu.cfg` nor `aperture.cfg` is that profile.
+No entry enables AirDrop or CUDA. The [Apple menu bar item](docs/NATIVE-WIFI.md#airdrop-menu-bar)
+is visible, not proof of peer networking. The [first compute boot](docs/NVIDIA-RESEARCH.md#first-compute-boot)
+reached the desktop with a system mapper, but stopped at BAR0 before
+reading the chip ID. Do not repeat a failed request. Neither `gpu.cfg`
+nor `aperture.cfg` is that profile.
 The [infrared pattern test](docs/CAMERA.md#ir-vertical-pattern) passed
 on that USB, not a scene preview. [Peer timing tests](docs/NATIVE-WIFI.md#peer-availability-windows)
 are offline only.

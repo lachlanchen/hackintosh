@@ -5,13 +5,22 @@ int main(void) {
     @autoreleasepool {
         NSMutableDictionary *d=[@{@"OrchardApertureState":@"waiting-for-local-request",
                                      @"OrchardTrainingMemoryState":@"awaiting-identity"} mutableCopy];
+        assert(report(d)==Stop);
+        d[@"OrchardAperturePolicy"]=@"physical-v2";
         assert(report(d)==WaitingForIdentity);
+        d[@"OrchardBAR0Check"]=@"physical-confirmed";
+        assert(report(d)==Stop);
+        [d removeObjectForKey:@"OrchardBAR0Check"];
         d[@"OrchardBoot0"]=@0x136000a1;
         assert(report(d)==Stop);
         [d addEntriesFromDictionary:@{@"OrchardApertureState":@"GP106-identified",
                                       @"OrchardTrainingMemoryState":@"waiting-for-local-request",
                                       @"OrchardPCICommand":@0,@"OrchardPCIDState":@0,
                                       @"OrchardDecodeEnableIssued":@YES,@"OrchardDecodeRestored":@YES}];
+        assert(report(d)==Stop);
+        d[@"OrchardBAR0Check"]=@"unmap-failed";
+        assert(report(d)==Stop);
+        d[@"OrchardBAR0Check"]=@"physical-confirmed";
         assert(report(d)==WaitingForMemory);
         d[@"OrchardPCICommand"]=@0x400;
         assert(report(d)==WaitingForMemory);

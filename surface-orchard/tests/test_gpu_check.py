@@ -114,15 +114,17 @@ class GpuAudit(unittest.TestCase):
         del self.dev["orchard,gp106-aperture-trial"]
         self.dev["orchard,gp106-manual-trial"] = b"\1"
         node = dict(IOObjectClass=gpu.MANUAL, CFBundleIdentifier="art.lazying.driver."+gpu.MANUAL,
+                    OrchardAperturePolicy="physical-v2",
                     OrchardApertureState="waiting-for-local-request",OrchardTrainingMemoryState="awaiting-identity")
         self.dev["IORegistryEntryChildren"] = [node]
         loaded = "art.lazying.driver."+gpu.MANUAL+" (0.1.0) "+gpu.MANUAL_UUID
         initial = gpu.waiting([self.port],loaded)
         self.assertTrue(initial)
-        for bad in ("", loaded[:-1], loaded+"\n"+loaded, loaded+"\nbrainworks.driver.MarvellW8897",
+        for bad in ("", loaded[:-1], loaded.replace(gpu.MANUAL_UUID,"AFCCCD76-E317-3F53-8ABD-77CF3524AB0C"),
+                    loaded+"\n"+loaded, loaded+"\nbrainworks.driver.MarvellW8897",
                     loaded+"\nart.lazying.driver.OrchardFrontVideo",loaded.replace("0.1.0","0.1.1")):
             self.assertIsNone(gpu.waiting([self.port],bad))
-        for field in ("OrchardBoot0","OrchardPCICommand","OrchardTrainingMemoryStatus",
+        for field in ("OrchardBAR0Check","OrchardAperturePolicy","OrchardBoot0","OrchardPCICommand","OrchardTrainingMemoryStatus",
                       "OrchardApertureState","CFBundleIdentifier","OrchardTrainingMemoryState"):
             with patch.dict(node,{field:0}):
                 self.assertIsNone(gpu.waiting([self.port],loaded))
@@ -227,8 +229,11 @@ class GpuAudit(unittest.TestCase):
         self.probe.update(self.memory, IOObjectClass="OrchardGP106Qualification")
         self.assertEqual(self.observe(), 77)
         self.probe["IORegistryEntryChildren"].clear()
+        self.assertEqual(self.observe(), 77)
+        self.probe.update(OrchardAperturePolicy="physical-v2", OrchardBAR0Check="physical-confirmed")
         self.assertEqual(self.observe(), 0)
-        for key, bad in (("OrchardApertureState", "waiting-for-local-request"),
+        for key, bad in (("OrchardAperturePolicy", "old"), ("OrchardBAR0Check", "unmap-failed"),
+                         ("OrchardApertureState", "waiting-for-local-request"),
                          ("OrchardTrainingMemoryState", "waiting-for-local-request"),
                          ("OrchardTrainingMemoryStatus", False), ("OrchardBoot0", 0x136000a0),
                          ("OrchardDecodeRestored", 1), ("OrchardPCICommand", 2)):

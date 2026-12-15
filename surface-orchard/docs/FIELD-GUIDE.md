@@ -7,6 +7,18 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
+**2026-12-15, compute.cfg:** The Intel panel, independent en1 route,
+system mapper and GP106 PCI identity were present. The [first attended
+request](NVIDIA-RESEARCH.md#first-compute-boot) stopped before BOOT0.
+No PCI decode change was issued and there was no device memory test.
+The original build is retired. Do not retry on the same boot.
+
+This entry intentionally omits the Marvell and camera trials. It does
+not indicate that normal startup preferences were lost. For daily use
+boot the internal macOS entry, not the GPU test. The [Apple AirDrop
+item](NATIVE-WIFI.md#airdrop-menu-bar) was made visible in Control Center
+settings. No AWDL interface or iPhone transfer was verified.
+
 **2026-12-15, native.cfg and normal installation:** The owner confirmed
 automatic Wi-Fi after login without selecting a network, both Orchard
 Camera previews, Bluetooth audio and touch. The first Marvell join passed

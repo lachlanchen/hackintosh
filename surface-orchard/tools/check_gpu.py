@@ -15,7 +15,10 @@ from cuda_pascal import surface_endpoint, surface_ports
 READER = ROOT / "build/gpu-read-dmar"
 SUCCESS = "training-memory-prepared-and-released"
 MANUAL = "OrchardGP106Qualification"
-MANUAL_UUID = "AFCCCD76-E317-3F53-8ABD-77CF3524AB0C"
+MANUAL_UUID = "039C3028-A99D-30C1-9FCC-F01C52F38D48"
+BAR_CHECKS = ("not-attempted", "no-descriptor", "register", "descriptor-length", "descriptor-physical",
+              "map-failed", "map-protection", "map-range", "map-physical", "owner-changed",
+              "physical-confirmed", "unmap-failed")
 FAILURES = {
     "checking", "waiting-for-local-request", "state-changed-during-map",
     "identity-not-confirmed", "device-not-quiescent", "provider-busy", "state-changed-on-open",
@@ -68,6 +71,10 @@ def memory_state(ports, bdf, aperture):
                   if node.get("IOObjectClass") == "OrchardGP106MemoryTrial"]
     if len(trials) != 1:
         return "missing or ambiguous attachment"
+    if (devices[0].get("orchard,gp106-manual-trial") == b"\1" and
+            (trials[0].get("OrchardAperturePolicy") != "physical-v2" or
+             trials[0].get("OrchardBAR0Check") != "physical-confirmed")):
+        return "physical BAR0 not confirmed"
     state = trials[0].get("OrchardTrainingMemoryState")
     code = trials[0].get("OrchardTrainingMemoryStatus")
     if isinstance(state, str) and state in FAILURES:
@@ -157,6 +164,7 @@ def waiting(ports, loaded):
         return None
     node = services[0]
     if (node.get("IOObjectClass")!=MANUAL or node.get("CFBundleIdentifier")!="art.lazying.driver."+MANUAL or
+            node.get("OrchardAperturePolicy")!="physical-v2" or "OrchardBAR0Check" in node or
             node.get("OrchardTrainingMemoryState")!="awaiting-identity" or
             any(k in node for k in ("OrchardPCICommand","OrchardPCIDState","OrchardBoot0",
                 "OrchardTrainingMemoryStatus","OrchardDecodeEnableIssued","OrchardDecodeRestored"))):
@@ -232,6 +240,14 @@ def observe():
     if gpu is not None:
         print("Microsoft GP106 A1, PCIe:", link_status(gpu.get("IOPCIExpressLinkStatus")))
         print("BAR0, BAR1 and BAR3:", memory_windows(gpu.get("assigned-addresses")))
+        clients = [n for n in gpu.get("IORegistryEntryChildren",[]) if n.get("IOObjectClass")==MANUAL]
+        if len(clients)==1:
+            node = clients[0]
+            if node.get("OrchardAperturePolicy")!="physical-v2":
+                print("Previous BAR0 qualification build. Do not repeat the identity request.")
+            else:
+                check = node.get("OrchardBAR0Check")
+                print("Physical BAR0 check:", check if check in BAR_CHECKS else "no confirmed result")
     elif bdf:
         print("Recorded Microsoft PCI identity not confirmed.")
     print("Aperture:", aperture["state"])

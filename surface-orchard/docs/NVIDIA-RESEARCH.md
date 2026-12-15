@@ -1451,7 +1451,8 @@ discarded even on failure. See [boot provenance](SETUP-CHECKPOINT.md#boot-valida
 
 ### Two-step GPU qualification
 
-**Optional compute.cfg trial, physical test pending.** Do not select
+**Optional compute.cfg trial.** The [first hardware attempt](#first-compute-boot)
+stopped before BOOT0. The physical-v2 revision needs a fresh boot. Do not select
 `gpu.cfg`, `aperture.cfg` or a combined camera/radio profile to run
 it. This is a compute prerequisite, not a display driver or a CUDA runtime.
 
@@ -1517,15 +1518,17 @@ or macOS guest. This is **not** evidence of a successful physical boot.
 
 ```sh
 python3 tools/stage_compute.py prepare "$MOD_ARCHIVE" "$BUILD"
-# Only to add the entry once, never to replace it:
-python3 tools/stage_compute.py publish
-# For an already prepared stick:
+# Only on the recorded Kingston with the original entry already present:
+python3 tools/stage_compute.py upgrade
+# Recheck the exact version on disk without changing it:
 python3 tools/stage_compute.py check
+# Recovery only: restore the previous executable, not for another probe.
+# python3 tools/stage_compute.py rollback
 ```
 
 Only use this entry **on site**, with the base attached, saved work,
 charger, independent USB network and a tested recovery path. Graphics
-and USB availability during a physical mapper boot are unknown. There
+and USB availability on a later mapper boot are not guaranteed. There
 is no camera or wireless trial here. On this Kingston use GRUB's command
 line and `configfile /compute.cfg`, then macOS. Do not set a default.
 If unavailable, start the ordinary internal boot without the Kingston.
@@ -1536,6 +1539,49 @@ route, AC and mapper prerequisites. It cannot verify the physical panel
 or the per-device mapping. On a refusal stop. No automatic probe,
 recovery retry or training launch. This command intentionally stops
 matching after a probe. Use `./orchard gpu` for subsequent observations.
+
+#### First compute boot
+
+On 2026-12-15 the owner confirmed a visible panel on the original
+compute boot. The login and current PCI identities matched: GP106 A1,
+8 GT/s x4 link, 16/256/32 MiB windows, firmware DMAR as recorded, one
+system mapper, Intel display and en1 active on AC. This is the first
+physical result for **this** mapper profile. The single attended
+identity request reported `BAR0-not-confirmed`. Initial D0 and PCI
+command zero were recorded. No decode enable was issued, no restoration
+was necessary, and there was no BOOT0 reading. The memory gate stayed
+blocked. Do not try a second request or infer a training result.
+
+The cached descriptor and assigned addresses agreed; the first build
+could not distinguish a descriptor mismatch from a mapping failure.
+Apple's [PCI bridge](https://github.com/apple-oss-distributions/IOPCIFamily/blob/IOPCIFamily-681.140.3/IOPCIBridge.cpp#L3843-L3852)
+normally supplies an unmapped physical descriptor. XNU's [default
+accessor](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/iokit/Kernel/IOMemoryDescriptor.cpp#L6208-L6211)
+and [mapped walk](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/iokit/Kernel/IOMemoryDescriptor.cpp#L3138-L3170)
+are reasons to specify the address space, not proof of the cause on
+this kernel. A [unique physical subrange](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/iokit/Kernel/IOMemoryDescriptor.cpp#L5941-L5957)
+is different from an address returned for device DMA.
+
+[Physical-v2](../gpu/gp106/PhysicalCard.hpp) checks the exact physical
+segment of both the original 16 MiB descriptor and the first 4 KiB
+page, using `kIOMemoryMapperNone` **only for the BAR address comparison**.
+The system mapper stays enabled. The page must be read-only, uncached,
+aligned and in the kernel task. Ownership and the BAR are rechecked
+before decode, and unmapping must succeed before advancing. A bounded
+`OrchardBAR0Check` label indicates which check failed; there is no
+fallback address or command path. The offline fixture exercised 173
+refusals. The revised kext has 322 reviewed imports and SHA-256
+`be226c58a2e1c55c8c4248f92514a8d19a84deb9ac1d7f070cb4ca4923e54481`.
+The original copy remains available for rollback only.
+
+The Kingston upgrade and a separate readback on 2026-12-15 matched
+all 383 files (inventory SHA-256
+`2edf65a8327588f461a57c48299a3c153d69664e623446d6f68fc470635ffa51`).
+Only the qualification executable changed. The shortcut, other 382
+files and normal-boot recovery kit were verified. Both directions were
+rehearsed on private copies. This is not a live test of physical-v2.
+Only use the matching helper built with the physical-v2 policy. A prior
+helper may accept stale evidence from the previous build.
 
 ### Device and address checks (2026-12-13)
 
@@ -1570,10 +1616,10 @@ addresses while leaving the contents intact. Neither the queue nor a
 GPU command port is part of the qualification kext.
 
 Two clean builds per variant matched with the same 323 import providers
-per driver as before. Current Mach-O SHA-256 (supersedes the previous
+per driver as before. Historical Mach-O SHA-256 (supersedes the previous
 memory trial hashes, no change to the historical aperture probe):
 
-* Manual qualification: `2b07e906f3e93eafbaea4ef4a6b3e9056302525d91385dc45e04e411213ffa21`
+* Manual qualification before physical-v2: `2b07e906f3e93eafbaea4ef4a6b3e9056302525d91385dc45e04e411213ffa21`
 * Older two-driver mapper variant rebuilt with the new walk: `a38d977114b4d1f66259b410e966c1ec3244080b4266fc2925df407be6947ef3`
 
 The [boot review](../tools/review_gpu_mapper.py) retains the raw validator

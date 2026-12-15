@@ -1,5 +1,5 @@
 #include "Qualification.hpp"
-#include "ApertureCard.hpp"
+#include "PhysicalCard.hpp"
 #include "MapperSession.hpp"
 #include <IOKit/IOUserClient.h>
 #include <sys/kauth.h>
@@ -64,6 +64,7 @@ struct CheckedSession : Session {
 bool OrchardGP106Qualification::start(IOService *provider) {
     auto pci=OSDynamicCast(IOPCIDevice,provider);
     if (!supported(pci) || !IOService::start(provider) ||
+        !setProperty("OrchardAperturePolicy","physical-v2") ||
         !setProperty("OrchardApertureState","waiting-for-local-request") ||
         !setProperty("OrchardTrainingMemoryState","awaiting-identity")) return false;
     registerService();
@@ -80,18 +81,22 @@ IOReturn OrchardGP106Qualification::identifyOnce(IOPCIDevice *pci) {
         return kIOReturnNotReady;
     }
     orchard::Evidence e;
-    const char *state;
+    const char *state, *detail;
+    bool dropped;
     {
-        Card card{pci,this};
+        PhysicalCard card{pci,this};
         state=orchard::identify(card,e,true);
+        dropped=card.dropPage();
+        detail=dropped ? card.detail : "unmap-failed";
     }
     orchard::Config closed{false,0xffff,-1};
-    if (e.read && e.changed && e.restored && !isInactive() && getProvider()==pci &&
+    if (dropped && e.read && e.changed && e.restored && !isInactive() && getProvider()==pci &&
         !pci->isOpen() && supported(pci) && binding.ready(systemMapper())) closed=orchard::pciState(pci);
     const bool ok=orchard::Qualification::confirmed(e,closed);
     if (!ok && !strcmp(state,"GP106-identified"))
         state=e.boot0!=0x136000a1 ? "unexpected-hardware-id" : "final-state-not-confirmed";
-    bool published=(!e.initial.card || setProperty("OrchardPCICommand",e.initial.command,16)) &&
+    bool published=setProperty("OrchardBAR0Check",detail) &&
+        (!e.initial.card || setProperty("OrchardPCICommand",e.initial.command,16)) &&
         (e.initial.power<0 || setProperty("OrchardPCIDState",static_cast<unsigned>(e.initial.power),8)) &&
         (!e.read || setProperty("OrchardBoot0",e.boot0,32)) &&
         setProperty("OrchardDecodeEnableIssued",e.changed) &&

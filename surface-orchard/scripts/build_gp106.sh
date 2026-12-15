@@ -122,7 +122,7 @@ case ${1:-identity} in
       "$out/report-test"
       xcrun clang "${objc[@]}" -framework IOKit -framework CoreGraphics -framework SystemConfiguration \
         gpu/gp106/request_qualification.m -o "$out/request-qualification"
-      for case_name in aperture qualification; do
+      for case_name in aperture qualification physical; do
         xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
           -fno-sanitize-recover=all "tests/gp106_$case_name.cpp" -o "$out/$case_name-test"
         "$out/$case_name-test"

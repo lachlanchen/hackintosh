@@ -108,12 +108,14 @@ class MapperReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compute.validate(root,{"config.plist":"changed"})
             mounted = (root,root/"other")
+            mounted[1].mkdir()
             with patch.object(compute,"inventory",return_value={}), patch.object(compute,"validate"), \
-                    patch.object(compute,"check_preview"), patch.object(compute,"add_profile") as add, \
+                    patch.object(compute,"check_preview"), patch.object(compute,"disk"), \
+                    patch.object(compute,"transition") as change, \
                     patch.object(compute,"volumes",side_effect=[mounted,mounted[::-1]]):
-                with self.assertRaises(ValueError):
-                    compute.media("publish")
-                add.assert_not_called()
+                with self.assertRaisesRegex(ValueError,"media changed"):
+                    compute.media("upgrade")
+                change.assert_not_called()
             shortcut = root/"compute.cfg"
             shortcut.write_bytes(b"existing")
             with patch.object(daily,"verify_inputs",return_value=({}, {}, {}, {})), \
@@ -122,6 +124,52 @@ class MapperReviewTests(unittest.TestCase):
                     daily.add_profile(*mounted,compute.COMPUTE,{},compute.validate)
                 write.assert_not_called()
             self.assertEqual(shortcut.read_bytes(),b"existing")
+
+    def test_compute_swap_and_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target, source, backup = root/"trial", root/"new", root/"saved"
+            (target/compute.KEY).parent.mkdir(parents=True)
+            source.write_bytes(b"new")
+            backup.write_bytes(b"old")
+            (target/compute.KEY).write_bytes(backup.read_bytes())
+            (target/"config.plist").write_bytes(b"unchanged")
+            previous = compute.inventory(target)
+            new = {**previous, compute.KEY:compute.digest(source)}
+            def check(folder, files, *, tree):
+                self.assertEqual(compute.fingerprint(files),tree)
+                self.assertEqual(compute.inventory(folder),files)
+            def noop():
+                pass
+            def disconnected():
+                raise ValueError("not the same stick")
+            flushed = []
+            def fail_once():
+                flushed.append(compute.inventory(target))
+                if len(flushed)==1:
+                    raise OSError("flush failure")
+            with patch.object(compute,"TREE",compute.fingerprint(previous)), \
+                    patch.object(compute,"PHYSICAL_TREE",compute.fingerprint(new)), \
+                    patch.object(compute,"validate",side_effect=check):
+                args = (target, previous, new, source, backup)
+                with self.assertRaisesRegex(ValueError,"same stick"):
+                    compute.transition(*args,disconnected,noop)
+                self.assertEqual(compute.inventory(target),previous)
+                with self.assertRaisesRegex(OSError,"flush failure"):
+                    compute.transition(*args,noop,fail_once)
+                self.assertEqual(flushed,[new,previous])
+                compute.transition(*args,noop,noop)
+                self.assertEqual(compute.inventory(target),new)
+                compute.transition(target,new,previous,backup,source,noop,noop)
+                self.assertEqual(compute.inventory(target),previous)
+                altered = {**new, "config.plist":new[compute.KEY]}
+                with patch.object(compute,"PHYSICAL_TREE",compute.fingerprint(altered)), \
+                        self.assertRaisesRegex(ValueError,"executable"):
+                    compute.transition(target,previous,altered,source,backup,noop,noop)
+                source.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError,"source or fallback"):
+                    compute.transition(*args,noop,noop)
+                self.assertEqual(compute.inventory(target),previous)
 
     def test_release_shapes_and_exact_manual_changes(self):
         original=copy.deepcopy(self.config)

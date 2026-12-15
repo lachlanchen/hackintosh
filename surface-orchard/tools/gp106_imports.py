@@ -8,7 +8,7 @@ from usb_gpu_visibility import inventory
 BUILDS = {
     "OrchardGP106Qualification": (
         "044579c438899b0784ad67637c0c72fe5755fe41d69bae8d60b4a52c7b90856d",
-        "2b07e906f3e93eafbaea4ef4a6b3e9056302525d91385dc45e04e411213ffa21", (247, 69, 2, 1)),
+        "be226c58a2e1c55c8c4248f92514a8d19a84deb9ac1d7f070cb4ca4923e54481", (246, 69, 2, 1)),
     "OrchardGP106Identity": (
         "cdf5377e3d05c5744cf6ea02f05812f92cf67d3b6e297b8c19fb5e2e5cdf0d9f",
         "9a7ed3a4e5ccfbb89ec59298521cb72fc1d28a70cb497a7e201b523c8f570e7a", (237, 56, 1, 0)),

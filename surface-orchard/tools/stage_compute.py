@@ -1,4 +1,4 @@
-"""Add only the optional compute.cfg on verified recovery media. Never select or run it."""
+"""Update only the optional compute.cfg executable. Never select or run it."""
 import argparse
 from hashlib import sha256
 import os
@@ -9,19 +9,27 @@ import subprocess
 import tempfile
 from zipfile import BadZipFile
 
-from check_restart import check_picker
+from check_restart import check_picker, route_present
 from front_frame_on_mount import volumes
+from normal_front import mounted as check_mount
+from normal_station import verify_kit
+from prepare_live_check import disk
 from review_gpu_mapper import (APPLE, GPU, MANUAL, MANUAL_MARKER, PROFILE, ROOT, TRIAL,
                                VARIABLE, reviewed_copy)
 from review_normal_video import FINDINGS, normalized_validation
-from stage_daily import add_profile, fingerprint
+from stage_daily import fingerprint
 from stage_front_id import Trial
 from stage_preview import run as check_preview
 from update_camera_app import exchange
+from update_front_scene import swap_executable
 from usb_gpu_visibility import inventory
+from verify_recovery import digest
 
 COMPUTE = Trial("compute", MANUAL, "GP106 manual identity and memory qualification", "-1")
 TREE = "0ed0ad04f2226eae0f0c674aa930cc195b94acd7db64fa6c7de5be50a0da0956"
+PHYSICAL_TREE = "2edf65a8327588f461a57c48299a3c153d69664e623446d6f68fc470635ffa51"
+PHYSICAL = COMPUTE.profile.with_name("compute-physical")
+KEY = "Kexts/"+MANUAL+".kext/Contents/MacOS/"+MANUAL
 
 
 def policy(cfg):
@@ -48,15 +56,15 @@ def policy(cfg):
         raise ValueError("Wrong manual probe, concurrent trial, picker or variable policy")
 
 
-def validate(folder, files):
-    if (folder.is_symlink() or len(files)!=383 or fingerprint(files)!=TREE or
+def validate(folder, files, *, tree=PHYSICAL_TREE):
+    if (folder.is_symlink() or len(files)!=383 or tree not in (TREE,PHYSICAL_TREE) or fingerprint(files)!=tree or
             inventory(folder)!=files):
         raise ValueError("Not the reviewed manual-only profile")
     policy(plistlib.loads((folder/"config.plist").read_bytes()))
 
 
 def prepare(archive, build):
-    target = COMPUTE.profile
+    target = PHYSICAL
     with reviewed_copy(archive,build,manual=True) as (config,result):
         original = result["baseline"]
         findings = normalized_validation(original["output"], PROFILE/"config.plist")
@@ -75,25 +83,77 @@ def prepare(archive, build):
     print("Private 383-file compute profile verified; three original validator findings. No USB write.")
 
 
+def transition(folder, old, new, source, backup, guard, sync):
+    prior, after = fingerprint(old),fingerprint(new)
+    if ({prior,after}!={TREE,PHYSICAL_TREE} or old.keys()!=new.keys() or
+            {k for k in old if old[k]!=new[k]}!={KEY}):
+        raise ValueError("Only the reviewed qualification executable can change")
+    guard()
+    validate(folder,old,tree=prior)
+    if digest(source)!=new[KEY] or digest(backup)!=old[KEY]:
+        raise ValueError("Missing reviewed source or fallback")
+    try:
+        swap_executable(folder,source,old[KEY],new[KEY],guard,key=KEY)
+        sync()
+        guard()
+        validate(folder,new,tree=after)
+    except BaseException:
+        guard()
+        if digest(folder/KEY)==new[KEY]:
+            swap_executable(folder,backup,new[KEY],old[KEY],guard,key=KEY)
+            sync()
+            guard()
+            validate(folder,old,tree=prior)
+        raise
+
+
 def media(mode):
-    if mode not in ("publish","check"):
+    if mode not in ("check","upgrade","rollback"):
         raise ValueError("Unknown media operation")
-    files = inventory(COMPUTE.profile)
-    validate(COMPUTE.profile,files)
+    files = inventory(PHYSICAL)
+    validate(PHYSICAL,files)
     mounted = volumes()
     if not mounted:
         raise ValueError("Need distinct verified Kingston and installed recovery volumes")
+    stick, installed = mounted
+    device = disk(stick)
+    storage = (stick.stat().st_dev, installed.stat().st_dev)
     check_preview("check")  # Also verifies native, lab and the original recovery chain.
     if volumes()!=mounted:
         raise ValueError("Recovery media changed")
-    stick, installed = mounted
-    if mode=="publish":
-        add_profile(stick,installed,COMPUTE,files,validate)
     shortcut = stick/"compute.cfg"
-    if volumes()!=mounted or shortcut.is_symlink() or shortcut.read_bytes()!=COMPUTE.shortcut:
-        raise ValueError("Changed compute shortcut or media")
-    validate(stick/"SB2/compute",files)
-    print("Verified compute.cfg. No default, boot variable, hardware or internal EFI change.")
+    target = stick/"SB2/compute"
+    def guard():
+        if (volumes()!=mounted or (stick.stat().st_dev,installed.stat().st_dev)!=storage or
+                shortcut.is_symlink() or shortcut.read_bytes()!=COMPUTE.shortcut or
+                target.resolve(strict=True)!=target or target.stat().st_dev!=storage[0]):
+            raise ValueError("Changed compute shortcut or media")
+        check_mount(stick,device,False)
+        verify_kit(stick/"SB2")
+    guard()
+    previous = inventory(COMPUTE.profile)
+    validate(COMPUTE.profile,previous,tree=TREE)
+    if mode=="check":
+        original = digest(target/KEY)==previous[KEY]
+        validate(target,previous if original else files,tree=TREE if original else PHYSICAL_TREE)
+    else:
+        original = mode=="rollback"
+        old, new, origin, fallback = previous, files, PHYSICAL, COMPUTE.profile
+        if original:
+            old,new,origin,fallback = new,old,fallback,origin
+        with tempfile.TemporaryDirectory(dir=PHYSICAL.parent) as scratch:
+            copy = Path(scratch)/"original"
+            shutil.copytree(fallback,copy,symlinks=True,copy_function=shutil.copyfile)
+            transition(copy,old,new,origin/KEY,fallback/KEY,lambda: None,lambda: None)
+            transition(copy,new,old,fallback/KEY,origin/KEY,lambda: None,lambda: None)
+        if (not route_present() or b"AC Power" not in
+                subprocess.check_output(["/usr/bin/pmset","-g","ps"],timeout=5)):
+            raise ValueError("Independent network or AC unavailable")
+        transition(target,old,new,origin/KEY,fallback/KEY,guard,
+                   lambda: subprocess.run(["/bin/sync"],check=True,timeout=60))
+    guard()
+    print("Verified compute.cfg:", "old driver (do not activate)" if original else "physical-v2",
+          "No default, boot variable, hardware or internal EFI change.")
 
 
 def main():
@@ -102,7 +162,8 @@ def main():
     private = commands.add_parser("prepare")
     private.add_argument("archive",type=Path)
     private.add_argument("build",type=Path)
-    commands.add_parser("publish")
+    commands.add_parser("upgrade")
+    commands.add_parser("rollback")
     commands.add_parser("check")
     args = parser.parse_args()
     folder = COMPUTE.profile.parent

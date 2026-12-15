@@ -1209,6 +1209,20 @@ EFI; the new Linux command has not run against the real ESP. The original
 Ubuntu recovery path remains available. An OS update or different driver
 UUID requires fresh qualification before use.
 
+### AirDrop menu bar
+
+On 24G720, open System Settings > Control Center > AirDrop and choose
+Show in Menu Bar. On the 2026-12-15 compute boot this changed the
+visibility preference to true and added Apple's own
+`com.apple.menuextra.airdrop` status item. No discovery or contact
+setting changed. To undo, choose Don't Show in Menu Bar.
+
+The menu is independent of transport. This boot has no Marvell trial.
+The working native station also had no `awdl0` peer interface.
+Use `./orchard airdrop` on a radio boot; an offered Share action is not
+an endpoint or a transfer. Require a real transfer in each direction
+with an iPhone and test Universal Clipboard separately.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional
@@ -1274,7 +1288,7 @@ separately verified guarded camera executable. The existing
 `dart=0` and `DisableIoMapper` are preserved. Changing [OpenCore's mapper
 setting](https://github.com/acidanthera/OpenCorePkg/blob/1.0.6/Docs/Configuration.tex#L2498-L2510)
 could disrupt both Ethernet and Wi-Fi. The [GPU mapper test](NVIDIA-RESEARCH.md#two-step-gpu-qualification)
-is a separate offline review, not part of this combined boot.
+uses a separate USB profile, not this combined boot.
 
 On the original private tree with the verified binding-6 lab and
 guarded camera build, use the following separate operations. The current
