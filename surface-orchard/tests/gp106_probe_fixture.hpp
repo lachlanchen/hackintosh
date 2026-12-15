@@ -10,6 +10,8 @@
 using UInt8=uint8_t;
 using UInt16=uint16_t;
 using IOOptionBits=unsigned;
+using IOByteCount=uint64_t;
+constexpr unsigned kIOMemoryMapperNone=0x100000;
 enum { kIOPCIConfigVendorID=0, kIOPCIConfigCommand=4, kIOPCIConfigRevisionID=8,
        kIOPCIConfigBaseAddress0=16, kIOPCIConfigSubSystemVendorID=44,
        kIOPCIPowerManagementCapability=1, kernel_task=5, kIOReturnSuccess=0,
@@ -37,22 +39,32 @@ public:
 struct IOMemoryMap {
     alignas(4096) uint32_t words[1024]{};
     unsigned task=kernel_task,options=kIOMapReadOnly|kIOMapInhibitCache,physical=0;
+    uint64_t shift=0,extent=4096,bytes=4096;
     bool acquired=false,unmapped=false,released=false,fail=false;
     uintptr_t alias=0;
     unsigned getAddressTask() { return task; }
     unsigned getMapOptions() { return options; }
-    unsigned getLength() { return 4096; }
-    unsigned getPhysicalAddress() { return physical; }
+    uint64_t getLength() { return bytes; }
+    uint64_t getPhysicalSegment(uint64_t off,IOByteCount *length,unsigned opts) {
+        assert(acquired && !unmapped && !released && !off && length && opts==kIOMemoryMapperNone);
+        *length=extent;
+        return physical+shift;
+    }
     uintptr_t getVirtualAddress() { return alias ? alias : reinterpret_cast<uintptr_t>(words); }
     int unmap() { assert(acquired && !unmapped); unmapped=true; return fail; }
     void release() { assert(unmapped && !released); released=true; }
 };
 struct IODeviceMemory {
     unsigned base=0xe0000000,length=0x1000000,calls=0,fail=0;
+    uint64_t shift=0,extent=0x1000000;
     bool topology=false;
     IOMemoryMap pages[6];
     unsigned getLength() { return length; }
-    unsigned getPhysicalAddress() { return base; }
+    uint64_t getPhysicalSegment(uint64_t off,IOByteCount *size,unsigned opts) {
+        assert(!off && size && opts==kIOMemoryMapperNone);
+        *size=extent;
+        return base+shift;
+    }
     IOMemoryMap *createMappingInTask(unsigned task,unsigned addr,unsigned mode,unsigned off,unsigned bytes) {
         constexpr unsigned offsets[]={0,0x409000,0x502000,0x500000,0x50a000,0x508000};
         assert(task==kernel_task && !addr && bytes==4096);

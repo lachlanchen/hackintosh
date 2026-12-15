@@ -704,11 +704,19 @@ The `memory` build uses [simulated pages](../tests/gp106_probe.inc) for
 the FECS and queue tests. ASan and UBSan passed 65,536 PCI commands,
 162 mid-read state changes and 192 register changes. A [second test](../tests/gp106_probe.cpp)
 compiled the adapter against a substitute PCI provider with no write
-interface and rejected 33 cases, including failure of either unmap and
-loss of the mapper at each checkpoint. All 12 external OS references
-in the x86_64 object had definitions in the pinned 24G720 collection;
-this is not a kext link or load test. Neither a hardware size read nor
-GPU execution has occurred.
+interface and rejected 42 cases, including failure of either unmap and
+loss of the mapper at each checkpoint.
+
+On 2026-12-15 the adapter was updated to use the same physical address
+space as [the revised BAR0 test](#first-compute-boot). Use
+`getPhysicalSegment` with `kIOMemoryMapperNone` only for the CPU view
+of the descriptor and the individual register pages. Compare the entire
+64-bit address and require the segment to cover exactly the descriptor
+or page. Do not use this flag for DMA. The kernel object dropped both
+`getPhysicalAddress` imports without adding any imports. The simulated
+owner rejected short and long segments, high address bits and disagreement
+between a page and its reported length. No qualification binary was
+replaced. Neither a hardware size read nor GPU execution has occurred.
 
 ### Read-only processing cluster experiment
 
@@ -738,7 +746,7 @@ valid topology. This does not authorize framebuffer allocations.
 
 The [simulated owner](../tests/gp106_engine_fixture.hpp) exercises the
 same measurement code as the unlinked x86-64 object. The memory test
-rejected 108 changes of mapper or owner generation and 36 mapping or
+rejected 108 changes of mapper or owner generation and 66 mapping or
 cleanup faults, tested all 32 cluster counts, changed each of ten
 registers between observations and rejected overlapping masks. The
 output then fed the FECS, workspace, queue and USERD fixtures. The
@@ -746,7 +754,8 @@ clean memory build and pinned context comparison passed with eight
 context cases, 32 x 24 steps per queue path and 139 + 36 rejected faults.
 The separate distribution comparison also passed. The two local
 references resolved in the other objects and all 16 external OS symbols
-had definitions in the recorded 24G720 collection. No probe was loaded.
+of the earlier adapter had definitions in the recorded 24G720 collection.
+The revised adapter uses 14 of those symbols. No probe was loaded.
 The subsequent live read-only PCI audit still found the GTX at 8 GT/s
 x4 with a dart override, zero mapper services and no training mapping.
 No GR registers were read on the Surface and CUDA remains unverified.

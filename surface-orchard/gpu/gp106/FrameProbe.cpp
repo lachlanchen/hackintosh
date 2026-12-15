@@ -35,8 +35,12 @@ struct Source {
         auto c=pciState(&d.pci);
         if (!c.card || c.power || d.pci.configRead32(kIOPCIConfigBaseAddress0)!=base) return no;
         auto current=d.pci.getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);
-        if (!current || current->getLength()!=0x1000000 || current->getPhysicalAddress()!=base ||
-            (bar && bar!=current)) return no;
+        // The device mapper remains required for DMA. A BAR, however, must
+        // match the full CPU physical segment, not a translated device IOVA.
+        IOByteCount length=0;
+        if (!current || (bar && bar!=current) || current->getLength()!=0x1000000 ||
+            current->getPhysicalSegment(0,&length,kIOMemoryMapperNone)!=base ||
+            length!=0x1000000) return no;
         bar=current; // borrowed from the open provider
         return __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==generation ? c : no;
     }
@@ -57,8 +61,10 @@ private:
         m=bar->createMappingInTask(kernel_task,0,kIOMapAnywhere|kIOMapUnique|mode,offset,4096);
         if (!m || m->getAddressTask()!=kernel_task ||
             (m->getMapOptions()&(kIOMapReadOnly|kIOMapCacheMask))!=mode) return {};
-        return {reinterpret_cast<const volatile uint32_t *>(m->getVirtualAddress()),
-                m->getPhysicalAddress(),m->getLength()};
+        IOByteCount length=0;
+        const auto physical=m->getPhysicalSegment(0,&length,kIOMemoryMapperNone);
+        if (length!=4096 || m->getLength()!=length) return {};
+        return {reinterpret_cast<const volatile uint32_t *>(m->getVirtualAddress()),physical,length};
     }
     static bool drop(IOMemoryMap *&m) {
         if (!m) return true;

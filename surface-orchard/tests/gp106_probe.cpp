@@ -22,7 +22,7 @@ static void engine() {
         }
     }
     for (unsigned i=0;i<6;++i) {
-        for (unsigned j=0;j<6;++j) {
+        for (unsigned j=0;j<11;++j) {
             EngineFixture f;
             auto &bar=f.pci.bar;
             auto &page=bar.pages[i];
@@ -33,6 +33,11 @@ static void engine() {
             case 3: page.options^=kIOMapInhibitCache; break;
             case 4: page.fail=true; break;
             case 5: page.alias=i?bar.pages[i-1].getVirtualAddress():page.getVirtualAddress()+4; break;
+            case 6: --page.extent; break;
+            case 7: ++page.extent; break;
+            case 8: page.shift=4096; break;
+            case 9: page.shift=uint64_t(1)<<32; break;
+            case 10: --page.bytes; break;
             }
             f.check();
             assert(bar.calls==(j==4 ? 6 : i+1));
@@ -78,7 +83,7 @@ static void engine() {
     EngineFixture overlap;
     overlap.pci.bar.pages[3].words[0xc30/4]=7;
     overlap.check();
-    std::printf("GP106 topology: 6 read-only pages, %u state losses, 36 map faults, 32 cluster counts, no hardware.\n",3*n);
+    std::printf("GP106 topology: 6 read-only pages, %u state losses, 66 map faults, 32 cluster counts, no hardware.\n",3*n);
 }
 
 
@@ -86,7 +91,7 @@ int main() {
     IOMapper system;
     IOMapper::gSystem=&system;
     engine();
-    for (unsigned fault=0;fault<34;++fault) {
+    for (unsigned fault=0;fault<43;++fault) {
         IOPCIDevice pci;
         IOService owner;
         IOMapper mapper;
@@ -125,6 +130,15 @@ int main() {
         case 22: a.fail=true; break;
         case 23: b.fail=true; break;
         case 24: ++a.words[0]; break;
+        case 34: --bar.extent; break;
+        case 35: ++bar.extent; break;
+        case 36: bar.shift=uint64_t(1)<<32; break;
+        case 37: --a.extent; break;
+        case 38: ++b.extent; break;
+        case 39: a.shift=uint64_t(1)<<32; break;
+        case 40: b.shift=uint64_t(1)<<32; break;
+        case 41: ++a.bytes; break;
+        case 42: --b.bytes; break;
         default: pci.loseAt=fault-24;
         }
         const auto originalA=a.words[0],originalB=b.words[0xce0/4];
@@ -140,10 +154,11 @@ int main() {
         assert(originalA==a.words[0] && originalB==b.words[0xce0/4]);
         if (fault) assert(!r.first.generation && !r.second.generation);
         else assert(r.first.ordinal==54 && r.second.ordinal==55 && pci.checks==9);
-        if (fault>=25) assert(pci.checks==pci.loseAt);
-        if (fault && fault<=15) assert(!bar.calls);
+        if (fault>=25 && fault<34) assert(pci.checks==pci.loseAt);
+        if ((fault && fault<=15) || (fault>=34 && fault<=36)) assert(!bar.calls);
+        if (fault>=37) assert(bar.calls==(fault%2 ? 1u : 2u));
         if (fault==24) assert(bar.calls==1 && a.released);
     }
     IOMapper::gSystem=nullptr;
-    std::puts("GP106 adapter: simulated PCI owner, page teardown, 33 rejected cases; no IOKit.");
+    std::puts("GP106 adapter: simulated PCI owner, page teardown, 42 rejected cases; no IOKit.");
 }
