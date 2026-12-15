@@ -1,0 +1,459 @@
+--- a/Contents/MacOS/MarvellW8897Controller.hpp
++++ b/Contents/MacOS/MarvellW8897Controller.hpp
+@@ -20,2 +20,3 @@
+ #include "MarvellW8897Transport.hpp"
++#include "StationDomain.hpp"
+ 
+@@ -53,2 +54,5 @@
+     uint32_t                   fRxInFlight { 0 };
++    orchard::radio::StationDomain fDomain;
++    bool fWatching {false};
++    void releaseDomain();
+ 
+@@ -61,2 +65,6 @@
+     void stop(IOService* provider) APPLE_KEXT_OVERRIDE;
++    orchard::radio::StationDomain& stationDomain() { return fDomain; }
++    IOReturn powerStateWillChangeTo(IOPMPowerFlags, unsigned long, IOService*) override;
++    IOReturn powerStateDidChangeTo(IOPMPowerFlags, unsigned long, IOService*) override;
++    bool willTerminate(IOService*, IOOptionBits) override;
+ 
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -12,2 +12,3 @@
+ #include "StationSpan.hpp"
++#include "RadioMapper.inc"
+ #include <IOKit/IODMACommand.h>
+@@ -50,17 +51,11 @@
+ public:
+-    PcieFirmwareDevice(IOPCIDevice* pciDevice, const MarvellW8897PciBarState& bars)
+-        : pciDevice_(pciDevice), bars_(bars)
+-    {
+-        buffer_ = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+-            kernel_task, kIODirectionOut | kIOMemoryPhysicallyContiguous,
+-            MarvellW8897FirmwareProtocol::kDmaBufferSize, 0xffffffffULL);
+-        if (!buffer_) return;
+-
+-        dma_ = IODMACommand::withSpecification(
+-            kIODMACommandOutputHost64,
+-            32, // Linux mwifiex_pcie uses DMA_BIT_MASK(32) for 8897.
+-            MarvellW8897FirmwareProtocol::kDmaBufferSize,
+-            IODMACommand::kMapped,
+-            4096,
+-            MarvellW8897FirmwareProtocol::kDownloadBlockSize);
++    PcieFirmwareDevice(IOPCIDevice* pciDevice, const MarvellW8897PciBarState& bars,
++                       orchard::radio::StationDomain& domain)
++        : pciDevice_(pciDevice), bars_(bars), domain_(domain)
++    {
++        if (!domain_.current()) return;
++        constexpr auto length = MarvellW8897FirmwareProtocol::kDmaBufferSize;
++        buffer_ = IOBufferMemoryDescriptor::inTaskWithOptions(
++            kernel_task, kIODirectionOut, length, orchard::radio::pageBytes);
++        if (buffer_) dma_ = domain_.command(length);
+     }
+@@ -70,3 +65,6 @@
+         if (prepared_) finish(false);
+-        if (dma_) dma_->release();
++        if (domain_.quarantined()) return;
++        if (dma_ && dma_->getMemoryDescriptor() && dma_->clearMemoryDescriptor(false) != kIOReturnSuccess)
++            domain_.invalidate();
++        if (dma_) dma_->release();
+         if (buffer_) buffer_->release();
+@@ -74,3 +72,3 @@
+ 
+-    bool valid() const { return buffer_ && dma_ && pciDevice_; }
++    bool valid() const { return buffer_ && dma_ && pciDevice_ && domain_.current(); }
+ 
+@@ -78,2 +76,3 @@
+     {
++        if (!domain_.live()) return false;
+         return MarvellW8897Transport::readReg32FromBar(bars_, kRegisterBar, offset, value);
+@@ -83,2 +82,3 @@
+     {
++        if (!domain_.live()) return false;
+         return MarvellW8897Transport::writeReg32ToBar(bars_, kRegisterBar, offset, value);
+@@ -98,3 +98,4 @@
+ 
+-        if (dma_->setMemoryDescriptor(buffer_, true) != kIOReturnSuccess) return false;
++        if (!domain_.current() || dma_->setMemoryDescriptor(buffer_, true) != kIOReturnSuccess)
++            return false;
+         prepared_ = true;
+@@ -102,4 +103,4 @@
+         const UInt64 address = orchard::radio::stationSpan(dma_, dmaLength);
+-        if (!address || dma_->synchronize(kIODirectionOut) != kIOReturnSuccess ||
+-            orchard::radio::stationSpan(dma_, dmaLength) != address) {
++        if (!address || !domain_.current() || dma_->synchronize(kIODirectionOut) != kIOReturnSuccess ||
++            orchard::radio::stationSpan(dma_, dmaLength) != address || !domain_.current()) {
+             finish(false);
+@@ -120,7 +121,7 @@
+         if (!prepared_) return;
+-        if (!acknowledged && pciDevice_) {
+-            pciDevice_->setBusMasterEnable(false);
+-        }
+-        dma_->clearMemoryDescriptor(true);
+-        prepared_ = false;
++        prepared_ = false;
++        if (!acknowledged && !domain_.quiesce()) return;
++        const bool completed = dma_->complete() == kIOReturnSuccess;
++        const bool cleared = dma_->clearMemoryDescriptor(false) == kIOReturnSuccess;
++        if (!completed || !cleared || !acknowledged) domain_.invalidate();
+     }
+@@ -136,2 +137,3 @@
+     const MarvellW8897PciBarState& bars_;
++    orchard::radio::StationDomain& domain_;
+     IOBufferMemoryDescriptor* buffer_ { nullptr };
+@@ -172,2 +174,35 @@
+ 
++IOReturn MarvellW8897Controller::powerStateWillChangeTo(
++    IOPMPowerFlags flags, unsigned long state, IOService* service)
++{
++    if (service == getProvider()) fDomain.invalidate();
++    return super::powerStateWillChangeTo(flags, state, service);
++}
++
++IOReturn MarvellW8897Controller::powerStateDidChangeTo(
++    IOPMPowerFlags flags, unsigned long state, IOService* service)
++{
++    if (service == getProvider()) fDomain.invalidate();
++    return super::powerStateDidChangeTo(flags, state, service);
++}
++
++bool MarvellW8897Controller::willTerminate(IOService* provider, IOOptionBits options)
++{
++    fDomain.invalidate();
++    return super::willTerminate(provider, options);
++}
++
++void MarvellW8897Controller::releaseDomain()
++{
++    fDomain.invalidate();
++    if (fWatching) {
++        fPCIDevice->deRegisterInterestedDriver(this);
++        fWatching = false;
++    }
++    fDomain.detach();
++    if (fDeviceOpen && fPCIDevice->isOpen(this)) fPCIDevice->close(this);
++    fDeviceOpen = false;
++    OSSafeReleaseNULL(fPCIDevice);
++}
++
+ bool MarvellW8897Controller::start(IOService* provider)
+@@ -189,3 +224,4 @@
+ 
+-    if (!fPCIDevice->open(this)) {
++    if (!surfaceRadio(fPCIDevice) || fPCIDevice->isOpen() ||
++        getProperty("IOPCIUseDeviceMapper") != kOSBooleanTrue || !fPCIDevice->open(this)) {
+         IOLog("MarvellW8897: failed to open provider\n");
+@@ -196,2 +232,8 @@
+     fDeviceOpen = true;
++    fWatching = true;
++    if (!fPCIDevice->registerInterestedDriver(this) || !fDomain.bind(*fPCIDevice, *this) ||
++        !setProperty("OrchardStationMapper", "device-v1")) {
++        releaseDomain();
++        return false;
++    }
+ 
+@@ -224,4 +266,6 @@
+ 
+-    fPCIDevice->setMemoryEnable(true);
+-    fPCIDevice->setBusMasterEnable(false);
++    if (!fDomain.decode()) {
++        releaseDomain();
++        return false;
++    }
+     fCommand = fPCIDevice->configRead16(kIOPCIConfigCommand);
+@@ -267,3 +311,3 @@
+ 
+-    if (!MarvellW8897Bringup::run(fPciBarState, fTransportState, fBringupResult)) {
++    if (!fDomain.current() || !MarvellW8897Bringup::run(fPciBarState, fTransportState, fBringupResult)) {
+         IOLog("MarvellW8897: bring-up failed stage=%s reason=%s bar=%u offset=0x%x reads=0x%08x writes=0x%08x polls=%u\n",
+@@ -303,8 +347,4 @@
+         if (fFirmwareLock) { IOLockFree(fFirmwareLock); fFirmwareLock = nullptr; }
+-        fPCIDevice->setBusMasterEnable(false);
+-        releaseMappedBars();
+-        fPCIDevice->close(this);
+-        fDeviceOpen = false;
+-        fPCIDevice->release();
+-        fPCIDevice = nullptr;
++        releaseMappedBars();
++        releaseDomain();
+         return false;
+@@ -320,2 +360,3 @@
+ {
++    fDomain.invalidate();
+     IOLog("MarvellW8897: stop() called\n");
+@@ -362,3 +403,3 @@
+ 
+-    if (fPCIDevice) fPCIDevice->setBusMasterEnable(false);
++    if (fPCIDevice) fDomain.quiesce();
+ 
+@@ -372,12 +413,3 @@
+     if (fPCIDevice) {
+-        fPCIDevice->setBusMasterEnable(false);
+-        fPCIDevice->setMemoryEnable(false);
+-
+-        if (fDeviceOpen) {
+-            fPCIDevice->close(this);
+-            fDeviceOpen = false;
+-        }
+-
+-        fPCIDevice->release();
+-        fPCIDevice = nullptr;
++        releaseDomain();
+     }
+@@ -403,2 +435,3 @@
+ {
++    if (!fDomain.live()) return false;
+     return MarvellW8897Transport::readReg32FromBar(fPciBarState, barIndex, offset, valueOut);
+@@ -408,2 +441,3 @@
+ {
++    if (!fDomain.live()) return false;
+     return MarvellW8897Transport::writeReg32ToBar(fPciBarState, barIndex, offset, value);
+@@ -460,2 +494,3 @@
+ {
++    if (!fDomain.live()) return false;
+     return MarvellW8897Transport::writeReg32ToBarWithFlush(
+@@ -524,29 +559,26 @@
+     if (!fFirmwareLock) return kIOReturnNotReady;
+-    IOLockLock(fFirmwareLock);
+-    if (!fPCIDevice || fFirmwareTransferFailed || fMlanInitStarted) {
+-        IOLockUnlock(fFirmwareLock);
+-        return kIOReturnNotReady;
+-    }
+-
+-    PcieFirmwareDevice device(fPCIDevice, fPciBarState);
+-    if (!device.valid()) {
+-        IOLockUnlock(fFirmwareLock);
+-        return kIOReturnNoMemory;
+-    }
+-
+-    fPCIDevice->setBusMasterEnable(true);
+-    result = MarvellW8897FirmwareProtocol::upload(
+-        device, static_cast<const uint8_t*>(image), imageSize);
+-    const bool ready = result.status == MarvellW8897FirmwareProtocol::Status::Complete ||
+-                       result.status == MarvellW8897FirmwareProtocol::Status::AlreadyReady;
+-    if (!ready) {
+-        fPCIDevice->setBusMasterEnable(false);
+-        // Both paths below fail before the first firmware DMA submission.
+-        // They may reflect a device that wakes after the initial boot probe.
+-        const bool retryableNoTransfer = result.blockCount == 0 &&
+-            (result.status == MarvellW8897FirmwareProtocol::Status::NotDownloadOwner ||
+-             result.status == MarvellW8897FirmwareProtocol::Status::HelperTimeout);
+-        if (!retryableNoTransfer)
+-            fFirmwareTransferFailed = true;
+-    } else {
++    IOLockLock(fFirmwareLock);
++    struct Guard {
++        IOLock* lock;
++        ~Guard() { IOLockUnlock(lock); }
++    } guard{fFirmwareLock};
++    if (!fPCIDevice || fFirmwareTransferFailed || fMlanInitStarted ||
++        fTransportState.firmwareReady || !fDomain.decoded(false))
++        return kIOReturnNotReady;
++
++    // Never unlock before the transfer object's final unmap. The first
++    // attempt consumes this attachment even on a pre-transfer failure.
++    fFirmwareTransferFailed = true;
++    PcieFirmwareDevice device(fPCIDevice, fPciBarState, fDomain);
++    if (!device.valid()) return kIOReturnNoMemory;
++    if (!fDomain.arm()) return kIOReturnNotReady;
++    result = MarvellW8897FirmwareProtocol::upload(
++        device, static_cast<const uint8_t*>(image), imageSize);
++    const bool ready = result.status == MarvellW8897FirmwareProtocol::Status::Complete &&
++                       result.blockCount && device.valid() && fDomain.decoded(true);
++    if (!ready) {
++        fDomain.invalidate();
++        fDomain.quiesce();
++    } else {
++        fFirmwareTransferFailed = false;
+         fTransportState.firmwareReady = 1;
+@@ -563,4 +595,3 @@
+           result.lastFirmwareStatus);
+-    IOLockUnlock(fFirmwareLock);
+-    return kIOReturnSuccess;
++    return ready ? kIOReturnSuccess : kIOReturnError;
+ }
+@@ -571,3 +602,3 @@
+     IOLockLock(fFirmwareLock);
+-    if (!fPCIDevice || fFirmwareTransferFailed || !fTransportState.firmwareReady) {
++    if (!fPCIDevice || fFirmwareTransferFailed || !fTransportState.firmwareReady || !fDomain.decoded(true)) {
+         IOLockUnlock(fFirmwareLock);
+@@ -629,3 +660,3 @@
+     auto* controller = OSDynamicCast(MarvellW8897Controller, owner);
+-    if (controller && controller->fMlanContext)
++    if (controller && controller->fDomain.live() && controller->fMlanContext)
+         MarvellW8897MlanHost::processInterrupt(controller->fMlanContext);
+@@ -638,3 +669,3 @@
+     if (!fPCIDevice || !fMlanContext || fFirmwareTransferFailed ||
+-        !fTransportState.firmwareReady) {
++        !fTransportState.firmwareReady || !fDomain.decoded(true)) {
+         IOLockUnlock(fFirmwareLock);
+@@ -674,5 +705,7 @@
+     const bool msi = (interruptType & kIOInterruptTypePCIMessaged) != 0;
+-    const unsigned status = MarvellW8897MlanHost::startFirmware(fMlanContext, msi);
+-    if (status != 0U && status != 1U) {
+-        fPCIDevice->setBusMasterEnable(false);
++    const unsigned status = fDomain.decoded(true)
++        ? MarvellW8897MlanHost::startFirmware(fMlanContext, msi) : 2U;
++    if ((status != 0U && status != 1U) || !fDomain.decoded(true)) {
++        fDomain.invalidate();
++        fDomain.quiesce();
+         fFirmwareTransferFailed = true;
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -122,2 +122,3 @@
+     DmaMapping* next;
++    orchard::radio::StationDomain* domain;
+     IOBufferMemoryDescriptor* buffer;
+@@ -136,3 +137,6 @@
+ bool isShuttingDown(const Context* host)
+-{ return __atomic_load_n(&host->shuttingDown, __ATOMIC_ACQUIRE) != 0; }
++{
++    return __atomic_load_n(&host->shuttingDown, __ATOMIC_ACQUIRE) != 0 ||
++           (host->controller && !host->controller->stationDomain().live());
++}
+ 
+@@ -505,5 +509,12 @@
+     if (!mapping) return;
+-    if (mapping->command) {
+-        if (mapping->descriptorSet)
+-            mapping->command->clearMemoryDescriptor(true);
++    if (mapping->domain->quarantined()) {
++        deallocate(mapping);
++        return;
++    }
++    if (mapping->command) {
++        if (mapping->descriptorSet && mapping->command->complete() != kIOReturnSuccess)
++            mapping->domain->invalidate();
++        if (mapping->command->getMemoryDescriptor() &&
++            mapping->command->clearMemoryDescriptor(false) != kIOReturnSuccess)
++            mapping->domain->invalidate();
+         mapping->command->release();
+@@ -514,11 +525,13 @@
+ 
+-DmaMapping* createMapping(t_u32 size)
+-{
+-    if (size == 0) return nullptr;
+-    auto* mapping = static_cast<DmaMapping*>(allocate(sizeof(DmaMapping)));
+-    if (!mapping) return nullptr;
+-    mapping->size = size;
+-    mapping->buffer = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+-        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
+-        size, 0xffffffffULL);
++DmaMapping* createMapping(Context* host, t_u32 size)
++{
++    if (!host->controller || !size || size > 32768 || isShuttingDown(host)) return nullptr;
++    auto* domain = &host->controller->stationDomain();
++    if (!domain->current()) return nullptr;
++    auto* mapping = static_cast<DmaMapping*>(allocate(sizeof(DmaMapping)));
++    if (!mapping) return nullptr;
++    mapping->domain = domain;
++    mapping->size = size;
++    mapping->buffer = IOBufferMemoryDescriptor::inTaskWithOptions(
++        kernel_task, kIODirectionInOut, size, orchard::radio::pageBytes);
+     if (!mapping->buffer) {
+@@ -533,6 +546,4 @@
+     mapping->buffer->setLength(size);
+-    mapping->command = IODMACommand::withSpecification(
+-        kIODMACommandOutputHost64, 32, size,
+-        IODMACommand::kMapped, size, 256);
+-    if (!mapping->command ||
++    mapping->command = domain->command(size);
++    if (!mapping->command || !domain->current() ||
+         mapping->command->setMemoryDescriptor(mapping->buffer, true) != kIOReturnSuccess) {
+@@ -543,3 +554,3 @@
+     mapping->address = orchard::radio::stationSpan(mapping->command, size);
+-    if (!mapping->address) {
++    if (!mapping->address || !domain->current()) {
+         releaseMapping(mapping);
+@@ -623,5 +634,5 @@
+     if (address) *address = 0;
+-    if (!host || !host->mappingLock || !out || !address || isShuttingDown(host))
+-        return MLAN_STATUS_FAILURE;
+-    DmaMapping* mapping = createMapping(size);
++    if (!host || !host->controller || !host->mappingLock || !out || !address || isShuttingDown(host))
++        return MLAN_STATUS_FAILURE;
++    DmaMapping* mapping = createMapping(host, size);
+     if (!mapping) return MLAN_STATUS_FAILURE;
+@@ -629,2 +640,6 @@
+     mapping->caller = mapping->bytes;
++    if (!mapping->domain->current() || isShuttingDown(host)) {
++        releaseMapping(mapping);
++        return MLAN_STATUS_FAILURE;
++    }
+     addMapping(host, mapping);
+@@ -648,3 +663,3 @@
+     if (address) *address = 0;
+-    if (!host || !host->mappingLock || !bytes || !address || !size || direction > 2 ||
++    if (!host || !host->controller || !host->mappingLock || !bytes || !address || !size || direction > 2 ||
+         isShuttingDown(host)) return MLAN_STATUS_FAILURE;
+@@ -652,3 +667,4 @@
+         ? takeReusableRxMapping(host, size) : nullptr;
+-    if (mapping && orchard::radio::stationSpan(mapping->command, size) != mapping->address) {
++    if (mapping && (!mapping->domain->current() ||
++                    orchard::radio::stationSpan(mapping->command, size) != mapping->address)) {
+         releaseMapping(mapping);
+@@ -657,3 +673,3 @@
+     if (!mapping) {
+-        mapping = createMapping(size);
++        mapping = createMapping(host, size);
+         if (mapping && direction == kDmaFromDevice)
+@@ -667,3 +683,3 @@
+         bcopy(bytes, mapping->bytes, size);
+-        if (mapping->command->synchronize(kIODirectionOut) != kIOReturnSuccess ||
++        if (!mapping->domain->current() || mapping->command->synchronize(kIODirectionOut) != kIOReturnSuccess ||
+             orchard::radio::stationSpan(mapping->command, size) != mapping->address) {
+@@ -673,2 +689,6 @@
+     }
++    if (!mapping->domain->current() || isShuttingDown(host)) {
++        releaseMapping(mapping);
++        return MLAN_STATUS_FAILURE;
++    }
+     addMapping(host, mapping);
+@@ -680,5 +700,7 @@
+ {
+-    return orchard::radio::stationSpan(mapping->command, mapping->size) == mapping->address &&
+-           mapping->command->synchronize(kIODirectionIn) == kIOReturnSuccess &&
+-           orchard::radio::stationSpan(mapping->command, mapping->size) == mapping->address;
++    return mapping->domain->current() &&
++           orchard::radio::stationSpan(mapping->command, mapping->size) == mapping->address &&
++           mapping->command->synchronize(kIODirectionIn) == kIOReturnSuccess &&
++           orchard::radio::stationSpan(mapping->command, mapping->size) == mapping->address &&
++           mapping->domain->current();
+ }
+@@ -724,3 +746,4 @@
+     auto* host = static_cast<Context*>(value);
+-    if (!host || !host->mappingLock || direction > MOAL_DMA_SYNC_FROM_DEVICE)
++    if (!host || !host->mappingLock || !host->controller || direction > MOAL_DMA_SYNC_FROM_DEVICE ||
++        !host->controller->stationDomain().current())
+         return MLAN_STATUS_FAILURE;
+@@ -731,2 +754,3 @@
+     if (!mapping || !size ||
++        !mapping->domain->live() ||
+         !orchard::radio::stationDirection(mapping->owned ? 0 : mapping->direction, direction, toDevice) ||
+@@ -739,3 +763,3 @@
+         toDevice ? kIODirectionOut : kIODirectionIn) == kIOReturnSuccess &&
+-        orchard::radio::stationSpan(mapping->command, mapping->size) == address;
++        orchard::radio::stationSpan(mapping->command, mapping->size) == address && mapping->domain->current();
+     if (synced && !toDevice && !mapping->owned)
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -16,2 +16,5 @@
+     if (!device || device->isInactive() || !marked(device,"orchard,native-wifi-trial") ||
++        !marked(device,"orchard,station-mapped") || device->getProperty("orchard,normal-station") ||
++        device->getProperty("orchard,station-start") || device->getProperty("orchard,8897-map-trial") ||
++        device->getProperty("IOPCIUseDeviceMapper") || device->getProperty("iommu-parent") ||
+         version_major!=24 || version_minor!=6 || version_revision!=0) return false;
+@@ -29,2 +32,3 @@
+     return path && path->isEqualTo("IOACPIPlane:/_SB/PCI0@0/RP01@1c0000/PXSX@0") &&
++        value("iommu-selection",0) && value("class-code",0x020000) && value("revision-id",0) &&
+         value("vendor-id",0x11ab) && value("device-id",0x2b38) &&
+@@ -69,3 +73,3 @@
+ #else
+-        if (!setProperty("OrchardNativeRevision","binding-15")) return false;
++        if (!setProperty("OrchardNativeRevision","binding-16")) return false;
+ #endif
+@@ -85,3 +89,3 @@
+         auto d=OSDynamicCast(OSDictionary,value);
+-        if (!d || d->getCount()!=1 || d->getObject("AttachStationV15")!=kOSBooleanTrue)
++        if (!d || d->getCount()!=1 || d->getObject("AttachStationV16")!=kOSBooleanTrue)
+             return kIOReturnBadArgument;

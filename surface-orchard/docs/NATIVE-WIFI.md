@@ -1356,6 +1356,48 @@ interrupt or AirDrop transfer is involved. A later hardware interrupt
 after failure is **not** guaranteed. The test drives retries explicitly
 and does not establish the cause of any observed system stall.
 
+### Device-mapped station candidate
+
+**Binding-16, build only.** Not the internal driver and not on
+`pair.cfg`. Before considering any station test under VT-d, the
+[paired marker check](#paired-kingston-trial) must pass on hardware.
+Do not install this on top of the inventory client. The two clients
+would compete for the same controller.
+
+```sh
+bash scripts/check_radio_mapper.sh
+bash scripts/build_marvell.sh native-mapped
+./orchard verify-station --mapped "$BUILD/build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
+```
+
+Use the build directory printed by the script. There is no automatic
+attach operation. The candidate requires `orchard,station-mapped` as
+well as the existing native marker. Only the controller requests a
+device mapper. [IOPCIFamily's open path](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1990-L2005)
+observes the client property before assigning resources. Merely changing
+the boot arguments is insufficient: [XNU can choose the system mapper](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/iokit/Kernel/IODMACommand.cpp#L272-L275)
+when no explicit mapper is supplied.
+
+The [domain owner](../radio/mapper/StationDomain.hpp) holds the PCI
+endpoint's own mapper through firmware and packet teardown. The
+[station patch](../trials/native-mapped.patch) keeps page-aligned
+buffers and requires a single checked 32-bit device range. It refuses
+an inherited open, changed owner or already-running firmware session.
+Power notifications invalidate the attachment; there is no automatic
+resume. An unconfirmed bus-master stop quarantines outstanding buffers
+instead of returning them to the allocator. That deliberate retention
+is a failed test, not successful cleanup.
+
+Two fresh builds matched UUID `35581FE5-1CDA-3691-A980-78CC9D08FEB6`,
+936 imports, 234 local and 1,224 inherited method slots. The 554 C++
+and 859 MLAN stack records peaked at 1,800 and 904 bytes respectively.
+Offline tests exercised changes during allocation and synchronization,
+completion failures, all four permitted initial PCI command words,
+4,096 concurrent receive-buffer reuses and the binding-15 queue tests.
+The recorded 12, 15 and 16 builds passed their own binary checks and
+each refused both other revisions. No on-card DMA, association, wake,
+Bluetooth or peer transfer is claimed for binding-16.
+
 ### Isolated radio mapper bundle
 
 **Private build only.** This experiment checks whether the PCI framework

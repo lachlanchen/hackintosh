@@ -25,12 +25,14 @@ def station_callbacks(work, output):
         out.write(source+"\n")
 
 
-def check(source):
+def check(source, *, mapped=False):
     # Do not put test includes or stand-in objects in the driver's source
     # tree. A native station must never contain the separate peer build.
     mlan = source/"nxp-mwifiex/mlan"
     gate = (source/"orchard/NativeGate.inc").read_text()
-    require('"binding-15"' in gate and '"AttachStationV15"' in gate, "Missing manual gate")
+    revision = 16 if mapped else 15
+    require(f'"binding-{revision}"' in gate and f'"AttachStationV{revision}"' in gate and
+            ('"orchard,station-mapped"' in gate) == mapped, "Missing manual gate")
     require((mlan/"mlan_decl.h").read_text().count("(*orchard_receive)") == 1,
             "Expected one MLAN receipt callback")
     pci = (mlan/"mlan_pcie.c").read_text()
@@ -43,6 +45,8 @@ def check(source):
         station_callbacks(source, tmp)
         flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
                  "-fno-omit-frame-pointer", "-fno-sanitize-recover=all"]
+        if mapped:
+            flags.append("-DORCHARD_MAPPED")
         subprocess.run(["xcrun", "clang++", "-std=c++17", *flags, "-I", tmp, "-I", source/CONTENTS,
                         ROOT/"tests/station_span.cpp", "-o", test], check=True, timeout=300)
         subprocess.run([test], check=True, timeout=120)
@@ -64,4 +68,6 @@ def check(source):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
-    check(parser.parse_args().source.resolve(strict=True))
+    parser.add_argument("--mapped", action="store_true")
+    args = parser.parse_args()
+    check(args.source.resolve(strict=True), mapped=args.mapped)

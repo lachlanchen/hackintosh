@@ -98,6 +98,17 @@ class LayoutTests(unittest.TestCase):
         self.assertFalse(layout.match_slot(pure, set(), {ours}, None))
         self.assertFalse(layout.match_slot(pure, real, set(), "___cxa_pure_virtual"))
 
+    def test_power_and_termination_service_argument_is_not_the_subclass(self):
+        for suffix in ("13willTerminateEPS_j", "22powerStateWillChangeToEmmPS_",
+                       "21powerStateDidChangeToEmmPS_"):
+            base = {"__ZN9IOService" + suffix}
+            override = "__ZN22MarvellW8897Controller" + suffix.replace("PS_", "P9IOService")
+            self.assertTrue(layout.match_slot(base, set(), {override}, None))
+            for wrong in (override + "j", override.replace("9IOService", "S_"),
+                          override.replace("9IOService", "11IOPCIDevice"),
+                          override.replace("EP", "EmP").replace("EmmP", "EmP")):
+                self.assertFalse(layout.match_slot(base, set(), {wrong}, None))
+
     def test_inherited_slots_require_exact_links(self):
         method = "__ZN9IOService5probeEPS_Pi"
         override = "__ZN22MarvellW8897Controller5probeEP9IOServicePi"

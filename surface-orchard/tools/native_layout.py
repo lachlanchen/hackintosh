@@ -144,11 +144,21 @@ def check_sizes(kernel, driver):
         check_class_size(kernel, name, expected)
 
 
+# The base spells IOService* using the C++ substitution for its own
+# declaring class. Do not apply that substitution to a subclass's S_.
+SERVICE_SIGNATURES = {
+    "__ZN9IOService5probeEPS_Pi": "5probeEP9IOServicePi",
+    "__ZN9IOService13willTerminateEPS_j": "13willTerminateEP9IOServicej",
+    "__ZN9IOService22powerStateWillChangeToEmmPS_": "22powerStateWillChangeToEmmP9IOService",
+    "__ZN9IOService21powerStateDidChangeToEmmPS_": "21powerStateDidChangeToEmmP9IOService",
+}
+
+
 def signature(symbol):
     # Compare the encoded method, qualifiers and argument types, ignoring
-    # only the declaring class. IOService::probe uses its own type as S_.
-    if symbol == "__ZN9IOService5probeEPS_Pi":
-        return "5probeEP9IOServicePi"
+    # only the declaring class.
+    if symbol in SERVICE_SIGNATURES:
+        return SERVICE_SIGNATURES[symbol]
     match = re.match(r"__ZN(K?)([0-9]+)", symbol)
     if not match:
         return None

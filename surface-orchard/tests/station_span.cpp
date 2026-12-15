@@ -27,17 +27,43 @@ enum moal_dma_sync_direction_t {
 };
 constexpr t_u32 kDmaFromDevice = 2;
 constexpr unsigned kernel_task = 1, kIODirectionOut = 2, kIODirectionIn = 1,
-    kIODirectionInOut = 3, kIOMemoryPhysicallyContiguous = 8, kIODMACommandOutputHost64 = 9,
-    kRegisterBar = 2;
+    kIODirectionInOut = 3, kRegisterBar = 2;
+#ifndef ORCHARD_MAPPED
+constexpr unsigned kIOMemoryPhysicallyContiguous = 8, kIODMACommandOutputHost64 = 9;
+#endif
 constexpr IOReturn kIOReturnSuccess = 0;
 
 struct DmaMapping;
+#ifdef ORCHARD_MAPPED
+struct IODMACommand;
+namespace orchard::radio {
+// The real mapper/PCI implementation is exercised by radio_mapper_adapter.
+// Here inject invalidations at the station's own synchronization boundaries.
+struct StationDomain {
+    bool usable = true;
+    void invalidate() { usable = false; }
+    bool live() const { return usable; }
+    bool current() const { return usable; }
+    bool quarantined() const { return false; }
+    bool quiesce();
+    IODMACommand *command(unsigned size);
+};
+}
+struct TestController {
+    orchard::radio::StationDomain domain;
+    orchard::radio::StationDomain &stationDomain() { return domain; }
+};
+#endif
 struct Context {
     std::mutex *mappingLock;
     DmaMapping *mappings, *reusableRxMappings;
     t_u32 reusableRxCount;
     t_u64 reusableRxHits, rxMappingsCreated;
     bool shuttingDown;
+#ifdef ORCHARD_MAPPED
+    TestController owner;
+    TestController *controller = &owner;
+#endif
 };
 bool isShuttingDown(Context *h) { return h->shuttingDown; }
 void IOLockLock(std::mutex *lock) { lock->lock(); }
@@ -48,7 +74,8 @@ void IODelay(unsigned) { assert(false); }
 namespace {
 enum Fault {
     None, Alloc, Buffer, NoBytes, NoCommand, Prepare, Query, Split,
-    Shift, Short, Long, Offset, Zero, Misaligned, Overflow, Upper, Sync
+    Shift, Short, Long, Offset, Zero, Misaligned, Overflow, Upper, Sync,
+    LossOnSync, LossOnMap, CompletionError, ClearError
 };
 struct State {
     Fault fault = None;
@@ -68,10 +95,17 @@ struct IOBufferMemoryDescriptor {
     std::vector<t_u8> bytes;
     unsigned length;
     bool attached;
+#ifdef ORCHARD_MAPPED
+    static IOBufferMemoryDescriptor *inTaskWithOptions(unsigned task, unsigned flags,
+                                                       unsigned size, unsigned alignment) {
+        assert(task == kernel_task && (flags == kIODirectionInOut || flags == kIODirectionOut) &&
+               size && size <= 32768 && alignment == 4096);
+#else
     static IOBufferMemoryDescriptor *inTaskWithPhysicalMask(unsigned task, unsigned flags,
                                                             unsigned size, t_u64 mask) {
         assert(task == kernel_task && (flags & kIOMemoryPhysicallyContiguous) &&
                size && size <= 32768 && mask == UINT32_MAX);
+#endif
         if (state.fault == Buffer) return nullptr;
         ++active;
         return new IOBufferMemoryDescriptor{std::vector<t_u8>(size), size, false};
@@ -87,6 +121,18 @@ struct IODMACommand {
     IOBufferMemoryDescriptor *descriptor{};
     const UInt64 address = 0x10000000ULL + (++serial * 0x8000ULL);
 
+#ifdef ORCHARD_MAPPED
+    orchard::radio::StationDomain *owner = nullptr;
+    bool completed = false;
+    static IODMACommand *forOwner(orchard::radio::StationDomain *domain, unsigned size) {
+        assert(domain && domain->current() && size && size <= 32768);
+        if (state.fault == NoCommand) return nullptr;
+        ++active;
+        auto *cmd = new IODMACommand;
+        cmd->owner = domain;
+        return cmd;
+    }
+#else
     static IODMACommand *withSpecification(unsigned host, unsigned bits, unsigned segment,
                                            unsigned mode, unsigned size, unsigned alignment) {
         assert(host == kIODMACommandOutputHost64 && bits == 32 && segment && mode == kMapped &&
@@ -95,11 +141,15 @@ struct IODMACommand {
         ++active;
         return new IODMACommand;
     }
+#endif
     int setMemoryDescriptor(IOBufferMemoryDescriptor *d, bool prepare) {
         assert(!descriptor && d && prepare && !d->attached);
         if (state.fault == Prepare) return -1;
         descriptor = d;
         d->attached = true;
+#ifdef ORCHARD_MAPPED
+        if (state.fault == LossOnMap) owner->invalidate();
+#endif
         return 0;
     }
     int gen64IOVMSegments(UInt64 *pos, Segment64 *out, UInt32 *count) {
@@ -124,18 +174,43 @@ struct IODMACommand {
     }
     int synchronize(unsigned direction) {
         assert(descriptor && descriptor->attached);
+#ifdef ORCHARD_MAPPED
+        if (state.fault == LossOnSync) owner->invalidate();
+#endif
         if (direction == kIODirectionIn) ++state.inputs;
         else { assert(direction == kIODirectionOut); ++state.outputs; }
         return state.fault == Sync ? -1 : 0;
     }
+#ifdef ORCHARD_MAPPED
+    IOBufferMemoryDescriptor *getMemoryDescriptor() { return descriptor; }
+    int complete() {
+        assert(descriptor && descriptor->attached && !completed);
+        completed = true;
+        return state.fault == CompletionError ? -1 : 0;
+    }
+    int clearMemoryDescriptor(bool autoComplete) {
+        assert(!autoComplete && completed && descriptor && descriptor->attached);
+        descriptor->attached = false;
+        descriptor = nullptr;
+        completed = false;
+        return state.fault == ClearError ? -1 : 0;
+    }
+#else
     void clearMemoryDescriptor(bool complete) {
         assert(complete && descriptor && descriptor->attached);
         descriptor->attached = false;
         descriptor = nullptr;
     }
+#endif
     void release() { assert(!descriptor && active--); delete this; }
 };
 #include "StationSpan.hpp"
+#ifdef ORCHARD_MAPPED
+IODMACommand *orchard::radio::StationDomain::command(unsigned size) {
+    return current() ? IODMACommand::forOwner(this, size) : nullptr;
+}
+bool orchard::radio::StationDomain::quiesce() { ++state.stopped; return true; }
+#endif
 
 struct IOPCIDevice {
     void setBusMasterEnable(bool enabled) { assert(!enabled); ++state.stopped; }
@@ -256,7 +331,12 @@ void firmware(Fault problem, unsigned query = 1) {
     IOPCIDevice pci;
     MarvellW8897PciBarState bars;
     state = {problem, query};
+#ifdef ORCHARD_MAPPED
+    orchard::radio::StationDomain domain;
+    PcieFirmwareDevice sender(&pci, bars, domain);
+#else
     PcieFirmwareDevice sender(&pci, bars);
+#endif
     uint8_t synthetic[2560]{};
     if (problem == None) {
         for (unsigned n = 256; n <= sizeof(synthetic); n += 256) {
@@ -288,6 +368,31 @@ void failures() {
     for (Fault f : badRanges) { failed(f, 1); failed(f, 2); }
     failed(Shift, 2);
     firmware(None);
+#ifdef ORCHARD_MAPPED
+    for (Fault f : {LossOnMap, LossOnSync}) {
+        firmware(f);
+        Context fresh{};
+        fresh.mappingLock = &lock;
+        state = {f};
+        assert(mapCallback(&fresh, caller, &addr, bytes, 1) == MLAN_STATUS_FAILURE);
+        assert(!addr && !fresh.owner.domain.live() && !fresh.mappings && !active);
+    }
+    for (Fault f : {LossOnSync, CompletionError, ClearError}) {
+        Context fresh{};
+        fresh.mappingLock = &lock;
+        state = {};
+        assert(!mapCallback(&fresh, caller, &addr, bytes, 2));
+        std::memset(caller, 0x19, bytes);
+        state = {f};
+        if (f == LossOnSync) {
+            assert(receiveCallback(&fresh, caller, addr, bytes, 2) == MLAN_STATUS_FAILURE);
+            assert(fresh.mappings && !fresh.reusableRxCount);
+            for (auto byte : caller) assert(byte == 0x19);
+        }
+        assert(!unmapCallback(&fresh, caller, addr, bytes, 2));
+        assert(!fresh.owner.domain.live() && !active && !fresh.mappings);
+    }
+#endif
     assert(!active);
 
     for (unsigned phase = 0; phase < 3; ++phase) {

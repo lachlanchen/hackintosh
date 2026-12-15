@@ -33,19 +33,29 @@ def stack_frames(paths, expected):
     return frames
 
 
-def check_stack(source, objects, *, buffer=False):
+def check_stack(source, objects, *, buffer=False, mapped=False):
     cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
                        {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
                         "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
     core = stack_frames(list((source/"build/mlan-core").glob("*.su")), {p.stem for p in objects})
-    check(len(cpp) == (532 if buffer else 528) and len(core) == 859,
+    check(len(cpp) == (554 if mapped else 532 if buffer else 528) and len(core) == 859,
           "Recheck compiled station function coverage")
-    if buffer:
+    if buffer or mapped:
         for key in ("11stationSpan", "11mapCallback", "13unmapCallback", "15receiveCallback",
                     "11takeMapping", "12syncMappedIn", "16allocDmaCallback"):
             sizes = [size for symbol, size in cpp if key in symbol]
             check(len(sizes) == (2 if key == "11stationSpan" else 1) and
                   all(0 < size <= 128 for size in sizes), f"Recheck mapping budget: {key}")
+    if mapped:
+        for key in ("13StationDomain4bind", "13StationDomain7current", "13StationDomain7decoded",
+                    "13StationDomain6decode", "13StationDomain6detach", "13StationDomain3arm",
+                    "13StationDomain7quiesce", "13StationDomain5owned",
+                    "13releaseDomain", "13createMapping", "14releaseMapping", "15syncDmaCallback",
+                    "13willTerminate", "22powerStateWillChangeTo", "21powerStateDidChangeTo",
+                    "5radio7qualify"):
+            sizes = [size for symbol, size in cpp if key in symbol]
+            check(len(sizes) == (2 if key == "13StationDomain7current" else 1) and
+                  all(0 < size <= 128 for size in sizes), f"Recheck mapper budget: {key}")
     for key in ("16connectCallFired", "6upload"):
         sizes = [size for symbol, size in cpp if key in symbol]
         check(len(sizes) == 1 and 0 < sizes[0] <= 512, f"Recheck scratch budget: {key}")
@@ -59,6 +69,7 @@ def main():
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument("--stack", action="store_true", help="check the binding-14 build reports")
     profile.add_argument("--buffer", action="store_true", help="check the binding-15 build reports")
+    profile.add_argument("--mapped", action="store_true", help="check the device-mapped station reports")
     args = parser.parse_args()
     source = args.source.resolve()
     kext = source / "build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
@@ -85,8 +96,8 @@ def main():
               "no_simd_registers_in_disassembly": True,
               "automatic_firmware_start": False, "pci_match": "11ab:2b38",
               "hardware_tested": False, "installed": False}
-    if args.stack or args.buffer:
-        result["stack"] = check_stack(source, objects, buffer=args.buffer)
+    if args.stack or args.buffer or args.mapped:
+        result["stack"] = check_stack(source, objects, buffer=args.buffer, mapped=args.mapped)
     print(json.dumps(result, indent=2))
 
 

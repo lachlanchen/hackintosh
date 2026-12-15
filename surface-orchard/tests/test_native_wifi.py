@@ -14,7 +14,7 @@ import orchard_postboot as boot
 import stage_devices as stage
 import stage_station as station
 import trial_devices as trial
-from verify_native_imports import check_symbols
+from verify_native_imports import check_personalities, check_symbols
 
 
 class NativeTests(unittest.TestCase):
@@ -146,6 +146,38 @@ class NativeTests(unittest.TestCase):
         for bad in (ast|dict(inner=methods[:-1]),ast|dict(inner=[*methods,methods[0]]),
                     ast|dict(completeDefinition=False),ast|dict(inner=[methods[0]|dict(type={"qualType":"void ()"}),*methods[1:]])):
             with self.assertRaises(ValueError): gen.declarations(bad)
+
+    def test_mapper_needs_a_separate_manual_station(self):
+        bundle = "brainworks.driver.MarvellW8897"
+        def source():
+            card = dict(IOPCIPrimaryMatch="0x2b3811ab", IOProviderClass="IOPCIDevice",
+                        IOClass="MarvellW8897Controller", CFBundleIdentifier=bundle, MarvellAutoStart=False)
+            return dict(CFBundleIdentifier=bundle, IOKitPersonalities={"MarvellW8897-PCIe": card},
+                        OSBundleLibraries={})
+        selection = "IOPCIUseDeviceMapper"
+        for mapped in (False, True):
+            info = gen.native_plist(source(), mapped=mapped)
+            check_personalities(info, mapped=mapped)
+            with self.assertRaises(ValueError):
+                check_personalities(info, mapped=not mapped)
+            with self.assertRaises(ValueError):
+                gen.native_plist(info, mapped=mapped)
+            for key in ("MarvellW8897-PCIe", "OrchardNativeGate"):
+                for wrong in (False, 1, None):
+                    other = gen.native_plist(source(), mapped=mapped)
+                    other["IOKitPersonalities"][key][selection] = wrong
+                    with self.assertRaises(ValueError):
+                        check_personalities(other, mapped=mapped)
+                tag = info["IOKitPersonalities"][key]["IOPropertyMatch"]
+                self.assertEqual("orchard,station-mapped" in tag, mapped)
+                modified = gen.native_plist(source(), mapped=mapped)
+                modified["IOKitPersonalities"][key]["IOPropertyMatch"]["orchard,normal-station"] = b"\x0c"
+                with self.assertRaises(ValueError):
+                    check_personalities(modified, mapped=mapped)
+        legacy = source()
+        legacy["IOKitPersonalities"]["MarvellW8897-PCIe"][selection] = False
+        with self.assertRaises(ValueError):
+            gen.native_plist(legacy)
 
     def test_gate_is_separate_from_controller(self):
         card=dict(IOPCIPrimaryMatch="0x2b3811ab",IOProviderClass="IOPCIDevice",

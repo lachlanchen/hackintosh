@@ -36,14 +36,18 @@ def check_symbols(required, report, libraries):
     return len(found)
 
 
-def verify(bundle, *, archived=False):
-    if subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip()!="24G720":
-        raise ValueError("Can qualify only on the recorded macOS build")
-    info=plistlib.loads((bundle/"Contents/Info.plist").read_bytes())
+def check_personalities(info, *, mapped=False):
     drivers=info["IOKitPersonalities"]
     station=drivers["MarvellW8897-PCIe"]
     gate=drivers["OrchardNativeGate"]
     marker={"orchard,native-wifi-trial":b"\x01"}
+    if mapped:
+        marker["orchard,station-mapped"]=b"\x01"
+    # IOPCIFamily looks up the property by presence; false isn't absence.
+    if ("IOPCIUseDeviceMapper" in gate or
+            (mapped and station.get("IOPCIUseDeviceMapper") is not True) or
+            (not mapped and "IOPCIUseDeviceMapper" in station)):
+        raise ValueError("Unexpected PCI mapper selection")
     if (len(drivers)!=2 or info["CFBundleIdentifier"]!="brainworks.driver.MarvellW8897" or
             station["IOPropertyMatch"]!={**marker,"orchard,native-wifi-ready":b"\x01"} or
             station["IOClass"]!="MarvellW8897Controller" or station["MarvellAutoStart"] is not False or
@@ -51,6 +55,15 @@ def verify(bundle, *, archived=False):
             any(d["IOPCIPrimaryMatch"]!="0x2b3811ab" or d["IOProviderClass"]!="IOPCIDevice"
                 for d in drivers.values())):
         raise ValueError("Not the gated, manual Wi-Fi trial")
+
+
+def verify(bundle, *, archived=False, mapped=False):
+    if subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip()!="24G720":
+        raise ValueError("Can qualify only on the recorded macOS build")
+    if archived and mapped:
+        raise ValueError("There is no archived mapped station")
+    info=plistlib.loads((bundle/"Contents/Info.plist").read_bytes())
+    check_personalities(info, mapped=mapped)
     binary=bundle/"Contents/MacOS/MarvellW8897Kext"
     required=set(subprocess.check_output(["/usr/bin/xcrun","nm","-ju",binary],text=True).splitlines())
     raw=subprocess.check_output(["/usr/bin/kmutil","libraries","-a","x86_64","-p",bundle],
@@ -66,5 +79,7 @@ def verify(bundle, *, archived=False):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle",type=Path)
-    count=verify(parser.parse_args().bundle)
+    parser.add_argument("--mapped", action="store_true")
+    args=parser.parse_args()
+    count=verify(args.bundle, mapped=args.mapped)
     print(f"Matched all {count} native Wi-Fi imports. No runtime or hardware test.")

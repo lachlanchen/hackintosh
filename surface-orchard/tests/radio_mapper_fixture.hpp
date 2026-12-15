@@ -60,6 +60,19 @@ public:
     UInt8 capability=0x40;
     bool pm=true;
     UInt16 command=0,power=0;
+    unsigned enable=0,disable=0;
+    unsigned memoryWrites=0;
+    void setMemoryEnable(bool on) {
+        assert(isOpen() && !(command&4));
+        ++memoryWrites;
+        command=on ? command|2u : command&~2u;
+    }
+    bool stuck=false;
+    void setBusMasterEnable(bool on) {
+        assert(isOpen());
+        ++(on ? enable : disable);
+        if (!stuck) command=on ? command|4u : command&~4u;
+    }
     bool isOpen(IOService *c=nullptr) { return c ? client==c : client!=nullptr; }
     bool open(IOService *c) {
         assert(c && c->provider==this && !client && !parent && !opens++);
@@ -116,6 +129,9 @@ struct State {
     IOMapper *expected=nullptr;
     unsigned fault=0,allocations=0,mappings=0,syncs=0,ranges=0,completions=0,clears=0;
     bool prepared=false;
+    bool retained=false;
+    unsigned commandBytes=0;
+    IOPCIDevice *loseDuringCreation=nullptr;
 };
 inline State io;
 }
@@ -147,9 +163,16 @@ public:
     static IODMACommand *withSpecification(unsigned host,unsigned bits,unsigned segment,unsigned mode,
                                           unsigned transfer,unsigned alignment,IOMapper *mapper) {
         using namespace simulated;
-        assert(host==kIODMACommandOutputHost64 && bits==32 && segment==expectedBytes && mode==kMapped &&
-               transfer==4096 && alignment==256 && mapper==io.expected && mapper!=IOMapper::gSystem &&
-               mapper->refs==1 && !io.mappings && io.allocations==1);
+        assert(host==kIODMACommandOutputHost64 && bits==32 && mode==kMapped &&
+               alignment==256 && mapper==io.expected && mapper!=IOMapper::gSystem && !io.mappings);
+        if (io.commandBytes) {
+            assert(!io.allocations && mapper->refs==1 && segment==io.commandBytes &&
+                   transfer==(segment+4095)/4096*4096);
+            if (io.loseDuringCreation) io.loseDuringCreation->parent=nullptr;
+        } else {
+            assert(segment==expectedBytes && transfer==4096 && io.allocations==1 &&
+                   mapper->refs==(io.retained ? 2u : 1u));
+        }
         if (io.fault==4) return nullptr;
         ++io.mappings;
         return new IODMACommand;

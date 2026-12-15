@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "radio_mapper_fixture.hpp"
 #include "../radio/mapper/RadioMapper.hpp"
+#include "../radio/mapper/StationDomain.hpp"
 #include <atomic>
 #include <cstdio>
 #include <initializer_list>
@@ -50,6 +51,61 @@ struct Hardware {
         assert(!mapper.refs && !system.refs && !io.allocations && !io.mappings);
     }
 };
+
+void testStation() {
+    using orchard::radio::StationDomain;
+    for (unsigned initial:{0u, 2u, 0x400u, 0x402u}) {
+        Hardware h;
+        io.retained=true;
+        h.pci.command=initial;
+        StationDomain d;
+        assert(d.bind(h.pci,h.client) && d.decode() && d.arm() && d.quiesce());
+        d.detach();
+        assert(h.pci.command==initial && h.pci.memoryWrites==((initial&2) ? 0u : 2u));
+        assert(h.pci.enable==1 && h.pci.disable==1 && !d.quarantined());
+    }
+    for (unsigned event=0; event<16; ++event) {
+        Hardware h;
+        io.retained=true;
+        StationDomain d;
+        assert(d.bind(h.pci,h.client) && h.mapper.refs==1 && !h.pci.enable && !h.pci.disable);
+        assert(!d.bind(h.pci,h.client));
+        assert(!d.command(0) && !d.command(32769));
+        for (unsigned bytes:{1u,256u,2560u,3072u,4096u,4097u,32768u}) {
+            io.commandBytes=bytes;
+            auto *cmd=d.command(bytes);
+            assert(cmd);
+            cmd->release();
+        }
+        h.pci.command=0x402;
+        switch (event) {
+        case 0: assert(d.arm() && d.decoded(true));
+                assert(d.quiesce() && d.decoded(false) && !d.quarantined()); break;
+        case 1: h.pci.parent=&h.system; break;
+        case 2: h.pci.client=&h.competitor; break;
+        case 3: ++h.mapper.number; break;
+        case 4: h.mapper.page=8192; break;
+        case 5: h.client.active=false; break;
+        case 6: h.client.requested=false; break;
+        case 7: ++h.pci.number; break;
+        case 8: d.invalidate(); break;
+        case 9: IOMapper::gSystem=nullptr; break;
+        case 10: io.loseDuringCreation=&h.pci; break;
+        case 11: assert(d.arm()); h.pci.stuck=true;
+                 assert(!d.quiesce() && d.quarantined()); break;
+        case 12: h.pci.stuck=true; assert(!d.arm() && !d.live()); break;
+        case 13: h.pci.power=3; break;
+        case 14: h.pci.command=6; break;
+        case 15: h.pci.vendor=0; break;
+        }
+        if (event && event<=12) assert(!d.command(io.commandBytes) && !d.live());
+        if (event) assert(!d.arm());
+        if (event!=0 && event!=11 && event!=12) assert(!h.pci.enable && !h.pci.disable);
+        d.detach();
+        assert(!h.mapper.refs && !d.current() && !d.bind(h.pci,h.client));
+    }
+    std::puts("8897 station: retained mapper, seven lengths, invalidation, master readback and quarantine. Host only.");
+}
 
 void testSession() {
     using orchard::radio::qualifyClosed;
@@ -115,6 +171,7 @@ void testSession() {
 }
 
 int main() {
+    testStation();
     unsigned observations;
     {
         Hardware h;

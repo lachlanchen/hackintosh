@@ -9,10 +9,11 @@ results="$root/results"
 scratch_host=()
 scratch_fault=()
 verify_flags=()
+mapper_flags=()
 case "${1:-baseline}" in
   baseline) ;;
   scan-list) results="$results/scan-list" ;;
-  native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer)
+  native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped)
     results="$results/$1"
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
@@ -22,7 +23,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -67,7 +68,13 @@ if [[ ${1:-baseline} == native* ]]; then
   toggle=false
   recovery=false
   compact=false
-  if [[ $1 == native-compact || $1 == native-buffer ]]; then compact=true; fi
+  buffer=false
+  if [[ $1 == native-mapped ]]; then
+    mapper_flags+=(--mapped)
+    abi+=(--mapped)
+  fi
+  if [[ $1 == native-buffer || $1 == native-mapped ]]; then buffer=true; fi
+  if [[ $1 == native-compact || $buffer == true ]]; then compact=true; fi
   if [[ $1 == native-toggle || $compact == true ]]; then toggle=true; fi
   if [[ $1 == native-recovery || $toggle == true ]]; then recovery=true; fi
   if [[ $1 == native-session || $recovery == true ]]; then session=true; fi
@@ -131,19 +138,26 @@ if [[ ${1:-baseline} == native* ]]; then
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-compact.patch"
       scratch_host+=(-DORCHARD_SCRATCH_HOST)
       scratch_fault+=(-DORCHARD_SCRATCH_TEST)
-      if [[ $1 == native-buffer ]]; then verify_flags+=(--buffer); else verify_flags+=(--stack); fi
+      if [[ $1 == native-mapped ]]; then verify_flags+=(--mapped)
+      elif [[ $buffer == true ]]; then verify_flags+=(--buffer)
+      else verify_flags+=(--stack); fi
       xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
         -fno-sanitize-recover=all -DORCHARD_SCRATCH_TEST -DMLAN_64BIT -DPCIE -DPCIE8897 \
         -DSTA_SUPPORT -DUAP_SUPPORT -DDEBUG_LEVEL1 -isystem nxp-mwifiex/mlan -I Contents/MacOS \
         "$root/tests/peer_scratch.cpp" -o native_scratch
       ./native_scratch
     fi
-    if [[ $1 == native-buffer ]]; then
+    if [[ $buffer == true ]]; then
       cp "$root"/radio/mapper/{RadioTrial,StationSpan}.hpp Contents/MacOS/
       for patch in station-submit station-receive station-lifetime station-span native-buffer; do
         /usr/bin/patch -F 0 -p1 < "$root/trials/$patch.patch"
       done
-      python3 -B "$root/tools/station_span.py" "$source"
+      if [[ $1 == native-mapped ]]; then
+        cp "$root"/radio/mapper/{StationDomain,RadioMapper}.hpp Contents/MacOS/
+        cp "$root/radio/mapper/RadioMapper.cpp" Contents/MacOS/RadioMapper.inc
+        /usr/bin/patch -F 0 -p1 < "$root/trials/native-mapped.patch"
+      fi
+      python3 -B "$root/tools/station_span.py" "$source" ${mapper_flags[@]+"${mapper_flags[@]}"}
     fi
   fi
   for test in native_wifi native_station native_workers native_binding; do
@@ -242,6 +256,7 @@ python3 "$root/tools/verify_marvell_build.py" "$source" ${verify_flags[@]+"${ver
   > "$results/marvell-build-verification.json"
 cat "$results/marvell-build-verification.json"
 if [[ ${1:-baseline} == native* ]]; then
-  python3 "$root/tools/verify_native_imports.py" build/xcode/Build/Products/Release/MarvellW8897Kext.kext
+  python3 "$root/tools/verify_native_imports.py" build/xcode/Build/Products/Release/MarvellW8897Kext.kext \
+    ${mapper_flags[@]+"${mapper_flags[@]}"}
 fi
 printf '\nBuild directory: %s\nNo driver was installed or loaded.\n' "$source"

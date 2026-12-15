@@ -59,14 +59,18 @@ def peer_unsupported(ast):
     return "\n".join(lines) + "\n"
 
 
-def native_plist(info):
+def native_plist(info, *, mapped=False):
     card = info["IOKitPersonalities"]["MarvellW8897-PCIe"]
     if (card["IOPCIPrimaryMatch"] != "0x2b3811ab" or card["MarvellAutoStart"] is not False
-            or card["IOProviderClass"] != "IOPCIDevice" or "IONameMatch" in card):
+            or card["IOProviderClass"] != "IOPCIDevice" or "IONameMatch" in card
+            or "IOPCIUseDeviceMapper" in card or "OrchardNativeGate" in info["IOKitPersonalities"]):
         raise ValueError("Not the guarded Marvell station driver")
     card["IONetworkRootType"] = "airport"
     card["IOResourceMatch"] = "IOBSD"
     marker = {"orchard,native-wifi-trial": b"\1"}
+    if mapped:
+        marker["orchard,station-mapped"] = b"\1"
+        card["IOPCIUseDeviceMapper"] = True
     card["IOPropertyMatch"] = {**marker, "orchard,native-wifi-ready": b"\1"}
     info["IOKitPersonalities"]["OrchardNativeGate"] = {
         "CFBundleIdentifier": card["CFBundleIdentifier"],
@@ -87,12 +91,15 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--plist", type=Path)
     parser.add_argument("--join", action="store_true", help="Generate the isolated station join interface")
+    parser.add_argument("--mapped", action="store_true", help="Require a distinct manual device-mapper marker")
     args = parser.parse_args()
+    if args.mapped and not (args.join and args.plist):
+        parser.error("--mapped requires --join and --plist")
     handlers = JOIN_HANDLERS if args.join else HANDLERS
     contents = declarations(json.load(sys.stdin), handlers)
     with args.out.open("x") as output:
         output.write(contents)
     if args.plist:
-        source = native_plist(plistlib.loads(args.plist.read_bytes()))
+        source = native_plist(plistlib.loads(args.plist.read_bytes()), mapped=args.mapped)
         args.plist.write_bytes(plistlib.dumps(source))
     print(f"Sequoia Wi-Fi: {len(handlers)} declared handlers; other requests explicitly unsupported.")
