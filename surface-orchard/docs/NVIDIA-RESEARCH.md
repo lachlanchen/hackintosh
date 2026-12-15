@@ -2060,6 +2060,50 @@ passed. The optional saved file goes only through the bounded reader.
 No SB2 firmware image, PMU start, display change or CUDA result was
 obtained by these host tests.
 
+#### GP106 initialization transcript
+
+**Offline comparison only.** A successful identity read and a host DMA
+mapping say nothing about PMU memory size, board initialization, VRAM
+or CUDA execution. No hardware controller or EFI uses this path. Do
+not run a second board initialization on an already initialized card.
+
+The [transfer model](../gpu/gp106/Devinit.cpp) checks the five
+[DEVINIT regions](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L78-L134)
+(boot, secure code, data, tables, scripts). PRE_OS is a separate
+request, not implied by the existence of a second descriptor. If
+requested it must fit before the first simulated reset. The virtual
+entry goes to the recorder unchanged. A nonzero origin is legal, but
+the direct tags must actually cover the entry in the boot section.
+Neither a zero-based entry with unverified remapping nor a partial
+source word qualifies.
+
+The [GP106 PMU fields](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_pwr_gp106.h#L403-L414)
+count 256-byte blocks. [The block address](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_pwr_gp106.h#L507-L530)
+is narrower; cap each region at 64 KiB even if the reported capacity
+is greater. Use the [Falcon tag and zero fill](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gk20a/flcn_gk20a.c#L343-L396)
+for the full final instruction block. `--image` reports only minimum
+block counts under this model, or that placement is unsupported. It
+does not put the file through a recorder or infer actual HWCFG.
+
+The [reference checker](../tools/check_gp106_vbios.py) above also
+needs the matching `gp106/bios_gp106.c`, `gk20a/flcn_gk20a.c` and
+the GP106 Falcon, PWR and TOP register headers, all pinned by hash.
+It compiles the reference transfers and control routines with
+[host stand-ins](../tests/gp106_vbios_nvgpu.c) for reset, registers,
+bootstrap, time and PRE_OS wait. The latter is one synthetic poll, not
+a measurement. The 576 fixtures matched all 225,468 normalized steps
+and values, including instruction tags, padding, table order, entry
+points and delayed completion. A halt alone does not establish DEVINIT:
+the scratch marker must also appear. The model refuses stale initial
+state, changed generation or capacity, and nonmonotonic samples. Both
+elapsed time and a poll limit bound an incomplete wait.
+
+[Tests](../tests/gp106_devinit.inc) covered all 262,144 size field
+pairs, 3,531 interruptions and six stalled waits. The register masks
+and ordered writes are checkable offline. Reset effects, a trustworthy
+SB2 ROM, controller access, physical completion, trained VRAM, and a
+GPU-produced answer remain unverified.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

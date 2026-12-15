@@ -1,4 +1,4 @@
-"""Offline GP106 ROM metadata check. No device, firmware upload or output image."""
+"""GP106 ROM metadata and synthetic transfer check. No GPU, upload or output image."""
 import argparse
 import os
 from pathlib import Path
@@ -54,7 +54,52 @@ def read_saved(path):
     return data
 
 
+def devinit_reference(folder, tmp):
+    def source(path):
+        digests = {
+            "gp106/bios_gp106.c":
+                "17dbbbec8e230e007625cd64316422a8dadd9607cf109a7bcbbbe3daa1c4ab15",
+            "gk20a/flcn_gk20a.c":
+                "8c3a90e7a769c664a7f734e878211162e1bbe5d06a9484145d6de1367b0f0ae0",
+            "include/nvgpu/hw/gp106/hw_falcon_gp106.h":
+                "55159b9de0a4996bdcdf748a5e72033a5530bc1faf880810b52531113c2f4637",
+            "include/nvgpu/hw/gp106/hw_pwr_gp106.h":
+                "4666a4b4d7cb87245a20ede38a3f6b15a9119e82887e9187278460acb426105c",
+            "include/nvgpu/hw/gp106/hw_top_gp106.h":
+                "ce1e8f2a41aa5c67ffb3037aee2646b144e208ffc8e6b47c5ffc00dfaa85e049",
+        }
+        return pinned(folder/path, digests[path]).decode()
+
+    # Extract only the transfer and completion path. No ROM access, PCI
+    # discovery, driver startup or external firmware is part of this fixture.
+    chip = source("gp106/bios_gp106.c")
+    falcon = source("gk20a/flcn_gk20a.c")
+    block = falcon[falcon.index("static int gk20a_flcn_copy_to_imem("):
+                   falcon.index("static int gk20a_falcon_bootstrap(")]
+    start = chip.index("static void upload_code(")
+    code = chip[start:chip.index("int gp106_bios_init(")]
+    defines = [line for line in chip.splitlines() if line.startswith("#define PMU_BOOT_TIMEOUT_")]
+    if len(defines) != 2:
+        raise ValueError("Unexpected GP106 timeouts")
+    (tmp/"devinit.h").write_text("\n".join(defines) + "\n" + block + code)
+    headers = {
+        "falcon": "imemc_r imemc_offs_f imemc_blk_f imemc_aincw_f imemc_secure_f imemt_r imemd_r",
+        "pwr": ("dmemc_r dmemc_offs_f dmemc_blk_f dmemc_aincw_f dmemd_r cpuctl_r cpuctl_halt_intr_v "
+                "imemc_r imemd_r imemt_r hwcfg_imem_size_v hwcfg_dmem_size_v"),
+        "top": "scratch1_r scratch1_devinit_completed_v",
+    }
+    functions = []
+    for name, fields in headers.items():
+        src = source(f"include/nvgpu/hw/gp106/hw_{name}_gp106.h")
+        prefix = "top_" if name == "top" else name + "_falcon_"
+        for field in fields.split():
+            pos = src.index(f"static inline u32 {prefix}{field}(")
+            functions.append(src[pos:src.index("\n}", pos) + 2])
+    (tmp/"registers.h").write_text("\n".join(functions) + "\n")
+
+
 def nvgpu_reference(folder, tmp, flags):
+    devinit_reference(folder, tmp)
     src = pinned(folder/"common"/"vbios"/"bios.c",
                  "bc1fc018fb16bacd11212e416e04efe0eee032141bee8b4857b850b8f56f82fb").decode()
     types = src[src.index("struct falcon_ucode_table_hdr_v1 {"):src.index("struct pci_exp_rom {")]
@@ -79,6 +124,7 @@ def check(nouveau, image, nvgpu=None):
         exe = work/"check"
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags,
                         ROOT/"tests/gp106_vbios.cpp", ROOT/"gpu/gp106/Vbios.cpp",
+                        ROOT/"gpu/gp106/Devinit.cpp",
                         *extra, "-o", exe], timeout=600, check=True)
         subprocess.run([exe], timeout=600, check=True)
         if data is not None:

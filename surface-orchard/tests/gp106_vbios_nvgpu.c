@@ -1,4 +1,5 @@
-// Metadata-only host fixture. No PCI access, driver initialization or uploads.
+// Synthetic host fixture. No PCI access, device initialization or uploads.
+#include <stdbool.h>
 #include <assert.h>
 #include <errno.h>
 #include <stdint.h>
@@ -11,17 +12,29 @@ typedef uint32_t u32;
 #define nvgpu_log_fn(...) ((void)0)
 #define nvgpu_log_info(...) ((void)0)
 
+struct gk20a;
+struct nvgpu_falcon { struct gk20a *g; u32 flcn_base; };
 struct nvgpu_bios_ucode {
-    const u8 *bootloader, *ucode, *dmem;
+    u8 *bootloader, *ucode, *dmem;
     u32 code_entry_point, bootloader_phys_base, bootloader_size;
     u32 phys_base, size, dmem_phys_base, dmem_size;
 };
 struct gk20a {
     struct {
-        const u8 *data;
+        u8 *data, *devinit_tables, *bootscripts;
         struct nvgpu_bios_ucode devinit, preos;
         u32 devinit_tables_phys_base, devinit_script_phys_base;
+        u32 devinit_tables_size, bootscripts_size;
     } bios;
+    struct { struct nvgpu_falcon *flcn; } pmu;
+    struct {
+        struct {
+            void (*preos_reload_check)(struct gk20a *);
+            int (*preos_wait_for_halt)(struct gk20a *);
+        } bios;
+    } ops;
+    u32 *words, count, capacity;
+    unsigned polls, busy, starts;
 };
 #include "nvgpu.h"
 _Static_assert(sizeof(struct falcon_ucode_desc_v1) == 48, "descriptor v1");
@@ -38,7 +51,7 @@ static void describe(const u8 *p, const struct nvgpu_bios_ucode *a, u32 *out) {
 
 // Physical offsets come from the fixture generator, not the reader being tested.
 void nvgpu_reference(const u8 *data, u32 devinit, u32 preos, u32 out[20]) {
-    struct gk20a g = { .bios.data = data };
+    struct gk20a g = { .bios.data = (u8 *)data };
     assert(!nvgpu_bios_parse_falcon_ucode_desc(&g, &g.bios.devinit, devinit));
     describe(data, &g.bios.devinit, out);
     if (preos) {
@@ -47,4 +60,85 @@ void nvgpu_reference(const u8 *data, u32 devinit, u32 preos, u32 out[20]) {
     }
     out[18] = g.bios.devinit_tables_phys_base;
     out[19] = g.bios.devinit_script_phys_base;
+}
+
+// Device operations terminate in a synthetic recorder, never a PCI client.
+#include "registers.h"
+enum { Reset, InstructionMode, Tag, Instruction, DataMode, Data, Vector, Poll, ClearHalt };
+static void note(struct gk20a *g, u32 port, u32 value) {
+    assert(g->capacity - g->count >= 2);
+    g->words[g->count++] = port;
+    g->words[g->count++] = value;
+}
+static void gk20a_writel(struct gk20a *g, u32 reg, u32 value) {
+    u32 port;
+    if (reg == pwr_falcon_imemc_r(0)) port = InstructionMode;
+    else if (reg == pwr_falcon_imemt_r(0)) port = Tag;
+    else if (reg == pwr_falcon_imemd_r(0)) port = Instruction;
+    else if (reg == pwr_falcon_dmemc_r(0)) port = DataMode;
+    else { assert(reg == pwr_falcon_dmemd_r(0)); port = Data; }
+    note(g, port, value);
+}
+static u32 gk20a_readl(struct gk20a *g, u32 reg) {
+    assert(g->starts == 1);
+    if (reg == pwr_falcon_cpuctl_r()) {
+        ++g->polls;
+        note(g, Poll, 100);
+        return g->polls <= g->busy ? 0 : 16;
+    }
+    assert(reg == top_scratch1_r() && g->polls > g->busy);
+    return 2;
+}
+static int nvgpu_flcn_reset(struct nvgpu_falcon *f) {
+    note(f->g, Reset, 0);
+    return 0;
+}
+static void nvgpu_flcn_bootstrap(struct nvgpu_falcon *f, u32 vector) {
+    ++f->g->starts;
+    note(f->g, Vector, vector);
+}
+static int nvgpu_flcn_wait_for_halt(struct nvgpu_falcon *f, u32 ms) {
+    assert(ms == 2000 && f->g->starts == 2);
+    note(f->g, Poll, 100);
+    return 0;
+}
+static void nvgpu_flcn_clear_halt_intr_status(struct nvgpu_falcon *f, u32 ms) {
+    assert(ms == 2000);
+    note(f->g, ClearHalt, 0);
+}
+struct nvgpu_timeout { u32 count; };
+#define nvgpu_mutex_acquire(lock) ((void)0)
+#define nvgpu_mutex_release(lock) ((void)0)
+#define nvgpu_err(...) ((void)0)
+#define nvgpu_udelay(delay) assert((delay) == 100)
+#define gk20a_get_gr_idle_timeout(g) 2000
+#define nvgpu_timeout_init(g, timer, n, type) ((timer)->count = (n))
+#define nvgpu_timeout_expired(timer) (--(timer)->count == 0)
+#define nvgpu_timeout_peek_expired(timer) ((timer)->count == 0)
+#define DIV_ROUND_UP(n, unit) (((n) + (unit) - 1) / (unit))
+#define flcn_mem_overflow_check(f, dst, n, kind) ((dst) >= 65536 || (n) > 65536 - (dst))
+#define nvgpu_flcn_copy_to_imem(...) assert(!gk20a_flcn_copy_to_imem(__VA_ARGS__))
+#include "devinit.h"
+
+u32 nvgpu_trace(const u8 *data, u32 init, u32 preos, u32 tables, u32 scripts,
+                u32 busy, u32 *words, u32 capacity) {
+    struct gk20a g = {
+        .bios = {.data = (u8 *)data, .devinit_tables = (u8 *)data + tables, .devinit_tables_size = 64,
+                 .bootscripts = (u8 *)data + scripts, .bootscripts_size = 76},
+        .words = words, .capacity = capacity, .busy = busy
+    };
+    struct nvgpu_falcon f = {&g, pwr_falcon_imemc_r(0) - falcon_falcon_imemc_r(0)};
+    g.pmu.flcn = &f;
+    g.ops.bios.preos_wait_for_halt = gp106_bios_preos_wait_for_halt;
+    assert(!nvgpu_bios_parse_falcon_ucode_desc(&g, &g.bios.devinit, init));
+    assert(!gp106_bios_devinit(&g) && g.polls == busy + 1);
+    if (preos) {
+        assert(!nvgpu_bios_parse_falcon_ucode_desc(&g, &g.bios.preos, preos));
+        assert(!gp106_bios_preos(&g));
+    }
+    return g.count;
+}
+
+u32 nvgpu_capacities(u32 v) {
+    return pwr_falcon_hwcfg_imem_size_v(v) | (pwr_falcon_hwcfg_dmem_size_v(v) << 16);
 }

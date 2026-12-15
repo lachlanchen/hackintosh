@@ -28,11 +28,13 @@ probe_headers() {
 case ${1:-identity} in
   vbios)
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
-      -fno-sanitize-recover=all tests/gp106_vbios.cpp gpu/gp106/Vbios.cpp -o "$out/vbios-test"
+      -fno-sanitize-recover=all tests/gp106_vbios.cpp gpu/gp106/{Vbios,Devinit}.cpp -o "$out/vbios-test"
     "$out/vbios-test"
-    xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
-      -Wall -Wextra -Werror -Wframe-larger-than=1024 -c gpu/gp106/Vbios.cpp -o "$out/Vbios.o"
-    file "$out/Vbios.o"
+    for source in Vbios Devinit; do
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
+        -Wall -Wextra -Werror -Wframe-larger-than=1024 -c "gpu/gp106/$source.cpp" -o "$out/$source.o"
+      file "$out/$source.o"
+    done
     exit 0 ;;
   route)
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \

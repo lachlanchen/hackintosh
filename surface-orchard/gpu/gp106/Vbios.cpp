@@ -182,7 +182,10 @@ bool Reader::app(uint32_t addr, Application &app) {
     const uint32_t start = desc.offset + 0x30;
     app = {{start, boot}, {start + boot, code}, {start + delta, data},
            le32(p + 8), le32(p + 12), origin + begin, dmem};
-    return app.entry < loaded && app.args <= data && data - app.args >= 4;
+    // This is a virtual entry, not a file offset. The metadata reader
+    // also accepts zero-based tags. Direct IMEM placement is stricter.
+    const bool direct = app.entry >= app.imem && app.entry - app.imem < loaded;
+    return (direct || app.entry < loaded) && app.args <= data && data - app.args >= 4;
 }
 
 bool Reader::devinitInterface() {

@@ -1,4 +1,4 @@
-#include "../gpu/gp106/Vbios.hpp"
+#include "../gpu/gp106/Devinit.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -59,7 +59,7 @@ void descriptor(Buffer &b, unsigned at, unsigned n, bool main) {
     const unsigned gap = (n % 7) * 4;
     dword(b, at, boot + code + gap + data);
     dword(b, at + 4, boot + code + gap + data);
-    dword(b, at + 8, 4);
+    dword(b, at + 8, start + 4);
     dword(b, at + 12, 4);
     dword(b, at + 16, start);
     dword(b, at + 20, boot + code);
@@ -69,7 +69,10 @@ void descriptor(Buffer &b, unsigned at, unsigned n, bool main) {
     dword(b, at + 36, boot + code + gap);
     dword(b, at + 40, 0);
     dword(b, at + 44, data);
+    for (unsigned i = 0; i < boot + code; ++i)
+        b.at(at + 48 + i) = uint8_t((i * 7 + n) ^ (i >> 3));
     const unsigned mem = at + 48 + boot + code + gap;
+    for (unsigned i = 96; i < data; ++i) b.at(mem + i) = uint8_t(i + n + 1);
     dword(b, mem + 4, main ? 0x01080401 : 0x00080401);
     if (!main) return;
     dword(b, mem + 8, 1);
@@ -100,6 +103,8 @@ Buffer fixture(unsigned prefix, unsigned gap, bool extend, bool both, unsigned n
     word(b, prefix + init + 22, 64);
     word(b, prefix + init + 24, 640);
     word(b, prefix + init + 26, 76);
+    for (unsigned i = 0; i < 64; ++i) b.at(phys + 512 + i) = uint8_t(i + 1);
+    for (unsigned i = 0; i < 76; ++i) b.at(prefix + 640 + i) = uint8_t(i * 3);
     dword(b, prefix + falcon, logical + directory);
     const unsigned d = phys + directory;
     b.at(d) = 1;
@@ -122,6 +127,8 @@ Buffer fixture(unsigned prefix, unsigned gap, bool extend, bool both, unsigned n
     return b;
 }
 
+#include "gp106_devinit.inc"
+
 void compare(const Buffer &b, unsigned prefix, unsigned gap, bool both, unsigned n) {
     Layout out{};
     const unsigned base = gap ? prefix + primary + gap : prefix;
@@ -136,9 +143,10 @@ void compare(const Buffer &b, unsigned prefix, unsigned gap, bool both, unsigned
     assert(out.directory.offset == base + directory && out.directory.bytes == (both ? 18u : 12u));
     assert(out.devinit.boot.offset == base + app + 48 && out.devinit.boot.bytes == 256);
     assert(out.devinit.code.bytes == 256 + n * 4 && out.devinit.data.bytes == 128);
-    assert(out.devinit.imem == n * 256 && out.devinit.dmem == 0);
+    assert(out.devinit.imem == n * 256 && out.devinit.dmem == 0 && out.devinit.entry == n * 256 + 4);
     assert(out.tableBase == 1024 + 4 * n && out.scriptBase == 2048 + 4 * n);
     assert(out.preos.boot.bytes == (both ? 256u : 0u));
+    compareTrace(b, prefix, base, both, n);
 #ifdef ORCHARD_VBIOS_NVGPU
     uint32_t nv[20]{};
     nvgpu_reference(b.data(), base + app, both ? base + preos : 0, nv);
@@ -269,6 +277,21 @@ void invalid() {
     for (size_t len = 0; len < bad.size(); ++len) refuse(bad.data(), len);
 }
 
+void requirements(orchard::firmware::Bytes rom, bool pre) {
+    // Port addressability limit, not a claim about this board's HWCFG.
+    di::Plan plan{};
+    const auto outcome = di::size(rom, config(256, 256), pre, plan);
+    const char *name = pre ? "DEVINIT + PRE_OS" : "DEVINIT";
+    if (outcome != di::Result::fits) {
+        std::printf("%s: unsupported direct placement.\n", name);
+        return;
+    }
+    const auto blocks = [](uint32_t a, uint32_t b) { return ((a > b ? a : b) + 255) / 256; };
+    std::printf("%s: requires at least %u IMEM and %u DMEM blocks of 256 bytes (capacity unknown).\n",
+                name, blocks(plan.init.instructionEnd, plan.preos.instructionEnd),
+                blocks(plan.init.dataEnd, plan.preos.dataEnd));
+}
+
 int saved() {
     Buffer bytes(maxBytes + 1);
     const size_t n = std::fread(bytes.data(), 1, bytes.size(), stdin);
@@ -286,6 +309,8 @@ int saved() {
                 "tables %u, scripts %u, PREOS %s.\n", out.images, out.version, out.oem,
                 out.devinit.boot.bytes, out.devinit.code.bytes, out.devinit.data.bytes,
                 out.tables.bytes, out.scripts.bytes, out.preos.boot.bytes ? "listed" : "not listed");
+    requirements({bytes.data(), n}, false);
+    if (out.preos.boot.bytes) requirements({bytes.data(), n}, true);
     std::puts("No board identification, authenticity check, power-on test or CUDA result.");
     return 0;
 }
@@ -304,12 +329,16 @@ int main(int argc, char **argv) {
                         ++accepted;
                     }
     invalid();
+    limits();
+    interrupted();
     std::printf("GP106 ROM metadata: %u synthetic layouts, %u refusals. No hardware.\n",
                 accepted, rejected);
+    std::printf("GP106 DEVINIT: %u synthetic steps. No device, PCI access or firmware execution.\n",
+                comparedSteps);
 #ifdef ORCHARD_VBIOS_REFERENCE
     std::puts("All 34 metadata fields agree with Linux v6.12 on each accepted fixture.");
 #endif
 #ifdef ORCHARD_VBIOS_NVGPU
-    std::puts("All 20 program and table fields agree with nvgpu on each accepted fixture.");
+    std::puts("All 20 fields and complete transfer traces agree with nvgpu on each accepted fixture.");
 #endif
 }
