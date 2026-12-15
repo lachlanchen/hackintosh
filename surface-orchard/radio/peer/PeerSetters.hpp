@@ -22,6 +22,7 @@ class OrchardPeerSetters : public Family {
         return owner.commitSync(request);
     }
 public:
+    using Family::Family;
     IOReturn setAWDL_SYNC_ENABLED(apple80211_awdl_sync_enabled *p) override {
         return accept(OrchardSyncEnable, p);
     }

@@ -18,12 +18,11 @@ JOIN_HANDLERS = HANDLERS | {"getWCL_LOW_LATENCY_INFO", "getWCL_EXTENDED_BSS_INFO
                            "setWCL_LINK_STATE_UPDATE", "setWCL_UPDATE_FAST_LANE"}
 
 
-def declarations(ast, handlers=HANDLERS):
-    if (ast.get("kind") != "CXXRecordDecl" or ast.get("name") != "IO80211InfraProtocol"
+def protocol_methods(ast, family, count):
+    if (ast.get("kind") != "CXXRecordDecl" or ast.get("name") != family
             or not ast.get("completeDefinition")):
-        raise ValueError("Missing IO80211InfraProtocol definition")
-    names = set()
-    lines = []
+        raise ValueError("Missing "+family+" definition")
+    methods = {}
     for decl in ast["inner"]:
         if not decl.get("pure"):
             continue
@@ -31,13 +30,32 @@ def declarations(ast, handlers=HANDLERS):
         signature = re.fullmatch(r"IOReturn \(((?:[A-Za-z_][A-Za-z0-9_]*|unsigned int) \*)\)",
                                  decl["type"]["qualType"])
         if (decl["kind"] != "CXXMethodDecl" or not decl.get("virtual") or
-                not re.fullmatch(r"(get|set)[A-Z0-9_]+", name) or name in names or not signature):
+                not re.fullmatch(r"(get|set)[A-Z0-9_]+", name) or name in methods or not signature):
             raise ValueError("Unexpected Wi-Fi method: " + name)
-        names.add(name)
-        stem = f"IOReturn {name}({signature[1]}) override"
-        lines.append(stem + (";" if name in handlers else " { return kIOReturnUnsupported; }"))
-    if len(names) != 190 or not handlers <= names:
+        methods[name] = f"IOReturn {name}({signature[1]}) override"
+    if len(methods) != count:
         raise ValueError("Unexpected Apple Wi-Fi protocol version")
+    return methods
+
+
+def declarations(ast, handlers=HANDLERS):
+    methods = protocol_methods(ast, "IO80211InfraProtocol", 190)
+    if not handlers <= methods.keys():
+        raise ValueError("Unexpected Apple Wi-Fi protocol version")
+    lines = [stem + (";" if name in handlers else " { return kIOReturnUnsupported; }")
+             for name, stem in methods.items()]
+    return "\n".join(lines) + "\n"
+
+
+def peer_unsupported(ast):
+    methods = protocol_methods(ast, "IO80211AWDLProtocol", 63)
+    pairs = {action+"AWDL_"+key for action in ("get", "set") for key in (
+        "SYNC_PARAMS", "SYNC_ENABLED", "MASTER_CHANNEL", "SYNC_STATE", "PRESENCE_MODE",
+        "SYNCHRONIZATION_CHANNEL_SEQUENCE")}
+    if not pairs <= methods.keys():
+        raise ValueError("Missing AWDL timing controls")
+    lines = [stem + " { return kIOReturnUnsupported; }"
+             for name, stem in methods.items() if name not in pairs]
     return "\n".join(lines) + "\n"
 
 

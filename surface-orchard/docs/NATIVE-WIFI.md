@@ -2533,6 +2533,38 @@ the caller's output on failure. Both the unoptimized run and the full
 27-unit optimized build passed. These are synthetic, serialized calls.
 They do not show that macOS has issued them or that a peer is present.
 
+#### Virtual interface handoff
+
+On 24G720 the virtual-interface creation request checks for **32
+bytes**. The [ABI check](../tools/peer_layout.py) pins the request
+handler and checks every relocation in a separate x86-64 object for
+[OrchardPeerInterface](../radio/peer/PeerVirtual.cpp). All 563 virtual
+slots resolve by exact ownership and method signature: 495 inherited,
+68 local including the twelve timing methods. All 538 undefined symbol
+names occur in the reference kernel. This is not proof of export,
+loading or runtime compatibility. The object has no service personality.
+The [Intel interface lifecycle](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L2779-L2929)
+is a comparison, not a Marvell firmware implementation.
+
+The [creation path](../radio/peer/PeerCreate.hpp) accepts only role 6,
+version 1, the independently observed secondary MAC, a blank return
+field and a writable envelope. It needs two consistent
+[worker observations](../radio/peer/PeerRegistrationWorker.h) less
+than 100 ms from the original request. These bind the same controller,
+address generations, association, BSSID, channel and probe. While the
+owner holds both ports, [BSD inspection](../radio/peer/PeerBSD.hpp)
+checks the roles, indices, link addresses, interface prefix and actual
+unit. Only the assigned name is returned, and only after commit. A
+failed attempt must release its own hold, not detach an existing port.
+
+The [host fixture](../tests/peer_create.cpp) exercises two simulated
+unit assignments and rejects 144 mutations per matched association.
+The installed station still returns unsupported for this request.
+Neither an isolated subclass nor a name is sufficient for AirDrop.
+Pending: real serialized port ownership, attach and teardown, proof of
+Marvell dual-address operation and scheduled peer traffic, then an
+attended Apple-device transfer in each direction.
+
 #### Schedule ownership in the queue
 
 The [test-only adapter](../radio/peer/PeerOpportunity.h) keeps a copy of

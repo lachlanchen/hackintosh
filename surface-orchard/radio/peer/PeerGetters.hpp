@@ -18,6 +18,7 @@ class OrchardPeerTiming : public OrchardPeerSetters<Family,Owner> {
         return kIOReturnSuccess;
     }
 public:
+    using OrchardPeerSetters<Family,Owner>::OrchardPeerSetters;
     IOReturn getAWDL_SYNC_ENABLED(apple80211_awdl_sync_enabled *p) override {
         return answer(OrchardSyncEnable,p);
     }

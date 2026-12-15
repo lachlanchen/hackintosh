@@ -332,6 +332,8 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
 
 
 def check(source, reference, tmp, *, slow_host=False):
+    from native_wifi_abi import peer_unsupported
+    from peer_layout import verify_object
     revision = stage(source, reference, tmp)
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
 
@@ -353,8 +355,21 @@ def check(source, reference, tmp, *, slow_host=False):
     ast = clang([*cpp, "-include", "NativeApple.hpp", "-include", tmp / "IO80211AWDLProtocol.h",
                  "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter=IO80211AWDLProtocol",
                  "-x", "c++", "/dev/null"], cxx=True)
-    verify_peer(Image(KERNEL, 12), json.loads(ast))
+    kernel, peer = Image(KERNEL, 12), json.loads(ast)
+    verify_peer(kernel, peer)
     clang([*cpp, "-I", tmp, ROOT/"tests/peer_protocol.cpp"], cxx=True)
+    clang([*cpp, "-I", tmp, ROOT/"tests/peer_create.cpp"], cxx=True)
+    with (tmp/"PeerUnsupported.inc").open("x") as output:
+        output.write(peer_unsupported(peer))
+    peer_object = tmp/"peer-if.o"
+    clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
+           "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",
+           "-Os", "-DDRIVER_PRIVATE", "-DAPPLE", "-DNeXT", "-fapple-kext", "-fasm-blocks",
+           "-Werror", "-Wframe-larger-than=2048", "-DORCHARD_PEER_FIXTURE", "-c",
+           ROOT/"radio/peer/PeerVirtual.cpp", "-o", peer_object], cxx=True)
+    imports = subprocess.check_output(["/usr/bin/xcrun", "nm", "-ju", peer_object], text=True, timeout=60)
+    verify_object(kernel, peer_object, set(imports.splitlines()))
+    del kernel
     print("Matched both peer class sizes and six typed timing setter/getter pairs.", flush=True)
     print("Matched 63 peer declarations and the additional address slot on 24G720.", flush=True)
     print("Matched twelve AWDL envelope lengths and both channel sequence readers.", flush=True)
@@ -403,10 +418,13 @@ def check(source, reference, tmp, *, slow_host=False):
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all", "-flto"]
     visit = tmp/"visit.o"
-    protocol = tmp/"protocol.o"
-    clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
-           "-I", ROOT/"radio/peer", *sanitize, "-c", ROOT/"tests/peer_protocol.cpp",
-           "-o", protocol], cxx=True)
+    protocol = []
+    for role in ("protocol", "create"):
+        output = tmp/(role+".o")
+        clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
+               "-I", ROOT/"radio/peer", *sanitize, "-c", ROOT/f"tests/peer_{role}.cpp",
+               "-o", output], cxx=True)
+        protocol.append(output)
     clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
            "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897", "-DSTA_SUPPORT", "-DUAP_SUPPORT", *direct,
            "-D__IO80211_TARGET=150200", "-D__MAC_15_2=150200", "-isystem", tmp/MLAN,
@@ -441,7 +459,7 @@ def check(source, reference, tmp, *, slow_host=False):
     for name in ("profile", "radio"):
         objects = [tmp/f"mlan_{u}.o" for u in UNITS if u != "pcie" or name == "profile"]
         if name == "radio":
-            objects.extend((protocol, "-lc++"))
+            objects.extend((*protocol, "-lc++"))
         test = tmp/f"peer-{name}"
         # Whole-driver sanitizer LTO can take over two minutes at low priority.
         clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test], timeout=1800 if slow_host else 900)

@@ -124,9 +124,13 @@ static void mailbox_returns(void)
 }
 
 #ifdef ORCHARD_HOST_MAILBOX
-#include "PeerWorker.h"
+#include "PeerRegistrationWorker.h"
+extern void peer_create_cases(const orchard_peer_registration *);
 static void history_result(orchard_probe *p,int matched)
 {
+    orchard_peer_registration registration;
+    assert(!orchard_registration_snapshot(&adapter,p,33,&registration));
+    assert(!registration.adapter && !registration.probe);
     assert(orchard_host_probe_history(NULL,&adapter,33)==ORCHARD_UNOBSERVED);
     assert(orchard_host_probe_history(p,NULL,33)==ORCHARD_REJECTED);
     assert(orchard_host_probe_history(p,&station,33)==ORCHARD_REJECTED);
@@ -137,11 +141,18 @@ static void history_result(orchard_probe *p,int matched)
     assert(!adapter.mlan_processing && !orchard_worker_confirm(p,&adapter,now));
     adapter.mlan_processing=MTRUE;
     assert(orchard_worker_confirm(p,&adapter,now));
+    assert(!orchard_registration_snapshot(&adapter,p,34,&registration));
+    assert(orchard_registration_snapshot(&adapter,p,33,&registration));
+    assert(orchard_registration_valid(&registration));
+    assert(registration.sampled_ns==now && registration.probe==33);
+    peer_create_cases(&registration);
     assert(!orchard_worker_confirm(p,&adapter,now+1));
     now=p->requested_ns+99999999;
     assert(orchard_worker_confirm(p,&adapter,now));
     ++now;
     assert(!orchard_worker_confirm(p,&adapter,now-1));
+    assert(!orchard_registration_snapshot(&adapter,p,33,&registration));
+    assert(!registration.adapter && !registration.probe);
     adapter.mlan_processing=MFALSE;
     orchard_host_probe_abort(p);
     assert(orchard_host_probe_history(p,&adapter,33)==ORCHARD_REJECTED);
