@@ -1,0 +1,28 @@
+--- a/oc_cio2.c
++++ b/oc_cio2.c
+@@ -78,5 +78,3 @@
+ #define MIPI_RAW10                   0x2bu
+-
+-static uint32_t rd(const oc_cio2 *c, uint32_t off) { return oc_rd(c->dev, kOCRegionCIO2, off); }
+-static void wr(const oc_cio2 *c, uint32_t off, uint32_t v) { oc_wr(c->dev, kOCRegionCIO2, off, v); }
++
+ static uint32_t pfn(uint64_t a) { return (uint32_t)(a >> 12); }
+@@ -255,3 +253,4 @@
+ }
+-
++
++#if 0 /* Map-only fixture: exclude all hardware operations and capture. */
+ static int rx_timing(int a, int b, long long freq, int def)
+@@ -592,9 +591,10 @@
+ }
+-
++
++#endif
+ void oc_cio2_release(oc_cio2 *c)
+ {
+     if (!c->dev)
+         return;
+     if (c->running)
+-        oc_cio2_stop(c);
++        return;
+     for (unsigned b = 0; b < OC_CIO2_MAX_BUFS; b++) {

@@ -123,6 +123,7 @@ public:
     }
 };
 
+#ifndef ORCHARD_CAMERA_MAPS
 namespace simulated {
 constexpr unsigned expectedBytes=2560;
 struct State {
@@ -230,3 +231,4 @@ public:
         delete this;
     }
 };
+#endif

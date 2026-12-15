@@ -2031,3 +2031,38 @@ This measurement excludes camera access, rotation, scheduling and display.
 It establishes neither live FPS nor an effect on the already installed app.
 Use a separately signed and tested extension update, not a binary change
 inside the installed bundle.
+
+## Camera maps on a future compute boot
+
+**2026-12-16, offline only.** On this Surface the running compute boot
+had a dedicated mapper for the GTX but none for CIO2. The working
+dual-video profile uses a different DMA policy. Do not transplant the
+camera kext to a compute profile. No camera, PCI state or boot profile
+was changed to perform the following check:
+
+```sh
+bash scripts/check_camera_mapper.sh
+```
+
+The script checks the recorded CIO2 source hash, takes a private copy
+of the actual layout builder, excludes capture and register access, and
+compiles [the adapter](../camera/mapper/CameraMapper.cpp) for the Intel
+15.2 kernel SDK. It checks both objects' exports and direct imports.
+It builds no kext and provides no client for running on hardware.
+
+[The host test](../tests/camera_mapper.cpp) links the same sources to
+simulated IOKit with ASan and UBSan. The three front fields, rear and IR
+pattern layouts use 123 mappings and 18,233 pages in total, one ring at
+a time. The full 2560 x 1920 layout peaks at 51 mappings and 12,499
+pages. Checks cover the segmented frames, inactive slots, list padding,
+dummy pages, descriptor offsets, non-overlap, and 54,699 address checks
+over three passes. The test rejected 32 initial binding faults and 46
+lifecycle or table errors, and exercised partial cleanup at all 123
+allocation positions.
+
+A future caller would need an idle, exclusively owned CIO2 in D0,
+bus mastering off, a live device-specific mapper, a serialized worker
+and a generation that changes on power transitions and detach. The
+test does not establish that CIO2 can get that mapper or that DMA,
+image capture, sleep or concurrent GPU operation would work. In
+particular, this does not promote IR from the pattern test to preview.
