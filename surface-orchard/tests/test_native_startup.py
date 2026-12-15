@@ -90,6 +90,14 @@ class NativeStartup(unittest.TestCase):
         first = (50, "binding-12", 1, 1, 1)
         gen.return_value, link.return_value = first, port
         self.assertEqual(audit.first_join(data, []), ("A", (port, first, "test-ip")))
+        route.return_value = False
+        with patch.object(audit, "default_port") as default:
+            default.return_value = b"en5"
+            self.assertEqual(audit.first_join(data, [], direct=True), ("A", (port, first, "test-ip")))
+            for other in (None, b"en1", b"en2", b"utun4"):
+                default.return_value = other
+                self.assertIsNone(audit.first_join(data, [], direct=True))
+        route.return_value = True
         for obj, values in ((job, [False]), (power, [False]), (route, [False]), (clients, [[{}]]),
                             (link, [None, ("en1", *port[1:])]), (ip, [None]),
                             (gen, [None, (50, "binding-11", 1, 1, 1), (*first[:3], 1, 0),
@@ -123,7 +131,7 @@ class NativeStartup(unittest.TestCase):
         first.return_value = stamp
         traffic.return_value = 77
         self.assertEqual(test(), 77)
-        traffic.assert_called_once_with(https=True, sustain=True, expected=stamp[1])
+        traffic.assert_called_once_with(https=True, sustain=True, expected=stamp[1], direct=False)
         traffic.return_value = 0
         startup.side_effect = [inputs, None]
         self.assertEqual(test(), 77)
@@ -135,6 +143,23 @@ class NativeStartup(unittest.TestCase):
         self.assertEqual(test(), 0)
         self.assertEqual(orchard_setup.main(["check-normal-boot", "--sustain"]), 0)
         startup.assert_called_with(normal=True)
+        args = ["check-normal-boot", "--sustain-direct"]
+        self.assertEqual(orchard_setup.main(args), 0)
+        startup.assert_called_with(normal=True)
+        first.assert_called_with(*inputs, direct=True)
+        traffic.assert_called_with(https=True, sustain=True, expected=stamp[1], direct=True)
+        first.side_effect = [stamp, None]
+        self.assertEqual(orchard_setup.main(args), 77)
+        startup.reset_mock()
+        self.assertEqual(audit.check(direct=True, sustain=True), 77)
+        self.assertEqual(audit.check(direct=True, normal=True), 77)
+        with patch("sys.stderr"):
+            for bad in (["check-native-boot", "--sustain-direct"], args+["--sustain"],
+                        ["check-normal-boot", "--sustain-d"], ["wifi-link", "--sustain-direct"]):
+                with self.assertRaises(SystemExit) as err:
+                    orchard_setup.main(bad)
+                self.assertEqual(err.exception.code, 2)
+        startup.assert_not_called()
         self.assertNotIn("local-address", str(log.call_args_list))
 
     def setUp(self):

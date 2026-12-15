@@ -96,8 +96,12 @@ def main(argv=None):
     for mode, label in (("native", "native.cfg"), ("normal", "normal station")):
         native = commands.add_parser("check-" + mode + "-boot", allow_abbrev=False,
                                      help=f"inspect {label} startup, radio, Bluetooth and IPv4 without joining")
-        native.add_argument("--sustain", action="store_true",
-                            help="verify the first join with six Marvell-bound Apple HTTPS requests over two minutes")
+        traffic = native.add_mutually_exclusive_group()
+        traffic.add_argument("--sustain", action="store_true",
+                             help="six Wi-Fi-bound Apple HTTPS requests in two minutes, en1 default required")
+        if mode == "normal":
+            traffic.add_argument("--sustain-direct", action="store_true",
+                                 help="same six requests with built-in Wi-Fi already the default; no route changes")
     compute = commands.add_parser("check-compute-boot",allow_abbrev=False,
                                   help="check a fresh compute.cfg or pair.cfg boot without a device request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
@@ -171,7 +175,8 @@ def main(argv=None):
         return check_boot()
     if args.action in ("check-native-boot", "check-normal-boot"):
         from check_native_startup import check
-        return check(sustain=args.sustain, normal=args.action == "check-normal-boot")
+        direct = getattr(args, "sustain_direct", False)
+        return check(sustain=args.sustain or direct, normal=args.action == "check-normal-boot", direct=direct)
     if args.action == "check-compute-boot":
         from check_gpu import check_compute_boot
         return check_compute_boot(capacity=args.capacity,survey=args.inventory)

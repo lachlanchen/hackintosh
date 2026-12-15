@@ -57,9 +57,12 @@ touch and Bluetooth audio on the separate `native.cfg` boot.
 **First ordinary login pending.** Connect AC, sign in within three
 minutes and leave Camera closed until the radio starts. Neither the
 Kingston nor the independent adapter is required for daily startup.
-Keep the adapter for the first attended traffic check. Run
-`./orchard check-normal-boot` or add `--sustain` for the six-sample
-traffic test before manual joins. [Recovery and limits](docs/NATIVE-WIFI.md#normal-station-recovery).
+Use `./orchard check-normal-boot` for a local check. For the optional
+six-sample traffic test, before a manual join, use
+`./orchard check-normal-boot --sustain-direct` if Marvell Wi-Fi is
+already the default, or `--sustain` instead if en1 is the default.
+Keep the backup adapter connected for remote access. Do not switch
+routes to run a test. [Recovery and limits](docs/NATIVE-WIFI.md#normal-station-recovery).
 No GPU, AWDL or infrared experiment is enabled on normal boot.
 
 **Check what is installed without rebooting:** run `./orchard check-defaults`

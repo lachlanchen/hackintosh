@@ -57,8 +57,8 @@ def join_generation(expected):
     return identity, revision, counts[2], counts[6], counts[7]
 
 
-def connection(*, https=False, sustain=False, expected=None):
-    if expected is not None and not sustain:
+def connection(*, https=False, sustain=False, expected=None, direct=False):
+    if (expected is not None and not sustain) or (direct and expected is None):
         return 77
     if sustain and not https:
         print("Use --sustain with --https to request six bound transfers.")
@@ -70,8 +70,10 @@ def connection(*, https=False, sustain=False, expected=None):
     route = default_port() if https else None
     generation = None
     if sustain:
-        if route!=b"en1" or original[0]=="en1":
-            print("The sustained test needs the independent en1 default. No requests.")
+        required = original[0].encode("ascii") if direct else b"en1"
+        if route != required or original[0] == "en1":
+            print("The sustained test needs Marvell Wi-Fi as the default. No requests." if direct else
+                  "The sustained test needs the independent en1 default. No requests.")
             return 77
         generation = join_generation(original)
         if not generation:

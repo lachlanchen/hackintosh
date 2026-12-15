@@ -1236,10 +1236,25 @@ stick and en1 are mandatory for installation, not for ordinary startup.
 until the radio starts.** The helper does not reset or retry the card.
 Never start another firmware upload on a marked boot.
 
-Use `./orchard startup` for the normal jobs, `./orchard check-normal-boot`
-for the station and IPv4. With the independent adapter active and first,
-add `--sustain` before opening cameras or selecting a network. This
-requires one completed join. A passing USB test does not pass this check.
+Use `./orchard startup` for the normal jobs and `./orchard check-normal-boot`
+for the station and IPv4. Neither requests an HTTPS transfer. To check
+the first completed join before opening cameras or selecting a network,
+choose **one** optional test for the existing IPv4 default:
+
+| Existing default route | Six Marvell-bound requests to Apple over two minutes |
+| --- | --- |
+| Built-in Marvell Wi-Fi | `./orchard check-normal-boot --sustain-direct` |
+| Independent en1 adapter | `./orchard check-normal-boot --sustain` |
+
+No route changes, connection retries or second firmware requests. Both
+tests require a stable station, address, first join and boot. They stop
+if the default route changes at a check, including when en1 takes over.
+The first form is for the **internal** profile only. The USB trial and
+the installation gate still require en1. Keep remote access intact; a
+VPN, a different primary interface or a later join can make this test
+inconclusive without indicating a broken driver. A matching sample does
+not prove that login was unattended. Confirm that separately. A passing
+USB test does not pass this check.
 
 If the new profile fails, use the verified Kingston. `configfile /normal.cfg`
 at its GRUB prompt boots the previous radio without the custom cameras;

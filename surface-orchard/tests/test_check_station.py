@@ -89,6 +89,45 @@ class StationTests(unittest.TestCase):
             self.assertEqual(test(),77)
             self.assertEqual(run.call_count,2)
 
+    @patch("check_station.time.sleep")
+    @patch("check_station.time.monotonic", return_value=0)
+    @patch("check_station.subprocess.run")
+    @patch("check_station.observe", return_value=0)
+    @patch("check_station.default_port", return_value=b"en7")
+    @patch("check_station.join_generation", return_value=(100, "binding-12", 2, 1, 1))
+    @patch("check_station.ipv4", return_value="test-address")
+    @patch("check_station.registry", return_value=[NATIVE])
+    def test_direct_boot_stays_on_the_station(self, registry, addr, join, route, observe, run, clock, sleep):
+        original = check.linked_port([NATIVE])
+        expected = original, join.return_value, addr.return_value
+        run.return_value.returncode = 0
+
+        def test():
+            run.reset_mock()
+            return check.connection(https=True, sustain=True, expected=expected, direct=True)
+
+        with patch("sys.stdout", new=io.StringIO()) as log:
+            self.assertEqual(check.connection(https=True, sustain=True, direct=True), 77)
+            for other in (None, b"en1", b"en8", b"utun1"):
+                route.return_value = other
+                self.assertEqual(test(), 77)
+                run.assert_not_called()
+            observe.assert_not_called()
+            route.return_value = b"en7"
+            self.assertEqual(test(), 0)
+            self.assertEqual(run.call_count, 7)
+            self.assertEqual([x.args[0][-1] for x in run.call_args_list[1:]], ["en7"]*6)
+            # Reverting to the backup route before or after any sample is a failure.
+            for step in range(1, 13):
+                route.side_effect = [b"en7"]*step + [b"en1"]
+                self.assertEqual(test(), 77)
+                self.assertEqual(run.call_count, 1 + step//2)
+            route.side_effect = None
+            join.return_value = (100, "binding-12", 2, 2, 2)
+            self.assertEqual(test(), 77)
+            run.assert_not_called()
+            self.assertNotIn("test-address", log.getvalue())
+
     @patch("check_station.subprocess.check_output")
     def test_one_default_interface_only(self, read):
         for output in (b"", b"interface: en1 \ninterface: en1\n", b"interface: en5?\n",

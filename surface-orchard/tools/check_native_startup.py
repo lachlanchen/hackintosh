@@ -7,7 +7,7 @@ from uuid import UUID
 from check_airdrop import bluetooth_ready, linked_port
 from check_restart import route_present
 from check_startup import agent, camera_job, radio_job
-from check_station import connection, ipv4, join_generation
+from check_station import connection, default_port, ipv4, join_generation
 from native_startup import NATIVE_SCRIPT, NORMAL_SCRIPT, RADIO, SCRIPT, trusted
 from orchard_postboot import DUAL_VIDEO, SCENE_ATTACHED, registry, report
 from stage_native import NORMAL_START, START
@@ -79,15 +79,21 @@ def power_observed(session):
     return value.returncode == 0 and value.stdout.strip() == str(UUID(session)).upper().encode("ascii")
 
 
-def first_join(data, controllers):
+def first_join(data, controllers, *, direct=False):
     camera = data["front_camera_trial"]
     session = data["boot_session"]
     link = linked_port(controllers)
-    if (data.get("ac_power") is not True or not route_present() or not link or link[0] == "en1" or
+    if not link or link[0] == "en1":
+        print("Need a linked Marvell station, separate from the backup port.")
+        return None
+    if not (default_port() == link[0].encode("ascii") if direct else route_present()):
+        print("Need Marvell Wi-Fi as the IPv4 default." if direct else "Need the active en1 default.")
+        return None
+    if (data.get("ac_power") is not True or
             any(camera.get(k) != "idle" for k in ("driver_status", "rear_capture")) or
             registry("-c", "OrchardFrontVideoClient", 1) or not power_observed(session) or
             not agent("wifi-menu", "Menu", "OrchardWiFi") or not agent("touch", "Touch", "OrchardTouch")):
-        print("Need AC, active en1, idle cameras, login jobs, a power observation and a linked station.")
+        print("Need AC, idle cameras, login jobs and a Wi-Fi power observation.")
         return None
     generation = join_generation(link)
     address = ipv4(link[0])
@@ -97,20 +103,24 @@ def first_join(data, controllers):
     return session, (link, generation, address)
 
 
-def check(*, sustain=False, normal=False):
+def check(*, sustain=False, normal=False, direct=False):
+    if direct and not (normal and sustain):
+        return 77
     initial = startup(normal=normal)
     if not initial:
         return 77
     print("Startup observed. No proof of how a network was selected, traffic, audio, preview or AirDrop.")
     if not sustain:
         return connection()
-    before = first_join(*initial)
-    if not before or connection(https=True, sustain=True, expected=before[1]):
+    before = first_join(*initial, direct=direct)
+    if not before or connection(https=True, sustain=True, expected=before[1], direct=direct):
         return 77
     final = startup(normal=normal)
-    if not final or first_join(*final) != before:
+    if not final or first_join(*final, direct=direct) != before:
         print("Startup or first station snapshot changed. Result not confirmed.")
         return 77
     print("First recorded join and startup checks matched before and after all six samples.")
+    if direct:
+        print("Marvell Wi-Fi was the IPv4 default at every check.")
     print("Confirm no manual network selection at login. No boot changes made.")
     return 0
