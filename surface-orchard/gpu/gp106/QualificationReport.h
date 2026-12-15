@@ -2,7 +2,7 @@
 #import <Foundation/Foundation.h>
 
 typedef enum {
-    Stop, WaitingForIdentity, WaitingForMemory, Released
+    Stop, WaitingForIdentity, WaitingForMemory, Released, WaitingForSize
 } QualificationReport;
 
 static bool exactNumber(id value, unsigned expected) {
@@ -14,7 +14,14 @@ static bool exactNumber(id value, unsigned expected) {
 // Read one registry snapshot. Partial evidence or a stale final result
 // must not cause a request or be interpreted as a completed transaction.
 static QualificationReport report(NSDictionary *d) {
+#ifdef ORCHARD_CAPACITY_ONLY
+    if (![d[@"OrchardAperturePolicy"] isEqual:@"capacity-v1"]) return Stop;
+    id size=d[@"OrchardCapacityState"], nominal=d[@"OrchardVRAMMiB"], limit=d[@"OrchardAddressableMiB"];
+    if (![d[@"OrchardTrainingMemoryState"] isEqual:@"training-memory-prepared-and-released"] &&
+        (![size isEqual:@"awaiting-memory"] || nominal || limit)) return Stop;
+#else
     if (![d[@"OrchardAperturePolicy"] isEqual:@"physical-v2"]) return Stop;
+#endif
     id page=d[@"OrchardBAR0Check"];
     id state=d[@"OrchardApertureState"], memory=d[@"OrchardTrainingMemoryState"];
     id code=d[@"OrchardTrainingMemoryStatus"], command=d[@"OrchardPCICommand"];
@@ -29,6 +36,14 @@ static QualificationReport report(NSDictionary *d) {
         issued!=(__bridge id)kCFBooleanTrue || restored!=(__bridge id)kCFBooleanTrue)
         return Stop;
     if ([memory isEqual:@"waiting-for-local-request"] && !code) return WaitingForMemory;
+#ifdef ORCHARD_CAPACITY_ONLY
+    if ([memory isEqual:@"training-memory-prepared-and-released"] && exactNumber(code,0)) {
+        if ([size isEqual:@"waiting-for-local-request"] && !nominal && !limit) return WaitingForSize;
+        if ([size isEqual:@"size-confirmed-and-released"] && exactNumber(nominal,6144) &&
+            (exactNumber(limit,6144) || exactNumber(limit,5760))) return Released;
+    }
+#else
     if ([memory isEqual:@"training-memory-prepared-and-released"] && exactNumber(code,0)) return Released;
+#endif
     return Stop;
 }

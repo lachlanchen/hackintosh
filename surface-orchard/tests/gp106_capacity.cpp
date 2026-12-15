@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: MIT
+#include "../gpu/gp106/CapacityTrial.hpp"
+#include <cassert>
+#include <cstdio>
+
+using namespace orchard;
+using namespace orchard::pascal::frame;
+
+struct Surface {
+    Receipt fixed{{true,0,0},71,72,73};
+    unsigned fault=0, lose=0, checks=0, stale=0, pins=0, reads=0, writes=0;
+    bool opened=false, closed=false, decoded=false, removed=false;
+    Config pciState(uint64_t id) {
+        assert(id==fixed.endpoint);
+        if (++checks==lose) removed=true;
+        if (removed) return {false,0xffff,-1};
+        return {true,static_cast<uint16_t>(fixed.initial.command|(decoded?2:0)),0};
+    }
+    bool open() { assert(!opened && !closed); opened=fault!=1; return opened; }
+    bool pin(Receipt r,uint32_t &base) {
+        assert(opened && !decoded && !reads && r.mapper==fixed.mapper);
+        base=fault==2 ? 0 : fault==3 ? 1 : 0xe0000000;
+        return fault!=4;
+    }
+    bool bound(Receipt r) {
+        assert(opened && r.generation==fixed.generation);
+        return ++pins!=stale;
+    }
+    bool memoryEnable(bool value) {
+        assert(opened && !removed && decoded!=value);
+        ++writes;
+        const bool was=decoded;
+        if (fault==5) return true;
+        if (fault!=6 && !(fault==7 && !value)) decoded=value;
+        return was;
+    }
+    bool read(Lease lease,Reading &r) {
+        assert(lease.valid() && lease.generation==fixed.generation && !lease.previous &&
+               lease.base==0xe0000000 && lease.command==(fixed.initial.command|2));
+        assert(opened && decoded && !removed && reads++==0);
+        r={{73,1,0x136000a1,0x307},{73,2,0x136000a1,0x307}};
+        switch (fault) {
+        case 8: return false;
+        case 9: ++r.second.sizeWord; break;
+        case 10: ++r.second.boot0; break;
+        case 11: ++r.first.generation; ++r.second.generation; break;
+        case 12: ++r.first.ordinal; ++r.second.ordinal; break;
+        case 13: r.first.sizeWord=r.second.sizeWord=~0u; break;
+        case 14: decoded=false; break;
+        case 16: r.first.sizeWord=r.second.sizeWord=0x40000307; break;
+        }
+        return true;
+    }
+    void close() { assert(opened && !closed); opened=false; closed=true; }
+    bool released(Receipt r) {
+        assert(!opened && closed && !decoded && !removed && r.endpoint==fixed.endpoint);
+        return fault!=15;
+    }
+    void check(bool success=false) {
+        Capacity out{7,8,{9,10}};
+        auto status=readCapacity(*this,fixed,out);
+        assert((status==nullptr)==success && !opened && reads<=1 && writes<=2);
+        if (success) {
+            assert(closed && reads==1 && writes==2 && !decoded);
+            assert(out.nominal==6ULL<<30 && out.addressable==
+                (fault==16 ? out.nominal/16*15 : out.nominal));
+        } else {
+            assert(out.nominal==7 && out.addressable==8 && out.interior.offset==9 &&
+                   out.interior.bytes==10);
+            if (!removed && fault!=7) assert(!decoded);
+        }
+    }
+};
+
+int main() {
+    unsigned rejected=0;
+    for (unsigned mask=0;mask<=0x400;mask+=0x400) {
+        Surface good;
+        good.fixed.initial.command=mask;
+        good.check(true);
+        for (unsigned i=1;i<=16;++i) {
+            Surface s;
+            s.fixed=good.fixed;
+            s.fault=i;
+            s.check(i==16);
+            rejected+=i!=16;
+            if (i==5 || i==6) assert(s.writes==1 && !s.reads);
+        }
+        for (unsigned i=1;i<=good.checks;++i) {
+            Surface s;
+            s.fixed=good.fixed;
+            s.lose=i;
+            s.check();
+            ++rejected;
+        }
+        for (unsigned i=1;i<=good.pins;++i) {
+            Surface s;
+            s.fixed=good.fixed;
+            s.stale=i;
+            s.check();
+            assert(!s.decoded);
+            ++rejected;
+        }
+        for (unsigned i=0;i<=8;++i) {
+            CapacityGate g;
+            Receipt r=good.fixed,t{};
+            switch (i) {
+            case 1: r.initial.card=false; break;
+            case 2: r.initial.power=3; break;
+            case 3: r.initial.command|=4; break;
+            case 4: r.mapper=0; break;
+            case 5: r.endpoint=0; break;
+            case 6: r.mapper=r.endpoint; break;
+            case 7: r.generation=0; break;
+            }
+            assert(!g.take(t) && g.arm(r,i!=8)==!i && !g.arm(good.fixed,true));
+            assert(g.take(t)==!i && !g.take(t));
+            if (!i) assert(same(t.initial,r.initial) && t.endpoint==r.endpoint &&
+                           t.mapper==r.mapper && t.generation==r.generation);
+            else ++rejected;
+        }
+    }
+    std::printf("GP106 capacity session: %u refusals, both PCI states and both size limits, simulated only.\n",rejected);
+}

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#ifndef ORCHARD_CAPACITY_ONLY
+#error "Not part of the two-step qualification build"
+#endif
+#include "CapacityTrial.hpp"
+
+namespace {
+// Bound to the same open PCI provider as the training-memory owner.
+// The only CPU mappings are created and torn down by frame::measure.
+struct CapacitySession : Session {
+    using Receipt=orchard::pascal::frame::Receipt;
+    orchard::MapperBinding binding;
+    const uint64_t &generation;
+
+    orchard::Config pciState(uint64_t endpoint) const {
+        if (client->isInactive() || client->getProvider()!=pci || pci->isInactive() ||
+            pci->getRegistryEntryID()!=endpoint)
+            return {false,0xffff,-1};
+        return orchard::pciState(pci);
+    }
+    bool bound(Receipt r) const {
+        return mapper && mapper->getRegistryEntryID()==r.mapper && !mapper->isInactive() &&
+               mapper->getPageSize()==4096 && pci->isOpen(client) && current(r,true);
+    }
+    bool pin(Receipt r,uint32_t &base) {
+        if (!selectMapper() || !bound(r)) return false;
+        auto bar=pci->getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);
+        base=pci->configRead32(kIOPCIConfigBaseAddress0);
+        IOByteCount length=0;
+        return bar && bar->getLength()==0x1000000 &&
+               bar->getPhysicalSegment(0,&length,kIOMemoryMapperNone)==base && length==0x1000000;
+    }
+    bool memoryEnable(bool enable) { return pci->setMemoryEnable(enable); }
+    bool read(orchard::pascal::frame::Lease lease,orchard::pascal::frame::Reading &out) {
+        orchard::pascal::frame::Probe probe;
+        return orchard::pascal::frame::measure(probe,{*pci,*client,*mapper,binding,generation},
+                                               lease,out);
+    }
+    void close() {
+        Session::close();
+        mapper=nullptr;
+    }
+    bool released(Receipt r) const { return !mapper && !pci->isOpen() && current(r,false); }
+private:
+    bool current(Receipt r,bool opened) const {
+        if (__atomic_load_n(&generation,__ATOMIC_ACQUIRE)!=r.generation ||
+            client->isInactive() || client->getProvider()!=pci || !matchesTrial(pci,true) ||
+            pci->getRegistryEntryID()!=r.endpoint) return false;
+        OSObject *value=pci->copyProperty("iommu-parent");
+        auto parent=OSDynamicCast(IOMapper,value);
+        const auto address=reinterpret_cast<uintptr_t>(parent);
+        const bool ok=parent && (!opened || parent==mapper) &&
+                      parent->getRegistryEntryID()==r.mapper && !parent->isInactive() &&
+                      parent->metaCast("AppleVTDDeviceMapper") && parent->getPageSize()==4096 &&
+                      binding.bound(systemMapper(),address,address);
+        OSSafeReleaseNULL(value);
+        return ok && __atomic_load_n(&generation,__ATOMIC_ACQUIRE)==r.generation;
+    }
+};
+}

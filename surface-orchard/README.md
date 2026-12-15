@@ -37,6 +37,7 @@ Already have the per-user Orchard menu? `./orchard install-menu` builds
 and stages the [menu update](docs/DISTRIBUTION.md#orchard-menu) for next login.
 Read-only checks: `./orchard startup` (normal profile), [`./orchard wifi`](docs/NATIVE-WIFI.md#native-service-check),
 [`./orchard pressure --seconds 15`](docs/references/STALLS.md#system-file-pressure),
+[`./orchard bluetooth --seconds 45`](docs/references/STALLS.md#bluetooth-service-restarts),
 [`./orchard battery`](docs/BATTERY.md#check-the-current-boot), [`./orchard typing`](docs/DAILY-USE.md#type-cover-typing-guard), `./orchard audio`, `./orchard gpu`
 and `./orchard airdrop`. See [checking the independent video fallback](docs/DISTRIBUTION.md#boot-checks).
 
@@ -66,7 +67,9 @@ returns 77 on a recognized compute boot. It never starts a radio.
 passed on the Surface on 2026-12-15. The chip ID was read and PCI state
 restored. The second check mapped, compared and released the training
 image. This tests host memory mapping, not GPU execution or CUDA. Use
-`./orchard gpu` for results. Do not repeat a request.
+`./orchard gpu` for results. Do not repeat a request. The
+[three-stage size reader](docs/NVIDIA-RESEARCH.md#three-stage-capacity-experiment)
+is a separate build, not installed or verified on hardware.
 
 **Optional USB profiles.** On the recorded Kingston only, save work,
 connect AC and the independent USB network adapter, then press `c` at GRUB.

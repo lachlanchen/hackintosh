@@ -44,10 +44,12 @@ class GpuAudit(unittest.TestCase):
                      "vendor-id": b"\x86\x80\0\0", "pcidebug": "0:28:4",
                      "IORegistryEntryChildren": [self.dev]}
 
-    def observe(self, *, args=b"", mapper=True, table=header(BODY), extra=(), login=None, second=None):
+    def observe(self, *, args=b"", mapper=True, table=header(BODY), extra=(), login=None, second=None, loaded=b""):
         def reader(cmd, *params):
             if cmd == "/usr/sbin/sysctl" and params == ("-n", "kern.bootargs"):
                 return args
+            if cmd == "/usr/bin/kmutil" and params == ("showloaded","--list-only"):
+                return loaded
             self.assertEqual((cmd, *params), (str(gpu.READER), "--dmar-stdout"))
             if table is None:
                 raise FileNotFoundError
@@ -138,7 +140,8 @@ class GpuAudit(unittest.TestCase):
                       "OrchardApertureState","CFBundleIdentifier","OrchardTrainingMemoryState"):
             with patch.dict(node,{field:0}):
                 self.assertIsNone(gpu.waiting([self.port],loaded))
-        snapshot = dict(gtx_generation=initial, gpu_aperture=gpu.aperture_state([self.port],b"0000:02:00.0"),
+        snapshot = dict(gtx_generation=initial, compute_trial="physical-v2",
+                        gpu_aperture=gpu.aperture_state([self.port],b"0000:02:00.0"),
                         ac_power=True,intel_accelerator_attached=True)
         result = {"--list-only":loaded.encode(),"-buildVersion":b"24G720", "kern.bootargs":b"-v",
                   "ps":b"AC Power","--dmar-stdout":header(BODY)}
@@ -154,6 +157,18 @@ class GpuAudit(unittest.TestCase):
                 patch("check_restart.route_present",return_value=True) as route, \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(gpu.check_compute_boot(),0)
+            self.assertEqual(gpu.check_compute_boot(capacity=True),77)
+            cap = loaded.replace(gpu.MANUAL_UUID,gpu.CAPACITY_UUID)
+            with patch.dict(node,OrchardAperturePolicy="capacity-v1",OrchardCapacityState="awaiting-memory"), \
+                    patch.dict(result,{"--list-only":cap.encode()}):
+                self.assertEqual(gpu.check_compute_boot(capacity=True),77)
+                with patch.dict(snapshot,compute_trial="capacity-v1"):
+                    self.assertEqual(gpu.check_compute_boot(capacity=True),0)
+                    self.assertEqual(gpu.check_compute_boot(),77)
+                    self.assertIsNone(gpu.waiting([self.port],loaded,capacity=True))
+                    for field in ("OrchardVRAMMiB","OrchardAddressableMiB","OrchardCapacityState"):
+                        with patch.dict(node,{field:0}):
+                            self.assertIsNone(gpu.waiting([self.port],cap,capacity=True))
             for name in ("orchard,normal-station", "orchard,station-start", "orchard,native-wifi-trial",
                          "orchard,front-scene-trial", "OrchardCameraUserClient","OrchardFrontVideoClient"):
                 marked.add(name)
@@ -241,8 +256,11 @@ class GpuAudit(unittest.TestCase):
         self.assertEqual(self.observe(), 77)
         self.probe["IORegistryEntryChildren"].clear()
         self.assertEqual(self.observe(), 77)
-        self.probe.update(OrchardAperturePolicy="physical-v2", OrchardBAR0Check="physical-confirmed")
-        self.assertEqual(self.observe(), 0)
+        self.probe.update(OrchardAperturePolicy="physical-v2", OrchardBAR0Check="physical-confirmed",
+                          IORegistryEntryID=103,CFBundleIdentifier="art.lazying.driver."+gpu.MANUAL)
+        context = self.manual_context("physical-v2",gpu.MANUAL_UUID)
+        self.assertEqual(self.observe(),77)
+        self.assertEqual(self.observe(**context), 0)
         for key, bad in (("OrchardAperturePolicy", "old"), ("OrchardBAR0Check", "unmap-failed"),
                          ("OrchardApertureState", "waiting-for-local-request"),
                          ("OrchardTrainingMemoryState", "waiting-for-local-request"),
@@ -251,10 +269,45 @@ class GpuAudit(unittest.TestCase):
             original = self.probe[key]
             self.probe[key] = bad
             with self.subTest(key=key):
-                self.assertEqual(self.observe(), 77)
+                self.assertEqual(self.observe(**context), 77)
             self.probe[key] = original
         self.dev["IORegistryEntryChildren"].append(self.memory)
-        self.assertEqual(self.observe(), 77)
+        self.assertEqual(self.observe(**context), 77)
+
+    def manual_context(self,policy,uuid):
+        epoch = gpu.gtx_generation([self.port],b"0000:02:00.0")
+        return dict(loaded=f"art.lazying.driver.{gpu.MANUAL} (0.1.0) {uuid}".encode(),
+                    login=dict(gtx_generation=epoch,compute_trial=policy))
+
+    def test_capacity_requires_both_consistent_results_and_owner(self):
+        del self.dev["orchard,gp106-aperture-trial"]
+        self.dev["orchard,gp106-manual-trial"] = b"\1"
+        self.probe.update(self.memory,IOObjectClass=gpu.MANUAL,IORegistryEntryChildren=[],
+                          CFBundleIdentifier="art.lazying.driver."+gpu.MANUAL, IORegistryEntryID=103,
+                          OrchardAperturePolicy="capacity-v1", OrchardBAR0Check="physical-confirmed",
+                          OrchardCapacityState="size-confirmed-and-released", OrchardVRAMMiB=6144,
+                          OrchardAddressableMiB=6144)
+        context=self.manual_context("capacity-v1",gpu.CAPACITY_UUID)
+        for value in (6144,5760):
+            with patch.dict(self.probe,OrchardAddressableMiB=value):
+                self.assertEqual(self.observe(**context),0)
+                self.assertIn(f"{value} MiB addressable",self.output)
+        for invalid in ({'login':None},self.manual_context("physical-v2",gpu.CAPACITY_UUID),
+                        self.manual_context("capacity-v1",gpu.MANUAL_UUID)):
+            self.assertEqual(self.observe(**(context|invalid)),77)
+        for field,bad in (("OrchardCapacityState","awaiting-memory"),("OrchardAddressableMiB",True),
+                          ("OrchardAddressableMiB",6144.0),("OrchardAddressableMiB",8192),
+                          ("OrchardVRAMMiB",6144.0),("OrchardVRAMMiB",5760),
+                          ("IORegistryEntryID",0),("OrchardTrainingMemoryStatus",1)):
+            with self.subTest(field=field,value=bad), patch.dict(self.probe,{field:bad}):
+                self.assertEqual(self.observe(**context),77)
+                self.assertNotIn("qualification test is complete",self.output)
+        for change in (dict(OrchardAddressableMiB=5760), dict(IORegistryEntryID=104),
+                       dict(OrchardAperturePolicy="physical-v2"),dict(OrchardCapacityState=None)):
+            other = self.dev | dict(IORegistryEntryChildren=[self.probe|change])
+            last = self.port | dict(IORegistryEntryChildren=[other])
+            self.assertEqual(self.observe(second=last,**context),77)
+            self.assertNotIn("qualification test is complete",self.output)
 
     def test_inconsistent_or_failed_trial(self):
         for status in (False, None, 1, 0xdead):

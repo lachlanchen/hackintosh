@@ -26,7 +26,7 @@ case ${1:-identity} in
     exit 0 ;;
   identity) name=OrchardGP106Identity; source=gpu/gp106/OrchardGP106.cpp; test=tests/gp106_identity.cpp; define=() ;;
   aperture) name=OrchardGP106Aperture; source=gpu/gp106/OrchardGP106Aperture.cpp; test=tests/gp106_aperture.cpp; define=(-DORCHARD_APERTURE) ;;
-  memory|mapper|qualification)
+  memory|mapper|qualification|capacity)
     python3 tools/build_pascal_launch.py
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch tests/gp106_training_vm.cpp -o "$out/vm-test"
     "$out/vm-test"
@@ -58,7 +58,7 @@ case ${1:-identity} in
       "$out/gr-context-test"
       xcrun clang++ "${host_flags[@]}" -DORCHARD_QUEUE_TEST -iquote tests -I"$out/fixture" -I"$out/probe" \
         tests/gp106_{fecs,queue}.cpp gpu/gp106/{FecsExchange,Sec2Exchange,FrameArena,FirstSpace,FrameProbe}.cpp \
-        gpu/gp106/{QueueBacking,QueueControl,UserdPort,Runlist,ScheduledEngine,TrainingMemory,TrainingRun}.cpp \
+        gpu/gp106/{QueueBacking,QueueControl,UserdPort,Runlist,ScheduledEngine,FifoPort,UserdWindow,TrainingMemory,TrainingRun}.cpp \
         "${gr_sources[@]}" -o "$out/fecs-test"
       "$out/fecs-test"
       xcrun clang++ "${host_flags[@]}" tests/gp106_distribution.cpp gpu/gp106/GrContext.cpp gpu/gp106/GrDistribution.cpp \
@@ -91,6 +91,10 @@ case ${1:-identity} in
         -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
         -c gpu/gp106/ScheduledEngine.cpp -o "$out/ScheduledEngine.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/FifoPort.cpp -o "$out/FifoPort.o"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/UserdWindow.cpp -o "$out/UserdWindow.o"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/FrameArena.cpp -o "$out/FrameArena.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/FirstSpace.cpp -o "$out/FirstSpace.o"
@@ -98,7 +102,8 @@ case ${1:-identity} in
         -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
         -c gpu/gp106/FrameProbe.cpp -o "$out/FrameProbe.o"
       file "$out/FecsExchange.o" "$out/QueueBacking.o" "$out/QueueControl.o" "$out/UserdPort.o" "$out/Runlist.o" \
-        "$out/ScheduledEngine.o" "$out/FrameArena.o" "$out/FirstSpace.o" "$out/FrameProbe.o" "$out/GrBound.o"
+        "$out/ScheduledEngine.o" "$out/FifoPort.o" "$out/UserdWindow.o" "$out/FrameArena.o" \
+        "$out/FirstSpace.o" "$out/FrameProbe.o" "$out/GrBound.o"
     fi
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -iquote tests -I"$out/fixture" -Ibuild/pascal-launch \
       -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
@@ -114,10 +119,24 @@ case ${1:-identity} in
       exit 0
     fi
     extra+=("$out/TrainingMemory.o")
-    if [[ $1 == qualification ]]; then
+    if [[ $1 == qualification || $1 == capacity ]]; then
       name=OrchardGP106Qualification; source=gpu/gp106/OrchardGP106Qualification.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_QUALIFICATION)
       objc=(-fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible -framework Foundation)
+      if [[ $1 == capacity ]]; then
+        opts=(-DORCHARD_CAPACITY_ONLY -Ibuild/pascal-launch)
+        objc+=(-DORCHARD_CAPACITY_ONLY)
+        flags+=("${opts[@]}" -Wframe-larger-than=2048)
+        xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+          -fno-sanitize-recover=all "${opts[@]}" tests/gp106_capacity.cpp gpu/gp106/FrameArena.cpp \
+          -o "$out/capacity-test"
+        "$out/capacity-test"
+        for unit in FrameArena FrameProbe; do
+          xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
+            -Wall -Wextra -Werror -Wno-deprecated-declarations -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
+          extra+=("$out/$unit.o")
+        done
+      fi
       xcrun clang "${objc[@]}" tests/gp106_report.m -o "$out/report-test"
       "$out/report-test"
       xcrun clang "${objc[@]}" -framework IOKit -framework CoreGraphics -framework SystemConfiguration \
@@ -133,7 +152,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

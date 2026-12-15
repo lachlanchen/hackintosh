@@ -29,6 +29,7 @@ MEMORY = "OrchardGP106MemoryTrial"
 MANUAL = "OrchardGP106Qualification"
 MANUAL_MARKER = "orchard,gp106-manual-trial"
 MANUAL_HELPER = "61079c3cbda6e57b41e15ffd3ea6ebdca9f5062307c8674655a2aa55c16e1bc0"
+CAPACITY_HELPER = "4e69d5c6f2a35d37379451fdf57ca9cc8700acff88f19efc46cc7b81b46d8c71"
 TRIAL = "orchard,gp106-memory-trial"
 APPLE = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 VALIDATOR = ROOT / "build/opencore-1.0.6/Utilities/ocvalidate/ocvalidate"
@@ -261,17 +262,20 @@ def validate_review(original, candidate, validator=VALIDATOR):
 
 
 @contextmanager
-def reviewed_copy(archive, build, manual=False):
+def reviewed_copy(archive, build, manual=False, *, capacity=False):
+    if capacity and not manual:
+        raise ValueError("Capacity requires an attended manual build")
     if os.getuid() == 0 or build.resolve().parent != ROOT/"build" or build.is_symlink():
         raise ValueError("Use a local, unprivileged mapper build")
     if digest(VALIDATOR) != "bb2be1660a286e23262c7b0bd3b517b305cdf7133715db60f47516d2c62bca43":
         raise ValueError("Unexpected local validator")
     variable = release(archive, PROFILE)
     helper = build/("request-qualification" if manual else "request-memory")
-    if helper.is_symlink() or digest(helper) != (MANUAL_HELPER if manual else HELPER):
+    pin = CAPACITY_HELPER if capacity else MANUAL_HELPER if manual else HELPER
+    if helper.is_symlink() or digest(helper) != pin:
         raise ValueError("Manual request helper changed")
     bundle = build/((MANUAL if manual else MEMORY) + ".kext")
-    files = verify(bundle)
+    files = verify(bundle, capacity=capacity)
     legacy = verify(PROFILE/"Kexts"/(NEW + ".kext"))
     base = ROOT/"private/efi-2026-11-26/EFI/OC/config.plist"
     original = PROFILE/"config.plist"

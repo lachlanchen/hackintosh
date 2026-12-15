@@ -7,6 +7,15 @@ int main(void) {
                                      @"OrchardTrainingMemoryState":@"awaiting-identity"} mutableCopy];
         assert(report(d)==Stop);
         d[@"OrchardAperturePolicy"]=@"physical-v2";
+#ifdef ORCHARD_CAPACITY_ONLY
+        assert(report(d)==Stop);
+        d[@"OrchardAperturePolicy"]=@"capacity-v1";
+        assert(report(d)==Stop);
+        d[@"OrchardCapacityState"]=@"awaiting-memory";
+        d[@"OrchardVRAMMiB"]=@6144;
+        assert(report(d)==Stop);
+        [d removeObjectForKey:@"OrchardVRAMMiB"];
+#endif
         assert(report(d)==WaitingForIdentity);
         d[@"OrchardBAR0Check"]=@"physical-confirmed";
         assert(report(d)==Stop);
@@ -27,6 +36,18 @@ int main(void) {
         d[@"OrchardTrainingMemoryStatus"]=@0;
         assert(report(d)==Stop);
         d[@"OrchardTrainingMemoryState"]=@"training-memory-prepared-and-released";
+#ifdef ORCHARD_CAPACITY_ONLY
+        assert(report(d)==Stop);
+        d[@"OrchardCapacityState"]=@"waiting-for-local-request";
+        assert(report(d)==WaitingForSize);
+        d[@"OrchardVRAMMiB"]=@6144;
+        assert(report(d)==Stop);
+        d[@"OrchardCapacityState"]=@"size-confirmed-and-released";
+        assert(report(d)==Stop);
+        d[@"OrchardAddressableMiB"]=@5760;
+        assert(report(d)==Released);
+        d[@"OrchardAddressableMiB"]=@6144;
+#endif
         assert(report(d)==Released);
         for (NSString *key in d.allKeys) {
             id saved=d[key];
@@ -39,6 +60,6 @@ int main(void) {
             d[key]=saved;
         }
         assert(report(d)==Released);
-        puts("PASS: exact two-stage reports, stale, missing, mistyped and incomplete evidence.");
+        puts("PASS: exact staged reports, stale, missing, mistyped and incomplete evidence.");
     }
 }

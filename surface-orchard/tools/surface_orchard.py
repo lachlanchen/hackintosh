@@ -62,7 +62,7 @@ def describe(data, version, awdl, active=None):
     scene = camera.get("scene_build")
     print("macOS build:", data.get("macos_build","unknown"))
     compute = data.get("compute_trial")
-    if compute in ("retired", "physical-v2"):
+    if compute in ("retired", "physical-v2", "capacity-v1"):
         print("Compute profile (compute.cfg):", compute)
         print("Marvell Wi-Fi, combo Bluetooth and dual video are omitted for the GPU mapper test.")
         if data.get("compute_camera_clients"):
@@ -73,7 +73,8 @@ def describe(data, version, awdl, active=None):
         if compute == "retired":
             print("Retired GPU driver. Do not issue or repeat a request.")
         elif data.get("gpu_aperture") == {"state":"waiting-for-local-request", "silicon_verified":False}:
-            print("Use ./orchard check-compute-boot before testing. Do not repeat a request.")
+            flag = " --capacity" if compute=="capacity-v1" else ""
+            print(f"Use ./orchard check-compute-boot{flag} before testing. Do not repeat a request.")
         else:
             print("Not waiting for identification. Use ./orchard gpu for read-only results. Do not repeat a request.")
     print("Front camera:", scene or camera.get("front_scene","no scene transport"))
@@ -211,7 +212,7 @@ def main(argv=None):
         return check_cameras(data, version, active)
     describe(data,version,"awdl0" in links,active)
     if args.check_startup:
-        if data.get("compute_trial") in ("retired", "physical-v2"):
+        if data.get("compute_trial") in ("retired", "physical-v2", "capacity-v1"):
             print("Daily startup checks do not apply to this boot.")
             return 77
         if data.get("marvell_build") == "native-binding-trial":

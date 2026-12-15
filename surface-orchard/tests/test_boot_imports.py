@@ -44,6 +44,29 @@ class BootImportTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "changed"):
                         gpu.verify(bundle)
 
+    def test_capacity_binary_requires_explicit_opt_in(self):
+        import orchard_setup
+        name="OrchardGP106Qualification"
+        with tempfile.TemporaryDirectory() as temp, patch.object(gpu,"resolve") as resolve:
+            root=Path(temp).resolve()
+            bundle=root/(name+".kext")
+            bundle.mkdir()
+            info,code,counts=gpu.CAPACITY
+            files={"Contents/Info.plist":info,"Contents/MacOS/"+name:code}
+            with patch.object(gpu,"inventory",return_value=files):
+                with self.assertRaisesRegex(ValueError,"differs"):
+                    gpu.verify(bundle)
+                resolve.assert_not_called()
+                providers = {str(i)+key:"com.apple.kpi."+key for key,n in zip(
+                    ("iokit","libkern","mach","bsd"),counts) for i in range(n)}
+                resolve.return_value=providers|{str(i):"com.apple.iokit.IOPCIFamily" for i in range(4)}
+                self.assertEqual(orchard_setup.main(["verify-gpu","--capacity",str(bundle)]),0)
+                resolve.assert_called_once_with(bundle)
+                files["Contents/MacOS/"+name]=gpu.BUILDS[name][1]
+                with self.assertRaisesRegex(ValueError,"differs"):
+                    gpu.verify(bundle,capacity=True)
+                resolve.assert_called_once_with(bundle)
+
     def test_boot_collection_only_exact_version_owner_and_coverage(self):
         def line(name, owner, version="24.6.0"):
             return f"\t\t{name} in {boot.KERNEL}: {owner} ({version})"

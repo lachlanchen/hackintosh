@@ -6,6 +6,8 @@
 #include "../gpu/gp106/UserdPort.hpp"
 #include "../gpu/gp106/Runlist.hpp"
 #include "../gpu/gp106/ScheduledEngine.hpp"
+#include "../gpu/gp106/FifoPort.hpp"
+#include "../gpu/gp106/UserdWindow.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -17,6 +19,7 @@ using fixture::bus;
 #ifdef ORCHARD_GR_ORACLE
 extern "C" void reference_runlist(uint64_t,uint32_t,uint32_t *);
 extern "C" void reference_fifo(uint64_t,uint32_t,uint64_t,uint32_t,uint32_t,uint32_t *);
+extern "C" void reference_window(uint64_t,uint32_t,uint32_t *);
 #endif
 namespace {
 using channel::QueueBacking;
@@ -25,7 +28,7 @@ using TrainingState = TrainingRun::State;
 static unsigned faults=0, runs=0, mappedRuns=0, mappedFaults=0;
 static unsigned scheduleRuns=0,scheduleFaults=0;
 static unsigned sequences=0,sequenceFaults=0;
-static unsigned driven=0,driveFaults=0;
+static unsigned driven=0,driveFaults=0,registerFaults=0;
 
 void clean() {
     for (const fixture::Mapping *m : {static_cast<fixture::Mapping *>(&bus),&bus.fifo}) {
@@ -355,6 +358,9 @@ struct Device final : channel::SchedulerPort {
     }
 };
 
+#include "gp106_registers.inc"
+#include "gp106_window.inc"
+
 struct Scene {
     gr::Input sample;
     channel::Image &base;
@@ -407,7 +413,11 @@ struct Scene {
         Schedule schedule{queue,arena,grant,base,layout,workspace,length};
         if (mapped && !integrated) engine.schedule=&schedule;
         Device fifo(arena,grant,base,port);
-        channel::ScheduledEngine driver(queue,arena,grant,{in,base,layout,workspace,length},engine,fifo);
+        Registers registers(fifo);
+        WindowRam ram(port);
+        channel::UserdWindow window(ram,arena,grant,in);
+        if (integrated && !driven) checkWindows(arena,grant,in);
+        channel::ScheduledEngine driver(queue,arena,grant,{in,base,layout,workspace,length},window,registers);
         channel::UserdPort device(queue,integrated ? static_cast<channel::EngineOwner &>(driver) : engine);
         auto &wire=mapped ? static_cast<channel::QueuePort &>(device) : port;
         channel::QueueControl owner(queue,wire);
@@ -422,8 +432,9 @@ struct Scene {
         for (unsigned i=0;i<steps;++i) {
             run.advance();
             if (mapped) {
-                assert(engine.drains==i+1 && port.put()==i+2 && port.get()==(i ? i+1 : 0));
-                port.sent=engine.drains;
+                const unsigned drains=integrated ? ram.drains : engine.drains;
+                assert(drains==i+1 && port.put()==i+2 && port.get()==(i ? i+1 : 0));
+                port.sent=drains;
                 for (unsigned j=0;j<128;++j)
                     if (j!=channel::gpPut/4 && j!=channel::gpGet/4) assert(!port.words[j]);
             }
@@ -447,21 +458,31 @@ struct Scene {
         assert(queue.discard()==kIOReturnSuccess && bus.fifo.releases==1);
         if (integrated) {
             assert(fifo.writes==7 && fifo.waits==3 && fifo.samples==12);
+            ram.compare();
+            assert(ram.switches==2 && !ram.control[WindowRam::reg] && ram.checks>steps);
             ++driven;
         } else if (mapped) ++mappedRuns;
         else ++runs;
         clean();
     }
 
-    void interruptDriver(const frame::Arena &arena,frame::Grant grant,unsigned fault,unsigned position) {
+    void interruptDriver(const frame::Arena &arena,frame::Grant grant,unsigned fault,unsigned position,
+                         bool useRegisters=false) {
         QueueBacking queue;
         auto in=stage(queue);
         Port port(in);
         Engine engine(port);
         Device fifo(arena,grant,base,port);
-        fifo.fault=fault;
-        fifo.failAt=position;
-        channel::ScheduledEngine driver(queue,arena,grant,{in,base,layout,workspace,length},engine,fifo);
+        Registers registers(fifo);
+        if (useRegisters) {
+            registers.fault=fault;
+            registers.failAt=position;
+        } else {
+            fifo.fault=fault;
+            fifo.failAt=position;
+        }
+        channel::SchedulerPort &scheduler=useRegisters ? static_cast<channel::SchedulerPort &>(registers) : fifo;
+        channel::ScheduledEngine driver(queue,arena,grant,{in,base,layout,workspace,length},engine,scheduler);
         channel::UserdPort device(queue,driver);
         channel::QueueControl owner(queue,device);
         TrainingRun run(owner);
@@ -485,7 +506,8 @@ struct Scene {
             assert(owner.releaseAfterReset()==kIOReturnSuccess);
         }
         assert(bus.releases==1 && bus.fifo.releases==1);
-        ++driveFaults;
+        if (useRegisters) ++registerFaults;
+        else ++driveFaults;
         clean();
     }
 
@@ -987,6 +1009,14 @@ void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overl
             if (f>=8 && (n==5 || n==12)) continue; // No perform on either terminal reading.
             mapped.interruptDriver(arena,grant,f,n);
         }
+        for (unsigned f=1;f<=10;++f) mapped.interruptDriver(arena,grant,f,0,true);
+        for (unsigned f=11;f<=27;++f) for (unsigned n=1;n<=12;++n) {
+            if (f<=12 && n!=3 && n!=9) continue; // Between page and commit.
+            if (f==14 && n!=4 && n!=8 && n!=10) continue; // Waits only.
+            if (f==18 && n!=2 && n!=6) continue; // Masked control updates.
+            if (f>=19 && (n==5 || n==12)) continue;
+            mapped.interruptDriver(arena,grant,f,n,true);
+        }
         for (unsigned i=1;i<=static_cast<unsigned>(UserdFault::ambiguousStop);++i)
             mapped.rejectMapped(static_cast<UserdFault>(i));
         for (unsigned i=0;i<19;++i) mapped.wrongLease(i);
@@ -1015,6 +1045,12 @@ void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overl
                     scheduleRuns,scheduleFaults);
         assert(sequences==32 && sequenceFaults==186);
         assert(driven==32 && driveFaults==71);
+        assert(registerFaults==157);
+        assert(windowFaults==39);
+        std::printf("GP106 USERD window: %u runs through a RAM aperture, %u lease and transition faults.\n",
+                    driven,windowFaults);
+        std::printf("GP106 register port: %u full runs, %u faulted transitions. RAM only.\n",
+                    driven,registerFaults);
         std::printf("GP106 integrated scheduler: %u simulated training runs, %u failed handoffs. No GPU writes.\n",
                     driven,driveFaults);
         std::printf("GP106 FIFO: %u complete sequences, %u refused or held. Host records only.\n",

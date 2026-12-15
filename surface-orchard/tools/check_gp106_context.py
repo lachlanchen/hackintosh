@@ -166,14 +166,30 @@ def runlist_commit(nouveau):
     return source[start:source.index("\n}", start)+2]
 
 
-def check(nouveau):
+def window_methods(nouveau):
+    base = pinned(nouveau/"nvkm/engine/device/base.c", PINS["device/base.c"]).decode()
+    chip = base.split("nv136_chipset = {", 1)[1].split("\n};", 1)[0]
+    if '"GP106"' not in chip or not re.search(r"\.imem\s+= \{ 0x00000001, nv50_instmem_new \}", chip):
+        raise ValueError("Unexpected GP106 instance memory")
+    digest = "0fd5655d95638a3df042c8e42d064e15be8cf44bb5211f4585dd4491f60c1b96"
+    source = pinned(nouveau/"nvkm/subdev/instmem/nv50.c", digest).decode()
+    start = source.index("\nstatic void\nnv50_instobj_wr32_slow(")
+    read = source.index("\nstatic u32\nnv50_instobj_rd32_slow(", start)
+    return source[start:source.index("\n}", read)+2]
+
+
+def check(nouveau, *, slow_host=False):
     with tempfile.TemporaryDirectory() as tmp:
+        # Wall time includes cooling pauses on a thermally limited test host.
+        build_limit = 1800 if slow_host else 45
+        run_limit = 900 if slow_host else 45
         work = Path(tmp)
         (work/"gr_operations.h").write_text(reference(nouveau))
         (work/"gr_mappings.h").write_text(mappings(nouveau))
         (work/"gr_fecs.h").write_text(fecs_methods(nouveau))
         (work/"gp106_runlist.h").write_text(runlist_commit(nouveau))
         (work/"gp106_fifo.h").write_text(fifo_methods(nouveau))
+        (work/"gp106_window.h").write_text(window_methods(nouveau))
         data, _ = launch.training_image(launch.ROOT/"gpu/step.sm61.cubin")
         (work/"OrchardStepImage.hpp").write_text(launch.extract(data).header(), encoding="ascii")
         header = launch.ROOT/"build/pascal-launch/clc1c0qmd.h"
@@ -182,16 +198,18 @@ def check(nouveau):
                 "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-I", work]
         obj, exe = work/"oracle.o", work/"test"
         subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c",
-                        launch.ROOT/"tests/gp106_gr_reference.c", "-o", obj], check=True, timeout=30)
+                        launch.ROOT/"tests/gp106_gr_reference.c", "-o", obj], check=True, timeout=300 if slow_host else 30)
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE",
                         launch.ROOT/"tests/gp106_context.cpp", launch.ROOT/"tests/gp106_workspace.cpp",
                         *(launch.ROOT/"gpu/gp106"/f for f in ("GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
                                                             "ChannelImage.cpp", "ChannelTrace.cpp")),
-                        obj, "-o", exe], check=True, timeout=45)
-        subprocess.run([exe], check=True, timeout=45)
-        exchange = work/"exchange.o"
-        subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c",
-                        launch.ROOT/"tests/gp106_fecs_reference.c", "-o", exchange], check=True, timeout=30)
+                        obj, "-o", exe], check=True, timeout=build_limit)
+        subprocess.run([exe], check=True, timeout=run_limit)
+        exchange, window = work/"exchange.o", work/"window.o"
+        for name, target in (("fecs", exchange), ("window", window)):
+            subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c",
+                            launch.ROOT/f"tests/gp106_{name}_reference.c", "-o", target],
+                           check=True, timeout=300 if slow_host else 30)
         (work/"OrchardExpectedWeights.hpp").write_text(launch.reference_header(), encoding="ascii")
         for name in ("IOKit/IOTypes.h", "IOKit/IOBufferMemoryDescriptor.h", "IOKit/IODMACommand.h",
                      "IOKit/IOLib.h", "libkern/OSByteOrder.h", "mach/task.h", "IOKit/pci/IOPCIDevice.h",
@@ -205,13 +223,16 @@ def check(nouveau):
                         *(launch.ROOT/"gpu/gp106"/f for f in ("FecsExchange.cpp", "Sec2Exchange.cpp",
                           "FrameArena.cpp", "FirstSpace.cpp", "FrameProbe.cpp", "TrainingMemory.cpp", "TrainingRun.cpp",
                           "QueueBacking.cpp", "QueueControl.cpp", "UserdPort.cpp", "Runlist.cpp", "ScheduledEngine.cpp",
+                          "FifoPort.cpp", "UserdWindow.cpp",
                           "GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
                           "ChannelImage.cpp", "ChannelTrace.cpp")),
-                        obj, exchange, "-o", exe], check=True, timeout=45)
-        subprocess.run([exe], check=True, timeout=45)
+                        obj, exchange, window, "-o", exe], check=True, timeout=build_limit)
+        subprocess.run([exe], check=True, timeout=run_limit)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("nouveau", type=Path)
-    check(p.parse_args().nouveau)
+    p.add_argument("--slow-host", action="store_true", help="Allow longer compiler and host fixture wall times")
+    args = p.parse_args()
+    check(args.nouveau, slow_host=args.slow_host)

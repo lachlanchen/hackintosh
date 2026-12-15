@@ -44,6 +44,7 @@ LAB_PASSIVE = "station + IR standby + passive GTX 1060"
 LAB_PREVIEW = "station + one passive IR still + passive GTX 1060"
 MANUAL = "OrchardGP106Qualification"
 MANUAL_UUID = "039C3028-A99D-30C1-9FCC-F01C52F38D48"
+CAPACITY_UUID = "63461224-0746-34F0-ACD2-A3A146BF0D81"
 RETIRED_UUID = "AFCCCD76-E317-3F53-8ABD-77CF3524AB0C"
 sys.path.insert(0, str(ROOT / "gpu"))
 
@@ -220,6 +221,8 @@ def compute_owner(ports, bdf, loaded):
     uuid = match.group(1).upper()
     if uuid == MANUAL_UUID and node.get("OrchardAperturePolicy") == "physical-v2":
         return "physical-v2", node
+    if uuid == CAPACITY_UUID and node.get("OrchardAperturePolicy") == "capacity-v1":
+        return "capacity-v1", node
     if uuid == RETIRED_UUID and "OrchardAperturePolicy" not in node:
         return "retired", node
     return None

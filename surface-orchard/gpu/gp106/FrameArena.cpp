@@ -4,6 +4,7 @@
 namespace orchard::pascal::frame {
 namespace {
 constexpr uint64_t boardBytes=6ULL<<30, head=256*1024, tail=1024*1024;
+#ifndef ORCHARD_CAPACITY_ONLY
 constexpr uint64_t bank=firmware::Plan::bankBytes;
 constexpr uint64_t scratchVA=0x140000000ULL;
 static_assert(bank==head && bank%page==0);
@@ -13,6 +14,7 @@ bool slotsMatch(const channel::Slots &a,const channel::Slots &b) {
            a.userdPoolVram==b.userdPoolVram && a.capacity==b.capacity &&
            a.channel==b.channel && a.group==b.group && a.runQueue==b.runQueue;
 }
+#endif
 }
 
 bool capacity(Sample a,Sample b,Capacity &out) {
@@ -27,6 +29,7 @@ bool capacity(Sample a,Sample b,Capacity &out) {
     return true;
 }
 
+#ifndef ORCHARD_CAPACITY_ONLY
 bool Arena::same(Grant g) const {
     return grant_.generation==g.generation && grant_.ticket==g.ticket &&
            grant_.extent.offset==g.extent.offset && grant_.extent.bytes==g.extent.bytes &&
@@ -149,4 +152,5 @@ bool Arena::initial(Grant g,const gr::Input &in,gr::fecs::Binding binding,
     placement=plan_;
     return true;
 }
+#endif
 }

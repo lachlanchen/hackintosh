@@ -163,3 +163,46 @@ of 3064 mAh design capacity with AC connected, not a combined reading.
 These observations do not identify what asserted PROCHOT. System
 services and charger settings were left alone. Pause hardware tests
 and heavy builds during limiting.
+
+## Bluetooth service restarts
+
+On the second compute boot on 2026-12-15 the Marvell PCI endpoint was
+present but the station driver was intentionally absent. There was no
+Marvell 1286:204c USB controller. Two live Bluetooth service messages in
+a 28-second interval reported failure to find the USB controller. A
+separate 45-second check saw the launch count rise from 248 to 251
+and the last exit code was 1. That is repeated service activity, not a
+measurement of which process caused a stall. The modification date of
+an older diagnostic report did not match the time of the incident.
+
+Use `./orchard bluetooth` for a single snapshot, or
+`./orchard bluetooth --seconds 45` to compare the USB presence and
+launchd service on the same boot. The command doesn't start a radio,
+use a Bluetooth API, enumerate peers or change pairing. Exit 2 means
+at least two additional launches; 77 means the service or comparison
+was not confirmed. A stable comparison (zero) is not a playback test.
+On ordinary macOS wait for the native station to start, repeat the
+comparison and check `./orchard audio` separately.
+
+Do not disable the system Bluetooth service as a workaround. Marvell
+firmware startup on the native profile previously brought the USB
+controller online and the owner confirmed automatic AirPods reconnect.
+The separate GPU qualification profile has no Marvell firmware loader.
+No controller reset or agent change was made.
+
+## Background CPU load
+
+On the same compute boot, processor limits were still reported while
+the test process was suspended. An 18-second sample of `efilogin-helper`
+on 2026-12-15 had 5,093 default-level events from `EFIResourceBuilder`;
+that is a count of messages, **not** 5,093 errors. The process used over
+28 CPU-minutes in about 18 elapsed minutes and then exited without
+intervention. There was other CPU and filesystem activity at the time.
+The throttling had also been observed before this helper started.
+
+Do not kill a login resource builder, disable indexing or modify a
+recovery volume on this evidence. In particular, names differing only in
+case can refer to different Ubuntu volumes here. Check the filesystem
+device, not just a path. Use `./orchard thermal` and
+`./orchard pressure --seconds 15` to distinguish a limited CPU from
+file activity. Neither probe identifies a failing driver by itself.

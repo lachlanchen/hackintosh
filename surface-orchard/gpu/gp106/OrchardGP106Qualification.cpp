@@ -1,6 +1,9 @@
 #include "Qualification.hpp"
 #include "PhysicalCard.hpp"
 #include "MapperSession.hpp"
+#ifdef ORCHARD_CAPACITY_ONLY
+#include "CapacityTrial.hpp"
+#endif
 #include <IOKit/IOUserClient.h>
 #include <sys/kauth.h>
 
@@ -12,9 +15,34 @@ class OrchardGP106Qualification : public IOService {
     orchard::MapperBinding binding{};
     IOReturn identifyOnce(IOPCIDevice *);
     IOReturn mapOnce(IOPCIDevice *);
+#ifdef ORCHARD_CAPACITY_ONLY
+    orchard::pascal::frame::CapacityGate capacity;
+    uint64_t powerGeneration=1;
+    void invalidate() { __atomic_add_fetch(&powerGeneration,1,__ATOMIC_ACQ_REL); }
+    IOReturn capacityOnce(IOPCIDevice *);
+#endif
 public:
     bool start(IOService *provider) override;
     IOReturn setProperties(OSObject *value) override;
+#ifdef ORCHARD_CAPACITY_ONLY
+    IOReturn powerStateWillChangeTo(IOPMPowerFlags,unsigned long,IOService *) override {
+        invalidate();
+        return kIOPMAckImplied;
+    }
+    IOReturn powerStateDidChangeTo(IOPMPowerFlags,unsigned long,IOService *) override {
+        invalidate();
+        return kIOPMAckImplied;
+    }
+    bool willTerminate(IOService *provider,IOOptionBits options) override {
+        invalidate();
+        return IOService::willTerminate(provider,options);
+    }
+    void stop(IOService *provider) override {
+        invalidate();
+        provider->deRegisterInterestedDriver(this);
+        IOService::stop(provider);
+    }
+#endif
 };
 OSDefineMetaClassAndStructors(OrchardGP106Qualification, IOService)
 
@@ -36,6 +64,14 @@ inline bool Session::identified() {
 struct CheckedSession : Session {
     orchard::Config expected;
     orchard::MapperBinding binding;
+#ifdef ORCHARD_CAPACITY_ONLY
+    uint64_t selected=0;
+    bool selectMapper() {
+        if (!Session::selectMapper()) return false;
+        selected=mapper->getRegistryEntryID();
+        return selected!=0;
+    }
+#endif
     bool stillBound() const {
         if (!binding.ready(systemMapper()) || pci->isInactive() || client->isInactive() ||
             client->getProvider()!=pci) return false;
@@ -61,12 +97,24 @@ struct CheckedSession : Session {
 };
 }
 
+#ifdef ORCHARD_CAPACITY_ONLY
+#include "CapacitySession.hpp"
+#endif
+
 bool OrchardGP106Qualification::start(IOService *provider) {
     auto pci=OSDynamicCast(IOPCIDevice,provider);
     if (!supported(pci) || !IOService::start(provider) ||
+#ifdef ORCHARD_CAPACITY_ONLY
+        !setProperty("OrchardAperturePolicy","capacity-v1") ||
+        !setProperty("OrchardCapacityState","awaiting-memory") ||
+#else
         !setProperty("OrchardAperturePolicy","physical-v2") ||
+#endif
         !setProperty("OrchardApertureState","waiting-for-local-request") ||
         !setProperty("OrchardTrainingMemoryState","awaiting-identity")) return false;
+#ifdef ORCHARD_CAPACITY_ONLY
+    if (!provider->registerInterestedDriver(this)) return false;
+#endif
     registerService();
     return true;
 }
@@ -113,11 +161,48 @@ IOReturn OrchardGP106Qualification::mapOnce(IOPCIDevice *pci) {
     if (!gate.beginMemory(expected)) return kIOReturnNotReady;
     if (!setProperty("OrchardTrainingMemoryState","checking")) return kIOReturnNoMemory;
     CheckedSession session{{pci,this,this},expected,binding};
+#ifdef ORCHARD_CAPACITY_ONLY
+    const auto generation=__atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE);
+    const auto endpoint=pci->getRegistryEntryID();
+#endif
     const char *state=orchard::qualifyMemory(session);
     if (!setProperty("OrchardTrainingMemoryStatus",static_cast<UInt32>(session.status),32) ||
         !setProperty("OrchardTrainingMemoryState",state)) return kIOReturnNoMemory;
+#ifdef ORCHARD_CAPACITY_ONLY
+    if (strcmp(state,"training-memory-prepared-and-released")) return kIOReturnIOError;
+    const bool released=session.status==kIOReturnSuccess && !isInactive() && getProvider()==pci &&
+        supported(pci) && !pci->isOpen() && pci->getRegistryEntryID()==endpoint &&
+        __atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE)==generation;
+    if (!released || !setProperty("OrchardCapacityState","waiting-for-local-request") ||
+        !capacity.arm({expected,endpoint,session.selected,generation},released)) {
+        setProperty("OrchardCapacityState","blocked");
+        return kIOReturnNotReady;
+    }
+    return kIOReturnSuccess;
+#else
     return !strcmp(state,"training-memory-prepared-and-released") ? kIOReturnSuccess : kIOReturnIOError;
+#endif
 }
+
+#ifdef ORCHARD_CAPACITY_ONLY
+IOReturn OrchardGP106Qualification::capacityOnce(IOPCIDevice *pci) {
+    using namespace orchard::pascal::frame;
+    Receipt receipt{};
+    if (!capacity.take(receipt)) return kIOReturnNotReady;
+    if (!setProperty("OrchardCapacityState","checking")) return kIOReturnNoMemory;
+    CapacitySession session{{pci,this,this},binding,powerGeneration};
+    Capacity out{};
+    const char *error=readCapacity(session,receipt,out);
+    if (error) {
+        setProperty("OrchardCapacityState",error);
+        return kIOReturnIOError;
+    }
+    if (!setProperty("OrchardVRAMMiB",out.nominal>>20,32) ||
+        !setProperty("OrchardAddressableMiB",out.addressable>>20,32) ||
+        !setProperty("OrchardCapacityState","size-confirmed-and-released")) return kIOReturnNoMemory;
+    return kIOReturnSuccess;
+}
+#endif
 
 IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
     if (kauth_getuid()!=0 ||
@@ -126,15 +211,28 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
     auto dict=OSDynamicCast(OSDictionary,value);
     if (!dict || dict->getCount()!=1) return kIOReturnBadArgument;
     const bool identity=dict->getObject("IdentifyGP106")==kOSBooleanTrue;
+#ifdef ORCHARD_CAPACITY_ONLY
+    const bool memory=dict->getObject("QualifyTrainingMemory")==kOSBooleanTrue;
+    if (!identity && !memory && dict->getObject("MeasureGP106Capacity")!=kOSBooleanTrue)
+#else
     if (!identity && dict->getObject("QualifyTrainingMemory")!=kOSBooleanTrue)
+#endif
         return kIOReturnBadArgument;
     const orchard::MapperBinding system{systemMapper()};
     if (isInactive() || !system.ready(systemMapper())) return kIOReturnNotReady;
     IORegistryEntry *parent=copyParentEntry(gIOServicePlane);
     auto pci=OSDynamicCast(IOPCIDevice,parent);
     IOReturn result=kIOReturnNotReady;
+#ifdef ORCHARD_CAPACITY_ONLY
+    if (supported(pci) && !isInactive() && getProvider()==pci) {
+        if (identity) result=identifyOnce(pci);
+        else if (memory) result=mapOnce(pci);
+        else result=capacityOnce(pci);
+    }
+#else
     if (supported(pci) && !isInactive() && getProvider()==pci)
         result=identity ? identifyOnce(pci) : mapOnce(pci);
+#endif
     OSSafeReleaseNULL(parent);
     return result;
 }

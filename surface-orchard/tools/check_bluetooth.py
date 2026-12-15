@@ -1,0 +1,69 @@
+"""Read-only USB and launchd health, independent of Bluetooth client APIs."""
+from dataclasses import dataclass
+import re
+import time
+
+from orchard_postboot import report, run
+
+
+@dataclass(frozen=True)
+class Service:
+    runs: int
+    pid: int
+    running: bool
+    failed: bool
+
+
+def parse(text):
+    # Do not confuse nested event sources with the service itself. Never
+    # include raw launchd output, user IDs or peer names in diagnostics.
+    lines=text.splitlines()
+    if not lines or lines[0]!="system/com.apple.bluetoothd = {":
+        raise ValueError("Unexpected Bluetooth service")
+
+    def field(key):
+        found=[line[len(key)+4:] for line in lines if line.startswith("\t"+key+" = ")]
+        if len(found)>1:
+            raise ValueError("Ambiguous Bluetooth service")
+        return found[0] if found else ""
+
+    state,runs,pid,code=map(field,("state","runs","pid","last exit code"))
+    if (not state or not re.fullmatch(r"[0-9]{1,10}",runs) or
+            (pid and not re.fullmatch(r"[1-9][0-9]{0,9}",pid)) or
+            (state=="running" and (not pid or not int(runs)))):
+        raise ValueError("Incomplete Bluetooth service counters")
+    return Service(int(runs),int(pid or 0),state=="running",bool(re.fullmatch(r"-?[1-9][0-9]*",code)))
+
+
+def sample():
+    row=report()
+    return (row["boot_session"],row["compute_trial"],row["marvell_bluetooth_usb"],
+            parse(run("/bin/launchctl","print","system/com.apple.bluetoothd").decode()))
+
+
+def observe(seconds):
+    if type(seconds) is not int or not 0<=seconds<=120:
+        raise ValueError("Use a Bluetooth sample window from 0 to 120 seconds")
+    boot,profile,usb,service=sample()
+    print("Marvell Bluetooth USB:", "visible" if usb else "not visible")
+    print("Bluetooth service launches:",service.runs,"running:",service.running)
+    if profile and not usb:
+        print("The compute trial omits Marvell firmware. Ordinary macOS is the Bluetooth profile.")
+    if not seconds:
+        print("Single observation. Use --seconds 45 to check for repeated launches.")
+        return 0 if usb and service.running else 77
+    time.sleep(seconds)
+    later,mode,present,after=sample()
+    if not boot or later!=boot or mode!=profile or after.runs<service.runs:
+        print("Boot or service changed. Cannot compare.")
+        return 77
+    launches=after.runs-service.runs
+    print("Additional launches:",launches,"last exit nonzero:",after.failed)
+    if launches>=2:
+        print("Repeated Bluetooth service launches observed. Cause and effect on lag are unconfirmed.")
+        return 2
+    if launches or not usb or not present or not service.running or not after.running or service.pid!=after.pid:
+        print("No stable Marvell Bluetooth service confirmed.")
+        return 77
+    print("USB present at both checks, same service process. Not a pairing or playback test.")
+    return 0

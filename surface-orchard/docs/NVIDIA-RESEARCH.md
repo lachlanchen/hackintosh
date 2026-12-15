@@ -681,8 +681,9 @@ driver is installed and no GPU command is issued by these tests.
 ### Read-only capacity experiment
 
 The [probe](../gpu/gp106/FrameProbe.hpp) and [IOKit adapter](../gpu/gp106/FrameProbe.cpp)
-are unlinked objects only. No lab profile, helper, driver service or boot
-action calls them. A future caller must have independently qualified
+are not linked into the two-step qualification driver. Only the
+[separate candidate](#three-stage-capacity-experiment) links the size
+reader. No boot action calls it. A caller must have independently qualified
 the GPU and device mapper, retained the provider chain and serialized
 the power generation, BAR and exclusive ownership. The adapter cannot
 open the device, enable decode, power it up or start DMA. It requires the
@@ -1269,13 +1270,77 @@ failures released unused reservations. Another 68 failures across the
 twelve observations and ten action boundaries required isolation.
 The context reference check and `bash scripts/build_gp106.sh memory`
 passed, including x86-64 kernel compilation. The memory build only emits
-objects. There is no hardware scheduler port, BAR write or GPU execution
-in these tests. The passive qualification kext is unchanged.
+objects. These tests made no hardware BAR writes or GPU submissions.
+The passive qualification kext is unchanged.
 
 The separate [Pascal eGPU experiment](https://github.com/TheTom/pascal-egpu)
 reports the same GP106 BOOT0 value on a desktop GTX 1060, but lists compute
 dispatch as planned. Its Apple Silicon Thunderbolt transport does not
 qualify this Surface's internal mobile PCIe path or establish CUDA support.
+
+### Register-backed scheduler
+
+**2026-12-15, RAM tests only.** The [FIFO port](../gpu/gp106/FifoPort.cpp)
+uses two already-owned pages: the global FIFO page and the channel's
+slot page. It cannot map BAR0, request power, load firmware, select an
+arbitrary register or open a user client. It is not linked into either
+qualification build. A future device owner still has to prove physical
+page identity and keep the global scheduler, power generation, engine
+status and posting barriers valid. The [owner contract](../gpu/gp106/FifoPort.hpp)
+does not itself provide those guarantees.
+
+GP106 uses the [Pascal FIFO](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gp100.c#L113-L123)
+with [GM107 channel operations](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gm107.c#L31-L42).
+The port reconstructs the [instance and control destinations](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c#L37-L65)
+from the lease. It checks the [runlist words](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c#L398-L423)
+against the reserved page and route. [Group preemption](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk110.c#L57-L64)
+and [pending completion](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gf100.c#L347-L350)
+are separate operations. An ownership loss or timeout between the page
+and count writes leaves the second word untouched. No retry; quarantine
+the allocations until an independently confirmed reset.
+
+The [RAM stand-in](../tests/gp106_registers.inc) compares all 8192 bytes
+with the existing model after each transition, including unchanged bits
+in the masked control word. ASan and UBSan passed 32 simulated runs of
+24 training steps and 157 additional rejection cases. These include
+aliased mappings, a replaced binding, torn insert and removal, failed
+drains, stale readings, malformed operations and expired deadlines.
+No training result has been read from the GTX.
+
+### USERD through a pinned window
+
+The [GP106 device table](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2177-L2207)
+selects the [NV50 instance-memory implementation](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/instmem/nv50.c#L52-L87).
+Its slow path splits a VRAM byte address at 1 MiB. The selector is
+the aligned base shifted right 16, **not** a 4 KiB page index. Use
+only a device-local target. Changing this selector affects all users
+of the window, not just our channel.
+
+The [window adapter](../gpu/gp106/UserdWindow.cpp) is an unlinked
+experiment for the existing [USERD port](../gpu/gp106/UserdPort.cpp).
+It validates the exact binding against an active arena, then requires
+two separate, pinned pages: the selector page and the page containing
+that channel's 512-byte USERD. It borrows a zero selector only and
+checks it before and after a drain. A failed check after a possible
+change is not permission to write again. Isolate until independent
+reset. The owner must keep every other window user excluded until the
+FIFO has stopped and the mapping has been returned.
+
+The [RAM provider](../tests/gp106_window.inc) cannot establish that this
+global exclusion, hardware cache ordering, or reset is possible on the
+Surface. There is no real mapping provider or new boot action. The
+[reference adapter](../tests/gp106_window_reference.c) needs the
+unmodified `nvkm/subdev/instmem/nv50.c` alongside the existing v6.12
+reference inputs. On slow machines `tools/check_gp106_context.py
+--slow-host` increases wall time limits for compilation and simulation
+only; it does not change device deadlines.
+
+On the 24G720 build host, the instrumented run completed 32 simulated
+queues of 24 steps apiece. The selector and aperture offsets matched
+the Linux reference both below and above 4 GiB. All 39 negative cases
+(12 invalid reservations and 27 adapter failures) were rejected.
+These results cover address arithmetic and the software state machine,
+not a GTX instruction fetch, cache flush or CUDA result.
 
 ### Compute-only submission deadlines
 
@@ -1632,6 +1697,70 @@ stability. The two actions are exhausted. The normal station and
 camera drivers remain separate from this experiment.
 Only use the matching helper built with the physical-v2 policy. A prior
 helper may accept stale evidence from the previous build.
+
+#### Three-stage capacity experiment
+
+**Private build only.** The Kingston remains on physical-v2. No size
+register has been measured on this Surface. Do not substitute a helper
+or try the new action against an earlier driver. This experiment needs a
+fresh, attended compute boot; it cannot continue an old qualification.
+
+The [one-shot gate](../gpu/gp106/CapacityTrial.hpp) binds the successful
+memory release to the original PCI state, endpoint and device-mapper
+registry IDs and power generation. It does not retain a borrowed mapper
+pointer. The [separate owner](../gpu/gp106/CapacitySession.hpp) reopens
+that device, checks the bindings and physical BAR, enables only memory
+decode and uses the [read-only sequence](#read-only-capacity-experiment).
+It must restore PCI state, close and recheck ownership before publishing
+a result. Power callbacks can veto the request but cannot guarantee that
+an impending transition has been observed: [registration can be
+asynchronous](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/iokit/Kernel/IOServicePM.cpp#L1276-L1307).
+Do not detach, sleep or change power sources during the trial.
+
+The size-only build omits the GR topology and allocation routines. On
+[GP106](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2098-L2107),
+the [GP102 size decoder](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gp102.c#L41-L52)
+allows a one-sixteenth reduction. For this 6 GiB board accept exactly
+6144 MiB nominal and 6144 or 5760 MiB addressable. Neither number is a
+free-memory measurement. No bus mastering, GPU firmware, framebuffer
+allocation or command submission is part of this test.
+
+Reproduce only with the original 24G720 inputs. Use the printed build
+directory as `BUILD` and the previously verified Mod archive as
+`MOD_ARCHIVE`. These steps do not modify boot media:
+
+```sh
+bash scripts/build_gp106.sh capacity
+./orchard verify-gpu --capacity "$BUILD/OrchardGP106Qualification.kext"
+python3 tools/stage_compute.py prepare --capacity "$MOD_ARCHIVE" "$BUILD"
+```
+
+Two clean builds produced identical executables and identical helpers.
+Pinned driver UUID `63461224-0746-34F0-ACD2-A3A146BF0D81`, 321 resolved
+imports. [The verifier](../tools/gp106_imports.py) pins the executable
+and plist; [the profile review](../tools/review_gpu_mapper.py) also
+checks the matching helper. All 383 files matched after both directions
+of a private-copy transition and after an injected post-swap flush
+failure. OpenCore still has the same three baseline findings.
+
+For a later **on-site** test, first verify recovery, AC, independent en1,
+visible panel, attached base, saved work and distinct mounts for the
+Kingston and internal recovery volume. `python3 tools/stage_compute.py
+check --capacity` checks either side of this pair. Only the explicit
+`upgrade --capacity` or `rollback --capacity` subcommands replace the
+one qualification executable on the verified stick. No direct transition
+from the retired driver. The shortcut remains `configfile /compute.cfg`.
+
+After sign-in, wait for the login observer. Use
+`./orchard check-compute-boot --capacity`, `./orchard thermal` and the
+matching `"$BUILD/request-qualification"` without arguments first.
+A local administrator can then request one stage at a time in an
+attended terminal: `--identify`, then `--map-and-release`, then
+`--measure-capacity`. Between stages check the unprivileged helper,
+physical panel, AC, thermal status, independent route and camera
+inactivity. Stop on any uncertainty; do not chain, retry or automate.
+`./orchard gpu` requires the same service, owner and consistent size on
+both reads for this build. Exit 77 before the third stage is expected.
 
 ### Device and address checks (2026-12-13)
 

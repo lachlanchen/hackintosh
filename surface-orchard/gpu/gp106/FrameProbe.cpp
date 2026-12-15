@@ -7,10 +7,14 @@
 
 namespace orchard::pascal::frame {
 namespace {
+#ifdef ORCHARD_CAPACITY_ONLY
+constexpr unsigned pageCount=2;
+#else
 // Two GP106 clusters. Limit this experiment to the count and three
 // partition masks per cluster; no user-specified registers or addresses.
 constexpr uint32_t grPages[]={0,0x409000,0x502000,0x500000,0x50a000,0x508000};
 constexpr unsigned pageCount=sizeof(grPages)/sizeof(grPages[0]);
+#endif
 
 // The caller owns a quiesced, already decoded GP106. No fallback mapper,
 // power transition or method to enable decode exists in this adapter.
@@ -47,7 +51,9 @@ struct Source {
 
     View identity() { return map(pages[0],0); }
     View size() { return map(pages[1],sizePage); }
+#ifndef ORCHARD_CAPACITY_ONLY
     View engine(unsigned i) { return i<pageCount ? map(pages[i],grPages[i]) : View{}; }
+#endif
     bool release() {
         bool ok=true;
         for (unsigned i=pageCount; i; --i)
@@ -80,6 +86,7 @@ bool measure(Probe &probe,Device device,Lease lease,Reading &out) {
     return probe.take(source,lease,out);
 }
 
+#ifndef ORCHARD_CAPACITY_ONLY
 bool TopologyProbe::take(Device device,Lease lease,const uint64_t &grReady,
                          const Reading &prior,gr::Routing &out) {
     Capacity cap{};
@@ -138,4 +145,5 @@ bool TopologyProbe::take(Device device,Lease lease,const uint64_t &grReady,
     out.second=second;
     return true;
 }
+#endif
 }

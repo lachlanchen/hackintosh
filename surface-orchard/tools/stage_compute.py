@@ -29,6 +29,8 @@ COMPUTE = Trial("compute", MANUAL, "GP106 manual identity and memory qualificati
 TREE = "0ed0ad04f2226eae0f0c674aa930cc195b94acd7db64fa6c7de5be50a0da0956"
 PHYSICAL_TREE = "2edf65a8327588f461a57c48299a3c153d69664e623446d6f68fc470635ffa51"
 PHYSICAL = COMPUTE.profile.with_name("compute-physical")
+CAPACITY_TREE = "7d51edb6c152c84e8946ce08faf623237d8922034a9f513ab0aa7d27ec9db289"
+CAPACITY = COMPUTE.profile.with_name("compute-capacity")
 KEY = "Kexts/"+MANUAL+".kext/Contents/MacOS/"+MANUAL
 
 
@@ -57,37 +59,48 @@ def policy(cfg):
 
 
 def validate(folder, files, *, tree=PHYSICAL_TREE):
-    if (folder.is_symlink() or len(files)!=383 or tree not in (TREE,PHYSICAL_TREE) or fingerprint(files)!=tree or
+    if (folder.is_symlink() or len(files)!=383 or tree not in (TREE,PHYSICAL_TREE,CAPACITY_TREE) or
+            fingerprint(files)!=tree or
             inventory(folder)!=files):
         raise ValueError("Not the reviewed manual-only profile")
     policy(plistlib.loads((folder/"config.plist").read_bytes()))
 
 
-def prepare(archive, build):
-    target = PHYSICAL
-    with reviewed_copy(archive,build,manual=True) as (config,result):
+def prepare(archive, build, *, capacity=False):
+    target, tree = (CAPACITY,CAPACITY_TREE) if capacity else (PHYSICAL,PHYSICAL_TREE)
+    with reviewed_copy(archive,build,manual=True,capacity=capacity) as (config,result):
         original = result["baseline"]
         findings = normalized_validation(original["output"], PROFILE/"config.plist")
         if (not result["no_additional_validation_errors"] or original["exit_code"]!=1 or
                 sha256(findings.encode()).hexdigest()!=FINDINGS):
             raise ValueError("Different validator findings")
         files = inventory(config.parent)
-        validate(config.parent,files)
+        validate(config.parent,files,tree=tree)
+        if capacity:
+            original_files=inventory(PHYSICAL)
+            validate(PHYSICAL,original_files,tree=PHYSICAL_TREE)
+            require_adjacent(original_files,files)
         if not target.exists() and not target.is_symlink():
             with tempfile.TemporaryDirectory(dir=target.parent) as work:
                 copy = Path(work)/"checked"
                 shutil.copytree(config.parent,copy,symlinks=True,copy_function=shutil.copyfile)
-                validate(copy,files)
+                validate(copy,files,tree=tree)
                 exchange(copy,target,exclusive=True)
-    validate(target,files)
+    validate(target,files,tree=tree)
     print("Private 383-file compute profile verified; three original validator findings. No USB write.")
 
 
-def transition(folder, old, new, source, backup, guard, sync):
+def require_adjacent(old,new):
     prior, after = fingerprint(old),fingerprint(new)
-    if ({prior,after}!={TREE,PHYSICAL_TREE} or old.keys()!=new.keys() or
+    if ({prior,after} not in ({TREE,PHYSICAL_TREE},{PHYSICAL_TREE,CAPACITY_TREE}) or
+            old.keys()!=new.keys() or
             {k for k in old if old[k]!=new[k]}!={KEY}):
         raise ValueError("Only the reviewed qualification executable can change")
+    return prior,after
+
+
+def transition(folder, old, new, source, backup, guard, sync):
+    prior,after=require_adjacent(old,new)
     guard()
     validate(folder,old,tree=prior)
     if digest(source)!=new[KEY] or digest(backup)!=old[KEY]:
@@ -107,11 +120,13 @@ def transition(folder, old, new, source, backup, guard, sync):
         raise
 
 
-def media(mode):
+def media(mode, *, capacity=False):
     if mode not in ("check","upgrade","rollback"):
         raise ValueError("Unknown media operation")
-    files = inventory(PHYSICAL)
-    validate(PHYSICAL,files)
+    origin, fallback = (CAPACITY,PHYSICAL) if capacity else (PHYSICAL,COMPUTE.profile)
+    current_tree, prior_tree = (CAPACITY_TREE,PHYSICAL_TREE) if capacity else (PHYSICAL_TREE,TREE)
+    files = inventory(origin)
+    validate(origin,files,tree=current_tree)
     mounted = volumes()
     if not mounted:
         raise ValueError("Need distinct verified Kingston and installed recovery volumes")
@@ -131,14 +146,15 @@ def media(mode):
         check_mount(stick,device,False)
         verify_kit(stick/"SB2")
     guard()
-    previous = inventory(COMPUTE.profile)
-    validate(COMPUTE.profile,previous,tree=TREE)
+    previous = inventory(fallback)
+    validate(fallback,previous,tree=prior_tree)
+    require_adjacent(previous,files)
     if mode=="check":
         original = digest(target/KEY)==previous[KEY]
-        validate(target,previous if original else files,tree=TREE if original else PHYSICAL_TREE)
+        validate(target,previous if original else files,tree=prior_tree if original else current_tree)
     else:
         original = mode=="rollback"
-        old, new, origin, fallback = previous, files, PHYSICAL, COMPUTE.profile
+        old,new = previous,files
         if original:
             old,new,origin,fallback = new,old,fallback,origin
         with tempfile.TemporaryDirectory(dir=PHYSICAL.parent) as scratch:
@@ -152,7 +168,8 @@ def media(mode):
         transition(target,old,new,origin/KEY,fallback/KEY,guard,
                    lambda: subprocess.run(["/bin/sync"],check=True,timeout=60))
     guard()
-    print("Verified compute.cfg:", "old driver (do not activate)" if original else "physical-v2",
+    label = {TREE:"old driver (do not activate)",PHYSICAL_TREE:"physical-v2",CAPACITY_TREE:"capacity-v1"}
+    print("Verified compute.cfg:", label[prior_tree if original else current_tree],
           "No default, boot variable, hardware or internal EFI change.")
 
 
@@ -160,11 +177,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action",required=True)
     private = commands.add_parser("prepare")
+    private.add_argument("--capacity",action="store_true")
     private.add_argument("archive",type=Path)
     private.add_argument("build",type=Path)
-    commands.add_parser("upgrade")
-    commands.add_parser("rollback")
-    commands.add_parser("check")
+    for action in ("upgrade","rollback","check"):
+        sub = commands.add_parser(action)
+        sub.add_argument("--capacity",action="store_true",help="physical-v2 / capacity-v1 pair only")
     args = parser.parse_args()
     folder = COMPUTE.profile.parent
     if (os.getuid()==0 or folder.resolve(strict=True)!=ROOT/"private" or
@@ -172,9 +190,9 @@ def main():
             subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"]).strip()!=b"24G720"):
         raise ValueError("Use the original private checkout on the 24G720 desktop")
     if args.action=="prepare":
-        prepare(args.archive,args.build.absolute())
+        prepare(args.archive,args.build.absolute(),capacity=args.capacity)
     else:
-        media(args.action)
+        media(args.action,capacity=args.capacity)
 
 
 if __name__=="__main__":

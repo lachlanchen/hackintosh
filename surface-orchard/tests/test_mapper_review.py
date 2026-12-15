@@ -160,6 +160,21 @@ class MapperReviewTests(unittest.TestCase):
                 self.assertEqual(flushed,[new,previous])
                 compute.transition(*args,noop,noop)
                 self.assertEqual(compute.inventory(target),new)
+                candidate=root/"capacity"
+                candidate.write_bytes(b"third-stage")
+                capacity={**new,compute.KEY:compute.digest(candidate)}
+                with patch.object(compute,"CAPACITY_TREE",compute.fingerprint(capacity)):
+                    for a,b in ((previous,capacity),(capacity,previous),(capacity,capacity)):
+                        with self.assertRaisesRegex(ValueError,"executable"):
+                            compute.require_adjacent(a,b)
+                    flushed.clear()
+                    with self.assertRaisesRegex(OSError,"flush failure"):
+                        compute.transition(target,new,capacity,candidate,source,noop,fail_once)
+                    self.assertEqual(flushed,[capacity,new])
+                    compute.transition(target,new,capacity,candidate,source,noop,noop)
+                    self.assertEqual(compute.inventory(target),capacity)
+                    compute.transition(target,capacity,new,source,candidate,noop,noop)
+                    self.assertEqual(compute.inventory(target),new)
                 compute.transition(target,new,previous,backup,source,noop,noop)
                 self.assertEqual(compute.inventory(target),previous)
                 altered = {**new, "config.plist":new[compute.KEY]}

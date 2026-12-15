@@ -47,6 +47,8 @@ def main(argv=None):
     for action in checks:
         commands.add_parser(action, help=f"read-only {action} checks")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
+    bt = commands.add_parser("bluetooth", allow_abbrev=False, help="inspect Marvell USB and Bluetooth service launches")
+    bt.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
     display = commands.add_parser("panel", allow_abbrev=False, help="check internal panel recovery modes")
     display.add_argument("--restore", action="store_true", help="briefly refresh a black panel once after wake")
     wifi = commands.add_parser("wifi", help="check native Marvell registration and Apple Wi-Fi without scanning or joining")
@@ -88,7 +90,8 @@ def main(argv=None):
                                      help=f"inspect {label} startup, radio, Bluetooth and IPv4 without joining")
         native.add_argument("--sustain", action="store_true",
                             help="verify the first join with six Marvell-bound Apple HTTPS requests over two minutes")
-    commands.add_parser("check-compute-boot", help="check a fresh compute.cfg boot without a GPU request")
+    compute = commands.add_parser("check-compute-boot", help="check a fresh compute.cfg boot without a GPU request")
+    compute.add_argument("--capacity", action="store_true", help="require the capacity-v1 driver at login and now")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
@@ -106,6 +109,7 @@ def main(argv=None):
     revision.add_argument("--require-recovery", action="store_true",
                           help="check the running binding-12 Wi-Fi trial without starting it")
     gpu = commands.add_parser("verify-gpu", help="check a GP106 trial kext without installing or starting it")
+    gpu.add_argument("--capacity", action="store_true", help="verify the three-stage capacity build only")
     gpu.add_argument("bundle", type=Path)
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
     video.add_argument("kingston", type=Path)
@@ -139,7 +143,7 @@ def main(argv=None):
         return 0
     if args.action == "verify-gpu":
         from gp106_imports import verify
-        verify(args.bundle.absolute())
+        verify(args.bundle.absolute(), capacity=args.capacity)
         return 0
     if args.action == "check-station-boot":
         from stage_station import check_boot
@@ -149,7 +153,7 @@ def main(argv=None):
         return check(sustain=args.sustain, normal=args.action == "check-normal-boot")
     if args.action == "check-compute-boot":
         from check_gpu import check_compute_boot
-        return check_compute_boot()
+        return check_compute_boot(capacity=args.capacity)
     if args.action == "check-preview-boot":
         from stage_preview import check_boot
         return check_boot()
@@ -170,6 +174,9 @@ def main(argv=None):
     if args.action == "audio":
         audio_status.observe()
         return 0
+    if args.action == "bluetooth":
+        from check_bluetooth import observe
+        return observe(args.seconds)
     if args.action == "panel":
         return panel(args.restore)
     if args.action == "battery":
