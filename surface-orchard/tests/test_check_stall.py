@@ -119,3 +119,26 @@ class StallTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][:3], ["/usr/bin/sudo", "-n", "/usr/bin/powermetrics"])
             with self.assertRaisesRegex(ValueError, "Incomplete"):
                 stall.observe(2)
+
+    def test_thermal_command_reports_slow_limit_without_inferring_its_source(self):
+        import orchard_setup
+        idle = SAMPLE.replace("CPU LIMIT PROCHOT\n", "")
+        hot = idle.replace("64.00 C","100.00 C")
+        with patch.object(stall.subprocess,"run") as run:
+            for reading, expected, count in ((idle,0,0), (hot,2,0), (SAMPLE,2,5),
+                    (idle.replace("64.00","0"),1,0), (idle.replace("64.00",".."),1,0),
+                    (idle.replace("CPU die","unavailable"),1,0)):
+                run.return_value = subprocess.CompletedProcess([],0,(reading*5).encode())
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(orchard_setup.main(["thermal"]),expected)
+                self.assertEqual("Below 500 MHz" in output.getvalue(),bool(count))
+                self.assertEqual(run.call_args.args[0][-3:],["5","-i","1000"])
+            run.return_value = subprocess.CompletedProcess([],0,(SAMPLE+idle).encode())
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(orchard_setup.main(["thermal","--seconds","2"]),2)
+            self.assertIn("1/2 samples",output.getvalue())
+            run.reset_mock()
+            for invalid in ("0","16"):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    orchard_setup.main(["thermal","--seconds",invalid])
+            run.assert_not_called()

@@ -109,14 +109,21 @@ During a stall, run from the checkout as the logged-in user:
 
 ```sh
 sudo -v
-python3 tools/surface_orchard.py --check-stall 5
+./orchard thermal
+# A longer sample instead:
+./orchard thermal --seconds 10
 ```
 
 The command invokes only the system powermetrics sampler with noninteractive
 sudo, for 1-15 seconds. It prints frequency, available die temperature,
 estimated package power and recognized flags. No report is saved. Exit 2
-means a THERMAL or PROCHOT flag was seen, 1 means no reliable reading, and
-0 means neither was seen in that interval. Missing sensors are not zero.
+means a THERMAL or PROCHOT flag was seen or the die reading reached
+the i7-8650U's 100 C junction limit. Exit 1 means no reliable reading,
+and 0 means no such event was seen in that interval. The count of
+sub-500 MHz samples with PROCHOT highlights the observed 402 MHz
+pattern. A low clock alone does not establish throttling. Missing
+sensors are not zero. A single quiet window cannot clear a system for
+sustained GPU work.
 
 Reduce sustained work when limited. Follow [Microsoft's Surface cooling
 guidance](https://support.microsoft.com/en-us/surface/performance/fan-behavior-and-fan-noise-in-a-surface-device)
@@ -137,6 +144,8 @@ performance warning. The sensor sample did:
 | After compilation, 4 seconds | 402 | 65-66 C | PROCHOT |
 | After recovery, 5 seconds | 2936-3066 | 89-93 C | Neither |
 | Follow-up, 4 seconds | 2930-3079 | 87-89 C | Neither |
+| No compiler active, 4 seconds | 402 | 59-60 C | PROCHOT |
+| Later, 4 seconds | 2459-2540 | 95-100 C | PL2_PL3, THERMAL |
 
 Both Ubuntu mounts reported Spotlight indexing enabled on this boot.
 The worker sample included 19 open data paths on the internal Linux
@@ -147,3 +156,10 @@ restored. Readback: internal Ubuntu disabled, Kingston enabled. No
 global indexing, sync, power, fan or thermal policy changes. Check
 the current mount again after restarting. Neither open files nor the
 timing of recovery proves a cause. See the reversal steps above.
+
+The slowdown returned with no build running. Media analysis and file
+sync were busy. The battery service exposed one full pack at 143 mAh
+of 3064 mAh design capacity with AC connected, not a combined reading.
+These observations do not identify what asserted PROCHOT. System
+services and charger settings were left alone. Pause hardware tests
+and heavy builds during limiting.

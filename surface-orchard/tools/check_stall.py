@@ -111,7 +111,9 @@ def summarize(output):
     for block in output.split("*** Sampled system activity")[1:]:
         def number(expr):
             found = re.findall(expr, block, re.MULTILINE | re.IGNORECASE)
-            return float(found[0]) if len(found) == 1 else None
+            if len(found)!=1 or not re.fullmatch(r"\d+(?:\.\d+)?",found[0]):
+                return None
+            return float(found[0])
         mhz = number(r"^System Average frequency [^\n(]+\(([\d.]+) Mhz\)")
         if mhz is None or not 0 < mhz < 10000:
             continue
@@ -138,8 +140,17 @@ def observe(seconds):
         t = "n/a" if temp is None else f"{temp:.1f}"
         w = "n/a" if watts is None else f"{watts:.2f}"
         print(f"{mhz:7.1f}    {t:>5}    {w:>9}    {', '.join(sorted(limits)) or '-'}")
+    slow = sum(mhz < 500 and "PROCHOT" in flags for mhz, _, _, flags in samples)
+    if slow:
+        print(f"Below 500 MHz with PROCHOT in {slow}/{seconds} samples. The source of the limit is unknown.")
     if any("PROCHOT" in flags or "THERMAL" in flags for _, _, _, flags in samples):
         print("Protective limit reported. Reduce load and check cooling; do not disable thermal protection.")
         return 2
+    if any(temp is not None and temp >= 100 for _, temp, _, _ in samples):
+        print("At or above the i7-8650U junction limit. Pause heavy work and check cooling.")
+        return 2
+    if any(temp is None or temp <= 0 for _, temp, _, _ in samples):
+        print("Incomplete die temperature readings. No thermal conclusion.")
+        return 1
     print("No THERMAL or PROCHOT flag in this short window. This cannot rule out an intermittent stall.")
     return 0

@@ -212,7 +212,7 @@ python3 tools/surface_orchard.py --check-gpu-firmware /Volumes/Ubuntu/lib/firmwa
 python3 tools/surface_orchard.py --check-airdrop  # local Wi-Fi, AWDL and Share menu; no transfer
 python3 tools/trial_devices.py               # gate and sensor status only
 python3 tools/surface_orchard.py --check-framing /Volumes/Windows  # optional, matching mounted Windows installation
-python3 tools/surface_orchard.py --check-stall 5  # five short frequency/limit samples (admin)
+./orchard thermal                     # five one-second CPU limit samples (admin)
 python3 tools/surface_orchard.py --test     # Xcode host fixtures, no hardware capture
 python3 tools/surface_orchard.py --preview  # open the verified installed app idle
 ```

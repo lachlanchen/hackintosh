@@ -67,6 +67,8 @@ def main(argv=None):
     commands.add_parser("battery", help="check published charge, capacity and dual-pack coverage")
     pressure = commands.add_parser("pressure", help="check system file headroom without admin access")
     pressure.add_argument("--seconds", type=int, help="sample 10 times per second for 1 to 30 seconds")
+    thermal = commands.add_parser("thermal", help="sample CPU frequency and protection flags (admin, read-only)")
+    thermal.add_argument("--seconds", type=int, default=5, choices=range(1,16), metavar="1..15")
     commands.add_parser("typing", help="check the Type Cover layout and driver guard without input capture")
     optics = commands.add_parser("optics", help="estimate camera coverage from qualified local Windows profiles")
     optics.add_argument("windows", type=Path, help="already mounted Windows volume")
@@ -176,6 +178,9 @@ def main(argv=None):
     if args.action == "pressure":
         from check_stall import file_pressure, pressure_window
         return file_pressure() if args.seconds is None else pressure_window(args.seconds)
+    if args.action == "thermal":
+        from check_stall import observe
+        return observe(args.seconds)
     if args.action == "typing":
         from typing_status import check
         return check()
