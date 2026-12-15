@@ -69,7 +69,9 @@ restored. The second check mapped, compared and released the training
 image. This tests host memory mapping, not GPU execution or CUDA. Use
 `./orchard gpu` for results. Do not repeat a request. The
 [three-stage size reader](docs/NVIDIA-RESEARCH.md#three-stage-capacity-experiment)
-is a separate build, not installed or verified on hardware.
+is a separate build, not installed or verified on hardware. The
+[8897 host mapping review](docs/NATIVE-WIFI.md#isolated-radio-mapper-bundle)
+also runs on copies only. It cannot connect Wi-Fi on a compute boot.
 
 **Optional USB profiles.** On the recorded Kingston only, save work,
 connect AC and the independent USB network adapter, then press `c` at GRUB.
@@ -289,7 +291,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed. LocalSend is offered in Share for files and text | Native peer transfer, end-to-end LAN sharing and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
 | [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Notarized build 11 installed and activated, both formats verified | Build 11 live calls, front full-window rate, daily boot qualification and IR scene |
-| NVIDIA/CUDA | GP106 silicon ID read and PCI memory decode restored in a trial; [training queue and channel retirement simulated](docs/NVIDIA-RESEARCH.md#pascal-channel-lifetime) and [boot variables tested in a VM](docs/NVIDIA-RESEARCH.md#virtual-boot-regression). Normal boot keeps GPU off. | Physical mapper, GPU command completion and CUDA training on macOS 15 |
+| NVIDIA/CUDA | [GP106 identified and training image mapped and released](docs/NVIDIA-RESEARCH.md#physical-v2-on-the-surface); [training queue and channel retirement simulated](docs/NVIDIA-RESEARCH.md#pascal-channel-lifetime) and [boot variables tested in a VM](docs/NVIDIA-RESEARCH.md#virtual-boot-regression). Normal boot keeps GPU off. | Physical VRAM measurement, GPU command completion and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA
 implementation. Metal reports the spoofed device name `Intel(R) UHD Graphics 617`;

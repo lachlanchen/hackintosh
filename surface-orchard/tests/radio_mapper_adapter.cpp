@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "radio_mapper_fixture.hpp"
 #include "../radio/mapper/RadioMapper.hpp"
+#include <atomic>
 #include <cstdio>
+#include <initializer_list>
+#include <thread>
 
 using orchard::radio::qualify;
 using orchard::radio::Result;
@@ -10,6 +13,7 @@ using simulated::io;
 namespace {
 struct Hardware {
     IOService client;
+    IOService competitor;
     IOMapper system,mapper;
     IOPCIDevice pci;
     Hardware() {
@@ -19,6 +23,7 @@ struct Hardware {
         pci.client=&client;
         pci.parent=&mapper;
         client.provider=&pci;
+        pci.nextClient=&competitor;
         io={&mapper};
     }
     ~Hardware() {
@@ -32,7 +37,81 @@ struct Hardware {
         if (expected==Result::passed)
             assert(io.completions==1 && io.syncs==10 && io.ranges==11);
     }
+    void closed(Result expected,unsigned opens,unsigned closes) {
+        pci.selected=pci.parent;
+        pci.parent=nullptr;
+        pci.client=nullptr;
+        const auto result=orchard::radio::qualifyClosed(pci,client,pci.epoch);
+        if (result!=expected)
+            std::fprintf(stderr,"open=%u close=%u epoch-step=%u replace=%u got %d expected %d\n",
+                         pci.onOpen,pci.onClose,pci.change,pci.replace,int(result),int(expected));
+        assert(result==expected);
+        assert(pci.opens==opens && pci.closes==closes);
+        assert(!mapper.refs && !system.refs && !io.allocations && !io.mappings);
+    }
 };
+
+void testSession() {
+    using orchard::radio::qualifyClosed;
+    unsigned total=0;
+    {
+        orchard::radio::OneShot gate;
+        std::atomic<unsigned> accepted{0};
+        std::thread threads[16];
+        for (auto &t:threads)
+            t=std::thread([&] { if (gate.take()) ++accepted; });
+        for (auto &t:threads) t.join();
+        assert(accepted==1 && !gate.take());
+    }
+    {
+        Hardware h;
+        assert(qualifyClosed(h.pci,h.client,h.pci.epoch)==Result::busy);
+        h.pci.client=nullptr;
+        assert(qualifyClosed(h.pci,h.client,h.pci.epoch)==Result::mapper);
+        assert(!h.mapper.refs && !h.pci.opens && !h.pci.closes);
+    }
+    {
+        Hardware h;
+        h.pci.command=4;
+        h.closed(Result::refused,0,0);
+    }
+    {
+        Hardware h;
+        h.pci.parent=nullptr;
+        h.closed(Result::refused,1,1);
+    }
+    for (unsigned cmd:{0u,2u,0x400u,0x402u}) {
+        Hardware h;
+        h.pci.command=cmd;
+        h.closed(Result::passed,1,1);
+        assert(h.pci.command==cmd && !h.pci.client && io.syncs==10 && io.completions==1);
+        total=h.pci.copies;
+    }
+    assert(total==25);
+    for (unsigned n=1;n<=7;++n) {
+        Hardware h;
+        h.pci.onOpen=n;
+        // Persistent changes also prevent post-close confirmation.
+        h.closed(n==1 ? Result::open : Result::close,1,n!=1 && n!=4);
+        assert(!io.syncs);
+    }
+    for (unsigned n=1;n<=5;++n) {
+        Hardware h;
+        h.pci.onClose=n;
+        h.closed(Result::close,1,1);
+        assert(io.completions==1);
+    }
+    for (unsigned i=1;i<=total;++i) {
+        Hardware h;
+        h.pci.change=i;
+        h.closed(i==1 ? Result::changed : Result::close,i!=1,i!=1);
+        Hardware other;
+        other.pci.replace=i;
+        other.closed(i==1 ? Result::changed : Result::close,i!=1,0);
+        assert(other.pci.client==&other.competitor);
+    }
+    std::puts("8897 isolated client: one of 16 requests, 4 commands, 12 open/close faults, 50 interruptions. Host only.");
+}
 }
 
 int main() {
@@ -92,4 +171,5 @@ int main() {
         assert(io.completions==(n>5));
     }
     std::puts("8897 IOKit stand-in: explicit mapper, 26 owner refusals, 48 binding faults, 15 DMA faults. No hardware.");
+    testSession();
 }

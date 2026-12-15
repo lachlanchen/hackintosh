@@ -1250,6 +1250,55 @@ driver. Packet rings, cache lifetime, physical BAR addressing, interrupt
 delivery, actual device DMA and simultaneous operation with the GTX
 remain unverified. No radio or GPU boot policy was changed.
 
+### Isolated radio mapper bundle
+
+**Private build only.** This experiment checks whether the PCI framework
+can supply a dedicated mapper to a separate client for the 8897. It
+cannot start a station, publish a peer interface or turn on Bluetooth.
+Neither the ordinary EFI nor the Kingston includes this bundle.
+
+```sh
+bash scripts/check_radio_mapper.sh --bundle
+# Use the output directory containing request-radio-map and the kext.
+python3 tools/review_radio_mapper.py "$RADIO_BUILD"
+```
+
+The [private reviewer](../tools/review_radio_mapper.py) requires the
+[capacity copy](NVIDIA-RESEARCH.md#three-stage-capacity-experiment), the
+recorded boot collection, a pinned helper and exactly 313 driver imports.
+It adds only the explicit one-byte WLAN marker and a single driver entry
+to the configuration, and two files to its Kexts directory. On 24G720,
+385 files matched on two reviews, including the unchanged GTX executable.
+OpenCore reported the same three existing findings, with clean stock
+projections. The five-second picker is unchanged. There is no media
+writer for this profile. It is **not** a replacement for the 383-file
+executable-only transition. Do not copy it into normal startup.
+
+The [service](../radio/mapper/OrchardRadioQualification.cpp) checks
+the OS build and registry identity at attachment. No PCI open occurs
+until an explicit administrator request. The
+[separate helper](../radio/mapper/request_radio.m) is read-only by
+default. Its one optional request requires a local root terminal,
+the separately completed capacity check, AC, Intel panel, independent
+en1, no conflicting camera or station, and repeated matching services.
+An active display in software is not evidence that a person can see
+the panel. Any later device test still requires on-site supervision.
+
+The test rejects an existing domain, changed power generation, enabled
+bus mastering or competing owner. The [PCI close implementation](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L2041-L2077)
+can remove the selection hint. Do not restore it by hand or infer
+mapper identity from it. Require the same PCI state and a closed
+provider; do not retry, even on failure. No card-facing address, BAR
+access, firmware command or bus-master enable is part of this test.
+
+The host fixture admitted one of 16 callers, exercised all four permitted
+command values, 12 open or close failures and 50 generation changes or
+client replacements. No replacement owner was closed. The helper
+rejected 14 incomplete or conflicting reports, and the no-argument
+check returned 77 on physical-v2. Both existing GPU helpers were rebuilt
+byte-identically after the environment checks were shared. No physical
+8897 mapping has been attempted.
+
 ### AirDrop menu bar
 
 On 24G720, open System Settings > Control Center > AirDrop and choose

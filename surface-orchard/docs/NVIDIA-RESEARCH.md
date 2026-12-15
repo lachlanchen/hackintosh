@@ -1762,6 +1762,10 @@ inactivity. Stop on any uncertainty; do not chain, retry or automate.
 `./orchard gpu` requires the same service, owner and consistent size on
 both reads for this build. Exit 77 before the third stage is expected.
 
+The separate [private radio mapper review](NATIVE-WIFI.md#isolated-radio-mapper-bundle)
+uses a copy of this profile. It does not change the USB transition
+above. Neither the capacity nor the mapper review runs automatically.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

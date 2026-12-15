@@ -32,7 +32,17 @@ struct Segment {
 };
 
 enum class Result { refused, allocation, preparation, address, synchronization,
-                    changed, release, passed };
+                    changed, release, passed, busy, open, close, mapper };
+
+class OneShot {
+    uint32_t taken=0;
+public:
+    bool take() {
+        uint32_t available=0;
+        return __atomic_compare_exchange_n(&taken,&available,1,false,
+                                           __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+    }
+};
 
 // No card-facing address is published. Check every padded size using
 // non-firmware data and a zero tail, and drain the mapping on every exit.

@@ -51,13 +51,38 @@ class IOPCIDevice : public IOService {
 public:
     IOService *client=nullptr;
     OSObject *parent=nullptr;
+    IOService *nextClient=nullptr;
+    OSObject *selected=nullptr;
     uint64_t epoch=1;
-    unsigned copies=0,change=0,lose=0,bus=1,slot=0,fn=0;
+    unsigned copies=0,change=0,lose=0,bus=1,slot=0,fn=0,replace=0;
+    unsigned opens=0,closes=0,onOpen=0,onClose=0;
     uint32_t vendor=0x2b3811ab,subsystem=0x045e0007,revision=0x02000000;
     UInt8 capability=0x40;
     bool pm=true;
     UInt16 command=0,power=0;
-    bool isOpen(IOService *c) { return client==c; }
+    bool isOpen(IOService *c=nullptr) { return c ? client==c : client!=nullptr; }
+    bool open(IOService *c) {
+        assert(c && c->provider==this && !client && !parent && !opens++);
+        if (onOpen==1) return false;
+        client=c;
+        parent=selected;
+        if (onOpen==2) ++epoch;
+        if (onOpen==3) command^=2;
+        if (onOpen==4) client=nextClient;
+        if (onOpen==5) ++number;
+        if (onOpen==6) power=3;
+        if (onOpen==7) active=false;
+        return true;
+    }
+    void close(IOService *c) {
+        assert(client==c && c && opens==1 && !closes++);
+        client=nullptr;
+        if (onClose==1) ++epoch;
+        if (onClose==2) command^=2;
+        if (onClose==3) client=nextClient;
+        if (onClose==4) active=false;
+        if (onClose==5) ++number;
+    }
     unsigned getBusNumber() { return bus; }
     unsigned getDeviceNumber() { return slot; }
     unsigned getFunctionNumber() { return fn; }
@@ -78,6 +103,7 @@ public:
     OSObject *copyProperty(const char *key) {
         assert(!std::strcmp(key,"iommu-parent"));
         if (++copies==change) ++epoch;
+        if (copies==replace) client=nextClient;
         if (!parent || copies==lose) return nullptr;
         ++parent->refs;
         return parent;

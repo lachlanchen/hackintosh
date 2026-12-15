@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import review_gpu_mapper as review
+import review_radio_mapper as radio
 import check_mapper_vm as vm
 import stage_compute as compute
 import stage_daily as daily
@@ -101,6 +102,85 @@ class MapperReviewTests(unittest.TestCase):
             row[path[-1]]=value
             with self.subTest(path=path), self.assertRaises(ValueError):
                 compute.policy(changed)
+
+    def radio_base(self):
+        self.config["Misc"]["Boot"]["ShowPicker"] = True
+        self.config["Kernel"]["Add"][0].update(
+            ExecutablePath="Contents/MacOS/"+review.NEW, PlistPath="Contents/Info.plist")
+        self.config["DeviceProperties"]["Delete"] = {}
+        return review.manual_candidate(self.config)
+
+    def test_radio_mapping_is_an_independent_private_profile(self):
+        ready = self.radio_base()
+        saved = copy.deepcopy(ready)
+        cfg = radio.candidate(ready)
+        self.assertEqual(ready, saved)
+        with self.assertRaises(ValueError):
+            compute.policy(cfg)
+        entry = cfg["Kernel"]["Add"].pop()
+        self.assertEqual(entry["BundlePath"], radio.NAME+".kext")
+        self.assertEqual(entry["ExecutablePath"], "Contents/MacOS/"+radio.NAME)
+        self.assertEqual(cfg["DeviceProperties"]["Add"].pop(radio.WLAN), {radio.MARKER: b"\1"})
+        self.assertEqual(cfg, saved)
+        for key in ("Add","Delete"):
+            conflict = copy.deepcopy(ready)
+            conflict["DeviceProperties"][key][radio.WLAN.lower()] = {}
+            with self.assertRaises(ValueError):
+                radio.candidate(conflict)
+        bad = copy.deepcopy(ready)
+        bad["DeviceProperties"]["Add"]["another"] = {radio.MARKER: b"\1"}
+        with self.assertRaises(ValueError):
+            radio.candidate(bad)
+        for key in ("Arch", "MinKernel", "MaxKernel", "PlistPath"):
+            bad = copy.deepcopy(ready)
+            bad["Kernel"]["Add"][-1][key] = ""
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                radio.candidate(bad)
+        for name in ("MarvellW8897Kext", "OrchardFrontVideo", radio.NAME):
+            bad = copy.deepcopy(ready)
+            bad["Kernel"]["Add"].insert(0, dict(BundlePath=name+".kext", Enabled=True))
+            with self.assertRaises(ValueError):
+                radio.candidate(bad)
+
+    def test_radio_mapping_file_scope(self):
+        source = plistlib.dumps(self.radio_base())
+        base = {str(i): "same" for i in range(382)}
+        base["config.plist"] = hashlib.sha256(source).hexdigest()
+        with patch.object(radio, "CAPACITY_TREE", daily.fingerprint(base)):
+            files, config = radio.manifest(base, source)
+            self.assertEqual({k for k in base if base[k] != files[k]}, {"config.plist"})
+            self.assertEqual(files.keys()-base.keys(),
+                             {"Kexts/"+radio.NAME+".kext/"+k for k in radio.FILES})
+            self.assertEqual(files["config.plist"], hashlib.sha256(config).hexdigest())
+            for manifest, data in ((base,source+b"x"), (base | {"7": "changed"},source),
+                                   (base | {"extra": "new"}, source)):
+                with self.assertRaises(ValueError):
+                    radio.manifest(manifest, data)
+
+    def test_radio_imports_and_replacement(self):
+        fake = iter(["com.apple.kpi.iokit"]*242 + ["com.apple.kpi.libkern"]*64 +
+                    ["com.apple.iokit.IOPCIFamily"]*4 + ["com.apple.kpi.mach"]*2 +
+                    ["com.apple.kpi.bsd"])
+        providers = dict(enumerate(fake))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d).resolve()
+            (path/"request-radio-map").touch()
+            (path/(radio.NAME+".kext")).mkdir()
+            with patch.object(radio,"inventory",return_value=radio.FILES) as read, \
+                    patch.object(radio,"digest",return_value=radio.HELPER), \
+                    patch.object(radio,"resolve",return_value=providers):
+                self.assertEqual(radio.inputs(path), path/(radio.NAME+".kext"))
+                read.side_effect = [radio.FILES,radio.FILES | {"extra": "unexpected"}]
+                with self.assertRaises(ValueError):
+                    radio.inputs(path)
+                read.side_effect = None
+                providers[0] = "com.apple.kpi.mach"
+                with self.assertRaises(ValueError):
+                    radio.inputs(path)
+                (path/"request-radio-map").unlink()
+                (path/"request-radio-map").symlink_to("missing")
+                with self.assertRaises(ValueError):
+                    radio.inputs(path)
 
     def test_compute_rejects_changed_media_or_profile(self):
         with tempfile.TemporaryDirectory() as tmp:

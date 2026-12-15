@@ -1,6 +1,10 @@
 #!/bin/bash
-# Host checks and an unlinked kernel object. Never opens a controller.
+# Host checks, optionally link an offline bundle. Never opens a controller.
 set -euo pipefail
+if (( $# > 1 )) || [[ $# == 1 && $1 != --bundle ]]; then
+    echo "Usage: $0 [--bundle]" >&2
+    exit 2
+fi
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 sdk=$(xcrun --sdk macosx --show-sdk-path)
@@ -18,9 +22,29 @@ done
 xcrun clang++ "${opts[@]}" -fsanitize=address,undefined -fno-sanitize-recover=all -O1 \
     -I"$out/mock" tests/radio_mapper_adapter.cpp radio/mapper/RadioMapper.cpp -o "$out/adapter"
 "$out/adapter"
-xcrun clang++ "${opts[@]}" -target x86_64-apple-macos15.2 -isysroot "$sdk" -mkernel -Os \
-    -DKERNEL -nostdinc -isystem "$sdk/System/Library/Frameworks/Kernel.framework/Headers" \
-    -fno-rtti -fno-exceptions -fapple-kext -mno-red-zone -mno-mmx -mno-sse -mno-sse2 \
-    -Wframe-larger-than=2048 -Wno-deprecated-declarations -fno-builtin -fno-common \
-    -c radio/mapper/RadioMapper.cpp -o "$out/RadioMapper.o"
+target=(-target x86_64-apple-macos15.2 -isysroot "$sdk")
+kernel=("${target[@]}" -mkernel -Os -DKERNEL -nostdinc
+    -isystem "$sdk/System/Library/Frameworks/Kernel.framework/Headers"
+    -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -fno-builtin -fno-common)
+cpp=("${opts[@]}" "${kernel[@]}" -fno-rtti -fno-exceptions -fapple-kext
+    -Wframe-larger-than=2048 -Wno-deprecated-declarations)
+xcrun clang++ "${cpp[@]}" -c radio/mapper/RadioMapper.cpp -o "$out/RadioMapper.o"
 file "$out/RadioMapper.o"
+[[ ${1:-} == --bundle ]] || exit 0
+objc=(-fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible -framework Foundation)
+xcrun clang "${objc[@]}" tests/radio_report.m -o "$out/radio-report"
+"$out/radio-report"
+xcrun clang "${objc[@]}" -framework IOKit -framework CoreGraphics -framework SystemConfiguration \
+    radio/mapper/request_radio.m -o "$out/request-radio-map"
+name=OrchardRadioQualification
+bundle="$out/$name.kext/Contents"
+mkdir -p "$bundle/MacOS"
+xcrun clang "${kernel[@]}" -c radio/mapper/Module.c -o "$out/module.o"
+xcrun clang++ "${cpp[@]}" -c "radio/mapper/$name.cpp" -o "$out/owner.o"
+xcrun clang++ "${target[@]}" -nostdlib -Wl,-kext -Wl,-reproducible \
+    "$out/module.o" "$out/owner.o" "$out/RadioMapper.o" -lkmodc++ -lkmod -lcc_kext \
+    -o "$bundle/MacOS/$name"
+cp radio/mapper/Qualification.plist "$bundle/Info.plist"
+plutil -lint "$bundle/Info.plist"
+file "$bundle/MacOS/$name"
+printf 'Offline host mapping bundle: %s. Not installed or loaded.\n' "${bundle%/Contents}"
