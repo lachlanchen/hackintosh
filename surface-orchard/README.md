@@ -16,7 +16,7 @@ For the current full trial, see the [hardware acceptance record](docs/ACCEPTANCE
 
 From this directory run `./orchard` for a read-only hardware check.
 For a Surface with the qualified Orchard camera driver already active,
-place the verified `OrchardCamera-10.zip` in Downloads, then run:
+place the verified `OrchardCamera-11.zip` in Downloads, then run:
 
 ```sh
 ./orchard install-camera
@@ -61,6 +61,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 | --- | --- | --- |
 | Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Not yet boot-verified. |
 | Native Wi-Fi development | `configfile /lab.cfg` | [Binding-12 lab](docs/NATIVE-WIFI.md#binding-12-recovery-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |
+| One attended IR still | `configfile /preview.cfg` | [Preview trial](docs/CAMERA.md#one-passive-ir-still) only after USB verification. Run `./orchard check-preview-boot` first. Manual radio, no IR illumination, hardware result pending. |
 | Qualify both cameras for normal startup | `configfile /video.cfg` | [Both RGB cameras](docs/CAMERA.md#dual-video-trial) with the previous normal Marvell and Bluetooth startup. |
 | Orchard network list | `configfile /daily.cfg` | [Manual scan-list radio](docs/DAILY-USE.md#dual-video-with-network-names), not native Wi-Fi. |
 
@@ -89,7 +90,8 @@ Leave the existing normal radio in place.
 Apple's menu joined the saved 5 GHz network, rejoined after a deliberate
 disconnect and reconnected automatically after Off/On requests. Six
 Marvell-bound HTTPS samples over two minutes passed on both the first
-and third connections. The Off readback still needs investigation.
+and third connections. A further bound request passed about an hour
+after the automatic rejoin. The Off readback still needs investigation.
 This is a USB trial. Apple's power switch is separate from firmware
 startup. Recheck a fresh join with `./orchard wifi-link --https --sustain`.
 Do not activate the older radio in `station.cfg`.
@@ -138,9 +140,10 @@ front, both at 24 fps. Both stopped cleanly. The physical infrared sensor
 answered with ID 0x7750 in standby. The [white indicator and guarded
 standby test](docs/CAMERA.md#white-indicator-and-passive-standby-trial)
 passed. The lab captured and validated a 640 x 480 sensor-generated
-IR pattern. There is no IR scene feed in the app yet.
+IR pattern. Build 11 adds a separate, [locally authorized still](docs/CAMERA.md#one-passive-ir-still)
+for a matching test driver only. No IR scene has been verified yet.
 
-**Processing for video calls:** [Orchard Camera 10](docs/CAMERA.md#camera-processing)
+**Processing for video calls:** [Orchard Camera 11](docs/CAMERA.md#camera-processing)
 starts both cameras in Enhanced, with adaptive white balance, rear colour
 noise reduction and rear edge-brightness correction. **Mirror** defaults to off on the front
 and on for the rear. Use Original / Enhanced or uncheck Mirror for readable
@@ -249,7 +252,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | [Touchpad while typing](docs/DAILY-USE.md#type-cover-typing-guard) | USB report layout checked; guard built and callbacks replayed with synthetic input | Separate boot and physical typing/drag/wake test; not installed |
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed. LocalSend is offered in Share for files and text | Native peer transfer, end-to-end LAN sharing and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
-| [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Notarized build 10 installed and activated, both formats verified | Build 10 live calls, front full-window rate, daily boot qualification and IR video |
+| [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Notarized build 11 installed and activated, both formats verified | Build 11 live calls, front full-window rate, daily boot qualification and IR scene |
 | NVIDIA/CUDA | GP106 silicon ID read and PCI memory decode restored in a trial; [training queue simulated](docs/NVIDIA-RESEARCH.md#training-queue-backing) and [boot variables tested in a VM](docs/NVIDIA-RESEARCH.md#virtual-boot-regression). Normal boot keeps GPU off. | Physical mapper, GPU command completion and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA

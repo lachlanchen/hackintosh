@@ -97,7 +97,17 @@ class OrchardFrontVideo : public IOService {
 #ifdef ORCHARD_IR_PATTERN
     bool patternReady=false;
     uint64_t standbyTime=0;
+#ifdef ORCHARD_IR_PREVIEW
+    orchard::infrared::Preview preview;
+    bool previewPending=false;
+#endif
     void cancelPattern() {
+#ifdef ORCHARD_IR_PREVIEW
+        preview.cancel();
+        removeProperty("InfraredPreviewDeadlineUS");
+        if (previewPending) setProperty("InfraredPreviewStatus","expired");
+        previewPending=false;
+#endif
         indicatorCycled=false;
         if (patternReady) setProperty("InfraredPatternStatus","expired");
         patternReady=false;
@@ -178,6 +188,26 @@ class OrchardFrontVideo : public IOService {
     }
 #endif
 public:
+#ifdef ORCHARD_IR_PREVIEW
+    IOReturn readInfrared(IOUserClient *client,OCInfraredPacket &packet) {
+        if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+        IOReturn rc=kIOReturnNotReady;
+        if (!offline && !sleeping && !isInactive() && isOpen(client) && !streamOwner && !live.pci &&
+            sequence<UINT64_MAX && previewPending) {
+            previewPending=false;
+            removeProperty("InfraredPreviewDeadlineUS");
+            const char *state="expired";
+            if (preview.take(oc_now_us()) && setProperty("InfraredPreviewStatus","consumed")) {
+                rc=testIRPattern(this,OSDynamicCast(IOPCIDevice,getProvider()),state,offline,&packet,++sequence);
+                if (!rc && !oc_ir_preview_valid(&packet,sizeof(packet),oc_now_us()*1000))
+                    rc=kIOReturnBadMessageID;
+            }
+            if (!setProperty("InfraredPreviewStatus",state)) rc=kIOReturnNoMemory;
+        }
+        IOLockUnlock(lock);
+        return rc;
+    }
+#endif
 #ifdef ORCHARD_VIDEO_LIVE
 #ifdef ORCHARD_REAR_LIVE
     template<class Packet>
@@ -240,6 +270,12 @@ public:
         if (!setProperty("InfraredLightStatus","idle")) return false;
 #ifdef ORCHARD_IR_PATTERN
         if (!setProperty("InfraredPatternStatus","locked")) return false;
+#ifdef ORCHARD_IR_PREVIEW
+        auto opt=OSDynamicCast(OSData,pci->getProperty("orchard,passive-preview"));
+        if (!opt || !opt->isEqualTo(&one,1) ||
+            !setProperty("InfraredPreviewABI",OC_IR_VERSION,32) ||
+            !setProperty("InfraredPreviewStatus","locked")) return false;
+#endif
 #endif
 #endif
 #endif
@@ -367,11 +403,32 @@ public:
                     const char *state="IR test unavailable";
                     rc=testIRPattern(this,OSDynamicCast(IOPCIDevice,getProvider()),state,offline);
                     if (!setProperty("InfraredPatternStatus",state)) rc=kIOReturnNoMemory;
+#ifdef ORCHARD_IR_PREVIEW
+                    if (!rc && !offline) {
+                        previewPending=preview.pattern(oc_now_us()) && setProperty("InfraredPreviewStatus","tested");
+                        if (!previewPending) { preview.cancel(); rc=kIOReturnNoMemory; }
+                    }
+#endif
                 }
             }
             IOLockUnlock(lock);
             return rc;
         }
+#ifdef ORCHARD_IR_PREVIEW
+        // Local explicit authorization does not start or open a camera.
+        if (d && d->getCount()==1 && d->getObject("PermitOnePassivePreview")==kOSBooleanTrue) {
+            if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+            IOReturn rc=kIOReturnNotReady;
+            if (!offline && !sleeping && !isInactive() && !isOpen() && !streamOwner && !live.pci &&
+                previewPending && preview.arm(oc_now_us())) {
+                if (setProperty("InfraredPreviewDeadlineUS",preview.deadline(),64) &&
+                    setProperty("InfraredPreviewStatus","armed")) rc=kIOReturnSuccess;
+                else { cancelPattern(); rc=kIOReturnNoMemory; }
+            }
+            IOLockUnlock(lock);
+            return rc;
+        }
+#endif
 #endif
 #else
         if (d && d->getCount()==1 && d->getObject("ReadInfraredID")==kOSBooleanTrue) {
@@ -468,6 +525,10 @@ public:
         if (lock) {
             IOLockLock(lock);
             offline=true;
+#ifdef ORCHARD_IR_PREVIEW
+            cancelPattern();
+            removeProperty("InfraredPreviewABI");
+#endif
             if (live.pci) finish("service stopped");
             streamOwner=nullptr;
             IOLockUnlock(lock);
@@ -484,13 +545,21 @@ OSDefineMetaClassAndStructors(OrchardFrontVideo,IOService)
 class OrchardFrontVideoClient : public IOUserClient {
     OSDeclareDefaultStructors(OrchardFrontVideoClient)
     task_t owner=nullptr;
+#ifdef ORCHARD_IR_PREVIEW
+    bool infrared=false;
+#endif
 #ifdef ORCHARD_REAR_LIVE
     bool rear=false;
 #endif
 public:
     bool initWithTask(task_t task,void *token,UInt32 type,OSDictionary *props) override {
 #ifdef ORCHARD_REAR_LIVE
+#ifdef ORCHARD_IR_PREVIEW
+        infrared=type==OCIRConnection;
+        if (!infrared && type!=0 && type!=OCRearConnection) return false;
+#else
         if (type!=0 && type!=OCRearConnection) return false;
+#endif
         rear=type==OCRearConnection;
         if (!signedCamera(task) || !IOUserClient::initWithTask(task,token,type)) return false;
 #else
@@ -508,10 +577,18 @@ public:
                             IOExternalMethodDispatch *,OSObject *,void *) override {
         if (!signedCamera(owner)) return kIOReturnNotPrivileged;
 #ifdef ORCHARD_REAR_LIVE
+#ifdef ORCHARD_IR_PREVIEW
+        const uint32_t expected=infrared ? uint32_t(OCIRReadPreview) :
+            (rear ? uint32_t(OCRearReadLive) : uint32_t(OCFrontReadLive));
+        if (selector!=expected) return kIOReturnBadArgument;
+        const uint32_t bytes=infrared ? sizeof(OCInfraredPacket) :
+            (rear ? sizeof(OCRearPacket) : sizeof(OCFrontPacket));
+#else
         // The two live selectors cannot be exchanged, even on a shared task.
         if (selector!=(rear ? uint32_t(OCRearReadLive) : uint32_t(OCFrontReadLive)))
             return kIOReturnBadArgument;
         const uint32_t bytes=rear ? sizeof(OCRearPacket) : sizeof(OCFrontPacket);
+#endif
 #elif defined(ORCHARD_VIDEO_BURST)
         const bool burst=selector==OCFrontReadBurst;
 #ifdef ORCHARD_VIDEO_LIVE
@@ -540,6 +617,10 @@ public:
         IOReturn rc=output->prepare(kIODirectionIn);
         if (rc==kIOReturnSuccess) {
 #ifdef ORCHARD_REAR_LIVE
+#ifdef ORCHARD_IR_PREVIEW
+            if (infrared) rc=camera->readInfrared(this,*reinterpret_cast<OCInfraredPacket *>(packet));
+            else
+#endif
             rc=rear ? camera->readLive(this,*reinterpret_cast<OCRearPacket *>(packet)) :
                       camera->readLive(this,*packet);
 #elif defined(ORCHARD_VIDEO_BURST)

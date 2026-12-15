@@ -12,7 +12,9 @@ extension PublishedVideo {
         guard let kind = SurfaceVideo(deviceID: device.uniqueID) else { return nil }
         sensor = kind
         connected = device.isConnected
-        expectedName = device.localizedName == (kind == .rear ? "Surface Rear Camera" : "Surface Front Camera")
+        let target = kind == .infrared ? "Surface Infrared Camera" :
+            (kind == .rear ? "Surface Rear Camera" : "Surface Front Camera")
+        expectedName = device.localizedName == target
         guard device.formats.count == 1, let f = device.formats.first,
               f.videoSupportedFrameRateRanges.count == 1,
               let range = f.videoSupportedFrameRateRanges.first else {
@@ -27,13 +29,14 @@ extension PublishedVideo {
 
     static func valid(_ kind: SurfaceVideo, width: Int, height: Int, subtype: FourCharCode,
                       minimum: Double, maximum: Double) -> Bool {
-        kind.supports(width: width, height: height) && width >= 640 &&
-            subtype == kCVPixelFormatType_32BGRA && minimum == 24 && maximum == 24
+        let rate = kind == .infrared ? 1.0 : 24.0
+        return kind.supports(width: width, height: height) && width >= 640 &&
+            subtype == kCVPixelFormatType_32BGRA && minimum == rate && maximum == rate
     }
 
     static func check(_ devices: [PublishedVideo], _ kind: SurfaceVideo, required: Bool) -> Bool {
         let matches = devices.filter { $0.sensor == kind }
-        let title = kind == .rear ? "Rear" : "Front"
+        let title = kind == .infrared ? "Infrared" : (kind == .rear ? "Rear" : "Front")
         guard required else {
             print(title, matches.isEmpty ? "not published (expected on this boot)" : "unexpectedly published")
             return matches.isEmpty
@@ -46,7 +49,8 @@ extension PublishedVideo {
             print(title, "device disconnected or format/name mismatch")
             return false
         }
-        print(title, kind == .rear ? "800 x 600" : "640 x 480", "BGRA, 24 fps advertised")
+        print(title, kind == .rear ? "800 x 600" : "640 x 480",
+              kind == .infrared ? "BGRA, single preview" : "BGRA, 24 fps advertised")
         return true
     }
 }
@@ -58,7 +62,7 @@ struct CameraDiscovery {
     static func controls(_ devices: [AVCaptureDevice]) -> Bool {
         var mapped = Set<UInt32>()
         for d in devices {
-            guard let sensor = SurfaceVideo(deviceID: d.uniqueID) else { continue }
+            guard let sensor = SurfaceVideo(deviceID: d.uniqueID), sensor != .infrared else { continue }
             guard let control = SurfaceQualityControl(deviceID: d.uniqueID),
                   mapped.insert(control.controlDevice).inserted, let mode = control.read() else {
                 print("Missing, duplicate or unreadable Surface processing control.")
@@ -87,17 +91,18 @@ struct CameraDiscovery {
 
     static func main() {
         let args = CommandLine.arguments.dropFirst()
-        guard args.count == 1, let mode = args.first, mode == "front" || mode == "dual" else { exit(2) }
+        guard args.count == 1, let mode = args.first, ["front", "dual", "infrared"].contains(mode) else { exit(2) }
         let inventory = AVCaptureDevice.DiscoverySession(deviceTypes: [.external],
                                                          mediaType: .video, position: .unspecified)
         let devices = inventory.devices.compactMap(PublishedVideo.init)
         let front = PublishedVideo.check(devices, .front, required: true)
-        let rear = PublishedVideo.check(devices, .rear, required: mode == "dual")
+        let rear = PublishedVideo.check(devices, .rear, required: mode != "front")
+        let ir = PublishedVideo.check(devices, .infrared, required: mode == "infrared")
         print("No preview, frame, light or actual frame rate tested.")
 #if ORCHARD_CONTROL_TEST
         guard front && rear && controls(inventory.devices) else { exit(77) }
 #endif
-        exit(front && rear ? 0 : 77)
+        exit(front && rear && ir ? 0 : 77)
     }
 }
 #endif

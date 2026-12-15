@@ -14,7 +14,7 @@ struct SurfaceSensor {
     static let all = [
         SurfaceSensor(id: "INT33BE", name: "Surface Front Camera", label: "Front RGB · OV5693", video: .front),
         SurfaceSensor(id: "INT347A", name: "Surface Rear Camera", label: "Rear RGB · OV8865", video: .rear),
-        SurfaceSensor(id: "INT347E", name: "Surface Infrared Camera", label: "Infrared · OV7251", video: nil)
+        SurfaceSensor(id: "INT347E", name: "Surface Infrared Camera", label: "Infrared · OV7251", video: .infrared)
     ]
 }
 
@@ -33,6 +33,26 @@ func detectedSensors() -> [SurfaceSensor] {
 }
 
 func sensors() -> [String] { detectedSensors().map { $0.label } }
+func infraredStatus() -> InfraredStatus {
+    var it: io_iterator_t = 0
+    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("OrchardFrontVideo"), &it) == 0
+        else { return .locked }
+    defer { IOObjectRelease(it) }
+    let service = IOIteratorNext(it)
+    guard service != 0 else { return .locked }
+    defer { IOObjectRelease(service) }
+    let extra = IOIteratorNext(it)
+    if extra != 0 { IOObjectRelease(extra); return .locked }
+    guard IOIteratorIsValid(it) != 0 else { return .locked }
+    func read(_ key: String) -> Any? {
+        IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+    }
+    return InfraredStatus(status: read("InfraredPreviewStatus") as? String,
+                          pattern: read("InfraredPatternStatus") as? String,
+                          deadline: read("InfraredPreviewDeadlineUS"),
+                          now: clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000)
+}
+
 func testBarStrip() -> Data? {
     let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("OrchardFrontFrame"))
     guard s != 0 else { return nil }
@@ -198,8 +218,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         if !stripView.isHidden { footer.stringValue += "\nFront camera: measured test-pattern colours" }
     }
     @objc func selectCamera() {
-        stop()
         selected = picker.selectedItem?.representedObject as? String
+        stop()
         updateQuality()
     }
     @objc private func changeQuality() {
@@ -214,7 +234,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         let ticket = qualityRequest
         quality.isEnabled = false; mirror.isEnabled = false
         if choice == nil && orientation == nil { quality.isHidden = true; mirror.isHidden = true }
-        guard let id = selected, let sensor = SurfaceVideo(deviceID: id) else { return }
+        guard let id = selected, let sensor = SurfaceVideo(deviceID: id), sensor != .infrared else { return }
         queue.async {
             let selection = CameraSelection(sensor: sensor, defaults: .standard)
             let actual = SurfaceQualityControl(deviceID: id).flatMap { control in
@@ -241,8 +261,10 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         }
     }
     func appearance(_ active: Bool) {
-        start.title = active ? "Stop" : "Preview"
-        start.image = NSImage(systemSymbolName: active ? "stop.fill" : "play.fill",accessibilityDescription: nil)
+        let infrared = selected.flatMap(SurfaceVideo.init(deviceID:)) == .infrared
+        start.title = active ? "Stop" : (infrared ? "Still" : "Preview")
+        let symbol = active ? "stop.fill" : (infrared ? "camera.fill" : "play.fill")
+        start.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         start.imagePosition = .imageLeading; start.isEnabled = !inputs.isEmpty
     }
     func stop() {
@@ -253,6 +275,9 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         surfaceView.toolTip = nil
         window.title = "Orchard Camera"
         message.stringValue = inputs.isEmpty ? "No video stream available" : "Preview stopped"
+        if selected.flatMap(SurfaceVideo.init(deviceID:)) == .infrared {
+            message.stringValue = infraredStatus().label
+        }
         queue.async {
             if self.session.isRunning { self.session.stopRunning() }
             self.witness = nil
@@ -262,6 +287,10 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         if requested { stop(); return }
         guard let d = inputs.first(where: { $0.uniqueID == selected }) else { return }
         let sensor = SurfaceVideo(deviceID: d.uniqueID)
+        if sensor == .infrared {
+            let status = infraredStatus()
+            guard status == .ready else { message.stringValue = status.label; return }
+        }
         preview.session = sensor == nil ? session : nil
         preview.isHidden = sensor != nil
         surfaceView.isHidden = sensor == nil
@@ -270,6 +299,9 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         AVCaptureDevice.requestAccess(for: .video) { allowed in DispatchQueue.main.async {
             guard ticket == self.generation else { return }
             guard allowed else { self.stop(); self.message.stringValue = "Camera access denied in Privacy & Security"; return }
+            if sensor == .infrared {
+                guard infraredStatus() == .ready else { self.stop(); return }
+            }
             self.waitingForFrame = true
             self.message.stringValue = "Waiting for the first video frame"
             let box = sensor == nil ? nil : PreviewMailbox()
@@ -302,7 +334,19 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                             guard box.offer(frame) else { return }
                             DispatchQueue.main.async {
                                 guard let self, self.generation == ticket, let frame = box.take() else { return }
-                                self.frameTimeout?.schedule(deadline: .now() + 10)
+                                if sensor == .infrared {
+                                    self.start.title = "Clear"
+                                    self.start.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
+                                    self.frameTimeout?.cancel()
+                                    self.frameTimeout = nil
+                                    box.stop()
+                                    self.queue.async {
+                                        if self.session.isRunning { self.session.stopRunning() }
+                                        self.witness = nil
+                                    }
+                                } else {
+                                    self.frameTimeout?.schedule(deadline: .now() + 10)
+                                }
                                 self.waitingForFrame = false
                                 self.frameCount += 1
                                 let count = self.frameCount
@@ -312,7 +356,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                                 let size = "\(frame.image.width) x \(frame.image.height)"
                                 if count == 1 {
                                     self.rateStart = now; self.rateFrame = count
-                                    self.window.title = "Orchard Camera (\(size))"
+                                    self.window.title = sensor == .infrared ?
+                                        "Orchard Camera (infrared still, \(size))" : "Orchard Camera (\(size))"
                                 } else if now - self.rateStart >= 1.5 {
                                     let fps = Double(count - self.rateFrame) / (now - self.rateStart)
                                     self.window.title = "Orchard Camera (\(size), " + String(format: "%.1f fps)", fps)
@@ -345,7 +390,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
 }
 
 if CommandLine.arguments.contains("--quality-status") {
-    for d in devices() where SurfaceVideo(deviceID: d.uniqueID) != nil {
+    for d in devices() where SurfaceVideo(deviceID: d.uniqueID).map({ $0 != .infrared }) == true {
         print(d.localizedName + ": " + (SurfaceQualityControl(deviceID: d.uniqueID)?.read()?.rawValue ?? "unavailable"))
         if let direction = SurfaceMirrorControl(deviceID: d.uniqueID)?.read() {
             print(d.localizedName + " orientation: " + direction.rawValue)

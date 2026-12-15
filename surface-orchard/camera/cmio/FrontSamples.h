@@ -6,6 +6,7 @@
 
 @interface OrchardFrontSamples : NSObject
 - (instancetype)initForRear:(BOOL)rear;
+- (instancetype)initForInfrared;
 @property(nonatomic, readonly) CMVideoFormatDescriptionRef format;
 @property(nonatomic) BOOL enhanced;
 @property(nonatomic) BOOL mirrored;

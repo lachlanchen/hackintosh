@@ -79,6 +79,7 @@ def main(argv=None):
     build.add_argument("--recovery", action="store_true", help="verify the exact binding-12 Wi-Fi trial")
     commands.add_parser("check-station-boot", help="verify the mounted Kingston station trial without starting it")
     commands.add_parser("check-native-boot", help="inspect native.cfg startup, radio, Bluetooth and IPv4 without joining")
+    commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
     revision = lab.add_mutually_exclusive_group()
@@ -135,6 +136,9 @@ def main(argv=None):
     if args.action == "check-native-boot":
         from check_native_startup import check
         return check()
+    if args.action == "check-preview-boot":
+        from stage_preview import check_boot
+        return check_boot()
     if args.action == "check-lab-boot":
         from stage_lab import check_boot
         return check_boot(require_scan=args.require_scan, require_join=args.require_join,

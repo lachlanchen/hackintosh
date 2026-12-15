@@ -13,6 +13,18 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
 }
 
 @main struct ViewerFrameTest {
+    static func infrared() {
+        func check(_ deadline: Any?, _ status: String? = "armed",
+                   _ pattern: String? = "OV7251 vertical bars verified") -> InfraredStatus {
+            InfraredStatus(status: status, pattern: pattern, deadline: deadline, now: 100)
+        }
+        precondition(check(101) == .ready && check(30_000_100) == .ready)
+        precondition(check(100) == .expired && check(30_000_101) == .locked)
+        precondition(check(101.0) == .locked && check("101") == .locked && check(true) == .locked)
+        precondition(check(nil) == .locked && check(-1) == .locked && check(101, "armed", nil) == .locked)
+        precondition(check(101, "tested") == .locked && check(nil, "expired") == .expired)
+        precondition(check(101, "consumed") == .used && check(nil, "passive exposure stopped") == .used)
+    }
     static func quality() {
         let suite = "art.lazying.orchard.test." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -69,6 +81,8 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
             PublishedVideo.valid(sensor, width: w, height: h, subtype: codec, minimum: min, maximum: max)
         }
         precondition(valid(.front, 640, 480) && valid(.rear, 800, 600))
+        precondition(valid(.infrared, 640, 480, 1, 1) && !valid(.infrared, 640, 480))
+        precondition(!valid(.infrared, 800, 600, 1, 1) && !valid(.front, 640, 480, 1, 1))
         precondition(!valid(.front, 320, 240) && !valid(.rear, 640, 480))
         precondition(!valid(.front, 800, 600) && !valid(.rear, 800, 600, 1, 24))
         precondition(!valid(.front, 640, 480, 24, 60) && !valid(.rear, 800, 600, 24, 24, 0))
@@ -83,6 +97,7 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
         let disconnected = PublishedVideo(sensor: .front, connected: false, expectedName: true, format: true)
         precondition(!PublishedVideo.check([disconnected], .front, required: true))
 #endif
+        infrared()
         precondition(SurfaceFrame(CMSampleBufferGetImageBuffer(sample())!, from: .front) == nil)
         precondition(SurfaceVideo(deviceID: "Surface Rear Camera") == nil)
         precondition(SurfaceVideo(deviceID: "0a359d7e-f6bf-4793-922c-4ec2a896fbe0") == .front)
@@ -113,6 +128,8 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
         var full: CVPixelBuffer?
         precondition(CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_32BGRA, nil, &full) == 0)
         precondition(SurfaceFrame(full!, from: .front)?.image.width == 640)
+        precondition(SurfaceFrame(full!, from: .infrared)?.image.width == 640)
+        precondition(SurfaceFrame(pixel, from: .infrared) == nil)
         precondition(SurfaceFrame(full!, from: .rear) == nil)
         var rear: CVPixelBuffer?
         precondition(CVPixelBufferCreate(nil, 800, 600, kCVPixelFormatType_32BGRA, options, &rear) == 0)

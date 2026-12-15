@@ -8,6 +8,7 @@
     OrchardFrontSamples *_samples;
     OCFrontPacket *_packet;
     OCRearPacket *_rear;
+    OCInfraredPacket *_infrared;
     OCFrontBurst *_pending, *_ready;
     dispatch_queue_t _capture;
     dispatch_group_t _flight;
@@ -21,9 +22,17 @@
 - (instancetype)initWithInput:(id<OCSceneSource>)input sink:(OCFrameSink)sink {
     if (!(self=[super init])) return nil;
     BOOL rear=[input conformsToProtocol:@protocol(OCRearFrameInput)];
-    if (rear==[input conformsToProtocol:@protocol(OCFrameInput)]) return nil;
-    _input=input; _sink=[sink copy]; _samples=[[OrchardFrontSamples alloc] initForRear:rear];
+    BOOL infrared=[input conformsToProtocol:@protocol(OCInfraredFrameInput)];
+    if (rear+infrared+[input conformsToProtocol:@protocol(OCFrameInput)]!=1) return nil;
+    _input=input; _sink=[sink copy];
+    _samples=infrared ? [[OrchardFrontSamples alloc] initForInfrared] :
+                        [[OrchardFrontSamples alloc] initForRear:rear];
     _videoRate=[input videoRate];
+    if (infrared) {
+        if (_videoRate!=1) return nil;
+        _infrared=calloc(1,sizeof(*_infrared));
+        return _sink && _samples && _infrared ? self : nil;
+    }
     if (rear) {
         if (_videoRate!=OCRearRate) return nil;
         _rear=calloc(1,sizeof(*_rear));
@@ -58,6 +67,7 @@
     });
 }
 - (IOReturn)start {
+    if (_infrared && (_users || ![(id<OCInfraredFrameInput>)_input armed])) return kIOReturnNotReady;
     if (!_opened) {
         if (_users || [_input videoRate]!=_videoRate) return kIOReturnNotReady;
         IOReturn rc=[_input open];
@@ -75,12 +85,28 @@
     if (_ready) memset_s(_ready,sizeof(*_ready),0,sizeof(*_ready));
     if (_packet) memset_s(_packet,sizeof(*_packet),0,sizeof(*_packet));
     if (_rear) memset_s(_rear,sizeof(*_rear),0,sizeof(*_rear));
+    if (_infrared) memset_s(_infrared,sizeof(*_infrared),0,sizeof(*_infrared));
 }
 - (void)stop { if (_users && !--_users) [self endInput]; }
 - (void)invalidate { _users=0; [self endInput]; }
-- (void)dealloc { [self invalidate]; free(_packet); free(_rear); free(_ready); free(_pending); }
+- (void)dealloc { [self invalidate]; free(_packet); free(_rear); free(_infrared); free(_ready); free(_pending); }
+- (IOReturn)preview {
+    size_t n=sizeof(*_infrared);
+    IOReturn rc=[(id<OCInfraredFrameInput>)_input readPreview:_infrared length:&n];
+    const uint64_t ns=_infrared->header.hostNS;
+    const uint64_t now=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    CMSampleBufferRef frame=NULL;
+    if (!rc && ns>_lastNS && oc_ir_preview_valid(_infrared,n,now))
+        frame=[_samples copySample:_infrared->raw length:OCIRBytes atTime:CMTimeMake(ns,NSEC_PER_SEC)];
+    [self endInput]; // close the user client and wipe private RAW10 before delivery
+    if (!frame) return rc ? rc : kIOReturnBadMessageID;
+    _sink(frame,CMIOExtensionStreamDiscontinuityFlagNone,ns);
+    CFRelease(frame);
+    return kIOReturnSuccess;
+}
 - (IOReturn)tick {
     if (!_opened || !_users) return kIOReturnNotOpen;
+    if (_infrared) return [self preview];
     size_t n=_rear ? sizeof(*_rear) : sizeof(*_packet);
     IOReturn rc=kIOReturnSuccess;
     if (_flight) {

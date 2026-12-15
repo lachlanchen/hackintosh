@@ -9,6 +9,9 @@ Requirements: Intel macOS 15.7.7 build 24G720, Apple command line tools
 with Python 3.9+ and stapler, a writable Applications folder and an
 already qualified Orchard camera driver. Rear video needs the dual driver.
 The kit cannot make cameras appear on a machine missing the driver.
+Build 11 preserves the two color modes. The experimental infrared still
+needs a separate attended boot and local authorization. This kit cannot
+enable an infrared camera, illumination or biometric authentication.
 
 Extract once. Keep the inner OrchardCamera ZIP intact. In Terminal, from
 this folder, as your normal desktop user:

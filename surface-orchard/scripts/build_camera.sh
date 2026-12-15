@@ -8,7 +8,7 @@ export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 what=${1:-all}
 out=${ORCHARD_CAMERA_OUT:-build/camera}
-if [[ $what == rear-bars || $what == dual-video || $what == device-video || $what == ir-guard || $what == ir-trial ]]; then out=${ORCHARD_CAMERA_OUT:-build/$what}; fi
+if [[ $what == rear-bars || $what == dual-video || $what == device-video || $what == ir-guard || $what == ir-trial || $what == ir-preview ]]; then out=${ORCHARD_CAMERA_OUT:-build/$what}; fi
 mkdir -p "$out"
 
 build_kext() {
@@ -54,11 +54,16 @@ build_kext() {
     done
     return
   fi
-  if [[ $what == ir-trial ]]; then
+  if [[ $what == ir-trial || $what == ir-preview ]]; then
     test_ir_guard
     xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible camera/tools/ir_pattern.c \
       -framework IOKit -framework CoreFoundation -o "$out/ir-pattern"
     kflags+=(-DORCHARD_IR_ID -DORCHARD_IR_GUARD -DORCHARD_IR_PATTERN -I"$pattern" -Wframe-larger-than=2048)
+    if [[ $what == ir-preview ]]; then
+      xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wl,-reproducible -DORCHARD_IR_PREVIEW \
+        camera/tools/ir_pattern.c -framework IOKit -framework CoreFoundation -o "$out/ir-still"
+      kflags+=(-DORCHARD_IR_PREVIEW)
+    fi
     local what=dual-video
   elif [[ $what == ir-guard ]]; then
     test_ir_guard
@@ -198,15 +203,20 @@ compile_stream() {
 }
 
 case $what in
-  ir-pattern|ir-trial)
+  ir-pattern|ir-trial|ir-preview)
     pattern=$(mktemp -d "$out/ir-pattern.XXXXXXXX")
     python3 tools/ov7251_profile.py "${ORCHARD_OV7251_SOURCE:?provide pinned OV7251 source}" --pattern-build "$pattern"
     flags=(-arch x86_64 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined
            -fno-sanitize-recover=all -Icamera/include -Icamera/core -I"$pattern")
     xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_infrared_pattern.cpp -o "$pattern/pattern"
     "$pattern/pattern"
+    xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_ir_preview.cpp -o "$pattern/preview"
+    "$pattern/preview"
     xcrun clang -std=c11 "${flags[@]}" tests/camera_ir_helper.c -framework CoreFoundation -o "$pattern/helper"
     "$pattern/helper"
+    xcrun clang -std=c11 "${flags[@]}" -DORCHARD_IR_PREVIEW tests/camera_ir_helper.c \
+      -framework CoreFoundation -o "$pattern/still"
+    "$pattern/still"
     test_ir_receiver "$pattern"
     build_kext
     ;;
@@ -341,5 +351,5 @@ case $what in
   kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|ir-guard) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

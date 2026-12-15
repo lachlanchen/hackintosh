@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef ORCHARD_IR_PREVIEW
+#include <time.h>
+#endif
 
 static int same(io_service_t service, CFStringRef name, CFStringRef expected) {
     CFTypeRef value=IORegistryEntryCreateCFProperty(service,name,kCFAllocatorDefault,0);
@@ -25,6 +28,52 @@ static int ready(io_service_t s, CFStringRef status) {
         same(s,CFSTR("InfraredPatternStatus"),status);
 }
 
+#ifdef ORCHARD_IR_PREVIEW
+static int number(io_service_t s,CFStringRef key,int64_t *value) {
+    CFTypeRef n=IORegistryEntryCreateCFProperty(s,key,kCFAllocatorDefault,0);
+    int ok=n && CFGetTypeID(n)==CFNumberGetTypeID() && !CFNumberIsFloatType(n) &&
+           CFNumberGetValue(n,kCFNumberSInt64Type,value);
+    if (n) CFRelease(n);
+    return ok;
+}
+
+static int checked(io_service_t s,CFStringRef status) {
+    int64_t abi=0;
+    return ready(s,CFSTR("OV7251 vertical bars verified")) &&
+        number(s,CFSTR("InfraredPreviewABI"),&abi) && abi==1 &&
+        same(s,CFSTR("InfraredPreviewStatus"),status);
+}
+
+static int test(io_service_t s,io_iterator_t it,int request) {
+    if (!checked(s,CFSTR("tested"))) {
+        puts("No unused passive preview check. No request.");
+        return 77;
+    }
+    if (!request) {
+        puts("Pattern passed. The driver checks its expiry at authorization. No request.");
+        return 0;
+    }
+    if (geteuid()!=0 || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return 77;
+    puts("One passive infrared still in Orchard Camera. No illuminator or saved photo.");
+    puts("If the white indicator went out, both lights are off and you consent, type STILL:");
+    fflush(stdout);
+    char reply[8]={0};
+    if (!fgets(reply,sizeof(reply),stdin) || strcmp(reply,"STILL\n") ||
+        !IOIteratorIsValid(it) || !checked(s,CFSTR("tested"))) return 77;
+    int64_t deadline=0;
+    if (IORegistryEntrySetCFProperty(s,CFSTR("PermitOnePassivePreview"),kCFBooleanTrue)!=KERN_SUCCESS ||
+        !IOIteratorIsValid(it) || !checked(s,CFSTR("armed")) ||
+        !number(s,CFSTR("InfraredPreviewDeadlineUS"),&deadline)) {
+        puts("Authorization not confirmed. Do not retry.");
+        return 1;
+    }
+    int64_t now=clock_gettime_nsec_np(CLOCK_UPTIME_RAW)/1000;
+    if (deadline<=now || deadline-now>30000000) return 1;
+    printf("Orchard Camera > Surface Infrared Camera > Still. At most %.1f seconds left.\n",
+           (deadline-now)/1000000.0);
+    return 0;
+}
+#else
 static int test(io_service_t s,io_iterator_t it,int request) {
     const CFStringRef waiting=CFSTR("awaiting local request");
     const CFStringRef passed=CFSTR("OV7251 vertical bars verified");
@@ -52,9 +101,14 @@ static int test(io_service_t s,io_iterator_t it,int request) {
     puts("Vertical bars confirmed. Check that the white indicator went out.");
     return 0;
 }
+#endif
 
 int main(int argc,char **argv) {
+#ifdef ORCHARD_IR_PREVIEW
+    const int request=argc==2 && !strcmp(argv[1],"--allow-still");
+#else
     const int request=argc==2 && !strcmp(argv[1],"--bars");
+#endif
     if (argc!=1 && !request) return 2;
     io_iterator_t it=0;
     if (IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching("OrchardFrontVideo"),&it)

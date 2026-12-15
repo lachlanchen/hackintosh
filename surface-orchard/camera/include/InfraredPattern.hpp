@@ -52,7 +52,8 @@ template<class Device>
 bool checked(Device &d,bool streaming) {
     return oc_ir_check_mode(observed<Device>,&d,30,504,streaming) &&
            observed<Device>(&d,0x350a)==0 && observed<Device>(&d,0x350b)==16 &&
-           observed<Device>(&d,0x5e00)==preIspBars && oc_ir_output_state(observed<Device>,&d,streaming);
+           observed<Device>(&d,0x5e00)==(d.passive() ? preIspReset : preIspBars) &&
+           oc_ir_output_state(observed<Device>,&d,streaming);
 }
 
 template<class Device>
@@ -76,7 +77,7 @@ Pattern configure(Device &d) {
     for (auto s:vga) if (!put(s)) return Pattern::setup;
     for (auto s:controls) if (!put(s)) return Pattern::setup;
     if (observed<Device>(&d,0x5e00)!=preIspReset) return Pattern::readback;
-    if (!put({0x5e00,preIspBars})) return Pattern::setup;
+    if (!d.passive() && !put({0x5e00,preIspBars})) return Pattern::setup;
     return checked(d,false) ? Pattern::passed : Pattern::readback;
 }
 

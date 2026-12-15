@@ -1616,9 +1616,9 @@ be present for each explicit operation:
    A power transition or RGB capture cancels the pending test. Do not
    retry on an uncertain result or start another hardware experiment.
 
-The helper requests only a fixed vertical pattern. It cannot request an
+The pattern helper requests only a fixed vertical pattern. It cannot request an
 exposure setting, a register change, an image or illumination. The
-existing signed extension still exposes only the two color devices.
+signed extension exposes only the two color devices on this boot.
 
 The [reference tool](../tools/ov7251_profile.py) selects only the 30 fps
 VGA standby data. It omits the output pad register and **all** strobe
@@ -1699,6 +1699,77 @@ bars, 4,340 failed operations (including lost acknowledgements) and
 arrangements passed; black, white, ramp, corrupted frames and all 399,360
 shorter lengths failed. ASan and UBSan passed. The previous `ir-guard`
 driver and helper still rebuilt byte-identically.
+
+### One passive IR still
+
+**2026-12-15: build 11 installed, hardware still pending.** Apple
+notarized the app and extension. The distribution bundle and restored ZIP
+passed the team, signature, stapled ticket, Gatekeeper and system policy
+checks. The installer verified a private copy of build 10 before swapping
+the apps. macOS enabled extension 11 without restarting; the previous
+extension is inactive. On the existing pattern-only lab boot, discovery
+advertised front 640 x 480 and rear 800 x 600 BGRA at 24 fps, Enhanced
+on both, front normal and rear mirrored. No preview, light or meeting
+was started. The IR source was correctly absent on this driver.
+
+The [preview build](../camera/kext/InfraredTrial.hpp) is **not** an
+illuminator, continuous IR video or face authentication. It reuses the
+OV7251 standby, indicator, receiver and shutdown checks above. For a
+passive exposure the driver never writes the pattern register. It requires
+its reset value before and after starting the sensor and rejects a bar
+result. It takes the fourth complete frame after three warmups. Only
+after a confirmed stop, valid mappings and descriptor checks may it
+copy a fresh, nonempty 640 x 480 RAW10 payload with row padding and
+unused bits cleared. The [preview ABI](../camera/include/OrchardInfraredVideo.h)
+uses a separate magic, connection and method. There is no file output.
+
+The [kernel ticket](../camera/include/InfraredPreview.hpp) allows at most
+one exposure within 30 seconds of local authorization and 60 seconds
+of the pattern result, whichever expires first. Power changes and RGB
+capture invalidate it. The [provider](../camera/cmio/FrontProvider.m)
+uses [per-client authorization](https://developer.apple.com/documentation/coremediaio/cmioextensionstreamsource/authorizedtostartstream%28for%3A%29)
+and checks the signed viewer identity and team again before opening.
+The receiver is shared with RGB. The extension closes the input and
+wipes the RAW10 buffer before passing the grayscale image to the viewer.
+The 1 Hz advertised format is a transport for a single still, not a
+streaming claim. The viewer stops the session after one sample. Clear,
+camera switch, minimize and close all discard the displayed still.
+
+**Reproduce offline:** set the same pinned sources and signed extension
+as for `ir-trial`, then `bash scripts/build_camera.sh ir-preview`.
+Two builds matched UUID `7D4EDBDD-3434-3886-9313-F5796E8C1FEC`, SHA-256
+`94b4020e284574a2674e246e342386ce39b35acc890674615b1c315aafd729c2`
+and the same 379 imports as the lab binary. The simulated passive profile
+made 124 fixed writes; 4,326 operation faults and 1,440 read-bit changes
+were rejected. The local helper rejected 25 bad property reads. The
+three-camera provider tests used synthetic frames only. A passing
+grayscale test does not establish brightness, focus, orientation or a
+working physical preview.
+
+**Original Surface only:** the [separate stager](../tools/stage_preview.py)
+checks the existing protected lab files, camera build, helper hashes
+and named recovery entries. Only its camera executable and configuration
+change relative to the 385-file binding-12 lab. `prepare` checks the
+private copy, `publish` only adds a missing entry, and `check` re-reads
+the entry. No EFI default or automatic startup change. Do not use this
+on the existing lab, the native Wi-Fi startup trial or a normal boot.
+
+1. Only with the verified Kingston, someone at the physical panel, work
+   saved, AC, attached base and independent network, select
+   `configfile /preview.cfg`. With both lamps off and the cameras closed,
+   run `./orchard check-preview-boot` and `./orchard cameras`. Stop on
+   any mismatch. The Marvell controller must still be detached.
+2. Follow the attended white pulse, guarded standby and vertical pattern
+   sequence above **on this boot**. Use the local administrator terminal
+   and its normal `sudo -v` prompt. Stop on any unexpected light or
+   failed check. Do not retry or proceed to a different experiment.
+3. If both lights are now off and the user wants a local still, run
+   `python3 tools/trial_devices.py ir-still`. The confirmation is for
+   this exposure only. In the signed Orchard Camera select **Surface
+   Infrared Camera > Still** within the deadline. Observe the white
+   indicator and verify it goes off. No IR light should be requested.
+   Check the status with `python3 tools/trial_devices.py` after Clear.
+   Do not start a radio test on an incomplete camera result.
 
 ### Camera processing
 

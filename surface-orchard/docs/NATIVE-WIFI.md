@@ -1021,6 +1021,10 @@ port releases and confirmations, two intentional disconnects, zero join
 failures and zero failed TX completions (827 of 827 complete). The
 automatic rejoin was still active for six more successful samples about
 28 minutes later, without another association or a new password.
+A further Marvell-bound HTTPS check about an hour after rejoining
+returned HTTP 200. A fresh firmware status sample then showed all
+1,819 submissions completed, zero failed transmissions and the same
+three associations. The independent adapter remained first.
 This does **not** prove a hardware power cycle, boot-time attachment,
 default-route or DNS behavior, roaming, sleep recovery, or continuous
 throughput. No AWDL interface appeared. Keep the independent adapter.

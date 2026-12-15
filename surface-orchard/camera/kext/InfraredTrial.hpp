@@ -7,6 +7,9 @@
 #include "InfraredBars.h"
 #include "InfraredMappings.hpp"
 #include "InfraredReceiver.h"
+#ifdef ORCHARD_IR_PREVIEW
+#include "InfraredPreview.hpp"
+#endif
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODMACommand.h>
 
@@ -18,6 +21,13 @@ struct IRSensor : InfraredIdentitySensor {
     Nub *rear;
     uint64_t began;
     uint64_t requested=0;
+#ifdef ORCHARD_IR_PREVIEW
+    OCInfraredPacket *output=nullptr;
+    uint64_t sequence=0;
+    bool passive() const { return output!=nullptr; }
+#else
+    static constexpr bool passive() { return false; }
+#endif
     bool inTime() const {
         const uint64_t now=oc_now_us();
         return now>=began && now-began<2000000 && !owner->isInactive() &&
@@ -53,6 +63,10 @@ struct IRReceiver {
     oc_cio2_frame frame{};
     uint32_t idle=0;
     bool resumed=false;
+#ifdef ORCHARD_IR_PREVIEW
+    OCInfraredPacket *output=nullptr;
+    uint64_t sequence=0;
+#endif
     bool start() {
         if (!orchard::infrared::mapped<IODMACommand,IOBufferMemoryDescriptor>(ring,kIODirectionOut) ||
             !oc_ir_table(&ring,nullptr) || !oc_ir_channels(&dev,false)) return false;
@@ -65,7 +79,7 @@ struct IRReceiver {
     }
     bool ready() const { return oc_ir_receiving(&ring); }
     bool collect(IRSensor &sensor) {
-        // Three complete warmup frames before the test descriptor. Reject stale
+        // Three complete warmup frames before the requested descriptor. Reject stale
         // data and late completion. No rearming or export of image memory.
         for (unsigned i=0;i<150 && orchard::infrared::guarded(sensor);++i) {
             const auto now=oc_now_us();
@@ -93,8 +107,14 @@ struct IRReceiver {
     bool valid() const {
         if (dev.master || dev.quarantine || ring.running || frame.buf>=OCIRSlots ||
             frame.buf!=frame.slot) return false;
-        return orchard::infrared::mapped<IODMACommand,IOBufferMemoryDescriptor>(ring,kIODirectionIn) &&
-               oc_ir_bars(&ring,&frame);
+        if (!orchard::infrared::mapped<IODMACommand,IOBufferMemoryDescriptor>(ring,kIODirectionIn)) return false;
+#ifdef ORCHARD_IR_PREVIEW
+        if (output) {
+            if (!oc_ir_table(&ring,&frame) || oc_ir_bars(&ring,&frame)) return false;
+            return orchard::infrared::stage(*output,frame.data,frame.bytes,sequence,frame.t_us);
+        }
+#endif
+        return oc_ir_bars(&ring,&frame);
     }
 };
 
@@ -126,6 +146,10 @@ IRResult runIRPattern(IRSensor &sensor) {
         if (oc_ir_prepare(ring,&dev)) return IRResult::receiver;
         IRReceiver rx{dev,*ring};
         sensor.began=oc_now_us();
+#ifdef ORCHARD_IR_PREVIEW
+        rx.output=sensor.output;
+        rx.sequence=sensor.sequence;
+#endif
         return orchard::infrared::patternTrial(sensor,rx);
     };
     IRResult result=test();
@@ -141,7 +165,11 @@ IRResult runIRPattern(IRSensor &sensor) {
     return result;
 }
 
-IOReturn testIRPattern(IOService *owner,IOPCIDevice *pci,const char *&state,bool &offline) {
+IOReturn testIRPattern(IOService *owner,IOPCIDevice *pci,const char *&state,bool &offline
+#ifdef ORCHARD_IR_PREVIEW
+                       ,OCInfraredPacket *preview=nullptr,uint64_t sequence=0
+#endif
+                       ) {
     state="IR pattern resources unavailable";
     if (!pci || pci->isInactive() || pci->getBusNumber()!=0 || pci->getDeviceNumber()!=20 ||
         pci->getFunctionNumber()!=3 || pci->configRead32(0)!=0x9d328086 ||
@@ -169,6 +197,10 @@ IOReturn testIRPattern(IOService *owner,IOPCIDevice *pci,const char *&state,bool
     const bool c=b && rear && !rear->isOpen() && rear->open(owner);
     if (c) {
         IRSensor sensor{{ir,{},rgb},owner,pci,rear,0};
+#ifdef ORCHARD_IR_PREVIEW
+        sensor.output=preview;
+        sensor.sequence=sequence;
+#endif
         result=runIRPattern(sensor);
         rear->close(owner);
     }
@@ -191,7 +223,11 @@ IOReturn testIRPattern(IOService *owner,IOPCIDevice *pci,const char *&state,bool
         case IRResult::frame: state="IR frame incomplete"; break;
         case IRResult::invalid: state="IR pattern not verified"; break;
         case IRResult::shutdown: state="IR shutdown unconfirmed"; offline=true; break;
-        case IRResult::passed: state="OV7251 vertical bars verified"; return kIOReturnSuccess;
+        case IRResult::passed:
+#ifdef ORCHARD_IR_PREVIEW
+            if (preview) { state="passive exposure stopped"; return kIOReturnSuccess; }
+#endif
+            state="OV7251 vertical bars verified"; return kIOReturnSuccess;
     }
     return kIOReturnIOError;
 }

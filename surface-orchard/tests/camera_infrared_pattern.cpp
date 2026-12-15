@@ -10,6 +10,9 @@ struct Sensor {
     uint8_t reg[65536]{};
     unsigned calls=0,fail=0,off=0,reads=0,writes=0,corrupt=0,mask=0,stops=0;
     bool light=false,clk=false,rst=false,posted=false,running=false;
+    bool preview=false;
+    bool passive() const { return preview; }
+    uint8_t mode() const { return preview ? preIspReset : preIspBars; }
     bool expired=false,loseLight=false,busy=false;
     uint16_t resetAddress=0;
     uint8_t resetValue=0;
@@ -48,7 +51,7 @@ struct Sensor {
     void wait(unsigned ms) { assert(ms && ms<=15); }
     void protectedAccess() {
         assert(!expired && !busy && light && clk && rst && !reg[0x3005]);
-        assert(!reg[0x0100] || (running && reg[0x5e00]==0x8c));
+        assert(!reg[0x0100] || (running && reg[0x5e00]==mode()));
     }
     bool read(uint16_t k,uint8_t &v) {
         protectedAccess();
@@ -61,8 +64,8 @@ struct Sensor {
         ++writes;
         assert(k!=0x3005 && k>>8!=0x3b && k>>8!=0x3d);
         if (reg[0x0100]) assert(k==0x0100 && v==0);
-        if (k==0x0100 && v) assert(v==1 && running && reg[0x5e00]==0x8c);
-        if (k==0x5e00) assert(v==0x8c && (v^reg[k])==0x80 && !running);
+        if (k==0x0100 && v) assert(v==1 && running && reg[0x5e00]==mode());
+        if (k==0x5e00) assert(!preview && v==0x8c && (v^reg[k])==0x80 && !running);
         const bool ack=ok();
         if (ack || posted) {
             if (k==0x0103) {
@@ -79,7 +82,7 @@ struct Receiver {
     Sensor &s;
     bool start() {
         s.protectedAccess();
-        assert(!s.running && !s.reg[0x0100] && s.reg[0x5e00]==0x8c);
+        assert(!s.running && !s.reg[0x0100] && s.reg[0x5e00]==s.mode());
         const bool ack=s.ok();
         if (ack || s.posted) s.running=true;
         return ack;
@@ -116,6 +119,29 @@ Pattern attempt(Sensor &s) {
 }
 
 int main() {
+    Sensor scene;
+    scene.preview=true;
+    assert(attempt(scene)==Pattern::passed && scene.stops==1 && scene.off==2 && scene.writes==124);
+    for (unsigned i=1;i<=scene.calls;++i) for (unsigned posted=0;posted<2;++posted) {
+        Sensor d;
+        d.preview=true;
+        d.fail=i;
+        d.posted=posted;
+        assert(attempt(d)!=Pattern::passed);
+    }
+    for (unsigned i=1;i<=scene.reads;++i) for (unsigned bit=0;bit<8;++bit) {
+        Sensor d;
+        d.preview=true;
+        d.corrupt=i;
+        d.mask=1u<<bit;
+        assert(attempt(d)!=Pattern::passed);
+    }
+    Sensor unlit;
+    unlit.preview=true;
+    unlit.loseLight=true;
+    assert(attempt(unlit)==Pattern::indicator && unlit.off==2 && unlit.stops==1);
+    std::printf("OV7251 passive: %u fixed writes, %u faults, %u read-bit changes rejected. No hardware.\n",
+                scene.writes,scene.calls*2,scene.reads*8);
     Sensor good;
     assert(attempt(good)==Pattern::passed && good.stops==1 && good.off==2);
     assert(good.writes==125 && good.reads>140);

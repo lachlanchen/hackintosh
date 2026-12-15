@@ -87,9 +87,9 @@ class StartupTests(unittest.TestCase):
         self.assertNotIn("private path", text.getvalue())
 
     def test_viewer_versions_and_dual_driver_cannot_mask_another_boot(self):
-        for release in ("4", "5", "6", "7", "8", "9", "10"):
+        for release in ("4", "5", "6", "7", "8", "9", "10", "11"):
             self.assertTrue(all(check.runtime(self.data, release, release).values()))
-        for release in (None, "3", "11"):
+        for release in (None, "3", "12"):
             self.assertFalse(all(check.runtime(self.data, release, release).values()))
         camera = self.data["front_camera_trial"] | dict(scene_build=check.DUAL_VIDEO, front_field="full",
                                                         rear_capture="stream stopped")
@@ -98,6 +98,8 @@ class StartupTests(unittest.TestCase):
         self.assertTrue(all(check.runtime(data, "8", "8", dual=True).values()))
         self.assertTrue(all(check.runtime(data, "9", "9", dual=True).values()))
         self.assertTrue(all(check.runtime(data, "10", "10", dual=True).values()))
+        self.assertTrue(all(check.runtime(data, "11", "11", dual=True).values()))
+        self.assertFalse(all(check.runtime(data, "11", "10", dual=True).values()))
         self.assertFalse(all(check.runtime(data, "10", "8", dual=True).values()))
         self.assertFalse(all(check.runtime(data, "9", "10", dual=True).values()))
         self.assertFalse(all(check.runtime(data, "9", "8", dual=True).values()))

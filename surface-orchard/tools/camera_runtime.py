@@ -13,9 +13,11 @@ DUAL_UUID = "7D4645E7-A8F8-3ED7-A649-345469FB6241"
 DEVICES_CAMERA_UUID = "E28089BE-288E-3DF9-99D1-8B9575D7BDBF"
 GUARD_CAMERA_UUID = "B8BAEDED-EE3D-338F-A4DC-7C427FB6D382"
 PATTERN_CAMERA_UUID = "A71AFDC5-667E-3E38-B87D-48FA88123404"
+PREVIEW_CAMERA_UUID = "7D4EDBDD-3434-3886-9313-F5796E8C1FEC"
+PREVIEW_MARKER = "orchard,passive-preview"
 EXT = VIEWER/"Contents/Library/SystemExtensions"/(IDENTIFIER+".systemextension")
 PACKED = "packed video and rear bars trial"
-DUAL_RELEASES = ("5", "6", "7", "8", "9", "10")
+DUAL_RELEASES = ("5", "6", "7", "8", "9", "10", "11")
 STREAM_RELEASES = ("4", *DUAL_RELEASES)
 
 
@@ -76,8 +78,20 @@ def scene_build(nodes, loaded):
     ids = re.findall(r"\bart\.lazying\.driver\.OrchardFrontVideo\s+\([^)]*\)\s+([\da-fA-F-]{36})\b", loaded)
     if len(ids) == 1:
         uuid = ids[0].upper()
+        preview = uuid == PREVIEW_CAMERA_UUID
+        bars = uuid == PATTERN_CAMERA_UUID or preview
+        still = driver.get("InfraredPreviewStatus")
+        if preview:
+            if (nodes[0].get(PREVIEW_MARKER) != b"\1" or type(driver.get("InfraredPreviewABI")) is not int
+                    or driver["InfraredPreviewABI"] != 1 or not isinstance(still, str) or not 0 < len(still) <= 96
+                    or ("InfraredPreviewDeadlineUS" in driver) != (still == "armed")
+                    or (still == "armed" and (type(driver["InfraredPreviewDeadlineUS"]) is not int
+                                               or driver["InfraredPreviewDeadlineUS"] <= 0))):
+                return {"scene_build":"unknown or inconsistent"}
+        elif PREVIEW_MARKER in nodes[0] or any(k.startswith("InfraredPreview") for k in driver):
+            return {"scene_build":"unknown or inconsistent"}
         # Do not classify a partial scene interface as a known calibration build.
-        if uuid in (DUAL_UUID, DEVICES_CAMERA_UUID, GUARD_CAMERA_UUID, PATTERN_CAMERA_UUID) or any(k in driver for k in
+        if bars or uuid in (DUAL_UUID, DEVICES_CAMERA_UUID, GUARD_CAMERA_UUID) or any(k in driver for k in
                 ("RearSceneABI", "RearContinuousRate", "RearCaptureStatus", "InfraredIDStatus",
                  "InfraredLightStatus", "InfraredPatternStatus")):
             numbers = {"RearSceneABI":1, "RearContinuousRate":24, "FrontContinuousRate":24,
@@ -85,13 +99,13 @@ def scene_build(nodes, loaded):
             ir = driver.get("InfraredIDStatus")
             light = driver.get("InfraredLightStatus")
             pattern = driver.get("InfraredPatternStatus")
-            if ((uuid == PATTERN_CAMERA_UUID) != ("InfraredPatternStatus" in driver) or
-                    (uuid == PATTERN_CAMERA_UUID and not (isinstance(pattern,str) and 0 < len(pattern) <= 96))):
+            if (bars != ("InfraredPatternStatus" in driver) or
+                    (bars and not (isinstance(pattern,str) and 0 < len(pattern) <= 96))):
                 return {"scene_build":"unknown or inconsistent"}
             has_ir = isinstance(ir, str) and 0 < len(ir) <= 96
             verified = ((uuid == DUAL_UUID and "InfraredIDStatus" not in driver and "InfraredLightStatus" not in driver) or
                         (uuid == DEVICES_CAMERA_UUID and has_ir and "InfraredLightStatus" not in driver) or
-                        (uuid in (GUARD_CAMERA_UUID, PATTERN_CAMERA_UUID) and has_ir and
+                        ((bars or uuid == GUARD_CAMERA_UUID) and has_ir and
                          isinstance(light,str) and 0 < len(light) <= 96))
             if (verified and all(type(driver.get(k)) is int and driver[k] == n for k,n in numbers.items())
                     and driver.get("FrontPackedField") is True and driver.get("FrontNativeField") is True
@@ -102,6 +116,7 @@ def scene_build(nodes, loaded):
                 return {"scene_build":DUAL_VIDEO, "driver_status":driver["FrontCaptureStatus"],
                         "rear_capture":driver["RearCaptureStatus"], "front_field":driver["FrontField"],
                         **({"infrared_id":ir} if ir else {}), **({"infrared_light":light} if light else {}),
+                        **({"infrared_preview":still} if preview else {}),
                         **({"infrared_pattern":pattern} if pattern else {})}
             return {"scene_build":"unknown or inconsistent"}
         if uuid == "73AB5213-A3DB-3931-8F28-66DDE59188FB" and "FrontSceneWarmup" not in driver:
@@ -167,7 +182,7 @@ def camera_state(data, viewer, extension):
     camera = data.get("front_camera_trial") or {}
     build = camera.get("scene_build")
     if (data.get("legacy_camera_kext_loaded") is not False or viewer != extension or viewer not in STREAM_RELEASES
-            or camera.get("front_scene") != SCENE_ATTACHED
+            or camera.get("front_scene") != SCENE_ATTACHED or "infrared_preview" in camera
             or build not in (DUAL_VIDEO, PACKED, "continuous video trial", "unbinned video trial")
             or camera.get("front_field") not in ("wide", "full", "standard")
             or (build != DUAL_VIDEO and camera.get("rear_id") != "idle")

@@ -12,7 +12,7 @@ import tempfile
 import time
 from uuid import UUID
 
-from camera_runtime import (DEVICES_CAMERA_UUID, DUAL_UUID, DUAL_VIDEO, SCENE_ATTACHED, VIEWER,
+from camera_runtime import (DEVICES_CAMERA_UUID, DUAL_UUID, DUAL_VIDEO, PREVIEW_MARKER, SCENE_ATTACHED, VIEWER,
                             front_scene, legacy_loaded, registry, run, scene_build, scene_status)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +40,7 @@ GUARDED_REVISIONS = frozenset(("binding-7", "binding-8", "binding-9", "binding-1
 NORMAL_UUID = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
 LAB_MARKER = "orchard,lab-trial"
 LAB_PASSIVE = "station + IR standby + passive GTX 1060"
+LAB_PREVIEW = "station + one passive IR still + passive GTX 1060"
 sys.path.insert(0, str(ROOT / "gpu"))
 
 
@@ -195,9 +196,12 @@ def recorded_gtx(ports, bdf):
 
 def lab_state(nodes, loaded, ports, bdf, camera, uuid):
     """Identify the lab independently of volume names. No PCI or radio commands."""
-    if not any(LAB_MARKER in n for n in nodes):
+    if not any(LAB_MARKER in n or PREVIEW_MARKER in n for n in nodes):
         return None
+    preview = "infrared_preview" in camera
     if (len(nodes) != 1 or nodes[0].get(LAB_MARKER) != b"\1" or uuid not in STATION_REVISIONS or
+            (PREVIEW_MARKER in nodes[0]) != preview or
+            (preview and (nodes[0][PREVIEW_MARKER] != b"\1" or uuid != RECOVERY_BINDING_UUID)) or
             (STATION_REVISIONS[uuid] in GUARDED_REVISIONS) != ("infrared_light" in camera) or
             (STATION_REVISIONS[uuid] in PATTERN_REVISIONS) != ("infrared_pattern" in camera) or
             camera.get("front_scene") != SCENE_ATTACHED or camera.get("scene_build") != DUAL_VIDEO or
@@ -211,7 +215,7 @@ def lab_state(nodes, loaded, ports, bdf, camera, uuid):
     args = run("/usr/sbin/sysctl", "-n", "kern.bootargs").split()
     if [v for v in args if v.startswith(b"dart=")] != [b"dart=0"] or registry("-c", "IOMapper", 1):
         return "unexpected mapper state"
-    return LAB_PASSIVE
+    return LAB_PREVIEW if preview else LAB_PASSIVE
 
 
 def report(only_trial=False):

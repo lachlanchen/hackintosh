@@ -12,7 +12,7 @@ static BOOL result(IOReturn status,NSError **error) {
     return status==kIOReturnSuccess;
 }
 
-// Both camera streams use the provider's serial queue and share one CIO2 receiver.
+// All streams use the provider's serial queue and share one CIO2 receiver.
 @class OCFrontStream;
 @interface OCReceiver : NSObject
 @property(nonatomic,weak) OCFrontStream *owner;
@@ -37,7 +37,8 @@ static BOOL result(IOReturn status,NSError **error) {
     CMIOExtensionStreamFormat *_format;
     CMTime _duration;
     NSUInteger _starts;
-    BOOL _retired;
+    BOOL _retired, _infrared;
+    CMIOExtensionClient *_previewClient;
 }
 - (instancetype)initWithInput:(id<OCSceneSource>)input queue:(dispatch_queue_t)queue receiver:(OCReceiver *)receiver {
     if (!(self=[super init])) return nil;
@@ -52,8 +53,11 @@ static BOOL result(IOReturn status,NSError **error) {
     _format=[[CMIOExtensionStreamFormat alloc] initWithFormatDescription:_pump.format
        maxFrameDuration:_duration minFrameDuration:_duration validFrameDurations:nil];
     BOOL rear=[input conformsToProtocol:@protocol(OCRearFrameInput)];
-    _stream=[[CMIOExtensionStream alloc] initWithLocalizedName:(rear ? @"Surface Rear Video" : @"Surface Front Video")
-        streamID:[[NSUUID alloc] initWithUUIDString:(rear ? @"07E27DF3-B984-4F14-B8E0-A531F0FB25C1" :
+    _infrared=[input conformsToProtocol:@protocol(OCInfraredFrameInput)];
+    NSString *name=_infrared ? @"Surface Infrared Preview" : (rear ? @"Surface Rear Video" : @"Surface Front Video");
+    _stream=[[CMIOExtensionStream alloc] initWithLocalizedName:name
+        streamID:[[NSUUID alloc] initWithUUIDString:(_infrared ? @"CEC609CB-E947-4054-9244-57C70870B34D" :
+                                                    rear ? @"07E27DF3-B984-4F14-B8E0-A531F0FB25C1" :
                                                           @"9B1068D5-E030-4175-A22C-6B9F54F38D87")]
         direction:CMIOExtensionStreamDirectionSource clockType:CMIOExtensionStreamClockTypeHostTime source:self];
     return _stream && _format ? self : nil;
@@ -83,9 +87,24 @@ static BOOL result(IOReturn status,NSError **error) {
     }
     return YES;
 }
-- (BOOL)authorizedToStartStreamForClient:(CMIOExtensionClient *)client { return !_retired && [_input available]; }
+- (BOOL)authorizedToStartStreamForClient:(CMIOExtensionClient *)client {
+    _previewClient=nil;
+    if (_retired || ![_input available]) return NO;
+    if (!_infrared) return YES;
+    if (_starts || ![(id<OCInfraredFrameInput>)_input armed] ||
+        !OCInfraredViewer(client.pid,client.signingID)) return NO;
+    _previewClient=client;
+    return YES;
+}
 - (void)cancelTimer { if (_timer) { dispatch_source_cancel(_timer); _timer=nil; } }
 - (BOOL)startStreamAndReturnError:(NSError **)error {
+    if (_infrared) {
+        CMIOExtensionClient *client=_previewClient;
+        _previewClient=nil;
+        if (!_starts && (!client || !OCInfraredViewer(client.pid,client.signingID)))
+            return result(kIOReturnNotPrivileged,error);
+        if (_starts) return result(kIOReturnBusy,error);
+    }
     if (_retired || ![_input available]) return result(kIOReturnNoDevice,error);
     if (_receiver.owner && _receiver.owner!=self) return result(kIOReturnBusy,error);
     if (!result([_pump start],error)) return NO;
@@ -97,7 +116,7 @@ static BOOL result(IOReturn status,NSError **error) {
     __weak dispatch_source_t thisTimer=_timer;
     dispatch_source_set_event_handler(_timer,^{
         OCFrontStream *s=weakSelf;
-        if (s && s->_timer && s->_timer==thisTimer && [s->_pump tick]!=kIOReturnSuccess)
+        if (s && s->_timer && s->_timer==thisTimer && ([s->_pump tick]!=kIOReturnSuccess || s->_infrared))
             [s cancelTimer];
     });
     uint64_t period=CMTimeConvertScale(_duration,NSEC_PER_SEC,kCMTimeRoundingMethod_Default).value;
@@ -123,19 +142,24 @@ static BOOL result(IOReturn status,NSError **error) {
 @property(nonatomic,readonly) OCFrontStream *video;
 @end
 @implementation OCFrontDevice {
-    BOOL _rear;
+    BOOL _rear, _infrared;
 }
 - (instancetype)initWithInput:(id<OCSceneSource>)input queue:(dispatch_queue_t)queue receiver:(OCReceiver *)receiver {
     if (!(self=[super init])) return nil;
     _rear=[input conformsToProtocol:@protocol(OCRearFrameInput)];
-    _device=[[CMIOExtensionDevice alloc] initWithLocalizedName:(_rear ? @"Surface Rear Camera" : @"Surface Front Camera")
-        deviceID:[[NSUUID alloc] initWithUUIDString:(_rear ? @"2E2DC61F-35A3-42DF-AE78-34A0D06559B7" :
+    _infrared=[input conformsToProtocol:@protocol(OCInfraredFrameInput)];
+    NSString *name=_infrared ? @"Surface Infrared Camera" : (_rear ? @"Surface Rear Camera" : @"Surface Front Camera");
+    _device=[[CMIOExtensionDevice alloc] initWithLocalizedName:name
+        deviceID:[[NSUUID alloc] initWithUUIDString:(_infrared ? @"89DB8D0C-2637-484F-B21D-75434D4F1E01" :
+                                                    _rear ? @"2E2DC61F-35A3-42DF-AE78-34A0D06559B7" :
                                                             @"0A359D7E-F6BF-4793-922C-4EC2A896FBE0")]
         legacyDeviceID:nil source:self];
     _video=[[OCFrontStream alloc] initWithInput:input queue:queue receiver:receiver];
     return _video && [_device addStream:_video.stream error:NULL] ? self : nil;
 }
 - (NSSet *)availableProperties {
+    if (_infrared) return [NSSet setWithObjects:CMIOExtensionPropertyDeviceTransportType,
+                                                CMIOExtensionPropertyDeviceModel,nil];
     return [NSSet setWithObjects:CMIOExtensionPropertyDeviceTransportType,
                                  CMIOExtensionPropertyDeviceModel,OCQuality,OCMirror,nil];
 }
@@ -149,7 +173,8 @@ static BOOL result(IOReturn status,NSError **error) {
     CMIOExtensionDeviceProperties *p=[CMIOExtensionDeviceProperties devicePropertiesWithDictionary:@{}];
     if ([keys containsObject:CMIOExtensionPropertyDeviceTransportType]) p.transportType=@(kIOAudioDeviceTransportTypeBuiltIn);
     if ([keys containsObject:CMIOExtensionPropertyDeviceModel])
-        p.model=_rear ? @"Surface Book 2 OV8865" : @"Surface Book 2 OV5693";
+        p.model=_infrared ? @"Surface Book 2 OV7251" : (_rear ? @"Surface Book 2 OV8865" : @"Surface Book 2 OV5693");
+    if (_infrared) return p;
     if ([keys containsObject:OCQuality]) [p setPropertyState:self.qualityState forProperty:OCQuality];
     if ([keys containsObject:OCMirror]) [p setPropertyState:self.mirrorState forProperty:OCMirror];
     return p;
@@ -157,6 +182,7 @@ static BOOL result(IOReturn status,NSError **error) {
 - (BOOL)setDeviceProperties:(CMIOExtensionDeviceProperties *)p error:(NSError **)error {
     NSDictionary *changes=p.propertiesDictionary;
     if (!changes.count) return YES;
+    if (_infrared) return result(kIOReturnUnsupported,error);
     CMIOExtensionPropertyState *quality=changes[OCQuality], *mirror=changes[OCMirror];
     if (changes.count!=(NSUInteger)(quality!=nil)+(NSUInteger)(mirror!=nil))
         return result(kIOReturnUnsupported,error);
@@ -180,8 +206,8 @@ static BOOL result(IOReturn status,NSError **error) {
 @end
 
 @implementation OrchardFrontProvider {
-    id<OCSceneSource> _inputs[2];
-    OCFrontDevice *_devices[2];
+    id<OCSceneSource> _inputs[3];
+    OCFrontDevice *_devices[3];
     OCReceiver *_receiver;
 }
 - (instancetype)initWithInput:(id<OCFrameInput>)input queue:(dispatch_queue_t)queue {
@@ -189,12 +215,21 @@ static BOOL result(IOReturn status,NSError **error) {
 }
 - (instancetype)initWithInput:(id<OCFrameInput>)input rear:(id<OCRearFrameInput>)rear
                          queue:(dispatch_queue_t)queue {
+    return [self initWithInput:input rear:rear infrared:nil queue:queue];
+}
+- (instancetype)initWithInput:(id<OCFrameInput>)input rear:(id<OCRearFrameInput>)rear
+                      infrared:(id<OCInfraredFrameInput>)infrared queue:(dispatch_queue_t)queue {
     if (!(self=[super init]) || !input || !queue) return nil;
     if (![input conformsToProtocol:@protocol(OCFrameInput)] ||
         [input conformsToProtocol:@protocol(OCRearFrameInput)] ||
         (rear && (![rear conformsToProtocol:@protocol(OCRearFrameInput)] ||
                   [rear conformsToProtocol:@protocol(OCFrameInput)]))) return nil;
-    _inputs[0]=input; _inputs[1]=rear;
+    if ([input conformsToProtocol:@protocol(OCInfraredFrameInput)] ||
+        [rear conformsToProtocol:@protocol(OCInfraredFrameInput)] ||
+        (infrared && (![infrared conformsToProtocol:@protocol(OCInfraredFrameInput)] ||
+                      [infrared conformsToProtocol:@protocol(OCFrameInput)] ||
+                      [infrared conformsToProtocol:@protocol(OCRearFrameInput)]))) return nil;
+    _inputs[0]=input; _inputs[1]=rear; _inputs[2]=infrared;
     _receiver=[OCReceiver new];
     if (!_receiver) return nil;
     _provider=[[CMIOExtensionProvider alloc] initWithSource:self clientQueue:queue];
@@ -202,7 +237,7 @@ static BOOL result(IOReturn status,NSError **error) {
     return self;
 }
 - (BOOL)refresh:(NSError **)error {
-    for (unsigned i=0;i<2;++i) {
+    for (unsigned i=0;i<3;++i) {
         id<OCSceneSource> input=_inputs[i];
         if (![input available]) {
             if (!_devices[i]) continue;

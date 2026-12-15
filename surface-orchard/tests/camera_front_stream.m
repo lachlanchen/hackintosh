@@ -99,12 +99,18 @@ typedef enum { Good, Short, TestBars, Repeat, Future, Old, WrongStride, IOError,
 }
 @end
 
+@interface InfraredFixture : SourceFixture <OCInfraredFrameInput>
+@property BOOL armed;
+@end
+static void infrared(OrchardFrontProvider *p,dispatch_queue_t q,InfraredFixture *ir);
 static void switching(OrchardFrontProvider *p,dispatch_queue_t q,Fixture *f,RearFixture *r);
 static void publication(void) {
     Fixture *f=[Fixture new];
     RearFixture *r=[RearFixture new];
+    InfraredFixture *ir=[InfraredFixture new];
+    ir.videoRate=1;
     dispatch_queue_t q=dispatch_queue_create("test.front.provider",DISPATCH_QUEUE_SERIAL);
-    OrchardFrontProvider *p=[[OrchardFrontProvider alloc] initWithInput:f rear:r queue:q];
+    OrchardFrontProvider *p=[[OrchardFrontProvider alloc] initWithInput:f rear:r infrared:ir queue:q];
     assert(p && !p.provider.devices.count && !f.opens && !f.reads);
     dispatch_sync(q,^{ assert([p connectClient:(id)f error:NULL]); });
     f.present=YES;
@@ -136,6 +142,8 @@ static void publication(void) {
         assert(!f.reads && !f.opens && !f.closes);
     });
     switching(p,q,f,r);
+    r.present=YES;
+    infrared(p,q,ir);
 }
 
 static CMIOExtensionStream *streamNamed(OrchardFrontProvider *p,NSString *name) {
@@ -221,6 +229,69 @@ static void switching(OrchardFrontProvider *p,dispatch_queue_t q,Fixture *f,Rear
         assert([a stopStreamAndReturnError:NULL] && f.closes==2);
         assert(!f.reads && !r.reads);
     });
+}
+
+@implementation InfraredFixture
+- (pid_t)pid { return getpid(); }
+- (NSString *)signingID { return @"art.lazying.orchard-camera-viewer"; }
+- (IOReturn)readPreview:(OCInfraredPacket *)p length:(size_t *)n {
+    assert(self.armed && *n==sizeof(*p));
+    self.armed=NO;
+    p->header=(OCFrontHeader){OC_IR_MAGIC,OC_IR_VERSION,sizeof(p->header),OCIRWidth,
+        OCIRHeight,OCIRStride,OCIRBytes,1,0,0};
+    memset(p->raw,0,OCIRBytes);
+    if (self.mode==PaddingOnly) p->raw[OCIRStride-1]=1;
+    else { p->raw[0]=255; p->raw[1]=3; }
+    return [self finish:&p->header length:n];
+}
+@end
+
+static void infrared(OrchardFrontProvider *provider,dispatch_queue_t q,InfraredFixture *ir) {
+    uint8_t marker=1;
+    NSData *mark=[NSData dataWithBytes:&marker length:1];
+    assert(OCInfraredSourceSupported(@1,mark,@YES));
+    assert(!OCInfraredSourceSupported(@YES,mark,@YES) && !OCInfraredSourceSupported(@1.0,mark,@YES));
+    assert(!OCInfraredSourceSupported(@1,nil,@YES) && !OCInfraredSourceSupported(@1,mark,@1));
+    assert(!OCInfraredViewer(0,@"art.lazying.orchard-camera-viewer") && !OCInfraredViewer(getpid(),@"other"));
+    dispatch_sync(q,^{
+        ir.present=YES;
+        assert([provider connectClient:(id)ir error:NULL] && provider.provider.devices.count==3);
+        CMIOExtensionStream *s=streamNamed(provider,@"Surface Infrared Camera");
+        assert(s && [s.streamID.UUIDString isEqual:@"CEC609CB-E947-4054-9244-57C70870B34D"]);
+        assert(![s.source authorizedToStartStreamForClient:(id)ir] && !ir.opens && !ir.reads);
+        ir.armed=YES;
+        assert(![s.source authorizedToStartStreamForClient:(id)ir] && !ir.opens && !ir.reads);
+        assert(![s.source startStreamAndReturnError:NULL] && !ir.opens);
+        ir.armed=NO;
+        ir.present=NO;
+        assert([provider connectClient:(id)ir error:NULL] && provider.provider.devices.count==2);
+        assert(!streamNamed(provider,@"Surface Infrared Camera"));
+    });
+    ir.present=YES;
+    __block unsigned delivered=0;
+    OrchardFrontPump *pump=[[OrchardFrontPump alloc] initWithInput:ir sink:^(CMSampleBufferRef sample,
+        CMIOExtensionStreamDiscontinuityFlags flags,uint64_t ns) {
+        assert(ir.opens==ir.closes && ns && !flags);
+        CVPixelBufferRef img=CMSampleBufferGetImageBuffer(sample);
+        assert(CVPixelBufferGetWidth(img)==640 && CVPixelBufferGetHeight(img)==480);
+        assert(CVPixelBufferLockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
+        const uint8_t expected[]={255,255,255,255,0,0,0,255};
+        assert(!memcmp(CVPixelBufferGetBaseAddress(img),expected,sizeof(expected)));
+        assert(CVPixelBufferUnlockBaseAddress(img,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess);
+        ++delivered;
+    }];
+    assert(pump && !pump.mirrored && !pump.enhanced && [pump start]==kIOReturnNotReady);
+    for (unsigned mode=Good;mode<=WrongVersion;++mode) {
+        if (mode==Repeat) continue;
+        ir.mode=mode; ir.armed=YES;
+        assert(![pump start] && [pump start]==kIOReturnNotReady);
+        IOReturn rc=[pump tick];
+        assert((rc==kIOReturnSuccess)==(mode==Good));
+        assert([pump tick]==kIOReturnNotOpen && delivered==1 && !ir.armed);
+        [pump stop];
+    }
+    assert(ir.opens==ir.reads && ir.closes==ir.opens);
+    puts("Passive IR: isolated discovery, one frame, grayscale, close before delivery and malformed reads passed.");
 }
 
 static void checkRearImage(CVPixelBufferRef img, BOOL mirrored) {

@@ -16,6 +16,7 @@ import camera_runtime as camera
 from orchard_setup import main
 import stage_lab as lab
 import stage_native as native
+import stage_preview as preview
 import trial_devices as trial
 import resume_station as resume
 
@@ -39,6 +40,22 @@ def config():
 
 
 class LabTests(unittest.TestCase):
+    def test_preview_does_not_start_wifi_or_change_gpu_and_picker(self):
+        base = lab.configuration(*config())
+        new = plistlib.loads(preview.configuration(deepcopy(base)))
+        self.assertEqual(new["DeviceProperties"]["Add"][lab.CIO2].pop(camera.PREVIEW_MARKER),b"\1")
+        self.assertEqual(new["Kernel"]["Add"][-1]["Comment"],preview.PREVIEW.comment)
+        new["Kernel"]["Add"][-1]["Comment"]=base["Kernel"]["Add"][-1]["Comment"]
+        self.assertEqual(new,base)
+        self.assertNotEqual(preview.PREVIEW.shortcut,lab.LAB.shortcut)
+        for marker in (native.START,camera.PREVIEW_MARKER,"orchard,native-wifi-ready"):
+            bad=deepcopy(base)
+            bad["DeviceProperties"]["Add"][lab.IGPU][marker]=b"\1"
+            with self.assertRaises(ValueError):
+                preview.configuration(bad)
+        with self.assertRaises(ValueError):
+            preview.configuration(config()[0])
+
     def test_native_keeps_display_and_arms_only_the_station(self):
         station, _ = config()
         cfg = plistlib.loads(native.configuration(deepcopy(station)))
@@ -207,6 +224,14 @@ class LabTests(unittest.TestCase):
                 patch.object(boot, "registry", return_value=[]) as registry:
             self.assertEqual(boot.lab_state(**base), boot.LAB_PASSIVE)
             guarded=self.camera | dict(infrared_light="idle")
+            one=base|dict(camera=guarded|dict(infrared_pattern="locked",infrared_preview="locked"),
+                          nodes=[{boot.LAB_MARKER:b"\1",camera.PREVIEW_MARKER:b"\1"}],
+                          uuid=boot.RECOVERY_BINDING_UUID)
+            self.assertEqual(boot.lab_state(**one),boot.LAB_PREVIEW)
+            for change in (dict(nodes=base["nodes"]),dict(uuid=boot.SESSION_BINDING_UUID),
+                           dict(camera=guarded|dict(infrared_pattern="locked")),
+                           dict(nodes=[{camera.PREVIEW_MARKER:b"\1"}])):
+                self.assertNotIn(boot.lab_state(**(one|change)),(None,boot.LAB_PASSIVE,boot.LAB_PREVIEW))
             self.assertEqual(boot.lab_state(**(base | dict(camera=guarded,uuid=boot.SCAN_BINDING_UUID))),
                              boot.LAB_PASSIVE)
             self.assertEqual(boot.lab_state(**(base | dict(camera=guarded,uuid=boot.JOIN_BINDING_UUID))),
@@ -315,6 +340,76 @@ class LabTests(unittest.TestCase):
                 self.assertEqual(status["scene_build"]==boot.DUAL_VIDEO,mask==keys)
                 self.assertEqual("infrared_light" in status,mask==keys and keys in (3,7))
                 self.assertEqual("infrared_pattern" in status,mask==keys==7)
+
+    def test_preview_driver_marker_abi_and_deadline(self):
+        driver=dict(IOObjectClass="OrchardFrontVideo",FrontNativeField=True,FrontPackedField=True,
+                    RearSceneABI=1,FrontContinuousRate=24,RearContinuousRate=24,FrontSceneWarmup=3,
+                    FrontBurstCount=4,FrontField="full",FrontCaptureStatus="idle",RearCaptureStatus="idle",
+                    InfraredIDStatus="idle",InfraredLightStatus="idle",InfraredPatternStatus="locked",
+                    InfraredPreviewABI=1,InfraredPreviewStatus="locked")
+        def build(updated,marker=b"\1",uuid=camera.PREVIEW_CAMERA_UUID):
+            root={camera.PREVIEW_MARKER:marker,"IORegistryEntryChildren":[driver|updated]}
+            return camera.scene_build([root],"art.lazying.driver.OrchardFrontVideo (1.0) "+uuid)
+        self.assertEqual(build({})["infrared_preview"],"locked")
+        self.assertEqual(build(dict(InfraredPreviewStatus="armed",InfraredPreviewDeadlineUS=300))["infrared_preview"],"armed")
+        invalid=(dict(InfraredPreviewABI=True),dict(InfraredPreviewABI=2),dict(InfraredPreviewStatus=None),
+                 dict(InfraredPreviewStatus="armed"),dict(InfraredPreviewDeadlineUS=2),
+                 dict(InfraredPreviewStatus="armed",InfraredPreviewDeadlineUS=True))
+        for result in [build({},None),build({},uuid=camera.PATTERN_CAMERA_UUID),*(build(i) for i in invalid)]:
+            self.assertNotEqual(result["scene_build"],camera.DUAL_VIDEO)
+
+    def test_preview_requires_fresh_pattern_and_excludes_radio(self):
+        data = self.data | dict(native_revision="binding-12",lab_trial=boot.LAB_PREVIEW)
+        idle = self.camera | dict(infrared_light="idle",infrared_pattern="locked",infrared_preview="locked")
+        pulse = idle | dict(infrared_light="white indicator GPIO cycled")
+        armed = pulse | dict(infrared_id="OV7251 standby; SC_REG5 zero",infrared_pattern=trial.PATTERN_ARMED)
+        passed = armed | dict(infrared_pattern=trial.PATTERN_OK,infrared_preview="tested")
+        done = passed | dict(infrared_preview="passive exposure stopped")
+        def step(cam,action,**changes):
+            return trial.request(data|dict(front_camera_trial=cam)|changes,action,[])
+        self.assertEqual(step(idle,"ir-pulse"),[trial.GUARD,"--pulse"])
+        self.assertEqual(step(pulse,"ir-standby"),[trial.GUARD,"--standby"])
+        self.assertEqual(step(armed,"ir-pattern"),[trial.IR_PATTERN,"--bars"])
+        self.assertEqual(step(passed,"ir-still"),[trial.IR_STILL,"--allow-still"])
+        for cam in (idle,done):
+            self.assertEqual(step(cam,"attach"),[trial.RECOVERY_ATTACH,"--attach"])
+        for cam in (idle,pulse,armed,done,passed|dict(infrared_preview="armed")):
+            with self.assertRaises(ValueError):
+                step(cam,"ir-still")
+        for state in ("armed","consumed","tested","expired","IR shutdown unconfirmed"):
+            with self.assertRaises(ValueError):
+                step(passed|dict(infrared_preview=state),"attach")
+        for change in (dict(native_gate="matching"), dict(lab_trial=boot.LAB_PASSIVE),
+                       dict(native_revision="binding-11"), dict(gtx_pci=None), dict(ac_power=False),
+                       dict(marvell_controller_attached=True)):
+            with self.assertRaises(ValueError):
+                step(passed,"ir-still",**change)
+        with self.assertRaises(ValueError):
+            camera.camera_state(data|dict(front_camera_trial=idle|dict(front_field="full")),"11","11")
+
+    def test_preview_observer_never_opens_a_camera(self):
+        idle = self.camera | dict(infrared_light="idle",infrared_pattern="locked",
+                                  infrared_preview="locked",front_field="full")
+        data = self.data | dict(native_revision="binding-12",lab_trial=boot.LAB_PREVIEW,
+                                front_camera_trial=idle,marvell_bluetooth_usb=False)
+        with patch.object(preview,"report",return_value=data) as report, \
+                patch.object(preview.os,"getuid",return_value=501), \
+                patch.object(preview,"registry",return_value=[]) as reg, \
+                patch.object(preview,"station_snapshot",return_value=[]), \
+                patch.object(preview,"camera_wiring",return_value=True), \
+                patch.object(preview,"route_present",return_value=True), \
+                patch.object(preview,"verify_stream_release") as check, \
+                patch.object(trial.subprocess,"run") as launch, redirect_stdout(StringIO()):
+            self.assertEqual(main(["check-preview-boot"]),0)
+            check.assert_called_once_with(("11",))
+            for bad in (dict(marvell_bluetooth_usb=True),dict(lab_trial=boot.LAB_PASSIVE),
+                        dict(front_camera_trial=idle|dict(front_field="standard"))):
+                report.return_value=data|bad
+                self.assertEqual(main(["check-preview-boot"]),77)
+            report.return_value=data
+            reg.return_value=[{}]
+            self.assertEqual(main(["check-preview-boot"]),77)
+            launch.assert_not_called()
 
     def test_pattern_only_after_guarded_standby_or_skip_ir_entirely(self):
         idle=self.camera|dict(infrared_light="idle",infrared_pattern="locked")

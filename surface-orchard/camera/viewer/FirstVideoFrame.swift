@@ -1,9 +1,38 @@
 import AVFoundation
 import CoreGraphics
 
+enum InfraredStatus: Equatable {
+    case locked, ready, expired, used
+
+    init(status: String?, pattern: String?, deadline: Any?, now: UInt64) {
+        switch status {
+        case "armed":
+            guard pattern == "OV7251 vertical bars verified",
+                  let until = deadline as? NSNumber, CFGetTypeID(until) == CFNumberGetTypeID(),
+                  !CFNumberIsFloatType(until) else { self = .locked; return }
+            let limit = until.uint64Value
+            guard limit > now else { self = .expired; return }
+            self = limit - now <= 30_000_000 ? .ready : .locked
+        case "expired": self = .expired
+        case "consumed", "passive exposure stopped": self = .used
+        default: self = .locked
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .locked: return "Infrared preview locked"
+        case .ready: return "One infrared still available"
+        case .expired: return "Infrared preview expired"
+        case .used: return "Infrared preview complete"
+        }
+    }
+}
+
 enum SurfaceVideo: String {
     case front = "0A359D7E-F6BF-4793-922C-4EC2A896FBE0"
     case rear = "2E2DC61F-35A3-42DF-AE78-34A0D06559B7"
+    case infrared = "89DB8D0C-2637-484F-B21D-75434D4F1E01"
 
     init?(deviceID: String) { self.init(rawValue: deviceID.uppercased()) }
 
@@ -11,6 +40,7 @@ enum SurfaceVideo: String {
         switch self {
         case .front: return (width == 320 && height == 240) || (width == 640 && height == 480)
         case .rear: return width == 800 && height == 600
+        case .infrared: return width == 640 && height == 480
         }
     }
 }

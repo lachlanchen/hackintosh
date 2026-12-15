@@ -10,7 +10,7 @@ import tempfile
 
 from front_camera_identity import IDENTIFIER
 from normal_camera_warmup import DUAL_RELEASES, STREAM_RELEASES
-from orchard_postboot import report, DUAL_VIDEO, SCENE_ATTACHED, VIEWER
+from orchard_postboot import report, DUAL_VIDEO, LAB_PREVIEW, SCENE_ATTACHED, VIEWER
 
 
 def active_extension(lines):
@@ -30,7 +30,10 @@ def active_extension(lines):
 def check_cameras(data, version, active):
     camera = data.get("front_camera_trial") or {}
     scene = camera.get("scene_build")
+    still = "infrared_preview" in camera
     if (data.get("macos_build") != "24G720" or data.get("legacy_camera_kext_loaded") is not False
+            or (still and (data.get("lab_trial")!=LAB_PREVIEW or version!="11" or scene!=DUAL_VIDEO))
+            or (not still and data.get("lab_trial")==LAB_PREVIEW)
             or camera.get("front_scene") != SCENE_ATTACHED or version != active
             or version not in STREAM_RELEASES or (scene == DUAL_VIDEO and version not in DUAL_RELEASES)
             or scene not in ("continuous video trial", "unbinned video trial",
@@ -50,7 +53,8 @@ def check_cameras(data, version, active):
                         *controls,
                         camera_dir/"viewer/FirstVideoFrame.swift", camera_dir/"tools/PublishedVideo.swift",
                         "-o", program], check=True, timeout=90)
-        return subprocess.run([program, "dual" if scene == DUAL_VIDEO else "front"], timeout=20).returncode
+        mode = "infrared" if still else ("dual" if scene == DUAL_VIDEO else "front")
+        return subprocess.run([program, mode], timeout=20).returncode
 
 
 def describe(data, version, awdl, active=None):
@@ -61,7 +65,9 @@ def describe(data, version, awdl, active=None):
     print("Last capture:",camera.get("driver_status","not reported"))
     if scene == DUAL_VIDEO:
         print("Rear video:",camera.get("rear_capture","unconfirmed"))
-        if "infrared_id" in camera:
+        if "infrared_preview" in camera:
+            print("Passive IR still:", camera["infrared_preview"], "(separate local approval, no IR stream)")
+        elif "infrared_id" in camera:
             print("Infrared sensor:",camera["infrared_id"],"(identity only; no IR stream)")
         if version == active and active in DUAL_RELEASES:
             print("Rear transport: 800 x 600, target 24 fps. Only one camera can stream at a time.")

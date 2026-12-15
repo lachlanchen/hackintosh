@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from check_restart import route_present
-from orchard_postboot import (DUAL_VIDEO, GUARDED_REVISIONS, LAB_PASSIVE, PATTERN_REVISIONS, ROOT, SCENE_ATTACHED,
+from orchard_postboot import (DUAL_VIDEO, GUARDED_REVISIONS, LAB_PASSIVE, LAB_PREVIEW, PATTERN_REVISIONS, ROOT, SCENE_ATTACHED,
                               gate_state, marvell_interface, registry, report)
 from verify_recovery import digest
 
@@ -24,11 +24,13 @@ SESSION_ATTACH = ROOT/"build/attach-station-v11"
 RECOVERY_ATTACH = ROOT/"build/attach-station-v12"
 GUARD = ROOT/"build/ir-guard/ir-guard"
 IR_PATTERN = ROOT/"build/ir-trial/ir-pattern"
+IR_STILL = ROOT/"build/ir-preview/ir-still"
 IR = ROOT/"build/device-video/ir-id"
-IR_STEPS = ("ir-pulse","ir-standby","ir-pattern")
+IR_STEPS = ("ir-pulse","ir-standby","ir-pattern","ir-still")
 PATTERN_ARMED = "awaiting local request"
 PATTERN_OK = "OV7251 vertical bars verified"
 PINS = {
+    IR_STILL:"5854debe5f4c6a4b2647dac271e8c5ece85017038a0127109e164b97ee45c239",
     RECOVERY_ATTACH:"9fd2f5ff58eef6bb00a4248cf81f525ea45fec0fa63e47b7ae8a70a9ec5861d2",
     SESSION_ATTACH:"1ba8ac8460e073e3ff455dc4f3a645c90c242b44d598c25ed572fb0a45e62052",
     IR_PATTERN:"f07e84b264d71291efd417e6381e65365a96f3032be6f21f28a456adf7cca2fd",
@@ -180,6 +182,11 @@ def request(data,action,controllers):
     revision=data.get("native_revision","binding-6")
     guarded=revision in GUARDED_REVISIONS
     session=revision in PATTERN_REVISIONS
+    preview=data.get("lab_trial")==LAB_PREVIEW
+    if preview!=("infrared_preview" in cam) or (preview and revision!="binding-12"):
+        raise ValueError("Incorrect passive preview and station pairing")
+    if action=="ir-still" and not preview:
+        raise ValueError("One still requires the separate preview boot")
     if session!=("infrared_pattern" in cam) or (session and not lab):
         raise ValueError("Mismatched IR pattern and station builds")
     if data.get("marvell_build")=="native-binding-trial":
@@ -205,8 +212,18 @@ def request(data,action,controllers):
                     raise ValueError("Need fresh guarded standby on this boot. Never retry a pattern.")
             elif (state==passed and pattern not in (PATTERN_OK,"expired")) or (state!=passed and pattern!="locked"):
                 raise ValueError("Incomplete or failed IR pattern. Do not start another experiment.")
+            if preview:
+                still=cam["infrared_preview"]
+                if action=="ir-still":
+                    if state!=passed or pattern!=PATTERN_OK or still!="tested":
+                        raise ValueError("Need an unused verified pattern and local confirmation")
+                elif pattern==PATTERN_OK:
+                    if still!="passive exposure stopped":
+                        raise ValueError("Passive exposure pending or uncertain. Do not start the radio.")
+                elif still!="locked":
+                    raise ValueError("Unexpected passive preview status")
         allowed_ir=("idle",passed[1])
-    if lab and (data["lab_trial"] != LAB_PASSIVE or data.get("marvell_build") != "native-binding-trial" or
+    if lab and (data["lab_trial"] not in (LAB_PASSIVE,LAB_PREVIEW) or data.get("marvell_build") != "native-binding-trial" or
                 data.get("intel_accelerator_attached") is not True or data.get("gtx_pci") != "0000:02:00.0" or
                 data.get("gpu_aperture") != {"state":"not attached", "silicon_verified":False} or
                 cam.get("infrared_id") not in allowed_ir or
@@ -216,6 +233,8 @@ def request(data,action,controllers):
     if action in IR_STEPS:
         if not guarded or not lab or data.get("native_gate")!="waiting" or controllers!=[]:
             raise ValueError("Guard checks need the idle lab with no radio attached")
+        if action=="ir-still":
+            return [IR_STILL,"--allow-still"]
         if action=="ir-pattern":
             if not session:
                 raise ValueError("This camera has no pattern trial")
@@ -275,6 +294,8 @@ def observe_or_request(action):
         print("Indicator readback:",data["front_camera_trial"]["infrared_light"])
     if "infrared_pattern" in data["front_camera_trial"]:
         print("IR test pattern:",data["front_camera_trial"]["infrared_pattern"])
+    if "infrared_preview" in data["front_camera_trial"]:
+        print("IR passive still:",data["front_camera_trial"]["infrared_preview"])
     print("Radio:",data["marvell_build"],"gate:",data["native_gate"] or "absent")
     if data["marvell_build"]=="native-attach-blocked":
         print("Do not attach: the original devices.cfg radio caused a startup panic.")
@@ -287,7 +308,16 @@ def observe_or_request(action):
     native = data["marvell_build"] == "native-binding-trial"
     controllers = station_snapshot(data) if native else None
     if action=="status":
-        return 77 if data.get("lab_trial") not in (None, LAB_PASSIVE) else 0
+        return 77 if data.get("lab_trial") not in (None, LAB_PASSIVE, LAB_PREVIEW) else 0
+    if data.get("lab_trial")==LAB_PREVIEW and action in IR_STEPS:
+        from camera_runtime import verify_stream_release
+        verify_stream_release(("11",))
+        current=report()
+        if (registry("-k","orchard,station-start",1) or current.get("marvell_bluetooth_usb") is not False
+                or current.get("lab_trial")!=LAB_PREVIEW or current["boot_session"]!=data["boot_session"]
+                or current["front_camera_trial"]!=data["front_camera_trial"] or not camera_wiring()):
+            raise ValueError("Preview checks require no automatic startup and no active radio")
+        data,controllers=current,station_snapshot(current)
     args=request(data,action,controllers if native else registry("-c","MarvellW8897Controller",1))
     if not route_present() or registry("-c","OrchardFrontVideoClient",1):
         raise ValueError("Require an independent en1 default route and no open camera clients")

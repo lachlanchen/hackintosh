@@ -34,10 +34,11 @@ class CameraUpdateTests(unittest.TestCase):
             for x,y in (("4","4"), ("5","5"), ("5","4"), (5,5), ("3","3"), ("6","6"),
                         ("6","5"), ("5","6"), ("7","7"), ("7","6"), ("8","8"),
                         ("7","8"), ("8","7"), ("8","9"), ("9","8"), ("9","9"), ("10","10"),
-                        ("9","10"), ("10","9"), ("10","8"), ("8","10"), ("11","11"), ("010","010")):
+                        ("9","10"), ("10","9"), ("10","8"), ("8","10"), ("11","11"), ("010","010"),
+                        ("10","11"), ("11","10"), ("12","12")):
                 for path,value in ((host,x), (ext,y)):
                     (path/"Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleVersion":value}))
-                if x == y and x in ("4","5","6","7","8","9","10"):
+                if x == y and x in ("4","5","6","7","8","9","10","11"):
                     self.assertEqual(update.release_build(ext),x)
                 else:
                     with self.assertRaises(ValueError):
@@ -50,7 +51,8 @@ class CameraUpdateTests(unittest.TestCase):
         self.assertEqual(update.upgrade_from("7"),"8")
         self.assertEqual(update.upgrade_from("8"),"9")
         self.assertEqual(update.upgrade_from("9"),"10")
-        for build in ("10", "11", "3", "5.0", 5, None):
+        self.assertEqual(update.upgrade_from("10"),"11")
+        for build in ("11", "12", "3", "5.0", 5, None):
             with self.assertRaises(ValueError):
                 update.upgrade_from(build)
 
