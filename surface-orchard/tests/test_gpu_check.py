@@ -163,7 +163,16 @@ class GpuAudit(unittest.TestCase):
                     patch.dict(result,{"--list-only":inv.encode()}):
                 self.assertEqual(gpu.check_compute_boot(survey=True),77)
                 with patch.dict(snapshot,compute_trial="inventory-v1"):
-                    self.assertEqual(gpu.check_compute_boot(survey=True),0)
+                    self.assertEqual(gpu.check_compute_boot(survey=True),77)
+                    baseline = ("waiting", "a"*64)
+                    with patch.dict(snapshot,radio_map_trial="waiting",radio_map_generation=baseline[1]):
+                        with patch.object(gpu,"radio_map_snapshot",return_value=baseline) as sample:
+                            self.assertEqual(gpu.check_compute_boot(survey=True),0)
+                            self.assertEqual(sample.call_count,2)
+                        for wrong in (("released",None),("waiting","b"*64),("unconfirmed",None),(None,None)):
+                            for samples in ([wrong],[baseline,wrong]):
+                                with patch.object(gpu,"radio_map_snapshot",side_effect=samples):
+                                    self.assertEqual(gpu.check_compute_boot(survey=True),77)
                     self.assertEqual(gpu.check_compute_boot(),77)
                     self.assertEqual(gpu.check_compute_boot(capacity=True),77)
                     self.assertIsNone(gpu.waiting([self.port],loaded,survey=True))

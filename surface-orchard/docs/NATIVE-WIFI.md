@@ -1453,6 +1453,13 @@ physical-v2 `compute.cfg`, native station and boot defaults stay intact.
 
 On an attended boot use `./orchard check-compute-boot --inventory`
 before the [manual engine checks](NVIDIA-RESEARCH.md#firmware-and-engine-inventory).
+The command requires **both** waiting clients. It compares each with
+the same-boot login report, then checks them again at the end. A mapper
+missing since login, a replacement service on the same PCI device, an
+additional station or a previous request blocks this initial check. A
+standalone GPU-only inventory build is not sufficient. No request is
+issued by the check. A successful result is not authorization to run
+the next stage unattended.
 The radio helper without arguments must report waiting after a complete,
 released GPU result. Only then is a single local `--check-radio-host`
 applicable, after rechecking the physical panel, AC and en1. Stop on

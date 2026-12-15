@@ -90,7 +90,7 @@ class DiagnosticsTests(unittest.TestCase):
                 self.assertEqual("Retired GPU driver" in text, revision=="retired")
 
     def test_paired_status_does_not_claim_radio(self):
-        from orchard_postboot import RADIO_MAP_UUID, radio_map_state
+        from orchard_postboot import RADIO_MAP_UUID, radio_map_snapshot, radio_map_state
         bundle = "art.lazying.driver.OrchardRadioQualification"
         loaded = f"{bundle} (0.1.0) {RADIO_MAP_UUID} <18 7>"
         service = dict(IOObjectClass="OrchardRadioQualification", CFBundleIdentifier=bundle,
@@ -102,6 +102,21 @@ class DiagnosticsTests(unittest.TestCase):
                     ("subsystem-vendor-id", 7), ("subsystem-id", 0x045e), ("revision-id", 0), ("class-code", 0x020000))})
         self.assertIsNone(radio_map_state([], ""))
         self.assertEqual(radio_map_state([pci], loaded), "waiting")
+        self.assertEqual(radio_map_snapshot([pci], loaded), ("unconfirmed",None))
+        with patch.dict(pci,IORegistryEntryID=77), patch.dict(service,IORegistryEntryID=78):
+            status, first = radio_map_snapshot([pci], loaded)
+            self.assertEqual(status, "waiting")
+            self.assertEqual(len(first), 64)
+            for node in (pci,service):
+                with patch.dict(node,IORegistryEntryID=79):
+                    self.assertNotEqual(first, radio_map_snapshot([pci],loaded)[1])
+                for bad in (0, -1, True, "123", 1<<64):
+                    with patch.dict(node,IORegistryEntryID=bad):
+                        self.assertEqual(radio_map_snapshot([pci],loaded), ("unconfirmed",None))
+            for change in ({"orchard,station-mapped":b"\1"}, {"orchard,normal-station":b"\x0c"},
+                           {"IORegistryEntryID":78}, {"IORegistryEntryChildren":[service,{}]}):
+                with patch.dict(pci,change):
+                    self.assertEqual(radio_map_snapshot([pci],loaded), ("unconfirmed",None))
         for key in pci:
             self.assertEqual(radio_map_state([{k:v for k,v in pci.items() if k != key}], loaded), "unconfirmed")
         for wrong in ("", loaded+"\n"+loaded, loaded.replace(RADIO_MAP_UUID, "0"*36)):

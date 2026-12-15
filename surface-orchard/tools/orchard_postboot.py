@@ -85,6 +85,23 @@ def radio_map_state(devices, loaded):
     return "unconfirmed"
 
 
+def radio_map_snapshot(devices, loaded):
+    """Keep the boot-local PCI and mapper-service lifetime, not a device identifier."""
+    state = radio_map_state(devices, loaded)
+    if state != "waiting":
+        return state, None
+    pci, = devices
+    children = pci["IORegistryEntryChildren"]
+    if (len(children) != 1 or any(key in pci for key in
+            ("orchard,native-wifi-ready", "orchard,station-mapped", "orchard,station-start",
+             "orchard,normal-station", "orchard,native-wifi-trial"))):
+        return "unconfirmed", None
+    ids = [entry.get("IORegistryEntryID") for entry in (pci, children[0])]
+    if ids[0] == ids[1] or not all(type(n) is int and 0 < n < 1 << 64 for n in ids):
+        return "unconfirmed", None
+    return state, sha256(b"".join(n.to_bytes(8, "little") for n in ids)).hexdigest()
+
+
 def gpu_state(nodes):
     if len(nodes) != 1:
         return "not uniquely attached"
@@ -327,6 +344,9 @@ def report(only_trial=False):
     usb = registry("-c", "IOUSBHostDevice", 1)
     controllers = registry("-c", "MarvellW8897Controller", 2)
     compute = compute_owner(surface_ports(roots), bdf, loaded)
+    radio_state, radio_generation = (None, None)
+    if compute and compute[0] == "inventory-v1":
+        radio_state, radio_generation = radio_map_snapshot(registry("-k", "orchard,8897-map-trial", 2), loaded)
     return {
         "observed_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "boot_session": run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip(),
@@ -336,8 +356,8 @@ def report(only_trial=False):
         "gtx_generation": gtx_generation(surface_ports(roots),bdf),
         "gpu_aperture":aperture_state(surface_ports(roots),bdf),
         "compute_trial":compute[0] if compute and not (camera or controllers or nodes) else None,
-        "radio_map_trial":radio_map_state(registry("-k", "orchard,8897-map-trial", 2), loaded)
-                          if compute and compute[0] == "inventory-v1" else None,
+        "radio_map_trial":radio_state,
+        "radio_map_generation":radio_generation,
         "compute_camera_clients":camera_clients_present() if compute else None,
         "lab_trial":lab_state(nodes, loaded, surface_ports(roots), bdf, camera, uuid),
         "front_camera_trial":camera,

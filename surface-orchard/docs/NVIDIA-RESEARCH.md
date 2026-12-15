@@ -1938,11 +1938,13 @@ above. Neither the capacity nor the mapper review runs automatically.
 
 #### Firmware and engine inventory
 
-**Built offline, not booted.** This alternative third stage checks
+**Staged on the Kingston as `pair.cfg`, not booted.** This alternative third stage checks
 whether power-on initialization is still needed before trying the size
 register. The Surface's earlier BOOT0 and DMA mapping results do not
-answer this question. Neither the internal EFI nor the Kingston has
-been changed to this version.
+answer this question. The internal EFI and original `compute.cfg` have
+not been changed to this version. The separate
+[paired profile](NATIVE-WIFI.md#paired-kingston-trial) passed a readback
+of 385 files. No automatic hardware request is enabled.
 
 Linux v6.12 selects [GM200 devinit and GK104 TOP for GP106](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2177-L2206).
 [GM200](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/devinit/gm200.c#L179-L191)
@@ -1991,10 +1993,10 @@ round trip and an injected sync failure. The three inherited validation
 findings remain. None of these tests establish that a real BAR read is
 safe during a platform power transition.
 
-For a future **attended** trial the reviewed pair is physical-v2 and
-inventory-v1, not capacity-v1 and inventory-v1. Use the same recovery
-and on-site precautions as above, substituting `--inventory` for the
-profile flag. The shortcut stays `compute.cfg`. Check the helper with
+For the next **attended** inventory use `configfile /pair.cfg` from
+Kingston GRUB. Do not select `compute.cfg` for this step: that shortcut
+still loads physical-v2. Use the same recovery and on-site precautions
+as above, with the inventory-v1 build and helper. Check the helper with
 no arguments after `./orchard check-compute-boot --inventory`.
 The first two requests are unchanged. Only after both succeed on that
 same boot and the panel, AC, thermal and network checks pass again is

@@ -10,7 +10,7 @@ from uuid import UUID
 from orchard_postboot import (CAPACITY_UUID, COMPUTE_REVISIONS, INVENTORY_UUID, LAB_PASSIVE, LAB_PREVIEW,
                               MANUAL, MANUAL_UUID, ROOT, aperture_devices,
                               aperture_state, camera_clients_present, compute_owner,
-                              gtx_generation, recorded_gtx, registry, run)
+                              gtx_generation, radio_map_snapshot, recorded_gtx, registry, run)
 from cuda_pascal import surface_endpoint, surface_ports
 
 
@@ -210,6 +210,15 @@ def check_compute_boot(*, capacity=False, survey=False):
         print("No same-boot manual GTX login baseline. No GPU request.")
         return 77
     loaded = run("/usr/bin/kmutil","showloaded","--list-only").decode()
+    def companion(current):
+        return radio_map_snapshot(registry("-k", "orchard,8897-map-trial", 2), current)
+
+    if survey:
+        previous = login.get("radio_map_generation")
+        if (login.get("radio_map_trial") != "waiting" or not previous or
+                companion(loaded) != ("waiting", previous)):
+            print("No matching paired radio mapper from login. No device request.")
+            return 77
     first = waiting(surface_ports(registry("-n","RP05")),loaded,capacity=capacity,survey=survey)
     if (not first or first!=login["gtx_generation"] or
             any(registry("-k", key, 1) for key in (START, NORMAL_START, "orchard,native-wifi-trial",
@@ -222,6 +231,13 @@ def check_compute_boot(*, capacity=False, survey=False):
             waiting(surface_ports(registry("-n","RP05")),loaded,capacity=capacity,survey=survey)!=first):
         print("Missing or changed GPU, boot policy, mapper, display, AC, fallback or camera in use. No request.")
         return 77
+    if survey:
+        current = run("/usr/bin/kmutil","showloaded","--list-only").decode()
+        if (companion(current) != ("waiting", previous) or
+                waiting(surface_ports(registry("-n","RP05")),current,survey=True) != first):
+            print("Paired driver or controller changed. No device request.")
+            return 77
+        print("Paired radio mapper waiting, same controller and client as login. Not a Wi-Fi station.")
     print("Manual GP106 driver waiting, same PCI identities as login. No hardware request.")
     print("Mapper service present. Device mapping, physical display and recovery still require verification.")
     return 0

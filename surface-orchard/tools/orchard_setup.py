@@ -93,7 +93,7 @@ def main(argv=None):
         native.add_argument("--sustain", action="store_true",
                             help="verify the first join with six Marvell-bound Apple HTTPS requests over two minutes")
     compute = commands.add_parser("check-compute-boot",allow_abbrev=False,
-                                  help="check a fresh compute.cfg boot without a GPU request")
+                                  help="check a fresh compute.cfg or pair.cfg boot without a device request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
@@ -115,7 +115,9 @@ def main(argv=None):
     for sub in (compute,gpu):
         mode = sub.add_mutually_exclusive_group()
         mode.add_argument("--capacity",action="store_true",help="require the capacity-v1 driver")
-        mode.add_argument("--inventory",action="store_true",help="require the inventory-v1 driver")
+        mode.add_argument("--inventory", action="store_true",
+                          help=("require the inventory-v1 and radio mapper pair from login"
+                                if sub is compute else "require the inventory-v1 driver"))
     gpu.add_argument("bundle", type=Path)
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
     video.add_argument("kingston", type=Path)
