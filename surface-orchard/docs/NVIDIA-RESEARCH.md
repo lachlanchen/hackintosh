@@ -1239,6 +1239,35 @@ These records cannot program a card. There is no installed physical owner,
 engine readback, scheduler lock or register access. Nothing here is part
 of the manual qualification kext or evidence of GPU execution.
 
+### Integrated scheduler owner
+
+The [scheduled engine](../gpu/gp106/ScheduledEngine.cpp) connects the
+one-shot runlist to the actual USERD and training control code. Its
+mapping owner pins a private block; the scheduler port provides the
+independent page readback, drained observations and a single bounded
+operation per command. Initial GET and PUT must be empty. Each transition
+has its own 150 ms window and a finite wait count. Observations must
+fall between monotonic host clock readings. The port is responsible for
+checking ownership and the same deadline again at the operation itself.
+An uncertain operation is never replayed. After a possible start, no
+lease or training storage is released without confirmed retirement or
+isolation followed by independent reset.
+
+**2026-12-15, simulated hardware:** the [fixture](../tests/gp106_queue.cpp)
+completed 32 integrated runs of 24 steps, comparing seven operations per
+run to the pinned Linux v6.12 FIFO reference. Three initial readback
+failures released unused reservations. Another 68 failures across the
+twelve observations and ten action boundaries required isolation.
+The context reference check and `bash scripts/build_gp106.sh memory`
+passed, including x86-64 kernel compilation. The memory build only emits
+objects. There is no hardware scheduler port, BAR write or GPU execution
+in these tests. The passive qualification kext is unchanged.
+
+The separate [Pascal eGPU experiment](https://github.com/TheTom/pascal-egpu)
+reports the same GP106 BOOT0 value on a desktop GTX 1060, but lists compute
+dispatch as planned. Its Apple Silicon Thunderbolt transport does not
+qualify this Surface's internal mobile PCIe path or establish CUDA support.
+
 ### Compute-only submission deadlines
 
 The runner rechecks elapsed time after cursor reads, then passes the

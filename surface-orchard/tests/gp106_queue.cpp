@@ -5,6 +5,7 @@
 #include "../gpu/gp106/QueueControl.hpp"
 #include "../gpu/gp106/UserdPort.hpp"
 #include "../gpu/gp106/Runlist.hpp"
+#include "../gpu/gp106/ScheduledEngine.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -24,6 +25,7 @@ using TrainingState = TrainingRun::State;
 static unsigned faults=0, runs=0, mappedRuns=0, mappedFaults=0;
 static unsigned scheduleRuns=0,scheduleFaults=0;
 static unsigned sequences=0,sequenceFaults=0;
+static unsigned driven=0,driveFaults=0;
 
 void clean() {
     for (const fixture::Mapping *m : {static_cast<fixture::Mapping *>(&bus),&bus.fifo}) {
@@ -280,6 +282,79 @@ struct Engine final : channel::EngineOwner {
     bool resetConfirmed(const Binding &id) const override { return sim.independentlyReset(id); }
 };
 
+struct Device final : channel::SchedulerPort {
+    const frame::Arena &arena;
+    frame::Grant grant;
+    const channel::Image &image;
+    Port &sim;
+    uint8_t snapshot[page]{};
+    uint32_t words[7*4]{};
+    channel::ChannelReading next{};
+    unsigned writes=0,waits=0,samples=0;
+    unsigned failAt=0,fault=0;
+    Device(const frame::Arena &a,frame::Grant g,const channel::Image &b,Port &p)
+        :arena(a),grant(g),image(b),sim(p) {}
+    bool inspect(const Binding &id,channel::ScheduleReadback &r) override {
+        sim.check(id);
+        gr::Reservation slot{};
+        assert(arena.runlist(grant,sim.in,slot) && slot.bytes==page);
+        std::memcpy(snapshot,image.runlist,sizeof(image.runlist));
+        const unsigned route=driven%16;
+        r.before={grant.generation,grant.ticket,sim.in.routing->image.ordinal+1,slot.offset,route,3,true,true};
+        r.after=r.before;
+        ++r.after.ordinal;
+        r.page=snapshot;
+        r.bytes=sizeof(snapshot);
+        next={grant.generation,grant.ticket,r.after.ordinal,0,grant.channel,grant.group,route,
+              0,0,0,true,true,true,true};
+#ifdef ORCHARD_GR_ORACLE
+        reference_fifo(slot.offset,route,sim.in.slots.instanceVram,grant.group,grant.channel,words);
+#endif
+        if (fault==1) snapshot[page-1]=1;
+        if (fault==2) sim.time+=channel::Runlist::budgetUs;
+        return fault!=3;
+    }
+    bool sample(const Binding &id,channel::ChannelReading &r) override {
+        sim.check(id);
+        assert(sim.bound && writes<=7);
+        ++samples;
+        ++next.ordinal;
+        next.nowUs=++sim.time;
+        r=next;
+        if (samples==failAt) {
+            if (fault==4) return false;
+            if (fault==5) ++r.nowUs;
+            if (fault==6) r.ticket++;
+            if (fault==7) sim.time+=channel::Runlist::budgetUs;
+        }
+        return true;
+    }
+    bool perform(const Binding &id,const channel::ChannelReading &r,channel::ChannelCommand c,
+                 SubmissionWindow window) override {
+        sim.check(id);
+        assert(window.open(sim.time) && sim.bound && r.ordinal==next.ordinal && r.nowUs==sim.time);
+        if (c.action==Action::wait) {
+            assert(!c.offset && (next.schedule || next.preemption));
+            ++waits;
+            next.schedule=next.preemption=0;
+        } else {
+            const Action expected[]={Action::bind,Action::start,Action::insert,Action::stop,
+                                     Action::preempt,Action::remove,Action::unbind};
+            assert(writes<7 && c.action==expected[writes]);
+#ifdef ORCHARD_GR_ORACLE
+            const uint32_t *w=words+4*writes;
+            assert(w[0]==c.offset && w[1]==c.mask && w[2]==c.data && w[3]==c.tail);
+#endif
+            if (c.action==Action::bind || c.action==Action::unbind) next.instance=c.data;
+            if (c.action==Action::insert || c.action==Action::remove) next.schedule=1<<20;
+            if (c.action==Action::preempt) next.preemption=1<<20;
+            ++writes;
+        }
+        if (samples==failAt && fault==8) sim.time+=channel::Runlist::budgetUs;
+        return !(samples==failAt && fault==9);
+    }
+};
+
 struct Scene {
     gr::Input sample;
     channel::Image &base;
@@ -324,14 +399,16 @@ struct Scene {
         clean();
     }
 
-    void exercise(bool mapped,const frame::Arena &arena,frame::Grant grant) {
+    void exercise(bool mapped,const frame::Arena &arena,frame::Grant grant,bool integrated=false) {
         QueueBacking queue;
         auto in=stage(queue);
         Port port(in);
         Engine engine(port);
         Schedule schedule{queue,arena,grant,base,layout,workspace,length};
-        if (mapped) engine.schedule=&schedule;
-        channel::UserdPort device(queue,engine);
+        if (mapped && !integrated) engine.schedule=&schedule;
+        Device fifo(arena,grant,base,port);
+        channel::ScheduledEngine driver(queue,arena,grant,{in,base,layout,workspace,length},engine,fifo);
+        channel::UserdPort device(queue,integrated ? static_cast<channel::EngineOwner &>(driver) : engine);
         auto &wire=mapped ? static_cast<channel::QueuePort &>(device) : port;
         channel::QueueControl owner(queue,wire);
         TrainingRun run(owner);
@@ -368,7 +445,47 @@ struct Scene {
         assert(bus.releases==1 && bus.fifo.releases==1);
         for (auto byte:base.userd) assert(!byte);
         assert(queue.discard()==kIOReturnSuccess && bus.fifo.releases==1);
-        if (mapped) ++mappedRuns; else ++runs;
+        if (integrated) {
+            assert(fifo.writes==7 && fifo.waits==3 && fifo.samples==12);
+            ++driven;
+        } else if (mapped) ++mappedRuns;
+        else ++runs;
+        clean();
+    }
+
+    void interruptDriver(const frame::Arena &arena,frame::Grant grant,unsigned fault,unsigned position) {
+        QueueBacking queue;
+        auto in=stage(queue);
+        Port port(in);
+        Engine engine(port);
+        Device fifo(arena,grant,base,port);
+        fifo.fault=fault;
+        fifo.failAt=position;
+        channel::ScheduledEngine driver(queue,arena,grant,{in,base,layout,workspace,length},engine,fifo);
+        channel::UserdPort device(queue,driver);
+        channel::QueueControl owner(queue,device);
+        TrainingRun run(owner);
+        run.advance();
+        if (position>5) {
+            assert(run.state()==TrainingState::ready && !port.put());
+            run.cancel();
+        }
+        assert(run.state()==TrainingState::finished && !run.passed() && fifo.samples==position);
+        const auto operations=fifo.writes+fifo.waits;
+        run.advance();
+        run.cancel();
+        assert(fifo.samples==position && fifo.writes+fifo.waits==operations && !port.put());
+        if (!position) {
+            assert(run.release()==TrainingRun::Release::released && !operations && port.stops==1);
+        } else {
+            assert(run.release()==TrainingRun::Release::quarantined && port.holds==1 && !port.stops);
+            assert(queue.discard()==kIOReturnBusy && owner.releaseAfterReset()==kIOReturnNotReady);
+            assert(!bus.releases && !bus.fifo.releases);
+            port.reset=true;
+            assert(owner.releaseAfterReset()==kIOReturnSuccess);
+        }
+        assert(bus.releases==1 && bus.fifo.releases==1);
+        ++driveFaults;
         clean();
     }
 
@@ -865,6 +982,11 @@ void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overl
             mapped.interrupt(arena,grant,i,21);
         }
         mapped.prematureStop(arena,grant);
+        for (unsigned f=1;f<=3;++f) mapped.interruptDriver(arena,grant,f,0);
+        for (unsigned f=4;f<=9;++f) for (unsigned n=1;n<=12;++n) {
+            if (f>=8 && (n==5 || n==12)) continue; // No perform on either terminal reading.
+            mapped.interruptDriver(arena,grant,f,n);
+        }
         for (unsigned i=1;i<=static_cast<unsigned>(UserdFault::ambiguousStop);++i)
             mapped.rejectMapped(static_cast<UserdFault>(i));
         for (unsigned i=0;i<19;++i) mapped.wrongLease(i);
@@ -873,8 +995,13 @@ void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overl
         bus.buffered=mode&1;
         bus.fifo.buffered=mode&2;
         bus.fifo.first=(1ULL<<vm::dmaBits)-page;
-        if (mode&4) mapped.exercise(true,arena,grant);
-        else scene.exercise(false,arena,grant);
+        if (mode&4) {
+            mapped.exercise(true,arena,grant);
+            bus.buffered=mode&1;
+            bus.fifo.buffered=mode&2;
+            bus.fifo.first=(1ULL<<vm::dmaBits)-page;
+            mapped.exercise(true,arena,grant,true);
+        } else scene.exercise(false,arena,grant);
     }
     if (runs==32)
         std::printf("GP106 queue: %u simulated runs x %u steps, %u faults rejected. No GPU execution.\n",
@@ -887,6 +1014,9 @@ void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overl
         std::printf("GP106 runlist: %u simulated bindings, %u rejections. No hardware submission.\n",
                     scheduleRuns,scheduleFaults);
         assert(sequences==32 && sequenceFaults==186);
+        assert(driven==32 && driveFaults==71);
+        std::printf("GP106 integrated scheduler: %u simulated training runs, %u failed handoffs. No GPU writes.\n",
+                    driven,driveFaults);
         std::printf("GP106 FIFO: %u complete sequences, %u refused or held. Host records only.\n",
                     sequences,sequenceFaults);
     }

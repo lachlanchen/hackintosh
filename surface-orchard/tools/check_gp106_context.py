@@ -204,7 +204,7 @@ def check(nouveau):
                         launch.ROOT/"tests/gp106_fecs.cpp", launch.ROOT/"tests/gp106_queue.cpp",
                         *(launch.ROOT/"gpu/gp106"/f for f in ("FecsExchange.cpp", "Sec2Exchange.cpp",
                           "FrameArena.cpp", "FirstSpace.cpp", "FrameProbe.cpp", "TrainingMemory.cpp", "TrainingRun.cpp",
-                          "QueueBacking.cpp", "QueueControl.cpp", "UserdPort.cpp", "Runlist.cpp",
+                          "QueueBacking.cpp", "QueueControl.cpp", "UserdPort.cpp", "Runlist.cpp", "ScheduledEngine.cpp",
                           "GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
                           "ChannelImage.cpp", "ChannelTrace.cpp")),
                         obj, exchange, "-o", exe], check=True, timeout=45)

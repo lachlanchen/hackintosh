@@ -167,6 +167,7 @@ def waiting(ports, loaded):
 def check_compute_boot():
     """Initial read-only state only. Does not grant or submit either GPU action."""
     from check_restart import route_present
+    from stage_native import NORMAL_START, START
     login = login_snapshot()
     if (not login or not login.get("gtx_generation") or
             login.get("gpu_aperture")!={"state":"waiting-for-local-request","silicon_verified":False} or
@@ -176,6 +177,8 @@ def check_compute_boot():
     loaded = run("/usr/bin/kmutil","showloaded","--list-only").decode()
     first = waiting(surface_ports(registry("-n","RP05")),loaded)
     if (not first or first!=login["gtx_generation"] or
+            any(registry("-k", key, 1) for key in (START, NORMAL_START, "orchard,native-wifi-trial",
+                                                    "orchard,front-scene-trial")) or
             run("/usr/bin/sw_vers","-buildVersion").strip()!=b"24G720" or
             any(a.startswith(b"dart=") for a in run("/usr/sbin/sysctl","-n","kern.bootargs").split()) or
             not registry("-c","IOMapper",1) or not route_present() or

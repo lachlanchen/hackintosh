@@ -58,7 +58,7 @@ case ${1:-identity} in
       "$out/gr-context-test"
       xcrun clang++ "${host_flags[@]}" -DORCHARD_QUEUE_TEST -iquote tests -I"$out/fixture" -I"$out/probe" \
         tests/gp106_{fecs,queue}.cpp gpu/gp106/{FecsExchange,Sec2Exchange,FrameArena,FirstSpace,FrameProbe}.cpp \
-        gpu/gp106/{QueueBacking,QueueControl,UserdPort,Runlist,TrainingMemory,TrainingRun}.cpp \
+        gpu/gp106/{QueueBacking,QueueControl,UserdPort,Runlist,ScheduledEngine,TrainingMemory,TrainingRun}.cpp \
         "${gr_sources[@]}" -o "$out/fecs-test"
       "$out/fecs-test"
       xcrun clang++ "${host_flags[@]}" tests/gp106_distribution.cpp gpu/gp106/GrContext.cpp gpu/gp106/GrDistribution.cpp \
@@ -88,6 +88,9 @@ case ${1:-identity} in
         -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
         -c gpu/gp106/Runlist.cpp -o "$out/Runlist.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
+        -c gpu/gp106/ScheduledEngine.cpp -o "$out/ScheduledEngine.o"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/FrameArena.cpp -o "$out/FrameArena.o"
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/FirstSpace.cpp -o "$out/FirstSpace.o"
@@ -95,7 +98,7 @@ case ${1:-identity} in
         -Wframe-larger-than=2048 -Wno-deprecated-declarations -Ibuild/pascal-launch \
         -c gpu/gp106/FrameProbe.cpp -o "$out/FrameProbe.o"
       file "$out/FecsExchange.o" "$out/QueueBacking.o" "$out/QueueControl.o" "$out/UserdPort.o" "$out/Runlist.o" \
-        "$out/FrameArena.o" "$out/FirstSpace.o" "$out/FrameProbe.o" "$out/GrBound.o"
+        "$out/ScheduledEngine.o" "$out/FrameArena.o" "$out/FirstSpace.o" "$out/FrameProbe.o" "$out/GrBound.o"
     fi
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -iquote tests -I"$out/fixture" -Ibuild/pascal-launch \
       -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \

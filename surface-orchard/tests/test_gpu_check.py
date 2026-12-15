@@ -130,12 +130,22 @@ class GpuAudit(unittest.TestCase):
                         ac_power=True,intel_accelerator_attached=True)
         result = {"--list-only":loaded.encode(),"-buildVersion":b"24G720", "kern.bootargs":b"-v",
                   "ps":b"AC Power","--dmar-stdout":header(BODY)}
+        marked = set()
+        def registry(kind, key, *args):
+            if kind == "-k":
+                return [{}] if key in marked else []
+            return [self.port] if kind == "-n" else [{}]
         with patch.object(gpu,"login_snapshot",return_value=snapshot), \
                 patch.object(gpu,"run",side_effect=lambda *args:result[args[-1]]), \
-                patch.object(gpu,"registry",side_effect=lambda *args:[self.port] if args[0]=="-n" else [{}]), \
+                patch.object(gpu,"registry",side_effect=registry), \
                 patch("check_restart.route_present",return_value=True) as route, \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(gpu.check_compute_boot(),0)
+            for name in ("orchard,normal-station", "orchard,station-start", "orchard,native-wifi-trial",
+                         "orchard,front-scene-trial"):
+                marked.add(name)
+                self.assertEqual(gpu.check_compute_boot(),77)
+                marked.clear()
             for field in result:
                 with patch.dict(result,{field:b"dart=0"}):
                     self.assertEqual(gpu.check_compute_boot(),77)

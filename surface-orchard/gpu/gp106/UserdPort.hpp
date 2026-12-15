@@ -9,6 +9,11 @@ namespace orchard::pascal::channel {
 struct UserdBlock {
     volatile uint32_t *words;
     uint64_t length, vram, generation, ticket;
+    bool valid(const Binding &id) const {
+        const auto base=reinterpret_cast<uintptr_t>(words);
+        return base && !(base&(userdBytes-1)) && base<=~uintptr_t(0)-userdBytes &&
+               length==userdBytes && vram==id.userd && ticket && generation==id.generation;
+    }
 };
 
 // An exclusive engine owner must pin the same mapping, channel, VRAM and

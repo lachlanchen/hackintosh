@@ -11,9 +11,7 @@ UserdPort::UserdPort(QueueBacking &q,EngineOwner &owner)
 uint64_t UserdPort::monotonicUs() const { return engine_.nowUs(); }
 
 bool UserdPort::matches(const Binding &b) const {
-    return b.generation==id_.generation && b.root==id_.root && b.fifo==id_.fifo &&
-           b.instance==id_.instance && b.userd==id_.userd && b.channel==id_.channel &&
-           b.group==id_.group && b.runQueue==id_.runQueue && b.tag==id_.tag;
+    return b==id_;
 }
 
 bool UserdPort::active() const {
@@ -31,10 +29,7 @@ bool UserdPort::bind(const Binding &b) {
     state_=State::acquiring;
     UserdBlock view{};
     if (!engine_.acquire(id_,view)) return reject();
-    const auto base=reinterpret_cast<uintptr_t>(view.words);
-    if (!base || (base & (userdBytes-1)) || base>~uintptr_t(0)-userdBytes ||
-        view.length!=userdBytes || view.vram!=id_.userd || !view.ticket ||
-        view.generation!=id_.generation) return reject();
+    if (!view.valid(id_)) return reject();
     block_=view;
     state_=State::live;
     uint32_t put=0,get=0;

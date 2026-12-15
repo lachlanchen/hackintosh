@@ -7,6 +7,10 @@ namespace orchard::pascal::channel {
 struct Binding {
     uint64_t generation, root, fifo, instance, userd;
     uint32_t channel, group, runQueue, tag;
+    bool operator==(const Binding &b) const {
+        return generation==b.generation && root==b.root && fifo==b.fifo && instance==b.instance &&
+               userd==b.userd && channel==b.channel && group==b.group && runQueue==b.runQueue && tag==b.tag;
+    }
 };
 
 // Single owner, sleepable worker. No VRAM transfer, binding or queue writes
