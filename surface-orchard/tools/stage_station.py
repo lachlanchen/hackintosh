@@ -37,6 +37,9 @@ RADIO_9 = "dd9b27365fd6f4b7dbe78802db8a6dfe1ba9efd5c650c5056dea86358dedb305"
 RADIO_10 = "2ffc313c0c26c0a7c11b5cf0ffae9d9ab3a0be35b39ee8668cea81e8553e6410"
 RADIO_11 = "c6b4145b2d5fe7069c6e4b9df8414dc262f8a692a309f8e61cd6a25ef2b2b5f1"
 RADIO_12 = "a7917c5014c0e8826e6fdea98d77ba70a67031878302c53a1aea8d913cf05bee"
+# Offline only: this does not admit the candidate to a startup or attachment path.
+RADIO_13 = "2a712312c9d7836220624977f3fc1d8c6195a26df976ce0bbaee15b7684c5dfe"
+TOGGLE_UUID = "FBFADD32-A089-3180-A00A-9B3E387BACC9"
 
 
 def expected(video, config):
@@ -51,13 +54,13 @@ def expected(video, config):
 
 def verify_build(bundle, *, revision=7):
     binaries = {5:STATION_FILES[WIFI_BIN], 6:RADIO_6, 7:RADIO_7, 8:RADIO_8, 9:RADIO_9,
-                10:RADIO_10, 11:RADIO_11, 12:RADIO_12}
+                10:RADIO_10, 11:RADIO_11, 12:RADIO_12, 13:RADIO_13}
     if revision not in binaries:
         raise ValueError("Unknown wireless revision")
     pins = STATION_FILES | {WIFI_BIN: binaries[revision]}
     identity = {5:BINDING_5_UUID, 6:BINDING_UUID, 7:SCAN_BINDING_UUID,
                 8:JOIN_BINDING_UUID, 9:PERSONAL_BINDING_UUID, 10:CHANNEL_BINDING_UUID,
-                11:SESSION_BINDING_UUID, 12:RECOVERY_BINDING_UUID}[revision]
+                11:SESSION_BINDING_UUID, 12:RECOVERY_BINDING_UUID, 13:TOGGLE_UUID}[revision]
     if (bundle.resolve(strict=True) != bundle or
             inventory(bundle) != {path: pins[key] for key, path in SOURCES.items()}):
         raise ValueError("Expected the exact 24G720 station build and property list")
@@ -68,7 +71,7 @@ def verify_build(bundle, *, revision=7):
     if (ids != [identity] or b"/Users/" in image.data or
             any(image.data.count(s.encode()+b"\0") != 1 for s in tags)):
         raise ValueError("Unexpected native UUID, debug paths or activation revision")
-    imports = 930 if revision in (8,9,10,11,12) else 929
+    imports = 930 if revision >= 8 else 929
     if verify(bundle, archived=revision==5) != imports:
         raise ValueError("Native imports changed")
     print(f"Binding-{revision} binary, plist, manual gate and {imports} imports verified. No radio access.")

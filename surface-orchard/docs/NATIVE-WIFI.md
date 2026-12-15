@@ -1029,6 +1029,44 @@ This does **not** prove a hardware power cycle, boot-time attachment,
 default-route or DNS behavior, roaming, sleep recovery, or continuous
 throughput. No AWDL interface appeared. Keep the independent adapter.
 
+### Binding-13 power candidate
+
+**2026-12-15: offline only.** An attended Off request on binding-12
+produced link-down before a busy response from the Wi-Fi power control.
+Disassociation completed later. A separate Marvell-bound TLS request
+about 82 minutes after turning On returned HTTP 200. This is a sample,
+not uninterrupted traffic. The log alone doesn't identify the branch.
+The [station fixture](../tests/native_station.cpp) reproduces a specific
+failure with the unmodified binding-12 sources: Leave followed by Off
+returns busy, completes Leave and never submits the radio request.
+
+[Binding-13](../trials/native-toggle.patch) gives this ordering the same
+bounded [Off intent](../radio/personal/StationToggle.inc) as Off followed
+by Leave. A scan keeps its own deadline. Other drains get at most six
+seconds. Another Off cannot extend the original window; On can withdraw
+the intent before SET. A disconnect event is not a release of the command
+buffer. Check the deadline under the firmware lock, submit SET once,
+then require independent matching GET within the same four-second
+transaction. Rejected, reversed, expired and confirmed operations have
+separate aggregate counters, no network identifiers.
+
+```sh
+bash scripts/build_marvell.sh native-toggle
+./orchard verify-station --toggle "$BUILD/build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
+```
+
+Set `BUILD` to the directory printed by the build. Two fresh builds
+matched byte for byte, SHA-256
+`2a712312c9d7836220624977f3fc1d8c6195a26df976ce0bbaee15b7684c5dfe`.
+The 24G720 object passed 930 imports and the ABI checks. Under ASan and
+UBSan the corrected station submitted in 30 of 280 timing permutations,
+exactly the eligible cases. Also tested a synchronous link-down callback,
+lock delays, busy host after link loss, late and canceled joins, reversal
+and shutdown. The firmware path rejected 48 bad GETs and three failed
+SETs. No new driver was loaded, no power cycle was repeated on hardware,
+and neither the USB startup helper nor the internal default accepts this
+candidate.
+
 ### Native startup trial
 
 **2026-12-15: installed for a separate USB entry; first boot pending.**
@@ -1266,7 +1304,7 @@ Marvell port. Driver, port and station registry identities must remain
 stable while building and running the local probe. A recycled en number
 does not count. No SSIDs, addresses or keychain data are needed.
 
-Compare the live `SystemConfiguration type` with `Saved service`. The
+Compare the live `SystemConfiguration type` with **both** saved fields. The
 latter reads only the current set's saved interface records, since
 `SCNetworkServiceGetInterface` can return the live type instead. On
 binding-5 the Marvell port reported IEEE80211 live and Ethernet saved
@@ -1274,6 +1312,20 @@ binding-5 the Marvell port reported IEEE80211 live and Ethernet saved
 loopback had no saved service. This difference is diagnostic only.
 It does not establish why the Wi-Fi daemon failed the earlier version
 query. The probe never edits the service or changes the default route.
+
+On the current binding-12 station, `./orchard wifi --review-service`
+used [SCNetworkServiceCreate](https://developer.apple.com/documentation/systemconfiguration/scnetworkservicecreate(_:_:))
+in a separate empty preferences session. Apple's generated Wi-Fi record
+was `Type=Ethernet, Hardware=AirPort`; the earlier saved service was
+`Type=Ethernet, Hardware=Ethernet`. Ethernet as a schema type is normal,
+not evidence of failed IEEE80211 registration. Apple's
+[interface mapping](https://github.com/apple-oss-distributions/configd/blob/main/SystemConfiguration.fproj/SCNetworkInterface.c#L4296-L4305)
+uses the hardware field when resolving an absent interface. A temporary
+hardware-only projection and reversal preserved all copied interface
+dictionaries and service order, independent USB first. No protocols,
+credentials or names are printed. The check refuses the wired port.
+No preferences are committed or applied. The ordinary boot still needs
+the older driver; changing the field alone would not implement AWDL.
 
 During an attended test, `python3 tools/check_wifi_binding.py --seconds 10`
 counts specific diagnostics in a bounded live airportd stream. The

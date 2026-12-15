@@ -144,9 +144,31 @@ ASSOCIATION_REASONS = ("unclassified", "firmware association error", "unhandled 
                        "firmware authentication error", "association rejected")
 
 
+POWER_LABELS = ("Off requests", "On requests", "scan waits", "disconnect or busy waits",
+                "reversed", "submitted", "confirmed Off", "confirmed On", "refused",
+                "expired", "failed")
+
+
+def power_totals(node, *, revision):
+    """Station queue snapshot. Do not turn a submission into a radio indication."""
+    raw = node.get("OrchardPowerTotals")
+    if revision != "binding-13" or not isinstance(raw, bytes) or len(raw) != 48:
+        return None
+    version, *counts = struct.unpack("<12I", raw)
+    off, on, scans, drains, reversed_, started, down, up, refused, expired, failed = counts
+    requests = on + off
+    queued = scans + drains
+    if (version != 1 or not requests or queued > off or reversed_ + expired > queued or
+            down + reversed_ + expired > off or up + reversed_ > on or
+            down + up > started or started + refused + reversed_ + expired > requests or
+            down + up + refused + reversed_ + expired + failed > requests):
+        return None
+    return tuple(counts)
+
+
 def association_totals(node, *, revision):
     raw = node.get("OrchardAssociationFailures")
-    if revision!="binding-12" or not isinstance(raw,bytes) or len(raw)!=40:
+    if revision not in ("binding-12","binding-13") or not isinstance(raw,bytes) or len(raw)!=40:
         return None
     version,last,*values=struct.unpack("<10I",raw)
     kind,code=divmod(last,65536)
@@ -159,7 +181,7 @@ def association_totals(node, *, revision):
 def session_totals(node, *, revision):
     """A sample taken by the manual status call. Counters can advance independently."""
     raw = node.get("OrchardSessionTotals")
-    if revision not in ("binding-11","binding-12") or not isinstance(raw,bytes) or len(raw)!=64:
+    if revision not in ("binding-11","binding-12","binding-13") or not isinstance(raw,bytes) or len(raw)!=64:
         return None
     version,*values,failure = struct.unpack("<16I",raw)
     if version!=1 or failure>=len(SESSION_FAILURES) or (values[-1] and not failure):
@@ -176,7 +198,8 @@ def join_totals(node, *, revision="binding-8"):
         struct.unpack("<11I", raw))
     steps = {("binding-8",1):JOIN_STEPS, ("binding-9",2):PERSONAL_STEPS,
              ("binding-10",2):PERSONAL_STEPS, ("binding-11",2):PERSONAL_STEPS,
-             ("binding-12",2):PERSONAL_STEPS+("cooldown",)}.get((revision,version))
+             ("binding-12",2):PERSONAL_STEPS+("cooldown",),
+             ("binding-13",2):PERSONAL_STEPS+("cooldown",)}.get((revision,version))
     if (not steps or not 0 < step < len(steps) or faults > 1 or
             not verified+faults <= writes <= addresses or not connected <= submitted <= candidates):
         return None
@@ -318,6 +341,13 @@ def station_status(data, nodes):
         print("Native controller not confirmed. No request made.")
         return False
     node = nodes[0]
+    if "OrchardPowerTotals" in node:
+        power = power_totals(node, revision=data.get("native_revision"))
+        if power is None:
+            print("Unexpected power record. No further checks.")
+            return False
+        print("Power history (not current state):", ", ".join(
+            f"{label}={value}" for label, value in zip(POWER_LABELS, power)))
     if "OrchardSessionTotals" in node:
         sample = session_totals(node,revision=data.get("native_revision"))
         if sample is None:
@@ -336,7 +366,8 @@ def station_status(data, nodes):
             print("Association failure sample:",", ".join(
                 f"{k}={n}" for k,n in zip(ASSOCIATION_REASONS,values) if n))
             print(f"Last failure: {reason}, status {code}. Not a password diagnosis.")
-    if data.get("native_revision") in ("binding-8","binding-9","binding-10","binding-11","binding-12") and "OrchardJoinTotals" in node:
+    if (data.get("native_revision") in ("binding-8","binding-9","binding-10","binding-11","binding-12","binding-13")
+            and "OrchardJoinTotals" in node):
         counts = join_totals(node,revision=data["native_revision"])
         if counts is None:
             print("Unexpected join record. No further checks.")
@@ -370,7 +401,9 @@ def station_status(data, nodes):
     return False
 
 
-def observe(*, station_only=False, expected_link=None):
+def observe(*, station_only=False, expected_link=None, review_service=False):
+    if review_service and (not station_only or expected_link is not None):
+        raise ValueError("Review the service separately from link or sharing checks")
     if expected_link is not None and not station_only:
         raise ValueError("A link check needs the station probe")
     if station_only:
@@ -403,7 +436,7 @@ def observe(*, station_only=False, expected_link=None):
         if identity(current) != original:
             print("Port changed while preparing the check.")
             return 77
-        flag = "--link" if expected_link is not None else "--station-only"
+        flag = "--review-service" if review_service else "--link" if expected_link is not None else "--station-only"
         args = [probe, name] + ([flag] if station_only else [])
         result = subprocess.run(args,timeout=20).returncode
         if result:

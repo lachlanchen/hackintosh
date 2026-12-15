@@ -90,8 +90,12 @@ Leave the existing normal radio in place.
 Apple's menu joined the saved 5 GHz network, rejoined after a deliberate
 disconnect and reconnected automatically after Off/On requests. Six
 Marvell-bound HTTPS samples over two minutes passed on both the first
-and third connections. A further bound request passed about an hour
-after the automatic rejoin. The Off readback still needs investigation.
+and third connections. A further bound request passed about 82 minutes
+after the automatic rejoin. Off dropped the link but still read On.
+The [binding-13 fix](docs/NATIVE-WIFI.md#binding-13-power-candidate)
+passes the disconnect-first replay offline. It is not in a boot profile.
+Use `./orchard wifi --review-service` to compare Apple's generated
+Wi-Fi settings with the saved service without changing either.
 This is a USB trial. Apple's power switch is separate from firmware
 startup. Recheck a fresh join with `./orchard wifi-link --https --sustain`.
 Do not activate the older radio in `station.cfg`.
@@ -245,7 +249,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Area | Verified | Not yet achieved |
 | --- | --- | --- |
 | Intel GPU | 4,096 compute outputs checked; 200-step MPSGraph training converges | General-purpose framework compatibility or large-model performance |
-| Built-in Wi-Fi | Full trial shows nearby names; physical WPA2 association, DHCP and HTTPS on Marvell. Normal Orchard supports saved WPA2, password changes, [opt-in Auto-Join](docs/DAILY-USE.md#auto-join-after-login-or-wake), forget and manual open joins | Nearby names on normal boot, live open-AP transfer, reconnect after wake, native Control Center |
+| Built-in Wi-Fi | Apple menu list, WPA2, DHCP, rejoin and repeated Marvell HTTPS on the lab boot. Normal Orchard supports saved WPA2, password changes, [opt-in Auto-Join](docs/DAILY-USE.md#auto-join-after-login-or-wake), forget and manual open joins | Native startup, Off readback, live open-AP transfer, wake and promotion to normal |
 | Bluetooth | Owner observed automatic AirPods reconnect; macOS reported the Bluetooth audio output selected | Repeated cold-boot and sleep/wake cycles |
 | [Battery](docs/BATTERY.md) | One pack published on macOS; optional read-only historical Windows two-pack comparison | Live base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |

@@ -7,6 +7,7 @@
 #include <netinet/in.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 // The newer standardShareMenuItem displays an interactive picker; this
 // diagnostic only enumerates eligible actions without opening a share UI.
@@ -36,54 +37,141 @@ static BOOL peerLink(void) {
     return found;
 }
 
-// A new Wi-Fi hardware port can inherit a saved Ethernet configuration
-// from the previous driver. Never infer the service type from its name.
-static void describeSavedService(NSString *target) {
+static const char *field(id value) {
+    for (NSString *name in @[@"AirPort", @"Wi-Fi", @"Ethernet", @"IEEE80211"])
+        if ([value isEqual:name]) return name.UTF8String;
+    return value ? "other" : "absent";
+}
+
+static NSDictionary *interfaceRecord(SCPreferencesRef preferences, SCNetworkServiceRef service) {
+    CFStringRef sid = SCNetworkServiceGetServiceID(service);
+    if (!sid) return nil;
+    NSString *path = [NSString stringWithFormat:@"/%@/%@/%@", kSCPrefNetworkServices,
+                      sid, kSCEntNetInterface];
+    id record = (__bridge id)SCPreferencesPathGetValue(preferences, (__bridge CFStringRef)path);
+    return [record isKindOfClass:NSDictionary.class] ? record : nil;
+}
+
+// Saved Type is a configuration schema field, not the live hardware class.
+static NSDictionary *describeSavedService(NSString *target) {
     SCPreferencesRef prefs = SCPreferencesCreate(NULL, CFSTR("Orchard Wi-Fi check"), NULL);
     SCNetworkSetRef current = prefs ? SCNetworkSetCopyCurrent(prefs) : NULL;
     NSArray *services = current ? CFBridgingRelease(SCNetworkSetCopyServices(current)) : nil;
     if (current) CFRelease(current);
     unsigned matches = 0;
     BOOL enabled = NO;
-    const char *kind = "other";
+    NSDictionary *saved = nil;
     for (id item in services) {
         SCNetworkServiceRef service = (__bridge SCNetworkServiceRef)item;
         // SCNetworkServiceGetInterface can substitute the live interface.
-        CFStringRef sid = SCNetworkServiceGetServiceID(service);
-        if (!sid) continue;
-        NSString *path = [NSString stringWithFormat:@"/%@/%@/%@", kSCPrefNetworkServices,
-                          sid, kSCEntNetInterface];
-        NSDictionary *record = (__bridge NSDictionary *)SCPreferencesPathGetValue(
-            prefs, (__bridge CFStringRef)path);
-        if (![record isKindOfClass:NSDictionary.class] ||
-            ![target isEqual:record[(__bridge NSString *)kSCPropNetInterfaceDeviceName]])
+        NSDictionary *record = interfaceRecord(prefs,service);
+        if (![target isEqual:record[(__bridge NSString *)kSCPropNetInterfaceDeviceName]])
             continue;
         matches++;
         enabled = SCNetworkServiceGetEnabled(service);
-        id type = record[(__bridge NSString *)kSCPropNetInterfaceType];
-        if ([type isEqual:(__bridge NSString *)kSCNetworkInterfaceTypeIEEE80211]) kind = "IEEE80211";
-        else if ([type isEqual:(__bridge NSString *)kSCNetworkInterfaceTypeEthernet]) kind = "Ethernet";
+        saved = record;
     }
     if (prefs) CFRelease(prefs);
-    if (matches == 1) printf("Saved service: %s (%s)\n", kind, enabled ? "enabled" : "disabled");
-    else printf("Saved service: %s\n", !services ? "unavailable" : matches ? "ambiguous" : "none");
+    if (matches != 1) {
+        printf("Saved service: %s\n", !services ? "unavailable" : matches ? "ambiguous" : "none");
+        return nil;
+    }
+    printf("Saved service: Type=%s, Hardware=%s (%s)\n", field(saved[@"Type"]),
+           field(saved[@"Hardware"]), enabled ? "enabled" : "disabled");
+    return enabled ? saved : nil;
+}
+
+static BOOL projectService(SCPreferencesRef scratch, NSDictionary *saved, NSDictionary *model,
+                           NSString *target) {
+    if (![target isEqual:model[@"DeviceName"]] || ![model[@"Type"] isEqual:@"Ethernet"] ||
+        ![model[@"Hardware"] isEqual:@"AirPort"] || ![saved[@"Type"] isEqual:model[@"Type"]] ||
+        ![@[@"AirPort",@"Ethernet"] containsObject:saved[@"Hardware"]]) return NO;
+    SCPreferencesRef live = SCPreferencesCreate(NULL, CFSTR("Orchard service order"), NULL);
+    SCNetworkSetRef current = live ? SCNetworkSetCopyCurrent(live) : NULL;
+    if (!current) {
+        if (live) CFRelease(live);
+        return NO;
+    }
+    NSArray *order = [(__bridge NSArray *)SCNetworkSetGetServiceOrder(current) copy];
+    NSArray *services = CFBridgingRelease(SCNetworkSetCopyServices(current));
+    NSMutableDictionary *ports = [NSMutableDictionary dictionary];
+    NSString *sid = nil;
+    unsigned matched = 0;
+    for (id object in services) {
+        SCNetworkServiceRef service = (__bridge SCNetworkServiceRef)object;
+        NSString *key = (__bridge NSString *)SCNetworkServiceGetServiceID(service);
+        NSDictionary *row = interfaceRecord(live, service);
+        if (!key || !row) continue;
+        if ([row[@"DeviceName"] isEqual:target]) {
+            ++matched;
+            if ([row isEqual:saved] && SCNetworkServiceGetEnabled(service)) sid=key;
+        }
+        ports[key] = @{@"Interface":row};
+    }
+    CFRelease(current);
+    CFRelease(live);
+    if (matched!=1 || !sid || order.count<2 || ![order[1] isEqual:sid] ||
+        ![ports[order[0]][@"Interface"][@"DeviceName"] isEqual:@"en1"] ||
+        [NSSet setWithArray:order].count!=order.count) return NO;
+
+    // Copy just interface dictionaries and order. Exercise the actual path
+    // API on scratch only: no secrets, protocol dictionaries or live writes.
+    NSDictionary *baseline = @{@"Ports":[ports copy], @"Order":order};
+    NSString *path = [NSString stringWithFormat:@"/Review/Ports/%@/Interface",sid];
+    NSMutableDictionary *candidate = [saved mutableCopy];
+    candidate[@"Hardware"] = model[@"Hardware"];
+    ports[sid] = @{@"Interface":candidate};
+    NSDictionary *expected = @{@"Ports":ports, @"Order":order};
+    if (!SCPreferencesSetValue(scratch, CFSTR("Review"), (__bridge CFDictionaryRef)baseline) ||
+        !SCPreferencesPathSetValue(scratch, (__bridge CFStringRef)path, (__bridge CFDictionaryRef)candidate) ||
+        ![expected isEqual:(__bridge id)SCPreferencesGetValue(scratch,CFSTR("Review"))] ||
+        !SCPreferencesPathSetValue(scratch, (__bridge CFStringRef)path, (__bridge CFDictionaryRef)saved) ||
+        ![baseline isEqual:(__bridge id)SCPreferencesGetValue(scratch,CFSTR("Review"))]) return NO;
+    puts("Scratch service and rollback matched. Same IDs and order; independent en1 first.");
+    return YES;
+}
+
+static BOOL reviewService(SCNetworkInterfaceRef iface, NSDictionary *saved, NSString *target) {
+    if (!saved || getuid()==0 || geteuid()==0) return NO;
+    // Create an isolated, empty session. No set, persistent write or apply.
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    SCPreferencesRef scratch = SCPreferencesCreate(NULL, CFSTR("Orchard model"), (__bridge CFStringRef)path);
+    if (!scratch) return NO;
+    SCNetworkServiceRef model = SCPreferencesGetValue(scratch,kSCPrefNetworkServices) ? NULL :
+        SCNetworkServiceCreate(scratch,iface);
+    NSDictionary *record = model && SCNetworkServiceEstablishDefaultConfiguration(model) ?
+        interfaceRecord(scratch,model) : nil;
+    BOOL matched = record && projectService(scratch,saved,record,target);
+    if (model) CFRelease(model);
+    CFRelease(scratch);
+    if (![target isEqual:record[@"DeviceName"]] || !record[@"Type"] || !record[@"Hardware"] ||
+        [[NSFileManager defaultManager] fileExistsAtPath:path]) return NO;
+    printf("Generated Wi-Fi service: Type=%s, Hardware=%s\n",
+           field(record[@"Type"]), field(record[@"Hardware"]));
+    printf("Matches saved Type: %s; Hardware: %s. No configuration saved or applied.\n",
+           [saved[@"Type"] isEqual:record[@"Type"]] ? "yes" : "no",
+           [saved[@"Hardware"] isEqual:record[@"Hardware"]] ? "yes" : "no");
+    return matched;
 }
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
         BOOL link = argc == 3 && !strcmp(argv[2], "--link");
-        BOOL stationOnly = link || (argc == 3 && !strcmp(argv[2], "--station-only"));
+        BOOL review = argc == 3 && !strcmp(argv[2], "--review-service");
+        BOOL stationOnly = link || review || (argc == 3 && !strcmp(argv[2], "--station-only"));
         if (!stationOnly && argc != 2) return 2;
         unsigned index = if_nametoindex(argv[1]);
         if (!index) return 2;
         NSString *target = [NSString stringWithUTF8String:argv[1]];
         NSArray *all = CFBridgingRelease(SCNetworkInterfaceCopyAll());
         NSString *type = nil;
+        id selected = nil;
         unsigned matches = 0;
         for (id object in all) {
             SCNetworkInterfaceRef iface = (__bridge SCNetworkInterfaceRef)object;
             if ([target isEqualToString:(__bridge NSString *)SCNetworkInterfaceGetBSDName(iface)]) {
                 ++matches;
+                selected = object;
                 type = (__bridge NSString *)SCNetworkInterfaceGetInterfaceType(iface);
             }
         }
@@ -97,7 +185,11 @@ int main(int argc, const char **argv) {
         BOOL active = registered && [station serviceActive];
         printf("SystemConfiguration type: %s\n", matches > 1 ? "ambiguous" :
                type ? type.UTF8String : "not published");
-        describeSavedService(target);
+        NSDictionary *saved = describeSavedService(target);
+        if (review && (!wifi || !powered || !active || ![names isEqual:@[target]] ||
+                       !reviewService((__bridge SCNetworkInterfaceRef)selected,saved,target) ||
+                       if_nametoindex(argv[1]) != index))
+            return 77;
         printf("Marvell BSD interface in CoreWLAN: %s\n",
                !names ? "interface list unavailable" : registered ? "yes" : "no");
         if (registered)

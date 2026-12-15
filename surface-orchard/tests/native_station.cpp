@@ -27,7 +27,13 @@ static uint64_t afterMS(unsigned ms) { return nowMS+ms; }
 static uint64_t mach_absolute_time() { return nowMS; }
 static uint64_t continuousMS() { return nowMS; }
 #define OSDynamicCast(t,p) static_cast<t *>(p)
-static void IOLockLock(bool *v) { assert(!*v); *v=true; }
+static unsigned nextLockDelay;
+static void IOLockLock(bool *v) {
+    assert(!*v);
+    nowMS+=nextLockDelay;
+    nextLockDelay=0;
+    *v=true;
+}
 static void IOLockUnlock(bool *v) { assert(*v); *v=false; }
 
 struct Radio {
@@ -35,7 +41,7 @@ struct Radio {
     uint64_t scan[4]{},join[4]{};
     unsigned count=1,starts=0,leaves=0,visible=0,signal=0,cancels=0;
     int rssi=0,reply=-1,power=-1;
-    unsigned powerPolls=0, powerDelay=0;
+    unsigned powerPolls=0, powerDelay=0, powerSets=0;
     bool unavailable=false, leaveBusy=false;
     bool valid=true,preserved=false;
 #ifdef ORCHARD_JOIN
@@ -86,6 +92,7 @@ unsigned disconnect(Radio *r) { assert(r->join[3]); ++r->leaves; return r->leave
 unsigned requestPower(Radio *r,bool on) {
     assert(!r->join[3]);
     if (r->unavailable) return 1;
+    ++r->powerSets;
     r->power=on;
     return 0;
 }
@@ -109,7 +116,17 @@ struct MarvellW8897Controller {
     bool isCommandProhibited(int) const { return false; }
     void setProperty(const char *,int) { failed=true; }
     uint32_t counts[9]{};
+#ifdef ORCHARD_TOGGLE
+    uint32_t powers[12]{};
+#endif
     void setProperty(const char *key,const void *p,size_t bytes) {
+#ifdef ORCHARD_TOGGLE
+        if (!strcmp(key,"OrchardPowerTotals")) {
+            assert(!locked && bytes==sizeof(powers) && p);
+            memcpy(powers,p,bytes);
+            return;
+        }
+#endif
 #ifdef ORCHARD_JOIN
         if (!strcmp(key,"OrchardJoinTotals")) { assert(!locked && bytes==44 && p); return; }
 #endif
@@ -156,6 +173,9 @@ struct OrchardInfra : OSObject {
     void IOSleep(unsigned ms) { assert(!card->locked && ms==1); nowMS+=ms; }
 #endif
     std::vector<unsigned> events;
+#ifdef ORCHARD_TOGGLE
+    bool offOnLinkDown=false;
+#endif
     unsigned rejected=0;
     int finalScan=-1,finalJoin=-1;
     void step(unsigned ms=50) { nowMS+=ms; tick(this,timer); }
@@ -163,6 +183,16 @@ struct OrchardInfra : OSObject {
 bool OrchardInfra::notify(unsigned code,void *p,unsigned n) {
     assert(card && !card->locked && !stopped);
     events.push_back(code);
+#ifdef ORCHARD_TOGGLE
+    if (offOnLinkDown && code==AirportWCL::LinkStatus && !up) {
+        announcing=true;
+        bool off=false;
+        assert(!handle(Request::power,&off) && offAfterLeave && !card->radio.powerSets);
+        assert(handle(Request::scan,nullptr)==kIOReturnBusy);
+        announcing=false;
+        offOnLinkDown=false;
+    }
+#endif
     if (rejected && rejected==code) noticeFailed=true;
     if (code==AirportWCL::ScanDone) {
         assert(n==sizeof(int));
@@ -491,11 +521,171 @@ static void recovery() {
     assert(!s.handle(Cmd::leave,nullptr) && !s.retries.waiting(f.join+0x21c,nowMS));
     puts("Recovery: repeated failures back off per AP; scan abort, power-off and reversal tested.");
 }
+
+static void disconnectThenOff() {
+    Fixture f;
+    auto &s=f.sta;
+    f.associate();
+    f.radio.rssi=-72;
+    s.step();
+    bool off=false;
+    assert(s.up && !s.handle(Cmd::leave,nullptr));
+    const auto result=s.handle(Cmd::power,&off);
+#ifdef ORCHARD_TOGGLE
+    assert(!result && s.offAfterLeave && f.radio.leaves==1 && !f.radio.powerSets);
+    const auto limit=s.deadline;
+    s.step(50);
+    assert(!s.handle(Cmd::power,&off) && s.deadline==limit);
+    f.radio.join[3]=0;
+    f.radio.unavailable=true;
+    s.step();
+    assert(!s.up && s.offAfterLeave && f.timer.wait==50 && !f.radio.powerSets);
+    f.radio.unavailable=false;
+    s.step();
+    assert(!s.offAfterLeave && f.radio.powerSets==1 && f.radio.power==0);
+    assert(f.controller.radioState==-1 && s.phase==Phase::power);
+    f.radio.reply=0;
+    s.step();
+    assert(!f.controller.radioState && f.radio.powerPolls==1 && s.phase==Phase::idle);
+    const uint32_t expected[]={1,2,0,0,1,0,1,1,0,0,0,0};
+    assert(!memcmp(f.controller.powers,expected,sizeof(expected)));
+    puts("Disconnect before Off: one leave, one radio SET and confirmed GET.");
+#else
+    assert(result==kIOReturnBusy && !s.offAfterLeave);
+    f.radio.join[3]=0;
+    s.step();
+    assert(!s.up && !f.radio.powerSets && f.controller.radioState==1);
+    puts("Reproduced binding-12: Off during disconnect returns busy and leaves the radio on.");
+#endif
+}
+#endif
+
+#ifdef ORCHARD_TOGGLE
+static void powerDrains() {
+    bool off=false,on=true;
+    unsigned cases=0,completed=0;
+    {
+        Fixture f;
+        nextLockDelay=4000;
+        assert(f.sta.handle(Cmd::power,&off)==kIOReturnTimeout);
+        assert(!f.radio.powerSets && f.sta.phase==Phase::idle && f.controller.radioState==1);
+    }
+    {
+        Fixture f;
+        auto &s=f.sta;
+        f.associate();
+        f.radio.rssi=-72;
+        s.step();
+        assert(!s.handle(Cmd::leave,nullptr));
+        s.offOnLinkDown=true;
+        f.radio.join[3]=0;
+        nextLockDelay=4000;
+        // SET itself expired even though the original drain still had time.
+        s.step(50);
+        assert(!s.offOnLinkDown && !f.radio.powerSets && s.toggles.failed==1);
+        assert(!s.toggles.expired && !s.offAfterLeave && f.controller.radioState==1);
+    }
+    for (bool late:{false,true}) {
+        Fixture f;
+        auto &s=f.sta;
+        f.associate();
+        f.radio.rssi=-72;
+        s.step();
+        assert(!s.handle(Cmd::leave,nullptr));
+        s.offOnLinkDown=true;
+        f.radio.join[3]=0;
+        nextLockDelay=late ? 10 : 9;
+        s.step(5990);
+        assert(!s.offOnLinkDown && f.radio.powerSets==unsigned(!late));
+        assert(s.toggles.expired==unsigned(late) && !s.offAfterLeave);
+    }
+    for (bool leaveFirst:{false,true}) {
+        for (unsigned down:{0,1,50,5800,5999,6000,6001}) {
+            for (unsigned release:{0,50,5999,6000,6001}) {
+                for (unsigned action=0;action<4;++action) {
+                    Fixture f;
+                    auto &s=f.sta;
+                    f.associate();
+                    f.radio.rssi=-72;
+                    s.step();
+                    if (leaveFirst) assert(!s.handle(Cmd::leave,nullptr));
+                    assert(!s.handle(Cmd::power,&off));
+                    const auto bound=s.offDeadline;
+                    assert(bound==nowMS+6000 && s.phase==Phase::leaving);
+                    assert(!s.handle(Cmd::power,&off) && s.offDeadline==bound);
+                    if (action==1) assert(!s.handle(Cmd::power,&on));
+                    if (action==2) assert(!s.handle(Cmd::shutdown,nullptr));
+                    if (action==3) f.timer.fail=true;
+                    f.radio.unavailable=release>down;
+                    f.radio.join[3]=0;
+                    s.step(down);
+                    if (f.radio.unavailable) {
+                        f.radio.unavailable=false;
+                        s.step(release-down);
+                    }
+                    const bool valid=!action && down<6000 && release<6000;
+                    assert(f.radio.leaves==1 && f.radio.powerSets==unsigned(valid));
+                    assert(!s.offAfterLeave && !s.offAfterScan);
+                    if (valid) {
+                        assert(f.controller.radioState==-1 && s.phase==Phase::power);
+                        f.radio.reply=0;
+                        s.step();
+                        assert(f.controller.radioState==0 && s.toggles.confirmedOff==1);
+                        ++completed;
+                    } else {
+                        assert(f.controller.radioState==1 && !s.toggles.confirmedOff);
+                        if (!action) assert(s.toggles.expired==1);
+                        if (action==1) assert(s.toggles.reversed==1);
+                        if (action==2) assert(s.stopped && !f.timer.wait);
+                    }
+                    ++cases;
+                }
+            }
+        }
+    }
+    for (unsigned action=0;action<4;++action) {
+        Fixture f;
+        auto &s=f.sta;
+        // The original leave has already posted link-down; MLAN still owns
+        // storage. The phase alone can no longer tell us this is a drain.
+        f.radio.unavailable=true;
+        assert(!s.handle(Cmd::power,&off) && s.phase==Phase::idle && f.timer.wait==50);
+        assert(s.handle(Cmd::join,f.join)==kIOReturnBusy && !f.radio.starts);
+        assert(s.handle(Cmd::scan,f.request)==kIOReturnBusy);
+        if (action==1) assert(!s.handle(Cmd::power,&on));
+        if (action==2) assert(!s.handle(Cmd::shutdown,nullptr));
+        f.radio.unavailable=false;
+        s.step(action==3 ? 6000 : 50);
+        assert(!s.offAfterLeave && f.radio.powerSets==unsigned(!action));
+    }
+    for (bool late:{false,true}) {
+        Fixture f;
+        auto &s=f.sta;
+        assert(!s.handle(Cmd::join,f.join));
+        assert(!s.handle(Cmd::power,&off));
+        assert(s.phase==Phase::canceling && s.offAfterLeave && f.radio.cancels==1);
+        f.radio.join[0]=late ? 11 : 12;
+        f.radio.join[3]=late;
+        s.step();
+        if (late) {
+            assert(s.phase==Phase::leaving && f.radio.leaves==1 && !f.radio.powerSets);
+            f.radio.join[3]=0;
+            s.step();
+        }
+        assert(!f.radio.visible && f.radio.powerSets==1 && f.radio.power==0);
+    }
+    printf("Power drains: %u orderings, %u submissions, 4 busy-host and 2 canceled joins.\n",
+           cases,completed);
+}
 #endif
 
 int main() {
+#ifdef ORCHARD_TOGGLE
+    powerDrains();
+#endif
 #ifdef ORCHARD_RECOVERY
     recovery();
+    disconnectThenOff();
 #endif
 #ifdef ORCHARD_SESSION
     partialScans();
@@ -687,7 +877,12 @@ int main() {
         f.sta.step();
         bool on=true,off=false;
         assert(!f.sta.handle(Cmd::power,&off) && f.radio.leaves==1 && f.radio.power<0);
+#ifdef ORCHARD_TOGGLE
+        assert(!f.sta.handle(Cmd::power,&on) && !f.sta.offAfterLeave);
+        assert(!f.sta.handle(Cmd::power,&off) && f.radio.leaves==1 && f.sta.offAfterLeave);
+#else
         assert(f.sta.handle(Cmd::power,&on)==kIOReturnBusy);
+#endif
         f.radio.join[3]=0;
         f.radio.unavailable=true;
         f.sta.step();

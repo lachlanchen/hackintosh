@@ -29,13 +29,14 @@ class AirDropTests(unittest.TestCase):
     def test_personal_steps_do_not_reinterpret_earlier_versions(self):
         for revision,version in (("binding-7",2),("binding-8",2),("binding-9",1),("binding-9",2),
                                  ("binding-10",1),("binding-10",2),("binding-11",1),("binding-11",2),
-                                 ("binding-12",1),("binding-12",2),("binding-13",2)):
+                                 ("binding-12",1),("binding-12",2),("binding-13",1),("binding-13",2),
+                                 ("binding-14",2)):
             for step in range(20,28):
                 raw=struct.pack("<11I",version,2,1,1,1,0,1,0,0,step,0xe00002c7)
                 detail=check.join_totals({"OrchardJoinTotals":raw},revision=revision)
-                if revision=="binding-12" and version==2 and step==26:
+                if revision in ("binding-12","binding-13") and version==2 and step==26:
                     self.assertEqual(detail[8],"cooldown")
-                elif revision in ("binding-9","binding-10","binding-11","binding-12") and version==2 and step<26:
+                elif revision in ("binding-9","binding-10","binding-11","binding-12","binding-13") and version==2 and step<26:
                     self.assertEqual(detail[8],("candidate","specification","advertisement","authentication",
                                                 "material","overrideIE")[step-20])
                 else:
@@ -197,6 +198,25 @@ class StationCheck(unittest.TestCase):
             with patch("sys.stdout",new=io.StringIO()):
                 self.assertFalse(check.station_status(data,[ctrl]))
 
+    def test_power_snapshot_requires_revision_and_consistent_outcomes(self):
+        sample = (1, 4, 2, 1, 2, 1, 2, 1, 1, 1, 1, 0)
+        encode = lambda values: struct.pack("<12I", *values)
+        parse = lambda raw: check.power_totals({"OrchardPowerTotals":raw}, revision="binding-13")
+        raw = encode(sample)
+        self.assertEqual(parse(raw), sample[1:])
+        ctrl = self.ctrl | dict(OrchardPowerTotals=raw)
+        with patch("sys.stdout", new=io.StringIO()) as out:
+            self.assertTrue(check.station_status(self.data | dict(native_revision="binding-13"), [ctrl]))
+            self.assertIn("confirmed Off=1", out.getvalue())
+            self.assertIn("not current state", out.getvalue())
+            self.assertFalse(check.station_status(self.data | dict(native_revision="binding-12"), [ctrl]))
+        for bad in (None, bytes(48), raw[:-1], raw+b"x", raw.hex(), bytearray(raw)):
+            self.assertIsNone(parse(bad))
+        for index,value in ((0,2),(1,1),(2,0),(3,3),(4,0),(5,3),(6,1),(7,2),(8,2),(9,3),(10,3),(11,2)):
+            changed = list(sample)
+            changed[index] = value
+            self.assertIsNone(parse(encode(changed)),index)
+
     def test_association_failures_bound_to_recovery_build(self):
         def parse(raw, revision="binding-12"):
             return check.association_totals({"OrchardAssociationFailures":raw},revision=revision)
@@ -331,6 +351,13 @@ class StationCheck(unittest.TestCase):
             registry.side_effect = [[self.ctrl]]*3
             self.assertEqual(orchard_setup.main(["wifi"]),0)
             self.assertEqual(run.call_args.args[0][1:],["en6","--station-only"])
+            registry.side_effect = [[self.ctrl]]*3
+            self.assertEqual(orchard_setup.main(["wifi","--review-service"]),0)
+            self.assertEqual(run.call_args.args[0][1:],["en6","--review-service"])
+            with self.assertRaises(ValueError):
+                check.observe(review_service=True)
+            with self.assertRaises(ValueError):
+                check.observe(station_only=True, expected_link=("en6",), review_service=True)
             for new in (self.ctrl|dict(IORegistryEntryID=11),
                         self.ctrl|dict(IORegistryEntryChildren=[self.en|dict(IORegistryEntryID=21),self.infra]),
                         self.ctrl|dict(IORegistryEntryChildren=[self.en,self.infra|dict(IORegistryEntryID=31)]),

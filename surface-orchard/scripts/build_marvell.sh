@@ -9,7 +9,7 @@ results="$root/results"
 case "${1:-baseline}" in
   baseline) ;;
   scan-list) results="$results/scan-list" ;;
-  native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery)
+  native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle)
     results="$results/$1"
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
@@ -19,7 +19,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -61,7 +61,7 @@ if [[ ${1:-baseline} == native* ]]; then
   channel=false
   personal=false
   join=false
-  if [[ $1 == native-session || $1 == native-recovery ]]; then session=true; fi
+  if [[ $1 == native-session || $1 == native-recovery || $1 == native-toggle ]]; then session=true; fi
   if [[ $1 == native-channel || $session == true ]]; then channel=true; fi
   if [[ $1 == native-personal || $channel == true ]]; then personal=true; fi
   if [[ $1 == native-join || $personal == true ]]; then
@@ -106,10 +106,15 @@ if [[ ${1:-baseline} == native* ]]; then
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-metrics.patch"
       join_flags+=(-DORCHARD_SESSION)
     fi
-    if [[ $1 == native-recovery ]]; then
+    if [[ $1 == native-recovery || $1 == native-toggle ]]; then
       cp "$root"/radio/personal/Station{Retry.hpp,Association.inc} orchard/
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-recovery.patch"
       join_flags+=(-DORCHARD_RECOVERY)
+    fi
+    if [[ $1 == native-toggle ]]; then
+      cp "$root/radio/personal/StationToggle.inc" orchard/
+      /usr/bin/patch -F 0 -p1 < "$root/trials/native-toggle.patch"
+      join_flags+=(-DORCHARD_TOGGLE)
     fi
   fi
   for test in native_wifi native_station native_workers native_binding; do

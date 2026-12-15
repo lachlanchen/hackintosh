@@ -7,7 +7,10 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
-#if defined(ORCHARD_RECOVERY)
+#if defined(ORCHARD_TOGGLE)
+#define STATION_REVISION "binding-13"
+#define STATION_ATTACH "AttachStationV13"
+#elif defined(ORCHARD_RECOVERY)
 #define STATION_REVISION "binding-12"
 #define STATION_ATTACH "AttachStationV12"
 #elif defined(ORCHARD_SESSION)

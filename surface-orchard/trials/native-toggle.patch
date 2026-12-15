@@ -1,0 +1,173 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -68,5 +68,5 @@
+         if (!setProperty("OrchardNativeRevision","drain-offline")) return false;
+ #else
+-        if (!setProperty("OrchardNativeRevision","binding-12")) return false;
++        if (!setProperty("OrchardNativeRevision","binding-13")) return false;
+ #endif
+         setProperty("OrchardNativeState",mismatch ? "incompatible" : "waiting");
+@@ -84,5 +84,5 @@
+             return kIOReturnNotPrivileged;
+         auto d=OSDynamicCast(OSDictionary,value);
+-        if (!d || d->getCount()!=1 || d->getObject("AttachStationV12")!=kOSBooleanTrue)
++        if (!d || d->getCount()!=1 || d->getObject("AttachStationV13")!=kOSBooleanTrue)
+             return kIOReturnBadArgument;
+         auto device=OSDynamicCast(IOPCIDevice,getProvider());
+--- a/orchard/NativeState.inc
++++ b/orchard/NativeState.inc
+@@ -25,4 +25,12 @@
+     bool offAfterScan=false;
+     uint64_t offDeadline=0;
++    struct PowerTotals {
++        uint32_t version=1, off=0, on=0, scans=0, drains=0, reversed=0;
++        uint32_t started=0, confirmedOff=0, confirmedOn=0, refused=0, expired=0, failed=0;
++    } toggles{};
++    void reportPower();
++    IOReturn toggle(bool);
++    IOReturn submitPower(bool);
++    void drainOff();
+     bool fromHistory=false;
+     bool refresh();
+--- a/orchard/NativeFlow.inc
++++ b/orchard/NativeFlow.inc
+@@ -5,5 +5,5 @@
+     if (cmd==Request::shutdown) {
+         stopped=true;
+-        offAfterScan=false;
++        offAfterScan=offAfterLeave=false;
+         retries={};
+         history.clear();
+@@ -21,3 +21,3 @@
+     case Request::address:
+-        if (offAfterScan) return kIOReturnBusy;
++        if (offAfterScan || offAfterLeave) return kIOReturnBusy;
+         return changeAddress(static_cast<const uint8_t *>(p));
+@@ -76,5 +76,8 @@
+     if (!published || phase==Phase::failed) return kIOReturnNotReady;
+-    if (announcing) return kIOReturnBusy;
++    // A synchronous link-down callback may queue intent, never a firmware operation.
++    if (announcing && !(cmd==Request::power && phase==Phase::leaving && !up))
++        return kIOReturnBusy;
+     if (cmd==Request::power) return p ? power(*static_cast<bool *>(p)) : kIOReturnBadArgument;
+-    if (offAfterScan && cmd!=Request::abort) return kIOReturnBusy;
++    if ((offAfterScan || offAfterLeave) && cmd!=Request::abort && cmd!=Request::cancel)
++        return kIOReturnBusy;
+     if (__atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)!=1) return kIOReturnOffline;
+@@ -121,25 +124,6 @@
+-IOReturn OrchardInfra::power(bool on) {
+-    if (offAfterScan) {
+-        if (on) offAfterScan=false;
+-        return kIOReturnSuccess;
+-    }
+-    if (!on && phase==Phase::scanning) {
+-        // An Apple scan abort does not return the MLAN buffer. Keep the
+-        // existing timer and wait for the actual completion or deadline.
+-        offAfterScan=true;
+-        offDeadline=deadline;
+-        return kIOReturnSuccess;
+-    }
+-    if (phase==Phase::power) return on==powerTarget ? kIOReturnSuccess : kIOReturnBusy;
+-    if (offAfterLeave) return on ? kIOReturnBusy : kIOReturnSuccess;
+-    if (__atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)==int(on)) return kIOReturnSuccess;
+-    if (phase!=Phase::idle) return kIOReturnBusy;
+-    if (up) {
+-        if (on) return kIOReturnBusy;
+-        const auto rc=leave();
+-        offAfterLeave=!rc;
+-        return rc;
+-    }
++#include "StationToggle.inc"
++
++IOReturn OrchardInfra::submitPower(bool on) {
+     phase=Phase::power;
+     powerTarget=on;
+     if (!schedule()) { phase=Phase::idle; return kIOReturnNoResources; }
+@@ -146,4 +130,7 @@
+     const auto limit=afterMS(4000);
+     IOLockLock(card->fFirmwareLock);
+-    auto rc=mlanResult(MarvellW8897MlanHost::requestPower(card->fMlanContext,on));
++    const auto now=mach_absolute_time();
++    const bool expired=now>=limit || ((offAfterScan || offAfterLeave) && now>=offDeadline);
++    const auto rc=expired ? kIOReturnTimeout :
++        mlanResult(MarvellW8897MlanHost::requestPower(card->fMlanContext,on));
+     IOLockUnlock(card->fFirmwareLock);
+@@ -150,4 +137,5 @@
+     if (rc) phase=Phase::idle;
+     else {
++        ++toggles.started;
+         window={};
+         history.clear();
+@@ -341,3 +329,5 @@
+     IOLockLock(card->fFirmwareLock);
+-    auto rc=mlanResult(MarvellW8897MlanHost::disconnect(card->fMlanContext));
++    const bool expired=!lateAssociation && (offAfterScan || offAfterLeave) &&
++        mach_absolute_time()>=offDeadline;
++    const auto rc=expired ? kIOReturnTimeout : mlanResult(MarvellW8897MlanHost::disconnect(card->fMlanContext));
+     IOLockUnlock(card->fFirmwareLock);
+@@ -350,4 +340,5 @@
+     if (stopped || !timer || phase==Phase::failed) return false;
+-    if (phase==Phase::idle && !up && !offAfterScan) return true;
+-    return timer->setTimeoutMS(phase==Phase::idle && !offAfterScan ? 1000 : 50)==kIOReturnSuccess;
++    const bool idle=phase==Phase::idle && !offAfterScan && !offAfterLeave;
++    if (idle && !up) return true;
++    return timer->setTimeoutMS(idle ? 1000 : 50)==kIOReturnSuccess;
+ }
+@@ -370,18 +361,4 @@
+     }
+     if (stopped) return;
+-    if (offAfterScan && phase==Phase::idle) {
+-        const bool finished=card->getMlanScanStatus(state) && state[0]==2 &&
+-                            (state[1]!=0 || state[2]==2);
+-        if (now>=offDeadline) {
+-            offAfterScan=false;
+-            availability(true);
+-        } else if (finished) {
+-            offAfterScan=false;
+-            const auto rc=power(false);
+-            if (rc==kIOReturnBusy) offAfterScan=true;
+-            else if (rc) availability(true);
+-        }
+-        if (stopped) return;
+-    }
+     if (phase==Phase::power) {
+         IOLockLock(card->fFirmwareLock);
+@@ -396,2 +373,5 @@
+             phase=Phase::idle;
++            if (value) ++toggles.confirmedOn;
++            else ++toggles.confirmedOff;
++            reportPower();
+             availability(value==1);
+@@ -400,2 +380,4 @@
+             phase=Phase::failed;
++            ++toggles.failed;
++            reportPower();
+             availability(false);
+@@ -417,11 +399,2 @@
+                 phase=Phase::idle;
+-                if (offAfterLeave && !stopped) {
+-                    offAfterLeave=false;
+-                    const auto rc=power(false);
+-                    // The disconnect event can precede its ioctl completion.
+-                    if (rc==kIOReturnBusy && now<deadline) {
+-                        phase=Phase::leaving;
+-                        offAfterLeave=true;
+-                    } else if (rc) availability(true);
+-                }
+             } else if (now>=deadline) {
+@@ -428,3 +401,2 @@
+                 phase=up ? Phase::idle : Phase::failed;
+-                if (offAfterLeave) { offAfterLeave=false; availability(true); }
+             }
+@@ -452,2 +424,3 @@
+     }
++    if (!stopped) drainOff();
+     if (!stopped && !schedule()) {
+@@ -455,2 +428,7 @@
+         phase=Phase::failed;
++        if (lostPower || offAfterScan || offAfterLeave) {
++            offAfterScan=offAfterLeave=false;
++            ++toggles.failed;
++            reportPower();
++        }
+         card->setProperty("OrchardStationStopped",kOSBooleanTrue);

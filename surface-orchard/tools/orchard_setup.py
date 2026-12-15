@@ -49,7 +49,9 @@ def main(argv=None):
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
     display = commands.add_parser("panel", allow_abbrev=False, help="check internal panel recovery modes")
     display.add_argument("--restore", action="store_true", help="briefly refresh a black panel once after wake")
-    commands.add_parser("wifi", help="check native Marvell registration and Apple Wi-Fi without scanning or joining")
+    wifi = commands.add_parser("wifi", help="check native Marvell registration and Apple Wi-Fi without scanning or joining")
+    wifi.add_argument("--review-service", action="store_true",
+                      help="compare saved fields with Apple's unsaved Wi-Fi service defaults")
     link = commands.add_parser("wifi-link", help="check an existing native Wi-Fi connection without joining")
     link.add_argument("--https", action="store_true", help="also test Apple HTTPS through the connected Marvell port")
     link.add_argument("--sustain", action="store_true",
@@ -77,6 +79,7 @@ def main(argv=None):
     build.add_argument("--channel", action="store_true", help="verify the exact binding-10 trial")
     build.add_argument("--session", action="store_true", help="verify the exact binding-11 trial")
     build.add_argument("--recovery", action="store_true", help="verify the exact binding-12 Wi-Fi trial")
+    build.add_argument("--toggle", action="store_true", help="verify the offline binding-13 power candidate")
     commands.add_parser("check-station-boot", help="verify the mounted Kingston station trial without starting it")
     commands.add_parser("check-native-boot", help="inspect native.cfg startup, radio, Bluetooth and IPv4 without joining")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
@@ -123,7 +126,8 @@ def main(argv=None):
         return 0
     if args.action == "verify-station":
         from stage_station import verify_build
-        rev = 12 if args.recovery else 11 if args.session else 10 if args.channel else 9 if args.personal else 8 if args.join else 7
+        rev = next((n for n, selected in ((13,args.toggle), (12,args.recovery), (11,args.session),
+                                          (10,args.channel), (9,args.personal), (8,args.join)) if selected), 7)
         verify_build(args.bundle.absolute(), revision=rev)
         return 0
     if args.action == "verify-gpu":
@@ -146,7 +150,7 @@ def main(argv=None):
                           require_session=args.require_session, require_recovery=args.require_recovery)
     if args.action == "wifi":
         from check_airdrop import observe
-        return observe(station_only=True)
+        return observe(station_only=True, review_service=args.review_service)
     if args.action == "wifi-link":
         from check_station import connection
         return connection(https=args.https, sustain=args.sustain)
