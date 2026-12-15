@@ -1,0 +1,67 @@
+"""Host-only checks against the actual staged 8897 DMA callbacks."""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+
+from native_layout import require
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTENTS = Path("Contents/MacOS")
+
+
+def station_callbacks(work, output):
+    """Exercise the patched methods themselves, substituting only host I/O."""
+    host = (work/CONTENTS/"MarvellW8897MlanHost.cpp").read_text()
+    controller = (work/CONTENTS/"MarvellW8897Controller.cpp").read_text()
+    begin = host.index("struct DmaMapping {")
+    firmware = controller.index("class PcieFirmwareDevice final")
+    source = (host[begin:host.index("\n};", begin)+3] + "\n" +
+              host[host.index("void releaseMapping("):host.index("mlan_status completionHw(")] +
+              controller[firmware:controller.index("\n};", firmware)+3])
+    require(source.count("stationSpan(") == 9, "Unexpected mapping callbacks")
+    require(host.count("c.orchard_receive = receiveCallback;") == 1, "Missing receive handoff")
+    with (output/"station-span.inc").open("x") as out:
+        out.write(source+"\n")
+
+
+def check(source):
+    # Do not put test includes or stand-in objects in the driver's source
+    # tree. A native station must never contain the separate peer build.
+    mlan = source/"nxp-mwifiex/mlan"
+    gate = (source/"orchard/NativeGate.inc").read_text()
+    require('"binding-15"' in gate and '"AttachStationV15"' in gate, "Missing manual gate")
+    require((mlan/"mlan_decl.h").read_text().count("(*orchard_receive)") == 1,
+            "Expected one MLAN receipt callback")
+    pci = (mlan/"mlan_pcie.c").read_text()
+    require(pci.count("pcb->orchard_receive(") == 2 and
+            "orchard_predict_" not in (mlan/"mlan_shim.c").read_text(),
+            "Unexpected station callback profile")
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        test = tmp/"station-span"
+        station_callbacks(source, tmp)
+        flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
+                 "-fno-omit-frame-pointer", "-fno-sanitize-recover=all"]
+        subprocess.run(["xcrun", "clang++", "-std=c++17", *flags, "-I", tmp, "-I", source/CONTENTS,
+                        ROOT/"tests/station_span.cpp", "-o", test], check=True, timeout=300)
+        subprocess.run([test], check=True, timeout=120)
+        obj = tmp/"span.o"
+        ring = tmp/"pcie"
+        subprocess.run(["xcrun", "clang++", "-std=c++17", *flags, "-I", tmp, "-I", source/CONTENTS,
+                        "-DORCHARD_STATION_RING", "-c", ROOT/"tests/station_span.cpp", "-o", obj],
+                       check=True, timeout=300)
+        subprocess.run(["xcrun", "clang", "-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign",
+                        "-Wno-address-of-packed-member", "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
+                        "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-Dfallthrough=__attribute__((fallthrough))",
+                        "-isystem", mlan, *flags[3:], "-flto", "-Wl,-dead_strip",
+                        ROOT/"tests/station_pcie.c", mlan/"mlan_misc.c", obj, "-lc++", "-o", ring],
+                       check=True, timeout=300)
+        result = subprocess.run([ring], text=True, stdout=subprocess.PIPE, check=True, timeout=120)
+        print(result.stdout.splitlines()[-1])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    check(parser.parse_args().source.resolve(strict=True))

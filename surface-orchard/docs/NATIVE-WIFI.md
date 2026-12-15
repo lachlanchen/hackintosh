@@ -1106,6 +1106,34 @@ frames peaked at 1,800 bytes and 859 MLAN C frames at 904 bytes. This
 does not bound a nested call chain or demonstrate a fix for stalls.
 Association and power transitions still need an attended trial.
 
+### Packet memory candidate
+
+**Binding 15, offline only.** Build with `bash scripts/build_marvell.sh native-buffer`.
+This extends binding 14 with checked firmware and packet memory spans.
+It does not replace binding 12, register a peer interface or enable AirDrop.
+The new manual selector is `AttachStationV15`; no startup task invokes it.
+Verify the printed build directory without loading the driver:
+
+```sh
+./orchard verify-station --buffer "$BUILD/build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
+```
+
+The [lifetime patch](../trials/station-lifetime.patch) keeps unprepared
+receive and event buffers off the ring, releases pending sends at their
+mapped lengths, and leaves a failed refill empty. A refused TX register
+write rolls back the combined pointer and descriptor under the PCI lock.
+This relies on the Orchard transport returning false only **before**
+MMIO. Do not apply this rollback to an uncertain or timed-out device
+write. The receive path discards lengths no larger than the PCI header.
+
+The [host test](../tests/station_pcie.c) runs NXP ring allocation, send,
+refill and teardown against the staged station callbacks with simulated
+addresses. It checks 44 simultaneous mappings before TX, all 85 startup
+failure points, both refill failures per slot, notification refusal at
+32 queue depths, and repeated teardown. Pre-fix runs failed on an unowned
+release, mismatched send length and a stuck producer. This verifies
+software ownership, not device quiescence or physical radio behavior.
+
 ### Native startup trial
 
 **2026-12-15: automatic power and first join confirmed on native.cfg.**

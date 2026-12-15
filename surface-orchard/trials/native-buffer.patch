@@ -1,0 +1,12 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -69,3 +69,3 @@
+ #else
+-        if (!setProperty("OrchardNativeRevision","binding-14")) return false;
++        if (!setProperty("OrchardNativeRevision","binding-15")) return false;
+ #endif
+@@ -85,3 +85,3 @@
+         auto d=OSDynamicCast(OSDictionary,value);
+-        if (!d || d->getCount()!=1 || d->getObject("AttachStationV14")!=kOSBooleanTrue)
++        if (!d || d->getCount()!=1 || d->getObject("AttachStationV15")!=kOSBooleanTrue)
+             return kIOReturnBadArgument;

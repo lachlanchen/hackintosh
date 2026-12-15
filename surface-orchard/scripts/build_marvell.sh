@@ -12,7 +12,7 @@ verify_flags=()
 case "${1:-baseline}" in
   baseline) ;;
   scan-list) results="$results/scan-list" ;;
-  native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact)
+  native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer)
     results="$results/$1"
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
@@ -22,7 +22,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -66,7 +66,9 @@ if [[ ${1:-baseline} == native* ]]; then
   join=false
   toggle=false
   recovery=false
-  if [[ $1 == native-toggle || $1 == native-compact ]]; then toggle=true; fi
+  compact=false
+  if [[ $1 == native-compact || $1 == native-buffer ]]; then compact=true; fi
+  if [[ $1 == native-toggle || $compact == true ]]; then toggle=true; fi
   if [[ $1 == native-recovery || $toggle == true ]]; then recovery=true; fi
   if [[ $1 == native-session || $recovery == true ]]; then session=true; fi
   if [[ $1 == native-channel || $session == true ]]; then channel=true; fi
@@ -123,18 +125,25 @@ if [[ ${1:-baseline} == native* ]]; then
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-toggle.patch"
       join_flags+=(-DORCHARD_TOGGLE)
     fi
-    if [[ $1 == native-compact ]]; then
+    if [[ $compact == true ]]; then
       cp "$root/radio/personal/StationScratch.hpp" Contents/MacOS/
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-stack.patch"
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-compact.patch"
       scratch_host+=(-DORCHARD_SCRATCH_HOST)
       scratch_fault+=(-DORCHARD_SCRATCH_TEST)
-      verify_flags+=(--stack)
+      if [[ $1 == native-buffer ]]; then verify_flags+=(--buffer); else verify_flags+=(--stack); fi
       xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
         -fno-sanitize-recover=all -DORCHARD_SCRATCH_TEST -DMLAN_64BIT -DPCIE -DPCIE8897 \
         -DSTA_SUPPORT -DUAP_SUPPORT -DDEBUG_LEVEL1 -isystem nxp-mwifiex/mlan -I Contents/MacOS \
         "$root/tests/peer_scratch.cpp" -o native_scratch
       ./native_scratch
+    fi
+    if [[ $1 == native-buffer ]]; then
+      cp "$root"/radio/mapper/{RadioTrial,StationSpan}.hpp Contents/MacOS/
+      for patch in station-submit station-receive station-lifetime station-span native-buffer; do
+        /usr/bin/patch -F 0 -p1 < "$root/trials/$patch.patch"
+      done
+      python3 -B "$root/tools/station_span.py" "$source"
     fi
   fi
   for test in native_wifi native_station native_workers native_binding; do
@@ -201,7 +210,7 @@ if [[ ${1:-baseline} == native* ]]; then
   # Omit absolute build paths from the native trial's STABS debug map.
   # Keep normal Mach-O symbols for the ABI and stack trace checks.
   cxxflags='OTHER_CPLUSPLUSFLAGS=$(inherited) -Wno-inconsistent-missing-override -Wno-deprecated-anon-enum-enum-conversion'
-  if [[ $1 == native-compact ]]; then cxxflags+=' -fstack-usage -Wframe-larger-than=2048'; fi
+  if [[ $compact == true ]]; then cxxflags+=' -fstack-usage -Wframe-larger-than=2048'; fi
   args+=(-jobs 1 GCC_GENERATE_DEBUGGING_SYMBOLS=NO 'OTHER_LDFLAGS=$(inherited) -Wl,-reproducible'
         'HEADER_SEARCH_PATHS=$(inherited) "$(PROJECT_DIR)/orchard" "$(PROJECT_DIR)/wcl/include" "$(PROJECT_DIR)/wcl/include/Airport" "$(PROJECT_DIR)/wcl/AirportItlwm"'
         "$cxxflags")

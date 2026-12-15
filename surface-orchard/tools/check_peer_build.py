@@ -487,8 +487,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
                "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-DDEBUG_LEVEL1", *direct, "-isystem", tmp/MLAN,
                ROOT/"tests/peer_scratch.cpp", "-o", test], cxx=True)
         subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
-        from peer_controller import station_callbacks
-        station_callbacks(tmp/"controller")
+        from station_span import station_callbacks
+        station_callbacks(tmp/"controller", tmp/"controller")
         test = tmp/"station-span"
         clang([*test_flags, "-I", tmp/"controller", "-I", tmp/"controller"/WIFI,
                ROOT/"tests/station_span.cpp", "-o", test], cxx=True)

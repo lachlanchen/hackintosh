@@ -33,12 +33,19 @@ def stack_frames(paths, expected):
     return frames
 
 
-def check_stack(source, objects):
+def check_stack(source, objects, *, buffer=False):
     cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
                        {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
                         "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
     core = stack_frames(list((source/"build/mlan-core").glob("*.su")), {p.stem for p in objects})
-    check(len(cpp) == 528 and len(core) == 859, "Recheck compiled station function coverage")
+    check(len(cpp) == (532 if buffer else 528) and len(core) == 859,
+          "Recheck compiled station function coverage")
+    if buffer:
+        for key in ("11stationSpan", "11mapCallback", "13unmapCallback", "15receiveCallback",
+                    "11takeMapping", "12syncMappedIn", "16allocDmaCallback"):
+            sizes = [size for symbol, size in cpp if key in symbol]
+            check(len(sizes) == (2 if key == "11stationSpan" else 1) and
+                  all(0 < size <= 128 for size in sizes), f"Recheck mapping budget: {key}")
     for key in ("16connectCallFired", "6upload"):
         sizes = [size for symbol, size in cpp if key in symbol]
         check(len(sizes) == 1 and 0 < sizes[0] <= 512, f"Recheck scratch budget: {key}")
@@ -49,7 +56,9 @@ def check_stack(source, objects):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
-    parser.add_argument("--stack", action="store_true", help="check the additional binding-14 build reports")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--stack", action="store_true", help="check the binding-14 build reports")
+    profile.add_argument("--buffer", action="store_true", help="check the binding-15 build reports")
     args = parser.parse_args()
     source = args.source.resolve()
     kext = source / "build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
@@ -76,8 +85,8 @@ def main():
               "no_simd_registers_in_disassembly": True,
               "automatic_firmware_start": False, "pci_match": "11ab:2b38",
               "hardware_tested": False, "installed": False}
-    if args.stack:
-        result["stack"] = check_stack(source, objects)
+    if args.stack or args.buffer:
+        result["stack"] = check_stack(source, objects, buffer=args.buffer)
     print(json.dumps(result, indent=2))
 
 

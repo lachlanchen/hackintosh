@@ -38,23 +38,6 @@ def stage_owner(source, tmp, work):
     return sorted((work/WIFI).glob("*.cpp"))+[ROOT/"radio/peer"/f"Peer{name}.cpp" for name in ("Virtual", "Port")]
 
 
-def station_callbacks(work):
-    """Exercise the patched methods themselves, substituting only host I/O."""
-    from check_peer_build import WIFI
-
-    host = (work/WIFI/"MarvellW8897MlanHost.cpp").read_text()
-    controller = (work/WIFI/"MarvellW8897Controller.cpp").read_text()
-    begin = host.index("struct DmaMapping {")
-    firmware = controller.index("class PcieFirmwareDevice final")
-    source = (host[begin:host.index("\n};", begin)+3] + "\n" +
-              host[host.index("void releaseMapping("):host.index("mlan_status completionHw(")] +
-              controller[firmware:controller.index("\n};", firmware)+3])
-    require(source.count("stationSpan(") == 9, "Unexpected mapping callbacks")
-    require(host.count("c.orchard_receive = receiveCallback;") == 1, "Missing receive handoff")
-    with (work/"station-span.inc").open("x") as out:
-        out.write(source+"\n")
-
-
 def check_station(old, new, cls):
     require(set(old) == set(new), "Station table length changed")
     for index in old:

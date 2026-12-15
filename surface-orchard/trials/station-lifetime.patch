@@ -1,0 +1,104 @@
+--- a/nxp-mwifiex/mlan/mlan_pcie.c
++++ b/nxp-mwifiex/mlan/mlan_pcie.c
+@@ -1350,3 +1350,3 @@
+ 					pmbuf->pbuf + pmbuf->data_offset,
+-					pmbuf->buf_pa, pmadapter->rx_buf_size,
++					pmbuf->buf_pa, pmbuf->data_len,
+ 					PCI_DMA_TODEVICE);
+@@ -1517,4 +1517,2 @@
+ 
+-		pmadapter->pcard_pcie->rx_buf_list[i] = pmbuf;
+-
+ 		if (!wlan_copy_on_rx_enabled(pmadapter)) {
+@@ -1528,2 +1526,3 @@
+ 				       "Rx ring create : moal_map_memory failed\n");
++				wlan_free_mlan_buffer(pmadapter, pmbuf);
+ 				wlan_pcie_delete_rxbd_ring(pmadapter);
+@@ -1533,2 +1532,3 @@
+ 		}
++		pmadapter->pcard_pcie->rx_buf_list[i] = pmbuf;
+ 
+@@ -1798,4 +1798,2 @@
+ 
+-		pmadapter->pcard_pcie->evt_buf_list[i] = pmbuf;
+-
+ 		if (pcb->moal_map_memory(pmadapter->pmoal_handle,
+@@ -1807,2 +1805,3 @@
+ 			       "Event ring create : moal_map_memory failed\n");
++			wlan_free_mlan_buffer(pmadapter, pmbuf);
+ 			wlan_pcie_delete_evtbd_ring(pmadapter);
+@@ -1811,2 +1810,3 @@
+ 		}
++		pmadapter->pcard_pcie->evt_buf_list[i] = pmbuf;
+ 
+@@ -2624,2 +2624,4 @@
+ 	t_u32 wrindx;
++	t_u32 previous_wrptr;
++	t_bool previous_sent;
+ 	t_u8 *payload;
+@@ -2703,2 +2705,4 @@
+ 
++		previous_wrptr = pmadapter->pcard_pcie->txbd_wrptr;
++		previous_sent = pmadapter->data_sent;
+ 		/* A failed map has no descriptor and no completion interrupt. */
+@@ -2788,4 +2792,2 @@
+ 
+-		pcb->moal_spin_unlock(pmadapter->pmoal_handle,
+-				      pmadapter->pmlan_pcie_lock);
+ 
+@@ -2797,2 +2799,4 @@
+ 		}
++		pcb->moal_spin_unlock(pmadapter->pmoal_handle,
++				      pmadapter->pmlan_pcie_lock);
+ 
+@@ -2845,18 +2849,9 @@
+ done_unmap:
+-	if (!copy_on_tx &&
+-	    pcb->moal_unmap_memory(pmadapter->pmoal_handle,
+-				   pmbuf->pbuf + pmbuf->data_offset,
+-				   pmbuf->buf_pa, pmbuf->data_len,
+-				   PCI_DMA_TODEVICE) == MLAN_STATUS_FAILURE) {
+-		PRINTM(MERROR, "SEND DATA: failed to moal_unmap_memory\n");
+-		ret = MLAN_STATUS_FAILURE;
+-	}
+-
+-	pcb->moal_spin_lock(pmadapter->pmoal_handle,
+-			    pmadapter->pmlan_pcie_lock);
+-	pmadapter->pcard_pcie->txbd_pending--;
+-	pmadapter->pcard_pcie->tx_buf_list[wrindx] = MNULL;
+-	pcb->moal_spin_unlock(pmadapter->pmoal_handle,
+-			      pmadapter->pmlan_pcie_lock);
+-
++	/* Orchard refuses a register write only before MMIO. Restore the
++	 * shared TX/RX pointer before another producer can publish it. */
++	pmadapter->pcard_pcie->txbd_wrptr = previous_wrptr;
++	pmadapter->data_sent = previous_sent;
++	pmadapter->pcard_pcie->txbd_pending--;
++	pmadapter->pcard_pcie->tx_buf_list[wrindx] = MNULL;
++	pmadapter->pcard_pcie->last_tx_pkt_size[wrindx] = 0;
+ #if defined(PCIE8897)
+@@ -2880,2 +2875,12 @@
+ #endif
++	pcb->moal_spin_unlock(pmadapter->pmoal_handle,
++			      pmadapter->pmlan_pcie_lock);
++	if (!copy_on_tx &&
++	    pcb->moal_unmap_memory(pmadapter->pmoal_handle,
++				   pmbuf->pbuf + pmbuf->data_offset,
++				   pmbuf->buf_pa, pmbuf->data_len,
++				   PCI_DMA_TODEVICE) == MLAN_STATUS_FAILURE) {
++		PRINTM(MERROR, "SEND DATA: failed to moal_unmap_memory\n");
++		ret = MLAN_STATUS_FAILURE;
++	}
+ done:
+@@ -3230,2 +3235,4 @@
+ 		wlan_free_mlan_buffer(pmadapter, *pmbuf);
++		*pmbuf = MNULL;
++		pmadapter->pcard_pcie->rx_buf_list[rd_index] = MNULL;
+ 		ret = MLAN_STATUS_FAILURE;
+@@ -3359,4 +3366,4 @@
+ 
+-		if (rx_len && rx_len <= pmadapter->rx_buf_size) {
+-			pmadapter->pcard_pcie->rx_buf_list[rd_index] = MNULL;
++		pmadapter->pcard_pcie->rx_buf_list[rd_index] = MNULL;
++		if (rx_len > PCIE_INTF_HEADER_LEN && rx_len <= pmadapter->rx_buf_size) {
+ 			/* send buffer to host (which will free it) */

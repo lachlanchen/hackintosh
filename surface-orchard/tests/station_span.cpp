@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Compile the isolated binding-12 methods over a simulated DMA command.
+// Compile the staged station methods over a simulated DMA command.
 #ifdef KERNEL
 #error Host test only
 #endif
