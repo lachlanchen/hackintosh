@@ -102,6 +102,13 @@ static mlan_status unmap_cmd(t_void *c,t_u8 *p,t_u64 token,t_u32 size,t_u32 dire
 }
 static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
 {
+#ifdef ORCHARD_HOST_MAILBOX
+    if (writes==8 && adapter.orchard_probe_slot) {
+        assert(mapped && adapter.mlan_processing && card.cmdrsp_buf==&rx);
+        assert(probe && adapter.orchard_probe_slot==probe && readback->completed);
+        writes=0;
+    }
+#endif
     assert(c==&adapter && writes<8);
     const t_u32 order[8]={REG_CMDRSP_ADDR_LO,REG_CMDRSP_ADDR_HI,card.reg->reg_scratch_0,
                          card.reg->reg_scratch_1,card.reg->reg_scratch_2,card.reg->reg_cpu_int_event,

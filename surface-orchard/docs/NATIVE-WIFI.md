@@ -1839,6 +1839,29 @@ interrupt on this Mac. The experiment is compile-time gated and has no
 connection to the installed driver. No AWDL port, identity or channel
 schedule was supplied to macOS.
 
+#### Main worker address sequence
+
+**2026-12-15: linked host experiment, no change to the installed station.**
+The [worker patch](../trials/peer-worker.patch) starts a single,
+nonmoving observation only when the host publishes an authorized
+station. A change of association, host shutdown or disconnection
+invalidates the attempt. The [queue owner](../radio/peer/PeerWorker.h)
+checks both port generations, the connection and a 100 ms test bound.
+It runs at the end of MLAN's main processing loop before releasing the
+processing token, outside the command and main spin locks. Only a new
+pending submission restarts the loop. An outstanding callback or held
+PCIe response buffer must leave the worker free to exit. No background
+polling, channel change, address assignment or peer data permission.
+
+The [fixture](../tests/peer_identity.inc) exercises that MLAN loop with
+one initial kick, then simulated PCIe response interrupts. Five blocked
+attempts failed before any submission. Another 93 simulated GETs yielded
+three complete triples and 42 rejected attempts across all three
+positions. All buffers drained. The C++ host compiled, and the C loop,
+interrupt dispatch and command callbacks ran on synthetic hardware.
+No physical concurrent-address readback or Apple peer transfer yet.
+The existing single-station driver does not contain these test hooks.
+
 ### Peer transmit ownership
 
 The [second test-only patch](../trials/peer-tx.patch) keeps the

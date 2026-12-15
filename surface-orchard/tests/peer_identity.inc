@@ -5,14 +5,8 @@ enum identity_fault {
     Expired, LostPower, LateScan, Malformed, FailedCommand, RetiredPeer, NumIdentityFaults
 };
 
-static void identity_reply(unsigned slot,enum identity_fault fault)
+static void identity_response(unsigned slot,enum identity_fault fault)
 {
-    assert(!mapped && !locked && !timer && !adapter.curr_cmd);
-    writes=0;
-    if (dispatch) {
-        adapter.data_sent=MTRUE;
-        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
-    } else assert(wlan_exec_next_cmd(&adapter)==MLAN_STATUS_SUCCESS);
     assert(writes==6 && mapped && timer && adapter.curr_cmd==&node);
     assert(node.priv==adapter.priv[slot] && node.pioctl_buf==&readback->req[readback->issued-1]);
     assert(tx.data_len==20 && load16(out)==20 && load16(out+2)==MLAN_TYPE_CMD);
@@ -43,6 +37,17 @@ static void identity_reply(unsigned slot,enum identity_fault fault)
     if (probe) assert(orchard_probe_step(probe,&adapter,readback->token)==ORCHARD_PAIR_WAIT);
     else assert(orchard_identity_step(readback,&adapter,readback->token)==ORCHARD_PAIR_WAIT);
     adapter.cmd_sent=MFALSE;
+}
+
+static void identity_reply(unsigned slot,enum identity_fault fault)
+{
+    assert(!mapped && !locked && !timer && !adapter.curr_cmd);
+    writes=0;
+    if (dispatch) {
+        adapter.data_sent=MTRUE;
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+    } else assert(wlan_exec_next_cmd(&adapter)==MLAN_STATUS_SUCCESS);
+    identity_response(slot,fault);
     if (dispatch) {
         mlan_process_pcie_interrupt_cb(&adapter,RX_CMD_RESP);
         assert(!adapter.mlan_processing && !adapter.cmd_resp_received && adapter.data_sent);
@@ -118,6 +123,84 @@ static void mailbox_returns(void)
     puts("Passed: peer callback handoff, 210 MAC reads, 6 drained triples and 96 rejected attempts.");
 }
 
+#ifdef ORCHARD_HOST_MAILBOX
+/* One kick, then interrupts only. The fixture supplies replies, never a
+ * second submit, so the worker must notice completion and buffer release. */
+static void worker_returns(void)
+{
+    static orchard_probe slot;
+    unsigned matches=0,rejected=0,commands=0;
+    for (unsigned fault=0;fault<5;++fault) {
+        __builtin_memset(&slot,0,sizeof(slot));
+        assert(orchard_host_probe_bind(&slot));
+        assert(orchard_host_probe_arm(&slot,&adapter,99));
+        writes=0;
+        adapter.data_sent=MTRUE;
+        /* Another operation still owns the response buffer. A pending
+         * probe may not block the main worker waiting for it. */
+        card.cmdrsp_buf=NULL;
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+        assert(!slot.reads.issued && !slot.retired && !writes);
+        card.cmdrsp_buf=&rx;
+        switch (fault) {
+        case 0: orchard_host_probe_abort(&slot); break;
+        case 1: orchard_association_changed(&station); break;
+        case 2: now+=100000000; break;
+        case 3: orchard_retire(adapter.priv[1]); assert(orchard_publish(adapter.priv[1])); break;
+        case 4: adapter.scan_processing=MTRUE; break;
+        }
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+        adapter.scan_processing=MFALSE;
+        assert(slot.retired && slot.observation==ORCHARD_REJECTED && !slot.reads.issued);
+        assert(!writes && !mapped && !timer && !locked && orchard_clock_idle(&adapter));
+        adapter.data_sent=MFALSE;
+        adapter.orchard_probe_slot=MNULL;
+    }
+    for (unsigned stage=0;stage<3;++stage) {
+        for (unsigned fault=0;fault<NumIdentityFaults+1;++fault) {
+            assert(orchard_clock_idle(&adapter) && !adapter.orchard_probe_slot);
+            __builtin_memset(&slot,0,sizeof(slot));
+            probe=&slot;
+            readback=&slot.reads;
+            writes=0;
+            assert(!orchard_host_probe_arm(probe,&adapter,33));
+            assert(orchard_host_probe_bind(probe));
+            assert(!orchard_host_probe_arm(probe,&adapter,0));
+            assert(orchard_host_probe_arm(probe,&adapter,33));
+            assert(!orchard_host_probe_arm(probe,&adapter,34));
+            adapter.data_sent=MTRUE;
+            assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+            for (unsigned i=0;i<3;++i) {
+                unsigned issue=stage==i ? fault : 0;
+                assert(!adapter.mlan_processing && !probe->observation);
+                assert(readback->issued==i+1 && readback->completed==i);
+                if (issue==NumIdentityFaults) orchard_host_probe_abort(probe);
+                identity_response(i&1,issue==NumIdentityFaults ? Matching : (enum identity_fault)issue);
+                mlan_process_pcie_interrupt_cb(&adapter,RX_CMD_RESP);
+                assert(!adapter.mlan_processing && !adapter.cmd_resp_received && !locked);
+                assert(readback->completed==i+1);
+                ++commands;
+                if (issue) break;
+            }
+            if (fault==RetiredPeer) assert(orchard_publish(adapter.priv[1]));
+            adapter.radio_on=MTRUE;
+            adapter.scan_processing=MFALSE;
+            assert(probe->retired && !probe->box.active && writes==8 && !timer && !mapped);
+            assert(!node.pioctl_buf && !node.respbuf && orchard_clock_idle(&adapter));
+            assert(probe->observation==(fault ? ORCHARD_REJECTED : ORCHARD_MATCHED));
+            assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && writes==8);
+            if (fault) ++rejected; else ++matches;
+            adapter.data_sent=MFALSE;
+            adapter.orchard_probe_slot=MNULL; // Simulate teardown only after drain.
+        }
+    }
+    probe=NULL;
+    readback=NULL;
+    assert(matches==3 && rejected==42 && commands==93);
+    puts("MLAN main worker: 5 pre-submit refusals, 93 reads, 3 matching triples, 42 faulted drains.");
+}
+#endif
+
 static void addresses(void)
 {
     static mlan_private peer;
@@ -165,6 +248,9 @@ static void addresses(void)
         }
     assert(ok==6 && bad==78 && completed_gets==174);
     mailbox_returns();
+#ifdef ORCHARD_HOST_MAILBOX
+    worker_returns();
+#endif
     readback=NULL;
     orchard_retire(&peer);
     adapter.priv[1]=NULL;

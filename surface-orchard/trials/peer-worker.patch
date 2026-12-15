@@ -1,0 +1,64 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -143,2 +143,5 @@
+-void beginShutdown(Context* host)
+-{ __atomic_store_n(&host->shuttingDown, 1U, __ATOMIC_RELEASE); }
++void beginShutdown(Context* host)
++{
++    __atomic_store_n(&host->shuttingDown, 1U, __ATOMIC_RELEASE);
++    orchard_mailbox_cancel(&host->peerProbe.box);
++}
+@@ -1286,2 +1289,3 @@
+             IOLockLock(host->connectLock);
++            orchard_host_probe_abort(&host->peerProbe);
+             __atomic_store_n(&host->published,0U,__ATOMIC_RELEASE);
+@@ -1320,2 +1324,3 @@
+         if (host->connectLock) IOLockLock(host->connectLock);
++        orchard_host_probe_abort(&host->peerProbe);
+         __atomic_store_n(&host->associated, 0U, __ATOMIC_RELEASE);
+--- a/Contents/MacOS/NativeHost.inc
++++ b/Contents/MacOS/NativeHost.inc
+@@ -71,3 +71,6 @@
+     __atomic_store_n(&host->published,ok ? 1U : 0U,__ATOMIC_RELEASE);
++    const bool armed=ok && !isShuttingDown(host) && orchard_host_probe_arm(&host->peerProbe,
++        host->adapter,__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE));
+     IOLockUnlock(host->connectLock);
++    if (armed) thread_call_enter(host->mainCall);
+     if (host->networkCall) thread_call_enter(host->networkCall);
+--- a/nxp-mwifiex/mlan/mlan_main.h
++++ b/nxp-mwifiex/mlan/mlan_main.h
+@@ -2557 +2557,2 @@
+-	orchard_aw_state orchard_aw;
++	orchard_aw_state orchard_aw;
++	t_void *orchard_probe_slot;
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -38 +38 @@
+-#include "PeerIdentity.h"
++#include "PeerWorker.h"
+@@ -43,2 +43,7 @@
+-}
+-#include "mlan_wmm.h"
++}
++
++int orchard_host_probe_arm(orchard_probe *p,void *adapter,t_ptr token)
++{
++	return orchard_worker_arm(p,(mlan_adapter *)adapter,token);
++}
++#include "mlan_wmm.h"
+@@ -1762,6 +1767,9 @@
+-	} while (MTRUE);
+-
+-	pcb->moal_spin_lock(pmadapter->pmoal_handle,
+-			    pmadapter->pmain_proc_lock);
+-	if (pmadapter->more_task_flag == MTRUE) {
+-		pmadapter->more_task_flag = MFALSE;
++	} while (MTRUE);
++
++	if (ret == MLAN_STATUS_SUCCESS && orchard_worker_step(pmadapter))
++		goto process_start;
++
++	pcb->moal_spin_lock(pmadapter->pmoal_handle,
++			    pmadapter->pmain_proc_lock);
++	if (pmadapter->more_task_flag == MTRUE) {
++		pmadapter->more_task_flag = MFALSE;

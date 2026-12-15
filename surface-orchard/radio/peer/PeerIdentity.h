@@ -46,14 +46,14 @@ static inline int orchard_identity_completed(orchard_identity *op,mlan_adapter *
 /* Outside command callbacks. WAIT always retains storage, even after
  * cancellation or expiration. READY is a short-lived observation, not a grant. */
 static inline enum orchard_pair_state orchard_identity_issue(orchard_identity *op,mlan_adapter *a,t_ptr token,
-                                                              orchard_mailbox *box)
+                                                              orchard_mailbox *box,t_u32 inside_main)
 {
     if (!op || op->issued>3 || op->completed>op->issued) return ORCHARD_PAIR_WAIT;
     if (!op->issued) {
         if (!a || !token || token>(t_ptr)-3 || op->owner || op->discard ||
             !orchard_clock_connected(a->priv[0]) || !orchard_port(a,a->priv[1],1))
             return ORCHARD_PAIR_RETIRED;
-        if (!orchard_clock_idle(a)) return ORCHARD_PAIR_WAIT;
+        if (!orchard_commands_drained(a,inside_main)) return ORCHARD_PAIR_WAIT;
         op->owner=a;
         op->token=token;
         orchard_stamp(a,op->epoch);
@@ -66,7 +66,7 @@ static inline enum orchard_pair_state orchard_identity_issue(orchard_identity *o
         if (!orchard_clock_now(a,&op->start_ns)) op->discard=1;
     }
     if (op->token!=token || !orchard_identity_current(op,a)) op->discard=1;
-    if (op->owner!=a || !a || op->completed!=op->issued || !orchard_clock_idle(a))
+    if (op->owner!=a || !a || op->completed!=op->issued || !orchard_commands_drained(a,inside_main))
         return ORCHARD_PAIR_WAIT;
     if (op->discard) return ORCHARD_PAIR_RETIRED;
     if (op->issued==3) return ORCHARD_PAIR_READY;
@@ -92,12 +92,12 @@ static inline enum orchard_pair_state orchard_identity_issue(orchard_identity *o
     }
     op->discard=1;
     orchard_identity_completed(op,a,r,status);
-    return orchard_clock_idle(a) ? ORCHARD_PAIR_RETIRED : ORCHARD_PAIR_WAIT;
+    return orchard_commands_drained(a,inside_main) ? ORCHARD_PAIR_RETIRED : ORCHARD_PAIR_WAIT;
 }
 
 static inline enum orchard_pair_state orchard_identity_step(orchard_identity *op,mlan_adapter *a,t_ptr token)
 {
-    return orchard_identity_issue(op,a,token,MNULL);
+    return orchard_identity_issue(op,a,token,MNULL,MFALSE);
 }
 
 static inline int orchard_probe_finish(void *owner,void *adapter,const mlan_ioctl_req *r,mlan_status status)
@@ -117,13 +117,20 @@ static inline int orchard_probe_bind(orchard_probe *p)
 
 /* Run only on the serialized MLAN owner between dispatches. Until the
  * callback publishes its return, no request fields are read here. */
-static inline enum orchard_pair_state orchard_probe_step(orchard_probe *p,mlan_adapter *a,t_ptr token)
+static inline enum orchard_pair_state orchard_probe_drain(orchard_probe *p,mlan_adapter *a,t_ptr token,
+                                                         t_u32 inside_main)
 {
     if (!p || p->box.owner!=&p->reads || p->retired) return ORCHARD_PAIR_RETIRED;
     if (__atomic_load_n(&p->box.active,__ATOMIC_ACQUIRE)) return ORCHARD_PAIR_WAIT;
-    if (p->reads.issued && (a!=p->reads.owner || !orchard_clock_idle(a))) return ORCHARD_PAIR_WAIT;
+    if (p->reads.issued && (a!=p->reads.owner || !orchard_commands_drained(a,inside_main)))
+        return ORCHARD_PAIR_WAIT;
     if (__atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE)) p->reads.discard=1;
-    enum orchard_pair_state state=orchard_identity_issue(&p->reads,a,token,&p->box);
+    enum orchard_pair_state state=orchard_identity_issue(&p->reads,a,token,&p->box,inside_main);
     if (state==ORCHARD_PAIR_READY || state==ORCHARD_PAIR_RETIRED) p->retired=1;
     return state;
+}
+
+static inline enum orchard_pair_state orchard_probe_step(orchard_probe *p,mlan_adapter *a,t_ptr token)
+{
+    return orchard_probe_drain(p,a,token,MFALSE);
 }

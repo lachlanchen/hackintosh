@@ -29,9 +29,21 @@ typedef struct {
     orchard_mailbox box;
     orchard_identity reads;
     unsigned retired;
+    t_u32 armed, observation;
+    t_u64 generation[2], link, requested_ns;
+    t_ptr token;
 } orchard_probe;
 
 int orchard_host_probe_bind(orchard_probe *probe);
+int orchard_host_probe_arm(orchard_probe *probe,void *adapter,t_ptr token);
+
+enum { ORCHARD_UNOBSERVED, ORCHARD_MATCHED, ORCHARD_REJECTED };
+
+static inline void orchard_host_probe_abort(orchard_probe *probe)
+{
+    if (probe && __atomic_load_n(&probe->armed,__ATOMIC_ACQUIRE))
+        __atomic_store_n(&probe->box.cancelled,1,__ATOMIC_RELEASE);
+}
 
 enum { ORCHARD_FOREIGN, ORCHARD_STALE, ORCHARD_DELIVERED };
 
