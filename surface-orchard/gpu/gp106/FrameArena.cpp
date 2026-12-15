@@ -133,6 +133,12 @@ bool Arena::contains(Grant g,const gr::Input &in) const {
            in.golden.bytes==context_ && in.golden.data;
 }
 
+bool Arena::runlist(Grant g,const gr::Input &in,gr::Reservation &out) const {
+    if (!contains(g,in)) return false;
+    out=plan_.runlist;
+    return true;
+}
+
 bool Arena::initial(Grant g,const gr::Input &in,gr::fecs::Binding binding,
                     Placement &placement,gr::Workspace &workspace) const {
     const auto &s=plan_.storage;

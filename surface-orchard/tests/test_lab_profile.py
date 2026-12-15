@@ -15,6 +15,7 @@ import camera_runtime as camera
 from orchard_setup import main
 import stage_lab as lab
 import trial_devices as trial
+import resume_station as resume
 
 
 def config():
@@ -86,6 +87,85 @@ class LabTests(unittest.TestCase):
                     IOPCIPrimaryMatch="0x2b3811ab", OrchardNativeController=True, MarvellAutoStart=False,
                     MarvellBringupStage="unsupported", MarvellBringupReason="no-grounded-reset-semantic",
                     MarvellBAR0MapStatus="indexed-resource", MarvellBAR2MapStatus="indexed-resource")
+
+    def test_interrupted_station_is_not_a_general_lab_exception(self):
+        login=self.data | dict(boot_session="same", observation_status="complete",
+            native_revision="binding-12",marvell_bluetooth_usb=False,
+            front_camera_trial=self.camera | dict(infrared_light="idle",infrared_pattern="locked"))
+        now=login | dict(marvell_controller_attached=True,native_gate="matching",
+            lab_trial="GTX not confirmed under RP05",
+            gtx_pci="no PCI 10de:1c20 enumerated under the Surface base bridge")
+        self.assertTrue(resume.eligible(login,now))
+        for change in (dict(boot_session="new"),dict(marvell_interface_published=True),
+                       dict(marvell_bluetooth_usb=True),dict(native_revision="binding-11"),
+                       dict(gpu_aperture={}),dict(intel_accelerator_attached=False),
+                       dict(front_camera_trial=now["front_camera_trial"]|dict(infrared_light="busy"))):
+            self.assertFalse(resume.eligible(login,now|change))
+            self.assertFalse(resume.eligible(login|change,now))
+        self.assertFalse(resume.eligible(login|dict(observation_status="incomplete"),now))
+        self.assertFalse(resume.eligible(now,now))
+        self.assertFalse(resume.eligible(login,login))
+        for action in ("start","attach","ir-pulse","ir-standby","ir-pattern"):
+            with self.assertRaises(ValueError):
+                trial.request(now,action,[self.controller])
+
+    def test_resume_requires_distinct_quiet_branches(self):
+        def node(number, kind, *children, **extra):
+            return dict(IORegistryEntryID=number, IOObjectClass=kind, IOServiceBusyState=0,
+                        IOPowerManagement={"CurrentPowerState": 2},
+                        IORegistryEntryChildren=list(children), **extra)
+
+        def root(index, bridge, address):
+            return node(index+1, "IOPCIDevice", bridge, IORegistryEntryName=f"RP0{index+1}",
+                        pcidebug=address, **{"vendor-id": (0x8086).to_bytes(4,"little"),
+                                            "device-id": (0x9d10+index).to_bytes(4,"little")})
+
+        gate = node(6, "OrchardNativeGate")
+        card = node(7, "MarvellW8897Controller")
+        radio = node(4, "IOPCIDevice", gate, card, IOPCIExpressLinkStatus=0x1011)
+        network = root(0, node(2, "IOPCI2PCIBridge", radio), "0:28:0(1:1)")
+        network["IOPCIExpressLinkStatus"] = 0x7011
+        graphics = node(3, "IOPCI2PCIBridge")
+        base = root(4, graphics, "0:28:4(2:2)")
+        with patch.object(trial, "station_phase", return_value="controller attached; firmware bands absent") as phase:
+            def observe():
+                return resume.identity(self.data, [network], [base], [card])
+            self.assertEqual(observe(), (5, 3, 1, 2, 4, 6, 7))
+            for target, changes in (
+                    (card, dict(IOServiceBusyState=1)), (gate, dict(IORegistryEntryID=7)),
+                    (network, dict(IOPCIExpressLinkStatus=0)), (radio, dict(IOPCIExpressLinkStatus=0)),
+                    (base, dict(IOPowerManagement={"CurrentPowerState":1})),
+                    (graphics, dict(IORegistryEntryChildren=[{}])),
+                    (base, dict(pcidebug="0:28:4(1:1)")), (network, {"device-id": b""}),
+                    (radio, dict(IORegistryEntryChildren=[card, gate, {}]))):
+                with patch.dict(target, changes), self.assertRaises(ValueError):
+                    observe()
+            phase.return_value = None
+            with self.assertRaises(ValueError):
+                observe()
+
+    def test_resume_stop_on_status_or_changed_controller(self):
+        pristine="registered=0 initComplete=0 initStatus=0 hwSpecStatus=0 lastEvent=0x0 eventCount=0"
+        with tempfile.TemporaryDirectory() as folder, patch.object(resume,"inspect") as inspect, \
+             patch.object(resume.subprocess,"check_output") as status,patch.object(resume.subprocess,"run") as send:
+            marker=Path(folder)/"attempt"
+            inspect.return_value=(marker,(1,2))
+            resume.complete(False)
+            status.assert_not_called()
+            for field in pristine.split():
+                status.return_value=pristine.replace(field,field[:-1]+"1")
+                with self.assertRaises(ValueError): resume.complete(True)
+            status.return_value=pristine
+            inspect.side_effect=[(marker,(1,2)),(marker,(1,3))]
+            with self.assertRaises(ValueError): resume.complete(True)
+            send.assert_not_called()
+            self.assertFalse(marker.exists())
+            inspect.side_effect=None
+            send.side_effect=OSError("interrupted")
+            with self.assertRaises(OSError): resume.complete(True)
+            self.assertTrue(marker.exists())
+            with self.assertRaises(FileExistsError): resume.complete(True)
+            self.assertEqual(send.call_count,1)
 
     def test_runtime_identity(self):
         values = {"vendor-id":0x10de, "device-id":0x1c20, "subsystem-vendor-id":0x1414,

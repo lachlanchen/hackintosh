@@ -29,6 +29,13 @@ public:
 private:
     friend class QueueControl;
     friend class UserdPort;
+    friend class Runlist;
+    bool matchesPages(const Mappings &maps) const {
+        if (maps.fifoIOVA!=identity_.fifo) return false;
+        for (unsigned i=0;i<vm::pages;++i)
+            if (maps.training[i]!=training_.pages_[i]) return false;
+        return true;
+    }
     bool claimed() const { return training_.claimed_; }
     bool drainRing(uint64_t root);
     unsigned verified() const { return training_.next_; }
@@ -41,6 +48,6 @@ private:
     uint64_t root_ = 0;
     uint64_t serial_ = 0;
     Binding identity_{};
-    bool prepared_ = false, poisoned_ = false;
+    bool prepared_ = false, poisoned_ = false, runlistAttempted_ = false;
 };
 }

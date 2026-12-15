@@ -4,6 +4,7 @@
 #include "../gpu/gp106/QueueBacking.hpp"
 #include "../gpu/gp106/QueueControl.hpp"
 #include "../gpu/gp106/UserdPort.hpp"
+#include "../gpu/gp106/Runlist.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -12,10 +13,14 @@
 
 using namespace orchard::pascal;
 using fixture::bus;
+#ifdef ORCHARD_GR_ORACLE
+extern "C" void reference_runlist(uint64_t,uint32_t,uint32_t *);
+#endif
 namespace {
 using channel::QueueBacking;
 using TrainingState = TrainingRun::State;
 static unsigned faults=0, runs=0, mappedRuns=0, mappedFaults=0;
+static unsigned scheduleRuns=0,scheduleFaults=0;
 
 void clean() {
     for (const fixture::Mapping *m : {static_cast<fixture::Mapping *>(&bus),&bus.fifo}) {
@@ -130,15 +135,51 @@ enum class UserdFault {
     drain, changedGet, changedPut, revoked, late, lateAfter, lostAfter, ambiguousStop
 };
 
+struct Schedule {
+    QueueBacking &queue;
+    const frame::Arena &arena;
+    frame::Grant grant;
+    const channel::Image &base;
+    const gr::Overlay &layout;
+    const uint8_t *workspace;
+    size_t length;
+
+    void bind(const gr::Input &in) const {
+        gr::Reservation slot{};
+        assert(arena.runlist(grant,in,slot) && slot.bytes==page);
+        uint8_t snapshot[page]{};
+        std::memcpy(snapshot,base.runlist,sizeof(base.runlist));
+        const unsigned route=scheduleRuns%16;
+        channel::RunlistReading first{grant.generation,grant.ticket,in.routing->image.ordinal+1,
+                                      slot.offset,route,3,true,true};
+        auto second=first;
+        ++second.ordinal;
+        channel::Runlist list(queue,arena,grant);
+        channel::RunlistCommand command{};
+        assert(list.encode(in,base,layout,workspace,length,first,second,snapshot,page,command));
+        assert(command.vramPage*uint64_t(page)==slot.offset && command.idCount==((route<<20)|2));
+#ifdef ORCHARD_GR_ORACLE
+        uint32_t expected[2]{};
+        reference_runlist(slot.offset,route,expected);
+        assert(command.vramPage==expected[0] && command.idCount==expected[1]);
+#endif
+        channel::Runlist duplicate(queue,arena,grant);
+        assert(!duplicate.encode(in,base,layout,workspace,length,first,second,snapshot,page,command));
+        ++scheduleRuns;
+    }
+};
+
 // The owner can change state, but it never advances the production PUT.
 struct Engine final : channel::EngineOwner {
     Port &sim;
     UserdFault fault;
     Binding captured{};
+    const Schedule *schedule=nullptr;
     unsigned drains=0;
     explicit Engine(Port &p,UserdFault f=UserdFault::none):sim(p),fault(f) {}
     uint64_t nowUs() const override { return sim.time; }
     bool acquire(const Binding &id,UserdBlock &block) override {
+        if (schedule) schedule->bind(sim.in);
         assert(sim.bind(id));
         captured=id;
         block={sim.words,sizeof(sim.words),id.userd,id.generation,7};
@@ -224,11 +265,13 @@ struct Scene {
         clean();
     }
 
-    void exercise(bool mapped) {
+    void exercise(bool mapped,const frame::Arena &arena,frame::Grant grant) {
         QueueBacking queue;
         auto in=stage(queue);
         Port port(in);
         Engine engine(port);
+        Schedule schedule{queue,arena,grant,base,layout,workspace,length};
+        if (mapped) engine.schedule=&schedule;
         channel::UserdPort device(queue,engine);
         auto &wire=mapped ? static_cast<channel::QueuePort &>(device) : port;
         channel::QueueControl owner(queue,wire);
@@ -267,6 +310,82 @@ struct Scene {
         for (auto byte:base.userd) assert(!byte);
         assert(queue.discard()==kIOReturnSuccess && bus.fifo.releases==1);
         if (mapped) ++mappedRuns; else ++runs;
+        clean();
+    }
+
+    void rejectSchedule(const frame::Arena &arena,frame::Grant grant,unsigned fault) {
+        QueueBacking queue;
+        auto in=stage(queue);
+        channel::Runlist prior(queue,arena,grant);
+        if (fault==0) {
+            assert(queue.discard()==kIOReturnSuccess);
+            clean();
+            in=stage(queue);
+        }
+        Port sim(in);
+        channel::QueueControl owner(queue,sim);
+        gr::Reservation slot{};
+        assert(arena.runlist(grant,in,slot) && owner.claimFreshBacking());
+        assert(owner.backing().checkInitialImage()==kIOReturnSuccess);
+        uint8_t snapshot[page]{};
+        std::memcpy(snapshot,base.runlist,sizeof(base.runlist));
+        auto original=channel::RunlistReading{grant.generation,grant.ticket,in.routing->image.ordinal+1,
+                                              slot.offset,3,3,true,true};
+        auto a=original,b=a;
+        ++b.ordinal;
+        auto attempted=grant;
+        auto altered=in;
+        const uint8_t *data=snapshot;
+        size_t n=page;
+        switch (fault) {
+        case 0: break; // same addresses but the old queue serial
+        case 1: ++a.generation; break;
+        case 2: ++b.ticket; break;
+        case 3: ++attempted.ticket; break;
+        case 4: ++a.ordinal; break;
+        case 5: a.ordinal=~uint64_t(0); b.ordinal=0; break;
+        case 6: a.ordinal=0; b.ordinal=1; break;
+        case 7: ++b.offset; break;
+        case 8: a.offset=b.offset=slot.offset+page; break;
+        case 9: a.id=b.id=16; break;
+        case 10: ++b.id; break;
+        case 11: a.queues=b.queues=1; break;
+        case 12: a.queues=b.queues=7; break;
+        case 13: b.queues=2; break;
+        case 14: a.idle=false; break;
+        case 15: b.idle=false; break;
+        case 16: a.exclusive=false; break;
+        case 17: b.exclusive=false; break;
+        case 18: ++altered.tag; break;
+        case 19: ++altered.slots.group; break;
+        case 20: altered.maps.fifoIOVA+=page; break;
+        case 21: altered.maps.training[vm::pd0]+=page; break;
+        case 22: layout.instance[0x210]^=1; break;
+        case 23: data=nullptr; break;
+        case 24: --n; break;
+        case 25: ++n; break;
+        case 26: snapshot[16]=1; break;
+        case 27: snapshot[page-1]=1; break;
+        case 28: bus.fifo.deviceBytes()[0]^=1; break;
+        default: assert(fault<45); snapshot[fault-29]^=1;
+        }
+        channel::Runlist list(queue,arena,attempted);
+        channel::RunlistCommand cmd{17,23};
+        auto &chosen=fault==0 ? prior : list;
+        assert(!chosen.encode(altered,base,layout,workspace,length,a,b,data,n,cmd));
+        if (fault==22) layout.instance[0x210]^=1;
+        if (fault==28) bus.fifo.deviceBytes()[0]^=1;
+        std::memset(snapshot,0,sizeof(snapshot));
+        std::memcpy(snapshot,base.runlist,sizeof(base.runlist));
+        a=b=original;
+        ++b.ordinal;
+        assert(!chosen.encode(in,base,layout,workspace,length,a,b,snapshot,page,cmd));
+        assert(cmd.vramPage==17 && cmd.idCount==23);
+        channel::Runlist duplicate(queue,arena,grant);
+        assert(duplicate.encode(in,base,layout,workspace,length,a,b,snapshot,page,cmd)==(fault==0));
+        assert(!sim.bound && !sim.sent && !sim.put());
+        assert(owner.releaseBacking()==kIOReturnSuccess);
+        ++scheduleFaults;
         clean();
     }
 
@@ -583,11 +702,12 @@ struct Scene {
 }
 
 void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overlay &layout,
-                 uint8_t *workspace,size_t length,bool stress) {
+                 uint8_t *workspace,size_t length,bool stress,const frame::Arena &arena,frame::Grant grant) {
     Scene scene{input,base,layout,workspace,length};
     Scene mapped{placed,base,layout,workspace,length};
     if (stress) {
         scene.testFailures();
+        for (unsigned i=0;i<45;++i) mapped.rejectSchedule(arena,grant,i);
         for (unsigned i=1;i<=static_cast<unsigned>(UserdFault::ambiguousStop);++i)
             mapped.rejectMapped(static_cast<UserdFault>(i));
         for (unsigned i=0;i<19;++i) mapped.wrongLease(i);
@@ -596,8 +716,8 @@ void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overl
         bus.buffered=mode&1;
         bus.fifo.buffered=mode&2;
         bus.fifo.first=(1ULL<<vm::dmaBits)-page;
-        if (mode&4) mapped.exercise(true);
-        else scene.exercise(false);
+        if (mode&4) mapped.exercise(true,arena,grant);
+        else scene.exercise(false,arena,grant);
     }
     if (runs==32)
         std::printf("GP106 queue: %u simulated runs x %u steps, %u faults rejected. No GPU execution.\n",
@@ -605,4 +725,9 @@ void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overl
     if (mappedRuns==32)
         std::printf("GP106 USERD: %u hosted blocks x %u steps, %u faults rejected. No hardware mapping.\n",
                     mappedRuns,steps,mappedFaults);
+    if (mappedRuns==32) {
+        assert(scheduleRuns==32 && scheduleFaults);
+        std::printf("GP106 runlist: %u simulated bindings, %u rejections. No hardware submission.\n",
+                    scheduleRuns,scheduleFaults);
+    }
 }

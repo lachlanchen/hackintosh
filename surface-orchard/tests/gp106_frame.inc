@@ -175,7 +175,7 @@ static void frameBounds(fb::Sample a,fb::Sample b,fb::Grant grant,
 }
 
 static Input frameBridge(fb::Arena &arena,Input input,Bytes scratch,Bytes copy,bool faults,
-                         const fb::Reading &samples) {
+                         const fb::Reading &samples,fb::Grant &issued) {
     const bool upper=input.slots.instanceVram>=(1ULL<<32);
     const auto &first=samples.first,&second=samples.second;
     const uint64_t begin=upper ? (1ULL<<32)-0x40000 : 0x41000;
@@ -221,5 +221,6 @@ static Input frameBridge(fb::Arena &arena,Input input,Bytes scratch,Bytes copy,b
     other=input;
     other.reservation.bytes+=page;
     assert(!arena.contains(grant,other));
+    issued=grant;
     return input;
 }

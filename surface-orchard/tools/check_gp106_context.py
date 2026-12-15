@@ -32,7 +32,8 @@ def reference(nouveau, *, initial_pins=None):
     files = {Path(name).name: pinned(nouveau/"nvkm/engine"/name, pin).decode()
              for name, pin in pins.items()}
     chip = files["base.c"].split("nv136_chipset = {", 1)[1].split("\n};", 1)[0]
-    if '"GP106"' not in chip or "gp104_gr_new" not in chip or "&gp104_grctx" not in files["gp104.c"]:
+    if ('"GP106"' not in chip or "gp104_gr_new" not in chip or "gp100_fifo_new" not in chip or
+            "&gp104_grctx" not in files["gp104.c"]):
         raise ValueError("Unexpected GP106 engine")
     parts = [line for line in files["gf100.h"].splitlines()
              if line.startswith(("#define GPC_UNIT(", "#define PPC_UNIT("))]
@@ -120,12 +121,24 @@ done_inst:
     return "\n".join(methods)
 
 
+def runlist_commit(nouveau):
+    folder = nouveau / "nvkm/engine/fifo"
+    proto = pinned(folder/"gp100.c", CHANNEL_PINS["engine/fifo/gp100.c"][0]).decode()
+    ops = proto.split("gp100_runl = {", 1)[1].split("\n};", 1)[0]
+    if not all(item in ops for item in (".commit = gk104_runl_commit,", ".size = 8,", ".runqs = 2,")):
+        raise ValueError("Unverified Pascal submission method")
+    source = pinned(folder/"gk104.c", CHANNEL_PINS["engine/fifo/gk104.c"][0]).decode()
+    start = source.index("\nvoid\ngk104_runl_commit(")
+    return source[start:source.index("\n}", start)+2]
+
+
 def check(nouveau):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work/"gr_operations.h").write_text(reference(nouveau))
         (work/"gr_mappings.h").write_text(mappings(nouveau))
         (work/"gr_fecs.h").write_text(fecs_methods(nouveau))
+        (work/"gp106_runlist.h").write_text(runlist_commit(nouveau))
         data, _ = launch.training_image(launch.ROOT/"gpu/step.sm61.cubin")
         (work/"OrchardStepImage.hpp").write_text(launch.extract(data).header(), encoding="ascii")
         header = launch.ROOT/"build/pascal-launch/clc1c0qmd.h"
@@ -156,7 +169,7 @@ def check(nouveau):
                         launch.ROOT/"tests/gp106_fecs.cpp", launch.ROOT/"tests/gp106_queue.cpp",
                         *(launch.ROOT/"gpu/gp106"/f for f in ("FecsExchange.cpp", "Sec2Exchange.cpp",
                           "FrameArena.cpp", "FirstSpace.cpp", "FrameProbe.cpp", "TrainingMemory.cpp", "TrainingRun.cpp",
-                          "QueueBacking.cpp", "QueueControl.cpp", "UserdPort.cpp",
+                          "QueueBacking.cpp", "QueueControl.cpp", "UserdPort.cpp", "Runlist.cpp",
                           "GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
                           "ChannelImage.cpp", "ChannelTrace.cpp")),
                         obj, exchange, "-o", exe], check=True, timeout=45)

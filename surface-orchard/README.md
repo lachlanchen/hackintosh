@@ -81,11 +81,13 @@ includes the channel fix, partial scan handling and a receive timer fix.
 On the [attended test](docs/NATIVE-WIFI.md#binding-11-hardware-result)
 Apple showed networks, but the firmware reported association failures.
 Leave the existing normal radio in place.
-Binding-12 narrows confirmation to the chosen channel, limits repeated
-submissions and handles power-off during a scan. It is a trial, **not
-a verified fix**. Apple's power switch and firmware startup are separate.
-After a new join, `./orchard wifi-link --https --sustain` checks six
-bound transfers over two minutes. No sustained result is claimed.
+**[Binding-12 live result](docs/NATIVE-WIFI.md#binding-12-live-traffic):**
+Apple's menu joined the saved 5 GHz network, rejoined after a deliberate
+disconnect and reconnected automatically after Off/On requests. Six
+Marvell-bound HTTPS samples over two minutes passed on both the first
+and third connections. The Off readback still needs investigation.
+This is a USB trial. Apple's power switch is separate from firmware
+startup. Recheck a fresh join with `./orchard wifi-link --https --sustain`.
 Do not activate the older radio in `station.cfg`.
 The original `devices.cfg` radio caused a kernel panic at attach. Do not start it.
 No entry enables AirDrop or CUDA. The [manual GPU profile](docs/NVIDIA-RESEARCH.md#two-step-gpu-qualification)

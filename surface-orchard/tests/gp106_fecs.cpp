@@ -25,7 +25,8 @@ static unsigned rejected, passed;
 #ifdef ORCHARD_QUEUE_TEST
 #include "gp106_engine_fixture.hpp"
 namespace fb=orchard::pascal::frame;
-void stagedQueue(Input, Input, channel::Image &, Overlay &, uint8_t *, size_t, bool);
+void stagedQueue(Input, Input, channel::Image &, Overlay &, uint8_t *, size_t, bool,
+                 const fb::Arena &,fb::Grant);
 #endif
 
 static void boot(Exchange &x,orchard::firmware::BankPlacement target=bank) {
@@ -338,8 +339,9 @@ static void bridge(Storage a,unsigned n,bool faults) {
     assert(channel::trace(in.maps,in.tag,base));
 #ifdef ORCHARD_QUEUE_TEST
     fb::Arena arena;
-    const auto placed=frameBridge(arena,in,scratch,second,faults,samples);
-    stagedQueue(in,placed,base,out,memory.data(),memory.size(),faults);
+    fb::Grant grant{};
+    const auto placed=frameBridge(arena,in,scratch,second,faults,samples,grant);
+    stagedQueue(in,placed,base,out,memory.data(),memory.size(),faults,arena,grant);
     arena.invalidate();
 #endif
     ++passed;

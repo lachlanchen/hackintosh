@@ -159,6 +159,7 @@ IOReturn QueueBacking::prepare(IOMapper &mapper, gr::Input &in, Image &base, gr:
     const auto &s=in.slots;
     identity_={in.generation,root_,in.maps.fifoIOVA,s.instanceVram,
                s.userdPoolVram+userdBytes*s.channel,s.channel,s.group,s.runQueue,in.tag};
+    runlistAttempted_=false;
     ++serial_;
     return kIOReturnSuccess;
 }

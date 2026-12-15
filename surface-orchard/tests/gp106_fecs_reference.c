@@ -65,3 +65,32 @@ int reference_fecs(u64 instance, u64 va, u32 bytes, u32 bind, u32 save,
     *pointer=inst.pointer;
     return ret;
 }
+
+// Record the reference FIFO commit against an in-memory pair. No PCI I/O.
+struct nvkm_fifo {
+    struct { struct { struct nvkm_device *device; } subdev; } engine;
+    bool lock;
+};
+struct nvkm_runl { struct nvkm_fifo *fifo; unsigned id; };
+struct nvkm_memory { u64 addr; unsigned target; };
+enum { NVKM_MEM_TARGET_VRAM, NVKM_MEM_TARGET_NCOH };
+static void capture_word(struct nvkm_device *d, u32 reg, u32 data, bool held) {
+    assert(held && d->n<2 && reg==0x002270+d->n*4);
+    d->words[d->n++]=data;
+}
+#define nvkm_memory_addr(p) ((p)->addr)
+#define nvkm_memory_target(p) ((p)->target)
+#define WARN_ON(c) assert(!(c))
+#define spin_lock_irq(p) do { assert(!*(p)); *(p)=true; } while (0)
+#define spin_unlock_irq(p) do { assert(*(p)); *(p)=false; } while (0)
+#define nvkm_wr32(d,reg,data) capture_word(d,reg,data,fifo->lock)
+#include "gp106_runlist.h"
+
+void reference_runlist(u64 offset, u32 route, u32 *words) {
+    struct nvkm_device device={.words=words};
+    struct nvkm_fifo fifo={.engine.subdev.device=&device};
+    struct nvkm_runl runl={&fifo,route};
+    struct nvkm_memory memory={offset,NVKM_MEM_TARGET_VRAM};
+    gk104_runl_commit(&runl,&memory,0,2);
+    assert(!fifo.lock && device.n==2);
+}

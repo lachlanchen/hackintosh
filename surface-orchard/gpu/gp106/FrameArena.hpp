@@ -43,6 +43,7 @@ public:
     // Only during initial context creation, before a saved template exists.
     bool initial(Grant, const gr::Input &, gr::fecs::Binding, Placement &, gr::Workspace &) const;
     bool contains(Grant, const gr::Input &) const;
+    bool runlist(Grant, const gr::Input &, gr::Reservation &) const;
     void invalidate();
 private:
     enum class Phase { empty, bank, placed, closed };

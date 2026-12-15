@@ -205,7 +205,7 @@ profiles, or a cached snapshot when connected or with saved profiles.
 build starts a new scan while connected or the join window is open. This
 is the Orchard menu, not Apple's Wi-Fi provider or AirDrop.
 
-**Apple Wi-Fi trials (24G720).** On binding-6 through binding-11 the updated Orchard uses
+**Apple Wi-Fi trials (24G720).** On binding-6 through binding-12 the updated Orchard uses
 a leaf symbol beside its name, leaving the Wi-Fi symbol to macOS. Open
 **Orchard > Wi-Fi Settings...** for Apple's network list and passwords.
 The status row checks the Marvell station and its matching data port.

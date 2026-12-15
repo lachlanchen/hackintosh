@@ -1156,6 +1156,30 @@ not a write to the mapped GET at 0x88. The fixture supplies device
 responses, execution and the control block in RAM. There was no physical
 mapping, card access, firmware change, CUDA submission or model training.
 
+### One-shot runlist encoding
+
+On 2026-12-15 the [runlist check](../gpu/gp106/Runlist.cpp) connected
+the claimed queue to the page reserved by the frame arena. The page
+address comes from the arena, never a supplied BAR offset. Require the
+same grant, generation, channel, USERD, FIFO, all training page addresses,
+saved GR image and tag. Compare a separate 4 KiB snapshot against the
+group/channel records and zero padding. The serialized owner must provide
+two consecutive, idle and exclusive readings newer than the topology,
+including a matching runlist ID and a queue mask containing this channel.
+An old queue serial cannot consume a new allocation. An attempt on the
+current claim consumes the opportunity, even on failure.
+
+The [reference check](../tools/check_gp106_context.py) selects the
+[GP106 FIFO](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2099-L2123),
+[two-queue format](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gp100.c#L35-L48)
+and [commit function](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c#L405-L423).
+The test records the two reference words in RAM. With the context
+commands above, ASan/UBSan passed 32 simulated bindings covering all 16
+accepted runlist IDs, 24 training steps each, plus 45 rejection cases.
+The test supplies ownership, page readback, scheduler identity and all
+GPU responses. No register access, VRAM write, physical submission,
+hardware completion, CUDA or training was performed.
+
 ### Compute-only submission deadlines
 
 The runner rechecks elapsed time after cursor reads, then passes the

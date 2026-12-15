@@ -975,6 +975,54 @@ the unchanged shortcut and five-second picker. The running driver was
 still binding-11. This verifies the medium, not a binding-12 connection.
 Internal EFI was not changed.
 
+**Interrupted startup, 2026-12-14 to 2026-12-15:** The login record
+and attended check confirmed binding-12 with the passive GTX at the
+expected address. The one attachment completed. The session stopped
+before starting firmware. Later on the **same boot**, RP05 and its
+bridge were present but no NVIDIA PCI endpoint was enumerated. The
+separate Marvell PCI function and matching controller remained present.
+All six core status fields were zero. The registered port, network
+list and association were therefore untested, not failed joins. The
+independent USB adapter passed bound HTTPS. System sleep count was
+zero; neither the time nor the cause of the endpoint loss is known.
+Do not force a second attach, reset the GPU or treat the cached link
+status as a live PCI device. The combined lab prerequisite check stopped.
+
+### Binding-12 live traffic
+
+**2026-12-15, same USB lab boot, 24G720.** With the owner present, the
+[interrupted station check](../tools/resume_station.py) matched the
+private login record and two registry snapshots. The only allowed change
+on the passive GPU branch was an empty bridge. No sleep, mapper, camera
+client, Bluetooth device or published station was present. The separate
+RP01 function, gate and controller were idle. The normal lab check was
+not relaxed. After media verification and a pristine status read, a
+single firmware request transferred 723,540 bytes in 2,762 blocks with
+no retries. The per-boot attempt file is consumed **before** the request.
+Never delete it to retry. This is not a general boot or restart command.
+
+Apple power came on without a manual toggle after port publication.
+SystemConfiguration reported IEEE80211, CoreWLAN saw an active station
+and the Apple menu listed the saved network. The existing saved service
+still said Ethernet. No service was renamed, removed or reordered.
+One fresh scan returned 12 BSS records across both bands. Test data:
+
+| Action | Observed result |
+| --- | --- |
+| Select the owner's WPA2 network in Apple's menu | 5 GHz link, IPv4, six of six Apple HTTP 200 responses over TLS in two minutes |
+| Disconnect in that menu, verify no lease, select again | Link and IPv4 returned. At least five successful HTTPS samples observed. |
+| Request power Off, then On through macOS | Off dropped link and IPv4 but power still read On. After On the saved network rejoined without a click. Six of six HTTPS samples passed over two minutes. |
+
+The two complete `./orchard wifi-link --https --sustain` runs sampled at
+0, 10, 30, 60, 90 and 120 seconds. Each checked the local IPv4 address
+and interface binding; the separate USB default stayed first. The last
+status read before the third run reported three submissions, associations,
+port releases and confirmations, two intentional disconnects, zero join
+failures and zero failed TX completions. No new password was provided.
+This does **not** prove a hardware power cycle, boot-time attachment,
+default-route or DNS behavior, roaming, sleep recovery, or continuous
+throughput. No AWDL interface appeared. Keep the independent adapter.
+
 ### Combined lab
 
 For the original Surface **only**, `configfile /lab.cfg` is the optional
@@ -984,7 +1032,7 @@ with the previous radio. Do not activate the retired `devices.cfg` radio.
 
 | Component | What is present | What is not established |
 | --- | --- | --- |
-| Marvell | [Menu, WPA2 join, DHCP and one bound HTTPS transfer](#binding-9-live-traffic) | Sustained traffic and rejoin failed on binding-9 |
+| Marvell | [Apple menu, WPA2 rejoin, DHCP and repeated bound HTTPS transfers](#binding-12-live-traffic) | Power-off readback, sleep/wake and boot-time association |
 | Apple sharing | Read-only `./orchard airdrop` check | No AWDL peer path or verified AirDrop or Universal Clipboard exchange |
 | Cameras | Dual RGB driver and verified [white indicator + CAM3 standby interlock](CAMERA.md#white-indicator-and-passive-standby-trial) | No IR stream, illumination or face authentication |
 | GTX 1060 | [Passive PCI visibility](NVIDIA-RESEARCH.md#passive-trial-boot-pci-confirmed-compute-unavailable); Intel drives the display | No PCI probe driver, GPU DMA, CUDA runtime or training |

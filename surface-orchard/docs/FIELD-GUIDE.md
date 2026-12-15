@@ -7,6 +7,14 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 ## What actually happened
 
+**2026-12-15, binding-12 lab:** [Three joins, two deliberate disconnects,
+two complete traffic checks](NATIVE-WIFI.md#binding-12-live-traffic).
+Automatic reconnection worked after requesting On. Off dropped the link
+but did not read back as Off. The separate USB adapter remained first.
+No AWDL interface. The passive GTX disappeared from PCI enumeration
+between login and the resumed station test. No GPU reset was attempted.
+No normal startup change or new IR test in this run.
+
 **2026-12-14, normal boot read-only audit:** The recorded ESP had
 all 385 expected front-only files, with 11 additional files outside
 the injection directories. The five-second picker, radio and front
@@ -16,7 +24,7 @@ and the count-only Marvell driver. No EFI write. Use the separate
 [dual profile qualification](DISTRIBUTION.md#promote-dual-video)
 before replacing that camera executable.
 
-**Next Wi-Fi test:** [Binding-12](NATIVE-WIFI.md#binding-12-recovery-trial)
+**Wi-Fi boot check:** [Binding-12](NATIVE-WIFI.md#binding-12-recovery-trial)
 keeps `lab.cfg`. Verify the running version after boot with
 `./orchard check-lab-boot --require-recovery`. Do not confuse the
 one-shot Apple power preference with attaching or starting the radio.
