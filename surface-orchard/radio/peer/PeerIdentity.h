@@ -2,6 +2,7 @@
 #pragma once
 #include "PeerAddress.h"
 #include "PeerCalibration.h"
+#include "PeerMailbox.h"
 
 #ifndef ORCHARD_PEER_FIXTURE
 #error "Paired readback is restricted to the host fixture"
@@ -10,16 +11,6 @@
 /* One nonmoving, zeroed allocation per attempt, owned by the MLAN worker.
  * A station GET brackets the peer GET on each side. This checks reported
  * addresses only: it does not establish concurrent reception or ACKs. */
-typedef struct {
-    mlan_adapter *owner;
-    t_u64 epoch[2], association, start_ns;
-    t_ptr token;
-    t_u8 local[2][MLAN_MAC_ADDR_LENGTH], bssid[MLAN_MAC_ADDR_LENGTH], channel;
-    mlan_ioctl_req req[3];
-    mlan_ds_bss result[3];
-    unsigned issued, completed, discard;
-} orchard_identity;
-
 static inline int orchard_identity_current(const orchard_identity *op,mlan_adapter *a)
 {
     t_u64 now=0;
@@ -54,7 +45,8 @@ static inline int orchard_identity_completed(orchard_identity *op,mlan_adapter *
 
 /* Outside command callbacks. WAIT always retains storage, even after
  * cancellation or expiration. READY is a short-lived observation, not a grant. */
-static inline enum orchard_pair_state orchard_identity_step(orchard_identity *op,mlan_adapter *a,t_ptr token)
+static inline enum orchard_pair_state orchard_identity_issue(orchard_identity *op,mlan_adapter *a,t_ptr token,
+                                                              orchard_mailbox *box)
 {
     if (!op || op->issued>3 || op->completed>op->issued) return ORCHARD_PAIR_WAIT;
     if (!op->issued) {
@@ -87,10 +79,51 @@ static inline enum orchard_pair_state orchard_identity_step(orchard_identity *op
     r->pbuf=(t_u8 *)&op->result[n];
     r->buf_len=sizeof(op->result[n]);
     op->result[n].sub_command=MLAN_OID_BSS_MAC_ADDR;
+    /* A fast return may run before mlan_ioctl returns. Publish only after
+     * the complete operation, command token and destination are initialized. */
+    if (box) __atomic_store_n(&box->active,n+1,__ATOMIC_RELEASE);
     mlan_status status=mlan_ioctl(a,r);
     if (status==MLAN_STATUS_PENDING) return ORCHARD_PAIR_SUBMITTED;
     /* These GETs must be queued to the transport: no cached answers. */
+    if (box) {
+        orchard_mailbox_cancel(box);
+        orchard_mailbox_complete(box,a,r,MLAN_STATUS_FAILURE);
+        return ORCHARD_PAIR_WAIT;
+    }
     op->discard=1;
     orchard_identity_completed(op,a,r,status);
     return orchard_clock_idle(a) ? ORCHARD_PAIR_RETIRED : ORCHARD_PAIR_WAIT;
+}
+
+static inline enum orchard_pair_state orchard_identity_step(orchard_identity *op,mlan_adapter *a,t_ptr token)
+{
+    return orchard_identity_issue(op,a,token,MNULL);
+}
+
+static inline int orchard_probe_finish(void *owner,void *adapter,const mlan_ioctl_req *r,mlan_status status)
+{
+    return orchard_identity_completed((orchard_identity *)owner,(mlan_adapter *)adapter,r,status);
+}
+
+/* Initialize once on a zeroed, nonmoving allocation, before publishing it. */
+static inline int orchard_probe_bind(orchard_probe *p)
+{
+    if (!p || p->box.owner || p->box.active || p->box.cancelled || p->reads.issued || p->retired) return 0;
+    for (unsigned i=0;i<3;++i) p->box.request[i]=&p->reads.req[i];
+    p->box.owner=&p->reads;
+    p->box.finish=orchard_probe_finish;
+    return 1;
+}
+
+/* Run only on the serialized MLAN owner between dispatches. Until the
+ * callback publishes its return, no request fields are read here. */
+static inline enum orchard_pair_state orchard_probe_step(orchard_probe *p,mlan_adapter *a,t_ptr token)
+{
+    if (!p || p->box.owner!=&p->reads || p->retired) return ORCHARD_PAIR_RETIRED;
+    if (__atomic_load_n(&p->box.active,__ATOMIC_ACQUIRE)) return ORCHARD_PAIR_WAIT;
+    if (p->reads.issued && (a!=p->reads.owner || !orchard_clock_idle(a))) return ORCHARD_PAIR_WAIT;
+    if (__atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE)) p->reads.discard=1;
+    enum orchard_pair_state state=orchard_identity_issue(&p->reads,a,token,&p->box);
+    if (state==ORCHARD_PAIR_READY || state==ORCHARD_PAIR_RETIRED) p->retired=1;
+    return state;
 }

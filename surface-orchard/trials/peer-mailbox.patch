@@ -1,0 +1,43 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -28,3 +28,4 @@
+ #include "PeerPacket.h"
+ #include "PeerProfile.h"
++#include "PeerMailbox.h"
+ }
+@@ -42,2 +43,3 @@
+ struct Context {
++    orchard_probe peerProbe;
+     StationMetrics metrics;
+@@ -1356,2 +1358,5 @@
+     if (!host || !request || !host->scanLock) return MLAN_STATUS_FAILURE;
++    if (orchard_mailbox_complete(&host->peerProbe.box,host->adapter,request,status)
++        != ORCHARD_FOREIGN)
++        return MLAN_STATUS_SUCCESS;
+     if (host->power.complete(request,status)) return MLAN_STATUS_SUCCESS;
+@@ -1461,2 +1466,6 @@
+     bzero(host, sizeof(*host));
++    if (!orchard_host_probe_bind(&host->peerProbe)) {
++        IOFree(host, sizeof(*host));
++        return nullptr;
++    }
+     host->controller = controller;
+@@ -1618,2 +1627,3 @@
++    orchard_mailbox_cancel(&host->peerProbe.box);
+     drainCore(host);
+     if (host->adapter) mlan_unregister(host->adapter);
+@@ -1637,2 +1647,3 @@
+     bzero(host->sites,sizeof(host->sites));
++    bzero(&host->peerProbe,sizeof(host->peerProbe));
+     bzero(host->connectPassphrase,sizeof(host->connectPassphrase));
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -37,2 +37,8 @@
+ #include "mlan_main.h"
++#include "PeerIdentity.h"
++
++int orchard_host_probe_bind(orchard_probe *probe)
++{
++	return orchard_probe_bind(probe);
++}
+ #include "mlan_wmm.h"

@@ -228,6 +228,9 @@ def stage(source, reference, tmp):
                   "peer-profile.patch", "peer-startup.patch"):
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                        cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
+    if revision == 12:
+        subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials/peer-mailbox.patch"],
+                       cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
     return revision
 
 
@@ -329,6 +332,8 @@ def check(source, reference, tmp):
     # Both fixtures use the station's debug-level declarations. The radio
     # fixture includes mlan_pcie.c to reach its file-local response routine.
     flags = [*core, *direct, "-DDEBUG_LEVEL1", "-I", tmp / MLAN, *sanitize]
+    if revision == 12:
+        flags.append("-DORCHARD_HOST_MAILBOX")
     clang([*flags, "-c", *[tmp / MLAN / f"mlan_{u}.c" for u in UNITS]])
     for name in ("profile", "radio"):
         objects = [tmp/f"mlan_{u}.o" for u in UNITS if u != "pcie" or name == "profile"]

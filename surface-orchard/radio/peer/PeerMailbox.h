@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+#ifndef ORCHARD_PEER_FIXTURE
+#error "Not a live peer activation path"
+#endif
+
+/* Fixed addresses for all three reads. A callback never dereferences a
+ * station request or follows the request's private pointer to find an owner.
+ * Publish the immutable bindings before enabling callbacks; retire the storage
+ * only after both the worker AND all MLAN callbacks have drained. */
+typedef struct {
+    const mlan_ioctl_req *request[3];
+    void *owner;
+    int (*finish)(void *, void *, const mlan_ioctl_req *, mlan_status);
+    t_u32 active, cancelled;
+} orchard_mailbox;
+
+typedef struct {
+    struct _mlan_adapter *owner;
+    t_u64 epoch[2], association, start_ns;
+    t_ptr token;
+    t_u8 local[2][MLAN_MAC_ADDR_LENGTH], bssid[MLAN_MAC_ADDR_LENGTH], channel;
+    mlan_ioctl_req req[3];
+    mlan_ds_bss result[3];
+    unsigned issued, completed, discard;
+} orchard_identity;
+
+typedef struct {
+    orchard_mailbox box;
+    orchard_identity reads;
+    unsigned retired;
+} orchard_probe;
+
+int orchard_host_probe_bind(orchard_probe *probe);
+
+enum { ORCHARD_FOREIGN, ORCHARD_STALE, ORCHARD_DELIVERED };
+
+static inline void orchard_mailbox_cancel(orchard_mailbox *box)
+{
+    if (box) __atomic_store_n(&box->cancelled,1,__ATOMIC_RELEASE);
+}
+
+static inline int orchard_mailbox_complete(orchard_mailbox *box,void *adapter,
+                                            const mlan_ioctl_req *request,mlan_status status)
+{
+    if (!box || !request) return ORCHARD_FOREIGN;
+    unsigned i=0;
+    while (i<3 && request!=box->request[i]) ++i;
+    if (i==3) return ORCHARD_FOREIGN;
+    t_u32 wanted=i+1;
+    if (status==MLAN_STATUS_PENDING || !__atomic_compare_exchange_n(&box->active,&wanted,4,0,
+            __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return ORCHARD_STALE;
+    /* May be inside the command lock: no scheduling, queue reads or release.
+     * An unrecognized return keeps its slot outstanding for the real owner. */
+    int ok=box->finish && box->finish(box->owner,adapter,request,status);
+    if (!ok) orchard_mailbox_cancel(box);
+    __atomic_store_n(&box->active,ok ? 0 : i+1,__ATOMIC_RELEASE);
+    return ok ? ORCHARD_DELIVERED : ORCHARD_STALE;
+}

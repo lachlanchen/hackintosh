@@ -26,6 +26,7 @@ static orchard_clock_io *pending;
 static orchard_clock_io overlap;
 static orchard_clock_pair *pair;
 static orchard_identity *readback;
+static orchard_probe *probe;
 static mlan_status locked_callback(t_void *context,t_void *lock)
 {
     assert(context==&adapter && lock==&locked && !locked);
@@ -116,6 +117,14 @@ static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
     assert(c==&adapter && locked && !mapped && !timer && !card.cmdrsp_buf);
     if (readback) {
         assert(!pending && !pair && !orchard_clock_idle(&adapter));
+        if (probe) {
+            orchard_mailbox *box=&probe->box;
+            assert(orchard_mailbox_complete(box,&adapter,&overlap.request,status)==ORCHARD_FOREIGN);
+            assert(orchard_mailbox_complete(box,&adapter,r,MLAN_STATUS_PENDING)==ORCHARD_STALE);
+            assert(orchard_mailbox_complete(box,&adapter,r,status)==ORCHARD_DELIVERED);
+            assert(orchard_mailbox_complete(box,&adapter,r,status)==ORCHARD_STALE);
+            return MLAN_STATUS_SUCCESS;
+        }
         assert(!orchard_identity_completed(readback,&adapter,r,MLAN_STATUS_PENDING));
         assert(orchard_identity_completed(readback,&adapter,r,status));
         assert(!orchard_identity_completed(readback,&adapter,r,status));

@@ -1013,12 +1013,14 @@ One fresh scan returned 12 BSS records across both bands. Test data:
 | Disconnect in that menu, verify no lease, select again | Link and IPv4 returned. At least five successful HTTPS samples observed. |
 | Request power Off, then On through macOS | Off dropped link and IPv4 but power still read On. After On the saved network rejoined without a click. Six of six HTTPS samples passed over two minutes. |
 
-The two complete `./orchard wifi-link --https --sustain` runs sampled at
+Three complete `./orchard wifi-link --https --sustain` runs sampled at
 0, 10, 30, 60, 90 and 120 seconds. Each checked the local IPv4 address
 and interface binding; the separate USB default stayed first. The last
 status read before the third run reported three submissions, associations,
 port releases and confirmations, two intentional disconnects, zero join
-failures and zero failed TX completions. No new password was provided.
+failures and zero failed TX completions (827 of 827 complete). The
+automatic rejoin was still active for six more successful samples about
+28 minutes later, without another association or a new password.
 This does **not** prove a hardware power cycle, boot-time attachment,
 default-route or DNS behavior, roaming, sleep recovery, or continuous
 throughput. No AWDL interface appeared. Keep the independent adapter.
@@ -1760,6 +1762,26 @@ the storage until the queued request returns. A successful readback is
 not authorization to transmit and does not show that the firmware
 receives or acknowledges unicast on both addresses. No MAC address
 was changed and no peer was published on the Surface.
+
+#### Command ownership on the host
+
+The [experimental host patch](../trials/peer-mailbox.patch) embeds the
+fixed [reply slots](../radio/peer/PeerMailbox.h) in the controller context
+before registering MLAN. It recognizes the three request addresses, not
+an address supplied in a reply or a caller-supplied token. Other commands
+still go to their original owner. A reply claims the current slot once.
+Cancellation prevents use of a result but does not make the buffer free.
+Only the serialized worker may advance, after both the callback and the
+transport have finished. All callbacks must drain before freeing the context.
+
+In a separate run through the linked MLAN fixture, 210 additional MAC
+GETs produced six accepted triples and 96 rejected attempts. Cases include
+an incorrect adapter, a different slot, cancellation on either side of the
+callback and a response buffer still held by PCIe. The C++ host compiled;
+the simulated card exercised the C completion and worker code, not an
+interrupt on this Mac. The experiment is compile-time gated and has no
+connection to the installed driver. No AWDL port, identity or channel
+schedule was supplied to macOS.
 
 ### Peer transmit ownership
 

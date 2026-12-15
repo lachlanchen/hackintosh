@@ -40,7 +40,8 @@ static void identity_reply(unsigned slot,enum identity_fault fault)
     case RetiredPeer: orchard_retire(adapter.priv[1]); break;
     default: assert(0);
     }
-    assert(orchard_identity_step(readback,&adapter,readback->token)==ORCHARD_PAIR_WAIT);
+    if (probe) assert(orchard_probe_step(probe,&adapter,readback->token)==ORCHARD_PAIR_WAIT);
+    else assert(orchard_identity_step(readback,&adapter,readback->token)==ORCHARD_PAIR_WAIT);
     adapter.cmd_sent=MFALSE;
     if (dispatch) {
         mlan_process_pcie_interrupt_cb(&adapter,RX_CMD_RESP);
@@ -59,6 +60,62 @@ static void identity_reply(unsigned slot,enum identity_fault fault)
     if (fault==RetiredPeer) assert(orchard_publish(adapter.priv[1]));
     adapter.radio_on=MTRUE;
     adapter.scan_processing=MFALSE;
+}
+
+static void mailbox_returns(void)
+{
+    static orchard_probe slot;
+    unsigned good=0,bad=0,requests=0;
+    t_ptr token=20000;
+    for (dispatch=0;dispatch<2;++dispatch) for (unsigned stage=0;stage<3;++stage)
+        for (unsigned fault=0;fault<NumIdentityFaults+3;++fault) {
+            __builtin_memset(&slot,0,sizeof(slot));
+            probe=&slot;
+            readback=&slot.reads;
+            token+=3;
+#ifdef ORCHARD_HOST_MAILBOX
+            assert(orchard_host_probe_bind(probe));
+#else
+            assert(orchard_probe_bind(probe));
+#endif
+            assert(!orchard_probe_bind(probe));
+            for (unsigned i=0;i<3;++i) {
+                assert(orchard_probe_step(probe,&adapter,token)==ORCHARD_PAIR_SUBMITTED);
+                assert(orchard_probe_step(probe,&adapter,token)==ORCHARD_PAIR_WAIT);
+                const unsigned action=stage==i ? fault : 0;
+                orchard_mailbox *box=&probe->box;
+                assert(orchard_mailbox_complete(box,&adapter,&readback->req[(i+1)%3],
+                                                 MLAN_STATUS_SUCCESS)==ORCHARD_STALE);
+                if (action==NumIdentityFaults) orchard_mailbox_cancel(box);
+                if (action==NumIdentityFaults+1) {
+                    assert(orchard_mailbox_complete(box,NULL,&readback->req[i],
+                                                     MLAN_STATUS_SUCCESS)==ORCHARD_STALE);
+                    assert(orchard_probe_step(probe,&adapter,token)==ORCHARD_PAIR_WAIT);
+                }
+                identity_reply(i&1,action<NumIdentityFaults ? (enum identity_fault)action : Matching);
+                ++requests;
+                if (action==NumIdentityFaults+2) orchard_mailbox_cancel(box);
+                /* Callback return is not transport cleanup. */
+                card.cmdrsp_buf=NULL;
+                assert(orchard_probe_step(probe,&adapter,token)==ORCHARD_PAIR_WAIT);
+                card.cmdrsp_buf=&rx;
+                if (action) break;
+            }
+            enum orchard_pair_state final=orchard_probe_step(probe,&adapter,token);
+            if (fault) {
+                assert(final==ORCHARD_PAIR_RETIRED && readback->completed==stage+1);
+                ++bad;
+            } else {
+                assert(final==ORCHARD_PAIR_READY && readback->completed==3);
+                ++good;
+            }
+            assert(orchard_probe_step(probe,&adapter,token)==ORCHARD_PAIR_RETIRED);
+            assert(orchard_clock_idle(&adapter) && !probe->box.active);
+        }
+    assert(good==6 && bad==96 && requests==210);
+    probe=NULL;
+    readback=NULL;
+    puts("Passed: peer callback handoff, 210 MAC reads, 6 drained triples and 96 rejected attempts.");
 }
 
 static void addresses(void)
@@ -107,6 +164,7 @@ static void addresses(void)
             assert(orchard_clock_idle(&adapter));
         }
     assert(ok==6 && bad==78 && completed_gets==174);
+    mailbox_returns();
     readback=NULL;
     orchard_retire(&peer);
     adapter.priv[1]=NULL;
