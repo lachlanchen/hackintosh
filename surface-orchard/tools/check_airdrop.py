@@ -66,45 +66,64 @@ def linked_port(nodes):
     return identity if type(status) is int and 0 <= status <= 0xffffffff and status & 3 == 3 else None
 
 
-def peer_on_radio(nodes):
-    """Require one actual peer network service inside the validated controller tree."""
-    if not interface(nodes):
-        return False
+def peer_identity(nodes):
+    """A name cannot distinguish a restarted peer from the original service."""
+    original = port_identity(nodes)
+    if not original or original[2] != "OrchardPort":
+        return None
     pending = list(nodes[0]["IORegistryEntryChildren"])
-    matches = 0
+    peer = None
     while pending:
         item = pending.pop()
         if not isinstance(item, dict):
-            return False
+            return None
         children = item.get("IORegistryEntryChildren", [])
         if not isinstance(children, list):
-            return False
+            return None
         pending.extend(children)
         names = [item[k] for k in ("BSD Name", "IOBSDName") if k in item]
         if "awdl0" in names:
-            if any(n != "awdl0" for n in names) or item.get("IOObjectClass") not in PEER_CLASSES:
-                return False
-            matches += 1
-    return matches == 1
+            number = item.get("IORegistryEntryID")
+            kind = item.get("IOObjectClass")
+            if (peer is not None or any(n != "awdl0" for n in names) or kind not in PEER_CLASSES
+                    or type(number) is not int or not 0 < number < 1 << 64 or number in original[1]):
+                return None
+            peer = kind, number
+    return peer
 
 
-def bluetooth_ready():
+def bluetooth_identity():
     controllers = registry("-c", "IOBluetoothHCIController", 1)
     if (not isinstance(controllers, list) or len(controllers) != 1 or not isinstance(controllers[0], dict)
             or controllers[0].get("BluetoothTransportConnected") is not True
             or controllers[0].get("Built-In") is not True):
-        return False
+        return None
+    number = controllers[0].get("IORegistryEntryID")
+    return number if type(number) is int and 0 < number < 1 << 64 else None
+
+
+def powered_controller():
+    controller_id = bluetooth_identity()
+    if controller_id is None:
+        return None
     # Never echo the profiler response: it may also contain paired device names.
     try:
         raw = subprocess.check_output(["/usr/sbin/system_profiler", "SPBluetoothDataType", "-json"],
                                       timeout=15, stderr=subprocess.DEVNULL)
         entries = json.loads(raw)["SPBluetoothDataType"]
         if not isinstance(entries, list) or len(entries) != 1:
-            return False
+            return None
         controller = entries[0]["controller_properties"]
-        return controller["controller_state"] == "attrib_on" and controller["controller_transport"] == "USB"
+        if (controller["controller_state"] == "attrib_on" and controller["controller_transport"] == "USB"
+                and controller_id == bluetooth_identity()):
+            return controller_id
     except (KeyError, TypeError, OSError, ValueError, subprocess.SubprocessError):
-        return False
+        pass
+    return None
+
+
+def bluetooth_ready():
+    return powered_controller() is not None
 
 
 def valid_counts(values):
@@ -417,13 +436,18 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
         print("Native link changed or inactive. No CoreWLAN check.")
         return 77
     if not original:
+        if (not station_only and not nodes and registry("-c","OrchardGP106Qualification",1) and
+                report().get("compute_trial") in ("physical-v2", "capacity-v1")):
+            print("Isolated GTX boot: no Marvell station or peer Wi-Fi. Normal macOS has the station driver.")
+            print("The AirDrop menu item alone does not provide a peer connection.")
+            return 77
         print("No unique Surface Marvell network port. No interface guessed.")
         return 77
     name = original[0]
     print("Surface Marvell port:", name, flush=True)
     if not station_only:
-        peer = peer_on_radio(nodes)
-        bt = bluetooth_ready()
+        peer = peer_identity(nodes)
+        bt = powered_controller()
         print("Built-in Bluetooth transport connected and powered:", "yes" if bt else "not confirmed")
         print("awdl0 under the Marvell controller:", "yes" if peer else "not confirmed", flush=True)
     with tempfile.TemporaryDirectory() as temp:
@@ -435,6 +459,9 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
         current = registry("-c","MarvellW8897Controller",6)
         if identity(current) != original:
             print("Port changed while preparing the check.")
+            return 77
+        if not station_only and peer_identity(current) != peer:
+            print("Peer interface changed while preparing the check.")
             return 77
         flag = "--review-service" if review_service else "--link" if expected_link is not None else "--station-only"
         args = [probe, name] + ([flag] if station_only else [])
@@ -453,4 +480,8 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             else:
                 print("Native service and radio power confirmed. No join, traffic or AirDrop test.")
             return 0
-        return 0 if peer and bt and peer_on_radio(current) else 77
+        if not peer or not bt or peer_identity(current) != peer or powered_controller() != bt:
+            print("Stable Marvell peer and powered Bluetooth not confirmed.")
+            return 77
+        print("Local prerequisites stayed present. An iPhone transfer is still required.")
+        return 0

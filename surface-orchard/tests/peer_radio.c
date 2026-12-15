@@ -105,7 +105,7 @@ static mlan_status unmap_cmd(t_void *c,t_u8 *p,t_u64 token,t_u32 size,t_u32 dire
 static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
 {
 #ifdef ORCHARD_HOST_MAILBOX
-    if (writes==8 && adapter.orchard_secondary_owner) {
+    if (writes==8 && adapter.orchard_secondary_owner && !adapter.orchard_probe_slot) {
         assert(mapped && adapter.mlan_processing && card.cmdrsp_buf==&rx);
         assert(secondary && adapter.orchard_secondary_owner==secondary && secondary->completed);
         writes=0;
@@ -361,8 +361,8 @@ static void pairs(void)
     puts("Passed: 1024 paired clock attempts; 1664 completions; 192 single-use projections.");
 }
 
-#include "peer_identity.inc"
 #include "peer_secondary.inc"
+#include "peer_identity.inc"
 #include "peer_arrival.inc"
 #include "peer_control.inc"
 #include "peer_ingress.inc"

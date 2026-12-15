@@ -153,9 +153,21 @@ static void worker_returns(void)
 {
     static orchard_probe slot;
     unsigned matches=0,rejected=0,commands=0;
-    for (unsigned fault=0;fault<5;++fault) {
+    __builtin_memset(&slot,0,sizeof(slot));
+    assert(orchard_host_probe_bind(&slot) && !orchard_host_probe_arm(&slot,&adapter,99));
+    for (unsigned fault=0;fault<12;++fault) {
+        startup_for_join(fault&1);
         __builtin_memset(&slot,0,sizeof(slot));
         assert(orchard_host_probe_bind(&slot));
+        if (fault>=9) {
+            if (fault==9) orchard_association_changed(&station);
+            if (fault==10) orchard_secondary_cancel(&startup);
+            if (fault==11) { orchard_retire(adapter.priv[1]); assert(orchard_publish(adapter.priv[1])); }
+            assert(!orchard_host_probe_arm(&slot,&adapter,99));
+            assert(!adapter.orchard_probe_slot && !writes);
+            adapter.orchard_secondary_owner=MNULL;
+            continue;
+        }
         assert(orchard_host_probe_arm(&slot,&adapter,99));
         writes=0;
         adapter.data_sent=MTRUE;
@@ -171,17 +183,25 @@ static void worker_returns(void)
         case 2: now+=100000000; break;
         case 3: orchard_retire(adapter.priv[1]); assert(orchard_publish(adapter.priv[1])); break;
         case 4: adapter.scan_processing=MTRUE; break;
+        case 5: station.curr_addr[4]^=4; break;
+        case 6: adapter.priv[1]->curr_addr[4]^=4; break;
+        case 7: orchard_secondary_cancel(&startup); break;
+        case 8: adapter.orchard_secondary_owner=MNULL; break;
         }
         assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+        if (fault==5) station.curr_addr[4]^=4;
+        if (fault==6) adapter.priv[1]->curr_addr[4]^=4;
         adapter.scan_processing=MFALSE;
         assert(slot.retired && slot.observation==ORCHARD_REJECTED && !slot.reads.issued);
         assert(!writes && !mapped && !timer && !locked && orchard_clock_idle(&adapter));
         adapter.data_sent=MFALSE;
         adapter.orchard_probe_slot=MNULL;
+        adapter.orchard_secondary_owner=MNULL;
     }
     for (unsigned stage=0;stage<3;++stage) {
         for (unsigned fault=0;fault<NumIdentityFaults+1;++fault) {
             assert(orchard_clock_idle(&adapter) && !adapter.orchard_probe_slot);
+            startup_for_join((stage+fault)&1);
             __builtin_memset(&slot,0,sizeof(slot));
             probe=&slot;
             readback=&slot.reads;
@@ -217,12 +237,13 @@ static void worker_returns(void)
             if (fault) ++rejected; else ++matches;
             adapter.data_sent=MFALSE;
             adapter.orchard_probe_slot=MNULL; // Simulate teardown only after drain.
+            adapter.orchard_secondary_owner=MNULL;
         }
     }
     probe=NULL;
     readback=NULL;
     assert(matches==3 && rejected==42 && commands==93);
-    puts("MLAN main worker: 5 pre-submit refusals, 93 reads, 3 matching triples, 42 faulted drains.");
+    puts("MLAN main worker: 13 pre-submit refusals, 93 reads, 3 matching triples, 42 faulted drains.");
     puts("History: 45 drained observations, wrong host/link rejected, 3 expiry and withdrawal checks.");
 }
 #endif

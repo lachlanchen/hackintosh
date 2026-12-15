@@ -8,6 +8,28 @@ static inline t_u32 orchard_local_word(const t_u8 *p)
     return orchard_aw16(p) | ((t_u32)orchard_aw16(p+2)<<16);
 }
 
+/* The 24G720 request is not an over-the-air sequence. Its 400 bytes
+ * contain up to 32 native channels, not 128 packed three-byte entries.
+ * Accept only the tested 16-entry, four-AW, 20 MHz social profile. */
+static inline int orchard_local_mask(const t_u8 *request,unsigned size,t_u8 home,t_u16 *out)
+{
+    if (!request || size!=OrchardSequenceBytes || !out || orchard_local_word(request)!=1 ||
+        request[4] || request[5]!=16 || request[6]!=3 || request[7]!=3 ||
+        request[8] || request[9]!=255 || request[10] || request[11]) return 0;
+    t_u16 mask=0;
+    for (unsigned i=0;i<16;++i) {
+        const t_u8 *entry=request+12+12*i;
+        const t_u32 channel=orchard_local_word(entry+4),flags=orchard_local_word(entry+8);
+        if (orchard_local_word(entry)!=1 ||
+            (channel!=6 && channel!=44 && channel!=149) ||
+            (flags&~0x80u)!=(channel==6 ? 0xau : 0x12u)) return 0;
+        if (channel==home) mask|=(t_u16)(1u<<i);
+    }
+    if (!mask) return 0;
+    *out=mask;
+    return 1;
+}
+
 static inline int orchard_sync_master(const t_u8 *p,const orchard_peer_binding *peer)
 {
     static const t_u8 zero[6]={0};
@@ -52,6 +74,10 @@ static inline int orchard_sync_field(orchard_aw_control *c,enum orchard_sync_key
         if (value!=c->binding.channel) return 0;
         c->channel=(t_u8)value;
         return 1;
+    case OrchardSyncSequence: {
+        t_u16 mask;
+        return orchard_local_mask(p,n,c->binding.channel,&mask);
+    }
     default:
         return 0;
     }
@@ -79,12 +105,20 @@ static inline int orchard_aw_update(mlan_adapter *a,const orchard_peer_binding *
         return 0;
     }
     next.binding=*peer;
-    if (!orchard_sync_field(&next,key,p,n)) {
+    if (state->policy==~(t_u64)0 || !orchard_sync_field(&next,key,p,n)) {
         orchard_aw_revoke(state);
         return 0;
     }
     next.seen|=(t_u8)key;
     orchard_aw_retire_slot(state);
+    ++state->policy;
+    if (key==OrchardSyncSequence) {
+        /* The remaining slots and trailer are outside the reviewed profile.
+         * Never retain or echo caller padding. */
+        __builtin_memmove(state->request,p,OrchardActiveSequenceBytes);
+        __builtin_memset(state->request+OrchardActiveSequenceBytes,0,
+                         sizeof(state->request)-OrchardActiveSequenceBytes);
+    }
     state->control=next;
     return 1;
 }
@@ -94,4 +128,14 @@ static inline int orchard_aw_configured(const orchard_aw_control *c,const orchar
     return g && c->seen==OrchardSyncComplete && c->period && c->mode &&
         c->channel==g->peer.channel && orchard_aw_same_peer(&c->binding,&g->peer) &&
         orchard_sync_master(c->master,&g->peer) && !__builtin_memcmp(c->master,g->master,6);
+}
+
+/* Capture before measuring the local phase. Even a byte-identical setter
+ * retires that measurement, independently of slot and association lifetime. */
+static inline t_u64 orchard_aw_policy(const mlan_adapter *a,const orchard_peer_binding *peer)
+{
+    if (!orchard_neighbor(a,peer)) return 0;
+    const orchard_aw_state *s=&a->orchard_aw;
+    return s->control.seen==OrchardSyncComplete && orchard_aw_same_peer(&s->control.binding,peer)
+        ? s->policy : 0;
 }

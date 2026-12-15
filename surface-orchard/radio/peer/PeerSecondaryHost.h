@@ -15,13 +15,25 @@ typedef struct {
     mlan_ioctl_req requests[5];
     mlan_ds_bss bodies[5];
     unsigned issued, completed, shared, failed, finished;
-    t_u32 active, cancelled, armed, notified;
+    t_u32 active, cancelled, armed, notified, verified, channel_hint;
     t_u64 armed_at;
     void (*notify)(void *,int);
 } orchard_secondary;
 
 int orchard_host_secondary_start(orchard_secondary *,void *,void (*)(void *,int));
 int orchard_host_secondary_return(orchard_secondary *,void *,const mlan_ioctl_req *,mlan_status);
+
+/* Linux mwifiex uses both a firmware flag and a separate driver enable.
+ * This is the flag observation only, not a second-channel permission. */
+enum { ORCHARD_BIT_UNKNOWN, ORCHARD_BIT_CLEAR, ORCHARD_BIT_SET };
+static inline t_u32 orchard_channel_hint(const orchard_secondary *op,const void *adapter)
+{
+    if (!op || !adapter || __atomic_load_n(&op->verified,__ATOMIC_ACQUIRE)!=1 ||
+        op->owner!=adapter || __atomic_load_n(&op->cancelled,__ATOMIC_ACQUIRE) ||
+        op->channel_hint>ORCHARD_BIT_SET)
+        return ORCHARD_BIT_UNKNOWN;
+    return op->channel_hint;
+}
 
 static inline void orchard_secondary_cancel(orchard_secondary *op)
 {

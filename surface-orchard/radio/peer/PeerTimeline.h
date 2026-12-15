@@ -4,28 +4,6 @@
 
 extern int orchard_radio_plan(void *, unsigned char *, unsigned char *);
 
-/* The 24G720 request is not an over-the-air sequence. Its 400 bytes
- * contain up to 32 native channels, not 128 packed three-byte entries.
- * Accept only the tested 16-entry, four-AW, 20 MHz social profile. */
-static inline int orchard_local_mask(const t_u8 *request,unsigned size,t_u8 home,t_u16 *out)
-{
-    if (!request || size!=400 || !out || orchard_local_word(request)!=1 ||
-        request[4] || request[5]!=16 || request[6]!=3 || request[7]!=3 ||
-        request[8] || request[9]!=255 || request[10] || request[11]) return 0;
-    t_u16 mask=0;
-    for (unsigned i=0;i<16;++i) {
-        const t_u8 *entry=request+12+12*i;
-        const t_u32 channel=orchard_local_word(entry+4),flags=orchard_local_word(entry+8);
-        if (orchard_local_word(entry)!=1 ||
-            (channel!=6 && channel!=44 && channel!=149) ||
-            (flags&~0x80u)!=(channel==6 ? 0xau : 0x12u)) return 0;
-        if (channel==home) mask|=(t_u16)(1u<<i);
-    }
-    if (!mask) return 0;
-    *out=mask;
-    return 1;
-}
-
 /* Re-run on each handoff under the timeline lock. The owner must retire
  * the non-repeating revision on any policy, phase, power or sync change.
  * Only narrow the remote interval. This is not a channel authorization. */
@@ -73,7 +51,7 @@ static inline int orchard_aw_present(mlan_adapter *a,const orchard_aw_grant *rem
  * The owner supplies separate inputs and must revoke on power, policy,
  * synchronization or peer changes. Never borrow a pointer into a queue. */
 static inline int orchard_aw_replace(mlan_adapter *a,const orchard_aw_grant *remote,
-                                     const orchard_local_aw *local,const t_u8 *request,unsigned size)
+                                     const orchard_local_aw *local)
 {
     if (!a) return 0;
     orchard_aw_state *state=&a->orchard_aw;
@@ -81,11 +59,13 @@ static inline int orchard_aw_replace(mlan_adapter *a,const orchard_aw_grant *rem
     if (!local || local->revision<=state->latest) return 0;
     state->latest=local->revision;
     orchard_home_slot slot;
-    if (state->latest==~(t_u64)0 || !orchard_aw_configured(&state->control,remote) ||
-        !orchard_aw_overlap(a,remote,local,state->latest,request,size,&slot)) return 0;
+    if (state->latest==~(t_u64)0 || !local->policy || local->policy!=state->policy ||
+        !orchard_aw_configured(&state->control,remote) ||
+        !orchard_aw_overlap(a,remote,local,state->latest,state->request,sizeof(state->request),&slot) ||
+        local->policy!=state->policy || local->revision!=state->latest ||
+        !orchard_aw_configured(&state->control,remote)) return 0;
     state->remote=*remote;
     state->local=*local;
-    __builtin_memcpy(state->request,request,sizeof(state->request));
     return 1;
 }
 
@@ -94,9 +74,14 @@ static inline int orchard_aw_slot(mlan_adapter *a,t_u64 revision,
 {
     if (!a || !peer || !revision || revision!=a->orchard_aw.latest) return 0;
     const orchard_aw_state *state=&a->orchard_aw;
-    return orchard_aw_configured(&state->control,&state->remote) &&
-        orchard_aw_same_peer(peer,&state->remote.peer) &&
-        orchard_aw_overlap(a,&state->remote,&state->local,revision,state->request,sizeof(state->request),out);
+    orchard_home_slot slot;
+    if (!out || out==&state->remote.slot || !state->local.policy || state->policy!=state->local.policy ||
+        !orchard_aw_configured(&state->control,&state->remote) ||
+        !orchard_aw_same_peer(peer,&state->remote.peer) ||
+        !orchard_aw_overlap(a,&state->remote,&state->local,revision,state->request,sizeof(state->request),&slot) ||
+        revision!=state->local.revision || revision!=state->latest || state->policy!=state->local.policy) return 0;
+    *out=slot;
+    return 1;
 }
 
 static inline int orchard_aw_queued(mlan_adapter *a,const orchard_tx_packet *tx)

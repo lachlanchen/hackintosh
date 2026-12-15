@@ -3,6 +3,9 @@
 #ifndef ORCHARD_PEER_FIXTURE
 #error "Not a live peer activation path"
 #endif
+#ifdef ORCHARD_HOST_MAILBOX
+#include "PeerSecondaryHost.h"
+#endif
 
 /* Fixed addresses for all three reads. A callback never dereferences a
  * station request or follows the request's private pointer to find an owner.
@@ -28,6 +31,9 @@ typedef struct {
 typedef struct {
     orchard_mailbox box;
     orchard_identity reads;
+#ifdef ORCHARD_HOST_MAILBOX
+    const orchard_secondary *startup;
+#endif
     unsigned retired;
     t_u32 armed, observation;
     t_u64 generation[2], link, requested_ns;

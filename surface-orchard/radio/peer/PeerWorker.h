@@ -2,6 +2,33 @@
 #pragma once
 #include "PeerIdentity.h"
 
+/* First association only. Do not read the mutable station cache on the
+ * host thread. The two port epochs and the association are atomic, and
+ * the startup record is immutable after its release publication. */
+static inline int orchard_worker_origin(const orchard_probe *p,const mlan_adapter *a)
+{
+    const orchard_secondary *s=p->startup;
+    return s && __atomic_load_n(&a->orchard_secondary_owner,__ATOMIC_ACQUIRE)==s &&
+        __atomic_load_n(&s->verified,__ATOMIC_ACQUIRE)==1 && s->owner==a &&
+        s->host==a->pmoal_handle && s->finished && !s->failed && s->notified &&
+        s->issued==(s->shared ? 5u : 3u) && s->completed==s->issued &&
+        s->epoch[0]==p->generation[0] && s->epoch[1]==p->generation[1] &&
+        s->association<~(t_u64)0-1 && s->association+1==p->link &&
+        !__atomic_load_n(&s->cancelled,__ATOMIC_ACQUIRE);
+}
+
+/* Only on the serialized MLAN path. Check before each GET and after
+ * the last return, even when the live cache agrees with all three GETs. */
+static inline int orchard_worker_continuity(const orchard_probe *p,const mlan_adapter *a)
+{
+    if (!orchard_worker_origin(p,a) || !orchard_port(a,a->priv[1],1) ||
+        !orchard_same_association(a,p->link) || !orchard_data_current(a,a->priv[1],p->generation))
+        return 0;
+    const orchard_secondary *s=p->startup;
+    return !__builtin_memcmp(s->original[0],a->priv[0]->curr_addr,6) &&
+           !__builtin_memcmp(s->local,a->priv[1]->curr_addr,6);
+}
+
 /* The host publishes one nonmoving probe under the station connection
  * lock. Readers acquire it only on the serialized MLAN main path. The
  * pointer stays installed until that adapter and all workers are gone. */
@@ -15,8 +42,10 @@ static inline int orchard_worker_arm(orchard_probe *p,mlan_adapter *a,t_ptr toke
     orchard_stamp(a,p->generation);
     p->link=orchard_association(a);
     p->token=token;
+    p->startup=__atomic_load_n(&a->orchard_secondary_owner,__ATOMIC_ACQUIRE);
     void *empty=MNULL;
     if (!(p->generation[0]&1) || !(p->generation[1]&1) || !orchard_same_association(a,p->link) ||
+        !orchard_worker_origin(p,a) ||
         !orchard_clock_now(a,&p->requested_ns) ||
         __atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE) ||
         !__atomic_compare_exchange_n(&a->orchard_probe_slot,&empty,p,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED)) {
@@ -36,7 +65,8 @@ static inline int orchard_worker_confirm(const orchard_probe *p,mlan_adapter *a,
         p->reads.epoch[0]==p->generation[0] && p->reads.epoch[1]==p->generation[1] &&
         p->requested_ns<=p->reads.start_ns && p->reads.start_ns<=sampled &&
         __atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE)==p &&
-        orchard_identity_current(&p->reads,a) && orchard_commands_drained(a,MTRUE) &&
+        orchard_worker_continuity(p,a) && orchard_identity_current(&p->reads,a) &&
+        orchard_commands_drained(a,MTRUE) &&
         orchard_clock_now(a,&end) && end>=sampled && end-p->requested_ns<100000000 &&
         !__atomic_load_n(&p->box.active,__ATOMIC_ACQUIRE) &&
         !__atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE);
@@ -50,7 +80,8 @@ static inline unsigned orchard_worker_history(const orchard_probe *p,const void 
     const t_u32 status=__atomic_load_n(&p->observation,__ATOMIC_ACQUIRE);
     if (status==ORCHARD_UNOBSERVED) return status;
     if (status!=ORCHARD_MATCHED || !adapter || !token || token!=p->token ||
-        p->reads.owner!=adapter || p->box.owner!=&p->reads ||
+        p->reads.owner!=adapter || p->box.owner!=&p->reads || !p->startup ||
+        __atomic_load_n(&p->startup->cancelled,__ATOMIC_ACQUIRE) ||
         __atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE)) return ORCHARD_REJECTED;
     return ORCHARD_MATCHED;
 }
@@ -64,8 +95,7 @@ static inline int orchard_worker_step(mlan_adapter *a)
     orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
     if (!p || p->retired || !orchard_commands_drained(a,MTRUE)) return 0;
     t_u64 now=0;
-    if (!orchard_same_association(a,p->link) ||
-        orchard_epoch(a,0)!=p->generation[0] || orchard_epoch(a,1)!=p->generation[1] ||
+    if (!orchard_worker_continuity(p,a) ||
         !orchard_clock_now(a,&now) || now<p->requested_ns || now-p->requested_ns>=100000000)
         orchard_mailbox_cancel(&p->box);
     enum orchard_pair_state state=orchard_probe_drain(p,a,p->token,MTRUE);

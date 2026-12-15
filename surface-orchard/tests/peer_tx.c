@@ -29,8 +29,7 @@ static chan_freq_power_t region={.channel=44,.freq=5220};
 static t_u64 opportunity(const orchard_peer_binding *link)
 {
     const orchard_aw_grant remote={.peer=*link,.slot=home,.master={2,8,0,0,0,6}};
-    sync_setup(&a,&remote);
-    const orchard_local_aw local={.binding=*link,.revision=a.orchard_aw.latest+1,
+    orchard_local_aw local={.binding=*link,.revision=a.orchard_aw.latest+1,
         .open_ns=home.start_ns,.close_ns=home.end_ns,.counter=3,.country={'U','S'}};
     t_u8 schedule[400]={[0]=1,[5]=16,[6]=3,[7]=3,[9]=255};
     for (unsigned i=0;i<16;++i) {
@@ -38,8 +37,9 @@ static t_u64 opportunity(const orchard_peer_binding *link)
         schedule[16+12*i]=i?6:44;
         schedule[20+12*i]=i?10:18;
     }
-    assert(orchard_aw_replace(&a,&remote,&local,schedule,sizeof(schedule)));
+    local.policy=sync_setup(&a,&remote,schedule);
     __builtin_memset(schedule,0,sizeof(schedule)); /* release source */
+    assert(orchard_aw_replace(&a,&remote,&local));
     return local.revision;
 }
 
@@ -586,12 +586,14 @@ static void change_policy(void)
         assert(opportunity(&previous.remote.peer)==previous.latest+1);
         break;
     case Replay:
-        assert(!orchard_aw_replace(&a,&previous.remote,&previous.local,previous.request,400));
+        assert(!orchard_aw_replace(&a,&previous.remote,&previous.local));
         break;
     case Shorter:
         ++previous.local.revision;
-        assert(!orchard_aw_replace(&a,&previous.remote,&previous.local,previous.request,399));
-        assert(!orchard_aw_replace(&a,&previous.remote,&previous.local,previous.request,400));
+        assert(!orchard_aw_update(&a,&previous.remote.peer,OrchardSyncSequence,previous.request,399));
+        assert(!orchard_aw_replace(&a,&previous.remote,&previous.local));
+        previous.local.policy=sync_setup(&a,&previous.remote,previous.request);
+        assert(!orchard_aw_replace(&a,&previous.remote,&previous.local));
         break;
     case BadRequest: a.orchard_aw.request[16]=149; break;
     case MissedCounter: a.orchard_aw.local.counter=4; break;
@@ -605,7 +607,10 @@ static void change_policy(void)
         assert(orchard_aw_update(&a,0,OrchardSyncEnable,off,sizeof(off)));
         break;
     }
-    case SyncReplaced: sync_setup(&a,&previous.remote); break;
+    case SyncReplaced:
+        assert(orchard_aw_update(&a,&previous.remote.peer,OrchardSyncSequence,previous.request,400));
+        assert(a.orchard_aw.policy!=previous.policy && !a.orchard_aw.local.revision);
+        break;
     case WrongMaster: ++a.orchard_aw.control.master[5]; break;
     case SyncRecordShort: {
         t_u8 state[8]={1};

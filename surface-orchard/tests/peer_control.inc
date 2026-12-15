@@ -2,7 +2,7 @@
 // Synthetic settings only, not signals from the Apple peer stack.
 static const enum orchard_sync_key fields_sync[]={
     OrchardSyncEnable, OrchardSyncParams, OrchardSyncState,
-    OrchardSyncPresence, OrchardSyncChannel
+    OrchardSyncPresence, OrchardSyncChannel, OrchardSyncSequence
 };
 
 static unsigned sync_record(const orchard_aw_grant *g,unsigned field,t_u8 *r)
@@ -20,7 +20,7 @@ static unsigned sync_record(const orchard_aw_grant *g,unsigned field,t_u8 *r)
     }
 }
 
-static void sync_setup(mlan_adapter *a,const orchard_aw_grant *g)
+static t_u64 sync_setup(mlan_adapter *a,const orchard_aw_grant *g,const t_u8 *schedule)
 {
     t_u8 buf[25],*r=buf+1;
     for (unsigned i=0;i<5;++i) {
@@ -28,5 +28,9 @@ static void sync_setup(mlan_adapter *a,const orchard_aw_grant *g)
         assert(orchard_aw_update(a,&g->peer,fields_sync[i],r,n));
         __builtin_memset(r,0x99,n);
     }
+    assert(orchard_aw_update(a,&g->peer,OrchardSyncSequence,schedule,OrchardSequenceBytes));
     assert(orchard_aw_configured(&a->orchard_aw.control,g));
+    const t_u64 policy=orchard_aw_policy(a,&g->peer);
+    assert(policy);
+    return policy;
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#include "PeerRequest.h"
 
 typedef struct {
     t_u64 epoch[2], association;
@@ -33,7 +34,7 @@ typedef struct {
  * remote counter, a callback timestamp or the time a command was queued. */
 typedef struct {
     orchard_peer_binding binding;
-    t_u64 revision, open_ns, close_ns;
+    t_u64 revision, policy, open_ns, close_ns;
     t_u16 counter;
     t_u8 country[2];
 } orchard_local_aw;
@@ -42,23 +43,23 @@ typedef struct {
  * or interface that may disappear while a packet is waiting. Serialized
  * by the same owner as MLAN queueing and station state transitions. */
 typedef struct {
-    t_u64 latest;
+    t_u64 latest, policy;
     orchard_aw_control control;
     orchard_aw_grant remote;
     orchard_local_aw local;
-    t_u8 request[400];
+    t_u8 request[OrchardSequenceBytes];
 } orchard_aw_state;
 
 static inline void orchard_aw_retire_slot(orchard_aw_state *state)
 {
     __builtin_memset(&state->remote,0,sizeof(state->remote));
     __builtin_memset(&state->local,0,sizeof(state->local));
-    __builtin_memset(state->request,0,sizeof(state->request));
 }
 
 static inline void orchard_aw_revoke(orchard_aw_state *state)
 {
-    /* Keep the high-water mark across disconnect and same-address rebind. */
+    /* Keep both high-water marks across disconnect and same-address rebind. */
     orchard_aw_retire_slot(state);
     __builtin_memset(&state->control,0,sizeof(state->control));
+    __builtin_memset(state->request,0,sizeof(state->request));
 }

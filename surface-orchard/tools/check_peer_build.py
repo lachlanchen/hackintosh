@@ -277,7 +277,7 @@ def warnings_from(log):
     return warnings
 
 
-def link_host(source, tmp, core, cpp, direct, checked):
+def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
     """An MH_OBJECT, never a kext. No firmware, entry point, bundle or loader."""
     from stage_station import RADIO_12
     reference = source/"build/xcode/Build/Products/Release/MarvellW8897Kext.kext/Contents/MacOS/MarvellW8897Kext"
@@ -288,7 +288,8 @@ def link_host(source, tmp, core, cpp, direct, checked):
     warnings = Counter()
 
     def run(*args):
-        result = subprocess.run(["/usr/bin/xcrun", *args], text=True, capture_output=True, timeout=180, cwd=work)
+        result = subprocess.run(["/usr/bin/xcrun", *args], text=True, capture_output=True,
+                                timeout=1800 if slow_host else 180, cwd=work)
         if result.returncode:
             raise ValueError(f"{args[0]} failed: {result.stderr[-1800:]}")
         warnings.update(warnings_from(result.stderr))
@@ -320,13 +321,17 @@ def link_host(source, tmp, core, cpp, direct, checked):
           "Matched all 930 station imports; firmware deliberately absent.", flush=True)
 
 
-def check(source, reference, tmp):
+def check(source, reference, tmp, *, slow_host=False):
     revision = stage(source, reference, tmp)
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
 
+    # Only host timeouts: simulators still use their original device deadlines.
+    run_limit = 300 if slow_host else 15
+    build_limit = 900 if slow_host else 120
+
     def clang(args, cxx=False, *, timeout=120):
         return subprocess.check_output(["/usr/bin/xcrun", "clang++" if cxx else "clang", *args],
-                                       cwd=tmp, timeout=timeout)
+                                       cwd=tmp, timeout=max(timeout, build_limit))
 
     paths = [source / "MacKernelSDK/Headers", source / "wcl/include", source / "wcl/include/Airport",
              source / "wcl/AirportItlwm", source / "wcl/include/Airport/macOS15"]
@@ -340,7 +345,7 @@ def check(source, reference, tmp):
                  "-x", "c++", "/dev/null"], cxx=True)
     verify_peer(Image(KERNEL, 12), json.loads(ast))
     clang([*cpp, "-I", tmp, ROOT/"tests/peer_protocol.cpp"], cxx=True)
-    print("Matched both peer class sizes and five typed timing setters.", flush=True)
+    print("Matched both peer class sizes and six typed timing setters.", flush=True)
     print("Matched 63 peer declarations and the additional address slot on 24G720.", flush=True)
     print("Matched six AWDL envelope lengths and both channel sequence readers.", flush=True)
     print("Matched eleven reviewed AWDL synchronization routines.", flush=True)
@@ -359,7 +364,7 @@ def check(source, reference, tmp):
         ):
             result = subprocess.run(["/usr/bin/xcrun", compiler, "-fno-caret-diagnostics",
                                      "-I", base / MLAN, *flags, *args],
-                                    cwd=tmp, timeout=120, capture_output=True, text=True)
+                                    cwd=tmp, timeout=build_limit, capture_output=True, text=True)
             warnings.update(warnings_from(result.stderr))
             result.check_returncode()
         return warnings
@@ -382,7 +387,7 @@ def check(source, reference, tmp):
     print(f"Syntax checked {len(UNITS)} MLAN units + C++ host. Warnings: {sum(baseline.values())} normal,"
           f" {sum(trial.values())} experimental.", flush=True)
     if revision == 12:
-        link_host(source, tmp, core, cpp, direct, trial)
+        link_host(source, tmp, core, cpp, direct, trial, slow_host=slow_host)
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
@@ -402,7 +407,7 @@ def check(source, reference, tmp):
         flags = ["-DORCHARD_LEGACY_RX"] if unit == "legacy_rx" else []
         clang([*core, *direct, *flags, "-I", tmp / MLAN, *sanitize, tmp/MLAN/f"mlan_{unit}.c",
                ROOT/"tests/peer_ipv6.c", "-o", test])
-        subprocess.run([test], cwd=tmp, timeout=15, check=True)
+        subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
     for direction, units, tree in (("clock", ["cmdevt"], source), ("clock", ["cmdevt"], tmp),
                                    ("dwell", ["cmdevt"], source), ("dwell", ["cmdevt"], tmp),
                                    ("lifetime", ["init"], tmp), ("tx", ["shim", "txrx", "sta_tx", "scan"], tmp),
@@ -413,7 +418,7 @@ def check(source, reference, tmp):
         clang([*core, *direct, *stock, "-I", tree / MLAN, *sanitize, *objects,
                *[tree / MLAN / f"mlan_{u}.c" for u in units],
                ROOT / f"tests/peer_{direction}.c", "-o", test])
-        subprocess.run([test], cwd=tmp, timeout=15, check=True)
+        subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
     # Both fixtures use the station's debug-level declarations. The radio
     # fixture includes mlan_pcie.c to reach its file-local response routine.
     flags = [*core, *direct, "-DDEBUG_LEVEL1", "-I", tmp / MLAN, *sanitize]
@@ -429,8 +434,8 @@ def check(source, reference, tmp):
             objects.append(protocol)
         test = tmp/f"peer-{name}"
         # Whole-driver sanitizer LTO can take over two minutes at low priority.
-        clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test],timeout=900)
-        subprocess.run([test], cwd=tmp, timeout=15, check=True)
+        clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test], timeout=1800 if slow_host else 900)
+        subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
     print("No device access, peer registration, physical address assignment or AWDL transport.")
 
 
@@ -438,6 +443,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native_source", type=Path)
     parser.add_argument("peer_reference", type=Path)
+    parser.add_argument("--slow-host", action="store_true", help="Allow longer compiler and host fixture wall times")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        check(args.native_source.resolve(strict=True), args.peer_reference.resolve(strict=True), Path(tmp))
+        check(args.native_source.resolve(strict=True), args.peer_reference.resolve(strict=True), Path(tmp),
+              slow_host=args.slow_host)

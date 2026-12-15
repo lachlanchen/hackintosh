@@ -10,12 +10,14 @@ struct apple80211_awdl_sync_params;
 struct apple80211_awdl_sync_state;
 struct apple80211_awdl_presence_mode;
 struct apple80211_awdl_master_channel;
+struct apple80211_awdl_sync_channel_sequence;
 struct IO80211AWDLProtocol {
     virtual IOReturn setAWDL_SYNC_ENABLED(apple80211_awdl_sync_enabled *) = 0;
     virtual IOReturn setAWDL_SYNC_PARAMS(apple80211_awdl_sync_params *) = 0;
     virtual IOReturn setAWDL_SYNC_STATE(apple80211_awdl_sync_state *) = 0;
     virtual IOReturn setAWDL_PRESENCE_MODE(apple80211_awdl_presence_mode *) = 0;
     virtual IOReturn setAWDL_MASTER_CHANNEL(apple80211_awdl_master_channel *) = 0;
+    virtual IOReturn setAWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE(apple80211_awdl_sync_channel_sequence *) = 0;
 };
 #endif
 #include "PeerSetters.hpp"
@@ -59,6 +61,9 @@ extern "C" int peer_setter(orchard_sync_request *out, orchard_sync_key which,
         result = api.setAWDL_PRESENCE_MODE(static_cast<apple80211_awdl_presence_mode *>(arg)); break;
     case OrchardSyncChannel:
         result = api.setAWDL_MASTER_CHANNEL(static_cast<apple80211_awdl_master_channel *>(arg)); break;
+    case OrchardSyncSequence:
+        result = api.setAWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE(
+            static_cast<apple80211_awdl_sync_channel_sequence *>(arg)); break;
     default: return 0;
     }
     *out = fixture.record;

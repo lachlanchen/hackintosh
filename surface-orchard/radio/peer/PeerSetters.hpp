@@ -37,4 +37,7 @@ public:
     IOReturn setAWDL_MASTER_CHANNEL(apple80211_awdl_master_channel *p) override {
         return accept(OrchardSyncChannel, p);
     }
+    IOReturn setAWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE(apple80211_awdl_sync_channel_sequence *p) override {
+        return accept(OrchardSyncSequence, p);
+    }
 };

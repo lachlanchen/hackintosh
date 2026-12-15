@@ -89,8 +89,8 @@ static void timeline(const orchard_aw_grant *remote,const t_u8 fields[77])
     __builtin_memcpy(eth+6,remote->peer.local,6);
     ingress_cases(remote,owner,r,fields);
     controls(remote,owner,r);
-    sync_setup(&adapter,remote);
-    assert(orchard_aw_replace(&adapter,remote,&owner,r,400));
+    owner.policy=sync_setup(&adapter,remote,r);
+    assert(orchard_aw_replace(&adapter,remote,&owner));
     now=owner.open_ns-1;
     assert(!orchard_aw_present(&adapter,remote,&owner,9,r,400,0,&accepted) && !accepted);
     assert(!orchard_peer_encode(&packet,&adapter,memory,sizeof(memory),&remote->peer,9,0,eth,sizeof(eth)));
@@ -109,14 +109,34 @@ static void timeline(const orchard_aw_grant *remote,const t_u8 fields[77])
     t_u32 port=0;
     assert(orchard_tx_finish(adapter.pmoal_handle,&packet.packet,MLAN_STATUS_FAILURE,&port)==MLAN_STATUS_FAILURE);
     assert(port==1 && !packet.owner && !packet.revision);
+    for (unsigned i=0;i<6;++i) {
+        t_u8 update[400];
+        const unsigned n=sync_input(remote,i,update,r);
+        assert(orchard_aw_update(&adapter,&remote->peer,fields_sync[i],update,n));
+        assert(!adapter.orchard_aw.local.revision);
+        ++owner.revision;
+        assert(!orchard_aw_replace(&adapter,remote,&owner)); // old phase, fresh slot number
+        owner.policy=orchard_aw_policy(&adapter,&remote->peer);
+        assert(!orchard_aw_replace(&adapter,remote,&owner)); // consumed on failure
+        ++owner.revision;
+        assert(orchard_aw_replace(&adapter,remote,&owner));
+    }
+    assert(owner.revision==21);
+    adapter.orchard_aw.policy=~(t_u64)0;
+    assert(!orchard_aw_update(&adapter,&remote->peer,OrchardSyncSequence,r,400));
+    assert(!adapter.orchard_aw.control.seen && !adapter.orchard_aw.local.revision);
+    assert(!orchard_aw_policy(&adapter,&remote->peer));
+    assert(adapter.orchard_aw.policy==~(t_u64)0);
     --now; /* Isolate reconnect at an otherwise eligible instant. */
     orchard_association_changed(&station);
-    assert(adapter.orchard_aw.latest==9 && !adapter.orchard_aw.local.revision);
+    assert(adapter.orchard_aw.latest==21 && !adapter.orchard_aw.local.revision);
+    assert(!orchard_aw_policy(&adapter,&remote->peer));
+    for (unsigned i=0;i<400;++i) assert(!adapter.orchard_aw.request[i]);
     assert(!orchard_aw_present(&adapter,remote,&owner,9,r,400,accepted,NULL));
     owner.revision=~(t_u64)0;
-    assert(!orchard_aw_replace(&adapter,remote,&owner,r,400));
+    assert(!orchard_aw_replace(&adapter,remote,&owner));
     owner.revision=1;
-    assert(!orchard_aw_replace(&adapter,remote,&owner,r,400));
+    assert(!orchard_aw_replace(&adapter,remote,&owner));
     assert(adapter.orchard_aw.latest==~(t_u64)0 && !adapter.orchard_aw.local.revision);
     adapter.region_channel[0]=(region_chan_t){0};
     puts("Passed: local 400-byte AW schedule, 65536 masks and counters, regulatory changes and local/peer overlap.");

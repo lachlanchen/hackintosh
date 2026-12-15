@@ -151,6 +151,15 @@ static inline enum orchard_pair_state orchard_secondary_step(orchard_secondary *
 }
 
 #ifdef ORCHARD_HOST_MAILBOX
+static inline t_u32 orchard_firmware_channel_hint(const mlan_adapter *a)
+{
+    const t_u32 bit=1u<<15;
+    if (!a || a->card_type!=CARD_TYPE_PCIE8897 || !(a->init_para.dev_cap_mask&bit) ||
+        !a->fw_cap_info || a->fw_cap_info==~(t_u32)0)
+        return ORCHARD_BIT_UNKNOWN;
+    return a->fw_cap_info&bit ? ORCHARD_BIT_SET : ORCHARD_BIT_CLEAR;
+}
+
 static inline int orchard_secondary_arm(orchard_secondary *op,mlan_adapter *a,void (*done)(void *,int))
 {
     t_u32 unused=0;
@@ -183,8 +192,15 @@ static inline int orchard_secondary_worker(mlan_adapter *a)
     if (state==ORCHARD_PAIR_SUBMITTED) return 1;
     if (state==ORCHARD_PAIR_WAIT) return 0;
     op->notified=1;
-    op->notify(op->host,state==ORCHARD_PAIR_READY && orchard_secondary_current(op,a) &&
-               __atomic_load_n(&a->orchard_secondary_owner,__ATOMIC_ACQUIRE)==op);
+    const int ok=state==ORCHARD_PAIR_READY && orchard_secondary_current(op,a) &&
+                 __atomic_load_n(&a->orchard_secondary_owner,__ATOMIC_ACQUIRE)==op;
+    /* All fields except cancellation are immutable from this point until
+     * the host has drained users of both startup and association probes. */
+    if (ok) {
+        op->channel_hint=orchard_firmware_channel_hint(a);
+        __atomic_store_n(&op->verified,1,__ATOMIC_RELEASE);
+    }
+    op->notify(op->host,ok);
     return 0;
 }
 #endif

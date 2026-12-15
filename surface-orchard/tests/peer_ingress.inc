@@ -291,8 +291,8 @@ static void ingress_cases(const orchard_aw_grant *remote,orchard_local_aw owner,
     ingress_setup();
     ingress.link=&remote->peer;
     owner.revision=1;
-    sync_setup(&adapter,remote);
-    assert(orchard_aw_replace(&adapter,remote,&owner,request,400));
+    owner.policy=sync_setup(&adapter,remote,request);
+    assert(orchard_aw_replace(&adapter,remote,&owner));
     for (unsigned i=0;i<4096+17;++i) {
         unsigned bad=i<4096 ? 0 : i-4095;
         const unsigned length=bad ? 45 : i%1445;
@@ -325,13 +325,13 @@ static void ingress_cases(const orchard_aw_grant *remote,orchard_local_aw owner,
         if (bad==12) adapter.country_code[0]='Z';
         if (bad==13) {
             ++owner.revision;
-            assert(orchard_aw_replace(&adapter,remote,&owner,request,400));
+            assert(orchard_aw_replace(&adapter,remote,&owner));
         }
         if (bad==14) {
             t_u8 off[12]={1};
             assert(orchard_aw_update(&adapter,0,OrchardSyncEnable,off,sizeof(off)));
         }
-        if (bad==15) sync_setup(&adapter,remote);
+        if (bad==15) assert(orchard_aw_update(&adapter,&remote->peer,OrchardSyncSequence,request,400));
         if (bad==16) ++adapter.orchard_aw.control.master[5];
         if (bad==17) orchard_aw_revoke(&adapter.orchard_aw);
         assert(mlan_rx_process(&adapter,&count)==MLAN_STATUS_SUCCESS && count==1);
@@ -352,9 +352,9 @@ static void ingress_cases(const orchard_aw_grant *remote,orchard_local_aw owner,
         adapter.scan_processing=MFALSE;
         adapter.country_code[0]='U';
         if (bad>=14 && bad<17) {
-            sync_setup(&adapter,remote);
+            owner.policy=sync_setup(&adapter,remote,request);
             ++owner.revision;
-            assert(orchard_aw_replace(&adapter,remote,&owner,request,400));
+            assert(orchard_aw_replace(&adapter,remote,&owner));
         }
     }
     assert(ingress.accepted==3072 && ingress.received==4112 && ingress.released==4113);

@@ -103,13 +103,15 @@ class AirDropTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_peer_must_belong_to_exact_controller(self):
-        en = {"IOObjectClass": "IOEthernetInterface", "BSD Name": "en5"}
-        peer = {"IOObjectClass": "IO80211VirtualInterface", "IOBSDName": "awdl0"}
-        ctrl = dict(IOObjectClass="MarvellW8897Controller", IOPCIPrimaryMatch="0x2b3811ab",
+        en = {"IOObjectClass": "OrchardPort", "BSD Name": "en5", "IORegistryEntryID":2, "OrchardStationReady":True}
+        station = dict(IOObjectClass="OrchardInfra",IOInterfaceName="en5",IORegistryEntryID=3)
+        peer = {"IOObjectClass": "IO80211VirtualInterface", "IOBSDName": "awdl0", "IORegistryEntryID":4}
+        ctrl = dict(IOObjectClass="MarvellW8897Controller", IOPCIPrimaryMatch="0x2b3811ab",IORegistryEntryID=1,
+                    OrchardNativeController=True,OrchardNativePort=True,
                     CFBundleIdentifier="brainworks.driver.MarvellW8897")
 
         def valid(*other):
-            return check.peer_on_radio([dict(ctrl, IORegistryEntryChildren=[en, *other])])
+            return check.peer_identity([dict(ctrl, IORegistryEntryChildren=[en, station, *other])])
 
         self.assertTrue(valid(peer))
         self.assertTrue(valid({"IORegistryEntryChildren": [peer]}))
@@ -120,12 +122,15 @@ class AirDropTests(unittest.TestCase):
         self.assertFalse(valid(peer | {"IOObjectClass": "other"}))
         self.assertFalse(valid(peer, {"IORegistryEntryChildren": None}))
         self.assertFalse(valid({"IORegistryEntryName": "awdl0"}))
+        for invalid in (True, None, "4", 0, 1, 2, 3, -1, 1<<64):
+            self.assertIsNone(valid(dict(peer,IORegistryEntryID=invalid)))
 
     @patch("check_airdrop.registry")
     @patch("check_airdrop.subprocess.check_output")
     def test_bluetooth_needs_connected_and_powered(self, profile, registry):
-        hci = {"BluetoothTransportConnected": True, "Built-In": True}
+        hci = {"BluetoothTransportConnected": True, "Built-In": True, "IORegistryEntryID":31}
         for controllers in ([], [hci, hci], [hci | {"Built-In": 1}],
+                            [dict(hci,IORegistryEntryID=True)], [dict(hci,IORegistryEntryID=None)],
                             [hci | {"BluetoothTransportConnected": False}]):
             registry.return_value = controllers
             self.assertFalse(check.bluetooth_ready())
@@ -139,19 +144,24 @@ class AirDropTests(unittest.TestCase):
             profile.return_value = json.dumps({"SPBluetoothDataType": [{"controller_properties": info}]})
             self.assertIs(check.bluetooth_ready(), expected)
 
-    @patch("check_airdrop.bluetooth_ready")
+        profile.return_value = json.dumps({"SPBluetoothDataType": [{"controller_properties": {
+            "controller_state":"attrib_on","controller_transport":"USB"}}]})
+        registry.side_effect = [[hci], [dict(hci, IORegistryEntryID=32)]]
+        self.assertFalse(check.bluetooth_ready())
+
+    @patch("check_airdrop.powered_controller")
     @patch("check_airdrop.registry")
     @patch("check_airdrop.subprocess.run")
-    def test_system_peer_alone_cannot_pass(self, run, registry, bluetooth):
+    def test_ethernet_port_cannot_pass_even_with_peer_and_system_action(self, run, registry, bluetooth):
         en = {"IOObjectClass": "IOEthernetInterface", "BSD Name": "en5", "IORegistryEntryID":12}
-        peer = {"IOObjectClass": "IO80211VirtualInterface", "BSD Name": "awdl0"}
+        peer = {"IOObjectClass": "IO80211VirtualInterface", "BSD Name": "awdl0", "IORegistryEntryID":13}
         ctrl = dict(IOObjectClass="MarvellW8897Controller", IOPCIPrimaryMatch="0x2b3811ab", IORegistryEntryID=11,
                     CFBundleIdentifier="brainworks.driver.MarvellW8897")
         run.return_value.returncode = 0
-        for present, power, code in ((False, True, 77), (True, False, 77), (True, True, 0)):
+        for present, power in ((False, 15), (True, None), (True, 15)):
             registry.return_value = [dict(ctrl, IORegistryEntryChildren=[en, peer] if present else [en])]
             bluetooth.return_value = power
-            self.assertEqual(check.observe(), code)
+            self.assertEqual(check.observe(), 77)
         run.return_value.returncode = 77
         self.assertEqual(check.observe(), 77)
 
@@ -166,6 +176,41 @@ class StationCheck(unittest.TestCase):
                          IOPCIPrimaryMatch="0x2b3811ab",CFBundleIdentifier="brainworks.driver.MarvellW8897",
                          MarvellFirmwareBands=3,OrchardNativeController=True,OrchardNativePort=True,
                          IORegistryEntryChildren=[self.en,self.infra])
+
+    @patch("check_airdrop.powered_controller")
+    @patch("check_airdrop.registry")
+    @patch("check_airdrop.subprocess.run")
+    def test_sharing_rechecks_the_same_ports_and_power(self, run, registry, bluetooth):
+        peer = {"IOObjectClass":"IO80211VirtualInterface","BSD Name":"awdl0","IORegistryEntryID":40}
+        full = dict(self.ctrl,IORegistryEntryChildren=[self.en,self.infra,peer])
+        other = dict(self.ctrl,IORegistryEntryChildren=[self.en,self.infra,dict(peer,IORegistryEntryID=41)])
+        run.return_value.returncode=0
+        with patch("sys.stdout",new=io.StringIO()):
+            for before, middle, after, bt, expected in (
+                    (full,full,full,[50,50],0), (full,full,full,[50,51],77),
+                    (full,full,full,[50,None],77), (full,full,full,[None],77),
+                    (full,full,other,[50],77), (full,other,full,[50],77),
+                    (self.ctrl,full,full,[50],77), (full,self.ctrl,full,[50],77),
+                    (self.ctrl,self.ctrl,self.ctrl,[50],77)):
+                registry.side_effect=[[before],[middle],[after]]
+                bluetooth.side_effect=bt
+                run.reset_mock()
+                self.assertEqual(check.observe(),expected)
+                self.assertEqual(run.call_count,1 if before!=middle else 2)
+
+    @patch("check_airdrop.powered_controller")
+    @patch("check_airdrop.report")
+    @patch("check_airdrop.registry")
+    @patch("check_airdrop.subprocess.run")
+    def test_compute_explanation_is_not_a_capability(self,run,registry,report,bluetooth):
+        for kind in ("physical-v2","capacity-v1","retired",None):
+            registry.side_effect=[[],[{}]]
+            report.return_value={"compute_trial":kind}
+            with patch("sys.stdout",new=io.StringIO()) as out:
+                self.assertEqual(check.observe(),77)
+                self.assertEqual("Isolated GTX boot" in out.getvalue(),kind in ("physical-v2","capacity-v1"))
+        run.assert_not_called()
+        bluetooth.assert_not_called()
 
     def test_live_refusal_summary_needs_the_matching_build(self):
         for version,step,note in ((1,11,"policy mismatch"),(2,22,"security advertisement")):
@@ -340,7 +385,7 @@ class StationCheck(unittest.TestCase):
             self.assertEqual(error.exception.code,2)
         scan.assert_not_called()
 
-    @patch("check_airdrop.bluetooth_ready")
+    @patch("check_airdrop.powered_controller")
     @patch("check_airdrop.report")
     @patch("check_airdrop.registry")
     @patch("check_airdrop.subprocess.run")

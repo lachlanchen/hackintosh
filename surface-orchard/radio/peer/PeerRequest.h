@@ -4,13 +4,16 @@
 /* Internal discriminants, not Apple command numbers or wire layouts. */
 enum orchard_sync_key {
     OrchardSyncEnable = 1, OrchardSyncParams = 2, OrchardSyncState = 4,
-    OrchardSyncPresence = 8, OrchardSyncChannel = 16, OrchardSyncComplete = 31
+    OrchardSyncPresence = 8, OrchardSyncChannel = 16, OrchardSyncSequence = 32,
+    OrchardSyncComplete = 63
 };
+
+enum { OrchardSequenceBytes = 400, OrchardActiveSequenceBytes = 12 + 16*12 };
 
 typedef struct {
     enum orchard_sync_key key;
     unsigned count;
-    unsigned char bytes[24];
+    unsigned char bytes[OrchardSequenceBytes];
 } orchard_sync_request;
 
 static inline unsigned orchard_sync_size(enum orchard_sync_key key)
@@ -21,6 +24,7 @@ static inline unsigned orchard_sync_size(enum orchard_sync_key key)
     case OrchardSyncState: return 24;
     case OrchardSyncPresence:
     case OrchardSyncChannel: return 8;
+    case OrchardSyncSequence: return OrchardSequenceBytes;
     default: return 0;
     }
 }

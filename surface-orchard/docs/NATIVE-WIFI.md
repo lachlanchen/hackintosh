@@ -1209,6 +1209,47 @@ EFI; the new Linux command has not run against the real ESP. The original
 Ubuntu recovery path remains available. An OS update or different driver
 UUID requires fresh qualification before use.
 
+### Marvell on a mapper boot
+
+**Isolated prerequisite, not an installation.** On the 2026-12-15
+physical-v2 compute boot, the 8897 was visible on PCI at 01:00.0 with
+an IOMMU selection property, not an attached station. The Marvell
+Bluetooth USB function was absent. See the separate [Bluetooth service
+check](references/STALLS.md#bluetooth-service-restarts). Do not load
+the working binding-12 driver on this mapper configuration.
+
+The usual firmware and packet mappings request `kMapped` without an
+explicit mapper. XNU can [fall back to the system mapper](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/iokit/Kernel/IODMACommand.cpp#L272-L275).
+The [PCI open path](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1990-L2005)
+can take the device-mapper request from the client before resource
+selection. A selection hint does not establish that a usable mapper
+will be available after opening the device.
+
+`bash scripts/check_radio_mapper.sh` tests the
+[buffer contract](../radio/mapper/RadioTrial.hpp) and compiles the
+[IOKit adapter](../radio/mapper/RadioMapper.cpp) as an unlinked object.
+The caller must own a separate, explicit device-mapper open, power
+generation and close. The adapter requires the recorded PCI identity,
+D0, bus mastering off, a stable command and a device-specific mapper.
+The [Linux 32-bit constraint](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/marvell/mwifiex/pcie.c#L2751-L2755)
+applies to the last byte as well as the first. Keep the CPU descriptor
+and its device-visible address separate. Require one unchanged span,
+explicit completion and detach, then recheck the same provider.
+
+ASan and UBSan checked all 65,536 command words, 8,193 positions around
+the upper address boundary, 230 binding changes and the ten padded
+lengths from 256 through 2560 bytes using synthetic data. No firmware
+is used. A [second fixture](../tests/radio_mapper_adapter.cpp) compiles
+the same IOKit adapter against a host stand-in. It checks 26 initial
+refusals, 48 generation or provider changes and 15 mapping faults.
+It also requires explicit completion before detach: XNU's
+[automatic prepare and detach paths](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/iokit/Kernel/IODMACommand.cpp#L408-L440)
+can clear a failed preparation or complete implicitly. The test cannot
+write a PCI command, ring a doorbell or load a
+driver. Packet rings, cache lifetime, physical BAR addressing, interrupt
+delivery, actual device DMA and simultaneous operation with the GTX
+remain unverified. No radio or GPU boot policy was changed.
+
 ### AirDrop menu bar
 
 On 24G720, open System Settings > Control Center > AirDrop and choose
@@ -1718,13 +1759,15 @@ does not advertise AWDL. Do not fabricate a peer interface, disable signing
 checks or treat working AirPods as evidence of AirDrop. See the
 [two-direction transfer test](HARDWARE-TRIAL.md#airdrop-acceptance).
 
-The local probe now requires an active link-local IPv6 address on the peer
-interface **and** one recognized peer service under the exact Marvell
-controller. An unrelated system interface cannot qualify the card. It also
-checks the built-in Bluetooth HCI transport and USB controller power, not
-Bluetooth advertising or a nearby iPhone. It emits no paired-device names
-or addresses. A missing registry association is inconclusive; even exit 0
-means only that these prerequisites were observed.
+`./orchard airdrop` requires link-local IPv6 on the peer interface
+**and** one recognized peer service under the native Marvell controller.
+Compare the registry identities of the station, port and peer, not just
+the interface names. Repeat the built-in Bluetooth HCI transport and USB
+power checks around a successful local check. Reusing a name after a
+restart is not sufficient. No paired-device names or addresses are
+printed. Exit 0 means local prerequisites only, not BLE advertising or a
+successful transfer. On a recognized isolated GTX boot the command stops
+at exit 77 with a profile-specific explanation, without starting a radio.
 
 ### Marvell peer timing
 
@@ -2025,6 +2068,37 @@ same 930 station imports and the single unlinked firmware image. Nothing
 was loaded. The next physical evidence required is independent address
 readback on a separately qualified dual-port build, not a phone transfer
 against the current single station.
+
+#### First-association continuity
+
+The earlier startup and post-join tests could agree with two different
+pairs of addresses. The [startup worker](../radio/peer/PeerSecondary.h)
+now publishes its immutable successful result only after the last
+response drains. The [post-join worker](../radio/peer/PeerWorker.h)
+requires the same adapter and host, both port lifetimes, exactly the
+first association after startup and the original verified station and
+secondary addresses. It checks again before each GET and after the
+third return. A cancellation invalidates the history. The join itself
+does not have to fit within either 100 ms command window. No MAC address
+is included in the public status.
+
+The [simulated join](../tests/peer_secondary.inc) keeps the same live
+startup allocation, waits 500 ms on the fixture clock and advances the
+connection generation. Both shared and distinct initial addresses reach
+the real command queues. The [post-join test](../tests/peer_identity.inc)
+refused 13 starts before sending a read. The remaining 93 simulated GETs
+gave three complete triples and 42 rejected attempts. Neither receiving
+peer data nor transferring an AirDrop file is established by this check.
+
+The experimental host also reports `OrchardPeerFirmwareBit15`: 0 unknown,
+1 clear, 2 set. This uses the already returned capability word, not an
+extra firmware command. Missing, masked or cancelled evidence is unknown.
+Linux [defines this firmware bit](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/marvell/mwifiex/fw.h#L225)
+but also [requires driver enablement](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/marvell/mwifiex/cfg80211.c#L4478-L4482)
+before offering [two-channel operation](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/marvell/mwifiex/cfg80211.c#L47-L54).
+Do not infer support from the station bands, enable a second channel
+from a bit, or equate Wi-Fi Direct with Apple's peer transport. No
+physical flag value is known on the Surface.
 
 ### Peer transmit ownership
 
@@ -2351,7 +2425,7 @@ peer remain prerequisites for a two-way AirDrop test.
 
 #### Synchronization control records
 
-The [control adapter](../radio/peer/PeerControl.h) consumes five generated
+The [control adapter](../radio/peer/PeerControl.h) consumes six generated
 little-endian records. The checker also pins eleven field readers, setters
 and master-selection routines on 24G720. The [older definitions](https://github.com/laobamac/itlwm/blob/83c423ec5e9791d4f0a5a42cc97e98133642230a/include/Airport/apple80211_ioctl.h#L1039-L1050)
 are too short. The [AX210 example](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L3173-L3213)
@@ -2359,13 +2433,15 @@ is a layout reference, not evidence of support on the 8897.
 
 | Input | Bytes | Deliberately narrow accepted profile (version 1) |
 | --- | ---: | --- |
-| Sync enabled | 12 | Word at 8 is one; zero revokes everything except the highest revision |
+| Sync enabled | 12 | Word at 8 is one; zero revokes everything except the revision counters |
 | Sync parameters | 24 | 16 TU at 4, 8, 12; bounded nonzero period at 16, unused for timing |
 | Sync state | 24 | Role one, master at 8, nonzero byte-sized mode at 16, no warm-up or other flags |
 | Presence | 8 | Four windows |
 | Master channel | 8 | Current social channel of both the AP and bound peer |
+| Synchronization channel sequence | 400 | 16 entries and four windows per entry, including the station channel |
 
-Unknown fields including the last parameter word must be zero. For
+Unused positions after the 16th channel are not retained. Other unknown
+fields including the last parameter word must be zero. For
 the four parameter words only, all ones can preserve a previously
 validated value. Partial profiles, changed association or peer epochs,
 and disagreement with the master from the two observed windows cannot
@@ -2373,9 +2449,14 @@ arm a grant. A master need not be the source of a data frame. Even
 identical control updates withdraw queued grants. These are conservative
 test constraints, not general Apple protocol requirements.
 
-[Tests](../tests/peer_sync.inc) cover all 120 control orders, 125 wrong
-lengths, reserved bits, unsupported roles, address changes, power loss,
-disable and replay. This does not register an Apple interface, elect a
+[Tests](../tests/peer_sync.inc) cover all 720 control orders, 125 wrong
+scalar lengths, reserved bits, unsupported roles, address changes, power
+loss, disable and replay. The 2026-12-15 binding-12 run passed all six
+[typed setters](../radio/peer/PeerSetters.hpp), 544 malformed request
+envelopes, 18 stale owner updates, and all 27 MLAN units under ASan
+and UBSan. Use `--slow-host` with `tools/check_peer_build.py` to allow
+longer compilation and host test wall times without changing the radio
+deadlines. This does not register an Apple interface, elect a
 master, negotiate with a phone or program a firmware clock. No real
 Apple control stream or usable AirDrop transport has been observed.
 
@@ -2388,6 +2469,13 @@ storage. A new revision replaces the old state even for identical times.
 A rejected update revokes the previous state; the high-water mark
 survives withdrawal, reassociation and interface teardown. Replaying a
 revision or reaching the maximum value cannot reopen it.
+
+The window owner can no longer pass an independent sequence to the
+queue. Capture the nonzero policy counter after all six controls and
+**before** measuring the local phase. Each control replacement, even
+an identical one, invalidates the phase and the queued slot. An
+unsuccessful attempt still consumes the proposed slot revision. The
+separate counters survive withdrawal and never wrap.
 
 The [encoder and queue](../radio/peer/PeerTransmit.h) now require the
 installed revision. They recalculate the overlap and check the station's
