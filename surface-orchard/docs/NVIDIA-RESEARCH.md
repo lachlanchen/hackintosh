@@ -2096,10 +2096,12 @@ and values, including instruction tags, padding, table order, entry
 points and delayed completion. A halt alone does not establish DEVINIT:
 the scratch marker must also appear. The model refuses stale initial
 state, changed generation or capacity, and nonmonotonic samples. Both
-elapsed time and a poll limit bound an incomplete wait.
+elapsed time and a poll limit bound an incomplete wait. The final
+halt acknowledgement must also arrive within the elapsed limit. PRE_OS
+must preserve the inherited DEVINIT marker during launch and polling.
 
 [Tests](../tests/gp106_devinit.inc) covered all 262,144 size field
-pairs, 3,531 interruptions and six stalled waits. The register masks
+pairs, 3,535 interruptions and six stalled waits. The register masks
 and ordered writes are checkable offline. Reset effects, a trustworthy
 SB2 ROM, controller access, physical completion, trained VRAM, and a
 GPU-produced answer remain unverified.

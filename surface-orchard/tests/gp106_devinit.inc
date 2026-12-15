@@ -178,6 +178,7 @@ void interrupted() {
     Trace good;
     assert(di::replay(rom, true, first, good) == di::Result::traceComplete);
     unsigned failed = 0;
+    bool preosStage = false;
     for (unsigned i = 1; i <= good.count; ++i) {
         auto fail = [&](Fault fault, di::Result result) {
             Trace test;
@@ -192,12 +193,15 @@ void interrupted() {
         for (auto fault : {Fault::detach, Fault::resize, Fault::backstep, Fault::inaccessible})
             fail(fault, di::Result::stale);
         const auto step = di::Step(good.words.at(2 * (i - 1)));
-        if (step == di::Step::poll || step == di::Step::vector) {
+        if (step == di::Step::poll || step == di::Step::vector || step == di::Step::clearHalt)
             fail(Fault::stuck, di::Result::timedOut);
-        } else {
+        if (step != di::Step::poll && step != di::Step::vector) {
             fail(Fault::oldHalt, di::Result::badReceipt);
             fail(Fault::oldMarker, di::Result::badReceipt);
         }
+        if (preosStage && (step == di::Step::poll || step == di::Step::vector))
+            fail(Fault::oldMarker, di::Result::badReceipt);
+        if (step == di::Step::clearHalt) preosStage = true;
     }
     for (unsigned i = 0; i < 6; ++i) {
         Trace trace;

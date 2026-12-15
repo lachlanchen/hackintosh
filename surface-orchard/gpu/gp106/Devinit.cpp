@@ -121,13 +121,24 @@ struct Replay {
             return false;
         const auto began = last.us;
         if (!send(Step::vector, app.entry)) return false;
+        // PRE_OS inherits DEVINIT's completion marker. A disappearing
+        // marker invalidates this boot even if a later poll restores it.
+        if (prior && !(last.scratch & marker)) {
+            result = Result::badReceipt;
+            return false;
+        }
         // Bound both elapsed time and count; a stuck clock must not spin.
         for (unsigned i = 0; i < timeoutUs / pollUs; ++i) {
             if (last.us - began >= timeoutUs) break;
             if (!send(Step::poll, pollUs)) return false;
             if (last.us - began >= timeoutUs) break;
+            if (prior && !(last.scratch & marker)) {
+                result = Result::badReceipt;
+                return false;
+            }
             if (!(last.control & halt) || !(last.scratch & marker)) continue;
             if (!send(Step::clearHalt)) return false;
+            if (last.us - began >= timeoutUs) break;
             if ((last.control & halt) || !(last.scratch & marker)) {
                 result = Result::badReceipt;
                 return false;
