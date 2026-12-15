@@ -11,7 +11,7 @@ namespace orchard::pascal::channel {
 QueueBacking::~QueueBacking() { discard(); }
 
 IOReturn QueueBacking::discard() {
-    if (training_.claimed_) return kIOReturnBusy;
+    if (training_.claimed_ || pinned()) return kIOReturnBusy;
     root_=0;
     identity_={};
     auto rc=training_.discard();
@@ -108,7 +108,7 @@ IOReturn QueueBacking::prepare(IOMapper &mapper, gr::Input &in, Image &base, gr:
                                uint8_t *workspace, size_t capacity, IOReturn &cleanup) {
     cleanup=kIOReturnSuccess;
     if (poisoned_ || serial_==UINT64_MAX) return kIOReturnNotReady;
-    if (ring_ || training_.prepared_) return kIOReturnBusy;
+    if (ring_ || training_.prepared_ || pinned()) return kIOReturnBusy;
     if (in.maps.fifoIOVA || !in.routing || !workspace || !in.golden.data) return kIOReturnBadArgument;
     for (uint64_t addr : in.maps.training) if (addr) return kIOReturnBadArgument;
     auto rc=training_.prepare(mapper,in.tag,cleanup);

@@ -15,12 +15,15 @@ using namespace orchard::pascal;
 using fixture::bus;
 #ifdef ORCHARD_GR_ORACLE
 extern "C" void reference_runlist(uint64_t,uint32_t,uint32_t *);
+extern "C" void reference_fifo(uint64_t,uint32_t,uint64_t,uint32_t,uint32_t,uint32_t *);
 #endif
 namespace {
 using channel::QueueBacking;
+using channel::Action;
 using TrainingState = TrainingRun::State;
 static unsigned faults=0, runs=0, mappedRuns=0, mappedFaults=0;
 static unsigned scheduleRuns=0,scheduleFaults=0;
+static unsigned sequences=0,sequenceFaults=0;
 
 void clean() {
     for (const fixture::Mapping *m : {static_cast<fixture::Mapping *>(&bus),&bus.fifo}) {
@@ -143,8 +146,12 @@ struct Schedule {
     const gr::Overlay &layout;
     const uint8_t *workspace;
     size_t length;
+    channel::Runlist list{queue,arena,grant};
+    channel::ChannelReading sample{};
+    uint32_t words[7*4]{};
+    unsigned count=0;
 
-    void bind(const gr::Input &in) const {
+    void prepare(const gr::Input &in) {
         gr::Reservation slot{};
         assert(arena.runlist(grant,in,slot) && slot.bytes==page);
         uint8_t snapshot[page]{};
@@ -154,18 +161,69 @@ struct Schedule {
                                       slot.offset,route,3,true,true};
         auto second=first;
         ++second.ordinal;
-        channel::Runlist list(queue,arena,grant);
         channel::RunlistCommand command{};
         assert(list.encode(in,base,layout,workspace,length,first,second,snapshot,page,command));
         assert(command.vramPage*uint64_t(page)==slot.offset && command.idCount==((route<<20)|2));
+        sample={grant.generation,grant.ticket,second.ordinal+1,11,grant.channel,grant.group,route,
+                0,0,0,true,true,true,true};
 #ifdef ORCHARD_GR_ORACLE
         uint32_t expected[2]{};
         reference_runlist(slot.offset,route,expected);
         assert(command.vramPage==expected[0] && command.idCount==expected[1]);
+        reference_fifo(slot.offset,route,in.slots.instanceVram,grant.group,grant.channel,words);
 #endif
         channel::Runlist duplicate(queue,arena,grant);
         assert(!duplicate.encode(in,base,layout,workspace,length,first,second,snapshot,page,command));
+    }
+
+    void expect(const gr::Input &in,Action action,bool closing) {
+        const auto result=list.advance(in,sample,closing);
+        ++sample.ordinal;
+        ++sample.nowUs;
+        assert(result.action==action);
+        if (action==Action::online || action==Action::wait || action==Action::released) {
+            assert(!result.offset && !result.mask && !result.data && !result.tail);
+            return;
+        }
+        assert(result.offset && count<7);
+#ifdef ORCHARD_GR_ORACLE
+        const uint32_t *w=words+4*count;
+        assert(w[0]==result.offset && w[1]==result.mask && w[2]==result.data && w[3]==result.tail);
+#endif
+        if (action==Action::bind || action==Action::unbind)
+            sample.instance=result.data;
+        ++count;
+    }
+
+    void bind(const gr::Input &in) {
+        prepare(in);
+        expect(in,Action::bind,false);
+        expect(in,Action::start,false);
+        expect(in,Action::insert,false);
+        sample.schedule=1<<20;
+        expect(in,Action::wait,false);
+        sample.schedule=0;
+        expect(in,Action::online,false);
         ++scheduleRuns;
+    }
+
+    void retire(const gr::Input &in) {
+        sample.nowUs+=channel::Runlist::budgetUs;
+        sample.enginesIdle=false;
+        expect(in,Action::stop,true);
+        expect(in,Action::preempt,true);
+        sample.preemption=1<<20;
+        expect(in,Action::wait,true);
+        sample.preemption=0;
+        expect(in,Action::remove,true);
+        sample.schedule=1<<20;
+        expect(in,Action::wait,true);
+        sample.schedule=0;
+        sample.enginesIdle=true;
+        expect(in,Action::unbind,true);
+        expect(in,Action::released,true);
+        assert(count==7 && list.advance(in,sample,true).action==Action::refused);
+        ++sequences;
     }
 };
 
@@ -174,7 +232,7 @@ struct Engine final : channel::EngineOwner {
     Port &sim;
     UserdFault fault;
     Binding captured{};
-    const Schedule *schedule=nullptr;
+    Schedule *schedule=nullptr;
     unsigned drains=0;
     explicit Engine(Port &p,UserdFault f=UserdFault::none):sim(p),fault(f) {}
     uint64_t nowUs() const override { return sim.time; }
@@ -215,6 +273,7 @@ struct Engine final : channel::EngineOwner {
     }
     bool revoke(const Binding &id) override {
         sim.badStop=fault==UserdFault::ambiguousStop;
+        if (schedule) schedule->retire(sim.in);
         return sim.stopAndInvalidate(id);
     }
     void isolate(const Binding &id) override { sim.quarantine(id); }
@@ -386,6 +445,95 @@ struct Scene {
         assert(!sim.bound && !sim.sent && !sim.put());
         assert(owner.releaseBacking()==kIOReturnSuccess);
         ++scheduleFaults;
+        clean();
+    }
+
+    void interrupt(const frame::Arena &arena,frame::Grant grant,unsigned phase,unsigned fault) {
+        QueueBacking queue;
+        auto in=stage(queue);
+        Port sim(in);
+        channel::QueueControl owner(queue,sim);
+        assert(owner.claimFreshBacking() && owner.backing().checkInitialImage()==kIOReturnSuccess);
+        Schedule path{queue,arena,grant,base,layout,workspace,length};
+        path.prepare(in);
+        const Action actions[]={Action::bind,Action::start,Action::insert,Action::online,
+            Action::stop,Action::preempt,Action::remove,Action::unbind,Action::released};
+        for (unsigned i=0;i<phase;++i) path.expect(in,actions[i],i>=4);
+        auto r=path.sample;
+        auto altered=in;
+        bool stop=phase>=4;
+        switch (fault) {
+        case 0: ++r.generation; break;
+        case 1: ++r.ticket; break;
+        case 2: --r.ordinal; break;
+        case 3: ++r.channel; break;
+        case 4: ++r.group; break;
+        case 5: ++r.route; break;
+        case 6: r.instance^=1; break;
+        case 7: r.exclusive=false; break;
+        case 8: r.drained=false; break;
+        case 9: r.faultFree=false; break;
+        case 10: r.schedule=UINT32_MAX; break;
+        case 11: r.preemption=UINT32_MAX; break;
+        case 12: stop=!stop; break;
+        case 13: ++altered.tag; break;
+        case 14: altered.maps.fifoIOVA+=page; break;
+        case 15: altered.maps.training[vm::root]+=page; break;
+        case 16: ++altered.slots.channel; break;
+        case 17: assert(phase); r.nowUs=0; break;
+        case 18:
+            assert(phase && phase!=4);
+            r.nowUs=11+(stop ? 4 : 0)+channel::Runlist::budgetUs;
+            break;
+        case 19: assert(phase<3 || phase>=7); r.enginesIdle=false; break;
+        case 20:
+            assert(phase==3 || phase==6 || phase==7);
+            (phase==6 ? r.preemption : r.schedule)=1<<20;
+            for (unsigned i=0;i<channel::Runlist::maxWaits;++i) {
+                const auto w=path.list.advance(in,r,stop);
+                assert(w.action==Action::wait && !w.offset && !w.data);
+                ++r.ordinal;
+            }
+            break;
+        case 21: r.schedule=r.preemption=1<<20; break;
+        default: assert(false);
+        }
+        auto result=path.list.advance(altered,r,stop);
+        assert(result.action==Action::refused && !result.offset && !result.data && !result.tail);
+        assert(path.list.advance(in,path.sample,phase>=4).action==Action::refused);
+        if (phase) {
+            assert(owner.releaseBacking()==kIOReturnNotReady && !owner.quiesceAndUnbind());
+            assert(owner.releaseAfterReset()==kIOReturnNotReady && queue.discard()==kIOReturnBusy);
+            assert(sim.holds==1 && !bus.releases && !bus.fifo.releases);
+            sim.reset=true;
+            assert(owner.releaseAfterReset()==kIOReturnSuccess);
+        } else assert(owner.releaseBacking()==kIOReturnSuccess);
+        assert(!sim.sent && bus.releases==1 && bus.fifo.releases==1);
+        ++sequenceFaults;
+        clean();
+    }
+
+    void prematureStop(const frame::Arena &arena,frame::Grant grant) {
+        QueueBacking queue;
+        auto in=stage(queue);
+        Port sim(in);
+        Engine engine(sim);
+        Schedule path{queue,arena,grant,base,layout,workspace,length};
+        engine.schedule=&path;
+        channel::UserdPort device(queue,engine);
+        channel::QueueControl owner(queue,device);
+        TrainingRun run(owner);
+        run.advance();
+        assert(run.state()==TrainingState::ready);
+        engine.schedule=nullptr; // owner reports success without retiring the runlist
+        run.cancel();
+        assert(sim.stops==1 && sim.holds==1 && run.release()==TrainingRun::Release::quarantined);
+        assert(path.list.advance(in,path.sample,true).action==Action::refused);
+        assert(!bus.releases && !bus.fifo.releases && queue.discard()==kIOReturnBusy);
+        assert(owner.releaseAfterReset()==kIOReturnNotReady);
+        sim.reset=true;
+        assert(owner.releaseAfterReset()==kIOReturnSuccess);
+        ++sequenceFaults;
         clean();
     }
 
@@ -708,6 +856,15 @@ void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overl
     if (stress) {
         scene.testFailures();
         for (unsigned i=0;i<45;++i) mapped.rejectSchedule(arena,grant,i);
+        for (unsigned i=0;i<9;++i) {
+            for (unsigned j=0;j<17;++j) mapped.interrupt(arena,grant,i,j);
+            if (i) mapped.interrupt(arena,grant,i,17);
+            if (i && i!=4) mapped.interrupt(arena,grant,i,18);
+            if (i<3 || i>=7) mapped.interrupt(arena,grant,i,19);
+            if (i==3 || i==6 || i==7) mapped.interrupt(arena,grant,i,20);
+            mapped.interrupt(arena,grant,i,21);
+        }
+        mapped.prematureStop(arena,grant);
         for (unsigned i=1;i<=static_cast<unsigned>(UserdFault::ambiguousStop);++i)
             mapped.rejectMapped(static_cast<UserdFault>(i));
         for (unsigned i=0;i<19;++i) mapped.wrongLease(i);
@@ -726,8 +883,11 @@ void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overl
         std::printf("GP106 USERD: %u hosted blocks x %u steps, %u faults rejected. No hardware mapping.\n",
                     mappedRuns,steps,mappedFaults);
     if (mappedRuns==32) {
-        assert(scheduleRuns==32 && scheduleFaults);
+        assert(scheduleRuns==33 && scheduleFaults);
         std::printf("GP106 runlist: %u simulated bindings, %u rejections. No hardware submission.\n",
                     scheduleRuns,scheduleFaults);
+        assert(sequences==32 && sequenceFaults==186);
+        std::printf("GP106 FIFO: %u complete sequences, %u refused or held. Host records only.\n",
+                    sequences,sequenceFaults);
     }
 }

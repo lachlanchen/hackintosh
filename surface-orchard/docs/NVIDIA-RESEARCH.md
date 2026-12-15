@@ -1199,6 +1199,46 @@ The test supplies ownership, page readback, scheduler identity and all
 GPU responses. No register access, VRAM write, physical submission,
 hardware completion, CUDA or training was performed.
 
+### Pascal channel lifetime
+
+**2026-12-15: offline only.** The [queue owner](../gpu/gp106/QueueControl.cpp)
+and [one-shot sequence](../gpu/gp106/Runlist.cpp) now share the state of
+the scheduler claim. A successful encode is not a successful bind. Before
+the first possible bind, hold both mappings. Require a new, consecutive
+sample of ownership, identity, time, instance readback and drained writes
+at each transition. Use separate 150 ms and 128-wait budgets for startup
+and retirement. These are test limits, not measured hardware latencies.
+
+The [Pascal FIFO](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gp100.c#L113-L133)
+selects [instance-only bind](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gm107.c#L31-L42).
+Do not issue the older channel runlist-selector write. Follow
+[channel initialization and finalization](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/uchan.c#L269-L301):
+
+1. Bind the reserved instance, start the channel and commit the verified
+   group/channel pair. Wait for scheduler completion before permitting PUT.
+2. Stop, request hardware group preemption and wait for it separately.
+   Commit zero entries for this exclusive list. Here the allocation is
+   fixed and still pinned, so reuse the page without changing its contents.
+3. Wait for removal and require idle engines before unbinding. Only a
+   further drained observation of idle engines and a clear instance permits
+   release. A reported stop alone cannot unpin either allocation. Isolation
+   blocks late operations until the owner confirms an independent reset.
+
+The [reference check](../tools/check_gp106_context.py) now also requires
+`gm107.c`, `gf100.c`, `chan.c`, `uchan.c`, `runl.c` and `nv50.c` in the
+Linux v6.12 `nvkm/engine/fifo` directory. The [test recorder](../tests/gp106_fecs_reference.c)
+compiles nine additional upstream routines against private memory. It
+substitutes one exclusive hardware group and channel for the kernel's
+dynamic scheduler lists, and records the two commit words together.
+It checks both pending masks bit by bit. The [host tests](../tests/gp106_queue.cpp)
+compare the seven operations for 32 simulated lifetimes, across 16
+runlist IDs and 24 steps per lifetime. The 186 fault cases include an
+early stop report and a delayed callback after isolation.
+
+These records cannot program a card. There is no installed physical owner,
+engine readback, scheduler lock or register access. Nothing here is part
+of the manual qualification kext or evidence of GPU execution.
+
 ### Compute-only submission deadlines
 
 The runner rechecks elapsed time after cursor reads, then passes the

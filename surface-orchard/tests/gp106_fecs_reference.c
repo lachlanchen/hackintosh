@@ -94,3 +94,80 @@ void reference_runlist(u64 offset, u32 route, u32 *words) {
     gk104_runl_commit(&runl,&memory,0,2);
     assert(!fifo.lock && device.n==2);
 }
+
+// The reference's init/fini call through these stand-ins. Record the
+// pair of runlist words as one transaction under the simulated FIFO lock.
+#undef nvkm_wr32
+struct nvkm_cgrp { struct nvkm_runl *runl; u32 id; u64 page; };
+struct nvkm_chan;
+struct chan_ops {
+    void (*bind)(struct nvkm_chan *);
+    void (*unbind)(struct nvkm_chan *);
+};
+struct nvkm_chan {
+    const struct chan_ops *func;
+    struct nvkm_cgrp *cgrp;
+    struct nvkm_gpuobj *inst;
+    u32 id, errored;
+};
+struct nvkm_object { struct nvkm_chan *chan; };
+static void nvkm_chan_allow(struct nvkm_chan *);
+static void nvkm_chan_block(struct nvkm_chan *);
+static void nvkm_chan_insert(struct nvkm_chan *);
+static void nvkm_chan_remove(struct nvkm_chan *,bool);
+static void fifo_word(struct nvkm_device *d,u32 offset,u32 mask,u32 data,u32 tail) {
+    assert(d->n<7);
+    u32 *p=d->words+4*d->n++;
+    p[0]=offset; p[1]=mask; p[2]=data; p[3]=tail;
+}
+static u32 fifo_read(struct nvkm_device *d,u32 offset) {
+    assert(offset==d->replies[0]);
+    return d->replies[1];
+}
+#define nvkm_wr32(d,r,v) fifo_word(d,r,0,v,0)
+#define nvkm_mask(d,r,m,v) fifo_word(d,r,m,v,0)
+#define nvkm_rd32(d,r) fifo_read(d,r)
+#define nvkm_uchan(o) (o)
+#define atomic_read(p) (*(p))
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-parameter"
+#include "gp106_fifo.h"
+#pragma clang diagnostic pop
+static void nvkm_chan_allow(struct nvkm_chan *c) { gk104_chan_start(c); }
+static void nvkm_chan_block(struct nvkm_chan *c) { gk104_chan_stop(c); }
+static void membership(struct nvkm_chan *c, int count) {
+    u32 pair[2]={0};
+    struct nvkm_device temp={.words=pair};
+    struct nvkm_fifo fifo={.engine.subdev.device=&temp};
+    struct nvkm_runl runl={&fifo,c->cgrp->runl->id};
+    struct nvkm_memory memory={c->cgrp->page,NVKM_MEM_TARGET_VRAM};
+    gk104_runl_commit(&runl,&memory,0,count);
+    assert(!fifo.lock && temp.n==2);
+    fifo_word(c->cgrp->runl->fifo->engine.subdev.device,0x2270,0,pair[0],pair[1]);
+}
+static void nvkm_chan_insert(struct nvkm_chan *c) { membership(c,2); }
+static void nvkm_chan_remove(struct nvkm_chan *c,bool preempt) {
+    assert(preempt);
+    gk110_cgrp_preempt(c->cgrp);
+    membership(c,0);
+}
+
+void reference_fifo(u64 page, u32 route, u64 instance, u32 group, u32 id, u32 *words) {
+    struct nvkm_device d={.words=words};
+    struct nvkm_fifo fifo={.engine.subdev.device=&d};
+    struct nvkm_runl runl={&fifo,route};
+    struct nvkm_cgrp cgrp={&runl,group,page};
+    struct nvkm_gpuobj inst={instance,0};
+    const struct chan_ops ops={gk104_chan_bind_inst,gk104_chan_unbind};
+    struct nvkm_chan chan={&ops,&cgrp,&inst,id,0};
+    struct nvkm_object object={&chan};
+    assert(!nvkm_uchan_init(&object) && d.n==3);
+    assert(!nvkm_uchan_fini(&object,false) && d.n==7);
+    for (unsigned bit=0;bit<32;++bit) {
+        d.replies[1]=1u<<bit;
+        d.replies[0]=0x2284+route*8;
+        assert(gk104_runl_pending(&runl)==(bit==20));
+        d.replies[0]=0x2634;
+        assert(gf100_runl_preempt_pending(&runl)==(bit==20));
+    }
+}

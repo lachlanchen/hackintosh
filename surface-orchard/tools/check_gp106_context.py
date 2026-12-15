@@ -121,6 +121,40 @@ done_inst:
     return "\n".join(methods)
 
 
+FIFO_PINS = {
+    "gm107.c": "5f931394bbf314d65119713936468c5e5d9bd7181f6ea622721014a4ffa4e621",
+    "gf100.c": "049a0ff8c473d28c40b97f6482c47f974338f3df2660e8bb2dd70bfb29e49371",
+    "uchan.c": "da085333c6aaa1789d8df8656ead119d851b7e2e5f0f43ca668221e3d37d2fef",
+    "chan.c": "a85c3ed9aee6f578523a5a427d2214453d71d7ec2960684a07f3ee2157840bc6",
+    "runl.c": "ff0b89d720769d341363739e0073187bab39635f272f30b4daa3f899163de51b",
+    "nv50.c": "15f3770ed12fa370763aa3279815e951160c3fa4270ca40aa68e5361cc3e079c",
+}
+
+
+def fifo_methods(nouveau):
+    folder = nouveau / "nvkm/engine/fifo"
+    code = {name: pinned(folder/name, digest).decode() for name, digest in FIFO_PINS.items()}
+    for name in ("gk104.c", "gk110.c", "gp100.c"):
+        code[name] = pinned(folder/name, CHANNEL_PINS["engine/fifo/"+name][0]).decode()
+    # GP100's channel table uses instance-only bind, not gk104_chan_bind.
+    if not all(token in code["gp100.c"] for token in (
+            "&gm107_chan", "&gk110_cgrp, .force = true", ".preempt_pending = gf100_runl_preempt_pending",
+            ".update = nv50_runl_update", ".pending = gk104_runl_pending")):
+        raise ValueError("Unexpected Pascal FIFO")
+    ops = code["gm107.c"].split("gm107_chan = {", 1)[1].split("\n};", 1)[0]
+    methods = ("gk104_chan_bind_inst", "gk104_chan_start", "gk104_chan_stop", "gk104_chan_unbind")
+    if not all("= "+name+"," in ops for name in methods + ("gk110_chan_preempt",)):
+        raise ValueError("Unverified channel operations")
+    def extract(file, name):
+        source = code[file]
+        pos = source.index("\n"+name+"(")
+        return source[source.rindex("\n", 0, pos)+1:source.index("\n}", pos)+2]
+    return "\n".join([*(extract("gk104.c", fn) for fn in (*methods, "gk104_runl_pending")),
+                      extract("gk110.c", "gk110_cgrp_preempt"),
+                      extract("gf100.c", "gf100_runl_preempt_pending"),
+                      extract("uchan.c", "nvkm_uchan_init"), extract("uchan.c", "nvkm_uchan_fini")])
+
+
 def runlist_commit(nouveau):
     folder = nouveau / "nvkm/engine/fifo"
     proto = pinned(folder/"gp100.c", CHANNEL_PINS["engine/fifo/gp100.c"][0]).decode()
@@ -139,6 +173,7 @@ def check(nouveau):
         (work/"gr_mappings.h").write_text(mappings(nouveau))
         (work/"gr_fecs.h").write_text(fecs_methods(nouveau))
         (work/"gp106_runlist.h").write_text(runlist_commit(nouveau))
+        (work/"gp106_fifo.h").write_text(fifo_methods(nouveau))
         data, _ = launch.training_image(launch.ROOT/"gpu/step.sm61.cubin")
         (work/"OrchardStepImage.hpp").write_text(launch.extract(data).header(), encoding="ascii")
         header = launch.ROOT/"build/pascal-launch/clc1c0qmd.h"

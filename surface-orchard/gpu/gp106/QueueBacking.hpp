@@ -37,6 +37,9 @@ private:
         return true;
     }
     bool claimed() const { return training_.claimed_; }
+    enum class Dispatch { idle, uncertain, online, isolated };
+    bool ready() const { return dispatch_==(runlistAttempted_ ? Dispatch::online : Dispatch::idle); }
+    bool pinned() const { return dispatch_!=Dispatch::idle; }
     bool drainRing(uint64_t root);
     unsigned verified() const { return training_.next_; }
     IOReturn allocate(IOMapper &, Mappings &);
@@ -48,6 +51,7 @@ private:
     uint64_t root_ = 0;
     uint64_t serial_ = 0;
     Binding identity_{};
+    Dispatch dispatch_=Dispatch::idle;
     bool prepared_ = false, poisoned_ = false, runlistAttempted_ = false;
 };
 }

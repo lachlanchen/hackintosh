@@ -17,7 +17,7 @@ bool UserdPort::matches(const Binding &b) const {
 }
 
 bool UserdPort::active() const {
-    return !failed_ && state_==State::live && queue_.serial_==serial_ &&
+    return !failed_ && state_==State::live && queue_.serial_==serial_ && queue_.ready() &&
            queue_.claimed() && queue_.backing() && queue_.backing()->rootIOVA()==id_.root &&
            engine_.current(id_,block_);
 }
@@ -87,7 +87,7 @@ bool UserdPort::stopAndInvalidate(const Binding &b) {
     }
     if (!matches(b) || (state_!=State::live && state_!=State::acquiring)) return false;
     state_=State::stopping;
-    if (!engine_.revoke(id_)) return false;
+    if (!engine_.revoke(id_) || queue_.pinned()) return false;
     block_={};
     state_=State::released;
     return true;
