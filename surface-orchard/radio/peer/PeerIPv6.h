@@ -118,8 +118,8 @@ static inline int orchard_peer_receive(const mlan_adapter *a, const mlan_buffer 
 /* Only the no-retune path is eligible. Recheck the association, current
  * channel and remaining budget at every ownership boundary. The clock is
  * continuous across sleep; a waking machine cannot reuse yesterday's slot. */
-static inline int orchard_home_current(const mlan_adapter *a, const orchard_peer_binding *link,
-                                       const orchard_home_slot *slot, t_u64 previous, t_u64 *observed)
+static inline int orchard_home_usable(const mlan_adapter *a, const orchard_peer_binding *link,
+                                      const orchard_home_slot *slot)
 {
     static const t_u8 zero[6] = {0};
     if (!slot || !orchard_neighbor(a, link) || slot->channel != link->channel ||
@@ -137,9 +137,17 @@ static inline int orchard_home_current(const mlan_adapter *a, const orchard_peer
         sta->curr_bss_params.bss_descriptor.channel != slot->channel ||
         __builtin_memcmp(sta->curr_bss_params.bss_descriptor.mac_address, slot->bssid, 6))
         return 0;
+    return 1;
+}
+
+static inline int orchard_home_current(const mlan_adapter *a, const orchard_peer_binding *link,
+                                       const orchard_home_slot *slot, t_u64 previous, t_u64 *observed)
+{
+    if (!orchard_home_usable(a,link,slot)) return 0;
     t_u64 now = 0;
     if (a->callbacks.moal_get_boot_ktime(a->pmoal_handle, &now) != MLAN_STATUS_SUCCESS ||
-        !now || now < previous || now < slot->start_ns || now >= slot->end_ns ||
+        !orchard_home_usable(a,link,slot) || !now || now < previous ||
+        now < slot->start_ns || now >= slot->end_ns ||
         slot->worst_ns > slot->end_ns - now)
         return 0;
     if (observed) *observed = now;

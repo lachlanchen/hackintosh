@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+#include "PeerSetters.hpp"
+
+// Require an independent writable envelope for this synchronous call.
+// Nothing is written on a stale request, including its version field.
+template<class Family, class Owner>
+class OrchardPeerTiming : public OrchardPeerSetters<Family,Owner> {
+    IOReturn answer(orchard_sync_key key, void *destination) {
+        auto &owner=*static_cast<Owner *>(this);
+        const auto n=orchard_sync_size(key);
+        orchard_sync_request response{};
+        if (!destination || !n || n>sizeof(response.bytes) ||
+            !owner.matchesOutput(key,destination,n)) return kIOReturnBadArgument;
+        if (!owner.readSync(key,response) || response.key!=key || response.count!=n ||
+            !owner.matchesOutput(key,destination,n)) return kIOReturnNotReady;
+        __builtin_memcpy(destination,response.bytes,n);
+        return kIOReturnSuccess;
+    }
+public:
+    IOReturn getAWDL_SYNC_ENABLED(apple80211_awdl_sync_enabled *p) override {
+        return answer(OrchardSyncEnable,p);
+    }
+    IOReturn getAWDL_SYNC_PARAMS(apple80211_awdl_sync_params *p) override {
+        return answer(OrchardSyncParams,p);
+    }
+    IOReturn getAWDL_SYNC_STATE(apple80211_awdl_sync_state *p) override {
+        return answer(OrchardSyncState,p);
+    }
+    IOReturn getAWDL_PRESENCE_MODE(apple80211_awdl_presence_mode *p) override {
+        return answer(OrchardSyncPresence,p);
+    }
+    IOReturn getAWDL_MASTER_CHANNEL(apple80211_awdl_master_channel *p) override {
+        return answer(OrchardSyncChannel,p);
+    }
+    IOReturn getAWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE(apple80211_awdl_sync_channel_sequence *p) override {
+        return answer(OrchardSyncSequence,p);
+    }
+};

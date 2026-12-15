@@ -105,6 +105,15 @@ def verify_controls(kernel):
 def verify_timeline(kernel):
     # These lengths gate the user-IOCTL envelopes only. In particular,
     # the two 24-byte values do not establish the layout of their fields.
+    reads = {
+        "AWDL_SYNC_PARAMS": (98, 11, "ccdc3dc03a6b4e22a266c8adc2553601f17651ee514abf77f0362868ea00d4f2"),
+        "AWDL_SYNC_ENABLED": (98, 11, "a729fef6c511bd7c6a14d075f465060d3d5909d77e42b0298c38c77e4b688b52"),
+        "AWDL_MASTER_CHANNEL": (98, 11, "8ce59569736643e162fb2b6a576b09ce2835f7aaa6dd5255c4b3bc70d406986c"),
+        "AWDL_SYNC_STATE": (98, 11, "eed7c15e1d5329946858128c13cbfec3e9cfa0cf86d84a06b6617b40783027ea"),
+        "AWDL_PRESENCE_MODE": (132, 5, "587c9e6842d7c8d8d3fce2cb3f04b060cb3b16c15daa160368c9de31187b0670"),
+        "AWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE": (
+            101, 11, "14a3d2fa6a32768f629a744a30f5f2cc67ce0db3b7bbfce9482c1c78ff65c37e"),
+    }
     for suffix, size, span, digest in (
         ("AWDL_SYNC_PARAMS", 24, 98,
          "8bd96a3c8c1bab0dadef7488a10a841d15ddc26dc8d0b9167885ddebc6e2748d"),
@@ -119,15 +128,16 @@ def verify_timeline(kernel):
         ("AWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE", 400, 101,
          "34e604f9904e3ffa472915dc978d8dbde265c0a4eba3c70c442530a0b1f426cb"),
     ):
-        method = "set"+suffix
-        key = f"__ZL{len(method)}{method}P17IO80211ControllerP23IO80211SkywalkInterfaceP13apple80211req"
-        require(key in kernel.symbols, f"Missing {method} envelope")
-        code = kernel.read(kernel.symbols[key], span)
         # Reviewed x86_64 check of the apple80211req length against an immediate.
         width = 1 if size < 128 else 4
         compare = (b"\x83" if width == 1 else b"\x81")+b"\x7a\x18"+size.to_bytes(width, "little")
-        require(code[11:11+len(compare)] == compare and sha256(code).hexdigest() == digest,
-                f"Unreviewed {method} envelope")
+        for method, (length, offset, expected) in (("set"+suffix, (span, 11, digest)),
+                                                   ("get"+suffix, reads[suffix])):
+            key = f"__ZL{len(method)}{method}P17IO80211ControllerP23IO80211SkywalkInterfaceP13apple80211req"
+            require(key in kernel.symbols, f"Missing {method} envelope")
+            code = kernel.read(kernel.symbols[key], length)
+            require(code[offset:offset+len(compare)] == compare and sha256(code).hexdigest() == expected,
+                    f"Unreviewed {method} envelope")
 
     # Both independently reviewed readers use byte 5 as a count, a
     # 12-byte stride from byte 12 and the first channel at byte 16.
@@ -345,9 +355,9 @@ def check(source, reference, tmp, *, slow_host=False):
                  "-x", "c++", "/dev/null"], cxx=True)
     verify_peer(Image(KERNEL, 12), json.loads(ast))
     clang([*cpp, "-I", tmp, ROOT/"tests/peer_protocol.cpp"], cxx=True)
-    print("Matched both peer class sizes and six typed timing setters.", flush=True)
+    print("Matched both peer class sizes and six typed timing setter/getter pairs.", flush=True)
     print("Matched 63 peer declarations and the additional address slot on 24G720.", flush=True)
-    print("Matched six AWDL envelope lengths and both channel sequence readers.", flush=True)
+    print("Matched twelve AWDL envelope lengths and both channel sequence readers.", flush=True)
     print("Matched eleven reviewed AWDL synchronization routines.", flush=True)
 
     core = ["-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign", "-Wno-address-of-packed-member",
@@ -431,7 +441,7 @@ def check(source, reference, tmp, *, slow_host=False):
     for name in ("profile", "radio"):
         objects = [tmp/f"mlan_{u}.o" for u in UNITS if u != "pcie" or name == "profile"]
         if name == "radio":
-            objects.append(protocol)
+            objects.extend((protocol, "-lc++"))
         test = tmp/f"peer-{name}"
         # Whole-driver sanitizer LTO can take over two minutes at low priority.
         clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test], timeout=1800 if slow_host else 900)

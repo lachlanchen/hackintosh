@@ -12,6 +12,7 @@
 #include "PeerIdentity.h"
 #include "PeerSecondary.h"
 #include "PeerTransmit.h"
+#include "PeerAnswer.h"
 #include "mlan_pcie.c"
 
 static mlan_adapter adapter;
@@ -367,6 +368,7 @@ static void pairs(void)
 #include "peer_control.inc"
 #include "peer_ingress.inc"
 #include "peer_sync.inc"
+#include "peer_answer.inc"
 #include "peer_timeline.inc"
 
 static void schedules(void)

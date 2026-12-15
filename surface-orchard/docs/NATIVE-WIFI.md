@@ -2509,6 +2509,30 @@ deadlines. This does not register an Apple interface, elect a
 master, negotiate with a phone or program a firmware clock. No real
 Apple control stream or usable AirDrop transport has been observed.
 
+#### Reading the current timing agreement
+
+The [typed readers](../radio/peer/PeerGetters.hpp) require a writable
+envelope independent of the setter. The six GET sizes on 24G720 match
+their SET sizes; the presence-mode length check is at a different
+offset. The checker pins all twelve methods individually. These sizes
+apply to the reviewed request path, not arbitrary internal pointers.
+
+The [MLAN reply](../radio/peer/PeerAnswer.h) is deliberately narrower
+than a general configuration getter: only report a complete agreement
+inside the usable overlap for this association. Require the original
+control and window revisions before and after clock reads, and recheck
+the power, slot, address, country and active station. It generates
+clean records from accepted fields. It never returns the original
+caller buffer, the keep-existing sentinel or the unused schedule tail.
+For comparison, see the [Intel timing getters](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp).
+
+Under ASan and UBSan the [fixture](../tests/peer_answer.inc) returned
+all six generated replies, rejected 2,454 wrong output envelopes and
+150 stale agreements (including 72 in-callback changes), and preserved
+the caller's output on failure. Both the unoptimized run and the full
+27-unit optimized build passed. These are synthetic, serialized calls.
+They do not show that macOS has issued them or that a peer is present.
+
 #### Schedule ownership in the queue
 
 The [test-only adapter](../radio/peer/PeerOpportunity.h) keeps a copy of
