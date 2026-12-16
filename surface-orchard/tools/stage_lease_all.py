@@ -1,5 +1,6 @@
 """Review or add one timed Kingston menu. Never replace a profile or write the internal EFI."""
 import argparse
+from contextlib import contextmanager
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import tempfile
 from check_restart import check_picker
 from check_startup import radio_job
 from fusion_state import BOARD_KEYS, DRAIN_KEYS, GPU_KEYS, LEASE_KEYS, PATH_KEYS, require
-from gp106_imports import LEASE, check_build
+from gp106_imports import LEASE, PMU, check_build
 import stage_all as old
 import stage_board_all as board
 from stage_daily import add_profile
@@ -34,6 +35,18 @@ CHANGES = paths.gpu_files(LEASE) | {
     base.WIFI_BIN:"cd94b3cc2634d5be43c1601a4295ea9d9b1f2ac7b671746fb7465b25c46156d1",
 }
 TREE = "2c36da1d2bc97cb75538297017fcd64f950beb7a2c2b88d3291ed75159bf5ffb"
+
+# No Choice, loader or publishing target for the PMU rehearsal.
+PMU_KEYS = ("gp106-host-trial","gp106-sizing-trial","gp106-pmu-trial")
+PMU_TOOLS = {
+    "request-qualification":"8d2251e1196ea044a9fca03654fd39a85a17a385beee2eecacb0d7d68d30fc86",
+    "request-pmu":"6f2e12b83cdb30157d937c4953f7e20203e91864da9476ef20b95f31fadbce50",
+}
+PMU_CHANGES = paths.gpu_files(PMU) | {
+    CAMERA_BIN:"34392d03f1533ab2d4ccac78029a3693b27d3eb3eb1de5fcdf8aa897c7468858",
+    base.WIFI_BIN:"45ba05bda23afc4a656817fbea40acc768ef15ce837d42bd84e943070073fde0",
+}
+PMU_TREE = "7cc1c7d075d8a357cf002425a1b8d475783584e25fd359c6760447341ae18c0a"
 
 
 def lease_helpers(folder=None):
@@ -72,7 +85,17 @@ def validate(folder,files):
     check(folder,files)
 
 
-def prepare(builds,files,data):
+@contextmanager
+def candidate(builds,files,data, *, prior, tools, mode):
+    """Assemble under a temporary private root; no USB or publication here."""
+    require((mode,prior) in (("lease",paths.GUARD.profile),("pmu",GO.profile)),
+            "Unknown combined candidate")
+    partner="request-"+mode
+    require(set(tools)=={"request-qualification",partner} and
+            sha256(data).hexdigest()==files.get("config.plist") and
+            all(k and k!="." and k==str(Path(k)) and not Path(k).is_absolute() and
+                ".." not in Path(k).parts for k in files),
+            "Invalid candidate manifest")
     gpu,camera,radio,helpers=builds
     for source in builds:
         require(source.parent==base.ROOT/"build" and source.resolve(strict=True)==source and
@@ -82,7 +105,7 @@ def prepare(builds,files,data):
         base.APP:camera/Path(base.APP).name,
         base.RADIO:radio/"build/xcode/Build/Products/Release"/Path(base.RADIO).name,
     }
-    check_build("lease",sources[board.KEXT])
+    check_build(mode,sources[board.KEXT])
     board.check_build(helpers)
     clock=radio/"build/request-clock"
     require(base.plain(clock) and base.digest(clock)==receipt.TOOL,"Wrong station clock helper")
@@ -93,11 +116,11 @@ def prepare(builds,files,data):
     with tempfile.TemporaryDirectory(dir=GO.profile.parent) as work:
         dest,commands=Path(work)/"OC",Path(work)/"tools"
         commands.mkdir(mode=0o700)
-        for name,pin in TOOLS.items():
+        for name,pin in tools.items():
             source=gpu if name=="request-qualification" else helpers
             board.checked_copy(source/name,commands/name,pin)
             (commands/name).chmod(0o700)
-        lease_helpers(commands)
+        require(inventory(commands)==tools, "Combined helper copy changed")
         for name,pin in files.items():
             target=dest/name
             target.parent.mkdir(parents=True,exist_ok=True)
@@ -105,12 +128,19 @@ def prepare(builds,files,data):
                 with target.open("xb") as stream:
                     stream.write(data)
                 continue
-            src=paths.GUARD.profile/name
+            src=prior/name
             for prefix,folder in sources.items():
                 if name.startswith(prefix+"/"):
                     src=folder/Path(name).relative_to(prefix)
                     break
             board.checked_copy(src,target,pin)
+        require(inventory(dest)==files, "Combined candidate copy changed")
+        yield dest,commands
+
+
+def prepare(builds,files,data):
+    with candidate(builds,files,data,prior=paths.GUARD.profile,tools=TOOLS,mode="lease") as (dest,commands):
+        lease_helpers(commands)
         validate(dest,files)
         if not HELPERS.exists():
             exchange(commands,HELPERS,exclusive=True)
@@ -118,6 +148,33 @@ def prepare(builds,files,data):
         if not GO.profile.exists():
             exchange(dest,GO.profile,exclusive=True)
         check(GO.profile,files)
+
+
+def pmu_manifest(files,data):
+    require(base.fingerprint(files)==TREE and files["config.plist"]==sha256(data).hexdigest(),
+            "Wrong retained mapper reference")
+    keys=GPU_KEYS+BOARD_KEYS+PATH_KEYS+DRAIN_KEYS+LEASE_KEYS
+    updated=board.extend_gpu(data,keys,PMU_KEYS)
+    check_picker(plistlib.loads(updated))
+    proposed=files | PMU_CHANGES | {"config.plist":sha256(updated).hexdigest()}
+    require(len(proposed)==391 and
+            {k for k,v in files.items() if proposed[k]!=v}==set(PMU_CHANGES)|{"config.plist"} and
+            base.fingerprint(proposed)==PMU_TREE, "Unexpected read-only board candidate")
+    return proposed,updated
+
+
+def rehearse_pmu(builds,files,data):
+    check(GO.profile,files)
+    proposed,updated=pmu_manifest(files,data)
+    with candidate(builds,proposed,updated,prior=GO.profile,tools=PMU_TOOLS,mode="pmu") as (root,tools):
+        subprocess.run(["/usr/bin/codesign","--verify","--strict",root/receipt.HID],
+                       check=True,capture_output=True,timeout=30)
+        base.validation(root)
+        base.libraries(root,paths=True,roles=True,drain=True,lease=True,pmu=True)
+        require(inventory(root)==proposed and inventory(tools)==PMU_TOOLS,
+                "Temporary candidate changed during review")
+    check(GO.profile,files)
+    print("Rehearsed 391 files and both PMU helpers. Temporary copy removed. No hardware request.")
 
 
 def existing(usb):
@@ -159,8 +216,9 @@ def media(files,publish):
 def main():
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     commands=parser.add_subparsers(dest="action",required=True)
-    build=commands.add_parser("prepare",allow_abbrev=False)
-    build.add_argument("builds",nargs=4,type=Path,metavar="BUILD",help="GPU CAMERA RADIO HELPERS")
+    for name in ("prepare","rehearse-pmu"):
+        build=commands.add_parser(name,allow_abbrev=False)
+        build.add_argument("builds",nargs=4,type=Path,metavar="BUILD",help="GPU CAMERA RADIO HELPERS")
     for name in ("review","publish","check"):
         commands.add_parser(name,allow_abbrev=False)
     args=parser.parse_args()
@@ -182,6 +240,8 @@ def main():
     else:
         validate(GO.profile,files)
     lease_helpers()
+    if args.action=="rehearse-pmu":
+        rehearse_pmu([p.absolute() for p in args.builds],files,data)
     require(manifest()==(files,data),"Reference changed during review")
     if args.action in ("publish","check"):
         media(files,args.action=="publish")

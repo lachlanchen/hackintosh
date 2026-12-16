@@ -34,7 +34,7 @@ def stack_frames(paths, expected):
 
 
 def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fusion=False,
-                receipt=False, roles=False, lease=False):
+                receipt=False, roles=False, lease=False, pmu=False):
     cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
                        {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
                         "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
@@ -43,6 +43,7 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
     check(not receipt or fusion, "Receipt sampling needs the combined station")
     check(not roles or receipt, "Role survey requires the receipt build")
     check(not lease or roles, "Direct mapper trial requires the role survey")
+    check(not pmu or lease, "Board PMU survey requires the retained mapper")
     check(len(cpp) == (577 if lease else 576 if roles else 573 if receipt else 571 if fusion else 561 if clock else
                        554 if mapped else 532 if buffer else 528)
           and len(core) == (895 if roles else 865 if receipt else 862 if clock else 859),
@@ -77,7 +78,7 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
             sizes = [size for symbol, size in cpp if symbol.startswith("_ZN17OrchardNativeGate"+key)]
             if lease and key == "10companions":
                 # Includes the extra path, power-drain and domain-policy checks.
-                check(sizes == [136], "Recheck direct mapper companion frame")
+                check(sizes == [184 if pmu else 136], "Recheck direct mapper companion frame")
             else:
                 check(len(sizes) == 1 and 0 < sizes[0] <= 128, f"Recheck combined gate budget: {key}")
         entries = [size for symbol, size in cpp if symbol.startswith("_ZN7orchard6fusion")
@@ -120,6 +121,16 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
             for name, rows in (("cpp", cpp), ("mlan", core))}
 
 
+def check_board_variant(binary, pmu):
+    required = (b"board-pmu-v1", b"direct-survey-v1", b"twelve-direct-and-released",
+                b"OrchardPmuResult", b"orchard,gp106-pmu-trial")
+    old = (b"board-v1", b"direct-retain-v1")
+    def contains(key):
+        return key+b"\x00" in binary
+    check(all(contains(key) for key in (required if pmu else old)) and
+          not any(contains(key) for key in (old if pmu else required)), "Wrong combined board gate")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
@@ -132,7 +143,9 @@ def main():
     profile.add_argument("--receipt", action="store_true", help="check the combined receipt experiment")
     profile.add_argument("--roles", action="store_true", help="check the optional two-role survey")
     profile.add_argument("--lease", action="store_true", help="check the retained mapper role survey")
+    profile.add_argument("--pmu", action="store_true", help="check the read-only PMU companion")
     args = parser.parse_args()
+    args.lease = args.lease or args.pmu
     args.roles = args.roles or args.lease
     source = args.source.resolve()
     kext = source / "build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
@@ -145,6 +158,8 @@ def main():
     check(personality["MarvellAutoStart"] is False, "Firmware autostart must be disabled")
     check(personality["IOPCIPrimaryMatch"] == "0x2b3811ab", "Unexpected PCI match")
     executable = kext / "Contents/MacOS" / info["CFBundleExecutable"]
+    if args.lease:
+        check_board_variant(executable.read_bytes(),args.pmu)
     objects = list((source / "build/mlan-core").glob("mlan_*.o"))
     check(len(objects) == 27, "Expected 27 compiled MLAN objects")
     for path in [*objects, executable]:
@@ -168,7 +183,7 @@ def main():
         result["stack"] = check_stack(source, objects, buffer=args.buffer,
                                       mapped=args.mapped or args.clock or fusion,
                                       clock=args.clock or fusion, fusion=fusion, receipt=receipt,
-                                      roles=args.roles, lease=args.lease)
+                                      roles=args.roles, lease=args.lease, pmu=args.pmu)
     print(json.dumps(result, indent=2))
 
 

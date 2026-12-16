@@ -62,6 +62,52 @@ startup check passed with the previous boot still stopped. This is media
 and startup configuration evidence, not an observed login, an AirDrop
 transfer, or a successful GTX memory allocation.
 
+## Read-only PMU rehearsal
+
+**2026-12-17, not on the Kingston.** The existing `go.cfg` uses
+the retained mapper reader. A separate build combines the
+[host-page survey](NVIDIA-RESEARCH.md#direct-copy-page-survey) and
+[PMU limits](NVIDIA-RESEARCH.md#comparing-pmu-capacity-2026-12-17)
+with both mapped camera and station companions. This checks more
+prerequisites in one profile. It does not initialize the chip,
+program its interrupts or clocks, or authorize a CUDA submission.
+
+Use the same private checkout and pinned camera inputs as above.
+Keep the fresh build directories in the order shown:
+
+```sh
+bash scripts/build_gp106.sh pmu
+bash scripts/build_camera.sh mapped-pmu
+bash scripts/build_marvell.sh native-board-pmu
+bash scripts/build_fusion_helper.sh
+python3 -B tools/stage_lease_all.py rehearse-pmu "$GPU" "$CAMERA" "$RADIO" "$HELPERS"
+```
+
+The final command verifies the old profile first. In a temporary
+private tree it adds three markers to the GTX endpoint, replaces
+the GPU executable and plist and the two companion executables, and
+checks all 391 files. The other 386 are unchanged. Neither helper is
+invoked. No shortcut, disk write to the ESP or USB, helper replacement,
+new boot authorization or login observer change. Do **not** substitute
+these components into the working menu by hand.
+
+The [shared release check](../fusion/BoardGate.inc) requires the same
+retained provider, matching markers, a complete twelve-page release,
+power window, policy and a consistent terminal report. Reject a stale
+size or PMU word, a missing pre-OS requirement, a partial report or
+an inactive provider. Even a valid rejection by the PMU can report
+released resources. This is not a successful firmware start; obey the
+stop result from the request helper. A camera or station cannot start
+an operation just because this predicate is true.
+
+On 24G720 the original and rehearsal GPU bundles resolved 325 and 326
+imports respectively. Both combined checks matched 386 Apple and
+three serial imports for the camera and 941 for the station. The
+station build checked 577 C++ and 895 MLAN stack frames. The combined
+gate grew from 136 to 184 bytes; each variant has its own check.
+The temporary tree passed the baseline OpenCore comparison and was
+removed. These counts are not hardware measurements.
+
 ## All Devices
 
 **Original experimental entry, stopped 2026-12-16.** Do not retry

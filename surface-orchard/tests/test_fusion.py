@@ -690,6 +690,69 @@ class CombinedTrial(unittest.TestCase):
                 self.assertEqual(args,[Path("lease")/tool,"--"+op])
             self.assertEqual(checked.call_count,len(request.GPU+request.HANDOFF))
 
+    def test_read_only_companion_cannot_masquerade_as_lease(self):
+        from verify_marvell_build import check_board_variant
+        old=b"board-v1\0direct-retain-v1\0"
+        new=(b"board-pmu-v1\0direct-survey-v1\0twelve-direct-and-released\0"
+             b"OrchardPmuResult\0orchard,gp106-pmu-trial\0")
+        for data,pmu in ((old,False),(new,True)):
+            check_board_variant(data,pmu)
+            for other in (old+new,b"",data[:-1],old if pmu else new):
+                self.assertRaises(RuntimeError,check_board_variant,other,pmu)
+
+    def test_temporary_profiles_do_not_accept_mixed_inputs(self):
+        import stage_lease_all as candidate
+        before=candidate.paths.GUARD.profile
+        go=candidate.GO.profile
+        tools={"request-pmu":"a","request-qualification":"b"}
+        files={"config.plist":candidate.sha256(b"config").hexdigest()}
+        with patch.object(candidate,"exchange") as publish,patch.object(candidate,"check_build") as inspect:
+            for profile,mode,t,f in ((go,"lease",candidate.TOOLS,files),(before,"pmu",tools,files),
+                                      (go,"pmu",candidate.TOOLS,files),(go,"pmu",tools,{}),
+                                      (go,"pmu",tools,{"config.plist":"changed"}),
+                                      (go,"other",tools,files)):
+                with self.assertRaisesRegex(ValueError,"candidate"):
+                    with candidate.candidate((),f,b"config",prior=profile,tools=t,mode=mode):
+                        self.fail("Mismatched profile accepted")
+            for name in ("",".","/EFI","Kexts//controller","../elsewhere","Kexts/../config.plist"):
+                with self.assertRaisesRegex(ValueError,"manifest"):
+                    with candidate.candidate((),files|{name:"a"},b"config",prior=go,tools=tools,mode="pmu"):
+                        self.fail("Invalid path accepted")
+            inspect.assert_not_called()
+            publish.assert_not_called()
+        with patch.object(stage,"signature") as sign:
+            self.assertRaises(ValueError,stage.libraries,None,pmu=True)
+            sign.assert_not_called()
+
+    def test_pmu_rehearsal_has_no_publication_path(self):
+        import stage_lease_all as candidate
+        self.assertEqual(set(candidate.PMU_CHANGES),set(candidate.CHANGES))
+        self.assertNotEqual(candidate.PMU_TREE,candidate.TREE)
+        self.assertTrue(all(pin!=candidate.CHANGES[k] for k,pin in candidate.PMU_CHANGES.items()))
+        self.assertRaises(ValueError,candidate.pmu_manifest,{},b"")
+        original,proposed={"config.plist":"prior"},{"config.plist":"new"}
+        with tempfile.TemporaryDirectory() as work:
+            root=Path(work).resolve()
+            tools=root/"tools"
+            @contextlib.contextmanager
+            def fixture(*args,**kwargs):
+                self.assertEqual(kwargs,dict(prior=candidate.GO.profile,tools=candidate.PMU_TOOLS,mode="pmu"))
+                yield root,tools
+            with patch.object(candidate,"exchange") as publish,patch.object(candidate,"media") as media, \
+                    patch.object(candidate,"check") as check,patch.object(candidate,"candidate",fixture), \
+                    patch.object(candidate,"pmu_manifest",return_value=(proposed,b"updated")), \
+                    patch.object(candidate.subprocess,"run"),patch.object(stage,"libraries") as libraries, \
+                    patch.object(stage,"validation"),patch.object(candidate,"inventory") as items, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                items.side_effect=[proposed,candidate.PMU_TOOLS]
+                candidate.rehearse_pmu((),original,b"old")
+                libraries.assert_called_once_with(root,paths=True,roles=True,drain=True,lease=True,pmu=True)
+                self.assertEqual(check.call_count,2)
+                items.side_effect=[proposed,candidate.TOOLS]
+                self.assertRaises(ValueError,candidate.rehearse_pmu,(),original,b"old")
+                publish.assert_not_called()
+                media.assert_not_called()
+
     def test_timed_menu_defaults_to_existing_daily_not_experimental(self):
         import stage_lease_all as candidate
         menu=candidate.GO.shortcut

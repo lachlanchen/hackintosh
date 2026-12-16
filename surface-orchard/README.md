@@ -103,6 +103,11 @@ can survey engine paths, conditionally inspect board layout, check
 the camera and passive IR, and test a separate firmware radio role.
 No boot launches a GPU workload, captures an image or starts a peer link.
 
+[Rehearse the combined GP106, camera and station build](docs/FUSION.md#read-only-pmu-rehearsal)
+with `tools/stage_lease_all.py rehearse-pmu`. This checks the additional
+memory and power-controller reader in a temporary copy. It is **not**
+the driver on the Kingston and does not replace `go.cfg`.
+
 **Original Fusion testing paused after a [physical panel blackout](docs/references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**
 Use ordinary macOS. Do not repeat the test or promote `fusion.cfg` to
 everyday startup. Fusion required AC, the attached base and the independent

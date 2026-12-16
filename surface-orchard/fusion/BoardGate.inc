@@ -14,6 +14,18 @@ inline bool boardResult(IOService &g) {
     const bool absent=!g.getProperty("OrchardBoardVersion") &&
         !g.getProperty("OrchardBoardImages") && !g.getProperty("OrchardBoardPreOS");
     if (!layout && !absent) return false;
+#ifdef ORCHARD_PMU_WINDOW
+    if (layout) {
+        const bool preos=g.getProperty("OrchardBoardPreOS")==kOSBooleanTrue;
+        if (!preos && g.getProperty("OrchardCombinedBlocks")) return false;
+        const auto init=value("OrchardInitBlocks"),both=preos ? value("OrchardCombinedBlocks") : 0;
+        const auto result=value("OrchardPmuResult");
+        if (init>UINT32_MAX || both>UINT32_MAX || result>UINT32_MAX ||
+            !orchard_pmu_report(static_cast<uint32_t>(result),static_cast<uint32_t>(init),
+                                static_cast<uint32_t>(both),preos)) return false;
+    } else if (g.getProperty("OrchardInitBlocks") || g.getProperty("OrchardCombinedBlocks") ||
+               g.getProperty("OrchardPmuResult")) return false;
+#endif
 #ifdef ORCHARD_DOMAIN_LEASE
     if (!same(g,"OrchardPathPolicy","domains-v2")) return false;
     if (same(g,"OrchardCapacityState","init-needed-and-released")) {
@@ -49,11 +61,31 @@ inline bool boardResult(IOService &g) {
         same(g,"OrchardBoardState","unrecognized-and-released");
 }
 
+#ifdef ORCHARD_PMU_WINDOW
+// Use the retained provider from released(), never a fresh registry lookup.
+inline bool pmuParent(IOPCIDevice &pci) {
+    return same(pci,"pcidebug","2:0:0") && mark(pci,"orchard,gp106-manual-trial") &&
+        mark(pci,"orchard,gp106-memory-trial") && mark(pci,"orchard,gp106-path-trial") &&
+        mark(pci,"orchard,gp106-drain-trial") && mark(pci,"orchard,gp106-lease-trial") &&
+        mark(pci,"orchard,gp106-host-trial") && mark(pci,"orchard,gp106-sizing-trial") &&
+        mark(pci,"orchard,gp106-pmu-trial") && !pci.getProperty("orchard,gp106-aperture-trial") &&
+        !pci.getProperty("orchard,gp106-id-trial");
+}
+#endif
+
 inline bool gpuReleased() {
     return released("OrchardGP106Qualification","orchard,gp106-board-trial",[](IOService &g) {
+#ifdef ORCHARD_PMU_WINDOW
+        return same(g,"OrchardAperturePolicy","board-pmu-v1") &&
+            same(g,"OrchardDomainPolicy","direct-survey-v1") &&
+            same(g,"OrchardHostMapping","twelve-direct-and-released") &&
+#else
         return same(g,"OrchardAperturePolicy","board-v1") &&
 #ifdef ORCHARD_DOMAIN_LEASE
             same(g,"OrchardDomainPolicy","direct-retain-v1") &&
+#endif
+#endif
+#ifdef ORCHARD_DOMAIN_LEASE
             same(g,"OrchardPowerWindow","drain-v1") &&
             (same(g,"OrchardMapperCheck","private") || same(g,"OrchardMapperCheck","registered")) &&
 #endif
@@ -65,5 +97,9 @@ inline bool gpuReleased() {
             g.getProperty("OrchardDecodeRestored")==kOSBooleanTrue &&
             same(g,"OrchardTrainingMemoryState","training-memory-prepared-and-released") &&
             number(g,"OrchardTrainingMemoryStatus",0) && boardResult(g);
-    });
+    }
+#ifdef ORCHARD_PMU_WINDOW
+    ,pmuParent
+#endif
+    );
 }

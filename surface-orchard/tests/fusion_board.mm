@@ -18,6 +18,12 @@ static QualificationReport compareReport(NSDictionary *d) {
     g.provider=&device;
     g.parent=&device;
     device.props["orchard,gp106-board-trial"]=&mark;
+#ifdef ORCHARD_PMU_WINDOW
+    OSString bdf("2:0:0"),other("1:0:0");
+    device.props["pcidebug"]=&bdf;
+    const char *tags[]={"manual","memory","path","drain","lease","host","sizing","pmu"};
+    for (auto tag:tags) device.props[std::string("orchard,gp106-")+tag+"-trial"]=&mark;
+#endif
     for (NSString *field in d) {
         id item=d[field];
         OSObject *prop=&invalid;
@@ -40,6 +46,32 @@ static QualificationReport compareReport(NSDictionary *d) {
     using orchard::fusion::gpuReleased;
     assert(gpuReleased()==done);
     if (done) {
+#ifdef ORCHARD_PMU_WINDOW
+        for (auto tag:tags) {
+            auto &entry=device.props[std::string("orchard,gp106-")+tag+"-trial"];
+            entry=nullptr;
+            assert(!gpuReleased());
+            entry=&invalid;
+            assert(!gpuReleased());
+            entry=&mark;
+        }
+        device.props["pcidebug"]=&other;
+        assert(!gpuReleased());
+        device.props["pcidebug"]=&bdf;
+        for (auto key:{"orchard,gp106-aperture-trial","orchard,gp106-id-trial"}) {
+            device.props[key]=&mark;
+            assert(!gpuReleased());
+            device.props.erase(key);
+        }
+        device.afterCopy=[](IORegistryEntry &owner,const char *key) {
+            if (!strcmp(key,"orchard,gp106-pmu-trial"))
+                static_cast<IOService &>(owner).inactive=true;
+        };
+        assert(!gpuReleased() && device.inactive);
+        device.afterCopy=nullptr;
+        device.inactive=false;
+        assert(gpuReleased());
+#endif
         mark.byte=0;
         assert(!gpuReleased());
         mark.byte=1;

@@ -8,6 +8,12 @@
 #include "DomainLease.hpp"
 #include "EngineReport.h"
 #endif
+#ifdef ORCHARD_PMU_WINDOW
+#if !defined(ORCHARD_DOMAIN_LEASE) || !defined(ORCHARD_BOOT_LIMITS) || !defined(ORCHARD_HOST_SURVEY)
+#error "Board PMU companions require the full retained survey"
+#endif
+#include "PmuReport.h"
+#endif
 
 namespace orchard::fusion {
 inline bool same(IORegistryEntry &entry,const char *key,const char *expected) {
@@ -38,7 +44,11 @@ inline bool mark(IORegistryEntry &entry,const char *key) {
 // Only consult a unique live sibling on a manual request. Never wait for
 // another driver's matching or open another driver's PCI device.
 template<class Inspect>
-bool released(const char *kind,const char *tag,Inspect inspect) {
+bool released(const char *kind,const char *tag,Inspect inspect
+#ifdef ORCHARD_PMU_WINDOW
+              ,bool (*parentCheck)(IOPCIDevice &)=nullptr
+#endif
+              ) {
     OSDictionary *match=IOService::serviceMatching(kind);
     OSIterator *it=match ? IOService::getMatchingServices(match) : nullptr;
     OSSafeReleaseNULL(match);
@@ -47,7 +57,11 @@ bool released(const char *kind,const char *tag,Inspect inspect) {
     IORegistryEntry *parent=owner ? owner->copyParentEntry(gIOServicePlane) : nullptr;
     auto pci=OSDynamicCast(IOPCIDevice,parent);
     const bool ok=pci && !it->getNextObject() && it->isValid() && !pci->isInactive() &&
-        !owner->isInactive() && mark(*pci,tag) && !pci->isOpen() && inspect(*owner) &&
+        !owner->isInactive() && mark(*pci,tag) && !pci->isOpen() &&
+#ifdef ORCHARD_PMU_WINDOW
+        (!parentCheck || parentCheck(*pci)) &&
+#endif
+        inspect(*owner) &&
         owner->getProvider()==pci && !owner->isInactive() && !pci->isInactive() &&
         !pci->isOpen() && it->isValid();
     OSSafeReleaseNULL(parent);

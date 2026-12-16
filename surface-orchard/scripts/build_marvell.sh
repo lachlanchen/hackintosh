@@ -14,6 +14,12 @@ board=false
 receipt=false
 roles=false
 lease=false
+pmu=false
+if [[ ${1:-} == native-board-pmu ]]; then
+  [[ $# == 1 ]] || exit 2
+  pmu=true
+  set -- native-board-lease
+fi
 if [[ ${1:-} == native-board-lease ]]; then
   [[ $# == 1 ]] || exit 2
   lease=true
@@ -43,6 +49,7 @@ case "${1:-baseline}" in
     if [[ $receipt == true ]]; then results="$root/results/native-board-rx"; fi
     if [[ $roles == true ]]; then results="$root/results/native-board-roles"; fi
     if [[ $lease == true ]]; then results="$root/results/native-board-lease"; fi
+    if [[ $pmu == true ]]; then results="$root/results/native-board-pmu"; fi
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
     if [[ $(git -C "$wcl" rev-parse HEAD) != "$wcl_revision" ]]; then
@@ -51,7 +58,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease|native-board-pmu]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -209,6 +216,7 @@ if [[ ${1:-baseline} == native* ]]; then
             cp "$root/fusion/BoardGate.inc" orchard/
             if [[ $lease == true ]]; then
               cp "$root/fusion/DomainLease.hpp" "$root/gpu/gp106/EngineReport.h" orchard/
+              if [[ $pmu == true ]]; then cp "$root"/gpu/gp106/{BootLimits,PmuReport}.h orchard/; fi
             fi
             /usr/bin/patch -d orchard -F 0 -p1 < "$root/trials/board-peers.patch"
           fi
@@ -294,11 +302,13 @@ if [[ ${1:-baseline} == native* ]]; then
   cxxflags='OTHER_CPLUSPLUSFLAGS=$(inherited) -Wno-inconsistent-missing-override -Wno-deprecated-anon-enum-enum-conversion'
   if [[ $compact == true ]]; then cxxflags+=' -fstack-usage -Wframe-larger-than=2048'; fi
   if [[ $lease == true ]]; then cxxflags+=' -DORCHARD_DOMAIN_LEASE'; fi
+  if [[ $pmu == true ]]; then cxxflags+=' -DORCHARD_HOST_SURVEY -DORCHARD_BOOT_LIMITS -DORCHARD_PMU_WINDOW'; fi
   if [[ $roles == true ]]; then
     python3 -B "$root/tools/role_survey.py" "$source"
     cxxflags+=' -DWIFI_DIRECT_SUPPORT -DORCHARD_ROLE_SURVEY'
     verify_flags=(--roles)
     if [[ $lease == true ]]; then verify_flags=(--lease); fi
+    if [[ $pmu == true ]]; then verify_flags=(--pmu); fi
     mapper_flags+=(--roles)
     python3 -B "$root/tools/station_span.py" "$source" "${mapper_flags[@]}"
   fi
