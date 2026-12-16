@@ -1,0 +1,103 @@
+"""Build-time checks for the isolated binding-18 owner with the board's DMA and release policy."""
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+import plistlib
+import shlex
+
+from native_layout import require
+
+WIFI = Path("Contents/MacOS")
+BASE = Path("build/xcode/Build/Products/Release/MarvellW8897Kext.kext/Contents")
+MAPPER = tuple(WIFI/name for name in ("RadioMapper.inc", "RadioTrial.hpp", "StationDomain.hpp"))
+GATE = tuple(Path("orchard")/name for name in (
+    "BoardGate.inc", "DomainLease.hpp", "EngineReport.h", "RadioGate.inc", "TrialPeers.hpp"))
+PMU = (Path("orchard/BootLimits.h"), Path("orchard/PmuReport.h"))
+HOSTS = {
+    "8f477b49bab29e306de0830d914717b0900ab82043236354043ac91258ffcfa4": "lease",
+    "14e39cba7d910add42685423b3fb39c12f82cbedf13bec5ebbafcf84f3169945": "pmu",
+}
+
+
+def regular(path):
+    require(path.is_file() and path.resolve(strict=True) == path, "Not a plain board artifact")
+    return path.read_bytes()
+
+
+@dataclass(frozen=True)
+class Board:
+    root: Path
+    kind: str
+
+    @property
+    def reference(self):
+        return self.root/BASE/"MacOS/MarvellW8897Kext"
+
+    @property
+    def policy(self):
+        return MAPPER + GATE + (PMU if self.kind == "pmu" else ())
+
+    @property
+    def flags(self):
+        extra = ["-DORCHARD_HOST_SURVEY", "-DORCHARD_BOOT_LIMITS", "-DORCHARD_PMU_WINDOW"]
+        return ["-DORCHARD_DOMAIN_LEASE"] + (extra if self.kind == "pmu" else [])
+
+    @classmethod
+    def checked(cls, root, station, revision):
+        from check_peer_build import host_sources
+        from stage_fusion import WIFI_BIN, WIFI_INFO
+        from stage_lease_all import CHANGES, PMU_CHANGES
+        from stage_paths_all import RADIO
+
+        require(revision == 18, "A board comparison requires the mapped Fusion station")
+        kind = HOSTS.get(host_sources(root))
+        require(kind is not None, "Unknown board policy source set")
+        board = cls(root, kind)
+        pinned = PMU_CHANGES if kind == "pmu" else CHANGES
+        require(sha256(regular(board.reference)).hexdigest() == pinned[WIFI_BIN],
+                "Wrong board station binary")
+        info = regular(root/BASE/"Info.plist")
+        require(sha256(info).hexdigest() == RADIO[WIFI_INFO] and
+                plistlib.loads(info)["OSBundleLibraries"] ==
+                plistlib.loads(regular(station.parent.parent/"Info.plist"))["OSBundleLibraries"],
+                "Board station libraries changed")
+        return board
+
+    def apply(self, owner):
+        # Only the policy goes into a fresh owner overlay. The station
+        # survey and the peer controller must never share the second slot.
+        require(self.kind in HOSTS.values() and owner.resolve() != self.root and
+                (owner/WIFI/"MarvellW8897Controller.cpp").is_file() and
+                not (owner/WIFI/"MarvellW8897EmbeddedFirmware.cpp").exists() and
+                not (owner/"Contents/info.plist").exists(), "Invalid peer overlay")
+        for name in self.policy:
+            dest = owner/name
+            require(dest.parent.resolve(strict=True) == owner.resolve()/name.parent and
+                    not dest.is_symlink() and (not dest.exists() or dest.is_file()),
+                    "Invalid policy destination")
+            data = regular(self.root/name)
+            if dest.exists():
+                dest.unlink()
+            with dest.open("xb") as f:
+                f.write(data)
+
+    def dependencies(self, owner, reports):
+        # A stale sibling reached via a quoted include can compile and link
+        # successfully. Require the actual header paths from every object.
+        expected = {name.name: (owner/name).resolve(strict=True) for name in self.policy}
+        seen = set()
+        for report in reports:
+            target, sep, files = report.read_text().replace("\\\n", " ").partition(":")
+            require(sep and shlex.split(target) == [report.stem] and files.strip(),
+                    "Missing controller dependencies")
+            for raw in shlex.split(files):
+                path = Path(raw)
+                if path.name in expected:
+                    require((report.parent/path).resolve(strict=True) == expected[path.name],
+                            "Controller or mapper used a different policy header")
+                    seen.add(path.name)
+                require(path.name not in {"RoleOwner.inc", "RoleLink.h", "RoleSurvey.h"},
+                        "Station and peer owners cannot share the second role")
+        require(seen == set(expected), "Incomplete controller policy: " + str(sorted(set(expected)-seen)))
+        require(all(regular(self.root/p) == (owner/p).read_bytes() for p in self.policy),
+                "Policy changed during compilation")

@@ -316,7 +316,7 @@ def warnings_from(log):
     return warnings
 
 
-def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=False):
+def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=False, board=None):
     """An MH_OBJECT, never a kext. No firmware, entry point, bundle or loader."""
     from stage_station import RADIO_12
     from stage_fusion import EXTRA, WIFI_BIN
@@ -379,11 +379,23 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
     changed = stage_owner(source, tmp, overlay, revision)
     warnings.clear()
     flags = [*common, "-I", overlay/WIFI, "-I", overlay/"orchard", "-I", tmp, *cxx]
+    if board:
+        require(names("-ju", reference) == names("-ju", board.reference),
+                "Board and Fusion station imports differ")
+        board.apply(overlay)
+        flags.extend(board.flags)
     outputs = []
     for path in changed:
         output = "owner-"+path.stem+".o"
-        run("clang++", *flags, "-fstack-usage", "-c", path, "-o", output)
+        deps = ["-MMD", "-MF", output+".d"] if board else []
+        run("clang++", *flags, *deps, "-fstack-usage", "-c", path, "-o", output)
         outputs.append(output)
+    if board:
+        from peer_board import Board
+        board.dependencies(overlay, [work/(o+".d") for o in outputs])
+        require(Board.checked(board.root, reference, revision) == board, "Board changed during link")
+        print(f"Verified {board.kind} policy, {len(board.policy)} active dependencies. No role survey linked.",
+              flush=True)
     combined = work/"controller.o"
     run("ld", "-r", "-arch", "x86_64", "-o", combined, *outputs, *(p.stem+".o" for p in units))
     require(host_sources(source) == CONTROLLERS[revision], "Station changed during controller comparison")
@@ -411,10 +423,14 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
     print(f"Resolved {count} system imports in a data-only table. No peer driver packaged.", flush=True)
 
 
-def check(source, reference, tmp, *, slow_host=False, threads=False):
+def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     revision = stage(source, reference, tmp)
+    board = None
+    if board_source is not None:
+        from peer_board import Board, BASE
+        board = Board.checked(board_source, source/BASE/"MacOS/MarvellW8897Kext", revision)
     require(not threads or revision in CONTROLLERS, "Concurrent timing fixtures require a supported controller")
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
 
@@ -501,7 +517,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
     print(f"Syntax checked {len(UNITS)} MLAN units + C++ host. Warnings: {sum(baseline.values())} normal,"
           f" {sum(trial.values())} experimental.", flush=True)
     if revision in CONTROLLERS:
-        link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host)
+        link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host, board=board)
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
@@ -609,9 +625,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native_source", type=Path)
     parser.add_argument("peer_reference", type=Path)
+    parser.add_argument("--board", type=Path, help="also require this verified lease or PMU board policy")
     parser.add_argument("--slow-host", action="store_true", help="Allow longer compiler and host fixture wall times")
     parser.add_argument("--thread-sanitizer", action="store_true", help="Run the controller host fixtures with TSan")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         check(args.native_source.resolve(strict=True), args.peer_reference.resolve(strict=True), Path(tmp),
-              slow_host=args.slow_host, threads=args.thread_sanitizer)
+              slow_host=args.slow_host, threads=args.thread_sanitizer,
+              board_source=args.board.resolve(strict=True) if args.board else None)

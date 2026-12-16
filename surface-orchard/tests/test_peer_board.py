@@ -1,0 +1,85 @@
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
+from peer_board import Board, GATE, MAPPER, PMU, WIFI
+
+
+class BoardTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name).resolve()
+        self.root = self.temp/"board"
+        self.owner = self.temp/"peer experiment"
+        for path in (self.root, self.owner):
+            (path/WIFI).mkdir(parents=True)
+            (path/"orchard").mkdir()
+            (path/WIFI/"MarvellW8897Controller.cpp").write_bytes(b"controller")
+        for name in MAPPER + GATE + PMU:
+            (self.root/name).write_bytes(name.name.encode())
+        self.board = Board(self.root, "lease")
+
+    def report(self, name, paths):
+        file = self.temp/(name+".o.d")
+        deps = [shlex.quote(str(p)) for p in paths]
+        file.write_text(name+".o: " + " \\\n  ".join(deps))
+        return file
+
+    def test_owns_mapper_and_gate(self):
+        for kind in ("lease", "pmu"):
+            b = Board(self.root, kind)
+            old = self.owner/MAPPER[0]
+            old.write_bytes(b"earlier mapper")
+            b.apply(self.owner)
+            self.assertEqual(old.read_bytes(), MAPPER[0].name.encode())
+            self.assertEqual("-DORCHARD_PMU_WINDOW" in b.flags, kind == "pmu")
+            self.assertEqual((self.owner/PMU[0]).is_file(), kind == "pmu")
+            reports = [self.report("main", [self.owner/p for p in b.policy[:3]]),
+                       self.report("host", [self.owner/p for p in b.policy[3:]])]
+            b.dependencies(self.owner, reports)
+            reports[0].write_text("other.o: " + shlex.quote(str(old)))
+            with self.assertRaisesRegex(ValueError, "Missing controller"):
+                b.dependencies(self.owner, reports)
+
+    def test_different_policy_and_mixed_role(self):
+        self.board.apply(self.owner)
+        active = [self.owner/p for p in self.board.policy]
+        for case, inputs in (
+            ("different policy", [*active, self.root/MAPPER[0]]),
+            ("Incomplete", active[:-1]),
+            ("cannot share", [*active, self.root/"RoleLink.h"]),
+            ("cannot share", [*active, self.root/"RoleOwner.inc"]),
+            ("cannot share", [*active, self.root/"RoleSurvey.h"]),
+        ):
+            with self.subTest(case=case), self.assertRaisesRegex(ValueError, case):
+                self.board.dependencies(self.owner, [self.report("bad", inputs)])
+        active[0].write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Policy changed"):
+            self.board.dependencies(self.owner, [self.report("bad", active)])
+
+    def test_no_installable_or_aliased_destination(self):
+        for marker in (WIFI/"MarvellW8897EmbeddedFirmware.cpp", Path("Contents/info.plist")):
+            (self.owner/marker).touch()
+            with self.assertRaisesRegex(ValueError, "Invalid peer"):
+                self.board.apply(self.owner)
+            (self.owner/marker).unlink()
+        with self.assertRaises(ValueError):
+            self.board.apply(self.root)
+        (self.owner/MAPPER[0]).symlink_to(self.root/MAPPER[0])
+        with self.assertRaisesRegex(ValueError, "Invalid policy"):
+            self.board.apply(self.owner)
+        self.assertEqual((self.root/MAPPER[0]).read_bytes(), MAPPER[0].name.encode())
+
+    def test_reject_other_target_before_compilation(self):
+        with self.assertRaisesRegex(ValueError, "mapped Fusion"):
+            Board.checked(self.root, self.owner, 12)
+        with self.assertRaisesRegex(ValueError, "Unknown board"):
+            Board.checked(self.root, self.owner, 18)
+
+
+if __name__ == "__main__":
+    unittest.main()

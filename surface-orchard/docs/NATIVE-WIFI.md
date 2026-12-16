@@ -3305,6 +3305,34 @@ Real simultaneous address readback, a calibrated receive clock, Apple
 peer registration and a two-way [AirDrop transfer](https://support.apple.com/guide/security/airdrop-security-sec2261183f4/web)
 are still unverified.
 
+#### Peer build with board checks
+
+**Build comparison, not a boot option.** The [board checker](../tools/peer_board.py)
+uses a second private build alongside the pinned binding-18 Fusion
+station. Give it the source directory reported by either
+`bash scripts/build_marvell.sh native-board-lease` (the Kingston
+mapper policy) or `bash scripts/build_marvell.sh native-board-pmu`
+(the [PMU rehearsal](FUSION.md#read-only-pmu-rehearsal)).
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+python3 -B tools/check_peer_build.py "$FUSION_SOURCE" build/peer-35299f91 --board "$BOARD_SOURCE" --slow-host
+python3 -B tools/check_peer_build.py "$FUSION_SOURCE" build/peer-35299f91 --board "$BOARD_SOURCE" --slow-host --thread-sanitizer
+```
+
+Check the board source set, station binary, library declarations and all
+941 original imports. Bring just the mapper and board checks into the
+temporary controller, not the firmware, matching personality, station
+receipt counter or read-only second-role owner. The peer experiment has
+its own second-role worker. The two must not be active together.
+Compile with the exact board flags. Check the compiler's input list for
+all eight (or ten) policy files, reject stale copies, then verify the
+combined vtables and imports as for the separate mapped build.
+
+This does not change the profile on disk. `go.cfg` has the station
+survey, not this controller. Neither a compiler match nor a second
+firmware address is an Apple peer registration or an AirDrop transfer.
+
 #### Peer output path
 
 **2026-12-16, isolated build only.** [The BSD output handler](../radio/peer/PeerPort.inc)
