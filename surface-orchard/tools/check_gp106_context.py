@@ -205,6 +205,14 @@ def check(nouveau, *, slow_host=False):
                                                             "ChannelImage.cpp", "ChannelTrace.cpp")),
                         obj, "-o", exe], check=True, timeout=build_limit)
         subprocess.run([exe], check=True, timeout=run_limit)
+        subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE",
+                        "-DORCHARD_SEC2_FECS", "-DORCHARD_ACR_SPACE",
+                        launch.ROOT/"tests/gp106_transport.cpp",
+                        *(launch.ROOT/"gpu/gp106"/f for f in ("Sec2Exchange.cpp", "Sec2Transport.cpp",
+                          "FecsExchange.cpp", "AcrSpace.cpp", "FrameArena.cpp", "GrContext.cpp",
+                          "GrDistribution.cpp", "GrWorkspace.cpp", "ChannelImage.cpp", "ChannelTrace.cpp")),
+                        obj, "-o", exe], check=True, timeout=build_limit)
+        subprocess.run([exe], check=True, timeout=run_limit)
         exchange, window = work/"exchange.o", work/"window.o"
         for name, target in (("fecs", exchange), ("window", window)):
             subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c",

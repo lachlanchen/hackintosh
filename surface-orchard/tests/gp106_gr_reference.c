@@ -101,6 +101,32 @@ static void child(struct nvkm_mmu_pt *parent,u32 offset,struct nvkm_mmu_pt *pt) 
     store64(parent->memory,offset,descriptor);
 }
 
+// Private ACR root in VRAM, coherent input pages in host memory. Select
+// explicit privileged read-only flags, not the upstream mapping defaults.
+void reference_acr(u64 root,u64 limit,u64 load,u64 unload,const u64 *pages,
+                   uint8_t *instance,uint8_t *tables) {
+    struct nvkm_gpuobj obj={instance,4096},memory[5];
+    struct nvkm_mmu_pt pt[5];
+    for (unsigned i=0;i<5;++i) {
+        memory[i]=(struct nvkm_gpuobj){tables+i*4096,4096};
+        pt[i]=(struct nvkm_mmu_pt){&memory[i],root+i*4096};
+    }
+    struct nvkm_vmm vmm={.limit=limit};
+    __typeof__(*vmm.pd) dir={{&pt[0]}};
+    vmm.pd=&dir;
+    assert(!gp100_vmm_join(&vmm,&obj));
+    child(&pt[0],0,&pt[1]);
+    child(&pt[1],(load>>38 & 511)*8,&pt[2]);
+    child(&pt[2],(load>>29 & 511)*8,&pt[3]);
+    child(&pt[3],(load>>21 & 255)*16+8,&pt[4]);
+    struct nvkm_vmm_map map={.next=4096>>4};
+    flags(&map,gf100_vmm_aper(NVKM_MEM_TARGET_HOST),1,1,1,0);
+    for (unsigned i=0;i<6;++i) {
+        const u64 at=i==5 ? unload : load+4096*i;
+        gp100_vmm_pgt_pte(&vmm,&pt[4],at>>12 & 511,1,&map,pages[i]);
+    }
+}
+
 // Pinned NVKM encoders against a VRAM-backed page directory, not the
 // host-backed root and user mappings in the later channel test.
 void reference_first(u64 root,u64 contextVA,u64 limit,const u64 va[2],const u64 fb[2],

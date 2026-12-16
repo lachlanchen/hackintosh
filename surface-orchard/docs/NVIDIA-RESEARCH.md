@@ -1090,6 +1090,50 @@ without copying upstream code into the repository. ASan and UBSan passed
 included. These are not measurements of device latency, memory placement
 or hardware execution. No NVIDIA compute result.
 
+### Separate firmware address space
+
+[AcrSpace](../gpu/gp106/AcrSpace.cpp) gives the two high-security
+images their own address space. This follows the Linux v6.12
+[instance and VMM split](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/base.c#L301-L330),
+[Falcon mapping](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/falcon/fw.c#L122-L148) and
+[host backing](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/core/firmware.c#L236-L255).
+The graphics context must not reuse this root. Reserve six 4 KiB
+pages at the top of an **already owned** VRAM grant for the instance
+and five tables, before placing the two firmware banks, graphics
+workspace or temporary mappings. The capacity sample alone cannot
+grant ownership.
+
+The 40-bit virtual window maps only five load pages at `0x5c60005000`
+and one unload page at `0x5c60011000`. All six device addresses must
+be distinct, aligned and below 47 bits. Privileged, read-only,
+coherent host leaves (`0x6d`) use explicit
+[GP100 permissions](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mmu/vmmgp100.c#L419-L482),
+not the implicit Linux defaults (`0x0d`). The format matches the
+reference with those permissions requested; whether the controller
+accepts them here is untested. No writable fallback.
+
+Require two full table observations in independent buffers, including
+every unmapped slot, then a separately authenticated SEC2 lease for the
+same generation, ticket and bank. The domain cookie belongs to the
+owner, not an IORegistry ID. Address comparisons cannot prove the pages
+remain pinned. Retain the mapping through confirmed unload or board
+quiescence. After FECS sizing, reject FIFO or training addresses that
+overlap either image or change under the same graphics placement.
+
+```sh
+nouveau="$LINUX/drivers/gpu/drm/nouveau"
+python3 -B tools/check_gp106_context.py "$nouveau" --slow-host
+python3 -B tools/check_gp106_loaders.py "$nouveau" "$GP106_FIRMWARE" --mapped
+```
+
+The [host fixture](../tests/gp106_acr.inc) checked 256 layouts, 3,072
+individual descriptor mutations, 128 refusals and six FECS placements.
+The [firmware comparison](../tests/gp106_mapped_firmware.inc) also
+walked the instance and page tables from the reference boot descriptors
+and compared all 24 translated pages at four placements, using the
+pinned GP106 firmware supplied locally. No firmware in Git. No MMIO,
+controller authentication, installed driver change or GPU execution.
+
 ### FECS context handoff
 
 The [host exchange](../gpu/gp106/FecsExchange.cpp) connects the two SEC2

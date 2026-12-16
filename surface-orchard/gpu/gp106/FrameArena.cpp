@@ -39,6 +39,8 @@ bool Arena::same(Grant g) const {
 
 void Arena::invalidate() {
     phase_=Phase::closed;
+    pinned_=false;
+    maps_={};
     grant_={};
     measured_=0;
     plan_={};
@@ -124,6 +126,11 @@ bool Arena::place(Grant g,const gr::Routing &route,gr::fecs::Sizes sizes,Placeme
 }
 
 bool Arena::matches(Grant g,const gr::Input &in) const {
+    if (pinned_) {
+        if (maps_.fifoIOVA!=in.maps.fifoIOVA) return false;
+        for (unsigned i=0;i<vm::pages;++i)
+            if (maps_.training[i]!=in.maps.training[i]) return false;
+    }
     return phase_==Phase::placed && same(g) && in.generation==g.generation &&
            slotsMatch(plan_.storage.slots,in.slots) &&
            in.reservation.offset==plan_.workspace.offset && in.reservation.bytes==plan_.workspace.bytes &&

@@ -178,9 +178,13 @@ case ${1:-identity} in
       xcrun clang++ "${host_flags[@]}" tests/gp106_context.cpp tests/gp106_workspace.cpp \
         "${gr_sources[@]}" -o "$out/gr-context-test"
       "$out/gr-context-test"
-      xcrun clang++ "${host_flags[@]}" -DORCHARD_SEC2_FECS -Wl,-dead_strip tests/gp106_transport.cpp \
-        gpu/gp106/{Sec2Exchange,Sec2Transport,FecsExchange}.cpp -o "$out/transport-test"
+      xcrun clang++ "${host_flags[@]}" -DORCHARD_SEC2_FECS -DORCHARD_ACR_SPACE tests/gp106_transport.cpp \
+        gpu/gp106/{Sec2Exchange,Sec2Transport,FecsExchange,AcrSpace,FrameArena}.cpp \
+        "${gr_sources[@]}" -o "$out/transport-test"
       "$out/transport-test"
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Wframe-larger-than=2048 -Ibuild/pascal-launch -c gpu/gp106/AcrSpace.cpp -o "$out/AcrSpace.o"
+      file "$out/AcrSpace.o"
       xcrun clang++ "${host_flags[@]}" -DORCHARD_QUEUE_TEST -iquote tests -I"$out/fixture" -I"$out/probe" \
         tests/gp106_{fecs,queue}.cpp gpu/gp106/{FecsExchange,Sec2Exchange,FrameArena,FirstSpace,FrameProbe}.cpp \
         gpu/gp106/{QueueBacking,QueueControl,UserdPort,Runlist,ChannelSteps,ScheduledEngine,FifoPort,UserdWindow,TrainingMemory,TrainingRun}.cpp \

@@ -167,6 +167,10 @@ static bool placements(const Components &c, const Plan &p, const std::vector<uin
     return true;
 }
 
+#ifdef ORCHARD_ACR_SPACE
+#include "gp106_mapped_firmware.inc"
+#endif
+
 int main(int argc, char **) {
     selftest();
     if (argc == 1) return 0;
@@ -214,6 +218,9 @@ int main(int argc, char **) {
     if (!stageBank(inputs(files), out, p.perCopy) || scratch.front() != 0xa5 || scratch.back() != 0xa5 ||
         std::memcmp(out, expected.data(), p.perCopy)) return 4;
     if (!placements(inputs(files),p,expected)) return 5;
+#ifdef ORCHARD_ACR_SPACE
+    verifyMapped(inputs(files),p,expected);
+#endif
     rejectBootstrap(files);
 #ifdef ORCHARD_HS_REFERENCE
     std::puts("Matched 25760 bytes against upstream SEC2 load + PMU unload at 16 placement pairs.");

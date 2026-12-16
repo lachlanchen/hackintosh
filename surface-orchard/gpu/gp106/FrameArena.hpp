@@ -3,6 +3,7 @@
 #include "FecsExchange.hpp"
 
 namespace orchard::pascal::frame {
+namespace acr { class Space; }
 
 // Owner-sampled device words, never taken from an application. Reading this
 // register would need a separate qualified BAR0 session; none is installed.
@@ -46,6 +47,11 @@ public:
     bool runlist(Grant, const gr::Input &, gr::Reservation &) const;
     void invalidate();
 private:
+    friend class acr::Space;
+    // ACR retains its host pages across the channel lifetime. The
+    // original standalone graphics tests do not have that reservation.
+    bool pinned_=false;
+    channel::Mappings maps_{};
     enum class Phase { empty, bank, placed, closed };
     bool same(Grant) const;
     bool matches(Grant, const gr::Input &) const;

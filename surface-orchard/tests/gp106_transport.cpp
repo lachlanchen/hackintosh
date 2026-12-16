@@ -385,7 +385,14 @@ static void stale(uint32_t base) {
 #endif
 }
 
+#ifdef ORCHARD_ACR_SPACE
+#include "gp106_acr.inc"
+#endif
+
 int main() {
+#ifdef ORCHARD_ACR_SPACE
+    acrTests();
+#endif
     unsigned count=0, failures=0, blocks=0;
     for (uint32_t base : {0u,emem}) {
         for (unsigned size=40; size<=256; size+=4) {

@@ -78,7 +78,7 @@ def records(files):
     return payload
 
 
-def check(source, firmware):
+def check(source, firmware, *, mapped=False):
     fields, ops, hs_fields, hs_ops = sections(source)
     files = [fw.read_checked(firmware/name, size, digest) for name, size, digest in fw.FILES]
     with tempfile.TemporaryDirectory() as tmp:
@@ -103,9 +103,21 @@ def check(source, firmware):
         subprocess.run(["/usr/bin/clang", "-std=c11", *flags, "-I", root, "-c",
                         Path(__file__).with_name("gp106_hs_reference.c"), "-o", obj], check=True, timeout=30)
         test = root/"hs"
+        extra = []
+        if mapped:
+            from check_gp106_channel import launch, pinned
+            data, _ = launch.training_image(fw.ROOT/"gpu/step.sm61.cubin")
+            (root/"OrchardStepImage.hpp").write_text(launch.extract(data).header(), encoding="ascii")
+            header = fw.ROOT/"build/pascal-launch/clc1c0qmd.h"
+            (root/header.name).write_bytes(pinned(header, launch.HEADER_HASH))
+            # The temporary comparison executable is named "compare".
+            # It must never shadow the C++ <compare> system header.
+            extra = ["-iquote", root, "-DORCHARD_ACR_SPACE", "-Wl,-dead_strip",
+                     *(fw.ROOT/"gpu/gp106"/f for f in ("AcrSpace.cpp", "FrameArena.cpp",
+                       "Sec2Exchange.cpp", "Sec2Transport.cpp", "FecsExchange.cpp"))]
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags, "-DORCHARD_HS_REFERENCE",
                         fw.ROOT/"tests/gp106_firmware.cpp", fw.ROOT/"gpu/gp106/FirmwareBank.cpp",
-                        obj, "-o", test], check=True, timeout=60)
+                        *extra, obj, "-o", test], check=True, timeout=300 if mapped else 60)
         bank = fw.reference_bank(files, fw.reference(files))
         if sha256(bank).hexdigest() != fw.BANK_SHA256:
             raise ValueError("Unexpected input firmware bank")
@@ -118,5 +130,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("nouveau", type=Path)
     parser.add_argument("gp106", type=Path)
+    parser.add_argument("--mapped", action="store_true", help="walk the private ACR page tables too")
     args = parser.parse_args()
-    check(args.nouveau, args.gp106)
+    check(args.nouveau, args.gp106, mapped=args.mapped)
