@@ -1,0 +1,80 @@
+--- a/nxp-mwifiex/mlan/mlan_sta_cmdresp.c
++++ b/nxp-mwifiex/mlan/mlan_sta_cmdresp.c
+@@ -37 +37,2 @@
+-#include "PeerGroupReply.h"
++#include "PeerGroupReply.h"
++#include "PeerActionReply.h"
+@@ -3531,2 +3532,7 @@
+-	case HostCmd_CMD_RX_MGMT_IND:
+-		ret = wlan_ret_rx_mgmt_ind(pmpriv, resp, pioctl_buf);
++	case HostCmd_CMD_RX_MGMT_IND:
++		if (pmpriv->bss_index) {
++			ret = orchard_action_reply(pmpriv, resp, pioctl_buf) ?
++				MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;
++			break;
++		}
++		ret = wlan_ret_rx_mgmt_ind(pmpriv, resp, pioctl_buf);
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -54 +54,2 @@
+-#include "PeerGroupWorker.h"
++#include "PeerGroupWorker.h"
++#include "PeerActionWorker.h"
+@@ -1850 +1851,3 @@
+-		if (orchard_group_worker(pmadapter))
++		if (orchard_action_worker(pmadapter))
++			goto process_start;
++		if (orchard_group_worker(pmadapter))
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -1468 +1468,3 @@
+-    if (orchard_group_complete(&host->peerRenew.groups,request,status))
++    if (orchard_action_complete(&host->peerRenew.prediction.filter,request,status))
++        return MLAN_STATUS_SUCCESS;
++    if (orchard_group_complete(&host->peerRenew.groups,request,status))
+--- a/nxp-mwifiex/mlan/mlan_txrx.c
++++ b/nxp-mwifiex/mlan/mlan_txrx.c
+@@ -98 +98,10 @@
+-	orchard_predict_receive(pmadapter, pmbuf);
++	if (priv->bss_index == 1 && pmbuf->data_len >= Rx_PD_SIZEOF(pmadapter) &&
++	    (__atomic_load_n(&pmadapter->orchard_probe_slot, __ATOMIC_ACQUIRE) ||
++	     priv->mgmt_frame_passthru_mask) &&
++	    wlan_le16_to_cpu(prx_pd->rx_pkt_type) == PKT_TYPE_MGMT_FRAME) {
++		orchard_predict_receive(pmadapter, pmbuf);
++		/* Neither the generic event path nor a data port owns this. */
++		pmadapter->ops.data_complete(pmadapter, pmbuf,
++					     MLAN_STATUS_SUCCESS);
++		goto done;
++	}
+--- a/nxp-mwifiex/mlan/mlan_decl.h
++++ b/nxp-mwifiex/mlan/mlan_decl.h
+@@ -1542 +1542,3 @@
+-	t_u64 orchard_rx_revision, orchard_rx_seen;
++	t_u64 orchard_rx_revision, orchard_rx_seen;
++	t_ptr orchard_action_probe;
++	t_u32 orchard_action_window;
+--- a/nxp-mwifiex/mlan/mlan_pcie.c
++++ b/nxp-mwifiex/mlan/mlan_pcie.c
+@@ -39 +39,2 @@
+-#include "PeerEgress.h"
++#include "PeerEgress.h"
++#include "PeerActionReceipt.h"
+@@ -3393 +3394,2 @@
+-			orchard_rx_mark(pmadapter, pmbuf);
++			orchard_rx_mark(pmadapter, pmbuf);
++			orchard_action_mark(pmadapter, pmbuf);
+--- a/nxp-mwifiex/mlan/mlan_cmdevt.c
++++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
+@@ -2784,3 +2784,9 @@
+-		/* handle response */
+-		ret = pmpriv->ops.process_cmdresp(pmpriv, cmdresp_no, resp,
+-						  pioctl_buf);
++		/* The secondary management body is not a public misc IOCTL.
++		 * Do not deliver it to the station based on a bad reply tag.
++		 * Use the usual completion path so the request is retired. */
++		if (cmdresp_no == HostCmd_CMD_RX_MGMT_IND &&
++		    pmpriv != pmadapter->curr_cmd->priv)
++			ret = MLAN_STATUS_FAILURE;
++		else
++			ret = pmpriv->ops.process_cmdresp(pmpriv, cmdresp_no,
++							  resp, pioctl_buf);

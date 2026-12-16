@@ -66,6 +66,8 @@ bool checkManagement(Context *host,const orchard_peer_registration &initial) {
     auto &s=fresh.prediction;
     t_u64 now=0;
     if (__atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE)!=OrchardPredictDelivering ||
+        __atomic_load_n(&s.filter.phase,__ATOMIC_ACQUIRE)!=OrchardActionReleased ||
+        s.filter.probe!=fresh.token || s.filter.step!=OrchardActionVerify ||
         s.count!=2 || !s.confirmed_ns || !orchard_registration_same(&s.registration,&fresh.result) ||
         s.registration.sampled_ns!=fresh.result.sampled_ns ||
         s.confirmed_ns<fresh.result.sampled_ns || s.peer.channel!=initial.channel ||

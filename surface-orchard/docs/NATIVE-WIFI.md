@@ -3192,7 +3192,8 @@ and filtering evidence, and a verified transport before attempting that.
 [isolated patch](../trials/peer-prediction.patch) saves the host buffer
 capacity and connects the [prediction](../radio/peer/PeerPrediction.h)
 to MLAN before descriptor removal and at the main worker's drain point.
-It does not authorize an address or request a firmware filter. Run
+It does not authorize an address. The later [action filter](#action-filter)
+is a separate, required step on this isolated path. Run
 the [peer build check](#peer-interface-isolation-experiment) on the
 source for each binding, once with `--slow-host` and again with
 `--slow-host --thread-sanitizer`. The build drops all changes when its
@@ -3221,7 +3222,7 @@ temporary directory goes away.
 
 The [integration test](../tests/peer_prediction.inc) runs the secondary
 startup and both address triples, RX ring, actual STA and main loops,
-station GETs and the C++ timing gate. It overwrites each of 454 returned
+station GETs and the C++ timing gate. It overwrites each of 778 returned
 buffers, covers 43 failed cases and the final admissible nanosecond,
 and completes twelve independent sets of six settings and replies.
 Each clock pair follows the current renewed probe, not a reused test
@@ -3480,6 +3481,45 @@ The independent clock-only cases exercise the worker separately. The
 test receiver is not Apple and the timing inputs are synthetic. No
 management filter is armed, no native peer is attached and neither
 discovery nor an iPhone transfer has been demonstrated.
+
+#### Action filter
+
+**2026-12-17, isolated bindings 12 and 18 only.** No new peer
+operations in the daily kext or on the Kingston. The [command path](../trials/peer-action.patch)
+uses the 8897 [management indication command](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_cmd.c#L3839-L3850).
+The normal [misc request](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_misc.c#L3362-L3384)
+installs a local mask before a firmware reply, and its [response](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cmdevt.c#L3991-L4006)
+writes a result into the caller's buffer. Neither behavior proves the
+firmware has applied a setting. Do not change the station mask.
+
+* Require a separate, verified secondary role, the same station
+  association and a peer selected independently of RX. Only the
+  [main worker](../radio/peer/PeerActionWorker.h) may issue a command.
+  Read a zero baseline, set action subtype 13 only, then read the mask
+  back. No monitor mode, user-supplied mask or raw event delivery.
+* Use separate request addresses for all six possible commands.
+  [Validate](../radio/peer/PeerActionReply.h) the original command,
+  matching BSS, epoch, sequence, sizes, result, action and exact mask.
+  A callback can finish its own step but cannot issue another one.
+* [Tag the PCIe receipt](../radio/peer/PeerActionReceipt.h) before RX
+  enqueue. Clear recycled metadata. Consume a peer action only in the
+  same renewal and the same one of the two observation windows, with
+  the original descriptor, timestamp, policy and address checks.
+* Close with SET zero and GET zero before any management handoff.
+  After an ambiguous install, retire the observation. A recovery GET
+  must confirm the exact action mask before removal. An unknown mask,
+  lost association, replaced owner or unverified final state blocks
+  reuse. A queue stall or missing completion is **not** evidence of
+  release. No callback can revive a retired observation.
+
+The [radio test](../tests/peer_action.inc) inspects all 18 command
+bytes including PCIe framing. The firmware replies and peer timing
+are test inputs. It checks 16 faults at each of six steps, eight
+interruptions and stale frames across both observation windows. This
+cannot establish that the card supports GET, independent filtering
+or reception of management frames on that BSS. Live use still needs
+an independent clock correlation, a real controller attachment and an
+iPhone transfer through [Apple's peer transport](https://support.apple.com/guide/security/airdrop-security-sec2261183f4/web).
 
 #### Peer import resolution
 

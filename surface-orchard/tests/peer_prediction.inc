@@ -79,7 +79,21 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
     store16(hdr,bytes+PCIE_INTF_HEADER_LEN);
     store16(hdr+2,MLAN_TYPE_DATA);
     if (fault==1) raw[bytes-77-16]^=1;
+    orchard_probe *owner=adapter.orchard_probe_slot;
+    orchard_prediction *s=&owner->prediction;
+    p->orchard_action_probe=~(t_ptr)0;
+    p->orchard_action_window=~(t_u32)0;
+    if (fault==3) s->filter.phase=orchard_action_state(OrchardActionInspect,OrchardActionSent);
+    if (fault==4) s->filter.window=2-s->count;
     queue_buffer(p);
+    if (fault==3 || s->target.phase!=OrchardPredictListening) {
+        assert(!p->orchard_action_probe && !p->orchard_action_window);
+        if (fault==3) s->filter.phase=OrchardActionOpen;
+    } else {
+        assert(p->orchard_action_probe==owner->token && p->orchard_action_window==s->filter.window);
+        if (fault==4) s->filter.window=s->count+1;
+    }
+    if (fault==5) p->orchard_action_probe^=1;
     if (fault==2) --p->total_pcie_buf_len;
     t_u8 n=1;
     assert(mlan_rx_process(&adapter,&n)==MLAN_STATUS_SUCCESS && n==1);
@@ -100,6 +114,7 @@ static void predict_main(void)
 #include "peer_egress.inc"
 #include "peer_dispatch.inc"
 #include "peer_delivery.inc"
+#include "peer_action.inc"
 
 static void predict_controls(orchard_probe *p,t_u64 first_ns,unsigned scenario,int replace)
 {
@@ -175,7 +190,6 @@ enum predict_fault {
     EndDuringAction, EndAfterAction, PredictEnd
 };
 
-extern int peer_gate_clock(orchard_probe *second,unsigned interrupt);
 
 static void predict_calibrate(orchard_probe *p,unsigned test,int started)
 {
@@ -294,6 +308,8 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
     }
     assert(orchard_predict_begin(&adapter,&link,100,100000));
     assert(!orchard_predict_begin(&adapter,&link,100,100000));
+    assert(s->target.phase==OrchardPredictOpening && !peer_gate_clock(p,0));
+    action_filter(p,1);
     assert(!peer_gate_clock(p,0));
     now=(now/1000+1000)*1000;
     const t_u64 anchor=now/1000;
@@ -307,7 +323,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         orchard_rx_latch right={link,device+100000,tsf+99,tsf+101,narrow ? tick : 0,small ? 7 : 0};
         now=tsf*1000+150000;
         store16(fields+3+29,j ? 3 : 65535);
-        for (unsigned bad=1;bad<=2;++bad) {
+        for (unsigned bad=1;bad<=5;++bad) {
             predict_packet(&link,fields,device,nanos,narrow,bad);
             assert(s->target.phase==OrchardPredictListening);
         }
@@ -329,12 +345,15 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
             assert(!orchard_predict_confirm(&adapter,&left,i==NoSecond ? NULL : &right));
             if (i==CountryRX) --adapter.country_code[2];
             assert(!orchard_predict_confirm(&adapter,&left,&right));
+            action_filter(p,-1);
             return;
         }
         assert(orchard_predict_confirm(&adapter,&left,&right));
         assert(!orchard_predict_confirm(&adapter,&left,&right));
         assert(s->count==j+1 && !s->pending.stamp.early_ns);
     }
+    assert(s->target.phase==OrchardPredictClosing && !peer_gate_clock(p,0));
+    action_filter(p,0);
     assert(s->target.phase==OrchardPredictMeasured);
     if (i>=EndDuringAction) {
         peer_handoff_management(now,12+(i==EndAfterAction),fields);
@@ -436,6 +455,8 @@ static void prediction_cases(t_u8 fields[77])
     adapter.region_channel[0]=(region_chan_t){.valid=1,.band=BAND_A,.num_cfp=1,.pcfp=&region};
     __builtin_memset(&ingress,0,sizeof(ingress));
     ingress_setup();
+    action_failures(&first,&second);
+    action_cancel(&first,&second);
     /* Repeat the six complete exchanges with a port replacement in
      * the final GET, separately from normal expiration. */
     for (unsigned turn=0;turn<PredictEnd+LastInstant;++turn) {
@@ -465,10 +486,11 @@ static void prediction_cases(t_u8 fields[77])
     }
     assert(peer_tx.posted==2*RingSize && peer_tx.maps==peer_tx.unmaps);
     station_test_drained(peer_tx.maps,ingress.progressed,RingSize);
-    assert(ingress.progressed==(PredictEnd+LastInstant-2)*8+22 && ingress.released==ingress.progressed);
+    assert(ingress.progressed==(PredictEnd+LastInstant-2)*14+22 && ingress.released==ingress.progressed);
     printf("Peer prediction: %u frames, %d refusals, last ns, no hardware TX.\n",
            (unsigned)ingress.progressed,PredictEnd-LastInstant-1);
     puts("Controller fixture: 14 registrations, 72 updates, 72 replies, six replaced ports and 72 stale reads refused.");
     puts("Management: 65536 signal pairs, 24 early refusals, 11 drops, two retirements and one calibration.");
+    puts("Action filter: 96 response faults, 8 interruptions, confirmed install and removal or quarantine.");
     puts("Clock worker: same and separate dispatch, 10 refusals, late returns and queue reuse.");
 }

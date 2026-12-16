@@ -203,6 +203,18 @@ static void check_interruptions(orchard_probe *p,const orchard_aw_grant *g)
 #include "PeerGroupWorker.h"
 #include "peer_groups.inc"
 
+static void prepare_dispatch_queues(void)
+{
+    util_scalar_init(&adapter,&adapter.bypass_pkt_count,0,&locked,NULL);
+    for (unsigned i=0;i<2;++i) {
+        mlan_private *port=adapter.priv[i];
+        util_init_list_head(&adapter,&port->bypass_txq,MFALSE,NULL);
+        port->bypass_txq.plock=&locked;
+        util_scalar_init(&adapter,&port->wmm.tx_pkts_queued,0,&locked,NULL);
+    }
+    for (unsigned i=0;i<RingSize;++i) card.txbd_ring[i]=&peer_tx.ring[i];
+}
+
 static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
 {
     const mlan_callbacks saved=adapter.callbacks;
@@ -220,14 +232,7 @@ static void check_dispatch(orchard_probe *p,const orchard_aw_grant *g)
     adapter.callbacks.moal_unmap_memory=dispatch_unmap;
     adapter.callbacks.moal_read_reg=dispatch_read;
     adapter.callbacks.moal_write_reg=dispatch_write;
-    util_scalar_init(&adapter,&adapter.bypass_pkt_count,0,&locked,NULL);
-    for (unsigned i=0;i<2;++i) {
-        mlan_private *port=adapter.priv[i];
-        util_init_list_head(&adapter,&port->bypass_txq,MFALSE,NULL);
-        port->bypass_txq.plock=&locked;
-        util_scalar_init(&adapter,&port->wmm.tx_pkts_queued,0,&locked,NULL);
-    }
-    for (unsigned i=0;i<RingSize;++i) card.txbd_ring[i]=&peer_tx.ring[i];
+    prepare_dispatch_queues();
 
     // Negative control: PENDING does not mean the WMM classifier kept it.
     dispatch_submit(p,g,0);

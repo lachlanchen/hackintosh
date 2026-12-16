@@ -13,6 +13,7 @@
 #include "PeerEvidence.h"
 #include "PeerClockStorage.h"
 #include "PeerManagement.h"
+#include "PeerActionIO.h"
 
 /* Mutable only by the phase owner. Single attempt per registration. */
 typedef struct {
@@ -23,6 +24,7 @@ typedef struct {
     orchard_peer_registration registration;
     orchard_aw_pending pending;
     orchard_management management;
+    orchard_action_io filter;
     orchard_aw_observation samples[2];
     orchard_clock_pair calibration;
     t_u32 clock_active;

@@ -45,6 +45,7 @@ static orchard_probe *probe;
 static orchard_secondary *secondary;
 #ifdef ORCHARD_STATION_RING
 static orchard_probe *timed;
+static orchard_action_io *filtering;
 static int advance_clock;
 #endif
 #endif
@@ -110,6 +111,12 @@ static t_u16 load16(const void *p)
 {
     return orchard_read16(p);
 }
+static t_u32 load32(const void *p)
+{
+    t_u32 v;
+    __builtin_memcpy(&v,p,sizeof(v));
+    return v;
+}
 static void store16(void *p,t_u16 v)
 {
     __builtin_memcpy(p,&v,2);
@@ -144,7 +151,10 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
     if (writes==8 && adapter.orchard_probe_slot) {
         assert(mapped && adapter.mlan_processing && card.cmdrsp_buf==&rx);
 #ifdef ORCHARD_STATION_RING
-        if (timed) {
+        if (filtering) {
+            assert(!probe && !readback && !locked && !timed && filtering->step<OrchardActionSteps);
+            assert(filtering->phase==orchard_action_state(filtering->step,OrchardActionSent));
+        } else if (timed) {
             assert(!probe && !readback && !locked && adapter.orchard_probe_slot==timed);
             assert(timed->prediction.calibration.issued==2 && timed->prediction.clock_active==2);
         } else
@@ -273,6 +283,7 @@ static void init(void)
     cb->moal_memcpy=copy_bytes;
     cb->moal_memcpy_ext=copy_bounded;
     cb->moal_unaligned_access.moal_read_u16=load16;
+    cb->moal_unaligned_access.moal_read_u32=load32;
     cb->moal_unaligned_access.moal_write_u16=store16;
     cb->moal_map_memory=map_cmd;
     cb->moal_unmap_memory=unmap_cmd;

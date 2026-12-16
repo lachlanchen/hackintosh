@@ -286,11 +286,11 @@ def stage(source, reference, tmp):
         for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch", "peer-secondary.patch",
                       "peer-renew.patch", "peer-publish.patch", *station, "peer-prediction.patch",
                       "peer-clock-worker.patch", "peer-delivery.patch", "peer-dispatch.patch",
-                      "peer-groups.patch"):
+                      "peer-groups.patch", "peer-action.patch"):
             subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                            cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
         require(sha256((tmp/MLAN/"mlan_pcie.c").read_bytes()).hexdigest() ==
-                "5b6dae2228e88cbfef7c8575d1517c637ee6abd89f4450491a25fa2978725068",
+                "07c0487e1ef99f1d7838412b22a204f0b0cb0712514bc7e1deacd9d30fc42150",
                 "Different peer descriptor lifetime or PCIe delivery logic")
     return revision
 

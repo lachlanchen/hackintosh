@@ -54,7 +54,7 @@ static inline int orchard_predict_begin(mlan_adapter *a,const orchard_peer_bindi
     s->policy=a->orchard_aw.policy;
     __builtin_memcpy(s->country,a->country_code,sizeof(s->country));
     return orchard_predict_publish(s,orchard_predict_mark(a,p) ?
-        OrchardPredictListening : OrchardPredictRetired);
+        OrchardPredictOpening : OrchardPredictRetired);
 }
 
 /* Only after orchard_aw_take validated this exact descriptor, its
@@ -90,8 +90,12 @@ static inline void orchard_predict_receive(mlan_adapter *a,const mlan_buffer *pa
                                      OrchardPredictOwned)) return;
     orchard_prediction *s=&p->prediction;
     t_u32 state=OrchardPredictRetired;
-    if (s->count<2 && orchard_predict_current(a,p)) {
-        const int taken=orchard_aw_take(&s->pending,a,packet,packet->total_pcie_buf_len,&s->peer);
+    if (s->count<2 && orchard_predict_current(a,p) &&
+        __atomic_load_n(&s->filter.phase,__ATOMIC_ACQUIRE)==OrchardActionOpen &&
+        s->filter.probe==p->token && !a->priv[1]->mgmt_frame_passthru_mask) {
+        const int taken=packet->orchard_action_probe==s->filter.probe &&
+            packet->orchard_action_window==s->count+1 &&
+            orchard_aw_take(&s->pending,a,packet,packet->total_pcie_buf_len,&s->peer);
         if (taken && s->count==1) orchard_predict_copy(&s->management,packet);
         if (orchard_predict_current(a,p))
             state=taken ? OrchardPredictReceived : OrchardPredictListening;
@@ -118,8 +122,9 @@ static inline int orchard_predict_confirm(mlan_adapter *a,const orchard_rx_latch
     s->device_period=second->period_ns;
     s->clock_generation=second->clock_generation;
     ++s->count;
+    __atomic_store_n(&s->filter.window,s->count==1 ? 2 : 0,__ATOMIC_RELEASE);
     if (s->count==2) s->confirmed_ns=s->last_ns;
-    return orchard_predict_publish(s,s->count==1 ? OrchardPredictListening : OrchardPredictMeasured);
+    return orchard_predict_publish(s,s->count==1 ? OrchardPredictListening : OrchardPredictClosing);
 }
 
 /* A ready, separate station TSF pair must postdate the last confirmation.
