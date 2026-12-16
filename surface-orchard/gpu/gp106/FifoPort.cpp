@@ -3,7 +3,7 @@
 
 namespace orchard::pascal::channel {
 namespace {
-constexpr uint32_t global=fifo::global, slotBase=0x800000, busy=fifo::pending;
+constexpr uint32_t global=fifo::global, busy=fifo::pending;
 constexpr uint32_t list=0x2270, preempt=fifo::preempt;
 static_assert(page==4096 && fifo::status(fifo::lists-1)<global+page && preempt<global+page);
 
@@ -43,7 +43,7 @@ bool FifoPort::inspect(const Binding &id,ScheduleReadback &out) {
     ScheduleReadback data{};
     if (!owner_.inspect(id_,views_,data)) return fail();
     const auto &a=data.before, &b=data.after;
-    const uint64_t slotPage=slotBase+(id.channel*8/page)*page;
+    const uint64_t slotPage=fifo::slotPage(id.channel);
     if (!views_.global.exact(global) || !views_.slot.exact(slotPage) ||
         views_.global.words==views_.slot.words || views_.generation!=id.generation ||
         !views_.ticket || views_.ticket!=a.ticket || a.ticket!=b.ticket ||
@@ -67,7 +67,7 @@ bool FifoPort::sample(const Binding &id,ChannelReading &out) {
     if (failed_ || outstanding_ || next_==Action::refused || !(id_==id) ||
         last_.ordinal==~uint64_t(0) || !current() ||
         !owner_.drain(id_,views_,idle) || !current()) return fail();
-    const uint32_t instance=views_.slot.words[(id_.channel*8%page)/4];
+    const uint32_t instance=views_.slot.words[(fifo::slot(id_.channel)%page)/4];
     const uint32_t expected=(next_==Action::bind || next_==Action::released)
         ? 0 : 0x80000000u|uint32_t(id_.instance>>12);
     if (instance!=expected || !current() || route_>=fifo::lists) return fail();
@@ -102,7 +102,7 @@ bool FifoPort::perform(const Binding &id,const ChannelReading &r,ChannelCommand 
     // Reconstruct all destinations from the lease. Never index a mapped
     // page with a command offset. No retry, including after the first word
     // of a commit or an ambiguous final time/ownership check.
-    const uint32_t slot=slotBase+id_.channel*8;
+    const uint32_t slot=fifo::slot(id_.channel);
     auto *instance=views_.slot.words+(slot%page)/4;
     auto *regs=views_.global.words;
     switch (c.action) {

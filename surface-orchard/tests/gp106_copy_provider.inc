@@ -2,11 +2,11 @@
 // Include after the mapped-board model, in the same host-only fixture.
 enum class DriverFault {
     none, client, wrongDevice, wrongMapper, ownerID, endpointID, mapperID, aliasID,
-    lead, reset, token, initialPower, initialCommand, wrongBAR, noTag, overrun,
+    retiredDomain, otherDomain, lead, reset, token, initialPower, initialCommand, wrongBAR, noTag, overrun,
     refused, busyAfter, lostAfter, badMapper, badPhysical, swappedBAR,
     contestedOn, ignoredOn, poweredOff, epoch, revoked,
     overlap, storage, readback, invalidRoute, deny, noGrant, otherGrant,
-    removed, changed, newEntry, newParent, dma, data, late, badReset, busOn, busOff,
+    removed, changed, newEntry, revokedDomain, newParent, dma, data, late, badReset, busOn, busOff,
     contestedOff, ignoredOff, sleepOff, movedOff, movedClose, count
 };
 
@@ -16,10 +16,12 @@ struct Authority final : Scheduler {
     DriverFault fault;
     unsigned opens=0,closes=0,decodes=0,approvals=0;
     Provider *driver=nullptr;
+    orchard::DomainLease<IOMapper> *domain=nullptr;
     Authority(Fixture &f,Model &m,DriverFault fault):f(f),model(m),fault(fault) {}
 
     bool pinned(unsigned n) const {
-        return f.owner.refs==n && f.pci.refs==n && f.mapper.refs==n && f.pci.bar.refs==n;
+        const unsigned extra=domain && domain->live() && fault!=DriverFault::otherDomain;
+        return f.owner.refs==n && f.pci.refs==n && f.mapper.refs==n+extra && f.pci.bar.refs==n;
     }
     bool lifetime(unsigned op) {
         auto &p=f.pci;
@@ -48,7 +50,7 @@ struct Authority final : Scheduler {
     bool approve(const Placement &plan) override {
         auto &p=f.pci;
         assert(!approvals++ && driver && pinned(1) && !closes && decodes==1 && !model.lead);
-        assert(p.client==&f.owner && p.bar.calls==6 && !bus.allocations && !bus.commands);
+        assert(p.client==&f.owner && p.bar.calls==22 && !bus.allocations && !bus.commands);
         for (const auto &m:p.bar.pages) assert(m.acquired==m.unmapped && m.acquired==m.released);
         assert(plan.generation==f.epoch && plan.ticket==f.ticket &&
                plan.slots.instanceVram==model.id.instance && plan.slots.channel==model.id.channel);
@@ -60,6 +62,7 @@ struct Authority final : Scheduler {
         if (fault==DriverFault::removed) f.owner.active=false;
         if (fault==DriverFault::changed) p.parent=nullptr;
         if (fault==DriverFault::newEntry) ++p.entry;
+        if (fault==DriverFault::revokedDomain) domain->retire();
         if (fault==DriverFault::newParent) ++f.mapper.entry;
         if (fault==DriverFault::dma) bus.failPublish=true;
         if (fault==DriverFault::data) bus.changeRead=4;
@@ -87,7 +90,7 @@ T compete(Call call,Busy busy) {
     return busy(first) ? other : first;
 }
 
-void checkProvider(DriverFault fault,bool buffered,unsigned channelId) {
+void checkProvider(DriverFault fault,bool buffered,unsigned channelId,bool privateMapper) {
     using F=DriverFault;
     Fixture f(buffered);
     setupSurvey(f);
@@ -96,8 +99,13 @@ void checkProvider(DriverFault fault,bool buffered,unsigned channelId) {
     pci.client=nullptr;
     f.owner.entry=21;
     pci.entry=22;
-    f.mapper.entry=23;
-    Origin ids{f.owner.entry,pci.entry,f.mapper.entry};
+    f.mapper.entry=privateMapper ? 0 : 23;
+    IOMapper other;
+    other.entry=f.mapper.entry;
+    orchard::DomainLease<IOMapper> domain;
+    assert(domain.acquire(fault==F::otherDomain ? other : f.mapper));
+    if (fault==F::retiredDomain) domain.retire();
+    Origin ids{f.owner.entry,pci.entry,f.mapper.entry,domain};
     auto &g=f.grant;
     g.channel=channelId;
     g.extent={buffered ? 0x100100000ull : 0x4f0000ull,0x210000};
@@ -116,6 +124,7 @@ void checkProvider(DriverFault fault,bool buffered,unsigned channelId) {
     if (fault==F::busOff) kind=SessionFault::ignoredOff;
     Model hw{kind,lease,ready,reset,lead,id,{}};
     Authority scheduler(f,hw,fault);
+    scheduler.domain=&domain;
     pci.driver=&scheduler;
     pci.lifetime=[](void *p,unsigned op) { return static_cast<Authority *>(p)->lifetime(op); };
     delays=0;
@@ -194,17 +203,19 @@ void checkProvider(DriverFault fault,bool buffered,unsigned channelId) {
         assert(pci.command==0x400 && scheduler.decodes==decodes);
     }
     assert(driver.releaseAfterReset()==Exit::busy && scheduler.pinned(0));
+    domain.retire();
+    assert(!f.mapper.refs && !other.refs);
     assert(scheduler.closes==unsigned(fault==F::none || fault>F::refused));
     assert(!bus.allocations && !bus.commands && !bus.bytes);
     for (const auto &m:pci.bar.pages) assert(m.acquired==m.unmapped && m.acquired==m.released);
 }
 
 void providerTests() {
-    for (bool buffered:{false,true}) {
-        for (unsigned ch:{0,512,4095}) checkProvider(DriverFault::none,buffered,ch);
+    for (bool privateMapper:{false,true}) for (bool buffered:{false,true}) {
+        for (unsigned ch:{0,512,4095}) checkProvider(DriverFault::none,buffered,ch,privateMapper);
         for (unsigned i=1;i<unsigned(DriverFault::count);++i)
-            checkProvider(static_cast<DriverFault>(i),buffered,512);
+            checkProvider(static_cast<DriverFault>(i),buffered,512,privateMapper);
     }
-    std::printf("GP106 provider: six complete lifetimes, %u faults with competing workers. Simulated IOKit only.\n",
-                2*(unsigned(DriverFault::count)-1));
+    std::printf("GP106 provider: 12 complete lifetimes, %u faults with competing workers. Simulated IOKit only.\n",
+                4*(unsigned(DriverFault::count)-1));
 }

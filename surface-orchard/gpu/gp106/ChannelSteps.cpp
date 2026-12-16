@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Runlist.hpp"
+#include "FifoRegisters.hpp"
 
 namespace orchard::pascal::channel {
 ChannelCommand ChannelSteps::transition(const Binding &b,uint64_t ticket,ChannelReading r,bool retiring) {
@@ -21,7 +22,8 @@ ChannelCommand ChannelSteps::transition(const Binding &b,uint64_t ticket,Channel
     ordinal_=r.ordinal;
 
     const uint32_t bind=0x80000000u | uint32_t(b.instance>>12);
-    const uint32_t slot=0x800000u + b.channel*8;
+    const uint32_t slot=fifo::slot(b.channel);
+    if (slot==UINT32_MAX) return reject;
     if (r.instance!=((initial || phase_==Phase::unbinding) ? 0u : bind)) return reject;
     if (r.schedule&0x100000u) {
         if ((phase_!=Phase::inserting && phase_!=Phase::removing) ||

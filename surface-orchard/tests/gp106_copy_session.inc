@@ -75,6 +75,8 @@ struct Model {
 
 static void setupSurvey(Fixture &f) {
     auto &bar=f.pci.bar;
+    board_clock::step=1000;
+    board_clock::back=board_clock::calls=0;
     bar.surveying=true;
     bar.calls=0;
     bar.expected=0;
@@ -100,6 +102,77 @@ enum class ReadFault {
 };
 
 static IODeviceMemory replacement;
+
+enum class SlotFault {
+    none,absent,drop,shortMap,offset,writable,owner,id,top,fifo,firstBinding,firstState,lastBinding,
+    lastState,queueCount,capacity,preempt,interrupt,translation,dma,runlist,engine,rewind,expired,count
+};
+
+struct SlotInjection {
+    SlotFault fault;
+    unsigned call,last;
+    const void *storage;
+    static void inject(void *ctx,IODeviceMemory &bar,IOMemoryMap &m) {
+        const auto &s=*static_cast<SlotInjection *>(ctx);
+        if (s.call!=bar.calls) return;
+        auto fifo=bar.pages[5].words;
+        switch (s.fault) {
+        case SlotFault::none:
+            // Outside the advertised capacity: must not be read.
+            if (s.last<511) m.words[2*(s.last+1)]=UINT32_MAX;
+            break;
+        case SlotFault::drop: m.fail=true; break;
+        case SlotFault::shortMap: m.extent=4092; break;
+        case SlotFault::offset: m.shift=4096; break;
+        case SlotFault::writable: m.options^=kIOMapReadOnly; break;
+        case SlotFault::owner: m.alias=reinterpret_cast<uintptr_t>(s.storage); break;
+        case SlotFault::id: case SlotFault::top: case SlotFault::fifo:
+            m.alias=reinterpret_cast<uintptr_t>(bar.pages[3+unsigned(s.fault)-unsigned(SlotFault::id)].words);
+            break;
+        case SlotFault::firstBinding: m.words[0]=0x80000001; break;
+        case SlotFault::firstState: m.words[1]=1; break;
+        case SlotFault::lastBinding: m.words[2*s.last]=1; break;
+        case SlotFault::lastState: m.words[2*s.last+1]=UINT32_MAX; break;
+        case SlotFault::queueCount: fifo[1]^=1; break;
+        case SlotFault::capacity: fifo[2]/=2; break;
+        case SlotFault::preempt: fifo[0x634/4]=0x100000; break;
+        case SlotFault::interrupt: fifo[0x100/4]=1; break;
+        case SlotFault::translation: fifo[0x59c/4]=1; break;
+        case SlotFault::dma: fifo[0x5a0/4]=1; break;
+        case SlotFault::runlist: fifo[0x284/4+2*(s.call%7)]=s.call&1 ? 1 : 0x100000; break;
+        case SlotFault::engine: fifo[0x640/4+2*(s.call%9)]=0x80000000; break;
+        case SlotFault::rewind: board_clock::back=board_clock::calls+1; break;
+        case SlotFault::expired: board_clock::step=100000000; break;
+        default: assert(false);
+        }
+    }
+};
+
+static void slotRead(SlotFault fault,unsigned call,unsigned count=4096) {
+    Fixture f;
+    setupSurvey(f);
+    auto &bar=f.pci.bar;
+    bar.pages[5].words[2]=count;
+    uint64_t ready=f.ticket,reset=0,lead=0;
+    Pool pool{f.epoch,f.ticket,{0x400000,0x210000},0,{}};
+    alignas(page) Reservation owner({f.device,f.hold,{5,8,0},bar.base,6,f.index,ready,reset,lead},pool,bar);
+    SlotInjection change{fault,call,(count-1)%512,&owner};
+    if (fault==SlotFault::absent) bar.fail=call;
+    bar.slotContext=&change;
+    bar.slotEvent=SlotInjection::inject;
+    const auto expected=fault==SlotFault::none;
+    assert(owner.survey(0)==expected);
+    assert(bar.calls==(expected ? 6+2*((count+511)/512) : call));
+    assert(!owner.survey(0));
+    if (!expected) {
+        Readbacks storage{};
+        Session job(owner,f.dma,storage);
+        assert(job.run(f.tag).setup==kIOReturnNotReady);
+    }
+    for (const auto &m:bar.pages) assert(m.acquired==m.unmapped && m.acquired==m.released);
+    assert(!bus.allocations && !bus.bytes && !bus.writes && !bus.walks && !f.mapper.refs);
+    assert(!lead && !reset && ready==f.ticket && f.pci.command==2);
+}
 
 static unsigned surveyRead(ReadFault fault,unsigned n=0) {
     Fixture f;
@@ -150,7 +223,7 @@ static unsigned surveyRead(ReadFault fault,unsigned n=0) {
         std::thread rival([&] { other=probe(); });
         const bool first=probe();
         rival.join();
-        assert(first!=other && bar.calls==6);
+        assert(first!=other && bar.calls==22);
     } else {
         assert(!owner.survey(previous));
         if (fault==ReadFault::overflow) assert(!bar.calls && !pci.checks);
@@ -158,7 +231,7 @@ static unsigned surveyRead(ReadFault fault,unsigned n=0) {
         if (fault==ReadFault::dead || fault==ReadFault::clear) assert(bar.calls==2);
         if (fault==ReadFault::changed) assert(bar.calls==5);
         if (fault==ReadFault::unpowered) assert(bar.calls==1);
-        if (fault==ReadFault::ceOff) assert(bar.calls==6);
+        if (fault==ReadFault::ceOff) assert(bar.calls==22);
         if (fault==ReadFault::newMask || fault==ReadFault::newPb) assert(bar.calls==4);
         if (fault==ReadFault::overlap || fault==ReadFault::missing || fault==ReadFault::wrongPage)
             assert(bar.calls==n+1);
@@ -211,7 +284,7 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
         assert(job.run(f.tag).setup==kIOReturnNotReady);
         return;
     }
-    assert(verified && pci.bar.calls==6 && !f.mapper.refs && !bus.allocations);
+    assert(verified && pci.bar.calls==22 && !f.mapper.refs && !bus.allocations);
     pci.bar.surveying=false;
     pci.bar.calls=0;
     lead=f.ticket;
@@ -314,6 +387,17 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
 }
 
 void sessionTests() {
+    unsigned faults=0;
+    for (unsigned count=16;count<=4096;count*=2) {
+        const unsigned last=6+2*((count+511)/512);
+        slotRead(SlotFault::none,last,count);
+        for (unsigned i=7;i<=last;++i)
+            for (unsigned n=1;n<unsigned(SlotFault::count);++n) {
+                slotRead(SlotFault(n),i,count);
+                ++faults;
+            }
+    }
+    std::printf("GP106 channel survey: 9 capacities, %u rejected fixtures; no hardware I/O.\n",faults);
     const unsigned changes=6*surveyRead(ReadFault::none);
     assert(changes>=100);
     for (unsigned i=1;i<=unsigned(ReadFault::badSize);++i) surveyRead(ReadFault(i));

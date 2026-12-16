@@ -22,6 +22,7 @@ Provider::Provider(Origin origin,Allocation a,const Pool &pool,IODeviceMemory &b
     reservation_.length_=sizeof(*this);
     reservation_.backing_=&memory;
     reservation_.copies_=&copies;
+    reservation_.domain_=&origin_.domain;
 }
 
 bool Provider::claim(State state) {
@@ -38,7 +39,7 @@ Exit Provider::finish(State state,Exit result) {
 bool Provider::attached() const {
     const auto &d=reservation_.allocation_.device;
     const auto &o=origin_;
-    return o.service && o.endpoint && o.mapper && o.service!=o.endpoint &&
+    return o.service && o.endpoint && o.domain.same(d.mapper) && o.service!=o.endpoint &&
         o.endpoint!=o.mapper && o.service!=o.mapper &&
         __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==reservation_.pool_.generation &&
         !d.owner.isInactive() && !d.pci.isInactive() && !d.mapper.isInactive() &&

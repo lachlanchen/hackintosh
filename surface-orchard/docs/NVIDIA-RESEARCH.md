@@ -1538,17 +1538,24 @@ and [CE status](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa69
 Reject routes outside the nine engine and four DMA status entries before
 allocation. Use the same Nouveau and nvgpu paths as the routing and VBIOS
 checks. The [comparison](../tools/check_gp106_route.py) verifies both
-header hashes and compiles the originals in a temporary directory.
+FIFO and CE header hashes as well as the
+[GP106 channel table](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_ccsr_gp106.h#L59-L100)
+and compiles the originals in a temporary directory.
 
 ```sh
 bash scripts/build_gp106.sh copy
 python3 tools/check_gp106_route.py "$NOUVEAU" --gp106-headers "$NVGPU/include/nvgpu/hw/gp106"
 ```
 
-The reference matched 4,456,448 register classifications. ASan and
-UBSan passed 90 simulated window transfers, 130 faults and 110 ownership
-interruptions, including loss during either status read. The macOS kernel
-object links offline. No boot profile contains this path.
+The reference matched 4,096 channel register pairs and 4,456,448 register
+classifications. ASan/UBSan and TSan passed 90 simulated window transfers,
+130 faults and 114 ownership interruptions. A fenced copy session now
+checks **both** words of every advertised channel twice within 100 ms.
+Require zero interrupt, fault, preemption, seven runlist and nine engine
+status words around each page. Any nonzero slot vetoes submission. An
+empty table is not proof of ownership. The host checked nine capacities
+and 920 refused fixtures. This is not part of the boot inventory: no
+additional channel reads run at startup.
 
 #### Private IOKit copy adapter
 
@@ -1716,8 +1723,10 @@ application. The service must hold power and reserve a sole scheduler
 and a private region before entry. Finding VRAM is not reserving it.
 
 The controller retains all four objects across the job. Require an idle
-endpoint in D0, the exact original command and three distinct registry
-IDs. [IOPCIFamily can change mapper selection during open](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1987-L2004).
+endpoint in D0, the exact original command and distinct identities. A
+private mapper can have registry ID zero. Both private and registered
+mappers require the original live device lease, not just a number.
+[IOPCIFamily can change mapper selection during open](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1987-L2004).
 Check the dedicated mapper and the whole physical aperture again under
 the open. Restore decode only if the same objects, epoch, power state and
 PCI command remain valid. Release DMA before restoring decode. Verify the
@@ -1731,10 +1740,12 @@ retains all four objects. The old worker may retire after independent
 reset and complete withdrawal of the old grants. It cannot restore an
 old PCI command in the next power epoch or report retirement as a copy.
 
-The [host test](../tests/gp106_copy_provider.inc) exercises six complete
-lifetimes and 96 faults with two competing workers, under ASan/UBSan
-and TSan. Both variants compile the same kernel object. No system
-extension, OpenCore profile or installed GPU driver was changed.
+The [host test](../tests/gp106_copy_provider.inc) exercised 12 complete
+lifetimes and 204 faults with two competing workers, under ASan/UBSan
+and TSan. This includes replacement by another mapper with the same
+registry ID, and retirement while the scheduler owns the request.
+Both builds produced the identical kernel object with 26 imports.
+No boot profile includes this object. No copy has yet run on the GTX.
 
 #### Private copy-engine storage
 

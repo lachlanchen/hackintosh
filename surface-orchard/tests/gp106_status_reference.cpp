@@ -7,6 +7,7 @@
 #include <cstdio>
 using u32=uint32_t;
 #include <hw_fifo_gp106.h>
+#include <hw_ccsr_gp106.h>
 #include <hw_ce_gp106.h>
 #include <hw_flush_gp106.h>
 #include <hw_mc_gp106.h>
@@ -65,6 +66,14 @@ int main() {
     master();
     namespace flush=orchard::pascal::copy::flush;
     namespace fifo=orchard::pascal::channel::fifo;
+    assert(fifo::channels==ccsr_channel_inst__size_1_v() && fifo::channels==ccsr_channel__size_1_v());
+    for (u32 i=0;i<fifo::channels;++i) {
+        assert(fifo::slot(i)==ccsr_channel_inst_r(i) && fifo::slot(i)+4==ccsr_channel_r(i));
+        assert(fifo::slotPage(i)==(ccsr_channel_inst_r(i)&~4095u));
+    }
+    assert(fifo::slot(fifo::channels)==UINT32_MAX && fifo::slotPage(fifo::channels)==UINT32_MAX);
+    assert(fifo::slot(UINT32_MAX)==UINT32_MAX && fifo::slotPage(UINT32_MAX)==UINT32_MAX);
+    std::printf("GP106 channels: %u instance/control pairs checked. No I/O.\n",fifo::channels);
     assert(fifo::lists==fifo_eng_runlist__size_1_v() && fifo::lists==fifo_eng_runlist_base__size_1_v());
     assert(fifo::pending==fifo_eng_runlist_pending_true_f() && fifo::preempt==fifo_preempt_r());
     for (u32 i=0;i<fifo::lists;++i) assert(fifo::status(i)==fifo_eng_runlist_r(i));

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "CopySession.hpp"
+#include <IOKit/IOMapper.h>
 #if !defined(ORCHARD_COPY_CARD) || defined(ORCHARD_CAPACITY_ONLY)
 #error "The copy owner is isolated from the qualification driver"
 #endif
@@ -42,7 +43,7 @@ bool Reservation::permitted(uint64_t expected) const {
     return g.generation && g.ticket && readToken(a.lead)==expected && readToken(a.ready)==g.ticket &&
         readToken(h.epoch)==g.generation && readToken(h.fifoReady)==g.generation &&
         readToken(h.ticket)==g.ticket && !readToken(a.reset) && readToken(a.ready)==g.ticket &&
-        readToken(a.lead)==expected;
+        readToken(a.lead)==expected && (!domain_ || domain_->same(a.device.mapper));
 }
 
 bool Reservation::resetConfirmed() const {
@@ -56,7 +57,8 @@ bool Reservation::resetConfirmed() const {
 bool Reservation::apartFromTokens(const volatile void *p,size_t bytes) const {
     const auto &a=allocation_;
     const auto &h=a.hold;
-    return apart(p,bytes,&a.ready,sizeof(a.ready)) &&
+    return (!domain_ || apart(p,bytes,domain_,sizeof(*domain_))) &&
+        apart(p,bytes,&a.ready,sizeof(a.ready)) &&
         apart(p,bytes,&a.reset,sizeof(a.reset)) && apart(p,bytes,&h.epoch,sizeof(h.epoch)) &&
         apart(p,bytes,&h.fifoReady,sizeof(h.fifoReady)) && apart(p,bytes,&h.ticket,sizeof(h.ticket)) &&
         apart(p,bytes,&a.lead,sizeof(a.lead));

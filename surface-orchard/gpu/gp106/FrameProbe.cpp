@@ -4,6 +4,10 @@
 #include <IOKit/IOMapper.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <mach/task.h>
+#ifdef ORCHARD_COPY_CARD
+#include "FifoRegisters.hpp"
+#include <kern/clock.h>
+#endif
 #ifdef ORCHARD_BOARD_WINDOW
 #include "Vbios.hpp"
 #include <kern/clock.h>
@@ -58,6 +62,12 @@ struct Source {
     View fifo() { return map(pages[2],0x2000); }
 #ifdef ORCHARD_COPY_CARD
     View post() { return map(pages[2],0x22000); }
+    View slots(unsigned first) {
+        static_assert(pageCount>=4);
+        return first<channel::fifo::channels && !(first%channel::fifo::perPage) ?
+            map(pages[3],channel::fifo::slotPage(first)) : View{};
+    }
+    bool unmapSlots() { return drop(pages[3]); }
 #endif
 #endif
 #ifndef ORCHARD_CAPACITY_ONLY
@@ -92,6 +102,56 @@ private:
         return status==kIOReturnSuccess;
     }
 };
+
+#ifdef ORCHARD_COPY_CARD
+// A nonempty channel anywhere vetoes our private FIFO experiment. Empty
+// samples cannot grant ownership; the board owner must also exclude writers.
+template<class Match,class Check>
+bool vacant(Source &source,uint32_t base,View id,View top,View fifo,
+            const route::Snapshot &s,Match match,Check posted) {
+    namespace reg=channel::fifo;
+    namespace st=copy::status;
+    if (!s.channels || s.channels>reg::channels || (s.channels&(s.channels-1)) ||
+        (s.queueInfo&255)>st::queues) return false;
+    uint64_t start=0;
+    clock_get_uptime(&start);
+    auto last=start;
+    auto current=[&]() {
+        uint64_t now=0,elapsed=0;
+        clock_get_uptime(&now);
+        if (now<last) return false;
+        last=now;
+        absolutetime_to_nanoseconds(now-start,&elapsed);
+        return elapsed<100000000 && posted();
+    };
+    auto reset=[&](unsigned offset) {
+        return offset>=reg::global && offset<reg::global+4096 &&
+               match(fifo.words+(offset-reg::global)/4,0);
+    };
+    auto quiet=[&]() {
+        if (!current() || !match(fifo.words+1,s.queueInfo) || !match(fifo.words+2,s.channels) ||
+            !reset(st::fifoInterrupt) || !reset(st::mmuFault) || !reset(st::dmaInterrupt) ||
+            !reset(reg::preempt)) return false;
+        for (unsigned i=0;i<reg::lists;++i) if (!reset(reg::status(i))) return false;
+        for (unsigned i=0;i<st::engines;++i) if (!reset(st::engine(i))) return false;
+        return current();
+    };
+    if (!quiet()) return false;
+    for (unsigned pass=0;pass<2;++pass) {
+        for (unsigned first=0;first<s.channels;first+=reg::perPage) {
+            const auto page=source.slots(first);
+            if (!page.valid(base+reg::slotPage(first)) || page.words==id.words ||
+                page.words==top.words || page.words==fifo.words || !quiet()) return false;
+            for (unsigned i=0;i<reg::perPage && first+i<s.channels;++i) {
+                if (!match(page.words+2*i,0) || !match(page.words+2*i+1,0)) return false;
+                if (i%64==63 && !current()) return false;
+            }
+            if (!source.unmapSlots() || !quiet()) return false;
+        }
+    }
+    return true;
+}
+#endif
 }
 
 #ifdef ORCHARD_INVENTORY_ONLY
@@ -185,11 +245,20 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
 #endif
             return current() && live();
         };
-        return snapshot(pair.first,lease.previous+1) && snapshot(pair.second,lease.previous+2);
+        if (!snapshot(pair.first,lease.previous+1) || !snapshot(pair.second,lease.previous+2) ||
+            !route::decode(pair.first,pair.second,pair.routes)) return false;
+#ifdef ORCHARD_COPY_CARD
+        if (device.fence) {
+            const auto match=[&](const volatile uint32_t *word,uint32_t expected) {
+                return ready() && Probe::load(word)==expected && ready();
+            };
+            return vacant(source,lease.base,id,top,fifo,pair.second,match,posted);
+        }
+#endif
+        return true;
     };
     const bool ok=read();
-    if (!source.release() || !ok || !current() ||
-        !route::decode(pair.first,pair.second,pair.routes) || !ready()) return false;
+    if (!source.release() || !ok || !current() || !ready()) return false;
     out=pair;
     return true;
 }

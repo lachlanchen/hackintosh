@@ -95,6 +95,8 @@ public:
     Target target[10]{};
     unsigned expected=0;
     bool surveying=false;
+    void *slotContext=nullptr;
+    void (*slotEvent)(void *,IODeviceMemory &,IOMemoryMap &)=nullptr;
     IOMemoryMap pages[10];
 #else
     IOMemoryMap pages[6];
@@ -113,12 +115,25 @@ public:
 #ifdef ORCHARD_COPY_CARD
         if (surveying) {
             constexpr unsigned seq[]={0,0x22000,0x100000,0,0x22000,0x2000};
-            assert(calls<6 && off==seq[calls] && !expected);
+            assert(!expected);
             assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
             if (calls>=3)
                 for (unsigned i=0;i<3;++i) assert(pages[i].unmapped && pages[i].released);
-            auto &p=pages[calls++];
+            const auto n=calls++;
+            if (n<6) assert(off==seq[n]);
+            else {
+                const auto aperture=(pages[5].words[2]+511)/512;
+                assert(aperture && aperture<=8 && n-6<2*aperture);
+                assert(off==0x800000+((n-6)%aperture)*4096);
+                for (unsigned i=3;i<6;++i) assert(pages[i].acquired && !pages[i].unmapped);
+                if (n>6) assert(pages[6].unmapped && pages[6].released);
+            }
             if (calls==fail) return nullptr;
+            auto &p=pages[n<6 ? n : 6];
+            if (n>=6) {
+                p={};
+                if (slotEvent) slotEvent(slotContext,*this,p);
+            }
             assert(!p.acquired);
             p.physical=base+off;
             p.acquired=true;

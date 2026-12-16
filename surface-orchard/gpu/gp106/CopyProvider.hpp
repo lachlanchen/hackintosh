@@ -3,10 +3,11 @@
 #include "CopySession.hpp"
 
 namespace orchard::pascal::copy {
-// Registry identities recorded when the service qualified this PCI endpoint
-// and its dedicated mapper. A pointer match is not a power-lifetime grant.
+// A private mapper can lack a registry ID. Require a held qualification
+// reference in either case, distinct from power and scheduler grants.
 struct Origin {
     uint64_t service, endpoint, mapper;
+    const DomainLease<IOMapper> &domain;
 };
 
 // The scheduler already holds the board, coherent DMA and private memory.
@@ -27,7 +28,7 @@ struct Result {
 };
 
 // One wired object per power epoch. The caller pins the four OSObjects
-// through entry and keeps this object, memory, readbacks and grant words
+// through entry and keeps this object, domain, memory, readbacks and grant words
 // alive through a confirmed release, including across external reset.
 class Provider final {
 public:

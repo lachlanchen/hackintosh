@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "CopyCard.hpp"
+#include "../../fusion/DomainLease.hpp"
 
 namespace orchard::pascal::copy {
 // One per exclusive grant, supplied by the service holding the powered
@@ -52,6 +53,7 @@ private:
     size_t length_=sizeof(*this);
     const Memory *backing_=nullptr;
     const Readbacks *copies_=nullptr;
+    const DomainLease<IOMapper> *domain_=nullptr;
     frame::Reading size_{};
     frame::RouteEvidence routes_{};
     frame::Grant grant_{};

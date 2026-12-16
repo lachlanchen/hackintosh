@@ -33,7 +33,7 @@ bool Window::validViews() const {
     const auto &f=v.fifo;
     if (!v.selector.exact(selector&~(page-1)) || !v.instance.exact(aperturePage(id_.instance)) ||
         !v.list.exact(aperturePage(p.runlist)) || !v.userd.exact(aperturePage(id_.userd)) ||
-        !f.global.exact(0x2000) || !f.slot.exact(0x800000+(id_.channel*8/page)*page) ||
+        !f.global.exact(0x2000) || !f.slot.exact(channel::fifo::slotPage(id_.channel)) ||
         !v.dmaStatus.exact(status::dmaPage) || !v.copyStatus.exact(status::copyPage) ||
         !v.flushPage.exact(flush::base) ||
         p.lane.engine>=status::engines || p.lane.pbdma>=status::queues || p.lane.instance>=route::copies ||
@@ -91,7 +91,7 @@ bool Window::scheduler(bool bound) const {
     const auto &f=views_.fifo;
     const auto expected=bound ? 0x80000000u|uint32_t(id_.instance>>12) : 0u;
     const auto list=memory_.placement_.lane.list;
-    if (!selected() || list>=fifo::lists || f.slot.words[(id_.channel*8%page)/4]!=expected ||
+    if (!selected() || list>=fifo::lists || f.slot.words[(fifo::slot(id_.channel)%page)/4]!=expected ||
         !selected() || (f.global.words[(fifo::status(list)-fifo::global)/4]&fifo::pending) ||
         !selected() || (f.global.words[(fifo::preempt-fifo::global)/4]&fifo::pending)) return fail();
     return selected();

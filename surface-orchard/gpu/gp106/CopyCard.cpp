@@ -142,7 +142,7 @@ bool Card::reserve(const Binding &id,const Placement &p,Views &out) {
         !map(aperturePage(p.runlist),false,v.list) ||
         !map(aperturePage(id.userd),false,v.userd) ||
         !map(0x2000,false,v.fifo.global) ||
-        !map(0x800000+(id.channel*8/page)*page,false,v.fifo.slot) ||
+        !map(channel::fifo::slotPage(id.channel),false,v.fifo.slot) ||
         !map(status::dmaPage,true,v.dmaStatus) ||
         !map(status::copyPage,true,v.copyStatus) ||
         !map(flush::base,false,v.flushPage)) return false;
