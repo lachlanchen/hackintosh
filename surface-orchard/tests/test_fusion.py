@@ -171,9 +171,15 @@ class CombinedTrial(unittest.TestCase):
     def test_manual_chain(self):
         self.manual_chain(station=False)
 
-    def manual_chain(self,*,station):
+    def test_combined_role_survey(self):
+        self.board_login(True,paths=True,roles=True)
+        self.manual_chain(station=True,roles=True)
+
+    def manual_chain(self,*,station,roles=False):
         tag = self.snapshot()["generation"]
         self.inventory()
+        if roles:
+            self.gpu["OrchardBoardState"]="no-header-and-released"
         self.assertEqual(self.next(),("map-camera",))
         self.assertEqual(self.snapshot()["inventory_result"],("init-needed-and-released",0,0,0))
         self.camera["OrchardCameraMapState"]=f.MAPPED
@@ -203,6 +209,8 @@ class CombinedTrial(unittest.TestCase):
         self.cards.append(card)
         self.w["IORegistryEntryChildren"].append(card)
         self.assertEqual(self.next(),("start",))
+        with patch.dict(card,{f.ROLE_RESULT:1}):
+            self.assertRaises(ValueError,self.next)
         with patch.dict(self.camera,OrchardCameraMapState="rgb-ready"):
             self.assertRaises(ValueError,self.next)
         for bad in (109,True,None):
@@ -213,6 +221,28 @@ class CombinedTrial(unittest.TestCase):
             {"IOObjectClass":"OrchardPort","IOInterfaceType":6,"BSD Name":"en4","OrchardStationReady":True},
             dict(IOObjectClass="OrchardInfra",IOInterfaceName="en4")])
         clock=("measure-clock","clock-status")
+        if roles:
+            self.assertRaises(ValueError,self.next)
+            for invalid in (True,None,0,3,1.0,b"\1"):
+                with patch.dict(card,{f.ROLE_RESULT:invalid}):
+                    self.assertRaises(ValueError,self.next)
+                self.assertRaises(ValueError,f.role_note,invalid)
+            for result,label in ((1,"distinct"),(2,"shared")):
+                card[f.ROLE_RESULT]=result
+                row=self.snapshot()
+                self.assertEqual(self.next(),clock+("resume-color",))
+                self.assertIn(label,f.role_note(row["role_result"]))
+                self.assertIn("No AWDL",f.role_note(row["role_result"]))
+                data=dict(fusion_trial="manual",fusion_next="measure-clock",fusion_station=108,
+                          marvell_interface_published=True,fusion_roles=True,fusion_role_result=result)
+                self.assertTrue(f.station_matches(data,[card]))
+                for bad in (None,True,3-result):
+                    other=card|{f.ROLE_RESULT:bad}
+                    self.assertFalse(f.station_matches(data,[other]))
+                    self.assertRaises(ValueError,f.next_steps,row,[other])
+        else:
+            with patch.dict(card,{f.ROLE_RESULT:1}):
+                self.assertRaises(ValueError,self.next)
         self.assertEqual(self.next(),clock+("resume-color",) if station else clock)
         with patch.dict(self.camera,OrchardCameraMapState="rgb-ready"):
             if station:
@@ -440,7 +470,7 @@ class CombinedTrial(unittest.TestCase):
         self.assertEqual(self.snapshot()["engine_paths"],(4,4,4,10,63,3))
         self.assertEqual(self.next(),("map-camera",))
 
-    def board_login(self, receipt, *, paths=False):
+    def board_login(self, receipt, *, paths=False,roles=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -476,6 +506,23 @@ class CombinedTrial(unittest.TestCase):
                 del self.radio["OrchardStationReceipt"]
                 with patch.object(self,"loaded",self.loaded.replace(f.RECEIPT_UUID,f.BOARD_WIFI_UUID)):
                     self.assertRaises(ValueError,self.next)
+        if roles:
+            self.w.update(f.marks(f.ROLE_KEYS))
+            self.assertRaises(ValueError,self.next)
+            self.radio.update(OrchardStationRoles="readback-v1")
+            self.assertRaises(ValueError,self.next)
+            self.loaded=self.loaded.replace(f.RECEIPT_UUID,f.ROLE_UUID)
+            self.assertEqual(self.next(),("identify",))
+            with patch.dict(self.w,{"orchard,station-roles":b"\0"}):
+                self.assertRaises(ValueError,self.next)
+            for invalid in ({f.ROLE_RESULT:1},{"OrchardStationRoles":"wrong"}):
+                with patch.dict(self.radio,invalid):
+                    self.assertRaises(ValueError,self.next)
+            with patch.dict(self.g),patch.dict(self.gpu),patch.object(
+                    self,"loaded",self.loaded.replace(f.PATH_GPU_UUID,f.BOARD_GPU_UUID)):
+                del self.g["orchard,gp106-path-trial"]
+                del self.gpu["OrchardPathPolicy"]
+                self.assertRaises(ValueError,self.next)
         def registry(kind,key,*args):
             if key==typing_status.CLASS:
                 return [keyboard]
@@ -498,6 +545,7 @@ class CombinedTrial(unittest.TestCase):
         request.baseline(login)
         self.assertIs(login["fusion_board"],True)
         self.assertIs(login.get("fusion_paths",False),paths)
+        self.assertIs(login.get("fusion_roles",False),roles)
         self.assertEqual(f.profile_name(login),"all.cfg")
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
               patch.object(request,"camera_clients_present",return_value=False),
@@ -510,6 +558,8 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_receipt":marker})
             for marker in (not paths,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_paths":marker})
+            for marker in (not roles,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_roles":marker})
             for bad in (False,None,1):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_board":bad})
             del login["fusion_board"]
@@ -616,6 +666,18 @@ class CombinedTrial(unittest.TestCase):
         self.assertEqual(plistlib.loads(revised),expected)
         for bad in (raw,revised):
             self.assertRaises(ValueError,extended,bad)
+        def roles(original):
+            return candidate.extend_endpoint(original,stage.WLAN,f.RADIO_KEYS,f.ROLE_KEYS)
+        survey=roles(revised)
+        expected["DeviceProperties"]["Add"][stage.WLAN].update(f.marks(f.ROLE_KEYS))
+        self.assertEqual(plistlib.loads(survey),expected)
+        self.assertRaises(ValueError,roles,survey)
+        props=plistlib.loads(revised)["DeviceProperties"]
+        for node,bad in ((props["Add"][stage.CIO2],f.marks(f.ROLE_KEYS)),
+                         (props["Add"][stage.WLAN],{"orchard,station-clock":False}),
+                         (props["Delete"],{stage.WLAN.upper():[]})):
+            with patch.dict(node,bad):
+                self.assertRaises(ValueError,roles,plistlib.dumps({"DeviceProperties":props}))
         for node,bad in ((prior[stage.WLAN],f.marks(f.BOARD_KEYS)),
                          (prior[candidate.GPU],{"orchard,gp106-manual-trial":True}),
                          (cfg["DeviceProperties"]["Delete"],{candidate.GPU.upper():[]})):

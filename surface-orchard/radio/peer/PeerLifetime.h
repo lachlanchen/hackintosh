@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 
-/* Test-only, after mlan_main.h. MLAN serializes init/free. Store each slot's
+/* After mlan_main.h. MLAN serializes init/free. Store each slot's
  * generation on the adapter, not in the memory reused for mlan_private.
  * An odd generation is live. Zero, even and exhausted slots cannot send. */
 static inline t_u64 orchard_epoch(const mlan_adapter *a, unsigned slot)
@@ -71,7 +71,9 @@ static inline void orchard_association_changed(const mlan_private *sta)
     mlan_adapter *a = sta ? sta->adapter : MNULL;
     if (!orchard_port(a, sta, 0))
         return;
+#ifndef ORCHARD_ROLE_SURVEY
     orchard_aw_disconnected(&a->orchard_aw);
+#endif
     t_u64 before = orchard_association(a);
     if (before != ~(t_u64)0)
         __atomic_store_n(&a->orchard_association, before + 1, __ATOMIC_RELEASE);
@@ -101,7 +103,9 @@ static inline void orchard_retire(mlan_private *p)
     mlan_adapter *a = p->adapter;
     if (p->bss_index > 1 || a->priv[p->bss_index] != p)
         return;
+#ifndef ORCHARD_ROLE_SURVEY
     orchard_aw_disconnected(&a->orchard_aw);
+#endif
     /* Retiring the station also invalidates its peer, never the reverse. */
     for (unsigned i = p->bss_index; i < 2; ++i) {
         const t_u64 live = orchard_epoch(a, i);

@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerAddress.h"
+#ifdef ORCHARD_ROLE_SURVEY
+#include "PeerQueue.h"
+#else
 #include "PeerCalibration.h"
+#endif
 
 #include "PeerSecondaryHost.h"
 
 /* Pre-association only. The serialized owner holds this allocation until
  * both callback and transport drain. No caller-supplied address or slot.
- * GET station, GET secondary, [SET secondary, GET secondary], GET station.
+ * GET station, GET secondary, [offline fixture only: SET and GET], GET station.
  * An uncertain SET ends the attempt; never try another write as recovery. */
 static inline int orchard_secondary_idle(mlan_adapter *a)
 {
@@ -21,6 +25,9 @@ static inline int orchard_secondary_idle(mlan_adapter *a)
         if (!orchard_port(a,p,i) || !(orchard_epoch(a,i)&1) || p->media_connected ||
             p->port_open || p->tx_pause || !orchard_valid_address(p->curr_addr))
             return 0;
+#ifdef ORCHARD_ROLE_SURVEY
+        if (!orchard_port_locks(a,i) || a->enable_net_mon || a->tp_state_on) return 0;
+#endif
     }
     return 1;
 }
@@ -28,12 +35,26 @@ static inline int orchard_secondary_idle(mlan_adapter *a)
 static inline void orchard_secondary_address(t_u8 *out,const t_u8 *first,const t_u8 *second)
 {
     __builtin_memcpy(out,second,6);
+#ifdef ORCHARD_ROLE_SURVEY
+    (void)first;
+#else
     if (!__builtin_memcmp(first,second,6)) {
         // Use the physical WFD local bit, or the vendor virtual-interface
         // discriminator if the station is already locally administered.
         if (out[0]&2) out[4]^=0x80;
         else out[0]|=2;
     }
+#endif
+}
+
+static inline int orchard_secondary_assign(const orchard_secondary *op)
+{
+#ifdef ORCHARD_ROLE_SURVEY
+    (void)op;
+    return 0;
+#else
+    return op->shared!=0;
+#endif
 }
 
 static inline int orchard_secondary_current(const orchard_secondary *op,mlan_adapter *a)
@@ -57,7 +78,7 @@ static inline int orchard_secondary_current(const orchard_secondary *op,mlan_ada
 
 static inline unsigned orchard_secondary_slot(const orchard_secondary *op,unsigned n)
 {
-    return n && n<(op->shared ? 4u : 2u);
+    return n && n<(orchard_secondary_assign(op) ? 4u : 2u);
 }
 
 static inline int orchard_secondary_complete(orchard_secondary *op,mlan_adapter *a,
@@ -70,10 +91,10 @@ static inline int orchard_secondary_complete(orchard_secondary *op,mlan_adapter 
         !__atomic_compare_exchange_n(&op->active,&active,6,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
         return 0;
     const unsigned n=active-1, slot=orchard_secondary_slot(op,n);
-    if (op->issued!=active || op->completed!=n || active>(op->shared ? 5u : 3u))
+    if (op->issued!=active || op->completed!=n || active>(orchard_secondary_assign(op) ? 5u : 3u))
         op->failed=1;
     op->completed=active;
-    const t_u16 action=op->shared && n==2 ? HostCmd_ACT_GEN_SET : HostCmd_ACT_GEN_GET;
+    const t_u16 action=orchard_secondary_assign(op) && n==2 ? HostCmd_ACT_GEN_SET : HostCmd_ACT_GEN_GET;
     const t_u8 *expected=slot && n>=2 ? op->local : op->original[slot];
     if (status!=MLAN_STATUS_SUCCESS || !orchard_secondary_current(op,a) ||
         r->reserved_1!=op->token+n || r->pbuf!=(const t_u8 *)&op->bodies[n] ||
@@ -91,7 +112,7 @@ static inline enum orchard_pair_state orchard_secondary_issue(orchard_secondary 
 {
     if (!op || op->finished) return ORCHARD_PAIR_RETIRED;
     if (__atomic_load_n(&op->active,__ATOMIC_ACQUIRE)) return ORCHARD_PAIR_WAIT;
-    if (op->issued>(op->shared ? 5u : 3u) || op->completed!=op->issued) {
+    if (op->issued>(orchard_secondary_assign(op) ? 5u : 3u) || op->completed!=op->issued) {
         op->failed=op->finished=1;
         return ORCHARD_PAIR_RETIRED;
     }
@@ -118,15 +139,19 @@ static inline enum orchard_pair_state orchard_secondary_issue(orchard_secondary 
     if (!a || op->owner!=a || !orchard_commands_drained(a,inside_main))
         return ORCHARD_PAIR_WAIT;
     if (!orchard_secondary_current(op,a)) op->failed=1;
-    if (op->failed || op->issued==(op->shared ? 5u : 3u)) {
+    if (op->failed || op->issued==(orchard_secondary_assign(op) ? 5u : 3u)) {
         op->finished=1;
+#ifdef ORCHARD_ROLE_SURVEY
+        /* A confirmed duplicate is a survey result, never a data grant. */
+        if (!op->failed && op->shared) return ORCHARD_PAIR_READY;
+#endif
         return !op->failed && orchard_data_current(a,a->priv[1],op->epoch)
             ? ORCHARD_PAIR_READY : ORCHARD_PAIR_RETIRED;
     }
     const unsigned n=op->issued++;
     mlan_ioctl_req *r=&op->requests[n];
     r->req_id=MLAN_IOCTL_BSS;
-    r->action=op->shared && n==2 ? MLAN_ACT_SET : MLAN_ACT_GET;
+    r->action=orchard_secondary_assign(op) && n==2 ? MLAN_ACT_SET : MLAN_ACT_GET;
     r->bss_index=orchard_secondary_slot(op,n);
     r->reserved_1=token+n;
     r->pbuf=(t_u8 *)&op->bodies[n];
@@ -150,7 +175,7 @@ static inline enum orchard_pair_state orchard_secondary_step(orchard_secondary *
     return orchard_secondary_issue(op,a,token,MFALSE);
 }
 
-#ifdef ORCHARD_HOST_MAILBOX
+#if defined(ORCHARD_HOST_MAILBOX) || defined(ORCHARD_ROLE_SURVEY)
 static inline t_u32 orchard_firmware_channel_hint(const mlan_adapter *a)
 {
     const t_u32 bit=1u<<15;

@@ -3,6 +3,7 @@
 #include "PeerClock.h"
 #include "PeerPacket.h"
 #include "PeerClockStorage.h"
+#include "PeerQueue.h"
 
 /* Offline station TSF correlation. These limits are test acceptance bounds,
  * not measured tolerances of a Surface or its firmware. Serialize with MLAN
@@ -13,12 +14,6 @@ static inline int orchard_clock_current(const mlan_private *sta, const orchard_c
         orchard_same_association(sta->adapter, s->association) &&
         sta->curr_bss_params.bss_descriptor.channel == s->channel &&
         !__builtin_memcmp(s->bssid, sta->curr_bss_params.bss_descriptor.mac_address, 6);
-}
-
-static inline int orchard_clock_now(const mlan_adapter *a, t_u64 *ns)
-{
-    return a->callbacks.moal_get_boot_ktime &&
-        a->callbacks.moal_get_boot_ktime(a->pmoal_handle, ns) == MLAN_STATUS_SUCCESS && *ns;
 }
 
 /* One non-reusable sample per request. The owner retains storage through

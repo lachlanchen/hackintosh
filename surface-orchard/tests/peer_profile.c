@@ -12,15 +12,19 @@
 #include "mlan_pcie.h"
 #include "PeerProfile.h"
 #include "PeerLifetime.h"
-#ifdef ORCHARD_HOST_MAILBOX
+#if defined(ORCHARD_HOST_MAILBOX) || defined(ORCHARD_ROLE_SURVEY)
+#define PROFILE_WORKER 1
 #include "PeerSecondary.h"
+#endif
+#ifdef ORCHARD_ROLE_SURVEY
+#include "RoleLink.h"
 #endif
 
 static mlan_adapter a;
 static mlan_private station;
 static unsigned allocations, locks, lock_attempts, fail_at, requests, failed_init;
 static unsigned fail_memory, memory_attempts;
-#ifdef ORCHARD_HOST_MAILBOX
+#ifdef PROFILE_WORKER
 static orchard_secondary secondary;
 static int published;
 
@@ -132,7 +136,7 @@ static mlan_status hardware(void *ctx,mlan_status status,mlan_hw_info *hw,mlan_b
 
 static mlan_status finished(void *ctx,mlan_status status)
 {
-#ifdef ORCHARD_HOST_MAILBOX
+#ifdef PROFILE_WORKER
     if (status==MLAN_STATUS_SUCCESS) {
         assert(ctx==&a && !published && !failed_init && wlan_is_cmd_pending(&a));
         assert(orchard_host_secondary_start(&secondary,&a,publish));
@@ -167,7 +171,7 @@ static void setup(void)
     a.card_type=CARD_TYPE_PCIE8897;
     a.ops=mlan_pcie_ops;
     assert(wlan_get_pcie_device(&a)==MLAN_STATUS_SUCCESS);
-#ifdef ORCHARD_HOST_MAILBOX
+#ifdef PROFILE_WORKER
     __builtin_memset(&secondary,0,sizeof(secondary));
     published=0;
     a.callbacks.moal_ioctl_complete=returned;
@@ -261,13 +265,19 @@ static void stopped(void)
     assert(allocations==1+(a.priv[1]!=NULL));
 }
 
-#ifdef ORCHARD_HOST_MAILBOX
+#ifdef PROFILE_WORKER
 // Feed the vendor-allocated ports directly into the pre-network worker,
 // after both the last rate query and the WMM update queued by
 // wlan_init_fw_complete have consumed the shared command response.
 static void prepare_addresses(int distinct)
 {
+#ifdef ORCHARD_ROLE_SURVEY
+    const unsigned count=3;
+    assert(!orchard_role_live(&a) && orchard_role_history(&secondary,&a)==ORCHARD_ROLE_WAIT);
+    assert(!orchard_secondary_assign(&secondary));
+#else
     const unsigned count=distinct ? 3 : 5;
+#endif
     assert(!published && !secondary.issued && secondary.armed && sending==18);
     for (unsigned i=0;i<count;++i) {
         assert(!published && !timer && !a.curr_cmd && !wlan_is_cmd_pending(&a));
@@ -276,11 +286,17 @@ static void prepare_addresses(int distinct)
         assert(a.curr_cmd->cmd_no==HostCmd_CMD_802_11_MAC_ADDRESS && response.data_len==16);
         unsigned peer=i && i+1<count;
         assert(a.curr_cmd->priv==a.priv[peer]);
+#ifdef ORCHARD_ROLE_SURVEY
+        assert(!orchard_role_live(&a) && !orchard_secondary_assign(&secondary));
+        assert(secondary.requests[i].action==MLAN_ACT_GET);
+        {
+#else
         if (!distinct && i==2) {
             assert(peer && read16(rx+12)==HostCmd_ACT_GEN_SET);
             const t_u8 expected[]={2,0,0,0,128,1};
             assert(!__builtin_memcmp(rx+14,expected,sizeof(expected)));
         } else {
+#endif
             assert(read16(rx+12)==HostCmd_ACT_GEN_GET);
             __builtin_memcpy(rx+14,a.priv[peer]->curr_addr,6);
         }
@@ -291,7 +307,29 @@ static void prepare_addresses(int distinct)
     }
     assert(!orchard_secondary_worker(&a) && published==1 && sending==18+count);
     assert(!orchard_secondary_worker(&a) && published==1);
+#ifdef ORCHARD_ROLE_SURVEY
+    const unsigned result=distinct ? ORCHARD_ROLE_DISTINCT : ORCHARD_ROLE_SHARED;
+    assert(orchard_data_current(&a,a.priv[1],secondary.epoch)==distinct);
+    assert(orchard_role_live(&a) && orchard_role_history(&secondary,&a)==result);
+    assert(orchard_role_history(&secondary,&station)==ORCHARD_ROLE_REJECTED);
+    assert(secondary.issued==3 && !secondary.requests[3].pbuf && !secondary.requests[4].pbuf);
+    for (unsigned i=1;i<=MLAN_MAX_BSS_NUM;++i) {
+        mlan_ioctl_req other=secondary.requests[1];
+        other.bss_index=i;
+        assert(mlan_ioctl(&a,&other)==MLAN_STATUS_FAILURE);
+        mlan_buffer p={.bss_index=i};
+        assert(mlan_send_packet(&a,&p)==MLAN_STATUS_FAILURE);
+    }
+    assert(!wlan_is_cmd_pending(&a) && !timer);
+    a.priv[1]->curr_addr[3]^=1;
+    assert(!orchard_role_live(&a));
+    a.priv[1]->curr_addr[3]^=1;
+    assert(orchard_role_live(&a));
+    assert(orchard_host_secondary_return(&secondary,&a,&secondary.requests[1],MLAN_STATUS_SUCCESS));
+    assert(!orchard_role_live(&a) && orchard_role_history(&secondary,&a)==ORCHARD_ROLE_REJECTED);
+#else
     assert(orchard_data_current(&a,a.priv[1],secondary.epoch));
+#endif
     a.pcard_pcie->cmdrsp_buf=NULL;
 }
 #endif
@@ -305,7 +343,7 @@ static void exchange(unsigned change,unsigned fault,int distinct)
         HostCmd_CMD_MAC_CONTROL, HostCmd_CMD_802_11_TX_RATE_QUERY,
         HostCmd_CMD_TX_RATE_CFG, HostCmd_CMD_802_11_RF_TX_POWER, HostCmd_CMD_AMSDU_AGGR_CTRL,
         HostCmd_CMD_MAC_CONTROL, HostCmd_CMD_802_11_MAC_ADDRESS, HostCmd_CMD_802_11_TX_RATE_QUERY,
-#ifdef ORCHARD_HOST_MAILBOX
+#ifdef PROFILE_WORKER
         HostCmd_CMD_WMM_PARAM_CONFIG,
 #endif
     };
@@ -323,7 +361,7 @@ static void exchange(unsigned change,unsigned fault,int distinct)
         const t_u16 cmd=a.curr_cmd->cmd_no;
         assert(sending<=NELEMENTS(order) && order[sending-1]==cmd);
         assert(index==(sending>11 && sending<=17));
-#ifdef ORCHARD_HOST_MAILBOX
+#ifdef PROFILE_WORKER
         assert(a.hw_status==(sending<=16 ? WlanHardwareStatusInitializing : WlanHardwareStatusReady));
 #else
         assert(a.hw_status==(sending<=16 ? WlanHardwareStatusInitializing : WlanHardwareStatusInitdone));
@@ -370,7 +408,7 @@ static void exchange(unsigned change,unsigned fault,int distinct)
         }
         assert(status==MLAN_STATUS_SUCCESS || status==MLAN_STATUS_PENDING);
         assert(!a.curr_cmd && !timer && sending==released);
-#ifdef ORCHARD_HOST_MAILBOX
+#ifdef PROFILE_WORKER
         if (sending==16) {
             assert(a.hw_status==WlanHardwareStatusInitdone && wlan_is_cmd_pending(&a));
             a.hw_status=WlanHardwareStatusReady;
@@ -384,7 +422,7 @@ static void exchange(unsigned change,unsigned fault,int distinct)
 #endif
     }
     assert(!change && !failed_init && sending==NELEMENTS(order));
-#ifdef ORCHARD_HOST_MAILBOX
+#ifdef PROFILE_WORKER
     assert(a.hw_status==WlanHardwareStatusReady);
 #else
     assert(a.hw_status==WlanHardwareStatusInitdone);
@@ -407,7 +445,7 @@ static unsigned startup(unsigned change,unsigned fault,int distinct)
         assert(orchard_data_current(&a,&station,epochs));
         assert(orchard_data_current(&a,a.priv[1],epochs)==distinct);
         assert(!__builtin_memcmp(station.curr_addr,a.permanent_addr,6));
-#ifdef ORCHARD_HOST_MAILBOX
+#ifdef PROFILE_WORKER
         prepare_addresses(distinct);
 #endif
     }
@@ -460,7 +498,9 @@ int main(void)
     check_profile();
     const unsigned count=startup(0,0,0);
     assert(count==24 && startup(0,0,1)==count);
-#ifdef ORCHARD_HOST_MAILBOX
+#ifdef ORCHARD_ROLE_SURVEY
+    puts("Role survey: 18 startup commands and three GETs for distinct and shared addresses; no address write.");
+#elif defined(ORCHARD_HOST_MAILBOX)
     puts("Vendor startup: 18 commands including WMM, then 3 or 5 address commands before publication.");
 #endif
     for (unsigned i=1;i<=count+3;++i) {

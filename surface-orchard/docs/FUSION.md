@@ -211,6 +211,33 @@ No publish, login installation, device start or disk selection is
 provided here. The current Kingston and normal system do not contain
 this reader. It cannot enable the radio or run a GPU workload by itself.
 
+### Second radio role rehearsal
+
+Private revision 5 keeps the same entry name and stage order. It replaces
+only the radio executable, radio plist and the radio device properties
+in the 391-file domain rehearsal. The GPU, typing guard, camera and
+separate helpers do not change. This is a private build check, not an
+instruction to replace the everyday Wi-Fi driver.
+
+Start with the verified domain rehearsal. Set `RADIO_BUILD` to the output
+directory from the first command. The optional flag selects the new
+copy; without it the domain rehearsal remains unchanged.
+
+```sh
+bash scripts/build_marvell.sh native-board-roles
+python3 -B tools/stage_paths_all.py prepare "$GPU_BUILD" --roles "$RADIO_BUILD"
+python3 -B tools/stage_paths_all.py check --roles
+```
+
+The [firmware readback](NATIVE-WIFI.md#station-role-survey) is part of
+the existing **manual** station start, after GPU and camera handoff.
+There is no additional startup task, boot menu, CLI request or access
+to a second network. The observer matches the driver, both role markers
+and both pre/post observations. A result before start, a missing result
+after publication, or an unknown value is not a successful trial. Shared
+addresses allow station testing but cannot establish an independent
+peer. This is not installed on the Kingston or internal disk's EFI.
+
 ## Original Fusion
 
 **Testing of fusion.cfg paused after a [physical panel blackout](references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**

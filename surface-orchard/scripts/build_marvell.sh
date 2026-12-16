@@ -12,6 +12,12 @@ verify_flags=()
 mapper_flags=()
 board=false
 receipt=false
+roles=false
+if [[ ${1:-} == native-board-roles ]]; then
+  [[ $# == 1 ]] || exit 2
+  roles=true
+  set -- native-board-rx
+fi
 if [[ ${1:-} == native-board-rx ]]; then
   [[ $# == 1 ]] || exit 2
   receipt=true
@@ -29,6 +35,7 @@ case "${1:-baseline}" in
     results="$results/$1"
     if [[ $board == true ]]; then results="$root/results/native-board"; fi
     if [[ $receipt == true ]]; then results="$root/results/native-board-rx"; fi
+    if [[ $roles == true ]]; then results="$root/results/native-board-roles"; fi
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
     if [[ $(git -C "$wcl" rev-parse HEAD) != "$wcl_revision" ]]; then
@@ -37,7 +44,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -276,6 +283,13 @@ if [[ ${1:-baseline} == native* ]]; then
   # Keep normal Mach-O symbols for the ABI and stack trace checks.
   cxxflags='OTHER_CPLUSPLUSFLAGS=$(inherited) -Wno-inconsistent-missing-override -Wno-deprecated-anon-enum-enum-conversion'
   if [[ $compact == true ]]; then cxxflags+=' -fstack-usage -Wframe-larger-than=2048'; fi
+  if [[ $roles == true ]]; then
+    python3 -B "$root/tools/role_survey.py" "$source"
+    cxxflags+=' -DWIFI_DIRECT_SUPPORT -DORCHARD_ROLE_SURVEY'
+    verify_flags=(--roles)
+    mapper_flags+=(--roles)
+    python3 -B "$root/tools/station_span.py" "$source" "${mapper_flags[@]}"
+  fi
   args+=(-jobs 1 GCC_GENERATE_DEBUGGING_SYMBOLS=NO 'OTHER_LDFLAGS=$(inherited) -Wl,-reproducible'
         'HEADER_SEARCH_PATHS=$(inherited) "$(PROJECT_DIR)/orchard" "$(PROJECT_DIR)/wcl/include" "$(PROJECT_DIR)/wcl/include/Airport" "$(PROJECT_DIR)/wcl/AirportItlwm"'
         "$cxxflags")

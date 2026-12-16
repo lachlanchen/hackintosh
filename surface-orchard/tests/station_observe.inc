@@ -10,7 +10,11 @@ static void receipt_ring(void)
     ingress_setup();
     const unsigned base=Rx_PD_SIZEOF((&adapter));
     t_u64 expected=0;
-    for (unsigned n=0;n<256;++n) {
+    unsigned frames=256,delivered=0;
+#ifdef ORCHARD_ROLE_SURVEY
+    frames+=256;
+#endif
+    for (unsigned n=0;n<frames;++n) {
         if (n==1) assert(orchard_tsf_arm(&clock_trial,clock_generation,now));
         mlan_buffer *p=card.rx_buf_list[n%RingSize];
         t_u8 *header=rx_device_bytes(p);
@@ -37,7 +41,26 @@ static void receipt_ring(void)
         frame[19]=16; frame[20]=59; frame[21]=255;
         __builtin_memset(frame+54,n,16);
         __builtin_memcpy(ingress.output,frame,70);
+#ifdef ORCHARD_ROLE_SURVEY
+        const unsigned fault=n<256 ? 0 : n%8;
+        switch (fault) {
+        case 1: survey.verified=0; break;
+        case 2: pd->bss_type=MLAN_BSS_TYPE_WIFIDIRECT; break;
+        case 3: pd->bss_type=MLAN_BSS_TYPE_UAP; break;
+        case 4: pd->bss_num=1; break;
+        }
+#else
+        const unsigned fault=0;
+#endif
         assert(queue_buffer(p)==p);
+#ifdef ORCHARD_ROLE_SURVEY
+        switch (fault) {
+        case 1: survey.verified=1; break;
+        case 5: ++p->orchard_station_epoch[0]; break;
+        case 6: survey.cancelled=1; break;
+        case 7: ++p->orchard_station_epoch[1]; break;
+        }
+#endif
         if (n && n<=128) {
             const unsigned bins[]={ORCHARD_RX_PLAIN,ORCHARD_RX_PAIR,ORCHARD_RX_WIDE,ORCHARD_RX_NARROW};
             expected+=(t_u64)1<<(8*bins[n%4]);
@@ -47,8 +70,19 @@ static void receipt_ring(void)
         t_u8 count=1;
         assert(mlan_rx_process(&adapter,&count)==MLAN_STATUS_SUCCESS && count==1);
         assert(!locked && !ingress.detached && ingress.spare==p && !adapter.rx_pkts_queued);
-        assert(ingress.released==n+1 && ingress.received==n+1 && clock_trial.observations==expected);
+        if (!fault) ++delivered;
+        if (ingress.received!=delivered)
+            fprintf(stderr,"Unexpected delivery at frame %u, variant %u: got %u, expected %u\n",
+                    n,fault,ingress.received,delivered);
+        assert(ingress.released==n+1 && ingress.received==delivered && clock_trial.observations==expected);
+#ifdef ORCHARD_ROLE_SURVEY
+        survey.cancelled=0;
+#endif
     }
+#ifdef ORCHARD_ROLE_SURVEY
+    assert(delivered==288 && ingress.released==512);
+    puts("Two-role receive: 288 station deliveries, 224 rejects and 512 releases.");
+#endif
     for (unsigned i=0;i<RingSize;++i) {
         const mlan_buffer *p=card.rx_buf_list[i];
         assert(station_test_unmap(p->pbuf+p->data_offset,p->buf_pa,RxBytes,PCI_DMA_FROMDEVICE));

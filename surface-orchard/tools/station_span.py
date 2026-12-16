@@ -25,29 +25,45 @@ def station_callbacks(work, output):
         out.write(source+"\n")
 
 
-def clock_queue(mlan, tmp):
+def clock_queue(mlan, tmp, *, roles=False):
     from check_peer_build import UNITS
     # The fixture includes mlan_pcie.c so it can use the real response path.
     test = tmp/"station-clock"
     ring = ["-DORCHARD_STATION_RING", tmp/"span.o", "-lc++"] if (mlan/"StationObserve.h").is_file() else []
     units = [mlan/f"mlan_{u}.c" for u in UNITS if u != "pcie"]
-    subprocess.run(["xcrun", "clang", "-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign",
+    layout=(["-DWIFI_DIRECT_SUPPORT","-DORCHARD_ROLE_SURVEY"] if roles else ["-DORCHARD_SINGLE_STATION"])
+    flags=["xcrun", "clang", "-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign",
                     "-Wno-address-of-packed-member", "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
                     "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-Dfallthrough=__attribute__((fallthrough))",
-                    "-DDEBUG_LEVEL1", "-DORCHARD_SINGLE_STATION", "-DORCHARD_STATION_TIMEBASE",
+                    "-DDEBUG_LEVEL1", *layout,
                     "-isystem", mlan, "-O0", "-fsanitize=address,undefined",
-                    "-fno-sanitize-recover=all", "-fno-omit-frame-pointer",
+                    "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
+    if roles:
+        owner=tmp/"role-owner"
+        subprocess.run(["xcrun","clang++","-std=c++17","-Wall","-Wextra","-Werror",
+                        "-DMLAN_64BIT","-DPCIE","-DPCIE8897","-DSTA_SUPPORT","-DUAP_SUPPORT",
+                        "-DDEBUG_LEVEL1",*layout,"-isystem",mlan,"-O1","-fsanitize=address,undefined",
+                        "-fno-sanitize-recover=all",ROOT/"tests/role_owner.cpp","-o",owner],
+                       check=True,timeout=300)
+        subprocess.run([owner],check=True,timeout=90)
+        profile=tmp/"role-profile"
+        subprocess.run([*flags, ROOT/"tests/peer_profile.c",*units,mlan/"mlan_pcie.c","-o",profile],
+                       check=True,timeout=1200)
+        subprocess.run([profile],check=True,timeout=180)
+    subprocess.run([*flags,"-DORCHARD_STATION_TIMEBASE",
                     ROOT/"tests/peer_radio.c", *units, *ring, "-o", test], check=True, timeout=1200)
     subprocess.run([test], check=True, timeout=180)
 
 
-def check(source, *, mapped=False, clock=False, fusion=False):
+def check(source, *, mapped=False, clock=False, fusion=False, roles=False):
     # Do not put test includes or stand-in objects in the driver's source
     # tree. A native station must never contain the separate peer build.
     mlan = source/"nxp-mwifiex/mlan"
     gate = (source/"orchard/NativeGate.inc").read_text()
     require(not clock or mapped, "Clock build requires the manual mapper profile")
     require(not fusion or clock, "Combined station requires the clock build")
+    require(not roles or fusion, "Role survey requires the combined station")
+    require(('"orchard,station-roles"' in gate)==roles, "Wrong role survey marker")
     revision = 18 if fusion else 17 if clock else 16 if mapped else 15
     require(f'"binding-{revision}"' in gate and f'"AttachStationV{revision}"' in gate and
             ('"orchard,station-mapped"' in gate) == mapped and
@@ -75,7 +91,8 @@ def check(source, *, mapped=False, clock=False, fusion=False):
         subprocess.run(["xcrun", "clang++", "-std=c++17", *flags, "-I", tmp, "-I", source/CONTENTS,
                         "-DORCHARD_STATION_RING", "-c", ROOT/"tests/station_span.cpp", "-o", obj],
                        check=True, timeout=300)
-        subprocess.run(["xcrun", "clang", "-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign",
+        layout=["-DWIFI_DIRECT_SUPPORT","-DORCHARD_ROLE_SURVEY"] if roles else []
+        subprocess.run(["xcrun", "clang", "-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign",*layout,
                         "-Wno-address-of-packed-member", "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
                         "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-Dfallthrough=__attribute__((fallthrough))",
                         "-isystem", mlan, *flags[3:], "-flto", "-Wl,-dead_strip",
@@ -84,7 +101,7 @@ def check(source, *, mapped=False, clock=False, fusion=False):
         result = subprocess.run([ring], text=True, stdout=subprocess.PIPE, check=True, timeout=120)
         print(result.stdout.splitlines()[-1])
         if clock:
-            clock_queue(mlan, tmp)
+            clock_queue(mlan, tmp,roles=roles)
 
 
 if __name__ == "__main__":
@@ -93,5 +110,7 @@ if __name__ == "__main__":
     parser.add_argument("--mapped", action="store_true")
     parser.add_argument("--clock", action="store_true")
     parser.add_argument("--fusion", action="store_true")
+    parser.add_argument("--roles", action="store_true")
     args = parser.parse_args()
-    check(args.source.resolve(strict=True), mapped=args.mapped, clock=args.clock, fusion=args.fusion)
+    check(args.source.resolve(strict=True), mapped=args.mapped, clock=args.clock, fusion=args.fusion,
+          roles=args.roles)

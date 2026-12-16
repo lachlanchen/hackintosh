@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-/* Offline MLAN experiment only. A second firmware BSS is not an AWDL
+/* A second firmware BSS is not an AWDL
  * interface. No peer address, activation command or traffic is requested. */
-#if !defined(WIFI_DIRECT_SUPPORT) || !defined(ORCHARD_PEER_FIXTURE)
-#error "Dual BSS setup is restricted to the peer fixture"
+#include "RoleMode.h"
+#ifndef WIFI_DIRECT_SUPPORT
+#error "Dual BSS setup requires a consistent MLAN layout"
 #endif
 
 static inline mlan_status orchard_pair_profile(t_u32 card,mlan_status status,

@@ -5,14 +5,6 @@
 /* Offline, serialized by the MLAN owner. One nonmoving allocation for the
  * whole pair. A late/cancelled IOCTL still owns its request until completion
  * AND transport cleanup. Never release storage on a host timeout alone. */
-enum orchard_pair_state {
-    ORCHARD_PAIR_WAIT,       /* Retain storage; never block the worker. */
-    ORCHARD_PAIR_SUBMITTED,  /* Owner must dispatch the normal main loop. */
-    ORCHARD_PAIR_READY,      /* Drained; one window projection is possible. */
-    ORCHARD_PAIR_RETIRED,    /* Drained, or no request accepted. */
-    ORCHARD_PAIR_DUE         /* Internal: the owner may prepare one GET. */
-};
-
 static inline void orchard_pair_discard(orchard_clock_pair *pair)
 {
     if (pair) pair->discard = 1;

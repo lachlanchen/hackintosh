@@ -1,9 +1,5 @@
 --- a/Contents/MacOS/MarvellW8897MlanHost.cpp
 +++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
-@@ -28,1 +28,2 @@
--#include "PeerPacket.h"
-+#include "PeerPacket.h"
-+#include "PeerProfile.h"
 @@ -712,1 +713,1 @@
 -mlan_status completionHw(t_void* value, mlan_status status, pmlan_hw_info, pmlan_bss_tbl)
 +mlan_status completionHw(t_void* value, mlan_status status, pmlan_hw_info info, pmlan_bss_tbl table)

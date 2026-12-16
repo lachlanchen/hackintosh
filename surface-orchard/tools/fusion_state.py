@@ -14,6 +14,9 @@ PATH_GPU_UUID = "C7AC51E5-89A6-33CF-8DC2-2F0AF5200660"
 BOARD_CAMERA_UUID = "5450CC83-D72E-3C48-ACB8-29CC284D1DBA"
 BOARD_WIFI_UUID = "2E466262-783A-3EDA-A2F0-FE442B88B161"
 RECEIPT_UUID = "3B615436-0153-30E1-B071-C36CD7108B0D"
+ROLE_UUID = "DC6435F6-FC0C-380E-83DB-2362EE36A09C"
+ROLE_KEYS = ("station-roles",)
+ROLE_RESULT = "OrchardStationRoleResult"
 TYPING_UUID = "E95922D4-AD9A-3F39-AAAC-7D622531AB53"
 BOARD_KEYS = ("gp106-board-trial",)
 PATH_KEYS = ("gp106-path-trial",)
@@ -45,7 +48,7 @@ def marks(keys):
 
 
 def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False,
-            receipt=False, paths=False):
+            receipt=False, paths=False, roles=False):
     camera = STATION_VIDEO_UUID if station_video else CAMERA_UUID
     radio = BOARD_WIFI_UUID if board else WIFI_UUID
     if board:
@@ -57,6 +60,9 @@ def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False,
                 TYPING_UUID+r"\b",rows[0],re.I), "Missing or ambiguous typing trial")
         radio=RECEIPT_UUID
     require(not paths or receipt, "Engine report requires the combined receipt build")
+    if roles:
+        require(paths, "Role survey requires the combined engine reader")
+        radio=ROLE_UUID
     gpu = BOARD_GPU_UUID if board else inventory_uuid
     wanted = {GPU: ("0.1.0",PATH_GPU_UUID if paths else gpu),
               WIFI: ("1.0.0",radio),
@@ -153,6 +159,19 @@ def camera_status(data):
     return label+"camera state unconfirmed. Do not open a preview."
 
 
+def role_note(result):
+    require(type(result) is int and result in (1,2), "Unconfirmed firmware role readback")
+    detail="distinct at startup" if result==1 else "shared at startup; no separate peer identity"
+    return "Firmware addresses: "+detail+". No AWDL or AirDrop proof."
+
+
+def roles_match(enabled, result, card):
+    if enabled is False:
+        return result is None and ROLE_RESULT not in card
+    return (enabled is True and type(result) is int and result in (1,2) and
+            type(card.get(ROLE_RESULT)) is int and card[ROLE_RESULT]==result)
+
+
 def station_matches(data, nodes):
     """Only for read-only station reports; not authority for a login or firmware action."""
     ident=data.get("fusion_station")
@@ -161,7 +180,8 @@ def station_matches(data, nodes):
             0<ident<1<<64 and len(nodes)==1 and isinstance(nodes[0],dict) and
             type(nodes[0].get("IORegistryEntryID")) is int and nodes[0]["IORegistryEntryID"]==ident and
             nodes[0].get("IOPCIUseDeviceMapper") is True and
-            nodes[0].get("OrchardStationMapper")=="device-v1")
+            nodes[0].get("OrchardStationMapper")=="device-v1" and
+            roles_match(data.get("fusion_roles",False),data.get("fusion_role_result"),nodes[0]))
 
 
 def device(node, bdf, ids, keys, kind, bundle):
@@ -248,12 +268,16 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     cam = device(c,"0:20:3",(0x8086,0x9d32,0x8086,0x7270,1,0x048000),
                CAMERA_KEYS+(STATION_KEYS if station_video else ()),"OrchardFrontVideo",CAMERA)
     attached = "orchard,native-wifi-ready" in w
-    keys = RADIO_KEYS+(("native-wifi-ready",) if attached else ())
+    roles = "orchard,station-roles" in w
+    keys = RADIO_KEYS+(ROLE_KEYS if roles else ())+(("native-wifi-ready",) if attached else ())
     gate = device(w,"1:0:0",(0x11ab,0x2b38,7,0x045e,0,0x020000),keys,"OrchardNativeGate",WIFI)
     receipt="OrchardStationReceipt" in gate
     require(not receipt or gate["OrchardStationReceipt"]=="rx-v1", "Unexpected receipt format")
+    require(("OrchardStationRoles" in gate)==roles and
+            (not roles or gate["OrchardStationRoles"]=="readback-v1") and ROLE_RESULT not in gate,
+            "Unexpected station role policy")
     passive=drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video,
-                    board=board, receipt=receipt, paths=paths)
+                    board=board, receipt=receipt, paths=paths, roles=roles)
     engine_paths=path_summary(g,paths=paths)
     require(gate.get("OrchardNativeRevision")=="binding-18" and gate.get("IOPCIUseDeviceMapper") is True and
             gate.get("OrchardNativeState")==("matching" if attached else "waiting") and
@@ -276,6 +300,8 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
         result["station_video"]=True
     if receipt:
         result["receipt"]=True
+    if roles:
+        result["roles"]=True
     if paths:
         result["paths"]=True
         if engine_paths is not None:
@@ -295,6 +321,10 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
         require(type(identity) is int and 0<identity<1<<64 and identity not in ids,
                 "Invalid controller lifetime")
         result["controller"]=identity
+        if ROLE_RESULT in siblings[0]:
+            value=siblings[0][ROLE_RESULT]
+            require(roles and type(value) is int and value in (1,2), "Unexpected role readback")
+            result["role_result"]=value
     return result
 
 
@@ -339,9 +369,12 @@ def next_steps(row, controllers):
     require(card.get("IOPCIUseDeviceMapper") is True and card.get("OrchardStationMapper")=="device-v1",
             "Unconfirmed station mapper")
     if idle_controller(card,True):
-        require(not ready,"Station not started for video")
+        require(not ready and ROLE_RESULT not in card and "role_result" not in row,
+                "Station not started or unexpected role evidence")
         return ("start",)
     require(completed("start",controllers), "Radio startup not confirmed. Do not retry")
+    require(roles_match(row.get("roles",False),row.get("role_result"),card),
+            "Firmware role readback missing or changed. Do not retry")
     if row.get("station_video") is True and not ready:
         return "measure-clock","clock-status","resume-color"
     return "measure-clock","clock-status"

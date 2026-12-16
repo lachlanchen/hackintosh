@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from orchard_postboot import COMPUTE_REVISIONS, STATION_REVISIONS, marvell_interface, registry, report
-from fusion_state import station_matches, wifi_status
+from fusion_state import role_note, station_matches, wifi_status
 
 PEER_CLASSES = ("IO80211Interface", "IO80211VirtualInterface", "IO80211AWDLInterface")
 
@@ -348,6 +348,8 @@ def station_status(data, nodes):
         print(wifi_status(data))
         if not station_matches(data,nodes):
             return False
+        if data.get("fusion_roles"):
+            print(role_note(data["fusion_role_result"]))
         data = dict(data,marvell_build="native-binding-trial",native_gate="matching",native_revision="binding-18")
     elif data.get("native_revision")=="binding-18":
         return False

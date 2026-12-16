@@ -1,0 +1,89 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -28,1 +28,5 @@
+-#include "StationClock.h"
++}
++extern "C" {
++#include "StationClock.h"
++#include "PeerProfile.h"
++#include "PeerSecondaryHost.h"
+--- a/nxp-mwifiex/mlan/mlan_decl.h
++++ b/nxp-mwifiex/mlan/mlan_decl.h
+@@ -1540,1 +1540,2 @@
+-	t_u32 total_pcie_buf_len;
++	t_u32 total_pcie_buf_len;
++	t_u64 orchard_station_epoch[2];
+--- a/nxp-mwifiex/mlan/mlan_main.h
++++ b/nxp-mwifiex/mlan/mlan_main.h
+@@ -1599,2 +1599,3 @@
+-	pmlan_private priv;
+-	/** Command number */
++	pmlan_private priv;
++	t_u64 orchard_cmd[2];
++	/** Command number */
+@@ -2553,1 +2554,3 @@
+-	pmlan_private priv[MLAN_MAX_BSS_NUM];
++	pmlan_private priv[MLAN_MAX_BSS_NUM];
++	t_u64 orchard_epoch[2], orchard_association;
++	t_void *orchard_secondary_owner;
+--- a/nxp-mwifiex/mlan/mlan_cmdevt.c
++++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
+@@ -1057,1 +1057,2 @@
+-	pcmd_node->priv = pmpriv;
++	pcmd_node->priv = pmpriv;
++	orchard_stamp(pmadapter, pcmd_node->orchard_cmd);
+@@ -10672,1 +10673,3 @@
+-	if (request ? !orchard_address_request(pmpriv, request, cmd_action) :
++	if (!pmpriv || (pmpriv->bss_index && cmd_action != HostCmd_ACT_GEN_GET))
++		return MLAN_STATUS_FAILURE;
++	if (request ? !orchard_address_request(pmpriv, request, cmd_action) :
+--- a/nxp-mwifiex/mlan/mlan_pcie.c
++++ b/nxp-mwifiex/mlan/mlan_pcie.c
+@@ -3373,2 +3373,2 @@
+-			if (!copy_on_rx)
+-				orchard_rx_observe(pmadapter, pmbuf, rx_type);
++			if (orchard_role_stamp(pmadapter, pmbuf, rx_type) && !copy_on_rx)
++				orchard_rx_observe(pmadapter, pmbuf, rx_type);
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -50,1 +50,2 @@
+-#include "StationWorker.h"
++#include "StationWorker.h"
++#include "RoleSurvey.h"
+@@ -1757,1 +1758,3 @@
+-	if (ret == MLAN_STATUS_SUCCESS && orchard_tsf_worker(pmadapter))
++	if (ret == MLAN_STATUS_SUCCESS && orchard_secondary_worker(pmadapter))
++		goto process_start;
++	if (ret == MLAN_STATUS_SUCCESS && orchard_tsf_worker(pmadapter))
+@@ -1875,1 +1878,2 @@
+-	MASSERT(pmbuf->bss_index < pmadapter->priv_num);
++	if (pmbuf->bss_index || !orchard_role_live(pmadapter))
++		return MLAN_STATUS_FAILURE;
+@@ -1999,1 +2003,3 @@
+-	pmpriv = pmadapter->priv[pioctl_req->bss_index];
++	if (!orchard_role_request(pmadapter, pioctl_req))
++		return MLAN_STATUS_FAILURE;
++	pmpriv = pmadapter->priv[pioctl_req->bss_index];
+--- a/nxp-mwifiex/mlan/StationObserve.h
++++ b/nxp-mwifiex/mlan/StationObserve.h
+@@ -4,1 +4,2 @@
+-#include "ReceiptStamp.h"
++#include "ReceiptStamp.h"
++#include "RoleLink.h"
+@@ -40,1 +41,1 @@
+-    if (type!=MLAN_TYPE_DATA || a->card_type!=CARD_TYPE_PCIE8897 || a->priv_num!=1 ||
++    if (type!=MLAN_TYPE_DATA || a->card_type!=CARD_TYPE_PCIE8897 || !orchard_role_live(a) ||
+--- a/nxp-mwifiex/mlan/StationTimebase.h
++++ b/nxp-mwifiex/mlan/StationTimebase.h
+@@ -4,1 +4,2 @@
+-#include "PeerCommand.h"
++#include "PeerCommand.h"
++#include "RoleLink.h"
+@@ -18,1 +19,1 @@
+-        a->priv_num!=1 || s->bss_index || s->bss_type!=MLAN_BSS_TYPE_STA ||
++        !orchard_role_live(a) || s->bss_index || s->bss_type!=MLAN_BSS_TYPE_STA ||
+--- a/scripts/build_mlan_core.sh
++++ b/scripts/build_mlan_core.sh
+@@ -37,1 +37,1 @@
+-    -DORCHARD_SINGLE_STATION -DKERNEL -DMLAN_64BIT -DPCIE -DPCIE8897 -DSTA_SUPPORT -DUAP_SUPPORT \
++    -DORCHARD_ROLE_SURVEY -DWIFI_DIRECT_SUPPORT -DKERNEL -DMLAN_64BIT -DPCIE -DPCIE8897 -DSTA_SUPPORT -DUAP_SUPPORT \

@@ -97,6 +97,10 @@ The [board-reader revision](docs/FUSION.md#board-reader-rehearsal) is a
 private build rehearsal under the same name, not a USB update. It can
 check the ROM layout after a clear initialization marker on a future
 attended boot. It cannot initialize or run the GPU.
+The latest [combined rehearsal](docs/FUSION.md#second-radio-role-rehearsal)
+also checks whether the Marvell firmware reports a separate second
+address while keeping the station address stable. It exposes only a
+result category. It has not been booted and cannot transfer files.
 
 **Original Fusion testing paused after a [physical panel blackout](docs/references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**
 Use ordinary macOS. Do not repeat the test or promote `fusion.cfg` to

@@ -13,7 +13,7 @@ from camera_runtime import registry, run, verify_stream_release
 from check_gpu import READER, camera_clients_present, login_snapshot, recorded_dmar
 from check_restart import route_present
 from cuda_pascal import surface_endpoint, surface_ports
-from fusion_state import BOARD_UNAVAILABLE, WAIT, require, trial, next_steps, no_legacy_service, profile_name
+from fusion_state import BOARD_UNAVAILABLE, WAIT, require, trial, next_steps, no_legacy_service, profile_name, role_note
 from orchard_postboot import ROOT, gtx_generation
 from stage_fusion import HELPERS, check_helpers
 from trial_devices import GUARD, IMAGE, IR_PATTERN, IR_STILL, TOOL, camera_wiring, completed
@@ -70,6 +70,8 @@ def observe(login):
             "Station timing profile changed since login")
     require(row.get("paths",False) is login.get("fusion_paths",False),
             "GPU domain policy changed since login")
+    require(row.get("roles",False) is login.get("fusion_roles",False),
+            "Station role profile changed since login")
     if row.get("receipt"):
         from fusion_state import receipt_cover
         receipt_cover(registry)
@@ -198,6 +200,8 @@ def check(action=None, *, stop=False):
         print("GPU domain reader: active policy, not proof of enabled engines.")
     if receipt:
         print("Typing guard confirmed. Clock report includes bounded station receipt counts.")
+    if row.get("roles"):
+        print(role_note(row["role_result"]) if "role_result" in row else "Firmware role survey pending.")
     print("IR:",", ".join(row["ir"]))
     print("Next manual step:", " or ".join(steps))
     if not action:
@@ -242,6 +246,8 @@ def check(action=None, *, stop=False):
         require(now["camera"]=="rgb-ready" and now.get("controller")==row["controller"] and
                 "resume-color" not in after, "No confirmed station video transition. Stop.")
     require(expected[action] in after, "No exact transition. Stop; do not repeat")
+    if action=="start" and now.get("roles"):
+        print(role_note(now["role_result"]))
     if rc:
         require(now["inventory"] in ("init-needed-and-released","unknown-table-and-released"),
                 "Unexpected GPU result")

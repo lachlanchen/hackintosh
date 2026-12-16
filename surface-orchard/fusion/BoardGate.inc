@@ -6,7 +6,7 @@ inline bool boardResult(IOService &g) {
     auto value=[&](const char *key) -> uint64_t {
         OSObject *raw=g.copyProperty(key);
         auto n=OSDynamicCast(OSNumber,raw);
-        const uint64_t result=n ? n->unsigned64BitValue() : UINT64_MAX;
+        const uint64_t result=n!=nullptr ? n->unsigned64BitValue() : UINT64_MAX;
         OSSafeReleaseNULL(raw);
         return result;
     };

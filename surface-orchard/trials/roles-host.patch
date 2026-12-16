@@ -1,0 +1,102 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -41,1 +41,2 @@
+-    StationMetrics metrics;
++    orchard_secondary secondary;
++    StationMetrics metrics;
+@@ -146,1 +147,4 @@
+-{ __atomic_store_n(&host->shuttingDown, 1U, __ATOMIC_RELEASE); }
++{
++    __atomic_store_n(&host->shuttingDown, 1U, __ATOMIC_RELEASE);
++    orchard_secondary_cancel(&host->secondary);
++}
+@@ -790,12 +794,1 @@
+-mlan_status completionInit(t_void* value, mlan_status status)
+-{
+-    auto* host = static_cast<Context*>(value);
+-    if (!host) return MLAN_STATUS_FAILURE;
+-    __atomic_store_n(&host->initStatus, static_cast<t_u32>(status), __ATOMIC_RELEASE);
+-    __atomic_store_n(&host->initComplete, 1U, __ATOMIC_RELEASE);
+-    if (status == MLAN_STATUS_SUCCESS && host->networkCall)
+-        thread_call_enter(host->networkCall);
+-    IOLog("MarvellW8897: MLAN firmware initialization status=%u\n",
+-          static_cast<unsigned>(status));
+-    return MLAN_STATUS_SUCCESS;
+-}
++#include "RoleOwner.inc"
+@@ -832,1 +825,2 @@
+-    if (__atomic_load_n(&host->macValid, __ATOMIC_ACQUIRE) == 0) {
++    if (!roleConfirmed(host)) return;
++    if (__atomic_load_n(&host->macValid, __ATOMIC_ACQUIRE) == 0) {
+@@ -872,1 +866,2 @@
+-        if (allZero || (mac[0] & 1U) != 0) {
++        if (allZero || (mac[0] & 1U) != 0 || !roleConfirmed(host,mac)) {
++            orchard_secondary_cancel(&host->secondary);
+@@ -884,3 +879,9 @@
+-        host->controller->setProperty("MarvellFirmwareRegion", region, 16);
+-    }
+-    host->controller->mlanCoreReady(
++        host->controller->setProperty("MarvellFirmwareRegion", region, 16);
++        if (!roleConfirmed(host) || !host->controller->setProperty("OrchardStationRoleResult",
++                orchard_role_history(&host->secondary,host->adapter),32)) {
++            orchard_secondary_cancel(&host->secondary);
++            return;
++        }
++    }
++    if (!roleConfirmed(host)) return;
++    host->controller->mlanCoreReady(
+@@ -1410,1 +1411,3 @@
+-    if (clockCompletion(host,request,status)) return MLAN_STATUS_SUCCESS;
++    if (orchard_host_secondary_return(&host->secondary,host->adapter,request,status))
++        return MLAN_STATUS_SUCCESS;
++    if (clockCompletion(host,request,status)) return MLAN_STATUS_SUCCESS;
+@@ -1670,2 +1673,3 @@
+-    drainCore(host);
+-    if (host->adapter) mlan_unregister(host->adapter);
++    orchard_secondary_cancel(&host->secondary);
++    drainCore(host);
++    if (host->adapter) mlan_unregister(host->adapter);
+@@ -1687,2 +1691,3 @@
+-    bzero(host->sites,sizeof(host->sites));
+-    bzero(host->connectPassphrase,sizeof(host->connectPassphrase));
++    bzero(host->sites,sizeof(host->sites));
++    bzero(&host->secondary,sizeof(host->secondary));
++    bzero(host->connectPassphrase,sizeof(host->connectPassphrase));
+@@ -1708,2 +1713,3 @@
+-    else if (status == MLAN_STATUS_SUCCESS &&
+-             __atomic_load_n(&host->initComplete, __ATOMIC_ACQUIRE) == 0)
++    else if (status == MLAN_STATUS_SUCCESS &&
++             !__atomic_load_n(&host->secondary.armed,__ATOMIC_ACQUIRE) &&
++             __atomic_load_n(&host->initComplete, __ATOMIC_ACQUIRE) == 0)
+@@ -1728,1 +1734,3 @@
+-        t_u32 snapshot[StationMetrics::count+1];
++        if (__atomic_load_n(&host->initComplete,__ATOMIC_ACQUIRE) && !roleConfirmed(host))
++            host->controller->setProperty("OrchardStationRoleResult",ORCHARD_ROLE_REJECTED,32);
++        t_u32 snapshot[StationMetrics::count+1];
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -19,1 +19,1 @@
+-        !marked(device,"orchard,fusion") ||
++        !marked(device,"orchard,fusion") || !marked(device,"orchard,station-roles") ||
+@@ -81,1 +81,2 @@
+-            !setProperty("OrchardStationReceipt","rx-v1") ||
++            !setProperty("OrchardStationReceipt","rx-v1") ||
++            !setProperty("OrchardStationRoles","readback-v1") ||
+--- a/nxp-mwifiex/mlan/mlan_txrx.c
++++ b/nxp-mwifiex/mlan/mlan_txrx.c
+@@ -38,1 +38,2 @@
+-#include "mlan_wmm.h"
++#include "mlan_wmm.h"
++#include "RoleLink.h"
+@@ -78,1 +79,5 @@
+-	prx_pd = (RxPD *)(pmbuf->pbuf + pmbuf->data_offset);
++	if (!pmbuf->pbuf || pmbuf->data_len < sizeof(RxPD)) {
++		pmadapter->ops.data_complete(pmadapter, pmbuf, MLAN_STATUS_FAILURE);
++		return MLAN_STATUS_FAILURE;
++	}
++	prx_pd = (RxPD *)(pmbuf->pbuf + pmbuf->data_offset);
+@@ -85,1 +90,3 @@
+-	if (!priv || priv->bss_index >= pmadapter->priv_num ||
++	if (!priv || priv->bss_index || !orchard_role_live(pmadapter) ||
++	    !orchard_current(pmadapter,pmadapter->priv[1],pmbuf->orchard_station_epoch) ||
++	    priv->bss_index >= pmadapter->priv_num ||

@@ -2,9 +2,7 @@
 #pragma once
 #include "PeerCommand.h"
 
-#ifndef ORCHARD_PEER_FIXTURE
-#error "Peer startup is for the offline fixture only"
-#endif
+#include "RoleMode.h"
 
 /* Initial commands use no IOCTL. A response for the wrong BSS could
  * otherwise make MAC_CONTROL finish both interfaces. Check the original
@@ -14,7 +12,7 @@ static inline int orchard_start_reply(const mlan_adapter *a)
     const cmd_ctrl_node *cmd=a->curr_cmd;
     if (a->priv_num!=2 || !cmd || cmd->pioctl_buf || cmd->cmd_flag ||
         !orchard_current(a,cmd->priv,cmd->orchard_cmd) ||
-        !orchard_current(a,a->priv[1],cmd->orchard_cmd) ||
+        !orchard_port(a,a->priv[1],1) || !orchard_current(a,a->priv[1],cmd->orchard_cmd) ||
         a->ops.intf_header_len!=PCIE_INTF_HEADER_LEN) return 0;
     const mlan_buffer *tx=cmd->cmdbuf, *rx=cmd->respbuf;
     const unsigned off=PCIE_INTF_HEADER_LEN;

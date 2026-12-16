@@ -33,16 +33,30 @@ def stack_frames(paths, expected):
     return frames
 
 
-def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fusion=False, receipt=False):
+def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fusion=False,
+                receipt=False, roles=False):
     cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
                        {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
                         "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
     core = stack_frames(list((source/"build/mlan-core").glob("*.su")), {p.stem for p in objects})
     check(not fusion or clock, "Combined station needs the clock build")
     check(not receipt or fusion, "Receipt sampling needs the combined station")
-    check(len(cpp) == (573 if receipt else 571 if fusion else 561 if clock else 554 if mapped else 532 if buffer else 528)
-          and len(core) == (865 if receipt else 862 if clock else 859),
+    check(not roles or receipt, "Role survey requires the receipt build")
+    check(len(cpp) == (576 if roles else 573 if receipt else 571 if fusion else 561 if clock else
+                       554 if mapped else 532 if buffer else 528)
+          and len(core) == (895 if roles else 865 if receipt else 862 if clock else 859),
           "Recheck compiled station function coverage")
+    if roles:
+        for key in ("13roleConfirmed","12roleFinished","12completionHw","14completionInit",
+                    "16networkCallFired","20orchard_role_history"):
+            sizes=[size for symbol,size in cpp if key in symbol]
+            check(len(sizes)==1 and 0<sizes[0]<=128, f"Recheck role host budget: {key}")
+        for name in ("host_secondary_start","host_secondary_return","secondary_complete",
+                     "secondary_idle","secondary_current","secondary_issue","port_locks","role_live"):
+            sizes=[size for symbol,size in core if symbol=="orchard_"+name]
+            expected=2 if name=="role_live" else 1  # PCI receipt and MLAN dispatch
+            check(len(sizes)==expected and all(0<n<=96 for n in sizes),
+                  f"Recheck role worker budget: {name}")
     if receipt:
         for rows, name in ((cpp, "_ZN20MarvellW8897MlanHost14stationReceiptEPNS_7ContextEbRA5_y"),
                            (cpp, "_ZN20MarvellW8897MlanHost12_GLOBAL__N_112receiptOwnerEPvPj"),
@@ -105,12 +119,16 @@ def main():
     profile.add_argument("--clock", action="store_true", help="check the device-mapped station clock trial")
     profile.add_argument("--fusion", action="store_true", help="check the combined station trial")
     profile.add_argument("--receipt", action="store_true", help="check the combined receipt experiment")
+    profile.add_argument("--roles", action="store_true", help="check the optional two-role survey")
     args = parser.parse_args()
     source = args.source.resolve()
     kext = source / "build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
     with (kext / "Contents/Info.plist").open("rb") as handle:
         info = plistlib.load(handle)
     personality = info["IOKitPersonalities"]["MarvellW8897-PCIe"]
+    if args.roles:
+        from verify_native_imports import check_personalities
+        check_personalities(info,mapped=True,clock=True,fusion=True,roles=True)
     check(personality["MarvellAutoStart"] is False, "Firmware autostart must be disabled")
     check(personality["IOPCIPrimaryMatch"] == "0x2b3811ab", "Unexpected PCI match")
     executable = kext / "Contents/MacOS" / info["CFBundleExecutable"]
@@ -131,11 +149,12 @@ def main():
               "no_simd_registers_in_disassembly": True,
               "automatic_firmware_start": False, "pci_match": "11ab:2b38",
               "hardware_tested": False, "installed": False}
-    fusion = args.fusion or args.receipt
+    receipt = args.receipt or args.roles
+    fusion = args.fusion or receipt
     if args.stack or args.buffer or args.mapped or args.clock or fusion:
         result["stack"] = check_stack(source, objects, buffer=args.buffer,
                                       mapped=args.mapped or args.clock or fusion,
-                                      clock=args.clock or fusion, fusion=fusion, receipt=args.receipt)
+                                      clock=args.clock or fusion, fusion=fusion, receipt=receipt, roles=args.roles)
     print(json.dumps(result, indent=2))
 
 

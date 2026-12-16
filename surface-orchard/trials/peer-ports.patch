@@ -1,0 +1,21 @@
+--- a/nxp-mwifiex/mlan/mlan_init.c
++++ b/nxp-mwifiex/mlan/mlan_init.c
+@@ -37 +37,2 @@
+-#include "mlan_main.h"
++#include "mlan_main.h"
++#include "PeerLifetime.h"
+@@ -448 +449,2 @@
+-	priv->media_connected = MFALSE;
++	orchard_retire(priv);
++	priv->media_connected = MFALSE;
+@@ -632 +634,5 @@
+-	ret = wlan_add_bsspriotbl(priv);
++	ret = wlan_add_bsspriotbl(priv);
++	if (ret == MLAN_STATUS_SUCCESS && !orchard_publish(priv)) {
++		wlan_delete_bsspriotbl(priv);
++		ret = MLAN_STATUS_FAILURE;
++	}
+@@ -2053 +2059,2 @@
+-	wlan_clean_txrx(pmpriv);
++	orchard_retire(pmpriv);
++	wlan_clean_txrx(pmpriv);

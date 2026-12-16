@@ -36,7 +36,9 @@ def check_symbols(required, report, libraries):
     return len(found)
 
 
-def check_personalities(info, *, mapped=False, clock=False, fusion=False):
+def check_personalities(info, *, mapped=False, clock=False, fusion=False, roles=False):
+    if roles and not fusion:
+        raise ValueError("Role survey requires the combined station")
     if fusion and not clock:
         raise ValueError("Combined trial requires the clock build")
     if clock and not mapped:
@@ -51,6 +53,8 @@ def check_personalities(info, *, mapped=False, clock=False, fusion=False):
         marker["orchard,station-clock"]=b"\x01"
     if fusion:
         marker["orchard,fusion"]=b"\x01"
+    if roles:
+        marker["orchard,station-roles"]=b"\x01"
     # IOPCIFamily looks up the property by presence; false isn't absence.
     if ((fusion and gate.get("IOPCIUseDeviceMapper") is not True) or
             (not fusion and "IOPCIUseDeviceMapper" in gate) or
@@ -66,13 +70,13 @@ def check_personalities(info, *, mapped=False, clock=False, fusion=False):
         raise ValueError("Not the gated, manual Wi-Fi trial")
 
 
-def verify(bundle, *, archived=False, mapped=False, clock=False, fusion=False):
+def verify(bundle, *, archived=False, mapped=False, clock=False, fusion=False, roles=False):
     if subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip()!="24G720":
         raise ValueError("Can qualify only on the recorded macOS build")
     if archived and mapped:
         raise ValueError("There is no archived mapped station")
     info=plistlib.loads((bundle/"Contents/Info.plist").read_bytes())
-    check_personalities(info, mapped=mapped, clock=clock, fusion=fusion)
+    check_personalities(info, mapped=mapped, clock=clock, fusion=fusion, roles=roles)
     binary=bundle/"Contents/MacOS/MarvellW8897Kext"
     required=set(subprocess.check_output(["/usr/bin/xcrun","nm","-ju",binary],text=True).splitlines())
     raw=subprocess.check_output(["/usr/bin/kmutil","libraries","-a","x86_64","-p",bundle],
@@ -91,6 +95,7 @@ if __name__=="__main__":
     parser.add_argument("--mapped", action="store_true")
     parser.add_argument("--clock", action="store_true")
     parser.add_argument("--fusion", action="store_true")
+    parser.add_argument("--roles", action="store_true")
     args=parser.parse_args()
-    count=verify(args.bundle, mapped=args.mapped, clock=args.clock, fusion=args.fusion)
+    count=verify(args.bundle, mapped=args.mapped, clock=args.clock, fusion=args.fusion, roles=args.roles)
     print(f"Matched all {count} native Wi-Fi imports. No runtime or hardware test.")

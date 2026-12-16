@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#ifndef ORCHARD_PEER_FIXTURE
-#error "Secondary address preparation is not approved for an installed radio"
-#endif
+#include "RoleMode.h"
 
 /* One fixed allocation in the controller, from adapter creation until all
  * workers have stopped and unregister has drained the last callback. */
@@ -39,3 +37,20 @@ static inline void orchard_secondary_cancel(orchard_secondary *op)
 {
     __atomic_store_n(&op->cancelled,1,__ATOMIC_RELEASE);
 }
+
+#ifdef ORCHARD_ROLE_SURVEY
+enum { ORCHARD_ROLE_WAIT, ORCHARD_ROLE_DISTINCT, ORCHARD_ROLE_SHARED, ORCHARD_ROLE_REJECTED };
+
+/* These are historical boot observations, not permission to send traffic.
+ * Use only while the caller holds a reference to the host. */
+static inline t_u32 orchard_role_history(const orchard_secondary *op,const void *adapter)
+{
+    if (!op || !adapter || __atomic_load_n(&op->cancelled,__ATOMIC_ACQUIRE))
+        return ORCHARD_ROLE_REJECTED;
+    if (!__atomic_load_n(&op->verified,__ATOMIC_ACQUIRE)) return ORCHARD_ROLE_WAIT;
+    if (op->owner!=adapter || !op->finished || op->failed || op->issued!=3 || op->completed!=3 ||
+        op->shared>1 || __atomic_load_n(&op->cancelled,__ATOMIC_ACQUIRE))
+        return ORCHARD_ROLE_REJECTED;
+    return op->shared ? ORCHARD_ROLE_SHARED : ORCHARD_ROLE_DISTINCT;
+}
+#endif

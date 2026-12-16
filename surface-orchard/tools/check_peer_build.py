@@ -270,7 +270,7 @@ def stage(source, reference, tmp):
     # Binding-12 retained the binding-11 completion callback.
     completion = 7 if revision == 7 else 11
     for patch in (*first, "peer-rx.patch", "peer-tx.patch", f"peer-complete-{completion}.patch",
-                  "peer-lifetime.patch", "peer-dwell.patch",
+                  "peer-lifetime.patch", "peer-ports.patch", "peer-dwell.patch",
                   "peer-ipv6.patch", "peer-fusion-clock.patch" if revision==18 else "peer-clock.patch", "peer-association.patch",
                   "peer-profile.patch", "peer-startup.patch"):
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],

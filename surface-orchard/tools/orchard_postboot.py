@@ -368,11 +368,15 @@ def report(only_trial=False):
                 fusion["fusion_receipt"]=True
             if row.get("paths"):
                 fusion["fusion_paths"]=True
+            if row.get("roles"):
+                fusion["fusion_roles"]=True
             if row.get("station_video"):
                 fusion.update(station_video=True,color_ready=row["camera"]=="rgb-ready")
             if row["attached"] and steps[0]=="measure-clock":
                 # Descriptive only; never include a mapped trial in the startup allowlist.
                 fusion["fusion_station"]=row["controller"]
+                if row.get("roles"):
+                    fusion["fusion_role_result"]=row["role_result"]
             if (steps == ("identify",) and no_legacy_service(registry) and not camera_clients_present() and
                     not any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb)):
                 fusion.update(fusion_trial="waiting",fusion_generation=row["generation"],

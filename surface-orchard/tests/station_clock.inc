@@ -1,5 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Included by peer_radio.c with the single-station sources and no peer patches.
+// Included by peer_radio.c. Only the primary station owns this clock.
+#ifdef ORCHARD_ROLE_SURVEY
+static mlan_private second;
+static orchard_secondary survey;
+
+static void role_snapshot(void)
+{
+    adapter.priv_num=2;
+    adapter.priv[1]=&second;
+    second=(mlan_private){.adapter=&adapter,.bss_index=1,.bss_type=MLAN_BSS_TYPE_WIFIDIRECT,
+        .bss_role=MLAN_BSS_ROLE_STA,.frame_type=MLAN_DATA_FRAME_TYPE_ETH_II,.curr_addr={2,1,2,3,4,7}};
+    assert(orchard_publish(&station) && orchard_publish(&second));
+    survey=(orchard_secondary){.owner=&adapter,.host=&adapter,.verified=1,.notified=1,.finished=1,
+                               .issued=3,.completed=3};
+    orchard_stamp(&adapter,survey.epoch);
+    __builtin_memcpy(survey.original[0],station.curr_addr,6);
+    __builtin_memcpy(survey.original[1],second.curr_addr,6);
+    adapter.orchard_secondary_owner=&survey;
+    assert(orchard_role_live(&adapter));
+}
+#endif
 static t_void *owner(t_void *value,t_u32 *generation)
 {
     assert(value==&adapter);
@@ -19,6 +39,9 @@ static void reset_station(void)
     clock_generation=5;
     now=1000000000;
     init();
+#ifdef ORCHARD_ROLE_SURVEY
+    role_snapshot();
+#endif
     adapter.data_sent=MTRUE;
     adapter.callbacks.orchard_clock_owner=owner;
 }
@@ -141,5 +164,29 @@ int main(void)
         assert(read_clock(clock_generation)==2 && !writes && !completions && !timer && !mapped);
         ++failures;
     }
+#ifdef ORCHARD_ROLE_SURVEY
+    for (unsigned i=0;i<10;++i) {
+        reset_station();
+        assert(orchard_tsf_arm(&clock_trial,clock_generation,now));
+        switch (i) {
+        case 0: adapter.priv[1]=NULL; break;
+        case 1: adapter.priv[1]=&station; station.media_connected=station.port_open=0; break;
+        case 2: adapter.priv_num=1; break;
+        case 3: second.port_open=MTRUE; break;
+        case 4: second.media_connected=MTRUE; break;
+        case 5: ++second.curr_addr[2]; break;
+        case 6: ++adapter.orchard_epoch[1]; break;
+        case 7: orchard_secondary_cancel(&survey); break;
+        case 8: survey.verified=0; break;
+        case 9: survey.owner=NULL; break;
+        }
+        assert(!orchard_role_live(&adapter));
+        assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+        assert(read_clock(clock_generation)==2 && !writes && !completions && !timer && !mapped);
+        ++failures;
+    }
+    printf("Station clock: 256 pairs and %u refusals in two-role MLAN. Simulated only.\n",failures);
+#else
     printf("Station clock: 256 pairs and %u refused trials in single-station MLAN. Simulated replies only.\n",failures);
+#endif
 }

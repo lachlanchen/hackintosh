@@ -42,10 +42,11 @@
 +								 &tx_param);
 --- a/Contents/MacOS/MarvellW8897MlanHost.cpp
 +++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
-@@ -27 +27,2 @@
+@@ -27 +27,3 @@
 -#include "PeerEvents.h"
 +#include "PeerEvents.h"
 +#include "PeerPacket.h"
++#include "PeerProfile.h"
 @@ -1560,12 +1563,12 @@
 -    const size_t allocation = sizeof(mlan_buffer) + kAlignment + kHeadroom + length;
 -    auto* packet = static_cast<pmlan_buffer>(allocate(allocation));

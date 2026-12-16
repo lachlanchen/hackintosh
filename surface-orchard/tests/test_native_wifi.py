@@ -147,13 +147,16 @@ class NativeTests(unittest.TestCase):
                     ast|dict(completeDefinition=False),ast|dict(inner=[methods[0]|dict(type={"qualType":"void ()"}),*methods[1:]])):
             with self.assertRaises(ValueError): gen.declarations(bad)
 
-    def test_mapper_needs_a_separate_manual_station(self):
+    @staticmethod
+    def station_source():
         bundle = "brainworks.driver.MarvellW8897"
-        def source():
-            card = dict(IOPCIPrimaryMatch="0x2b3811ab", IOProviderClass="IOPCIDevice",
-                        IOClass="MarvellW8897Controller", CFBundleIdentifier=bundle, MarvellAutoStart=False)
-            return dict(CFBundleIdentifier=bundle, IOKitPersonalities={"MarvellW8897-PCIe": card},
-                        OSBundleLibraries={})
+        card = dict(IOPCIPrimaryMatch="0x2b3811ab", IOProviderClass="IOPCIDevice",
+                    IOClass="MarvellW8897Controller", CFBundleIdentifier=bundle, MarvellAutoStart=False)
+        return dict(CFBundleIdentifier=bundle, IOKitPersonalities={"MarvellW8897-PCIe": card},
+                    OSBundleLibraries={})
+
+    def test_mapper_needs_a_separate_manual_station(self):
+        source=self.station_source
         selection = "IOPCIUseDeviceMapper"
         for mapped in (False, True):
             info = gen.native_plist(source(), mapped=mapped)
@@ -193,6 +196,26 @@ class NativeTests(unittest.TestCase):
         legacy["IOKitPersonalities"]["MarvellW8897-PCIe"][selection] = False
         with self.assertRaises(ValueError):
             gen.native_plist(legacy)
+
+    def test_role_survey_needs_matching_manual_gate_and_station(self):
+        mode=dict(mapped=True,clock=True,fusion=True)
+        trial=gen.native_plist(self.station_source(),**mode)
+        check_personalities(trial,**mode)
+        self.assertRaises(ValueError,check_personalities,trial,**mode,roles=True)
+        for item in trial["IOKitPersonalities"].values():
+            item["IOPropertyMatch"]["orchard,station-roles"]=b"\1"
+        check_personalities(trial,**mode,roles=True)
+        self.assertRaises(ValueError,check_personalities,trial,**mode)
+        for key in mode:
+            self.assertRaises(ValueError,check_personalities,trial,**(mode|{key:False}),roles=True)
+        for item in trial["IOKitPersonalities"].values():
+            markers=item["IOPropertyMatch"]
+            for wrong in (True,1,b"\0",None,b"\1\0"):
+                markers["orchard,station-roles"]=wrong
+                self.assertRaises(ValueError,check_personalities,trial,**mode,roles=True)
+            del markers["orchard,station-roles"]
+            self.assertRaises(ValueError,check_personalities,trial,**mode,roles=True)
+            markers["orchard,station-roles"]=b"\1"
 
     def test_gate_is_separate_from_controller(self):
         card=dict(IOPCIPrimaryMatch="0x2b3811ab",IOProviderClass="IOPCIDevice",

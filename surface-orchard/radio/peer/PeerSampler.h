@@ -16,20 +16,6 @@ static inline int orchard_clock_completed(const mlan_private *sta, orchard_clock
     return 1;
 }
 
-/* Only between dispatches or at the main owner's drain point, never in a
- * completion. A returned command buffer alone is not ownership of MLAN. */
-static inline int orchard_commands_drained(mlan_adapter *a,t_u32 inside_main)
-{
-    if (!a || a->mlan_processing!=inside_main)
-        return 0;
-    const mlan_pcie_card *bus = a->pcard_pcie;
-    return a->card_type == CARD_TYPE_PCIE8897 && a->pcard_info && bus && bus->reg &&
-        !bus->reg->use_adma && bus->cmdrsp_buf && !bus->cmd_buf && !a->cmd_sent && !a->curr_cmd &&
-        !a->cmd_resp_received && !a->cmd_timer_is_set && !a->surprise_removed && !a->pending_clean &&
-        !util_peek_list(a->pmoal_handle, &a->cmd_pending_q, MNULL, MNULL) &&
-        util_peek_list(a->pmoal_handle, &a->cmd_free_q, MNULL, MNULL);
-}
-
 static inline int orchard_clock_idle(mlan_adapter *a)
 {
     return orchard_commands_drained(a,MFALSE);

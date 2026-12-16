@@ -12,9 +12,9 @@
 +		return orchard_stop_startup(pmadapter);
 --- a/nxp-mwifiex/mlan/mlan_cmdevt.c
 +++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
-@@ -40,1 +40,2 @@
--#include "PeerSampler.h"
-+#include "PeerSampler.h"
+@@ -38,1 +38,2 @@
+-#include "PeerAddress.h"
++#include "PeerAddress.h"
 +#include "PeerStartup.h"
 @@ -2632,1 +2633,5 @@
 -	DBG_HEXDUMP(MCMD_D, "CMD_RESP",

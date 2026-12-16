@@ -40,14 +40,18 @@ def configuration(data):
 
 
 def extend_gpu(data,expected,added):
+    return extend_endpoint(data,GPU,expected,added)
+
+
+def extend_endpoint(data,device,expected,added):
     cfg=plistlib.loads(data)
     props=cfg["DeviceProperties"]
     extra=marks(added)
-    require(props["Add"][GPU]==marks(expected) and
+    require(props["Add"][device]==marks(expected) and
             not any(extra.keys() & entry.keys() for entry in props["Add"].values()) and
-            not any(path.casefold()==GPU.casefold() for path in props["Delete"]),
-            "Unexpected GPU markers")
-    props["Add"][GPU].update(extra)
+            not any(path.casefold()==device.casefold() for path in props["Delete"]),
+            "Unexpected device markers")
+    props["Add"][device].update(extra)
     return plistlib.dumps(cfg,sort_keys=False)
 
 

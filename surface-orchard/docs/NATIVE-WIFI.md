@@ -3324,6 +3324,45 @@ truncations. The interrupt function kept its original 104-byte static
 frame. The three measurement functions used 72, 40 and 16 bytes. All
 941 imports matched. No radio test, peer interface or AirDrop result.
 
+#### Station role survey
+
+Can the 8897 firmware return a second address without changing the one
+used by the connected Mac? The [combined radio rehearsal](FUSION.md#second-radio-role-rehearsal)
+puts that question in the actual mapped driver. Unlike the separate
+peer fixture it has **no peer TX, RX, event, clock control or Apple
+virtual interface**. It cannot advertise or accept an AirDrop.
+
+The [role table](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_main.c#L2239-L2288)
+distinguishes BSS type from BSS number. The host uses two slots,
+station and Wi-Fi Direct, each numbered zero within its own type. After
+the regular 18 initialization commands the worker runs three address
+GETs: station, second slot, station again. Only the exact middle request
+from the active owner can target the second slot. No secondary address
+is assigned. The second port must stay closed and disconnected.
+
+The [owner](../radio/peer/RoleOwner.inc) publishes a category, never a
+MAC address. `OrchardStationRoleResult` is absent while waiting. An
+unchanged station address and a valid second response give **1**
+(distinct) or **2** (shared). Neither result verifies simultaneous
+operation. A changed station address, stale owner, missing response or
+cancelled operation cannot qualify the station. A shared reply is not
+treated as a peer identity. No public API selects or rewrites a slot.
+
+The [receive check](../radio/peer/RoleLink.h) records both live slot
+generations only for approved station data at PCI receipt. Dispatch
+requires the same two live generations. The initial test exposed a
+packet queued *before* approval but delivered *after* it. The corrected
+[ring test](../tests/station_observe.inc) delivered 288 valid station
+frames, rejected 224 premature, cancelled, stale or misrouted frames
+and released all 512 buffers. The same MLAN build ran 256 station
+clock pairs and 60 refusal cases. These were host tests with synthetic
+traffic, not a measurement of Surface firmware.
+
+Even a distinct result needs independent clock evidence and a live
+Apple peer interface before testing discovery and transfers in both
+directions with an iPhone. Wi-Fi association and Bluetooth audio alone
+are not that evidence.
+
 ### Same-LAN alternative
 
 An optional workaround uses [LocalSend](https://localsend.org/) on both
