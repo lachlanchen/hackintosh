@@ -155,7 +155,16 @@ public:
     unsigned changeAt=0;
     uint32_t *changeWord=nullptr;
     uint64_t *changeEpoch=nullptr;
-    bool isOpen(IOService *x) { return x==client; }
+#ifdef ORCHARD_COPY_CARD
+    void *model=nullptr;
+    unsigned (*event)(void *,bool)=nullptr;
+#endif
+    bool isOpen(IOService *x) {
+#ifdef ORCHARD_COPY_CARD
+        if (event) event(model,false);
+#endif
+        return x==client;
+    }
     IOMapper *copyProperty(const char *name) {
         assert(!strcmp(name,"iommu-parent"));
         if (++checks==changeAt) {
@@ -173,7 +182,13 @@ public:
         assert(cap==1); *pos=0x60; return true;
     }
     unsigned configRead8(unsigned reg) { assert(reg==0x60); return 1; }
-    unsigned configRead16(unsigned reg) { assert(reg==4 || reg==0x64); return reg==4 ? command : power; }
+    unsigned configRead16(unsigned reg) {
+#ifdef ORCHARD_COPY_CARD
+        if (!reg && event) return event(model,true);
+#endif
+        assert(reg==4 || reg==0x64);
+        return reg==4 ? command : power;
+    }
     unsigned configRead32(unsigned reg) {
         switch (reg) {
         case 0: return 0x1c2010de;

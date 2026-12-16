@@ -77,19 +77,8 @@ bool Window::observe(bool &idle) {
         !same(o.lane,p.lane) || !o.exclusive || !o.faultFree) return fail();
     // The owner still has to drain writes and prove exclusivity. Independently
     // require two stable status samples; these words never establish ownership.
-    const auto &f=views_.fifo;
     auto sample=[&](status::Sample &s) {
-        if (!selected()) return false;
-        s.fifoInterrupt=f.global.words[(status::fifoInterrupt%page)/4];
-        s.mmuFault=f.global.words[(status::mmuFault%page)/4];
-        s.dmaInterrupt=f.global.words[(status::dmaInterrupt%page)/4];
-        if (!selected()) return false;
-        s.copyInterrupt=views_.copyStatus.words[(status::interrupt(p.lane.instance)%page)/4];
-        if (!selected()) return false;
-        s.engineState=f.global.words[(status::engine(p.lane.engine)%page)/4];
-        s.dmaState=views_.dmaStatus.words[(status::dma(p.lane.pbdma)%page)/4];
-        s.binding=f.slot.words[(id_.channel*8%page)/4];
-        return selected();
+        return samplePath(views_,p.lane,id_.channel,[this] { return selected(); },s);
     };
     status::Sample first{},second{};
     static_assert(sizeof(first)==7*sizeof(uint32_t));
@@ -173,10 +162,7 @@ bool Window::stage(const Binding &id,const Placement &p,Controls c,SubmissionWin
     if (phase_!=Phase::fresh || &p!=&memory_.placement_ || !memory_.pinned_ ||
         !memory_.current(hold_) || !memory_.image_ || !w.open(nowUs())) return false;
     const auto &image=*memory_.image_;
-    const auto &s=p.slots;
-    const Binding expected{p.generation,memory_.io_[root],memory_.io_[ring],s.instanceVram,
-        s.userdPoolVram+s.channel*channel::userdBytes,s.channel,s.group,s.runQueue,memory_.tag_};
-    if (!(id==expected) || &c.instance!=&image.instance || &c.userd!=&image.userd ||
+    if (!(id==memory_.binding()) || &c.instance!=&image.instance || &c.userd!=&image.userd ||
         &c.runlist!=&image.runlist) return false;
     id_=id;
     phase_=Phase::staging;

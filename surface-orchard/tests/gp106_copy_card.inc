@@ -6,6 +6,7 @@ enum class MapFault {
     readbackAlias,controlAlias,dmaAlias,ownerAlias,unmap,resetUnmap,
     lateShift,lateVirtual,lateMode,lateLength,lateTask,
     onEpoch,onTicket,onReady,atRelease,
+    xbar,l2,priv,hub,fb,queue,mask,stall,nonstall,ltc,maskChanged,lateStall,lateNonstall,lateLtc,
     noClaim,wrongBase,decodeOnly,wrongCommand,power,mapper,shortBar,barShift,
     boot,disabled,dead,loseBoot,losePower,losePci,loseTicket,loseReady,loseOwner,
     loseMapper,loseEnable,lateCommand,noSync,expire,clock,engine,preBusy,
@@ -107,7 +108,21 @@ struct Lease final : BoardLease {
             expect({bar.pages[0].words,0,page},true);
             auto *regs=bar.pages[0].words;
             regs[0]=fault==MapFault::boot ? 0x136000a2 : 0x136000a1;
-            regs[0x200/4]=fault==MapFault::disabled ? 0 : fault==MapFault::dead ? UINT32_MAX : 0x1100;
+            regs[0x200/4]=fault==MapFault::disabled ? 0 : fault==MapFault::dead ? UINT32_MAX : 0x2030112c;
+            regs[0x204/4]=0xa;
+            switch (fault) {
+            case MapFault::xbar: regs[0x200/4]^=4; break;
+            case MapFault::l2: regs[0x200/4]^=8; break;
+            case MapFault::priv: regs[0x200/4]^=0x20; break;
+            case MapFault::hub: regs[0x200/4]^=0x20000000; break;
+            case MapFault::fb: regs[0x200/4]^=0x100000; break;
+            case MapFault::queue: regs[0x204/4]=7; break;
+            case MapFault::mask: regs[0x204/4]=0x18; break;
+            case MapFault::stall: regs[0x100/4]=0x200; break;
+            case MapFault::nonstall: regs[0x104/4]=1; break;
+            case MapFault::ltc: regs[0x1c0/4]=0x80; break;
+            default: break;
+            }
             for (const auto &v:{views.selector,views.instance,views.list,views.userd,
                                 views.fifo.global,views.fifo.slot}) expect(v,false);
             expect(views.dmaStatus,true);
@@ -129,7 +144,7 @@ struct Lease final : BoardLease {
                p.runlist==board.p.runlist && p.generation==board.p.generation;
     }
 
-    bool synchronize(const Binding &id,const Placement &p,Observation &o) override {
+    bool synchronize(const Binding &id,const Placement &p,const status::Sample &,Observation &o) override {
         assert(held(id,p));
         if (!board.observe(id,views,o)) return false;
         if (board.observations!=4) return true;
@@ -138,6 +153,10 @@ struct Lease final : BoardLease {
         auto &m=bar.pages[index];
         switch (fault) {
         case MapFault::resetUnmap: m.fail=true; return false;
+        case MapFault::maskChanged: bar.pages[0].words[0x204/4]=8; break;
+        case MapFault::lateStall: bar.pages[0].words[0x100/4]=1; break;
+        case MapFault::lateNonstall: bar.pages[0].words[0x104/4]=0x80000000; break;
+        case MapFault::lateLtc: bar.pages[0].words[0x1c0/4]=4; break;
         case MapFault::lateShift: m.shift=4; break;
         case MapFault::lateVirtual: m.alias+=page; break;
         case MapFault::lateMode: m.options^=kIOMapReadOnly; break;
@@ -227,6 +246,8 @@ void checkCard(MapFault fault,unsigned n,unsigned channelId,bool buffered) {
                 assert(!bar.pages[i].released && !bar.pages[i].unmapped);
         if (fault>=MapFault::lateShift && fault<=MapFault::lateTask)
             assert(board.observations==4);
+        if (fault>=MapFault::xbar && fault<=MapFault::ltc) assert(bar.calls==1 && !board.observations);
+        if (fault>=MapFault::maskChanged && fault<=MapFault::lateLtc) assert(board.observations==4);
         if (fault>=MapFault::missing && fault<=MapFault::ownerAlias) assert(bar.calls==n+1);
         lease.reset=true;
         const bool unmapFailed=fault==MapFault::unmap || fault==MapFault::resetUnmap;

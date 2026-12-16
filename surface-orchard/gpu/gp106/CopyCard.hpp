@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "CopyWindow.hpp"
+#include "CopyStatus.hpp"
 #include <IOKit/pci/IOPCIDevice.h>
 #include <IOKit/IOMemoryDescriptor.h>
 
@@ -12,7 +13,7 @@ namespace orchard::pascal::copy {
 class BoardLease {
 public:
     virtual bool held(const channel::Binding &,const Placement &) const=0;
-    virtual bool synchronize(const channel::Binding &,const Placement &,Observation &)=0;
+    virtual bool synchronize(const channel::Binding &,const Placement &,const status::Sample &,Observation &)=0;
     virtual void isolate(const channel::Binding &)=0;
     virtual bool resetConfirmed(const channel::Binding &) const=0;
 protected:
@@ -34,6 +35,8 @@ public:
     Outcome run() { return window_.run(); }
     [[nodiscard]] Cleanup releaseAfterReset();
 private:
+    friend class Session;
+    bool preflight(uint64_t generation) const;
     using Binding=channel::Binding;
     using Page=channel::FifoPage;
     struct Mapping {
@@ -74,6 +77,6 @@ private:
     Page idPage_{};
     unsigned barriers_=0;
     Views views_{};
-    uint32_t enabled_=0;
+    uint32_t enabled_=0,queues_=0;
 };
 }

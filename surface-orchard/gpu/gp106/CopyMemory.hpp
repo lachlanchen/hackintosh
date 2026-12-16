@@ -10,6 +10,8 @@
 class IOBufferMemoryDescriptor;
 class IODMACommand;
 
+namespace orchard::pascal::channel { struct Binding; }
+
 namespace orchard::pascal::copy {
 // The private owner must keep all three independent leases and the mapper
 // pinned through cleanup. No value in this API comes from a user request.
@@ -40,7 +42,9 @@ public:
 private:
     friend class Queue;
     friend class Window;
+    friend class Session;
     struct Reference;
+    channel::Binding binding() const;
     bool current(Hold) const;
     bool separate(const volatile void *,size_t) const;
     IOReturn verify(Hold,State);

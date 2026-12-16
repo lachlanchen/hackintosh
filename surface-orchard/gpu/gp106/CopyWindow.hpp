@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "CopyQueue.hpp"
+#include "CopyStatus.hpp"
 #include "FifoPort.hpp"
 
 namespace orchard::pascal::copy {
@@ -12,6 +13,25 @@ struct Views {
     channel::FifoViews fifo;
     channel::FifoPage dmaStatus, copyStatus, flushPage;
 };
+
+// Read-only. The caller owns and validates the pages across each group.
+template<class Current>
+bool samplePath(const Views &v,const route::Lane &lane,uint32_t channel,Current current,status::Sample &s) {
+    if (channel>=4096 || lane.instance>=route::copies || lane.engine>=status::engines ||
+        lane.pbdma>=status::queues || !current()) return false;
+    const auto &f=v.fifo;
+    s.fifoInterrupt=f.global.words[(status::fifoInterrupt%page)/4];
+    s.mmuFault=f.global.words[(status::mmuFault%page)/4];
+    s.dmaInterrupt=f.global.words[(status::dmaInterrupt%page)/4];
+    if (!current()) return false;
+    s.copyInterrupt=v.copyStatus.words[(status::interrupt(lane.instance)%page)/4];
+    if (!current()) return false;
+    s.engineState=f.global.words[(status::engine(lane.engine)%page)/4];
+    s.dmaState=v.dmaStatus.words[(status::dma(lane.pbdma)%page)/4];
+    s.binding=f.slot.words[(channel*8%page)/4];
+    return current();
+}
+
 struct Observation {
     uint64_t generation, ticket, ordinal;
     route::Lane lane;

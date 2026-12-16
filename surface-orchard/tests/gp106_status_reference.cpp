@@ -8,6 +8,7 @@ using u32=uint32_t;
 #include <hw_fifo_gp106.h>
 #include <hw_ce_gp106.h>
 #include <hw_flush_gp106.h>
+#include <hw_mc_gp106.h>
 
 using namespace orchard::pascal::copy::status;
 static constexpr u32 bound=0x80000400;
@@ -28,7 +29,33 @@ static Result model(u32 word,u32 channel,u32 group,bool dmaWord) {
         Result::idle : Result::busy;
 }
 
+static void master() {
+    assert(mcStall==mc_intr_r(0) && mcNonstall==mc_intr_r(1) && mcLtc==mc_intr_ltc_r());
+    assert(mcEnable==mc_enable_r() && mcPb==mc_enable_pb_r());
+    const u32 need[]={mc_enable_xbar_enabled_f(),mc_enable_l2_enabled_f(),
+        mc_enable_priv_ring_enabled_f(),mc_enable_pfifo_enabled_f(),
+        mc_enable_pfb_enabled_f(),mc_enable_hub_enabled_f()};
+    unsigned checked=0;
+    for (unsigned set=0;set<64;++set) {
+        u32 enabled=0;
+        for (unsigned i=0;i<6;++i) if (set&(1u<<i)) enabled|=need[i];
+        for (unsigned mask=0;mask<32;++mask) {
+            u32 pb=0;
+            for (unsigned i=0;i<5;++i) pb|=mc_enable_pb_sel_f(mask>>i,i);
+            for (unsigned i=0;i<=4;++i) {
+                bool good=set==63 && mask<16 && i<4 && (mask&(1u<<i));
+                assert(pathReady(enabled,pb,i)==good);
+                ++checked;
+            }
+        }
+    }
+    assert(!pathReady(UINT32_MAX,15,1) && !pathReady(pathMask,15,UINT32_MAX));
+    assert(!pathReady(pathMask,0x8000000f,1));
+    std::printf("GP106 MC: %u controller and PBDMA selections compared. No I/O.\n",checked);
+}
+
 int main() {
+    master();
     namespace flush=orchard::pascal::copy::flush;
     assert(flush::base+flush::framebuffer==flush_fb_flush_r());
     assert(flush::base+flush::dirty==flush_l2_flush_dirty_r());

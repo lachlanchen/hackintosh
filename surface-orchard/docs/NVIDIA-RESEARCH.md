@@ -1561,7 +1561,7 @@ word and held generation on both sides of the owner's cache drain.
 If a check fails, quarantine even partial mappings until independent reset.
 
 Run `bash scripts/build_gp106.sh copy` for the [adapter fixture](../tests/gp106_copy_card.inc).
-ASan and UBSan covered 16 complete host transfers and 554 faults using
+ASan and UBSan covered 16 complete host transfers and 582 faults using
 simulated IOKit, including changes to a live mapping. The x86-64 object
 linked with no unresolved Orchard symbols. The separate `route` and
 `inventory` builds passed. Inventory matched the pinned executable,
@@ -1587,7 +1587,7 @@ expired deadline. Each request has at most 100 polls with 5 us between
 busy samples. Do not retry or free the mappings on failure. A deadline
 cannot interrupt a stalled PCI transaction.
 
-The route comparison above now also needs `hw_flush_gp106.h` alongside
+The route comparison above needs `hw_flush_gp106.h` and `hw_mc_gp106.h` alongside
 the CE and FIFO headers. It matched 1,114,112 words against the two
 sets of pending/outstanding fields. The card fixture forced each busy
 bit to remain set independently, and injected ownership loss and
@@ -1608,10 +1608,42 @@ clears the mapping address even when the lower layer returns an error.
 Each handle gets one unmap and release. The test triggers the fault both
 during retirement and during reset cleanup, in both DMA modes.
 
-**Still missing:** only the fixture implements the exclusive board
-lease, independent drain and coherent DMA contract. Hardware must also qualify the VRAM and engine
-route. This is not evidence that the GPU has copied bytes, initialized
-GR or run CUDA. Do not install the relocatable object or add it to EFI.
+#### One-shot board session
+
+The private [session](../gpu/gp106/CopySession.cpp) now implements
+`BoardLease`. One shared, non-copyable reservation per grant is consumed
+atomically, even if the first preflight fails. The session checks the
+open PCI provider and mapper before and after preparing DMA. It uses
+the actual IOVAs to bind the transfer, not request parameters. Each
+observation includes a fixed status sample, a
+[same-function read](https://docs.kernel.org/driver-api/device-io.html#accessing-the-device)
+and two independent stable samples in the window. A config read alone
+does not flush the GPU cache or verify DMA coherence.
+
+The [MC register definitions](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_mc_gp106.h#L77-L231)
+and [PBDMA initialization](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c#L694-L702)
+guide the read-only checks on the existing identity page. Require XBAR,
+L2, PRIV ring, FIFO, framebuffer, hub and the selected PBDMA. Reject
+changed masks or pending stall, nonstall or LTC status. Never clear an
+interrupt here. These checks are intentionally strict; a logical CE
+instance does not prove that a particular physical CE is enabled.
+The independent comparison covered 10,240 masks and queue selections.
+
+Run `bash scripts/build_gp106.sh copy` and `bash scripts/build_gp106.sh copy-tsan`.
+The [session test](../tests/gp106_copy_session.inc) ran two workers
+on one reservation in each of 12 successful and 44 failed cases under
+ASan/UBSan and separately TSan. A failed comparison, failed DMA cleanup
+or incomplete release never counts as success. Quarantined memory remains
+pinned until the old epoch ends, the live tickets and readiness clear,
+and the owner independently acknowledges reset for that exact ticket.
+
+**Still missing:** no running service issues such an allocation. It must
+hold power and the provider, verify firmware, FIFO and CE readiness,
+pin an exclusive VRAM grant and scheduler, prove coherent DMA, and own
+reset for the entire lifetime. The [allocation](../gpu/gp106/CopySession.hpp)
+is a kernel contract, not a way to deduce ownership from a size register.
+No physical copy, GR initialization or CUDA execution is established.
+Do not install the relocatable object or add it to EFI.
 
 ### Compute-only submission deadlines
 

@@ -11,6 +11,7 @@ STATUS = {
     "hw_fifo_gp106.h": "71833ddba644ca2389ecbf58e4953d9fa40a651ec7297d61eb9adff9c9b09c2a",
     "hw_ce_gp106.h": "ba3c576c1cda0ff5a5b6c7283b148e3f44ef85dbdae4670e385c3c531a73696d",
     "hw_flush_gp106.h": "9a7e6113dff2cbaa8eb014a19753153ffcc23f8a8022a8b7576256b603f6da3f",
+    "hw_mc_gp106.h": "9933a63965f312303afc58ffab6ae7d5c26e18a79f220e437615983bdef3ac31",
 }
 READERS = {
     "subdev/top/gk104.c": ("834dcf42fee7cb42442d5a60315f4bf8ab401add3ea2e0845af5b34566843b99",

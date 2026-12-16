@@ -70,7 +70,7 @@ case ${1:-identity} in
       -Wframe-larger-than=2048 -Wno-deprecated-declarations -c gpu/gp106/FrameProbe.cpp -o "$out/RouteProbe.o"
     file "$out/RouteProbe.o"
     exit 0 ;;
-  copy)
+  copy|copy-tsan)
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
       -fno-sanitize-recover=all tests/gp106_copy.cpp gpu/gp106/CopyTrial.cpp -o "$out/copy-test"
     "$out/copy-test"
@@ -81,12 +81,14 @@ case ${1:-identity} in
     probe_headers
     dma_headers
     copy_flags=(-std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch -DORCHARD_ROUTE_PROBE -DORCHARD_COPY_CARD)
-    xcrun clang++ "${copy_flags[@]}" -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+    sanitizer=address,undefined
+    if [[ $1 == copy-tsan ]]; then sanitizer=thread; fi
+    xcrun clang++ "${copy_flags[@]}" -O1 -fsanitize="$sanitizer" -fno-sanitize-recover=all \
       -I"$out/probe" -I"$out/fixture" -iquote tests -Wl,-dead_strip tests/gp106_copy_{memory,queue,window}.cpp \
-      gpu/gp106/{CopyMemory,CopyTrial,CopyQueue,CopyWindow,CopyCard,FifoPort,ChannelSteps,EngineRoute,FrameProbe,FrameArena,GrDistribution,GrContext}.cpp \
+      gpu/gp106/{CopyMemory,CopyTrial,CopyQueue,CopyWindow,CopyCard,CopySession,FifoPort,ChannelSteps,EngineRoute,FrameProbe,FrameArena,GrDistribution,GrContext}.cpp \
       -o "$out/copy-memory-test"
     "$out/copy-memory-test"
-    for unit in CopyMemory CopyQueue CopyWindow CopyCard FifoPort ChannelSteps EngineRoute; do
+    for unit in CopyMemory CopyQueue CopyWindow CopyCard CopySession FifoPort ChannelSteps EngineRoute; do
       xcrun clang++ "${flags[@]}" "${copy_flags[@]}" -fno-rtti -fno-exceptions -fapple-kext \
         -Wframe-larger-than=2048 -Wno-deprecated-declarations -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
       file "$out/$unit.o"
@@ -95,7 +97,7 @@ case ${1:-identity} in
       -Wframe-larger-than=2048 -DORCHARD_CAPACITY_ONLY -Ibuild/pascal-launch \
       -c gpu/gp106/FrameArena.cpp -o "$out/FrameSize.o"
     xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 \
-      "$out"/{CopyTrial,CopyMemory,CopyQueue,CopyWindow,CopyCard,FifoPort,ChannelSteps,EngineRoute,FrameSize}.o \
+      "$out"/{CopyTrial,CopyMemory,CopyQueue,CopyWindow,CopyCard,CopySession,FifoPort,ChannelSteps,EngineRoute,FrameSize}.o \
       -o "$out/CopyPreflight.o"
     file "$out/CopyPreflight.o"
     imports=$(xcrun nm -ju "$out/CopyPreflight.o")
@@ -262,7 +264,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|copy|route|vbios|board-window]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|copy|copy-tsan|route|vbios|board-window]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

@@ -44,6 +44,15 @@ bool Card::held() const {
     return tokens() && lease_.held(id_,plan_) && tokens();
 }
 
+bool Card::preflight(uint64_t generation) const {
+    if (phase_!=Phase::fresh || !generation || !base_ || (base_&(barBytes-1)) ||
+        (command_!=6 && command_!=0x406) || &hold_.mapper!=&device_.mapper ||
+        &hold_.epoch!=&device_.epoch) return false;
+    IODeviceMemory *bar=nullptr;
+    const auto c=barState(device_,generation,base_,bar);
+    return c.card && !c.power && c.command==command_ && bar;
+}
+
 bool Card::provider() const {
     if (!held() || !bar_) return false;
     auto *borrowed=bar_;
@@ -64,10 +73,13 @@ bool Card::valid(const Mapping &m) const {
 }
 
 bool Card::identity() const {
-    // No owner callback between the last mapping check and the two loads.
+    // No owner callback between the final mapping check and these reads.
+    using namespace status;
+    const auto *r=idPage_.words;
     return count_ && same(maps_[0].view,idPage_) && valid(maps_[0]) && tokens() &&
-        load(idPage_.words)==0x136000a1 && tokens() &&
-        load(idPage_.words+0x200/4)==enabled_ && tokens();
+        load(r)==0x136000a1 && tokens() && load(r+mcEnable/4)==enabled_ && tokens() &&
+        load(r+mcPb/4)==queues_ && tokens() && !load(r+mcStall/4) && tokens() &&
+        !load(r+mcNonstall/4) && tokens() && !load(r+mcLtc/4) && tokens();
 }
 
 bool Card::map(uint64_t offset,bool readOnly,Page &out) {
@@ -113,8 +125,10 @@ bool Card::reserve(const Binding &id,const Placement &p,Views &out) {
     const auto c=barState(device_,id_.generation,base_,bar_);
     if (!c.card || c.power || c.command!=command_ || !map(0,true,idPage_) ||
         !tokens() || load(idPage_.words)!=0x136000a1 || !tokens()) return false;
-    enabled_=load(idPage_.words+0x200/4);
-    if (!(enabled_&0x100) || enabled_==UINT32_MAX || !identity()) return false;
+    enabled_=load(idPage_.words+status::mcEnable/4);
+    if (!tokens()) return false;
+    queues_=load(idPage_.words+status::mcPb/4);
+    if (!status::pathReady(enabled_,queues_,p.lane.pbdma) || !identity()) return false;
     auto &v=views_;
     v.fifo.generation=p.generation;
     v.fifo.ticket=p.ticket;
@@ -147,7 +161,9 @@ bool Card::current(const Binding &id,const Views &v) const {
 
 bool Card::observe(const Binding &id,const Views &v,Observation &out) {
     Observation next{};
-    if (!current(id,v) || !lease_.synchronize(id,plan_,next) || !current(id,v)) return false;
+    status::Sample before{};
+    if (!samplePath(v,plan_.lane,id.channel,[&] { return current(id,v); },before) ||
+        !lease_.synchronize(id,plan_,before,next) || !current(id,v)) return false;
     out=next;
     return true;
 }

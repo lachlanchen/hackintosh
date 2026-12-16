@@ -6,6 +6,14 @@ namespace orchard::pascal::copy::status {
 // GP106 PFIFO + CE, not the larger address ranges the generic TOP format
 // can represent. Never use a channel or runlist number as an engine index.
 constexpr unsigned engines=9, queues=4;
+// MC path prerequisites only. A logical CE instance in TOP is not a
+// physical enable bit; its readiness has to come from the board owner.
+constexpr uint32_t mcStall=0x100,mcNonstall=0x104,mcLtc=0x1c0,mcEnable=0x200,mcPb=0x204;
+constexpr uint32_t pathMask=0x4|0x8|0x20|0x100|0x100000|0x20000000;
+constexpr bool pathReady(uint32_t enabled,uint32_t pb,unsigned queue) {
+    return enabled!=UINT32_MAX && (enabled&pathMask)==pathMask &&
+        queue<queues && !(pb>>queues) && (pb&(1u<<queue));
+}
 constexpr uint32_t dmaPage=0x3000, copyPage=0x104000;
 constexpr unsigned fifoInterrupt=0x2100, mmuFault=0x259c, dmaInterrupt=0x25a0;
 constexpr unsigned engine(unsigned i) { return 0x2640+8*i; }

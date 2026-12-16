@@ -96,10 +96,7 @@ Outcome Queue::run() {
     if (used_) return Outcome::refused;
     used_=true;
     if (memory_.verifyInitial(hold_)!=kIOReturnSuccess) return Outcome::refused;
-    const auto &p=memory_.placement_;
-    const auto &s=p.slots;
-    id_={p.generation,memory_.io_[root],memory_.io_[ring],s.instanceVram,
-         s.userdPoolVram+s.channel*channel::userdBytes,s.channel,s.group,s.runQueue,memory_.tag_};
+    id_=memory_.binding();
     memory_.attempted_=true;
     memory_.pinned_=true;
     if (!start({owner_.nowUs(),Runlist::budgetUs}) ||

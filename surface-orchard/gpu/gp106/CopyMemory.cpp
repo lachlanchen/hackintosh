@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "CopyMemory.hpp"
 #include "CopyStatus.hpp"
+#include "QueueBacking.hpp"
 #include "DmaWalk.hpp"
 #include <IOKit/IOLib.h>
 #include <mach/task.h>
@@ -45,6 +46,12 @@ struct Memory::Reference {
 };
 
 Memory::~Memory() { discard(); }
+
+channel::Binding Memory::binding() const {
+    const auto &s=placement_.slots;
+    return {placement_.generation,io_[root],io_[ring],s.instanceVram,
+        s.userdPoolVram+s.channel*channel::userdBytes,s.channel,s.group,s.runQueue,tag_};
+}
 
 bool Memory::separate(const volatile void *p,size_t n) const {
     const auto a=reinterpret_cast<uintptr_t>(p);
