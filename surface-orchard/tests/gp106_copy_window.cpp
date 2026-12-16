@@ -33,7 +33,7 @@ struct Board final : copy::Device {
     Readbacks &readback;
     Binding id{};
     Placement p{};
-    Page global{},slot{},selector{},port[3]{},store[3]{},dma{},ce{};
+    Page global{},slot{},selector{},port[3]{},store[3]{},dma{},ce{},cache{};
     unsigned alias[3]{},offsets[3]{},selected=0,observations=0,changes=0,progress=0,pauses=0;
     unsigned interrupt=0,online=0;
     unsigned disconnect=0;
@@ -89,7 +89,7 @@ struct Board final : copy::Device {
         auto data=[&](unsigned i) { return channel::FifoPage{port[alias[i]].words,offsets[i],page}; };
         v={{selector.words,0x1000,page},data(0),data(1),data(2),
            {{global.words,0x2000,page},{slot.words,0x800000u+b.channel/512*4096,page},f.epoch,f.ticket},
-           {dma.words,0x3000,page},{ce.words,0x104000,page}};
+           {dma.words,0x3000,page},{ce.words,0x104000,page},{cache.words,0x70000,page}};
         assert(p.lane.engine==1 && p.lane.pbdma==3);
         for (auto &x:store[2].words) x=guard;
         auto *user=store[2].words+b.userd%page/4;
@@ -216,6 +216,9 @@ struct Board final : copy::Device {
             if (fault==Fault::clear && transferred && !user[0x8c/4]) user[123]=15;
         }
         return true;
+    }
+    bool barrier(const Binding &b,const Views &v,Barrier,SubmissionWindow w) override {
+        return current(b,v) && w.open(now);
     }
     bool pause(SubmissionWindow w) override {
         ++pauses;

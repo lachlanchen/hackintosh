@@ -10,13 +10,14 @@ namespace orchard::pascal::copy {
 struct Views {
     channel::FifoPage selector, instance, list, userd;
     channel::FifoViews fifo;
-    channel::FifoPage dmaStatus, copyStatus;
+    channel::FifoPage dmaStatus, copyStatus, flushPage;
 };
 struct Observation {
     uint64_t generation, ticket, ordinal;
     route::Lane lane;
     bool exclusive, faultFree, idle;
 };
+enum class Barrier { framebuffer, writeback };
 
 // A board implementation must exclude ALL other PRAMIN and FIFO users,
 // hold power, prove the reserved extent is private and pin uncached pages.
@@ -26,6 +27,7 @@ public:
     virtual uint64_t nowUs() const=0;
     virtual bool reserve(const channel::Binding &,const Placement &,Views &)=0;
     virtual bool current(const channel::Binding &,const Views &) const=0;
+    virtual bool barrier(const channel::Binding &,const Views &,Barrier,SubmissionWindow)=0;
     // Flush posted writes and synchronize framebuffer caches. Observe the
     // dedicated engine, its queue and fault state, not just the GET cursor.
     virtual bool observe(const channel::Binding &,const Views &,Observation &)=0;

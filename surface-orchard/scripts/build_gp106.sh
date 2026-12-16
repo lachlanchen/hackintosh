@@ -288,5 +288,8 @@ else
   python3 tools/gp106_aperture.py --info "$bundle/Info.plist"
 fi
 plutil -lint "$bundle/Info.plist"
+if [[ $name = OrchardGP106Qualification ]]; then
+  python3 -B tools/gp106_imports.py "$1" "${bundle%/Contents}"
+fi
 file "$bundle/MacOS/$name"
 printf 'Host tests passed; built %s. Not installed or loaded.\n' "${bundle%/Contents}"

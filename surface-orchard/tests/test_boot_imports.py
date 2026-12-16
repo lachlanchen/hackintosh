@@ -11,6 +11,24 @@ import stage_battery_core as battery
 
 
 class BootImportTests(unittest.TestCase):
+    def test_build_qualification_pin_is_mode_specific_without_local_boot_collection(self):
+        name="OrchardGP106Qualification"
+        modes={"qualification":gpu.BUILDS[name],"capacity":gpu.CAPACITY,
+               "inventory":gpu.INVENTORY,"board":gpu.BOARD}
+        with tempfile.TemporaryDirectory() as temp, patch.object(gpu,"resolve") as resolve:
+            bundle=Path(temp).resolve()/(name+".kext")
+            bundle.mkdir()
+            for expected,(info,code,_) in modes.items():
+                files={"Contents/Info.plist":info,"Contents/MacOS/"+name:code}
+                with patch.object(gpu,"inventory",return_value=files):
+                    gpu.check_build(expected,bundle)
+                    for mode in (*modes,"other"):
+                        if mode!=expected:
+                            self.assertRaises(ValueError,gpu.check_build,mode,bundle)
+                    files["Contents/MacOS/"+name]="0"*64
+                    self.assertRaises(ValueError,gpu.check_build,expected,bundle)
+            resolve.assert_not_called()
+
     def test_gpu_requires_exact_bundle_before_and_after_resolution(self):
         import orchard_setup
         with tempfile.TemporaryDirectory() as temp:

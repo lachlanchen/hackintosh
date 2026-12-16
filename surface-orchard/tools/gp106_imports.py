@@ -1,5 +1,6 @@
 """Verify the offline Surface GP106 kexts without a boot profile or hardware I/O."""
 from collections import Counter
+from pathlib import Path
 
 from boot_imports import resolve
 from usb_gpu_visibility import inventory
@@ -28,7 +29,7 @@ BOARD = ("fdb5c0f0666ed0c99f37770dd5b89df4b16ca0a7118aacbfeb0b6fbf21c4e217",
          "d1129a2cf731156cba5cc713c7a914e01af43ee320ddd5e200e3cd6c44cad222", (245, 70, 4, 1))
 
 
-def verify(bundle, *, capacity=False, survey=False, board=False):
+def _reviewed(bundle, *, capacity=False, survey=False, board=False):
     bundle = bundle.absolute()
     name = bundle.stem
     if bundle.name != name+".kext" or name not in BUILDS or bundle.resolve(strict=True) != bundle:
@@ -41,10 +42,33 @@ def verify(bundle, *, capacity=False, survey=False, board=False):
     files = {"Contents/Info.plist": info, "Contents/MacOS/"+name: executable}
     if inventory(bundle) != files:
         raise ValueError("GP106 bundle differs from reviewed build")
+    return files,counts
+
+
+def verify(bundle, *, capacity=False, survey=False, board=False):
+    bundle = bundle.absolute()
+    files,counts = _reviewed(bundle,capacity=capacity,survey=survey,board=board)
     providers = resolve(bundle)
     expected = {"com.apple.kpi."+key: n for key, n in zip(("iokit", "libkern", "mach", "bsd"), counts) if n}
     expected["com.apple.iokit.IOPCIFamily"] = 4
     if Counter(providers.values()) != expected or inventory(bundle) != files:
         raise ValueError("GP106 import providers or bundle changed")
-    print(f"{name}: matched plist, executable and {len(providers)} boot imports. No driver load or hardware test.")
+    print(f"{bundle.stem}: matched plist, executable and {len(providers)} boot imports. No driver load or hardware test.")
     return files
+
+
+def check_build(mode,bundle):
+    """Compare bytes without requiring the build host to have the target BootKC."""
+    if bundle.name!="OrchardGP106Qualification.kext" or mode not in ("qualification","capacity","inventory","board"):
+        raise ValueError("Expected a named qualification build")
+    _reviewed(bundle,capacity=mode=="capacity",survey=mode=="inventory",board=mode=="board")
+    print(f"Matched pinned {mode} executable and plist. Boot import verification remains separate.")
+
+
+if __name__ == "__main__":
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode")
+    parser.add_argument("bundle",type=Path)
+    args=parser.parse_args()
+    check_build(args.mode,args.bundle)

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "CopyWindow.hpp"
-#include "BarState.hpp"
+#include <IOKit/pci/IOPCIDevice.h>
+#include <IOKit/IOMemoryDescriptor.h>
 
 namespace orchard::pascal::copy {
 // Held before construction through release or independent reset. The board
-// owner alone can exclude other clients, reserve VRAM and synchronize GPU
-// caches. A valid BAR or a clear interrupt is not evidence of any of these.
+// owner alone can exclude other clients, reserve VRAM and serialize the
+// global flush engine. It must also guarantee coherent host DMA. A valid
+// BAR or a clear interrupt is not evidence of any of these.
 class BoardLease {
 public:
     virtual bool held(const channel::Binding &,const Placement &) const=0;
@@ -41,6 +43,7 @@ private:
     uint64_t nowUs() const override;
     bool reserve(const Binding &,const Placement &,Views &) override;
     bool current(const Binding &,const Views &) const override;
+    bool barrier(const Binding &,const Views &,Barrier,SubmissionWindow) override;
     bool observe(const Binding &,const Views &,Observation &) override;
     bool pause(SubmissionWindow) override;
     bool release(const Binding &) override;
@@ -62,9 +65,10 @@ private:
     Binding id_{};
     Placement plan_{};
     Phase phase_=Phase::fresh;
-    Mapping maps_[9]{};
+    Mapping maps_[10]{};
     unsigned count_=0;
     Page idPage_{};
+    unsigned barriers_=0;
     Views views_{};
     uint32_t enabled_=0;
 };

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
-#include "BarState.hpp"
+#include "FrameProbe.hpp"
+#include "PCIState.hpp"
+#include <IOKit/IOMapper.h>
+#include <IOKit/IOMemoryDescriptor.h>
 #include <mach/task.h>
 #ifdef ORCHARD_BOARD_WINDOW
 #include "Vbios.hpp"
@@ -32,7 +35,7 @@ struct Source {
     IOMemoryMap *pages[pageCount]{};
 
     Config state(uint64_t generation,uint32_t base) {
-        return barState(d,generation,base,bar);
+#include "BarState.inc"
     }
 
     View identity() { return map(pages[0],0); }

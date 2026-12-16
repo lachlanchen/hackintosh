@@ -18,7 +18,8 @@ inline void clock_get_uptime(uint64_t *result) {
 }
 inline void absolutetime_to_nanoseconds(uint64_t input,uint64_t *output) { *output=input; }
 #ifdef ORCHARD_COPY_CARD
-inline void IODelay(unsigned us) { assert(us==5); }
+inline unsigned delays=0;
+inline void IODelay(unsigned us) { assert(us==5); ++delays; }
 #endif
 #endif
 
@@ -81,9 +82,9 @@ struct IODeviceMemory {
 #endif
 #ifdef ORCHARD_COPY_CARD
     struct Target { unsigned offset,mode; };
-    Target target[9]{};
+    Target target[10]{};
     unsigned expected=0;
-    IOMemoryMap pages[9];
+    IOMemoryMap pages[10];
 #else
     IOMemoryMap pages[6];
 #endif
@@ -100,7 +101,7 @@ struct IODeviceMemory {
         constexpr unsigned survey[]={0,0x22000,0x100000};
 #ifdef ORCHARD_COPY_CARD
         if (expected) {
-            assert(calls<expected && expected<=9);
+            assert(calls<expected && expected<=10);
             assert(off==target[calls].offset && mode==target[calls].mode);
             auto &p=pages[calls++];
             assert(!p.acquired);

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Host-only comparison against an independently supplied nvgpu register map.
 #include "../gpu/gp106/CopyStatus.hpp"
+#include "../gpu/gp106/CopyFlush.hpp"
 #include <cassert>
 #include <cstdio>
 using u32=uint32_t;
 #include <hw_fifo_gp106.h>
 #include <hw_ce_gp106.h>
+#include <hw_flush_gp106.h>
 
 using namespace orchard::pascal::copy::status;
 static constexpr u32 bound=0x80000400;
@@ -27,17 +29,29 @@ static Result model(u32 word,u32 channel,u32 group,bool dmaWord) {
 }
 
 int main() {
+    namespace flush=orchard::pascal::copy::flush;
+    assert(flush::base+flush::framebuffer==flush_fb_flush_r());
+    assert(flush::base+flush::dirty==flush_l2_flush_dirty_r());
+    assert(flush::request==flush_fb_flush_pending_busy_f());
+    assert(flush::request==flush_l2_flush_dirty_pending_busy_f());
     assert(engines==fifo_engine_status__size_1_v() && queues==fifo_pbdma_status__size_1_v());
     for (unsigned i=0;i<engines;++i) assert(engine(i)==fifo_engine_status_r(i));
     for (unsigned i=0;i<queues;++i) assert(dma(i)==fifo_pbdma_status_r(i));
     for (unsigned i=0;i<4;++i) assert(interrupt(i)==ce_intr_status_r(i));
     assert(fifoInterrupt==fifo_intr_0_r() && mmuFault==fifo_intr_mmu_fault_id_r() &&
            dmaInterrupt==fifo_intr_pbdma_id_r());
-    unsigned count=0;
+    unsigned count=0,flushes=0;
     for (u32 lo=0;lo<65536;++lo) {
         const u32 id=lo%4096;
         for (u32 hi=0;hi<=16;++hi) {
             const u32 word=lo|(hi ? 1u<<(hi+15) : 0);
+            const bool fb=flush_fb_flush_pending_v(word) || flush_fb_flush_outstanding_v(word);
+            const bool l2=flush_l2_flush_dirty_pending_v(word) || flush_l2_flush_dirty_outstanding_v(word);
+            assert(fb==l2);
+            const auto expected=word>>2 ? flush::State::invalid :
+                fb ? flush::State::busy : flush::State::empty;
+            assert(flush::state(word)==expected);
+            ++flushes;
             for (u32 flip=0;flip<=1;++flip) {
                 const auto owner=id^flip;
                 const Sample eng{0,0,0,0,word,0,bound},queue{0,0,0,0,0,word,bound};
@@ -48,4 +62,5 @@ int main() {
         }
     }
     std::printf("GP106 status: %u register classifications match the host reference. No I/O.\n",count);
+    std::printf("GP106 flush: %u words checked against FB and dirty L2 fields. No I/O.\n",flushes);
 }

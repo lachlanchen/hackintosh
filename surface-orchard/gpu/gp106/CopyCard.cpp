@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: MIT
 #include "CopyCard.hpp"
+#include "CopyFlush.hpp"
 #include "CopyStatus.hpp"
+#include "PCIState.hpp"
 #include "Pramin.hpp"
 #include <IOKit/IOLib.h>
+#include <IOKit/IOMapper.h>
 #include <kern/clock.h>
 #include <mach/task.h>
 
 namespace orchard::pascal::copy {
 namespace {
 constexpr uint32_t barBytes=16u<<20;
+Config barState(const frame::Device &d,uint64_t generation,uint32_t base,IODeviceMemory *&bar) {
+#include "BarState.inc"
+}
 uint32_t load(const volatile uint32_t *p) {
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     const auto v=*p;
@@ -38,7 +44,7 @@ bool Card::held() const {
 bool Card::provider() const {
     if (!held() || !bar_) return false;
     auto *borrowed=bar_;
-    const auto c=frame::barState(device_,id_.generation,base_,borrowed);
+    const auto c=barState(device_,id_.generation,base_,borrowed);
     return c.card && !c.power && c.command==command_ && borrowed==bar_ && held();
 }
 
@@ -98,7 +104,7 @@ bool Card::reserve(const Binding &id,const Placement &p,Views &out) {
     id_=id;
     plan_=p;
     if (!held()) return false;
-    const auto c=frame::barState(device_,id_.generation,base_,bar_);
+    const auto c=barState(device_,id_.generation,base_,bar_);
     if (!c.card || c.power || c.command!=command_ || !map(0,true,idPage_) ||
         !held() || load(idPage_.words)!=0x136000a1 || !held()) return false;
     enabled_=load(idPage_.words+0x200/4);
@@ -113,7 +119,8 @@ bool Card::reserve(const Binding &id,const Placement &p,Views &out) {
         !map(0x2000,false,v.fifo.global) ||
         !map(0x800000+(id.channel*8/page)*page,false,v.fifo.slot) ||
         !map(status::dmaPage,true,v.dmaStatus) ||
-        !map(status::copyPage,true,v.copyStatus)) return false;
+        !map(status::copyPage,true,v.copyStatus) ||
+        !map(flush::base,false,v.flushPage)) return false;
     phase_=Phase::active;
     if (!current(id,v)) return false;
     out=v;
@@ -125,7 +132,7 @@ bool Card::current(const Binding &id,const Views &v) const {
     if (phase_!=Phase::active || !(id==id_) || !same(v.selector,a.selector) ||
         !same(v.instance,a.instance) || !same(v.list,a.list) || !same(v.userd,a.userd) ||
         !same(v.fifo.global,a.fifo.global) || !same(v.fifo.slot,a.fifo.slot) ||
-        !same(v.dmaStatus,a.dmaStatus) || !same(v.copyStatus,a.copyStatus) ||
+        !same(v.dmaStatus,a.dmaStatus) || !same(v.copyStatus,a.copyStatus) || !same(v.flushPage,a.flushPage) ||
         v.fifo.generation!=a.fifo.generation || v.fifo.ticket!=a.fifo.ticket || !provider())
         return false;
     for (unsigned i=0;i<count_;++i) if (!valid(maps_[i])) return false;
@@ -137,6 +144,42 @@ bool Card::observe(const Binding &id,const Views &v,Observation &out) {
     if (!current(id,v) || !lease_.synchronize(id,plan_,next) || !current(id,v)) return false;
     out=next;
     return true;
+}
+
+bool Card::barrier(const Binding &id,const Views &v,Barrier kind,SubmissionWindow w) {
+    // Instance, list, PUT, then clear USERD, list and instance. A single
+    // dirty writeback follows unbind. No global L2 invalidation or retries.
+    using namespace flush;
+    if (w.duration!=channel::Runlist::budgetUs || barriers_>6 ||
+        kind!=(barriers_==6 ? Barrier::writeback : Barrier::framebuffer) ||
+        !v.flushPage.exact(base)) return false;
+    const auto target=kind==Barrier::framebuffer ? framebuffer : dirty;
+    const auto other=kind==Barrier::framebuffer ? dirty : framebuffer;
+    auto last=w.started;
+    auto live=[&]() {
+        if (!current(id,v)) return false;
+        const auto now=nowUs();
+        if (now<last || !w.open(now)) return false;
+        last=now;
+        return true;
+    };
+    auto *words=v.flushPage.words;
+    if (!live() || load(words+other/4) || !live() || load(words+target/4) || !live())
+        return false;
+    words[target/4]=request;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    for (unsigned n=0;n<samples;++n) {
+        if (!live()) return false;
+        const auto value=state(load(words+target/4));
+        if (value==flush::State::invalid || !live() || load(words+other/4)) return false;
+        if (value==flush::State::empty) {
+            if (!live() || load(words+target/4) || !live()) return false;
+            ++barriers_;
+            return true;
+        }
+        if (n+1<samples) IODelay(delayUs);
+    }
+    return false;
 }
 
 bool Card::pause(SubmissionWindow w) {
@@ -159,7 +202,7 @@ bool Card::drop() {
 }
 
 bool Card::release(const Binding &id) {
-    if (!current(id,views_) || !drop() || !provider()) return false;
+    if (barriers_!=7 || !current(id,views_) || !drop() || !provider()) return false;
     phase_=Phase::released;
     return true;
 }

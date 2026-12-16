@@ -1551,24 +1551,50 @@ power request or method to enable bus mastering. The caller must already
 own a GP106 in D0 with the exact decode and DMA command, a dedicated mapper,
 an exclusive scheduler and a private VRAM grant for the life of the job.
 
-The [shared provider check](../gpu/gp106/BarState.hpp) verifies the
-complete CPU-physical BAR, never a translated DMA address. At most nine
+The [shared provider check](../gpu/gp106/BarState.inc) verifies the
+complete CPU-physical BAR, never a translated DMA address. At most ten
 uncached kernel pages are mapped: identity, selector, up to three PRAMIN
-pages, FIFO, channel, DMA and copy status. Identity and the two status
+pages, FIFO, channel, DMA status, copy status and flush. Identity and the two status
 pages are read-only. Reuse PRAMIN offsets across selectors; refuse an
 address shared by distinct offsets. Recheck the mappings, chip, enable
 word and held generation on both sides of the owner's cache drain.
 If a check fails, quarantine even partial mappings until independent reset.
 
 Run `bash scripts/build_gp106.sh copy` for the [adapter fixture](../tests/gp106_copy_card.inc).
-ASan and UBSan covered 16 complete host transfers and 316 faults using
+ASan and UBSan covered 16 complete host transfers and 446 faults using
 simulated IOKit, including changes to a live mapping. The x86-64 object
 linked with no unresolved Orchard symbols. The separate `route` and
 `inventory` builds passed. Inventory matched the pinned executable,
 plist and all 321 BootKC imports.
 
+The build now compares the output bytes of each of `qualification`,
+`capacity`, `inventory` and `board` with the pre-existing pin for that
+mode. It does not generate a replacement pin. This caught a code generation
+difference in the board reader after factoring out the PCI check. Keeping
+the check in the original method restored the reviewed binary. Byte
+equality is not a substitute for checking the target BootKC imports.
+
+The [flush engine](../gpu/gp106/CopyFlush.hpp) uses the
+[GP106 register definitions](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_flush_gp106.h)
+and the [GP106 dispatch](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/hal_gp106.c#L574-L576)
+to the [framebuffer and L2 operations](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gk20a/mm_gk20a.c#L392-L552).
+A framebuffer barrier orders writes into L2, not necessarily DRAM.
+Require one after each of the two control images, PUT and each of the
+three owned clears. After unbind and the clears, write back dirty lines
+once before verifying retirement. No system cache invalidation.
+Reject pre-existing work, reserved bits, a competing command or an
+expired deadline. Each request has at most 100 polls with 5 us between
+busy samples. Do not retry or free the mappings on failure. A deadline
+cannot interrupt a stalled PCI transaction.
+
+The route comparison above now also needs `hw_flush_gp106.h` alongside
+the CE and FIFO headers. It matched 1,114,112 words against the two
+sets of pending/outstanding fields. The card fixture forced each busy
+bit to remain set independently, and injected ownership loss and
+clock faults at all seven barriers.
+
 **Still missing:** only the fixture implements the exclusive board
-lease and cache drain. Hardware must also qualify the VRAM and engine
+lease, independent drain and coherent DMA contract. Hardware must also qualify the VRAM and engine
 route. This is not evidence that the GPU has copied bytes, initialized
 GR or run CUDA. Do not install the relocatable object or add it to EFI.
 

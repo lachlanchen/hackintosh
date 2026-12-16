@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "CopyWindow.hpp"
+#include "CopyFlush.hpp"
 #include "CopyStatus.hpp"
 #include "Pramin.hpp"
 
@@ -26,6 +27,7 @@ bool Window::validViews() const {
         !v.list.exact(aperturePage(p.runlist)) || !v.userd.exact(aperturePage(id_.userd)) ||
         !f.global.exact(0x2000) || !f.slot.exact(0x800000+(id_.channel*8/page)*page) ||
         !v.dmaStatus.exact(status::dmaPage) || !v.copyStatus.exact(status::copyPage) ||
+        !v.flushPage.exact(flush::base) ||
         p.lane.engine>=status::engines || p.lane.pbdma>=status::queues || p.lane.instance>=route::copies ||
         f.generation!=p.generation || f.ticket!=p.ticket) return false;
     const auto separate=[this](const volatile void *address,size_t bytes) {
@@ -36,7 +38,7 @@ bool Window::validViews() const {
     };
     if (!separate(&copies_,sizeof(copies_))) return false;
     const channel::FifoPage views[]={v.selector,v.instance,v.list,v.userd,f.global,f.slot,
-                                    v.dmaStatus,v.copyStatus};
+                                    v.dmaStatus,v.copyStatus,v.flushPage};
     for (unsigned i=0;i<sizeof(views)/sizeof(*views);++i) {
         if (!separate(views[i].words,page) || !apart(views[i].words,page,&copies_,sizeof(copies_))) return false;
         for (unsigned j=0;j<i;++j)
@@ -148,6 +150,8 @@ bool Window::visit(Region r,Access a,SubmissionWindow w) {
         }
     }
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (writing && (!timely(w) || !device_.barrier(id_,views_,Barrier::framebuffer,w)))
+        return fail();
     const auto before=ordinal_;
     if (!stopped(w)) return false;
     if (list && a==Access::snapshot) {
@@ -232,6 +236,8 @@ bool Window::beforePut(const Binding &id,const Block &b,SubmissionWindow w) {
 
 bool Window::awaitIdle(const Binding &id,const route::Lane &lane,SubmissionWindow w) {
     if (phase_!=Phase::publishing || !same(lane,memory_.placement_.lane) || !current(id,block_)) return fail();
+    if (!timely(w) || !device_.barrier(id_,views_,Barrier::framebuffer,w) || !timely(w))
+        return fail();
     phase_=Phase::submitted;
     uint32_t prior=0;
     for (unsigned i=0;i<=channel::Runlist::maxWaits;++i) {
@@ -259,7 +265,9 @@ bool Window::revoke(const Binding &id) {
     const SubmissionWindow w{nowUs(),budget};
     if (phase_!=Phase::drained || !current(id,block_) || !stopped(w) ||
         !visit(Region::userd,Access::clear,w) || !visit(Region::list,Access::clear,w) ||
-        !visit(Region::instance,Access::clear,w) || !visit(Region::userd,Access::checkZero,w) ||
+        !visit(Region::instance,Access::clear,w) || !stopped(w) ||
+        !device_.barrier(id_,views_,Barrier::writeback,w) || !stopped(w) ||
+        !visit(Region::userd,Access::checkZero,w) ||
         !visit(Region::list,Access::checkZero,w) || !visit(Region::instance,Access::checkZero,w) ||
         !select(0,w) || !device_.release(id)) return fail();
     phase_=Phase::released;

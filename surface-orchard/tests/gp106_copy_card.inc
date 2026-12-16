@@ -6,7 +6,8 @@ enum class MapFault {
     lateShift,lateVirtual,lateMode,lateLength,lateTask,
     noClaim,wrongBase,decodeOnly,wrongCommand,power,mapper,shortBar,barShift,
     boot,disabled,dead,loseBoot,losePower,losePci,loseTicket,loseReady,loseOwner,
-    loseMapper,loseEnable,lateCommand,noSync,expire,clock,engine,count
+    loseMapper,loseEnable,lateCommand,noSync,expire,clock,engine,preBusy,
+    stuck,outstanding,reserved,overlap,lostFlush,slowFlush,backFlush,count
 };
 
 struct Lease final : BoardLease {
@@ -14,6 +15,8 @@ struct Lease final : BoardLease {
     MapFault fault;
     unsigned index;
     mutable Views views{};
+    mutable unsigned commits=0,began=0;
+    mutable bool flushing=false;
     bool revoked=false,reset=false;
     Lease(Board &b,MapFault fault,unsigned index):board(b),fault(fault),index(index) {}
 
@@ -26,7 +29,7 @@ struct Lease final : BoardLease {
             }
         }
         const unsigned n=bar.expected++;
-        assert(n<9);
+        assert(n<10);
         auto &m=bar.pages[n];
         m={};
         m.alias=reinterpret_cast<uintptr_t>(v.words);
@@ -48,6 +51,43 @@ struct Lease final : BoardLease {
         }
     }
 
+    bool progress() const {
+        auto *words=board.cache.words;
+        if ((!words[0] && !words[4]) || fault==MapFault::preBusy) return true;
+        assert(commits<7);
+        auto &target=words[commits==6?4:0];
+        auto &other=words[commits==6?0:4];
+        if (!flushing) {
+            assert(!other && target==1);
+            const auto bound=board.slot.words[board.id.channel%512*2];
+            if (commits==2) assert(bound && !board.transferred);
+            else assert(!bound);
+            assert(board.transferred==(commits>=3));
+            began=delays;
+            flushing=true;
+        }
+        if (index==commits) {
+            switch (fault) {
+            case MapFault::stuck: return true;
+            case MapFault::outstanding: target=2; return true;
+            case MapFault::reserved: target=4; return true;
+            case MapFault::overlap: other=1; return true;
+            case MapFault::lostFlush: return false;
+            case MapFault::slowFlush: board_clock::step=1000000000; return true;
+            case MapFault::backFlush: board_clock::step=0; return true;
+            default: break;
+            }
+        }
+        const unsigned elapsed=delays-began;
+        // The two busy bits can clear independently.
+        target=elapsed==0 ? 1 : elapsed==1 ? 3 : elapsed==2 ? 2 : 0;
+        if (!target) {
+            ++commits;
+            flushing=false;
+        }
+        return true;
+    }
+
     bool held(const Binding &id,const Placement &p) const override {
         if (fault==MapFault::noClaim || revoked) return false;
         if (!board.opened) {
@@ -61,8 +101,10 @@ struct Lease final : BoardLease {
                                 views.fifo.global,views.fifo.slot}) expect(v,false);
             expect(views.dmaStatus,true);
             expect(views.copyStatus,true);
+            expect(views.flushPage,false);
+            if (fault==MapFault::preBusy) board.cache.words[4]=2;
         }
-        return id==board.id && p.ticket==board.p.ticket && p.ordinal==board.p.ordinal &&
+        return progress() && id==board.id && p.ticket==board.p.ticket && p.ordinal==board.p.ordinal &&
                p.runlist==board.p.runlist && p.generation==board.p.generation;
     }
 
@@ -118,6 +160,7 @@ void checkCard(MapFault fault,unsigned n,unsigned channelId,bool buffered) {
     uint16_t command=buffered ? 0x406 : 6;
     f.pci.command=command;
     board_clock::step=1000;
+    delays=0;
     board_clock::calls=board_clock::back=0;
     switch (fault) {
     case MapFault::wrongBase: base+=0x1000000; break;
@@ -140,10 +183,16 @@ void checkCard(MapFault fault,unsigned n,unsigned channelId,bool buffered) {
     assert(card.run()==Outcome::refused && !card.releaseAfterReset() && !f.mapper.refs);
     if (good) {
         assert(board.transferred && !board.isolated && board.release(board.id));
-        assert(bar.calls==bar.expected && (bar.calls==8 || bar.calls==9));
+        assert(bar.calls==bar.expected && (bar.calls==9 || bar.calls==10));
+        assert(lease.commits==7 && delays==23);
+        for (auto word:board.cache.words) assert(!word);
     } else {
         assert(board.isolated && f.dma.discard()==kIOReturnBusy && !bus.detaches);
-        if (fault!=MapFault::unmap && fault!=MapFault::engine) assert(!board.transferred);
+        if (fault>=MapFault::stuck) {
+            assert(lease.commits==n && board.transferred==(n>=3));
+            if (fault==MapFault::stuck || fault==MapFault::outstanding)
+                assert(delays-lease.began==99);
+        } else if (fault!=MapFault::unmap && fault!=MapFault::engine) assert(!board.transferred);
         if (fault!=MapFault::unmap)
             for (unsigned i=0;i<bar.expected;++i)
                 assert(!bar.pages[i].released && !bar.pages[i].unmapped);
@@ -170,8 +219,8 @@ void cardTests() {
         for (unsigned i=1;i<unsigned(MapFault::count);++i) {
             const auto fault=static_cast<MapFault>(i);
             for (unsigned n=fault==MapFault::alias ? 1 : 0;
-                 n<(fault<=MapFault::lateTask ? 9 : 1);++n) {
-                // Channel 512 needs all nine pages. The last channel shares
+                 n<(fault<=MapFault::lateTask ? 10 : fault>=MapFault::stuck ? 7 : 1);++n) {
+                // Channel 512 needs all ten pages. The last channel shares
                 // its aperture offset with the instance across selectors.
                 checkCard(fault,n,512,buffered);
                 ++faults;
