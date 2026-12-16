@@ -1542,6 +1542,36 @@ UBSan passed 90 simulated window transfers, 130 faults and 110 ownership
 interruptions, including loss during either status read. The macOS kernel
 object links offline. No boot profile contains this path.
 
+#### Private IOKit copy adapter
+
+**2026-12-16, offline.** [CopyCard](../gpu/gp106/CopyCard.cpp) now connects
+the fixed two-entry copy window to IOKit. The public entry points run once
+and retire after independent reset. There is no user client, attach path,
+power request or method to enable bus mastering. The caller must already
+own a GP106 in D0 with the exact decode and DMA command, a dedicated mapper,
+an exclusive scheduler and a private VRAM grant for the life of the job.
+
+The [shared provider check](../gpu/gp106/BarState.hpp) verifies the
+complete CPU-physical BAR, never a translated DMA address. At most nine
+uncached kernel pages are mapped: identity, selector, up to three PRAMIN
+pages, FIFO, channel, DMA and copy status. Identity and the two status
+pages are read-only. Reuse PRAMIN offsets across selectors; refuse an
+address shared by distinct offsets. Recheck the mappings, chip, enable
+word and held generation on both sides of the owner's cache drain.
+If a check fails, quarantine even partial mappings until independent reset.
+
+Run `bash scripts/build_gp106.sh copy` for the [adapter fixture](../tests/gp106_copy_card.inc).
+ASan and UBSan covered 16 complete host transfers and 316 faults using
+simulated IOKit, including changes to a live mapping. The x86-64 object
+linked with no unresolved Orchard symbols. The separate `route` and
+`inventory` builds passed. Inventory matched the pinned executable,
+plist and all 321 BootKC imports.
+
+**Still missing:** only the fixture implements the exclusive board
+lease and cache drain. Hardware must also qualify the VRAM and engine
+route. This is not evidence that the GPU has copied bytes, initialized
+GR or run CUDA. Do not install the relocatable object or add it to EFI.
+
 ### Compute-only submission deadlines
 
 The runner rechecks elapsed time after cursor reads, then passes the

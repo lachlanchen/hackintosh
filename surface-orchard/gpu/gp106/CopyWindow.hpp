@@ -20,7 +20,7 @@ struct Observation {
 
 // A board implementation must exclude ALL other PRAMIN and FIFO users,
 // hold power, prove the reserved extent is private and pin uncached pages.
-// Only the RAM fixture supplies this interface. No callback may re-enter.
+// No callback may re-enter. Card owns the private IOKit implementation.
 class Device {
 public:
     virtual uint64_t nowUs() const=0;

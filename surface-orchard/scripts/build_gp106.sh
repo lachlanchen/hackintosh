@@ -80,13 +80,13 @@ case ${1:-identity} in
     python3 tools/build_pascal_launch.py
     probe_headers
     dma_headers
-    copy_flags=(-std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch -DORCHARD_ROUTE_PROBE)
+    copy_flags=(-std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch -DORCHARD_ROUTE_PROBE -DORCHARD_COPY_CARD)
     xcrun clang++ "${copy_flags[@]}" -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
       -I"$out/probe" -I"$out/fixture" -iquote tests -Wl,-dead_strip tests/gp106_copy_{memory,queue,window}.cpp \
-      gpu/gp106/{CopyMemory,CopyTrial,CopyQueue,CopyWindow,FifoPort,ChannelSteps,EngineRoute,FrameProbe,FrameArena,GrDistribution,GrContext}.cpp \
+      gpu/gp106/{CopyMemory,CopyTrial,CopyQueue,CopyWindow,CopyCard,FifoPort,ChannelSteps,EngineRoute,FrameProbe,FrameArena,GrDistribution,GrContext}.cpp \
       -o "$out/copy-memory-test"
     "$out/copy-memory-test"
-    for unit in CopyMemory CopyQueue CopyWindow FifoPort ChannelSteps EngineRoute; do
+    for unit in CopyMemory CopyQueue CopyWindow CopyCard FifoPort ChannelSteps EngineRoute; do
       xcrun clang++ "${flags[@]}" "${copy_flags[@]}" -fno-rtti -fno-exceptions -fapple-kext \
         -Wframe-larger-than=2048 -Wno-deprecated-declarations -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
       file "$out/$unit.o"
@@ -95,7 +95,7 @@ case ${1:-identity} in
       -Wframe-larger-than=2048 -DORCHARD_CAPACITY_ONLY -Ibuild/pascal-launch \
       -c gpu/gp106/FrameArena.cpp -o "$out/FrameSize.o"
     xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 \
-      "$out"/{CopyTrial,CopyMemory,CopyQueue,CopyWindow,FifoPort,ChannelSteps,EngineRoute,FrameSize}.o \
+      "$out"/{CopyTrial,CopyMemory,CopyQueue,CopyWindow,CopyCard,FifoPort,ChannelSteps,EngineRoute,FrameSize}.o \
       -o "$out/CopyPreflight.o"
     file "$out/CopyPreflight.o"
     imports=$(xcrun nm -ju "$out/CopyPreflight.o")

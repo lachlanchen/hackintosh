@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "FrameProbe.hpp"
-#include "PCIState.hpp"
-#include <IOKit/IOMapper.h>
-#include <IOKit/IOMemoryDescriptor.h>
+#include "BarState.hpp"
 #include <mach/task.h>
 #ifdef ORCHARD_BOARD_WINDOW
 #include "Vbios.hpp"
@@ -35,29 +32,7 @@ struct Source {
     IOMemoryMap *pages[pageCount]{};
 
     Config state(uint64_t generation,uint32_t base) {
-        constexpr Config no{false,0xffff,-1};
-        if (__atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)!=generation || d.owner.isInactive() ||
-            d.pci.isInactive() || d.owner.getProvider()!=&d.pci || !d.pci.isOpen(&d.owner) ||
-            d.mapper.isInactive() || d.mapper.getPageSize()!=4096 ||
-            !d.mapper.metaCast("AppleVTDDeviceMapper")) return no;
-        auto parent=d.pci.copyProperty("iommu-parent");
-        auto system=__atomic_load_n(&IOMapper::gSystem,__ATOMIC_ACQUIRE);
-        const bool ok=d.binding.bound(reinterpret_cast<uintptr_t>(system),
-                     reinterpret_cast<uintptr_t>(&d.mapper),
-                     reinterpret_cast<uintptr_t>(OSDynamicCast(IOMapper,parent)));
-        OSSafeReleaseNULL(parent);
-        if (!ok) return no;
-        auto c=pciState(&d.pci);
-        if (!c.card || c.power || d.pci.configRead32(kIOPCIConfigBaseAddress0)!=base) return no;
-        auto current=d.pci.getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0);
-        // The device mapper remains required for DMA. A BAR, however, must
-        // match the full CPU physical segment, not a translated device IOVA.
-        IOByteCount length=0;
-        if (!current || (bar && bar!=current) || current->getLength()!=0x1000000 ||
-            current->getPhysicalSegment(0,&length,kIOMemoryMapperNone)!=base ||
-            length!=0x1000000) return no;
-        bar=current; // borrowed from the open provider
-        return __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==generation ? c : no;
+        return barState(d,generation,base,bar);
     }
 
     View identity() { return map(pages[0],0); }

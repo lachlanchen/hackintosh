@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "CopyWindow.hpp"
+#include "BarState.hpp"
+
+namespace orchard::pascal::copy {
+// Held before construction through release or independent reset. The board
+// owner alone can exclude other clients, reserve VRAM and synchronize GPU
+// caches. A valid BAR or a clear interrupt is not evidence of any of these.
+class BoardLease {
+public:
+    virtual bool held(const channel::Binding &,const Placement &) const=0;
+    virtual bool synchronize(const channel::Binding &,const Placement &,Observation &)=0;
+    virtual void isolate(const channel::Binding &)=0;
+    virtual bool resetConfirmed(const channel::Binding &) const=0;
+protected:
+    ~BoardLease()=default;
+};
+
+// One off-stack worker, a previously qualified device and a fixed transfer.
+// No arbitrary offsets, raw views, PCI writes or power controls on the API.
+class Card final : private Device {
+public:
+    Card(frame::Device d,uint32_t base,uint16_t command,BoardLease &lease,
+         Memory &memory,Hold h,Readbacks &r)
+        :device_(d),base_(base),command_(command),lease_(lease),hold_(h),
+         window_(memory,h,*this,r) {}
+    Card(const Card &)=delete;
+    Card &operator=(const Card &)=delete;
+    Outcome run() { return window_.run(); }
+    bool releaseAfterReset();
+private:
+    using Binding=channel::Binding;
+    using Page=channel::FifoPage;
+    struct Mapping {
+        IOMemoryMap *handle;
+        Page view;
+        bool readOnly;
+    };
+    enum class Phase { fresh, reserving, active, released, isolated, reset };
+    uint64_t nowUs() const override;
+    bool reserve(const Binding &,const Placement &,Views &) override;
+    bool current(const Binding &,const Views &) const override;
+    bool observe(const Binding &,const Views &,Observation &) override;
+    bool pause(SubmissionWindow) override;
+    bool release(const Binding &) override;
+    void isolate(const Binding &) override;
+    bool resetConfirmed(const Binding &) const override;
+    bool held() const;
+    bool provider() const;
+    bool valid(const Mapping &) const;
+    bool identity() const;
+    bool map(uint64_t,bool,Page &);
+    bool drop();
+    frame::Device device_;
+    const uint32_t base_;
+    const uint16_t command_;
+    BoardLease &lease_;
+    Hold hold_;
+    Window window_;
+    IODeviceMemory *bar_=nullptr;
+    Binding id_{};
+    Placement plan_{};
+    Phase phase_=Phase::fresh;
+    Mapping maps_[9]{};
+    unsigned count_=0;
+    Page idPage_{};
+    Views views_{};
+    uint32_t enabled_=0;
+};
+}

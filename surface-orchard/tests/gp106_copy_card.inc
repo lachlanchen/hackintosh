@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: MIT
+// Reuse the queue model, but make the IOKit adapter itself obtain, validate
+// and release every page. Expected offsets come from the independent model.
+enum class MapFault {
+    none,missing,shift,extent,length,task,unaligned,alias,permissions,cache,unmap,
+    lateShift,lateVirtual,lateMode,lateLength,lateTask,
+    noClaim,wrongBase,decodeOnly,wrongCommand,power,mapper,shortBar,barShift,
+    boot,disabled,dead,loseBoot,losePower,losePci,loseTicket,loseReady,loseOwner,
+    loseMapper,loseEnable,lateCommand,noSync,expire,clock,engine,count
+};
+
+struct Lease final : BoardLease {
+    Board &board;
+    MapFault fault;
+    unsigned index;
+    mutable Views views{};
+    bool revoked=false,reset=false;
+    Lease(Board &b,MapFault fault,unsigned index):board(b),fault(fault),index(index) {}
+
+    void expect(channel::FifoPage v,bool readOnly) const {
+        auto &bar=board.f.pci.bar;
+        for (unsigned n=0;n<bar.expected;++n) {
+            if (bar.target[n].offset==v.barOffset) {
+                assert(bar.pages[n].alias==reinterpret_cast<uintptr_t>(v.words));
+                return;
+            }
+        }
+        const unsigned n=bar.expected++;
+        assert(n<9);
+        auto &m=bar.pages[n];
+        m={};
+        m.alias=reinterpret_cast<uintptr_t>(v.words);
+        m.options=kIOMapInhibitCache|(readOnly?kIOMapReadOnly:0);
+        bar.target[n]={unsigned(v.barOffset),kIOMapAnywhere|kIOMapUnique|m.options};
+        if (n!=index) return;
+        switch (fault) {
+        case MapFault::missing: bar.fail=n+1; break;
+        case MapFault::shift: m.shift=page; break;
+        case MapFault::extent: m.extent-=4; break;
+        case MapFault::length: ++m.bytes; break;
+        case MapFault::task: ++m.task; break;
+        case MapFault::unaligned: ++m.alias; break;
+        case MapFault::alias: m.alias=bar.pages[0].alias; break;
+        case MapFault::permissions: m.options^=kIOMapReadOnly; break;
+        case MapFault::cache: m.options^=kIOMapInhibitCache; break;
+        case MapFault::unmap: m.fail=true; break;
+        default: break;
+        }
+    }
+
+    bool held(const Binding &id,const Placement &p) const override {
+        if (fault==MapFault::noClaim || revoked) return false;
+        if (!board.opened) {
+            assert(board.reserve(id,p,views));
+            auto &bar=board.f.pci.bar;
+            expect({bar.pages[0].words,0,page},true);
+            auto *regs=bar.pages[0].words;
+            regs[0]=fault==MapFault::boot ? 0x136000a2 : 0x136000a1;
+            regs[0x200/4]=fault==MapFault::disabled ? 0 : fault==MapFault::dead ? UINT32_MAX : 0x1100;
+            for (const auto &v:{views.selector,views.instance,views.list,views.userd,
+                                views.fifo.global,views.fifo.slot}) expect(v,false);
+            expect(views.dmaStatus,true);
+            expect(views.copyStatus,true);
+        }
+        return id==board.id && p.ticket==board.p.ticket && p.ordinal==board.p.ordinal &&
+               p.runlist==board.p.runlist && p.generation==board.p.generation;
+    }
+
+    bool synchronize(const Binding &id,const Placement &p,Observation &o) override {
+        assert(held(id,p));
+        if (!board.observe(id,views,o)) return false;
+        if (board.observations!=4) return true;
+        auto &f=board.f;
+        auto &bar=f.pci.bar;
+        auto &m=bar.pages[index];
+        switch (fault) {
+        case MapFault::lateShift: m.shift=4; break;
+        case MapFault::lateVirtual: m.alias+=page; break;
+        case MapFault::lateMode: m.options^=kIOMapReadOnly; break;
+        case MapFault::lateLength: --m.bytes; break;
+        case MapFault::lateTask: ++m.task; break;
+        case MapFault::loseBoot: ++bar.pages[0].words[0]; break;
+        case MapFault::losePower: ++f.pci.power; break;
+        case MapFault::losePci: f.pci.active=false; break;
+        case MapFault::loseTicket: ++f.ticket; break;
+        case MapFault::loseReady: ++f.ready; break;
+        case MapFault::loseOwner: revoked=true; break;
+        case MapFault::loseMapper: f.pci.parent=nullptr; break;
+        case MapFault::loseEnable: bar.pages[0].words[0x200/4]^=0x1000; break;
+        case MapFault::lateCommand: f.pci.command=2; break;
+        case MapFault::noSync: return false;
+        case MapFault::expire: board_clock::step=1000000000; break;
+        case MapFault::clock: board_clock::back=board_clock::calls+1; break;
+        default: break;
+        }
+        return true;
+    }
+    void isolate(const Binding &id) override {
+        if (!board.opened) board.id=id;
+        board.isolate(id);
+    }
+    bool resetConfirmed(const Binding &id) const override {
+        return board.isolated && id==board.id && reset;
+    }
+};
+
+void checkCard(MapFault fault,unsigned n,unsigned channelId,bool buffered) {
+    Fixture f(buffered);
+    f.grant.channel=channelId;
+    f.grant.extent.offset=buffered ? 0x100100000 : 0x4ff000;
+    assert(f.prepare()==kIOReturnSuccess);
+    alignas(page) Readbacks copies{};
+    Board board(f,fault==MapFault::engine?Fault::lateDma:Fault::none,copies);
+    Lease lease(board,fault,n);
+    auto &bar=f.pci.bar;
+    bar.calls=0;
+    uint32_t base=bar.base;
+    uint16_t command=buffered ? 0x406 : 6;
+    f.pci.command=command;
+    board_clock::step=1000;
+    board_clock::calls=board_clock::back=0;
+    switch (fault) {
+    case MapFault::wrongBase: base+=0x1000000; break;
+    case MapFault::decodeOnly: command=f.pci.command=2; break;
+    case MapFault::wrongCommand: f.pci.command^=0x400; break;
+    case MapFault::power: ++f.pci.power; break;
+    case MapFault::mapper: f.mapper.dedicated=false; break;
+    case MapFault::shortBar: --bar.extent; break;
+    case MapFault::barShift: bar.shift=1; break;
+    default: break;
+    }
+    Card card(f.device,base,command,lease,f.dma,f.hold,copies);
+    assert(!card.releaseAfterReset());
+    const auto result=card.run();
+    const auto good=fault==MapFault::none;
+    if (result!=(good?Outcome::copied:Outcome::isolated))
+        std::fprintf(stderr,"Card: fault %u, page %u, channel %u, result %d, observation %u\n",
+                     unsigned(fault),n,channelId,int(result),board.observations);
+    assert(result==(good?Outcome::copied:Outcome::isolated));
+    assert(card.run()==Outcome::refused && !card.releaseAfterReset() && !f.mapper.refs);
+    if (good) {
+        assert(board.transferred && !board.isolated && board.release(board.id));
+        assert(bar.calls==bar.expected && (bar.calls==8 || bar.calls==9));
+    } else {
+        assert(board.isolated && f.dma.discard()==kIOReturnBusy && !bus.detaches);
+        if (fault!=MapFault::unmap && fault!=MapFault::engine) assert(!board.transferred);
+        if (fault!=MapFault::unmap)
+            for (unsigned i=0;i<bar.expected;++i)
+                assert(!bar.pages[i].released && !bar.pages[i].unmapped);
+        if (fault>=MapFault::lateShift && fault<=MapFault::lateTask)
+            assert(board.observations==4);
+        if (fault>=MapFault::missing && fault<=MapFault::cache) assert(bar.calls==n+1);
+        lease.reset=true;
+        assert(card.releaseAfterReset() && !card.releaseAfterReset());
+    }
+    for (unsigned i=0;i<bar.expected;++i) {
+        const auto &m=bar.pages[i];
+        assert(m.acquired==m.unmapped && m.acquired==m.released);
+    }
+    f.released();
+}
+
+void cardTests() {
+    unsigned transfers=0,faults=0;
+    for (bool buffered:{false,true}) {
+        for (unsigned channelId:{0,7,8,511,512,2040,2048,4095}) {
+            checkCard(MapFault::none,0,channelId,buffered);
+            ++transfers;
+        }
+        for (unsigned i=1;i<unsigned(MapFault::count);++i) {
+            const auto fault=static_cast<MapFault>(i);
+            for (unsigned n=fault==MapFault::alias ? 1 : 0;
+                 n<(fault<=MapFault::lateTask ? 9 : 1);++n) {
+                // Channel 512 needs all nine pages. The last channel shares
+                // its aperture offset with the instance across selectors.
+                checkCard(fault,n,512,buffered);
+                ++faults;
+            }
+        }
+    }
+    std::printf("GP106 copy card: %u full transfers, %u faults. IOKit doubles, not hardware.\n",
+                transfers,faults);
+}

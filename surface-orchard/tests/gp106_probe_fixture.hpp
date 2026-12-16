@@ -6,7 +6,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
-#ifdef ORCHARD_BOARD_WINDOW
+#if defined(ORCHARD_BOARD_WINDOW) || defined(ORCHARD_COPY_CARD)
 namespace board_clock {
 inline uint64_t step=1;
 inline unsigned calls=0,back=0;
@@ -17,6 +17,9 @@ inline void clock_get_uptime(uint64_t *result) {
     *result=(calls==back) ? 0 : calls*step;
 }
 inline void absolutetime_to_nanoseconds(uint64_t input,uint64_t *output) { *output=input; }
+#ifdef ORCHARD_COPY_CARD
+inline void IODelay(unsigned us) { assert(us==5); }
+#endif
 #endif
 
 using UInt8=uint8_t;
@@ -48,6 +51,8 @@ public:
     void release() { assert(refs); --refs; }
 };
 
+using OSObject=IOMapper;
+
 struct IOMemoryMap {
     alignas(4096) uint32_t words[1024]{};
     unsigned task=kernel_task,options=kIOMapReadOnly|kIOMapInhibitCache,physical=0;
@@ -74,7 +79,14 @@ struct IODeviceMemory {
     const uint8_t *rom=nullptr;
     unsigned change=0,failedDrop=0;
 #endif
+#ifdef ORCHARD_COPY_CARD
+    struct Target { unsigned offset,mode; };
+    Target target[9]{};
+    unsigned expected=0;
+    IOMemoryMap pages[9];
+#else
     IOMemoryMap pages[6];
+#endif
     unsigned getLength() { return length; }
     uint64_t getPhysicalSegment(uint64_t off,IOByteCount *size,unsigned opts) {
         assert(!off && size && opts==kIOMemoryMapperNone);
@@ -86,6 +98,18 @@ struct IODeviceMemory {
         assert(task==kernel_task && !addr && bytes==4096);
         constexpr unsigned routes[]={0,0x22000,0x2000};
         constexpr unsigned survey[]={0,0x22000,0x100000};
+#ifdef ORCHARD_COPY_CARD
+        if (expected) {
+            assert(calls<expected && expected<=9);
+            assert(off==target[calls].offset && mode==target[calls].mode);
+            auto &p=pages[calls++];
+            assert(!p.acquired);
+            if (calls==fail) return nullptr;
+            p.acquired=true;
+            p.physical=base+off;
+            return &p;
+        }
+#endif
 #ifdef ORCHARD_BOARD_WINDOW
         if (rom) {
             assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
