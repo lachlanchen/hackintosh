@@ -12,14 +12,14 @@ enum { OrchardOutEmpty, OrchardOutWriting, OrchardOutReady, OrchardOutReading, O
 enum { OrchardOutMin=54, OrchardOutMax=1498 };
 typedef struct {
     orchard_peer_registration registration;
-    uint64_t serial,policy,revision,until_ns,last_ns;
+    uint64_t serial,policy,revision,observed_ns,until_ns,last_ns;
     unsigned count;
     uint8_t bytes[OrchardOutMax];
-} orchard_outgoing;
+} orchard_peer_frame_copy;
 
 typedef struct {
     uint32_t state;
-    orchard_outgoing frame;
+    orchard_peer_frame_copy frame;
 } orchard_outbox;
 
 static inline int orchard_out_move(orchard_outbox *q,uint32_t before,uint32_t after)
@@ -44,12 +44,10 @@ static inline void orchard_out_close(orchard_outbox *q)
 
 /* Check the exact published agreement, not just addresses or a nominal
  * channel. A later publication never revives an earlier frame. */
-static inline int orchard_out_current(orchard_outbox *q,uint32_t phase,orchard_publication *p,
-                                      const orchard_peer_registration *r,uint64_t now)
+static inline int orchard_frame_current(orchard_peer_frame_copy *f,orchard_publication *p,
+                                        const orchard_peer_registration *r,uint64_t now,int begin)
 {
-    if (!q || !r || __atomic_load_n(&q->state,__ATOMIC_ACQUIRE)!=phase ||
-        !orchard_reply_take(p)) return 0;
-    orchard_outgoing *f=&q->frame;
+    if (!f || !r || !orchard_reply_take(p)) return 0;
     int ok=__atomic_load_n(&p->state,__ATOMIC_ACQUIRE)==OrchardReplyReady &&
         p->serial && p->policy && p->revision && p->observed_ns>=r->sampled_ns &&
         orchard_registration_same(r,&p->registration) && r->sampled_ns==p->registration.sampled_ns;
@@ -58,21 +56,29 @@ static inline int orchard_out_current(orchard_outbox *q,uint32_t phase,orchard_p
         orchard_withdraw(p);
         ok=0;
     }
-    if (ok && phase==OrchardOutWriting && !f->serial) {
+    if (ok && begin && !f->serial) {
         f->registration=*r;
         f->serial=p->serial;
         f->revision=p->revision;
         f->policy=p->policy;
+        f->observed_ns=p->observed_ns;
         f->until_ns=p->until_ns;
     }
     ok=ok && f->serial==p->serial && f->policy==p->policy && f->revision==p->revision &&
-        f->until_ns==p->until_ns && now>=f->last_ns &&
+        f->observed_ns==p->observed_ns && f->until_ns==p->until_ns && now>=f->last_ns &&
         orchard_registration_same(r,&f->registration) && r->sampled_ns==f->registration.sampled_ns &&
-        __atomic_load_n(&p->state,__ATOMIC_ACQUIRE)==OrchardReplyReady &&
-        __atomic_load_n(&q->state,__ATOMIC_ACQUIRE)==phase;
+        __atomic_load_n(&p->state,__ATOMIC_ACQUIRE)==OrchardReplyReady;
     if (ok) p->last_ns=f->last_ns=now;
     orchard_reply_drop(p);
     return ok;
+}
+
+static inline int orchard_out_current(orchard_outbox *q,uint32_t phase,orchard_publication *p,
+                                      const orchard_peer_registration *r,uint64_t now)
+{
+    return q && __atomic_load_n(&q->state,__ATOMIC_ACQUIRE)==phase &&
+        orchard_frame_current(&q->frame,p,r,now,phase==OrchardOutWriting) &&
+        __atomic_load_n(&q->state,__ATOMIC_ACQUIRE)==phase;
 }
 
 static inline uint8_t *orchard_out_begin(orchard_outbox *q,orchard_publication *p,

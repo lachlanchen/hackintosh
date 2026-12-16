@@ -2937,8 +2937,9 @@ It does not advertise AWDL support.
    normally selects the controller or its output queue. Override both
    initial and subsequent handler assignments. The down interface drops
    all output. Only an independently enabled peer in the isolated build
-   can use the [peer output path](#peer-output-path). Reject interface
-   commands that could bring up or change the station. The
+   can use the [peer output path](#peer-output-path). Accept only
+   [peer flag changes](#peer-input-path), never an interface command
+   that could bring up or change the station. The
    [hidden interface property](https://github.com/apple-oss-distributions/configd/blob/main/SystemConfiguration.fproj/SCNetworkInterface.c#L4020-L4045)
    is limited to this new client.
 3. BSD [starts with the controller's address](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkInterface.cpp#L2074-L2105).
@@ -3293,7 +3294,7 @@ single-station clock measurement still requires one interface. The
 combined experiment does not convert that measurement into a peer clock.
 
 Both sanitizer runs passed on 24G720, including the [clock ownership
-cases](../tests/peer_clock.c), 224 simulated prediction frames and 27
+cases](../tests/peer_clock.c), 432 simulated prediction frames and 41
 refusals. The linked host preserved 941 imports. The combined object
 added 125 system names, two fewer than binding-12 because the mapped
 driver already uses them. Of 1,458 station slots only the reviewed
@@ -3324,10 +3325,43 @@ On binding 18 both ASan/UBSan and TSan passed [384 competing handoffs and
 34 stale cases](../tests/peer_outbox.cpp). The [controller and worker
 test](../tests/peer_egress.inc) produced two secondary packets and rejected
 nine interruptions or invalid frames. The two controller builds resolved
-1,066 system names each. The test supplies the up flag and consumes the
+1,066 system names each. The test supplies the up transition and consumes the
 packets in memory. No physical interface was enabled, no frame was sent
 and no real peer was discovered. The [combined USB entry](FUSION.md#timed-menu)
 uses a separate address survey, not this transport.
+
+#### Peer input path
+
+**2026-12-16, isolated build only.** The [port](../radio/peer/PeerPort.inc)
+allows `SIOCSIFFLAGS` on its own assigned interface. Apple's [network
+dispatch](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkInterface.cpp#L1362-L1386)
+passes the ifnet in the first argument. On the target XNU,
+[setting UP precedes the callback](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/net/if.c#L3733-L3754)
+and its error is not enough to block traffic. Check the controller,
+ifnet, index, unit, address, admission and two-role registration. Both
+directions require UP, RUNNING and the same successful change serial;
+a competing change invalidates it. Never call the shared Ethernet
+controller's enable or disable method. Limit the peer MTU to 1,484:
+14 bytes of Ethernet and 16 bytes of peer framing fit in 1,514 bytes.
+
+The [PCIe callback](../trials/peer-delivery.patch) schedules the main
+worker, which drains a pending RX before withdrawing the publication.
+Station callbacks and secondary frames take different paths. Only the
+worker can [validate and copy](../radio/peer/PeerDelivery.h) the bounded
+secondary IPv6 frame. Recheck the firmware time, home window, publication,
+channel and association before and after copying. The [BSD handoff](../radio/peer/PeerInput.inc)
+borrows both lifetimes without waiting. Use a fresh mbuf and recheck
+before the immediate [inputPacket call](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkInterface.cpp#L848-L873).
+Never submit a pointer into a ring page, retry a consumed mbuf or send
+a rejected packet to the station.
+
+The [port test](../tests/peer_port.cpp) checks four lifetimes and 17
+rejected flag transitions. The [PCIe handoff test](../tests/peer_delivery.inc)
+delivered two of 16 simulated receipts to the host fixture and refused
+or dropped the other 14. The [input fixture](../tests/peer_input.inc)
+checks the separate mbuf lifetime. This is not an active ifnet, an
+observed Apple peer, or an AirDrop transfer. Neither the ordinary
+station nor the USB address reader contains this peer path.
 
 #### Peer import resolution
 

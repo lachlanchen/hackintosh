@@ -92,6 +92,7 @@ static void predict_main(void)
 }
 
 #include "peer_egress.inc"
+#include "peer_delivery.inc"
 
 static void predict_controls(orchard_probe *p,t_u64 first_ns,unsigned scenario,int replace)
 {
@@ -141,7 +142,10 @@ static void predict_controls(orchard_probe *p,t_u64 first_ns,unsigned scenario,i
         assert(orchard_reply(&p->publication,&p->result,fields_sync[j],now,&ticket,NULL));
         peer_handoff_read(now,&reply);
     }
-    if (!scenario && !replace) check_egress(p,g);
+    if (!scenario && !replace) {
+        check_egress(p,g);
+        check_delivery(p,g);
+    }
     if (replace) peer_handoff_replace(now,scenario);
     now=local.close_ns-usable.worst_ns+1;
     predict_main();
@@ -432,7 +436,7 @@ static void prediction_cases(t_u8 fields[77])
         card.rx_buf_list[i]=NULL;
     }
     station_test_drained(0,ingress.progressed,RingSize);
-    assert(ingress.progressed==(PredictEnd+LastInstant-2)*8 && ingress.released==ingress.progressed);
+    assert(ingress.progressed==(PredictEnd+LastInstant-2)*8+16 && ingress.released==ingress.progressed);
     printf("Peer prediction: %u frames, %d refusals, last ns, no TX.\n",
            (unsigned)ingress.progressed,PredictEnd-LastInstant-1);
     puts("Controller fixture: 12 registrations, 72 updates, 72 replies, six replaced ports and 72 stale reads refused.");

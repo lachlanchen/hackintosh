@@ -8,7 +8,9 @@ bool OrchardPeerPort::configure(OrchardPeerInterface *p,IO80211SkywalkInterface 
     peer=p;
     station=sta;
     memcpy(address,p->binding.local[1],sizeof(address));
-    return setProperty("HiddenInterface",kOSBooleanTrue) &&
+    // 1498 bytes including the Ethernet header; the peer SNAP adds 16.
+    return setMaxTransferUnit(1484) && getMaxTransferUnit()==1484 &&
+           setProperty("HiddenInterface",kOSBooleanTrue) &&
            setProperty(kIOMACAddress,address,sizeof(address)) && p->current();
 }
 
@@ -28,7 +30,7 @@ UInt32 OrchardPeerPort::enqueue(mbuf_t packet,void *) {
         if (published() && !isInactive() && peer && !peer->isInactive()) {
             auto fn=getIfnet();
             const auto &ops=peer->ops;
-            if (fn && (ifnet_flags(fn)&IFF_UP) && ops.host && ops.output && published())
+            if (ops.output && online(fn))
                 queued=ops.output(ops.host,peer->binding,packet);
         }
         __atomic_store_n(&busy,false,__ATOMIC_RELEASE);
@@ -37,8 +39,49 @@ UInt32 OrchardPeerPort::enqueue(mbuf_t packet,void *) {
     return queued ? kIOReturnOutputSuccess : kIOReturnOutputDropped;
 }
 
-SInt32 OrchardPeerPort::performCommand(IONetworkController *,unsigned long,void *,void *) {
-    return EOPNOTSUPP;
+bool OrchardPeerPort::paired(ifnet_t fn) const {
+    if (!fn || fn!=assigned || !peer || !station || !published() ||
+        !__atomic_load_n(&accepted,__ATOMIC_ACQUIRE) || isInactive() || peer->isInactive() ||
+        station->isInactive() || getIfnet()!=fn || getController()!=peer->card ||
+        ifnet_index(fn)!=index || ifnet_unit(fn)!=unit || ifnet_addrlen(fn)!=6) return false;
+    const auto &ops=peer->ops;
+    uint8_t mac[6]{};
+    return !ifnet_lladdr_copy_bytes(fn,mac,6) && !memcmp(mac,address,6) &&
+        ops.host && ops.paired && ops.paired(ops.host,peer->binding) && published();
+}
+
+// Called only by the thread holding busy. An overlapping flag change
+// invalidates the previous admission even when the new call cannot wait.
+bool OrchardPeerPort::online(ifnet_t fn) const {
+    const unsigned mask=IFF_UP|IFF_RUNNING;
+    return running && paired(fn) && (ifnet_flags(fn)&(mask|IFF_PROMISC|IFF_ALLMULTI))==mask &&
+        __atomic_load_n(&flagSerial,__ATOMIC_ACQUIRE)==running;
+}
+
+SInt32 OrchardPeerPort::performCommand(IONetworkController *controller,unsigned long command,
+                                      void *arg,void *) {
+    if (command!=SIOCSIFFLAGS) return EOPNOTSUPP;
+    if (!arg || !controller || controller!=getController()) return EINVAL;
+    const auto serial=__atomic_add_fetch(&flagSerial,1,__ATOMIC_ACQ_REL);
+    if (__atomic_exchange_n(&busy,true,__ATOMIC_ACQ_REL)) return EBUSY;
+    running=0;
+    auto fn=getIfnet();
+    int result=ENXIO;
+    if (fn && fn==arg && fn==assigned && published() && peer && controller==peer->card) {
+        // XNU has already set IFF_UP. Never call the Ethernet superclass:
+        // its normal transition can enable/disable the shared station.
+        const bool up=ifnet_flags(fn)&IFF_UP;
+        if (up && serial && paired(fn) && !(ifnet_flags(fn)&(IFF_PROMISC|IFF_ALLMULTI)) &&
+            setFlags(IFF_RUNNING)) {
+            running=serial;
+            if (online(fn)) result=0;
+            else running=0;
+        }
+        if (!running && setFlags(0,IFF_RUNNING) && !up &&
+            !(ifnet_flags(fn)&(IFF_UP|IFF_RUNNING))) result=0;
+    }
+    __atomic_store_n(&busy,false,__ATOMIC_RELEASE);
+    return result;
 }
 
 bool OrchardPeerPort::initIfnetParams(struct ifnet_init_params *params) {
@@ -86,6 +129,8 @@ IOReturn OrchardPeerPort::gated(Step step) {
                 if (p->getBSDInterface()) return kIOReturnNotReady;
             }
             self->prepared=false;
+            self->assigned=nullptr;
+            self->running=0;
             __atomic_store_n(&self->attached,false,__ATOMIC_RELEASE);
             return kIOReturnSuccess;
         }
@@ -105,6 +150,9 @@ IOReturn OrchardPeerPort::gated(Step step) {
         if (result || !self->prepared || !p->inspect(self->station,report) ||
             (ifnet_flags(fn)&IFF_UP) || __atomic_load_n(&self->closed,__ATOMIC_ACQUIRE))
             return kIOReturnNotReady;
+        self->assigned=fn;
+        self->index=ifnet_index(fn);
+        self->unit=ifnet_unit(fn);
         __atomic_store_n(&self->attached,true,__ATOMIC_RELEASE);
         return kIOReturnSuccess;
     };

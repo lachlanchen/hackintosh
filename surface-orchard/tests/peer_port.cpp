@@ -15,7 +15,8 @@ using SInt32=int32_t;
 using IOOptionBits=unsigned;
 using mbuf_t=unsigned *;
 enum { kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnOutputDropped=2,APPLE80211_VIF_AWDL=6,
-       IFF_UP=1,IFNAMSIZ=16,kIOReturnOutputSuccess=0 };
+       IFF_UP=1,IFF_RUNNING=0x40,IFF_PROMISC=0x100,IFF_ALLMULTI=0x200,
+       SIOCSIFFLAGS=11,IFNAMSIZ=16,kIOReturnOutputSuccess=0 };
 constexpr bool kOSBooleanTrue=true;
 constexpr auto kIOMACAddress="IOMACAddress",kIOInterfaceUnit="Unit",kIOInterfaceNamePrefix="Prefix";
 constexpr uint8_t mainMac[]={2,0,0,0,0,1},otherMac[]={2,0,0,0,0,2};
@@ -97,6 +98,7 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
     struct {
         void *host=nullptr;
         bool (*output)(void *,const orchard_peer_registration &,mbuf_t)=nullptr;
+        bool (*paired)(void *,const orchard_peer_registration &)=nullptr;
     } ops;
     Work *queue=nullptr;
     orchard_peer_registration binding{};
@@ -127,6 +129,16 @@ struct IOEthernetInterface: IOService {
     ifnet_t fn=nullptr;
     bool baseFailure=false,baseParams=false;
     unsigned joins=0,leaves=0;
+    unsigned mtu=1500;
+    bool setMaxTransferUnit(unsigned value) { mtu=value; return true; }
+    unsigned getMaxTransferUnit() const { return mtu; }
+    bool setFlags(unsigned a,unsigned b=0) {
+        assert(fn && !(a&b) && (a|b)==IFF_RUNNING);
+        if (fn->noWrite) return false;
+        if (!fn->ignore) fn->flags=(fn->flags|a)&~b;
+        if (fn->during) fn->during(fn->object);
+        return true;
+    }
     bool init(IONetworkController *x) {
         driver=x;
         return registerOutputHandler(x,static_cast<IOOutputAction>(&IONetworkController::output));
@@ -183,7 +195,7 @@ struct Harness {
         assert(port.performCommand(&card,0,nullptr,nullptr)==EOPNOTSUPP);
     }
     void bind() {
-        assert(configure() && !configure());
+        assert(configure() && !configure() && port.mtu==1484);
         assert(port.getProvider()==&card && !strcmp(port.getNamePrefix(),"awdl"));
         assert(port.calls==2 && !station.calls && !peer.calls);
         ifnet_init_params params{};
@@ -200,6 +212,53 @@ struct Harness {
 };
 
 int main() {
+    for (unsigned i=0;i<17;++i) {
+        Harness h;
+        h.bind();
+        assert(!h.port.attachToDataLinkLayer(0,nullptr));
+        OrchardPeerOwner::allow(h.port);
+        bool registered=true;
+        h.peer.ops.host=&registered;
+        h.peer.ops.paired=[](void *c,const orchard_peer_registration &) { return *static_cast<bool *>(c); };
+        h.peer.ops.output=[](void *,const orchard_peer_registration &,mbuf_t) { assert(false); return false; };
+        h.child.flags=IFF_UP;
+        auto ctrl=&h.card;
+        auto fn=&h.child;
+        switch (i) {
+        case 0: ctrl=&h.foreign; break;
+        case 1: fn=&h.sta; break;
+        case 2: h.child.flags|=IFF_PROMISC; break;
+        case 3: h.child.flags|=IFF_ALLMULTI; break;
+        case 4: ++h.child.unit; break;
+        case 5: ++h.child.index; break;
+        case 6: h.child.unreadable=true; break;
+        case 7: memcpy(h.child.addr,mainMac,6); break;
+        case 8: h.child.noWrite=true; break;
+        case 9: h.child.ignore=true; break;
+        case 10: registered=false; break;
+        case 11: h.peer.inactive=true; break;
+        case 12: h.station.inactive=true; break;
+        case 13: h.child.object=&registered;
+            h.child.during=[](void *x) { *static_cast<bool *>(x)=false; }; break;
+        case 14: h.child.object=&h;
+            h.child.during=[](void *x) {
+                auto &a=*static_cast<Harness *>(x);
+                assert(a.port.performCommand(&a.card,SIOCSIFFLAGS,&a.child,nullptr)==EBUSY);
+            }; break;
+        case 15: h.child.object=&h;
+            h.child.during=[](void *x) { assert(!static_cast<Harness *>(x)->port.quiesce()); }; break;
+        case 16: h.port.fn=&h.sta; fn=&h.sta; break;
+        }
+        assert(h.port.performCommand(ctrl,SIOCSIFFLAGS,fn,nullptr));
+        h.child.during=nullptr;
+        h.port.fn=&h.child;
+        h.child.flags=IFF_UP|IFF_RUNNING; // stale BSD flags cannot substitute for admission
+        h.blocked();
+        assert(!h.sta.flags);
+        h.child.flags=0;
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        assert(h.port.drained());
+    }
     for (unsigned i=0;i<4;++i) {
         Harness h;
         h.bind();
@@ -213,23 +272,31 @@ int main() {
         h.blocked();
         unsigned sent=0;
         h.peer.ops.host=&sent;
+        h.peer.ops.paired=[](void *,const orchard_peer_registration &) { return true; };
         h.peer.ops.output=[](void *ctx,const orchard_peer_registration &r,mbuf_t p) {
             assert(p && !*p && !memcmp(r.local[1],otherMac,6));
             return ++*static_cast<unsigned *>(ctx)==1;
         };
         h.child.flags=IFF_UP;
         h.blocked();
+        assert(h.port.performCommand(&h.card,SIOCSIFFLAGS,&h.child,nullptr)==ENXIO);
         h.child.flags=0;
         OrchardPeerOwner::allow(h.port);
         h.blocked();
         assert(!sent);
         h.child.flags=IFF_UP;
+        h.blocked();
+        assert(!h.port.performCommand(&h.card,SIOCSIFFLAGS,&h.child,nullptr));
+        assert(h.child.flags==(IFF_UP|IFF_RUNNING));
         unsigned packet=0;
         assert((h.port.target->*h.port.action)(&packet,nullptr)==kIOReturnOutputSuccess);
         assert(packet==1 && sent==1);
         h.blocked();
         assert(sent==2);
-        h.child.flags=0;
+        h.child.flags&=~IFF_UP;
+        assert(!h.port.performCommand(&h.card,SIOCSIFFLAGS,&h.child,nullptr));
+        assert(!h.child.flags && !h.sta.flags && !h.sta.changes);
+        h.blocked();
         h.peer.valid=false;
         if (i==1) h.queue.gated=true;
         if (i==2) h.queue.refuse=h.queue.actions+1;
@@ -311,5 +378,5 @@ int main() {
         assert(h.port.quiesce() && h.port.drained() && h.port.attachToDataLinkLayer(0,nullptr));
         h.blocked();
     }
-    puts("Peer BSD: 4 lifetimes, 8 initialization and 33 attach failures, no station output. Host only.");
+    puts("Peer BSD: 4 lifetimes, 17 rejected flag changes, 8 initialization and 33 attach failures, no station output. Host only.");
 }

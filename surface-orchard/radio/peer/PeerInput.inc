@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Called synchronously on the main MLAN worker. Neither guard waits for
+// the Wi-Fi gate. A concurrent stop latches closing and must retry its drain.
+bool OrchardPeerOwner::input(MarvellW8897MlanHost::Context *ctx,const orchard_peer_registration &r,
+                             const uint8_t *data,unsigned count,int (*check)(void *),void *arg) {
+    Guard owner(busy);
+    if (!owner || stopping() || stage!=Stage::checking || !claimed || !network || !host || host!=ctx ||
+        !card || !port || !peer || !data || !check || !arg || count<54 || count>1498 ||
+        data[12]!=0x86 || data[13]!=0xdd || !orchard_registration_same(&initial,&r) ||
+        initial.sampled_ns!=r.sampled_ns) return false;
+    Guard borrow(port->busy);
+    if (!borrow || !__atomic_load_n(&port->accepted,__ATOMIC_ACQUIRE) || !port->published())
+        return false;
+    const auto fn=port->getIfnet();
+    auto ready=[&]() {
+        return !stopping() && port->peer==peer && port->online(fn) && check(arg) &&
+            port->online(fn) && !stopping();
+    };
+    if (!ready()) return false;
+    mbuf_t packet=card->allocatePacket(count);
+    if (!packet) return false;
+    if (mbuf_copyback(packet,0,count,data,MBUF_DONTWAIT) || !ready()) {
+        card->freePacket(packet);
+        return false;
+    }
+    // With options=0 this submits immediately. The interface consumes the
+    // mbuf even if it reports zero packets; there is no retry or fallback.
+    return port->inputPacket(packet,count,0)==1;
+}

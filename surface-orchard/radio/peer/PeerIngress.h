@@ -50,19 +50,27 @@ static inline int orchard_rx_window(mlan_adapter *a, const mlan_buffer *p,
 
 /* Caller supplies disjoint, private storage. Only the returned byte count
  * authorizes consumption, never a pointer into a completed MLAN buffer. */
-static inline unsigned orchard_rx_copy(mlan_adapter *a,const mlan_buffer *p,t_u32 capacity,
-                                        const orchard_peer_binding *link,t_u8 *dst,unsigned space)
+static inline unsigned orchard_rx_copy_at(mlan_adapter *a,const mlan_buffer *p,t_u32 capacity,
+                                        const orchard_peer_binding *link,t_u8 *dst,unsigned space,
+                                        t_u64 *observed)
 {
     orchard_peer_ipv6 view;
     t_u64 before;
-    if (!dst || !orchard_rx_window(a,p,link,0,&before) ||
+    if (!dst || !observed || !orchard_rx_window(a,p,link,*observed,&before) ||
         !orchard_peer_receive(a,p,capacity,link,&view) || space<14u+view.bytes) return 0;
     const unsigned bytes=14u+view.bytes;
     __builtin_memcpy(dst,view.ethernet,14);
     __builtin_memcpy(dst+14,view.ipv6,view.bytes);
-    if (!orchard_rx_window(a,p,link,before,0)) {
+    if (!orchard_rx_window(a,p,link,before,observed)) {
         __builtin_memset(dst,0,bytes);
         return 0;
     }
     return bytes;
+}
+
+static inline unsigned orchard_rx_copy(mlan_adapter *a,const mlan_buffer *p,t_u32 capacity,
+                                        const orchard_peer_binding *link,t_u8 *dst,unsigned space)
+{
+    t_u64 observed=0;
+    return orchard_rx_copy_at(a,p,capacity,link,dst,space,&observed);
 }

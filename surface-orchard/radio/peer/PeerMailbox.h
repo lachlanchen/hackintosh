@@ -57,6 +57,8 @@ typedef struct orchard_probe {
     orchard_peer_registration result;
     orchard_publication publication;
     orchard_outbox outbox;
+    orchard_peer_frame_copy incoming; /* borrowed only on the serialized RX stack */
+    unsigned receiving;
     t_u16 out_sequence; /* only the serialized MLAN worker advances this */
     orchard_change change;
     orchard_prediction prediction;
@@ -79,6 +81,10 @@ int orchard_host_probe_read(const orchard_probe *probe,const void *adapter,t_ptr
 int orchard_host_clock_arm(orchard_probe *probe,void *adapter,t_ptr token);
 int orchard_host_clock_return(orchard_probe *probe,void *adapter,
                               const mlan_ioctl_req *request,mlan_status status);
+typedef int (*orchard_input_sink)(void *,const orchard_peer_registration *,
+                                  const orchard_peer_frame_copy *,int (*)(void *),void *);
+void orchard_host_defer_rx(void *adapter);
+int orchard_host_delivery(orchard_probe *,void *,void *,const mlan_buffer *,orchard_input_sink);
 #endif
 
 enum { ORCHARD_UNOBSERVED, ORCHARD_MATCHED, ORCHARD_REJECTED };

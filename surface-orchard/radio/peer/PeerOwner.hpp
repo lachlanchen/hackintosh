@@ -12,6 +12,7 @@ bool armPeerClock(Context *,const orchard_peer_registration &);
 bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,uint64_t &,orchard_sync_request *);
 bool changePeer(Context *,const orchard_peer_registration &,bool,uint64_t &,const orchard_sync_request *);
 bool outputPeer(Context *,const orchard_peer_registration &,mbuf_t);
+bool inputPeerCurrent(Context *,const orchard_peer_registration &);
 orchard_change_progress peerProgress(Context *,const orchard_peer_registration &,uint64_t);
 }
 
@@ -54,6 +55,9 @@ public:
     bool publish();
     bool refresh();
     bool disconnect();
+    // Synchronous main worker only. Never save a packet or check callback.
+    bool input(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
+               const uint8_t *,unsigned,int (*)(void *),void *);
     // Synchronous client factory during IONetworkController::attachInterface.
     bool offer(IONetworkInterface *&);
 

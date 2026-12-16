@@ -15,6 +15,11 @@ class OrchardPeerPort final : public IOEthernetInterface {
     uint8_t address[6]{};
     bool attached=false,closed=false,busy=false,claimed=false,prepared=false,baseAttached=false;
     bool accepted=false;
+    uint64_t flagSerial=0,running=0;
+    ifnet_t assigned=nullptr; // borrowed only between successful attach and withdrawal
+    unsigned index=0,unit=0;
+    bool paired(ifnet_t) const;
+    bool online(ifnet_t) const;
     void allowOutput() { __atomic_store_n(&accepted,true,__ATOMIC_RELEASE); }
     UInt32 enqueue(mbuf_t,void *);
     IOReturn gated(Step);

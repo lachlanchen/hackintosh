@@ -251,7 +251,7 @@ static mlan_buffer *queue_buffer(mlan_buffer *p)
 }
 
 #ifndef ORCHARD_STATION_TIMEBASE
-static mlan_buffer *ring_arrival(unsigned payload)
+static mlan_buffer *fill_arrival(unsigned payload)
 {
     const mlan_adapter *a=&adapter;
     const unsigned descriptor=Rx_PD_SIZEOF(a);
@@ -283,7 +283,12 @@ static mlan_buffer *ring_arrival(unsigned payload)
     ip[8]=ip[24]=0xfe; ip[9]=ip[25]=0x80;
     ip[23]=2; ip[39]=3;
     __builtin_memset(ip+40,0x5a,payload);
-    return queue_buffer(p);
+    return p;
+}
+
+static mlan_buffer *ring_arrival(unsigned payload)
+{
+    return queue_buffer(fill_arrival(payload));
 }
 
 static void action_cases(const t_u8 fields[77])

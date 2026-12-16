@@ -1,26 +1,34 @@
 --- a/Contents/MacOS/MarvellW8897Controller.hpp
 +++ b/Contents/MacOS/MarvellW8897Controller.hpp
-@@ -15,2 +15,7 @@
+@@ -15,2 +15,8 @@
  #include <kern/thread_call.h>
++#define ORCHARD_PEER_OWNER 1
 +#include <kern/thread.h>
 +#include <mach/mach_time.h>
 +#include "PeerVirtual.hpp"
 +#include "PeerPort.hpp"
 +#include "PeerOwner.hpp"
  #include "MarvellW8897Bringup.hpp"
-@@ -107,2 +112,4 @@
+@@ -107,2 +113,10 @@
      uint8_t  fInterruptPin { 0 };
 +    friend class OrchardPeerOwner;
 +    OrchardPeerOwner peerOwner;
++public:
++    bool receivePeer(MarvellW8897MlanHost::Context *ctx,const orchard_peer_registration &r,
++                     const uint8_t *data,unsigned count,int (*check)(void *),void *arg) {
++        return peerOwner.input(ctx,r,data,count,check,arg);
++    }
++private:
  };
 --- a/Contents/MacOS/MarvellW8897Controller.cpp
 +++ b/Contents/MacOS/MarvellW8897Controller.cpp
-@@ -867,2 +867,11 @@
+@@ -867,2 +867,12 @@
 -#undef super
 -#include "NativeApple.inc"
 +#undef super
 +#include "NativeApple.inc"
 +#include "PeerOwner.inc"
++#include "PeerInput.inc"
 +
 +IOReturn OrchardInfra::setVIRTUAL_IF_CREATE(apple80211_virt_if_create_data *data) {
 +    if (!queue || !queue->inGate() || !card || stopped || !up || !published ||

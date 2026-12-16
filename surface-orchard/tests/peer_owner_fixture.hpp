@@ -125,6 +125,7 @@ struct OrchardPeerCallbacks {
     bool (*change)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
                    bool,uint64_t &,const orchard_sync_request *)=nullptr;
     bool (*output)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,mbuf_t)=nullptr;
+    bool (*paired)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &)=nullptr;
 };
 struct OrchardPeerInterface: IO80211SkywalkInterface, OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface> {
     OrchardPeerCall *calls=nullptr;
@@ -199,7 +200,14 @@ struct OrchardPeerInterface: IO80211SkywalkInterface, OrchardPeerTiming<IO80211A
 };
 struct OrchardPeerPort: IONetworkInterface {
     OrchardPeerInterface *peer=nullptr;
-    bool accepted=false;
+    bool accepted=false,busy=false;
+    unsigned flags=0;
+    unsigned *getIfnet() { return open ? &flags : nullptr; }
+    bool online(unsigned *fn) {
+        return fn && fn==getIfnet() && *fn==1 && !inactive && !peer->inactive &&
+            peer->ops.paired(peer->ops.host,peer->binding) && published();
+    }
+    unsigned inputPacket(mbuf_t,unsigned,unsigned);
     void allowOutput() {
         assert(!accepted && published() && peer->ops.output);
         accepted=true;
@@ -227,6 +235,8 @@ class MarvellW8897Controller;
 
 class MarvellW8897Controller: public IO80211Controller {
 public:
+    mbuf_t allocatePacket(unsigned);
+    void freePacket(mbuf_t);
     MarvellW8897MlanHost::Context *fMlanContext=nullptr;
     IO80211SkywalkInterface *wifi=nullptr;
     OrchardPeerOwner owner;

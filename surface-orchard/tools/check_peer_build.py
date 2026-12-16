@@ -67,7 +67,8 @@ IMAGE_SYMBOL = "__ZN25MarvellW8897FirmwareImage9kEmbeddedE"
 PROBES = {"_orchard_host_probe_arm", "_orchard_host_probe_bind", "_orchard_host_probe_history",
           "_orchard_host_probe_renew", "_orchard_host_probe_read",
           "_orchard_host_clock_arm", "_orchard_host_clock_return",
-          "_orchard_host_secondary_start", "_orchard_host_secondary_return"}
+          "_orchard_host_secondary_start", "_orchard_host_secondary_return",
+          "_orchard_host_defer_rx", "_orchard_host_delivery"}
 RECOVERY_JOIN = "4a77aa837fdd2ac84bb00c436f994c7eff8932cdd0708cd801e06ed8c3383c31"
 TREES = {7:"13115cc512cf0089599a0d32a97f58e04910e5f5c3f7226c305412f336d5df7b",
          11:"d840406a17727afb6ce56dc464c9690026cf4fd5fb2fa5f2596b1ec91753e218",
@@ -282,7 +283,7 @@ def stage(source, reference, tmp):
         station = ("station-submit.patch", "station-receive.patch") if revision == 12 else ()
         for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch", "peer-secondary.patch",
                       "peer-renew.patch", "peer-publish.patch", *station, "peer-prediction.patch",
-                      "peer-clock-worker.patch"):
+                      "peer-clock-worker.patch", "peer-delivery.patch"):
             subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                            cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
     return revision

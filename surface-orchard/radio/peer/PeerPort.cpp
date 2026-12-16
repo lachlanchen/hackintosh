@@ -2,6 +2,7 @@
 #include "PeerVirtual.hpp"
 #include <IOKit/network/IOOutputQueue.h>
 #include <net/if.h>
+#include <sys/sockio.h>
 #include <sys/kpi_mbuf.h>
 #include "PeerPort.hpp"
 OSDefineMetaClassAndStructors(OrchardPeerPort, IOEthernetInterface)

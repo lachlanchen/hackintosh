@@ -24,6 +24,7 @@ struct OrchardPeerCallbacks {
     // The output callback runs off the gate with the port pinned. It may
     // copy, never consume or retain, the network stack's packet.
     bool (*output)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,mbuf_t)=nullptr;
+    bool (*paired)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &)=nullptr;
 };
 
 class OrchardPeerInterface;

@@ -1,0 +1,68 @@
+--- a/nxp-mwifiex/mlan/mlan_main.h
++++ b/nxp-mwifiex/mlan/mlan_main.h
+@@ -2558,1 +2558,2 @@
+-	t_void *orchard_probe_slot;
++	t_void *orchard_probe_slot;
++	t_u32 orchard_rx_due, orchard_rx_servicing;
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -53,1 +53,13 @@
+-#include "PeerEgress.h"
++#include "PeerDelivery.h"
++
++void orchard_host_defer_rx(void *adapter)
++{
++	mlan_adapter *a=adapter;
++	__atomic_store_n(&a->orchard_rx_due,1,__ATOMIC_RELEASE);
++}
++
++int orchard_host_delivery(orchard_probe *p,void *a,void *host,
++                          const mlan_buffer *packet,orchard_input_sink sink)
++{
++	return orchard_worker_delivery(p,a,host,packet,sink);
++}
+@@ -1530,2 +1530,10 @@
+-process_start:
+-	orchard_worker_egress(pmadapter);
++process_start:
++	if (__atomic_exchange_n(&pmadapter->orchard_rx_due,0,__ATOMIC_ACQ_REL) &&
++	    !pmadapter->surprise_removed && !pmadapter->pending_clean &&
++	    pmadapter->hw_status != WlanHardwareStatusClosing &&
++	    pmadapter->hw_status != WlanHardwareStatusNotReady) {
++		pmadapter->orchard_rx_servicing=1;
++		mlan_process_pcie_interrupt_cb(pmadapter,RX_DATA);
++		pmadapter->orchard_rx_servicing=0;
++	}
++	orchard_worker_egress(pmadapter);
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -850,5 +850,17 @@
+-    if (!host || !host->controller || !packet || !packet->pbuf ||
+-        packet->bss_index != 0 ||
+-        packet->data_len < 14 || packet->data_len > 4096 ||
+-        !packetDataWithinAllocation(packet) || isShuttingDown(host))
+-        return MLAN_STATUS_FAILURE;
++    if (!host || !host->controller || !packet || !packet->pbuf ||
++        packet->data_len < 14 || packet->data_len > 4096 ||
++        !packetDataWithinAllocation(packet) || isShuttingDown(host))
++        return MLAN_STATUS_FAILURE;
++    if (packet->bss_index==1) {
++        orchard_input_sink sink=nullptr;
++#ifdef ORCHARD_PEER_OWNER
++        sink=[](void *opaque,const orchard_peer_registration *first,
++                const orchard_peer_frame_copy *frame,int (*current)(void *),void *arg) -> int {
++            auto *ctx=static_cast<Context *>(opaque);
++            return ctx->controller->receivePeer(ctx,*first,frame->bytes,frame->count,current,arg);
++        };
++#endif
++        return orchard_host_delivery(&host->peerRenew,host->adapter,host,packet,sink) ?
++            MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;
++    }
++    if (packet->bss_index) return MLAN_STATUS_FAILURE;
+@@ -1323,2 +1323,4 @@
+-    if (!isShuttingDown(host) && host->adapter)
+-        mlan_process_pcie_interrupt_cb(host->adapter, RX_DATA);
++    if (!isShuttingDown(host) && host->adapter && host->mainCall) {
++        orchard_host_defer_rx(host->adapter);
++        thread_call_enter(host->mainCall);
++    }

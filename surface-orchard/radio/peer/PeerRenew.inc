@@ -45,6 +45,10 @@ static bool samePeerPair(Context *host,const orchard_peer_registration &initial)
         orchard_registration_renewed(&initial,&fresh.result,fresh.bound_ns);
 }
 
+bool inputPeerCurrent(Context *host,const orchard_peer_registration &initial) {
+    return samePeerPair(host,initial);
+}
+
 bool armPeerClock(Context *host,const orchard_peer_registration &initial) {
     if (!host || !host->mainCall || !samePeerPair(host,initial) ||
         !orchard_host_clock_arm(&host->peerRenew,host->adapter,initial.probe)) return false;
