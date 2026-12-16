@@ -18,6 +18,8 @@ struct Fixture : frame::RouteFixture {
     explicit Fixture(bool buffered=false) {
         fixture::bus={};
         fixture::bus.buffered=buffered;
+        memory.enabled={0x2030112c,0xa};
+        pci.bar.pages[1].words[0x700/4+3]|=4|(21u<<9);
         frame::RouteProbe probe;
         assert(probe.take(device,lease,ready,memory,evidence));
     }

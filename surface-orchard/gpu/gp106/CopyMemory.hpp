@@ -5,6 +5,7 @@
 #endif
 #include <IOKit/IOTypes.h>
 #include "FrameProbe.hpp"
+#include "CopyStatus.hpp"
 #include "CopyTrial.hpp"
 
 class IOBufferMemoryDescriptor;
@@ -28,6 +29,8 @@ struct Placement {
     uint64_t generation, ticket, ordinal, runlist;
     channel::Slots slots;
     route::Lane lane;
+    status::Enables enabled;
+    uint32_t engineMask;
 };
 // One region exclusively pinned for this ticket, with all unavailable
 // subranges in increasing order. This is not a map of all installed VRAM.

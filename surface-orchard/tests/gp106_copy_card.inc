@@ -6,7 +6,8 @@ enum class MapFault {
     readbackAlias,controlAlias,dmaAlias,ownerAlias,unmap,resetUnmap,
     lateShift,lateVirtual,lateMode,lateLength,lateTask,
     onEpoch,onTicket,onReady,atRelease,
-    xbar,l2,priv,hub,fb,queue,mask,stall,nonstall,ltc,maskChanged,lateStall,lateNonstall,lateLtc,
+    xbar,l2,priv,hub,fb,copyOff,otherMC,otherPb,queue,mask,stall,nonstall,ltc,
+    maskChanged,lateStall,lateNonstall,lateLtc,
     noClaim,wrongBase,decodeOnly,wrongCommand,power,mapper,shortBar,barShift,
     boot,disabled,dead,loseBoot,losePower,losePci,loseTicket,loseReady,loseOwner,
     loseMapper,loseEnable,lateCommand,noSync,expire,clock,engine,preBusy,
@@ -119,6 +120,9 @@ struct Lease final : BoardLease {
             case MapFault::priv: regs[0x200/4]^=0x20; break;
             case MapFault::hub: regs[0x200/4]^=0x20000000; break;
             case MapFault::fb: regs[0x200/4]^=0x100000; break;
+            case MapFault::copyOff: regs[0x200/4]^=0x200000; break;
+            case MapFault::otherMC: regs[0x200/4]^=0x1000; break;
+            case MapFault::otherPb: regs[0x204/4]^=2; break;
             case MapFault::queue: regs[0x204/4]=7; break;
             case MapFault::mask: regs[0x204/4]=0x18; break;
             case MapFault::stall: regs[0x100/4]=0x200; break;

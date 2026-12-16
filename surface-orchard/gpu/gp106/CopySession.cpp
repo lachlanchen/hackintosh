@@ -18,7 +18,8 @@ bool unique(const Allocation &a) {
 bool same(const Placement &x,const Placement &y) {
     const auto &s=x.slots,&t=y.slots;
     return x.generation==y.generation && x.ticket==y.ticket && x.ordinal==y.ordinal &&
-        x.runlist==y.runlist && s.vramBytes==t.vramBytes && s.instanceVram==t.instanceVram &&
+        x.runlist==y.runlist && x.enabled==y.enabled && x.engineMask==y.engineMask &&
+        s.vramBytes==t.vramBytes && s.instanceVram==t.instanceVram &&
         s.userdPoolVram==t.userdPoolVram && s.capacity==t.capacity && s.channel==t.channel &&
         s.group==t.group && s.runQueue==t.runQueue && x.lane.instance==y.lane.instance &&
         x.lane.engine==y.lane.engine && x.lane.list==y.lane.list && x.lane.pbdma==y.lane.pbdma;

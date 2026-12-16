@@ -14,10 +14,11 @@ static void placement() {
     assert(p.generation==7 && p.ticket==43 && p.ordinal==57 && p.slots.instanceVram==0x400000);
     assert(p.slots.userdPoolVram==0x401000 && p.runlist==0x601000);
     assert(p.lane.instance==2 && p.lane.list==3 && p.lane.pbdma==3 && p.lane.engine==1);
+    assert(p.engineMask==0x200000 && p.enabled==f.memory.enabled);
     // Valid generic TOP layouts can exceed the GP106 status arrays.
     for (unsigned engine=8;engine<15;++engine) {
         auto e=f.evidence;
-        e.first.device[3]=e.second.device[3]=0x80600032u|(engine<<26);
+        e.first.device[3]=e.second.device[3]=0x80602a36u|(engine<<26);
         route::Lane lane{};
         assert(route::dedicatedCopy(e.first,e.second,f.index,p.slots,lane) && lane.engine==engine);
         Placement unused{};
@@ -36,7 +37,7 @@ static void placement() {
         assert(invalid.prepare()==kIOReturnBadArgument && !bus.allocations && !bus.commands && !bus.releases);
         invalid.released();
     }
-    for (int i=0;i<19;++i) {
+    for (int i=0;i<23;++i) {
         auto g=f.grant;
         auto m=f.memory;
         auto e=f.evidence;
@@ -61,6 +62,10 @@ static void placement() {
         case 16: e.first.runMask[3]=e.second.runMask[3]=9; break;
         case 17: e.first.device[3]^=1u<<21; break;
         case 18: e.first.generation=e.second.generation=8; break;
+        case 19: m.enabled.mc^=0x200000; break;
+        case 20: m.enabled.pb^=8; break;
+        case 21: e.first.device[3]=e.second.device[3]=0x84602a32; break;
+        case 22: e.first.device[3]=e.second.device[3]=0x84600c36; break;
         }
         p.ticket=100;
         assert(!place(m,e,g,instance,p) && p.ticket==100);

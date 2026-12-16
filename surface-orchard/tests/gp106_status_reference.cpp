@@ -44,13 +44,19 @@ static void master() {
             for (unsigned i=0;i<5;++i) pb|=mc_enable_pb_sel_f(mask>>i,i);
             for (unsigned i=0;i<=4;++i) {
                 bool good=set==63 && mask<16 && i<4 && (mask&(1u<<i));
-                assert(pathReady(enabled,pb,i)==good);
+                const Enables e{enabled,pb};
+                assert(e.pathReady(i)==good);
+                const Enables active{enabled|mc_enable_ce2_enabled_f(),pb};
+                assert(!e.ready(mc_enable_ce2_m(),i));
+                assert(active.ready(mc_enable_ce2_m(),i)==good);
+                assert(!active.ready(mc_enable_ce0_m(),i) && !active.ready(0,i));
+                assert(!active.ready(mc_enable_ce2_m()|need[0],i));
                 ++checked;
             }
         }
     }
-    assert(!pathReady(UINT32_MAX,15,1) && !pathReady(pathMask,15,UINT32_MAX));
-    assert(!pathReady(pathMask,0x8000000f,1));
+    assert((!Enables{UINT32_MAX,15}.pathReady(1) && !Enables{pathMask,15}.pathReady(UINT32_MAX)));
+    assert((!Enables{pathMask,0x8000000f}.pathReady(1)));
     std::printf("GP106 MC: %u controller and PBDMA selections compared. No I/O.\n",checked);
 }
 

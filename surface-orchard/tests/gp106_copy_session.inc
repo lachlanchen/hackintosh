@@ -52,7 +52,8 @@ static void setupSurvey(Fixture &f) {
     for (auto &m:bar.pages) m={};
     for (unsigned n:{0,3}) {
         bar.pages[n].words[0]=0x136000a1;
-        bar.pages[n].words[0x200/4]=0x1100;
+        bar.pages[n].words[0x200/4]=f.memory.enabled.mc;
+        bar.pages[n].words[0x204/4]=f.memory.enabled.pb;
         bar.pages[n+1].words[0x40c/4]=2;
     }
     bar.pages[2].words[0xce0/4]=0x307;
@@ -65,7 +66,7 @@ static void setupSurvey(Fixture &f) {
 }
 
 enum class ReadFault {
-    none,master,overflow,clear,dead,changed,power,otherBar,badSize,
+    none,master,overflow,clear,dead,changed,power,otherBar,unpowered,ceOff,newMask,newPb,badSize,
     missing,release,overlap,wrongPage,revoke
 };
 
@@ -89,6 +90,12 @@ static unsigned surveyRead(ReadFault fault,unsigned n=0) {
     case ReadFault::changed: bar.pages[4].words[0x40c/4]=6; break;
     case ReadFault::power: pci.power=3; break;
     case ReadFault::otherBar: pci.alternate=&replacement; break;
+    case ReadFault::unpowered: bar.pages[0].words[0x200/4]^=0x100000; break;
+    case ReadFault::ceOff:
+        for (auto i:{0,3}) bar.pages[i].words[0x200/4]^=0x200000;
+        break;
+    case ReadFault::newMask: bar.pages[3].words[0x200/4]^=0x1000; break;
+    case ReadFault::newPb: bar.pages[3].words[0x204/4]^=2; break;
     case ReadFault::badSize: bar.pages[2].words[0xce0/4]=0x207; break;
     case ReadFault::missing: bar.fail=n+1; break;
     case ReadFault::release: bar.pages[n].fail=true; break;
@@ -121,6 +128,9 @@ static unsigned surveyRead(ReadFault fault,unsigned n=0) {
         if (fault==ReadFault::revoke) assert(pci.checks==pci.changeAt);
         if (fault==ReadFault::dead || fault==ReadFault::clear) assert(bar.calls==2);
         if (fault==ReadFault::changed) assert(bar.calls==5);
+        if (fault==ReadFault::unpowered) assert(bar.calls==1);
+        if (fault==ReadFault::ceOff) assert(bar.calls==6);
+        if (fault==ReadFault::newMask || fault==ReadFault::newPb) assert(bar.calls==4);
         if (fault==ReadFault::overlap || fault==ReadFault::missing || fault==ReadFault::wrongPage)
             assert(bar.calls==n+1);
         Readbacks storage{};
@@ -265,7 +275,8 @@ void sessionTests() {
         for (auto fault:{ReadFault::missing,ReadFault::release,ReadFault::overlap,ReadFault::wrongPage})
             surveyRead(fault,i);
     for (unsigned i=0;i<changes;++i) surveyRead(ReadFault::revoke,i);
-    std::printf("GP106 survey: two competing readers, 32 faults, %u ownership interruptions; simulated.\n",changes);
+    std::printf("GP106 survey: two competing readers, %u faults, %u ownership interruptions; simulated.\n",
+                unsigned(ReadFault::badSize)+6*4,changes);
     for (bool buffered:{false,true}) {
         for (unsigned ch:{0,7,511,512,2048,4095}) checkSession(SessionFault::none,buffered,ch);
         for (unsigned i=1;i<unsigned(SessionFault::count);++i)

@@ -10,10 +10,19 @@ constexpr unsigned engines=9, queues=4;
 // physical enable bit; its readiness has to come from the board owner.
 constexpr uint32_t mcStall=0x100,mcNonstall=0x104,mcLtc=0x1c0,mcEnable=0x200,mcPb=0x204;
 constexpr uint32_t pathMask=0x4|0x8|0x20|0x100|0x100000|0x20000000;
-constexpr bool pathReady(uint32_t enabled,uint32_t pb,unsigned queue) {
-    return enabled!=UINT32_MAX && (enabled&pathMask)==pathMask &&
-        queue<queues && !(pb>>queues) && (pb&(1u<<queue));
-}
+struct Enables {
+    uint32_t mc,pb;
+    constexpr bool valid() const {
+        return mc!=UINT32_MAX && (mc&pathMask)==pathMask && pb && !(pb>>queues);
+    }
+    constexpr bool operator==(Enables b) const { return mc==b.mc && pb==b.pb; }
+    constexpr bool pathReady(unsigned queue) const {
+        return valid() && queue<queues && (pb&(1u<<queue));
+    }
+    constexpr bool ready(uint32_t engineMask,unsigned queue) const {
+        return pathReady(queue) && engineMask && !(engineMask&(engineMask-1)) && (mc&engineMask);
+    }
+};
 constexpr uint32_t dmaPage=0x3000, copyPage=0x104000;
 constexpr unsigned fifoInterrupt=0x2100, mmuFault=0x259c, dmaInterrupt=0x25a0;
 constexpr unsigned engine(unsigned i) { return 0x2640+8*i; }

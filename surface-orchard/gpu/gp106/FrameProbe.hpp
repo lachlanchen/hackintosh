@@ -2,6 +2,9 @@
 #pragma once
 #include "FrameArena.hpp"
 #include "Qualification.hpp"
+#ifdef ORCHARD_COPY_CARD
+#include "CopyStatus.hpp"
+#endif
 #ifdef ORCHARD_INVENTORY_ONLY
 #ifndef ORCHARD_CAPACITY_ONLY
 #error "Inventory requires the read-only capacity subset"
@@ -36,6 +39,7 @@ struct Reading {
     Sample first, second;
 #ifdef ORCHARD_COPY_CARD
     uint32_t posted=0;
+    copy::status::Enables enabled{};
 #endif
 };
 
@@ -89,16 +93,23 @@ public:
             const auto first=load(id.words);
             if (first!=0x136000a1 || !current()) return false;
 #ifdef ORCHARD_COPY_CARD
+            using namespace copy::status;
+            r.enabled={load(id.words+mcEnable/4),load(id.words+mcPb/4)};
+            const auto same=[&] {
+                return current() && r.enabled.mc==load(id.words+mcEnable/4) &&
+                    r.enabled.pb==load(id.words+mcPb/4) && current();
+            };
+            if (!r.enabled.valid() || !same()) return false;
             const auto table=s.post();
             if (!table.valid(lease.base+0x22000) || table.words==id.words || !current()) return false;
             const auto marker=table.words+0x40c/4;
             r.posted=load(marker);
-            if (r.posted==UINT32_MAX || !(r.posted&2) || !current()) return false;
+            if (r.posted==UINT32_MAX || !(r.posted&2) || !same()) return false;
 #endif
             const auto pfb=s.size();
             if (!pfb.valid(lease.base+sizePage) || pfb.words==id.words || !current()) return false;
 #ifdef ORCHARD_COPY_CARD
-            if (pfb.words==table.words || load(marker)!=r.posted || !current()) return false;
+            if (pfb.words==table.words || load(marker)!=r.posted || !same()) return false;
 #endif
             const auto size=pfb.words+(sizeOffset-sizePage)/4;
             r.first={lease.generation,lease.previous+1,first,load(size)};
@@ -108,7 +119,7 @@ public:
             r.second={lease.generation,lease.previous+2,second,load(size)};
             if (!current() || load(id.words)!=first || !current()) return false;
 #ifdef ORCHARD_COPY_CARD
-            if (load(marker)!=r.posted || !current()) return false;
+            if (load(marker)!=r.posted || !same()) return false;
 #endif
             Capacity checked{};
             return capacity(r.first,r.second,checked);

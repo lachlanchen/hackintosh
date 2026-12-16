@@ -8,6 +8,7 @@ using namespace orchard::pascal;
 using namespace orchard::pascal::route;
 
 #ifdef ORCHARD_ROUTE_ORACLE
+extern "C" uint32_t enable_reference(const uint32_t *,unsigned);
 extern "C" bool route_reference(const uint32_t *,const uint32_t *,uint32_t,uint32_t,
                                  unsigned,unsigned,unsigned,unsigned,uint32_t);
 #endif
@@ -51,7 +52,37 @@ static void reject(Snapshot a,Snapshot b) {
 }
 static void refuse(Snapshot a) { reject(a,next(a)); }
 
+static void enableFields() {
+    unsigned count=0;
+    for (unsigned i=0;i<copies;++i) for (bool legacy:{false,true}) {
+        if (legacy && i==3) continue;
+        auto s=example(i,3,2,legacy);
+        s.device[0]|=4|(12u<<9);
+        for (unsigned e=1;e<15;++e) for (unsigned bit=0;bit<32;++bit)
+            for (bool valid:{false,true}) for (bool intr:{false,true}) {
+                s.device[3]=owner(e,3)|(bit<<9)|(valid?4:0)|(intr?0xf8008:0);
+                top::Inventory parsed{};
+                assert(top::parse(s.device,parsed) && parsed.copy[i].number==e);
+                const auto mask=top::enableMask(s.device,parsed.copy[i].number);
+                assert(mask==(valid?1u<<bit:0u));
+                assert(top::enableMask(s.device,0)==4096);
+                assert(!top::enableMask(s.device,15) && !top::enableMask(s.device,UINT32_MAX));
+#ifdef ORCHARD_ROUTE_ORACLE
+                assert(mask==enable_reference(s.device,i));
+#endif
+                ++count;
+            }
+    }
+    auto s=example();
+    s.device[3]|=4|(21u<<9);
+    s.device[6]=s.device[3];
+    assert(!top::enableMask(s.device,3));
+    assert(count==12544);
+    std::printf("GP106 TOP: %u reset ID and validity combinations. No device access.\n",count);
+}
+
 int main() {
+    enableFields();
     unsigned count=0;
     for (unsigned i=0;i<copies;++i) for (unsigned list=0;list<16;++list)
         for (unsigned q=0;q<32;++q) for (bool legacy:{false,true}) {

@@ -137,6 +137,10 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
             if (!ready() || Probe::load(id.words)!=prior.second.boot0 || !ready()) return false;
             const auto word=Probe::load(id.words+0x200/4);
             if (word==UINT32_MAX || !(word&0x100) || (enabled && word!=enabled)) return false;
+#ifdef ORCHARD_COPY_CARD
+            if (device.fence && (!prior.enabled.valid() || word!=prior.enabled.mc || !ready() ||
+                Probe::load(id.words+copy::status::mcPb/4)!=prior.enabled.pb)) return false;
+#endif
             enabled=word;
             return ready();
         };

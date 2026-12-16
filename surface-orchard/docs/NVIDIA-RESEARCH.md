@@ -1561,7 +1561,7 @@ word and held generation on both sides of the owner's cache drain.
 If a check fails, quarantine even partial mappings until independent reset.
 
 Run `bash scripts/build_gp106.sh copy` for the [adapter fixture](../tests/gp106_copy_card.inc).
-ASan and UBSan covered 16 complete host transfers and 582 faults using
+ASan and UBSan covered 16 complete host transfers and 588 faults using
 simulated IOKit, including changes to a live mapping. The x86-64 object
 linked with no unresolved Orchard symbols. The separate `route` and
 `inventory` builds passed. Inventory matched the pinned executable,
@@ -1636,16 +1636,29 @@ does not flush the GPU cache or verify DMA coherence.
 The [MC register definitions](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_mc_gp106.h#L77-L231)
 and [PBDMA initialization](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c#L694-L702)
 guide the read-only checks on the existing identity page. Require XBAR,
-L2, PRIV ring, FIFO, framebuffer, hub and the selected PBDMA. Reject
-changed masks or pending stall, nonstall or LTC status. Never clear an
-interrupt here. These checks are intentionally strict; a logical CE
-instance does not prove that a particular physical CE is enabled.
-The independent comparison covered 10,240 masks and queue selections.
+L2, PRIV ring, FIFO, framebuffer, hub and a valid queue mask before the
+size read. Carry both masks into the route pass and compare again before
+mapping writable pages. Even a change to an unselected queue stops the
+worker. Reject pending stall, nonstall or LTC status. Never clear an
+interrupt here.
+
+The [TOP enumeration](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/top/gk104.c#L53-L62)
+can name an engine reset domain. Use its own validity flag and index
+for the selected engine, never the logical CE instance or the runlist.
+Nouveau [resolves that field](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/top/base.c#L58-L69)
+before [looking up a fallback](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mc/base.c#L47-L65).
+The [GP100 controller](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mc/gp100.c#L87-L91)
+uses [this enable test](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mc/nv04.c#L46-L49).
+We require a unique record, an explicit index, its bit set and the
+selected PBDMA enabled. No fallback, reset, or inference that the
+domain is exclusive or that a physical CE is ready to execute.
+The pinned comparison covered 12,544 TOP cases against Nouveau and
+10,240 controller and queue selections against NVIDIA's GP106 headers.
 
 Run `bash scripts/build_gp106.sh copy` and `bash scripts/build_gp106.sh copy-tsan`.
 The [session test](../tests/gp106_copy_session.inc) covered two racing
-readers, 32 survey faults and 220 interruptions (five ownership words
-at each of 44 PCI checks). The transfer suite ran 12 successful and 54
+readers, 36 survey faults and 245 interruptions (five ownership words
+at each of 49 PCI checks). The transfer suite ran 12 successful and 54
 failed cases, including six rejected before the two workers race, under
 ASan/UBSan and separately TSan. The inventory, capacity, qualification
 and board kexts kept their pinned executables and boot imports. A

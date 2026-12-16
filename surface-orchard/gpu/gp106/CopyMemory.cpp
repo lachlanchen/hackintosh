@@ -73,9 +73,11 @@ bool place(const frame::Reading &capacity,const frame::RouteEvidence &e,
     if (!route::dedicatedCopy(e.first,e.second,instance,slots,lane) ||
         lane.engine>=status::engines || lane.pbdma>=status::queues ||
         (e.first.queueInfo&255)>status::queues) return false;
+    const auto mask=top::enableMask(e.first.device,lane.engine);
+    if (!capacity.enabled.ready(mask,lane.pbdma)) return false;
     const auto list=slots.userdPoolVram+userd(g.channels);
     if (list+page>range.offset+range.bytes) return false;
-    out={g.generation,g.ticket,e.second.ordinal,list,slots,lane};
+    out={g.generation,g.ticket,e.second.ordinal,list,slots,lane,capacity.enabled,mask};
     return true;
 }
 

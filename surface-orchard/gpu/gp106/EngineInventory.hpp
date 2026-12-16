@@ -80,4 +80,18 @@ inline bool parse(const uint32_t (&words)[entries],Inventory &out) {
     out=s;
     return true;
 }
+
+// Only for a routed engine in an already validated table. The reset ID,
+// when present, indexes MC_ENABLE. Neither the engine nor the instance
+// number is a substitute. Do not infer ownership of a reset domain.
+inline uint32_t enableMask(const uint32_t (&words)[entries],unsigned engine) {
+    if (engine>=15) return 0;
+    uint32_t mask=0;
+    for (const auto word:words) {
+        if ((word&3)!=detail::enumeration || !(word&32) || ((word>>26)&15)!=engine) continue;
+        if (mask || !(word&16) || !(word&4)) return 0;
+        mask=1u<<((word>>9)&31);
+    }
+    return mask;
+}
 }

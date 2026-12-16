@@ -129,7 +129,8 @@ bool Card::reserve(const Binding &id,const Placement &p,Views &out) {
     enabled_=load(idPage_.words+status::mcEnable/4);
     if (!tokens()) return false;
     queues_=load(idPage_.words+status::mcPb/4);
-    if (!status::pathReady(enabled_,queues_,p.lane.pbdma) || !identity()) return false;
+    if (!(p.enabled==status::Enables{enabled_,queues_}) ||
+        !p.enabled.ready(p.engineMask,p.lane.pbdma) || !identity()) return false;
     auto &v=views_;
     v.fifo.generation=p.generation;
     v.fifo.ticket=p.ticket;

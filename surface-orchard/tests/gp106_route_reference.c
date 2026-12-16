@@ -90,6 +90,19 @@ static bool do_not_warn(bool c) { assert(!c); return c; }
 #define fallthrough __attribute__((fallthrough))
 #include "operations.h"
 
+u32 enable_reference(const u32 *device,unsigned instance) {
+    struct nvkm_top top={0};
+    struct nvkm_device d={device,NULL,0,0,&top};
+    top.subdev.device=&d;
+    assert(!gk104_top_parse(&top));
+    for (int i=0;i<top.n;++i) {
+        const struct nvkm_top_device *e=top.device+i;
+        if (e->type==NVKM_ENGINE_CE && e->inst==(int)instance && e->reset>=0)
+            return BIT(e->reset);
+    }
+    return 0;
+}
+
 bool route_reference(const u32 *device, const u32 *queue, u32 count, u32 channels,
                      unsigned capacity, unsigned index, unsigned engine, unsigned list, u32 members) {
     struct nvkm_top top={0};
