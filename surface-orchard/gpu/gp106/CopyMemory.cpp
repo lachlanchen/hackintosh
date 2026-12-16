@@ -110,15 +110,15 @@ Memory::~Memory() { discard(); }
 channel::Binding Memory::binding() const {
     const auto &s=placement_.slots;
     const auto &h=placement_.system;
-    if (h.any()) return {placement_.generation,io_[root],io_[ring],h.instance,
+    if (h.any()) return {placement_.generation,payload_.io[root],payload_.io[ring],h.instance,
         h.userd,s.channel,s.group,s.runQueue,tag_,channel::Target::coherent};
-    return {placement_.generation,io_[root],io_[ring],s.instanceVram,
+    return {placement_.generation,payload_.io[root],payload_.io[ring],s.instanceVram,
         s.userdPoolVram+s.channel*channel::userdBytes,s.channel,s.group,s.runQueue,tag_};
 }
 
 bool Memory::separate(const volatile void *p,size_t n) const {
-    return memory_ && controls_.separate(p,n) && apart(p,n,reference_,sizeof(Reference)) &&
-        apart(p,n,memory_->getBytesNoCopy(),sizeof(Data));
+    return payload_.descriptor && controls_.separate(p,n) && apart(p,n,reference_,sizeof(Reference)) &&
+        apart(p,n,payload_.descriptor->getBytesNoCopy(),sizeof(Data));
 }
 
 bool Memory::current(Hold h) const {
@@ -164,25 +164,15 @@ IOReturn Memory::allocateData(Hold h,uint32_t tag,IOReturn &cleanup) {
         placement_.system=controls_.addresses();
         placement_.runlist=placement_.system.list;
     }
-    memory_=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut,sizeof(Data),page);
-    if (!memory_ || memory_->getLength()!=sizeof(Data)) return reject(kIOReturnNoMemory);
-    auto dst=memory_->getBytesNoCopy();
-    if (!dst || !controls_.separate(dst,sizeof(Data))) return reject(kIOReturnNoMemory);
-    bzero(dst,sizeof(Data));
-    const auto bits=placement_.system.any()?systemDataBits:vm::dmaBits;
-    command_=IODMACommand::withSpecification(kIODMACommandOutputHost64,bits,page,
-        IODMACommand::kMapped,sizeof(Data),page,mapper_);
-    if (!command_) return reject(kIOReturnNoMemory);
+    auto rc=payload_.reserve(h.mapper,controls_,placement_.system.any());
+    if (rc!=kIOReturnSuccess) return reject(rc);
     if (!current(h)) return reject(kIOReturnNotReady);
-    auto rc=command_->setMemoryDescriptor(memory_);
+    rc=payload_.map(h.mapper,controls_);
     if (rc!=kIOReturnSuccess) return reject(rc);
-    prepared_=true;
-    rc=vm::walk(*command_,*memory_,io_);
-    if (rc!=kIOReturnSuccess) return reject(rc);
-    if (placement_.system.any() && !controls_.translate(h.mapper,io_,controls_.data_))
-        return reject(kIOReturnIOError);
+    auto dst=payload_.descriptor->getBytesNoCopy();
+    if (!dst || !controls_.separate(dst,sizeof(Data))) return reject(kIOReturnIOError);
     Plan plan{placement_.slots,{},tag,placement_.system};
-    bcopy(io_,plan.io,sizeof(io_));
+    bcopy(payload_.io,plan.io,sizeof(payload_.io));
     reference_=new Reference;
     if (!reference_) return reject(kIOReturnNoMemory);
     if (!controls_.separate(reference_,sizeof(Reference)) ||
@@ -192,7 +182,7 @@ IOReturn Memory::allocateData(Hold h,uint32_t tag,IOReturn &cleanup) {
     tag_=tag;
     if (!current(h)) return reject(kIOReturnNotReady);
     bcopy(&image_->host,dst,sizeof(Data));
-    rc=command_->synchronize(kIODirectionOut);
+    rc=payload_.command->synchronize(kIODirectionOut);
     if (rc!=kIOReturnSuccess) return reject(rc);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     rc=verifyInitial(h);
@@ -201,8 +191,8 @@ IOReturn Memory::allocateData(Hold h,uint32_t tag,IOReturn &cleanup) {
 
 bool Memory::directControls(Hold h) const {
     uint64_t now[pages]{};
-    return placement_.system.valid() && prepared_ && current(h) &&
-        vm::walk(*command_,*memory_,now)==kIOReturnSuccess && !__builtin_memcmp(now,io_,sizeof(now)) &&
+    return placement_.system.valid() && payload_.prepared && current(h) &&
+        vm::walk(*payload_.command,*payload_.descriptor,now)==kIOReturnSuccess && !__builtin_memcmp(now,payload_.io,sizeof(now)) &&
         controls_.check(h.mapper,placement_.system,now) && current(h);
 }
 
@@ -212,15 +202,15 @@ IOReturn Memory::verifyInitial(Hold h) {
 }
 
 IOReturn Memory::verify(Hold h,State expected) {
-    if (!prepared_ || !image_ || !current(h)) return fault(kIOReturnNotReady);
-    auto rc=command_->synchronize(kIODirectionIn);
+    if (!payload_.prepared || !image_ || !current(h)) return fault(kIOReturnNotReady);
+    auto rc=payload_.command->synchronize(kIODirectionIn);
     if (rc!=kIOReturnSuccess) return fault(rc);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     uint64_t now[pages]{};
-    rc=vm::walk(*command_,*memory_,now);
+    rc=vm::walk(*payload_.command,*payload_.descriptor,now);
     if (rc!=kIOReturnSuccess) return fault(rc);
-    const auto src=static_cast<const Data *>(memory_->getBytesNoCopy());
-    if (!src || __builtin_memcmp(io_,now,sizeof(now)) ||
+    const auto src=static_cast<const Data *>(payload_.descriptor->getBytesNoCopy());
+    if (!src || __builtin_memcmp(payload_.io,now,sizeof(now)) ||
         (placement_.system.any() ? !controls_.check(h.mapper,placement_.system,now)
                                  : controls_.active_ || !placement_.slots.vramBytes) ||
         reference_->trial.check(*src)!=expected) return fault(kIOReturnIOError);
@@ -234,20 +224,10 @@ IOReturn Memory::discard() {
     image_=nullptr;
     delete reference_;
     reference_=nullptr;
-    bzero(io_,sizeof(io_));
     tag_=0;
     placement_={};
-    if (command_) {
-        if (prepared_) cleanup_=command_->complete();
-        prepared_=false;
-        if (command_->getMemoryDescriptor()) {
-            const auto rc=command_->clearMemoryDescriptor(false);
-            if (cleanup_==kIOReturnSuccess) cleanup_=rc;
-        }
-        command_->release();
-        command_=nullptr;
-    }
-    if (memory_) { memory_->release(); memory_=nullptr; }
+    const auto drop=payload_.discard();
+    if (cleanup_==kIOReturnSuccess) cleanup_=drop;
     const auto result=controls_.discard();
     if (cleanup_==kIOReturnSuccess) cleanup_=result;
     return cleanup_;

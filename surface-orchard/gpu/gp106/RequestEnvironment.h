@@ -19,6 +19,9 @@ static bool markedParent(io_service_t s) {
         [property(pci,CFSTR("orchard,gp106-drain-trial")) isEqual:marker] &&
 #ifdef ORCHARD_DOMAIN_LEASE
         [property(pci,CFSTR("orchard,gp106-lease-trial")) isEqual:marker] &&
+#ifdef ORCHARD_HOST_SURVEY
+        [property(pci,CFSTR("orchard,gp106-host-trial")) isEqual:marker] &&
+#endif
 #endif
 #endif
 #endif

@@ -1859,6 +1859,45 @@ experiment. It does not initialize a cold board, prove system-memory
 coherence on this base, or provide a scheduler, a reset owner or CUDA.
 There is no board submission in this build.
 
+#### Direct copy page survey
+
+**2026-12-17, built and host-tested only.** `bash scripts/build_gp106.sh host-survey`
+produces a separate qualification driver and request helper. This is
+not the `lease` binary on the Kingston. Do not swap the two: the new
+service also requires the `orchard,gp106-host-trial` marker and reports
+`direct-survey-v1`. Neither the daily EFI nor a trial profile is
+changed by the build.
+
+After successful training-image release, in the *same* attended memory
+request, the [checked session](../gpu/gp106/OrchardGP106Qualification.cpp)
+can test the actual [control and data allocator](../gpu/gp106/HostControls.cpp)
+without requesting a FIFO, copying in methods, enabling bus mastering or
+starting an engine. The [survey](../gpu/gp106/HostSurvey.cpp) requires
+three control pages and nine payload pages at once. The buffers are
+zero. Recheck the original PCI command, D0, private mapper, provider and
+power window across allocation, mapping, synchronization and teardown.
+No address is reported or retained between requests.
+
+* Compare every 4 KiB page with the corresponding CPU physical segment
+  and both ends of its device translation. Check distinctness across
+  both commands. Walk again after [separate outward and inward syncs](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IODMACommand.cpp#L1065-L1096).
+  A bounced payload may be useful to another transfer, but cannot
+  establish twelve direct pages here.
+* Attempt both releases after any error. Accept only
+  `OrchardHostMapping=twelve-direct-and-released` with the complete
+  success report. A mapping error, lost lease, changed bytes or an
+  uncertain release blocks inventory in that instance.
+* The [139-case test](../tests/gp106_host_survey.cpp) includes ten
+  lifetime edges, per-page alias and translation errors, changed data,
+  both teardown errors and a clean allocation afterwards. It passed
+  under ASan/UBSan and separately TSan. The kernel and request helper
+  reproduced byte for byte. Of 326 imports resolved on 24G720 only
+  `memcmp` was new relative to `lease`; the separate submit object still
+  imports 26 names. No copy queue or bus-lead setter was linked into
+  the survey. Even an eventual hardware pass would prove host-page
+  translation and release, **not** device visibility, a copy, a CUDA
+  launch or a training result.
+
 ### Compute-only submission deadlines
 
 The runner rechecks elapsed time after cursor reads, then passes the

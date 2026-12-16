@@ -1,6 +1,12 @@
 #include "Qualification.hpp"
 #include "PhysicalCard.hpp"
 #include "MapperSession.hpp"
+#ifdef ORCHARD_HOST_SURVEY
+#ifndef ORCHARD_DOMAIN_LEASE
+#error "Host survey requires a held, power-aware device mapper"
+#endif
+#include "HostSurvey.hpp"
+#endif
 #ifdef ORCHARD_CAPACITY_ONLY
 #include "CapacityTrial.hpp"
 #endif
@@ -126,9 +132,26 @@ struct CheckedSession : Session {
     orchard::DomainLease<IOMapper> &domain;
 #endif
     bool open() { return window.running() && Session::open(); }
+#ifdef ORCHARD_HOST_SURVEY
+    const char *survey="not-run";
+    static bool validSurvey(void *context) {
+        auto &s=*static_cast<CheckedSession *>(context);
+        return s.mapper && orchard::same(s.expected,s.sample());
+    }
+    const char *exercise() {
+        if (!window.running()) return "power-interrupted";
+        const char *first=Session::exercise();
+        if (status!=kIOReturnSuccess) return first;
+        const auto r=orchard::pascal::copy::HostSurvey::exercise(*mapper,validSurvey,this);
+        survey=r.stage;
+        status=r.cleanup==kIOReturnSuccess ? r.status : r.cleanup;
+        return r.released() ? first : "host-mapping-not-confirmed";
+    }
+#else
     const char *exercise() {
         return window.running() ? Session::exercise() : "power-interrupted";
     }
+#endif
 #endif
 #ifdef ORCHARD_CAPACITY_ONLY
     uint64_t selected=0;
@@ -194,7 +217,11 @@ bool OrchardGP106Qualification::start(IOService *provider) {
 #ifdef ORCHARD_ENGINE_PATHS
 #ifdef ORCHARD_POWER_DRAIN
 #ifdef ORCHARD_DOMAIN_LEASE
+#ifdef ORCHARD_HOST_SURVEY
+        !setProperty("OrchardDomainPolicy","direct-survey-v1") ||
+#else
         !setProperty("OrchardDomainPolicy","direct-retain-v1") ||
+#endif
 #endif
         !setProperty("OrchardPathPolicy","domains-v2") ||
         !setProperty("OrchardPowerWindow","drain-v1") ||
@@ -282,6 +309,9 @@ IOReturn OrchardGP106Qualification::mapOnce(IOPCIDevice *pci) {
     const auto endpoint=pci->getRegistryEntryID();
 #endif
     const char *state=orchard::qualifyMemory(session);
+#ifdef ORCHARD_HOST_SURVEY
+    if (!setProperty("OrchardHostMapping",session.survey)) return kIOReturnNoMemory;
+#endif
 #ifdef ORCHARD_DOMAIN_LEASE
     if (!setProperty("OrchardMapperCheck",session.selection)) return kIOReturnNoMemory;
 #endif

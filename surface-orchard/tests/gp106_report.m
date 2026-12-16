@@ -114,6 +114,13 @@ int main(void) {
 #ifdef ORCHARD_DOMAIN_LEASE
         assert(report(d)==Stop);
         d[@"OrchardDomainPolicy"]=@"direct-retain-v1";
+#ifdef ORCHARD_HOST_SURVEY
+        assert(report(d)==Stop);
+        d[@"OrchardDomainPolicy"]=@"direct-survey-v1";
+        d[@"OrchardHostMapping"]=@"twelve-direct-and-released";
+        assert(report(d)==Stop);
+        [d removeObjectForKey:@"OrchardHostMapping"];
+#endif
         d[@"OrchardMapperCheck"]=@"private";
         assert(report(d)==Stop);
         [d removeObjectForKey:@"OrchardMapperCheck"];
@@ -168,6 +175,15 @@ int main(void) {
         d[@"OrchardMapperCheck"]=@"inactive";
         assert(report(d)==Stop);
         d[@"OrchardMapperCheck"]=@"registered";
+#ifdef ORCHARD_HOST_SURVEY
+        assert(report(d)==Stop);
+        d[@"OrchardHostMapping"]=@"release-unconfirmed";
+        assert(report(d)==Stop);
+        d[@"OrchardHostMapping"]=@"twelve-direct-and-released";
+        d[@"OrchardDomainPolicy"]=@"direct-retain-v1";
+        assert(report(d)==Stop);
+        d[@"OrchardDomainPolicy"]=@"direct-survey-v1";
+#endif
         assert(report(d)==WaitingForSize);
         d[@"OrchardMapperCheck"]=@"private";
 #endif

@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "gp106_probe_fixture.hpp"
-#ifdef ORCHARD_ROUTE_PROBE
+#if defined(ORCHARD_ROUTE_PROBE) || defined(ORCHARD_HOST_SURVEY)
 #include "../gpu/gp106/CopyTrial.hpp"
 #endif
 
@@ -49,7 +49,7 @@ struct Bus : Mapping {
 };
 inline Bus bus;
 inline Mapping &mapping(size_t n) {
-#ifdef ORCHARD_ROUTE_PROBE
+#if defined(ORCHARD_ROUTE_PROBE) || defined(ORCHARD_HOST_SURVEY)
     using namespace orchard::pascal::copy;
     if (n==sizeof(Data) || n==sizeof(Trial)) return bus;
 #ifdef ORCHARD_COPY_CARD

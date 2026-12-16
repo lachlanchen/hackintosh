@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "CopyMemory.hpp"
+#include "HostControls.hpp"
 #include "DmaWalk.hpp"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMapper.h>
@@ -88,6 +88,48 @@ IOReturn HostControls::discard() {
     bzero(bus_,sizeof(bus_));
     bzero(physical_,sizeof(physical_));
     bzero(data_,sizeof(data_));
+    return rc;
+}
+
+IOReturn Payload::reserve(IOMapper &mapper,const HostControls &controls,bool system) {
+    if (descriptor || command || prepared) return kIOReturnBusy;
+    if (system!=controls.active_) return kIOReturnNotReady;
+    descriptor=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut,sizeof(Data),page);
+    if (!descriptor || descriptor->getLength()!=sizeof(Data)) return kIOReturnNoMemory;
+    auto dst=descriptor->getBytesNoCopy();
+    if (!dst || !controls.separate(dst,sizeof(Data))) return kIOReturnNoMemory;
+    bzero(dst,sizeof(Data));
+    const auto bits=system ? systemDataBits : vm::dmaBits;
+    command=IODMACommand::withSpecification(kIODMACommandOutputHost64,bits,page,
+        IODMACommand::kMapped,sizeof(Data),page,&mapper);
+    return command ? kIOReturnSuccess : kIOReturnNoMemory;
+}
+
+IOReturn Payload::map(IOMapper &mapper,HostControls &controls) {
+    if (!command || !descriptor || prepared) return kIOReturnNotReady;
+    auto rc=command->setMemoryDescriptor(descriptor);
+    if (rc!=kIOReturnSuccess) return rc;
+    prepared=true;
+    rc=vm::walk(*command,*descriptor,io);
+    if (rc!=kIOReturnSuccess) return rc;
+    if (controls.active_ && !controls.translate(mapper,io,controls.data_)) return kIOReturnIOError;
+    return kIOReturnSuccess;
+}
+
+IOReturn Payload::discard() {
+    IOReturn rc=kIOReturnSuccess;
+    bzero(io,sizeof(io));
+    if (command) {
+        if (prepared) rc=command->complete();
+        prepared=false;
+        if (command->getMemoryDescriptor()) {
+            const auto drop=command->clearMemoryDescriptor(false);
+            if (rc==kIOReturnSuccess) rc=drop;
+        }
+        command->release();
+        command=nullptr;
+    }
+    if (descriptor) { descriptor->release(); descriptor=nullptr; }
     return rc;
 }
 }

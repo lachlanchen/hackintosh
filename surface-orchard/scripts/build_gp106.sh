@@ -26,14 +26,16 @@ probe_headers() {
   done
 }
 mode=${1:-identity}
-if [[ $mode == drain || $mode == lease ]]; then
+domain=false
+if [[ $mode == lease || $mode == host-survey ]]; then domain=true; fi
+if [[ $mode == drain || $domain == true ]]; then
   # Same inventory/board sequence; a different helper and power policy.
   set -- paths
   for sanitizer in address,undefined thread; do
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DORCHARD_POWER_DRAIN \
       -fsanitize="$sanitizer" -fno-sanitize-recover=all tests/gp106_power.cpp -o "$out/power-test"
     "$out/power-test"
-    if [[ $mode == lease ]]; then
+    if [[ $domain == true ]]; then
       xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize="$sanitizer" \
         -fno-sanitize-recover=all tests/domain_lease.cpp -o "$out/domain-test"
       "$out/domain-test"
@@ -241,12 +243,24 @@ case ${1:-identity} in
             if [[ $1 == paths ]]; then
               opts+=(-DORCHARD_ENGINE_PATHS)
               objc+=(-DORCHARD_ENGINE_PATHS)
-              if [[ $mode == drain || $mode == lease ]]; then
+              if [[ $mode == drain || $domain == true ]]; then
                 opts+=(-DORCHARD_POWER_DRAIN)
                 objc+=(-DORCHARD_POWER_DRAIN)
-                if [[ $mode == lease ]]; then
+                if [[ $domain == true ]]; then
                   flags+=(-DORCHARD_DOMAIN_LEASE)
                   objc+=(-DORCHARD_DOMAIN_LEASE)
+                  if [[ $mode == host-survey ]]; then
+                    flags+=(-DORCHARD_HOST_SURVEY)
+                    objc+=(-DORCHARD_HOST_SURVEY)
+                    units+=(HostControls HostSurvey)
+                    for sanitizer in address,undefined thread; do
+                      xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize="$sanitizer" \
+                        -fno-sanitize-recover=all -DORCHARD_HOST_SURVEY -DORCHARD_COPY_CARD \
+                        -I"$out/fixture" -I"$out/probe" -iquote tests tests/gp106_host_survey.cpp \
+                        gpu/gp106/{HostControls,HostSurvey}.cpp -o "$out/host-survey-test"
+                      "$out/host-survey-test"
+                    done
+                  fi
                 fi
               fi
             fi
@@ -266,7 +280,7 @@ case ${1:-identity} in
           "$out/inventory-test"
         fi
         flags+=("${opts[@]}" -Wframe-larger-than=2048)
-        if [[ $mode == lease ]]; then opts+=(-DORCHARD_DOMAIN_LEASE); fi
+        if [[ $domain == true ]]; then opts+=(-DORCHARD_DOMAIN_LEASE); fi
         xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
           -fno-sanitize-recover=all "${opts[@]}" tests/gp106_capacity.cpp gpu/gp106/FrameArena.cpp \
           -o "$out/capacity-test"
@@ -292,7 +306,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|copy|copy-tsan|route|vbios|board-window]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|copy|copy-tsan|route|vbios|board-window]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -316,12 +330,16 @@ elif [[ $name = OrchardGP106Qualification ]]; then
     if [[ $1 == paths ]]; then
       plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-path-trial' \
         -data AQ== "$bundle/Info.plist"
-      if [[ $mode == drain || $mode == lease ]]; then
+      if [[ $mode == drain || $domain == true ]]; then
         plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-drain-trial' \
           -data AQ== "$bundle/Info.plist"
-        if [[ $mode == lease ]]; then
+        if [[ $domain == true ]]; then
           plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-lease-trial' \
             -data AQ== "$bundle/Info.plist"
+          if [[ $mode == host-survey ]]; then
+            plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-host-trial' \
+              -data AQ== "$bundle/Info.plist"
+          fi
         fi
       fi
     fi

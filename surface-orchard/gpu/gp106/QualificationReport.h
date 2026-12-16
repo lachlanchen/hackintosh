@@ -87,7 +87,15 @@ static QualificationReport report(NSDictionary *d) {
 #ifdef ORCHARD_ENGINE_PATHS
 #ifdef ORCHARD_POWER_DRAIN
 #ifdef ORCHARD_DOMAIN_LEASE
+#ifdef ORCHARD_HOST_SURVEY
+    if (![d[@"OrchardDomainPolicy"] isEqual:@"direct-survey-v1"]) return Stop;
+    id host=d[@"OrchardHostMapping"];
+    if (prior==WaitingForIdentity || prior==WaitingForMemory) {
+        if (host) return Stop;
+    } else if (![host isEqual:@"twelve-direct-and-released"]) return Stop;
+#else
     if (![d[@"OrchardDomainPolicy"] isEqual:@"direct-retain-v1"]) return Stop;
+#endif
     id selected=d[@"OrchardMapperCheck"];
     if (prior==WaitingForIdentity || prior==WaitingForMemory) {
         if (selected) return Stop;

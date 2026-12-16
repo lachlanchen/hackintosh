@@ -150,7 +150,11 @@ static int inspect(io_service_t s, bool identify, bool map) {
         return 1;
     }
     puts(identify ? "Exact GP106 identity; original PCI state restored. No mapping requested." :
+#ifdef ORCHARD_HOST_SURVEY
+                    "Training image checked; 12 direct copy pages verified and released. No GPU execution.");
+#else
                     "Training image mapped, compared and released. No GPU execution.");
+#endif
     return 0;
 }
 

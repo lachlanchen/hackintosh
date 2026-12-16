@@ -51,7 +51,8 @@ class BootImportTests(unittest.TestCase):
     def test_build_qualification_pin_is_mode_specific_without_local_boot_collection(self):
         name="OrchardGP106Qualification"
         modes={"qualification":gpu.BUILDS[name],"capacity":gpu.CAPACITY,
-               "inventory":gpu.INVENTORY,"board":gpu.BOARD,"paths":gpu.PATHS,"drain":gpu.DRAIN}
+               "inventory":gpu.INVENTORY,"board":gpu.BOARD,"paths":gpu.PATHS,"drain":gpu.DRAIN,
+               "lease":gpu.LEASE,"host-survey":gpu.HOST_SURVEY}
         with tempfile.TemporaryDirectory() as temp, patch.object(gpu,"resolve") as resolve:
             bundle=Path(temp).resolve()/(name+".kext")
             bundle.mkdir()

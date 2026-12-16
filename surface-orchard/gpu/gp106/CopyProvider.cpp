@@ -124,7 +124,7 @@ Report Provider::review(Scheduler &scheduler,uint64_t previous,uint32_t tag) {
         report=session_.execute(tag,r.system_?&plan:nullptr);
     // A refused approval or a lost lease can precede Session's first
     // action. Only release pages this call allocated, never a live DMA job.
-    if (r.system_ && m.prepared_ && report.transfer!=Outcome::isolated)
+    if (r.system_ && m.prepared() && report.transfer!=Outcome::isolated)
         report.cleanup=m.discard();
     return report;
 }
