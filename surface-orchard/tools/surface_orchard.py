@@ -76,12 +76,12 @@ def describe(data, version, awdl, active=None):
     scene = camera.get("scene_build")
     print("macOS build:", data.get("macos_build","unknown"))
     if "fusion_trial" in data:
-        from fusion_state import wifi_status
-        label="all.cfg" if data.get("station_video") else "fusion.cfg"
-        print("Combined trial ("+label+"):",data["fusion_trial"])
+        from fusion_state import UNKNOWN_PROFILE, profile_name, wifi_status
+        label=profile_name(data)
+        print("Combined boot:",label,data["fusion_trial"])
         print(wifi_status(data))
         describe_fusion_camera(data, version, active)
-        if data["fusion_trial"]!="stopped":
+        if label!=UNKNOWN_PROFILE:
             print("Manual GPU inventory, gated video and mapped station. Run ./orchard check-fusion-boot.")
         print("Station port:",data.get("marvell_interface_published"),"Bluetooth USB:",data.get("marvell_bluetooth_usb"))
         print("awdl0 present:",awdl,"No AirDrop or CUDA completion inferred.")
@@ -245,7 +245,7 @@ def main(argv=None):
     describe(data,version,"awdl0" in links,active)
     if args.check_startup:
         if "fusion_trial" in data:
-            print("Not a daily boot. Fusion never starts the experimental devices automatically.")
+            print("Not a daily boot. Combined trials wait for attended device checks.")
             return 77
         if data.get("compute_trial") in ("retired", *COMPUTE_REVISIONS.values()):
             print("Daily startup checks do not apply to this boot.")

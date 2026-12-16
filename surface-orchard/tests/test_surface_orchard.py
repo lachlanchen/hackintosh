@@ -10,6 +10,19 @@ import surface_orchard as app
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_combined_boot_name_does_not_guess_or_advise_on_unknown(self):
+        for phase,station,label in (("waiting",True,"all.cfg"),("waiting",False,"fusion.cfg"),
+                                    ("unconfirmed",True,None),("stopped",False,None),(None,False,None)):
+            data=dict(macos_build="24G720",fusion_trial=phase,station_video=station,fusion_next="identify")
+            output=io.StringIO()
+            with contextlib.redirect_stdout(output):
+                app.describe(data,None,False)
+            if label:
+                self.assertIn("Combined boot: "+label,output.getvalue())
+            else:
+                self.assertNotIn(".cfg",output.getvalue())
+                self.assertNotIn("Run ./orchard",output.getvalue())
+
     def test_fusion_camera_phase_never_starts_format_probe(self):
         # Even a contradictory daily scene must not authorize AVFoundation here.
         data = dict(macos_build="24G720", legacy_camera_kext_loaded=False,

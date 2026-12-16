@@ -232,6 +232,22 @@ class CombinedTrial(unittest.TestCase):
             self.assertIn(word,f.wifi_status(data))
             self.assertIn("unconfirmed",f.wifi_status(data | {"fusion_trial":"unconfirmed"}))
 
+    def test_combined_profiles_never_guess_on_bad_observations(self):
+        data=dict(macos_build="24G720",fusion_trial="waiting",fusion_next="identify")
+        for flag,filename in [({}, "fusion.cfg"), ({"station_video":True}, "all.cfg")]:
+            for status in (f.wifi_status,f.camera_status):
+                self.assertTrue(status(data | flag).startswith(filename+": "))
+        for bad in ({"station_video":1},{"station_video":"false"},{"fusion_trial":None},
+                    {"fusion_next":"measure-clock"},{"fusion_next":[]},{"fusion_trial":"stopped"}):
+            for status in (f.wifi_status,f.camera_status):
+                report=status(data | bad)
+                self.assertNotIn(".cfg",report)
+                self.assertNotIn("published",report)
+        data.update(fusion_trial="manual",station_video=True,fusion_next="measure-clock")
+        self.assertIn("handoff not confirmed",f.camera_status(data))
+        self.assertIn("Color stream access",f.camera_status(data | {"color_ready":True}))
+        self.assertIn("unknown phase",f.wifi_status(data | {"fusion_next":"ir-unknown"}))
+
     def test_camera_skipped_and_no_airdrop_claim(self):
         self.inventory("size-confirmed-and-released")
         self.assertRaises(ValueError,self.next)

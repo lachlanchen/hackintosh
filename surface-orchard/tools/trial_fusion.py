@@ -13,7 +13,7 @@ from camera_runtime import registry, run, verify_stream_release
 from check_gpu import READER, camera_clients_present, login_snapshot, recorded_dmar
 from check_restart import route_present
 from cuda_pascal import surface_endpoint, surface_ports
-from fusion_state import require, trial, next_steps, no_legacy_service
+from fusion_state import require, trial, next_steps, no_legacy_service, profile_name
 from orchard_postboot import ROOT, gtx_generation
 from stage_fusion import HELPERS, check_helpers
 from trial_devices import GUARD, IMAGE, IR_PATTERN, IR_STILL, TOOL, camera_wiring, completed
@@ -51,7 +51,7 @@ def baseline(login):
             type(login.get("legacy_camera_kext_loaded")) is bool and
             login["legacy_camera_kext_loaded"] is login.get("fusion_passive_legacy",False) and
             re.fullmatch("[a-f0-9]{64}",str(login.get("fusion_generation"))),
-            "No complete idle fusion.cfg report from this login")
+            "No complete idle combined-profile report from this login")
 
 
 def observe(login):
@@ -107,7 +107,7 @@ def check(action=None, *, stop=False):
     if stop:
         require(not action and sys.stdin.isatty() and os.getuid()!=0, "Use --stop alone in a local terminal")
     if stopped(login,record=stop):
-        print("Fusion stopped for this boot. No request. Use ordinary macOS for daily devices.")
+        print("Combined trial stopped for this boot. No request. Use ordinary macOS for daily devices.")
         return 0 if stop else 77
     require(os.getuid()!=0 and run("/usr/bin/sw_vers","-buildVersion").strip()==b"24G720" and
             b"dart=" not in run("/usr/sbin/sysctl","-n","kern.bootargs") and
@@ -131,7 +131,7 @@ def check(action=None, *, stop=False):
         probe.append("--check-color" if row["camera"]=="rgb-ready" else "--check-attached")
     subprocess.run(probe,check=True,timeout=10)
     require(before==observe(login) and login_snapshot()==login, "Fusion state changed during observation")
-    print("Fusion: GTX",row["gpu"],"("+row["inventory"]+") | camera",row["camera"],"| radio",row["radio"])
+    print(profile_name(login)+": GTX",row["gpu"],"("+row["inventory"]+") | camera",row["camera"],"| radio",row["radio"])
     print("IR:",", ".join(row["ir"]))
     print("Next manual step:", " or ".join(steps))
     if not action:

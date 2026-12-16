@@ -60,22 +60,37 @@ def no_legacy_service(registry):
     return all(registry("-c",kind,1)==[] for kind in ("OrchardCamera","OrchardCameraUserClient"))
 
 
+UNKNOWN_PROFILE = "Combined trial"
+
+
+def profile_name(data):
+    """Only a confirmed combined observation distinguishes the two profiles."""
+    flag=data.get("station_video",False)
+    phase=data.get("fusion_trial")
+    if (phase not in ("waiting","manual") or type(flag) is not bool or
+            (phase=="waiting" and data.get("fusion_next")!="identify")):
+        return UNKNOWN_PROFILE
+    return "all.cfg" if flag else "fusion.cfg"
+
+
 def wifi_status(data):
     """Explain the manual handoff without implying a connection or requesting one."""
     if data.get("fusion_trial")=="stopped":
         return "Stopped for this boot. No radio or GPU requests."
     step=data.get("fusion_next")
-    if data.get("fusion_trial") not in ("waiting","manual") or not isinstance(step,str) or not step:
-        return "Fusion: device state unconfirmed. No radio request."
+    name=profile_name(data)
+    label=name+": "
+    if name==UNKNOWN_PROFILE or not isinstance(step,str) or not step:
+        return label+"device state unconfirmed. No radio request."
     if step in ("identify","map-and-release","inspect-engines"):
-        return "Fusion: built-in Wi-Fi off during GTX checks. Normal macOS starts Wi-Fi automatically."
-    if step=="map-camera" or step=="seal-camera" or step.startswith("ir-"):
-        return "Fusion: built-in Wi-Fi off until the camera phase is closed."
+        return label+"built-in Wi-Fi waiting for GTX checks. Normal macOS starts Wi-Fi automatically."
+    if step in ("map-camera","seal-camera","ir-pulse","ir-standby","ir-pattern","ir-still"):
+        return label+"built-in Wi-Fi off until the camera phase is closed."
     if step in ("map-radio","attach","start"):
-        return "Fusion: radio not started. Manual phase: "+step+"."
+        return label+"radio not started. Manual phase: "+step+"."
     if step=="measure-clock":
-        return "Fusion: station published. Link and traffic need separate checks."
-    return "Fusion: unknown phase. No radio request."
+        return label+"station published. Link and traffic need separate checks."
+    return label+"unknown phase. No radio request."
 
 
 def camera_status(data):
@@ -83,17 +98,19 @@ def camera_status(data):
     step = data.get("fusion_next")
     if data.get("fusion_trial")=="stopped":
         return "Camera testing stopped for this boot."
-    if data.get("macos_build") == "24G720":
+    name=profile_name(data)
+    label=name+": "
+    if data.get("macos_build") == "24G720" and name!=UNKNOWN_PROFILE:
         if (data.get("fusion_trial") == "waiting" and step == "identify") or (
                 data.get("fusion_trial") == "manual" and step in ("map-and-release", "inspect-engines")):
-            return "Fusion: mapped camera driver present. Camera and IR locked during GTX checks."
+            return label+"mapped camera driver present. Camera and IR locked during GTX checks."
         if data.get("fusion_trial") == "manual" and isinstance(step, str):
             if step in ("map-radio", "attach", "start", "measure-clock"):
                 if data.get("station_video") is True:
                     if step=="measure-clock" and data.get("color_ready") is True:
-                        return "Color stream access enabled. IR sealed. No camera opened."
-                    return "Camera sealed during station startup; color handoff not confirmed."
-                return "Fusion: camera sealed until next boot. No video or IR preview."
+                        return label+"Color stream access enabled. IR sealed. No camera opened."
+                    return label+"Camera sealed during station startup; color handoff not confirmed."
+                return label+"camera sealed until next boot. No video or IR preview."
             detail = {
                 "map-camera": "camera memory not checked; sensors locked",
                 "ir-pulse": "camera memory released; IR idle",
@@ -103,8 +120,8 @@ def camera_status(data):
                 "seal-camera": "passive exposure stopped; image quality not verified",
             }.get(step)
             if detail:
-                return "Fusion: "+detail+". No continuous IR video."
-    return "Fusion: camera state unconfirmed. Do not open a preview."
+                return label+detail+". No continuous IR video."
+    return label+"camera state unconfirmed. Do not open a preview."
 
 
 def station_matches(data, nodes):

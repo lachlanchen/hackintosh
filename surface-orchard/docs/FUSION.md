@@ -11,6 +11,20 @@ the actual **all.cfg** login. The latter deliberately returns 77 because
 this is not the automatic daily station. A missing observer or any
 different driver means stop. Never use a previous boot's login report.
 
+**First all.cfg login, 2026-12-16, 24G720.** The observer and the
+read-only preflight agreed on `identify`. The viewer and active extension
+were both build 11. PCI enumeration showed GP106 A1 at 8 GT/s x4, with
+no physical identity request on this boot. There was no station port,
+Bluetooth USB device or `awdl0`. The USB-only check verified the profile,
+but the two Ubuntu paths resolved to one mount. No hardware test followed.
+The automatic Wi-Fi and camera setup on ordinary macOS was not changed.
+
+`./orchard startup`, `./orchard gpu`, `./orchard cameras` and
+`./orchard airdrop` distinguish this profile from `fusion.cfg` using
+the station-video marker. An incomplete or stopped observation does not
+establish either profile. Station publication alone is not proof of a
+Wi-Fi join or a working peer link.
+
 This does **not** fix the [black panel](references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).
 The GTX and Intel drivers have not changed. No hardware requests after
 a display loss or sleep/wake. Keep en1 primary, require independent

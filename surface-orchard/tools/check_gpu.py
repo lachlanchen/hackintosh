@@ -260,6 +260,7 @@ def report_inventory(result):
 
 def fusion_report(login, memory):
     # An isolated compute owner must never be inferred on a combined boot.
+    from fusion_state import profile_name
     from trial_fusion import baseline, observe as combined, stopped
     try:
         baseline(login)
@@ -270,15 +271,15 @@ def fusion_report(login, memory):
         if (row,steps) != combined(login) or login_snapshot() != login or stopped(login):
             raise ValueError("Fusion observation changed")
     except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
-        print("Fusion state unconfirmed or changed. Do not issue a request.")
+        print("Combined state unconfirmed or changed. Do not issue a request.")
         return 77
     if row["gpu"] != "released":
-        print("Fusion: pending GTX phase:", row["gpu"]+". See ./orchard check-fusion-boot.")
+        print(profile_name(login)+": pending GTX phase:", row["gpu"]+". See ./orchard check-fusion-boot.")
         return 77
     if memory != SUCCESS or not row.get("inventory_result"):
         print("Fusion memory and inventory reports disagree. Do not repeat a request.")
         return 77
-    print("Fusion: training image released. GPU checks finished for this boot. No CUDA execution.")
+    print(profile_name(login)+": training image released. GPU checks finished for this boot. No CUDA execution.")
     return report_inventory(row["inventory_result"])
 
 
