@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "CopyProvider.hpp"
 #include "PCIState.hpp"
+#include "FifoRegisters.hpp"
 #include <IOKit/IOMapper.h>
+#include <kern/clock.h>
 #if !defined(ORCHARD_COPY_CARD) || defined(ORCHARD_CAPACITY_ONLY)
 #error "The copy provider is not a qualification driver"
 #endif
@@ -13,6 +15,61 @@ constexpr Report refused{Outcome::refused,kIOReturnNotReady,kIOReturnSuccess};
 Config inspect(const frame::Device &d,uint64_t generation,uint32_t base,IODeviceMemory *bar) {
 #include "BarState.inc"
 }
+}
+
+uint64_t HostDispatch::nowNs() {
+    uint64_t ticks=0,ns=0;
+    clock_get_uptime(&ticks);
+    absolutetime_to_nanoseconds(ticks,&ns);
+    return ns;
+}
+
+bool HostDispatch::fresh() {
+    // Bound all setup to one runlist interval. This is admission only;
+    // expiry must not interfere with stopping DMA or releasing mappings.
+    const auto now=nowNs();
+    if (!issued_ || now<last_ || now-issued_>=channel::Runlist::budgetUs*1000) return false;
+    last_=now;
+    return true;
+}
+
+bool HostDispatch::begin(const HostGrant &job,const Allocation &a,uint64_t previous) {
+    if (__atomic_exchange_n(&used_,true,__ATOMIC_ACQ_REL) ||
+        &lead_!=&a.lead || !job.ticket || job.ticket!=job_.ticket ||
+        !job.generation || job.generation!=job_.generation ||
+        a.instance!=lane_.instance || lane_.instance>=route::copies ||
+        lane_.engine>=status::engines || lane_.pbdma>=status::queues ||
+        lane_.list>=channel::fifo::lists || !mask_ || (mask_&(mask_-1)) ||
+        !channels_ || channels_>channel::fifo::channels || (channels_&(channels_-1)) ||
+        previous>UINT64_MAX-Reservation::readings || !fresh()) return false;
+    // Two capacity reads and two route reads. Earlier epochs and reused
+    // evidence may have exactly the same register contents.
+    ordinal_=previous+4;
+    return true;
+}
+
+bool HostDispatch::approve(const Placement &p) {
+    const auto &s=p.slots;
+    if (!ordinal_ || published_ || p.ordinal!=ordinal_ || p.generation!=job_.generation ||
+        p.ticket!=job_.ticket || p.lane.instance!=lane_.instance || p.lane.engine!=lane_.engine ||
+        p.lane.list!=lane_.list || p.lane.pbdma!=lane_.pbdma ||
+        p.engineMask!=mask_ || !p.enabled.ready(mask_,lane_.pbdma) ||
+        s.capacity!=channels_ || s.channel || s.group || s.runQueue ||
+        s.vramBytes || s.instanceVram || s.userdPoolVram ||
+        !p.system.valid() || p.system.list!=p.runlist || !fresh()) return false;
+    uint64_t empty=0;
+    published_=__atomic_compare_exchange_n(&lead_,&empty,job_.ticket,false,
+                                           __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+    return published_;
+}
+
+bool HostDispatch::withdraw() {
+    if (!published_) return true;
+    // Revocation is not reset evidence. In particular, never clear a
+    // different owner's permission or release an isolated mapping here.
+    auto ticket=job_.ticket;
+    return __atomic_compare_exchange_n(&lead_,&ticket,uint64_t(0),false,
+                                       __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
 }
 
 Provider::Provider(Origin origin,Allocation a,const Pool &pool,IODeviceMemory &bar,
@@ -136,9 +193,23 @@ Exit Provider::release(const Report &report) {
 }
 
 Result Provider::run(Scheduler &scheduler,uint64_t previous,uint32_t tag) {
+    return runOnce(scheduler,nullptr,previous,tag);
+}
+
+Result Provider::runHost(HostDispatch &dispatch,uint64_t previous,uint32_t tag) {
+    return runOnce(dispatch,&dispatch,previous,tag);
+}
+
+Result Provider::runOnce(Scheduler &scheduler,HostDispatch *host,uint64_t previous,uint32_t tag) {
     if (!claim(State::fresh)) return {Exit::busy,refused};
     const auto &a=reservation_.allocation_;
     const auto &d=a.device;
+    if (host) {
+        const auto &pool=reservation_.pool_;
+        if (!reservation_.system_ || !host->begin({pool.generation,pool.ticket},a,previous))
+            return {finish(State::spent,Exit::refused),refused};
+        reservation_.dispatch_=host;
+    }
     if (previous>UINT64_MAX-Reservation::readings || !tag || tag==UINT32_MAX ||
         !a.base || (a.base&0xffffffu) ||
         !reservation_.admissible() || !reservation_.permitted(0) || !closed())
@@ -150,7 +221,9 @@ Result Provider::run(Scheduler &scheduler,uint64_t previous,uint32_t tag) {
     }
     if (!reservation_.permitted(0) || !exact(a.command&~6u)) return {close(true),refused};
     if (!changeDecode(true)) return {finish(State::decode,Exit::isolated),refused};
-    const auto report=review(scheduler,previous,tag);
+    auto report=review(scheduler,previous,tag);
+    if (host && !host->withdraw() && report.cleanup==kIOReturnSuccess)
+        report.cleanup=kIOReturnNotReady;
     return {release(report),report};
 }
 

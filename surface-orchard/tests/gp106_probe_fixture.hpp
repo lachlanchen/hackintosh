@@ -10,11 +10,17 @@
 namespace board_clock {
 inline uint64_t step=1;
 inline unsigned calls=0,back=0;
+#ifdef ORCHARD_COPY_CARD
+inline uint64_t (*mappedTime)(uint64_t)=nullptr;
+#endif
 }
 inline void clock_get_uptime(uint64_t *result) {
     using namespace board_clock;
     ++calls;
     *result=(calls==back) ? 0 : calls*step;
+#ifdef ORCHARD_COPY_CARD
+    if (mappedTime) *result=mappedTime(*result);
+#endif
 }
 inline void absolutetime_to_nanoseconds(uint64_t input,uint64_t *output) { *output=input; }
 #ifdef ORCHARD_COPY_CARD

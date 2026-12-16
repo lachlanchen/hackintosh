@@ -19,6 +19,7 @@ struct Allocation {
     const uint64_t &ready, &reset, &lead;
 };
 
+class HostDispatch;
 class Reservation final : private frame::SurveyFence {
 public:
     // Two pairs of readings; 14 PRAMIN visits (at most three stops
@@ -54,6 +55,7 @@ private:
     const Memory *backing_=nullptr;
     const Readbacks *copies_=nullptr;
     const DomainLease<IOMapper> *domain_=nullptr;
+    HostDispatch *dispatch_=nullptr;
     frame::Reading size_{};
     frame::RouteEvidence routes_{};
     frame::Grant grant_{};

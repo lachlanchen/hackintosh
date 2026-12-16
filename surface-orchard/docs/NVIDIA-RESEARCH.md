@@ -1898,6 +1898,39 @@ No address is reported or retained between requests.
   translation and release, **not** device visibility, a copy, a CUDA
   launch or a training result.
 
+#### One-use copy dispatch
+
+**2026-12-17, copy object only.** The [provider](../gpu/gp106/CopyProvider.cpp)
+now has an internal scheduler for the coherent host job. A separate
+board owner must already have exclusive control, the power and DMA
+leases, a live epoch and ticket, and an independently assigned copy
+engine, runlist, queue, enable bit and channel count. Neither an empty
+FIFO nor a passed mapping survey can supply that grant.
+
+1. Consume the dispatch once, including on failure. Require two fresh
+   capacity observations followed by two route observations, and compare
+   the result with the assignment. Use channel, group and run queue zero,
+   three distinct host controls and no VRAM control allocation.
+2. Only this exact job may claim the empty bus-lead permission word.
+   Limit admission to one existing runlist interval (150 ms) from issuing
+   the dispatch. Check monotone uptime before opening, at approval and
+   [before enabling DMA](../gpu/gp106/CopySession.cpp). A delayed
+   worker must still be able to close the device and clean up.
+3. Withdraw only the original ticket. Revocation during transfer does
+   not authorize unmapping or reset. Keep an uncertain job isolated
+   until independent power/reset evidence, even after its ticket expires.
+
+Run `bash scripts/build_gp106.sh copy` and `bash scripts/build_gp106.sh copy-tsan`.
+The [dispatch fixture](../tests/gp106_copy_dispatch.inc) uses competing
+workers, both mapper identity cases and two memory views. Four modeled
+jobs completed and 88 interruptions were checked, including expiry after
+the FIFO survey, clock rollback and a replaced ticket. A second provider
+could not reuse a completed dispatch. No controller has issued this
+grant on the Surface. No qualification driver includes this submission
+object, and no result here is a hardware copy or a training step.
+The ASan/UBSan and TSan runs passed. Both produced byte-identical
+`CopyPreflight.o` objects with the same 26 external symbols.
+
 ### Compute-only submission deadlines
 
 The runner rechecks elapsed time after cursor reads, then passes the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "CopySession.hpp"
+#include "CopyProvider.hpp"
 #include <IOKit/IOMapper.h>
 #if !defined(ORCHARD_COPY_CARD) || defined(ORCHARD_CAPACITY_ONLY)
 #error "The copy owner is isolated from the qualification driver"
@@ -71,6 +71,10 @@ bool Reservation::admissible() const {
     if ((system_ && (a.selection.channel || a.selection.group || a.selection.runQueue)) ||
         a.device.fence || (a.command!=6 && a.command!=0x406) || !unique(a) ||
         !apartFromTokens(storage_,length_)) return false;
+    if (dispatch_ && (!apartFromTokens(dispatch_,sizeof(*dispatch_)) ||
+        !apart(dispatch_,sizeof(*dispatch_),storage_,length_) ||
+        !apart(dispatch_,sizeof(*dispatch_),backing_,sizeof(*backing_)) ||
+        !apart(dispatch_,sizeof(*dispatch_),copies_,sizeof(*copies_)))) return false;
     if (!backing_ && !copies_) return true;
     return backing_ && copies_ && apart(backing_,sizeof(*backing_),copies_,sizeof(*copies_)) &&
         apart(backing_,sizeof(*backing_),storage_,length_) && apartFromTokens(backing_,sizeof(*backing_)) &&
@@ -78,7 +82,8 @@ bool Reservation::admissible() const {
 }
 
 bool Reservation::separate(const volatile void *p,size_t bytes) const {
-    if (!apart(p,bytes,storage_,length_) || !apartFromTokens(p,bytes)) return false;
+    if (!apart(p,bytes,storage_,length_) || !apartFromTokens(p,bytes) ||
+        (dispatch_ && !apart(p,bytes,dispatch_,sizeof(*dispatch_)))) return false;
     if (__atomic_load_n(&phase_,__ATOMIC_ACQUIRE)!=unsigned(Phase::reading)) return true;
     return (!backing_ || apart(p,bytes,backing_,sizeof(*backing_))) &&
            (!copies_ || apart(p,bytes,copies_,sizeof(*copies_)));
@@ -181,10 +186,12 @@ Report Session::execute(uint32_t tag,const Placement *prepared) {
         memory_.prepare(a_.hold,owner_.size_,owner_.routes_,owner_.grant_,a_.instance,tag,cleanup);
     if (rc!=kIOReturnSuccess) return {Outcome::refused,rc,cleanup};
     if (!memory_.separate(this,sizeof(*this)) || !memory_.separate(owner_.storage_,owner_.length_) ||
+        (owner_.dispatch_ && !memory_.separate(owner_.dispatch_,sizeof(*owner_.dispatch_))) ||
         !memory_.separate(&copies_,sizeof(copies_)) ||
         !memory_.separate(&a_.ready,sizeof(a_.ready)) || !memory_.separate(&a_.reset,sizeof(a_.reset)) ||
         !memory_.separate(&a_.lead,sizeof(a_.lead)) ||
-        !ready() || !card_.commandMatches(owner_.pool_.generation,false) || !ready())
+        !ready() || !card_.commandMatches(owner_.pool_.generation,false) || !ready() ||
+        (owner_.dispatch_ && !owner_.dispatch_->fresh()))
         return {Outcome::refused,kIOReturnNotReady,memory_.discard()};
     id_=memory_.binding();
     ordinal_=memory_.placement_.ordinal;

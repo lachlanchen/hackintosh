@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MIT
+// The fixture supplies PCI and DMA behavior, not the scheduler decision.
+enum class DispatchFault {
+    none, oldJob, wrongTicket, wrongWord, wrongInstance, range, multiple, zeroMask,
+    channelCount, noTime, staleStart, wrongEngine, wrongRunList, wrongQueue, wrongMask, shortTable,
+    stalePlan, staleLead, rewindPlan, rewindLead,
+    barAlias, lost, replaced, end
+};
+
+void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
+    using F=DispatchFault;
+    Fixture f(buffered);
+    setupSurvey(f);
+    auto &pci=f.pci;
+    pci.command=buffered ? 0x400 : 0;
+    pci.client=nullptr;
+    f.owner.entry=21;
+    pci.entry=22;
+    f.mapper.entry=privateMapper ? 0 : 23;
+    orchard::DomainLease<IOMapper> domain;
+    assert(domain.acquire(f.mapper));
+    Origin ids{f.owner.entry,pci.entry,f.mapper.entry,domain};
+    uint64_t ready=f.ticket,reset=0,lead=0,other=0;
+    Readbacks copies{};
+    Board b(f,Fault::none,copies);
+    Lease lease(b,MapFault::none,2);
+    const auto base=bus.controls.first;
+    const Binding id{f.epoch,bus.first+2*root*page,bus.first+2*ring*page,base,
+                     base+8192,0,0,0,f.tag,channel::Target::coherent};
+    const route::Lane assigned{2,1,3,3};
+    const Placement expected{f.epoch,f.ticket,57,base+16384,{0,0,0,4096,0,0,0},
+                             assigned,f.memory.enabled,0x200000,{base,base+8192,base+16384}};
+    Model hw{fault==F::lost ? SessionFault::lostLead : SessionFault::none,
+             lease,ready,reset,lead,id,expected};
+    Authority life(f,hw,DriverFault::none);
+    life.domain=&domain;
+    pci.driver=&life;
+    pci.lifetime=[](void *p,unsigned op) { return static_cast<Authority *>(p)->lifetime(op); };
+    pci.model=&hw;
+    pci.leadEvent=[](void *ctx,bool on) {
+        auto &m=*static_cast<Model *>(ctx);
+        auto &bar=m.lease.board.f.pci.bar;
+        if (on) {
+            assert(bar.surveying && bar.calls==22);
+            for (const auto &p:bar.pages) assert(p.acquired==p.released && p.acquired==p.unmapped);
+            bar.surveying=false;
+            bar.calls=0;
+        }
+        return m.changeLead(on);
+    };
+    pci.event=[](void *ctx,bool drain) { return static_cast<Model *>(ctx)->event(drain); };
+    if (fault==F::replaced) pci.event=[](void *ctx,bool drain) {
+        auto &m=*static_cast<Model *>(ctx);
+        const auto value=m.event(drain);
+        if (drain && m.lease.board.observations==4) m.lead=m.plan.ticket+1;
+        return value;
+    };
+    delays=0;
+    Allocation a{f.device,f.hold,{},pci.bar.base,uint16_t(pci.command|6),f.index,ready,reset,lead};
+    const HostGrant job{f.epoch,f.ticket};
+    Provider driver(ids,a,job,pci.bar,f.dma,copies);
+    auto offered=job;
+    auto lane=assigned;
+    uint32_t channels=4096,mask=expected.engineMask;
+    switch (fault) {
+    case F::oldJob: --offered.generation; break;
+    case F::wrongTicket: ++offered.ticket; break;
+    case F::wrongInstance: --lane.instance; break;
+    case F::range: lane.pbdma=4; break;
+    case F::multiple: ++mask; break;
+    case F::zeroMask: mask=0; break;
+    case F::channelCount: --channels; break;
+    case F::wrongEngine: ++lane.engine; break;
+    case F::wrongRunList: --lane.list; break;
+    case F::wrongQueue: --lane.pbdma; break;
+    case F::wrongMask: mask=4; break;
+    case F::shortTable: channels=2048; break;
+    default: break;
+    }
+    constexpr auto ns=channel::Runlist::budgetUs*1000;
+    board_clock::calls=0;
+    board_clock::back=fault==F::noTime ? 1 : 0;
+    board_clock::step=fault==F::staleStart ? ns : 1000;
+    // Inject the delay only after the independent FIFO survey finishes.
+    static unsigned mapped,target;
+    static bool backwards;
+    mapped=0;
+    backwards=fault==F::rewindPlan || fault==F::rewindLead;
+    target=(fault==F::stalePlan || fault==F::rewindPlan) ? 1 :
+           (fault==F::staleLead || fault==F::rewindLead) ? 2 : 0;
+    if (target) board_clock::mappedTime=[](uint64_t tick) -> uint64_t {
+        if (bus.bytes && bus.controls.bytes && ++mapped==target)
+            return backwards ? 0 : ns+1000;
+        return tick;
+    };
+    alignas(page) HostDispatch permit(offered,lane,channels,mask,fault==F::wrongWord ? other : lead);
+    if (fault==F::barAlias) pci.bar.pages[1].alias=reinterpret_cast<uintptr_t>(&permit);
+    auto call=[&] { return driver.runHost(permit,53,f.tag); };
+    const auto result=compete<Result>(call,[](Result r){ return r.provider==Exit::busy; });
+    assert(call().provider==Exit::busy && !life.approvals && !other);
+    assert(result.copied()==(fault==F::none));
+    const bool early=fault>=F::oldJob && fault<=F::staleStart;
+    assert(life.opens==unsigned(!early));
+    assert(mapped==target);
+    board_clock::mappedTime=nullptr;
+    board_clock::step=1000;
+    board_clock::back=board_clock::calls=0;
+    assert(lead==(fault==F::replaced ? f.ticket+1 : 0));
+    if (fault==F::none) {
+        assert(hw.switches==2 && b.transferred && lease.commits==7 && b.release(id));
+    } else if (fault==F::lost || fault==F::replaced) {
+        assert(result.provider==Exit::isolated && result.job.transfer==Outcome::isolated);
+        assert(hw.switches==1 && bus.bytes && bus.controls.bytes && life.pinned(1));
+        assert(driver.releaseAfterReset()==Exit::isolated);
+        pci.event=nullptr;
+        reset=job.ticket;
+        ready=f.ready=f.ticket=0;
+        ++f.epoch;
+        pci.command=0x400;
+        if (lead) assert(driver.releaseAfterReset()==Exit::isolated);
+        lead=0;
+        assert(driver.releaseAfterReset()==Exit::retired);
+    } else {
+        assert(!hw.switches && !b.opened && result.job.transfer==Outcome::refused);
+        assert(result.provider==(early ? Exit::refused : Exit::restored));
+    }
+    assert(life.closes==life.opens && life.pinned(0));
+    // A fresh provider with the same credentials cannot replay a spent permit.
+    if (fault==F::none) {
+        Memory fresh;
+        Provider retry(ids,a,job,pci.bar,fresh,copies);
+        assert(retry.runHost(permit,53,f.tag).provider==Exit::refused);
+        assert(life.opens==1 && life.closes==1 && life.pinned(0) && !lead);
+    }
+    assert(!bus.bytes && !bus.controls.bytes && !bus.allocations && !bus.commands && !bus.controls.commands);
+    domain.retire();
+    assert(!f.mapper.refs);
+}
+
+void dispatchTests() {
+    for (bool privateMapper:{false,true}) for (bool buffered:{false,true})
+        for (unsigned i=0;i<unsigned(DispatchFault::end);++i)
+            checkDispatch(static_cast<DispatchFault>(i),privateMapper,buffered);
+    std::printf("GP106 dispatch: four mapped jobs and %u interruptions with the host scheduler. No device.\n",
+                4*(unsigned(DispatchFault::end)-1));
+}

@@ -24,6 +24,33 @@ protected:
     ~Scheduler()=default;
 };
 
+// Issued by the board owner, not by reading an idle FIFO. The route and
+// channel count must be known independently before opening the provider.
+// One such dispatch per ticket; keep it alive until the provider retires.
+class HostDispatch final : private Scheduler {
+    friend class Provider;
+    friend class Session;
+public:
+    HostDispatch(HostGrant job,route::Lane lane,unsigned channels,uint32_t mask,uint64_t &lead)
+        :job_(job),lane_(lane),channels_(channels),mask_(mask),lead_(lead),issued_(nowNs()),last_(issued_) {}
+    HostDispatch(const HostDispatch &)=delete;
+    HostDispatch &operator=(const HostDispatch &)=delete;
+private:
+    static uint64_t nowNs();
+    bool fresh();
+    bool begin(const HostGrant &,const Allocation &,uint64_t previous);
+    bool approve(const Placement &) override;
+    bool withdraw();
+    const HostGrant job_;
+    const route::Lane lane_;
+    const unsigned channels_;
+    const uint32_t mask_;
+    uint64_t &lead_;
+    const uint64_t issued_;
+    uint64_t last_,ordinal_=0;
+    bool used_=false,published_=false;
+};
+
 enum class Exit { busy, refused, restored, isolated, retired, failed };
 struct Result {
     Exit provider;
@@ -41,6 +68,7 @@ public:
     Provider(const Provider &)=delete;
     Provider &operator=(const Provider &)=delete;
     [[nodiscard]] Result run(Scheduler &,uint64_t previous,uint32_t tag);
+    [[nodiscard]] Result runHost(HostDispatch &,uint64_t previous,uint32_t tag);
     // Only the separate power/reset owner may end an isolated job.
     [[nodiscard]] Exit releaseAfterReset();
 private:
@@ -54,6 +82,7 @@ private:
     void pin();
     void drop();
     Exit close(bool);
+    Result runOnce(Scheduler &,HostDispatch *,uint64_t,uint32_t);
     Report review(Scheduler &,uint64_t,uint32_t);
     Exit release(const Report &);
     const Origin origin_;

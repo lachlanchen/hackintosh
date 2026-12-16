@@ -40,7 +40,7 @@ HOST_SURVEY = ("3c3bd4bb4b31ab0fc2ef09a02a4e82164f73d81cf0cf819fa99538e6570e1782
                "e39cfd7c2abadd8423022ed251a578610723551aa7d6d9dbd9ea9d6be6cb47cb", (246,71,4,1))
 
 
-COPY_OBJECT = "119a7655babf74501ca49e4915f1daa22f6a13dc98b515a11762579fc08927e3"
+COPY_OBJECT = "435ec62c4b8112c9e2af3035cd816ae9b63e01f7883417a53797dfd8e037e669"
 COPY_PROVIDERS = {"com.apple.kpi.iokit": 11, "com.apple.kpi.libkern": 8,
                   "com.apple.kpi.mach": 3, "com.apple.iokit.IOPCIFamily": 4}
 LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"

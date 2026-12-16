@@ -286,6 +286,7 @@ struct Board final : copy::Device {
 #include "gp106_copy_card.inc"
 #include "gp106_copy_session.inc"
 #include "gp106_copy_provider.inc"
+#include "gp106_copy_dispatch.inc"
 
 static void hostGuard() {
     for (bool buffered:{false,true}) for (int fault=0;fault<18;++fault) {
@@ -362,6 +363,7 @@ void copyWindowTests() {
     cardTests();
     sessionTests();
     providerTests();
+    dispatchTests();
     hostGuard();
     constexpr uint32_t bound=0x80000400;
     status::Sample s{0,0,0,0,0,0,bound};
