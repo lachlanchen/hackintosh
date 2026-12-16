@@ -29,6 +29,12 @@ class DefaultTests(unittest.TestCase):
             self.assertEqual(orchard_setup.main(["check-defaults"]), 0)
             self.assertIn("GPU test profile", out.getvalue())
             self.assertIn("EFI not checked", out.getvalue())
+            with patch.dict(data, fusion_trial="waiting", fusion_next="identify", station_video=True):
+                self.assertEqual(defaults.check(), 0)
+                self.assertIn("all.cfg: built-in Wi-Fi waiting for GTX checks", out.getvalue())
+            with patch.dict(data, fusion_trial="stopped"):
+                self.assertEqual(defaults.check(), 0)
+                self.assertIn("Stopped for this boot", out.getvalue())
             efi.assert_not_called()
             active.return_value = "normal"
             self.assertEqual(orchard_setup.main(["check-defaults", "--efi", "/Volumes/ESP"]), 0)
