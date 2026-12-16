@@ -37,7 +37,7 @@ public:
     [[nodiscard]] Cleanup releaseAfterReset();
 private:
     friend class Session;
-    bool preflight(uint64_t generation) const;
+    bool commandMatches(uint64_t generation,bool lead) const;
     using Binding=channel::Binding;
     using Page=channel::FifoPage;
     struct Mapping {

@@ -1546,8 +1546,8 @@ object links offline. No boot profile contains this path.
 
 **2026-12-16, offline.** [CopyCard](../gpu/gp106/CopyCard.cpp) now connects
 the fixed two-entry copy window to IOKit. The public entry points run once
-and retire after independent reset. There is no user client, attach path,
-power request or method to enable bus mastering. The caller must already
+and retire after independent reset. The adapter itself has no user client,
+attach path, power request or method to enable bus mastering. Its session must already
 own a GP106 in D0 with the exact decode and DMA command, a dedicated mapper,
 an exclusive scheduler and a private VRAM grant for the life of the job.
 
@@ -1621,7 +1621,7 @@ identity and the same POST indication at `0x2240c`. No PFB size access
 before that indication. A set bit does not certify the firmware.
 
 The survey releases all six page mappings before a worker can run.
-Only the separate owner can then change PCI bus mastering; keep the
+Only the separate owner can then grant PCI bus mastering to that session; keep the
 same provider, BAR object and physical extent, power, epoch, mapper,
 scheduler and exclusive grant. Neither raw readings nor an allocation
 address can be supplied to the worker. One worker consumes the verified
@@ -1655,17 +1655,48 @@ domain is exclusive or that a physical CE is ready to execute.
 The pinned comparison covered 12,544 TOP cases against Nouveau and
 10,240 controller and queue selections against NVIDIA's GP106 headers.
 
+#### Bus-lead transition
+
+The sixth, independent grant word must stay zero for the entire survey.
+A successful survey alone does not entitle a worker to use the bus. The
+owner must publish the exact allocation ticket and continue to hold the
+board exclusively. The session prepares and checks all DMA storage and
+page aliases with PCI memory decode on and bus mastering **off**.
+
+The [IOPCIFamily setter](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1243-L1265)
+reports the previous bit. Check it and re-read the full command after
+each transition, with the provider, D0, BAR, mapper and grant still
+valid. Do not retry a contested transition. Recheck the grant between
+register accesses. After certified engine cleanup, restore the bit before
+releasing DMA. An uncertain transition holds memory even when the copy
+adapter never mapped a page. A failed worker cannot certify its own reset.
+
 Run `bash scripts/build_gp106.sh copy` and `bash scripts/build_gp106.sh copy-tsan`.
 The [session test](../tests/gp106_copy_session.inc) covered two racing
-readers, 36 survey faults and 245 interruptions (five ownership words
-at each of 49 PCI checks). The transfer suite ran 12 successful and 54
-failed cases, including six rejected before the two workers race, under
+readers, 36 survey faults and 294 interruptions (six ownership words
+at each of 49 PCI checks). The transfer suite ran 12 successful and 90
+failed cases, including missing, stale and revoked bus grants, under
 ASan/UBSan and separately TSan. The inventory, capacity, qualification
 and board kexts kept their pinned executables and boot imports. A
 failed comparison, failed DMA cleanup
 or incomplete release never counts as success. Quarantined memory remains
 pinned until the old epoch ends, the live tickets and readiness clear,
 and the owner independently acknowledges reset for that exact ticket.
+
+On 24G720, use the object path printed by either build:
+
+```sh
+python3 -B tools/gp106_imports.py copy "$COPY_BUILD/CopyPreflight.o"
+```
+
+Both builds produced the same x86-64 object. The [verifier](../tools/gp106_imports.py)
+checks the object digest and the qualification library declaration, then
+uses a temporary table of zero-valued references, not the copy code, for
+`kmutil libraries`. All 25 imports resolved: ten IOKit, eight libkern,
+three Mach and four IOPCIFamily, including the bus-lead setter. This is
+not a load test. No installed driver contains this worker. Real board
+ownership, a verified private VRAM allocation and an actual hardware
+copy are still required before a compute test.
 
 #### Private copy-engine storage
 

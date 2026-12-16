@@ -35,6 +35,7 @@ uint64_t Card::nowUs() const {
 
 bool Card::tokens() const {
     return (phase_==Phase::reserving || phase_==Phase::active) &&
+        (!device_.fence || device_.fence->intact()) &&
         __atomic_load_n(&hold_.epoch,__ATOMIC_ACQUIRE)==id_.generation &&
         __atomic_load_n(&hold_.fifoReady,__ATOMIC_ACQUIRE)==id_.generation &&
         __atomic_load_n(&hold_.ticket,__ATOMIC_ACQUIRE)==plan_.ticket;
@@ -44,13 +45,15 @@ bool Card::held() const {
     return tokens() && lease_.held(id_,plan_) && tokens();
 }
 
-bool Card::preflight(uint64_t generation) const {
-    if (phase_!=Phase::fresh || !generation || !base_ || (base_&(barBytes-1)) ||
+bool Card::commandMatches(uint64_t generation,bool lead) const {
+    if ((phase_!=Phase::fresh && phase_!=Phase::released) || count_ || unmapFailed_ ||
+        !generation || !base_ || (base_&(barBytes-1)) ||
         (command_!=6 && command_!=0x406) || &hold_.mapper!=&device_.mapper ||
         &hold_.epoch!=&device_.epoch) return false;
     IODeviceMemory *bar=nullptr;
     const auto c=barState(device_,generation,base_,bar);
-    return c.card && !c.power && c.command==command_ && bar;
+    const auto expected=lead ? command_ : uint16_t(command_&~4u);
+    return c.card && !c.power && c.command==expected && bar;
 }
 
 bool Card::provider() const {

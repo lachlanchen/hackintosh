@@ -11,10 +11,42 @@ import stage_battery_core as battery
 
 
 class BootImportTests(unittest.TestCase):
+    def test_copy_object_and_lead_provider_are_pinned(self):
+        owners = {f"_ref_{k}_{i}": owner for k, (owner, count) in enumerate(gpu.COPY_PROVIDERS.items())
+                  for i in range(count)}
+        owners[gpu.LEAD_SYMBOL] = owners.pop("_ref_3_0")
+
+        def report(table):
+            return "\n".join(f"{n} in {boot.KERNEL}: {owner} ({boot.VERSIONS[owner]})"
+                             for n, owner in table.items())
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(gpu, "nm") as names, \
+                patch.object(gpu, "reference_report") as probe, patch.object(gpu, "digest") as digest:
+            obj = Path(temp).resolve()/"CopyPreflight.o"
+            obj.touch()
+            digest.return_value = "0"*64
+            self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_copy, obj)
+            names.assert_not_called()
+            digest.return_value = gpu.COPY_OBJECT
+            names.return_value = set(owners) - {gpu.LEAD_SYMBOL} | {"_other"}
+            self.assertRaisesRegex(ValueError, "imports", gpu.verify_copy, obj)
+            probe.assert_not_called()
+            names.return_value = set(owners)
+            probe.return_value = report(owners)
+            gpu.verify_copy(obj)
+            self.assertEqual(probe.call_args.args[0], set(owners))
+            swapped = owners.copy()
+            swapped["_ref_0_0"], swapped[gpu.LEAD_SYMBOL] = owners[gpu.LEAD_SYMBOL], owners["_ref_0_0"]
+            probe.return_value = report(swapped)
+            self.assertRaisesRegex(ValueError, "providers", gpu.verify_copy, obj)
+            probe.return_value = report(owners)
+            digest.side_effect = [gpu.COPY_OBJECT, "0"*64]
+            self.assertRaisesRegex(ValueError, "changed", gpu.verify_copy, obj)
+
     def test_build_qualification_pin_is_mode_specific_without_local_boot_collection(self):
         name="OrchardGP106Qualification"
         modes={"qualification":gpu.BUILDS[name],"capacity":gpu.CAPACITY,
-               "inventory":gpu.INVENTORY,"board":gpu.BOARD}
+               "inventory":gpu.INVENTORY,"board":gpu.BOARD,"paths":gpu.PATHS,"drain":gpu.DRAIN}
         with tempfile.TemporaryDirectory() as temp, patch.object(gpu,"resolve") as resolve:
             bundle=Path(temp).resolve()/(name+".kext")
             bundle.mkdir()

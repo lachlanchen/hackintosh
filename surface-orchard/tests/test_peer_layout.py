@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 from native_wifi_abi import peer_unsupported
 from peer_controller import CREATE, check_station
-from peer_imports import check_table, references
+from boot_imports import check_table, references
 import peer_layout as layout
 import peer_dispatch as dispatch
 

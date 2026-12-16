@@ -174,6 +174,11 @@ public:
     void *model=nullptr;
     IODeviceMemory *alternate=nullptr;
     unsigned (*event)(void *,bool)=nullptr;
+    bool (*leadEvent)(void *,bool)=nullptr;
+    bool setBusLeadEnable(bool on) {
+        assert(leadEvent && model);
+        return leadEvent(model,on);
+    }
 #endif
     bool isOpen(IOService *x) {
 #ifdef ORCHARD_COPY_CARD

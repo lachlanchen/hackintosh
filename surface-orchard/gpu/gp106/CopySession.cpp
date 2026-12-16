@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "CopySession.hpp"
+#if !defined(ORCHARD_COPY_CARD) || defined(ORCHARD_CAPACITY_ONLY)
+#error "The copy owner is isolated from the qualification driver"
+#endif
 
 namespace orchard::pascal::copy {
 namespace {
@@ -8,7 +11,7 @@ uint64_t readToken(const uint64_t &word) {
 }
 bool unique(const Allocation &a) {
     const auto &h=a.hold;
-    const uint64_t *fields[]={&h.epoch,&h.fifoReady,&h.ticket,&a.ready,&a.reset};
+    const uint64_t *fields[]={&h.epoch,&h.fifoReady,&h.ticket,&a.ready,&a.reset,&a.lead};
     for (unsigned i=0;i<sizeof(fields)/sizeof(*fields);++i) {
         if (reinterpret_cast<uintptr_t>(fields[i])%alignof(uint64_t)) return false;
         for (unsigned j=0;j<i;++j) if (fields[i]==fields[j]) return false;
@@ -30,9 +33,13 @@ bool Reservation::intact() const {
     const auto &a=allocation_;
     const auto &h=a.hold;
     const auto &g=pool_;
-    return g.generation && g.ticket && readToken(a.ready)==g.ticket &&
+    const auto phase=__atomic_load_n(&phase_,__ATOMIC_ACQUIRE);
+    if (phase!=unsigned(Phase::reading) && phase!=unsigned(Phase::verified)) return false;
+    const uint64_t expected=phase==unsigned(Phase::reading) ? 0 : g.ticket;
+    return g.generation && g.ticket && readToken(a.lead)==expected && readToken(a.ready)==g.ticket &&
         readToken(h.epoch)==g.generation && readToken(h.fifoReady)==g.generation &&
-        readToken(h.ticket)==g.ticket && !readToken(a.reset) && readToken(a.ready)==g.ticket;
+        readToken(h.ticket)==g.ticket && !readToken(a.reset) && readToken(a.ready)==g.ticket &&
+        readToken(a.lead)==expected;
 }
 
 bool Reservation::separate(const volatile void *p,size_t bytes) const {
@@ -40,7 +47,8 @@ bool Reservation::separate(const volatile void *p,size_t bytes) const {
     const auto &h=a.hold;
     return apart(p,bytes,this,sizeof(*this)) && apart(p,bytes,&a.ready,sizeof(a.ready)) &&
         apart(p,bytes,&a.reset,sizeof(a.reset)) && apart(p,bytes,&h.epoch,sizeof(h.epoch)) &&
-        apart(p,bytes,&h.fifoReady,sizeof(h.fifoReady)) && apart(p,bytes,&h.ticket,sizeof(h.ticket));
+        apart(p,bytes,&h.fifoReady,sizeof(h.fifoReady)) && apart(p,bytes,&h.ticket,sizeof(h.ticket)) &&
+        apart(p,bytes,&a.lead,sizeof(a.lead));
 }
 
 bool Reservation::survey(uint64_t previous) {
@@ -51,8 +59,7 @@ bool Reservation::survey(uint64_t previous) {
     const auto read=[&]() {
         if (previous>UINT64_MAX-readings || a.device.fence || (a.command!=6 && a.command!=0x406) ||
             !unique(a) || !intact()) return false;
-        // The only permitted change between survey and transfer is master
-        // enable, by the separate power owner. Never change PCI state here.
+        // Never change PCI state on this read-only path.
         frame::Lease lease{pool_.generation,previous,a.base,uint16_t(a.command&~4u)};
         frame::Probe capacity;
         frame::RouteProbe route;
@@ -69,6 +76,18 @@ bool Reservation::survey(uint64_t previous) {
 bool Session::ready() const {
     return __atomic_load_n(&owner_.consumer_,__ATOMIC_ACQUIRE)==reinterpret_cast<uintptr_t>(this) &&
         owner_.intact();
+}
+
+bool Session::changeLead(bool enable) {
+    const auto gen=owner_.pool_.generation;
+    if (!memory_.leadHeld_ || !ready() || !card_.commandMatches(gen,!enable) || !ready())
+        return false;
+    // IOPCIFamily reports the previous bit, not success. Never retry a
+    // contested transition or clear a bit acquired by another driver.
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    const bool prior=a_.device.pci.setBusLeadEnable(enable);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    return prior!=enable && ready() && card_.commandMatches(gen,enable) && ready();
 }
 
 bool Session::admits(const volatile void *p,size_t bytes) const {
@@ -100,10 +119,13 @@ void Session::isolate(const Binding &id) {
 
 bool Session::resetConfirmed(const Binding &id) const {
     const auto &h=a_.hold;
-    return phase_==Phase::isolated && id==id_ && memory_.pinned_ &&
+    const bool isolated=phase_==Phase::isolated && memory_.pinned_;
+    const bool uncertain=phase_==Phase::uncertainPCI && !memory_.pinned_;
+    return (isolated || uncertain) && memory_.leadHeld_ && id==id_ && !readToken(a_.lead) &&
         readToken(a_.reset)==owner_.pool_.ticket && !readToken(a_.ready) &&
         !readToken(h.ticket) && !readToken(h.fifoReady) &&
-        readToken(h.epoch)!=id_.generation && readToken(a_.reset)==owner_.pool_.ticket;
+        readToken(h.epoch)!=id_.generation && !readToken(a_.lead) &&
+        readToken(a_.reset)==owner_.pool_.ticket;
 }
 
 Report Session::run(uint32_t tag) {
@@ -116,7 +138,7 @@ Report Session::run(uint32_t tag) {
                                      false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE) || memory_.used_)
         return {Outcome::refused,kIOReturnBusy,kIOReturnBusy};
     if (!unique(a_) || !admits(&copies_,sizeof(copies_)) || !admits(&memory_,sizeof(memory_)) ||
-        !ready() || !card_.preflight(owner_.pool_.generation) || !ready())
+        !ready() || !card_.commandMatches(owner_.pool_.generation,false) || !ready())
         return {Outcome::refused,kIOReturnNotReady,kIOReturnSuccess};
     const auto &grant=owner_.grant_;
     IOReturn cleanup=kIOReturnSuccess;
@@ -124,13 +146,24 @@ Report Session::run(uint32_t tag) {
     if (rc!=kIOReturnSuccess) return {Outcome::refused,rc,cleanup};
     if (!memory_.separate(this,sizeof(*this)) || !memory_.separate(&owner_,sizeof(owner_)) ||
         !memory_.separate(&a_.ready,sizeof(a_.ready)) || !memory_.separate(&a_.reset,sizeof(a_.reset)) ||
-        !ready() || !card_.preflight(grant.generation) || !ready())
+        !memory_.separate(&a_.lead,sizeof(a_.lead)) ||
+        !ready() || !card_.commandMatches(grant.generation,false) || !ready())
         return {Outcome::refused,kIOReturnNotReady,memory_.discard()};
     id_=memory_.binding();
     ordinal_=memory_.placement_.ordinal;
+    memory_.leadHeld_=true;
+    if (!changeLead(true)) {
+        phase_=Phase::uncertainPCI;
+        return {Outcome::isolated,kIOReturnIOError,kIOReturnBusy};
+    }
     phase_=Phase::active;
     const auto result=card_.run();
     if (result==Outcome::isolated) return {result,kIOReturnSuccess,kIOReturnBusy};
+    if (!changeLead(false)) {
+        phase_=Phase::uncertainPCI;
+        return {Outcome::isolated,kIOReturnSuccess,kIOReturnBusy};
+    }
+    memory_.leadHeld_=false;
     phase_=Phase::spent;
     cleanup=memory_.discard();
     if (cleanup==kIOReturnSuccess && !ready()) cleanup=kIOReturnNotReady;
@@ -138,9 +171,13 @@ Report Session::run(uint32_t tag) {
 }
 
 Recovery Session::releaseAfterReset() {
-    if (phase_!=Phase::isolated) return {Card::Cleanup::refused,kIOReturnBusy};
-    const auto bar=card_.releaseAfterReset();
+    if (!resetConfirmed(id_)) return {Card::Cleanup::refused,kIOReturnBusy};
+    auto bar=Card::Cleanup::refused;
+    if (phase_==Phase::isolated) bar=card_.releaseAfterReset();
+    else if ((card_.phase_==Card::Phase::fresh || card_.phase_==Card::Phase::released) &&
+             !card_.count_ && !card_.unmapFailed_) bar=Card::Cleanup::released;
     if (bar==Card::Cleanup::refused) return {bar,kIOReturnBusy};
+    memory_.leadHeld_=false;
     phase_=Phase::spent;
     __builtin_memset(&copies_,0,sizeof(copies_));
     return {bar,memory_.discard()};

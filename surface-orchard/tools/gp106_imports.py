@@ -1,9 +1,12 @@
 """Verify the offline Surface GP106 kexts without a boot profile or hardware I/O."""
 from collections import Counter
+from hashlib import sha256
 from pathlib import Path
+import plistlib
 
-from boot_imports import resolve
+from boot_imports import check, nm, reference_report, resolve
 from usb_gpu_visibility import inventory
+from verify_recovery import digest
 
 # Plist, Mach-O, then exact BootKC provider counts (iokit, libkern, mach, bsd).
 BUILDS = {
@@ -31,6 +34,32 @@ PATHS = ("b425b66f8e529df8da7f372ac3fad4a5cfbdd91dd11fe9701a759715eecf8642",
          "5e7aa796017e30d1ef26bc55a2971dfb7ee7674d3148712f2de476ff81eab23d", BOARD[2])
 DRAIN = ("f312f54105fdc8d2ede6b8f9a735b6ab29461a5a762da111515944bf668ea2d6",
          "e20af90ee8ad6587842882e1d624f2598caae8a609847ec4bd0a21d7827a2143", (246,70,4,1))
+
+
+COPY_OBJECT = "d29c2cf0ed9b0cbc5ed7bfb8e1efa8ec60748454990fbf1c345c3db026f2abfb"
+COPY_PROVIDERS = {"com.apple.kpi.iokit": 10, "com.apple.kpi.libkern": 8,
+                  "com.apple.kpi.mach": 3, "com.apple.iokit.IOPCIFamily": 4}
+LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"
+
+
+def verify_copy(path):
+    """Check the preflight object against the qualification driver's library declaration."""
+    path = path.absolute()
+    if (path.name != "CopyPreflight.o" or path.resolve(strict=True) != path or
+            not path.is_file() or digest(path) != COPY_OBJECT):
+        raise ValueError("Expected the reviewed GP106 copy object")
+    info = (Path(__file__).resolve().parents[1]/"gpu/gp106/Qualification.plist").read_bytes()
+    if sha256(info).hexdigest() != BUILDS["OrchardGP106Qualification"][0]:
+        raise ValueError("Changed qualification library declaration")
+    libraries = plistlib.loads(info)["OSBundleLibraries"]
+    required = nm(path, "-ju")
+    if len(required) != sum(COPY_PROVIDERS.values()) or LEAD_SYMBOL not in required:
+        raise ValueError("Unexpected GP106 copy imports")
+    found = check(reference_report(required, libraries), required, libraries)
+    if (Counter(found.values()) != COPY_PROVIDERS or
+            found[LEAD_SYMBOL] != "com.apple.iokit.IOPCIFamily" or digest(path) != COPY_OBJECT):
+        raise ValueError("Copy providers or object changed")
+    print(f"GP106 copy: matched object and {len(found)} boot imports. No driver packaged or loaded.")
 
 
 def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False):
@@ -78,4 +107,7 @@ if __name__ == "__main__":
     parser.add_argument("mode")
     parser.add_argument("bundle",type=Path)
     args=parser.parse_args()
-    check_build(args.mode,args.bundle)
+    if args.mode == "copy":
+        verify_copy(args.bundle)
+    else:
+        check_build(args.mode,args.bundle)

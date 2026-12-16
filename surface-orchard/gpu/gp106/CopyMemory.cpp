@@ -175,7 +175,7 @@ IOReturn Memory::verify(Hold h,State expected) {
 }
 
 IOReturn Memory::discard() {
-    if (pinned_) return kIOReturnBusy;
+    if (pinned_ || leadHeld_) return kIOReturnBusy;
     mapper_=nullptr;
     epoch_=ready_=ticket_=nullptr;
     image_=nullptr;

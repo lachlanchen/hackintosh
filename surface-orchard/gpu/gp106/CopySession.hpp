@@ -6,7 +6,8 @@ namespace orchard::pascal::copy {
 // One per exclusive grant, supplied by the service holding the powered
 // provider. ready is the ticket for this engine, private VRAM, coherent
 // DMA and sole scheduler/flush ownership, not a bit read from a register.
-// Only that service may publish reset after revocation and hardware reset.
+// The separate lead grant must be zero during survey. Only this owner
+// may publish the ticket afterwards, or confirm reset after revocation.
 struct Allocation {
     frame::Device device;
     Hold hold;
@@ -14,7 +15,7 @@ struct Allocation {
     uint32_t base;
     uint16_t command;
     unsigned instance;
-    const uint64_t &ready, &reset;
+    const uint64_t &ready, &reset, &lead;
 };
 
 class Reservation final : private frame::SurveyFence {
@@ -74,8 +75,9 @@ public:
     [[nodiscard]] Recovery releaseAfterReset();
 private:
     using Binding=channel::Binding;
-    enum class Phase { initial, active, isolated, spent };
+    enum class Phase { initial, active, isolated, uncertainPCI, spent };
     bool ready() const;
+    bool changeLead(bool enable);
     bool admits(const volatile void *,size_t) const override;
     bool held(const Binding &,const Placement &) const override;
     bool synchronize(const Binding &,const Placement &,const status::Sample &,Observation &) override;

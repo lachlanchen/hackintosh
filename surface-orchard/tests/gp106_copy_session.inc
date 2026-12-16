@@ -2,22 +2,50 @@
 // These are fixture PCIe events, not a replacement BoardLease. Exercise
 // Session with its own readbacks, interrupts, address checks and teardown.
 enum class SessionFault {
-    none,alias,route,extent,stale,reset,wrongPower,wrongDevice,mapper,moved,decodeOnly,publish,postflight,
-    badRead,poolAlias,readyAlias,resetAlias,wrongVendor,revoked,unexpectedReset,dmaFault,status,bar,resetBar,resetDMA,
+    none,alias,grantAlias,earlyLead,route,extent,stale,reset,wrongPower,wrongDevice,mapper,moved,
+    noLead,wrongLead,foreignLead,publish,postflight,badRead,poolAlias,readyAlias,resetAlias,leadAlias,
+    wrongVendor,revoked,lostLead,unexpectedReset,dmaFault,status,bar,resetBar,resetDMA,
+    contestedOn,ignoredOn,powerOn,movedOn,staleOn,changedOn,
+    contestedOff,ignoredOff,powerOff,movedOff,staleOff,changedOff,
     corrupt,complete,detach,count
 };
 
 struct Model {
     SessionFault fault;
     Lease &lease;
-    uint64_t &ready,&reset;
+    uint64_t &ready,&reset,&lead;
     Binding id;
     Placement plan;
     const void *alias=nullptr;
+    unsigned switches=0;
+
+    bool changeLead(bool on) {
+        auto &b=lease.board;
+        auto &pci=b.f.pci;
+        assert(lead==plan.ticket && bus.allocations==1 && bus.commands==1 &&
+               !bus.releases && !bus.detaches && b.f.dma.discard()==kIOReturnBusy);
+        assert(++switches==unsigned(on ? 1 : 2));
+        if (on) assert(bus.reads==1 && !b.opened && !pci.bar.calls);
+        else {
+            if (fault==SessionFault::badRead) assert(!b.opened && bus.reads==2);
+            else assert(b.transferred && lease.commits==7);
+            for (const auto &m:pci.bar.pages) assert(m.acquired==m.released);
+        }
+        const bool prior=(pci.command&4)!=0;
+        assert(prior!=on && pci.command==(on ? 2 : 6)+(pci.command&0x400));
+        const auto first=on ? SessionFault::contestedOn : SessionFault::contestedOff;
+        const auto n=unsigned(fault)-unsigned(first);
+        if (n!=1) pci.command^=4;
+        if (n==2) pci.power=3;
+        if (n==3) pci.parent=nullptr;
+        if (n==4) lead=0;
+        if (n==5) pci.command^=0x400;
+        return n ? prior : !prior;
+    }
 
     unsigned event(bool drain) {
         auto &b=lease.board;
-        if (bus.reads<2) {
+        if (bus.reads<2 || fault==SessionFault::badRead || switches==2) {
             if (fault==SessionFault::postflight && bus.reads==1) ready=0;
             assert(!drain);
             return 0;
@@ -33,6 +61,7 @@ struct Model {
             switch (fault) {
             case SessionFault::wrongVendor: return 0xffff;
             case SessionFault::revoked: ready=0; break;
+            case SessionFault::lostLead: lead=0; break;
             case SessionFault::unexpectedReset: reset=plan.ticket; break;
             case SessionFault::dmaFault: b.dma.words[0x8c/4]=0x8000; break;
             case SessionFault::resetBar: b.f.pci.bar.pages[0].fail=true; return 0;
@@ -79,8 +108,8 @@ static unsigned surveyRead(ReadFault fault,unsigned n=0) {
     auto &bar=pci.bar;
     pci.checks=0;
     Pool pool{f.epoch,f.ticket,{0x400000,0x210000},0,{}};
-    uint64_t ready=f.ticket,reset=0,previous=UINT64_MAX-Reservation::readings;
-    alignas(page) Reservation owner({f.device,f.hold,{5,8,0},bar.base,6,f.index,ready,reset},pool,bar);
+    uint64_t ready=f.ticket,reset=0,lead=0,previous=UINT64_MAX-Reservation::readings;
+    alignas(page) Reservation owner({f.device,f.hold,{5,8,0},bar.base,6,f.index,ready,reset,lead},pool,bar);
     pool={};
     switch (fault) {
     case ReadFault::master: pci.command=6; break;
@@ -102,10 +131,10 @@ static unsigned surveyRead(ReadFault fault,unsigned n=0) {
     case ReadFault::overlap: bar.pages[n].alias=reinterpret_cast<uintptr_t>(&owner); break;
     case ReadFault::wrongPage: bar.pages[n].shift=4096; break;
     case ReadFault::revoke:
-        pci.changeAt=n/5+1;
+        pci.changeAt=n/6+1;
         {
-            uint64_t *words[]={&ready,&reset,&f.ready,&f.epoch,&f.ticket};
-            pci.changeEpoch=words[n%5];
+            uint64_t *words[]={&ready,&reset,&f.ready,&f.epoch,&f.ticket,&lead};
+            pci.changeEpoch=words[n%6];
         }
         break;
     default: break;
@@ -155,19 +184,21 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
               {{f.grant.extent.offset-Pool::unit,Pool::unit}}};
     alignas(page) uint64_t ready=f.ticket;
     alignas(page) uint64_t reset=0;
+    alignas(page) uint64_t lead=fault==SessionFault::earlyLead ? f.ticket : 0;
     alignas(page) Readbacks copies{};
     Board b(f,fault==SessionFault::status ? Fault::lateCopy : Fault::none,copies);
     Lease lease(b,fault==SessionFault::bar ? MapFault::unmap : MapFault::none,2);
     const auto &g=f.grant;
     Binding id{f.epoch,bus.first+2*root*page,bus.first+2*ring*page,g.extent.offset,
                g.extent.offset+page+channelId*512,channelId,g.group,g.runQueue,f.tag};
-    Model hw{fault,lease,ready,reset,id,{}};
+    Model hw{fault,lease,ready,reset,lead,id,{}};
     assert(place(f.memory,f.evidence,g,f.index,hw.plan));
     if (fault==SessionFault::route) pci.bar.pages[5].words[2]=511;
     if (fault==SessionFault::extent) pool.extent.bytes-=Pool::unit;
     alignas(page) Reservation owner({f.device,f.hold,{g.channel,g.group,g.runQueue},pci.bar.base,
                        uint16_t(pci.command|4),f.index,
-                       fault==SessionFault::alias ? f.ticket : ready,reset},pool,pci.bar);
+                       fault==SessionFault::alias ? f.ticket : ready,reset,
+                       fault==SessionFault::grantAlias ? reset : lead},pool,pci.bar);
     pool={};
     Session job(owner,f.dma,copies),second(owner,f.dma,copies);
     assert(job.run(f.tag).setup==kIOReturnNotReady);
@@ -183,9 +214,10 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
     assert(verified && pci.bar.calls==6 && !f.mapper.refs && !bus.allocations);
     pci.bar.surveying=false;
     pci.bar.calls=0;
-    if (fault!=SessionFault::decodeOnly) pci.command|=4;
+    lead=f.ticket;
     pci.model=&hw;
     pci.event=[](void *h,bool drain) { return static_cast<Model *>(h)->event(drain); };
+    pci.leadEvent=[](void *h,bool on) { return static_cast<Model *>(h)->changeLead(on); };
     delays=0;
     board_clock::step=1000;
     board_clock::back=board_clock::calls=0;
@@ -196,6 +228,9 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
     case SessionFault::wrongDevice: ++pci.revision; break;
     case SessionFault::mapper: f.mapper.dedicated=false; break;
     case SessionFault::moved: pci.alternate=&replacement; break;
+    case SessionFault::noLead: lead=0; break;
+    case SessionFault::wrongLead: ++lead; break;
+    case SessionFault::foreignLead: pci.command|=4; break;
     case SessionFault::publish: bus.failPublish=true; break;
     case SessionFault::badRead: bus.failRead=2; break;
     case SessionFault::corrupt: bus.changeRead=4; break;
@@ -206,6 +241,7 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
     if (fault==SessionFault::poolAlias) hw.alias=&owner;
     if (fault==SessionFault::readyAlias) hw.alias=&ready;
     if (fault==SessionFault::resetAlias) hw.alias=&reset;
+    if (fault==SessionFault::leadAlias) hw.alias=&lead;
     using Cleanup=Card::Cleanup;
     assert(job.releaseAfterReset().bar==Cleanup::refused);
     std::atomic<unsigned> waiting{0};
@@ -229,7 +265,11 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
     assert(second.run(f.tag).setup==kIOReturnBusy);
     blocked();
     if (r.transfer==Outcome::isolated) {
-        assert(fault>=SessionFault::poolAlias && fault<=SessionFault::resetDMA);
+        assert(fault>=SessionFault::poolAlias && fault<=SessionFault::changedOff);
+        assert(hw.switches==unsigned(fault>=SessionFault::contestedOff ? 2 : 1));
+        if (fault>=SessionFault::contestedOn && fault<=SessionFault::changedOn)
+            assert(!pci.bar.calls && !b.opened && r.setup==kIOReturnIOError);
+        if (fault>=SessionFault::contestedOff) assert(lease.commits==7 && b.transferred);
         if (hw.alias) assert(pci.bar.calls==2 && !b.observations && !b.transferred);
         assert(r.cleanup==kIOReturnBusy && f.dma.discard()==kIOReturnBusy && !bus.detaches);
         assert(loser.releaseAfterReset().bar==Cleanup::refused);
@@ -244,16 +284,22 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
         ++reset;
         blocked();
         --reset;
+        if (lead) blocked();
+        lead=0;
+        pci.command&=~4u; // independent reset, not a request from the session
         const auto rc=worker.releaseAfterReset();
         const bool bad=fault==SessionFault::bar || fault==SessionFault::resetBar;
         assert(rc.bar==(bad ? Cleanup::barFault : Cleanup::released));
         assert(rc.dma==(fault==SessionFault::resetDMA ? kIOReturnNoResources : kIOReturnSuccess));
         blocked();
     } else if (fault>=SessionFault::alias && fault<=SessionFault::badRead) {
+        assert(hw.switches==unsigned(fault==SessionFault::badRead ? 2 : 0));
+        assert(bool(pci.command&4)==(fault==SessionFault::foreignLead));
         assert(r.transfer==Outcome::refused && !pci.bar.calls && !b.opened);
         assert(r.setup!=kIOReturnSuccess || fault==SessionFault::badRead);
     } else {
         assert(fault==SessionFault::none || fault>=SessionFault::corrupt);
+        assert(hw.switches==2 && pci.command==(buffered ? 0x402u : 2u));
         assert(r.transfer==(fault==SessionFault::corrupt ? Outcome::mismatch : Outcome::copied));
         assert(b.transferred && lease.commits==7 && b.release(id));
     }
@@ -262,13 +308,13 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
     const auto cleanup=bus.failComplete ? kIOReturnNoResources : bus.failDetach ? kIOReturnBusy : kIOReturnSuccess;
     if (r.transfer!=Outcome::isolated) assert(r.cleanup==cleanup);
     // A rejected preflight does not consume the unrelated Memory object.
-    if (fault>=SessionFault::stale && fault<=SessionFault::decodeOnly)
+    if (fault>=SessionFault::stale && fault<=SessionFault::foreignLead)
         assert(!bus.bytes && !bus.releases);
     else f.released(cleanup);
 }
 
 void sessionTests() {
-    const unsigned changes=5*surveyRead(ReadFault::none);
+    const unsigned changes=6*surveyRead(ReadFault::none);
     assert(changes>=100);
     for (unsigned i=1;i<=unsigned(ReadFault::badSize);++i) surveyRead(ReadFault(i));
     for (unsigned i=0;i<6;++i)

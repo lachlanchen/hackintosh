@@ -81,5 +81,6 @@ private:
     uint32_t tag_=0;
     IOReturn cleanup_=kIOReturnSuccess;
     bool used_=false, prepared_=false, failed_=false, pinned_=false, attempted_=false;
+    bool leadHeld_=false;
 };
 }
