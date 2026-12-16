@@ -29,6 +29,7 @@ using OrchardPeerBase=OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface
 class OrchardPeerInterface final : public OrchardPeerBase {
     OSDeclareDefaultStructors(OrchardPeerInterface)
     friend class OrchardPeerPort;
+    friend class OrchardPeerOwner;
     friend class OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface>;
     friend class OrchardPeerSetters<IO80211AWDLProtocol,OrchardPeerInterface>;
     IO80211Controller *card=nullptr;
@@ -37,6 +38,7 @@ class OrchardPeerInterface final : public OrchardPeerBase {
     OrchardPeerCallbacks ops{};
     bool closed=false;
     bool current() const;
+    IOReturn invokeTiming(orchard_sync_request &,bool);
     bool permitted(orchard_sync_key);
     bool matchesEnvelope(orchard_sync_key,const void *,unsigned,OrchardPeerCall::Receipt &);
     bool matchesOutput(orchard_sync_key,void *,unsigned,OrchardPeerCall::Receipt &);

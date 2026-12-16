@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "PeerVirtual.hpp"
+#include "PeerInvoke.hpp"
 
 // This object has no matching personality or user client. The controller
 // owns registration, BSD lifetime, transport and final detach.
@@ -79,6 +80,12 @@ IOReturn OrchardPeerInterface::setMacAddress(ether_addr &address) {
     // Changing an address would invalidate the identity and open queues.
     if (!current()) return kIOReturnNotReady;
     return __builtin_memcmp(&address,binding.local[1],6) ? kIOReturnUnsupported : kIOReturnSuccess;
+}
+
+IOReturn OrchardPeerInterface::invokeTiming(orchard_sync_request &record,bool write) {
+    if (!record.count || record.count!=orchard_sync_size(record.key) || !current())
+        return kIOReturnNotReady;
+    return orchard_peer_invoke(*this,record.key,record.bytes,write);
 }
 
 bool OrchardPeerInterface::permitted(orchard_sync_key key) {

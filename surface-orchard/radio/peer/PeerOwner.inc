@@ -183,7 +183,16 @@ IOReturn OrchardPeerOwner::create(IO80211SkywalkInterface *sender,apple80211_vir
 // queues and return its ticket to that same operation, never a retry.
 bool OrchardPeerOwner::queueChange(orchard_sync_key key,const void *src,unsigned n,uint64_t &ticket) {
     Guard guard(busy);
-    if (!guard || !claimed || stage!=Stage::checking || !queue->inGate() || stopping()) return false;
+    return guard && !pending && enqueueTiming(key,src,n,ticket);
+}
+
+bool OrchardPeerOwner::canDispatch() const {
+    return claimed && stage==Stage::checking && queue && queue->inGate() && !stopping() &&
+        peer && callbacks.call && callbacks.change && host;
+}
+
+bool OrchardPeerOwner::enqueueTiming(orchard_sync_key key,const void *src,unsigned n,uint64_t &ticket) {
+    if (!canDispatch()) return false;
     orchard::wifi::PeerPortReport ports{};
     orchard_sync_request input{};
     OrchardPeerCall::Receipt call;
@@ -206,11 +215,96 @@ bool OrchardPeerOwner::queueChange(orchard_sync_key key,const void *src,unsigned
 
 orchard_change_progress OrchardPeerOwner::progress(uint64_t ticket) {
     Guard guard(busy);
+    return guard && !pending ? poll(ticket) : OrchardChangeInvalid;
+}
+
+orchard_change_progress OrchardPeerOwner::poll(uint64_t ticket) {
     orchard::wifi::PeerPortReport ports{};
-    if (!guard || !ticket || !claimed || stage!=Stage::checking || !matches(ports))
+    if (!ticket || !canDispatch() || !matches(ports))
         return OrchardChangeInvalid;
     auto result=MarvellW8897MlanHost::peerProgress(host,initial,ticket);
     return valid() ? result : OrchardChangeInvalid;
+}
+
+// The originator must already have normalized the OS request. Only the
+// controller's own aligned record ever crosses the typed protocol call.
+bool OrchardPeerOwner::read(orchard_sync_key key,orchard_sync_request &out) {
+    Guard guard(busy);
+    orchard::wifi::PeerPortReport ports{};
+    const unsigned n=orchard_sync_size(key);
+    if (!guard || pending || !n || n>sizeof(record.bytes) || !canDispatch() || !matches(ports))
+        return false;
+    record={};
+    record.key=key;
+    record.count=n;
+    OrchardPeerCall::Scope span(*callbacks.call,static_cast<IO80211Controller *>(card),initial,
+                                OrchardPeerCall::Use::reply,key,record.bytes,n);
+    const bool ok=span && peer->invokeTiming(record,false)==kIOReturnSuccess &&
+        span.consumed() && !stopping() && record.key==key && record.count==n;
+    if (ok) out=record;
+    record={};
+    return ok;
+}
+
+bool OrchardPeerOwner::submit(Update &op,const orchard_sync_request &input) {
+    Guard guard(busy);
+    if (!guard || op.owner || pending || serial==UINT64_MAX || !canDispatch()) return false;
+    op.owner=this;
+    op.serial=++serial;
+    op.stationID=assigned.station;
+    op.peerID=assigned.peer;
+    const auto n=orchard_sync_size(input.key);
+    if (!n || n>sizeof(record.bytes) || n!=input.count) {
+        discardChange(true);
+        return false;
+    }
+    record={};
+    record.key=input.key;
+    record.count=n;
+    __builtin_memcpy(record.bytes,input.bytes,orchard_sync_active(input.key));
+    OrchardPeerCall::Scope span(*callbacks.call,static_cast<IO80211Controller *>(card),initial,
+                                OrchardPeerCall::Use::offer,record.key,record.bytes,n);
+    if (!span || !enqueueTiming(record.key,record.bytes,n,pending)) {
+        record={};
+        return false;
+    }
+    if (span.consumed() && !stopping()) return true;
+    discardChange(true);
+    return false;
+}
+
+bool OrchardPeerOwner::owns(const Update &op) const {
+    return op.owner==this && op.serial==serial && pending && op.stationID==assigned.station &&
+        op.peerID==assigned.peer && canDispatch();
+}
+
+void OrchardPeerOwner::discardChange(bool cancel) {
+    uint64_t ticket=pending;
+    pending=0;
+    record={};
+    if (cancel) callbacks.change(host,initial,false,ticket,nullptr);
+}
+
+bool OrchardPeerOwner::abandon(const Update &op) {
+    Guard guard(busy);
+    if (!guard || !owns(op)) return false;
+    discardChange(true);
+    return true;
+}
+
+OrchardPeerOwner::Result OrchardPeerOwner::complete(const Update &op) {
+    Guard guard(busy);
+    if (!guard || !owns(op)) return Result::invalid;
+    const auto state=poll(pending);
+    if (state==OrchardChangePending) return Result::waiting;
+    bool ok=false;
+    if (state==OrchardChangeCanConfirm && !stopping()) {
+        OrchardPeerCall::Scope span(*callbacks.call,static_cast<IO80211Controller *>(card),initial,
+                                    OrchardPeerCall::Use::confirm,record.key,record.bytes,record.count,pending);
+        ok=span && peer->invokeTiming(record,true)==kIOReturnSuccess && span.consumed() && !stopping();
+    }
+    discardChange(!ok);
+    return ok ? Result::applied : Result::invalid;
 }
 
 bool OrchardPeerOwner::stop() {
@@ -219,8 +313,7 @@ bool OrchardPeerOwner::stop() {
     if (!guard) return false;
     if (stage==Stage::idle || stage==Stage::retired) return true;
     if (claimed && queue->inGate()) {
-        uint64_t none=0;
-        callbacks.change(host,initial,false,none,nullptr);
+        discardChange(true);
         claimed=false;
     }
     if (stage==Stage::stopped || stage==Stage::detached || !queue->inGate() ||

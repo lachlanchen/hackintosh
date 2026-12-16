@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <new>
 #include "PeerRegistration.h"
 #include "PeerCall.hpp"
 
@@ -22,8 +23,12 @@ struct apple80211_virt_if_create_data {
     char bsd_name[16];
 };
 #include "PeerCreate.hpp"
+#include "peer_protocol_fixture.hpp"
+#include "PeerGetters.hpp"
+#include "PeerInvoke.hpp"
 
 static unsigned fault,blocks,allocated,objects;
+static uint64_t stationID=1,peerID=2;
 static uint64_t now;
 static unsigned worker,other;
 using thread_t=unsigned *;
@@ -117,7 +122,43 @@ struct OrchardPeerCallbacks {
     bool (*change)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
                    bool,uint64_t &,const orchard_sync_request *)=nullptr;
 };
-struct OrchardPeerInterface: IO80211SkywalkInterface {
+struct OrchardPeerInterface: IO80211SkywalkInterface, OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface> {
+    OrchardPeerCall *calls=nullptr;
+    orchard_sync_request wanted{};
+    unsigned writes=0,reads=0;
+    bool pretend=false,revoke=false;
+    uint64_t expected=0;
+    bool matchesEnvelope(orchard_sync_key field,const void *p,unsigned n,OrchardPeerCall::Receipt &proof) {
+        return calls->match(controller,identity,OrchardPeerCall::Use::confirm,field,p,n,proof);
+    }
+    bool matchesOutput(orchard_sync_key field,void *p,unsigned n,OrchardPeerCall::Receipt &proof) {
+        return calls->match(controller,identity,OrchardPeerCall::Use::reply,field,p,n,proof);
+    }
+    IOReturn commitSync(const orchard_sync_request &r,const OrchardPeerCall::Receipt &proof) {
+        assert(r.key==wanted.key && r.count==wanted.count && proof.ticket()==expected &&
+               !memcmp(r.bytes,wanted.bytes,sizeof(r.bytes)));
+        ++writes;
+        if (revoke) calls->cancel();
+        return proof.consume() ? kIOReturnSuccess : kIOReturnNotReady;
+    }
+    bool readSync(orchard_sync_key key,uint64_t &proof,orchard_sync_request *out) {
+        assert(key==wanted.key);
+        if (out) {
+            assert(!proof);
+            proof=47;
+            *out=wanted;
+        } else {
+            assert(proof==47);
+            ++reads;
+            if (revoke) calls->cancel();
+        }
+        return true;
+    }
+    IOReturn invokeTiming(orchard_sync_request &r,bool write) {
+        assert(controller->work.gate && !(reinterpret_cast<uintptr_t>(r.bytes)&7));
+        if (pretend) return kIOReturnSuccess;
+        return orchard_peer_invoke(*this,r.key,r.bytes,write);
+    }
     Registration first,second;
     Registration *mExpansionData=fault==5 ? nullptr : &first;
     Registration *mExpansionData2=fault==6 ? nullptr : &second;
@@ -126,6 +167,7 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
     orchard_peer_registration identity{};
     bool configure(IO80211Controller *c,const orchard_peer_registration &r,OrchardPeerCallbacks callbacks) {
         assert(c->work.gate && !controller && callbacks.host && callbacks.reply && callbacks.change);
+        calls=callbacks.call;
         identity=r;
         controller=c;
         role=6;
@@ -147,7 +189,7 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
     bool inspect(IO80211SkywalkInterface *station,orchard::wifi::PeerPortReport &r) {
         assert(controller->work.gate && started && attached && !withdrawn);
         if (!bsd || station->controller!=controller) return false;
-        r.station=1; r.peer=2; r.stationIndex=9; r.peerIndex=10; r.unit=unit;
+        r.station=stationID; r.peer=peerID; r.stationIndex=9; r.peerIndex=10; r.unit=unit;
         memcpy(r.stationMac,identity.local[0],6);
         memcpy(r.peerMac,identity.local[1],6);
         snprintf(r.name,sizeof(r.name),"awdl%u",unit);
@@ -189,6 +231,8 @@ struct Context {
     bool ready=false,accept=true;
     unsigned reads=0,changeAt=0;
     unsigned queued=0,cancelled=0;
+    bool wait=false,invalid=false;
+    const orchard_sync_request *check=nullptr;
     bool *withdraw=nullptr;
     apple80211_virt_if_create_data *replace=nullptr;
     OrchardPeerCall *duringOffer=nullptr;
@@ -202,7 +246,10 @@ bool changePeer(Context *ctx,const orchard_peer_registration &r,bool queue,
         return false;
     }
     assert(input && !ticket);
-    if (input->key==OrchardSyncSequence) {
+    if (ctx->check) {
+        assert(input!=ctx->check && input->key==ctx->check->key && input->count==ctx->check->count);
+        assert(!memcmp(input->bytes,ctx->check->bytes,sizeof(input->bytes)));
+    } else if (input->key==OrchardSyncSequence) {
         assert(input->count==400);
         for (unsigned i=0;i<400;++i) assert(input->bytes[i]==(i<204 ? 0x5a : 0));
     } else {
@@ -215,6 +262,8 @@ bool changePeer(Context *ctx,const orchard_peer_registration &r,bool queue,
 }
 orchard_change_progress peerProgress(Context *ctx,const orchard_peer_registration &r,uint64_t ticket) {
     assert(orchard_registration_same(&r,&ctx->first));
+    if (ctx->invalid) return OrchardChangeInvalid;
+    if (ctx->wait && ctx->queued==ticket) return OrchardChangePending;
     return ctx->queued==ticket && !ctx->cancelled ? OrchardChangeCanConfirm : OrchardChangeInvalid;
 }
 bool readPeer(Context *ctx,uint64_t token,bool fresh,orchard_peer_registration &out) {
@@ -407,7 +456,109 @@ static void offer(bool revoke) {
     s.close();
 }
 
+static void updates() {
+    using Update=OrchardPeerOwner::Update;
+    using Result=OrchardPeerOwner::Result;
+    unsigned tested=0;
+    for (unsigned n=1;n<=OrchardSyncSequence;n<<=1) for (unsigned fail=0;fail<9;++fail) {
+        const auto key=static_cast<orchard_sync_key>(n);
+        Scenario s;
+        s.verify();
+        auto &o=s.owner;
+        auto *target=s.client()->peer;
+        auto &value=target->wanted;
+        value.key=key;
+        value.count=orchard_sync_size(key);
+        for (unsigned i=0;i<orchard_sync_active(key);++i) value.bytes[i]=uint8_t(i+7);
+        auto input=value;
+        memset(input.bytes+orchard_sync_active(key),0xff,sizeof(input.bytes)-orchard_sync_active(key));
+        s.host.check=&value;
+        orchard_sync_request out{};
+        Update op,foreign;
+        assert(!o.read(key,out) && !o.submit(op,input));
+        assert(o.create(&s.station,&s.request)==kIOReturnSuccess);
+        target->pretend=true;
+        assert(!o.read(key,out) && !out.count);
+        target->pretend=false;
+        target->revoke=true;
+        assert(!o.read(key,out) && !out.count);
+        target->revoke=false;
+        assert(o.read(key,out) && out.key==key && out.count==value.count &&
+               !memcmp(out.bytes,value.bytes,sizeof(out.bytes)));
+        assert(target->reads==2);
+        if (fail==1) --input.count;
+        if (fail==2) ++input.count;
+        if (fail==3) s.host.duringOffer=&s.call;
+        const bool good=fail==0 || fail>=4;
+        assert(o.submit(op,input)==good);
+        assert(!o.submit(op,value));
+        assert(o.complete(foreign)==Result::invalid && !o.abandon(foreign));
+        if (good) {
+            target->expected=1;
+            input={};
+            out={};
+            assert(!o.read(key,out) && !out.count && !o.submit(foreign,value));
+            assert(o.progress(1)==OrchardChangeInvalid);
+            s.host.wait=true;
+            assert(o.complete(op)==Result::waiting && !target->writes);
+            s.host.wait=false;
+            s.c.work.gate=false;
+            assert(o.complete(op)==Result::invalid && !o.abandon(op));
+            s.c.work.gate=true;
+            if (fail==4) assert(o.abandon(op));
+            if (fail==5) s.host.invalid=true;
+            if (fail==6) target->pretend=true;
+            if (fail==7) target->revoke=true;
+            if (fail==8) s.c.prohibited=true;
+            assert(o.complete(op)==(fail ? Result::invalid : Result::applied));
+            assert(target->writes==unsigned(!fail || fail==7));
+            s.c.prohibited=false;
+        }
+        assert(o.complete(op)==Result::invalid && !o.abandon(op));
+        assert(s.host.cancelled==unsigned(fail!=0));
+        if (!fail) {
+            assert(o.submit(foreign,value));
+            target->expected=2;
+            assert(o.complete(op)==Result::invalid && !o.abandon(op));
+            assert(o.complete(foreign)==Result::applied && target->writes==2);
+        }
+        ++tested;
+        s.close();
+    }
+    assert(tested==54);
+    puts("Peer dispatch: six typed fields, 54 transactions, delayed worker, stale handles, revocations and false success.");
+}
+
+static void recycledOwner() {
+    using Result=OrchardPeerOwner::Result;
+    alignas(Scenario) unsigned char slot[sizeof(Scenario)];
+    for (auto changed:{&stationID,&peerID}) {
+        OrchardPeerOwner::Update first,second;
+        for (bool again:{false,true}) {
+            auto &s=*new(slot) Scenario;
+            s.verify();
+            assert(s.owner.create(&s.station,&s.request)==kIOReturnSuccess);
+            auto *target=s.client()->peer;
+            target->wanted={OrchardSyncPresence,8,{1,0,0,0,4}};
+            target->expected=1;
+            assert(s.owner.submit(again ? second : first,target->wanted));
+            if (again) {
+                assert(s.owner.complete(first)==Result::invalid && !s.owner.abandon(first));
+                assert(s.owner.complete(second)==Result::applied && target->writes==1);
+            }
+            s.close();
+            s.~Scenario();
+            *changed+=10;
+        }
+    }
+    stationID=1;
+    peerID=2;
+    puts("Peer dispatch: old requests refused after same-address controller reuse and either port replacement.");
+}
+
 int main() {
+    recycledOwner();
+    updates();
     calls();
     offer(false);
     offer(true);

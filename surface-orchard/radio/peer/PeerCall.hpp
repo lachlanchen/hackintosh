@@ -26,6 +26,7 @@ public:
                 (use!=Use::reply && use!=Use::offer && use!=Use::confirm)) return;
             call.open=true;
             call.issued=false;
+            call.spent=false;
             call.grant={controller,link,use,key,data,n,ticket};
             ++call.serial;
             call.live=true;
@@ -34,6 +35,7 @@ public:
         Scope(const Scope &)=delete;
         Scope &operator=(const Scope &)=delete;
         explicit operator bool() const { return owner!=nullptr; }
+        bool consumed() const { return owner && owner->spent; }
         ~Scope() {
             if (!owner) return;
             owner->cancel();
@@ -55,6 +57,7 @@ public:
         bool consume() const {
             if (!current()) return false;
             owner->cancel();
+            owner->spent=true;
             return true;
         }
     };
@@ -70,7 +73,7 @@ public:
         r.serial=serial;
         return true;
     }
-    void cancel() { live=false; grant={}; }
+    void cancel() { live=false; spent=false; grant={}; }
 private:
     struct {
         const void *controller;
@@ -82,5 +85,5 @@ private:
         uint64_t ticket;
     } grant{};
     uint64_t serial=0;
-    bool open=false,live=false,issued=false;
+    bool open=false,live=false,issued=false,spent=false;
 };

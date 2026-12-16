@@ -3069,6 +3069,32 @@ receipts, nested calls, cancellation and single-use completion. The
 typed fixture exercises reply revocation at the last confirmation.
 The production Apple dispatcher and an on-device peer remain untested.
 
+#### Controller-owned timing records
+
+The [registration owner](../radio/peer/PeerOwner.inc) can now carry a
+timing request across a worker turn without keeping an Apple buffer
+address. A trusted caller must first normalize the kernel record and
+authenticate its origin. This is an internal gate API, not a user client.
+
+* `submit` checks the field and exact wire length, then copies the active
+  bytes into the controller's eight-byte-aligned storage. The 400-byte
+  sequence keeps only the 204 bytes used by this implementation; the tail
+  is zero. There is one outstanding change per owner.
+* `complete` returns waiting while the worker owns the change. Only its
+  original owner, station and peer registry IDs, serial and worker ticket
+  can complete it. `abandon` withdraws the change. Neither path spins
+  inside the Wi-Fi gate.
+* `read` and the last stage of `complete` call the six
+  [typed getter/setter pairs](../radio/peer/PeerInvoke.hpp). Success
+  requires a consumed receipt, not just a successful return code.
+  A failed read does not publish partially filled output.
+
+The isolated b12 and b18 builds exercise this handoff with stand-in
+ports and worker callbacks. Tests include delayed completion, cancellation,
+stale owners at a reused address, and a method returning success without a
+receipt. This does not yet authorize incoming Apple requests, create a
+physical peer, or demonstrate an iPhone transfer.
+
 #### Schedule ownership in the queue
 
 The [test-only adapter](../radio/peer/PeerOpportunity.h) keeps a copy of

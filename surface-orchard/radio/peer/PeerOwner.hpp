@@ -31,6 +31,22 @@ public:
     IOReturn create(IO80211SkywalkInterface *,apple80211_virt_if_create_data *);
     bool queueChange(orchard_sync_key,const void *,unsigned,uint64_t &);
     orchard_change_progress progress(uint64_t);
+    // Gate-only. The dispatcher owns one non-reusable handle per original
+    // operation, never a user address or a second invocation of the setter.
+    class Update final {
+        friend class OrchardPeerOwner;
+        const OrchardPeerOwner *owner=nullptr;
+        uint64_t serial=0,stationID=0,peerID=0;
+    public:
+        Update()=default;
+        Update(const Update &)=delete;
+        Update &operator=(const Update &)=delete;
+    };
+    enum class Result { invalid, waiting, applied };
+    bool submit(Update &,const orchard_sync_request &);
+    Result complete(const Update &);
+    bool abandon(const Update &);
+    bool read(orchard_sync_key,orchard_sync_request &);
     bool stop();
     bool retire();
     // Serialized worker, outside both command gates.
@@ -66,6 +82,13 @@ private:
     bool startSkywalk();
     void releaseSkywalk();
     bool matches(orchard::wifi::PeerPortReport &);
+    bool enqueueTiming(orchard_sync_key,const void *,unsigned,uint64_t &);
+    orchard_change_progress poll(uint64_t);
+    bool owns(const Update &) const;
+    void discardChange(bool);
+    bool canDispatch() const;
+    alignas(8) orchard_sync_request record{};
+    uint64_t serial=0,pending=0;
     Stage stage=Stage::idle;
     bool busy=false,closing=false,attached=false,started=false,network=false,requested=false;
     bool offered=false,claimed=false;
