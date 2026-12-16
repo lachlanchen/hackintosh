@@ -100,6 +100,64 @@ def devinit_reference(folder, tmp):
     (tmp/"registers.h").write_text("\n".join(functions) + "\n")
 
 
+def service_reference(read, function, hal, falcon, common):
+    """Keep the PMU, master-controller and Falcon headers chip-specific."""
+    if not all(name in hal for name in (
+            ".get_irqdest = gk20a_pmu_get_irqdest,", ".pmu_enable_irq = gk20a_pmu_enable_irq,",
+            ".intr_unit_config = mc_gp10b_intr_unit_config,", "gp106_slcg_pmu_load_gating_prod,",
+            "gp106_blcg_pmu_load_gating_prod,")) or "flcn_ops->set_irq = gk20a_flcn_set_irq;" not in falcon:
+        raise ValueError("Unexpected GP106 interrupt or clock binding")
+    # These are upstream files in a local checkout, never downloaded by the test.
+    irq = read("gk20a/pmu_gk20a.c",
+              "20b60b4e2fddd82005512d4d1edc59f1a60516414f20c2fd9f0386f5a842b089")
+    mc = read("common/mc/mc_gp10b.c",
+             "62fb92ffef4a3931b576015b878db8c2b4ccf45402dee80a03774f879e1d2480")
+    mc_hw = read("include/nvgpu/hw/gp10b/hw_mc_gp10b.h",
+                "8ceac87daacacc1c1dbf2f170caacce22a6024ad69ee0484557557edd75bbc7d")
+    mask = read("include/nvgpu/hw/gk20a/hw_mc_gk20a.h",
+               "188c5cdab2a8298b0f7baf612c69494882ffebee89d3a44bb51eaa228863b7b5")
+    gates = read("common/clock_gating/gp106_gating_reglist.c",
+                "850abfa4129b62b10d1f3255d400a51e1be563e84a9c09cda07d7b1fa71d7447")
+    pwr = read("include/nvgpu/hw/gk20a/hw_pwr_gk20a.h",
+              "2abff6c02a11b39aac66f866682eed4c3b58b391835ce603765d71b1bd4d209d")
+    policy = read("common/power_features/cg/cg.c",
+                 "918e34b8cd7e97f57c67d2006ae23067c381f9b0b315f16abf736a4785463a5e")
+    idx = read("include/nvgpu/mc.h",
+              "2cd9ebb70ae0befee2f52e39acd3d43917a66a93f5f34a55fa8e694366123a12")
+    irq_hw = read("include/nvgpu/hw/gm20b/hw_falcon_gm20b.h",
+                 "70783e62b4d5fd364919022afd0a1df7f1b4d3554c521b6d3a293a1e862908bb")
+    master = read("include/nvgpu/gk20a.h",
+                 "cf17cda3b4dba981b38dcbb52d131e9afd48e9bc395692c91994513542585a8e")
+    parts = [line for doc, name in ((idx, "NVGPU_MC_INTR_"), (master, "MC_INTR_UNIT_"))
+             for line in doc.splitlines() if line.startswith("#define "+name) and
+             line.split()[1] in ("NVGPU_MC_INTR_STALLING", "NVGPU_MC_INTR_NONSTALLING",
+                                 "MC_INTR_UNIT_ENABLE", "MC_INTR_UNIT_DISABLE")]
+    if len(parts) != 4:
+        raise ValueError("Missing master interrupt fields")
+    sources = (
+        (mc_hw, ("mc_intr_en_set_r", "mc_intr_en_clear_r")),
+        (mask, ("mc_intr_mask_0_pmu_enabled_f", "mc_intr_mask_1_pmu_enabled_f")),
+        (irq_hw, ("falcon_falcon_irqmset_r", "falcon_falcon_irqmclr_r", "falcon_falcon_irqdest_r")),
+    )
+    for source, names in sources:
+        parts.extend(function(source, "static inline u32 "+key+"(") for key in names)
+    fields = ("gptmr", "wdtmr", "mthd", "ctxsw", "halt", "exterr", "swgen0", "swgen1")
+    for group in ("irqmset", "irqdest_host", "irqdest_target"):
+        for field in fields if group == "irqmset" else (*fields, "ext"):
+            parts.append(function(pwr, f"static inline u32 pwr_falcon_{group}_{field}_f("))
+    parts.extend((function(mc, "void mc_gp10b_intr_unit_config("),
+                  function(falcon, "static void gk20a_flcn_set_irq("),
+                  function(common, "void nvgpu_flcn_set_irq("),
+                  function(irq, "u32 gk20a_pmu_get_irqdest("),
+                  function(irq, "void gk20a_pmu_enable_irq(")))
+    for clock in ("slcg", "blcg"):
+        name = f"gp106_{clock}_pmu"
+        parts.append(function(gates, "static const struct gating_desc "+name+"[]")+";")
+        parts.append(function(gates, "void "+name+"_load_gating_prod("))
+        parts.append(function(policy, f"void nvgpu_cg_{clock}_pmu_load_enable("))
+    return parts
+
+
 def power_reference(folder, tmp, flags):
     # Build only the pinned PPWR control functions, against the same
     # in-memory driver model as the transfer reference. No device I/O.
@@ -127,7 +185,8 @@ def power_reference(folder, tmp, flags):
              "idlestate_falcon_busy_v cpuctl_r cpuctl_startcpu_f cpuctl_hreset_f "
              "dmactl_r dmactl_dmem_scrubbing_m dmactl_imem_scrubbing_m dmactl_require_ctx_f "
              "bootvec_r bootvec_vec_f")
-    parts = [function(hw, "static inline u32 falcon_falcon_"+key+"(") for key in names.split()]
+    parts = service_reference(read, function, hal, falcon, common)
+    parts.extend(function(hw, "static inline u32 falcon_falcon_"+key+"(") for key in names.split())
     parts.extend(function(falcon, sig) for sig in (
         "static bool gk20a_is_falcon_idle(", "static bool gk20a_is_falcon_scrubbing_done(",
         "static int gk20a_flcn_reset(", "static int gk20a_falcon_bootstrap(",

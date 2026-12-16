@@ -2830,14 +2830,38 @@ and sanitizer fixtures. For the independent source comparison, add
 `--nvgpu`. Use the same revision, including `common/pmu/pmu.c`,
 `common/falcon/falcon.c`, and `gp106/{hal,pmu,flcn}_gp106.c`.
 The comparison refuses `--image`. The [recorder](../tests/gp106_pmu_reference.c)
-compiles pinned control routines and uses synthetic idle, scrub and
-interrupt services. It checks their order and the write stream, not the
-electrical behavior or timing of this Surface.
+compiles the pinned control routines against an in-memory port. The
+idle/scrub observations, clock policy, interrupt ownership and HAL
+callbacks are modeled. No device or training operation runs here.
 
-The 576 cases matched 226,332 modeled writes and service calls;
-8,442 additional interruptions checked the lease, clock, waits,
-capacity and completion observations. No board operation, VRAM test,
-GPU kernel or training step ran on the device.
+#### Interrupt routing and clocks
+
+The GP106 [HAL](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/hal_gp106.c)
+uses [GK20A PMU routing](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gk20a/pmu_gk20a.c#L120-L180)
+and the [GP10B master interrupt controller](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/mc/mc_gp10b.c#L67-L84).
+Require an exclusive owner with a handler already installed. Before
+the first change both host routes for this unit and the local Falcon
+mask must be clear. Never infer permission from that observation.
+The owner serializes the set/clear operation with its software restore
+word. Compare the other bits after each change. Reopening first clears
+both delivery paths, then sets the Falcon mask and destination. Only
+the stalling route is reopened, and only after confirming both fields.
+Completion retains this route for the same owner. It is **not** a
+detach, a restoration of the entry state or permission to drop power.
+
+The [clock policy](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/power_features/cg/cg.c)
+drives up to four [GP106 settings](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/clock_gating/gp106_gating_reglist.c).
+An intentionally inactive setting means no write. Unknown or changing
+policy fails. Use a full pinned nvgpu checkout for `--sequence`: the
+[comparison](../tools/check_gp106_vbios.py) now extracts the IRQ
+and clock paths and their chip-specific headers, not stub operations.
+
+The [updated cases](../tests/gp106_sequence.inc) compared **929,520**
+modeled port operations (576 layouts, four clock policies) and checked
+8,715 interruptions. This supersedes the original service-only count.
+No electrical behavior or timing of this Surface has been verified by
+that comparison. The object does not install an interrupt handler and
+is not linked into the read-only qualification kext.
 
 ### Device and address checks (2026-12-13)
 

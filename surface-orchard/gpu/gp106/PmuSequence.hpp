@@ -12,14 +12,27 @@ namespace orchard::pascal::pmu {
 // firmware selection or mechanism for an application to submit data.
 enum class Input : uint32_t {
     engine=page+0x3c0, idle=page+0x04c, dma=page+0x10c, size=page+0x108,
-    control=page+0x100, irq=page+0x008, scratch=0x2240c
+    control=page+0x100, irq=page+0x008, scratch=0x2240c,
+    mask=page+0x018, destination=page+0x01c
 };
 enum class Output : uint32_t {
     engine=page+0x3c0, dma=page+0x10c, vector=page+0x104, start=page+0x100,
     instructionMode=page+0x180, instruction=page+0x184, tag=page+0x188,
-    dataMode=page+0x1c0, data=page+0x1c4, clear=page+0x004
+    dataMode=page+0x1c0, data=page+0x1c4, clear=page+0x004,
+    clearMask=page+0x014, setMask=page+0x010, destination=page+0x01c,
+    slcg0=page+0x134, slcg1=page+0xa74, slcg2=page+0xe74, blcg=page+0xa70
 };
-enum class Service : uint8_t { mask, subsystemClock, blockClock, unmask };
+enum class Clock : uint8_t { unknown, leave, production };
+enum class Route : uint32_t { disableStall=0x180, disableNonstall=0x184, enableStall=0x160 };
+constexpr uint32_t pmuUnit=1u<<24;
+
+// The board owner serializes both MC restore words and the clock policy.
+// "leave" is a known no-op, not permission to program a disable value.
+struct Controls {
+    uint64_t generation;
+    uint32_t stall,nonstall;
+    Clock subsystem,block;
+};
 
 // A board owner must hold an exclusive power and interrupt lease and
 // the original immutable ROM for the whole request. now() returns zero
@@ -29,7 +42,11 @@ public:
     virtual uint64_t now(uint64_t generation)=0;
     virtual bool read(Input,uint32_t &)=0;
     virtual bool write(Output,uint32_t)=0;
-    virtual bool service(Service)=0;
+    // Snapshot only while the IRQ handler is installed and both leases
+    // are live. Route changes the selected restore word and writes only
+    // pmuUnit to the MC set/clear alias under the same exclusive lock.
+    virtual bool controls(Controls &)=0;
+    virtual bool route(Route,uint32_t before,uint32_t after)=0;
     virtual bool delay(unsigned us)=0;
 protected:
     ~Transport()=default;

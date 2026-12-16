@@ -5,6 +5,8 @@ namespace orchard::pascal::pmu {
 namespace {
 namespace di=vbios::devinit;
 constexpr uint32_t halt=16,complete=2,run=2;
+// GP106 uses GK20A PMU routing, with GP10B MC set/clear aliases.
+constexpr uint32_t enabled=0xf3,destination=0xff01ff52;
 constexpr uint64_t budgetUs=5000000;
 
 class Session final : public di::Recorder {
@@ -13,6 +15,7 @@ class Session final : public di::Recorder {
     uint64_t last;
     unsigned starts=0,finishes=0;
     bool modified=false;
+    Controls owner{};
 
     bool live() {
         const uint64_t t=port.now(job.generation);
@@ -32,10 +35,42 @@ class Session final : public di::Recorder {
         modified=true;
         return port.write(reg,value) && live();
     }
-    bool service(Service action) {
-        if (!live()) return false;
+    bool claimed() {
+        auto known=[](Clock c) { return c==Clock::production || c==Clock::leave; };
+        return live() && port.controls(owner) && live() && owner.generation==job.generation &&
+               known(owner.subsystem) && known(owner.block) && !((owner.stall|owner.nonstall)&pmuUnit);
+    }
+    bool held() {
+        Controls check{};
+        return live() && port.controls(check) && live() && check.generation==job.generation &&
+               check.stall==owner.stall && check.nonstall==owner.nonstall &&
+               check.subsystem==owner.subsystem && check.block==owner.block;
+    }
+    bool route(Route alias) {
+        if (!held()) return false;
+        auto &word=alias==Route::disableNonstall ? owner.nonstall : owner.stall;
+        const uint32_t next=alias==Route::enableStall ? word|pmuUnit : word&~pmuUnit;
         modified=true;
-        return port.service(action) && live();
+        if (!port.route(alias,word,next)) return false;
+        word=next;
+        return held();
+    }
+    bool interrupt(bool on) {
+        // Even the enable path first closes both delivery paths and the
+        // Falcon mask. Open the stalling route only after readback.
+        if (!route(Route::disableStall) || !route(Route::disableNonstall) ||
+            !write(Output::clearMask,UINT32_MAX) || !equals(Input::mask,0)) return false;
+        return !on || (write(Output::setMask,enabled) && write(Output::destination,destination) &&
+               equals(Input::mask,enabled) && equals(Input::destination,destination) &&
+               route(Route::enableStall));
+    }
+    bool clocks() {
+        if (!held()) return false;
+        if (owner.subsystem==Clock::production &&
+            (!write(Output::slcg0,0x20008) || !write(Output::slcg1,0x4000) ||
+             !write(Output::slcg2,0))) return false;
+        if (!held()) return false;
+        return (owner.block==Clock::leave || write(Output::blcg,0x45)) && held();
     }
     bool delay(unsigned us) {
         if (!live()) return false;
@@ -74,15 +109,15 @@ class Session final : public di::Recorder {
     bool reset() {
         // GP106 engine reset is active high. Require the readback at
         // each edge, then both scrubbing checks from the Falcon owner.
-        if (!idle() || !ready() || !service(Service::mask) ||
+        if (!idle() || !ready() || !interrupt(false) ||
             !write(Output::engine,resetOn) || !equals(Input::engine,resetOn) ||
             !write(Output::engine,resetOff) || !equals(Input::engine,resetOff) ||
-            !service(Service::subsystemClock) || !service(Service::blockClock) ||
-            !scrubbed() || !idle() || !service(Service::unmask) || !scrubbed()) return false;
-        return ready();
+            !clocks() || !scrubbed() || !idle() || !interrupt(true) || !scrubbed()) return false;
+        return held() && ready();
     }
     bool launch(uint32_t entry) {
-        if (!ready() || !write(Output::dma,0) || !write(Output::vector,entry) ||
+        if (!held() || !ready() || !equals(Input::mask,enabled) ||
+            !equals(Input::destination,destination) || !write(Output::dma,0) || !write(Output::vector,entry) ||
             !write(Output::start,run)) return false;
         ++starts;
         return true;
@@ -118,11 +153,13 @@ public:
     Session(Transport &p,Request r):port(p),job(r),last(r.issuedUs) {}
     Receipt execute(firmware::Bytes bytes) {
         di::Sample initial{};
-        if (!job.issuedUs || !job.generation || !ready() || !sample(initial))
+        if (!job.issuedUs || !job.generation || !claimed() || !equals(Input::mask,0) ||
+            !ready() || !sample(initial))
             return {Progress::refused,di::Result::stale};
         auto rc=di::replay(bytes,job.preos,initial,*this);
         if (rc==di::Result::traceComplete) {
-            if (finishes==(job.preos ? 2u : 1u) && idle() && ready())
+            if (finishes==(job.preos ? 2u : 1u) && idle() && ready() && held() &&
+                equals(Input::mask,enabled) && equals(Input::destination,destination))
                 return {Progress::completed,rc};
             rc=di::Result::badReceipt;
         }

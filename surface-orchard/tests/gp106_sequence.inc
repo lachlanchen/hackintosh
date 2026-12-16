@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: MIT
 using PI=pp::Input;
 using PO=pp::Output;
-using PS=pp::Service;
+using PR=pp::Route;
+using PC=pp::Clock;
 using PP=pp::Progress;
 using Words=std::vector<uint32_t>;
 constexpr pp::Request selected{first.generation,first.us,first.hwcfg,true};
 enum class Break { none, fail, vanish, rewind, expire, noDelay, stuckBusy, dirty, reset,
-                   misread, noHalt, noMarker, noCause, clearLost, clearStuck, shrink, extra };
+                   misread, noHalt, noMarker, noCause, clearLost, clearStuck, shrink, extra,
+                   foreignMask, staleService, clockMoved, badMask, badDest, droppedRoute, lateDest };
 
 struct Chip final : pp::Transport {
     Break fault=Break::none;
     uint64_t time=first.us;
     unsigned failAt=0,calls=0,changes=0,starts=0,clears=0,polls=0,busy=0;
     uint32_t engine=0,control=0,scratch=0,interrupts=0;
+    uint32_t mask=0,dest=0;
+    pp::Controls grants{first.generation,0x12500001,0x0c500043,PC::production,PC::production};
     bool lost=false,save=false;
     Words ops;
     bool edge() {
@@ -38,6 +42,8 @@ struct Chip final : pp::Transport {
         case PI::irq: out=interrupts; break;
         case PI::control: out=control; break;
         case PI::scratch: out=scratch; break;
+        case PI::mask: out=mask; break;
+        case PI::destination: out=dest; break;
         }
         return true;
     }
@@ -45,20 +51,43 @@ struct Chip final : pp::Transport {
         ++changes;
         if (save) { ops.push_back(port); ops.push_back(value); }
     }
-    bool service(PS step) override {
-        append(0,uint32_t(step));
-        return edge();
+    bool controls(pp::Controls &out) override {
+        if (!edge()) return false;
+        out=grants;
+        if (changes) {
+            if (fault==Break::foreignMask) out.nonstall^=2;
+            if (fault==Break::staleService) ++out.generation;
+            if (fault==Break::clockMoved) out.subsystem=PC::leave;
+        }
+        return true;
+    }
+    bool route(PR alias,uint32_t before,uint32_t after) override {
+        auto &word=alias==PR::disableNonstall ? grants.nonstall : grants.stall;
+        assert(word==before);
+        assert(after==(alias==PR::enableStall ? before|pp::pmuUnit : before&~pp::pmuUnit));
+        append(uint32_t(alias),pp::pmuUnit);
+        if (!edge()) return false;
+        if (fault!=Break::droppedRoute) word=after;
+        return true;
     }
     bool write(PO reg,uint32_t value) override {
         append(uint32_t(reg),value);
         if (!edge()) return false;
         if (reg==PO::engine) engine=value;
-        if (reg==PO::start) { assert(value==2 && starts==clears); ++starts; }
+        if (reg==PO::clearMask) mask&=~value;
+        if (reg==PO::setMask && fault!=Break::badMask) mask|=value;
+        if (reg==PO::destination && fault!=Break::badDest) dest=value;
+        if (reg==PO::start) {
+            assert(value==2 && starts==clears && grants.stall==0x13500001 && grants.nonstall==0x0c500043);
+            assert(mask==0xf3 && dest==0xff01ff52);
+            ++starts;
+        }
         if (reg==PO::clear) {
             assert(value==16 && (interrupts&value) && starts==clears+1);
             ++clears;
             if (fault!=Break::clearStuck) interrupts&=~value;
             if (fault!=Break::clearLost) control=0;
+            if (fault==Break::lateDest && clears==2) dest^=1;
         }
         return true;
     }
@@ -84,10 +113,12 @@ struct Chip final : pp::Transport {
 
 unsigned comparedPorts=0;
 #ifdef ORCHARD_PMU_REFERENCE
-extern "C" unsigned nvgpu_sequence(const uint32_t *,unsigned,uint32_t *,unsigned);
+extern "C" unsigned nvgpu_sequence(const uint32_t *,unsigned,uint32_t *,unsigned,unsigned);
 #endif
-void sequenceCase(orchard::firmware::Bytes image,bool both,unsigned busy,const Words &steps) {
+void policyCase(orchard::firmware::Bytes image,bool both,unsigned busy,const Words &steps,unsigned policy) {
     Chip chip;
+    if (!(policy&1)) chip.grants.subsystem=PC::leave;
+    if (!(policy&2)) chip.grants.block=PC::leave;
     chip.busy=busy;
     chip.save=true;
     auto job=selected;
@@ -98,11 +129,14 @@ void sequenceCase(orchard::firmware::Bytes image,bool both,unsigned busy,const W
     comparedPorts+=chip.changes;
 #ifdef ORCHARD_PMU_REFERENCE
     uint32_t nv[2048]{};
-    const auto n=nvgpu_sequence(steps.data(),steps.size(),nv,2048);
+    const auto n=nvgpu_sequence(steps.data(),steps.size(),nv,2048,policy);
     assert(n==chip.ops.size() && !std::memcmp(chip.ops.data(),nv,n*4));
 #else
     assert(chip.ops.size()>steps.size()-2*chip.polls);
 #endif
+}
+void sequenceCase(orchard::firmware::Bytes image,bool both,unsigned busy,const Words &steps) {
+    for (unsigned policy=0;policy<4;++policy) policyCase(image,both,busy,steps,policy);
 }
 
 void sequenceInterruptions() {
@@ -124,7 +158,8 @@ void sequenceInterruptions() {
     }
     for (auto fault : {Break::noDelay,Break::stuckBusy,Break::dirty,Break::reset,Break::misread,
                        Break::noMarker,Break::noHalt,Break::noCause,Break::clearLost,Break::clearStuck,
-                       Break::shrink}) {
+                       Break::shrink,Break::foreignMask,Break::staleService,Break::clockMoved,
+                       Break::badMask,Break::badDest,Break::droppedRoute}) {
         Chip chip;
         chip.fault=fault;
         const auto result=chip.exercise(image);
@@ -139,7 +174,11 @@ void sequenceInterruptions() {
     Chip extra;
     extra.fault=Break::extra;
     assert(extra.exercise(image).state==PP::completed && extra.interrupts==4);
-    for (unsigned i=0;i<7;++i) {
+    Chip late;
+    late.fault=Break::lateDest;
+    assert(late.exercise(image).state==PP::isolated && late.clears==2);
+    ++faults;
+    for (unsigned i=0;i<13;++i) {
         Chip chip;
         auto request=selected;
         if (!i) request.issuedUs=0;
@@ -148,7 +187,13 @@ void sequenceInterruptions() {
         if (i==3) request.hwcfg++;
         if (i==4) chip.control=16;
         if (i==5) chip.scratch=2;
-        if (i==6) image.size=10;
+        if (i==6) chip.mask=1;
+        if (i==7) chip.grants.block=PC::unknown;
+        if (i==8) chip.grants.stall|=pp::pmuUnit;
+        if (i==9) chip.grants.nonstall|=pp::pmuUnit;
+        if (i==10) chip.grants.generation++;
+        if (i==11) chip.grants.subsystem=PC(7);
+        if (i==12) image.size=10;
         assert(chip.exercise(image,request).state==PP::refused && !chip.changes);
         ++faults;
     }
