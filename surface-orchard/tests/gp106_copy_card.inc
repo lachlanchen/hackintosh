@@ -2,8 +2,10 @@
 // Reuse the queue model, but make the IOKit adapter itself obtain, validate
 // and release every page. Expected offsets come from the independent model.
 enum class MapFault {
-    none,missing,shift,extent,length,task,unaligned,alias,permissions,cache,unmap,
+    none,missing,shift,extent,length,task,unaligned,alias,permissions,cache,
+    readbackAlias,controlAlias,dmaAlias,ownerAlias,unmap,resetUnmap,
     lateShift,lateVirtual,lateMode,lateLength,lateTask,
+    onEpoch,onTicket,onReady,atRelease,
     noClaim,wrongBase,decodeOnly,wrongCommand,power,mapper,shortBar,barShift,
     boot,disabled,dead,loseBoot,losePower,losePci,loseTicket,loseReady,loseOwner,
     loseMapper,loseEnable,lateCommand,noSync,expire,clock,engine,preBusy,
@@ -16,6 +18,8 @@ struct Lease final : BoardLease {
     unsigned index;
     mutable Views views{};
     mutable unsigned commits=0,began=0;
+    const Card *card=nullptr;
+    mutable unsigned revokedAt=0;
     mutable bool flushing=false;
     bool revoked=false,reset=false;
     Lease(Board &b,MapFault fault,unsigned index):board(b),fault(fault),index(index) {}
@@ -36,6 +40,9 @@ struct Lease final : BoardLease {
         m.options=kIOMapInhibitCache|(readOnly?kIOMapReadOnly:0);
         bar.target[n]={unsigned(v.barOffset),kIOMapAnywhere|kIOMapUnique|m.options};
         if (n!=index) return;
+        auto containingPage=[](const void *ptr) {
+            return reinterpret_cast<uintptr_t>(ptr)&~uintptr_t(page-1);
+        };
         switch (fault) {
         case MapFault::missing: bar.fail=n+1; break;
         case MapFault::shift: m.shift=page; break;
@@ -46,6 +53,10 @@ struct Lease final : BoardLease {
         case MapFault::alias: m.alias=bar.pages[0].alias; break;
         case MapFault::permissions: m.options^=kIOMapReadOnly; break;
         case MapFault::cache: m.options^=kIOMapInhibitCache; break;
+        case MapFault::readbackAlias: m.alias=reinterpret_cast<uintptr_t>(&board.readback); break;
+        case MapFault::controlAlias: m.alias=containingPage(&board.f.ticket); break;
+        case MapFault::dmaAlias: m.alias=containingPage(bus.bytes+page); break;
+        case MapFault::ownerAlias: m.alias=containingPage(card); break;
         case MapFault::unmap: m.fail=true; break;
         default: break;
         }
@@ -103,6 +114,16 @@ struct Lease final : BoardLease {
             expect(views.copyStatus,true);
             expect(views.flushPage,false);
             if (fault==MapFault::preBusy) board.cache.words[4]=2;
+            auto &f=board.f;
+            if (fault==MapFault::onEpoch) ++f.epoch;
+            if (fault==MapFault::onTicket) ++f.ticket;
+            if (fault==MapFault::onReady) ++f.ready;
+            if (fault>=MapFault::onEpoch && fault<=MapFault::onReady) revokedAt=f.pci.checks;
+        }
+        if (fault==MapFault::atRelease && board.f.pci.bar.pages[0].released) {
+            assert(!revokedAt && commits==7);
+            revokedAt=board.f.pci.checks;
+            ++board.f.ticket;
         }
         return progress() && id==board.id && p.ticket==board.p.ticket && p.ordinal==board.p.ordinal &&
                p.runlist==board.p.runlist && p.generation==board.p.generation;
@@ -116,6 +137,7 @@ struct Lease final : BoardLease {
         auto &bar=f.pci.bar;
         auto &m=bar.pages[index];
         switch (fault) {
+        case MapFault::resetUnmap: m.fail=true; return false;
         case MapFault::lateShift: m.shift=4; break;
         case MapFault::lateVirtual: m.alias+=page; break;
         case MapFault::lateMode: m.options^=kIOMapReadOnly; break;
@@ -173,14 +195,16 @@ void checkCard(MapFault fault,unsigned n,unsigned channelId,bool buffered) {
     default: break;
     }
     Card card(f.device,base,command,lease,f.dma,f.hold,copies);
-    assert(!card.releaseAfterReset());
+    lease.card=&card;
+    using Cleanup=Card::Cleanup;
+    assert(card.releaseAfterReset()==Cleanup::refused);
     const auto result=card.run();
     const auto good=fault==MapFault::none;
     if (result!=(good?Outcome::copied:Outcome::isolated))
         std::fprintf(stderr,"Card: fault %u, page %u, channel %u, result %d, observation %u\n",
                      unsigned(fault),n,channelId,int(result),board.observations);
     assert(result==(good?Outcome::copied:Outcome::isolated));
-    assert(card.run()==Outcome::refused && !card.releaseAfterReset() && !f.mapper.refs);
+    assert(card.run()==Outcome::refused && card.releaseAfterReset()==Cleanup::refused && !f.mapper.refs);
     if (good) {
         assert(board.transferred && !board.isolated && board.release(board.id));
         assert(bar.calls==bar.expected && (bar.calls==9 || bar.calls==10));
@@ -192,15 +216,22 @@ void checkCard(MapFault fault,unsigned n,unsigned channelId,bool buffered) {
             assert(lease.commits==n && board.transferred==(n>=3));
             if (fault==MapFault::stuck || fault==MapFault::outstanding)
                 assert(delays-lease.began==99);
-        } else if (fault!=MapFault::unmap && fault!=MapFault::engine) assert(!board.transferred);
-        if (fault!=MapFault::unmap)
+        } else if (fault==MapFault::unmap || fault==MapFault::atRelease) assert(board.transferred);
+        else if (fault!=MapFault::engine) assert(!board.transferred);
+        if (fault>=MapFault::onEpoch && fault<=MapFault::atRelease) {
+            assert(lease.revokedAt && lease.revokedAt==f.pci.checks);
+            if (fault!=MapFault::atRelease) assert(!bar.calls);
+        }
+        if (fault!=MapFault::unmap && fault!=MapFault::atRelease)
             for (unsigned i=0;i<bar.expected;++i)
                 assert(!bar.pages[i].released && !bar.pages[i].unmapped);
         if (fault>=MapFault::lateShift && fault<=MapFault::lateTask)
             assert(board.observations==4);
-        if (fault>=MapFault::missing && fault<=MapFault::cache) assert(bar.calls==n+1);
+        if (fault>=MapFault::missing && fault<=MapFault::ownerAlias) assert(bar.calls==n+1);
         lease.reset=true;
-        assert(card.releaseAfterReset() && !card.releaseAfterReset());
+        const bool unmapFailed=fault==MapFault::unmap || fault==MapFault::resetUnmap;
+        assert(card.releaseAfterReset()==(unmapFailed?Cleanup::barFault:Cleanup::released));
+        assert(card.releaseAfterReset()==Cleanup::refused);
     }
     for (unsigned i=0;i<bar.expected;++i) {
         const auto &m=bar.pages[i];

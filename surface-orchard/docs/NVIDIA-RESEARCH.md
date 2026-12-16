@@ -1561,7 +1561,7 @@ word and held generation on both sides of the owner's cache drain.
 If a check fails, quarantine even partial mappings until independent reset.
 
 Run `bash scripts/build_gp106.sh copy` for the [adapter fixture](../tests/gp106_copy_card.inc).
-ASan and UBSan covered 16 complete host transfers and 446 faults using
+ASan and UBSan covered 16 complete host transfers and 554 faults using
 simulated IOKit, including changes to a live mapping. The x86-64 object
 linked with no unresolved Orchard symbols. The separate `route` and
 `inventory` builds passed. Inventory matched the pinned executable,
@@ -1592,6 +1592,21 @@ the CE and FIFO headers. It matched 1,114,112 words against the two
 sets of pending/outstanding fields. The card fixture forced each busy
 bit to remain set independently, and injected ownership loss and
 clock faults at all seven barriers.
+
+The adapter checks the generation, FIFO and ticket before and after the
+owner callback. No owner callback intervenes between the last page check
+and the identity loads. The test supplies each of the ten pages in turn
+as an alias of the readbacks, ticket, DMA image and adapter. Page masks
+in that test use the full host pointer width.
+
+An independent board reset can end DMA without fixing a kernel address
+mapping. Record the first BAR teardown error across isolation and report
+`Cleanup::barFault` on release after reset, not a clean release. Retire
+the owner on that result. A second attempt cannot prove cleanup:
+[XNU's unmap implementation](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IOMemoryDescriptor.cpp#L5102-L5125)
+clears the mapping address even when the lower layer returns an error.
+Each handle gets one unmap and release. The test triggers the fault both
+during retirement and during reset cleanup, in both DMA modes.
 
 **Still missing:** only the fixture implements the exclusive board
 lease, independent drain and coherent DMA contract. Hardware must also qualify the VRAM and engine

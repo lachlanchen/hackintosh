@@ -19,6 +19,18 @@ bool apart(const volatile void *a,size_t n,const volatile void *b,size_t m) {
 }
 }
 
+bool Window::separate(const volatile void *address,size_t bytes) const {
+    return memory_.separate(address,bytes) && apart(address,bytes,this,sizeof(*this)) &&
+        apart(address,bytes,&memory_,sizeof(memory_)) &&
+        apart(address,bytes,&hold_.epoch,8) && apart(address,bytes,&hold_.fifoReady,8) &&
+        apart(address,bytes,&hold_.ticket,8);
+}
+
+bool Window::acceptsPage(const volatile void *address,const void *owner,size_t bytes) const {
+    return separate(address,page) && apart(address,page,&copies_,sizeof(copies_)) &&
+        apart(address,page,owner,bytes);
+}
+
 bool Window::validViews() const {
     const auto &p=memory_.placement_;
     const auto &v=views_;
@@ -30,12 +42,6 @@ bool Window::validViews() const {
         !v.flushPage.exact(flush::base) ||
         p.lane.engine>=status::engines || p.lane.pbdma>=status::queues || p.lane.instance>=route::copies ||
         f.generation!=p.generation || f.ticket!=p.ticket) return false;
-    const auto separate=[this](const volatile void *address,size_t bytes) {
-        return memory_.separate(address,bytes) && apart(address,bytes,this,sizeof(*this)) &&
-            apart(address,bytes,&memory_,sizeof(memory_)) &&
-            apart(address,bytes,&hold_.epoch,8) && apart(address,bytes,&hold_.fifoReady,8) &&
-            apart(address,bytes,&hold_.ticket,8);
-    };
     if (!separate(&copies_,sizeof(copies_))) return false;
     const channel::FifoPage views[]={v.selector,v.instance,v.list,v.userd,f.global,f.slot,
                                     v.dmaStatus,v.copyStatus,v.flushPage};

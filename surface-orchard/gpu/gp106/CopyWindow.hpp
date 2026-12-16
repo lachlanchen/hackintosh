@@ -52,6 +52,9 @@ public:
     Outcome run() { return queue_.run(); }
     bool releaseAfterReset() { return queue_.releaseAfterReset(); }
 private:
+    friend class Card;
+    bool separate(const volatile void *,size_t) const;
+    bool acceptsPage(const volatile void *,const void *,size_t) const;
     using Binding=channel::Binding;
     using Block=channel::UserdBlock;
     using Fifo=channel::FifoViews;

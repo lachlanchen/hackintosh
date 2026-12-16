@@ -33,19 +33,22 @@ uint64_t Card::nowUs() const {
     return ns/1000;
 }
 
-bool Card::held() const {
+bool Card::tokens() const {
     return (phase_==Phase::reserving || phase_==Phase::active) &&
         __atomic_load_n(&hold_.epoch,__ATOMIC_ACQUIRE)==id_.generation &&
         __atomic_load_n(&hold_.fifoReady,__ATOMIC_ACQUIRE)==id_.generation &&
-        __atomic_load_n(&hold_.ticket,__ATOMIC_ACQUIRE)==plan_.ticket &&
-        lease_.held(id_,plan_);
+        __atomic_load_n(&hold_.ticket,__ATOMIC_ACQUIRE)==plan_.ticket;
+}
+
+bool Card::held() const {
+    return tokens() && lease_.held(id_,plan_) && tokens();
 }
 
 bool Card::provider() const {
     if (!held() || !bar_) return false;
     auto *borrowed=bar_;
     const auto c=barState(device_,id_.generation,base_,borrowed);
-    return c.card && !c.power && c.command==command_ && borrowed==bar_ && held();
+    return c.card && !c.power && c.command==command_ && borrowed==bar_ && tokens();
 }
 
 bool Card::valid(const Mapping &m) const {
@@ -61,8 +64,10 @@ bool Card::valid(const Mapping &m) const {
 }
 
 bool Card::identity() const {
-    return held() && load(idPage_.words)==0x136000a1 && held() &&
-        load(idPage_.words+0x200/4)==enabled_ && held();
+    // No owner callback between the last mapping check and the two loads.
+    return count_ && same(maps_[0].view,idPage_) && valid(maps_[0]) && tokens() &&
+        load(idPage_.words)==0x136000a1 && tokens() &&
+        load(idPage_.words+0x200/4)==enabled_ && tokens();
 }
 
 bool Card::map(uint64_t offset,bool readOnly,Page &out) {
@@ -88,7 +93,8 @@ bool Card::map(uint64_t offset,bool readOnly,Page &out) {
     auto *words=reinterpret_cast<volatile uint32_t *>(handle->getVirtualAddress());
     auto &m=maps_[prior];
     m={handle,{words,offset,page},readOnly};
-    if (!valid(m) || !provider()) return false;
+    if (!provider() || !valid(m) || !window_.acceptsPage(words,this,sizeof(*this)) || !tokens())
+        return false;
     for (unsigned i=0;i<prior;++i)
         if (maps_[i].view.words==words) return false;
     out=m.view;
@@ -106,7 +112,7 @@ bool Card::reserve(const Binding &id,const Placement &p,Views &out) {
     if (!held()) return false;
     const auto c=barState(device_,id_.generation,base_,bar_);
     if (!c.card || c.power || c.command!=command_ || !map(0,true,idPage_) ||
-        !held() || load(idPage_.words)!=0x136000a1 || !held()) return false;
+        !tokens() || load(idPage_.words)!=0x136000a1 || !tokens()) return false;
     enabled_=load(idPage_.words+0x200/4);
     if (!(enabled_&0x100) || enabled_==UINT32_MAX || !identity()) return false;
     auto &v=views_;
@@ -189,16 +195,17 @@ bool Card::pause(SubmissionWindow w) {
 }
 
 bool Card::drop() {
-    bool ok=true;
     while (count_) {
         auto &m=maps_[--count_];
-        if (m.handle->unmap()!=kIOReturnSuccess) ok=false;
+        // XNU clears the mapping address even on failure. A second unmap
+        // cannot prove that the first one removed the kernel mapping.
+        if (m.handle->unmap()!=kIOReturnSuccess) unmapFailed_=true;
         OSSafeReleaseNULL(m.handle);
         m={};
     }
     views_={};
     idPage_={};
-    return ok;
+    return !unmapFailed_;
 }
 
 bool Card::release(const Binding &id) {
@@ -217,10 +224,11 @@ bool Card::resetConfirmed(const Binding &id) const {
     return phase_==Phase::reset && id==id_ && !count_;
 }
 
-bool Card::releaseAfterReset() {
-    if (phase_!=Phase::isolated || !lease_.resetConfirmed(id_)) return false;
-    const auto ok=drop();
+Card::Cleanup Card::releaseAfterReset() {
+    if (phase_!=Phase::isolated || !lease_.resetConfirmed(id_)) return Cleanup::refused;
+    const bool clean=drop();
     phase_=Phase::reset;
-    return window_.releaseAfterReset() && ok;
+    if (!window_.releaseAfterReset()) return Cleanup::refused;
+    return clean ? Cleanup::released : Cleanup::barFault;
 }
 }

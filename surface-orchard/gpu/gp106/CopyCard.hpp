@@ -23,6 +23,8 @@ protected:
 // No arbitrary offsets, raw views, PCI writes or power controls on the API.
 class Card final : private Device {
 public:
+    // Independent reset ends DMA, but a BAR teardown error still prevents reuse.
+    enum class Cleanup { refused, released, barFault };
     Card(frame::Device d,uint32_t base,uint16_t command,BoardLease &lease,
          Memory &memory,Hold h,Readbacks &r)
         :device_(d),base_(base),command_(command),lease_(lease),hold_(h),
@@ -30,7 +32,7 @@ public:
     Card(const Card &)=delete;
     Card &operator=(const Card &)=delete;
     Outcome run() { return window_.run(); }
-    bool releaseAfterReset();
+    [[nodiscard]] Cleanup releaseAfterReset();
 private:
     using Binding=channel::Binding;
     using Page=channel::FifoPage;
@@ -49,6 +51,7 @@ private:
     bool release(const Binding &) override;
     void isolate(const Binding &) override;
     bool resetConfirmed(const Binding &) const override;
+    bool tokens() const;
     bool held() const;
     bool provider() const;
     bool valid(const Mapping &) const;
@@ -65,6 +68,7 @@ private:
     Binding id_{};
     Placement plan_{};
     Phase phase_=Phase::fresh;
+    bool unmapFailed_=false;
     Mapping maps_[10]{};
     unsigned count_=0;
     Page idPage_{};
