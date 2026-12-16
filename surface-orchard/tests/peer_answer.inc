@@ -42,7 +42,7 @@ static void check_answers(const orchard_aw_grant *grant,const orchard_local_aw *
         assert(!__builtin_memcmp(dst,expected,n) && guard[0]==0x55);
         for (unsigned k=n;k<=400;++k) assert(dst[k]==0x55);
         __builtin_memset(guard,0x55,sizeof(guard));
-        for (unsigned j=0;j<412;++j) {
+        for (unsigned j=0;j<416;++j) {
             if (j==n) continue;
             const enum orchard_sync_key field=j==402 ? fields_sync[(i+1)%6] : key;
             void *arg=j==403 ? dst+1 : j==404 ? NULL : dst;
@@ -87,6 +87,6 @@ static void check_answers(const orchard_aw_grant *grant,const orchard_local_aw *
             ++stale;
         }
     }
-    assert(refused==2466 && stale==150);
-    puts("Peer readback: 6 timing replies, 2466 invalid or stale outputs, 150 stale agreements.");
+    assert(refused==2490 && stale==150);
+    puts("Peer readback: 6 timing replies, 2490 invalid or stale outputs, 150 stale agreements.");
 }

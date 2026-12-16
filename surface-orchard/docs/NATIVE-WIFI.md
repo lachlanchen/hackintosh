@@ -2831,8 +2831,11 @@ clean records from accepted fields. It never returns the original
 caller buffer, the keep-existing sentinel or the unused schedule tail.
 For comparison, see the [Intel timing getters](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp).
 
+Require the same reply serial and original writable span even **after**
+the final worker callback. A revoked or replaced operation cannot write
+to the caller. The final local receipt check never invokes the worker.
 Under ASan and UBSan the [fixture](../tests/peer_answer.inc) returned
-all six generated replies, rejected 2,466 wrong or stale output envelopes and
+all six generated replies, rejected 2,490 wrong or stale output envelopes and
 150 stale agreements (including 72 in-callback changes), and preserved
 the caller's output on failure. Both the unoptimized run and the full
 27-unit optimized build passed. These are synthetic, serialized calls.
@@ -2861,9 +2864,13 @@ owner holds both ports, [BSD inspection](../radio/peer/PeerBSD.hpp)
 checks the roles, indices, link addresses, interface prefix and actual
 unit. Only the assigned name is returned, and only after commit. A
 failed attempt must release its own hold, not detach an existing port.
+The final port and registration review can call back into the host.
+Recheck the original writable span and all input bytes **after** that
+review, then consume the claim and return the name without callbacks.
+Do not return the same claim to a second creation request.
 
 The [host fixture](../tests/peer_create.cpp) exercises two simulated
-unit assignments and rejects 144 mutations per matched association.
+unit assignments and rejects 147 mutations per matched association.
 The installed station still returns unsupported for this request.
 Neither an isolated subclass nor a name is sufficient for AirDrop.
 The next section describes the isolated owner build. No live attach,
@@ -2961,7 +2968,7 @@ warning over 2 KiB and measures both functions against 512-byte limits.
 Under ASan and UBSan the [port test](../tests/peer_port.cpp) exercised
 four lifetimes, eight setup and 33 attachment failures. The
 [owner test](../tests/peer_owner.cpp) exercised two successful claims,
-16 interrupted setups and 24 rejected claims. The shipping interface,
+16 interrupted setups, 26 rejected claims and two duplicates. The shipping interface,
 Bluetooth and the native Wi-Fi picker were not modified. Real activation
 still needs firmware and scheduling evidence, validated callbacks and
 an attended Apple-device transfer in each direction.
@@ -3038,6 +3045,29 @@ tables do **not** establish that Apple provides an asynchronous owner
 before the synchronous setter, or that a failed call will be retried.
 No live caller is connected, no firmware behavior is inferred, and
 this is not evidence of an AirDrop transfer.
+
+#### Gate lifetime
+
+The isolated controller takes one [call record](../radio/peer/PeerCall.hpp)
+per controller, pinned until teardown. The trusted dispatcher must hold
+the Wi-Fi gate and verify a kernel buffer's origin, direction and exact
+length before opening the scope. This class does not authenticate a
+request, allocate or pin memory, or accept a userspace address.
+
+The request must match the controller, both port generations, initial
+association, registration, timing field, span and use. A reply cannot
+authorize an offer; a confirmation needs the original MLAN ticket.
+Only one receipt can be issued per scope. Rechecking that receipt
+does not create a new one. Consume it after the last callback, before
+returning a result. Closing or cancelling clears the borrowed pointer.
+The next call has a different serial even if the storage is reused.
+This is a gate-only operation, not a lock shared with interrupts.
+
+The [controller tests](../tests/peer_owner.cpp) cover all six fields
+in each direction, stale generations, same-buffer reuse, duplicate
+receipts, nested calls, cancellation and single-use completion. The
+typed fixture exercises reply revocation at the last confirmation.
+The production Apple dispatcher and an on-device peer remain untested.
 
 #### Schedule ownership in the queue
 
@@ -3225,6 +3255,29 @@ no loadable bundle, firmware or automatic registration in this build.
 Real simultaneous address readback, a calibrated receive clock, Apple
 peer registration and a two-way [AirDrop transfer](https://support.apple.com/guide/security/airdrop-security-sec2261183f4/web)
 are still unverified.
+
+#### Peer import resolution
+
+The two build commands above also run a [kernel library check](../tools/peer_imports.py)
+on 24G720. This is stronger than finding names in a kernel symbol table.
+After comparing the pinned combined import set, exclude the deliberately
+absent firmware symbol. Turn just the remaining names into an ordered
+table of pointer references in a temporary bundle. Require zero addends,
+no definitions or branch relocations, and an exact match for every
+import. The table has no controller code, entry point or device match.
+Use the station's pinned library declarations and the system's
+`kmutil libraries` resolver. The canonical path matters: `/var` and
+`/private/var` were not interchangeable in the bundle lookup.
+
+| Station | Original names | Additional names | Resolved |
+|---|---:|---:|---:|
+| Daily binding 12 | 930 | 127 | 1,057 |
+| Mapped binding 18 | 941 | 125 | 1,066 |
+
+The same table check resolved the 941 original station names alone.
+These counts establish library resolution, not a successful load or an
+Apple peer connection. Neither installed station changed. Nothing from
+the combined controller is inside the temporary bundle.
 
 #### Station receipt survey
 

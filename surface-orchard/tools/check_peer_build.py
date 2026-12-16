@@ -397,7 +397,11 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         require((sizes[0] == previous if revision==12 else 0 < sizes[0] <= 512) and
                 0 < sizes[1] <= 512, "Recheck radio stack budgets")
         print(f"{unit}: {sizes[0]} to {sizes[1]} stack bytes in controller build.", flush=True)
-    check_combined(tmp, obj, combined, names("-ju", reference), names("-ju", combined), names("-jgU", combined), revision)
+    from peer_imports import compare
+    imports = names("-ju", combined)
+    check_combined(tmp, obj, combined, names("-ju", reference), imports, names("-jgU", combined), revision)
+    count = compare(imports - {IMAGE_SYMBOL}, reference, revision)
+    print(f"Resolved {count} system imports in a data-only table. No peer driver packaged.", flush=True)
 
 
 def check(source, reference, tmp, *, slow_host=False, threads=False):

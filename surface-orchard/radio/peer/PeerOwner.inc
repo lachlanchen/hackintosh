@@ -140,7 +140,7 @@ bool OrchardPeerOwner::matches(orchard::wifi::PeerPortReport &r) {
 }
 
 bool OrchardPeerOwner::writable(const void *p,unsigned n) {
-    return requested && valid() && accepts(card,p,n) && valid();
+    return requested && valid() && accepts(card,p,n) && !stopping();
 }
 
 bool OrchardPeerOwner::snapshot(orchard_peer_registration &r) {
@@ -157,21 +157,25 @@ bool OrchardPeerOwner::inspect(Hold &hold,orchard::wifi::PeerPortReport &r) {
     return hold.valid && requested && matches(r);
 }
 
-bool OrchardPeerOwner::commit(Hold &hold,const orchard_peer_registration &r) {
+bool OrchardPeerOwner::review(Hold &hold,const orchard_peer_registration &r) {
     orchard::wifi::PeerPortReport now{};
     orchard_peer_registration fresh{};
-    if (!inspect(hold,now) || !snapshot(fresh) || !orchard_registration_same(&r,&fresh)) return false;
+    return inspect(hold,now) && snapshot(fresh) && orchard_registration_same(&r,&fresh);
+}
+
+bool OrchardPeerOwner::commit(Hold &hold) {
+    if (!hold.valid || !requested || claimed || stopping()) return false;
     hold.valid=false;
+    claimed=true;
     return true;
 }
 
 IOReturn OrchardPeerOwner::create(IO80211SkywalkInterface *sender,apple80211_virt_if_create_data *data) {
     Guard guard(busy);
-    if (!guard || stage!=Stage::checking || sender!=station || !valid()) return kIOReturnNotReady;
+    if (!guard || claimed || stage!=Stage::checking || sender!=station || !valid()) return kIOReturnNotReady;
     requested=true;
     const auto result=orchard::wifi::createPeer(*this,data);
     requested=false;
-    if (result==kIOReturnSuccess) claimed=true;
     return result;
 }
 
@@ -182,14 +186,16 @@ bool OrchardPeerOwner::queueChange(orchard_sync_key key,const void *src,unsigned
     if (!guard || !claimed || stage!=Stage::checking || !queue->inGate() || stopping()) return false;
     orchard::wifi::PeerPortReport ports{};
     orchard_sync_request input{};
+    OrchardPeerCall::Receipt call;
     uint64_t proof=0;
     if (!ticket && src && n && n==orchard_sync_size(key) && n<=sizeof(input.bytes) &&
-        matches(ports) && callbacks.envelope && callbacks.envelope(card,key,src,n,false,nullptr) &&
-        valid()) {
+        matches(ports) && callbacks.call &&
+        callbacks.call->match(static_cast<IO80211Controller *>(card),initial,
+                              OrchardPeerCall::Use::offer,key,src,n,call)) {
         input.key=key;
         input.count=n;
-        __builtin_memcpy(input.bytes,src,n);
-        if (callbacks.change(host,initial,true,proof,&input) && proof && matches(ports)) {
+        __builtin_memcpy(input.bytes,src,orchard_sync_active(key));
+        if (callbacks.change(host,initial,true,proof,&input) && proof && matches(ports) && call.consume()) {
             ticket=proof;
             return true;
         }

@@ -22,9 +22,10 @@ static void typed_controls(const orchard_aw_grant *g,const t_u8 *schedule)
         const unsigned n=sync_input(g,i,p,schedule);
         const enum orchard_sync_key key=fields_sync[i];
         assert(peer_setter(&copy,key,key,p,n,p));
-        assert(copy.key==key && copy.count==n && !__builtin_memcmp(copy.bytes,p,n));
+        const unsigned active=key==OrchardSyncSequence ? 204u : n;
+        assert(copy.key==key && copy.count==n && !__builtin_memcmp(copy.bytes,p,active));
         __builtin_memset(p,0xcc,n);
-        for (unsigned j=n;j<sizeof(copy.bytes);++j) assert(!copy.bytes[j]);
+        for (unsigned j=active;j<sizeof(copy.bytes);++j) assert(!copy.bytes[j]);
         assert(orchard_aw_update(&adapter,peer,copy.key,copy.bytes,copy.count));
         assert(orchard_aw_configured(&state->control,g)==(i==5));
         assert(!!orchard_aw_policy(&adapter,peer)==(i==5));

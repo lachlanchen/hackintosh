@@ -96,7 +96,13 @@ public:
     bool inspect(const Hold &hold,orchard::wifi::PeerPortReport &out) const {
         return hold.owned && orchard::wifi::inspectPeer(card,sta,peer,out);
     }
-    bool commit(Hold &hold,const orchard_peer_registration &) {
+    bool review(Hold &hold,const orchard_peer_registration &) {
+        assert(held && hold.owned);
+        if (fault==7) span->role=0;
+        if (fault==8) count=0;
+        return fault!=9;
+    }
+    bool commit(Hold &hold) {
         if (!held || !hold.owned || fault==6) return false;
         hold.owned=false;
         --held;
@@ -227,7 +233,7 @@ extern "C" void peer_create_cases(const orchard_peer_registration *record) {
         h.run();
         assert(h.factory.cancelled==1);
     }
-    for (unsigned i=1;i<=6;++i) {
+    for (unsigned i=1;i<=9;++i) {
         Hardware h(*record);
         h.factory.fault=i;
         h.run();
@@ -240,6 +246,6 @@ extern "C" void peer_create_cases(const orchard_peer_registration *record) {
         h.run();
         assert(!h.factory.read && !h.factory.cancelled);
     }
-    std::puts("Peer interface: 2 observed BSD names and 144 refusals. No system interface.");
+    std::puts("Peer interface: 2 observed BSD names and 147 refusals. No system interface.");
 }
 #endif

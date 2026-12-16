@@ -42,7 +42,7 @@ static inline int orchard_change_move(orchard_change *c,t_u32 before,t_u32 after
 static inline unsigned orchard_change_bytes(const orchard_sync_request *r)
 {
     if (!r || !r->count || orchard_sync_size(r->key)!=r->count) return 0;
-    return r->key==OrchardSyncSequence ? (unsigned)OrchardActiveSequenceBytes : r->count;
+    return orchard_sync_active(r->key);
 }
 
 static inline int orchard_change_live(const orchard_change *c,const orchard_peer_registration *r,

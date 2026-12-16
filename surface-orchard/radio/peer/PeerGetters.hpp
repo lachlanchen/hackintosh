@@ -11,11 +11,17 @@ class OrchardPeerTiming : public OrchardPeerSetters<Family,Owner> {
         auto &owner=*static_cast<Owner *>(this);
         const auto n=orchard_sync_size(key);
         orchard_sync_request response{};
+        OrchardPeerCall::Receipt proof;
         uint64_t serial=0;
         if (!destination || !n || n>sizeof(response.bytes) ||
-            !owner.matchesOutput(key,destination,n)) return kIOReturnBadArgument;
+            !owner.matchesOutput(key,destination,n,proof)) return kIOReturnBadArgument;
         if (!owner.readSync(key,serial,&response) || !serial || response.key!=key || response.count!=n ||
-            !owner.matchesOutput(key,destination,n) || !owner.readSync(key,serial,nullptr))
+            !owner.matchesOutput(key,destination,n,proof))
+            return kIOReturnNotReady;
+        // The final worker check can revoke or replace the original call.
+        // Its ticket is in/out; changing it is not confirmation.
+        const auto expected=serial;
+        if (!owner.readSync(key,serial,nullptr) || serial!=expected || !proof.consume())
             return kIOReturnNotReady;
         __builtin_memcpy(destination,response.bytes,n);
         return kIOReturnSuccess;

@@ -54,10 +54,13 @@ IOReturn createPeer(Owner &owner,apple80211_virt_if_create_data *data) {
     typename Owner::Hold hold{};
     if (!owner.acquire(before,hold)) return kIOReturnNotReady;
     PeerPortReport port{};
+    // Review can call back into the host. Revalidate the original envelope
+    // afterwards; commit and the output copy must not call out again.
     bool ok=owner.inspect(hold,port) && port.matches(before) &&
         owner.snapshot(after) && orchard_registration_same(&before,&after) &&
+        owner.review(hold,after) &&
         owner.writable(data,sizeof(Request)) && !__builtin_memcmp(data,&original,sizeof(original));
-    if (!ok || !owner.commit(hold,after)) {
+    if (!ok || !owner.commit(hold)) {
         owner.cancel(hold);
         return kIOReturnNotReady;
     }

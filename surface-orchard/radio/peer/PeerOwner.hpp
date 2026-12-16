@@ -19,6 +19,7 @@ orchard_change_progress peerProgress(Context *,const orchard_peer_registration &
 // No command gate waits for that worker or for BSD registration.
 class OrchardPeerOwner final {
 public:
+    // A read-only check of a span pinned through the whole call on this gate.
     using Admission=bool (*)(IO80211Controller *,const void *,unsigned);
     OrchardPeerOwner()=default;
     OrchardPeerOwner(const OrchardPeerOwner &)=delete;
@@ -44,7 +45,8 @@ public:
     bool snapshot(orchard_peer_registration &);
     bool acquire(const orchard_peer_registration &,Hold &);
     bool inspect(Hold &,orchard::wifi::PeerPortReport &);
-    bool commit(Hold &,const orchard_peer_registration &);
+    bool review(Hold &,const orchard_peer_registration &);
+    bool commit(Hold &);
     void cancel(Hold &hold) { hold.valid=false; }
 private:
     enum class Stage { idle, staged, failed, waiting, observed, checking, stopped, detached, retired };

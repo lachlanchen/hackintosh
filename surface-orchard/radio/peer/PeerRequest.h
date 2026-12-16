@@ -30,3 +30,10 @@ static inline unsigned orchard_sync_size(enum orchard_sync_key key)
     default: return 0;
     }
 }
+
+/* Require the complete ABI span, but do not import inactive schedule
+ * entries or the trailer into any kernel-side copy. */
+static inline unsigned orchard_sync_active(enum orchard_sync_key key)
+{
+    return key==OrchardSyncSequence ? (unsigned)OrchardActiveSequenceBytes : orchard_sync_size(key);
+}

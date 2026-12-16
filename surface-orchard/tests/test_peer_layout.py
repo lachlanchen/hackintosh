@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 from native_wifi_abi import peer_unsupported
 from peer_controller import CREATE, check_station
+from peer_imports import check_table, references
 import peer_layout as layout
 import peer_dispatch as dispatch
 
@@ -36,6 +37,35 @@ def complete():
 
 
 class PeerLayoutTests(unittest.TestCase):
+    def test_import_table_is_only_sorted_pointer_references(self):
+        names = {"_z", "__a"}
+        self.assertEqual(references(names), ".data\n.quad __a\n.quad _z\n")
+        for bad in (set(), {"missing"}, {"_x\n"}, {"_x+4"}, {"_a b"}, {"_x:", "_z"}):
+            with self.assertRaises(ValueError):
+                references(bad)
+
+        class Table:
+            symbols = {}
+            calls = {}
+            data = bytes(16)
+            slots = {4096: "__a", 4104: "_z"}
+
+            def bindings(self, *, branches=False):
+                return self.calls if branches else self.slots
+
+            def read(self, start, size):
+                return self.data[start-4096:start-4096+size]
+
+        check_table(Table(), names)
+        for change in [dict(symbols={"_start": 1}), dict(calls={1: "_z"}), dict(data=bytes(15)),
+                       dict(data=b"\1"+bytes(15)), dict(slots={}), dict(slots={4096: "__a"}),
+                       dict(slots={4096: "_z", 4104: "__a"}), dict(slots={4096: "__a", 4112: "_z"}),
+                       dict(slots=Table.slots | {4112: "_z"})]:
+            table = Table()
+            vars(table).update(change)
+            with self.assertRaises(ValueError):
+                check_table(table, names)
+
     def test_timing_table_and_slot(self):
         code = bytearray(85)
         code[16:21] = bytes.fromhex("be75000000")

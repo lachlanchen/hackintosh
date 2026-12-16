@@ -15,8 +15,7 @@ namespace MarvellW8897MlanHost { struct Context; }
 // its span and direction; a protocol method has no length argument.
 struct OrchardPeerCallbacks {
     bool (*current)(IO80211Controller *,const orchard_peer_registration &);
-    // Non-null last argument requests the original, staged SET ticket.
-    bool (*envelope)(IO80211Controller *,orchard_sync_key,const void *,unsigned,bool,uint64_t *);
+    OrchardPeerCall *call;
     MarvellW8897MlanHost::Context *host=nullptr;
     bool (*reply)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
                   orchard_sync_key,uint64_t &,orchard_sync_request *)=nullptr;
@@ -39,10 +38,10 @@ class OrchardPeerInterface final : public OrchardPeerBase {
     bool closed=false;
     bool current() const;
     bool permitted(orchard_sync_key);
-    bool matchesEnvelope(orchard_sync_key,const void *,unsigned,uint64_t &);
-    bool matchesOutput(orchard_sync_key,void *,unsigned);
+    bool matchesEnvelope(orchard_sync_key,const void *,unsigned,OrchardPeerCall::Receipt &);
+    bool matchesOutput(orchard_sync_key,void *,unsigned,OrchardPeerCall::Receipt &);
     bool readSync(orchard_sync_key,uint64_t &,orchard_sync_request *);
-    IOReturn commitSync(const orchard_sync_request &,uint64_t);
+    IOReturn commitSync(const orchard_sync_request &,const OrchardPeerCall::Receipt &);
 public:
     bool configure(IO80211Controller *,const orchard_peer_registration &,OrchardPeerCallbacks);
     bool inspect(IO80211SkywalkInterface *,orchard::wifi::PeerPortReport &);

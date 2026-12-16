@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include <stdint.h>
-#include "PeerRequest.h"
+#include "PeerCall.hpp"
 
 // A synchronous, serialized IO80211 owner must attest the exact envelope.
 // A typed pointer by itself is not a length. Do not use sizeof an SDK
@@ -12,16 +12,16 @@ class OrchardPeerSetters : public Family {
     IOReturn accept(orchard_sync_key key, const void *source) {
         auto &owner = *static_cast<Owner *>(this);
         orchard_sync_request request{};
-        uint64_t ticket=0;
+        OrchardPeerCall::Receipt proof;
         request.key = key;
         const auto size = orchard_sync_size(key);
         if (source && size && size <= sizeof(request.bytes) &&
-            owner.matchesEnvelope(key,source,size,ticket) && ticket) {
-            __builtin_memcpy(request.bytes, source, size);
+            owner.matchesEnvelope(key,source,size,proof) && proof.ticket()) {
+            __builtin_memcpy(request.bytes, source, orchard_sync_active(key));
             request.count = size;
         }
         // An invalid update must also withdraw any previous agreement.
-        return owner.commitSync(request,ticket);
+        return owner.commitSync(request,proof);
     }
 public:
     using Family::Family;

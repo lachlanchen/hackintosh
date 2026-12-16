@@ -36,18 +36,30 @@ public:
     unsigned length;
     bool reading=false;
     unsigned fault=0;
+    OrchardPeerCall call;
+    orchard_peer_registration link{{1,3},5,21,100,101,0x102,
+        {{2,0,0,0,0,1},{2,0,0,0,0,2}},{2,0,0,0,0,3},6};
     orchard_sync_request record{};
-    bool matchesEnvelope(orchard_sync_key field,const void *base,unsigned size,uint64_t &ticket) const {
-        if (ticket || reading || field!=key || base!=span || size!=length) return false;
-        ticket=73;
-        return true;
+    bool matchesEnvelope(orchard_sync_key field,const void *base,unsigned size,OrchardPeerCall::Receipt &proof) {
+        return !reading && call.match(this,link,OrchardPeerCall::Use::confirm,field,base,size,proof);
     }
-    bool matchesOutput(orchard_sync_key field,void *base,unsigned size) const {
-        return reading && field==key && base==span && size==length;
+    bool matchesOutput(orchard_sync_key field,void *base,unsigned size,OrchardPeerCall::Receipt &proof) {
+        return reading && call.match(this,link,OrchardPeerCall::Use::reply,field,base,size,proof);
     }
     bool readSync(orchard_sync_key field,uint64_t &serial,orchard_sync_request *response) {
         if (!reading || field!=key || fault==1) return false;
-        if (!response) return fault!=6 && serial==73;
+        if (!response) {
+            if (fault==6 || serial!=73) return false;
+            if (fault==8) call.cancel();
+            if (fault==9) ++serial;
+            if (fault==10 || fault==11) {
+                call.cancel();
+                OrchardPeerCall::Scope replace(call,this,link,OrchardPeerCall::Use::reply,
+                                               field,fault==10 ? this : span,length-(fault==11));
+                if (replace) return false;
+            }
+            return true;
+        }
         if (serial) return false;
         serial=fault==7 ? 0 : 73;
         *response=record;
@@ -56,9 +68,9 @@ public:
         if (fault==4) reading=false;
         return true;
     }
-    IOReturn commitSync(const orchard_sync_request &copy,uint64_t ticket) {
+    IOReturn commitSync(const orchard_sync_request &copy,const OrchardPeerCall::Receipt &proof) {
         record = copy;
-        return copy.count && ticket==73 ? 0 : 1;
+        return copy.count && proof.ticket()==73 && proof.consume() ? 0 : 1;
     }
 };
 template class OrchardPeerSetters<IO80211AWDLProtocol, PeerCase>;
@@ -77,6 +89,8 @@ extern "C" int peer_getter(const orchard_sync_request *in,orchard_sync_key which
     fixture.reading=fault!=5;
     fixture.record=*in;
     fixture.fault=fault;
+    OrchardPeerCall::Scope live(fixture.call,&fixture,fixture.link,OrchardPeerCall::Use::reply,
+                                envelope,span,n);
     IO80211AWDLProtocol &api=fixture;
     int result;
     switch (which) {
@@ -104,6 +118,8 @@ extern "C" int peer_setter(orchard_sync_request *out, orchard_sync_key which,
     fixture.key = envelope;
     fixture.span = span;
     fixture.length = n;
+    OrchardPeerCall::Scope live(fixture.call,&fixture,fixture.link,OrchardPeerCall::Use::confirm,
+                                envelope,span,n,73);
     IO80211AWDLProtocol &api = fixture;
     int result;
     switch (which) {
