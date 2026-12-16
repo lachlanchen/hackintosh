@@ -238,6 +238,30 @@ after publication, or an unknown value is not a successful trial. Shared
 addresses allow station testing but cannot establish an independent
 peer. This is not installed on the Kingston or internal disk's EFI.
 
+### Power-aware rehearsal
+
+Revision 6 keeps `all.cfg`, including the role readback, clock helper,
+mapped cameras and typing guard. It changes the GPU executable, plist
+and GPU markers, with a separately matched request helper. It adds no
+new boot selection, operation or automatic startup task. This is a
+private rehearsal only. No driver or boot change happens on the Surface.
+
+Use the same inputs as revision 5, except that `DRAIN_BUILD` is the
+output directory of this GPU build:
+
+```sh
+bash scripts/build_gp106.sh drain
+./orchard verify-gpu --drain "$DRAIN_BUILD/OrchardGP106Qualification.kext"
+python3 -B tools/stage_paths_all.py prepare "$DRAIN_BUILD" --roles "$RADIO_BUILD" --drain
+python3 -B tools/stage_paths_all.py check --roles --drain
+```
+
+The login observer and command helper require `domains-v2` and a live
+`drain-v1` window. A [power event](NVIDIA-RESEARCH.md#power-change-during-qualification)
+also withdraws the `board-v1` marker required by the camera and radio.
+Do not retry or bypass a revoked report. This does not add a sleep or
+hot-detach test, solve the earlier blackout or authorize use unattended.
+
 ## Original Fusion
 
 **Testing of fusion.cfg paused after a [physical panel blackout](references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**

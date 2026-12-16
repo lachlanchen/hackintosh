@@ -25,6 +25,16 @@ probe_headers() {
     ln -s "$PWD/tests/gp106_probe_fixture.hpp" "$out/probe/$header"
   done
 }
+mode=${1:-identity}
+if [[ $mode == drain ]]; then
+  # Same inventory/board sequence; a different helper and power policy.
+  set -- paths
+  for sanitizer in address,undefined thread; do
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DORCHARD_POWER_DRAIN \
+      -fsanitize="$sanitizer" -fno-sanitize-recover=all tests/gp106_power.cpp -o "$out/power-test"
+    "$out/power-test"
+  done
+fi
 case ${1:-identity} in
   board-window)
     python3 tools/build_pascal_launch.py
@@ -226,6 +236,10 @@ case ${1:-identity} in
             if [[ $1 == paths ]]; then
               opts+=(-DORCHARD_ENGINE_PATHS)
               objc+=(-DORCHARD_ENGINE_PATHS)
+              if [[ $mode == drain ]]; then
+                opts+=(-DORCHARD_POWER_DRAIN)
+                objc+=(-DORCHARD_POWER_DRAIN)
+              fi
             fi
             opts+=(-DORCHARD_BOARD_WINDOW)
             objc+=(-DORCHARD_BOARD_WINDOW)
@@ -268,7 +282,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|copy|copy-tsan|route|vbios|board-window]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|drain|copy|copy-tsan|route|vbios|board-window]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -292,6 +306,10 @@ elif [[ $name = OrchardGP106Qualification ]]; then
     if [[ $1 == paths ]]; then
       plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-path-trial' \
         -data AQ== "$bundle/Info.plist"
+      if [[ $mode == drain ]]; then
+        plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-drain-trial' \
+          -data AQ== "$bundle/Info.plist"
+      fi
     fi
   fi
 else
@@ -299,7 +317,7 @@ else
 fi
 plutil -lint "$bundle/Info.plist"
 if [[ $name = OrchardGP106Qualification ]]; then
-  python3 -B tools/gp106_imports.py "$1" "${bundle%/Contents}"
+  python3 -B tools/gp106_imports.py "$mode" "${bundle%/Contents}"
 fi
 file "$bundle/MacOS/$name"
 printf 'Host tests passed; built %s. Not installed or loaded.\n' "${bundle%/Contents}"

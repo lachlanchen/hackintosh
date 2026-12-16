@@ -1,5 +1,8 @@
 #pragma once
 #include "Identity.hpp"
+#ifdef ORCHARD_POWER_DRAIN
+#include "PowerDrain.hpp"
+#endif
 
 namespace orchard {
 struct Config {
@@ -24,22 +27,32 @@ inline bool same(Config a, Config b) {
 
 // Adapter owns the PCI session and one read-only mapping until the caller returns.
 // Never write config after removal, an unexpected command change, or a D-state transition.
-template <class Device> const char *identify(Device &d, Evidence &out, bool requireIdle = false) {
+template <class Device> const char *identify(Device &d, Evidence &out,
+#ifdef ORCHARD_POWER_DRAIN
+                                            const PowerDrain &window,
+#endif
+                                            bool requireIdle = false) {
+#ifdef ORCHARD_POWER_DRAIN
+    const auto permitted=[&] { return window.running(); };
+#else
+    const auto permitted=[] { return true; };
+#endif
+    if (!permitted()) return "power-interrupted";
     const Config start = out.initial = d.sample();
     if (const char *why = blocked(start)) return why;
     const bool needsEnable = !(start.command & 2);
     if ((needsEnable || requireIdle) && (start.command & ~0x0400u)) return "not-quiescent";
-    if (!d.openExclusive()) return "provider-busy";
+    if (!permitted() || !d.openExclusive()) return "provider-busy";
     if (!same(start, d.sample())) return "state-changed-on-open";
-    if (!d.mapBAR0Page()) return "BAR0-not-confirmed";
-    if (!same(start, d.sample())) return "state-changed-before-read";
+    if (!permitted() || !d.mapBAR0Page()) return "BAR0-not-confirmed";
+    if (!same(start, d.sample()) || !permitted()) return "state-changed-before-read";
     if (needsEnable) {
         if (d.memoryEnable(true)) return "decode-already-acquired-elsewhere";
         out.changed = true;
     }
     const Config enabled{true, static_cast<uint16_t>(start.command | 2), 0};
     const char *result = "decode-not-confirmed";
-    if (same(enabled, d.sample())) {
+    if (same(enabled, d.sample()) && permitted()) {
         out.boot0 = d.readBoot0();
         out.read = true;
         result = gp106(out.boot0) ? "GP106-identified" : "unexpected-hardware-id";
@@ -51,6 +64,6 @@ template <class Device> const char *identify(Device &d, Evidence &out, bool requ
         out.restored = same(start, d.sample());
         if (!out.restored) return "restore-not-confirmed";
     }
-    return result;
+    return permitted() ? result : "power-interrupted";
 }
 }

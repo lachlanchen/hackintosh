@@ -6,6 +6,12 @@
 #endif
 #include <IOKit/IOUserClient.h>
 #include <sys/kauth.h>
+#ifdef ORCHARD_POWER_DRAIN
+#include <kern/clock.h>
+#ifndef ORCHARD_ENGINE_PATHS
+#error "The power drain is only built with the private engine reader"
+#endif
+#endif
 #ifdef ORCHARD_BOARD_WINDOW
 #include <IOKit/IOLib.h>
 #endif
@@ -21,7 +27,27 @@ class OrchardGP106Qualification : public IOService {
 #ifdef ORCHARD_CAPACITY_ONLY
     orchard::pascal::frame::CapacityGate capacity;
     uint64_t powerGeneration=1;
+#ifdef ORCHARD_POWER_DRAIN
+    orchard::PowerDrain window;
+    static uint64_t nowNs() {
+        uint64_t ticks=0,ns=0;
+        clock_get_uptime(&ticks);
+        absolutetime_to_nanoseconds(ticks,&ns);
+        return ns;
+    }
+    void invalidate(bool retire=true) {
+        if (retire) window.retire();
+        __atomic_add_fetch(&powerGeneration,1,__ATOMIC_ACQ_REL);
+        revokeReport();
+    }
+    void revokeReport() {
+        // The board-aware camera and radio both require this base policy.
+        removeProperty("OrchardAperturePolicy");
+        removeProperty("OrchardPowerWindow");
+    }
+#else
     void invalidate() { __atomic_add_fetch(&powerGeneration,1,__ATOMIC_ACQ_REL); }
+#endif
     IOReturn capacityOnce(IOPCIDevice *);
 #ifdef ORCHARD_BOARD_WINDOW
     orchard::pascal::frame::CapacityGate board;
@@ -32,10 +58,18 @@ public:
     bool start(IOService *provider) override;
     IOReturn setProperties(OSObject *value) override;
 #ifdef ORCHARD_CAPACITY_ONLY
+#ifdef ORCHARD_POWER_DRAIN
+    IOReturn powerStateWillChangeTo(IOPMPowerFlags,unsigned long,IOService *source) override {
+        const auto wait=source && source==getProvider() ? window.will(nowNs()) : 0;
+        invalidate(!wait);
+        return wait ? static_cast<IOReturn>(wait) : kIOPMAckImplied;
+    }
+#else
     IOReturn powerStateWillChangeTo(IOPMPowerFlags,unsigned long,IOService *) override {
         invalidate();
         return kIOPMAckImplied;
     }
+#endif
     IOReturn powerStateDidChangeTo(IOPMPowerFlags,unsigned long,IOService *) override {
         invalidate();
         return kIOPMAckImplied;
@@ -71,15 +105,28 @@ inline bool Session::identified() {
 struct CheckedSession : Session {
     orchard::Config expected;
     orchard::MapperBinding binding;
+#ifdef ORCHARD_POWER_DRAIN
+    const orchard::PowerDrain &window;
+    bool open() { return window.running() && Session::open(); }
+    const char *exercise() {
+        return window.running() ? Session::exercise() : "power-interrupted";
+    }
+#endif
 #ifdef ORCHARD_CAPACITY_ONLY
     uint64_t selected=0;
     bool selectMapper() {
+#ifdef ORCHARD_POWER_DRAIN
+        if (!window.running()) return false;
+#endif
         if (!Session::selectMapper()) return false;
         selected=mapper->getRegistryEntryID();
         return selected!=0;
     }
 #endif
     bool stillBound() const {
+#ifdef ORCHARD_POWER_DRAIN
+        if (!window.running()) return false;
+#endif
         if (!binding.ready(systemMapper()) || pci->isInactive() || client->isInactive() ||
             client->getProvider()!=pci) return false;
         if (!mapper) return true;
@@ -115,7 +162,12 @@ bool OrchardGP106Qualification::start(IOService *provider) {
 #ifdef ORCHARD_BOARD_WINDOW
         !setProperty("OrchardAperturePolicy","board-v1") ||
 #ifdef ORCHARD_ENGINE_PATHS
+#ifdef ORCHARD_POWER_DRAIN
+        !setProperty("OrchardPathPolicy","domains-v2") ||
+        !setProperty("OrchardPowerWindow","drain-v1") ||
+#else
         !setProperty("OrchardPathPolicy","domains-v1") ||
+#endif
 #endif
         !setProperty("OrchardBoardState","awaiting-inventory") ||
 #elif defined(ORCHARD_INVENTORY_ONLY)
@@ -150,14 +202,22 @@ IOReturn OrchardGP106Qualification::identifyOnce(IOPCIDevice *pci) {
     bool dropped;
     {
         PhysicalCard card{pci,this};
+#ifdef ORCHARD_POWER_DRAIN
+        state=orchard::identify(card,e,window,true);
+#else
         state=orchard::identify(card,e,true);
+#endif
         dropped=card.dropPage();
         detail=dropped ? card.detail : "unmap-failed";
     }
     orchard::Config closed{false,0xffff,-1};
     if (dropped && e.read && e.changed && e.restored && !isInactive() && getProvider()==pci &&
         !pci->isOpen() && supported(pci) && binding.ready(systemMapper())) closed=orchard::pciState(pci);
+#ifdef ORCHARD_POWER_DRAIN
+    const bool ok=window.running() && orchard::Qualification::confirmed(e,closed);
+#else
     const bool ok=orchard::Qualification::confirmed(e,closed);
+#endif
     if (!ok && !strcmp(state,"GP106-identified"))
         state=e.boot0!=0x136000a1 ? "unexpected-hardware-id" : "final-state-not-confirmed";
     bool published=setProperty("OrchardBAR0Check",detail) &&
@@ -177,7 +237,11 @@ IOReturn OrchardGP106Qualification::mapOnce(IOPCIDevice *pci) {
     orchard::Config expected;
     if (!gate.beginMemory(expected)) return kIOReturnNotReady;
     if (!setProperty("OrchardTrainingMemoryState","checking")) return kIOReturnNoMemory;
+#ifdef ORCHARD_POWER_DRAIN
+    CheckedSession session{{pci,this,this},expected,binding,window};
+#else
     CheckedSession session{{pci,this,this},expected,binding};
+#endif
 #ifdef ORCHARD_CAPACITY_ONLY
     const auto generation=__atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE);
     const auto endpoint=pci->getRegistryEntryID();
@@ -189,6 +253,9 @@ IOReturn OrchardGP106Qualification::mapOnce(IOPCIDevice *pci) {
     if (strcmp(state,"training-memory-prepared-and-released")) return kIOReturnIOError;
     const bool released=session.status==kIOReturnSuccess && !isInactive() && getProvider()==pci &&
         supported(pci) && !pci->isOpen() && pci->getRegistryEntryID()==endpoint &&
+#ifdef ORCHARD_POWER_DRAIN
+        window.running() &&
+#endif
         __atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE)==generation;
     if (!released || !setProperty("OrchardCapacityState","waiting-for-local-request") ||
         !capacity.arm({expected,endpoint,session.selected,generation},released)) {
@@ -284,6 +351,12 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
     auto pci=OSDynamicCast(IOPCIDevice,parent);
     IOReturn result=kIOReturnNotReady;
 #ifdef ORCHARD_CAPACITY_ONLY
+#ifdef ORCHARD_POWER_DRAIN
+    if (!pci || !window.enter()) {
+        OSSafeReleaseNULL(parent);
+        return kIOReturnNotReady;
+    }
+#endif
     if (supported(pci) && !isInactive() && getProvider()==pci) {
         if (identity) result=identifyOnce(pci);
         else if (memory) result=mapOnce(pci);
@@ -292,6 +365,16 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
 #endif
         else result=capacityOnce(pci);
     }
+#ifdef ORCHARD_POWER_DRAIN
+    // The parent retain outlives the last PCI close and any owed PM ack.
+    const auto out=window.leave(nowNs,[&] {
+        return pci->acknowledgePowerChange(this)==kIOReturnSuccess;
+    });
+    if (out!=orchard::PowerDrain::Exit::complete) {
+        revokeReport();
+        result=out==orchard::PowerDrain::Exit::ackFailed ? kIOReturnIOError : kIOReturnNotReady;
+    }
+#endif
 #else
     if (supported(pci) && !isInactive() && getProvider()==pci)
         result=identity ? identifyOnce(pci) : mapOnce(pci);

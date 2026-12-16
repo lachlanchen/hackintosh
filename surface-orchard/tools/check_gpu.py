@@ -250,13 +250,19 @@ def check_compute_boot(*, capacity=False, survey=False):
     return 0
 
 
-def path_summary(node, *, paths):
+def path_summary(node, *, paths, drain=False):
     """Validate optional domain evidence, never use it to authorize GPU work."""
+    if drain:
+        if not paths or node.get("OrchardPowerWindow")!="drain-v1":
+            raise ValueError("Missing or revoked GPU power window")
+    elif "OrchardPowerWindow" in node:
+        raise ValueError("Unexpected GPU power window")
     if not paths:
         if "OrchardPathPolicy" in node or "OrchardEnginePaths" in node:
             raise ValueError("Unexpected GPU path fields")
         return None
-    if node.get("OrchardPathPolicy")!="domains-v1" or node.get("OrchardAperturePolicy")!="board-v1":
+    expected="domains-v2" if drain else "domains-v1"
+    if node.get("OrchardPathPolicy")!=expected or node.get("OrchardAperturePolicy")!="board-v1":
         raise ValueError("Different GPU path policy")
     state=node.get("OrchardCapacityState")
     if state in ("awaiting-memory","waiting-for-local-request","init-needed-and-released"):

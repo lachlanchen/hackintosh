@@ -106,6 +106,12 @@ int main(void) {
 #ifdef ORCHARD_ENGINE_PATHS
         assert(report(d)==Stop);
         d[@"OrchardPathPolicy"]=@"domains-v1";
+#ifdef ORCHARD_POWER_DRAIN
+        assert(report(d)==Stop);
+        d[@"OrchardPowerWindow"]=@"drain-v1";
+        assert(report(d)==Stop);
+        d[@"OrchardPathPolicy"]=@"domains-v2";
+#endif
 #endif
         d[@"OrchardBoardState"]=@"waiting-for-local-request";
         assert(report(d)==Stop);
@@ -120,6 +126,14 @@ int main(void) {
         [d removeObjectForKey:@"OrchardVRAMMiB"];
 #endif
         assert(report(d)==WaitingForIdentity);
+#ifdef ORCHARD_POWER_DRAIN
+        [d removeObjectForKey:@"OrchardPowerWindow"];
+        assert(report(d)==Stop);
+        d[@"OrchardPowerWindow"]=@1;
+        assert(report(d)==Stop);
+        d[@"OrchardPowerWindow"]=@"drain-v1";
+        assert(report(d)==WaitingForIdentity);
+#endif
         d[@"OrchardBAR0Check"]=@"physical-confirmed";
         assert(report(d)==Stop);
         [d removeObjectForKey:@"OrchardBAR0Check"];

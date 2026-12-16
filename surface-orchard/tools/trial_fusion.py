@@ -72,6 +72,8 @@ def observe(login):
             "GPU domain policy changed since login")
     require(row.get("roles",False) is login.get("fusion_roles",False),
             "Station role profile changed since login")
+    require(row.get("drain",False) is login.get("fusion_drain",False),
+            "GPU power policy changed since login")
     if row.get("receipt"):
         from fusion_state import receipt_cover
         receipt_cover(registry)
@@ -97,12 +99,13 @@ def clock_path(receipt):
     return HELPERS/"request-clock"
 
 
-def arguments(action, *, board=False, receipt=False, paths=False):
+def arguments(action, *, board=False, receipt=False, paths=False, drain=False):
     require(not receipt or board, "Receipt helper requires the board trial")
     require(not paths or receipt, "Engine helper requires the combined receipt trial")
+    require(not drain or paths, "Power helper requires the engine reader")
     if paths and action in GPU:
         from stage_paths_all import path_helper
-        return [path_helper(),"--"+action]
+        return [path_helper(drain=drain),"--"+action]
     if board and action in GPU+HANDOFF:
         from stage_board_all import HELPERS as readers
         return [readers/("request-qualification" if action in GPU else "request-board"),"--"+action]
@@ -177,9 +180,10 @@ def check(action=None, *, stop=False):
     board="board" in row
     receipt=row.get("receipt",False)
     paths=row.get("paths",False)
+    drain=row.get("drain",False)
     if paths:
         from stage_paths_all import path_helper
-        path_helper()
+        path_helper(drain=drain)
     if receipt:
         clock_path(True)
     if board:
@@ -221,7 +225,7 @@ def check(action=None, *, stop=False):
         subprocess.run([clock_path(receipt)],check=True,timeout=10)
         require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
     require(not stopped(login), "Fusion stopped for this boot")
-    args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths)]
+    args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths,drain=drain)]
     rc = subprocess.run(args,timeout=90).returncode
     if rc and not (action in ("inspect-engines","inspect-board") and rc==77):
         raise ValueError("Request not confirmed. Stop; do not retry")

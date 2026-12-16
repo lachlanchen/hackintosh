@@ -25,6 +25,9 @@ inline __attribute__((always_inline)) bool matchesTrial(IOPCIDevice *pci, bool d
     if (!marked("orchard,gp106-board-trial")) return false;
 #ifdef ORCHARD_ENGINE_PATHS
     if (!marked("orchard,gp106-path-trial")) return false;
+#ifdef ORCHARD_POWER_DRAIN
+    if (!marked("orchard,gp106-drain-trial")) return false;
+#endif
 #endif
 #endif
     return marked("orchard,gp106-manual-trial") && marked("orchard,gp106-memory-trial") &&

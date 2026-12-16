@@ -470,7 +470,26 @@ class CombinedTrial(unittest.TestCase):
         self.assertEqual(self.snapshot()["engine_paths"],(4,4,4,10,63,3))
         self.assertEqual(self.next(),("map-camera",))
 
-    def board_login(self, receipt, *, paths=False,roles=False):
+    def test_power_window_required_through_camera_handoff(self):
+        self.board_login(True,paths=True,roles=True,drain=True)
+        self.inventory("unknown-table-and-released")
+        self.gpu.update(OrchardBoardState="not-applicable",OrchardEnginePaths=0xa12fa000)
+        self.assertEqual(self.next(),("map-camera",))
+        for field in ("OrchardAperturePolicy","OrchardPowerWindow","OrchardPathPolicy"):
+            with patch.dict(self.gpu):
+                del self.gpu[field]
+                self.assertRaises(ValueError,self.next)
+        with patch.dict(self.gpu,OrchardPowerWindow=True):
+            self.assertRaises(ValueError,self.next)
+        with patch.dict(self.gpu,OrchardPathPolicy="domains-v1"):
+            self.assertRaises(ValueError,self.next)
+        with patch.dict(self.w),patch.dict(self.radio),patch.object(
+                self,"loaded",self.loaded.replace(f.ROLE_UUID,f.RECEIPT_UUID)):
+            del self.w["orchard,station-roles"]
+            del self.radio["OrchardStationRoles"]
+            self.assertRaises(ValueError,self.next)
+
+    def board_login(self, receipt, *, paths=False,roles=False,drain=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -523,6 +542,15 @@ class CombinedTrial(unittest.TestCase):
                 del self.g["orchard,gp106-path-trial"]
                 del self.gpu["OrchardPathPolicy"]
                 self.assertRaises(ValueError,self.next)
+        if drain:
+            self.g.update(f.marks(f.DRAIN_KEYS))
+            self.assertRaises(ValueError,self.next)
+            self.gpu.update(OrchardPathPolicy="domains-v2",OrchardPowerWindow="drain-v1")
+            self.assertRaises(ValueError,self.next)
+            self.loaded=self.loaded.replace(f.PATH_GPU_UUID,f.DRAIN_GPU_UUID)
+            self.assertEqual(self.next(),("identify",))
+            with patch.dict(self.g,{"orchard,gp106-drain-trial":b"\0"}):
+                self.assertRaises(ValueError,self.next)
         def registry(kind,key,*args):
             if key==typing_status.CLASS:
                 return [keyboard]
@@ -546,6 +574,7 @@ class CombinedTrial(unittest.TestCase):
         self.assertIs(login["fusion_board"],True)
         self.assertIs(login.get("fusion_paths",False),paths)
         self.assertIs(login.get("fusion_roles",False),roles)
+        self.assertIs(login.get("fusion_drain",False),drain)
         self.assertEqual(f.profile_name(login),"all.cfg")
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
               patch.object(request,"camera_clients_present",return_value=False),
@@ -560,6 +589,8 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_paths":marker})
             for marker in (not roles,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_roles":marker})
+            for marker in (not drain,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_drain":marker})
             for bad in (False,None,1):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_board":bad})
             del login["fusion_board"]
@@ -583,6 +614,26 @@ class CombinedTrial(unittest.TestCase):
                     self.assertEqual(request.arguments(op,board=True,receipt=True,paths=True),
                                      request.arguments(op,board=True,receipt=True))
                 self.assertEqual(validate.call_count,len(request.GPU))
+
+    def test_power_helper_never_falls_back_to_original_reader(self):
+        import stage_paths_all as candidate
+        self.assertEqual(candidate.GUARD.shortcut,candidate.ALL.shortcut)
+        self.assertNotEqual(candidate.GUARD.profile,candidate.ROLES.profile)
+        self.assertRaises(ValueError,candidate.selection,False,True)
+        self.assertRaises(ValueError,candidate.manifest,drain=True)
+        with patch.object(candidate,"path_helper",return_value=Path("drain")) as reader:
+            for op in request.GPU:
+                self.assertRaises(ValueError,request.arguments,op,board=True,receipt=True,drain=True)
+                args=request.arguments(op,board=True,receipt=True,paths=True,drain=True)
+                self.assertEqual(args,[Path("drain"),"--"+op])
+                reader.assert_called_with(drain=True)
+            for op in request.HANDOFF:
+                self.assertEqual(request.arguments(op,board=True,receipt=True,paths=True,drain=True),
+                                 request.arguments(op,board=True,receipt=True))
+            self.assertEqual(reader.call_count,len(request.GPU))
+        with tempfile.TemporaryDirectory() as work:
+            root=Path(work).resolve()
+            self.assertRaises(ValueError,candidate.path_helper,root,drain=True)
 
     def test_receipt_helper_is_only_for_new_clock_operations(self):
         import stage_receipt_all as candidate

@@ -370,6 +370,8 @@ def report(only_trial=False):
                 fusion["fusion_paths"]=True
             if row.get("roles"):
                 fusion["fusion_roles"]=True
+            if row.get("drain"):
+                fusion["fusion_drain"]=True
             if row.get("station_video"):
                 fusion.update(station_video=True,color_ready=row["camera"]=="rgb-ready")
             if row["attached"] and steps[0]=="measure-clock":

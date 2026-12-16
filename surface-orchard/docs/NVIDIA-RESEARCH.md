@@ -2237,6 +2237,52 @@ while their accepted values remain limited to 32 bits. The
 preserved forms through the installed framework and the helper parser.
 This is a real serialization test, not a physical register read.
 
+#### Power change during qualification
+
+The private [power-aware reader](FUSION.md#power-aware-rehearsal) uses
+the existing four operations, not a GPU power request. It does not
+enable a clock, release reset, bind a runlist or submit a job. There
+is no evidence that the previous panel blackout was a PCI power event.
+
+An interested driver cannot treat successful registration as a D0
+guarantee. [XNU queues registration](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IOServicePM.cpp#L1268-L1308).
+Keep all the existing PCI identity, D0, ownership and generation checks.
+The earlier reader invalidated a counter on notifications but immediately
+acknowledged them, even during an open identity mapping.
+
+- [PowerDrain](../gpu/gp106/PowerDrain.hpp) admits one synchronous
+  request at a time. The first notification permanently retires that
+  instance, even if the provider comes back. It never requests wake.
+- An idle notification returns immediately. An active will-change
+  requests 500,000 microseconds to finish cleanup, per the
+  [IOKit acknowledgement contract](https://developer.apple.com/documentation/kernel/ioservice/1810597-powerstatewillchangeto).
+  No worker spins inside the callback. All notifications remove the shared
+  board policy and the additional power-window property. A later request
+  or a prior login snapshot cannot reauthorize the instance.
+- Identity checks cancellation before opening, mapping, enabling PCI
+  memory decode and reading BOOT0. A changed or absent device never
+  qualifies for a restore write. The same D0 device with the exact
+  command value still permits undoing the reader's own decode change.
+  The memory reader checks the window before accepting its mapper and
+  preparing the host image. The later readers also check the epoch.
+- After the last release attempt the worker consumes at most one pending
+  acknowledgement while retaining its parent. It checks elapsed time
+  before sending, reserving half the interval for delivery. Expiry,
+  a second notification, a failed acknowledgement and removal never
+  count as success. [Acknowledgement is queued](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IOServicePM.cpp#L1416-L1437);
+  this does not guarantee scheduling latency or prevent physical detach.
+
+The [host test](../tests/gp106_power.cpp) injects notifications at 11
+points in the real identity sequence. It also covers four operations,
+backwards time, expiry, duplicate callbacks, acknowledgement failure
+and 256 racing entries/exits under ASan/UBSan and separately TSan.
+Two clean builds matched. All 325 kernel dependencies resolved on
+24G720; only `IOService::acknowledgePowerChange` was new. Largest
+static controller frame: 296 bytes, unchanged. The older readers
+retain their original fingerprints. None of these checks are a physical
+power transition, a panel fix, a GPU computation or a safe-to-detach
+indication.
+
 #### If the card needs initialization
 
 The first question is whether this specific card was initialized at

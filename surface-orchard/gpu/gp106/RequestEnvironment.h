@@ -15,6 +15,9 @@ static bool markedParent(io_service_t s) {
         [property(pci,CFSTR("orchard,gp106-board-trial")) isEqual:marker] &&
 #ifdef ORCHARD_ENGINE_PATHS
         [property(pci,CFSTR("orchard,gp106-path-trial")) isEqual:marker] &&
+#ifdef ORCHARD_POWER_DRAIN
+        [property(pci,CFSTR("orchard,gp106-drain-trial")) isEqual:marker] &&
+#endif
 #endif
 #endif
         !property(pci,CFSTR("orchard,gp106-aperture-trial")) && !property(pci,CFSTR("orchard,gp106-id-trial"));

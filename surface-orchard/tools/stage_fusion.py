@@ -95,10 +95,12 @@ def check(folder, files):
             inventory(folder)==files, "Incorrect combined profile")
 
 
-def libraries(folder, *, board=False, paths=False, roles=False):
+def libraries(folder, *, board=False, paths=False, roles=False,drain=False):
     require(not roles or paths,"Role survey requires the combined engine build")
+    require(not drain or roles,"Power window requires the role survey")
     signature(folder/APP)
-    verify_gpu(folder/"Kexts"/(MANUAL+".kext"), survey=not (board or paths), board=board, paths=paths)
+    verify_gpu(folder/"Kexts"/(MANUAL+".kext"), survey=not (board or paths), board=board,
+               paths=paths and not drain, drain=drain)
     radio = verify_radio(folder/RADIO, mapped=True, clock=True, fusion=True, roles=roles)
     symbols = nm(folder/APP/"Contents/MacOS/OrchardFrontVideo","-uj")
     serial = {s for s in symbols if "Voodoo" in s}

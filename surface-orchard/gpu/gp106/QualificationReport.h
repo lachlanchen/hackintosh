@@ -85,7 +85,12 @@ static QualificationReport report(NSDictionary *d) {
 static QualificationReport report(NSDictionary *d) {
     const QualificationReport prior=inventoryReport(d);
 #ifdef ORCHARD_ENGINE_PATHS
+#ifdef ORCHARD_POWER_DRAIN
+    if (![d[@"OrchardPathPolicy"] isEqual:@"domains-v2"] ||
+        ![d[@"OrchardPowerWindow"] isEqual:@"drain-v1"]) return Stop;
+#else
     if (![d[@"OrchardPathPolicy"] isEqual:@"domains-v1"]) return Stop;
+#endif
     id paths=d[@"OrchardEnginePaths"];
     if (prior==Released || prior==UnknownEngines) {
         if (![paths isKindOfClass:NSNumber.class]) return Stop;
