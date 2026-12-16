@@ -285,6 +285,9 @@ public:
         if (!root || version_major!=24 || version_minor!=6 || version_revision!=0 ||
             !orchard::fusion::same(*root,"OS Build Version","24G720") || !pci ||
             !orchard::fusion::mark(*pci,"orchard,cio2-mapped") ||
+#ifdef ORCHARD_IR_EXPIRED_SEAL
+            !orchard::fusion::mark(*pci,"orchard,cio2-expired-seal") ||
+#endif
             pci->getProperty("orchard,lab-trial") ||
             getProperty("IOPCIUseDeviceMapper")!=kOSBooleanTrue ||
             !setProperty("OrchardCameraMapState","waiting-for-local-request")) return false;

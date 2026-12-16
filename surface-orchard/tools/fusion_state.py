@@ -73,6 +73,29 @@ def wifi_status(data):
     return "Fusion: unknown phase. No radio request."
 
 
+def camera_status(data):
+    """Describe the gated transport, never offer it as a normal video source."""
+    step = data.get("fusion_next")
+    if data.get("macos_build") == "24G720":
+        if (data.get("fusion_trial") == "waiting" and step == "identify") or (
+                data.get("fusion_trial") == "manual" and step in ("map-and-release", "inspect-engines")):
+            return "Fusion: mapped camera driver present. Camera and IR locked during GTX checks."
+        if data.get("fusion_trial") == "manual" and isinstance(step, str):
+            if step in ("map-radio", "attach", "start", "measure-clock"):
+                return "Fusion: camera sealed until next boot. No video or IR preview."
+            detail = {
+                "map-camera": "camera memory not checked; sensors locked",
+                "ir-pulse": "camera memory released; IR idle",
+                "ir-standby": "white indicator cycle reported; physical check required",
+                "ir-pattern": "OV7251 standby reported; no pattern yet",
+                "ir-still": "OV7251 pattern verified; no passive image confirmed",
+                "seal-camera": "passive exposure stopped; image quality not verified",
+            }.get(step)
+            if detail:
+                return "Fusion: "+detail+". No continuous IR video."
+    return "Fusion: camera state unconfirmed. Do not open a preview."
+
+
 def station_matches(data, nodes):
     """Only for read-only station reports; not authority for a login or firmware action."""
     ident=data.get("fusion_station")
@@ -165,6 +188,9 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     result = {"generation":tag,"passive_legacy":passive,"gpu":stage_gpu(ports,bdf,g),
               "inventory":g["OrchardCapacityState"],"camera":cm,"ir":check_camera(cam),
               "radio":wm,"attached":attached}
+    if result["gpu"] == "released":
+        from check_gpu import verified_inventory
+        result["inventory_result"] = verified_inventory(g)
     if attached:
         siblings = [n for n in w["IORegistryEntryChildren"] if n.get("IOObjectClass")=="MarvellW8897Controller"]
         require(len(siblings)==1 and siblings[0].get("CFBundleIdentifier")==WIFI,

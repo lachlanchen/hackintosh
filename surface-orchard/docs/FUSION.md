@@ -72,12 +72,27 @@ a GPU operation. Only an independent status read that shows the exact
 released state and `map-camera` makes the camera phase eligible. A failed
 or uncertain release blocks the other devices.
 
+`./orchard gpu` now checks the combined login and two live observations
+separately from the isolated compute profile. Until inventory finishes it
+reports the pending GTX phase, not a missing driver. `./orchard cameras`
+and `./orchard doctor` report the combined camera phase and the viewer
+and extension versions. The camera command intentionally returns 77 on
+this profile and never starts the daily AVFoundation probe. These are
+status reports only; use `./orchard check-fusion-boot` for the manual gate.
+
 The RGB paths use the installed signed build 11 extension. Test only
 after `map-camera`, while the radio remains detached, with the viewer
 and physical lights checked between uses. Opening a color stream cancels
 pending IR work. To skip IR, seal directly after the host check or an
 idle color check. After a successful pattern it is also possible to seal
 without permitting a photo. Do not try to seal partway through an IR test.
+
+**On the current USB, only authorize a still when ready to take it.**
+If the local authorization expires unused, the driver can still report
+`armed`. This is not permission to open the sensor or start Wi-Fi. Stop;
+do not repeat the approval. If skipping the picture, choose `seal-camera`
+before authorizing it. The [expiry experiment](CAMERA.md#unused-ir-approval)
+is a different build and is not on the USB.
 
 For radio checks leave Camera closed. Standard startup flags are absent.
 The combined controller uses the [device-mapped station](NATIVE-WIFI.md#device-mapped-station-candidate)

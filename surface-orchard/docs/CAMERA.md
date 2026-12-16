@@ -2075,3 +2075,36 @@ per open, rechecks the live table and pages before bus mastering, and
 does not use a physical-address fallback. The host suite repeats all
 five layouts on the capture ABI and rejects 24 additional faults.
 This does not change the regular dual-video driver or authorize a photo.
+
+### Unused IR approval
+
+**2026-12-16, isolated build only.** The original mapped driver checks
+the deadline on capture, not with a background timer. An unused approval
+can therefore remain `armed` even though it no longer permits a capture.
+The original seal requires either no IR test or a verified pattern with
+no approval or a completed exposure. This can prevent radio testing.
+
+With the same pinned sensor inputs and signed extension as `mapped-video`,
+run `bash scripts/build_camera.sh mapped-expiry` to build the separate
+candidate. It additionally requires `orchard,cio2-expired-seal` in the
+personality and at start. No existing profile carries this marker. The
+current login observer, helper sequence, USB and daily boot do not select
+or authorize the new binary.
+
+On an explicit close, the [gate](../camera/mapper/CameraGate.inc) checks
+the private ticket and published deadline under the capture lock. Both
+must agree, the ticket must have expired unused, and indicator, standby
+and pattern must have succeeded. After cancellation the deadline must be
+gone and the status must say `expired` before publishing `sealed`. No
+additional sensor request, timer, permission renewal or automatic radio
+start is introduced. A busy owner or unconfirmed stop blocks closure.
+
+The [host comparison](../tests/camera_expired_seal.cpp) includes both
+builds of the production gate with simulated IOKit, clock and cancellation.
+It covers three deadline boundaries, four normal/error outcomes and 32
+refusals, including an inconsistent `tested` state and a private armed
+ticket. Two candidate bundles matched byte for byte; the executable SHA-256
+was `15cd1da1bacdccfcf5d0bfd5680099135c277d47947f7de3e276f666338ecb85`.
+All 386 Apple and three VoodooSerial imports matched the Fusion build.
+This does not demonstrate camera operation, a successful hardware seal,
+or a Wi-Fi handoff.

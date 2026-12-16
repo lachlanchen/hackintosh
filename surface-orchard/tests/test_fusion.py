@@ -72,6 +72,7 @@ class CombinedTrial(unittest.TestCase):
         tag = self.snapshot()["generation"]
         self.inventory()
         self.assertEqual(self.next(),("map-camera",))
+        self.assertEqual(self.snapshot()["inventory_result"],("init-needed-and-released",0,0,0))
         self.camera["OrchardCameraMapState"]=f.MAPPED
         self.assertEqual(self.next(),("ir-pulse","seal-camera"))
         self.camera["InfraredLightStatus"]=f.WHITE
@@ -246,6 +247,33 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login)
             with patch.dict(self.camera,IORegistryEntryID=998):
                 self.assertRaises(ValueError,request.observe,login)
+
+    def test_read_only_gpu_report_requires_stable_complete_inventory(self):
+        import check_gpu as gpu
+        login = dict(fusion_trial="waiting")
+        def check(row, after=None, memory=gpu.SUCCESS):
+            def status(data):
+                return data, f.next_steps(data, [])
+            with (patch.object(request, "baseline") as guard, patch.object(gpu, "login_snapshot", return_value=login),
+                  patch.object(request, "observe", side_effect=[status(row), status(after or row)]),
+                  patch.object(request, "check") as issue, contextlib.redirect_stdout(io.StringIO()) as text):
+                result = gpu.fusion_report(login, memory)
+                guard.assert_called_once_with(login)
+                issue.assert_not_called()
+                return result, text.getvalue()
+        before = self.snapshot()
+        self.assertIn("pending GTX phase: identify", check(before)[1])
+        self.inventory()
+        self.assertIn("Firmware marker clear", check(self.snapshot())[1])
+        self.assertEqual(check(self.snapshot())[0],77)
+        self.gpu.update(OrchardCapacityState="size-confirmed-and-released", OrchardCopyMask=7,
+                        OrchardUnsharedMask=4, OrchardVRAMMiB=6144, OrchardAddressableMiB=5760)
+        ready = self.snapshot()
+        self.assertEqual(check(ready)[0],0)
+        self.assertIn("5760 MiB", check(ready)[1])
+        self.assertEqual(check(ready, memory="pending")[0],77)
+        self.gpu.update(OrchardAddressableMiB=6144)
+        self.assertEqual(check(ready, self.snapshot())[0],77)
 
     def test_additive_configuration(self):
         original = {"Kernel":{"Add":[{"Enabled":True,"Arch":"x86_64","MinKernel":"24.6.0",

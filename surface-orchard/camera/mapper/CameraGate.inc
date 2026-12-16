@@ -23,6 +23,22 @@ bool mapHost(IOPCIDevice &pci) {
 
 bool completeIR() {
     using namespace orchard::fusion;
+#ifdef ORCHARD_IR_EXPIRED_SEAL
+    // Seal is the only escape from an unused grant. Compare the private
+    // ticket and its published deadline under the same lock as readInfrared.
+    const auto until=preview.deadline();
+    if (until || same(*this,"InfraredPreviewStatus","armed")) {
+        const auto now=oc_now_us();
+        return until && now>=until && now!=UINT64_MAX && previewPending &&
+            !patternReady && !indicatorCycled && indicatorUsed && infraredUsed &&
+            orchard::fusion::number(*this,"InfraredPreviewDeadlineUS",until) &&
+            same(*this,"InfraredPreviewStatus","armed") &&
+            same(*this,"InfraredLightStatus","white indicator GPIO cycled") &&
+            same(*this,"InfraredIDStatus","OV7251 standby; SC_REG5 zero") &&
+            same(*this,"InfraredPatternStatus","OV7251 vertical bars verified");
+    }
+    if (getProperty("InfraredPreviewDeadlineUS")) return false;
+#endif
     if (!indicatorUsed) return !infraredUsed;
     return infraredUsed && same(*this,"InfraredLightStatus","white indicator GPIO cycled") &&
         same(*this,"InfraredIDStatus","OV7251 standby; SC_REG5 zero") &&
@@ -42,8 +58,17 @@ IOReturn mapRequest(bool seal) {
         if (!pci || pci->isInactive() || pci->isOpen()) return kIOReturnNotReady;
         if (seal) {
             if (!completeIR()) return kIOReturnNotReady;
+#ifdef ORCHARD_IR_EXPIRED_SEAL
+            const bool pending=previewPending;
+#endif
             offline=true;
             cancelPattern();
+#ifdef ORCHARD_IR_EXPIRED_SEAL
+            if (!mapCurrent() || isInactive() || pci->isInactive() || pci->isOpen() ||
+                previewPending || preview.deadline() || getProperty("InfraredPreviewDeadlineUS") ||
+                (pending && !same(*this,"InfraredPreviewStatus","expired")))
+                return kIOReturnNotReady;
+#endif
             return setProperty("OrchardCameraMapState","sealed") ? kIOReturnSuccess : kIOReturnNoMemory;
         }
         checked=true;

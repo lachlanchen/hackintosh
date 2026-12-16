@@ -243,6 +243,42 @@ def check_compute_boot(*, capacity=False, survey=False):
     return 0
 
 
+def report_inventory(result):
+    state,present,unshared,limit=result
+    if state=="init-needed-and-released":
+        print("Firmware marker clear. PCI restored. No engine table or VRAM read. Do not retry.")
+        return 77
+    if state=="unknown-table-and-released":
+        print("Unrecognized engine table. PCI restored. No VRAM read. Do not retry.")
+        return 77
+    if state!="size-confirmed-and-released":
+        return 77
+    print(f"Firmware marker set. Copy mask {present:#x}, unshared lists {unshared:#x}. Not queue ownership.")
+    print(f"Capacity: 6144 MiB nominal, {limit} MiB addressable. Not a free-memory measurement.")
+    return 0
+
+
+def fusion_report(login, memory):
+    # An isolated compute owner must never be inferred on a combined boot.
+    from trial_fusion import baseline, observe as combined
+    try:
+        baseline(login)
+        row,steps = combined(login)
+        if (row,steps) != combined(login) or login_snapshot() != login:
+            raise ValueError("Fusion observation changed")
+    except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+        print("Fusion state unconfirmed or changed. Do not issue a request.")
+        return 77
+    if row["gpu"] != "released":
+        print("Fusion: pending GTX phase:", row["gpu"]+". See ./orchard check-fusion-boot.")
+        return 77
+    if memory != SUCCESS or not row.get("inventory_result"):
+        print("Fusion memory and inventory reports disagree. Do not repeat a request.")
+        return 77
+    print("Fusion: training image released. GPU checks finished for this boot. No CUDA execution.")
+    return report_inventory(row["inventory_result"])
+
+
 def observe():
     ports = surface_ports(registry("-n", "RP05"))
     bdf, note = surface_endpoint(ports)
@@ -299,6 +335,11 @@ def observe():
     if gpu is not None and (disabled or not mappers):
         print("GTX visible on PCI only. Device mapping is not established; CUDA is not ready.")
     print("No GPU commands issued. This does not test CUDA or video acceleration.")
+    if login and "fusion_trial" in login:
+        if changed or not epoch or disabled or not dmar or not mappers or gpu is None:
+            print("Fusion hardware not confirmed. Do not issue a request.")
+            return 77
+        return fusion_report(login,memory)
     if changed or not epoch or disabled or not dmar or not mappers or gpu is None or memory != SUCCESS:
         print("Memory trial unconfirmed. Expected on normal, camera and passive lab boots.")
         return 77
@@ -320,15 +361,8 @@ def observe():
             if not result or result!=verified_inventory(last[1]):
                 print("Separate inventory not confirmed or changed. No VRAM allocation or execution.")
                 return 77
-            state,present,unshared,limit=result
-            if state=="init-needed-and-released":
-                print("Firmware marker clear. PCI restored. No engine table or VRAM read. Do not retry.")
+            if report_inventory(result):
                 return 77
-            if state=="unknown-table-and-released":
-                print("Unrecognized engine table. PCI restored. No VRAM read. Do not retry.")
-                return 77
-            print(f"Firmware marker set. Copy mask {present:#x}, unshared lists {unshared:#x}. Not queue ownership.")
-            print(f"Capacity: 6144 MiB nominal, {limit} MiB addressable. Not a free-memory measurement.")
         elif owner[0]=="capacity-v1":
             limit = verified_capacity(owner[1])
             if not limit or verified_capacity(last[1])!=limit:

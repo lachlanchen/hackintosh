@@ -10,6 +10,35 @@ import surface_orchard as app
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_fusion_camera_phase_never_starts_format_probe(self):
+        # Even a contradictory daily scene must not authorize AVFoundation here.
+        data = dict(macos_build="24G720", legacy_camera_kext_loaded=False,
+                    front_camera_trial=dict(front_scene=app.SCENE_ATTACHED, scene_build=app.DUAL_VIDEO))
+        with patch.object(app.subprocess, "run") as runner:
+            for phase, step, label in (
+                    ("waiting", "identify", "locked during GTX"),
+                    ("manual", "inspect-engines", "locked during GTX"),
+                    ("manual", "map-camera", "sensors locked"),
+                    ("manual", "ir-pulse", "IR idle"),
+                    ("manual", "ir-standby", "physical check"),
+                    ("manual", "ir-pattern", "no pattern"),
+                    ("manual", "ir-still", "no passive image"),
+                    ("manual", "seal-camera", "exposure stopped"),
+                    ("manual", "measure-clock", "sealed until next boot"),
+                    ("waiting", "ir-still", "state unconfirmed"),
+                    ("manual", [], "state unconfirmed"),
+                    ("unconfirmed", "ir-pattern", "state unconfirmed")):
+                row = dict(data, fusion_trial=phase, fusion_next=step)
+                with self.subTest(step=step), contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(app.check_cameras(row, "11", "11"), 77)
+                    self.assertIn(label, out.getvalue())
+                    self.assertIn("No stream tested", out.getvalue())
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    app.describe(row, "11", False, "10")
+                    self.assertIn(label, out.getvalue())
+                    self.assertIn("extension not confirmed", out.getvalue())
+            runner.assert_not_called()
+
     def test_format_probe_matches_release_and_detected_boot(self):
         camera = {"front_scene": app.SCENE_ATTACHED, "scene_build": app.DUAL_VIDEO}
         data = {"front_camera_trial": camera, "macos_build": "24G720", "legacy_camera_kext_loaded": False}
