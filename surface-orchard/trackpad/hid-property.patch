@@ -1,0 +1,7 @@
+--- a/Headers/IOKit/hid/IOHIDDevice.h
++++ b/Headers/IOKit/hid/IOHIDDevice.h
+@@ -329,3 +329,3 @@
+-#if __MAC_OS_X_VERSION_MIN_REQUIRED >= __MAC_11_0
++#if __MAC_OS_X_VERSION_MIN_REQUIRED >= __MAC_11_0 || defined(ORCHARD_SB2_HID)
+     using IOService::setProperty;
+ /*! @function setProperty

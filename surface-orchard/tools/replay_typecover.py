@@ -22,6 +22,8 @@ def replay(src):
     cover = src / "SurfaceTypeCoverHIDEventDriver.cpp"
     parent = src / "VoodooI2CMultitouchHIDEventDriver.cpp"
     precision = src / "VoodooI2CPrecisionTouchpadHIDEventDriver.cpp"
+    if "#define INPUT_MODE_TOUCHPAD 0x03" not in precision.with_suffix(".hpp").read_text().splitlines():
+        raise ValueError("Unexpected precision mode")
     fixture = (ROOT / "tests/typecover_callbacks.cpp").read_text()
     marker = "// PINNED CALLBACKS"
     if fixture.count(marker) != 1 or (src / "TypingGate.hpp").read_bytes() != (
@@ -34,7 +36,7 @@ def replay(src):
               "void VoodooI2CMultitouchHIDEventDriver::handleDigitizerReport("),
         "#pragma clang diagnostic pop",
         "#define super VoodooI2CMultitouchHIDEventDriver",
-        block(precision, "void VoodooI2CPrecisionTouchpadHIDEventDriver::handleInterruptReport(",
+        block(precision, "void VoodooI2CPrecisionTouchpadHIDEventDriver::enterPrecisionTouchpadMode(",
               "bool VoodooI2CPrecisionTouchpadHIDEventDriver::handleStart("),
         block(precision, "IOReturn VoodooI2CPrecisionTouchpadHIDEventDriver::setPowerState(",
               "\n}") + "\n}",

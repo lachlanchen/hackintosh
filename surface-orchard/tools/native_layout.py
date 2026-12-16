@@ -82,14 +82,15 @@ class Image:
                 return self.data[off:off + length]
         raise ValueError("Missing Mach-O data")
 
-    def bindings(self):
-        # Only external, unsigned, 64-bit pointer relocations of our own kext.
+    def bindings(self, *, branches=False):
+        # x86_64 external unsigned 64-bit pointers, or 32-bit PC-relative
+        # branches for a separate check that no reserved slot is called.
         table, count, strings, size = struct.unpack_from("<4I", self.data, self.commands[2] + 8)
         rel, total = struct.unpack_from("<II", self.data, self.commands[11] + 64)
         require(rel + total * 8 <= len(self.data) and strings + size <= len(self.data), "Bad link tables")
         result = {}
         for address, info in struct.iter_unpack("<II", self.data[rel:rel + total * 8]):
-            if info >> 24 != 0x0e:
+            if info >> 24 != (0x2d if branches else 0x0e):
                 continue
             index = info & 0xffffff
             require(index < count and address not in result, "Unexpected external relocation")

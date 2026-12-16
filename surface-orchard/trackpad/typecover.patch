@@ -128,3 +128,19 @@ index ffa903f..618295c 100644
  
   public:
      struct {
+diff --git a/BigSurfaceHIDDriver/HIDEventDriver/VoodooI2CPrecisionTouchpadHIDEventDriver.cpp b/BigSurfaceHIDDriver/HIDEventDriver/VoodooI2CPrecisionTouchpadHIDEventDriver.cpp
+--- a/BigSurfaceHIDDriver/HIDEventDriver/VoodooI2CPrecisionTouchpadHIDEventDriver.cpp
++++ b/BigSurfaceHIDDriver/HIDEventDriver/VoodooI2CPrecisionTouchpadHIDEventDriver.cpp
+@@ -18,7 +18,9 @@
+     // Use setDataValue as it does not check for duplicate writes
+     OSData *value = OSData::withBytes(inputMode, sizeof(inputMode));
+-    //digitiser.input_mode->setValue(INPUT_MODE_TOUCHPAD);
+-    digitiser.input_mode->setDataValue(value);
+-    OSSafeReleaseNULL(value);
++    if (value) {
++        digitiser.input_mode->setDataValue(value);
++        OSSafeReleaseNULL(value);
++    } else
++        digitiser.input_mode->setValue(INPUT_MODE_TOUCHPAD);
+     ready = true;
+ }

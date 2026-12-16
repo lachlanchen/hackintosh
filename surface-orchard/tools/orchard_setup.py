@@ -144,6 +144,9 @@ def main(argv=None):
     video.add_argument("installed_ubuntu", type=Path)
     commands.add_parser("review-normal-video", help="rehearse the dual-camera change in a private temporary copy only")
     commands.add_parser("review-normal-native", help="rehearse the dual camera and native station on temporary copies")
+    cover = commands.add_parser("review-typing", allow_abbrev=False,
+                                help="compare the pinned Type Cover builds and rehearse on a private copy")
+    cover.add_argument("work", type=Path, help="build/typecover directory made with --compare")
     for action, description in (
         ("verify-camera", "verify a notarized camera ZIP without checking local drivers"),
         ("install-camera", "install or update the camera app; use --check to test readiness only"),
@@ -161,6 +164,9 @@ def main(argv=None):
     if args.action == "daily-base":
         from daily_base import run
         return run(prepare=args.prepare, rehearse=args.rehearse)
+    if args.action == "review-typing":
+        from review_typecover import review
+        return review(args.work.absolute())
     if args.action == "review-normal-native":
         from review_normal_video import review
         review(with_station=True)

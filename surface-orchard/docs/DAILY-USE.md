@@ -355,6 +355,52 @@ synthetic input under ASan/UBSan before compiling the kext. This checks
 drag, four-finger input and sleep/wake state. It cannot test actual HID
 timing or gesture recognition. Do not hot-swap the active input driver.
 
+### Type Cover compatibility rehearsal
+
+**2026-12-16 local, offline only.** The live Type Cover still reports
+400 ms with no guard marker. No typing change is installed or selected
+by a boot entry. On the original Surface checkout, after verifying
+the [private daily reference](FIELD-GUIDE.md#daily-reference):
+
+```sh
+bash scripts/build_typecover.sh --compare
+./orchard review-typing build/typecover.XXXXXX
+```
+
+Replace the last argument with the build directory printed by the
+script, not the kext path. The script builds unmodified and patched
+sources from the same commits, without local debug paths. Two builds
+matched byte for byte for both executables and property lists. The
+[replay](../tests/typecover_callbacks.cpp) now includes the actual
+precision-mode wake method, alternating 32 normal wakes with 32 simulated
+allocation failures. A failed allocation uses the scalar mode setter
+instead of sending a null data object. Actual wake behavior remains untested.
+
+The 10.12 project default picked the wrong property setter in three
+classes, including the touchscreen. Raising the whole deployment target
+to 15.2 changed unrelated slots. Instead, the build uses a
+[private copy of the pinned SDK declaration](../trackpad/hid-property.patch)
+for the property override. The shared SDK is unchanged.
+[The comparison](../tools/review_typecover.py) checks these boundaries:
+
+- All 4,018 dispatch slots in 16 unmodified classes matched the recorded
+  daily binary. Only slots 253 and 322 on the Type Cover change with the
+  guard. Matching slots do not establish identical function bodies.
+- Of 549 imports, 512 resolved in the recorded boot collection and 17
+  matched BigSurface and VoodooSerial exports. The same 20 reserved names
+  were unresolved in the original and the candidate. Their 74 inherited
+  table references matched; none was a direct external branch. This
+  is not proof the candidate can load.
+- On a temporary native-station and dual-video copy, a separately signed
+  plugin took the existing entry's place for Darwin 24.6.0. The nested
+  original plugin and all other files remained intact. OpenCore 1.0.6
+  reported the same three inherited findings. Restoring the configuration
+  and removing the temporary plugin restored the exact input tree.
+
+No USB write, keyboard access, startup command or driver load. Do not
+promote this on the basis of a build or replay. An isolated input trial
+needs independent input and recovery, followed by the physical checks above.
+
 ## Isolated boot and rollback
 
 ### Dual video with network names

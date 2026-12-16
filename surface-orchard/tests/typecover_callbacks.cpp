@@ -54,8 +54,24 @@ struct IOService : Object {
         marker = value;
     }
 };
+constexpr UInt8 INPUT_MODE_TOUCHPAD = 3;
+struct OSData : Object {
+    static bool fail;
+    static unsigned live;
+    static OSData *withBytes(const UInt8 *p, unsigned n) {
+        assert(p && n == 1 && *p == INPUT_MODE_TOUCHPAD && !live);
+        if (fail) return nullptr;
+        ++live;
+        return new OSData;
+    }
+    void release() { assert(live == 1); --live; delete this; }
+};
+bool OSData::fail = false;
+unsigned OSData::live = 0;
+#define OSSafeReleaseNULL(x) do { if (x) (x)->release(); (x) = nullptr; } while (0)
 struct IOHIDElement : Object {
     unsigned id, page, usage, current = 0, previous = 0;
+    unsigned entered = 0, fallback = 0;
     AbsoluteTime stamp = 0;
     IOHIDElement(unsigned i, unsigned p, unsigned u) : id(i), page(p), usage(u) {}
     UInt32 getReportID() const { return id; }
@@ -63,6 +79,14 @@ struct IOHIDElement : Object {
     UInt32 getUsagePage() const { return page; }
     AbsoluteTime getTimeStamp() const { return stamp; }
     UInt32 getValue(unsigned old = 0) const { return old ? previous : current; }
+    void setDataValue(OSData *value) {
+        assert(id == 7 && value && OSData::live == 1 && !OSData::fail);
+        ++entered;
+    }
+    void setValue(unsigned value) {
+        assert(id == 7 && value == INPUT_MODE_TOUCHPAD && !OSData::live && OSData::fail);
+        ++fallback;
+    }
 };
 struct Flag { bool down = false; bool value() const { return down; } };
 struct VoodooI2CDigitiserTransducer : Object { Flag tip_switch, physical_button; };
@@ -91,8 +115,7 @@ struct VoodooI2CMultitouchHIDEventDriver : IOService {
 };
 struct VoodooI2CPrecisionTouchpadHIDEventDriver : VoodooI2CMultitouchHIDEventDriver {
     bool ready = true;
-    unsigned entered = 0;
-    void enterPrecisionTouchpadMode() { ++entered; ready = true; }
+    void enterPrecisionTouchpadMode();
     void handleInterruptReport(AbsoluteTime, IOMemoryDescriptor*, IOHIDReportType, UInt32) override;
     virtual IOReturn setPowerState(unsigned long, IOService*);
 };
@@ -191,7 +214,7 @@ int main() {
     assert(p.power(0, &p) == 0 && !p.awake);
     p.change(1204, p.key, 0);
     p.change(1205, p.key, 1);
-    assert(p.power(1, &p) == 0 && p.awake && p.entered == 1);
+    assert(p.power(1, &p) == 0 && p.awake && p.mode.entered == 1 && !OSData::live);
     p.pad(1206, 2, true);
     p.ignore_all = true;
     p.pad(1207, 2, false);
@@ -223,6 +246,22 @@ int main() {
         assert(q.keys == 1 && q.decoded == 1 && q.sent == 1);
         q.pad(101, 1, true);
     }
+    Pad wake;
+    wake.start();
+    for (unsigned i = 0; i < 64; ++i) {
+        const unsigned t = 5000 + i*500;
+        OSData::fail = !(i & 1);
+        wake.change(t, wake.key, 1);
+        wake.pad(t+1, 1, false);
+        wake.change(t+2, wake.key, 0);
+        assert(!wake.power(0, &wake) && !wake.awake);
+        assert(!wake.power(1, &wake) && wake.awake && wake.ready && !OSData::live);
+        assert(!wake.power(1, &wake));
+        assert(wake.mode.entered == (i+1)/2 && wake.mode.fallback == i/2+1);
+        wake.pad(t+3, 1, true);
+        wake.pad(t+4, 0, true);
+    }
+    std::puts("Type Cover precision mode: 32 normal wakes and 32 allocation fallbacks, no null reports");
     Pad bad;
     bad.valid = false;
     assert(!bad.handleStart(&bad.hid) && bad.marker == -1);
