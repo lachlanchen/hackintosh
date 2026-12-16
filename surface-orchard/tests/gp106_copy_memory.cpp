@@ -67,6 +67,91 @@ static void placement() {
     }
 }
 
+static void pools() {
+    Fixture f;
+    auto &e=f.evidence;
+    e.routes={}; // The cached decode is not authority to allocate.
+    constexpr uint64_t unit=65536, base=(1ull<<32)-6*unit;
+    static_assert(Pool::unit==unit);
+    Selection s{0,0,0};
+    frame::Grant out{};
+    const auto fit=[&](const Pool &p) {
+        return allocate(f.memory,e,p,s,f.index,out);
+    };
+    for (bool ecc:{false,true}) {
+        f.memory.first.sizeWord=f.memory.second.sizeWord=ecc ? 0x40000307u : 0x307u;
+        const uint64_t ceiling=(ecc ? 5248ull : 5632ull)<<20;
+        Pool p{f.epoch,f.ticket,{ceiling-33*unit,33*unit},0,{}};
+        assert(fit(p) && out.extent.bytes==33*unit && out.extent.offset==p.extent.offset);
+        Placement verified{};
+        assert(place(f.memory,e,out,f.index,verified));
+        out.extent.offset+=page;
+        assert(!place(f.memory,e,out,f.index,verified));
+        p.extent.offset+=unit;
+        assert(!fit(p));
+        p.extent={4*unit,33*unit};
+        assert(fit(p) && out.extent.offset==4*unit);
+        p.extent.offset-=unit;
+        assert(!fit(p));
+    }
+    Pool p{f.epoch,f.ticket,{base,96*unit},2,{{base+33*unit,unit},{base+35*unit,unit}}};
+    assert(fit(p) && out.extent.offset==base);
+    for (unsigned i=0;i<18;++i) {
+        auto bad=p;
+        switch (i) {
+        case 0: ++bad.generation; break;
+        case 1: bad.ticket=0; break;
+        case 2: bad.extent.bytes=UINT64_MAX-unit+1; break;
+        case 3: bad.extent.offset=UINT64_MAX-unit+1; break;
+        case 4: ++bad.extent.offset; break;
+        case 5: --bad.extent.bytes; break;
+        case 6: bad.count=Pool::maximum+1; break;
+        case 7: bad.held[0].offset=base-unit; break;
+        case 8: bad.held[1].offset=base+96*unit; break;
+        case 9: bad.held[1].offset=base+32*unit; break;
+        case 10: bad.held[1].offset=bad.held[0].offset; break;
+        case 11: bad.held[0].bytes=3*unit; break;
+        case 12: bad.held[1].bytes=0; break;
+        case 13: ++bad.held[1].offset; break;
+        case 14: --bad.held[1].bytes; break;
+        case 15: bad.held[1].bytes=UINT64_MAX-unit+1; break;
+        case 16: bad.held[Pool::maximum-1].offset=unit; break;
+        case 17: bad.held[Pool::maximum-1].bytes=unit; break;
+        }
+        out.ticket=99;
+        assert(!fit(bad) && out.ticket==99);
+    }
+    p.count=Pool::maximum;
+    for (unsigned i=0;i<p.count;++i) p.held[i]={base+i*unit,unit};
+    assert(fit(p) && out.extent.offset==base+16*unit);
+    for (unsigned channels=1;channels<=4096;channels*=2) {
+        e.first.channels=e.second.channels=channels;
+        s={channels-1,channels-1,0};
+        const unsigned need=(channels*512+8192+65535)/65536;
+        // Reference search in individual units, independent of extent arithmetic.
+        for (unsigned mask=0;mask<4096;++mask) {
+            Pool input{f.epoch,f.ticket,{base,12*unit},0,{}};
+            for (unsigned i=0;i<12;++i)
+                if ((mask>>i)&1) input.held[input.count++]={base+i*unit,unit};
+            unsigned start=0;
+            for (;start+need<=12;++start) {
+                unsigned end=start;
+                while (end<start+need && !((mask>>end)&1)) ++end;
+                if (end==start+need) break;
+            }
+            out.ticket=99;
+            const bool ok=fit(input);
+            assert(ok==(start+need<=12));
+            if (ok) {
+                assert(out.generation==f.epoch && out.ticket==f.ticket && out.channels==channels);
+                assert(out.channel==channels-1 && out.group==channels-1 && !out.runQueue);
+                assert(out.extent.offset==base+start*unit && out.extent.bytes==need*unit);
+            } else assert(out.ticket==99);
+        }
+    }
+    std::puts("GP106 guarded allocation: 53248 layouts, 18 malformed ledgers, both capacity limits.");
+}
+
 static void rejected() {
     for (int i=0;i<11;++i) {
         Fixture f;
@@ -140,6 +225,7 @@ int main() {
     IOMapper system;
     IOMapper::gSystem=&system;
     placement();
+    pools();
     rejected();
     pagesAndLeases(false);
     pagesAndLeases(true);

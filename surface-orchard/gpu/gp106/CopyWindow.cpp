@@ -13,10 +13,6 @@ constexpr uint64_t budget=channel::Runlist::budgetUs;
 bool same(route::Lane a,route::Lane b) {
     return a.instance==b.instance && a.engine==b.engine && a.list==b.list && a.pbdma==b.pbdma;
 }
-bool apart(const volatile void *a,size_t n,const volatile void *b,size_t m) {
-    const auto x=reinterpret_cast<uintptr_t>(a),y=reinterpret_cast<uintptr_t>(b);
-    return x && y && x<=~uintptr_t(0)-n && y<=~uintptr_t(0)-m && (x+n<=y || y+m<=x);
-}
 }
 
 bool Window::separate(const volatile void *address,size_t bytes) const {

@@ -1631,11 +1631,36 @@ The independent comparison covered 10,240 masks and queue selections.
 
 Run `bash scripts/build_gp106.sh copy` and `bash scripts/build_gp106.sh copy-tsan`.
 The [session test](../tests/gp106_copy_session.inc) ran two workers
-on one reservation in each of 12 successful and 44 failed cases under
+on one reservation in each of 12 successful and 50 failed cases under
 ASan/UBSan and separately TSan. A failed comparison, failed DMA cleanup
 or incomplete release never counts as success. Quarantined memory remains
 pinned until the old epoch ends, the live tickets and readiness clear,
 and the owner independently acknowledges reset for that exact ticket.
+
+#### Private copy-engine storage
+
+The [allocator](../gpu/gp106/CopyMemory.cpp) subdivides only a region
+already pinned by the board owner. It does not scan VRAM or use the
+installed memory size as a free list. Keep the bottom 256 KiB excluded
+as in [Nouveau](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgp102.c#L10-L26)
+and exclude the top 512 MiB of **addressable** memory for the
+[NVIDIA bootstrap layout](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/mm/vidmem.c#L285-L336).
+These are conservative bounds from different implementations, not a
+claim about the contents of this Surface's framebuffer.
+
+The one-use reservation copies the complete sorted exclusion list before
+two workers can compete. Allocation re-decodes both engine observations
+and takes the first contiguous 64 KiB-aligned fit. For 4,096 slots this
+is 33 units: a 4 KiB instance, 2 MiB for **all** USERD entries, one
+4 KiB runlist and padding. No second request or implicit fallback.
+BAR mappings must also be separate from the worker, its reservation,
+and the independent readiness and reset records.
+
+The [bitmap comparison](../tests/gp106_copy_memory.cpp) checked 53,248
+fragmented layouts across 4 GiB, 18 invalid ledgers and both capacity
+limits. Both sanitizer runs linked identical x86_64 kernel objects
+with 24 imports and no unresolved project symbols. Neither exercised
+physical memory, power or PCI.
 
 **Still missing:** no running service issues such an allocation. It must
 hold power and the provider, verify firmware, FIFO and CE readiness,

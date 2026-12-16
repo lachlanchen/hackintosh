@@ -13,6 +13,11 @@ class IODMACommand;
 namespace orchard::pascal::channel { struct Binding; }
 
 namespace orchard::pascal::copy {
+inline bool apart(const volatile void *a,size_t n,const volatile void *b,size_t m) {
+    const auto x=reinterpret_cast<uintptr_t>(a),y=reinterpret_cast<uintptr_t>(b);
+    return x && y && n && m && x<=~uintptr_t(0)-n && y<=~uintptr_t(0)-m && (x+n<=y || y+m<=x);
+}
+
 // The private owner must keep all three independent leases and the mapper
 // pinned through cleanup. No value in this API comes from a user request.
 struct Hold {
@@ -24,6 +29,19 @@ struct Placement {
     channel::Slots slots;
     route::Lane lane;
 };
+// One region exclusively pinned for this ticket, with all unavailable
+// subranges in increasing order. This is not a map of all installed VRAM.
+struct Pool {
+    static constexpr uint64_t unit=65536;
+    static constexpr unsigned maximum=16;
+    uint64_t generation, ticket;
+    gr::Reservation extent;
+    unsigned count;
+    gr::Reservation held[maximum];
+};
+struct Selection { unsigned channel, group, runQueue; };
+bool allocate(const frame::Reading &,const frame::RouteEvidence &,const Pool &,
+              Selection,unsigned instance,frame::Grant &);
 bool place(const frame::Reading &,const frame::RouteEvidence &,frame::Grant,
            unsigned instance,Placement &);
 

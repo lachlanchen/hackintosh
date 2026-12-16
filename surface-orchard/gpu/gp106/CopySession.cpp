@@ -27,11 +27,16 @@ bool same(const Placement &x,const Placement &y) {
 
 bool Session::ready() const {
     const auto &h=a_.hold;
-    const auto &g=a_.grant;
+    const auto &g=owner_.pool_;
     return __atomic_load_n(&owner_.consumer_,__ATOMIC_ACQUIRE)==reinterpret_cast<uintptr_t>(this) &&
         g.generation && g.ticket && readToken(a_.ready)==g.ticket &&
         readToken(h.epoch)==g.generation && readToken(h.fifoReady)==g.generation &&
         readToken(h.ticket)==g.ticket && !readToken(a_.reset) && readToken(a_.ready)==g.ticket;
+}
+
+bool Session::admits(const volatile void *p,size_t bytes) const {
+    return apart(p,bytes,this,sizeof(*this)) && apart(p,bytes,&owner_,sizeof(owner_)) &&
+        apart(p,bytes,&a_.ready,sizeof(a_.ready)) && apart(p,bytes,&a_.reset,sizeof(a_.reset));
 }
 
 bool Session::held(const Binding &id,const Placement &p) const {
@@ -60,9 +65,9 @@ void Session::isolate(const Binding &id) {
 bool Session::resetConfirmed(const Binding &id) const {
     const auto &h=a_.hold;
     return phase_==Phase::isolated && id==id_ && memory_.pinned_ &&
-        readToken(a_.reset)==a_.grant.ticket && !readToken(a_.ready) &&
+        readToken(a_.reset)==owner_.pool_.ticket && !readToken(a_.ready) &&
         !readToken(h.ticket) && !readToken(h.fifoReady) &&
-        readToken(h.epoch)!=id_.generation && readToken(a_.reset)==a_.grant.ticket;
+        readToken(h.epoch)!=id_.generation && readToken(a_.reset)==owner_.pool_.ticket;
 }
 
 Report Session::run(const frame::Reading &size,const frame::RouteEvidence &route,uint32_t tag) {
@@ -72,12 +77,18 @@ Report Session::run(const frame::Reading &size,const frame::RouteEvidence &route
     if (!__atomic_compare_exchange_n(&owner_.consumer_,&none,reinterpret_cast<uintptr_t>(this),
                                      false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE) || memory_.used_)
         return {Outcome::refused,kIOReturnBusy,kIOReturnBusy};
-    if (!unique(a_) || !ready() || !card_.preflight(a_.grant.generation) || !ready())
+    if (!unique(a_) || !admits(&copies_,sizeof(copies_)) || !admits(&memory_,sizeof(memory_)) ||
+        !ready() || !card_.preflight(owner_.pool_.generation) || !ready())
         return {Outcome::refused,kIOReturnNotReady,kIOReturnSuccess};
+    frame::Grant grant{};
+    if (!allocate(size,route,owner_.pool_,a_.selection,a_.instance,grant))
+        return {Outcome::refused,kIOReturnBadArgument,kIOReturnSuccess};
     IOReturn cleanup=kIOReturnSuccess;
-    const auto rc=memory_.prepare(a_.hold,size,route,a_.grant,a_.instance,tag,cleanup);
+    const auto rc=memory_.prepare(a_.hold,size,route,grant,a_.instance,tag,cleanup);
     if (rc!=kIOReturnSuccess) return {Outcome::refused,rc,cleanup};
-    if (!ready() || !card_.preflight(a_.grant.generation) || !ready())
+    if (!memory_.separate(this,sizeof(*this)) || !memory_.separate(&owner_,sizeof(owner_)) ||
+        !memory_.separate(&a_.ready,sizeof(a_.ready)) || !memory_.separate(&a_.reset,sizeof(a_.reset)) ||
+        !ready() || !card_.preflight(grant.generation) || !ready())
         return {Outcome::refused,kIOReturnNotReady,memory_.discard()};
     id_=memory_.binding();
     ordinal_=memory_.placement_.ordinal;

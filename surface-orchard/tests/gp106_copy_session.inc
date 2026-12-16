@@ -3,7 +3,7 @@
 // Session with its own readbacks, interrupts, address checks and teardown.
 enum class SessionFault {
     none,alias,stale,reset,wrongPower,wrongDevice,mapper,route,extent,publish,postflight,
-    badRead,wrongVendor,revoked,unexpectedReset,dmaFault,status,bar,resetBar,resetDMA,
+    badRead,poolAlias,readyAlias,resetAlias,wrongVendor,revoked,unexpectedReset,dmaFault,status,bar,resetBar,resetDMA,
     corrupt,complete,detach,count
 };
 
@@ -13,6 +13,7 @@ struct Model {
     uint64_t &ready,&reset;
     Binding id;
     Placement plan;
+    const void *alias=nullptr;
 
     unsigned event(bool drain) {
         auto &b=lease.board;
@@ -23,6 +24,7 @@ struct Model {
         }
         if (!drain) {
             assert(lease.held(id,plan));
+            if (alias) b.f.pci.bar.pages[1].alias=reinterpret_cast<uintptr_t>(alias);
             return 0;
         }
         Observation observed{};
@@ -48,8 +50,11 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
     pci.command=buffered ? 0x406 : 6;
     pci.bar.calls=0;
     f.grant.channel=channelId;
-    f.grant.extent.offset=buffered ? 0x100100000 : 0x4ff000;
-    uint64_t ready=f.ticket,reset=0;
+    f.grant.extent={buffered ? 0x100100000ull : 0x4f0000ull,0x210000};
+    Pool pool{f.epoch,f.ticket,{f.grant.extent.offset-Pool::unit,0x220000},1,
+              {{f.grant.extent.offset-Pool::unit,Pool::unit}}};
+    alignas(page) uint64_t ready=f.ticket;
+    alignas(page) uint64_t reset=0;
     alignas(page) Readbacks copies{};
     Board b(f,fault==SessionFault::status ? Fault::lateCopy : Fault::none,copies);
     Lease lease(b,fault==SessionFault::bar ? MapFault::unmap : MapFault::none,2);
@@ -70,7 +75,7 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
     case SessionFault::wrongDevice: ++pci.revision; break;
     case SessionFault::mapper: f.mapper.dedicated=false; break;
     case SessionFault::route: ++f.evidence.second.ordinal; break;
-    case SessionFault::extent: f.grant.extent.bytes-=page; break;
+    case SessionFault::extent: pool.extent.bytes-=Pool::unit; break;
     case SessionFault::publish: bus.failPublish=true; break;
     case SessionFault::badRead: bus.failRead=2; break;
     case SessionFault::corrupt: bus.changeRead=4; break;
@@ -78,8 +83,13 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
     case SessionFault::detach: bus.failDetach=true; break;
     default: break;
     }
-    Reservation owner({f.device,f.hold,f.grant,pci.bar.base,uint16_t(pci.command),f.index,
-                       fault==SessionFault::alias ? f.ticket : ready,reset});
+    alignas(page) Reservation owner({f.device,f.hold,{g.channel,g.group,g.runQueue},pci.bar.base,
+                       uint16_t(pci.command),f.index,
+                       fault==SessionFault::alias ? f.ticket : ready,reset},pool);
+    pool={}; // Only the immutable per-board copy authorizes a placement.
+    if (fault==SessionFault::poolAlias) hw.alias=&owner;
+    if (fault==SessionFault::readyAlias) hw.alias=&ready;
+    if (fault==SessionFault::resetAlias) hw.alias=&reset;
     Session job(owner,f.dma,copies),second(owner,f.dma,copies);
     using Cleanup=Card::Cleanup;
     assert(job.releaseAfterReset().bar==Cleanup::refused);
@@ -104,7 +114,8 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
     assert(second.run(f.memory,f.evidence,f.tag).setup==kIOReturnBusy);
     blocked();
     if (r.transfer==Outcome::isolated) {
-        assert(fault>=SessionFault::wrongVendor && fault<=SessionFault::resetDMA);
+        assert(fault>=SessionFault::poolAlias && fault<=SessionFault::resetDMA);
+        if (hw.alias) assert(pci.bar.calls==2 && !b.observations && !b.transferred);
         assert(r.cleanup==kIOReturnBusy && f.dma.discard()==kIOReturnBusy && !bus.detaches);
         assert(loser.releaseAfterReset().bar==Cleanup::refused);
         reset=f.grant.ticket;
@@ -136,7 +147,7 @@ void checkSession(SessionFault fault,bool buffered,unsigned channelId) {
     const auto cleanup=bus.failComplete ? kIOReturnNoResources : bus.failDetach ? kIOReturnBusy : kIOReturnSuccess;
     if (r.transfer!=Outcome::isolated) assert(r.cleanup==cleanup);
     // A rejected preflight does not consume the unrelated Memory object.
-    if (fault>=SessionFault::alias && fault<=SessionFault::mapper)
+    if (fault>=SessionFault::alias && fault<=SessionFault::extent)
         assert(!bus.bytes && !bus.releases);
     else f.released(cleanup);
 }

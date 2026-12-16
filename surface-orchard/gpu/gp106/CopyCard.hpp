@@ -12,6 +12,7 @@ namespace orchard::pascal::copy {
 // BAR or a clear interrupt is not evidence of any of these.
 class BoardLease {
 public:
+    virtual bool admits(const volatile void *,size_t) const=0;
     virtual bool held(const channel::Binding &,const Placement &) const=0;
     virtual bool synchronize(const channel::Binding &,const Placement &,const status::Sample &,Observation &)=0;
     virtual void isolate(const channel::Binding &)=0;

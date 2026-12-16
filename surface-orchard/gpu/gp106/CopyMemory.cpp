@@ -8,6 +8,54 @@
 
 namespace orchard::pascal::copy {
 static_assert(sizeof(Data)==9*page);
+namespace {
+// nvgpu reserves the upper 512 MiB for its bootstrap allocator (including
+// protected regions). Also keep the lower exclusion from frame::capacity.
+constexpr uint64_t bootstrap=512ull<<20;
+bool inside(const frame::Capacity &limit,gr::Reservation r,uint64_t alignment) {
+    if (limit.addressable<=bootstrap || !r.bytes || ((r.offset|r.bytes)&(alignment-1)))
+        return false;
+    const auto end=limit.addressable-bootstrap;
+    return r.offset>=limit.interior.offset && r.offset<end && r.bytes<=end-r.offset &&
+           r.offset+r.bytes<=limit.interior.offset+limit.interior.bytes;
+}
+uint64_t userd(unsigned channels) {
+    return (uint64_t(channels)*channel::userdBytes+page-1)&~uint64_t(page-1);
+}
+}
+
+bool allocate(const frame::Reading &size,const frame::RouteEvidence &e,const Pool &pool,
+              Selection request,unsigned instance,frame::Grant &out) {
+    frame::Capacity limit{};
+    route::Routes routes{};
+    if (!pool.ticket || pool.count>Pool::maximum ||
+        !frame::capacity(size.first,size.second,limit) || pool.generation!=size.second.generation ||
+        !inside(limit,pool.extent,Pool::unit) ||
+        !route::decode(e.first,e.second,routes) || routes.generation!=pool.generation) return false;
+    const auto bytes=(userd(routes.capacity)+2*page+Pool::unit-1)&~(Pool::unit-1);
+    const auto end=pool.extent.offset+pool.extent.bytes;
+    uint64_t next=pool.extent.offset,first=0;
+    // Validate the entire ledger even after a fit, including unused entries.
+    for (unsigned i=0;i<Pool::maximum;++i) {
+        const auto h=pool.held[i];
+        if (i>=pool.count) {
+            if (h.offset || h.bytes) return false;
+            continue;
+        }
+        if (!h.bytes || ((h.offset|h.bytes)&(Pool::unit-1)) ||
+            h.offset<next || h.offset>=end || h.bytes>end-h.offset) return false;
+        if (!first && h.offset-next>=bytes) first=next;
+        next=h.offset+h.bytes;
+    }
+    if (!first && end-next>=bytes) first=next;
+    if (!first) return false;
+    const frame::Grant g{pool.generation,pool.ticket,{first,bytes},routes.capacity,
+                         request.channel,request.group,request.runQueue};
+    Placement p{};
+    if (!place(size,e,g,instance,p)) return false;
+    out=g;
+    return true;
+}
 
 bool place(const frame::Reading &capacity,const frame::RouteEvidence &e,
            frame::Grant g,unsigned instance,Placement &out) {
@@ -17,9 +65,7 @@ bool place(const frame::Reading &capacity,const frame::RouteEvidence &e,
         e.first.generation!=g.generation || e.first.ordinal!=capacity.second.ordinal+1 ||
         e.second.ordinal==UINT64_MAX) return false;
     const auto range=g.extent;
-    const auto end=limit.interior.offset+limit.interior.bytes;
-    if ((range.offset|range.bytes)&(page-1) || range.offset<limit.interior.offset ||
-        range.offset>=end || range.bytes>end-range.offset) return false;
+    if (!inside(limit,range,page)) return false;
     const channel::Slots slots{limit.addressable,range.offset,range.offset+page,
         g.channels,g.channel,g.group,g.runQueue};
     route::Lane lane{};
@@ -27,8 +73,7 @@ bool place(const frame::Reading &capacity,const frame::RouteEvidence &e,
     if (!route::dedicatedCopy(e.first,e.second,instance,slots,lane) ||
         lane.engine>=status::engines || lane.pbdma>=status::queues ||
         (e.first.queueInfo&255)>status::queues) return false;
-    const auto poolBytes=(g.channels*channel::userdBytes+page-1)&~(page-1);
-    const auto list=slots.userdPoolVram+poolBytes;
+    const auto list=slots.userdPoolVram+userd(g.channels);
     if (list+page>range.offset+range.bytes) return false;
     out={g.generation,g.ticket,e.second.ordinal,list,slots,lane};
     return true;
@@ -54,11 +99,8 @@ channel::Binding Memory::binding() const {
 }
 
 bool Memory::separate(const volatile void *p,size_t n) const {
-    const auto a=reinterpret_cast<uintptr_t>(p);
-    const auto b=reinterpret_cast<uintptr_t>(reference_);
-    const auto c=reinterpret_cast<uintptr_t>(memory_ ? memory_->getBytesNoCopy() : nullptr);
-    return a && n && b && c && a<=~uintptr_t(0)-n &&
-           (a+n<=b || a>=b+sizeof(Reference)) && (a+n<=c || a>=c+sizeof(Data));
+    return memory_ && apart(p,n,reference_,sizeof(Reference)) &&
+        apart(p,n,memory_->getBytesNoCopy(),sizeof(Data));
 }
 
 bool Memory::current(Hold h) const {

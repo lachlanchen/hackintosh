@@ -24,6 +24,9 @@ struct Lease final : BoardLease {
     mutable bool flushing=false;
     bool revoked=false,reset=false;
     Lease(Board &b,MapFault fault,unsigned index):board(b),fault(fault),index(index) {}
+    bool admits(const volatile void *p,size_t n) const override {
+        return apart(p,n,this,sizeof(*this));
+    }
 
     void expect(channel::FifoPage v,bool readOnly) const {
         auto &bar=board.f.pci.bar;

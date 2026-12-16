@@ -105,7 +105,8 @@ bool Card::map(uint64_t offset,bool readOnly,Page &out) {
     auto *words=reinterpret_cast<volatile uint32_t *>(handle->getVirtualAddress());
     auto &m=maps_[prior];
     m={handle,{words,offset,page},readOnly};
-    if (!provider() || !valid(m) || !window_.acceptsPage(words,this,sizeof(*this)) || !tokens())
+    if (!lease_.admits(words,page) || !window_.acceptsPage(words,this,sizeof(*this)) ||
+        !provider() || !valid(m) || !tokens())
         return false;
     for (unsigned i=0;i<prior;++i)
         if (maps_[i].view.words==words) return false;

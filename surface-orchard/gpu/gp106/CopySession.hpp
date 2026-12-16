@@ -10,7 +10,7 @@ namespace orchard::pascal::copy {
 struct Allocation {
     frame::Device device;
     Hold hold;
-    frame::Grant grant;
+    Selection selection;
     uint32_t base;
     uint16_t command;
     unsigned instance;
@@ -19,12 +19,13 @@ struct Allocation {
 
 class Reservation final {
 public:
-    explicit Reservation(Allocation a):allocation_(a) {}
+    Reservation(Allocation a,const Pool &p):allocation_(a),pool_(p) {}
     Reservation(const Reservation &)=delete;
     Reservation &operator=(const Reservation &)=delete;
 private:
     friend class Session;
     const Allocation allocation_;
+    const Pool pool_;
     uintptr_t consumer_=0;
 };
 
@@ -55,6 +56,7 @@ private:
     using Binding=channel::Binding;
     enum class Phase { initial, active, isolated, spent };
     bool ready() const;
+    bool admits(const volatile void *,size_t) const override;
     bool held(const Binding &,const Placement &) const override;
     bool synchronize(const Binding &,const Placement &,const status::Sample &,Observation &) override;
     void isolate(const Binding &) override;
