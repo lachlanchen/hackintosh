@@ -111,24 +111,51 @@ IOReturn QueueBacking::prepare(IOMapper &mapper, gr::Input &in, Image &base, gr:
     if (ring_ || training_.prepared_ || pinned()) return kIOReturnBusy;
     if (in.maps.fifoIOVA || !in.routing || !workspace || !in.golden.data) return kIOReturnBadArgument;
     for (uint64_t addr : in.maps.training) if (addr) return kIOReturnBadArgument;
-    auto rc=training_.prepare(mapper,in.tag,cleanup);
+    const auto rc=reserve(mapper,in.tag,in.maps,cleanup);
+    if (rc!=kIOReturnSuccess) return rc;
+    return compose(in,base,overlay,workspace,capacity,cleanup);
+}
+
+IOReturn QueueBacking::reserve(IOMapper &mapper,uint32_t tag,Mappings &maps,IOReturn &cleanup) {
+    cleanup=kIOReturnSuccess;
+    if (poisoned_ || serial_==UINT64_MAX) return kIOReturnNotReady;
+    if (ring_ || training_.prepared_ || pinned()) return kIOReturnBusy;
+    auto rc=training_.prepare(mapper,tag,cleanup);
     if (rc!=kIOReturnSuccess) {
         if (cleanup!=kIOReturnSuccess) poisoned_=true;
         return rc;
     }
+    rc=allocate(mapper,maps);
+    if (rc!=kIOReturnSuccess) {
+        maps={};
+        cleanup=discard();
+    }
+    return rc;
+}
+
+bool QueueBacking::reserved(uint32_t tag,const Mappings &maps,Held &out) {
+    if (root_ || !prepared_ || !command_ || !ring_ || !reference_ || training_.runBase_!=tag ||
+        poisoned_ || pinned() || claimed() || training_.checkMapping()!=kIOReturnSuccess ||
+        __builtin_memcmp(training_.pages_,maps.training,sizeof(maps.training))) return false;
+    uint64_t io[1]{};
+    if (vm::walk(*command_,*ring_,io)!=kIOReturnSuccess || io[0]!=maps.fifoIOVA) return false;
+    out={training_.memory_,ring_};
+    return true;
+}
+
+IOReturn QueueBacking::compose(gr::Input &in,Image &base,gr::Overlay &overlay,
+                              uint8_t *workspace,size_t capacity,IOReturn &cleanup) {
     auto abort=[&](IOReturn error) {
         in.maps={};
         cleanup=discard();
         return error;
     };
-    rc=allocate(mapper,in.maps);
-    if (rc!=kIOReturnSuccess) return abort(rc);
-    if (!gr::compose(in,base,overlay,workspace,capacity) ||
+    if (in.tag!=training_.runBase_ || !gr::compose(in,base,overlay,workspace,capacity) ||
         !gr::inspect(in,base,overlay,workspace,capacity)) return abort(kIOReturnBadArgument);
 
     auto &data=*training_.memory_;
     auto &dma=*training_.command_;
-    rc=dma.synchronize(kIODirectionIn);
+    auto rc=dma.synchronize(kIODirectionIn);
     if (rc!=kIOReturnSuccess) return abort(rc);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     auto dst=static_cast<uint8_t *>(data.getBytesNoCopy());

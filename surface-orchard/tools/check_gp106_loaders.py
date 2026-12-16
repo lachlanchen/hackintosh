@@ -78,7 +78,8 @@ def records(files):
     return payload
 
 
-def check(source, firmware, *, mapped=False):
+def check(source, firmware, *, mapped=False, dma=False):
+    mapped = mapped or dma
     fields, ops, hs_fields, hs_ops = sections(source)
     files = [fw.read_checked(firmware/name, size, digest) for name, size, digest in fw.FILES]
     with tempfile.TemporaryDirectory() as tmp:
@@ -115,6 +116,15 @@ def check(source, firmware, *, mapped=False):
             extra = ["-iquote", root, "-DORCHARD_ACR_SPACE", "-Wl,-dead_strip",
                      *(fw.ROOT/"gpu/gp106"/f for f in ("AcrSpace.cpp", "FrameArena.cpp",
                        "Sec2Exchange.cpp", "Sec2Transport.cpp", "FecsExchange.cpp"))]
+        if dma:
+            from check_gp106_context import dma_headers
+            include = root/"fixture"
+            include.mkdir()
+            dma_headers(include)
+            extra += ["-DORCHARD_ACR_DMA", "-I", include, "-iquote", fw.ROOT/"tests",
+                      *(fw.ROOT/"gpu/gp106"/f for f in ("AcrMemory.cpp", "TrainingMemory.cpp",
+                        "QueueBacking.cpp", "GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
+                        "ChannelImage.cpp", "ChannelTrace.cpp"))]
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags, "-DORCHARD_HS_REFERENCE",
                         fw.ROOT/"tests/gp106_firmware.cpp", fw.ROOT/"gpu/gp106/FirmwareBank.cpp",
                         *extra, obj, "-o", test], check=True, timeout=300 if mapped else 60)
@@ -122,7 +132,7 @@ def check(source, firmware, *, mapped=False):
         if sha256(bank).hexdigest() != fw.BANK_SHA256:
             raise ValueError("Unexpected input firmware bank")
         frames = b"".join(struct.pack("<I", len(component)) + component for component in files)
-        subprocess.run([test, "layout"], input=frames + bank, check=True, timeout=20)
+        subprocess.run([test, "layout"], input=frames + bank, check=True, timeout=180 if dma else 20)
     print("Matched all six upstream records and rejected each injected error. Host memory only.")
 
 
@@ -131,5 +141,6 @@ if __name__ == "__main__":
     parser.add_argument("nouveau", type=Path)
     parser.add_argument("gp106", type=Path)
     parser.add_argument("--mapped", action="store_true", help="walk the private ACR page tables too")
+    parser.add_argument("--dma", action="store_true", help="also test the private host DMA owner against IOKit fixtures")
     args = parser.parse_args()
-    check(args.nouveau, args.gp106, mapped=args.mapped)
+    check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma)

@@ -1134,6 +1134,52 @@ and compared all 24 translated pages at four placements, using the
 pinned GP106 firmware supplied locally. No firmware in Git. No MMIO,
 controller authentication, installed driver change or GPU execution.
 
+### Preparing pinned firmware pages
+
+**24G720, separate kernel object and host tests.** The
+[IOKit preflight](../gpu/gp106/AcrMemory.cpp) uses one previously
+qualified device, the exact private mapper and a fixed training tag.
+It cannot open a provider, change the PCI command, map a register or
+submit to SEC2. It does not run on `go.cfg` or the normal boot.
+
+The [queue owner](../gpu/gp106/QueueBacking.cpp) can reserve its thirteen
+training pages and FIFO *before* a saved graphics template exists.
+It cannot provide a runnable channel at that point. Keep those commands
+live alongside the six-page firmware command. The two virtual images
+remain separated by unmapped pages. Require twenty different aligned
+device pages and twenty different underlying pages. Compare both ends
+of each [mapper translation](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/IOKit/IOMapper.h#L124)
+with the original [physical segment](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/IOKit/IOMemoryDescriptor.h#L351-L384)
+using `kIOMemoryMapperNone`. Do not admit temporary bounce buffers.
+
+Check the generation, open PCI owner, BAR identity, command, D0 state
+and retained mapper around each walk. Use only immutable, previously
+hash-qualified input. Build the six pages from the checked image
+descriptors. [Synchronize](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/IOKit/IODMACommand.h#L321-L336)
+out and in, check every byte against the private reference, walk the
+tables again and refuse a second attempt on a failed owner. Finish and
+detach each prepared command; report a cleanup failure separately.
+Release here is valid **only before publication**. No code in this
+object publishes the root or starts a controller. A live owner would
+also need to retain these pages across the whole exchange and verify
+unload or board quiescence before releasing anything.
+
+```sh
+bash scripts/build_gp106.sh acr-memory
+# Use the AcrPreflight.o path printed by this build:
+python3 -B tools/gp106_imports.py acr-memory "$ACR_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$LINUX/drivers/gpu/drm/nouveau" "$GP106_FIRMWARE" --dma
+```
+
+The [DMA fixture](../tests/gp106_acr_dma.inc) used the reviewed firmware
+and actual C++ preflight with **simulated** PCI and IOKit objects.
+311 preparations: 16 complete comparisons, 124 refused preparations,
+162 lost reservations and nine cleanup faults. The 23 owner checks
+were interrupted one at a time. The x86-64 object linked against 21
+resolved boot-library imports, including three read-only PCI helpers.
+These checks do not measure a Surface DMA translation, test the earlier
+mapper failure or demonstrate a GPU-produced result.
+
 ### FECS context handoff
 
 The [host exchange](../gpu/gp106/FecsExchange.cpp) connects the two SEC2

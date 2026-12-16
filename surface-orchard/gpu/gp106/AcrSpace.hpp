@@ -4,7 +4,7 @@
 
 namespace orchard::pascal::frame::acr {
 // These are device IOVAs, not CPU pointers or framebuffer addresses.
-// A single owner must pin the mapper, both DMA commands and the grant
+// A single owner must pin the mapper, both image mappings and the grant
 // until a separate confirmed firmware unload or board quiescence.
 struct Backing {
     uint64_t generation, ticket, domain;

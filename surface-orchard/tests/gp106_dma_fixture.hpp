@@ -31,7 +31,7 @@ struct Mapping {
     bool failBuffer=false, failCommand=false, failAttach=false;
     bool buffered=false;
     uint8_t *shadow=nullptr;
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_ACR_DMA)
     unsigned bufferRequests=0;
     uint64_t physical=0;
     int shortPage=-1,splitPage=-1,badCpu=-1,sameHost=-1,movePage=-1;
@@ -44,12 +44,21 @@ struct Mapping {
 };
 struct Bus : Mapping {
     Mapping fifo{nullptr,0x104000000ull};
+#ifdef ORCHARD_ACR_DMA
+    Mapping boot{nullptr,0x10c000000ull};
+    Mapping scratch{};
+    size_t scratchBytes=0;
+#endif
 #ifdef ORCHARD_COPY_CARD
     Mapping controls{nullptr,0x108000000ull};
 #endif
 };
 inline Bus bus;
 inline Mapping &mapping(size_t n) {
+#ifdef ORCHARD_ACR_DMA
+    if (n==6*4096) return bus.boot;
+    if (n && n==bus.scratchBytes) return bus.scratch;
+#endif
 #if defined(ORCHARD_ROUTE_PROBE) || defined(ORCHARD_HOST_SURVEY)
     using namespace orchard::pascal::copy;
     if (n==sizeof(Data) || n==sizeof(Trial)) return bus;
@@ -61,14 +70,20 @@ inline Mapping &mapping(size_t n) {
     return n==4096 ? bus.fifo : static_cast<Mapping &>(bus);
 }
 }
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_ACR_DMA)
 inline uint64_t IOMapper::mapToPhysicalAddress(uint64_t address) {
     auto &b=fixture::bus;
-    for (unsigned k=0;k<2;++k) {
-        const fixture::Mapping &m=k ? b.controls : static_cast<fixture::Mapping &>(b);
+    struct Span { const fixture::Mapping &mapping; unsigned pages; };
+#ifdef ORCHARD_ACR_DMA
+    const Span spans[]={{b,13},{b.fifo,1},{b.boot,6}};
+#else
+    const Span spans[]={{b,9},{b.controls,3}};
+#endif
+    for (auto &span : spans) {
+        const auto &m=span.mapping;
         if (!m.bytes || m.mapper!=this || address<m.first) continue;
         const auto off=address-m.first;
-        if (off/8192>=(k ? 3 : 9) || off%8192>=4096) continue;
+        if (off/8192>=span.pages || off%8192>=4096) continue;
         const auto i=unsigned(off/8192);
         return m.cpuPage(i)+off%4096+(m.buffered ? 0x10000000ull : 0)+
             (m.splitPage==int(i) && off%4096==4095 ? 1 : 0);
@@ -98,7 +113,7 @@ public:
     static IOBufferMemoryDescriptor *inTaskWithOptions(int owner,int access,size_t n,size_t align) {
         auto &b=fixture::mapping(n);
         assert(!b.bytes && owner==kernel_task && access==kIODirectionInOut && align==4096);
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_ACR_DMA)
         ++b.bufferRequests;
 #endif
         if (b.failBuffer) return nullptr;
@@ -109,7 +124,7 @@ public:
         return new IOBufferMemoryDescriptor{n};
     }
     void *getBytesNoCopy() { return fixture::mapping(size).bytes; }
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_ACR_DMA)
     uint64_t getPhysicalSegment(uint64_t off,IOByteCount *span,unsigned opts) {
         auto &b=fixture::mapping(size);
         assert(opts==kIOMemoryMapperNone && span && off<size && !(off%4096));

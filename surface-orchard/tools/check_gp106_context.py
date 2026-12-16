@@ -178,6 +178,16 @@ def window_methods(nouveau):
     return source[start:source.index("\n}", read)+2]
 
 
+def dma_headers(work):
+    (work/"OrchardExpectedWeights.hpp").write_text(launch.reference_header(), encoding="ascii")
+    for name in ("IOKit/IOTypes.h", "IOKit/IOBufferMemoryDescriptor.h", "IOKit/IODMACommand.h",
+                 "IOKit/IOLib.h", "libkern/OSByteOrder.h", "mach/task.h", "IOKit/pci/IOPCIDevice.h",
+                 "IOKit/IOMapper.h", "IOKit/IOMemoryDescriptor.h"):
+        header = work/name
+        header.parent.mkdir(parents=True, exist_ok=True)
+        header.symlink_to(launch.ROOT/"tests/gp106_dma_fixture.hpp")
+
+
 def check(nouveau, *, slow_host=False):
     with tempfile.TemporaryDirectory() as tmp:
         # Wall time includes cooling pauses on a thermally limited test host.
@@ -218,13 +228,7 @@ def check(nouveau, *, slow_host=False):
             subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c",
                             launch.ROOT/f"tests/gp106_{name}_reference.c", "-o", target],
                            check=True, timeout=300 if slow_host else 30)
-        (work/"OrchardExpectedWeights.hpp").write_text(launch.reference_header(), encoding="ascii")
-        for name in ("IOKit/IOTypes.h", "IOKit/IOBufferMemoryDescriptor.h", "IOKit/IODMACommand.h",
-                     "IOKit/IOLib.h", "libkern/OSByteOrder.h", "mach/task.h", "IOKit/pci/IOPCIDevice.h",
-                     "IOKit/IOMapper.h", "IOKit/IOMemoryDescriptor.h"):
-            header = work/name
-            header.parent.mkdir(exist_ok=True)
-            header.symlink_to(launch.ROOT/"tests/gp106_dma_fixture.hpp")
+        dma_headers(work)
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_GR_ORACLE", "-DORCHARD_QUEUE_TEST",
                         "-iquote", launch.ROOT/"tests",
                         launch.ROOT/"tests/gp106_fecs.cpp", launch.ROOT/"tests/gp106_queue.cpp",

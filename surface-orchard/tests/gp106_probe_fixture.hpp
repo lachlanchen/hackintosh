@@ -59,7 +59,7 @@ public:
     unsigned page=4096;
     bool dedicated=true;
     unsigned getPageSize() { return page; }
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_ACR_DMA)
     uint64_t mapToPhysicalAddress(uint64_t address);
 #endif
     bool metaCast(const char *key) { assert(!strcmp(key,"AppleVTDDeviceMapper")); return dedicated; }

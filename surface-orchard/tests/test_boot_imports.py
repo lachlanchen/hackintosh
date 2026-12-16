@@ -11,6 +11,43 @@ import stage_battery_core as battery
 
 
 class BootImportTests(unittest.TestCase):
+    def test_firmware_preflight_cannot_inherit_copy_powers(self):
+        owners = {f"_ref_{k}_{i}": owner for k, (owner, count) in enumerate(gpu.ACR_PROVIDERS.items())
+                  for i in range(count)}
+        for i, n in enumerate(sorted(gpu.CONFIG_READS)):
+            owners[n] = owners.pop(f"_ref_3_{i}")
+        owners[gpu.ENTRY_SYMBOL] = owners.pop("_ref_0_1")
+
+        def report(table):
+            return "\n".join(f"{n} in {boot.KERNEL}: {owner} ({boot.VERSIONS[owner]})"
+                             for n, owner in table.items())
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(gpu, "nm") as names, \
+                patch.object(gpu, "reference_report") as probe, patch.object(gpu, "digest") as digest:
+            obj = Path(temp).resolve()/"AcrPreflight.o"
+            obj.touch()
+            digest.return_value = gpu.COPY_OBJECT
+            self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_acr, obj)
+            names.assert_not_called()
+            digest.return_value = gpu.ACR_OBJECT
+            for n in gpu.CONFIG_READS | {gpu.ENTRY_SYMBOL}:
+                names.return_value = set(owners) - {n} | {"_other"}
+                self.assertRaisesRegex(ValueError, "imports", gpu.verify_acr, obj)
+            for n in (gpu.LEAD_SYMBOL, gpu.ACK_SYMBOL):
+                names.return_value = set(owners) - {"_ref_0_0"} | {n}
+                self.assertRaisesRegex(ValueError, "imports", gpu.verify_acr, obj)
+            probe.assert_not_called()
+            names.return_value = set(owners)
+            for n in gpu.CONFIG_READS:
+                swapped = owners.copy()
+                swapped["_ref_0_0"], swapped[n] = owners[n], owners["_ref_0_0"]
+                probe.return_value = report(swapped)
+                self.assertRaisesRegex(ValueError, "providers", gpu.verify_acr, obj)
+            probe.return_value = report(owners)
+            gpu.verify_acr(obj)
+            digest.side_effect = [gpu.ACR_OBJECT, "0"*64]
+            self.assertRaisesRegex(ValueError, "changed", gpu.verify_acr, obj)
+
     def test_copy_object_and_lead_provider_are_pinned(self):
         owners = {f"_ref_{k}_{i}": owner for k, (owner, count) in enumerate(gpu.COPY_PROVIDERS.items())
                   for i in range(count)}

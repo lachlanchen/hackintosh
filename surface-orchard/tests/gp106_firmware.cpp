@@ -170,6 +170,9 @@ static bool placements(const Components &c, const Plan &p, const std::vector<uin
 #ifdef ORCHARD_ACR_SPACE
 #include "gp106_mapped_firmware.inc"
 #endif
+#ifdef ORCHARD_ACR_DMA
+#include "gp106_acr_dma.inc"
+#endif
 
 int main(int argc, char **) {
     selftest();
@@ -220,6 +223,9 @@ int main(int argc, char **) {
     if (!placements(inputs(files),p,expected)) return 5;
 #ifdef ORCHARD_ACR_SPACE
     verifyMapped(inputs(files),p,expected);
+#endif
+#ifdef ORCHARD_ACR_DMA
+    verifyDMA(inputs(files));
 #endif
     rejectBootstrap(files);
 #ifdef ORCHARD_HS_REFERENCE

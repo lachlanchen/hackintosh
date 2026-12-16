@@ -4,6 +4,7 @@
 #include "TrainingMemory.hpp"
 #include "ChannelControl.hpp"
 
+namespace orchard::pascal::frame::acr { class Memory; }
 namespace orchard::pascal::channel {
 struct Binding {
     uint64_t generation, root, fifo, instance, userd;
@@ -35,6 +36,7 @@ public:
     IOReturn checkQueue(uint64_t root);
     IOReturn discard();
 private:
+    friend class frame::acr::Memory;
     friend class QueueControl;
     friend class UserdPort;
     friend class Runlist;
@@ -51,6 +53,12 @@ private:
     bool drainRing(uint64_t root);
     unsigned verified() const { return training_.next_; }
     IOReturn allocate(IOMapper &, Mappings &);
+    // Reserve DMA before starting ACR. Do not expose a usable backing
+    // until the independently saved graphics template can be composed.
+    IOReturn reserve(IOMapper &,uint32_t,Mappings &,IOReturn &);
+    struct Held { IOBufferMemoryDescriptor *data,*fifo; };
+    bool reserved(uint32_t,const Mappings &,Held &);
+    IOReturn compose(gr::Input &,Image &,gr::Overlay &,uint8_t *,size_t,IOReturn &);
     IOReturn verifyRing();
     TrainingMemory training_;
     IOBufferMemoryDescriptor *ring_ = nullptr;

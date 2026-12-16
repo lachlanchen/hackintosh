@@ -136,6 +136,26 @@ case ${1:-identity} in
       exit 1
     fi
     exit 0 ;;
+  acr-memory)
+    python3 tools/build_pascal_launch.py
+    acr_objects=()
+    for unit in AcrMemory AcrSpace FirmwareBank Sec2Exchange Sec2Transport FecsExchange FrameArena \
+                GrContext GrDistribution GrWorkspace ChannelImage ChannelTrace TrainingMemory QueueBacking; do
+      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
+        -Wframe-larger-than=2048 -Wno-deprecated-declarations -DORCHARD_ACR_DMA -Ibuild/pascal-launch \
+        -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
+      acr_objects+=("$out/$unit.o")
+    done
+    xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 \
+      "${acr_objects[@]}" -o "$out/AcrPreflight.o"
+    file "$out/AcrPreflight.o"
+    imports=$(xcrun nm -ju "$out/AcrPreflight.o")
+    if [[ -z "$imports" || "$imports" == *orchard* ]]; then
+      echo "missing import table or unresolved Orchard firmware symbols" >&2
+      exit 1
+    fi
+    echo "Relocatable object only. No boot driver, firmware files, device mapping or submission."
+    exit 0 ;;
   firmware)
     xcrun clang++ -std=c++11 -Wall -Wextra -Werror tests/gp106_firmware.cpp gpu/gp106/FirmwareBank.cpp -o "$out/firmware-test"
     "$out/firmware-test"
@@ -338,7 +358,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window|pmu-sequence]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window|pmu-sequence]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

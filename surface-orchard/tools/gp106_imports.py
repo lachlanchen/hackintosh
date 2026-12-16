@@ -47,31 +47,48 @@ PMU = ("3b630f0da73d0aed5d457b29a08e2eac2c0140eb4bc66890deac0e30c5bdc3f2",
 COPY_OBJECT = "002d5df28a52a16a1814b68581c2c103fa5f0161867aa7fe74d96e9ef8e39f2a"
 COPY_PROVIDERS = {"com.apple.kpi.iokit": 12, "com.apple.kpi.libkern": 8,
                   "com.apple.kpi.mach": 3, "com.apple.iokit.IOPCIFamily": 4}
+ACR_OBJECT = "d26f0787cfea9196dc9369358b0c2c6de1fa34c1c100e6c1a21c306e7782a3da"
+ACR_PROVIDERS = {"com.apple.kpi.iokit": 9, "com.apple.kpi.libkern": 8,
+                 "com.apple.kpi.mach": 1, "com.apple.iokit.IOPCIFamily": 3}
 LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"
 ENTRY_SYMBOL = "__ZN15IORegistryEntry18getRegistryEntryIDEv"
 ACK_SYMBOL = "__ZN9IOService22acknowledgePowerChangeEPS_"
+CONFIG_READS = {"__ZN11IOPCIDevice19extendedConfigRead8Ey",
+                "__ZN11IOPCIDevice20extendedConfigRead16Ey",
+                "__ZN11IOPCIDevice20extendedConfigRead32Ey"}
 
 
 def verify_copy(path):
+    _object(path, "copy", "CopyPreflight.o", COPY_OBJECT, COPY_PROVIDERS,
+            {LEAD_SYMBOL: "com.apple.iokit.IOPCIFamily", ENTRY_SYMBOL: "com.apple.kpi.iokit",
+             ACK_SYMBOL: "com.apple.kpi.iokit"})
+
+
+def verify_acr(path):
+    owners = {n: "com.apple.iokit.IOPCIFamily" for n in CONFIG_READS}
+    owners[ENTRY_SYMBOL] = "com.apple.kpi.iokit"
+    _object(path, "ACR", "AcrPreflight.o", ACR_OBJECT, ACR_PROVIDERS, owners,
+            forbidden={LEAD_SYMBOL, ACK_SYMBOL})
+
+
+def _object(path, label, filename, expected, counts, owners, forbidden=frozenset()):
     """Check the preflight object against the qualification driver's library declaration."""
     path = path.absolute()
-    if (path.name != "CopyPreflight.o" or path.resolve(strict=True) != path or
-            not path.is_file() or digest(path) != COPY_OBJECT):
-        raise ValueError("Expected the reviewed GP106 copy object")
+    if (path.name != filename or path.resolve(strict=True) != path or
+            not path.is_file() or digest(path) != expected):
+        raise ValueError(f"Expected the reviewed GP106 {label} object")
     info = (Path(__file__).resolve().parents[1]/"gpu/gp106/Qualification.plist").read_bytes()
     if sha256(info).hexdigest() != BUILDS["OrchardGP106Qualification"][0]:
         raise ValueError("Changed qualification library declaration")
     libraries = plistlib.loads(info)["OSBundleLibraries"]
     required = nm(path, "-ju")
-    if len(required) != sum(COPY_PROVIDERS.values()) or not {LEAD_SYMBOL, ENTRY_SYMBOL, ACK_SYMBOL} <= required:
-        raise ValueError("Unexpected GP106 copy imports")
+    if len(required) != sum(counts.values()) or not set(owners) <= required or forbidden & required:
+        raise ValueError(f"Unexpected GP106 {label} imports")
     found = check(reference_report(required, libraries), required, libraries)
-    if (Counter(found.values()) != COPY_PROVIDERS or
-            found[LEAD_SYMBOL] != "com.apple.iokit.IOPCIFamily" or
-            found[ENTRY_SYMBOL] != "com.apple.kpi.iokit" or found[ACK_SYMBOL] != "com.apple.kpi.iokit" or
-            digest(path) != COPY_OBJECT):
-        raise ValueError("Copy providers or object changed")
-    print(f"GP106 copy: matched object and {len(found)} boot imports. No driver packaged or loaded.")
+    if (Counter(found.values()) != counts or any(found[n] != provider for n, provider in owners.items())
+            or digest(path) != expected):
+        raise ValueError(f"{label} providers or object changed")
+    print(f"GP106 {label}: matched object and {len(found)} boot imports. No driver packaged or loaded.")
 
 
 def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False, lease=False,
@@ -126,5 +143,7 @@ if __name__ == "__main__":
     args=parser.parse_args()
     if args.mode == "copy":
         verify_copy(args.bundle)
+    elif args.mode == "acr-memory":
+        verify_acr(args.bundle)
     else:
         check_build(args.mode,args.bundle)
