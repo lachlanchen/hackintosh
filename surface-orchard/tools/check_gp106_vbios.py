@@ -85,7 +85,9 @@ def devinit_reference(folder, tmp):
     headers = {
         "falcon": "imemc_r imemc_offs_f imemc_blk_f imemc_aincw_f imemc_secure_f imemt_r imemd_r",
         "pwr": ("dmemc_r dmemc_offs_f dmemc_blk_f dmemc_aincw_f dmemd_r cpuctl_r cpuctl_halt_intr_v "
-                "imemc_r imemd_r imemt_r hwcfg_imem_size_v hwcfg_dmem_size_v"),
+                "imemc_r imemd_r imemt_r hwcfg_imem_size_v hwcfg_dmem_size_v "
+                "engine_r engine_reset_true_f engine_reset_false_f idlestate_r dmactl_r "
+                "dmactl_imem_scrubbing_m dmactl_dmem_scrubbing_m hwcfg_r"),
         "top": "scratch1_r scratch1_devinit_completed_v",
     }
     functions = []

@@ -54,6 +54,9 @@ struct Source {
         return map(pages[3],0x300000+offset);
     }
     bool unmapBoard() { return drop(pages[3]); }
+#ifdef ORCHARD_PMU_WINDOW
+    View power() { return map(pages[3],pmu::page); }
+#endif
 #endif
 #ifdef ORCHARD_INVENTORY_ONLY
     View table() { return map(pages[1],0x22000); }

@@ -32,6 +32,9 @@ static void boardReports(NSDictionary *prior) {
     NSArray *fields=@[@"OrchardBoardImages",@"OrchardBoardVersion",@"OrchardBoardPreOS"];
 #ifdef ORCHARD_BOOT_LIMITS
     fields=[fields arrayByAddingObjectsFromArray:@[@"OrchardInitBlocks",@"OrchardCombinedBlocks"]];
+#ifdef ORCHARD_PMU_WINDOW
+    fields=[fields arrayByAddingObject:@"OrchardPmuResult"];
+#endif
 #endif
     for (NSString *state in @[@"checking",@"blocked",@"read-not-confirmed",@"not-applicable",
                                @"awaiting-inventory",@"allocation-failed",@""]) {
@@ -60,6 +63,10 @@ static void boardReports(NSDictionary *prior) {
     d[@"OrchardCombinedBlocks"]=@0x00140009;
     assert(report(d)==Stop);
     [d removeObjectForKey:@"OrchardCombinedBlocks"];
+#ifdef ORCHARD_PMU_WINDOW
+    assert(report(d)==Stop);
+    d[@"OrchardPmuResult"]=@0x40040009;
+#endif
 #endif
     assert(report(d)==BoardChecked);
 #ifdef ORCHARD_ENGINE_PATHS
@@ -73,6 +80,21 @@ static void boardReports(NSDictionary *prior) {
         assert(report(d)==Stop);
     }
     d[@"OrchardCombinedBlocks"]=@0x01000100;
+#ifdef ORCHARD_PMU_WINDOW
+    assert(report(d)==Stop); // a fit for DEVINIT need not fit PRE_OS
+    for (id bad in @[@YES,@0x00000000,@0x10000001,@0x20010000,@0x30000000,@0x40000000,
+                     @0x410000ff,@0x40ff0100,@0x31000100,@0x42000100,@0x41000200,@0x50000000]) {
+        d[@"OrchardPmuResult"]=bad;
+        assert(report(d)==Stop);
+    }
+    for (int binary=0;binary<2;++binary) {
+        const unsigned words[]={0x10000000,0x20000000,0x30ff0100,0x310000ff,0x41000100,0x41ff01ff};
+        for (unsigned j=0;j<sizeof(words)/sizeof(words[0]);++j) {
+            d[@"OrchardPmuResult"]=wireNumber(words[j],32,binary);
+            assert(report(d)==BoardChecked);
+        }
+    }
+#endif
     assert(report(d)==BoardChecked);
     for (id bad in @[@0x00010008,@0x00080000,@0x01010009,@0x00140101,@YES,@0x100040009ULL]) {
         d[@"OrchardInitBlocks"]=bad;
@@ -86,6 +108,10 @@ static void boardReports(NSDictionary *prior) {
     d[@"OrchardAperturePolicy"]=@"board-v1";
     assert(report(d)==Stop);
     d[@"OrchardAperturePolicy"]=@"board-sizing-v1";
+#ifdef ORCHARD_PMU_WINDOW
+    assert(report(d)==Stop);
+    d[@"OrchardAperturePolicy"]=@"board-pmu-v1";
+#endif
 #endif
     for (NSString *key in d.allKeys) {
         id saved=d[key];
@@ -136,6 +162,10 @@ int main(void) {
         d[@"OrchardAperturePolicy"]=@"board-v1";
 #ifdef ORCHARD_BOOT_LIMITS
         d[@"OrchardAperturePolicy"]=@"board-sizing-v1";
+#ifdef ORCHARD_PMU_WINDOW
+        assert(report(d)==Stop);
+        d[@"OrchardAperturePolicy"]=@"board-pmu-v1";
+#endif
 #endif
 #ifdef ORCHARD_ENGINE_PATHS
         assert(report(d)==Stop);

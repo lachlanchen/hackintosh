@@ -6,6 +6,9 @@
 #ifdef ORCHARD_BOOT_LIMITS
 #include "BootLimits.h"
 #endif
+#ifdef ORCHARD_PMU_WINDOW
+#include "PmuReport.h"
+#endif
 
 typedef enum {
     Stop, WaitingForIdentity, WaitingForMemory, Released, WaitingForSize,
@@ -31,7 +34,9 @@ static QualificationReport report(NSDictionary *d) {
 #ifdef ORCHARD_CAPACITY_ONLY
 #ifdef ORCHARD_INVENTORY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
-#ifdef ORCHARD_BOOT_LIMITS
+#ifdef ORCHARD_PMU_WINDOW
+    if (![d[@"OrchardAperturePolicy"] isEqual:@"board-pmu-v1"]) return Stop;
+#elif defined(ORCHARD_BOOT_LIMITS)
     if (![d[@"OrchardAperturePolicy"] isEqual:@"board-sizing-v1"]) return Stop;
 #else
     if (![d[@"OrchardAperturePolicy"] isEqual:@"board-v1"]) return Stop;
@@ -125,6 +130,9 @@ static QualificationReport report(NSDictionary *d) {
     id images=d[@"OrchardBoardImages"], preos=d[@"OrchardBoardPreOS"];
 #ifdef ORCHARD_BOOT_LIMITS
     id init=d[@"OrchardInitBlocks"], both=d[@"OrchardCombinedBlocks"];
+#ifdef ORCHARD_PMU_WINDOW
+    id power=d[@"OrchardPmuResult"];
+#endif
     if (prior==InitNeeded && [state isEqual:@"layout-checked-and-released"]) {
         const bool pre=preos==(__bridge id)kCFBooleanTrue;
         if (![init isKindOfClass:NSNumber.class] ||
@@ -132,7 +140,14 @@ static QualificationReport report(NSDictionary *d) {
         const unsigned i=[init unsignedIntValue], b=[both unsignedIntValue];
         if (!exactNumber(init,i) || (pre && !exactNumber(both,b)) ||
             !orchard_boot_blocks(i,b,pre)) return Stop;
+#ifdef ORCHARD_PMU_WINDOW
+        if (![power isKindOfClass:NSNumber.class]) return Stop;
+        const unsigned value=[power unsignedIntValue];
+        if (!exactNumber(power,value) || !orchard_pmu_report(value,i,b,pre)) return Stop;
+    } else if (init || both || power) return Stop;
+#else
     } else if (init || both) return Stop;
+#endif
 #endif
     if (prior==InitNeeded && [state isEqual:@"layout-checked-and-released"]) {
         if (![version isKindOfClass:NSNumber.class] || ![images isKindOfClass:NSNumber.class] ||

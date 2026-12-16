@@ -64,7 +64,10 @@ struct Surface {
     }
 #ifdef ORCHARD_INVENTORY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
-#ifdef ORCHARD_BOOT_LIMITS
+#ifdef ORCHARD_PMU_WINDOW
+    BoardEvidence evidence{BoardStatus::Layout,0x86061234,2,true,0x40009,0x140009,
+                           {pascal::pmu::State::sufficient,20,9}};
+#elif defined(ORCHARD_BOOT_LIMITS)
     BoardEvidence evidence{BoardStatus::Layout,0x86061234,2,true,0x40009,0x140009};
 #else
     BoardEvidence evidence{BoardStatus::Layout,0x86061234,2,true};
@@ -83,6 +86,10 @@ struct Surface {
             assert(closed && !decoded && reads==1 && writes==2);
 #ifdef ORCHARD_BOOT_LIMITS
             assert(r.initBlocks==evidence.initBlocks && r.combinedBlocks==evidence.combinedBlocks);
+#ifdef ORCHARD_PMU_WINDOW
+            assert(r.power.state==evidence.power.state && r.power.imem==evidence.power.imem &&
+                   r.power.dmem==evidence.power.dmem);
+#endif
 #endif
             assert(r.state==evidence.state && r.version==evidence.version &&
                    r.images==evidence.images && r.preos==evidence.preos);
@@ -194,6 +201,13 @@ int main() {
             {BoardStatus::Shadowed,0,0,false}, {BoardStatus::NoHeader,0,0,false},
             {BoardStatus::Unrecognized,0,0,false},
 #ifdef ORCHARD_BOOT_LIMITS
+#ifdef ORCHARD_PMU_WINDOW
+            {BoardStatus::Layout,1,8,false,0x40009,0,{pascal::pmu::State::reset,0,0}},
+            {BoardStatus::Layout,1,8,false,0x40009,0,{pascal::pmu::State::occupied,4,9}},
+            {BoardStatus::Layout,1,8,false,0x40009,0,{pascal::pmu::State::tooSmall,4,9}},
+            {BoardStatus::Layout,1,8,true,0x40009,0x140009,{pascal::pmu::State::sufficient,4,9}},
+            {BoardStatus::NoHeader,0,0,false,0,0,{pascal::pmu::State::reset,0,0}},
+#endif
             {BoardStatus::Layout,1,8,false,0x40009},
             {BoardStatus::Layout,1,8,true,0x40009}, {BoardStatus::Layout,1,8,false,0x40009,0x140009},
             {BoardStatus::Layout,1,8,true,0x40009,0x30009}, {BoardStatus::Layout,1,8,true,0x40009,0x40008},

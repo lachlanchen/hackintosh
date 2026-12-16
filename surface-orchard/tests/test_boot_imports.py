@@ -52,7 +52,7 @@ class BootImportTests(unittest.TestCase):
         name="OrchardGP106Qualification"
         modes={"qualification":gpu.BUILDS[name],"capacity":gpu.CAPACITY,
                "inventory":gpu.INVENTORY,"board":gpu.BOARD,"paths":gpu.PATHS,"drain":gpu.DRAIN,
-               "lease":gpu.LEASE,"host-survey":gpu.HOST_SURVEY,"sizing":gpu.SIZING}
+               "lease":gpu.LEASE,"host-survey":gpu.HOST_SURVEY,"sizing":gpu.SIZING,"pmu":gpu.PMU}
         with tempfile.TemporaryDirectory() as temp, patch.object(gpu,"resolve") as resolve:
             bundle=Path(temp).resolve()/(name+".kext")
             bundle.mkdir()
@@ -73,7 +73,7 @@ class BootImportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.object(gpu,"resolve") as resolve:
             bundle=Path(temp).resolve()/(name+".kext")
             bundle.mkdir()
-            for flag,pins in (("--host-survey",gpu.HOST_SURVEY),("--sizing",gpu.SIZING)):
+            for flag,pins in (("--host-survey",gpu.HOST_SURVEY),("--sizing",gpu.SIZING),("--pmu",gpu.PMU)):
                 info,code,counts=pins
                 providers={str(i)+key:"com.apple.kpi."+key for key,n in zip(
                     ("iokit","libkern","mach","bsd"),counts) for i in range(n)}
@@ -81,7 +81,7 @@ class BootImportTests(unittest.TestCase):
                 files={"Contents/Info.plist":info,"Contents/MacOS/"+name:code}
                 with patch.object(gpu,"inventory",return_value=files):
                     resolve.reset_mock()
-                    for mode in ("--host-survey","--sizing","--lease"):
+                    for mode in ("--host-survey","--sizing","--pmu","--lease"):
                         if mode!=flag:
                             self.assertRaises(ValueError,orchard_setup.main,["verify-gpu",mode,str(bundle)])
                     self.assertRaises(ValueError,gpu.verify,bundle,host_survey=True,sizing=True)

@@ -213,7 +213,9 @@ bool OrchardGP106Qualification::start(IOService *provider) {
     if (!supported(pci) || !IOService::start(provider) ||
 #ifdef ORCHARD_CAPACITY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
-#ifdef ORCHARD_BOOT_LIMITS
+#ifdef ORCHARD_PMU_WINDOW
+        !setProperty("OrchardAperturePolicy","board-pmu-v1") ||
+#elif defined(ORCHARD_BOOT_LIMITS)
         !setProperty("OrchardAperturePolicy","board-sizing-v1") ||
 #else
         !setProperty("OrchardAperturePolicy","board-v1") ||

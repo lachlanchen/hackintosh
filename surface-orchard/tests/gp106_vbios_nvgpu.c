@@ -142,3 +142,15 @@ u32 nvgpu_trace(const u8 *data, u32 init, u32 preos, u32 tables, u32 scripts,
 u32 nvgpu_capacities(u32 v) {
     return pwr_falcon_hwcfg_imem_size_v(v) | (pwr_falcon_hwcfg_dmem_size_v(v) << 16);
 }
+
+void nvgpu_power_fields(u32 *out) {
+    out[0] = pwr_falcon_engine_r();
+    out[1] = pwr_falcon_dmactl_r();
+    out[2] = pwr_falcon_idlestate_r();
+    out[3] = pwr_falcon_cpuctl_r();
+    out[4] = pwr_falcon_hwcfg_r();
+    out[5] = pwr_falcon_engine_reset_true_f();
+    out[6] = pwr_falcon_engine_reset_false_f();
+    out[7] = pwr_falcon_dmactl_imem_scrubbing_m();
+    out[8] = pwr_falcon_dmactl_dmem_scrubbing_m();
+}

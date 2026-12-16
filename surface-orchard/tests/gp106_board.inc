@@ -14,6 +14,9 @@ struct BoardFixture {
     uint32_t &id=pci.bar.pages[0].words[0];
     uint32_t &marker=pci.bar.pages[1].words[0x40c/4];
     uint32_t &shadow=pci.bar.pages[2].words[0x50/4];
+#ifdef ORCHARD_PMU_WINDOW
+    PState wanted=PState::sufficient;
+#endif
 
     explicit BoardFixture(const Buffer &image) {
         assert(image.size()==sizeof(BoardScratch));
@@ -28,6 +31,9 @@ struct BoardFixture {
     }
     void check(BoardStatus expected=BoardStatus::None,bool pre=false) {
         static BoardScratch scratch;
+#ifdef ORCHARD_PMU_WINDOW
+        pci.bar.scratch=scratch.bytes;
+#endif
         std::memset(scratch.bytes,0x2a,sizeof(scratch));
         BoardWindow reader;
         BoardEvidence report{BoardStatus::Layout,0x1111,42,true};
@@ -50,14 +56,24 @@ struct BoardFixture {
 #ifdef ORCHARD_BOOT_LIMITS
             assert(report.initBlocks==(pre ? 0x40009u : 0x50009u));
             assert(report.combinedBlocks==(pre ? 0x140009u : 0u));
+#ifdef ORCHARD_PMU_WINDOW
+            assert(report.power.state==wanted);
+            assert(pp::valid(report.power,report.initBlocks,report.combinedBlocks,pre));
+#endif
 #endif
         } else {
             assert(!report.version && !report.images && !report.preos);
 #ifdef ORCHARD_BOOT_LIMITS
             assert(!report.initBlocks && !report.combinedBlocks);
+#ifdef ORCHARD_PMU_WINDOW
+            assert(report.power.state==PState::unknown && !report.power.imem && !report.power.dmem);
+#endif
 #endif
         }
         const unsigned needed=expected==BoardStatus::Initialized ? 2 :
+#ifdef ORCHARD_PMU_WINDOW
+                              expected==BoardStatus::Layout ? 295 :
+#endif
                               expected==BoardStatus::Shadowed ? 3 :
                               expected==BoardStatus::NoHeader ? 4 : 291;
         assert(needed==maps);
@@ -73,6 +89,30 @@ void checkBoard() {
     full.check(BoardStatus::Layout,true);
     const auto steps=board_clock::calls;
     const auto checks=full.pci.checks;
+#ifdef ORCHARD_PMU_WINDOW
+    for (unsigned i=292;i<=295;++i) {
+        BoardFixture fault(good);
+        fault.pci.bar.fail=i;
+        fault.check();
+        BoardFixture unmap(good);
+        unmap.pci.bar.failedDrop=i;
+        unmap.check();
+    }
+    for (unsigned i=1;i<=3;++i) {
+        BoardFixture f(good);
+        f.pci.bar.changeGuard=i;
+        f.check();
+    }
+    for (unsigned i=0;i<5;++i) {
+        BoardFixture bad(good);
+        bad.pci.bar.pmu[i]=0xbadf5040;
+        bad.check();
+        BoardFixture f(good);
+        f.pci.bar.pmu[i]=i==4 ? (19u|(9u<<9)) : i==1 ? 2 : 1;
+        f.wanted=i==4 ? PState::tooSmall : i ? PState::occupied : PState::reset;
+        f.check(BoardStatus::Layout,true);
+    }
+#endif
     Buffer simple=fixture(0,512,true,false,2);
     simple.resize(sizeof(BoardScratch));
     BoardFixture(simple).check(BoardStatus::Layout);

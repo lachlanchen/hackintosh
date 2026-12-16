@@ -28,7 +28,7 @@ probe_headers() {
 mode=${1:-identity}
 domain=false
 host=false
-if [[ $mode == host-survey || $mode == sizing ]]; then host=true; fi
+if [[ $mode == host-survey || $mode == sizing || $mode == pmu ]]; then host=true; fi
 if [[ $mode == lease || $host == true ]]; then domain=true; fi
 if [[ $mode == drain || $domain == true ]]; then
   # Same inventory/board sequence; a different helper and power policy.
@@ -45,11 +45,14 @@ if [[ $mode == drain || $domain == true ]]; then
   done
 fi
 case ${1:-identity} in
-  board-window)
+  board-window|pmu-window)
     python3 tools/build_pascal_launch.py
     probe_headers
     opts=(-std=c++17 -Wall -Wextra -Werror -DORCHARD_CAPACITY_ONLY -DORCHARD_INVENTORY_ONLY
           -DORCHARD_BOARD_WINDOW -Ibuild/pascal-launch)
+    if [[ $mode == pmu-window ]]; then
+      opts+=(-DORCHARD_BOOT_LIMITS -DORCHARD_PMU_WINDOW)
+    fi
     xcrun clang++ "${opts[@]}" -I"$out/probe" -O1 -fsanitize=address,undefined \
       -fno-sanitize-recover=all tests/gp106_vbios.cpp \
       gpu/gp106/{Vbios,Devinit,FrameProbe,FrameArena}.cpp -o "$out/board-test"
@@ -252,9 +255,13 @@ case ${1:-identity} in
                   flags+=(-DORCHARD_DOMAIN_LEASE)
                   objc+=(-DORCHARD_DOMAIN_LEASE)
                   if [[ $host == true ]]; then
-                    if [[ $mode == sizing ]]; then
+                    if [[ $mode == sizing || $mode == pmu ]]; then
                       opts+=(-DORCHARD_BOOT_LIMITS)
                       objc+=(-DORCHARD_BOOT_LIMITS)
+                      if [[ $mode == pmu ]]; then
+                        opts+=(-DORCHARD_PMU_WINDOW)
+                        objc+=(-DORCHARD_PMU_WINDOW)
+                      fi
                     fi
                     flags+=(-DORCHARD_HOST_SURVEY)
                     objc+=(-DORCHARD_HOST_SURVEY)
@@ -312,7 +319,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|copy|copy-tsan|route|vbios|board-window]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -345,9 +352,13 @@ elif [[ $name = OrchardGP106Qualification ]]; then
           if [[ $host == true ]]; then
             plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-host-trial' \
               -data AQ== "$bundle/Info.plist"
-            if [[ $mode == sizing ]]; then
+            if [[ $mode == sizing || $mode == pmu ]]; then
               plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-sizing-trial' \
                 -data AQ== "$bundle/Info.plist"
+              if [[ $mode == pmu ]]; then
+                plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-pmu-trial' \
+                  -data AQ== "$bundle/Info.plist"
+              fi
             fi
           fi
         fi

@@ -104,6 +104,9 @@ template<class Bus> bool observe(Bus &bus,Lease lease,BoardEvidence &result) {
     case BoardStatus::Layout:
 #ifdef ORCHARD_BOOT_LIMITS
         if (!orchard_boot_blocks(result.initBlocks,result.combinedBlocks,result.preos)) return false;
+#ifdef ORCHARD_PMU_WINDOW
+        if (!pmu::valid(result.power,result.initBlocks,result.combinedBlocks,result.preos)) return false;
+#endif
 #endif
         return result.version && result.version!=UINT32_MAX && result.images && result.images<=8;
     case BoardStatus::Shadowed:
@@ -111,6 +114,9 @@ template<class Bus> bool observe(Bus &bus,Lease lease,BoardEvidence &result) {
     case BoardStatus::NoHeader:
 #ifdef ORCHARD_BOOT_LIMITS
         if (result.initBlocks || result.combinedBlocks) return false;
+#ifdef ORCHARD_PMU_WINDOW
+        if (result.power.state!=pmu::State::unknown || result.power.imem || result.power.dmem) return false;
+#endif
 #endif
         return !result.version && !result.images && !result.preos;
     default:

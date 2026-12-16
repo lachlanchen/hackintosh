@@ -28,7 +28,19 @@ static int sizeResult(io_service_t s) {
             const unsigned both=[d[@"OrchardCombinedBlocks"] unsignedIntValue];
             printf("Minimum PMU blocks of 256 bytes: DEVINIT %u IMEM, %u DMEM. ",init>>16,init&65535);
             if (both) printf("Including PRE_OS: %u IMEM, %u DMEM. ",both>>16,both&65535);
+#ifdef ORCHARD_PMU_WINDOW
+            const unsigned word=[d[@"OrchardPmuResult"] unsignedIntValue];
+            const unsigned status=word>>28;
+            if (status==OrchardPmuReset || status==OrchardPmuOccupied) {
+                printf("PMU %s; sizes not read. Stop.\n",status==OrchardPmuReset ? "in reset" : "occupied");
+                return 77;
+            }
+            printf("Observed %u IMEM, %u DMEM. %s\n",(word>>16)&511,word&511,
+                   status==OrchardPmuFits ? "Fits only; no ownership or execution." : "Insufficient. Stop.");
+            if (status!=OrchardPmuFits) return 77;
+#else
             puts("Installed PMU capacity unknown.");
+#endif
         }
 #endif
         return 0;

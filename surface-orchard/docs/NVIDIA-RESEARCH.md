@@ -2727,6 +2727,43 @@ These are **not** Falcon HWCFG values, GPU memory capacities or evidence
 that the PMU can safely be used. The request helper rejects missing,
 mistyped or inconsistent fields. No ROM bytes leave the reader.
 
+### Comparing PMU capacity (2026-12-17)
+
+**Separate build, not installed or staged.** `bash scripts/build_gp106.sh pmu-window`
+tests the [read-only adapter](../gpu/gp106/BoardWindow.inc) and builds
+unlinked objects. The `pmu` target includes that code in an independently
+matched qualification driver. It requires the previous markers plus
+`orchard,gp106-pmu-trial`, and the `board-pmu-v1` policy. Run
+`./orchard verify-gpu --pmu "$BUILD/OrchardGP106Qualification.kext"`
+to check it offline. These commands do not select an EFI or start the GPU.
+
+After a recognized and placeable ROM, first unmap all four pages and
+clear the scratch image. Reacquire identity, TOP and XVE with the same
+device, generation, lease and original marker. Only then map one
+uncached, read-only 4 KiB page at BAR0 + 0x10a000. The original two
+second budget covers both stages. The [sampler](../gpu/gp106/PmuCapacity.hpp)
+checks [engine reset](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_pwr_gp106.h#L883-L894),
+[scrub, instruction and data fields](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_pwr_gp106.h#L387-L414),
+and [idle and control](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_pwr_gp106.h#L271-L311).
+It stops at the first unavailable prerequisite, then confirms the
+visited fields in reverse order. It cannot poll, enable, reset,
+upload to or start the controller. The first observed reset or busy
+indication must not be used as permission to change its state.
+
+The [result](../gpu/gp106/PmuReport.h) is a summary, not HWCFG.
+The high nibble is 1 (reset), 2 (occupied), 3 (insufficient) or 4
+(fits the reported requirements only). Only 3 and 4 contain sizes,
+in bits 24:16 and 8:0 respectively for IMEM and DMEM. All other
+bits are zero. Missing or conflicting evidence blocks the report.
+The helper returns 77 for the first three findings. A fit is **not**
+authorization to execute anything.
+
+The [reference tests](../tests/gp106_pmu.inc) compare the GP106
+register addresses, masks and all 262,144 size combinations with the
+pinned nvgpu fields, plus 1,167 interrupted samples. The board fixture
+checks four additional maps, their releases, a change of each guard,
+and failure at each of the five fields. No hardware result is implied.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

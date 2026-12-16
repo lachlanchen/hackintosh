@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "PmuReport.h"
+
+namespace orchard::pascal::pmu {
+// GP106 PPWR Falcon only. No ports for data, instructions, boot or reset.
+constexpr uint32_t page=0x10a000;
+enum class Field : uint32_t {
+    engine=0x3c0, dma=0x10c, idle=0x04c, control=0x100, capacity=0x108
+};
+constexpr uint32_t resetOn=1,resetOff=0,scrubCode=4,scrubData=2;
+constexpr uint32_t scrub=scrubCode|scrubData;
+enum class State : uint8_t {
+    unknown,reset=OrchardPmuReset,occupied=OrchardPmuOccupied,
+    tooSmall=OrchardPmuSmall,sufficient=OrchardPmuFits
+};
+struct Evidence {
+    State state;
+    uint32_t imem,dmem;
+};
+
+inline uint32_t encode(Evidence r) {
+    return (uint32_t(r.state)<<28)|(r.imem<<16)|r.dmem;
+}
+
+// A fit does not grant ownership of the Falcon. Reject truncation before
+// checking the same report format as the Objective-C request helper.
+inline bool valid(Evidence r,uint32_t init,uint32_t combined,bool preos) {
+    return r.state<=State::sufficient && r.imem<=511 && r.dmem<=511 &&
+           orchard_pmu_report(encode(r),init,combined,preos);
+}
+
+namespace detail {
+struct Sample { uint32_t engine,dma,idle,control,size; };
+
+// Never interpret a failed read as a busy flag or a pair of nonzero sizes.
+inline bool readable(uint32_t word) {
+    return word!=UINT32_MAX && word>>20!=0xbad && word>>16!=0xdead;
+}
+
+// Stop at the first unavailable prerequisite. Do not read through a
+// transition and do not poll for idle. An idle indication alone never
+// authorizes a reset or use of firmware memory.
+template<class Read> bool observe(Read &read,Sample &s) {
+    if (!read(Field::engine,s.engine)) return false;
+    if (s.engine==resetOn) return true;
+    if (s.engine!=resetOff || !read(Field::dma,s.dma) || !readable(s.dma)) return false;
+    if (s.dma&scrub) return true;
+    if (!read(Field::idle,s.idle) || !readable(s.idle)) return false;
+    if (s.idle) return true;
+    if (!read(Field::control,s.control) || !readable(s.control)) return false;
+    if (s.control) return true;
+    return read(Field::capacity,s.size) && readable(s.size) &&
+           (s.size&511) && ((s.size>>9)&511);
+}
+
+template<class Read> bool confirm(Read &read,const Sample &s) {
+    uint32_t v=0;
+    auto same=[&](Field f,uint32_t value) { return read(f,v) && v==value; };
+    if (s.engine) return same(Field::engine,s.engine);
+    if (!(s.dma&scrub)) {
+        if (!s.idle) {
+            if (!s.control && !same(Field::capacity,s.size)) return false;
+            if (!same(Field::control,s.control)) return false;
+        }
+        if (!same(Field::idle,s.idle)) return false;
+    }
+    return same(Field::dma,s.dma) && same(Field::engine,s.engine);
+}
+}
+
+template<class Read> bool compare(Read &read,uint32_t init,uint32_t combined,
+                                  bool preos,Evidence &out) {
+    detail::Sample s{};
+    if (!orchard_boot_blocks(init,combined,preos) || !detail::observe(read,s) ||
+        !detail::confirm(read,s)) return false;
+    Evidence r{s.engine ? State::reset : State::occupied,0,0};
+    if (s.size) {
+        const uint32_t need=preos ? combined : init;
+        r.imem=s.size&511;
+        r.dmem=(s.size>>9)&511;
+        r.state=r.imem>=(need>>16) && r.dmem>=(need&0xffff) ? State::sufficient : State::tooSmall;
+    }
+    if (!valid(r,init,combined,preos)) return false;
+    out=r;
+    return true;
+}
+}

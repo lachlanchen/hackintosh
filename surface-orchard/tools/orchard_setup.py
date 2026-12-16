@@ -153,6 +153,8 @@ def main(argv=None):
                               help="verify the direct copy page survey build offline only")
             mode.add_argument("--sizing", action="store_true",
                               help="verify the PMU layout and copy page survey build offline only")
+            mode.add_argument("--pmu", action="store_true",
+                              help="verify the separate PMU size reader offline only")
     gpu.add_argument("bundle", type=Path)
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
     video.add_argument("kingston", type=Path)
@@ -207,7 +209,7 @@ def main(argv=None):
         from gp106_imports import verify
         verify(args.bundle.absolute(), capacity=args.capacity, survey=args.inventory,
                board=args.board, paths=args.paths, drain=args.drain, lease=args.lease,
-               host_survey=args.host_survey, sizing=args.sizing)
+               host_survey=args.host_survey, sizing=args.sizing, pmu=args.pmu)
         return 0
     if args.action == "check-station-boot":
         from stage_station import check_boot

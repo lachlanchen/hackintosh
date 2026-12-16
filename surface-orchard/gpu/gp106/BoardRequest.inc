@@ -35,6 +35,10 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
         if (!setProperty("OrchardInitBlocks",report.initBlocks,32) ||
             (report.preos && !setProperty("OrchardCombinedBlocks",report.combinedBlocks,32)))
             return kIOReturnNoMemory;
+#ifdef ORCHARD_PMU_WINDOW
+        if (!setProperty("OrchardPmuResult",orchard::pascal::pmu::encode(report.power),32))
+            return kIOReturnNoMemory;
+#endif
 #endif
         if (!setProperty("OrchardBoardVersion",report.version,versionBits) ||
             !setProperty("OrchardBoardImages",report.images,32) ||

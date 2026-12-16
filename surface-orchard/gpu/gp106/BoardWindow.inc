@@ -9,6 +9,9 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
     prior=start;
     Source source{device};
     BoardEvidence report{};
+#ifdef ORCHARD_PMU_WINDOW
+    uint32_t originalMarker=0;
+#endif
     auto current=[&]() {
         const auto state=source.state(lease.generation,lease.base);
         uint64_t now=0,elapsed=0;
@@ -32,6 +35,11 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
             return current() && Probe::load(id.words)==0x136000a1 && Probe::load(status)==marker;
         };
         if (marker==UINT32_MAX || !unchanged()) return false;
+#ifdef ORCHARD_PMU_WINDOW
+        const bool compare=report.state==BoardStatus::Layout;
+        if (!pmu::detail::readable(marker) || (compare && marker!=originalMarker)) return false;
+        originalMarker=marker;
+#endif
         if (marker&2) {
             report.state=BoardStatus::Initialized;
             return true;
@@ -47,6 +55,20 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
             return unchanged() && Probe::load(reg)==shadow;
         };
         if (shadow>1 || !readable()) return false;
+#ifdef ORCHARD_PMU_WINDOW
+        if (compare) {
+            if (shadow) return false;
+            const auto power=source.power();
+            if (!power.valid(lease.base+pmu::page) || power.words==id.words ||
+                power.words==table.words || power.words==control.words) return false;
+            auto read=[&](pmu::Field field,uint32_t &word) {
+                if (!readable()) return false;
+                word=Probe::load(power.words+uint32_t(field)/4);
+                return readable();
+            };
+            return pmu::compare(read,report.initBlocks,report.combinedBlocks,report.preos,report.power);
+        }
+#endif
         if (shadow) {
             report.state=BoardStatus::Shadowed;
             return true;
@@ -109,6 +131,14 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
     }
     volatile uint8_t *clear=scratch.bytes;
     for (unsigned i=0;i<sizeof(scratch);++i) clear[i]=0;
+#ifdef ORCHARD_PMU_WINDOW
+    // The guard mappings are reacquired; do not keep a ROM page or its
+    // bytes around while sampling the power controller.
+    if (ok && report.state==BoardStatus::Layout) {
+        ok=inspectWindow();
+        if (!source.release()) ok=false;
+    }
+#endif
     if (!ok || !current()) return false;
     out=report;
     return true;

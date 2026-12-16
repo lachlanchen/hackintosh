@@ -2,6 +2,12 @@
 #pragma once
 #include "FrameArena.hpp"
 #include "Qualification.hpp"
+#ifdef ORCHARD_PMU_WINDOW
+#if !defined(ORCHARD_BOARD_WINDOW) || !defined(ORCHARD_BOOT_LIMITS)
+#error "PMU comparison requires the read-only board layout reader"
+#endif
+#include "PmuCapacity.hpp"
+#endif
 #ifdef ORCHARD_COPY_CARD
 #include "CopyStatus.hpp"
 #endif
@@ -178,6 +184,9 @@ struct BoardEvidence {
     bool preos;
 #ifdef ORCHARD_BOOT_LIMITS
     uint32_t initBlocks=0, combinedBlocks=0;
+#ifdef ORCHARD_PMU_WINDOW
+    pmu::Evidence power{};
+#endif
 #endif
 };
 struct BoardScratch { uint8_t bytes[0x90000]; };

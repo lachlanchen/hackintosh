@@ -98,6 +98,11 @@ public:
 #ifdef ORCHARD_BOARD_WINDOW
     const uint8_t *rom=nullptr;
     unsigned change=0,failedDrop=0;
+#ifdef ORCHARD_PMU_WINDOW
+    unsigned pmu[5]={0,0,0,0,20u|(9u<<9)};
+    unsigned changeGuard=0;
+    const uint8_t *scratch=nullptr;
+#endif
 #endif
 #ifdef ORCHARD_COPY_CARD
     struct Target { unsigned offset,mode; };
@@ -164,6 +169,33 @@ public:
             assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
             constexpr unsigned guards[]={0,0x22000,0x88000};
             const auto index=calls++;
+#ifdef ORCHARD_PMU_WINDOW
+            if (index>=291) {
+                const unsigned n=index-291;
+                assert(n<4 && off==(n==3 ? 0x10a000u : guards[n]));
+                if (!n) {
+                    for (unsigned j=0;j<4;++j) assert(pages[j].unmapped && pages[j].released);
+                    assert(scratch);
+                    for (unsigned j=0;j<0x90000;++j) assert(!scratch[j]);
+                    if (changeGuard==1) pages[0].words[0]^=1;
+                    if (changeGuard==2) pages[1].words[0x40c/4]^=1;
+                    if (changeGuard==3) pages[2].words[0x50/4]^=1;
+                }
+                for (unsigned j=0;j<n;++j) assert(pages[j].acquired && !pages[j].unmapped);
+                if (calls==fail) return nullptr;
+                auto &p=pages[n];
+                assert(p.acquired && p.unmapped && p.released);
+                p.unmapped=p.released=false;
+                p.physical=base+off;
+                p.fail=calls==failedDrop;
+                if (n==3) {
+                    std::memset(p.words,0xff,sizeof p.words);
+                    constexpr unsigned fields[]={0x3c0,0x10c,0x4c,0x100,0x108};
+                    for (unsigned j=0;j<5;++j) p.words[fields[j]/4]=pmu[j];
+                }
+                return &p;
+            }
+#endif
             if (index<3) assert(off==guards[index]);
             else assert(index<291 && off==0x300000+((index-3)%144)*4096);
             if (calls==fail) return nullptr;

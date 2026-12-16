@@ -23,6 +23,9 @@ static bool markedParent(io_service_t s) {
         [property(pci,CFSTR("orchard,gp106-host-trial")) isEqual:marker] &&
 #ifdef ORCHARD_BOOT_LIMITS
         [property(pci,CFSTR("orchard,gp106-sizing-trial")) isEqual:marker] &&
+#ifdef ORCHARD_PMU_WINDOW
+        [property(pci,CFSTR("orchard,gp106-pmu-trial")) isEqual:marker] &&
+#endif
 #endif
 #endif
 #endif

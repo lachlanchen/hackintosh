@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include "gp106_pmu.inc"
 
 using namespace orchard::vbios;
 using Buffer = std::vector<uint8_t>;
@@ -347,6 +348,7 @@ int main(int argc, char **argv) {
                     }
     invalid();
     limits();
+    checkPmu();
     interrupted();
     std::printf("GP106 ROM metadata: %u synthetic layouts, %u refusals. No hardware.\n",
                 accepted, rejected);
