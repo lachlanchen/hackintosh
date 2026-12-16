@@ -143,3 +143,20 @@ One `./orchard panel --restore` observed both mode changes. Intel reported
 recovery**, not before it. The owner confirmed the picture returned.
 The read-only mode check passed. The combined trial was stopped for
 the rest of the boot; return to ordinary macOS, not another GPU test.
+
+### All Devices idle wake, 2026-12-16
+
+On the separate `all.cfg` boot, macOS 24G720 logged display off at
+18:55:06 and on at 19:17:29 (UTC+8) on AC. The Intel framebuffer logged
+eDP power-up, successful link training and a short pulse on port A in
+the wake second. The owner subsequently found the physical panel black.
+The coordinated trial had not issued a GTX identity, mapping or inventory
+request. No new camera or radio action had run. This episode shows the
+symptom does not require a GTX request; the cause remains unconfirmed.
+
+One `./orchard panel --restore` observed the alternate mode and restored
+the original Retina mode. Intel logged fakeVBL messages during the mode
+changes at 19:18:10 and 19:18:14. The owner confirmed the physical image
+returned. A subsequent `./orchard panel` passed, the per-boot stop was
+recorded, and `./orchard check-fusion-boot` returned 77. No reboot,
+power-policy edit or permanent display-mode change was required.

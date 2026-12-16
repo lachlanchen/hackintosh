@@ -19,6 +19,12 @@ Bluetooth USB device or `awdl0`. The USB-only check verified the profile,
 but the two Ubuntu paths resolved to one mount. No hardware test followed.
 The automatic Wi-Fi and camera setup on ordinary macOS was not changed.
 
+**Later on this same boot:** the owner reported a black panel after
+display idle. A [single mode refresh](references/DISPLAY-WAKE.md#all-devices-idle-wake-2026-12-16)
+restored the visible desktop. The per-boot stop was recorded and verified
+before any hardware trial. Do not try to advance from `identify` on this
+boot, even after logout.
+
 `./orchard startup`, `./orchard gpu`, `./orchard cameras` and
 `./orchard airdrop` distinguish this profile from `fusion.cfg` using
 the station-video marker. An incomplete or stopped observation does not
