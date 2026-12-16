@@ -10,6 +10,10 @@ struct Origin {
     const DomainLease<IOMapper> &domain;
 };
 
+// Explicit opt-in. An absent or invalid VRAM extent is never permission
+// to use host controls, nor may the owner supply DMA addresses.
+struct HostGrant { uint64_t generation,ticket; };
+
 // The scheduler already holds the board, coherent DMA and private memory.
 // Review the derived placement without sleeping, retaining the pointer or
 // calling back into IOKit. Only it can publish the separate bus-lead grant.
@@ -33,6 +37,7 @@ struct Result {
 class Provider final {
 public:
     Provider(Origin,Allocation,const Pool &,IODeviceMemory &,Memory &,Readbacks &);
+    Provider(Origin,Allocation,HostGrant,IODeviceMemory &,Memory &,Readbacks &);
     Provider(const Provider &)=delete;
     Provider &operator=(const Provider &)=delete;
     [[nodiscard]] Result run(Scheduler &,uint64_t previous,uint32_t tag);

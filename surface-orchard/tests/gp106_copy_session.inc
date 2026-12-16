@@ -25,7 +25,7 @@ struct Model {
         assert(lead==plan.ticket && bus.allocations==1 && bus.commands==1 &&
                !bus.releases && !bus.detaches && b.f.dma.discard()==kIOReturnBusy);
         assert(++switches==unsigned(on ? 1 : 2));
-        if (on) assert(bus.reads==1 && !b.opened && !pci.bar.calls);
+        if (on) assert(bus.reads==(plan.system.any()?2:1) && !b.opened && !pci.bar.calls);
         else {
             if (fault==SessionFault::badRead) assert(!b.opened && bus.reads==2);
             else assert(b.transferred && lease.commits==7);
@@ -45,7 +45,7 @@ struct Model {
 
     unsigned event(bool drain) {
         auto &b=lease.board;
-        if (bus.reads<2 || fault==SessionFault::badRead || switches==2) {
+        if (bus.reads<(plan.system.any()?3:2) || fault==SessionFault::badRead || switches==2) {
             if (fault==SessionFault::postflight && bus.reads==1) ready=0;
             assert(!drain);
             return 0;

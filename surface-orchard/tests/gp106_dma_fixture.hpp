@@ -31,21 +31,50 @@ struct Mapping {
     bool failBuffer=false, failCommand=false, failAttach=false;
     bool buffered=false;
     uint8_t *shadow=nullptr;
+#ifdef ORCHARD_COPY_CARD
+    uint64_t physical=0;
+    int shortPage=-1,splitPage=-1,badCpu=-1,sameHost=-1,movePage=-1;
+    uint64_t cpuPage(unsigned i) const {
+        return (physical ? physical : first+0x800000000ull)+4096ull*(int(i)==sameHost ? 0 : i)+
+            (int(i)==movePage ? 0x20000000ull : 0);
+    }
+#endif
     uint8_t *deviceBytes() const { return buffered ? shadow : bytes; }
 };
 struct Bus : Mapping {
     Mapping fifo{nullptr,0x104000000ull};
+#ifdef ORCHARD_COPY_CARD
+    Mapping controls{nullptr,0x108000000ull};
+#endif
 };
 inline Bus bus;
 inline Mapping &mapping(size_t n) {
 #ifdef ORCHARD_ROUTE_PROBE
     using namespace orchard::pascal::copy;
     if (n==sizeof(Data) || n==sizeof(Trial)) return bus;
+#ifdef ORCHARD_COPY_CARD
+    if (n==4096*3) return bus.controls;
+#endif
 #endif
     assert(n==4096 || n==4096*13);
     return n==4096 ? bus.fifo : static_cast<Mapping &>(bus);
 }
 }
+#ifdef ORCHARD_COPY_CARD
+inline uint64_t IOMapper::mapToPhysicalAddress(uint64_t address) {
+    auto &b=fixture::bus;
+    for (unsigned k=0;k<2;++k) {
+        const fixture::Mapping &m=k ? b.controls : static_cast<fixture::Mapping &>(b);
+        if (!m.bytes || m.mapper!=this || address<m.first) continue;
+        const auto off=address-m.first;
+        if (off/8192>=(k ? 3 : 9) || off%8192>=4096) continue;
+        const auto i=unsigned(off/8192);
+        return m.cpuPage(i)+off%4096+(m.buffered ? 0x10000000ull : 0)+
+            (m.splitPage==int(i) && off%4096==4095 ? 1 : 0);
+    }
+    return 0;
+}
+#endif
 inline void *IOMalloc(size_t size) {
     auto &b=fixture::mapping(size);
     if (b.failReference) return nullptr;
@@ -69,11 +98,22 @@ public:
         auto &b=fixture::mapping(n);
         assert(!b.bytes && owner==kernel_task && access==kIODirectionInOut && align==4096);
         if (b.failBuffer) return nullptr;
-        b.bytes=static_cast<uint8_t *>(std::calloc(1,n));
+        b.bytes=static_cast<uint8_t *>(std::aligned_alloc(align,n));
+        assert(b.bytes);
+        std::memset(b.bytes,0,n);
         if (b.buffered) b.shadow=static_cast<uint8_t *>(std::calloc(1,n));
         return new IOBufferMemoryDescriptor{n};
     }
     void *getBytesNoCopy() { return fixture::mapping(size).bytes; }
+#ifdef ORCHARD_COPY_CARD
+    uint64_t getPhysicalSegment(uint64_t off,IOByteCount *span,unsigned opts) {
+        auto &b=fixture::mapping(size);
+        assert(opts==kIOMemoryMapperNone && span && off<size && !(off%4096));
+        const auto i=unsigned(off/4096);
+        *span=b.shortPage==int(i) ? 4095 : 4096;
+        return b.cpuPage(i)+(b.badCpu==int(i) ? 4096 : 0);
+    }
+#endif
     size_t getLength() { return size; }
     void release() {
         auto &b=fixture::mapping(size);
@@ -94,7 +134,13 @@ public:
     bool active=false;
     static IODMACommand *withSpecification(int format,int bits,size_t span,int mode,
                                            size_t extent,size_t alignment,IOMapper *mapper) {
-        assert(format==kIODMACommandOutputHost64 && bits==47 && span==4096 && mode==kMapped);
+        int expectedBits=47;
+#ifdef ORCHARD_COPY_CARD
+        if (extent==4096*3) expectedBits=40;
+        if (extent==4096*9 && fixture::bus.controls.commands) expectedBits=40;
+#endif
+        assert(format==kIODMACommandOutputHost64 && bits==expectedBits &&
+               span==4096 && mode==kMapped);
         auto &b=fixture::mapping(extent);
         assert(alignment==4096 && mapper && !b.commands);
         if (b.failCommand) return nullptr;

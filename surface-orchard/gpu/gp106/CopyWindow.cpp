@@ -31,9 +31,13 @@ bool Window::validViews() const {
     const auto &p=memory_.placement_;
     const auto &v=views_;
     const auto &f=v.fifo;
-    if (!v.selector.exact(selector&~(page-1)) || !v.instance.exact(aperturePage(id_.instance)) ||
-        !v.list.exact(aperturePage(p.runlist)) || !v.userd.exact(aperturePage(id_.userd)) ||
-        !f.global.exact(0x2000) || !f.slot.exact(channel::fifo::slotPage(id_.channel)) ||
+    if (coherent()) {
+        if (!memory_.directControls(hold_) || id_.instance!=p.system.instance ||
+            id_.userd!=p.system.userd || p.runlist!=p.system.list) return false;
+    } else if (id_.target!=channel::Target::video || p.system.any() ||
+               !v.selector.exact(selector&~(page-1)) || !v.instance.exact(aperturePage(id_.instance)) ||
+               !v.list.exact(aperturePage(p.runlist)) || !v.userd.exact(aperturePage(id_.userd))) return false;
+    if (!f.global.exact(0x2000) || !f.slot.exact(channel::fifo::slotPage(id_.channel)) ||
         !v.dmaStatus.exact(status::dmaPage) || !v.copyStatus.exact(status::copyPage) ||
         !v.flushPage.exact(flush::base) ||
         p.lane.engine>=status::engines || p.lane.pbdma>=status::queues || p.lane.instance>=route::copies ||
@@ -41,9 +45,12 @@ bool Window::validViews() const {
     if (!separate(&copies_,sizeof(copies_))) return false;
     const channel::FifoPage views[]={v.selector,v.instance,v.list,v.userd,f.global,f.slot,
                                     v.dmaStatus,v.copyStatus,v.flushPage};
-    for (unsigned i=0;i<sizeof(views)/sizeof(*views);++i) {
+    const unsigned first=coherent()?4:0;
+    for (unsigned i=0;i<first;++i)
+        if (views[i].words || views[i].length || views[i].barOffset) return false;
+    for (unsigned i=first;i<sizeof(views)/sizeof(*views);++i) {
         if (!separate(views[i].words,page) || !apart(views[i].words,page,&copies_,sizeof(copies_))) return false;
-        for (unsigned j=0;j<i;++j)
+        for (unsigned j=first;j<i;++j)
             if ((views[i].barOffset==views[j].barOffset)!=(views[i].words==views[j].words)) return false;
     }
     return true;
@@ -53,7 +60,7 @@ bool Window::selected() const {
     if (lost_ || phase_==Phase::fresh || phase_==Phase::released || phase_==Phase::isolated ||
         !memory_.current(hold_) || !device_.current(id_,views_)) return fail();
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    const auto actual=views_.selector.words[selectorIndex];
+    const auto actual=coherent()?0u:views_.selector.words[selectorIndex];
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     const auto now=nowUs();
     if (actual!=selector_ || now<last_ || !memory_.current(hold_)) return fail();
@@ -79,7 +86,7 @@ bool Window::observe(bool &idle) {
     status::Sample first{},second{};
     static_assert(sizeof(first)==7*sizeof(uint32_t));
     if (!sample(first) || !sample(second) || __builtin_memcmp(&first,&second,sizeof(first))) return fail();
-    const auto checked=status::inspect(first,id_.channel,id_.group,0x80000000u|uint32_t(id_.instance>>12));
+    const auto checked=status::inspect(first,id_.channel,id_.group,id_.bindWord());
     if (checked==status::Result::reject) return fail();
     ordinal_=o.ordinal;
     idle=o.idle && checked==status::Result::idle;
@@ -89,7 +96,7 @@ bool Window::observe(bool &idle) {
 bool Window::scheduler(bool bound) const {
     namespace fifo=channel::fifo;
     const auto &f=views_.fifo;
-    const auto expected=bound ? 0x80000000u|uint32_t(id_.instance>>12) : 0u;
+    const auto expected=bound ? id_.bindWord() : 0u;
     const auto list=memory_.placement_.lane.list;
     if (!selected() || list>=fifo::lists || f.slot.words[(fifo::slot(id_.channel)%page)/4]!=expected ||
         !selected() || (f.global.words[(fifo::status(list)-fifo::global)/4]&fifo::pending) ||
@@ -105,7 +112,7 @@ bool Window::stopped(SubmissionWindow w) {
 }
 
 bool Window::select(uint32_t target,SubmissionWindow w) {
-    if (!stopped(w)) return false;
+    if (coherent() || !stopped(w)) return false;
     if (selector_==target) return true;
     views_.selector.words[selectorIndex]=target;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -122,13 +129,16 @@ bool Window::visit(Region r,Access a,SubmissionWindow w) {
     const bool ram=r==Region::instance, list=r==Region::list;
     const uint64_t address=ram?id_.instance:list?p.runlist:id_.userd;
     const auto view=ram?views_.instance:list?views_.list:views_.userd;
-    const auto words=view.words+(address%page)/4;
+    const auto words=coherent()?memory_.controls_.words(ram?0:list?2:1):view.words+(address%page)/4;
     const uint8_t *src=ram?image.instance:image.runlist;
     auto dst=ram?copies_.instance:copies_.list;
     const bool writing=a==Access::stage || a==Access::clear;
-    const unsigned bytes=ram?page:list?(writing?sizeof(image.runlist):page):channel::userdBytes;
-    if ((!ram && !list && (a==Access::stage || a==Access::snapshot)) ||
-        !select(window(address),w)) return fail();
+    // Do not erase evidence in guard space. Read all unassigned USERD
+    // blocks on our private page, but never write more than block zero.
+    const unsigned bytes=ram || (coherent() && !writing) ? page :
+        list?(writing?sizeof(image.runlist):page):channel::userdBytes;
+    if (!words || (!ram && !list && (a==Access::stage || a==Access::snapshot)) ||
+        !(coherent()?stopped(w):select(window(address),w))) return fail();
     for (unsigned off=0;off<bytes;off+=4) {
         if (!(off%64) && !timely(w)) return false;
         if (writing) {
@@ -172,7 +182,8 @@ bool Window::stage(const Binding &id,const Placement &p,Controls c,SubmissionWin
         !visit(Region::list,Access::stage,w) || !visit(Region::instance,Access::snapshot,w) ||
         !visit(Region::list,Access::snapshot,w) || !visit(Region::userd,Access::checkZero,w)) return fail();
     out={p.generation,p.ticket,id.instance,copies_.instance,page};
-    block_={views_.userd.words+(id.userd%page)/4,channel::userdBytes,id.userd,id.generation,p.ticket};
+    block_={coherent()?memory_.hostUserd():views_.userd.words+(id.userd%page)/4,
+            channel::userdBytes,id.userd,id.generation,p.ticket};
     phase_=Phase::staged;
     return timely(w);
 }
@@ -188,7 +199,8 @@ bool Window::acquire(const Binding &id,Block &block) {
 bool Window::current(const Binding &id,const Block &block) const {
     return (phase_>=Phase::mapped && phase_<=Phase::drained && id==id_ &&
             block.valid(id) && block.words==block_.words && block.ticket==block_.ticket &&
-            selector_==window(id.userd) && selected() &&
+            (coherent()?(!selector_ && block.words==memory_.hostUserd()):selector_==window(id.userd)) &&
+            selected() &&
             (phase_!=Phase::publishing || scheduler(true))) || fail();
 }
 
@@ -218,7 +230,8 @@ bool Window::pause(SubmissionWindow w) {
 bool Window::beforePut(const Binding &id,const Block &b,SubmissionWindow w) {
     bool idle=false;
     if (phase_!=Phase::checked || !current(id,b) || !timely(w) ||
-        !observe(idle) || !idle || !scheduler(true) || !timely(w)) return fail();
+        !observe(idle) || !idle || !scheduler(true) ||
+        (coherent() && !memory_.directControls(hold_)) || !timely(w)) return fail();
     phase_=Phase::publishing;
     return true;
 }
@@ -253,12 +266,13 @@ bool Window::drainDeviceWrites(const Binding &id,const Block &b) {
 bool Window::revoke(const Binding &id) {
     const SubmissionWindow w{nowUs(),budget};
     if (phase_!=Phase::drained || !current(id,block_) || !stopped(w) ||
+        (coherent() && !memory_.directControls(hold_)) ||
         !visit(Region::userd,Access::clear,w) || !visit(Region::list,Access::clear,w) ||
         !visit(Region::instance,Access::clear,w) || !stopped(w) ||
         !device_.barrier(id_,views_,Barrier::writeback,w) || !stopped(w) ||
         !visit(Region::userd,Access::checkZero,w) ||
         !visit(Region::list,Access::checkZero,w) || !visit(Region::instance,Access::checkZero,w) ||
-        !select(0,w) || !device_.release(id)) return fail();
+        !(coherent()?stopped(w):select(0,w)) || !device_.release(id)) return fail();
     phase_=Phase::released;
     block_={};
     views_={};

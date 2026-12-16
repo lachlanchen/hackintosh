@@ -168,13 +168,13 @@ struct Schedule {
         ++second.ordinal;
         channel::RunlistCommand command{};
         assert(list.encode(in,base,layout,workspace,length,first,second,snapshot,page,command));
-        assert(command.vramPage*uint64_t(page)==slot.offset && command.idCount==((route<<20)|2));
+        assert(command.baseWord*uint64_t(page)==slot.offset && command.idCount==((route<<20)|2));
         sample={grant.generation,grant.ticket,second.ordinal+1,11,grant.channel,grant.group,route,
                 0,0,0,true,true,true,true};
 #ifdef ORCHARD_GR_ORACLE
         uint32_t expected[2]{};
         reference_runlist(slot.offset,route,expected);
-        assert(command.vramPage==expected[0] && command.idCount==expected[1]);
+        assert(command.baseWord==expected[0] && command.idCount==expected[1]);
         reference_fifo(slot.offset,route,in.slots.instanceVram,grant.group,grant.channel,words);
 #endif
         channel::Runlist duplicate(queue,arena,grant);
@@ -578,7 +578,7 @@ struct Scene {
         a=b=original;
         ++b.ordinal;
         assert(!chosen.encode(in,base,layout,workspace,length,a,b,snapshot,page,cmd));
-        assert(cmd.vramPage==17 && cmd.idCount==23);
+        assert(cmd.baseWord==17 && cmd.idCount==23);
         channel::Runlist duplicate(queue,arena,grant);
         assert(duplicate.encode(in,base,layout,workspace,length,a,b,snapshot,page,cmd)==(fault==0));
         assert(!sim.bound && !sim.sent && !sim.put());

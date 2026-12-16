@@ -23,6 +23,24 @@ bool inside(const frame::Capacity &limit,gr::Reservation r,uint64_t alignment) {
 uint64_t userd(unsigned channels) {
     return (uint64_t(channels)*channel::userdBytes+page-1)&~uint64_t(page-1);
 }
+
+// A host allocation replaces the VRAM reservation, not the physical
+// engine inventory, its age, its exclusive queue, or the enable checks.
+bool qualify(const frame::Reading &size,const frame::RouteEvidence &e,
+             uint64_t generation,uint64_t ticket,unsigned instance,unsigned capacity,
+             frame::Capacity &limit,Placement &out) {
+    route::Lane lane{};
+    if (!frame::capacity(size.first,size.second,limit) ||
+        !ticket || generation!=size.second.generation || e.first.generation!=generation ||
+        e.first.ordinal!=size.second.ordinal+1 || e.second.ordinal==UINT64_MAX ||
+        !route::dedicatedLane(e.first,e.second,instance,capacity,lane) ||
+        lane.engine>=status::engines || lane.pbdma>=status::queues || lane.list>=channel::fifo::lists ||
+        (e.first.queueInfo&255)>status::queues) return false;
+    const auto mask=top::enableMask(e.first.device,lane.engine);
+    if (!size.enabled.ready(mask,lane.pbdma)) return false;
+    out={generation,ticket,e.second.ordinal,0,{0,0,0,capacity,0,0,0},lane,size.enabled,mask};
+    return true;
+}
 }
 
 bool allocate(const frame::Reading &size,const frame::RouteEvidence &e,const Pool &pool,
@@ -61,24 +79,18 @@ bool allocate(const frame::Reading &size,const frame::RouteEvidence &e,const Poo
 bool place(const frame::Reading &capacity,const frame::RouteEvidence &e,
            frame::Grant g,unsigned instance,Placement &out) {
     frame::Capacity limit{};
-    if (!frame::capacity(capacity.first,capacity.second,limit) ||
-        !g.ticket || g.generation!=capacity.second.generation ||
-        e.first.generation!=g.generation || e.first.ordinal!=capacity.second.ordinal+1 ||
-        e.second.ordinal==UINT64_MAX) return false;
+    Placement plan{};
+    if (!qualify(capacity,e,g.generation,g.ticket,instance,g.channels,limit,plan)) return false;
     const auto range=g.extent;
     if (!inside(limit,range,page)) return false;
     const channel::Slots slots{limit.addressable,range.offset,range.offset+page,
         g.channels,g.channel,g.group,g.runQueue};
-    route::Lane lane{};
-    // Re-decode both raw observations. Never accept a cached engine ID.
-    if (!route::dedicatedCopy(e.first,e.second,instance,slots,lane) ||
-        lane.engine>=status::engines || lane.pbdma>=status::queues || lane.list>=channel::fifo::lists ||
-        (e.first.queueInfo&255)>status::queues) return false;
-    const auto mask=top::enableMask(e.first.device,lane.engine);
-    if (!capacity.enabled.ready(mask,lane.pbdma)) return false;
+    if (!channel::validSlots(slots) || slots.runQueue) return false;
     const auto list=slots.userdPoolVram+userd(g.channels);
     if (list+page>range.offset+range.bytes) return false;
-    out={g.generation,g.ticket,e.second.ordinal,list,slots,lane,capacity.enabled,mask};
+    plan.runlist=list;
+    plan.slots=slots;
+    out=plan;
     return true;
 }
 
@@ -97,12 +109,15 @@ Memory::~Memory() { discard(); }
 
 channel::Binding Memory::binding() const {
     const auto &s=placement_.slots;
+    const auto &h=placement_.system;
+    if (h.any()) return {placement_.generation,io_[root],io_[ring],h.instance,
+        h.userd,s.channel,s.group,s.runQueue,tag_,channel::Target::coherent};
     return {placement_.generation,io_[root],io_[ring],s.instanceVram,
         s.userdPoolVram+s.channel*channel::userdBytes,s.channel,s.group,s.runQueue,tag_};
 }
 
 bool Memory::separate(const volatile void *p,size_t n) const {
-    return memory_ && apart(p,n,reference_,sizeof(Reference)) &&
+    return memory_ && controls_.separate(p,n) && apart(p,n,reference_,sizeof(Reference)) &&
         apart(p,n,memory_->getBytesNoCopy(),sizeof(Data));
 }
 
@@ -120,18 +135,42 @@ IOReturn Memory::prepare(Hold h,const frame::Reading &size,const frame::RouteEvi
     if (used_) return kIOReturnBusy;
     used_=true;
     if (!tag || tag==UINT32_MAX || !place(size,e,g,instance,placement_)) return kIOReturnBadArgument;
+    return allocateData(h,tag,cleanup);
+}
+
+IOReturn Memory::prepareSystem(Hold h,const frame::Reading &size,const frame::RouteEvidence &e,
+                               uint64_t ticket,unsigned instance,uint32_t tag,IOReturn &cleanup) {
+    cleanup=cleanup_;
+    if (used_) return kIOReturnBusy;
+    used_=true;
+    frame::Capacity limit{};
+    if (!tag || tag==UINT32_MAX ||
+        !qualify(size,e,size.second.generation,ticket,instance,e.second.channels,limit,placement_))
+        return kIOReturnBadArgument;
+    return allocateData(h,tag,cleanup);
+}
+
+IOReturn Memory::allocateData(Hold h,uint32_t tag,IOReturn &cleanup) {
     mapper_=&h.mapper;
     epoch_=&h.epoch;
     ready_=&h.fifoReady;
     ticket_=&h.ticket;
     const auto reject=[&](IOReturn rc) { cleanup=discard(); return rc; };
     if (!current(h)) return reject(kIOReturnNotReady);
+    if (!placement_.slots.vramBytes) {
+        const auto status=controls_.prepare(h.mapper);
+        if (status!=kIOReturnSuccess) return reject(status);
+        if (!current(h)) return reject(kIOReturnNotReady);
+        placement_.system=controls_.addresses();
+        placement_.runlist=placement_.system.list;
+    }
     memory_=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut,sizeof(Data),page);
     if (!memory_ || memory_->getLength()!=sizeof(Data)) return reject(kIOReturnNoMemory);
     auto dst=memory_->getBytesNoCopy();
-    if (!dst) return reject(kIOReturnNoMemory);
+    if (!dst || !controls_.separate(dst,sizeof(Data))) return reject(kIOReturnNoMemory);
     bzero(dst,sizeof(Data));
-    command_=IODMACommand::withSpecification(kIODMACommandOutputHost64,vm::dmaBits,page,
+    const auto bits=placement_.system.any()?systemDataBits:vm::dmaBits;
+    command_=IODMACommand::withSpecification(kIODMACommandOutputHost64,bits,page,
         IODMACommand::kMapped,sizeof(Data),page,mapper_);
     if (!command_) return reject(kIOReturnNoMemory);
     if (!current(h)) return reject(kIOReturnNotReady);
@@ -140,10 +179,14 @@ IOReturn Memory::prepare(Hold h,const frame::Reading &size,const frame::RouteEvi
     prepared_=true;
     rc=vm::walk(*command_,*memory_,io_);
     if (rc!=kIOReturnSuccess) return reject(rc);
-    Plan plan{placement_.slots,{},tag};
+    if (placement_.system.any() && !controls_.translate(h.mapper,io_,controls_.data_))
+        return reject(kIOReturnIOError);
+    Plan plan{placement_.slots,{},tag,placement_.system};
     bcopy(io_,plan.io,sizeof(io_));
     reference_=new Reference;
     if (!reference_) return reject(kIOReturnNoMemory);
+    if (!controls_.separate(reference_,sizeof(Reference)) ||
+        !apart(dst,sizeof(Data),reference_,sizeof(Reference))) return reject(kIOReturnIOError);
     if (!reference_->trial.prepare(plan)) return reject(kIOReturnBadArgument);
     image_=reference_->trial.reference();
     tag_=tag;
@@ -154,6 +197,13 @@ IOReturn Memory::prepare(Hold h,const frame::Reading &size,const frame::RouteEvi
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     rc=verifyInitial(h);
     return rc==kIOReturnSuccess ? rc : reject(rc);
+}
+
+bool Memory::directControls(Hold h) const {
+    uint64_t now[pages]{};
+    return placement_.system.valid() && prepared_ && current(h) &&
+        vm::walk(*command_,*memory_,now)==kIOReturnSuccess && !__builtin_memcmp(now,io_,sizeof(now)) &&
+        controls_.check(h.mapper,placement_.system,now) && current(h);
 }
 
 IOReturn Memory::verifyInitial(Hold h) {
@@ -171,6 +221,8 @@ IOReturn Memory::verify(Hold h,State expected) {
     if (rc!=kIOReturnSuccess) return fault(rc);
     const auto src=static_cast<const Data *>(memory_->getBytesNoCopy());
     if (!src || __builtin_memcmp(io_,now,sizeof(now)) ||
+        (placement_.system.any() ? !controls_.check(h.mapper,placement_.system,now)
+                                 : controls_.active_ || !placement_.slots.vramBytes) ||
         reference_->trial.check(*src)!=expected) return fault(kIOReturnIOError);
     return current(h) ? kIOReturnSuccess : fault(kIOReturnNotReady);
 }
@@ -196,6 +248,8 @@ IOReturn Memory::discard() {
         command_=nullptr;
     }
     if (memory_) { memory_->release(); memory_=nullptr; }
+    const auto result=controls_.discard();
+    if (cleanup_==kIOReturnSuccess) cleanup_=result;
     return cleanup_;
 }
 }

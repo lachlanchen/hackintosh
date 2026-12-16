@@ -43,11 +43,28 @@ struct Board final : copy::Device {
     mutable unsigned checks=0;
     uint64_t now=17,addresses[3]{};
     bool opened=false,isolated=false,released=false,reset=false,transferred=false,injected=false;
+    int moveAtPut=-1;
+    bool strayWrite=false,extraView=false;
 
     Board(Fixture &f,Fault fault,Readbacks &r):f(f),fault(fault),readback(r) {}
     uint64_t nowUs() const override { return now; }
+    bool host() const { return id.target==channel::Target::coherent; }
+    uint32_t *userWords() {
+        return host() ? reinterpret_cast<uint32_t *>(bus.controls.bytes+page) :
+                        port[alias[2]].words+id.userd%page/4;
+    }
 
     void flush() {
+        if (host()) {
+            assert(!selected && !changes && !selector.words[0x700/4]);
+            if (bus.controls.bytes) {
+                const auto raw=bus.controls.deviceBytes();
+                std::memcpy(store[0].words,raw,page);
+                std::memcpy(store[1].words,raw+2*page,page);
+                std::memcpy(store[2].words,raw+page,page);
+            }
+            return;
+        }
         for (unsigned i=0;i<3;++i) {
             if (alias[i]!=i) continue;
             bool mapped=false;
@@ -78,8 +95,17 @@ struct Board final : copy::Device {
         opened=true;
         id=b;
         p=plan;
-        assert(id.instance==f.grant.extent.offset && id.userd==id.instance+4096+id.channel*512);
-        assert(p.runlist==id.instance+0x201000 && p.lane.instance==2 && p.lane.list==3);
+        assert(p.lane.instance==2 && p.lane.list==3);
+        if (host()) {
+            const auto &c=bus.controls;
+            assert(c.bytes && !c.buffered && !id.channel && !id.group && !id.runQueue);
+            assert(id.instance==c.first && id.userd==c.first+8192 && p.runlist==c.first+16384);
+            assert(p.system.instance==id.instance && p.system.userd==id.userd && p.system.list==p.runlist);
+            assert(!p.slots.vramBytes && !p.slots.instanceVram && !p.slots.userdPoolVram);
+        } else {
+            assert(id.instance==f.grant.extent.offset && id.userd==id.instance+4096+id.channel*512);
+            assert(p.runlist==id.instance+0x201000 && !p.system.any());
+        }
         addresses[0]=b.instance;
         addresses[1]=p.runlist;
         addresses[2]=b.userd/4096*4096;
@@ -94,6 +120,11 @@ struct Board final : copy::Device {
            {{global.words,0x2000,page},{slot.words,0x800000u+b.channel/512*4096,page},f.epoch,f.ticket},
            {dma.words,0x3000,page},{ce.words,0x104000,page},{cache.words,0x70000,page}};
         assert(p.lane.engine==1 && p.lane.pbdma==3);
+        if (host()) {
+            v.selector=v.instance=v.list=v.userd={};
+            if (extraView) v.selector={selector.words,0x1000,page};
+            return true;
+        }
         for (auto &x:store[2].words) x=guard;
         auto *user=store[2].words+b.userd%page/4;
         std::memset(user,0,512);
@@ -141,18 +172,20 @@ struct Board final : copy::Device {
             // Each value alone is admissible with zero status words.
             // A binding change between observations is not.
             if (fault==Fault::changeBinding && checks==6)
-                v.fifo.slot.words[id.channel%512*2]^=0x80000000u|uint32_t(id.instance>>12);
+                v.fifo.slot.words[id.channel%512*2]^=id.bindWord();
         }
-        return b==id && opened && !released && !isolated && v.selector.words==selector.words;
+        return b==id && opened && !released && !isolated &&
+               v.selector.words==(host()?nullptr:selector.words);
     }
 
     void execute(Observation &o) {
-        auto *user=port[alias[2]].words+id.userd%page/4;
-        assert(viewsUserSelected() && slot.words[id.channel%512*2]==(0x80000000u|uint32_t(id.instance>>12)));
-        assert(global.words[0x270/4]==p.runlist/4096 && global.words[0x274/4]==0x300002);
-        assert(store[1].words[2]==id.channel && store[1].words[3]==id.instance/4096);
+        auto *user=userWords();
+        const auto target=host()?0x20000000u:0;
+        assert(viewsUserSelected() && slot.words[id.channel%512*2]==(0x80000000u|target|uint32_t(id.instance>>12)));
+        assert(global.words[0x270/4]==(target|p.runlist/4096) && global.words[0x274/4]==0x300002);
+        assert(store[1].words[2]==id.channel && store[1].words[3]==(host()?0:id.instance/4096));
         const auto ram=reinterpret_cast<uint8_t *>(store[0].words);
-        assert(model::read(ram+8)==id.userd && model::read(ram+0x200)==(id.root|0xc06));
+        assert(model::read(ram+8)==(id.userd|(host()?2:0)) && model::read(ram+0x200)==(id.root|0xc06));
         ++progress;
         auto &get=user[0x88/4], &put=user[0x8c/4];
         if (fault==Fault::put) { put=1; return; }
@@ -169,8 +202,9 @@ struct Board final : copy::Device {
         if (progress==2) return;
         if (!transferred) {
             auto &d=*reinterpret_cast<Data *>(bus.deviceBytes());
-            model::transfer(id.tag,d);
+            model::transfer(id.tag,d,host());
             std::memcpy(d.block[fence]+releaseOffset,&id.tag,4);
+            if (strayWrite) bus.controls.bytes[2*page-1]=0x1f;
             transferred=true;
             if (fault==Fault::losePower) ++f.epoch;
         } else if (progress==4) {
@@ -181,7 +215,7 @@ struct Board final : copy::Device {
             if (fault==Fault::lateSwitch) global.words[0x648/4]=0xa000|id.channel;
         }
     }
-    bool viewsUserSelected() const { return id.userd/0x100000*16==selected; }
+    bool viewsUserSelected() const { return host() || id.userd/0x100000*16==selected; }
     bool observe(const Binding &b,const Views &v,Observation &o) override {
         assert(current(b,v) && f.dma.discard()==kIOReturnBusy);
         flush();
@@ -207,8 +241,13 @@ struct Board final : copy::Device {
             injected=true;
         }
         if (viewsUserSelected()) {
-            auto user=port[alias[2]].words+id.userd%page/4;
+            auto user=userWords();
             if (!user[0x8c/4] && global.words[0x274/4]==0x300002 && ++online==2) {
+                if (moveAtPut>=0) {
+                    assert(host());
+                    if (moveAtPut<3) bus.controls.movePage=moveAtPut;
+                    else bus.movePage=moveAtPut-3;
+                }
                 if (fault==Fault::beforePut) o.idle=false;
                 if (fault==Fault::unbound) slot.words[id.channel%512*2]=0;
                 if (fault==Fault::activePreempt) global.words[0x634/4]=0x100000;
@@ -247,6 +286,31 @@ struct Board final : copy::Device {
 #include "gp106_copy_card.inc"
 #include "gp106_copy_session.inc"
 #include "gp106_copy_provider.inc"
+
+static void hostGuard() {
+    for (bool buffered:{false,true}) for (int fault=0;fault<18;++fault) {
+        Fixture f(buffered);
+        alignas(page) Readbacks copies{};
+        Board b(f,Fault::none,copies);
+        assert(!f.prepareSystem() && !f.cleanup);
+        auto &c=bus.controls;
+        if (fault<12) b.moveAtPut=fault;
+        else if (fault<15) c.bytes[(fault-11)*page-1]=1;
+        else if (fault==15) b.extraView=true;
+        else if (fault==16) b.strayWrite=true;
+        else c.bytes[page+channel::userdBytes]=1;
+        Window window(f.dma,f.hold,b,copies);
+        assert(window.run()==Outcome::isolated && b.isolated && !b.changes && !b.released);
+        assert(b.transferred==(fault==16) && !window.releaseAfterReset());
+        if (fault<12) assert(b.online==2 && !b.progress && !b.userWords()[channel::gpPut/4]);
+        if (fault==16) assert(c.bytes[2*page-1]==0x1f);
+        assert(f.dma.discard()==kIOReturnBusy && bus.bytes && c.bytes && !bus.detaches && !c.detaches);
+        b.reset=true;
+        assert(window.releaseAfterReset() && !window.releaseAfterReset());
+        f.released();
+    }
+    std::puts("GP106 host guard: 24 remaps before PUT and 12 aperture or padding faults. Simulated only.");
+}
 
 unsigned check(Fault fault,unsigned channelId,uint64_t base,bool buffered,unsigned interrupt=0,
                unsigned disconnect=1) {
@@ -298,6 +362,7 @@ void copyWindowTests() {
     cardTests();
     sessionTests();
     providerTests();
+    hostGuard();
     constexpr uint32_t bound=0x80000400;
     status::Sample s{0,0,0,0,0,0,bound};
     for (uint32_t id=0;id<4096;++id) {

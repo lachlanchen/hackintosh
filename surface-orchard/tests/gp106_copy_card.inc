@@ -130,8 +130,9 @@ struct Lease final : BoardLease {
             case MapFault::ltc: regs[0x1c0/4]=0x80; break;
             default: break;
             }
-            for (const auto &v:{views.selector,views.instance,views.list,views.userd,
-                                views.fifo.global,views.fifo.slot}) expect(v,false);
+            if (!board.host())
+                for (const auto &v:{views.selector,views.instance,views.list,views.userd}) expect(v,false);
+            for (const auto &v:{views.fifo.global,views.fifo.slot}) expect(v,false);
             expect(views.dmaStatus,true);
             expect(views.copyStatus,true);
             expect(views.flushPage,false);

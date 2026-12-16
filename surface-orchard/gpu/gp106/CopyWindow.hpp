@@ -96,6 +96,7 @@ private:
     bool pause(SubmissionWindow) override;
 
     bool validViews() const;
+    bool coherent() const { return id_.target==channel::Target::coherent; }
     bool selected() const;
     bool timely(SubmissionWindow) const;
     bool observe(bool &);

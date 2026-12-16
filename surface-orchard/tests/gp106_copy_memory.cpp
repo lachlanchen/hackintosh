@@ -240,6 +240,78 @@ static void pagesAndLeases(bool buffered) {
     }
 }
 
+static void controls() {
+    for (int i=0;i<22;++i) {
+        Fixture f;
+        auto &c=bus.controls;
+        switch (i) {
+        case 0: c.failBuffer=true; break;
+        case 1: c.failCommand=true; break;
+        case 2: c.failAttach=true; break;
+        case 3: c.failPublish=true; break;
+        case 4: c.buffered=true; break;
+        case 5: c.first=0; break;
+        case 6: ++c.first; break;
+        case 7: c.first=(1ull<<40)-4*page; break;
+        case 8: c.first=bus.first+8*page; break;
+        case 9: c.physical=bus.cpuPage(0); break;
+        case 10: f.mapper.page=8192; break;
+        case 11: bus.failBuffer=true; break;
+        case 12: bus.failReference=true; break;
+        case 13: bus.failRead=1; break;
+        case 14: bus.sameHost=8; break;
+        case 15: bus.splitPage=3; break;
+        case 16: ++f.epoch; break;
+        case 17: ++f.ready; break;
+        case 18: ++f.evidence.first.ordinal; break;
+        case 19: ++f.index; break;
+        case 20: f.memory.enabled.pb=0; break;
+        case 21: f.tag=0; break;
+        }
+        assert(f.prepareSystem()!=kIOReturnSuccess && !f.cleanup);
+        f.released();
+    }
+    for (int i=0;i<3;++i) for (int mode=0;mode<8;++mode) {
+        Fixture f;
+        auto &c=bus.controls;
+        if (mode==0) c.badSegment=i;
+        if (mode==1) c.shiftSegment=i;
+        if (mode==2) c.duplicateSegment=i?i:1;
+        if (mode==3) c.shortPage=i;
+        if (mode==4) c.splitPage=i;
+        if (mode==5) c.sameHost=i?i:1;
+        if (mode<6) assert(f.prepareSystem()!=kIOReturnSuccess && !f.cleanup);
+        else {
+            assert(!f.prepareSystem() && !f.cleanup);
+            if (mode==6) c.badCpu=i;
+            else c.shiftSegment=i;
+            assert(f.dma.verifyInitial(f.hold)==kIOReturnIOError);
+            assert(f.dma.verifyInitial(f.hold)==kIOReturnNotReady);
+        }
+        f.released();
+    }
+    for (int i=0;i<12;++i) {
+        Fixture f;
+        assert(!f.prepareSystem() && !f.cleanup);
+        if (i<3) bus.controls.movePage=i;
+        else bus.movePage=i-3;
+        assert(f.dma.verifyInitial(f.hold)==kIOReturnIOError);
+        f.released();
+    }
+    for (int i=0;i<4;++i) {
+        Fixture f(true);
+        auto &c=bus.controls;
+        c.first=(1ull<<40)-5*page;
+        assert(!f.prepareSystem() && !f.cleanup);
+        assert(!f.dma.verifyInitial(f.hold) && c.mapper==&f.mapper && c.writes==1 && c.walks==3);
+        c.failDetach=i==1;
+        c.failComplete=i>=2;
+        bus.failDetach=i==3;
+        f.released(i==2?kIOReturnNoResources:(i?kIOReturnBusy:kIOReturnSuccess));
+    }
+    std::puts("GP106 host controls: 3 direct pages, 58 refusals and 4 release paths. Simulated only.");
+}
+
 void copyQueueTests();
 void copyWindowTests();
 
@@ -251,6 +323,7 @@ int main() {
     rejected();
     pagesAndLeases(false);
     pagesAndLeases(true);
+    controls();
     copyQueueTests();
     copyWindowTests();
     std::puts("GP106 copy mapping: guarded route, direct and buffered views, 106 bad page cases, "

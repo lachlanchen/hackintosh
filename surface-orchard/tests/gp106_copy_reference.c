@@ -4,10 +4,19 @@
 #include <stdint.h>
 #include <string.h>
 #include "clc06f.h"
+#ifdef ORCHARD_COPY_A
+#include "clc0b5.h"
+#define CE(name) NVC0B5_##name
+#define CE_CLASS PASCAL_DMA_COPY_A
+#define copy_reference copy_reference_a
+#else
 #include "clc1b5.h"
+#define CE(name) NVC1B5_##name
+#define CE_CLASS PASCAL_DMA_COPY_B
+#endif
 
 #define FIELD(range, x) (((uint32_t)(x) & (UINT32_MAX >> (31 - ((1 ? range) - (0 ? range))))) << (0 ? range))
-#define MODE(field, x) FIELD(NVC1B5_LAUNCH_DMA_##field, NVC1B5_LAUNCH_DMA_##field##_##x)
+#define MODE(field, x) FIELD(CE(LAUNCH_DMA_##field), CE(LAUNCH_DMA_##field##_##x))
 
 static uint32_t inc(unsigned first, unsigned last) {
     return FIELD(NVC06F_DMA_INCR_OPCODE, NVC06F_DMA_INCR_OPCODE_VALUE) |
@@ -30,23 +39,23 @@ bool copy_reference(const uint8_t *image, uint32_t tag) {
     const unsigned start = 256*NVC06F_GP_ENTRY__SIZE;
     const uint32_t bind[] = {
         inc(NVC06F_SET_OBJECT, NVC06F_SET_OBJECT),
-        FIELD(NVC06F_SET_OBJECT_NVCLASS, PASCAL_DMA_COPY_B)
+        FIELD(NVC06F_SET_OBJECT_NVCLASS, CE_CLASS)
     };
     const uint32_t xfer[] = {
-        inc(NVC1B5_SET_SEMAPHORE_A, NVC1B5_SET_SEMAPHORE_PAYLOAD),
-        FIELD(NVC1B5_SET_SEMAPHORE_A_UPPER, done >> 32),
-        FIELD(NVC1B5_SET_SEMAPHORE_B_LOWER, done),
-        FIELD(NVC1B5_SET_SEMAPHORE_PAYLOAD_PAYLOAD, tag),
-        inc(NVC1B5_OFFSET_IN_UPPER, NVC1B5_LINE_COUNT),
-        FIELD(NVC1B5_OFFSET_IN_UPPER_UPPER, input >> 32),
-        FIELD(NVC1B5_OFFSET_IN_LOWER_VALUE, input),
-        FIELD(NVC1B5_OFFSET_OUT_UPPER_UPPER, output >> 32),
-        FIELD(NVC1B5_OFFSET_OUT_LOWER_VALUE, output),
-        FIELD(NVC1B5_PITCH_IN_VALUE, 1088),
-        FIELD(NVC1B5_PITCH_OUT_VALUE, 1152),
-        FIELD(NVC1B5_LINE_LENGTH_IN_VALUE, 1024),
-        FIELD(NVC1B5_LINE_COUNT_VALUE, 3),
-        inc(NVC1B5_LAUNCH_DMA, NVC1B5_LAUNCH_DMA),
+        inc(CE(SET_SEMAPHORE_A), CE(SET_SEMAPHORE_PAYLOAD)),
+        FIELD(CE(SET_SEMAPHORE_A_UPPER), done >> 32),
+        FIELD(CE(SET_SEMAPHORE_B_LOWER), done),
+        FIELD(CE(SET_SEMAPHORE_PAYLOAD_PAYLOAD), tag),
+        inc(CE(OFFSET_IN_UPPER), CE(LINE_COUNT)),
+        FIELD(CE(OFFSET_IN_UPPER_UPPER), input >> 32),
+        FIELD(CE(OFFSET_IN_LOWER_VALUE), input),
+        FIELD(CE(OFFSET_OUT_UPPER_UPPER), output >> 32),
+        FIELD(CE(OFFSET_OUT_LOWER_VALUE), output),
+        FIELD(CE(PITCH_IN_VALUE), 1088),
+        FIELD(CE(PITCH_OUT_VALUE), 1152),
+        FIELD(CE(LINE_LENGTH_IN_VALUE), 1024),
+        FIELD(CE(LINE_COUNT_VALUE), 3),
+        inc(CE(LAUNCH_DMA), CE(LAUNCH_DMA)),
         MODE(DATA_TRANSFER_TYPE, NON_PIPELINED) | MODE(FLUSH_ENABLE, TRUE) |
         MODE(SEMAPHORE_TYPE, RELEASE_ONE_WORD_SEMAPHORE) |
         MODE(SRC_MEMORY_LAYOUT, PITCH) | MODE(DST_MEMORY_LAYOUT, PITCH) |

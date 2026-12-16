@@ -1364,8 +1364,9 @@ The [host image](../gpu/gp106/CopyTrial.cpp) uses the same unprivileged
 queue, but a different address space. Four 4 KiB mappings have guard
 gaps. Source and command ring are read-only. Only the destination and
 completion pages are writable. The five page-table pages are not leaf
-mappings. The control words require reserved framebuffer offsets,
-not a DMA address, for the channel instance and USERD pool.
+mappings. The original VRAM image requires reserved framebuffer offsets
+for the instance and USERD pool. The separate [host control image](#coherent-host-controls)
+instead has three dedicated DMA pages and no PRAMIN access.
 
 Two FIFO entries bind the copy class and request three 1,024-byte
 rows with different input and output pitches and a one-word release.
@@ -1382,7 +1383,7 @@ python3 tools/check_gp106_copy.py "$OPEN_GPU_DOC"
 ```
 
 The first command needs the same macOS SDK as the other kernel
-objects. The second pins both input files by SHA-256. On 24G720 the
+objects. The second pins the class headers by SHA-256. On 24G720 the
 full 4,096-byte command page matched, and the host model rejected all
 36,864 single-byte changes, including padding, table entries and the
 completion page. The existing training-channel comparison also passed.
@@ -1740,8 +1741,8 @@ retains all four objects. The old worker may retire after independent
 reset and complete withdrawal of the old grants. It cannot restore an
 old PCI command in the next power epoch or report retirement as a copy.
 
-The [host test](../tests/gp106_copy_provider.inc) exercised 12 complete
-lifetimes and 204 faults with two competing workers, under ASan/UBSan
+The [host test](../tests/gp106_copy_provider.inc) exercised 12 VRAM and
+four system-memory lifetimes and 412 faults with two competing workers, under ASan/UBSan
 and TSan. This includes replacement by another mapper with the same
 registry ID, and retirement while the scheduler owns the request.
 Both builds produced the identical kernel object with 26 imports.
@@ -1779,6 +1780,84 @@ reset for the entire lifetime. The [allocation](../gpu/gp106/CopySession.hpp)
 is a kernel contract, not a way to deduce ownership from a size register.
 No physical copy, GR initialization or CUDA execution is established.
 Do not install the relocatable object or add it to EFI.
+
+#### Coherent host controls
+
+**2026-12-16, host tests only.** The isolated copy provider also accepts
+an explicit `HostGrant`. It is not a fallback for a failed VRAM grant.
+It reserves only channel, group and run queue zero. The requester
+cannot choose the addresses, methods, data or aperture. An authority
+must own the scheduler and idle engine throughout. The survey still
+checks capacity, enable bits, both TOP snapshots, exclusive route and
+vacant channel slots with PCI bus mastering off. No grant is inferred
+from the inventory. Nothing in the USB or daily boot calls this path.
+
+The [GP106 HAL](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/hal_gp106.c#L479-L552)
+selects a [shared channel bind](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gm20b/fifo_gm20b.c#L45-L70),
+[GP10B RAMFC](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp10b/fifo_gp10b.c#L45-L139)
+and the [GK20A runlist](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gk20a/fifo_gk20a.c#L3402-L3440).
+Use coherent target 2 in the instance and list base page words,
+but in the **low** USERD bits. The second channel entry word is zero.
+For an empty list submit just the count, as in
+[nvgpu](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gk20a/fifo_gk20a.c#L3580-L3601).
+The host image uses the GP106 [class selection](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/hal_gp106.c#L201-L210),
+including C06F signature and [C0B5](https://github.com/NVIDIA/open-gpu-doc/blob/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/classes/dma-copy/clc0b5.h).
+The existing Nouveau image uses C1B5. Both appear in the
+[GP102 list used on GP106](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/ce/gp102.c#L27-L36).
+There is no live class negotiation or retry.
+
+The [host allocator](../gpu/gp106/HostControls.cpp) keeps three aligned
+pages for instance, USERD and runlist, separate from the nine-page
+payload. **Both** commands are limited to 40-bit device addresses.
+The first comparison with a 44-bit directory address passed with
+[GP106 masks](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_ram_gp106.h#L175-L178)
+but lost the top nibble through the actual [shared PDB writer](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp10b/mm_gp10b.c#L405-L426)
+and [eight-bit high field](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp10b/hw_ram_gp10b.h#L175-L178).
+The [dual PDE writer](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp10b/mm_gp10b.c#L145-L194)
+also holds the small table page number in 32 bits. Do not widen
+either command based on the 47-bit training payload experiment.
+
+The payload can be synchronized before use and after retirement.
+Control pages cannot use a bounce buffer: PUT and GET share a live
+cache line. Require the direct CPU physical segment and the same
+device mapper translation at both ends of each 4 KiB control page.
+Do not infer this from `kMapped` alone; compare
+[IODMACommand's preparation paths](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IODMACommand.cpp#L1120-L1150).
+There is no switch to a global mapper. Require distinct translations
+for all twelve pages. No address is exported. The reserved BAR views
+exclude the selector and all three PRAMIN apertures in this mode.
+
+Given unmodified local checkouts of the two pinned revisions above:
+
+```sh
+python3 -B tools/check_gp106_system.py "$NVGPU" "$OPEN_GPU_DOC"
+python3 -B tools/check_gp106_copy.py "$OPEN_GPU_DOC"
+bash scripts/build_gp106.sh copy
+bash scripts/build_gp106.sh copy-tsan
+```
+
+The [reference harness](../tests/gp106_system_reference.c) uses the
+hash-checked operations in a temporary directory, not in the driver.
+The [comparison](../tests/gp106_system.cpp) matched 1,024 layouts
+against both register sets, including the instance, group, channel,
+register fields and all five page tables. Each run rejected 36 altered
+inputs. Both 4 KiB command pages matched their respective class headers
+and failed against the opposite class.
+
+The [window](../gpu/gp106/CopyWindow.cpp) rechecks all twelve saved
+translations at binding, before publishing PUT and when retiring the
+queue. A mapping must still point to the *same* page, not merely a
+distinct valid page. Both sanitizer suites exercised 58 rejected
+allocations, 24 changed mappings before PUT and 12 aperture or guard
+faults. The two kernel object builds matched byte for byte and passed
+the [26-import check](../tools/gp106_imports.py). The comparison uses
+simulated IOKit objects; it cannot detect remapping by a concurrent
+device owner. The exclusive lease remains mandatory.
+
+This replaces a need for a VRAM **control allocation** in this one
+experiment. It does not initialize a cold board, prove system-memory
+coherence on this base, or provide a scheduler, a reset owner or CUDA.
+There is no board submission in this build.
 
 ### Compute-only submission deadlines
 

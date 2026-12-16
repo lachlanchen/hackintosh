@@ -24,11 +24,17 @@ struct Fixture : frame::RouteFixture {
         assert(probe.take(device,lease,ready,memory,evidence));
     }
     IOReturn prepare() { return dma.prepare(hold,memory,evidence,grant,index,tag,cleanup); }
+    IOReturn prepareSystem() {
+        return dma.prepareSystem(hold,memory,evidence,ticket,index,tag,cleanup);
+    }
     void released(IOReturn result=kIOReturnSuccess) {
         const auto &b=fixture::bus;
         assert(dma.discard()==result && dma.discard()==result && !b.bytes && !b.shadow);
         assert(!b.allocations && !b.commands && b.releases==b.detaches && b.releases<=1);
+        const auto &c=b.controls;
+        assert(!c.bytes && !c.shadow && !c.commands && c.releases==c.detaches && c.releases<=1);
         assert(prepare()==kIOReturnBusy && cleanup==result);
+        assert(prepareSystem()==kIOReturnBusy && cleanup==result);
     }
 };
 }

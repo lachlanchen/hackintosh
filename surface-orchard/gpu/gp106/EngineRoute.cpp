@@ -40,12 +40,16 @@ bool decode(const Snapshot &a,const Snapshot &b,Routes &out) {
     return true;
 }
 
-bool dedicatedCopy(const Snapshot &a,const Snapshot &b,unsigned index,const channel::Slots &slots,Lane &out) {
+bool dedicatedLane(const Snapshot &a,const Snapshot &b,unsigned index,unsigned capacity,Lane &out) {
     Routes r{};
-    if (index>=copies || !channel::validSlots(slots) || slots.runQueue ||
-        !decode(a,b,r) || slots.capacity!=r.capacity || !(r.dedicated&(1u<<index))) return false;
+    if (index>=copies || !decode(a,b,r) || capacity!=r.capacity || !(r.dedicated&(1u<<index)))
+        return false;
     const auto &ce=r.copy[index];
     out={index,ce.number,ce.list,unsigned(__builtin_ctz(ce.queueMask))};
     return true;
+}
+
+bool dedicatedCopy(const Snapshot &a,const Snapshot &b,unsigned index,const channel::Slots &slots,Lane &out) {
+    return channel::validSlots(slots) && !slots.runQueue && dedicatedLane(a,b,index,slots.capacity,out);
 }
 }

@@ -25,6 +25,7 @@ struct Lane {
 // Decode independent, complete reads. Membership is a physical PBDMA
 // bitset, not the local RUNQ field in a Pascal channel entry.
 bool decode(const Snapshot &,const Snapshot &,Routes &);
+bool dedicatedLane(const Snapshot &,const Snapshot &,unsigned instance,unsigned capacity,Lane &);
 bool dedicatedCopy(const Snapshot &,const Snapshot &,unsigned instance,
                    const channel::Slots &,Lane &);
 }

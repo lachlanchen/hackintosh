@@ -15,7 +15,7 @@ struct RunlistReading {
     bool idle, exclusive;
 };
 struct RunlistCommand {
-    uint32_t vramPage, idCount;
+    uint32_t baseWord, idCount;
 };
 
 // A serialized owner must drain posted writes before every sample. The
@@ -29,8 +29,8 @@ struct ChannelReading {
 enum class Action {
     refused, bind, start, insert, wait, online, stop, preempt, remove, unbind, released
 };
-// Data only. A nonzero mask denotes a masked update; insert/remove are
-// indivisible pairs (data then tail). No access to a register aperture.
+// Data only. A nonzero mask denotes a masked update. Validate base and
+// count together even when the host profile retires by count alone.
 struct ChannelCommand {
     Action action;
     uint32_t offset=0, mask=0, data=0, tail=0;

@@ -21,7 +21,9 @@ bool Queue::check(const InstanceReadback &i,const channel::ScheduleReadback &s) 
     const auto &a=s.before,&b=s.after;
     if (i.generation!=p.generation || i.ticket!=p.ticket || i.offset!=id_.instance ||
         i.length!=page || !memory_.separate(i.bytes,page) || s.bytes!=page ||
-        !memory_.separate(s.page,page) || !memory_.separate(block_.words,block_.length) ||
+        !memory_.separate(s.page,page) ||
+        (id_.target==channel::Target::coherent ? block_.words!=memory_.hostUserd()
+                                             : !memory_.separate(block_.words,block_.length)) ||
         a.generation!=p.generation || b.generation!=p.generation ||
         a.ticket!=p.ticket || b.ticket!=p.ticket ||
         a.offset!=p.runlist || b.offset!=p.runlist ||
@@ -53,7 +55,9 @@ bool Queue::start(SubmissionWindow w) {
         block_.ticket!=p.ticket || !active(w) || !fifo_.inspect(id_,list) || !active(w) ||
         !check(i,list) || !active(w) ||
         memory_.verify(hold_,State::initial)!=kIOReturnSuccess || !active(w)) return false;
-    arm({uint32_t(p.runlist>>12),(p.lane.list<<20)|2u},list.after.ordinal);
+    const auto base=channel::pageWord(id_.target,p.runlist);
+    if (base==UINT32_MAX) return false;
+    arm({base,(p.lane.list<<20)|2u},list.after.ordinal);
     return drive(false,w);
 }
 

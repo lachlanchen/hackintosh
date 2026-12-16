@@ -5,7 +5,7 @@
 
 namespace orchard::pascal::copy {
 // One per exclusive grant, supplied by the service holding the powered
-// provider. ready is the ticket for this engine, private VRAM, coherent
+// provider. ready is the ticket for this engine, private storage, coherent
 // DMA and sole scheduler/flush ownership, not a bit read from a register.
 // The separate lead grant must be zero during survey. Only this owner
 // may publish the ticket afterwards, or confirm reset after revocation.
@@ -57,6 +57,7 @@ private:
     frame::Reading size_{};
     frame::RouteEvidence routes_{};
     frame::Grant grant_{};
+    bool system_=false;
     unsigned phase_=unsigned(Phase::fresh);
     uintptr_t consumer_=0;
 };
@@ -85,6 +86,8 @@ public:
     [[nodiscard]] Report run(uint32_t tag);
     [[nodiscard]] Recovery releaseAfterReset();
 private:
+    friend class Provider;
+    Report execute(uint32_t tag,const Placement *prepared);
     using Binding=channel::Binding;
     enum class Phase { initial, active, isolated, uncertainPCI, spent };
     bool ready() const;

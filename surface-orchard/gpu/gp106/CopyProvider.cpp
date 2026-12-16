@@ -25,6 +25,12 @@ Provider::Provider(Origin origin,Allocation a,const Pool &pool,IODeviceMemory &b
     reservation_.domain_=&origin_.domain;
 }
 
+Provider::Provider(Origin origin,Allocation a,HostGrant host,IODeviceMemory &bar,
+                   Memory &memory,Readbacks &copies)
+    :Provider(origin,a,Pool{host.generation,host.ticket,{},0,{}},bar,memory,copies) {
+    reservation_.system_=true;
+}
+
 bool Provider::claim(State state) {
     unsigned before=unsigned(state);
     return __atomic_compare_exchange_n(&state_,&before,unsigned(State::running),false,
@@ -103,10 +109,24 @@ Report Provider::review(Scheduler &scheduler,uint64_t previous,uint32_t tag) {
     if (!r.survey(previous)) return refused;
     Placement plan{};
     const uint16_t decoded=r.allocation_.command&~4u;
-    if (!place(r.size_,r.routes_,r.grant_,r.allocation_.instance,plan) ||
-        !r.permitted(0) || !exact(decoded) || !r.permitted(0) || !scheduler.approve(plan) ||
-        !r.intact() || !exact(decoded) || !r.intact()) return refused;
-    return session_.run(tag);
+    auto &m=session_.memory_;
+    if (r.system_) {
+        if (!r.permitted(0) || !exact(decoded) || !r.permitted(0)) return refused;
+        IOReturn cleanup=kIOReturnSuccess;
+        const auto rc=m.prepareSystem(r.allocation_.hold,r.size_,r.routes_,r.pool_.ticket,
+                                      r.allocation_.instance,tag,cleanup);
+        if (rc!=kIOReturnSuccess) return {Outcome::refused,rc,cleanup};
+        plan=m.placement_;
+    } else if (!place(r.size_,r.routes_,r.grant_,r.allocation_.instance,plan)) return refused;
+    auto report=refused;
+    if (r.permitted(0) && exact(decoded) && r.permitted(0) && scheduler.approve(plan) &&
+        r.intact() && exact(decoded) && r.intact())
+        report=session_.execute(tag,r.system_?&plan:nullptr);
+    // A refused approval or a lost lease can precede Session's first
+    // action. Only release pages this call allocated, never a live DMA job.
+    if (r.system_ && m.prepared_ && report.transfer!=Outcome::isolated)
+        report.cleanup=m.discard();
+    return report;
 }
 
 Exit Provider::release(const Report &report) {

@@ -21,9 +21,10 @@ ChannelCommand ChannelSteps::transition(const Binding &b,uint64_t ticket,Channel
     lastUs_=r.nowUs;
     ordinal_=r.ordinal;
 
-    const uint32_t bind=0x80000000u | uint32_t(b.instance>>12);
+    const uint32_t bind=b.bindWord();
     const uint32_t slot=fifo::slot(b.channel);
-    if (slot==UINT32_MAX) return reject;
+    if (slot==UINT32_MAX || bind==UINT32_MAX || commit_.baseWord>>28!=uint32_t(b.target))
+        return reject;
     if (r.instance!=((initial || phase_==Phase::unbinding) ? 0u : bind)) return reject;
     if (r.schedule&0x100000u) {
         if ((phase_!=Phase::inserting && phase_!=Phase::removing) ||
@@ -48,7 +49,7 @@ ChannelCommand ChannelSteps::transition(const Binding &b,uint64_t ticket,Channel
     case Phase::starting:
         if (!r.enginesIdle) return reject;
         phase_=Phase::inserting;
-        return {Action::insert,0x2270,0,commit_.vramPage,commit_.idCount};
+        return {Action::insert,0x2270,0,commit_.baseWord,commit_.idCount};
     case Phase::inserting:
         phase_=Phase::live;
         return {Action::online};
@@ -62,7 +63,7 @@ ChannelCommand ChannelSteps::transition(const Binding &b,uint64_t ticket,Channel
         // No entries remain in this exclusive runlist. Reuse the pinned
         // page without rewriting it, and commit a count of zero.
         phase_=Phase::removing;
-        return {Action::remove,0x2270,0,commit_.vramPage,commit_.idCount & ~0xfffffu};
+        return {Action::remove,0x2270,0,commit_.baseWord,commit_.idCount & ~0xfffffu};
     case Phase::removing:
         if (!r.enginesIdle) return reject;
         phase_=Phase::unbinding;

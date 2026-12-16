@@ -37,7 +37,7 @@ bool FifoPort::timely(SubmissionWindow window) {
 bool FifoPort::inspect(const Binding &id,ScheduleReadback &out) {
     if (failed_ || next_!=Action::refused || !id.generation || id.channel>=4096 ||
         id.group>=4096 || id.runQueue>1 || !id.instance || id.instance%page ||
-        id.instance>=vaLimit) return fail();
+        id.bindWord()==UINT32_MAX) return fail();
     id_=id;
     time_=owner_.nowUs();
     ScheduleReadback data{};
@@ -55,7 +55,7 @@ bool FifoPort::inspect(const Binding &id,ScheduleReadback &out) {
         !separate(data.page,views_.global) || !separate(data.page,views_.slot) ||
         data.bytes!=page || !current()) return fail();
     route_=a.id;
-    listPage_=uint32_t(a.offset>>12);
+    listPage_=pageWord(id.target,a.offset);
     last_.ordinal=b.ordinal;
     next_=Action::bind;
     out=data;
@@ -69,7 +69,7 @@ bool FifoPort::sample(const Binding &id,ChannelReading &out) {
         !owner_.drain(id_,views_,idle) || !current()) return fail();
     const uint32_t instance=views_.slot.words[(fifo::slot(id_.channel)%page)/4];
     const uint32_t expected=(next_==Action::bind || next_==Action::released)
-        ? 0 : 0x80000000u|uint32_t(id_.instance>>12);
+        ? 0 : id_.bindWord();
     if (instance!=expected || !current() || route_>=fifo::lists) return fail();
     const uint32_t schedule=views_.global.words[(fifo::status(route_)-global)/4];
     if (schedule==UINT32_MAX || !current()) return fail();
@@ -109,7 +109,7 @@ bool FifoPort::perform(const Binding &id,const ChannelReading &r,ChannelCommand 
     case Action::bind:
     case Action::unbind: {
         const bool bind=c.action==Action::bind;
-        const uint32_t value=bind ? 0x80000000u|uint32_t(id_.instance>>12) : 0;
+        const uint32_t value=bind ? id_.bindWord() : 0;
         if (!r.enginesIdle || c.offset!=slot || c.mask || c.data!=value || c.tail ||
             !timely(window)) return fail();
         *instance=value;
@@ -134,7 +134,8 @@ bool FifoPort::perform(const Binding &id,const ChannelReading &r,ChannelCommand 
         const uint32_t count=(route_<<20)|(insert ? 2u : 0u);
         if ((insert && !r.enginesIdle) || c.offset!=list || c.mask || c.data!=listPage_ ||
             c.tail!=count || !timely(window)) return fail();
-        regs[(list-global)/4]=listPage_;
+        // nvgpu skips the base write when retiring the last entry.
+        if (insert || id_.target==Target::video) regs[(list-global)/4]=listPage_;
         if (!timely(window)) return fail();
         regs[(list+4-global)/4]=count;
         next_=insert ? Action::online : Action::unbind;

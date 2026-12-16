@@ -25,7 +25,7 @@ struct Authority final : Scheduler {
     }
     bool lifetime(unsigned op) {
         auto &p=f.pci;
-        assert(pinned(1) && !bus.allocations && !bus.commands);
+        assert(pinned(1) && !bus.allocations && !bus.commands && !bus.controls.commands);
         if (op==0) {
             assert(!opens++ && !closes && !decodes && !p.client && !model.lead);
             if (fault==DriverFault::busyAfter) p.command|=4;
@@ -50,10 +50,16 @@ struct Authority final : Scheduler {
     bool approve(const Placement &plan) override {
         auto &p=f.pci;
         assert(!approvals++ && driver && pinned(1) && !closes && decodes==1 && !model.lead);
-        assert(p.client==&f.owner && p.bar.calls==22 && !bus.allocations && !bus.commands);
+        const bool host=model.id.target==channel::Target::coherent;
+        assert(p.client==&f.owner && p.bar.calls==22 && !(p.command&4));
+        assert(bus.allocations==int(host) && bus.commands==int(host) && bus.controls.commands==int(host));
         for (const auto &m:p.bar.pages) assert(m.acquired==m.unmapped && m.acquired==m.released);
-        assert(plan.generation==f.epoch && plan.ticket==f.ticket &&
-               plan.slots.instanceVram==model.id.instance && plan.slots.channel==model.id.channel);
+        assert(plan.generation==f.epoch && plan.ticket==f.ticket && plan.system.any()==host &&
+               (host?plan.system.instance:plan.slots.instanceVram)==model.id.instance &&
+               plan.slots.channel==model.id.channel);
+        if (host) assert(plan.system.valid() && plan.system.userd==model.id.userd &&
+                         plan.system.list==plan.runlist && !plan.slots.instanceVram &&
+                         !plan.slots.userdPoolVram && !plan.slots.vramBytes);
         assert(driver->releaseAfterReset()==Exit::busy && driver->run(*this,1,8).provider==Exit::busy);
         if (fault==DriverFault::deny) return false;
         p.bar.surveying=false;
@@ -64,8 +70,11 @@ struct Authority final : Scheduler {
         if (fault==DriverFault::newEntry) ++p.entry;
         if (fault==DriverFault::revokedDomain) domain->retire();
         if (fault==DriverFault::newParent) ++f.mapper.entry;
-        if (fault==DriverFault::dma) bus.failPublish=true;
-        if (fault==DriverFault::data) bus.changeRead=4;
+        if (fault==DriverFault::dma) {
+            if (host) bus.controls.shiftSegment=1;
+            else bus.failPublish=true;
+        }
+        if (fault==DriverFault::data) bus.changeRead=host?5:4;
         model.plan=plan;
         p.model=&model;
         p.event=[](void *h,bool drain) { return static_cast<Model *>(h)->event(drain); };
@@ -90,7 +99,7 @@ T compete(Call call,Busy busy) {
     return busy(first) ? other : first;
 }
 
-void checkProvider(DriverFault fault,bool buffered,unsigned channelId,bool privateMapper) {
+void checkProvider(DriverFault fault,bool buffered,unsigned channelId,bool privateMapper,bool host=false) {
     using F=DriverFault;
     Fixture f(buffered);
     setupSurvey(f);
@@ -117,6 +126,12 @@ void checkProvider(DriverFault fault,bool buffered,unsigned channelId,bool priva
     Lease lease(b,MapFault::none,2);
     Binding id{f.epoch,bus.first+2*root*page,bus.first+2*ring*page,g.extent.offset,
                g.extent.offset+page+channelId*512,channelId,g.group,g.runQueue,f.tag};
+    if (host) {
+        id.instance=bus.controls.first;
+        id.userd=id.instance+8192;
+        id.group=g.group=0;
+        id.target=channel::Target::coherent;
+    }
     auto kind=SessionFault::none;
     if (fault==F::late) kind=SessionFault::lostLead;
     if (fault==F::badReset) kind=SessionFault::resetDMA;
@@ -152,7 +167,9 @@ void checkProvider(DriverFault fault,bool buffered,unsigned channelId,bool priva
     case F::invalidRoute: pci.bar.pages[5].words[2]=511; break;
     default: break;
     }
-    alignas(page) Provider driver(ids,a,pool,pci.bar,f.dma,copies);
+    alignas(page) Provider driver=host ?
+        Provider(ids,a,HostGrant{pool.generation,pool.ticket},pci.bar,f.dma,copies) :
+        Provider(ids,a,pool,pci.bar,f.dma,copies);
     scheduler.driver=&driver;
     auto pageOf=[](const void *p) { return reinterpret_cast<uintptr_t>(p)&~uintptr_t(page-1); };
     auto &alias=pci.bar.pages[1].alias;
@@ -165,6 +182,12 @@ void checkProvider(DriverFault fault,bool buffered,unsigned channelId,bool priva
     const auto r=compete<Result>([&] { return driver.run(scheduler,previous,tag); },
                                  [](Result r) { return r.provider==Exit::busy; });
     assert(driver.run(scheduler,previous,tag).provider==Exit::busy);
+    if (host && channelId) {
+        assert(!r.copied() && !scheduler.opens && !scheduler.approvals && !bus.bytes && !bus.controls.bytes &&
+               r.provider==Exit::refused);
+        domain.retire();
+        return;
+    }
     assert(r.copied()==(fault==F::none));
     assert(scheduler.opens==unsigned(fault==F::none || fault>=F::refused));
     if (fault==F::none || fault==F::data) {
@@ -172,6 +195,7 @@ void checkProvider(DriverFault fault,bool buffered,unsigned channelId,bool priva
         assert(r.provider==Exit::restored && scheduler.decodes==2 && scheduler.approvals==1);
         assert(r.job.transfer==(fault==F::none ? Outcome::copied : Outcome::mismatch));
         assert(pci.command==(buffered ? 0x400u : 0u));
+        if (host) assert(pci.bar.calls==6 && !b.changes && bus.controls.detaches==1);
     }
     if (fault>=F::client && fault<=F::refused) assert(r.provider==Exit::refused);
     if (fault>=F::client && fault<=F::swappedBAR)
@@ -183,6 +207,9 @@ void checkProvider(DriverFault fault,bool buffered,unsigned channelId,bool priva
         (fault>=F::removed && fault<=F::newParent) || (fault>=F::late && fault<=F::movedOff);
     assert(isolated==(r.provider==Exit::isolated));
     if (isolated) {
+        if (host && r.job.transfer==Outcome::isolated)
+            assert(bus.controls.bytes && bus.bytes && !bus.controls.detaches);
+        else if (host) assert(!bus.controls.bytes && !bus.bytes);
         assert(!scheduler.closes && scheduler.pinned(1) && pci.client==&f.owner);
         assert(driver.releaseAfterReset()==Exit::isolated);
         const auto decodes=scheduler.decodes;
@@ -207,15 +234,20 @@ void checkProvider(DriverFault fault,bool buffered,unsigned channelId,bool priva
     assert(!f.mapper.refs && !other.refs);
     assert(scheduler.closes==unsigned(fault==F::none || fault>F::refused));
     assert(!bus.allocations && !bus.commands && !bus.bytes);
+    assert(!bus.controls.bytes && !bus.controls.commands &&
+           bus.controls.detaches==bus.controls.releases && bus.controls.detaches<=1);
     for (const auto &m:pci.bar.pages) assert(m.acquired==m.unmapped && m.acquired==m.released);
 }
 
 void providerTests() {
     for (bool privateMapper:{false,true}) for (bool buffered:{false,true}) {
+        checkProvider(DriverFault::none,buffered,1,privateMapper,true);
+        for (unsigned i=0;i<unsigned(DriverFault::count);++i)
+            checkProvider(static_cast<DriverFault>(i),buffered,0,privateMapper,true);
         for (unsigned ch:{0,512,4095}) checkProvider(DriverFault::none,buffered,ch,privateMapper);
         for (unsigned i=1;i<unsigned(DriverFault::count);++i)
             checkProvider(static_cast<DriverFault>(i),buffered,512,privateMapper);
     }
-    std::printf("GP106 provider: 12 complete lifetimes, %u faults with competing workers. Simulated IOKit only.\n",
-                4*(unsigned(DriverFault::count)-1));
+    std::printf("GP106 provider: 12 VRAM and 4 host lifetimes, %u faults with competing workers. Simulated IOKit only.\n",
+                8*(unsigned(DriverFault::count)-1)+4);
 }

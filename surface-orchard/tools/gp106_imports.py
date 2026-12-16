@@ -38,7 +38,7 @@ LEASE = ("1cc2e557390f6c7c25940f7b5ebc2ffbc9ed335c116442036e3cd778219bfe8b",
          "f3a75cbe4caa9888ccee7fba5e48e11f9efd0fe5800f820fa50993e535a8a2bc", DRAIN[2])
 
 
-COPY_OBJECT = "926f02ca1595a919697e77d17db31b0b4528c3a7cdd3afc532268c9fa9c465b0"
+COPY_OBJECT = "08e33fc642d81894dc05b9d3954c7e8233e57f579d76297011e11f9b9c504fd8"
 COPY_PROVIDERS = {"com.apple.kpi.iokit": 11, "com.apple.kpi.libkern": 8,
                   "com.apple.kpi.mach": 3, "com.apple.iokit.IOPCIFamily": 4}
 LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"

@@ -22,6 +22,8 @@ bool unique(const Allocation &a) {
 bool same(const Placement &x,const Placement &y) {
     const auto &s=x.slots,&t=y.slots;
     return x.generation==y.generation && x.ticket==y.ticket && x.ordinal==y.ordinal &&
+        x.system.instance==y.system.instance && x.system.list==y.system.list &&
+        x.system.userd==y.system.userd &&
         x.runlist==y.runlist && x.enabled==y.enabled && x.engineMask==y.engineMask &&
         s.vramBytes==t.vramBytes && s.instanceVram==t.instanceVram &&
         s.userdPoolVram==t.userdPoolVram && s.capacity==t.capacity && s.channel==t.channel &&
@@ -66,7 +68,8 @@ bool Reservation::apartFromTokens(const volatile void *p,size_t bytes) const {
 
 bool Reservation::admissible() const {
     const auto &a=allocation_;
-    if (a.device.fence || (a.command!=6 && a.command!=0x406) || !unique(a) ||
+    if ((system_ && (a.selection.channel || a.selection.group || a.selection.runQueue)) ||
+        a.device.fence || (a.command!=6 && a.command!=0x406) || !unique(a) ||
         !apartFromTokens(storage_,length_)) return false;
     if (!backing_ && !copies_) return true;
     return backing_ && copies_ && apart(backing_,sizeof(*backing_),copies_,sizeof(*copies_)) &&
@@ -95,7 +98,7 @@ bool Reservation::survey(uint64_t previous) {
         if (!frame::measure(capacity,device(),lease,size_) || !intact()) return false;
         lease.previous=size_.second.ordinal;
         return route.take(device(),lease,a.hold.fifoReady,size_,routes_) && intact() &&
-            allocate(size_,routes_,pool_,a.selection,a.instance,grant_) && intact();
+            (system_ || allocate(size_,routes_,pool_,a.selection,a.instance,grant_)) && intact();
     };
     const bool ok=read();
     __atomic_store_n(&phase_,unsigned(ok ? Phase::verified : Phase::failed),__ATOMIC_RELEASE);
@@ -130,7 +133,7 @@ bool Session::held(const Binding &id,const Placement &p) const {
 
 bool Session::synchronize(const Binding &id,const Placement &p,const status::Sample &s,Observation &out) {
     if (!held(id,p) || ordinal_==UINT64_MAX) return false;
-    const auto result=status::inspect(s,id.channel,id.group,0x80000000u|uint32_t(id.instance>>12));
+    const auto result=status::inspect(s,id.channel,id.group,id.bindWord());
     if (result==status::Result::reject) return false;
     // A same-function read, in addition to Card's surrounding MMIO reads.
     // Neither this read nor a CPU fence replaces the GPU cache operations.
@@ -154,26 +157,34 @@ bool Session::resetConfirmed(const Binding &id) const {
 }
 
 Report Session::run(uint32_t tag) {
+    return execute(tag,nullptr);
+}
+
+Report Session::execute(uint32_t tag,const Placement *prepared) {
     if (__atomic_load_n(&owner_.phase_,__ATOMIC_ACQUIRE)!=unsigned(Reservation::Phase::verified))
         return {Outcome::refused,kIOReturnNotReady,kIOReturnSuccess};
     // The service shares this reservation between all competing workers.
     // Even a preflight error consumes it; never recycle an old allocation.
     uintptr_t none=0;
     if (!__atomic_compare_exchange_n(&owner_.consumer_,&none,reinterpret_cast<uintptr_t>(this),
-                                     false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE) || memory_.used_)
+                                     false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE) ||
+        owner_.system_!=(prepared!=nullptr) || memory_.used_!=owner_.system_)
         return {Outcome::refused,kIOReturnBusy,kIOReturnBusy};
     if (!unique(a_) || !admits(&copies_,sizeof(copies_)) || !admits(&memory_,sizeof(memory_)) ||
         !ready() || !card_.commandMatches(owner_.pool_.generation,false) || !ready())
         return {Outcome::refused,kIOReturnNotReady,kIOReturnSuccess};
-    const auto &grant=owner_.grant_;
     IOReturn cleanup=kIOReturnSuccess;
-    const auto rc=memory_.prepare(a_.hold,owner_.size_,owner_.routes_,grant,a_.instance,tag,cleanup);
+    if (prepared && (!same(*prepared,memory_.placement_) || !prepared->system.valid() ||
+        prepared->generation!=owner_.pool_.generation || prepared->ticket!=owner_.pool_.ticket ||
+        memory_.tag_!=tag)) return {Outcome::refused,kIOReturnBadArgument,kIOReturnSuccess};
+    const auto rc=prepared ? memory_.verifyInitial(a_.hold) :
+        memory_.prepare(a_.hold,owner_.size_,owner_.routes_,owner_.grant_,a_.instance,tag,cleanup);
     if (rc!=kIOReturnSuccess) return {Outcome::refused,rc,cleanup};
     if (!memory_.separate(this,sizeof(*this)) || !memory_.separate(owner_.storage_,owner_.length_) ||
         !memory_.separate(&copies_,sizeof(copies_)) ||
         !memory_.separate(&a_.ready,sizeof(a_.ready)) || !memory_.separate(&a_.reset,sizeof(a_.reset)) ||
         !memory_.separate(&a_.lead,sizeof(a_.lead)) ||
-        !ready() || !card_.commandMatches(grant.generation,false) || !ready())
+        !ready() || !card_.commandMatches(owner_.pool_.generation,false) || !ready())
         return {Outcome::refused,kIOReturnNotReady,memory_.discard()};
     id_=memory_.binding();
     ordinal_=memory_.placement_.ordinal;

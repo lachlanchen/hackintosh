@@ -137,11 +137,15 @@ bool Card::reserve(const Binding &id,const Placement &p,Views &out) {
     auto &v=views_;
     v.fifo.generation=p.generation;
     v.fifo.ticket=p.ticket;
-    if (!map(selector&~(page-1),false,v.selector) ||
-        !map(aperturePage(id.instance),false,v.instance) ||
-        !map(aperturePage(p.runlist),false,v.list) ||
-        !map(aperturePage(id.userd),false,v.userd) ||
-        !map(0x2000,false,v.fifo.global) ||
+    if (id.target==channel::Target::coherent) {
+        if (!p.system.valid() || p.system.instance!=id.instance || p.system.userd!=id.userd ||
+            p.system.list!=p.runlist || id.channel || id.group || id.runQueue) return false;
+    } else if (id.target!=channel::Target::video || p.system.any() ||
+               !map(selector&~(page-1),false,v.selector) ||
+               !map(aperturePage(id.instance),false,v.instance) ||
+               !map(aperturePage(p.runlist),false,v.list) ||
+               !map(aperturePage(id.userd),false,v.userd)) return false;
+    if (!map(0x2000,false,v.fifo.global) ||
         !map(channel::fifo::slotPage(id.channel),false,v.fifo.slot) ||
         !map(status::dmaPage,true,v.dmaStatus) ||
         !map(status::copyPage,true,v.copyStatus) ||
