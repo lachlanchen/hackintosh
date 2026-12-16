@@ -134,6 +134,11 @@ extern "C" void peer_handoff_confirm(t_u64 stamp,unsigned window,
         assert(!owner.confirm(bad) && renew.prediction.target.phase==OrchardPredictReceived);
         Host::clockNs=stamp;
     }
+    if (renew.prediction.bracketed) {
+        assert(!owner.confirm(proof) && renew.prediction.target.phase==OrchardPredictReceived);
+        path->leave(0);
+        return;
+    }
     assert(owner.confirm(proof) && !owner.confirm(proof));
     memset(&proof,0,sizeof(proof));
     path->leave(1);

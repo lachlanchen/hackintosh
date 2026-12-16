@@ -108,7 +108,8 @@ static void action_filter(orchard_probe *p,int opening)
         action_exchange(OrchardActionBaseline,0);
         action_exchange(OrchardActionInstall,0);
         action_exchange(OrchardActionInspect,0);
-        assert(s->target.phase==OrchardPredictListening && filtering->phase==OrchardActionOpen);
+        assert(s->target.phase==(s->bracketed ? OrchardPredictLead : OrchardPredictListening));
+        assert(filtering->phase==OrchardActionOpen);
     } else {
         action_exchange(OrchardActionRemove,0);
         action_exchange(OrchardActionVerify,0);

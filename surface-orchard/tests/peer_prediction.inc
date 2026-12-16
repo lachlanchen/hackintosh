@@ -185,6 +185,8 @@ enum predict_fault {
     WrongPeriod, ResetRX, WidthRX,
     NoSecond, OldTime, CountryRX,
     CrossOrder, CrossSerial, CrossOld, CrossFuture, CrossGeneration, CrossSource, CrossMix, CrossUsed,
+    AnchorLeadLate, AnchorCopied, AnchorWrongLink, AnchorReplayed, AnchorReversed, AnchorTooEarly,
+    AnchorTooLate, AnchorClockJump, AnchorLostEra, AnchorTrailTag, AnchorTorn, AnchorOverlap,
     ClockGate, ClockOwner, ClockTag, ClockBad,
     ClockLate, ClockGone, ClockCancel, ClockStale, ClockToken, ClockStopped,
     DifferentMaster, SameCounter, WrongOwner,
@@ -295,6 +297,54 @@ static mlan_status predict_clock(void *ctx,t_u64 *stamp)
     return MLAN_STATUS_SUCCESS;
 }
 
+/* Exercise the serialized MLAN worker on either side of the RX handoff.
+ * Deliver each response separately so the next worker turn is observable. */
+static void predict_anchor(orchard_probe *p,unsigned window,unsigned leg,t_u64 us,enum fault response)
+{
+    orchard_prediction *s=&p->prediction;
+    orchard_clock_pair *clocks=&s->anchors[window];
+    orchard_clock_io *op=&clocks->io[leg];
+    const unsigned phase=leg ? OrchardPredictTrail : OrchardPredictLead;
+    const unsigned slot=3+2*window+leg;
+    assert(!timed && !pair && !pending && !s->clock_active && clocks->issued==leg);
+    assert(s->target.phase==phase && s->count==window && !s->calibration.issued);
+    prediction_commands();
+    writes=0;
+    timed=p;
+    now=us*1000;
+    predict_main();
+    assert(writes==6 && timer && mapped && !locked && adapter.curr_cmd==&node);
+    assert(s->clock_active==slot && s->target.phase==phase && clocks->issued==leg+1);
+    assert(op->sample.token==p->token+slot && node.pioctl_buf==&op->request);
+    predict_main();
+    assert(writes==6 && s->clock_active==slot && !peer_gate_clock(p,0));
+    const int before=completions;
+    clock_response(us,response);
+    adapter.cmd_sent=MFALSE;
+    assert(wlan_pcie_process_cmd_resp(&adapter)==MLAN_STATUS_SUCCESS);
+    assert(adapter.cmd_resp_received && writes==8 && !locked && !mapped && !card.cmdrsp_buf);
+    adapter.cmd_resp_received=MFALSE;
+    assert(wlan_process_cmdresp(&adapter)==(response==Tag ? MLAN_STATUS_FAILURE : MLAN_STATUS_SUCCESS));
+    assert(!locked && !timer && completions==before+1 && !adapter.curr_cmd && card.cmdrsp_buf==&rx);
+    assert(!s->clock_active && s->target.phase==phase && !op->sample.request);
+    timed=NULL;
+    if (response!=Valid) {
+        assert(clocks->discard && !op->sample.tsf_us);
+        return;
+    }
+    assert(op->sample.tsf_us==us);
+    if (!leg) {
+        predict_main();
+        assert(s->target.phase==OrchardPredictLead && !s->clock_active);
+        ++now;
+        predict_main();
+        assert(s->target.phase==OrchardPredictListening && !s->clock_active);
+    } else if (!window) {
+        predict_main();
+        assert(s->target.phase==OrchardPredictLead && clocks->consumed && !s->clock_active);
+    }
+}
+
 /* Independent earlier TSF pair, not the final pair used to schedule TX.
  * Host test anchors deliberately put the narrow sample across zero. */
 static void predict_cross(const orchard_peer_binding *link,unsigned window,t_u64 tsf,
@@ -308,6 +358,34 @@ static void predict_cross(const orchard_peer_binding *link,unsigned window,t_u64
                            {x-ex-100,x-ex+100,period}};
     orchard_cross_event q={*link,window*2+2,7,ey,edge+99000,edge+101000,
                            {y-ey-100,y-ey+100,period}};
+    orchard_probe *active=adapter.orchard_probe_slot;
+    if (active->prediction.bracketed) {
+        const t_ptr token=active->token;
+        orchard_prediction *s=&active->prediction;
+        assert(!orchard_predict_witness(&adapter,token+1,window+1,&p,&q));
+        assert(!orchard_predict_witness(&adapter,token,2-window,&p,&q));
+        assert(!orchard_predict_cross(&adapter,&s->anchors[window],&p,&q));
+        if (window && scenario==AnchorCopied) {
+            assert(!orchard_predict_confirm(&adapter,left,right));
+            return;
+        }
+        if (window && scenario>=AnchorWrongLink && scenario<=AnchorLostEra) {
+            if (scenario==AnchorWrongLink) ++p.binding.epoch[1];
+            if (scenario==AnchorReplayed) p.serial=s->cross_serial;
+            if (scenario==AnchorReversed) p.serial=q.serial+1;
+            if (scenario==AnchorTooEarly) p.before_ns=s->anchors[window].io[0].sample.after_ns;
+            if (scenario==AnchorTooLate) q.after_ns=now+1;
+            if (scenario==AnchorClockJump) ++q.generation;
+            if (scenario==AnchorLostEra) p.generation=q.generation=s->clock_generation+1;
+            assert(!orchard_predict_witness(&adapter,token,window+1,&p,&q));
+            return;
+        }
+        if (window && scenario==AnchorTorn) ++q.stamp.period_ns;
+        assert(orchard_predict_witness(&adapter,token,window+1,&p,&q));
+        assert(!orchard_predict_witness(&adapter,token,window+1,&p,&q));
+        assert(active->prediction.target.phase==OrchardPredictTrail);
+        return;
+    }
     if (witnessed) {
         orchard_probe *owner=adapter.orchard_probe_slot;
         orchard_prediction *s=&owner->prediction;
@@ -370,10 +448,18 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
     assert(!orchard_predict_begin(&adapter,&link,100,100000));
     assert(s->target.phase==(via_gate ? OrchardPredictQueued : OrchardPredictOpening));
     assert(!peer_gate_clock(p,0));
+    const int automated=i==LastInstant || (i>=AnchorLeadLate && i<=AnchorOverlap) ||
+                        (!replace && (i==InsideClock || i==WrappedNS || i==WrappedUS));
+    if (automated) {
+        assert(!orchard_predict_bracket(&adapter,p->token+1));
+        assert(orchard_predict_bracket(&adapter,p->token));
+        assert(!orchard_predict_bracket(&adapter,p->token));
+    }
     action_filter(p,1);
+    assert(!orchard_predict_bracket(&adapter,p->token));
     assert(!peer_gate_clock(p,0));
     const t_u64 anchor=now/1000+1000;
-    const int witnessed=i==LastInstant || i==CrossReuse || (i>=CrossOrder && i<=ClockStopped);
+    const int witnessed=i==CrossReuse || (i>=CrossOrder && i<=ClockStopped);
     static orchard_clock_pair anchors[2];
     assert(!pending && !pair);
     __builtin_memset(anchors,0,sizeof(anchors));
@@ -386,7 +472,16 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         orchard_rx_latch left={link,device-500000,tsf-501,tsf-499,narrow ? tick : 0,small ? 7 : 0};
         orchard_rx_latch right={link,device+100000,tsf+99,tsf+101,narrow ? tick : 0,small ? 7 : 0};
         const int measure=witnessed && (i!=CrossMix || j);
-        if (measure) {
+        if (automated) {
+            predict_packet(&link,fields,device,nanos,narrow,0);
+            assert(s->target.phase==OrchardPredictLead && !s->pending.stamp.early_ns);
+            const int late=j && i==AnchorLeadLate;
+            predict_anchor(p,j,0,tsf-800,late ? Late : Valid);
+            if (late) {
+                action_filter(p,-1);
+                return;
+            }
+        } else if (measure) {
             prediction_commands();
             dispatch=0;
             pair=&anchors[j];
@@ -421,7 +516,25 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
             action_filter(p,-1);
             return;
         }
-        if (via_gate) {
+        if (automated) {
+            if (via_gate) peer_handoff_confirm(now,j+1,&left,&right);
+            predict_cross(&link,j,tsf,device,narrow ? tick : 0,&left,&right,NULL,i);
+            if (j && i>=AnchorCopied && i<=AnchorLostEra) {
+                assert(s->target.phase==OrchardPredictRetired && s->anchors[1].issued==1);
+                action_filter(p,-1);
+                return;
+            }
+            predict_packet(&link,fields,device+300000,nanos,narrow,0);
+            assert(s->target.phase==OrchardPredictTrail && s->pending.stamp.early_ns<device);
+            predict_anchor(p,j,1,tsf+160,j && i==AnchorTrailTag ? Tag : Valid);
+            if (j && i>=AnchorTrailTag && i<=AnchorOverlap) {
+                if (i==AnchorOverlap) s->anchors[1].io[0].sample.before_ns=s->cross_after;
+                action_filter(p,-1);
+                assert(!s->calibration.issued && !s->clock_active && s->count==1);
+                return;
+            }
+            if (j) break; // last clock result and filter removal share one turn
+        } else if (via_gate) {
             predict_cross(&link,j,tsf,device,narrow ? tick : 0,&left,&right,NULL,i);
             peer_handoff_confirm(now,j+1,&left,&right);
             assert(s->target.phase==OrchardPredictLatched);
@@ -448,9 +561,11 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         assert(!orchard_predict_confirm(&adapter,&left,&right));
         assert(s->count==j+1 && !s->pending.stamp.early_ns);
     }
-    assert(s->target.phase==(via_gate ? OrchardPredictLatched : OrchardPredictClosing));
+    assert(s->target.phase==(automated ? OrchardPredictTrail :
+                             via_gate ? OrchardPredictLatched : OrchardPredictClosing));
     assert(!peer_gate_clock(p,0));
     action_filter(p,0);
+    if (automated) assert(s->anchors[0].consumed && s->anchors[1].consumed && s->cross_serial==4);
     assert(s->target.phase==OrchardPredictMeasured && s->count==2 && !s->pending.stamp.early_ns);
     if (i>=EndDuringAction) {
         peer_handoff_management(now,12+(i==EndAfterAction),fields);
@@ -585,7 +700,11 @@ static void prediction_cases(t_u8 fields[77])
     }
     assert(peer_tx.posted==2*RingSize && peer_tx.maps==peer_tx.unmaps);
     station_test_drained(peer_tx.maps,ingress.progressed,RingSize);
-    assert(ingress.progressed==(PredictEnd+LastInstant-2)*14+22 && ingress.released==ingress.progressed);
+    // Two extra out-of-window frames per bracket. The late lead stops
+    // before seven second-window packets; rejected witnesses have no trail.
+    const unsigned bracket_frames=4*(5+AnchorOverlap-AnchorLeadLate)-8-(AnchorLostEra-AnchorCopied+1);
+    assert(ingress.progressed==(PredictEnd+LastInstant-2)*14+22+bracket_frames);
+    assert(ingress.released==ingress.progressed);
     printf("Peer prediction: %u frames, %d refusals, last ns, no hardware TX.\n",
            (unsigned)ingress.progressed,PredictEnd-LastInstant-1);
     puts("Controller fixture: 14 registrations, 72 updates, 72 replies, six replaced ports and 72 stale reads refused.");
@@ -593,4 +712,5 @@ static void prediction_cases(t_u8 fields[77])
     puts("Action filter: 96 response faults, 8 interruptions, confirmed install and removal or quarantine.");
     puts("Clock worker: same and separate dispatch, 10 refusals, late returns and queue reuse.");
     puts("Station anchors: two independent GET_TSF pairs, nine refusals and distinct projection pair.");
+    puts("Worker anchors: six pinned requests, 12 interrupted windows and filter removal.");
 }

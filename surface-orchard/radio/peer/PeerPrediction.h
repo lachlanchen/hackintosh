@@ -128,15 +128,81 @@ static inline int orchard_predict_confirm_evidence(mlan_adapter *a,orchard_probe
     ++s->count;
     __atomic_store_n(&s->filter.window,s->count==1 ? 2 : 0,__ATOMIC_RELEASE);
     if (s->count==2) s->confirmed_ns=s->last_ns;
-    return orchard_predict_publish(s,s->count==1 ? OrchardPredictListening : OrchardPredictClosing);
+    const unsigned next=s->bracketed ? OrchardPredictLead : OrchardPredictListening;
+    return orchard_predict_publish(s,s->count==1 ? next : OrchardPredictClosing);
 }
 
 static inline int orchard_predict_confirm_owned(mlan_adapter *a,orchard_probe *p,
                                     const orchard_rx_latch *first,const orchard_rx_latch *second)
 {
-    if (p->prediction.cross_serial)
+    if (p->prediction.cross_serial || p->prediction.bracketed)
         return orchard_predict_publish(&p->prediction,OrchardPredictRetired);
     return orchard_predict_confirm_evidence(a,p,first,second);
+}
+
+/* Select worker-owned bracketing before the action filter opens. There
+ * must never be an earlier Listening interval for the same window. */
+static inline int orchard_predict_bracket(mlan_adapter *a,t_ptr token)
+{
+    if (!a || !token || token>(t_ptr)-9 || a->mlan_processing || a->mlan_rx_processing ||
+        !orchard_clock_idle(a)) return 0;
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!p || p->token!=token || !orchard_worker_pair(p,a)) return 0;
+    orchard_prediction *s=&p->prediction;
+    const t_u32 phase=__atomic_load_n(&s->target.phase,__ATOMIC_ACQUIRE);
+    if ((phase!=OrchardPredictOpening && phase!=OrchardPredictQueued) ||
+        !orchard_predict_move(s,phase,OrchardPredictOwned)) return 0;
+    const int ok=!s->bracketed && !s->filter.probe && !s->count && !s->cross_serial;
+    if (ok) s->bracketed=MTRUE;
+    return orchard_predict_publish(s,phase) && ok;
+}
+
+/* The station owner supplies two independent receipt envelopes only
+ * after releasing RX storage. The trailing command is issued later by
+ * MLAN, never from this handoff. */
+static inline int orchard_predict_witness(mlan_adapter *a,t_ptr token,unsigned window,
+                                const orchard_cross_event *x,const orchard_cross_event *y)
+{
+    if (!a || !token || !window || window>2 || !x || !y ||
+        a->mlan_processing || a->mlan_rx_processing) return 0;
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!p || p->token!=token ||
+        !orchard_predict_move(&p->prediction,OrchardPredictReceived,OrchardPredictOwned)) return 0;
+    orchard_prediction *s=&p->prediction;
+    if (!s->bracketed || window!=s->count+1u) {
+        (void)orchard_predict_publish(s,OrchardPredictReceived);
+        return 0;
+    }
+    const orchard_clock_pair *pair=&s->anchors[s->count];
+    if (!orchard_predict_mark(a,p) || pair->issued!=1 || pair->discard || pair->consumed ||
+        !orchard_aw_same_peer(&s->peer,&x->binding) || !orchard_aw_same_peer(&s->peer,&y->binding) ||
+        x->serial<=s->cross_serial || x->serial>=y->serial || !x->generation ||
+        x->generation!=y->generation || (s->count && s->clock_generation!=x->generation) ||
+        x->before_ns<=pair->io[0].sample.after_ns || x->before_ns>=x->after_ns ||
+        x->after_ns>=y->before_ns || y->before_ns>=y->after_ns || y->after_ns>s->last_ns)
+        return orchard_predict_publish(s,OrchardPredictRetired);
+    s->witnesses[0]=*x;
+    s->witnesses[1]=*y;
+    return orchard_predict_publish(s,OrchardPredictTrail);
+}
+
+static inline int orchard_predict_cross_owned(mlan_adapter *a,orchard_probe *p,orchard_clock_pair *pair,
+                               const orchard_cross_event *x,const orchard_cross_event *y,t_u32 inside_main)
+{
+    orchard_prediction *s=&p->prediction;
+    const t_u64 after=s->count ? s->cross_after : s->registration.sampled_ns;
+    orchard_rx_latch l,r;
+    if (!p->token || p->token>(t_ptr)-9 || s->count>=2 || !after ||
+        !!inside_main!=!!s->bracketed || (inside_main && pair!=&s->anchors[s->count]) ||
+        !!s->count!=!!s->cross_serial || x->serial<=s->cross_serial ||
+        pair->sequence!=p->token+3u+2u*s->count || pair->issued!=2 ||
+        pair->io[0].sample.before_ns<=after || !orchard_predict_mark(a,p) ||
+        pair->io[1].sample.after_ns>s->last_ns ||
+        !orchard_cross_consume(a,&s->peer,pair,x,y,s->ppm,&l,&r,inside_main))
+        return orchard_predict_publish(s,OrchardPredictRetired);
+    s->cross_serial=y->serial;
+    s->cross_after=pair->io[1].sample.after_ns;
+    return orchard_predict_confirm_evidence(a,p,&l,&r);
 }
 
 /* A worker holding two independently witnessed station receipts may
@@ -148,21 +214,10 @@ static inline int orchard_predict_cross(mlan_adapter *a,orchard_clock_pair *pair
     if (!a || !pair || !x || !y || a->mlan_processing || a->mlan_rx_processing ||
         !orchard_clock_idle(a)) return 0;
     orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
-    if (!p || pair==&p->prediction.calibration ||
+    if (!p || pair==&p->prediction.calibration || pair==&p->prediction.anchors[0] ||
+        pair==&p->prediction.anchors[1] ||
         !orchard_predict_move(&p->prediction,OrchardPredictReceived,OrchardPredictOwned)) return 0;
-    orchard_prediction *s=&p->prediction;
-    const t_u64 after=s->count ? s->cross_after : s->registration.sampled_ns;
-    orchard_rx_latch l,r;
-    if (!p->token || p->token>(t_ptr)-9 || s->count>=2 || !after ||
-        !!s->count!=!!s->cross_serial || x->serial<=s->cross_serial ||
-        pair->sequence!=p->token+3u+2u*s->count || pair->issued!=2 ||
-        pair->io[0].sample.before_ns<=after || !orchard_predict_mark(a,p) ||
-        pair->io[1].sample.after_ns>s->last_ns ||
-        !orchard_cross_consume(a,&s->peer,pair,x,y,s->ppm,&l,&r,MFALSE))
-        return orchard_predict_publish(s,OrchardPredictRetired);
-    s->cross_serial=y->serial;
-    s->cross_after=pair->io[1].sample.after_ns;
-    return orchard_predict_confirm_evidence(a,p,&l,&r);
+    return orchard_predict_cross_owned(a,p,pair,x,y,MFALSE);
 }
 
 /* Between dispatches, after the captured buffer has been returned. */

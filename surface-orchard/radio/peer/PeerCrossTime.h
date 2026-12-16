@@ -3,18 +3,6 @@
 #include "PeerArrival.h"
 #include "PeerCalibration.h"
 
-/* Independent local event witnessed in both clock domains. The owner must
- * prove that the same device clock stamps both roles, including continuity
- * of the counter era. The host bracket starts BEFORE the event can occur,
- * not when its buffer is dequeued. Never populate this from the AWDL
- * message being dated, a peer clock or an assumed firmware latency. */
-typedef struct {
-    orchard_peer_binding binding;
-    t_u64 serial,generation,era_ns;
-    t_u64 before_ns,after_ns;
-    orchard_rx_stamp stamp;
-} orchard_cross_event;
-
 /* Inverse of the station projection. One us tick occupies 1000 ns
  * +/- ppm/1000. Inputs are bounded to 131072000 ns before scaling. */
 static inline t_u64 orchard_cross_floor(t_u64 ns,t_u32 ppm)

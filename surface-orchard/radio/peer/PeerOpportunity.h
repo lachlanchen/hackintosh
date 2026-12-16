@@ -65,7 +65,7 @@ enum {
     OrchardPredictReceived, OrchardPredictMeasured, OrchardPredictReading, OrchardPredictWaiting,
     OrchardPredictArmed, OrchardPredictRetired, OrchardPredictDelivering,
     OrchardPredictOpening, OrchardPredictClosing,
-    OrchardPredictQueued, OrchardPredictLatched
+    OrchardPredictQueued, OrchardPredictLatched, OrchardPredictLead, OrchardPredictTrail
 };
 enum { OrchardChangeUnbound, OrchardChangeIdle, OrchardChangeQueued,
        OrchardChangeApplied, OrchardChangeCancelled };

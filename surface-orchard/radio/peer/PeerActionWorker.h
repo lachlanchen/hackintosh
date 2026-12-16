@@ -93,7 +93,8 @@ static inline int orchard_action_worker(mlan_adapter *a)
             next=OrchardActionBaseline;
         }
     } else if (phase==OrchardActionOpen) {
-        if (target==OrchardPredictListening || target==OrchardPredictReceived) {
+        if (target==OrchardPredictListening || target==OrchardPredictReceived ||
+            target==OrchardPredictLead || target==OrchardPredictTrail) {
             (void)orchard_predict_publish(s,target);
             return 0;
         }
@@ -112,7 +113,8 @@ static inline int orchard_action_worker(mlan_adapter *a)
             break;
         case OrchardActionInspect:
             if (opening) {
-                orchard_action_end(s,OrchardActionOpen,OrchardPredictListening);
+                orchard_action_end(s,OrchardActionOpen,
+                                   s->bracketed ? OrchardPredictLead : OrchardPredictListening);
                 return 0;
             }
             next=ok ? OrchardActionRemove : OrchardActionRecover;

@@ -29,8 +29,12 @@ typedef struct {
     orchard_action_io filter;
     orchard_aw_observation samples[2];
     orchard_clock_pair calibration;
+    /* Completion addresses must stay unique across cancellation and late
+     * replies. Never use this allocation on the kernel stack. */
+    orchard_clock_pair anchors[2];
+    orchard_cross_event witnesses[2];
     t_u32 clock_active;
-    t_u8 country[COUNTRY_CODE_LEN],count;
+    t_u8 country[COUNTRY_CODE_LEN],count,bracketed;
 } orchard_prediction;
 #endif
 

@@ -107,7 +107,7 @@ bool queueConfirmation(Context *host,const orchard_peer_registration &initial,
     t_u32 prior=OrchardPredictReceived;
     if (!__atomic_compare_exchange_n(&s.target.phase,&prior,OrchardPredictOwned,false,
                                      __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return false;
-    if (now<s.last_ns || proof.window!=unsigned(s.count)+1 ||
+    if (s.bracketed || now<s.last_ns || proof.window!=unsigned(s.count)+1 ||
         !orchard_aw_same_peer(&proof.left.binding,&s.peer)) {
         t_u32 owned=OrchardPredictOwned;
         (void)__atomic_compare_exchange_n(&s.target.phase,&owned,prior,false,

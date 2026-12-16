@@ -3606,6 +3606,31 @@ is a different mechanism. No usable TSF pin or shared station/peer RX
 clock has been established here. Neither the station-only build nor
 these tests enable AirDrop.
 
+#### Bracketing on the MLAN worker
+
+In the isolated build, the station owner can select bracketing **before**
+the confirmed filter opens. The [clock worker](../radio/peer/PeerClockWorker.h)
+then runs a station `GET_TSF` before admitting a receipt in each window.
+It accepts the two independent device observations only after RX has
+released its buffer. A later main-loop turn submits the other `GET_TSF`.
+Only a successful comparison can open the next window. The final
+projection still requires a verified filter removal and two new reads.
+
+All six commands use separate pinned request addresses and tokens.
+Callbacks never submit the next command. A late reply cannot complete
+another window, and a controller that submits already-converted times
+cannot mix them with worker measurements. In particular, a packet
+queued before the leading response cannot count just because RX ran
+late. There is no new user selector, timer or firmware command type.
+
+The [worker fixture](../tests/peer_prediction.inc) runs the upstream
+command queue with synthetic replies, including both narrow-clock
+wraps, 12 failed measurements and normal filter release. Its **1,120**
+prediction frames include deliberately early and late packets. This
+tests the ordering of independent observations, **not** the availability
+of a matching pair on this firmware. The feature remains unselected on
+normal and USB boots. No change to the working station interface.
+
 #### Peer import resolution
 
 The two build commands above also run a [kernel library check](../tools/peer_imports.py)
