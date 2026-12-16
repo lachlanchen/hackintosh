@@ -81,3 +81,10 @@ xcrun clang "${host[@]}" -std=c11 -c "$out/oc_cio2.c" -o "$out/host.o"
 xcrun clang++ "${host[@]}" -std=c++17 camera/mapper/CameraMapper.cpp tests/camera_mapper.cpp \
     "$out/host.o" -o "$out/check"
 "$out/check"
+# Rebuild both sides for the separate capture ABI. The fixture has no
+# devices or MMIO. Exercise the exact gate which precedes bus mastering.
+host+=(-DORCHARD_MAPPED_VIDEO)
+xcrun clang "${host[@]}" -std=c11 -c "$out/oc_cio2.c" -o "$out/mapped.o"
+xcrun clang++ "${host[@]}" -std=c++17 camera/mapper/CameraMapper.cpp tests/camera_mapper.cpp \
+    "$out/mapped.o" -o "$out/mapped"
+"$out/mapped"

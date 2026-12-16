@@ -21,6 +21,9 @@ struct IRSensor : InfraredIdentitySensor {
     Nub *rear;
     uint64_t began;
     uint64_t requested=0;
+#ifdef ORCHARD_MAPPED_VIDEO
+    const uint64_t *generation=nullptr;
+#endif
 #ifdef ORCHARD_IR_PREVIEW
     OCInfraredPacket *output=nullptr;
     uint64_t sequence=0;
@@ -77,11 +80,19 @@ struct IRReceiver {
         IOSleep(1);
         return oc_ir_channels(&dev,false) && !oc_cio2_start(&ring);
     }
-    bool ready() const { return oc_ir_receiving(&ring); }
+    bool ready() const {
+#ifdef ORCHARD_MAPPED_VIDEO
+        if (!orchard::cio2::activeCapture(dev)) return false;
+#endif
+        return oc_ir_receiving(&ring);
+    }
     bool collect(IRSensor &sensor) {
         // Three complete warmup frames before the requested descriptor. Reject stale
         // data and late completion. No rearming or export of image memory.
         for (unsigned i=0;i<150 && orchard::infrared::guarded(sensor);++i) {
+#ifdef ORCHARD_MAPPED_VIDEO
+            if (!orchard::cio2::activeCapture(dev)) return false;
+#endif
             const auto now=oc_now_us();
             if (!sensor.requested || now<sensor.requested || now-sensor.requested>=600000)
                 return false;
@@ -143,6 +154,11 @@ IRResult runIRPattern(IRSensor &sensor) {
         pci->configWrite16(4,cmd|0x402);
         if (pci->configRead16(4)!=(cmd|0x402)) return IRResult::receiver;
         if (!oc_ir_channels(&dev,false)) return IRResult::busy;
+#ifdef ORCHARD_MAPPED_VIDEO
+        if (!sensor.generation ||
+            !orchard::cio2::bindCapture(dev,*ring,*sensor.owner,*sensor.generation))
+            return IRResult::receiver;
+#endif
         if (oc_ir_prepare(ring,&dev)) return IRResult::receiver;
         IRReceiver rx{dev,*ring};
         sensor.began=oc_now_us();
@@ -154,6 +170,9 @@ IRResult runIRPattern(IRSensor &sensor) {
     };
     IRResult result=test();
     oc_cio2_release(ring);
+#ifdef ORCHARD_MAPPED_VIDEO
+    if (!orchard::cio2::releaseCapture(dev)) result=IRResult::shutdown;
+#endif
     if (!dev.master && !dev.quarantine) {
         pci->configWrite16(4,cmd);
         if (pm&3) pci->configWrite16(cap+4,pm&~0x8000u);
@@ -166,6 +185,9 @@ IRResult runIRPattern(IRSensor &sensor) {
 }
 
 IOReturn testIRPattern(IOService *owner,IOPCIDevice *pci,const char *&state,bool &offline
+#ifdef ORCHARD_MAPPED_VIDEO
+                       ,const uint64_t &generation
+#endif
 #ifdef ORCHARD_IR_PREVIEW
                        ,OCInfraredPacket *preview=nullptr,uint64_t sequence=0
 #endif
@@ -197,6 +219,9 @@ IOReturn testIRPattern(IOService *owner,IOPCIDevice *pci,const char *&state,bool
     const bool c=b && rear && !rear->isOpen() && rear->open(owner);
     if (c) {
         IRSensor sensor{{ir,{},rgb},owner,pci,rear,0};
+#ifdef ORCHARD_MAPPED_VIDEO
+        sensor.generation=&generation;
+#endif
 #ifdef ORCHARD_IR_PREVIEW
         sensor.output=preview;
         sensor.sequence=sequence;

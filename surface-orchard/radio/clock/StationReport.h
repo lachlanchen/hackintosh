@@ -6,7 +6,14 @@ static bool clockProfile(NSDictionary *gate,NSDictionary *pci,bool attached) {
     const uint8_t one=1;
     NSData *mark=[NSData dataWithBytes:&one length:1];
     if (![gate isKindOfClass:NSDictionary.class] || ![pci isKindOfClass:NSDictionary.class] ||
+#ifdef ORCHARD_FUSION
+        !attached || ![gate[@"OrchardNativeRevision"] isEqual:@"binding-18"] ||
+        ![gate[@"OrchardRadioMapState"] isEqual:@"host-span-checked-and-released"] ||
+        gate[@"IOPCIUseDeviceMapper"]!=(__bridge id)kCFBooleanTrue ||
+        ![pci[@"orchard,fusion"] isEqual:mark] || gate[@"OrchardClassMismatch"] ||
+#else
         ![gate[@"OrchardNativeRevision"] isEqual:@"binding-17"] || gate[@"OrchardClassMismatch"] ||
+#endif
         ![pci[@"pcidebug"] isEqual:@"1:0:0"] || ![pci[@"orchard,native-wifi-trial"] isEqual:mark] ||
         ![pci[@"orchard,station-mapped"] isEqual:mark] || ![pci[@"orchard,station-clock"] isEqual:mark] ||
         pci[@"orchard,station-start"] || pci[@"orchard,normal-station"] || pci[@"orchard,8897-map-trial"])

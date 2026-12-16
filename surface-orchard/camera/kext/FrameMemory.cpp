@@ -9,6 +9,7 @@ extern "C" {
 #include "oc_hw.h"
 }
 
+#ifndef ORCHARD_MAPPED_VIDEO
 static IOPCIDevice *pci(oc_dev *d) { return static_cast<IOPCIDevice *>(d->pci); }
 int oc_bus_master(oc_dev *d, bool enabled)
 {
@@ -17,6 +18,7 @@ int oc_bus_master(oc_dev *d, bool enabled)
     auto cmd = pci(d)->configRead16(kIOPCIConfigCommand);
     return cmd == 0xffff || bool(cmd & kIOPCICommandBusMaster) != enabled ? -1 : 0;
 }
+#endif
 
 uint64_t oc_now_us(void)
 {
@@ -38,6 +40,7 @@ int oc_stop_cio2(oc_dev *d, bool *halted)
     return *halted ? 0 : -1;
 }
 
+#ifndef ORCHARD_MAPPED_VIDEO
 int oc_dma_free(oc_dev *d, oc_dma *b)
 {
     if (d->quarantine || d->master) return -1;
@@ -89,3 +92,4 @@ fail:
     oc_dma_free(d,b);
     return -1;
 }
+#endif

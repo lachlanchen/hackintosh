@@ -112,6 +112,7 @@ def main(argv=None):
     compute = commands.add_parser("check-compute-boot",allow_abbrev=False,
                                   help="check a fresh compute.cfg or pair.cfg boot without a device request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
+    commands.add_parser("check-fusion-boot", help="inspect fusion.cfg without starting a device test")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
     revision = lab.add_mutually_exclusive_group()
@@ -199,6 +200,9 @@ def main(argv=None):
     if args.action == "check-preview-boot":
         from stage_preview import check_boot
         return check_boot()
+    if args.action == "check-fusion-boot":
+        from trial_fusion import check
+        return check()
     if args.action == "check-lab-boot":
         from stage_lab import check_boot
         return check_boot(require_scan=args.require_scan, require_join=args.require_join,

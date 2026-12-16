@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Included inside OrchardFrontVideo. The service lock also protects the
+// stream owner, the IR ticket, and the transition to a sealed camera.
+uint64_t mapEpoch=1;
+bool checked=false;
+
+bool mapCurrent() const { return __atomic_load_n(&mapEpoch,__ATOMIC_ACQUIRE)==1; }
+void expireMaps() { __atomic_store_n(&mapEpoch,0,__ATOMIC_RELEASE); }
+
+bool mapHost(IOPCIDevice &pci) {
+    const auto id=pci.getRegistryEntryID();
+    if (!id || pci.isInactive() || pci.isOpen() || pci.getProperty("iommu-parent") ||
+        pci.getProperty("IOPCIUseDeviceMapper") || !mapCurrent()) return false;
+    const auto command=pci.configRead16(kIOPCIConfigCommand);
+    if ((command&~0x402u) || !pci.open(this)) return false;
+    const bool ok=pci.configRead16(kIOPCIConfigCommand)==command &&
+        orchard::cio2::checkMaps(pci,*this,mapEpoch)==orchard::cio2::Result::passed;
+    if (!pci.isOpen(this)) return false;
+    pci.close(this);
+    return ok && mapCurrent() && !pci.isInactive() && !pci.isOpen() && getProvider()==&pci &&
+        pci.getRegistryEntryID()==id && pci.configRead16(kIOPCIConfigCommand)==command;
+}
+
+bool completeIR() {
+    using namespace orchard::fusion;
+    if (!indicatorUsed) return !infraredUsed;
+    return infraredUsed && same(*this,"InfraredLightStatus","white indicator GPIO cycled") &&
+        same(*this,"InfraredIDStatus","OV7251 standby; SC_REG5 zero") &&
+        same(*this,"InfraredPatternStatus","OV7251 vertical bars verified") &&
+        (same(*this,"InfraredPreviewStatus","passive exposure stopped") ||
+         same(*this,"InfraredPreviewStatus","tested"));
+}
+
+IOReturn mapRequest(bool seal) {
+    using namespace orchard::fusion;
+    if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+    const auto perform=[&]() -> IOReturn {
+        if (!mapCurrent() || sleeping || isInactive() || isOpen() || streamOwner || live.pci ||
+            live.dev.master || live.dev.quarantine || live.dev.mapping ||
+            checked!=seal || offline==seal || !gpuReleased()) return kIOReturnNotReady;
+        auto pci=OSDynamicCast(IOPCIDevice,getProvider());
+        if (!pci || pci->isInactive() || pci->isOpen()) return kIOReturnNotReady;
+        if (seal) {
+            if (!completeIR()) return kIOReturnNotReady;
+            offline=true;
+            cancelPattern();
+            return setProperty("OrchardCameraMapState","sealed") ? kIOReturnSuccess : kIOReturnNoMemory;
+        }
+        checked=true;
+        if (!setProperty("OrchardCameraMapState","checking")) return kIOReturnNoMemory;
+        if (!mapHost(*pci) || !gpuReleased() || !mapCurrent() || isInactive() || isOpen() ||
+            !setProperty("OrchardCameraMapState","host-checked-and-released")) {
+            setProperty("OrchardCameraMapState","blocked");
+            return kIOReturnNotReady;
+        }
+        offline=false;
+        return kIOReturnSuccess;
+    };
+    const auto result=perform();
+    IOLockUnlock(lock);
+    return result;
+}

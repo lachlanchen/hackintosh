@@ -1373,6 +1373,12 @@ and does not establish the cause of any observed system stall.
 
 ### Device-mapped station candidate
 
+For the one-boot alternative see [binding-18 on fusion.cfg](FUSION.md).
+Its first manual radio action uses the closed-device check in the
+native gate, with a separate request to attach the network controller
+only after release. It never loads two radio clients or uses the daily
+login trigger. The following binding-16 instructions remain separate.
+
 **Binding-16, build only.** Not the internal driver and not on
 `pair.cfg`. Before considering any station test under VT-d, the
 [paired marker check](#paired-kingston-trial) must pass on hardware.

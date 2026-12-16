@@ -1,6 +1,14 @@
 // One synchronous front-sensor exposure for the provisioned CMIO extension only.
 #include "FrontExposure.hpp"
 #include "FrontScenePacket.hpp"
+#ifdef ORCHARD_MAPPED_VIDEO
+#ifndef ORCHARD_IR_PREVIEW
+#error The mapped video experiment requires the passive IR preview build
+#endif
+#include "CameraMapper.hpp"
+#include "TrialPeers.hpp"
+#include <libkern/version.h>
+#endif
 #ifdef ORCHARD_REAR_ID
 #include "RearID.hpp"
 #ifdef ORCHARD_IR_ID
@@ -139,6 +147,9 @@ class OrchardFrontVideo : public IOService {
     IONotifier *power=nullptr;
     uint64_t expires=0;
     bool sleeping=false,attached=false;
+#ifdef ORCHARD_MAPPED_VIDEO
+#include "CameraGate.inc"
+#endif
 
     const char *captureKey() const {
 #ifdef ORCHARD_REAR_LIVE
@@ -163,10 +174,18 @@ class OrchardFrontVideo : public IOService {
     }
     static IOReturn powerChange(void *target,void *,UInt32 msg,IOService *,void *,vm_size_t) {
         auto s=static_cast<OrchardFrontVideo *>(target);
+#ifdef ORCHARD_MAPPED_VIDEO
+        if (msg==kIOMessageSystemWillSleep || msg==kIOMessageSystemWillPowerOff ||
+            msg==kIOMessageSystemWillRestart) s->expireMaps();
+#endif
         IOLockLock(s->lock);
         if (msg==kIOMessageSystemWillSleep || msg==kIOMessageSystemWillPowerOff ||
             msg==kIOMessageSystemWillRestart) {
             s->sleeping=true;
+#ifdef ORCHARD_MAPPED_VIDEO
+            s->offline=true;
+            s->setProperty("OrchardCameraMapState","expired");
+#endif
 #ifdef ORCHARD_IR_PATTERN
             s->cancelPattern();
 #endif
@@ -198,7 +217,11 @@ public:
             removeProperty("InfraredPreviewDeadlineUS");
             const char *state="expired";
             if (preview.take(oc_now_us()) && setProperty("InfraredPreviewStatus","consumed")) {
-                rc=testIRPattern(this,OSDynamicCast(IOPCIDevice,getProvider()),state,offline,&packet,++sequence);
+                rc=testIRPattern(this,OSDynamicCast(IOPCIDevice,getProvider()),state,offline,
+#ifdef ORCHARD_MAPPED_VIDEO
+                                 mapEpoch,
+#endif
+                                 &packet,++sequence);
                 if (!rc && !oc_ir_preview_valid(&packet,sizeof(packet),oc_now_us()*1000))
                     rc=kIOReturnBadMessageID;
             }
@@ -257,6 +280,17 @@ public:
 #endif
     bool start(IOService *provider) override {
         auto pci=OSDynamicCast(IOPCIDevice,provider);
+#ifdef ORCHARD_MAPPED_VIDEO
+        auto root=IORegistryEntry::getRegistryRoot();
+        if (!root || version_major!=24 || version_minor!=6 || version_revision!=0 ||
+            !orchard::fusion::same(*root,"OS Build Version","24G720") || !pci ||
+            !orchard::fusion::mark(*pci,"orchard,cio2-mapped") ||
+            pci->getProperty("orchard,lab-trial") ||
+            getProperty("IOPCIUseDeviceMapper")!=kOSBooleanTrue ||
+            !setProperty("OrchardCameraMapState","waiting-for-local-request")) return false;
+        offline=true;
+        live.generation=&mapEpoch;
+#endif
         const UInt8 one=1;
         auto marker=pci ? OSDynamicCast(OSData,pci->getProperty("orchard,front-scene-trial")) : nullptr;
         if (!orchardFrontTeam[0] || !marker || !marker->isEqualTo(&one,1) ||
@@ -361,6 +395,12 @@ public:
         if (kauth_getuid()!=0 || IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)
                 !=kIOReturnSuccess) return kIOReturnNotPrivileged;
         auto d=OSDynamicCast(OSDictionary,request);
+#ifdef ORCHARD_MAPPED_VIDEO
+        if (d && d->getCount()==1) {
+            if (d->getObject("CheckCIO2HostMapping")==kOSBooleanTrue) return mapRequest(false);
+            if (d->getObject("SealCIO2Trial")==kOSBooleanTrue) return mapRequest(true);
+        }
+#endif
 #ifdef ORCHARD_IR_ID
 #ifdef ORCHARD_IR_GUARD
         const bool pulse=d && d->getCount()==1 && d->getObject("TestIRWhiteIndicator")==kOSBooleanTrue;
@@ -401,7 +441,11 @@ public:
                 else {
                     patternReady=false;
                     const char *state="IR test unavailable";
-                    rc=testIRPattern(this,OSDynamicCast(IOPCIDevice,getProvider()),state,offline);
+                    rc=testIRPattern(this,OSDynamicCast(IOPCIDevice,getProvider()),state,offline
+#ifdef ORCHARD_MAPPED_VIDEO
+                                     ,mapEpoch
+#endif
+                                     );
                     if (!setProperty("InfraredPatternStatus",state)) rc=kIOReturnNoMemory;
 #ifdef ORCHARD_IR_PREVIEW
                     if (!rc && !offline) {
@@ -521,6 +565,10 @@ public:
     IOReturn setProperties(OSObject *) override { return kIOReturnUnsupported; }
 #endif
     void stop(IOService *p) override {
+#ifdef ORCHARD_MAPPED_VIDEO
+        expireMaps();
+        setProperty("OrchardCameraMapState","expired");
+#endif
 #ifdef ORCHARD_VIDEO_LIVE
         if (lock) {
             IOLockLock(lock);

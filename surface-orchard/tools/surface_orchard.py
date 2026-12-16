@@ -61,6 +61,12 @@ def describe(data, version, awdl, active=None):
     camera = data.get("front_camera_trial") or {}
     scene = camera.get("scene_build")
     print("macOS build:", data.get("macos_build","unknown"))
+    if "fusion_trial" in data:
+        print("Combined trial (fusion.cfg):",data["fusion_trial"])
+        print("Manual GPU inventory, gated video and mapped station. Run ./orchard check-fusion-boot.")
+        print("Station port:",data.get("marvell_interface_published"),"Bluetooth USB:",data.get("marvell_bluetooth_usb"))
+        print("awdl0 present:",awdl,"No AirDrop or CUDA completion inferred.")
+        return
     compute = data.get("compute_trial")
     if compute in ("retired", *COMPUTE_REVISIONS.values()):
         mapper = data.get("radio_map_trial")
@@ -219,6 +225,9 @@ def main(argv=None):
         return check_cameras(data, version, active)
     describe(data,version,"awdl0" in links,active)
     if args.check_startup:
+        if "fusion_trial" in data:
+            print("Not a daily boot. Fusion never starts the experimental devices automatically.")
+            return 77
         if data.get("compute_trial") in ("retired", *COMPUTE_REVISIONS.values()):
             print("Daily startup checks do not apply to this boot.")
             return 77

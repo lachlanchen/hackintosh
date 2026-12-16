@@ -1,0 +1,165 @@
+"""Identity and state of the combined test. No I/O or hardware requests."""
+from hashlib import sha256
+import re
+
+CAMERA = "art.lazying.driver.OrchardFrontVideo"
+GPU = "art.lazying.driver.OrchardGP106Qualification"
+WIFI = "brainworks.driver.MarvellW8897"
+CAMERA_UUID = "965CB1C5-C0B1-3D67-8D93-701104783C96"
+WIFI_UUID = "54B1B995-0124-3862-A536-57116EE3BF52"
+WAIT = "waiting-for-local-request"
+MAPPED = "host-checked-and-released"
+RELEASED = "host-span-checked-and-released"
+GPU_KEYS = ("gp106-memory-trial", "gp106-manual-trial")
+CAMERA_KEYS = ("front-scene-trial", "passive-preview", "cio2-mapped")
+RADIO_KEYS = ("native-wifi-trial", "station-mapped", "station-clock", "fusion")
+IDS = ("vendor-id", "device-id", "subsystem-vendor-id", "subsystem-id", "revision-id", "class-code")
+IDLE = ("idle", "idle", "locked", "locked")
+WHITE = "white indicator GPIO cycled"
+STANDBY = "OV7251 standby; SC_REG5 zero"
+BARS = "OV7251 vertical bars verified"
+EXPOSED = "passive exposure stopped"
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def marks(keys):
+    return {"orchard,"+k: b"\1" for k in keys}
+
+
+def drivers(loaded, inventory_uuid):
+    wanted = {GPU: ("0.1.0",inventory_uuid), WIFI: ("1.0.0",WIFI_UUID), CAMERA: ("0.1.0",CAMERA_UUID)}
+    found = set()
+    for line in loaded.splitlines():
+        if "art.lazying.driver.Orchard" not in line and "brainworks.driver.Marvell" not in line:
+            continue
+        m = re.search(r"\b((?:art\.lazying\.driver\.Orchard|brainworks\.driver\.Marvell)\w+)"
+                      r"\s+\(([^)]+)\)\s+([\da-fA-F-]{36})\b", line)
+        require(m and m[1] not in found and wanted.get(m[1]) == (m[2],m[3].upper()),
+                "Unexpected or duplicate trial driver")
+        found.add(m[1])
+    require(found == wanted.keys(), "Need all three pinned fusion drivers")
+
+
+def device(node, bdf, ids, keys, kind, bundle):
+    require(isinstance(node,dict) and node.get("IOObjectClass") == "IOPCIDevice" and
+            node.get("pcidebug") == bdf and
+            all(node.get(k)==v.to_bytes(4,"little") for k,v in zip(IDS,ids)) and
+            {k:v for k,v in node.items() if k.startswith("orchard,")} == marks(keys),
+            "Wrong endpoint or marker for "+kind)
+    children = [c for c in node["IORegistryEntryChildren"] if c.get("IOObjectClass")==kind]
+    require(len(children)==1 and children[0].get("CFBundleIdentifier")==bundle, "Missing or duplicate "+kind)
+    return children[0]
+
+
+def stage_gpu(ports, bdf, node):
+    from orchard_postboot import aperture_state
+    from check_gpu import verified_inventory, SUCCESS
+    status = aperture_state(ports,bdf)
+    size = node["OrchardCapacityState"]
+    memory = node["OrchardTrainingMemoryState"]
+    values = ("OrchardCopyMask","OrchardUnsharedMask","OrchardVRAMMiB","OrchardAddressableMiB")
+    if status["state"]==WAIT:
+        require(size=="awaiting-memory" and memory=="awaiting-identity" and
+                not any(k in node for k in (*values,"OrchardTrainingMemoryStatus","OrchardBAR0Check",
+                    "OrchardPCICommand","OrchardPCIDState","OrchardBoot0","OrchardDecodeEnableIssued",
+                    "OrchardDecodeRestored")), "GTX identity already attempted")
+        return "identify"
+    require(status["silicon_verified"] and node.get("OrchardBAR0Check")=="physical-confirmed",
+            "GTX PCI state or identity not confirmed")
+    if memory==WAIT:
+        require(size=="awaiting-memory" and "OrchardTrainingMemoryStatus" not in node and
+                not any(k in node for k in values), "Partial GTX mapping")
+        return "map-and-release"
+    code = node.get("OrchardTrainingMemoryStatus")
+    require(memory==SUCCESS and type(code) is int and code==0, "GTX memory not released")
+    if size==WAIT:
+        require(not any(k in node for k in values), "Partial inventory")
+        return "inspect-engines"
+    require(verified_inventory(node), "GTX inventory not released")
+    return "released"
+
+
+def check_camera(cam):
+    numbers = {"FrontSceneABI":1,"RearSceneABI":1,"InfraredPreviewABI":1,
+               "RearContinuousRate":24,"FrontContinuousRate":24,"FrontSceneWarmup":3,"FrontBurstCount":4}
+    require(all(type(cam.get(k)) is int and cam[k]==v for k,v in numbers.items()) and
+            all(cam.get(k) is True for k in ("IOPCIUseDeviceMapper","FrontNativeField","FrontPackedField"))
+            and cam.get("FrontField")=="full" and
+            all(cam.get(k) in ("idle","stream stopped") for k in ("FrontCaptureStatus","RearCaptureStatus"))
+            and "InfraredPreviewDeadlineUS" not in cam, "Busy or mismatched camera")
+    return tuple(cam["Infrared"+key+"Status"] for key in ("Light","ID","Pattern","Preview"))
+
+
+def trial(loaded, ports, bdf, cameras, radios):
+    from orchard_postboot import INVENTORY_UUID, recorded_gtx
+    drivers(loaded, INVENTORY_UUID)
+    require(len(cameras)==len(radios)==1, "Require the combined camera and radio")
+    gpu = recorded_gtx(ports,bdf)
+    g = device(gpu,"2:0:0",(0x10de,0x1c20,0x1414,0x24,0xa1,0x030200),
+               GPU_KEYS,"OrchardGP106Qualification",GPU)
+    require(g.get("OrchardAperturePolicy")=="inventory-v1", "Not the inventory GPU driver")
+    c,w = cameras[0],radios[0]
+    cam = device(c,"0:20:3",(0x8086,0x9d32,0x8086,0x7270,1,0x048000),
+                 CAMERA_KEYS,"OrchardFrontVideo",CAMERA)
+    attached = "orchard,native-wifi-ready" in w
+    keys = RADIO_KEYS+(("native-wifi-ready",) if attached else ())
+    gate = device(w,"1:0:0",(0x11ab,0x2b38,7,0x045e,0,0x020000),keys,"OrchardNativeGate",WIFI)
+    require(gate.get("OrchardNativeRevision")=="binding-18" and gate.get("IOPCIUseDeviceMapper") is True and
+            gate.get("OrchardNativeState")==("matching" if attached else "waiting") and
+            "OrchardClassMismatch" not in gate, "Unexpected fusion gate")
+    cm,wm = cam["OrchardCameraMapState"],gate["OrchardRadioMapState"]
+    for node,state in ((c,cm),(w,wm)):
+        if state==WAIT:
+            require(node.get("iommu-selection")==bytes(4) and not {"iommu-parent","IOPCIUseDeviceMapper"} &
+                    node.keys(), "Preexisting camera or radio mapping")
+    require(len(c["IORegistryEntryChildren"])==1 and
+            len(w["IORegistryEntryChildren"])==1+int(attached), "Competing camera or radio driver")
+    ids = [n["IORegistryEntryID"] for n in (ports[0],gpu,g,c,cam,w,gate)]
+    require(all(type(v) is int and 0<v<1<<64 for v in ids) and len(set(ids))==len(ids),
+            "Invalid driver lifetimes")
+    tag = sha256(b"".join(v.to_bytes(8,"little") for v in ids)).hexdigest()
+    return {"generation":tag,"gpu":stage_gpu(ports,bdf,g),"inventory":g["OrchardCapacityState"],
+            "camera":cm,"ir":check_camera(cam),"radio":wm,"attached":attached}
+
+
+def next_steps(row, controllers):
+    """Determine which single manual request is admissible. Never perform it."""
+    from trial_devices import idle_controller, completed
+    require(isinstance(controllers,list) and len(controllers)==int(row["attached"]), "Controller changed")
+    cam,radio,ir = row["camera"],row["radio"],row["ir"]
+    if cam!="sealed":
+        require(radio==WAIT and not controllers, "Radio must wait for camera release")
+    if cam==WAIT:
+        require(ir==IDLE, "Premature sensor access")
+        return (row["gpu"],) if row["gpu"]!="released" else ("map-camera",)
+    require(row["gpu"]=="released", "GTX still in use")
+    if cam==MAPPED:
+        if ir==IDLE:
+            return "ir-pulse","seal-camera"
+        if ir==(WHITE,"idle","locked","locked"):
+            return ("ir-standby",)
+        if ir==(WHITE,STANDBY,"awaiting local request","locked"):
+            return ("ir-pattern",)
+        if ir==(WHITE,STANDBY,BARS,"tested"):
+            return "ir-still","seal-camera"
+        if ir==(WHITE,STANDBY,BARS,EXPOSED):
+            return ("seal-camera",)
+        raise ValueError("Incomplete or failed IR check; inspect the camera locally")
+    require(cam=="sealed" and ir in (IDLE,(WHITE,STANDBY,BARS,"expired"),(WHITE,STANDBY,BARS,EXPOSED)),
+            "Camera not sealed")
+    if radio==WAIT and not controllers:
+        return ("map-radio",)
+    require(radio==RELEASED, "Radio host buffers not released")
+    if not controllers:
+        return ("attach",)
+    card = controllers[0]
+    require(card.get("IOPCIUseDeviceMapper") is True and card.get("OrchardStationMapper")=="device-v1",
+            "Unconfirmed station mapper")
+    if idle_controller(card,True):
+        return ("start",)
+    require(completed("start",controllers), "Radio startup not confirmed. Do not retry")
+    return "measure-clock","clock-status"

@@ -1,0 +1,210 @@
+import contextlib
+import io
+from pathlib import Path
+import plistlib
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
+import fusion_state as f
+import orchard_postboot as post
+import trial_fusion as request
+import stage_fusion as stage
+from native_wifi_abi import native_plist
+from verify_native_imports import check_personalities
+
+
+def pci(number,addr,ids,keys,service):
+    root = dict(IOObjectClass="IOPCIDevice", IORegistryEntryID=number, pcidebug=addr,
+                IORegistryEntryChildren=[service])
+    root["iommu-selection"] = bytes(4)
+    root.update(f.marks(keys))
+    root.update({k:v.to_bytes(4,"little") for k,v in zip(f.IDS,ids)})
+    return root
+
+
+class CombinedTrial(unittest.TestCase):
+    def setUp(self):
+        self.gpu = dict(IOObjectClass=post.MANUAL,CFBundleIdentifier=f.GPU,IORegistryEntryID=103,
+                        OrchardAperturePolicy="inventory-v1",OrchardApertureState=f.WAIT,
+                        OrchardTrainingMemoryState="awaiting-identity",OrchardCapacityState="awaiting-memory")
+        self.camera = dict(IOObjectClass="OrchardFrontVideo",CFBundleIdentifier=f.CAMERA,IORegistryEntryID=105,
+                           IOPCIUseDeviceMapper=True,FrontSceneABI=1,RearSceneABI=1,InfraredPreviewABI=1,
+                           RearContinuousRate=24,FrontContinuousRate=24,FrontSceneWarmup=3,FrontBurstCount=4,
+                           FrontNativeField=True,FrontPackedField=True,FrontField="full",
+                           FrontCaptureStatus="idle",RearCaptureStatus="idle",InfraredLightStatus="idle",
+                           InfraredIDStatus="idle",InfraredPatternStatus="locked",InfraredPreviewStatus="locked",
+                           OrchardCameraMapState=f.WAIT)
+        self.radio = dict(IOObjectClass="OrchardNativeGate",CFBundleIdentifier=f.WIFI,IORegistryEntryID=107,
+                          IOPCIUseDeviceMapper=True,OrchardNativeRevision="binding-18",OrchardNativeState="waiting",
+                          OrchardRadioMapState=f.WAIT)
+        self.g = pci(102,"2:0:0",(0x10de,0x1c20,0x1414,0x24,0xa1,0x030200),f.GPU_KEYS,self.gpu)
+        self.c = pci(104,"0:20:3",(0x8086,0x9d32,0x8086,0x7270,1,0x048000),f.CAMERA_KEYS,self.camera)
+        self.w = pci(106,"1:0:0",(0x11ab,0x2b38,7,0x045e,0,0x020000),f.RADIO_KEYS,self.radio)
+        self.port = {"IOObjectClass":"IOPCIDevice","IORegistryEntryName":"RP05","IORegistryEntryID":101,
+                     "vendor-id":b"\x86\x80\0\0","pcidebug":"0:28:4","IORegistryEntryChildren":[self.g]}
+        self.loaded = (f"{f.GPU} (0.1.0) {post.INVENTORY_UUID}\n{f.CAMERA} (0.1.0) {f.CAMERA_UUID}\n"
+                       f"{f.WIFI} (1.0.0) {f.WIFI_UUID}\n")
+        self.cards = []
+        self.bdf = b"0000:02:00.0"
+
+    def snapshot(self):
+        return f.trial(self.loaded,[self.port],self.bdf,[self.c],[self.w])
+
+    def next(self):
+        return f.next_steps(self.snapshot(),self.cards)
+
+    def inventory(self, state="init-needed-and-released"):
+        self.assertEqual(self.next(),("identify",))
+        self.gpu.update(OrchardApertureState="GP106-identified",OrchardBAR0Check="physical-confirmed",
+                        OrchardPCICommand=0,OrchardPCIDState=0,OrchardBoot0=0x136000a1,
+                        OrchardDecodeEnableIssued=True,OrchardDecodeRestored=True,
+                        OrchardTrainingMemoryState=f.WAIT)
+        self.assertEqual(self.next(),("map-and-release",))
+        self.gpu.update(OrchardTrainingMemoryState="training-memory-prepared-and-released",
+                        OrchardTrainingMemoryStatus=0,OrchardCapacityState=f.WAIT)
+        self.assertEqual(self.next(),("inspect-engines",))
+        self.gpu["OrchardCapacityState"] = state
+
+    def test_manual_chain(self):
+        tag = self.snapshot()["generation"]
+        self.inventory()
+        self.assertEqual(self.next(),("map-camera",))
+        self.camera["OrchardCameraMapState"]=f.MAPPED
+        self.assertEqual(self.next(),("ir-pulse","seal-camera"))
+        self.camera["InfraredLightStatus"]=f.WHITE
+        self.assertEqual(self.next(),("ir-standby",))
+        self.camera.update(InfraredIDStatus=f.STANDBY,InfraredPatternStatus="awaiting local request")
+        self.assertEqual(self.next(),("ir-pattern",))
+        self.camera.update(InfraredPatternStatus=f.BARS,InfraredPreviewStatus="tested")
+        self.assertEqual(self.next(),("ir-still","seal-camera"))
+        self.camera["InfraredPreviewStatus"]="armed"
+        self.assertRaises(ValueError,self.next)
+        self.camera["InfraredPreviewStatus"]=f.EXPOSED
+        self.assertEqual(self.next(),("seal-camera",))
+        self.camera["OrchardCameraMapState"]="sealed"
+        self.assertEqual(self.next(),("map-radio",))
+        self.radio["OrchardRadioMapState"]=f.RELEASED
+        self.assertEqual(self.next(),("attach",))
+        self.w["orchard,native-wifi-ready"]=b"\1"
+        self.radio["OrchardNativeState"]="matching"
+        self.assertRaises(ValueError,self.next)
+        card = dict(IOObjectClass="MarvellW8897Controller",CFBundleIdentifier=f.WIFI,IORegistryEntryID=108,
+                    IOPCIPrimaryMatch="0x2b3811ab",OrchardNativeController=True,MarvellAutoStart=False,
+                    IOPCIUseDeviceMapper=True,OrchardStationMapper="device-v1",MarvellBringupStage="unsupported",
+                    MarvellBringupReason="no-grounded-reset-semantic",MarvellBAR0MapStatus="indexed-resource",
+                    MarvellBAR2MapStatus="indexed-resource")
+        self.cards.append(card)
+        self.w["IORegistryEntryChildren"].append(card)
+        self.assertEqual(self.next(),("start",))
+        card.update(OrchardNativePort=True,MarvellFirmwareBands=7,IORegistryEntryChildren=[
+            {"IOObjectClass":"OrchardPort","IOInterfaceType":6,"BSD Name":"en4","OrchardStationReady":True},
+            dict(IOObjectClass="OrchardInfra",IOInterfaceName="en4")])
+        self.assertEqual(self.next(),("measure-clock","clock-status"))
+        self.assertEqual(tag,self.snapshot()["generation"])
+        card["OrchardStationStopped"]=True
+        self.assertRaises(ValueError,self.next)
+
+    def test_missing_or_changed_evidence(self):
+        self.assertIsNone(post.compute_owner([self.port],self.bdf,self.loaded))
+        for key in (f.CAMERA_UUID,f.WIFI_UUID,post.INVENTORY_UUID):
+            with patch.object(self,"loaded",self.loaded.replace(key,"00000000-0000-0000-0000-000000000000")):
+                self.assertRaises(ValueError,self.next)
+        for extra in (self.loaded,"art.lazying.driver.OrchardCamera (0.1.0)"):
+            with patch.object(self,"loaded",self.loaded+extra):
+                self.assertRaises(ValueError,self.next)
+        for obj,key,val in (
+                (self.gpu,"OrchardTrainingMemoryStatus",0),(self.gpu,"OrchardAperturePolicy","physical-v2"),
+                (self.c,"orchard,lab-trial",b"\1"), (self.camera,"FrontSceneABI",True),
+                (self.camera,"RearCaptureStatus","streaming"), (self.camera,"IOPCIUseDeviceMapper",1),
+                (self.camera,"InfraredLightStatus",f.WHITE), (self.w,"orchard,station-start",b"\x0c"),
+                (self.w,"iommu-parent",1), (self.radio,"OrchardClassMismatch",None),
+                (self.radio,"OrchardRadioMapState",f.RELEASED), (self.port,"IORegistryEntryID",102),
+                (self.radio,"OrchardNativeRevision","binding-17")):
+            with self.subTest(key=key),patch.dict(obj,{key:val}):
+                self.assertRaises(ValueError,self.next)
+        for obj in (self.gpu,self.g,self.port,self.c,self.w,self.camera,self.radio):
+            tag = self.snapshot()["generation"]
+            with patch.dict(obj,IORegistryEntryID=234):
+                self.assertNotEqual(tag,self.snapshot()["generation"])
+        with patch.dict(self.camera,OrchardCameraMapState=f.MAPPED):
+            self.assertRaises(ValueError,self.next)
+        self.inventory("unknown-table-and-released")
+        self.assertEqual(self.next(),("map-camera",))
+        for k,v in (("OrchardDecodeRestored",False),("OrchardVRAMMiB",6144),
+                    ("OrchardCapacityState","checking"),("OrchardTrainingMemoryStatus",False)):
+            with patch.dict(self.gpu,{k:v}):
+                self.assertRaises(ValueError,self.next)
+
+    def test_no_permission_by_default(self):
+        with patch.object(request,"login_snapshot",return_value=None),patch.object(request.subprocess,"run") as run:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(request.check(),77)
+                self.assertEqual(request.check("identify"),77)
+            run.assert_not_called()
+        self.assertRaises(ValueError,request.arguments,"start-all")
+        for action in request.ACTIONS:
+            self.assertTrue(request.arguments(action)[0].is_absolute())
+
+    def test_camera_skipped_and_no_airdrop_claim(self):
+        self.inventory("size-confirmed-and-released")
+        self.assertRaises(ValueError,self.next)
+        self.gpu.update(OrchardCopyMask=3,OrchardUnsharedMask=2,OrchardVRAMMiB=6144,OrchardAddressableMiB=5760)
+        self.camera["OrchardCameraMapState"]="sealed"
+        self.assertEqual(self.next(),("map-radio",))
+        self.assertNotIn("airdrop",request.ACTIONS)
+
+    def test_no_fallback_to_older_radio(self):
+        info = {"CFBundleIdentifier":f.WIFI,"OSBundleLibraries":{},"IOKitPersonalities":{"MarvellW8897-PCIe":{
+            "IOPCIPrimaryMatch":"0x2b3811ab","MarvellAutoStart":False,"IOProviderClass":"IOPCIDevice",
+            "CFBundleIdentifier":f.WIFI,"IOClass":"MarvellW8897Controller"}}}
+        native_plist(info,mapped=True,clock=True,fusion=True)
+        check_personalities(info,mapped=True,clock=True,fusion=True)
+        self.assertRaises(ValueError,check_personalities,info,mapped=True,clock=True)
+        for owner in info["IOKitPersonalities"].values():
+            for bad in (1,False,None):
+                with patch.dict(owner,IOPCIUseDeviceMapper=bad):
+                    self.assertRaises(ValueError,check_personalities,info,mapped=True,clock=True,fusion=True)
+
+    def test_login_report_and_observer_veto(self):
+        def registry(kind,key,*args):
+            return {"RP05":[self.port],"orchard,front-scene-trial":[self.c],"orchard,fusion":[self.w],
+                    "IntelAccelerator":[{}],"IOMapper":[{}]}.get(key,[])
+
+        def read(path,*args):
+            return {"kmutil":self.loaded.encode(),"pmset":b"AC Power","sw_vers":b"24G720",
+                    "sysctl":b""}[Path(path).name]
+
+        with (patch.object(post,"registry",side_effect=registry),
+              patch.object(post,"run",side_effect=read), patch.object(post.subprocess,"run") as runner):
+            runner.return_value.returncode=1
+            login=post.report(only_trial=True)
+            request.baseline(login)
+            self.assertEqual(login["fusion_generation"],self.snapshot()["generation"])
+            self.assertIsNone(login["compute_trial"])
+            with patch.dict(self.radio,OrchardNativeState="matching"):
+                self.assertRaises(ValueError,request.baseline,post.report(only_trial=True))
+        with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
+              patch.object(request,"camera_clients_present",return_value=False),
+              patch.object(request,"route_present",return_value=True)):
+            self.assertEqual(request.observe(login)[1],("identify",))
+            with patch.dict(self.radio,IORegistryEntryID=999):
+                self.assertRaises(ValueError,request.observe,login)
+            with patch.dict(self.camera,IORegistryEntryID=998):
+                self.assertRaises(ValueError,request.observe,login)
+
+    def test_additive_configuration(self):
+        original = {"Kernel":{"Add":[{"Enabled":True,"Arch":"x86_64","MinKernel":"24.6.0",
+                                       "MaxKernel":"24.6.0","BundlePath":"OrchardGP106Qualification.kext"}]},
+                    "DeviceProperties":{"Add":{},"Delete":{}}}
+        with patch.object(stage,"policy") as policy:
+            cfg = plistlib.loads(stage.configuration(original))
+            policy.assert_called_once_with(original)
+            self.assertEqual(cfg["Kernel"]["Add"][:1],original["Kernel"]["Add"])
+            self.assertEqual(cfg["DeviceProperties"]["Add"],
+                             {stage.CIO2:f.marks(f.CAMERA_KEYS),stage.WLAN:f.marks(f.RADIO_KEYS)})
+            self.assertRaises(ValueError,stage.configuration,cfg)
+            original["DeviceProperties"]["Delete"][stage.WLAN.upper()]=[]
+            self.assertRaises(ValueError,stage.configuration,original)
+        self.assertEqual(stage.FUSION.shortcut,b"if chainloader /SB2/fusion/OpenCore.efi; then\n  boot\nfi\n")

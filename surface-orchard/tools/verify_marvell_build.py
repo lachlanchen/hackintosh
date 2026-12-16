@@ -33,14 +33,23 @@ def stack_frames(paths, expected):
     return frames
 
 
-def check_stack(source, objects, *, buffer=False, mapped=False, clock=False):
+def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fusion=False):
     cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
                        {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
                         "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
     core = stack_frames(list((source/"build/mlan-core").glob("*.su")), {p.stem for p in objects})
-    check(len(cpp) == (561 if clock else 554 if mapped else 532 if buffer else 528)
+    check(not fusion or clock, "Combined station needs the clock build")
+    check(len(cpp) == (571 if fusion else 561 if clock else 554 if mapped else 532 if buffer else 528)
           and len(core) == (862 if clock else 859),
           "Recheck compiled station function coverage")
+    if fusion:
+        for key in ("10companions", "13willTerminate", "21powerStateDidChangeTo",
+                    "22powerStateWillChangeTo", "4stop", "8checkMap", "8parentID"):
+            sizes = [size for symbol, size in cpp if symbol.startswith("_ZN17OrchardNativeGate"+key)]
+            check(len(sizes) == 1 and 0 < sizes[0] <= 128, f"Recheck combined gate budget: {key}")
+        entries = [size for symbol, size in cpp if symbol.startswith("_ZN7orchard6fusion")
+                   or symbol.startswith("_ZZN17OrchardNativeGate10companions")]
+        check(len(entries) == 3 and all(0 < size <= 128 for size in entries), "Combined handoff budget")
     if clock:
         check(mapped, "The station clock client needs a retained device mapper")
         for key, count in (("15stationTimebase", 2), ("10clockOwner", 1), ("15clockGeneration", 1),
@@ -67,7 +76,9 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False):
                     "13willTerminate", "22powerStateWillChangeTo", "21powerStateDidChangeTo",
                     "5radio7qualify"):
             sizes = [size for symbol, size in cpp if key in symbol]
-            check(len(sizes) == (2 if key == "13StationDomain7current" else 1) and
+            doubled = key == "13StationDomain7current" or (fusion and key in
+                        ("13willTerminate", "22powerStateWillChangeTo", "21powerStateDidChangeTo"))
+            check(len(sizes) == (2 if doubled else 1) and
                   all(0 < size <= 128 for size in sizes), f"Recheck mapper budget: {key}")
     for key in ("16connectCallFired", "6upload"):
         sizes = [size for symbol, size in cpp if key in symbol]
@@ -84,6 +95,7 @@ def main():
     profile.add_argument("--buffer", action="store_true", help="check the binding-15 build reports")
     profile.add_argument("--mapped", action="store_true", help="check the device-mapped station reports")
     profile.add_argument("--clock", action="store_true", help="check the device-mapped station clock trial")
+    profile.add_argument("--fusion", action="store_true", help="check the combined station trial")
     args = parser.parse_args()
     source = args.source.resolve()
     kext = source / "build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
@@ -110,9 +122,10 @@ def main():
               "no_simd_registers_in_disassembly": True,
               "automatic_firmware_start": False, "pci_match": "11ab:2b38",
               "hardware_tested": False, "installed": False}
-    if args.stack or args.buffer or args.mapped or args.clock:
+    if args.stack or args.buffer or args.mapped or args.clock or args.fusion:
         result["stack"] = check_stack(source, objects, buffer=args.buffer,
-                                      mapped=args.mapped or args.clock, clock=args.clock)
+                                      mapped=args.mapped or args.clock or args.fusion,
+                                      clock=args.clock or args.fusion, fusion=args.fusion)
     print(json.dumps(result, indent=2))
 
 

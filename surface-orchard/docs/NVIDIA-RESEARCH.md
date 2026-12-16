@@ -1938,6 +1938,11 @@ above. Neither the capacity nor the mapper review runs automatically.
 
 #### Firmware and engine inventory
 
+The [combined manual trial](FUSION.md) uses this same inventory-v1
+GPU binary with a different camera and radio policy. Its first check is
+`./orchard check-fusion-boot`. The isolated commands below are for
+`pair.cfg` only. Neither profile submits a compute job.
+
 **Staged on the Kingston as `pair.cfg`, not booted.** This alternative third stage checks
 whether power-on initialization is still needed before trying the size
 register. The Surface's earlier BOOT0 and DMA mapping results do not

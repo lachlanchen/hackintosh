@@ -22,7 +22,7 @@ struct Binding {
     uint64_t epoch,deviceID,mapperID;
     uintptr_t system;
     uint16_t command;
-    bool valid() const {
+    bool valid(bool active=false) const {
         if (!epoch || !deviceID || !mapperID || deviceID==mapperID || !system || (system&7) ||
             system==reinterpret_cast<uintptr_t>(&mapper) || system!=systemDomain() ||
             __atomic_load_n(&generation,__ATOMIC_ACQUIRE)!=epoch ||
@@ -31,7 +31,7 @@ struct Binding {
             pci.getRegistryEntryID()!=deviceID || mapper.getRegistryEntryID()!=mapperID ||
             mapper.isInactive() || mapper.getPageSize()!=4096 ||
             pci.getBusNumber()!=0 || pci.getDeviceNumber()!=20 || pci.getFunctionNumber()!=3 ||
-            (command&~0x402u) || pci.configRead16(kIOPCIConfigCommand)!=command ||
+            (command&~0x402u) || pci.configRead16(kIOPCIConfigCommand)!=(command|(active?4u:0u)) ||
             pci.configRead32(kIOPCIConfigVendorID)!=0x9d328086 ||
             pci.configRead32(kIOPCIConfigSubSystemVendorID)!=0x72708086 ||
             pci.configRead32(kIOPCIConfigRevisionID)!=0x04800001) return false;
@@ -56,6 +56,9 @@ struct Map {
     uint64_t *list;
     unsigned bytes,pages;
     bool prepared;
+#ifdef ORCHARD_MAPPED_VIDEO
+    bool initialized;
+#endif
 
     bool bound() const {
         return prepared && dma->getMemoryDescriptor()==memory &&
@@ -100,6 +103,9 @@ struct Map {
                 ok=false;
             OSSafeReleaseNULL(dma);
         }
+#ifdef ORCHARD_MAPPED_VIDEO
+        if (initialized) bzero(base,pages*4096);
+#endif
         OSSafeReleaseNULL(memory);
         *slot={};
         *this={};
@@ -113,7 +119,7 @@ struct Session {
     static void *operator new(size_t n) noexcept { return IOMalloc(n); }
     static void operator delete(void *p) noexcept { IOFree(p,sizeof(Session)); }
 
-    const Binding &binding;
+    const Binding binding;
     oc_dev dev{};
     oc_cio2 ring{};
     Map maps[maxMaps]{};
@@ -122,7 +128,16 @@ struct Session {
     unsigned used=0, pages=0;
     bool released=true;
 
-    explicit Session(const Binding &b):binding(b) { dev.pci=this; }
+    explicit Session(const Binding &b):binding(b) {
+        dev.pci=this;
+#ifdef ORCHARD_MAPPED_VIDEO
+        dev.mapping=this;
+#endif
+    }
+#ifdef ORCHARD_MAPPED_VIDEO
+    oc_cio2 *capture=nullptr;
+    bool attempted=false;
+#endif
 
     int allocate(oc_dma *slot,size_t bytes) {
         if (!slot || !bytes || bytes>2097152 || used>=maxMaps || dev.master || dev.quarantine ||
@@ -144,6 +159,9 @@ struct Session {
                 (a<b ? b-a<other.pages*4096 : a-b<n*4096)) return -1;
         }
         bzero(entry.base,n*4096);
+#ifdef ORCHARD_MAPPED_VIDEO
+        entry.initialized=true;
+#endif
         return 0;
     }
 
@@ -158,19 +176,19 @@ struct Session {
         return released ? 0 : -1;
     }
 
-    bool storage(const Mode &m) {
+    bool storage(const Mode &m,const oc_cio2 &layout) {
         unsigned index=0;
         const auto accept=[&](const oc_dma &d,unsigned size) {
             return index<used && maps[index++].matches(d,size);
         };
-        if (!accept(ring.fbpt,4096) || !accept(ring.dummy_page,4096) ||
-            !accept(ring.dummy_lop,4096)) return false;
+        if (!accept(layout.fbpt,4096) || !accept(layout.dummy_page,4096) ||
+            !accept(layout.dummy_lop,4096)) return false;
         const unsigned bytes=m.stride*m.height;
         const bool full=bytes>2097152;
         for (unsigned i=0;i<m.slots;++i) {
-            if (!accept(ring.buf[i],full ? unsigned(OCPartBytes) : bytes)) return false;
-            if (full) for (const auto &tail:ring.tail[i]) if (!accept(tail,OCPartBytes)) return false;
-            if (!accept(ring.lop[i][0],4096) || (full && !accept(ring.lop[i][1],4096))) return false;
+            if (!accept(layout.buf[i],full ? unsigned(OCPartBytes) : bytes)) return false;
+            if (full) for (const auto &tail:layout.tail[i]) if (!accept(tail,OCPartBytes)) return false;
+            if (!accept(layout.lop[i][0],4096) || (full && !accept(layout.lop[i][1],4096))) return false;
         }
         if (index!=used || pages!=3+m.slots*((bytes+4095)/4096+(full ? 2 : 1))) return false;
         for (unsigned i=0;i<pages;++i) scratch[i]=uint32_t(address[i]>>12);
@@ -181,7 +199,7 @@ struct Session {
         if (!binding.valid()) return Result::binding;
         if (oc_cio2_setup(&ring,&dev,m.port,m.lanes,m.hz,m.width,m.height,m.slots))
             return Result::allocation;
-        if (ring.dev!=&dev || dev.master || dev.quarantine || !storage(m)) return Result::layout;
+        if (ring.dev!=&dev || dev.master || dev.quarantine || !storage(m,ring)) return Result::layout;
         const unsigned directions[]={kIODirectionOut,kIODirectionIn};
         for (unsigned direction:directions) {
             if (!binding.valid()) return Result::binding;
@@ -193,7 +211,7 @@ struct Session {
                 if (!binding.valid()) return Result::binding;
                 if (!entry.segments(true)) return Result::sync;
             }
-            if (!storage(m) || !table(ring,m)) return Result::layout;
+            if (!storage(m,ring) || !table(ring,m)) return Result::layout;
         }
         return binding.valid() ? Result::passed : Result::binding;
     }
@@ -241,9 +259,13 @@ Result checkMaps(IOPCIDevice &pci,IOService &owner,const uint64_t &generation) {
 }
 }
 
+#ifdef ORCHARD_MAPPED_VIDEO
+#include "MappedCapture.inc"
+#else
 extern "C" int oc_dma_alloc(oc_dev *d,size_t bytes,oc_dma *slot) {
     return static_cast<orchard::cio2::Session *>(d->pci)->allocate(slot,bytes);
 }
 extern "C" int oc_dma_free(oc_dev *d,oc_dma *slot) {
     return static_cast<orchard::cio2::Session *>(d->pci)->drop(slot);
 }
+#endif

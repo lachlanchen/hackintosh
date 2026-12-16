@@ -43,8 +43,15 @@ static bool ready(io_service_t gate,io_service_t pci,io_service_t card) {
     bool same=again && IOObjectIsEqualTo(gate,again);
     if (again) IOObjectRelease(again);
     if (!same || !clockProfile(
-        fields(gate,@[@"OrchardNativeRevision",@"OrchardNativeState",@"OrchardClassMismatch"]),
+        fields(gate,@[@"OrchardNativeRevision",@"OrchardNativeState",@"OrchardClassMismatch",
+#ifdef ORCHARD_FUSION
+                      @"OrchardRadioMapState",@"IOPCIUseDeviceMapper",
+#endif
+                      ]),
         fields(pci,@[@"pcidebug",@"orchard,station-mapped",@"orchard,station-clock",
+#ifdef ORCHARD_FUSION
+                     @"orchard,fusion",
+#endif
                      @"orchard,native-wifi-trial",@"orchard,native-wifi-ready",@"orchard,normal-station",
                      @"orchard,station-start",@"orchard,8897-map-trial",@"iommu-selection",
                      @"iommu-parent",@"IOPCIUseDeviceMapper"]),card!=0)) return false;
@@ -147,7 +154,11 @@ static int inspect(io_service_t gate,io_service_t pci,io_service_t card,
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
+#ifdef ORCHARD_FUSION
+        bool attach=false; // The separate fusion helper owns the two pre-attach checks.
+#else
         bool attach=argc==2 && !strcmp(argv[1],"--attach");
+#endif
         bool begin=argc==2 && !strcmp(argv[1],"--measure-clock");
         bool read=argc==2 && !strcmp(argv[1],"--status");
         if (argc!=1 && !attach && !begin && !read) return 2;

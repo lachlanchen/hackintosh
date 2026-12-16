@@ -1,0 +1,159 @@
+"""Read-only fusion inventory by default. One local, attended request at a time."""
+import argparse
+import fcntl
+import os
+import plistlib
+import re
+import subprocess
+import sys
+import time
+
+from camera_runtime import registry, run, verify_stream_release
+from check_gpu import READER, camera_clients_present, login_snapshot, recorded_dmar
+from check_restart import route_present
+from cuda_pascal import surface_endpoint, surface_ports
+from fusion_state import require, trial, next_steps
+from orchard_postboot import gtx_generation
+from stage_fusion import HELPERS, check_helpers
+from trial_devices import GUARD, IMAGE, IR_PATTERN, IR_STILL, TOOL, camera_wiring, completed
+
+GPU = ("identify","map-and-release","inspect-engines")
+HANDOFF = ("map-camera","seal-camera","map-radio","attach")
+INFRARED = {"ir-pulse":(GUARD,"--pulse"),"ir-standby":(GUARD,"--standby"),
+            "ir-pattern":(IR_PATTERN,"--bars"),"ir-still":(IR_STILL,"--allow-still")}
+ACTIONS = (*GPU,*HANDOFF,*INFRARED,"start","measure-clock","clock-status")
+ADMIN = ["/usr/bin/sudo","-n","--"]
+
+
+def baseline(login):
+    require(login and login.get("fusion_trial")=="waiting" and login.get("ac_power") is True and
+            login.get("intel_accelerator_attached") is True and login.get("gtx_generation") and
+            login.get("gpu_aperture")=={"state":"waiting-for-local-request","silicon_verified":False} and
+            login.get("marvell_controller_attached") is False and login.get("marvell_bluetooth_usb") is False and
+            login.get("legacy_camera_kext_loaded") is False and
+            re.fullmatch("[a-f0-9]{64}",str(login.get("fusion_generation"))),
+            "No complete idle fusion.cfg report from this login")
+
+
+def observe(login):
+    loaded = run("/usr/bin/kmutil","showloaded","--list-only").decode()
+    roots = registry("-n","RP05")
+    bdf,_ = surface_endpoint(roots)
+    ports = surface_ports(roots)
+    cameras = registry("-k","orchard,front-scene-trial",2)
+    radios = registry("-k","orchard,fusion",2)
+    row = trial(loaded,ports,bdf,cameras,radios)
+    require(gtx_generation(ports,bdf)==login["gtx_generation"] and row["generation"]==login["fusion_generation"],
+            "Different PCI or driver lifetime than login")
+    cards = registry("-c","MarvellW8897Controller",2)
+    steps = next_steps(row,cards)
+    if cards:
+        sibling = [n for n in radios[0]["IORegistryEntryChildren"]
+                   if n.get("IOObjectClass")=="MarvellW8897Controller"]
+        identity = cards[0].get("IORegistryEntryID")
+        require(type(identity) is int and identity>0 and len(sibling)==1 and
+                sibling[0].get("IORegistryEntryID")==identity, "Wrong controller")
+        row["controller"] = identity
+    if steps[0]!="measure-clock":
+        require(not any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c
+                        for n in registry("-c","IOUSBHostDevice",1)), "Unexpected active Bluetooth radio")
+    require(not camera_clients_present() and route_present() and
+            b"AC Power" in run("/usr/bin/pmset","-g","ps") and registry("-c","IntelAccelerator",1),
+            "Require closed cameras, independent en1, AC and the Intel panel")
+    return row,steps
+
+
+def arguments(action):
+    if action in GPU:
+        return [HELPERS/"request-qualification","--"+action]
+    if action in HANDOFF:
+        return [HELPERS/"request-trial","--"+action]
+    if action in INFRARED:
+        return list(INFRARED[action])
+    if action=="start":
+        return [TOOL,"--start-core",IMAGE]
+    if action in ("measure-clock","clock-status"):
+        return [HELPERS/"request-clock","--status" if action=="clock-status" else "--measure-clock"]
+    raise ValueError("No combined action selected")
+
+
+def check(action=None):
+    login = login_snapshot()
+    try:
+        baseline(login)
+    except ValueError as exc:
+        print(str(exc)+". No request.")
+        return 77
+    require(os.getuid()!=0 and run("/usr/bin/sw_vers","-buildVersion").strip()==b"24G720" and
+            b"dart=" not in run("/usr/sbin/sysctl","-n","kern.bootargs") and
+            registry("-c","IOMapper",1) and recorded_dmar(run(str(READER),"--dmar-stdout")) and
+            not any(registry("-k",k,1) for k in ("orchard,station-start","orchard,normal-station",
+                                               "orchard,8897-map-trial","orchard,lab-trial")),
+            "Wrong host, mapper or automatic boot")
+    check_helpers()
+    before = observe(login)
+    row,steps = before
+    verify_stream_release(("11",))
+    require(camera_wiring(), "Camera sensor buses not confirmed")
+    if action:
+        require(action in steps and sys.stdin.isatty(), "Wrong phase or not in a local terminal")
+    probe = [HELPERS/"request-trial"]
+    if row["attached"]:
+        probe.append("--check-attached")
+    subprocess.run(probe,check=True,timeout=10)
+    require(before==observe(login) and login_snapshot()==login, "Fusion state changed during observation")
+    print("Fusion: GTX",row["gpu"],"("+row["inventory"]+") | camera",row["camera"],"| radio",row["radio"])
+    print("IR:",", ".join(row["ir"]))
+    print("Next manual step:", " or ".join(steps))
+    if not action:
+        print("No request. No evidence of GPU execution or AirDrop from these checks.")
+        return 0
+    if action=="start":
+        current = subprocess.check_output([*ADMIN,TOOL,"--status"],text=True,timeout=10)
+        require(re.fullmatch(r"registered=0 initComplete=0 initStatus=\d+ hwSpecStatus=\d+ "
+                             r"lastEvent=0x[0-9a-fA-F]+ eventCount=0\s*",current),
+                "Firmware already registered or state uncertain")
+    check_helpers()
+    args = [*ADMIN,*arguments(action)]
+    rc = subprocess.run(args,timeout=90).returncode
+    if rc and not (action=="inspect-engines" and rc==77):
+        raise ValueError("Request not confirmed. Stop; do not retry")
+    if action in ("ir-still","measure-clock","clock-status"):
+        return rc
+    if action in ("attach","start"):
+        until = time.monotonic()+15
+        while time.monotonic()<until:
+            if completed(action,registry("-c","MarvellW8897Controller",2)):
+                break
+            time.sleep(0.5)
+        else:
+            raise ValueError("No radio completion. Stop; do not repeat")
+    now,after = observe(login)
+    expected = {"identify":"map-and-release","map-and-release":"inspect-engines","inspect-engines":"map-camera",
+                "map-camera":"ir-pulse","ir-pulse":"ir-standby","ir-standby":"ir-pattern","ir-pattern":"ir-still",
+                "seal-camera":"map-radio","map-radio":"attach","attach":"start","start":"measure-clock"}
+    require(expected[action] in after, "No exact transition. Stop; do not repeat")
+    if rc:
+        require(now["inventory"] in ("init-needed-and-released","unknown-table-and-released"),
+                "Unexpected GPU result")
+        print("GTX released, NOT initialized or usable. Stop GPU work on this boot.")
+    print("Verified one transition. Check physical display and indicator state before continuing.")
+    return rc
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+    parser.add_argument("action",nargs="?",choices=ACTIONS)
+    action = parser.parse_args().action
+    if not action:
+        return check()
+    with (HELPERS/"request-trial").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
+        return check(action)
+
+
+if __name__=="__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError,KeyError,ValueError,TypeError,subprocess.SubprocessError,plistlib.InvalidFileException) as exc:
+        raise SystemExit("Stopped: "+str(exc))

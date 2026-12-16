@@ -2066,3 +2066,12 @@ and a generation that changes on power transitions and detach. The
 test does not establish that CIO2 can get that mapper or that DMA,
 image capture, sleep or concurrent GPU operation would work. In
 particular, this does not promote IR from the pattern test to preview.
+
+**Later combined candidate:** The opt-in [fusion profile](FUSION.md)
+links these checks into a separate `mapped-video` build. The [manual
+gate](../camera/mapper/CameraGate.inc) requires released GTX inventory.
+[Capture](../camera/mapper/MappedCapture.inc) binds a fresh retained mapper
+per open, rechecks the live table and pages before bus mastering, and
+does not use a physical-address fallback. The host suite repeats all
+five layouts on the capture ABI and rejects 24 additional faults.
+This does not change the regular dual-video driver or authorize a photo.

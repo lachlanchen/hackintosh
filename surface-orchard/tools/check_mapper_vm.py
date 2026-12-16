@@ -116,7 +116,7 @@ def observer(work, llvm, *, alternate=False):
     return exe.read_bytes()
 
 
-def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None):
+def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
@@ -145,11 +145,16 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         files.update(grub)
         # Always keep both profiles, so an unintended fallback is observable.
         install("EFI/OC", False, probe)
-        install("SB2/compute", True, trial)
-        base = "SB2/compute" if emulate else "EFI/OC"
-        shortcut = "compute.cfg" if emulate else "control.cfg"
+        slug = "fusion" if fusion else "compute"
+        install("SB2/"+slug, True, trial)
+        base = "SB2/"+slug if emulate else "EFI/OC"
+        shortcut = slug+".cfg" if emulate else "control.cfg"
         files["boot/grub/grub.cfg"] = f"configfile /{shortcut}\n".encode("ascii")
         files[shortcut] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
+        if fusion and emulate:
+            from stage_fusion import FUSION
+            if files[shortcut] != FUSION.shortcut:
+                raise ValueError("Fusion shortcut does not match the reviewed entry")
     if saved:
         if saved not in ("nvram.plist", "nvram.fallback"):
             raise ValueError("Unexpected synthetic NVRAM file")
@@ -165,7 +170,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         disk.makedirs("EFI/OC/Drivers")
         if grub is not None:
             disk.makedirs("boot/grub")
-            disk.makedirs("SB2/compute/Drivers")
+            disk.makedirs("SB2/"+slug+"/Drivers")
         # The driver creates this directory if missing. Pre-create it so any
         # subsequent disk change, including a new variable file, fails the test.
         if emulate:
@@ -222,7 +227,9 @@ def guest(qemu, bios, work, image):
     return out.read_bytes()
 
 
-def run(qemu, bios, archive, llvm, *, grub_dir=None):
+def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False):
+    if fusion and grub_dir is None:
+        raise ValueError("Fusion requires the reviewed GRUB loaders")
     if os.getuid() == 0:
         raise ValueError("Do not use root")
     if (archive.is_symlink() or not archive.is_file() or archive.stat().st_size != mapper.ARCHIVE_SIZE or
@@ -252,7 +259,7 @@ def run(qemu, bios, archive, llvm, *, grub_dir=None):
         )
         with zipfile.ZipFile(BytesIO(data)) as z:
             for label, emulate, saved, legacy, expected in cases:
-                disk = media(work, z, probe, emulate, saved, legacy, grub=grub, trial=trial)
+                disk = media(work, z, probe, emulate, saved, legacy, grub=grub, trial=trial, fusion=fusion)
                 if grub and emulate:
                     expected = expected.replace(b"after:", b"trial:")
                 before = sha256(disk.read_bytes()).digest()
@@ -276,6 +283,7 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("llvm", type=Path)
     parser.add_argument("--grub-dir", type=Path, help="Use the two pinned Ubuntu EFI loaders in the VM")
+    parser.add_argument("--fusion", action="store_true", help="Check the exact fusion.cfg path with GRUB")
     args = parser.parse_args()
     run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
-        grub_dir=args.grub_dir)
+        grub_dir=args.grub_dir, fusion=args.fusion)

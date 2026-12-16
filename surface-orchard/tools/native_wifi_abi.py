@@ -59,7 +59,9 @@ def peer_unsupported(ast):
     return "\n".join(lines) + "\n"
 
 
-def native_plist(info, *, mapped=False, clock=False):
+def native_plist(info, *, mapped=False, clock=False, fusion=False):
+    if fusion and not clock:
+        raise ValueError("Combined trial requires the clock build")
     if clock and not mapped:
         raise ValueError("Clock measurement requires the manual mapper trial")
     card = info["IOKitPersonalities"]["MarvellW8897-PCIe"]
@@ -75,6 +77,8 @@ def native_plist(info, *, mapped=False, clock=False):
         card["IOPCIUseDeviceMapper"] = True
     if clock:
         marker["orchard,station-clock"] = b"\1"
+    if fusion:
+        marker["orchard,fusion"] = b"\1"
     card["IOPropertyMatch"] = {**marker, "orchard,native-wifi-ready": b"\1"}
     info["IOKitPersonalities"]["OrchardNativeGate"] = {
         "CFBundleIdentifier": card["CFBundleIdentifier"],
@@ -87,6 +91,8 @@ def native_plist(info, *, mapped=False, clock=False):
         "com.apple.iokit.IO80211Family": "1200.13.1",
         "com.apple.iokit.IOSkywalkFamily": "1.0",
     })
+    if fusion:
+        info["IOKitPersonalities"]["OrchardNativeGate"]["IOPCIUseDeviceMapper"] = True
     return info
 
 
@@ -97,6 +103,7 @@ if __name__ == "__main__":
     parser.add_argument("--join", action="store_true", help="Generate the isolated station join interface")
     parser.add_argument("--mapped", action="store_true", help="Require a distinct manual device-mapper marker")
     parser.add_argument("--clock", action="store_true", help="Require the separate station clock marker")
+    parser.add_argument("--fusion", action="store_true", help="Require a separate host mapping before attach")
     args = parser.parse_args()
     if args.clock and not args.mapped:
         parser.error("--clock requires --mapped")
@@ -107,6 +114,7 @@ if __name__ == "__main__":
     with args.out.open("x") as output:
         output.write(contents)
     if args.plist:
-        source = native_plist(plistlib.loads(args.plist.read_bytes()), mapped=args.mapped, clock=args.clock)
+        source = native_plist(plistlib.loads(args.plist.read_bytes()), mapped=args.mapped,
+                              clock=args.clock, fusion=args.fusion)
         args.plist.write_bytes(plistlib.dumps(source))
     print(f"Sequoia Wi-Fi: {len(handlers)} declared handlers; other requests explicitly unsupported.")

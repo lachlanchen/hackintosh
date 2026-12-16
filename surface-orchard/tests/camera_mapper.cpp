@@ -73,6 +73,82 @@ static Result attempt(unsigned fault,unsigned at=1,unsigned reject=0) {
     return result;
 }
 
+#ifdef ORCHARD_MAPPED_VIDEO
+static void capture(const Mode &m,unsigned fault) {
+    IOMapper system,mapper;
+    IOPCIDevice pci;
+    IOService client;
+    IOMapper::gSystem=&system;
+    client.provider=&pci;
+    pci.client=&client;
+    pci.parent=&mapper;
+    mapper.number=2;
+    pci.vendor=0x9d328086;
+    pci.subsystem=0x72708086;
+    pci.revision=0x04800001;
+    pci.command=0x402;
+    pci.bus=0;
+    pci.slot=20;
+    pci.fn=3;
+    io={&mapper,&pci};
+    oc_cio2 ring{};
+    oc_dev dev{};
+    dev.pci=&pci;
+    assert(oc_bus_master(&dev,true) && !activeCapture(dev));
+    if (fault==1) pci.parent=nullptr;
+    if (fault==2) pci.command=2;
+    if (fault==3) IOMapper::gSystem=&mapper;
+    if (fault==4) client.requested=false;
+    if (fault==5) pci.epoch=0;
+    if (fault==6) pci.power=3;
+    if (fault==7) mapper.dedicated=false;
+    if (fault==8) io.fault=1;
+    const bool opened=bindCapture(dev,ring,client,pci.epoch);
+    assert(opened==(!fault || fault>8));
+    if (opened) {
+        assert(!bindCapture(dev,ring,client,pci.epoch) && !activeCapture(dev));
+        if (fault==9) { io.fault=2; io.at=4; }
+        if (fault==10) { io.fault=18; io.at=4; }
+        int rc=oc_cio2_setup(&ring,&dev,m.port,m.lanes,m.hz,m.width,m.height,m.slots);
+        assert((rc==0)==(fault!=9));
+        if (!rc) {
+            if (fault==11) ring.fbpt.va[97]^=1;
+            if (fault==12) ++ring.width;
+            if (fault==13) ++pci.epoch;
+            if (fault==14) pci.parent=nullptr;
+            if (fault==15) ++ring.lop[0][0].pa[0];
+            if (fault==16) ring.buf[0].memory=nullptr;
+            if (fault==17) { io.fault=19; io.at=io.attempts; }
+            if (fault==18) { io.fault=21; io.at=io.attempts; }
+            if (fault==19) { io.fault=30; io.at=io.attempts; }
+            const bool run=!fault || fault>=20;
+            assert((oc_bus_master(&dev,true)==0)==run && activeCapture(dev)==run);
+            assert(oc_bus_master(&dev,true) && pci.enable==unsigned(run));
+            if (run) {
+                assert(io.walks==2*io.pages && io.out==io.attempts);
+                const auto before=io.buffers;
+                assert(oc_dma_free(&dev,&ring.fbpt) && io.buffers==before);
+                if (fault==20) ++pci.epoch;
+                if (fault==21) pci.parent=nullptr;
+                if (fault==22) ++mapper.number;
+                assert(activeCapture(dev)==(!fault || fault>=23));
+                assert(!oc_bus_master(&dev,false) && pci.command==0x402 && pci.disable==1);
+                dev.master=false;
+                assert(oc_bus_master(&dev,true) && !activeCapture(dev));
+                if (fault==23) { io.fault=32; io.at=io.attempts; }
+                if (fault==24) { io.fault=33; io.at=io.attempts; }
+            }
+            oc_cio2_release(&ring);
+        }
+        assert(releaseCapture(dev)==(fault!=13 && fault!=14 && fault<20));
+    }
+    assert(!dev.mapping && !io.bytes && !io.buffers && !io.commands && !io.prepared &&
+           !mapper.refs && !pci.memoryWrites && pci.enable==pci.disable);
+    IOMapper::gSystem=nullptr;
+    io={};
+}
+#endif
+
 int main() {
     assert(attempt(0)==Result::passed);
     assert(io.sessions==5 && io.attempts==123 && io.pages==18233 && io.walks==3*io.pages &&
@@ -117,4 +193,9 @@ int main() {
     }
     puts("CIO2: 5 layouts, 123 buffers, 18,233 pages, 54,699 segment checks.");
     puts("32 binding refusals, every allocation failure, 46 lifecycle and table failures. No hardware access.");
+#ifdef ORCHARD_MAPPED_VIDEO
+    for (const auto &m:modes) capture(m,0);
+    for (unsigned i=1;i<=24;++i) capture(modes[3],i);
+    puts("Mapped capture: 5 layouts, 24 injected failures, simulated PCI only.");
+#endif
 }

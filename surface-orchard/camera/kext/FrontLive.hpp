@@ -26,6 +26,9 @@ namespace {
 struct LiveDevice {
     oc_dev dev{};
     oc_cio2 ring{};
+#ifdef ORCHARD_MAPPED_VIDEO
+    const uint64_t *generation=nullptr;
+#endif
     Pads pads;
     IOPCIDevice *pci=nullptr;
     IOMemoryMap *map=nullptr;
@@ -63,12 +66,18 @@ struct LiveDevice {
         return error;
     }
     const char *next(OCRearPacket &out,uint64_t seq) {
+#ifdef ORCHARD_MAPPED_VIDEO
+        if (!orchard::cio2::activeCapture(dev)) return "rear mapper lost";
+#endif
         if (!rearMode || !ring.running || !sensor || rear.nub!=sensor || sensor->isInactive())
             return "rear sensor unavailable";
         rear.deadline=oc_now_us()+(warmup ? 700000 : 220000);
         if (!rear.lit()) return "rear indicator lost";
         oc_cio2_frame frame{};
         int rc=oc_cio2_live(&ring,&frame,&warmup,warmup ? 600 : 140);
+#ifdef ORCHARD_MAPPED_VIDEO
+        if (!orchard::cio2::activeCapture(dev)) return "rear mapper lost";
+#endif
         if (rc!=1) return ring.live_error ? ring.live_error : "rear frame timeout";
         if (!rear.lit() || ring.segmented || frame.buf>=ring.nbuf || frame.slot!=frame.buf ||
             ring.port!=0 || ring.lanes!=4 || ring.link_freq!=360000000 || !frame.data)
@@ -135,6 +144,10 @@ struct LiveDevice {
         if (pci->configRead16(cap+4)&3) return "CIO2 not in D0";
         pci->configWrite16(4,cmd|0x402);
         if (pci->configRead16(4)!=(cmd|0x402)) return "PCI command refused";
+#ifdef ORCHARD_MAPPED_VIDEO
+        if (!generation || !orchard::cio2::bindCapture(dev,ring,*service,*generation))
+            return "dedicated capture mapping unavailable";
+#endif
         for (unsigned i=0;i<20;++i)
             if (oc_rd(&dev,0,OC_CIO2_CDMAC0(i))&OC_CIO2_CDMAC0_DMA_EN) return "DMA active";
         for (unsigned i=0;i<4;++i)
@@ -169,12 +182,18 @@ struct LiveDevice {
         return writeReg(sensor,0x0100,1,1) ? nullptr : "stream start failed";
     }
     const char *next(OCFrontPacket &packet,uint64_t seq) {
+#ifdef ORCHARD_MAPPED_VIDEO
+        if (!orchard::cio2::activeCapture(dev)) return "front mapper lost";
+#endif
 #ifdef ORCHARD_REAR_LIVE
         if (rearMode) return "wrong camera connection";
 #endif
         if (!ring.running || !sensor || sensor->isInactive() || !light()) return "indicator or sensor lost";
         oc_cio2_frame frame{};
         int rc=oc_cio2_live(&ring,&frame,&warmup,warmup?600:140);
+#ifdef ORCHARD_MAPPED_VIDEO
+        if (!orchard::cio2::activeCapture(dev)) return "front mapper lost";
+#endif
 #ifdef ORCHARD_NATIVE_FIELD
         if (rc<0 && ring.live_error) return ring.live_error;
 #endif
@@ -252,7 +271,12 @@ struct LiveDevice {
             if (idle&4) oc_wr(&dev,0,0x1408,4);
         }
         oc_cio2_release(&ring);
+#ifdef ORCHARD_MAPPED_VIDEO
+        if (!orchard::cio2::releaseCapture(dev)) safe=false;
+        if (powered && !dev.master && !dev.quarantine) {
+#else
         if (powered) {
+#endif
             pci->configWrite16(4,cmd);
             if (pm&3) pci->configWrite16(cap+4,pm&~0x8000u);
             if (pci->configRead16(4)!=cmd || (pci->configRead16(cap+4)&3)!=(pm&3)) safe=false;

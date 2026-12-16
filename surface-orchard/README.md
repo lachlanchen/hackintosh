@@ -79,6 +79,13 @@ not a GPU or recovery entry, as the starting point for this machine.
 `./orchard daily-base` verifies it without mounting a disk. This is
 maintenance only, not a command to run at sign-in.
 
+**One attended boot for GPU, camera and Wi-Fi tests:** On the verified
+Kingston, choose `configfile /fusion.cfg` at GRUB. Keep AC, the base and
+the independent USB network connected. Leave Camera closed, sign in and
+run `./orchard check-fusion-boot` first. Read the [test order](docs/FUSION.md)
+before any request. This is a manual hardware trial, not CUDA or AirDrop.
+Use ordinary startup for automatic Wi-Fi and the daily camera drivers.
+
 **Built-in Wi-Fi off on compute.cfg or pair.cfg?** The GPU driver uses a different
 memory-mapping configuration. The compute test deliberately omits the
 Marvell and dual-video drivers. Use ordinary macOS for automatic startup.
@@ -117,6 +124,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
+| Combined device tests | `configfile /fusion.cfg` | [GTX inventory, mapped RGB/IR, then a native Wi-Fi station and clock](docs/FUSION.md). One phase at a time. No automatic activation or peer interface. |
 | Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Automatic join and bound traffic verified. |
 | Native Wi-Fi development | `configfile /lab.cfg` | [Binding-12 lab](docs/NATIVE-WIFI.md#binding-12-recovery-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |
 | One attended IR still | `configfile /preview.cfg` | [Preview trial](docs/CAMERA.md#one-passive-ir-still) only after USB verification. Run `./orchard check-preview-boot` first. Manual radio, no IR illumination, hardware result pending. |

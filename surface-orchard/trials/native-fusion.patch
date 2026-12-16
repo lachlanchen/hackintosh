@@ -1,0 +1,34 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -6,1 +6,3 @@
+-#include <sys/kauth.h>
++#include <sys/kauth.h>
++#include "TrialPeers.hpp"
++#include "RadioPhase.hpp"
+@@ -17,1 +19,2 @@
+-        !marked(device,"orchard,station-clock") ||
++        !marked(device,"orchard,fusion") ||
++        !marked(device,"orchard,station-clock") ||
+@@ -20,1 +23,1 @@
+-        device->getProperty("IOPCIUseDeviceMapper") || device->getProperty("iommu-parent") ||
++        device->getProperty("IOPCIUseDeviceMapper") ||
+@@ -65,1 +68,1 @@
+-    bool used=false;
++#include "RadioGate.inc"
+@@ -75,1 +78,5 @@
+-        if (!setProperty("OrchardNativeRevision","binding-17")) return false;
++        if (device->getProperty("iommu-parent") ||
++            getProperty("IOPCIUseDeviceMapper")!=kOSBooleanTrue ||
++            !setProperty("OrchardNativeRevision","binding-18") ||
++            !setProperty("OrchardRadioMapState","waiting-for-local-request") ||
++            !device->registerInterestedDriver(this)) return false;
+@@ -91,1 +98,2 @@
+-        if (!d || d->getCount()!=1 || d->getObject("AttachStationV17")!=kOSBooleanTrue)
++        const bool probe=d && d->getObject("Check8897HostMapping")==kOSBooleanTrue;
++        if (!d || d->getCount()!=1 || (!probe && d->getObject("AttachStationV18")!=kOSBooleanTrue))
+@@ -97,1 +105,4 @@
+-        if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL)) return kIOReturnExclusiveAccess;
++        if (!companions()) return kIOReturnNotReady;
++        if (probe) return checkMap(*device);
++        if (!trial.attach(device->getRegistryEntryID(),parentID(*device)) ||
++            !companions() || device->isOpen() || device->isInactive()) return kIOReturnExclusiveAccess;

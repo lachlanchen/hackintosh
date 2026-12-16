@@ -15,6 +15,9 @@ typedef struct oc_dev {
 #ifdef ORCHARD_FIXED_FRAME
     void *pci;
     bool master, quarantine;
+#ifdef ORCHARD_MAPPED_VIDEO
+    void *mapping;
+#endif
 #else
     io_connect_t conn;
 #endif

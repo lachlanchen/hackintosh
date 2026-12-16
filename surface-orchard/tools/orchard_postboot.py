@@ -347,7 +347,23 @@ def report(only_trial=False):
     radio_state, radio_generation = (None, None)
     if compute and compute[0] == "inventory-v1":
         radio_state, radio_generation = radio_map_snapshot(registry("-k", "orchard,8897-map-trial", 2), loaded)
+    fusion = {}
+    if any("orchard,cio2-mapped" in device for device in nodes):
+        # Keep the old, mutually exclusive lab and compute checks intact.
+        # The combined profile needs all newer UUIDs and a fresh idle snapshot.
+        from fusion_state import trial, next_steps
+        fusion["fusion_trial"] = "unconfirmed"
+        try:
+            row = trial(loaded, surface_ports(roots), bdf, nodes, registry("-k","orchard,fusion",2))
+            steps = next_steps(row, controllers)
+            fusion["fusion_trial"] = "manual"
+            if (steps == ("identify",) and not camera_clients_present() and
+                    not any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb)):
+                fusion = {"fusion_trial":"waiting","fusion_generation":row["generation"]}
+        except (KeyError, ValueError, TypeError, AttributeError):
+            pass
     return {
+        **fusion,
         "observed_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "boot_session": run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip(),
         "macos_build": run("/usr/bin/sw_vers", "-buildVersion").decode().strip(),
@@ -416,6 +432,9 @@ def open_when_ready(path, result):
     if armed == UUID(result["boot_session"]): return
     try: path.unlink()  # Consume even when this is another diagnostic boot.
     except FileNotFoundError: return
+    if "fusion_trial" in result:
+        result["viewer_handoff"] = "not opened: combined trial requires manual checks"
+        return
     camera = result["front_camera_trial"]
     if camera.get("front_scene") != SCENE_ATTACHED or "test_frame" in camera or "sensor_id" in camera:
         result["viewer_handoff"] = "not opened: live front-camera driver not confirmed"

@@ -40,15 +40,17 @@ def clock_queue(mlan, tmp):
     subprocess.run([test], check=True, timeout=180)
 
 
-def check(source, *, mapped=False, clock=False):
+def check(source, *, mapped=False, clock=False, fusion=False):
     # Do not put test includes or stand-in objects in the driver's source
     # tree. A native station must never contain the separate peer build.
     mlan = source/"nxp-mwifiex/mlan"
     gate = (source/"orchard/NativeGate.inc").read_text()
     require(not clock or mapped, "Clock build requires the manual mapper profile")
-    revision = 17 if clock else 16 if mapped else 15
+    require(not fusion or clock, "Combined station requires the clock build")
+    revision = 18 if fusion else 17 if clock else 16 if mapped else 15
     require(f'"binding-{revision}"' in gate and f'"AttachStationV{revision}"' in gate and
             ('"orchard,station-mapped"' in gate) == mapped and
+            ('"orchard,fusion"' in gate) == fusion and
             ('"orchard,station-clock"' in gate) == clock, "Missing manual gate")
     require((mlan/"mlan_decl.h").read_text().count("(*orchard_receive)") == 1,
             "Expected one MLAN receipt callback")
@@ -89,5 +91,6 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("--mapped", action="store_true")
     parser.add_argument("--clock", action="store_true")
+    parser.add_argument("--fusion", action="store_true")
     args = parser.parse_args()
-    check(args.source.resolve(strict=True), mapped=args.mapped, clock=args.clock)
+    check(args.source.resolve(strict=True), mapped=args.mapped, clock=args.clock, fusion=args.fusion)

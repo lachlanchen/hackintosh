@@ -13,7 +13,7 @@ mapper_flags=()
 case "${1:-baseline}" in
   baseline) ;;
   scan-list) results="$results/scan-list" ;;
-  native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock)
+  native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion)
     results="$results/$1"
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
@@ -23,7 +23,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -69,9 +69,10 @@ if [[ ${1:-baseline} == native* ]]; then
   recovery=false
   compact=false
   buffer=false
-  if [[ $1 == native-mapped || $1 == native-clock ]]; then
+  if [[ $1 == native-mapped || $1 == native-clock || $1 == native-fusion ]]; then
     mapper_flags+=(--mapped)
-    if [[ $1 == native-clock ]]; then mapper_flags+=(--clock); fi
+    if [[ $1 == native-clock || $1 == native-fusion ]]; then mapper_flags+=(--clock); fi
+    if [[ $1 == native-fusion ]]; then mapper_flags+=(--fusion); fi
     abi+=("${mapper_flags[@]}")
     buffer=true
   fi
@@ -140,7 +141,8 @@ if [[ ${1:-baseline} == native* ]]; then
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-compact.patch"
       scratch_host+=(-DORCHARD_SCRATCH_HOST)
       scratch_fault+=(-DORCHARD_SCRATCH_TEST)
-      if [[ $1 == native-clock ]]; then verify_flags+=(--clock)
+    if [[ $1 == native-fusion ]]; then verify_flags+=(--fusion)
+    elif [[ $1 == native-clock ]]; then verify_flags+=(--clock)
       elif [[ $1 == native-mapped ]]; then verify_flags+=(--mapped)
       elif [[ $buffer == true ]]; then verify_flags+=(--buffer)
       else verify_flags+=(--stack); fi
@@ -155,18 +157,26 @@ if [[ ${1:-baseline} == native* ]]; then
       for patch in station-submit station-receive station-lifetime station-span native-buffer; do
         /usr/bin/patch -F 0 -p1 < "$root/trials/$patch.patch"
       done
-      if [[ $1 == native-mapped || $1 == native-clock ]]; then
+      if [[ $1 == native-mapped || $1 == native-clock || $1 == native-fusion ]]; then
         cp "$root"/radio/mapper/{StationDomain,RadioMapper}.hpp Contents/MacOS/
         cp "$root/radio/mapper/RadioMapper.cpp" Contents/MacOS/RadioMapper.inc
         /usr/bin/patch -F 0 -p1 < "$root/trials/native-mapped.patch"
       fi
-      if [[ $1 == native-clock ]]; then
+      if [[ $1 == native-clock || $1 == native-fusion ]]; then
         cp "$root"/radio/clock/*.inc orchard/
         cp "$root"/radio/clock/Station{Clock,Timebase,Worker}.h nxp-mwifiex/mlan/
         /usr/bin/patch -F 0 -p1 < "$root/trials/native-clock.patch"
         objc=(-fobjc-arc -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework Foundation)
         xcrun clang "${objc[@]}" "$root/tests/station_clock.m" -o station_clock
         ./station_clock
+        if [[ $1 == native-fusion ]]; then
+          cp "$root"/radio/fusion/{RadioGate.inc,RadioPhase.hpp} "$root/fusion/TrialPeers.hpp" orchard/
+          /usr/bin/patch -F 0 -p1 < "$root/trials/native-fusion.patch"
+          xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+            "$root/tests/fusion_phase.cpp" -o fusion_phase
+          ./fusion_phase
+          objc+=(-DORCHARD_FUSION)
+        fi
         mkdir -p build
         xcrun clang "${objc[@]}" -framework CoreGraphics -framework SystemConfiguration -framework IOKit \
           "$root/radio/clock/request_clock.m" -o build/request-clock

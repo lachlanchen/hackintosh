@@ -7,6 +7,15 @@ cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 what=${1:-all}
+mapped=0
+if [[ $what == mapped-video ]]; then
+  [[ $# == 1 && $(xcrun --sdk macosx --show-sdk-version) == 15.2 ]]
+  mkdir -p build
+  ORCHARD_CAMERA_OUT=$(mktemp -d "$PWD/build/mapped-video.XXXXXXXX")
+  echo "Mapped video build: $ORCHARD_CAMERA_OUT"
+  mapped=1
+  what=ir-preview
+fi
 out=${ORCHARD_CAMERA_OUT:-build/camera}
 if [[ $what == rear-bars || $what == dual-video || $what == device-video || $what == ir-guard || $what == ir-trial || $what == ir-preview ]]; then out=${ORCHARD_CAMERA_OUT:-build/$what}; fi
 mkdir -p "$out"
@@ -132,6 +141,12 @@ build_kext() {
         kflags+=("-DORCHARD_FRONT_TEAM=\"$team\"")
       fi
     fi
+    if [[ $mapped == 1 ]]; then
+      kflags+=(-DORCHARD_MAPPED_VIDEO -Icamera/mapper -Ifusion)
+      xcrun clang++ "${kflags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
+        -Wall -Wextra -Werror -Wno-deprecated-declarations -c camera/mapper/CameraMapper.cpp -o "$obj/domain.o"
+      extra+=("$obj/domain.o")
+    fi
     xcrun clang "${kflags[@]}" -std=c11 -Wall -Werror -c camera/core/oc_cio2.c -o "$obj/cio2.o"
     xcrun clang++ "${kflags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wno-deprecated-declarations -c camera/kext/FrameMemory.cpp -o "$obj/memory.o"
     extra+=("$obj/cio2.o" "$obj/memory.o")
@@ -145,6 +160,12 @@ build_kext() {
   xcrun clang++ -target x86_64-apple-macos15.2 -isysroot "$sdk" -nostdlib -Wl,-kext -Wl,-reproducible \
     "$obj/module.o" "$obj/camera.o" ${extra[@]+"${extra[@]}"} -lkmodc++ -lkmod -lcc_kext -o "$b/MacOS/$name"
   cp "camera/kext/$info.plist" "$b/Info.plist"
+  if [[ $mapped == 1 ]]; then
+    local prefix="IOKitPersonalities.Front camera protected scene"
+    plutil -insert "$prefix.IOPCIUseDeviceMapper" -bool YES "$b/Info.plist"
+    plutil -insert "$prefix.IOPropertyMatch.orchard,cio2-mapped" -data AQ== "$b/Info.plist"
+    plutil -insert "$prefix.IOPropertyMatch.orchard,passive-preview" -data AQ== "$b/Info.plist"
+  fi
   plutil -lint "$b/Info.plist" >/dev/null
   codesign -s - -f "$out/$name.kext" >/dev/null 2>&1
   rm -rf "$obj"
@@ -351,5 +372,5 @@ case $what in
   kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|ir-guard) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

@@ -39,6 +39,14 @@ macOS build. Keep build and hardware gates in place across upgrades.
 
 ## What actually happened
 
+**2026-12-16, combined preparation:** [fusion.cfg](FUSION.md) is the
+single attended path for inventory-v1, CIO2 mapping, RGB/IR and the
+binding-18 station clock. It does not share a Wi-Fi owner with the
+mapper-only companion. Two driver builds matched; the host failure tests
+and seven virtual GRUB cases passed. First physical boot pending.
+Run `./orchard check-fusion-boot`, not the separate compute or lab commands.
+For automatic Wi-Fi and normal RGB service, still boot directly.
+
 **2026-12-16 local, direct startup recheck:** From the still-running
 physical-v2 boot, read-only verification of the internal ESP matched all
 401 OpenCore files, both loaders, the five-second picker and the exact
