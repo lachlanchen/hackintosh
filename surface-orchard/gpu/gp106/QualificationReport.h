@@ -1,5 +1,8 @@
 #pragma once
 #import <Foundation/Foundation.h>
+#ifdef ORCHARD_ENGINE_PATHS
+#include "EngineReport.h"
+#endif
 
 typedef enum {
     Stop, WaitingForIdentity, WaitingForMemory, Released, WaitingForSize,
@@ -81,6 +84,16 @@ static QualificationReport report(NSDictionary *d) {
 #ifdef ORCHARD_BOARD_WINDOW
 static QualificationReport report(NSDictionary *d) {
     const QualificationReport prior=inventoryReport(d);
+#ifdef ORCHARD_ENGINE_PATHS
+    if (![d[@"OrchardPathPolicy"] isEqual:@"domains-v1"]) return Stop;
+    id paths=d[@"OrchardEnginePaths"];
+    if (prior==Released || prior==UnknownEngines) {
+        if (![paths isKindOfClass:NSNumber.class]) return Stop;
+        unsigned present=prior==Released ? [d[@"OrchardCopyMask"] unsignedIntValue] : 0;
+        unsigned word=[paths unsignedIntValue];
+        if (!exactNumber(paths,word) || !orchard_paths_valid(word,present)) return Stop;
+    } else if (paths) return Stop;
+#endif
     id state=d[@"OrchardBoardState"], version=d[@"OrchardBoardVersion"];
     id images=d[@"OrchardBoardImages"], preos=d[@"OrchardBoardPreOS"];
     if (prior==InitNeeded && [state isEqual:@"layout-checked-and-released"]) {

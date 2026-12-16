@@ -36,14 +36,18 @@ CHANGES = {
 
 
 def configuration(data):
+    return extend_gpu(data,GPU_KEYS,BOARD_KEYS)
+
+
+def extend_gpu(data,expected,added):
     cfg=plistlib.loads(data)
     props=cfg["DeviceProperties"]
-    board=marks(BOARD_KEYS)
-    require(props["Add"][GPU]==marks(GPU_KEYS) and
-            not any(board.keys() & entry.keys() for entry in props["Add"].values()) and
+    extra=marks(added)
+    require(props["Add"][GPU]==marks(expected) and
+            not any(extra.keys() & entry.keys() for entry in props["Add"].values()) and
             not any(path.casefold()==GPU.casefold() for path in props["Delete"]),
-            "Unexpected board or GPU markers")
-    props["Add"][GPU].update(board)
+            "Unexpected GPU markers")
+    props["Add"][GPU].update(extra)
     return plistlib.dumps(cfg,sort_keys=False)
 
 

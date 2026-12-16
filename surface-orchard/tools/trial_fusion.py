@@ -68,6 +68,8 @@ def observe(login):
     require(("board" in row) is login.get("fusion_board",False),"GPU profile changed since login")
     require(row.get("receipt",False) is login.get("fusion_receipt",False),
             "Station timing profile changed since login")
+    require(row.get("paths",False) is login.get("fusion_paths",False),
+            "GPU domain policy changed since login")
     if row.get("receipt"):
         from fusion_state import receipt_cover
         receipt_cover(registry)
@@ -93,8 +95,12 @@ def clock_path(receipt):
     return HELPERS/"request-clock"
 
 
-def arguments(action, *, board=False, receipt=False):
+def arguments(action, *, board=False, receipt=False, paths=False):
     require(not receipt or board, "Receipt helper requires the board trial")
+    require(not paths or receipt, "Engine helper requires the combined receipt trial")
+    if paths and action in GPU:
+        from stage_paths_all import path_helper
+        return [path_helper(),"--"+action]
     if board and action in GPU+HANDOFF:
         from stage_board_all import HELPERS as readers
         return [readers/("request-qualification" if action in GPU else "request-board"),"--"+action]
@@ -168,6 +174,10 @@ def check(action=None, *, stop=False):
     helper = HELPERS/"request-trial"
     board="board" in row
     receipt=row.get("receipt",False)
+    paths=row.get("paths",False)
+    if paths:
+        from stage_paths_all import path_helper
+        path_helper()
     if receipt:
         clock_path(True)
     if board:
@@ -184,6 +194,8 @@ def check(action=None, *, stop=False):
     print(profile_name(login)+": GTX",row["gpu"],"("+row["inventory"]+") | camera",row["camera"],"| radio",row["radio"])
     if board:
         print("Board reader:",row["board"])
+    if paths:
+        print("GPU domain reader: active policy, not proof of enabled engines.")
     if receipt:
         print("Typing guard confirmed. Clock report includes bounded station receipt counts.")
     print("IR:",", ".join(row["ir"]))
@@ -205,7 +217,7 @@ def check(action=None, *, stop=False):
         subprocess.run([clock_path(receipt)],check=True,timeout=10)
         require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
     require(not stopped(login), "Fusion stopped for this boot")
-    args = [*ADMIN,*arguments(action,board=board,receipt=receipt)]
+    args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths)]
     rc = subprocess.run(args,timeout=90).returncode
     if rc and not (action in ("inspect-engines","inspect-board") and rc==77):
         raise ValueError("Request not confirmed. Stop; do not retry")

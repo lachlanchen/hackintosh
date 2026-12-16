@@ -120,7 +120,7 @@ case ${1:-identity} in
     exit 0 ;;
   identity) name=OrchardGP106Identity; source=gpu/gp106/OrchardGP106.cpp; test=tests/gp106_identity.cpp; define=() ;;
   aperture) name=OrchardGP106Aperture; source=gpu/gp106/OrchardGP106Aperture.cpp; test=tests/gp106_aperture.cpp; define=(-DORCHARD_APERTURE) ;;
-  memory|mapper|qualification|capacity|inventory|board)
+  memory|mapper|qualification|capacity|inventory|board|paths)
     python3 tools/build_pascal_launch.py
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch tests/gp106_training_vm.cpp -o "$out/vm-test"
     "$out/vm-test"
@@ -209,20 +209,24 @@ case ${1:-identity} in
       exit 0
     fi
     extra+=("$out/TrainingMemory.o")
-    if [[ $1 == qualification || $1 == capacity || $1 == inventory || $1 == board ]]; then
+    if [[ $1 == qualification || $1 == capacity || $1 == inventory || $1 == board || $1 == paths ]]; then
       name=OrchardGP106Qualification; source=gpu/gp106/OrchardGP106Qualification.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_QUALIFICATION)
       objc=(-fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible -framework Foundation)
-      if [[ $1 == capacity || $1 == inventory || $1 == board ]]; then
+      if [[ $1 == capacity || $1 == inventory || $1 == board || $1 == paths ]]; then
         units=(FrameArena FrameProbe)
         opts=(-DORCHARD_CAPACITY_ONLY -Ibuild/pascal-launch)
         objc+=(-DORCHARD_CAPACITY_ONLY)
-        if [[ $1 == inventory || $1 == board ]]; then
+        if [[ $1 == inventory || $1 == board || $1 == paths ]]; then
           opts+=(-DORCHARD_INVENTORY_ONLY)
           objc+=(-DORCHARD_INVENTORY_ONLY)
           probe_headers
           sources=(gpu/gp106/{FrameProbe,FrameArena}.cpp)
-          if [[ $1 == board ]]; then
+          if [[ $1 == board || $1 == paths ]]; then
+            if [[ $1 == paths ]]; then
+              opts+=(-DORCHARD_ENGINE_PATHS)
+              objc+=(-DORCHARD_ENGINE_PATHS)
+            fi
             opts+=(-DORCHARD_BOARD_WINDOW)
             objc+=(-DORCHARD_BOARD_WINDOW)
             units+=(Vbios)
@@ -249,7 +253,7 @@ case ${1:-identity} in
           extra+=("$out/$unit.o")
         done
       fi
-      xcrun clang "${objc[@]}" tests/gp106_report.m -o "$out/report-test"
+      xcrun clang "${objc[@]}" -framework IOKit tests/gp106_report.m -o "$out/report-test"
       "$out/report-test"
       xcrun clang "${objc[@]}" -framework IOKit -framework CoreGraphics -framework SystemConfiguration \
         gpu/gp106/request_qualification.m -o "$out/request-qualification"
@@ -264,7 +268,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|copy|copy-tsan|route|vbios|board-window]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|copy|copy-tsan|route|vbios|board-window]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -282,9 +286,13 @@ elif [[ $name = OrchardGP106MemoryTrial ]]; then
   cp gpu/gp106/MemoryTrial.plist "$bundle/Info.plist"
 elif [[ $name = OrchardGP106Qualification ]]; then
   cp gpu/gp106/Qualification.plist "$bundle/Info.plist"
-  if [[ $1 == board ]]; then
+  if [[ $1 == board || $1 == paths ]]; then
     plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-board-trial' \
       -data AQ== "$bundle/Info.plist"
+    if [[ $1 == paths ]]; then
+      plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-path-trial' \
+        -data AQ== "$bundle/Info.plist"
+    fi
   fi
 else
   python3 tools/gp106_aperture.py --info "$bundle/Info.plist"

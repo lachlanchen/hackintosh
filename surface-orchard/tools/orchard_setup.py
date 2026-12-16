@@ -143,6 +143,8 @@ def main(argv=None):
         if sub is gpu:
             mode.add_argument("--board", action="store_true",
                               help="validate the separate board-v1 build offline only")
+            mode.add_argument("--paths", action="store_true",
+                              help="validate the separate domains-v1 build offline only")
     gpu.add_argument("bundle", type=Path)
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
     video.add_argument("kingston", type=Path)
@@ -195,7 +197,8 @@ def main(argv=None):
         return 0
     if args.action == "verify-gpu":
         from gp106_imports import verify
-        verify(args.bundle.absolute(), capacity=args.capacity, survey=args.inventory, board=args.board)
+        verify(args.bundle.absolute(), capacity=args.capacity, survey=args.inventory,
+               board=args.board, paths=args.paths)
         return 0
     if args.action == "check-station-boot":
         from stage_station import check_boot

@@ -25,13 +25,19 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
     case BoardStatus::Shadowed: state="shadowed-and-released"; break;
     case BoardStatus::NoHeader: state="no-header-and-released"; break;
     case BoardStatus::Unrecognized: state="unrecognized-and-released"; break;
-    case BoardStatus::Layout:
-        if (!setProperty("OrchardBoardVersion",report.version,32) ||
+    case BoardStatus::Layout: {
+#ifdef ORCHARD_ENGINE_PATHS
+        constexpr unsigned versionBits=ORCHARD_WORD_PROPERTY_BITS;
+#else
+        constexpr unsigned versionBits=32;
+#endif
+        if (!setProperty("OrchardBoardVersion",report.version,versionBits) ||
             !setProperty("OrchardBoardImages",report.images,32) ||
             !setProperty("OrchardBoardPreOS",report.preos ? kOSBooleanTrue : kOSBooleanFalse))
             return kIOReturnNoMemory;
         state="layout-checked-and-released";
         break;
+    }
     default: return kIOReturnIOError;
     }
     return setProperty("OrchardBoardState",state) ? kIOReturnSuccess : kIOReturnNoMemory;

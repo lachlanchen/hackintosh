@@ -44,10 +44,16 @@ struct InventoryResult {
     Observation state;
     unsigned present,unshared;
     Capacity size;
+#ifdef ORCHARD_ENGINE_PATHS
+    uint32_t paths=0;
+#endif
 };
 template<class Bus> bool observe(Bus &bus,Lease lease,InventoryResult &result) {
     Survey r{};
     if (!bus.read(lease,r)) return false;
+#ifdef ORCHARD_ENGINE_PATHS
+    if (r.state==Observation::NeedsInit ? r.paths!=0 : !orchard_paths_valid(r.paths,r.present)) return false;
+#endif
     if (r.state==Observation::NeedsInit || r.state==Observation::UnknownTable) {
         auto empty=[](Sample s) { return !s.generation && !s.ordinal && !s.boot0 && !s.sizeWord; };
         if (r.present || r.unshared || !empty(r.size.first) || !empty(r.size.second)) return false;
@@ -58,6 +64,9 @@ template<class Bus> bool observe(Bus &bus,Lease lease,InventoryResult &result) {
     result.state=r.state;
     result.present=r.present;
     result.unshared=r.unshared;
+#ifdef ORCHARD_ENGINE_PATHS
+    result.paths=r.paths;
+#endif
     return true;
 }
 using Measurement=InventoryResult;
@@ -65,6 +74,9 @@ using Measurement=InventoryResult;
 // Do not read a ROM as part of the inventory. Only a completed,
 // released NeedsInit observation can arm a separate board request.
 inline bool boardEligible(const Measurement &result) {
+#ifdef ORCHARD_ENGINE_PATHS
+    if (result.paths) return false;
+#endif
     return result.state==Observation::NeedsInit && !result.present && !result.unshared &&
            !result.size.nominal && !result.size.addressable;
 }

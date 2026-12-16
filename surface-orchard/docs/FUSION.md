@@ -181,6 +181,36 @@ the existing manual clock step includes a
 [bounded descriptor count](NATIVE-WIFI.md#station-receipt-survey).
 No additional clock command, automatic firmware start or AirDrop claim.
 
+### Engine domain rehearsal
+
+This [private revision](../tools/stage_paths_all.py) keeps the same
+`all.cfg` name. It adds an [engine domain readout](NVIDIA-RESEARCH.md#engine-domain-readout)
+to the existing `inspect-engines` stage. It does not add a boot or
+manual operation. Only the GPU plist, GPU executable and configuration
+change in the 391-file receipt/typing copy. The camera, radio, keyboard
+and their handoff code stay byte-identical. A separately pinned GPU
+helper handles all four GPU requests on this build only.
+
+Start with the verified receipt copy above. Set `GPU_BUILD` to the
+output directory of the following build, not to the kext:
+
+```sh
+bash scripts/build_gp106.sh paths
+./orchard verify-gpu --paths "$GPU_BUILD/OrchardGP106Qualification.kext"
+python3 -B tools/stage_paths_all.py prepare "$GPU_BUILD"
+python3 -B tools/stage_paths_all.py check
+```
+
+The observer requires the new marker and driver UUID as well as the
+receipt radio, board-aware camera and active typing guard. A missing,
+premature or malformed domain report blocks handoff. Older board copies
+remain as build references: their firmware version can be interpreted
+as negative by macOS. Do not use those copies to qualify a new board.
+
+No publish, login installation, device start or disk selection is
+provided here. The current Kingston and normal system do not contain
+this reader. It cannot enable the radio or run a GPU workload by itself.
+
 ## Original Fusion
 
 **Testing of fusion.cfg paused after a [physical panel blackout](references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**

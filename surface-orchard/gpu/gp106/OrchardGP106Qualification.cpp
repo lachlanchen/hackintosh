@@ -114,6 +114,9 @@ bool OrchardGP106Qualification::start(IOService *provider) {
 #ifdef ORCHARD_CAPACITY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
         !setProperty("OrchardAperturePolicy","board-v1") ||
+#ifdef ORCHARD_ENGINE_PATHS
+        !setProperty("OrchardPathPolicy","domains-v1") ||
+#endif
         !setProperty("OrchardBoardState","awaiting-inventory") ||
 #elif defined(ORCHARD_INVENTORY_ONLY)
         !setProperty("OrchardAperturePolicy","inventory-v1") ||
@@ -212,6 +215,10 @@ IOReturn OrchardGP106Qualification::capacityOnce(IOPCIDevice *pci) {
         return kIOReturnIOError;
     }
 #ifdef ORCHARD_INVENTORY_ONLY
+#ifdef ORCHARD_ENGINE_PATHS
+    if (result.paths && !setProperty("OrchardEnginePaths",result.paths,ORCHARD_WORD_PROPERTY_BITS))
+        return kIOReturnNoMemory;
+#endif
     if (result.state==Observation::NeedsInit || result.state==Observation::UnknownTable) {
         const char *state=result.state==Observation::NeedsInit
             ? "init-needed-and-released" : "unknown-table-and-released";

@@ -2197,6 +2197,46 @@ the single third action `--inspect-engines` applicable. Do not use
 `--measure-capacity` or chain the actions. An incomplete inventory
 or exit 77 means stop, not retry. Keep ordinary startup separate.
 
+#### Engine domain readout
+
+The separate `paths` target extends the board reader, not the installed
+driver. It reuses the existing identity page to sample
+[MC_ENABLE and MC_ENABLE_PBDMA](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_mc_gp106.h#L77-L231)
+at offsets `0x200` and `0x204`. If the firmware marker is clear, neither
+register is touched and the board layout check remains the only possible
+GPU follow-up. A clear framebuffer enable skips TOP and PFB, even when
+the firmware marker is set. Changes between observation groups, an
+all-ones MC read or out-of-range queue bits invalidate the result.
+No PFIFO, CE or GR register aperture is mapped.
+
+For a released observation, [the summary](../gpu/gp106/EnginePaths.hpp)
+contains these fields:
+
+| Bits | Interpretation |
+| --- | --- |
+| 0-3 / 4-7 | Copy instances with a known TOP reset ID / the corresponding MC bit set |
+| 8-11 | Instances with a PFIFO engine number below nine |
+| 12-15 | PBDMA enable bits, not proof of queue ownership |
+| 16-21 | XBAR, L2, PRIV, FIFO, framebuffer and hub enables, in that order |
+| 22-23 | Graphics reset ID known / corresponding MC bit set |
+| 24-31 | Format tag `0xa1` |
+
+Do not derive an MC bit by shifting the instance number. A known
+domain does not establish that it belongs exclusively to one engine.
+No queue binding, route, usable video memory or CUDA execution follows
+from all bits being set. The same-boot report is available through
+`./orchard gpu` only after the matching release checks. See the
+[combined private rehearsal](FUSION.md#engine-domain-rehearsal).
+
+**Transport regression on 24G720.** IOKit's XML and binary
+`IOCFUnserializeWithSize` both decoded a 32-bit `0xa1ffa444` as
+`-0x5e005bbc`. A firmware version such as `0x86061234` has the same
+problem. Both fields in the new reader use 64-bit OSNumber containers
+while their accepted values remain limited to 32 bits. The
+[Objective-C tests](../tests/gp106_report.m) pass the signed and
+preserved forms through the installed framework and the helper parser.
+This is a real serialization test, not a physical register read.
+
 #### If the card needs initialization
 
 The first question is whether this specific card was initialized at

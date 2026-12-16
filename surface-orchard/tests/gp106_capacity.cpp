@@ -78,6 +78,9 @@ struct Surface {
         if (!read(lease,r.size)) return false;
         r.state=Observation::Complete;
         r.present=r.unshared=4;
+#ifdef ORCHARD_ENGINE_PATHS
+        r.paths=0xa1ffa444;
+#endif
         switch (fault) {
         case 17: r.state=Observation::None; break;
         case 18: r.present=0; break;
@@ -90,6 +93,9 @@ struct Surface {
         case 25: r={Observation::NeedsInit,0,0,{}}; break;
         case 26: r={Observation::UnknownTable,0,0,{}}; break;
         }
+#ifdef ORCHARD_ENGINE_PATHS
+        if (fault==24 || fault==26) r.paths=0xa1000000;
+#endif
         return true;
     }
 #endif

@@ -19,8 +19,19 @@ bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
             !current() || Probe::load(id.words)!=boot || !current()) return false;
         const auto status=table.words+0x40c/4;
         const auto marker=Probe::load(status);
+#ifdef ORCHARD_ENGINE_PATHS
+        using namespace copy::status;
+        uint32_t mc=0,pb=0;
+        auto stable=[&]() {
+            return !r.paths || (Probe::load(id.words+mcEnable/4)==mc &&
+                                Probe::load(id.words+mcPb/4)==pb);
+        };
+#endif
         auto unchanged=[&]() {
             return current() && Probe::load(id.words)==boot && current() &&
+#ifdef ORCHARD_ENGINE_PATHS
+                   stable() &&
+#endif
                    Probe::load(status)==marker && current();
         };
         if (marker==UINT32_MAX || !unchanged()) return false;
@@ -29,6 +40,18 @@ bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
             return true;
         }
 
+#ifdef ORCHARD_ENGINE_PATHS
+        // Same read-only identity page. No access to PFIFO, interrupts
+        // or the CE apertures, even if every enable bit happens to be set.
+        mc=Probe::load(id.words+mcEnable/4);
+        pb=Probe::load(id.words+mcPb/4);
+        r.paths=paths::common(mc,pb);
+        if (!r.paths || !stable()) return false;
+        if (!(mc&paths::memory)) {
+            r.state=Observation::UnknownTable;
+            return unchanged();
+        }
+#endif
         // Check configuration and identity between groups of eight reads.
         // Compare in place on the second pass to limit kernel stack use.
         uint32_t words[top::entries];
@@ -46,6 +69,10 @@ bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
             return unchanged();
         }
         r.present=engines.present;
+#ifdef ORCHARD_ENGINE_PATHS
+        r.paths|=paths::engines(mc,words,engines);
+        if (!orchard_paths_valid(r.paths,r.present)) return false;
+#endif
         for (unsigned i=0;i<top::copies;++i) {
             if ((engines.present&(1u<<i)) && !(engines.shared&(1u<<engines.copy[i].list)))
                 r.unshared|=1u<<i;

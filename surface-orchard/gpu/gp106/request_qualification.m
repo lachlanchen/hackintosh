@@ -28,9 +28,24 @@ static int sizeResult(io_service_t s) {
         return 77;
 #endif
     case UnknownEngines:
+#ifdef ORCHARD_ENGINE_PATHS
+        if (!([d[@"OrchardEnginePaths"] unsignedIntValue]&ORCHARD_PATH_MEMORY)) {
+            puts("Framebuffer disabled. PCI restored; engine table and VRAM skipped. Do not retry.");
+            return 77;
+        }
+#endif
         puts("Unrecognized engine table. PCI restored; no VRAM read. Do not retry.");
         return 77;
     case Released:
+#ifdef ORCHARD_ENGINE_PATHS
+        {
+            unsigned word=[d[@"OrchardEnginePaths"] unsignedIntValue];
+            printf("CE masks: domain known 0x%x, enabled 0x%x, index in range 0x%x. "
+                   "PBDMA enables 0x%x, shared path 0x%x/0x3f, GR domain %s. No route test.\n",
+                   word&15,(word>>4)&15,(word>>8)&15,(word>>12)&15,(word>>16)&63,
+                   word&(1u<<23) ? "enabled" : word&(1u<<22) ? "off" : "unknown");
+        }
+#endif
         printf("Firmware marker set. Copy mask 0x%x, unshared lists 0x%x; "
                "6144 MiB nominal, %u MiB addressable. PCI restored. No queue or execution.\n",
                [d[@"OrchardCopyMask"] unsignedIntValue],[d[@"OrchardUnsharedMask"] unsignedIntValue],

@@ -2,6 +2,7 @@
 #include "gp106_probe_fixture.hpp"
 #include "../gpu/gp106/FrameProbe.hpp"
 #include <cstdio>
+#include <initializer_list>
 
 using namespace orchard::pascal;
 using namespace orchard::pascal::frame;
@@ -15,6 +16,9 @@ struct Fixture {
     Device device{pci,owner,mapper,{reinterpret_cast<uintptr_t>(IOMapper::gSystem)},epoch};
     uint32_t *id=pci.bar.pages[0].words,*status=pci.bar.pages[1].words+0x40c/4;
     uint32_t *table=pci.bar.pages[1].words+0x700/4,*size=pci.bar.pages[2].words+0xce0/4;
+#ifdef ORCHARD_ENGINE_PATHS
+    uint32_t resultWord=0;
+#endif
 
     Fixture() {
         pci.client=&owner;
@@ -25,6 +29,12 @@ struct Fixture {
         *status=0x102;
         table[0]=0x80000032; table[1]=0x80104001; table[2]=3;
         table[3]=0x84600032; table[4]=0x88104001; table[5]=0x4f;
+#ifdef ORCHARD_ENGINE_PATHS
+        id[0x200/4]=0x2030112c;
+        id[0x204/4]=0xa;
+        table[0]|=4|(12u<<9);
+        table[3]|=4|(21u<<9);
+#endif
         *size=0x307;
     }
     void check(Observation state=Observation::None,unsigned unshared=4) {
@@ -48,6 +58,10 @@ struct Fixture {
             return;
         }
         assert(result.state==state);
+#ifdef ORCHARD_ENGINE_PATHS
+        resultWord=result.paths;
+        assert(state==Observation::NeedsInit ? !resultWord : orchard_paths_valid(resultWord,result.present));
+#endif
         if (state!=Observation::Complete) {
             assert(calls==2 && !result.present && !result.unshared &&
                    !result.size.first.generation && !result.size.second.generation);
@@ -68,6 +82,49 @@ int main() {
     Fixture good;
     good.check(Observation::Complete);
     const auto n=good.pci.checks;
+#ifdef ORCHARD_ENGINE_PATHS
+    assert(good.resultWord==0xa1ffa444);
+    for (unsigned bits=0;bits<4;++bits) {
+        Fixture f;
+        if (bits&1) f.id[0x200/4]^=0x200000;
+        if (bits&2) f.id[0x200/4]^=0x1000;
+        f.check(Observation::Complete);
+        assert(f.resultWord==(0xa1ffa444u^(bits&1?64u:0u)^(bits&2?1u<<23:0u)));
+    }
+    for (unsigned i=0;i<2;++i) {
+        Fixture f;
+        f.id[(0x200+i*4)/4]=UINT32_MAX;
+        f.check();
+        assert(f.pci.bar.calls==2);
+        for (unsigned at:{8+3*(top::entries/8),n-6}) {
+            Fixture changed;
+            changed.pci.changeWord=changed.id+(0x200+i*4)/4;
+            changed.pci.changeAt=at;
+            changed.check();
+            assert(changed.pci.checks>=at);
+        }
+    }
+    {
+        Fixture f;
+        f.table[0]=*f.size=UINT32_MAX; // neither may be read with PFB disabled
+        f.id[0x200/4]^=0x100000;
+        f.check(Observation::UnknownTable);
+        assert(f.resultWord==0xa12fa000);
+    }
+    {
+        Fixture f;
+        f.id[0x200/4]=f.id[0x204/4]=UINT32_MAX;
+        *f.status=0;
+        f.check(Observation::NeedsInit);
+    }
+    {
+        Fixture f;
+        f.id[0x204/4]=16;
+        f.check();
+        assert(f.pci.bar.calls==2);
+    }
+    std::puts("GP106 paths: 13 enable, power loss and read-order cases. Read-only model.");
+#endif
     Fixture shared;
     shared.table[3]=0x84000032;
     shared.lease.command=shared.pci.command=0x402;

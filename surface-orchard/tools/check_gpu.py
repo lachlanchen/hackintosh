@@ -250,8 +250,43 @@ def check_compute_boot(*, capacity=False, survey=False):
     return 0
 
 
-def report_inventory(result):
+def path_summary(node, *, paths):
+    """Validate optional domain evidence, never use it to authorize GPU work."""
+    if not paths:
+        if "OrchardPathPolicy" in node or "OrchardEnginePaths" in node:
+            raise ValueError("Unexpected GPU path fields")
+        return None
+    if node.get("OrchardPathPolicy")!="domains-v1" or node.get("OrchardAperturePolicy")!="board-v1":
+        raise ValueError("Different GPU path policy")
+    state=node.get("OrchardCapacityState")
+    if state in ("awaiting-memory","waiting-for-local-request","init-needed-and-released"):
+        if "OrchardEnginePaths" in node:
+            raise ValueError("Premature engine report")
+        return None
+    inventory=verified_inventory(node,board=True)
+    word=node.get("OrchardEnginePaths")
+    if not inventory or type(word) is not int or word>>24!=0xa1:
+        raise ValueError("Missing or different engine report")
+    present=inventory[1]
+    known,powered,index,queues=((word>>i)&15 for i in (0,4,8,12))
+    shared,gr=(word>>16)&63,(word>>22)&3
+    if ((known|index)&~present or powered&~known or gr==2 or
+            (present and not shared&16) or (not present and gr)):
+        raise ValueError("Engine domains contradict the inventory")
+    return known,powered,index,queues,shared,gr
+
+
+def report_inventory(result, paths=None):
     state,present,unshared,limit=result
+    if paths:
+        known,powered,index,queues,shared,gr=paths
+        if not shared&16:
+            print("Framebuffer disabled. PCI restored; engine table and VRAM skipped. Do not retry.")
+            return 77
+        if present:
+            graphics={0:"unknown",1:"off",3:"enabled"}[gr]
+            print(f"CE masks: domain known {known:#x}, enabled {powered:#x}, index in range {index:#x}.")
+            print(f"PBDMA enables {queues:#x}, shared path {shared:#x}/0x3f, GR domain {graphics}. No route test.")
     if state=="init-needed-and-released":
         print("Firmware marker clear. PCI restored. No engine table or VRAM read. Do not retry.")
         return 77
@@ -289,7 +324,7 @@ def fusion_report(login, memory):
     print(profile_name(login)+": training image released. GPU checks finished for this boot. No CUDA execution.")
     if row.get("board"):
         print("Board reader:",row["board"]+". No firmware initialization.")
-    return report_inventory(row["inventory_result"])
+    return report_inventory(row["inventory_result"],row.get("engine_paths"))
 
 
 def observe():

@@ -120,7 +120,10 @@ image. This tests host memory mapping, not GPU execution or CUDA. Use
 remains offline. The [firmware and engine inventory](docs/NVIDIA-RESEARCH.md#firmware-and-engine-inventory)
 and [8897 host mapper](docs/NATIVE-WIFI.md#isolated-radio-mapper-bundle)
 passed file verification on a separate Kingston entry, not hardware tests.
-The latter cannot connect Wi-Fi on a compute boot.
+The latter cannot connect Wi-Fi on a compute boot. A newer private
+[combined reader](docs/FUSION.md#engine-domain-rehearsal) checks
+whether the framebuffer and copy-engine domains are enabled. It does
+not replace the installed driver or turn the GPU on.
 
 **Offline driver work:** the [copy command check](docs/NVIDIA-RESEARCH.md#isolated-copy-experiment)
 and [engine routing checks](docs/NVIDIA-RESEARCH.md#engine-routing) run

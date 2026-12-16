@@ -10,11 +10,13 @@ STATION_VIDEO_UUID = "98E03FA3-D311-3763-B816-57DB95C856BA"
 STATION_KEYS = ("cio2-expired-seal","station-video")
 WIFI_UUID = "54B1B995-0124-3862-A536-57116EE3BF52"
 BOARD_GPU_UUID = "9638CDEB-FC8B-3737-998C-1D1A406D7611"
+PATH_GPU_UUID = "C7AC51E5-89A6-33CF-8DC2-2F0AF5200660"
 BOARD_CAMERA_UUID = "5450CC83-D72E-3C48-ACB8-29CC284D1DBA"
 BOARD_WIFI_UUID = "2E466262-783A-3EDA-A2F0-FE442B88B161"
 RECEIPT_UUID = "3B615436-0153-30E1-B071-C36CD7108B0D"
 TYPING_UUID = "E95922D4-AD9A-3F39-AAAC-7D622531AB53"
 BOARD_KEYS = ("gp106-board-trial",)
+PATH_KEYS = ("gp106-path-trial",)
 BOARD_FIELDS = ("OrchardBoardVersion","OrchardBoardImages","OrchardBoardPreOS")
 BOARD_UNAVAILABLE = ("shadowed-and-released","no-header-and-released","unrecognized-and-released")
 LEGACY = "art.lazying.driver.OrchardCamera"
@@ -42,7 +44,8 @@ def marks(keys):
     return {"orchard,"+k: b"\1" for k in keys}
 
 
-def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False, receipt=False):
+def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False,
+            receipt=False, paths=False):
     camera = STATION_VIDEO_UUID if station_video else CAMERA_UUID
     radio = BOARD_WIFI_UUID if board else WIFI_UUID
     if board:
@@ -53,7 +56,9 @@ def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False,
         require(len(rows)==1 and re.search(r"\bcom\.xavier\.BigSurfaceHIDDriver\s+\(1\.0\.0\)\s+"+
                 TYPING_UUID+r"\b",rows[0],re.I), "Missing or ambiguous typing trial")
         radio=RECEIPT_UUID
-    wanted = {GPU: ("0.1.0",BOARD_GPU_UUID if board else inventory_uuid),
+    require(not paths or receipt, "Engine report requires the combined receipt build")
+    gpu = BOARD_GPU_UUID if board else inventory_uuid
+    wanted = {GPU: ("0.1.0",PATH_GPU_UUID if paths else gpu),
               WIFI: ("1.0.0",radio),
               CAMERA: ("0.1.0",BOARD_CAMERA_UUID if board else camera)}
     found = set()
@@ -228,12 +233,15 @@ def check_camera(cam):
 
 def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     from orchard_postboot import INVENTORY_UUID, recorded_gtx
+    from check_gpu import path_summary, verified_inventory
     require(len(cameras)==len(radios)==1, "Require the combined camera and radio")
     station_video = "orchard,station-video" in cameras[0]
     gpu = recorded_gtx(ports,bdf)
     board = isinstance(gpu,dict) and "orchard,gp106-board-trial" in gpu
+    paths = isinstance(gpu,dict) and "orchard,gp106-path-trial" in gpu
+    gpu_keys = GPU_KEYS+(BOARD_KEYS if board else ())+(PATH_KEYS if paths else ())
     g = device(gpu,"2:0:0",(0x10de,0x1c20,0x1414,0x24,0xa1,0x030200),
-               GPU_KEYS+(BOARD_KEYS if board else ()),"OrchardGP106Qualification",GPU)
+               gpu_keys,"OrchardGP106Qualification",GPU)
     require(g.get("OrchardAperturePolicy")==("board-v1" if board else "inventory-v1") and
             (board or not any(k.startswith("OrchardBoard") for k in g)), "Wrong GPU policy or report")
     c,w = cameras[0],radios[0]
@@ -245,7 +253,8 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     receipt="OrchardStationReceipt" in gate
     require(not receipt or gate["OrchardStationReceipt"]=="rx-v1", "Unexpected receipt format")
     passive=drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video,
-                    board=board, receipt=receipt)
+                    board=board, receipt=receipt, paths=paths)
+    engine_paths=path_summary(g,paths=paths)
     require(gate.get("OrchardNativeRevision")=="binding-18" and gate.get("IOPCIUseDeviceMapper") is True and
             gate.get("OrchardNativeState")==("matching" if attached else "waiting") and
             "OrchardClassMismatch" not in gate, "Unexpected fusion gate")
@@ -267,13 +276,16 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
         result["station_video"]=True
     if receipt:
         result["receipt"]=True
+    if paths:
+        result["paths"]=True
+        if engine_paths is not None:
+            result["engine_paths"]=engine_paths
     if board:
         result["gpu"]=board_stage(g,result["gpu"])
         result["board"]=g["OrchardBoardState"]
         if result["board"]=="layout-checked-and-released":
             result["layout"]=tuple(g[k] for k in BOARD_FIELDS)
     if result["gpu"] == "released":
-        from check_gpu import verified_inventory
         result["inventory_result"] = verified_inventory(g,board=board)
     if attached:
         siblings = [n for n in w["IORegistryEntryChildren"] if n.get("IOObjectClass")=="MarvellW8897Controller"]

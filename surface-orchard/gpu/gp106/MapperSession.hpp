@@ -23,6 +23,9 @@ inline __attribute__((always_inline)) bool matchesTrial(IOPCIDevice *pci, bool d
     if (!deferred) return marked("orchard,gp106-aperture-trial") && marked("orchard,gp106-memory-trial");
 #ifdef ORCHARD_BOARD_WINDOW
     if (!marked("orchard,gp106-board-trial")) return false;
+#ifdef ORCHARD_ENGINE_PATHS
+    if (!marked("orchard,gp106-path-trial")) return false;
+#endif
 #endif
     return marked("orchard,gp106-manual-trial") && marked("orchard,gp106-memory-trial") &&
         !pci->getProperty("orchard,gp106-aperture-trial") && !pci->getProperty("orchard,gp106-id-trial");

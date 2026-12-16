@@ -422,7 +422,25 @@ class CombinedTrial(unittest.TestCase):
     def test_receipt_profile_cannot_assume_the_original_controller_or_keyboard(self):
         self.board_login(True)
 
-    def board_login(self, receipt):
+    def test_path_reader_matches_login_and_requires_a_complete_release_report(self):
+        self.board_login(True,paths=True)
+        with patch.dict(self.gpu,OrchardEnginePaths=0xa12fa000):
+            self.assertRaises(ValueError,self.next)
+        self.inventory("unknown-table-and-released")
+        self.gpu.update(OrchardBoardState="not-applicable")
+        self.assertRaises(ValueError,self.next)
+        self.gpu.update(OrchardEnginePaths=0xa12fa000)
+        self.assertEqual(self.next(),("map-camera",))
+        self.assertEqual(self.snapshot()["engine_paths"],(0,0,0,10,47,0))
+        self.gpu.update(OrchardCapacityState="size-confirmed-and-released",
+                        OrchardCopyMask=4,OrchardUnsharedMask=4,OrchardVRAMMiB=6144,
+                        OrchardAddressableMiB=5760)
+        self.assertRaises(ValueError,self.next)
+        self.gpu.update(OrchardEnginePaths=0xa1ffa444)
+        self.assertEqual(self.snapshot()["engine_paths"],(4,4,4,10,63,3))
+        self.assertEqual(self.next(),("map-camera",))
+
+    def board_login(self, receipt, *, paths=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -442,6 +460,21 @@ class CombinedTrial(unittest.TestCase):
                     self.assertRaises(ValueError,self.next)
             for stamp in (1,None,"rx-v2",b"rx-v1"):
                 with patch.dict(self.radio,OrchardStationReceipt=stamp):
+                    self.assertRaises(ValueError,self.next)
+        if paths:
+            self.g.update(f.marks(f.PATH_KEYS))
+            self.assertRaises(ValueError,self.next)
+            self.loaded=self.loaded.replace(f.BOARD_GPU_UUID,f.PATH_GPU_UUID)
+            self.assertRaises(ValueError,self.next)
+            self.gpu.update(OrchardPathPolicy="domains-v1")
+            self.assertEqual(self.next(),("identify",))
+            with patch.dict(self.g,{"orchard,gp106-path-trial":b"\0"}):
+                self.assertRaises(ValueError,self.next)
+            with patch.object(self,"loaded",self.loaded.replace(f.PATH_GPU_UUID,f.BOARD_GPU_UUID)):
+                self.assertRaises(ValueError,self.next)
+            with patch.dict(self.radio):
+                del self.radio["OrchardStationReceipt"]
+                with patch.object(self,"loaded",self.loaded.replace(f.RECEIPT_UUID,f.BOARD_WIFI_UUID)):
                     self.assertRaises(ValueError,self.next)
         def registry(kind,key,*args):
             if key==typing_status.CLASS:
@@ -464,6 +497,7 @@ class CombinedTrial(unittest.TestCase):
                     self.assertRaises(ValueError,request.baseline,denied)
         request.baseline(login)
         self.assertIs(login["fusion_board"],True)
+        self.assertIs(login.get("fusion_paths",False),paths)
         self.assertEqual(f.profile_name(login),"all.cfg")
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
               patch.object(request,"camera_clients_present",return_value=False),
@@ -474,10 +508,31 @@ class CombinedTrial(unittest.TestCase):
                     self.assertRaises(ValueError,request.observe,login)
             for marker in (not receipt,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_receipt":marker})
+            for marker in (not paths,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_paths":marker})
             for bad in (False,None,1):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_board":bad})
             del login["fusion_board"]
             self.assertRaises(ValueError,request.observe,login)
+
+    def test_path_helper_is_only_for_new_gpu_operations(self):
+        import stage_paths_all as candidate
+        self.assertEqual(candidate.ALL.shortcut,candidate.receipt.ALL.shortcut)
+        self.assertNotEqual(candidate.ALL.profile,candidate.receipt.ALL.profile)
+        with tempfile.TemporaryDirectory() as work:
+            root=Path(work).resolve()
+            self.assertRaises(ValueError,candidate.path_helper,root)
+            self.assertRaises(ValueError,candidate.check,root,{"config.plist":"wrong"})
+            with patch.object(candidate,"path_helper",return_value=root/"gpu") as validate:
+                for op in request.GPU:
+                    self.assertRaises(ValueError,request.arguments,op,board=True,paths=True)
+                    self.assertNotEqual(request.arguments(op,board=True,receipt=True)[0],root/"gpu")
+                    self.assertEqual(request.arguments(op,board=True,receipt=True,paths=True),
+                                     [root/"gpu","--"+op])
+                for op in request.HANDOFF:
+                    self.assertEqual(request.arguments(op,board=True,receipt=True,paths=True),
+                                     request.arguments(op,board=True,receipt=True))
+                self.assertEqual(validate.call_count,len(request.GPU))
 
     def test_receipt_helper_is_only_for_new_clock_operations(self):
         import stage_receipt_all as candidate
@@ -554,6 +609,13 @@ class CombinedTrial(unittest.TestCase):
         expected["DeviceProperties"]["Add"][candidate.GPU].update(f.marks(f.BOARD_KEYS))
         self.assertEqual(plistlib.loads(data),expected)
         self.assertRaises(ValueError,candidate.configuration,data)
+        def extended(original):
+            return candidate.extend_gpu(original,f.GPU_KEYS+f.BOARD_KEYS,f.PATH_KEYS)
+        revised=extended(data)
+        expected["DeviceProperties"]["Add"][candidate.GPU].update(f.marks(f.PATH_KEYS))
+        self.assertEqual(plistlib.loads(revised),expected)
+        for bad in (raw,revised):
+            self.assertRaises(ValueError,extended,bad)
         for node,bad in ((prior[stage.WLAN],f.marks(f.BOARD_KEYS)),
                          (prior[candidate.GPU],{"orchard,gp106-manual-trial":True}),
                          (cfg["DeviceProperties"]["Delete"],{candidate.GPU.upper():[]})):

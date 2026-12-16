@@ -366,6 +366,8 @@ def report(only_trial=False):
                 from fusion_state import receipt_cover
                 receipt_cover(registry)
                 fusion["fusion_receipt"]=True
+            if row.get("paths"):
+                fusion["fusion_paths"]=True
             if row.get("station_video"):
                 fusion.update(station_video=True,color_ready=row["camera"]=="rgb-ready")
             if row["attached"] and steps[0]=="measure-clock":

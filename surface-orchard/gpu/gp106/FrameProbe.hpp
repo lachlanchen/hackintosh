@@ -10,6 +10,9 @@
 #error "Inventory requires the read-only capacity subset"
 #endif
 #include "EngineInventory.hpp"
+#ifdef ORCHARD_ENGINE_PATHS
+#include "EnginePaths.hpp"
+#endif
 #endif
 #ifdef ORCHARD_ROUTE_PROBE
 #ifdef ORCHARD_CAPACITY_ONLY
@@ -160,6 +163,9 @@ struct Survey {
     Observation state;
     unsigned present,unshared;
     Reading size;
+#ifdef ORCHARD_ENGINE_PATHS
+    uint32_t paths=0;
+#endif
 };
 
 #ifdef ORCHARD_BOARD_WINDOW

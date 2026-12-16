@@ -27,6 +27,31 @@ BODY = bytes.fromhex("""
 
 
 class GpuAudit(unittest.TestCase):
+    def test_path_domains_require_complete_correlated_inventory(self):
+        node=dict(OrchardAperturePolicy="board-v1", OrchardPathPolicy="domains-v1")
+        for phase in ("waiting-for-local-request","awaiting-memory","init-needed-and-released"):
+            node["OrchardCapacityState"]=phase
+            self.assertIsNone(gpu.path_summary(node,paths=True))
+            with self.assertRaises(ValueError):
+                gpu.path_summary(node|{"OrchardEnginePaths":0xa1ffa444},paths=True)
+        node.update(OrchardCapacityState="unknown-table-and-released",OrchardEnginePaths=0xa12fa000)
+        result=gpu.path_summary(node,paths=True)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(gpu.report_inventory(gpu.verified_inventory(node,board=True),result),77)
+        self.assertIn("Framebuffer disabled",out.getvalue())
+        node.update(OrchardCapacityState="size-confirmed-and-released",OrchardCopyMask=4,
+                    OrchardUnsharedMask=4,OrchardVRAMMiB=6144,OrchardAddressableMiB=5760)
+        for bad in (True,None,0xa1000000,0xa1100008,0xa1100040,0xa1900000,0xa1100800,
+                    0xa2100444,0x1a1100444,float(0xa1100444)):
+            with self.assertRaises(ValueError):
+                gpu.path_summary(node|{"OrchardEnginePaths":bad},paths=True)
+        node["OrchardEnginePaths"]=0xa1ffa444
+        self.assertEqual(gpu.path_summary(node,paths=True),(4,4,4,10,63,3))
+        with self.assertRaises(ValueError):
+            gpu.path_summary(node,paths=False)
+        with self.assertRaises(ValueError):
+            gpu.path_summary(node|{"OrchardPathPolicy":"old"},paths=True)
+
     def setUp(self):
         self.memory = {"IOObjectClass": "OrchardGP106MemoryTrial",
                        "OrchardTrainingMemoryState": gpu.SUCCESS, "OrchardTrainingMemoryStatus": 0}

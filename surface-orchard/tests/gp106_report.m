@@ -1,6 +1,31 @@
 #import "../gpu/gp106/QualificationReport.h"
 #include <assert.h>
 
+#ifdef ORCHARD_ENGINE_PATHS
+#import <IOKit/IOCFUnserialize.h>
+
+// Exercise the installed IOKit number decoder, not just NSNumber literals.
+static NSNumber *wireNumber(uint32_t value,unsigned bits,bool binary) {
+    const uint32_t words[]={0xd3,0x84000000|bits,value,0};
+    NSString *xml=[NSString stringWithFormat:@"<integer size=\"%u\">0x%x</integer>",bits,value];
+    const char *data=binary ? (const char *)words : xml.UTF8String;
+    size_t length=binary ? sizeof(words) : strlen(data)+1;
+    id decoded=CFBridgingRelease(IOCFUnserializeWithSize(data,length,NULL,0,NULL));
+    assert([decoded isKindOfClass:NSNumber.class]);
+    return decoded;
+}
+
+static void transport(NSMutableDictionary *d,NSString *key,uint32_t value,QualificationReport wanted) {
+    assert(value>INT32_MAX);
+    for (int binary=0;binary<2;++binary) {
+        d[key]=wireNumber(value,32,binary);
+        assert([d[key] longLongValue]<0 && report(d)==Stop);
+        d[key]=wireNumber(value,ORCHARD_WORD_PROPERTY_BITS,binary);
+        assert(exactNumber(d[key],value) && report(d)==wanted);
+    }
+}
+#endif
+
 #ifdef ORCHARD_BOARD_WINDOW
 static void boardReports(NSDictionary *prior) {
     NSMutableDictionary *d=prior.mutableCopy;
@@ -27,6 +52,9 @@ static void boardReports(NSDictionary *prior) {
     assert(report(d)==Stop);
     d[@"OrchardBoardPreOS"]=@NO;
     assert(report(d)==BoardChecked);
+#ifdef ORCHARD_ENGINE_PATHS
+    transport(d,@"OrchardBoardVersion",0x86061234,BoardChecked);
+#endif
     d[@"OrchardBoardPreOS"]=@YES;
     for (NSString *key in d.allKeys) {
         id saved=d[key];
@@ -75,6 +103,10 @@ int main(void) {
         d[@"OrchardBoardState"]=@"awaiting-inventory";
         assert(report(d)==Stop);
         d[@"OrchardAperturePolicy"]=@"board-v1";
+#ifdef ORCHARD_ENGINE_PATHS
+        assert(report(d)==Stop);
+        d[@"OrchardPathPolicy"]=@"domains-v1";
+#endif
         d[@"OrchardBoardState"]=@"waiting-for-local-request";
         assert(report(d)==Stop);
         d[@"OrchardBoardState"]=@"awaiting-inventory";
@@ -118,6 +150,14 @@ int main(void) {
             assert(report(d)==Stop);
             d[@"OrchardBoardState"]=[state hasPrefix:@"init-"] ? @"waiting-for-local-request" : @"not-applicable";
             if ([state hasPrefix:@"init-"]) boardReports(d);
+#ifdef ORCHARD_ENGINE_PATHS
+            if ([state hasPrefix:@"unknown-"]) {
+                assert(report(d)==Stop);
+                d[@"OrchardEnginePaths"]=@0xa1000000;
+                assert(report(d)==UnknownEngines);
+                d[@"OrchardEnginePaths"]=@0xa1100000;
+            }
+#endif
 #endif
             assert(report(d)==([state hasPrefix:@"init-"] ? InitNeeded : UnknownEngines));
             for (NSString *field in @[@"OrchardVRAMMiB",@"OrchardAddressableMiB",
@@ -131,6 +171,10 @@ int main(void) {
 #ifdef ORCHARD_BOARD_WINDOW
         assert(report(d)==Stop);
         d[@"OrchardBoardState"]=@"awaiting-inventory";
+#ifdef ORCHARD_ENGINE_PATHS
+        assert(report(d)==Stop);
+        [d removeObjectForKey:@"OrchardEnginePaths"];
+#endif
         assert(report(d)==WaitingForSize);
 #endif
         d[@"OrchardCopyMask"]=@4;
@@ -147,6 +191,9 @@ int main(void) {
 #endif
 #ifdef ORCHARD_INVENTORY_ONLY
         assert(report(d)==Stop);
+#ifdef ORCHARD_ENGINE_PATHS
+        d[@"OrchardEnginePaths"]=@0xa1100000;
+#endif
         for (unsigned mask=0;mask<=16;++mask) for (unsigned alone=0;alone<=16;++alone) {
             d[@"OrchardCopyMask"]=@(mask);
             d[@"OrchardUnsharedMask"]=@(alone);
@@ -154,6 +201,15 @@ int main(void) {
         }
         d[@"OrchardCopyMask"]=@4;
         d[@"OrchardUnsharedMask"]=@4;
+#ifdef ORCHARD_ENGINE_PATHS
+        for (id bad in @[@0xa1000000,@0xa1100008,@0xa1100040,@0xa1900000,@0xa1100800,
+                         @0xa2100444,@0x1a1100444,@(0xa1100444*1.0)]) {
+            d[@"OrchardEnginePaths"]=bad;
+            assert(report(d)==Stop);
+        }
+        transport(d,@"OrchardEnginePaths",0xa1ffa444,Released);
+        puts("GP106 reports: signed and preserved high bits via IOKit XML and binary.");
+#endif
 #endif
         assert(report(d)==Released);
         d[@"OrchardAddressableMiB"]=@6144;
