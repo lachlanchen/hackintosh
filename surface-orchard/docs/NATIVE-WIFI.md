@@ -2948,10 +2948,14 @@ It does not advertise AWDL support.
 4. Observe the actual port, renew the address evidence and only then
    accept the 32-byte request. A call before readiness or after expiry
    does not return a fabricated name. A real system may not retry.
-5. On shutdown, close admission first. Finalize the bound ifnet before
+5. On shutdown, close admission first. The interface cancels the
+   active call and withdraws the timing agreement once, even when the
+   BSD port is still attached. The owner retires its stored record
+   without scheduling a second cancellation. Finalize the bound ifnet before
    requesting asynchronous termination off the Wi-Fi gate. Retain the
    objects until the data link, network open and registry parent are
    all gone. A concurrent attach or failed finalization prevents release.
+   A later drain can finish without exposing the peer again.
 
 [The link check](../tools/peer_controller.py) compared 1,458 station
 slots and 903 peer slots against the separate builds. Only station
@@ -3089,11 +3093,25 @@ authenticate its origin. This is an internal gate API, not a user client.
   requires a consumed receipt, not just a successful return code.
   A failed read does not publish partially filled output.
 
-The isolated b12 and b18 builds exercise this handoff with stand-in
-ports and worker callbacks. Tests include delayed completion, cancellation,
-stale owners at a reused address, and a method returning success without a
-receipt. This does not yet authorize incoming Apple requests, create a
-physical peer, or demonstrate an iPhone transfer.
+Recheck both port identities as the last typed callback returns. A
+finished setter cannot stand in for a live port pair. Cancel the timing
+agreement if the pair changed and leave the caller's output untouched.
+The [controller fixture](../tests/peer_owner.cpp) tests 66 transactions,
+including a replacement at the last callback, delayed completion,
+cancellation, stale owners at a reused address and a method returning
+success without consuming the receipt.
+
+The [combined test](../tests/peer_handoff.inc) keeps the simulated Apple
+ports but uses the driver's [receipt methods](../radio/peer/PeerReceipt.inc),
+registration owner, C++ worker callbacks and the MLAN command loop. It
+publishes the second port before asking MLAN to renew the first readback.
+Each of twelve registrations completes six changes and six reads. The
+test clears the source after submitting, requires a waiting state before
+the main loop runs, and rejects a second completion of the same operation.
+Six runs expire normally. Six replace a port while returning a getter;
+none of those outputs is released. All 72 subsequent reads fail. This
+does not authenticate an incoming Apple request, create a physical peer
+or demonstrate an iPhone transfer.
 
 #### Schedule ownership in the queue
 
@@ -3201,9 +3219,11 @@ temporary directory goes away.
 
 The [integration test](../tests/peer_prediction.inc) runs the secondary
 startup and both address triples, RX ring, actual STA and main loops,
-station GETs and the C++ timing gate. It overwrites each of 360 returned
-buffers, covers 40 failed cases and the final admissible nanosecond,
-and completes six independent sets of six settings and replies. A
+station GETs and the C++ timing gate. It overwrites each of 416 returned
+buffers, covers 41 failed cases and the final admissible nanosecond,
+and completes twelve independent sets of six settings and replies.
+Each clock pair follows the current renewed probe, not a reused test
+index. A pair numbered for a previous registration must fail. A
 policy replacement during the final clock read originally armed an
 obsolete target. That regression now has an explicit check.
 

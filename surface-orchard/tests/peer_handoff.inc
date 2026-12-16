@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The two C++ work queues share the actual probe, not a second copy of
+// its registration. Only the Apple service and port objects are fixtures.
+#include "peer_owner_fixture.hpp"
+#include "PeerReceipt.inc"
+
+namespace {
+namespace Host=MarvellW8897MlanHost;
+using Result=OrchardPeerOwner::Result;
+struct Handoff {
+    OrchardPeerCall call;
+    MarvellW8897Controller card;
+    IO80211SkywalkInterface station;
+    Host::Context host;
+    OrchardPeerOwner::Update updates[6];
+    unsigned committed=0,read=0;
+
+    Handoff(orchard_probe &first,orchard_probe &second)
+        :host{first,second,first.reads.owner,t_u32(first.token)} {
+        card.fMlanContext=&host;
+        card.wifi=&station;
+        station.controller=&card;
+        host.connectLock=host.mainCall=&host;
+    }
+    void enter(t_u64 stamp) {
+        assert(!Host::active && !Host::locked);
+        Host::active=&host;
+        Host::clockNs=now=stamp;
+        Host::fault=Host::scheduled=0;
+    }
+    void leave(unsigned scheduled) {
+        assert(Host::active==&host && !Host::locked && Host::scheduled==scheduled);
+        Host::active=nullptr;
+    }
+    static bool current(IO80211Controller *card,const orchard_peer_registration &r) {
+        auto *h=static_cast<MarvellW8897Controller *>(card)->fMlanContext;
+        return h==Host::active && card->work.gate && Host::samePeerHost(h,r.probe) &&
+            orchard_registration_same(&h->peerProbe.result,&r);
+    }
+    OrchardPeerPort &port() {
+        assert(card.client);
+        return *static_cast<OrchardPeerPort *>(card.client);
+    }
+};
+static Handoff *path;
+}
+
+extern "C" void peer_handoff_begin(orchard_probe *first,orchard_probe *second,t_u64 stamp) {
+    assert(!path && !objects && !blocks && first && second);
+    path=new Handoff(*first,*second);
+    path->enter(stamp);
+    auto &c=path->card;
+    const auto accepts=[](IO80211Controller *issuer,const void *p,unsigned n) {
+        return issuer->work.gate && p && n==sizeof(apple80211_virt_if_create_data);
+    };
+    assert(c.owner.prepare(&c,first->token,{Handoff::current,&path->call},accepts));
+    c.work.gate=false;
+    assert(c.owner.publish());
+    auto &p=path->port();
+    p.open=p.base=p.peer->bsd=true;
+    c.work.gate=true;
+    assert(c.owner.witness());
+    c.work.gate=false;
+    assert(c.owner.refresh());
+    c.work.gate=true;
+    path->leave(1);
+}
+
+extern "C" void peer_handoff_create(t_u64 stamp) {
+    path->enter(stamp);
+    apple80211_virt_if_create_data req{1,{},0,APPLE80211_VIF_AWDL,{}};
+    memcpy(req.mac,path->host.peerRenew.result.local[1],sizeof(req.mac));
+    auto &owner=path->card.owner;
+    assert(owner.create(&path->station,&req)==kIOReturnSuccess && !strcmp(req.bsd_name,"awdl8"));
+    assert(owner.create(&path->station,&req)!=kIOReturnSuccess);
+    path->leave(0);
+}
+
+extern "C" void peer_handoff_offer(t_u64 stamp,const orchard_sync_request *record) {
+    path->enter(stamp);
+    auto &owner=path->card.owner;
+    assert(path->committed<6);
+    auto &op=path->updates[path->committed];
+    auto input=*record;
+    assert(owner.submit(op,input));
+    memset(&input,0,sizeof(input));
+    assert(owner.complete(op)==Result::waiting);
+    orchard_sync_request out{};
+    assert(!owner.read(record->key,out));
+    path->leave(1);
+}
+
+extern "C" void peer_handoff_finish(t_u64 stamp) {
+    path->enter(stamp);
+    auto &owner=path->card.owner;
+    auto &op=path->updates[path->committed++];
+    assert(owner.complete(op)==Result::applied);
+    assert(owner.complete(op)==Result::invalid && !owner.abandon(op));
+    path->leave(0);
+}
+
+extern "C" void peer_handoff_read(t_u64 stamp,const orchard_sync_request *expected) {
+    path->enter(stamp);
+    orchard_sync_request out{};
+    assert(path->card.owner.read(expected->key,out));
+    assert(out.key==expected->key && out.count==expected->count &&
+           !memcmp(out.bytes,expected->bytes,sizeof(out.bytes)));
+    ++path->read;
+    path->leave(0);
+}
+
+extern "C" void peer_handoff_replace(t_u64 stamp,unsigned n) {
+    path->enter(stamp);
+    auto &p=*path->port().peer;
+    p.replaceOnReturn=n&1 ? &stationID : &peerID;
+    const auto old=*p.replaceOnReturn;
+    auto key=static_cast<orchard_sync_key>(1u<<n);
+    orchard_sync_request out{key,17,{0x5a}};
+    const auto saved=out;
+    assert(!path->card.owner.read(key,out) && !memcmp(&out,&saved,sizeof(out)));
+    assert(*p.replaceOnReturn==old+1 && !path->host.peerRenew.publication.state);
+    *p.replaceOnReturn=old;
+    p.replaceOnReturn=nullptr;
+    path->leave(1);
+}
+
+extern "C" void peer_handoff_stop(t_u64 stamp) {
+    path->enter(stamp);
+    auto &c=path->card;
+    for (unsigned key=1;key<=OrchardSyncSequence;key<<=1) {
+        orchard_sync_request out{};
+        assert(!c.owner.read(static_cast<orchard_sync_key>(key),out) && !out.count);
+    }
+    assert(path->committed==6 && path->read==6 && c.owner.stop());
+    c.work.gate=false;
+    assert(c.owner.disconnect());
+    c.work.gate=true;
+    auto &p=path->port();
+    p.inactive=true;
+    p.parent=p.open=p.base=false;
+    assert(c.owner.retire() && c.wifi==&path->station && path->station.bsd);
+    path->leave(1);
+    delete path;
+    path=nullptr;
+    assert(!objects && !blocks);
+}

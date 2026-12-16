@@ -241,6 +241,12 @@ bool OrchardPeerOwner::read(orchard_sync_key key,orchard_sync_request &out) {
                                 OrchardPeerCall::Use::reply,key,record.bytes,n);
     const bool ok=span && peer->invokeTiming(record,false)==kIOReturnSuccess &&
         span.consumed() && !stopping() && record.key==key && record.count==n;
+    // The gate pins the controller, not the IFNETs. A callback can finish
+    // against the old pair while a replacement is becoming observable.
+    if (ok && !matches(ports)) {
+        discardChange(true);
+        return false;
+    }
     if (ok) out=record;
     record={};
     return ok;
@@ -301,10 +307,23 @@ OrchardPeerOwner::Result OrchardPeerOwner::complete(const Update &op) {
     if (state==OrchardChangeCanConfirm && !stopping()) {
         OrchardPeerCall::Scope span(*callbacks.call,static_cast<IO80211Controller *>(card),initial,
                                     OrchardPeerCall::Use::confirm,record.key,record.bytes,record.count,pending);
-        ok=span && peer->invokeTiming(record,true)==kIOReturnSuccess && span.consumed() && !stopping();
+        orchard::wifi::PeerPortReport ports{};
+        ok=span && peer->invokeTiming(record,true)==kIOReturnSuccess && span.consumed() && matches(ports);
     }
     discardChange(!ok);
     return ok ? Result::applied : Result::invalid;
+}
+
+bool OrchardPeerInterface::withdraw() {
+    if (!queue || !queue->inGate()) return false;
+    if (closed) return true;
+    closed=true;
+    if (ops.call) ops.call->cancel();
+    if (ops.change && ops.host) {
+        uint64_t none=0;
+        ops.change(ops.host,binding,false,none,nullptr);
+    }
+    return true;
 }
 
 bool OrchardPeerOwner::stop() {
@@ -312,12 +331,13 @@ bool OrchardPeerOwner::stop() {
     Guard guard(busy);
     if (!guard) return false;
     if (stage==Stage::idle || stage==Stage::retired) return true;
-    if (claimed && queue->inGate()) {
-        discardChange(true);
-        claimed=false;
-    }
-    if (stage==Stage::stopped || stage==Stage::detached || !queue->inGate() ||
-        !port->quiesce() || !peer->withdraw() || peer->getBSDInterface()) return false;
+    if (stage==Stage::stopped || stage==Stage::detached || !queue->inGate()) return false;
+    // Withdraw the protocol once, even if BSD finalization must retry.
+    // The interface cancels the worker; the owner only retires its record.
+    if (!peer->withdraw()) return false;
+    discardChange(false);
+    claimed=false;
+    if (!port->quiesce() || peer->getBSDInterface()) return false;
     stage=Stage::stopped;
     return true;
 }

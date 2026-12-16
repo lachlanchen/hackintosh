@@ -3,6 +3,14 @@
 // cross-latches per frame. Nothing is delivered to an Apple interface.
 #include "PeerPrediction.h"
 
+extern void peer_handoff_begin(orchard_probe *,orchard_probe *,t_u64);
+extern void peer_handoff_create(t_u64);
+extern void peer_handoff_offer(t_u64,const orchard_sync_request *);
+extern void peer_handoff_finish(t_u64);
+extern void peer_handoff_read(t_u64,const orchard_sync_request *);
+extern void peer_handoff_replace(t_u64,unsigned);
+extern void peer_handoff_stop(t_u64);
+
 static void prediction_commands(void)
 {
     adapter.callbacks.moal_map_memory=map_cmd;
@@ -12,7 +20,7 @@ static void prediction_commands(void)
     adapter.priv[1]->ops=station.ops;
 }
 
-static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned index)
+static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned index,int handoff)
 {
     prediction_commands();
     startup_for_join(index&1);
@@ -24,6 +32,7 @@ static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned
         assert(orchard_host_probe_bind(probe));
         const t_ptr token=30000+10*index;
         if (!i) assert(orchard_host_probe_arm(first,&adapter,token));
+        else if (handoff) peer_handoff_begin(first,second,now);
         else assert(orchard_host_probe_renew(second,first,&adapter,token,now));
         readback=&probe->reads;
         writes=0;
@@ -38,6 +47,7 @@ static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned
         now+=100000;
     }
     assert(orchard_worker_pair(second,&adapter));
+    if (handoff) peer_handoff_create(now);
     probe=NULL;
     readback=NULL;
     adapter.data_sent=MFALSE;
@@ -81,7 +91,7 @@ static void predict_main(void)
     adapter.data_sent=MFALSE;
 }
 
-static void predict_controls(orchard_probe *p,t_u64 first_ns)
+static void predict_controls(orchard_probe *p,t_u64 first_ns,unsigned scenario,int replace)
 {
     const orchard_aw_grant *g=&p->prediction.target.grant;
     orchard_home_slot usable={0};
@@ -98,11 +108,10 @@ static void predict_controls(orchard_probe *p,t_u64 first_ns)
     }
     for (unsigned j=0;j<6;++j) {
         orchard_sync_request r=changing_request(g,j,schedule);
-        uint64_t ticket=0;
-        assert(peer_gate_change(p,now,&r,&ticket,1,0));
+        peer_handoff_offer(now,&r);
         predict_main();
         assert(p->change.phase==OrchardChangeApplied);
-        assert(peer_gate_change(p,now,&r,&ticket,0,0));
+        peer_handoff_finish(now);
         assert(p->change.phase==OrchardChangeIdle && !p->publication.state);
         assert(!orchard_aw_slot(&adapter,1,&g->peer,&usable));
     }
@@ -128,10 +137,14 @@ static void predict_controls(orchard_probe *p,t_u64 first_ns)
         assert(orchard_reply(&p->publication,&p->result,fields_sync[j],now,&ticket,&reply));
         assert(reply.key==fields_sync[j] && ticket);
         assert(orchard_reply(&p->publication,&p->result,fields_sync[j],now,&ticket,NULL));
+        peer_handoff_read(now,&reply);
     }
+    if (replace) peer_handoff_replace(now,scenario);
     now=local.close_ns-usable.worst_ns+1;
     predict_main();
     assert(!p->publication.state);
+    peer_handoff_stop(now);
+    predict_main();
 }
 
 enum predict_fault {
@@ -141,7 +154,7 @@ enum predict_fault {
     NoSecond, OldTime, CountryRX, ClockGate, ClockOwner, ClockTag, ClockBad,
     ClockLate, ClockGone, ClockCancel, ClockStale, ClockToken, ClockStopped,
     DifferentMaster, SameCounter, WrongOwner,
-    TokenSwap, PriorClock, AlreadyUsed, TooLate, Reverse, Disconnect, RejoinNow,
+    TokenSwap, PriorClock, PriorProbe, AlreadyUsed, TooLate, Reverse, Disconnect, RejoinNow,
     PolicyMoved, CountryMoved, ChannelMoved, CancelledProbe, AddressMoved,
     InterruptedStart, InterruptedBind, StaleBind, NewPolicyBind, LostTimeBind,
     PredictEnd
@@ -248,7 +261,7 @@ static mlan_status predict_clock(void *ctx,t_u64 *stamp)
     return MLAN_STATUS_SUCCESS;
 }
 
-static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i)
+static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
 {
     orchard_prediction *s=&p->prediction;
     orchard_peer_binding link={.remote={2,8,0,0,0,2},.channel=44,.association=p->link};
@@ -316,9 +329,12 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i)
         __builtin_memset(&requests,0,sizeof(requests));
         dispatch=1;
         pair=&requests;
+        // Repeated scenarios have distinct registrations. The two clock
+        // replies follow the renewed probe's three address requests.
+        const t_ptr clock_token=p->token+3-(i==PriorProbe ? 10 : 0);
         for (unsigned j=0;j<2;++j) {
             now+=400000;
-            exchange(&pair->io[j],30006+10*i,now/1000,Valid);
+            exchange(&pair->io[j],clock_token,now/1000,Valid);
         }
         if (i>=DifferentMaster && i<=AlreadyUsed) {
             if (i==WrongOwner) pair->adapter=NULL;
@@ -376,7 +392,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i)
     ++now;
     predict_main();
     assert(p->change.last_ns+1==now && !p->publication.state && !adapter.orchard_aw.local.revision);
-    predict_controls(p,anchor*1000);
+    predict_controls(p,anchor*1000,i,replace);
 }
 
 static void prediction_cases(t_u8 fields[77])
@@ -386,10 +402,14 @@ static void prediction_cases(t_u8 fields[77])
     adapter.region_channel[0]=(region_chan_t){.valid=1,.band=BAND_A,.num_cfp=1,.pcfp=&region};
     __builtin_memset(&ingress,0,sizeof(ingress));
     ingress_setup();
-    for (unsigned i=0;i<PredictEnd;++i) {
+    /* Repeat the six complete exchanges with a port replacement in
+     * the final GET, separately from normal expiration. */
+    for (unsigned turn=0;turn<PredictEnd+LastInstant;++turn) {
+        const int replace=turn>=PredictEnd;
+        const unsigned i=replace ? turn-PredictEnd : turn;
         adapter.orchard_aw=(orchard_aw_state){0};
-        predict_identity(&first,&second,i);
-        predict_run(&second,fields,i);
+        predict_identity(&first,&second,turn,i<LastInstant);
+        predict_run(&second,fields,i,replace);
         if (i>LastInstant) {
             if (second.prediction.target.phase!=(i==BadBudget ? OrchardPredictOff : OrchardPredictRetired))
                 fprintf(stderr,"unexpected prediction %u in phase %u\n",i,second.prediction.target.phase);
@@ -409,8 +429,9 @@ static void prediction_cases(t_u8 fields[77])
         card.rx_buf_list[i]=NULL;
     }
     station_test_drained(0,ingress.progressed,RingSize);
-    assert(ingress.progressed==(PredictEnd-2)*8 && ingress.released==ingress.progressed);
-    printf("Peer prediction: %u frames, %d refusals, last ns, six sets of six controls and replies, no TX.\n",
+    assert(ingress.progressed==(PredictEnd+LastInstant-2)*8 && ingress.released==ingress.progressed);
+    printf("Peer prediction: %u frames, %d refusals, last ns, no TX.\n",
            (unsigned)ingress.progressed,PredictEnd-LastInstant-1);
+    puts("Controller fixture: 12 registrations, 72 updates, 72 replies, six replaced ports and 72 stale reads refused.");
     puts("Clock worker: same and separate dispatch, 10 refusals, late returns and queue reuse.");
 }

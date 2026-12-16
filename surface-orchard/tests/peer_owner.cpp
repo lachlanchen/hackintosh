@@ -1,227 +1,26 @@
 // SPDX-License-Identifier: GPL-2.0-only
-#ifdef KERNEL
-#error "Host-only controller lifetime fixture"
-#endif
-#include <cassert>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <initializer_list>
-#include <new>
-#include "PeerRegistration.h"
-#include "PeerCall.hpp"
+#include "peer_owner_fixture.hpp"
 
-using IOReturn=int;
-enum { kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnBadArgument=2,kIOReturnUnsupported=3,
-       APPLE80211_VIF_AWDL=6,gIOServicePlane=1 };
-struct apple80211_virt_if_create_data {
-    uint32_t version;
-    uint8_t mac[6];
-    uint16_t unk1;
-    uint32_t role;
-    char bsd_name[16];
-};
-#include "PeerCreate.hpp"
-#include "peer_protocol_fixture.hpp"
-#include "PeerGetters.hpp"
-#include "PeerInvoke.hpp"
-
-static unsigned fault,blocks,allocated,objects;
-static uint64_t stationID=1,peerID=2;
-static uint64_t now;
-static unsigned worker,other;
-using thread_t=unsigned *;
-static thread_t executing=&worker;
-static thread_t current_thread() { return executing; }
-static uint64_t mach_continuous_time() { return now; }
-static void absolutetime_to_nanoseconds(uint64_t t,uint64_t *n) { *n=t; }
-static void *IOMalloc(size_t bytes) {
-    assert(bytes==0x130);
-    if (fault==6+(++allocated)) return nullptr;
-    ++blocks;
-    return std::malloc(bytes);
+IOReturn OrchardPeerInterface::commitSync(const orchard_sync_request &r,const OrchardPeerCall::Receipt &proof) {
+    assert(r.key==wanted.key && r.count==wanted.count && proof.ticket()==expected &&
+           !memcmp(r.bytes,wanted.bytes,sizeof(r.bytes)));
+    ++writes;
+    if (revoke) calls->cancel();
+    return proof.consume() ? kIOReturnSuccess : kIOReturnNotReady;
 }
-static void IOFree(void *ptr,size_t bytes) {
-    assert(ptr && blocks && bytes==0x130); --blocks; std::free(ptr);
-}
-#define OSSafeReleaseNULL(p) do { if (p) (p)->release(); (p)=nullptr; } while (0)
-
-struct TestService {
-    unsigned refs=1;
-    bool inactive=false;
-    TestService() { ++objects; }
-    virtual ~TestService() { assert(objects); --objects; }
-    void retain() { assert(refs); ++refs; }
-    void release() { assert(refs); if (!--refs) delete this; }
-    bool isInactive() const { return inactive; }
-};
-struct IO80211WorkQueue {
-    bool gate=true,thread=false;
-    bool inGate() const { return gate; }
-    bool onThread() const { return thread; }
-};
-struct IONetworkInterface: TestService {
-    bool open=false,parent=false;
-    bool isOpen() const { return open; }
-    bool getParentEntry(int plane) const { assert(plane==gIOServicePlane); return parent; }
-};
-struct IONetworkController: TestService {
-    IONetworkInterface *client=nullptr;
-    unsigned terminations=0;
-    virtual bool get(IONetworkInterface *&)=0;
-    virtual void abortOffer()=0;
-    bool attachInterface(IONetworkInterface **out,bool publish) {
-        assert(!publish && !client && !*out);
-        if (fault==12) return false;
-        executing=&other;
-        assert(get(*out) && !*out);
-        executing=&worker;
-        assert(get(*out) && *out);
-        IONetworkInterface *again=nullptr;
-        assert(get(again) && !again);
-        if (fault==13) { OSSafeReleaseNULL(*out); return false; }
-        client=*out;
-        client->parent=true;
-        if (fault==14) abortOffer();
-        return true;
-    }
-    void detachInterface(IONetworkInterface *p,bool synchronous) {
-        assert(!synchronous && !terminations && p==client);
-        ++terminations;
-    }
-};
-struct IO80211Controller: IONetworkController {
-    IO80211WorkQueue work;
-    bool prohibited=false;
-    IO80211WorkQueue *getWorkQueue() { return &work; }
-    bool isCommandProhibited(unsigned n) const { assert(!n); return prohibited; }
-};
-struct IO80211SkywalkInterface: TestService {
-    IO80211Controller *controller=nullptr;
-    bool bsd=true;
-    unsigned role=1;
-    auto getController() const { return controller; }
-    auto getInterfaceRole() const { return role; }
-    bool getBSDInterface() const { return bsd; }
-};
-struct Registration {
-    struct RegistrationInfo { uint8_t bytes[0x130]; };
-    RegistrationInfo *fRegistrationInfo=nullptr;
-    ~Registration() { if (fRegistrationInfo) IOFree(fRegistrationInfo,sizeof(RegistrationInfo)); }
-};
-using IOSkywalkEthernetInterface=Registration;
-using IOSkywalkNetworkInterface=Registration;
-namespace MarvellW8897MlanHost { struct Context; }
-struct OrchardPeerCallbacks {
-    bool (*current)(IO80211Controller *,const orchard_peer_registration &);
-    OrchardPeerCall *call;
-    MarvellW8897MlanHost::Context *host=nullptr;
-    bool (*reply)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,orchard_sync_key,
-                  uint64_t &,orchard_sync_request *)=nullptr;
-    bool (*change)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
-                   bool,uint64_t &,const orchard_sync_request *)=nullptr;
-};
-struct OrchardPeerInterface: IO80211SkywalkInterface, OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface> {
-    OrchardPeerCall *calls=nullptr;
-    orchard_sync_request wanted{};
-    unsigned writes=0,reads=0;
-    bool pretend=false,revoke=false;
-    uint64_t expected=0;
-    bool matchesEnvelope(orchard_sync_key field,const void *p,unsigned n,OrchardPeerCall::Receipt &proof) {
-        return calls->match(controller,identity,OrchardPeerCall::Use::confirm,field,p,n,proof);
-    }
-    bool matchesOutput(orchard_sync_key field,void *p,unsigned n,OrchardPeerCall::Receipt &proof) {
-        return calls->match(controller,identity,OrchardPeerCall::Use::reply,field,p,n,proof);
-    }
-    IOReturn commitSync(const orchard_sync_request &r,const OrchardPeerCall::Receipt &proof) {
-        assert(r.key==wanted.key && r.count==wanted.count && proof.ticket()==expected &&
-               !memcmp(r.bytes,wanted.bytes,sizeof(r.bytes)));
-        ++writes;
+bool OrchardPeerInterface::readSync(orchard_sync_key key,uint64_t &proof,orchard_sync_request *out) {
+    assert(key==wanted.key);
+    if (out) {
+        assert(!proof);
+        proof=47;
+        *out=wanted;
+    } else {
+        assert(proof==47);
+        ++reads;
         if (revoke) calls->cancel();
-        return proof.consume() ? kIOReturnSuccess : kIOReturnNotReady;
     }
-    bool readSync(orchard_sync_key key,uint64_t &proof,orchard_sync_request *out) {
-        assert(key==wanted.key);
-        if (out) {
-            assert(!proof);
-            proof=47;
-            *out=wanted;
-        } else {
-            assert(proof==47);
-            ++reads;
-            if (revoke) calls->cancel();
-        }
-        return true;
-    }
-    IOReturn invokeTiming(orchard_sync_request &r,bool write) {
-        assert(controller->work.gate && !(reinterpret_cast<uintptr_t>(r.bytes)&7));
-        if (pretend) return kIOReturnSuccess;
-        return orchard_peer_invoke(*this,r.key,r.bytes,write);
-    }
-    Registration first,second;
-    Registration *mExpansionData=fault==5 ? nullptr : &first;
-    Registration *mExpansionData2=fault==6 ? nullptr : &second;
-    bool attached=false,defer=false,started=false,withdrawn=false;
-    unsigned unit=8;
-    orchard_peer_registration identity{};
-    bool configure(IO80211Controller *c,const orchard_peer_registration &r,OrchardPeerCallbacks callbacks) {
-        assert(c->work.gate && !controller && callbacks.host && callbacks.reply && callbacks.change);
-        calls=callbacks.call;
-        identity=r;
-        controller=c;
-        role=6;
-        bsd=false;
-        return fault!=2;
-    }
-    bool attach(IO80211Controller *c) { assert(controller==c); return attached=(fault!=3); }
-    bool initRegistrationInfo(Registration::RegistrationInfo *r,int version,unsigned size) {
-        assert(attached && controller->work.gate && version==1 && size==sizeof(*r));
-        r->bytes[0]=82;
-        return fault!=4;
-    }
-    void deferBSDAttach(bool enabled) { assert(enabled); defer=true; }
-    bool start(IO80211Controller *c) {
-        assert(c==controller && defer && first.fRegistrationInfo!=second.fRegistrationInfo);
-        assert(first.fRegistrationInfo->bytes[0]==82 && second.fRegistrationInfo->bytes[0]==82);
-        return started=(fault!=9);
-    }
-    bool inspect(IO80211SkywalkInterface *station,orchard::wifi::PeerPortReport &r) {
-        assert(controller->work.gate && started && attached && !withdrawn);
-        if (!bsd || station->controller!=controller) return false;
-        r.station=stationID; r.peer=peerID; r.stationIndex=9; r.peerIndex=10; r.unit=unit;
-        memcpy(r.stationMac,identity.local[0],6);
-        memcpy(r.peerMac,identity.local[1],6);
-        snprintf(r.name,sizeof(r.name),"awdl%u",unit);
-        return true;
-    }
-    bool withdraw() { assert(controller->work.gate && !bsd); withdrawn=true; return true; }
-    void stop(IO80211Controller *c) { assert(c==controller && started && !bsd); started=false; }
-    void detach(IO80211Controller *c) { assert(c==controller && !started && attached); attached=false; }
-    ~OrchardPeerInterface() override { assert(!started && !attached); }
-};
-struct OrchardPeerPort: IONetworkInterface {
-    OrchardPeerInterface *peer=nullptr;
-    bool waiting=false,blocked=false,base=false;
-    bool configure(OrchardPeerInterface *p,IO80211SkywalkInterface *) {
-        assert(p->started); peer=p; return fault!=10;
-    }
-    void registerService() {
-        assert(!peer->controller->work.gate && parent && !waiting);
-        waiting=true;
-        if (fault==15) peer->controller->abortOffer();
-    }
-    bool published() const { return waiting && peer->bsd; }
-    bool drained() const { return !base && !published(); }
-    auto getProvider() const { return peer; }
-    bool quiesce() {
-        assert(peer->controller->work.gate);
-        if (blocked) return false;
-        peer->bsd=false; waiting=false; return true;
-    }
-};
-class MarvellW8897Controller;
-#include "PeerOwner.hpp"
+    return true;
+}
 
 namespace MarvellW8897MlanHost {
 bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,
@@ -287,16 +86,6 @@ bool renewPeer(Context *ctx,uint64_t token,uint64_t bound) {
     return ctx->accept;
 }
 }
-
-class MarvellW8897Controller: public IO80211Controller {
-public:
-    MarvellW8897MlanHost::Context *fMlanContext=nullptr;
-    IO80211SkywalkInterface *wifi=nullptr;
-    OrchardPeerOwner owner;
-    bool get(IONetworkInterface *&p) override { return owner.offer(p); }
-    void abortOffer() override { assert(!owner.stop()); }
-};
-#include "PeerOwner.inc"
 
 static bool grant=true;
 static bool allow(IO80211Controller *,const void *data,unsigned size) {
@@ -460,7 +249,7 @@ static void updates() {
     using Update=OrchardPeerOwner::Update;
     using Result=OrchardPeerOwner::Result;
     unsigned tested=0;
-    for (unsigned n=1;n<=OrchardSyncSequence;n<<=1) for (unsigned fail=0;fail<9;++fail) {
+    for (unsigned n=1;n<=OrchardSyncSequence;n<<=1) for (unsigned fail=0;fail<11;++fail) {
         const auto key=static_cast<orchard_sync_key>(n);
         Scenario s;
         s.verify();
@@ -510,8 +299,11 @@ static void updates() {
             if (fail==6) target->pretend=true;
             if (fail==7) target->revoke=true;
             if (fail==8) s.c.prohibited=true;
+            if (fail==9) target->replaceOnReturn=&stationID;
+            if (fail==10) target->replaceOnReturn=&peerID;
             assert(o.complete(op)==(fail ? Result::invalid : Result::applied));
-            assert(target->writes==unsigned(!fail || fail==7));
+            assert(target->writes==unsigned(!fail || fail==7 || fail>=9));
+            if (target->replaceOnReturn) --*target->replaceOnReturn;
             s.c.prohibited=false;
         }
         assert(o.complete(op)==Result::invalid && !o.abandon(op));
@@ -525,8 +317,8 @@ static void updates() {
         ++tested;
         s.close();
     }
-    assert(tested==54);
-    puts("Peer dispatch: six typed fields, 54 transactions, delayed worker, stale handles, revocations and false success.");
+    assert(tested==66);
+    puts("Peer dispatch: six typed fields, 66 transactions, delayed worker, stale handles, revocations and replaced ports.");
 }
 
 static void recycledOwner() {
@@ -655,8 +447,11 @@ int main() {
         s.client()->blocked=true;
         assert(!s.owner.stop() && s.owner.create(&s.station,&s.request)!=kIOReturnSuccess);
         assert(s.host.cancelled==4 && !s.owner.queueChange(OrchardSyncPresence,value,sizeof(value),ticket));
+        assert(s.client()->peer->closed && s.client()->peer->bsd);
+        assert(!s.owner.stop() && s.host.cancelled==4);
         s.client()->blocked=false;
         s.close();
+        assert(s.host.cancelled==4);
     }
     assert(!objects && !blocks);
     puts("Peer owner: 2 accepted, 16 interrupted builds, 26 stale and 2 duplicate claims refused. Station retained, no live device.");

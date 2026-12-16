@@ -21,10 +21,17 @@ static Context *active;
 static t_u64 clockNs;
 static unsigned fault,scheduled;
 static bool isShuttingDown(Context *host) { return host->closing; }
-static void IOLockLock(void *) { assert(false); }
-static void IOLockUnlock(void *) { assert(false); }
+static bool locked;
+static void IOLockLock(void *lock) {
+    assert(!locked && lock && lock==active && lock==active->connectLock);
+    locked=true;
+}
+static void IOLockUnlock(void *lock) {
+    assert(locked && lock && lock==active && lock==active->connectLock);
+    locked=false;
+}
 static void thread_call_enter(void *call) {
-    assert(active && call==active && call==active->mainCall);
+    assert(!locked && active && call==active && call==active->mainCall);
     ++scheduled;
     if (fault==13) active->closing=true;
 }
@@ -130,3 +137,5 @@ extern "C" int peer_gate_change(orchard_probe *second,t_u64 clock,const orchard_
     active=nullptr;
     return ok;
 }
+
+#include "peer_handoff.inc"
