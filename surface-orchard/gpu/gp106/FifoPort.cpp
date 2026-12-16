@@ -3,9 +3,9 @@
 
 namespace orchard::pascal::channel {
 namespace {
-constexpr uint32_t global=0x2000, slotBase=0x800000, busy=0x100000;
-constexpr uint32_t list=0x2270, pending=0x2284, preempt=0x2634;
-static_assert(page==4096 && pending+15*8<global+page && preempt<global+page);
+constexpr uint32_t global=fifo::global, slotBase=0x800000, busy=fifo::pending;
+constexpr uint32_t list=0x2270, preempt=fifo::preempt;
+static_assert(page==4096 && fifo::status(fifo::lists-1)<global+page && preempt<global+page);
 
 bool separate(const uint8_t *snapshot,FifoPage io) {
     const auto address=reinterpret_cast<uintptr_t>(snapshot);
@@ -49,7 +49,7 @@ bool FifoPort::inspect(const Binding &id,ScheduleReadback &out) {
         !views_.ticket || views_.ticket!=a.ticket || a.ticket!=b.ticket ||
         a.generation!=id.generation || a.generation!=b.generation ||
         !a.idle || !b.idle || !a.exclusive || !b.exclusive || !a.ordinal ||
-        !b.ordinal || b.ordinal!=a.ordinal+1 || a.id>=16 || a.id!=b.id ||
+        !b.ordinal || b.ordinal!=a.ordinal+1 || a.id>=fifo::lists || a.id!=b.id ||
         a.queues!=b.queues || (a.queues&~3u) || !(a.queues&(1u<<id.runQueue)) ||
         !a.offset || a.offset!=b.offset || a.offset%page || a.offset>=vaLimit ||
         !separate(data.page,views_.global) || !separate(data.page,views_.slot) ||
@@ -70,8 +70,8 @@ bool FifoPort::sample(const Binding &id,ChannelReading &out) {
     const uint32_t instance=views_.slot.words[(id_.channel*8%page)/4];
     const uint32_t expected=(next_==Action::bind || next_==Action::released)
         ? 0 : 0x80000000u|uint32_t(id_.instance>>12);
-    if (instance!=expected || !current()) return fail();
-    const uint32_t schedule=views_.global.words[(pending+route_*8-global)/4];
+    if (instance!=expected || !current() || route_>=fifo::lists) return fail();
+    const uint32_t schedule=views_.global.words[(fifo::status(route_)-global)/4];
     if (schedule==UINT32_MAX || !current()) return fail();
     const uint32_t preemption=views_.global.words[(preempt-global)/4];
     if (preemption==UINT32_MAX || !current() ||

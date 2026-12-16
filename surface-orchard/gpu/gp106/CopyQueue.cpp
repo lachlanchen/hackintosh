@@ -25,6 +25,7 @@ bool Queue::check(const InstanceReadback &i,const channel::ScheduleReadback &s) 
         a.generation!=p.generation || b.generation!=p.generation ||
         a.ticket!=p.ticket || b.ticket!=p.ticket ||
         a.offset!=p.runlist || b.offset!=p.runlist ||
+        p.lane.list>=channel::fifo::lists ||
         a.id!=p.lane.list || b.id!=p.lane.list || a.queues!=1 || b.queues!=1 ||
         !a.idle || !b.idle || !a.exclusive || !b.exclusive ||
         a.ordinal<=p.ordinal || !b.ordinal || b.ordinal!=a.ordinal+1 ||

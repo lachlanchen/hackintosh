@@ -16,6 +16,23 @@ static void placement() {
     assert(p.lane.instance==2 && p.lane.list==3 && p.lane.pbdma==3 && p.lane.engine==1);
     assert(p.engineMask==0x200000 && p.enabled==f.memory.enabled);
     // Valid generic TOP layouts can exceed the GP106 status arrays.
+    for (unsigned id=6;id<16;++id) {
+        auto e=f.evidence;
+        for (auto *s:{&e.first,&e.second}) {
+            s->device[3]=(s->device[3]&~(15u<<21))|(id<<21);
+            s->runMask[3]=1u<<id;
+        }
+        route::Lane lane{};
+        assert(route::dedicatedCopy(e.first,e.second,f.index,p.slots,lane) && lane.list==id);
+        Placement unused{};
+        assert(place(f.memory,e,f.grant,f.index,unused)==(id==6));
+        if (id>6) {
+            Fixture invalid;
+            invalid.evidence=e;
+            assert(invalid.prepare()==kIOReturnBadArgument && !bus.allocations && !bus.commands);
+            invalid.released();
+        }
+    }
     for (unsigned engine=8;engine<15;++engine) {
         auto e=f.evidence;
         e.first.device[3]=e.second.device[3]=0x80602a36u|(engine<<26);

@@ -1299,10 +1299,18 @@ are separate operations. An ownership loss or timeout between the page
 and count writes leaves the second word untouched. No retry; quarantine
 the allocations until an independently confirmed reset.
 
+TOP uses a four-bit runlist field. This is not the number of
+[GP106 engine runlist registers](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_fifo_gp106.h#L103-L134).
+The hardware path now limits selection to the seven available slots,
+IDs 0 through 6. The [shared offsets](../gpu/gp106/FifoRegisters.hpp)
+are compared directly with the pinned NVIDIA header. IDs 7 through 15
+remain representable for inventory but fail before preparing copy DMA,
+arming a training run or reading a pending word.
+
 The [RAM stand-in](../tests/gp106_registers.inc) compares all 8192 bytes
 with the existing model after each transition, including unchanged bits
 in the masked control word. ASan and UBSan passed 32 simulated runs of
-24 training steps and 157 additional rejection cases. These include
+24 training steps and 166 additional rejection cases. These include
 aliased mappings, a replaced binding, torn insert and removal, failed
 drains, stale readings, malformed operations and expired deadlines.
 No training result has been read from the GTX.

@@ -2,6 +2,7 @@
 // Host-only comparison against an independently supplied nvgpu register map.
 #include "../gpu/gp106/CopyStatus.hpp"
 #include "../gpu/gp106/CopyFlush.hpp"
+#include "../gpu/gp106/FifoRegisters.hpp"
 #include <cassert>
 #include <cstdio>
 using u32=uint32_t;
@@ -63,6 +64,12 @@ static void master() {
 int main() {
     master();
     namespace flush=orchard::pascal::copy::flush;
+    namespace fifo=orchard::pascal::channel::fifo;
+    assert(fifo::lists==fifo_eng_runlist__size_1_v() && fifo::lists==fifo_eng_runlist_base__size_1_v());
+    assert(fifo::pending==fifo_eng_runlist_pending_true_f() && fifo::preempt==fifo_preempt_r());
+    for (u32 i=0;i<fifo::lists;++i) assert(fifo::status(i)==fifo_eng_runlist_r(i));
+    for (u32 i=fifo::lists;i<16;++i) assert(fifo::status(i)==UINT32_MAX);
+    assert(fifo::status(UINT32_MAX)==UINT32_MAX);
     assert(flush::base+flush::framebuffer==flush_fb_flush_r());
     assert(flush::base+flush::dirty==flush_l2_flush_dirty_r());
     assert(flush::request==flush_fb_flush_pending_busy_f());

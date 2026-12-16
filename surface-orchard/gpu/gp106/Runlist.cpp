@@ -31,7 +31,7 @@ bool Runlist::encode(const gr::Input &in,const Image &base,const gr::Overlay &ov
         a.ticket!=grant_.ticket || a.ticket!=b.ticket ||
         a.offset!=pageInVram.offset || a.offset!=b.offset ||
         !a.idle || !b.idle || !a.exclusive || !b.exclusive ||
-        a.id>=16 || a.id!=b.id || a.queues!=b.queues || (a.queues&~3u) ||
+        a.id>=fifo::lists || a.id!=b.id || a.queues!=b.queues || (a.queues&~3u) ||
         id.runQueue>1 || !(a.queues&(1u<<id.runQueue))) return false;
     if (!gr::inspect(in,base,overlay,workspace,bytes)) return false;
     for (unsigned i=0;i<page;++i)

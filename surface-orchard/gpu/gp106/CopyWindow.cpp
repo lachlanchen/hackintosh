@@ -87,12 +87,13 @@ bool Window::observe(bool &idle) {
 }
 
 bool Window::scheduler(bool bound) const {
+    namespace fifo=channel::fifo;
     const auto &f=views_.fifo;
     const auto expected=bound ? 0x80000000u|uint32_t(id_.instance>>12) : 0u;
     const auto list=memory_.placement_.lane.list;
-    if (!selected() || list>=16 || f.slot.words[(id_.channel*8%page)/4]!=expected ||
-        !selected() || (f.global.words[(0x284+list*8)/4]&0x100000u) ||
-        !selected() || (f.global.words[0x634/4]&0x100000u)) return fail();
+    if (!selected() || list>=fifo::lists || f.slot.words[(id_.channel*8%page)/4]!=expected ||
+        !selected() || (f.global.words[(fifo::status(list)-fifo::global)/4]&fifo::pending) ||
+        !selected() || (f.global.words[(fifo::preempt-fifo::global)/4]&fifo::pending)) return fail();
     return selected();
 }
 

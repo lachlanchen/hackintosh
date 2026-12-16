@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "CopyMemory.hpp"
 #include "CopyStatus.hpp"
+#include "FifoRegisters.hpp"
 #include "QueueBacking.hpp"
 #include "DmaWalk.hpp"
 #include <IOKit/IOLib.h>
@@ -71,7 +72,7 @@ bool place(const frame::Reading &capacity,const frame::RouteEvidence &e,
     route::Lane lane{};
     // Re-decode both raw observations. Never accept a cached engine ID.
     if (!route::dedicatedCopy(e.first,e.second,instance,slots,lane) ||
-        lane.engine>=status::engines || lane.pbdma>=status::queues ||
+        lane.engine>=status::engines || lane.pbdma>=status::queues || lane.list>=channel::fifo::lists ||
         (e.first.queueInfo&255)>status::queues) return false;
     const auto mask=top::enableMask(e.first.device,lane.engine);
     if (!capacity.enabled.ready(mask,lane.pbdma)) return false;

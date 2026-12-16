@@ -161,7 +161,7 @@ struct Schedule {
         assert(arena.runlist(grant,in,slot) && slot.bytes==page);
         uint8_t snapshot[page]{};
         std::memcpy(snapshot,base.runlist,sizeof(base.runlist));
-        const unsigned route=scheduleRuns%16;
+        const unsigned route=scheduleRuns%channel::fifo::lists;
         channel::RunlistReading first{grant.generation,grant.ticket,in.routing->image.ordinal+1,
                                       slot.offset,route,3,true,true};
         auto second=first;
@@ -302,7 +302,7 @@ struct Device final : channel::SchedulerPort {
         gr::Reservation slot{};
         assert(arena.runlist(grant,sim.in,slot) && slot.bytes==page);
         std::memcpy(snapshot,image.runlist,sizeof(image.runlist));
-        const unsigned route=driven%16;
+        const unsigned route=driven%channel::fifo::lists;
         r.before={grant.generation,grant.ticket,sim.in.routing->image.ordinal+1,slot.offset,route,3,true,true};
         r.after=r.before;
         ++r.after.ordinal;
@@ -545,7 +545,7 @@ struct Scene {
         case 6: a.ordinal=0; b.ordinal=1; break;
         case 7: ++b.offset; break;
         case 8: a.offset=b.offset=slot.offset+page; break;
-        case 9: a.id=b.id=16; break;
+        case 9: a.id=b.id=7; break;
         case 10: ++b.id; break;
         case 11: a.queues=b.queues=1; break;
         case 12: a.queues=b.queues=7; break;
@@ -1010,6 +1010,7 @@ void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overl
             mapped.interruptDriver(arena,grant,f,n);
         }
         for (unsigned f=1;f<=10;++f) mapped.interruptDriver(arena,grant,f,0,true);
+        for (unsigned f=28;f<=36;++f) mapped.interruptDriver(arena,grant,f,0,true);
         for (unsigned f=11;f<=27;++f) for (unsigned n=1;n<=12;++n) {
             if (f<=12 && n!=3 && n!=9) continue; // Between page and commit.
             if (f==14 && n!=4 && n!=8 && n!=10) continue; // Waits only.
@@ -1045,7 +1046,7 @@ void stagedQueue(gr::Input input,gr::Input placed,channel::Image &base,gr::Overl
                     scheduleRuns,scheduleFaults);
         assert(sequences==32 && sequenceFaults==186);
         assert(driven==32 && driveFaults==71);
-        assert(registerFaults==157);
+        assert(registerFaults==166);
         assert(windowFaults==39);
         std::printf("GP106 USERD window: %u runs through a RAM aperture, %u lease and transition faults.\n",
                     driven,windowFaults);

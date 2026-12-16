@@ -19,6 +19,7 @@ struct Registers final : channel::SchedulerPort,channel::FifoOwner {
     uint64_t nowUs() const override { return model.sim.time; }
     bool inspect(const Binding &b,channel::FifoViews &views,channel::ScheduleReadback &r) override {
         assert(model.inspect(b,r));
+        if (fault>=28 && fault<=36) r.before.id=r.after.id=fault-21;
         index=(b.channel*2)%words;
         pending=0x284/4+2*r.before.id;
         for (unsigned i=0;i<words;++i) regs[i]=slots[i]=sentinel;
@@ -65,7 +66,8 @@ struct Registers final : channel::SchedulerPort,channel::FifoOwner {
     }
     bool inspect(const Binding &b,channel::ScheduleReadback &r) override {
         const bool ok=wire().inspect(b,r);
-        assert(ok==(!fault || fault>10));
+        assert(ok==(!fault || (fault>10 && fault<28)));
+        if (fault>=28) assert(!calls && !model.samples && !model.writes);
         compare();
         return ok;
     }

@@ -36,7 +36,7 @@ DRAIN = ("f312f54105fdc8d2ede6b8f9a735b6ab29461a5a762da111515944bf668ea2d6",
          "e20af90ee8ad6587842882e1d624f2598caae8a609847ec4bd0a21d7827a2143", (246,70,4,1))
 
 
-COPY_OBJECT = "4f32c36cab36c09da9f7e37d74360c1fff2ee93c91cce832e2a23232dfa46756"
+COPY_OBJECT = "7676d9e7a66167c4acde3b49887ecb36f9149d1495f58502260519f7668a9f1e"
 COPY_PROVIDERS = {"com.apple.kpi.iokit": 11, "com.apple.kpi.libkern": 8,
                   "com.apple.kpi.mach": 3, "com.apple.iokit.IOPCIFamily": 4}
 LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"

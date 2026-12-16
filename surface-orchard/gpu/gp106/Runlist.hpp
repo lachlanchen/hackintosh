@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "FrameArena.hpp"
+#include "FifoRegisters.hpp"
 #include "QueueBacking.hpp"
 
 namespace orchard::pascal::copy { class Queue; }
