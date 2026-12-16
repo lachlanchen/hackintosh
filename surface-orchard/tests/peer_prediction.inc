@@ -92,6 +92,7 @@ static void predict_main(void)
 }
 
 #include "peer_egress.inc"
+#include "peer_dispatch.inc"
 #include "peer_delivery.inc"
 
 static void predict_controls(orchard_probe *p,t_u64 first_ns,unsigned scenario,int replace)
@@ -144,6 +145,7 @@ static void predict_controls(orchard_probe *p,t_u64 first_ns,unsigned scenario,i
     }
     if (!scenario && !replace) {
         check_egress(p,g);
+        check_dispatch(p,g);
         check_delivery(p,g);
     }
     if (replace) peer_handoff_replace(now,scenario);
@@ -435,9 +437,10 @@ static void prediction_cases(t_u8 fields[77])
         assert(station_test_unmap(p->pbuf+p->data_offset,p->buf_pa,RxBytes,PCI_DMA_FROMDEVICE));
         card.rx_buf_list[i]=NULL;
     }
-    station_test_drained(0,ingress.progressed,RingSize);
-    assert(ingress.progressed==(PredictEnd+LastInstant-2)*8+16 && ingress.released==ingress.progressed);
-    printf("Peer prediction: %u frames, %d refusals, last ns, no TX.\n",
+    assert(peer_tx.posted==2*RingSize && peer_tx.maps==peer_tx.unmaps);
+    station_test_drained(peer_tx.maps,ingress.progressed,RingSize);
+    assert(ingress.progressed==(PredictEnd+LastInstant-2)*8+22 && ingress.released==ingress.progressed);
+    printf("Peer prediction: %u frames, %d refusals, last ns, no hardware TX.\n",
            (unsigned)ingress.progressed,PredictEnd-LastInstant-1);
     puts("Controller fixture: 12 registrations, 72 updates, 72 replies, six replaced ports and 72 stale reads refused.");
     puts("Clock worker: same and separate dispatch, 10 refusals, late returns and queue reuse.");

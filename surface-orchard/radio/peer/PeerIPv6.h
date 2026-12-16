@@ -129,7 +129,8 @@ static inline int orchard_home_usable(const mlan_adapter *a, const orchard_peer_
         !__builtin_memcmp(slot->bssid, link->local, 6) || !__builtin_memcmp(slot->bssid, link->remote, 6) ||
         a->hw_status != WlanHardwareStatusReady || a->ps_state != PS_STATE_AWAKE ||
         a->radio_on != MTRUE || a->hs_activated || a->scan_processing || a->remain_on_channel ||
-        a->tx_lock_flag || a->priv[1]->tx_pause || !a->callbacks.moal_get_boot_ktime)
+        a->tx_lock_flag || a->priv[1]->tx_pause || a->priv[1]->media_connected ||
+        a->priv[1]->port_open || !a->callbacks.moal_get_boot_ktime)
         return 0;
     const mlan_private *sta = a->priv[0];
     if (sta->media_connected != MTRUE || sta->bss_mode != MLAN_BSS_MODE_INFRA ||

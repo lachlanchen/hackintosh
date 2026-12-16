@@ -15,8 +15,8 @@ using SInt32=int32_t;
 using IOOptionBits=unsigned;
 using mbuf_t=unsigned *;
 enum { kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnOutputDropped=2,APPLE80211_VIF_AWDL=6,
-       IFF_UP=1,IFF_RUNNING=0x40,IFF_PROMISC=0x100,IFF_ALLMULTI=0x200,
-       SIOCSIFFLAGS=11,IFNAMSIZ=16,kIOReturnOutputSuccess=0 };
+       IFF_UP=1,IFF_RUNNING=0x40,IFF_PROMISC=0x100,IFF_ALLMULTI=0x200,IFF_MULTICAST=0x8000,
+       SIOCSIFFLAGS=11,SIOCADDMULTI=12,SIOCDELMULTI=13,IFNAMSIZ=16,kIOReturnOutputSuccess=0 };
 constexpr bool kOSBooleanTrue=true;
 constexpr auto kIOMACAddress="IOMACAddress",kIOInterfaceUnit="Unit",kIOInterfaceNamePrefix="Prefix";
 constexpr uint8_t mainMac[]={2,0,0,0,0,1},otherMac[]={2,0,0,0,0,2};
@@ -44,7 +44,7 @@ static int ifnet_lladdr_copy_bytes(ifnet_t n,void *dst,unsigned k) {
     return 0;
 }
 static int ifnet_set_lladdr(ifnet_t n,void *src,unsigned k) {
-    assert(k==6 && !strcmp(n->prefix,"awdl") && !n->flags && !memcmp(src,otherMac,6));
+    assert(k==6 && !strcmp(n->prefix,"awdl") && n->flags==IFF_MULTICAST && !memcmp(src,otherMac,6));
     ++n->changes;
     if (n->noWrite) return -1;
     if (!n->ignore) memcpy(n->addr,src,6);
@@ -93,16 +93,18 @@ struct IO80211SkywalkInterface: IOService {
     unsigned getInterfaceRole() const { return role; }
     ifnet_t getBSDInterface() const { return network; }
 };
+#include "peer_group_bsd.inc"
 namespace orchard::wifi { struct PeerPortReport {}; }
 struct OrchardPeerInterface: IO80211SkywalkInterface {
     struct {
         void *host=nullptr;
         bool (*output)(void *,const orchard_peer_registration &,mbuf_t)=nullptr;
         bool (*paired)(void *,const orchard_peer_registration &)=nullptr;
+        bool (*groups)(void *,const orchard_peer_registration &,const orchard_groups *,uint64_t &)=nullptr;
     } ops;
     Work *queue=nullptr;
     orchard_peer_registration binding{};
-    bool valid=true,failed=false,partial=false,stale=false,up=false,hold=false;
+    bool valid=true,failed=false,partial=false,stale=false,up=false,hold=false,loseGroup=false;
     unsigned prepares=0,finalizes=0;
     bool current() const { return queue->gated && valid && !inactive; }
     bool inspect(IO80211SkywalkInterface *station,orchard::wifi::PeerPortReport &) {
@@ -114,6 +116,7 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
         ++prepares;
         if (!failed || partial) network=n;
         if (up) n->flags|=IFF_UP;
+        if (loseGroup) n->flags&=~IFF_MULTICAST;
         return failed;
     }
     void finalizeBSDInterface(ifnet_t n,unsigned) {
@@ -159,6 +162,7 @@ struct IOEthernetInterface: IOService {
 class OrchardPeerOwner {
 public:
     static void allow(OrchardPeerPort &port) { port.allowOutput(); }
+    static bool current(OrchardPeerPort &port) { return port.groupsCurrent(); }
 };
 
 struct Harness {
@@ -170,6 +174,7 @@ struct Harness {
     Work queue;
     Harness() {
         sta.prefix="en"; sta.index=1;
+        child.flags=IFF_MULTICAST;
         memcpy(sta.addr,mainMac,6);
         memcpy(child.addr,mainMac,6);
         station.card=peer.card=&card;
@@ -211,8 +216,70 @@ struct Harness {
     }
 };
 
+static void check_group_port() {
+    struct Groups {
+        Harness h;
+        orchard_group_queue queue{};
+        unsigned fault=0;
+        int call(unsigned long cmd) {
+            return h.port.performCommand(&h.card,cmd,&h.child,nullptr);
+        }
+        bool current() { return OrchardPeerOwner::current(h.port); }
+    } g;
+    auto &h=g.h;
+    h.bind();
+    assert(!h.port.attachToDataLinkLayer(0,nullptr));
+    OrchardPeerOwner::allow(h.port);
+    h.peer.ops.host=&g;
+    h.peer.ops.paired=[](void *,const orchard_peer_registration &) { return true; };
+    h.peer.ops.groups=[](void *v,const orchard_peer_registration &r,const orchard_groups *s,uint64_t &rev) {
+        auto &ctx=*static_cast<Groups *>(v);
+        assert(!memcmp(r.local[1],otherMac,6));
+        if (!s) {
+            assert(!rev && !ctx.current());
+            rev=orchard_group_notice(&ctx.queue);
+            return ctx.fault!=1;
+        }
+        if (ctx.fault==2) return false;
+        if (ctx.fault==3) assert(ctx.call(SIOCDELMULTI)==EBUSY);
+        return orchard_group_post(&ctx.queue,rev,s)!=0;
+    };
+    assert(g.call(SIOCADDMULTI)==ENXIO && !g.current());
+    member(0,5,2,251);
+    h.child.flags|=IFF_UP;
+    assert(!g.call(SIOCSIFFLAGS) && g.current() && g.queue.desired.entries.count==1);
+    member(1,0,2,1);
+    assert(!g.call(SIOCADDMULTI) && g.current() && g.queue.desired.entries.count==2);
+    assert(h.port.performCommand(&h.foreign,SIOCDELMULTI,&h.child,nullptr)==EINVAL);
+    assert(g.current() && memberships.fn==&h.child);
+    assert(h.port.performCommand(&h.card,SIOCDELMULTI,&h.sta,nullptr)==ENXIO && !g.current());
+    memberships.list[1]=nullptr;
+    memberships.fail=1;
+    assert(g.call(SIOCDELMULTI)==ENXIO && !g.current() && g.queue.desired.entries.count==2);
+    assert(!orchard_group_fresh(&g.queue,g.queue.desired.revision));
+    memberships.fail=0;
+    for (unsigned i=1;i<=3;++i) {
+        g.fault=i;
+        assert(g.call(SIOCDELMULTI)==ENXIO && !g.current());
+        g.fault=0;
+        assert(!g.call(SIOCDELMULTI) && g.current() && g.queue.desired.entries.count==1);
+    }
+    const auto rev=g.queue.desired.revision;
+    h.child.flags&=~IFF_UP;
+    assert(!g.call(SIOCSIFFLAGS) && !g.current());
+    assert(!g.queue.desired.entries.count && g.queue.desired.revision>rev);
+    h.child.flags|=IFF_UP;
+    assert(!g.call(SIOCSIFFLAGS) && g.current() && g.queue.desired.entries.count==1);
+    h.port.detachFromDataLinkLayer(0,nullptr);
+    assert(h.port.drained() && g.call(SIOCADDMULTI)==ENXIO && !g.current());
+    memberships={};
+    puts("Peer subscriptions: up, add, revoke, overlapping delete, recover, down, rejoin, detach.");
+}
+
 int main() {
-    for (unsigned i=0;i<17;++i) {
+    check_group_list();
+    check_group_port();
+    for (unsigned i=0;i<19;++i) {
         Harness h;
         h.bind();
         assert(!h.port.attachToDataLinkLayer(0,nullptr));
@@ -221,7 +288,7 @@ int main() {
         h.peer.ops.host=&registered;
         h.peer.ops.paired=[](void *c,const orchard_peer_registration &) { return *static_cast<bool *>(c); };
         h.peer.ops.output=[](void *,const orchard_peer_registration &,mbuf_t) { assert(false); return false; };
-        h.child.flags=IFF_UP;
+        h.child.flags|=IFF_UP;
         auto ctrl=&h.card;
         auto fn=&h.child;
         switch (i) {
@@ -248,11 +315,14 @@ int main() {
         case 15: h.child.object=&h;
             h.child.during=[](void *x) { assert(!static_cast<Harness *>(x)->port.quiesce()); }; break;
         case 16: h.port.fn=&h.sta; fn=&h.sta; break;
+        case 17: h.child.flags&=~IFF_MULTICAST; break;
+        case 18: h.child.object=&h.child;
+            h.child.during=[](void *x) { static_cast<Ifnet *>(x)->flags&=~IFF_MULTICAST; }; break;
         }
         assert(h.port.performCommand(ctrl,SIOCSIFFLAGS,fn,nullptr));
         h.child.during=nullptr;
         h.port.fn=&h.child;
-        h.child.flags=IFF_UP|IFF_RUNNING; // stale BSD flags cannot substitute for admission
+        h.child.flags=IFF_UP|IFF_RUNNING|IFF_MULTICAST; // flags alone cannot substitute for admission
         h.blocked();
         assert(!h.sta.flags);
         h.child.flags=0;
@@ -277,17 +347,21 @@ int main() {
             assert(p && !*p && !memcmp(r.local[1],otherMac,6));
             return ++*static_cast<unsigned *>(ctx)==1;
         };
-        h.child.flags=IFF_UP;
+        h.child.flags|=IFF_UP;
         h.blocked();
         assert(h.port.performCommand(&h.card,SIOCSIFFLAGS,&h.child,nullptr)==ENXIO);
-        h.child.flags=0;
+        h.child.flags=IFF_MULTICAST;
         OrchardPeerOwner::allow(h.port);
         h.blocked();
         assert(!sent);
-        h.child.flags=IFF_UP;
+        h.child.flags|=IFF_UP;
         h.blocked();
         assert(!h.port.performCommand(&h.card,SIOCSIFFLAGS,&h.child,nullptr));
-        assert(h.child.flags==(IFF_UP|IFF_RUNNING));
+        assert(h.child.flags==(IFF_UP|IFF_RUNNING|IFF_MULTICAST));
+        h.child.flags&=~IFF_MULTICAST;
+        h.blocked();
+        assert(!sent);
+        h.child.flags|=IFF_MULTICAST;
         unsigned packet=0;
         assert((h.port.target->*h.port.action)(&packet,nullptr)==kIOReturnOutputSuccess);
         assert(packet==1 && sent==1);
@@ -295,7 +369,7 @@ int main() {
         assert(sent==2);
         h.child.flags&=~IFF_UP;
         assert(!h.port.performCommand(&h.card,SIOCSIFFLAGS,&h.child,nullptr));
-        assert(!h.child.flags && !h.sta.flags && !h.sta.changes);
+        assert(h.child.flags==IFF_MULTICAST && !h.sta.flags && !h.sta.changes);
         h.blocked();
         h.peer.valid=false;
         if (i==1) h.queue.gated=true;
@@ -327,7 +401,7 @@ int main() {
         }
         assert(!h.configure());
     }
-    for (unsigned i=0;i<33;++i) {
+    for (unsigned i=0;i<38;++i) {
         Harness h;
         h.bind();
         switch (i) {
@@ -341,7 +415,7 @@ int main() {
         case 7: h.child.length=7; break;
         case 8: h.child.prefix="en"; break;
         case 9: h.child.prefix=nullptr; break;
-        case 10: h.child.flags=IFF_UP; break;
+        case 10: h.child.flags|=IFF_UP; break;
         case 11: h.sta.unreadable=true; break;
         case 12: h.child.unreadable=true; break;
         case 13: h.sta.addr[0]^=2; break;
@@ -370,13 +444,18 @@ int main() {
             };
             break;
         case 32: h.port.inactive=true; break;
+        case 33: h.child.flags=0; break;
+        case 34: h.child.flags|=IFF_PROMISC; break;
+        case 35: h.child.flags|=IFF_ALLMULTI; break;
+        case 36: h.child.flags|=IFF_RUNNING; break;
+        case 37: h.peer.loseGroup=true; break;
         }
         assert(h.port.attachToDataLinkLayer(0,nullptr) && !h.port.published());
         assert(h.port.joins==1 && h.port.leaves==(i?1u:0u));
         assert(h.peer.network==(i==30 ? &h.sta : nullptr));
-        assert(h.peer.finalizes==unsigned(i>=19 && i<=21));
+        assert(h.peer.finalizes==unsigned((i>=19 && i<=21)||i==37));
         assert(h.port.quiesce() && h.port.drained() && h.port.attachToDataLinkLayer(0,nullptr));
         h.blocked();
     }
-    puts("Peer BSD: 4 lifetimes, 17 rejected flag changes, 8 initialization and 33 attach failures, no station output. Host only.");
+    puts("Peer BSD: 4 lifetimes, 19 rejected flag changes, 8 initialization and 38 attach failures, no station output. Host only.");
 }

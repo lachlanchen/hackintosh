@@ -7,6 +7,7 @@
 #include "IO80211AWDLProtocol.h"
 #include "PeerGetters.hpp"
 #include "PeerBSD.hpp"
+#include "PeerGroups.h"
 
 namespace MarvellW8897MlanHost { struct Context; }
 
@@ -25,6 +26,8 @@ struct OrchardPeerCallbacks {
     // copy, never consume or retain, the network stack's packet.
     bool (*output)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,mbuf_t)=nullptr;
     bool (*paired)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &)=nullptr;
+    bool (*groups)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
+                   const orchard_groups *,uint64_t &)=nullptr;
 };
 
 class OrchardPeerInterface;

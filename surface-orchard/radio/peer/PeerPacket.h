@@ -17,6 +17,10 @@ typedef struct {
     orchard_home_slot home;
     t_u64 admitted_ns, revision;
     t_u16 sequence;
+#ifdef ORCHARD_HOST_MAILBOX
+    t_ptr origin;
+    t_u64 policy,handed_ns,until_ns;
+#endif
 } orchard_tx_packet;
 
 static inline t_bool orchard_tx_init(orchard_tx_packet *tx, t_void *owner, t_u32 port,
@@ -57,6 +61,10 @@ static inline mlan_status orchard_tx_finish(t_void *owner, pmlan_buffer p,
     tx->owner = 0;
     tx->binding = 0;
     tx->revision = 0;
+#ifdef ORCHARD_HOST_MAILBOX
+    tx->origin = 0;
+    tx->policy = tx->handed_ns = tx->until_ns = 0;
+#endif
     return p->bss_index == *port && *port <= 1 && result == MLAN_STATUS_SUCCESS
         ? MLAN_STATUS_SUCCESS : MLAN_STATUS_FAILURE;
 }

@@ -5,12 +5,14 @@
 #endif
 #include "PeerWorker.h"
 #include "PeerTransmit.h"
+#include "mlan_wmm.h"
+#include "mlan_11h.h"
 
 /* Only the MLAN main worker may consult a live adapter. The registration
  * records do not authorize a transmission. The predicted home slot, six
  * confirmed controls and the independently supplied local slot must agree. */
 static inline int orchard_data_agreement(mlan_adapter *a,orchard_probe *p,
-                                         orchard_peer_frame_copy *f,t_u64 *now)
+                                         t_u64 policy,t_u64 revision,t_u64 *now)
 {
     const orchard_aw_state *s=&a->orchard_aw;
     const orchard_peer_binding *peer=&s->remote.peer;
@@ -21,7 +23,7 @@ static inline int orchard_data_agreement(mlan_adapter *a,orchard_probe *p,
         __atomic_load_n(&s->publication_state,__ATOMIC_ACQUIRE)==&p->publication.state &&
         __atomic_load_n(&s->prediction,__ATOMIC_ACQUIRE)==&p->prediction.target &&
         __atomic_load_n(&s->change_phase,__ATOMIC_ACQUIRE)==&p->change.phase &&
-        orchard_aw_settled(s) && s->policy==f->policy && s->local.revision==f->revision &&
+        orchard_aw_settled(s) && s->policy==policy && s->local.revision==revision &&
         orchard_aw_same_peer(peer,&g->peer) && !__builtin_memcmp(s->remote.master,g->master,6) &&
         slot->association==g->slot.association && slot->channel==g->slot.channel &&
         slot->start_ns==g->slot.start_ns && slot->end_ns==g->slot.end_ns &&
@@ -34,7 +36,8 @@ static inline int orchard_data_agreement(mlan_adapter *a,orchard_probe *p,
 static inline int orchard_egress_current(mlan_adapter *a,orchard_probe *p)
 {
     t_u64 now=0;
-    return orchard_data_agreement(a,p,&p->outbox.frame,&now) &&
+    const orchard_peer_frame_copy *f=&p->outbox.frame;
+    return orchard_data_agreement(a,p,f->policy,f->revision,&now) &&
         orchard_out_current(&p->outbox,OrchardOutReading,&p->publication,&p->result,now);
 }
 
@@ -64,6 +67,10 @@ static inline orchard_tx_packet *orchard_worker_packet(mlan_adapter *a)
                                     p->out_sequence,f->bytes,f->count) &&
                 candidate->admitted_ns>=floor && orchard_egress_current(a,p) &&
                 f->last_ns>=candidate->admitted_ns) {
+                candidate->origin=p->token;
+                candidate->policy=f->policy;
+                candidate->handed_ns=f->last_ns;
+                candidate->until_ns=f->until_ns;
                 ++p->out_sequence;
                 tx=candidate;
             }
@@ -74,9 +81,63 @@ static inline orchard_tx_packet *orchard_worker_packet(mlan_adapter *a)
     return tx;
 }
 
+/* Apple's SNAP payload is not an associated-STA frame. WMM immediately
+ * completes it with failure on the disconnected secondary, even though
+ * mlan_send_packet returns PENDING. Use that role's non-aggregating queue
+ * only on an idle station. Never change the role's authorization flags. */
+static inline int orchard_peer_queue_idle(mlan_adapter *a)
+{
+    const mlan_pcie_card *card=a->pcard_pcie;
+    if (a->mlan_processing!=MTRUE || a->priv_num!=2 || !a->priv[0] || !a->priv[1] ||
+        a->card_type!=CARD_TYPE_PCIE8897 || !card || !card->reg || card->reg->use_adma ||
+        wlan_copy_on_tx_enabled(a) || !a->pmlan_pcie_lock || !a->pmlan_cmd_lock ||
+        !a->callbacks.moal_send_packet_complete || !a->callbacks.moal_spin_lock ||
+        !a->callbacks.moal_spin_unlock || !a->callbacks.moal_map_memory ||
+        !a->callbacks.moal_unmap_memory || !a->callbacks.moal_write_reg ||
+        !a->callbacks.moal_read_reg || !a->ops.host_to_card ||
+        !a->bypass_pkt_count.plock || !a->priv[0]->bypass_txq.plock ||
+        !a->priv[1]->bypass_txq.plock || !a->priv[0]->wmm.tx_pkts_queued.plock ||
+        !a->priv[1]->wmm.tx_pkts_queued.plock || a->driver_status || a->data_sent ||
+        a->curr_cmd || a->cmd_sent || a->event_received || a->cmd_resp_received ||
+        a->pm_wakeup_fw_try || a->delay_null_pkt || a->vdll_ctrl.pending_block ||
+        a->tp_state_on || a->tp_state_drop_point || card->txbd_pending || card->txbd_flush ||
+        card->txbd_wrptr!=card->txbd_rdptr || card->txrx_bd_size!=MAX_TXRX_BD) return 0;
+    const t_u32 index=card->txbd_wrptr&(MAX_TXRX_BD-1);
+    return card->txbd_ring[index] && !card->tx_buf_list[index] &&
+        !wlan_is_tdls_link_chan_switching(a->tdls_status) &&
+        !wlan_11h_radar_detected_tx_blocked(a) && !wlan_is_cmd_pending(a) &&
+        wlan_bypass_tx_list_empty(a) && wlan_wmm_lists_empty(a);
+}
+
 static inline void orchard_worker_egress(mlan_adapter *a)
 {
     orchard_tx_packet *tx=orchard_worker_packet(a);
-    if (tx && mlan_send_packet(a,&tx->packet)!=MLAN_STATUS_PENDING)
+    if (!tx) return;
+    if (tx->port!=1 || !tx->origin || !orchard_peer_queue_idle(a) ||
+        !orchard_tx_route(a,&tx->packet,MNULL)) {
         a->callbacks.moal_mfree(a->pmoal_handle,(t_u8 *)tx);
+        return;
+    }
+    tx->packet.flags|=MLAN_BUF_FLAG_MOAL_TX_BUF;
+    wlan_add_buf_bypass_txqueue(a,&tx->packet);
+}
+
+/* The mapping callback can sleep. Check again while we can still unmap
+ * without touching the shared TX/RX doorbell. No locks across callbacks. */
+static inline int orchard_peer_mapped(mlan_adapter *a,mlan_buffer *packet,
+                                      const t_u8 *base,t_u32 length,t_ptr origin)
+{
+    const orchard_tx_packet *tx=orchard_tx_owned(a->pmoal_handle,packet);
+    if (!tx || tx->port!=1 || tx->origin!=origin || !packet->buf_pa ||
+        length!=packet->data_len || !a->priv[1] || a->pending_clean || a->surprise_removed ||
+        !orchard_tx_descriptor(a->priv[1],packet,base)) return 0;
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    // The lower-level ring fixture has no worker, registration or prediction.
+    if (!origin) return !p && !__atomic_load_n(&a->orchard_aw.prediction,__ATOMIC_ACQUIRE);
+    if (!p || origin!=p->token || !orchard_peer_queue_idle(a)) return 0;
+    t_u64 now=0;
+    return orchard_data_agreement(a,p,tx->policy,tx->revision,&now) &&
+        tx->handed_ns>=tx->admitted_ns && now>=tx->handed_ns && now<=tx->until_ns &&
+        now<tx->home.end_ns && tx->home.worst_ns<=tx->home.end_ns-now &&
+        !__atomic_load_n(&a->orchard_rx_due,__ATOMIC_ACQUIRE);
 }

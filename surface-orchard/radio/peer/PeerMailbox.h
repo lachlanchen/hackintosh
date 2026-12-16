@@ -8,6 +8,7 @@
 #include "PeerRegistration.h"
 #include "PeerPublication.h"
 #include "PeerOutbox.h"
+#include "PeerGroupIO.h"
 #include "PeerChange.h"
 #include "PeerEvidence.h"
 #include "PeerClockStorage.h"
@@ -57,6 +58,7 @@ typedef struct orchard_probe {
     orchard_peer_registration result;
     orchard_publication publication;
     orchard_outbox outbox;
+    orchard_group_io groups;
     orchard_peer_frame_copy incoming; /* borrowed only on the serialized RX stack */
     unsigned receiving;
     t_u16 out_sequence; /* only the serialized MLAN worker advances this */
@@ -91,8 +93,12 @@ enum { ORCHARD_UNOBSERVED, ORCHARD_MATCHED, ORCHARD_REJECTED };
 
 static inline void orchard_host_probe_abort(orchard_probe *probe)
 {
-    if (probe && __atomic_load_n(&probe->armed,__ATOMIC_ACQUIRE))
+    if (probe && __atomic_load_n(&probe->armed,__ATOMIC_ACQUIRE)) {
         __atomic_store_n(&probe->box.cancelled,1,__ATOMIC_RELEASE);
+#ifdef ORCHARD_HOST_MAILBOX
+        orchard_group_close(&probe->groups.queue);
+#endif
+    }
 }
 
 enum { ORCHARD_FOREIGN, ORCHARD_STALE, ORCHARD_DELIVERED };

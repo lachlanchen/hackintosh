@@ -33,7 +33,8 @@ void MarvellW8897Controller::freePacket(mbuf_t b) {
 unsigned OrchardPeerPort::inputPacket(mbuf_t b,unsigned n,unsigned flags) {
     assert(b && n==b->n && !flags && !freedPackets && !submittedPackets && busy && accepted && open);
     assert(b->bytes!=inputFrame->bytes && !memcmp(b->bytes,inputFrame->bytes,n));
-    assert(!memcmp(b->bytes,peer->binding.local[1],6) && b->bytes[14]==0x60);
+    static const uint8_t mdns[]={0x33,0x33,0,0,0,251};
+    assert(!memcmp(b->bytes,inputFault==16 ? mdns : peer->binding.local[1],6) && b->bytes[14]==0x60);
     ++submittedPackets;
     delete b;
     return inputFault==3 ? 0 : 1;

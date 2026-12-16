@@ -279,13 +279,19 @@ def stage(source, reference, tmp):
     if revision in CONTROLLERS:
         copy_checked(source/"orchard/NativeHost.inc", tmp/WIFI/"NativeHost.inc",
                      "905b26cf116cb6b48a3535c606b705710a7bd63a6c7cd16fa62f3c85f3fd37fc")
-        # The mapped station already owns the submit/receive callbacks.
-        station = ("station-submit.patch", "station-receive.patch") if revision == 12 else ()
+        # Keep descriptor lifetime and rollback identical as well as the
+        # callbacks. Otherwise a refused doorbell wedges binding 12's TX.
+        station = ("station-submit.patch", "station-receive.patch",
+                   "station-lifetime.patch") if revision == 12 else ()
         for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch", "peer-secondary.patch",
                       "peer-renew.patch", "peer-publish.patch", *station, "peer-prediction.patch",
-                      "peer-clock-worker.patch", "peer-delivery.patch"):
+                      "peer-clock-worker.patch", "peer-delivery.patch", "peer-dispatch.patch",
+                      "peer-groups.patch"):
             subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                            cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
+        require(sha256((tmp/MLAN/"mlan_pcie.c").read_bytes()).hexdigest() ==
+                "5b6dae2228e88cbfef7c8575d1517c637ee6abd89f4450491a25fa2978725068",
+                "Different peer descriptor lifetime or PCIe delivery logic")
     return revision
 
 
@@ -508,6 +514,9 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
         test_flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", ROOT/"radio/peer", *sanitize]
         test = tmp/"peer-outbox"
         clang([*test_flags, *direct, ROOT/"tests/peer_outbox.cpp", "-o", test], cxx=True)
+        subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
+        test = tmp/"peer-groups"
+        clang([*test_flags, *direct, ROOT/"tests/peer_groups.cpp", "-o", test], cxx=True)
         subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
         scratch = ["-DORCHARD_SCRATCH_TEST"]
         for folder, options in ((source/WIFI, scratch if revision==18 else []), (tmp/"controller"/WIFI, scratch)):

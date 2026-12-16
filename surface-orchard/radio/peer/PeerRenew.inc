@@ -49,6 +49,24 @@ bool inputPeerCurrent(Context *host,const orchard_peer_registration &initial) {
     return samePeerPair(host,initial);
 }
 
+// Invalidate before copying the BSD list. No firmware access, MLAN locks
+// or allocation on the caller's network thread.
+bool groupsPeer(Context *host,const orchard_peer_registration &initial,
+                const orchard_groups *list,uint64_t &revision) {
+    if (!samePeerPair(host,initial) || !host->mainCall) return false;
+    auto &queue=host->peerRenew.groups.queue;
+    if (!list) {
+        if (revision) return false;
+        revision=orchard_group_notice(&queue);
+    } else {
+        if (!orchard_group_post(&queue,revision,list)) return false;
+        thread_call_enter(host->mainCall);
+    }
+    if (samePeerPair(host,initial)) return orchard_group_fresh(&queue,revision);
+    orchard_group_close(&queue);
+    return false;
+}
+
 bool armPeerClock(Context *host,const orchard_peer_registration &initial) {
     if (!host || !host->mainCall || !samePeerPair(host,initial) ||
         !orchard_host_clock_arm(&host->peerRenew,host->adapter,initial.probe)) return false;
@@ -123,6 +141,7 @@ bool changePeer(Context *host,const orchard_peer_registration &initial,bool queu
     }
     orchard_change_cancel(&fresh.change,&fresh.publication);
     orchard_out_close(&fresh.outbox);
+    orchard_group_close(&fresh.groups.queue);
     if (host->mainCall && samePeerHost(host,initial.probe)) thread_call_enter(host->mainCall);
     return false;
 }

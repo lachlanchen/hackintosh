@@ -86,6 +86,10 @@ t_u8 wlan_wmm_compute_driver_packet_delay(pmlan_private priv, const pmlan_buffer
     return 0;
 }
 int wlan_wmm_lists_empty(pmlan_adapter adapter) { (void)adapter; return 1; }
+t_bool wlan_11h_radar_detected_tx_blocked(mlan_adapter *adapter)
+{
+    (void)adapter; assert(0); return MTRUE;
+}
 void wlan_free_mlan_buffer(pmlan_adapter adapter, pmlan_buffer p)
 {
     (void)adapter; (void)p;
@@ -302,6 +306,8 @@ static void before_queue(unsigned i)
         DENY(frames[i].peer.association,0);
         DENY(ports[0].port_open,0);
         DENY(ports[0].media_connected,0);
+        DENY(ports[1].media_connected,1);
+        DENY(ports[1].port_open,1);
         DENY(ports[0].tx_pause,1);
         DENY(ports[1].tx_pause,1);
         DENY(a.callbacks.moal_get_boot_ktime,NULL);

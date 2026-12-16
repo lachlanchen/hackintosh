@@ -13,6 +13,7 @@ static void delivery_interrupt(void)
     if (input_case==11) adapter.scan_processing=MTRUE;
     if (input_case==12) ++input_probe->prediction.target.grant.slot.end_ns;
     if (input_case==13) ++input_probe->publication.serial;
+    if (input_case==20) assert(orchard_group_notice(&input_probe->groups.queue));
 }
 
 static int delivery_sink(void *ctx,const orchard_peer_registration *first,
@@ -51,22 +52,33 @@ static void check_delivery(orchard_probe *p,const orchard_aw_grant *g)
     adapter.priv[1]->ops.process_rx_packet=wlan_ops_sta_process_rx_packet;
     ingress.link=&g->peer;
     input_probe=p;
-    for (input_case=0;input_case<16;++input_case) {
+    for (input_case=0;input_case<22;++input_case) {
         assert(p->publication.state==OrchardReplyReady && !ingress.detached && !adapter.rx_pkts_queued);
         mlan_buffer *packet=fill_arrival(input_case==15 ? 1444 : 0);
+        const unsigned before=input_visits;
+        if (input_case>=16) {
+            // Exercise the multicast address, not an mDNS application payload.
+            RxPD *pd=(RxPD *)(rx_device_bytes(packet)+PCIE_INTF_HEADER_LEN);
+            t_u8 *frame=(t_u8 *)pd+pd->rx_pkt_offset;
+            __builtin_memcpy(frame,group_mdns,6);
+            if (input_case==19) frame[5]=1; // no membership
+            t_u8 *ip=frame+30;
+            ip[24]=0xff; ip[25]=2; ip[39]=frame[5];
+        }
         ++ingress.progressed;
         orchard_host_defer_rx(&adapter);
         orchard_host_defer_rx(&adapter); /* two notifications, one PCIe completion */
         assert(adapter.orchard_rx_due==1 && !adapter.orchard_rx_servicing);
         predict_main();
         assert(!adapter.orchard_rx_due && !adapter.orchard_rx_servicing);
-        assert(input_visits==input_case+1 && ingress.released==ingress.progressed &&
+        assert(input_visits==before+(input_case!=19 && input_case!=21) &&
+               ingress.released==ingress.progressed &&
                !ingress.detached && !adapter.rx_pkts_queued && ingress.spare==packet);
         for (unsigned i=0;i<Storage;++i) assert(packet->pbuf[i]==0xdd);
     }
     input_probe=NULL;
     ingress.link=NULL;
     adapter.callbacks=saved;
-    assert(input_passed==2 && input_visits==16);
-    puts("Peer input: 16 PCIe receipts, two handoffs, 14 interruptions or drops. No real ifnet.");
+    assert(input_passed==3 && input_visits==20);
+    puts("Peer input: 22 PCIe receipts, 2 unicast and 1 multicast handoffs, 19 refusals. No real ifnet.");
 }

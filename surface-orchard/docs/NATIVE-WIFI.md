@@ -2971,8 +2971,8 @@ reduced firmware upload from 2,680 to 120 stack bytes and the station
 connection worker from 2,296 to 136. The checker rejects a new frame
 warning over 2 KiB and measures both functions against 512-byte limits.
 
-Under ASan and UBSan the [port test](../tests/peer_port.cpp) exercised
-four lifetimes, eight setup and 33 attachment failures. The
+In the original ASan/UBSan build the [port test](../tests/peer_port.cpp)
+exercised four lifetimes, eight setup and 33 attachment failures. The
 [owner test](../tests/peer_owner.cpp) exercised two successful claims,
 16 interrupted setups, 26 rejected claims and two duplicates. The shipping interface,
 Bluetooth and the native Wi-Fi picker were not modified. Real activation
@@ -3318,8 +3318,9 @@ Only the [MLAN main worker](../radio/peer/PeerEgress.h) may inspect the
 adapter. Before withdrawing its last reply, require both registrations,
 the same association, publication serial, measured prediction, six applied
 controls, local revision, peer, channel and unexpired home slot. Check
-again around allocation and IPv6 serialization. The secondary role owns
-the packet only after a pending return from MLAN. No station fallback.
+again around allocation and IPv6 serialization. The worker releases
+the allocation on rejection; after queue insertion MLAN owns it until
+completion. No station fallback.
 
 On binding 18 both ASan/UBSan and TSan passed [384 competing handoffs and
 34 stale cases](../tests/peer_outbox.cpp). The [controller and worker
@@ -3329,6 +3330,41 @@ nine interruptions or invalid frames. The two controller builds resolved
 packets in memory. No physical interface was enabled, no frame was sent
 and no real peer was discovered. The [combined USB entry](FUSION.md#timed-menu)
 uses a separate address survey, not this transport.
+
+#### Queued peer transmission
+
+**2026-12-16, host fixture only.** A pending return was misleading.
+The [normal classifier](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_shim.c#L1840-L1861)
+assigns this SNAP frame to [WMM](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_wmm.c#L3032-L3052).
+WMM had already completed it with failure when the caller received
+`PENDING`. Keep the second BSS disconnected and its controlled port
+closed. Do not pretend it is associated with an AP.
+
+The [worker](../radio/peer/PeerEgress.h) instead uses that BSS's
+[non-aggregating queue](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_txrx.c#L366-L385).
+An occupied ring, pending station traffic or command takes precedence.
+MLAN still schedules the dequeue and builds its TxPD. Check the admitted
+role, original request token, transmit budget and channel again
+[after DMA synchronization](../trials/peer-dispatch.patch) while a
+withdrawal requires only unmapping, not a register write.
+
+The [combined test](../tests/peer_dispatch.inc) reproduced the WMM drop,
+then compared 64 actual mapped frame images across two simulated ring
+wraps with unicast and multicast traffic at both length limits. It
+exercised 42 additional refusals. Of 88 mappings, 24 were withdrawn
+without publishing. All mappings were released. The 432 received
+frames in the same run used the normal receive pool. A simulated
+descriptor completion is **not** firmware acceptance, transmission of
+an 802.11 frame or an acknowledgment from a peer.
+
+**Binding-12 correction, 2026-12-17.** The first full daily-source
+fixture stopped at the refused doorbell. The peer build had applied
+the submit and receive patches but missed the [lifetime patch](../trials/station-lifetime.patch)
+already present on binding 18. Apply all three in the isolated tree.
+For the host callback's pre-write refusal only, restore the shared
+ring position and busy flag and clear the descriptor under the lock,
+then release the mapping. This is not recovery after a posted device
+write. Neither the installed station nor the pinned upstream changes.
 
 #### Peer input path
 
@@ -3355,13 +3391,58 @@ before the immediate [inputPacket call](https://github.com/apple-oss-distributio
 Never submit a pointer into a ring page, retry a consumed mbuf or send
 a rejected packet to the station.
 
-The [port test](../tests/peer_port.cpp) checks four lifetimes and 17
-rejected flag transitions. The [PCIe handoff test](../tests/peer_delivery.inc)
+[IPv6 attachment](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/netinet6/in6_ifattach.c#L683-L692)
+requires multicast. Demand the [inherited capability](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IOEthernetInterface.cpp#L338-L356)
+before publication and during traffic. Do not set the flag in the
+driver, request all traffic or assume that the adapter has actually
+installed a group filter. The [port test](../tests/peer_port.cpp)
+checks four lifetimes, 38 attachment failures and 19 rejected flag
+transitions. The [PCIe handoff test](../tests/peer_delivery.inc)
 delivered two of 16 simulated receipts to the host fixture and refused
 or dropped the other 14. The [input fixture](../tests/peer_input.inc)
 checks the separate mbuf lifetime. This is not an active ifnet, an
 observed Apple peer, or an AirDrop transfer. Neither the ordinary
 station nor the USB address reader contains this peer path.
+
+#### Peer multicast
+
+**2026-12-17, isolated build only.** An IPv6 discovery group must be
+requested by the peer port, reflected in the matching secondary firmware
+reply and still current during the final input handoff. The ordinary
+station's multicast settings cannot satisfy any of these checks.
+
+* On a flag change, add or delete, invalidate the old port serial first.
+  Read [XNU's referenced list](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/net/kpi_interface.c#L2382-L2420)
+  only for the assigned ifnet. A valid zero-count list has a terminator.
+  An [address error](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/net/kpi_interface.c#L2819-L2843)
+  or an incomplete snapshot is not a request to clear the filter.
+  [Copy and sort](../radio/peer/PeerGroupBSD.hpp) at most 32 distinct
+  IPv6 link addresses from at most 256 entries, then free the references.
+  Never enable all-multicast or promiscuous reception as a fallback.
+* The [worker](../radio/peer/PeerGroupWorker.h) consumes a complete
+  snapshot, not a delta. It checks the live association, channel, idle
+  command and packet queues, and the independent closed secondary port.
+  Use the typed [NXP command](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_cmd.c#L1188-L1210)
+  even for removal: the [normal setter](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_ioctl.c#L675-L710)
+  skips the empty list. No MAC control change. Never recycle any of the
+  32 request addresses during a registration. Exhaustion blocks new
+  group input; this is a bounded experiment, not a permanent service.
+* Require the full [204-byte command echo](../radio/peer/PeerGroupReply.h)
+  including the unused tail, command drain, a successful completion in
+  less than 100 ms and a fresh serial. Neither an empty success nor an
+  old reply permits delivery. This is a conservative acceptance rule;
+  the 8897 firmware's actual reply shape and filter scope are unknown.
+  A down port revokes eligibility immediately. Reopening requires a
+  new snapshot even when the name and addresses match.
+
+The [host tests](../tests/peer_groups.cpp) exercised all 33 list sizes
+and 16,384 racing updates. [MLAN](../tests/peer_groups.inc) rejected 14
+preflight cases and 18 bad replies; the full list, removal and mDNS
+address completed. The [same PCIe fixture](../tests/peer_delivery.inc)
+now covers 22 receipts: two unicast and one subscribed multicast handoff,
+19 interruptions or drops. This uses IPv6 addressed to `ff02::fb`, not
+a DNS application payload or a real transmission. There is no physical
+filter result, peer interface, discovery or AirDrop transfer here.
 
 #### Peer import resolution
 
@@ -3375,6 +3456,8 @@ import. The table has no controller code, entry point or device match.
 Use the station's pinned library declarations and the system's
 `kmutil libraries` resolver. The canonical path matters: `/var` and
 `/private/var` were not interchangeable in the bundle lookup.
+The following is the pre-multicast baseline; the new port requires
+exactly three additional list functions on top of the original digest.
 
 | Station | Original names | Additional names | Resolved |
 |---|---:|---:|---:|

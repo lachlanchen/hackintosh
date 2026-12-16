@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 
 from native_layout import Image, KERNEL, TABLES, require
-from peer_layout import CLASS, COUNT, PORT, entries
+from peer_layout import CLASS, COUNT, GROUP_LINK, PORT, entries
 
 
 CREATE = "__ZN12OrchardInfra20setVIRTUAL_IF_CREATEEP30apple80211_virt_if_create_data"
@@ -57,8 +57,12 @@ def check_station(old, new, cls):
 
 def check_combined(tmp, station, combined, baseline, imports, provided, revision=12):
     from check_peer_build import IMAGE_SYMBOL, IMPORTS, PROBES
+    # Keep the original digest as an independent check on the entire
+    # pre-multicast interface, and admit exactly the three list functions.
+    previous = imports - GROUP_LINK
     require(len(baseline) == IMPORTS.get(revision) and baseline <= imports and IMAGE_SYMBOL in imports and
-            (len(imports), sha256("\n".join(sorted(imports)).encode()).hexdigest()) == LINKS.get(revision),
+            GROUP_LINK <= imports - baseline and
+            (len(previous), sha256("\n".join(sorted(previous)).encode()).hexdigest()) == LINKS.get(revision),
             "Unexpected integrated controller imports")
     require(PROBES <= provided and CREATE in provided and
             not {IMAGE_SYMBOL, "_MarvellW8897_start", "_MarvellW8897_stop",

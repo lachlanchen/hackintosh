@@ -4,6 +4,8 @@
 #error "Do not publish a peer from the normal station"
 #endif
 
+#include "PeerGroups.h"
+
 namespace MarvellW8897MlanHost {
 struct Context;
 bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
@@ -13,6 +15,7 @@ bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,uint
 bool changePeer(Context *,const orchard_peer_registration &,bool,uint64_t &,const orchard_sync_request *);
 bool outputPeer(Context *,const orchard_peer_registration &,mbuf_t);
 bool inputPeerCurrent(Context *,const orchard_peer_registration &);
+bool groupsPeer(Context *,const orchard_peer_registration &,const orchard_groups *,uint64_t &);
 orchard_change_progress peerProgress(Context *,const orchard_peer_registration &,uint64_t);
 }
 

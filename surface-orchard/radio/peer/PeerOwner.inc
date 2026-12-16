@@ -73,6 +73,7 @@ bool OrchardPeerOwner::prepare(MarvellW8897Controller *controller,uint64_t token
     callbacks.change=MarvellW8897MlanHost::changePeer;
     callbacks.output=MarvellW8897MlanHost::outputPeer;
     callbacks.paired=MarvellW8897MlanHost::inputPeerCurrent;
+    callbacks.groups=MarvellW8897MlanHost::groupsPeer;
     generation=token;
     accepts=check;
     if (!startSkywalk()) {

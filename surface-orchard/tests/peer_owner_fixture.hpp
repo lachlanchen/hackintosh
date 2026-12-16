@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <new>
 #include "PeerRegistration.h"
+#include "PeerGroups.h"
 #include "PeerCall.hpp"
 
 using IOReturn=int;
@@ -126,6 +127,8 @@ struct OrchardPeerCallbacks {
                    bool,uint64_t &,const orchard_sync_request *)=nullptr;
     bool (*output)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,mbuf_t)=nullptr;
     bool (*paired)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &)=nullptr;
+    bool (*groups)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
+                   const orchard_groups *,uint64_t &)=nullptr;
 };
 struct OrchardPeerInterface: IO80211SkywalkInterface, OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface> {
     OrchardPeerCall *calls=nullptr;
@@ -202,6 +205,8 @@ struct OrchardPeerPort: IONetworkInterface {
     OrchardPeerInterface *peer=nullptr;
     bool accepted=false,busy=false;
     unsigned flags=0;
+    bool members=false;
+    bool groupsCurrent() const { return members; }
     unsigned *getIfnet() { return open ? &flags : nullptr; }
     bool online(unsigned *fn) {
         return fn && fn==getIfnet() && *fn==1 && !inactive && !peer->inactive &&

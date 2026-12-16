@@ -101,6 +101,7 @@ class PeerLayoutTests(unittest.TestCase):
     def test_port_and_output_routing(self):
         family = Family()
         family.symbols = {f"kernel{i}": i for i in range(372)}
+        family.symbols.update(dict.fromkeys(layout.PORT_GROUP_LINK, 1))
         imports = family.symbols.keys() | layout.PORT_LINK
         table = {}
         for i in range(340):
@@ -117,6 +118,10 @@ class PeerLayoutTests(unittest.TestCase):
         for link in layout.PORT_LINK:
             with self.assertRaises(ValueError):
                 layout.check_port(family, table, imports, layout.PORT_LINK-{link})
+        family.symbols["another"] = 1
+        for link in layout.PORT_GROUP_LINK:
+            with self.assertRaises(ValueError):
+                layout.check_port(family, table, imports-{link} | {"another"}, layout.PORT_LINK)
         with self.assertRaises(ValueError):
             layout.check_port(family, table, imports-{"kernel1"} | {"foreign"}, layout.PORT_LINK)
         with self.assertRaises(ValueError):

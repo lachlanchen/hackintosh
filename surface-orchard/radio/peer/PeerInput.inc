@@ -12,9 +12,10 @@ bool OrchardPeerOwner::input(MarvellW8897MlanHost::Context *ctx,const orchard_pe
     if (!borrow || !__atomic_load_n(&port->accepted,__ATOMIC_ACQUIRE) || !port->published())
         return false;
     const auto fn=port->getIfnet();
+    auto subscribed=[&]() { return !(data[0]&1) || port->groupsCurrent(); };
     auto ready=[&]() {
-        return !stopping() && port->peer==peer && port->online(fn) && check(arg) &&
-            port->online(fn) && !stopping();
+        return !stopping() && port->peer==peer && port->online(fn) && subscribed() &&
+            check(arg) && port->online(fn) && subscribed() && !stopping();
     };
     if (!ready()) return false;
     mbuf_t packet=card->allocatePacket(count);

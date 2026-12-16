@@ -4,6 +4,7 @@
 #include <net/if.h>
 #include <sys/sockio.h>
 #include <sys/kpi_mbuf.h>
+#include "PeerGroupBSD.hpp"
 #include "PeerPort.hpp"
 OSDefineMetaClassAndStructors(OrchardPeerPort, IOEthernetInterface)
 #include "PeerPort.inc"

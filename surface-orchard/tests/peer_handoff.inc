@@ -110,6 +110,27 @@ extern "C" void peer_handoff_read(t_u64 stamp,const orchard_sync_request *expect
     path->leave(0);
 }
 
+extern "C" uint64_t peer_handoff_groups(t_u64 stamp,const orchard_groups *list) {
+    path->enter(stamp);
+    auto &port=path->port();
+    auto &ops=port.peer->ops;
+    auto &registration=port.peer->binding;
+    assert(port.accepted && port.published() && ops.host==&path->host && ops.groups && list);
+    path->card.work.gate=false;
+    uint64_t rev=0;
+    auto stale=registration;
+    ++stale.sampled_ns;
+    assert(!ops.groups(ops.host,stale,nullptr,rev) && !rev);
+    assert(!ops.groups(ops.host,registration,list,rev));
+    assert(ops.groups(ops.host,registration,nullptr,rev) && rev);
+    assert(!ops.groups(ops.host,registration,nullptr,rev));
+    assert(ops.groups(ops.host,registration,list,rev));
+    assert(!ops.groups(ops.host,registration,list,rev));
+    path->card.work.gate=true;
+    path->leave(1);
+    return rev;
+}
+
 extern "C" void peer_handoff_output(t_u64 stamp,const t_u8 *ether,unsigned n) {
     path->enter(stamp);
     auto &port=path->port();
@@ -144,20 +165,23 @@ extern "C" int peer_handoff_input(t_u64 stamp,unsigned kind,const orchard_peer_r
         if (inputFault==7) path->host.associated=0;
         if (inputFault==8) path->port().flags=0;
         if (inputFault==9) ++path->host.linkGeneration;
+        if (inputFault==17) path->port().members=false;
     };
-    if (kind>=10 && kind<=13) onCopy=interrupt;
+    if ((kind>=10 && kind<=13) || kind==20) onCopy=interrupt;
     card.work.gate=false;
+    port.members=kind>=16 && kind!=18;
     port.flags=kind==4 ? 0 : IFF_UP;
     port.busy=kind==5;
     auto request=*first;
     if (kind==14) ++request.sampled_ns;
     const bool received=card.owner.input(&ctx,request,f->bytes,f->count,check,arg);
-    assert(received==(kind==0 || kind==15));
+    assert(received==(kind==0 || kind==15 || kind==16));
     assert(allocatedPackets==freedPackets+submittedPackets && submittedPackets==(received || kind==3));
-    assert(allocatedPackets==(kind!=1 && kind!=4 && kind!=5 && kind!=14));
+    assert(allocatedPackets==(kind!=1 && kind!=4 && kind!=5 && kind!=14 && kind!=18));
     assert(port.busy==(kind==5));
     port.busy=false;
     port.flags=0;
+    port.members=false;
     port.peer->inactive=false;
     ctx.associated=1;
     ctx.linkGeneration=t_u32(first->probe);

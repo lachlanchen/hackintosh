@@ -107,6 +107,10 @@ PORT = "OrchardPeerPort"
 PORT_LOCAL = frozenset((0, 1, 7, 18, 208, 275, 276, 300, 308, 309, 312))
 PORT_LINK = frozenset(("__ZNK20OrchardPeerInterface7currentEv",
                        "__ZN20OrchardPeerInterface7inspectEP23IO80211SkywalkInterfaceRN7orchard4wifi14PeerPortReportE"))
+GROUP_LINK = frozenset(("_ifnet_get_multicast_list", "_ifnet_free_multicast_list", "_ifmaddr_address"))
+# The port also copies and clears snapshots. Both routines were already
+# linked elsewhere in each combined object.
+PORT_GROUP_LINK = GROUP_LINK | {"___bzero", "_memcpy"}
 
 
 def check_port(kernel, table, imports, peer_symbols):
@@ -120,6 +124,7 @@ def check_port(kernel, table, imports, peer_symbols):
         else:
             require(tag == (14 if i == 276 else 15) and name.startswith(("__ZN15"+PORT, "__ZNK15"+PORT))
                     and signature(name) in {signature(n) for n in family}, f"Bad port override at slot {i}")
-    require(len(imports) == 374 and imports - kernel.symbols.keys() == PORT_LINK and PORT_LINK <= peer_symbols,
+    require(PORT_GROUP_LINK <= imports and len(imports - PORT_GROUP_LINK) == 374 and
+            imports - kernel.symbols.keys() == PORT_LINK and PORT_LINK <= peer_symbols,
             "Unreviewed port dependencies")
     print("Peer BSD port: 340 slots, 11 local, 329 inherited. Two peer imports. Not load-tested.", flush=True)

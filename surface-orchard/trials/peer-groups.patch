@@ -1,0 +1,41 @@
+--- a/nxp-mwifiex/mlan/mlan_sta_cmdresp.c
++++ b/nxp-mwifiex/mlan/mlan_sta_cmdresp.c
+@@ -36 +36,2 @@
+-#include "PeerLifetime.h"
++#include "PeerLifetime.h"
++#include "PeerGroupReply.h"
+@@ -1300,7 +1301,9 @@
+-static mlan_status wlan_ret_mac_multicast_adr(pmlan_private pmpriv,
+-					      HostCmd_DS_COMMAND *resp,
+-					      mlan_ioctl_req *pioctl_buf)
+-{
+-	ENTER();
+-	if (pioctl_buf) {
+-		pioctl_buf->data_read_written =
++static mlan_status wlan_ret_mac_multicast_adr(pmlan_private pmpriv,
++					      HostCmd_DS_COMMAND *resp,
++					      mlan_ioctl_req *pioctl_buf)
++{
++	ENTER();
++	if (pmpriv->bss_index && !orchard_group_reply(pmpriv, resp, pioctl_buf))
++		return MLAN_STATUS_FAILURE;
++	if (pioctl_buf) {
++		pioctl_buf->data_read_written =
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -53 +53,2 @@
+-#include "PeerDelivery.h"
++#include "PeerDelivery.h"
++#include "PeerGroupWorker.h"
+@@ -1849 +1850,3 @@
+-		orchard_predict_step(pmadapter);
++		if (orchard_group_worker(pmadapter))
++			goto process_start;
++		orchard_predict_step(pmadapter);
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -1468 +1468,3 @@
+-    if (orchard_host_clock_return(&host->peerRenew,host->adapter,request,status)
++    if (orchard_group_complete(&host->peerRenew.groups,request,status))
++        return MLAN_STATUS_SUCCESS;
++    if (orchard_host_clock_return(&host->peerRenew,host->adapter,request,status)

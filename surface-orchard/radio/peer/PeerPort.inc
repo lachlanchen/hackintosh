@@ -53,25 +53,29 @@ bool OrchardPeerPort::paired(ifnet_t fn) const {
 // Called only by the thread holding busy. An overlapping flag change
 // invalidates the previous admission even when the new call cannot wait.
 bool OrchardPeerPort::online(ifnet_t fn) const {
-    const unsigned mask=IFF_UP|IFF_RUNNING;
+    const unsigned mask=IFF_UP|IFF_RUNNING|IFF_MULTICAST;
     return running && paired(fn) && (ifnet_flags(fn)&(mask|IFF_PROMISC|IFF_ALLMULTI))==mask &&
         __atomic_load_n(&flagSerial,__ATOMIC_ACQUIRE)==running;
 }
 
 SInt32 OrchardPeerPort::performCommand(IONetworkController *controller,unsigned long command,
                                       void *arg,void *) {
-    if (command!=SIOCSIFFLAGS) return EOPNOTSUPP;
+    if (command!=SIOCSIFFLAGS && command!=SIOCADDMULTI && command!=SIOCDELMULTI) return EOPNOTSUPP;
     if (!arg || !controller || controller!=getController()) return EINVAL;
-    const auto serial=__atomic_add_fetch(&flagSerial,1,__ATOMIC_ACQ_REL);
+    if (command!=SIOCSIFFLAGS) return groupCommand(controller,arg);
+    const auto serial=orchard_group_next(&flagSerial);
+    const auto membership=orchard_group_next(&groupSerial);
     if (__atomic_exchange_n(&busy,true,__ATOMIC_ACQ_REL)) return EBUSY;
     running=0;
+    groupsQueued=0;
     auto fn=getIfnet();
     int result=ENXIO;
     if (fn && fn==arg && fn==assigned && published() && peer && controller==peer->card) {
         // XNU has already set IFF_UP. Never call the Ethernet superclass:
         // its normal transition can enable/disable the shared station.
         const bool up=ifnet_flags(fn)&IFF_UP;
-        if (up && serial && paired(fn) && !(ifnet_flags(fn)&(IFF_PROMISC|IFF_ALLMULTI)) &&
+        if (up && serial && paired(fn) &&
+            (ifnet_flags(fn)&(IFF_MULTICAST|IFF_PROMISC|IFF_ALLMULTI))==IFF_MULTICAST &&
             setFlags(IFF_RUNNING)) {
             running=serial;
             if (online(fn)) result=0;
@@ -79,6 +83,7 @@ SInt32 OrchardPeerPort::performCommand(IONetworkController *controller,unsigned 
         }
         if (!running && setFlags(0,IFF_RUNNING) && !up &&
             !(ifnet_flags(fn)&(IFF_UP|IFF_RUNNING))) result=0;
+        if (!result) (void)syncGroups(fn,membership,up);
     }
     __atomic_store_n(&busy,false,__ATOMIC_RELEASE);
     return result;
@@ -97,6 +102,15 @@ IOService *OrchardPeerPort::getProvider() const {
     return IOEthernetInterface::getProvider();
 }
 
+// XNU skips IPv6 attachment without multicast. The parent must have
+// advertised it before attach; we never add this flag or change STA filters.
+static bool orchardPeerDown(ifnet_t fn) {
+    const unsigned mask=IFF_UP|IFF_RUNNING|IFF_MULTICAST|IFF_PROMISC|IFF_ALLMULTI;
+    return fn && (ifnet_flags(fn)&mask)==IFF_MULTICAST;
+}
+
+#include "PeerGroupPort.inc"
+
 bool OrchardPeerPort::eligible(ifnet_t fn) const {
     if (!fn || !peer || !station || !peer->current() || !peer->queue->inGate() ||
         isInactive() || station->isInactive() || peer->getBSDInterface() || published() ||
@@ -107,7 +121,7 @@ bool OrchardPeerPort::eligible(ifnet_t fn) const {
     auto name=ifnet_name(fn);
     uint8_t hardware[6]{};
     return main && main!=fn && name && !strcmp(name,"awdl") && ifnet_addrlen(fn)==6 &&
-        !(ifnet_flags(fn)&IFF_UP) && ifnet_index(fn) && ifnet_index(main) &&
+        orchardPeerDown(fn) && ifnet_index(fn) && ifnet_index(main) &&
         ifnet_index(fn)!=ifnet_index(main) && ifnet_addrlen(main)==6 &&
         !ifnet_lladdr_copy_bytes(main,hardware,6) && !memcmp(hardware,peer->binding.local[0],6) &&
         peer->current() && station->getBSDInterface()==main;
@@ -148,7 +162,7 @@ IOReturn OrchardPeerPort::gated(Step step) {
         self->prepared=p->getBSDInterface()==fn;
         orchard::wifi::PeerPortReport report{};
         if (result || !self->prepared || !p->inspect(self->station,report) ||
-            (ifnet_flags(fn)&IFF_UP) || __atomic_load_n(&self->closed,__ATOMIC_ACQUIRE))
+            !orchardPeerDown(fn) || __atomic_load_n(&self->closed,__ATOMIC_ACQUIRE))
             return kIOReturnNotReady;
         self->assigned=fn;
         self->index=ifnet_index(fn);
@@ -180,7 +194,7 @@ IOReturn OrchardPeerPort::attachToDataLinkLayer(IOOptionBits opts,void *arg) {
     auto fn=getIfnet();
     uint8_t original[6]{};
     if (fn && !gated(Step::inspect) && fn==getIfnet() && !ifnet_lladdr_copy_bytes(fn,original,6) &&
-        !__atomic_load_n(&closed,__ATOMIC_ACQUIRE) && !(ifnet_flags(fn)&IFF_UP) &&
+        !__atomic_load_n(&closed,__ATOMIC_ACQUIRE) && orchardPeerDown(fn) &&
         (!memcmp(original,address,6) ||
          (!memcmp(original,peer->binding.local[0],6) && !ifnet_set_lladdr(fn,address,6))) &&
         !gated(Step::publish) && published()) return finish(kIOReturnSuccess);

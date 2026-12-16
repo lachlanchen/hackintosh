@@ -1,0 +1,36 @@
+--- a/nxp-mwifiex/mlan/mlan_pcie.c
++++ b/nxp-mwifiex/mlan/mlan_pcie.c
+@@ -38 +38,2 @@
+-#include "PeerIngress.h"
++#include "PeerIngress.h"
++#include "PeerEgress.h"
+@@ -2687,2 +2688,10 @@
+-			/* Map pmbuf, and attach to tx ring */
+-			if (pcb->moal_map_memory(
++			/* Map pmbuf, and attach to tx ring */
++			const t_bool peer = pmbuf->bss_index &&
++				(pmbuf->flags & MLAN_BUF_FLAG_MOAL_TX_BUF);
++			const orchard_tx_packet *owned = peer ?
++				orchard_tx_owned(pmadapter->pmoal_handle, pmbuf) : MNULL;
++			const t_ptr origin = owned ? owned->origin : 0;
++			const t_u32 mapped_len = pmbuf->data_len;
++			if (peer && (!owned || owned->port != 1))
++				return MLAN_STATUS_FAILURE;
++			if (pcb->moal_map_memory(
+@@ -2693,4 +2702,12 @@
+-				       "SEND DATA: failed to moal_map_memory\n");
+-				ret = MLAN_STATUS_FAILURE;
+-				goto done;
+-			}
++				       "SEND DATA: failed to moal_map_memory\n");
++				ret = MLAN_STATUS_FAILURE;
++				goto done;
++			}
++			if (peer && !orchard_peer_mapped(pmadapter, pmbuf,
++							payload, mapped_len, origin)) {
++				pcb->moal_unmap_memory(pmadapter->pmoal_handle,
++					payload, pmbuf->buf_pa, mapped_len,
++					PCI_DMA_TODEVICE);
++				ret = MLAN_STATUS_FAILURE;
++				goto done;
++			}

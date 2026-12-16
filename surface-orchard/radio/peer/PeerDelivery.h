@@ -26,8 +26,9 @@ static inline int orchard_input_current(void *arg)
         !orchard_rx_window(a,d->packet,&a->orchard_aw.remote.peer,f->last_ns,&now) ||
         now<f->last_ns) return 0;
     f->last_ns=now;
-    return orchard_data_agreement(a,p,f,&now) &&
-        orchard_frame_current(f,&p->publication,&p->result,now,0);
+    return orchard_data_agreement(a,p,f->policy,f->revision,&now) &&
+        orchard_frame_current(f,&p->publication,&p->result,now,0) &&
+        (!f->count || !(f->bytes[0]&1) || orchard_group_admits(&p->groups.queue,f->bytes));
 }
 
 /* MOAL already checked the complete allocation. Derive a tighter upper
