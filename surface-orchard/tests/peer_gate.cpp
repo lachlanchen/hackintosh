@@ -130,6 +130,37 @@ extern "C" void peer_gate(orchard_probe *first,orchard_probe *second,t_u64 sampl
     std::puts("C++ reply gate: 6 confirmed records, 72 stale proofs including 42 clock interruptions.");
 }
 
+extern "C" void peer_gate_observation(orchard_probe *second,t_u64 stamp,unsigned interrupt) {
+    using namespace MarvellW8897MlanHost;
+    auto *first=const_cast<orchard_probe *>(second->original);
+    Context host{*first,*second,first->reads.owner,t_u32(first->token)};
+    assert(!active && interrupt && interrupt<=17);
+    active=&host;
+    host.mainCall=active;
+    clockNs=stamp;
+    scheduled=0;
+    fault=interrupt;
+    auto r=first->result;
+    orchard_observation request{1,2,second->token,{},100000,100};
+    auto &link=request.binding;
+    link.remote[0]=2; link.remote[1]=8; link.remote[5]=2;
+    link.channel=r.channel;
+    link.association=r.association;
+    __builtin_memcpy(link.local,r.local[1],6);
+    __builtin_memcpy(link.epoch,r.epoch,sizeof(link.epoch));
+    switch (fault) {
+    case 1: ++host.linkGeneration; break;
+    case 2: ++r.channel; break;
+    case 3: --r.sampled_ns; break;
+    case 4: host.adapter=nullptr; break;
+    case 5: host.mainCall=nullptr; break;
+    }
+    assert(queueObservation(&host,r,request)==(interrupt>13));
+    assert(scheduled==unsigned(interrupt>=13));
+    if (interrupt==13) assert(second->box.cancelled);
+    active=nullptr;
+}
+
 extern "C" int peer_gate_clock(orchard_probe *second,unsigned interrupt) {
     using namespace MarvellW8897MlanHost;
     auto *first=const_cast<orchard_probe *>(second->original);

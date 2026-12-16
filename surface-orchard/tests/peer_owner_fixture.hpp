@@ -58,11 +58,26 @@ struct TestService {
     void release() { assert(refs); if (!--refs) delete this; }
     bool isInactive() const { return inactive; }
 };
+using OSObject=TestService;
 struct IO80211WorkQueue {
     bool gate=true,thread=false;
+    unsigned calls=0,interrupt=0;
     bool inGate() const { return gate; }
     bool onThread() const { return thread; }
+    using Action=IOReturn (*)(OSObject *,void *,void *,void *,void *);
+    IOReturn runAction(Action fn,OSObject *obj,void *a,void *b,void *c,void *d) {
+        assert(!thread && !gate && fn && obj && a && !b && !c && !d);
+        ++calls;
+        if (interrupt==1) return kIOReturnNotReady;
+        if (interrupt==2) return kIOReturnSuccess;
+        gate=interrupt!=3;
+        auto rc=fn(interrupt==4 ? nullptr : obj,a,b,c,d);
+        if (interrupt==5) assert(fn(obj,a,b,c,d)!=kIOReturnSuccess);
+        gate=false;
+        return interrupt==6 ? kIOReturnNotReady : rc;
+    }
 };
+using IOWorkLoop=IO80211WorkQueue;
 struct IONetworkInterface: TestService {
     bool open=false,parent=false;
     bool isOpen() const { return open; }
@@ -85,7 +100,7 @@ struct IONetworkController: TestService {
         if (fault==13) { OSSafeReleaseNULL(*out); return false; }
         client=*out;
         client->parent=true;
-        if (fault==14) abortOffer();
+        if (fault==14 || fault==16) abortOffer();
         return true;
     }
     void detachInterface(IONetworkInterface *p,bool synchronous) {
@@ -95,6 +110,9 @@ struct IONetworkController: TestService {
 };
 struct IO80211Controller: IONetworkController {
     IO80211WorkQueue work;
+    IOWorkLoop network{false,false},irq{false,false};
+    IOWorkLoop *fMlanWorkLoop=&irq;
+    IOWorkLoop *getWorkLoop() { return &network; }
     bool prohibited=false;
     IO80211WorkQueue *getWorkQueue() { return &work; }
     bool isCommandProhibited(unsigned n) const { assert(!n); return prohibited; }
@@ -245,7 +263,14 @@ public:
     MarvellW8897MlanHost::Context *fMlanContext=nullptr;
     IO80211SkywalkInterface *wifi=nullptr;
     OrchardPeerOwner owner;
+    OrchardPeerOwner &peerOwner=owner;
     bool get(IONetworkInterface *&p) override { return owner.offer(p); }
-    void abortOffer() override { assert(!owner.stop()); }
+    void abortOffer() override {
+        if (fault==16) {
+            const auto before=work.calls;
+            assert(owner.advance(this,nullptr,true)==OrchardPeerOwner::Advance::draining);
+            assert(before==work.calls);
+        } else assert(!owner.stop());
+    }
 };
 #include "PeerOwner.inc"

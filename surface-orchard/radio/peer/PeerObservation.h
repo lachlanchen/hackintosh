@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+
+/* mlan_main.h includes this before NXP defines its own integer limits.
+ * Importing stdint.h here changes the arithmetic in unrelated C units. */
+typedef __UINT64_TYPE__ orchard_stamp_word;
+typedef __UINT32_TYPE__ orchard_stamp_count;
+
+typedef struct {
+    orchard_stamp_word epoch[2], association;
+    unsigned char local[6], remote[6], channel;
+} orchard_peer_binding;
+
+/* Both points must be independent device measurements, not callback,
+ * dequeue, interrupt or sender timestamps. A narrow counter requires
+ * a measured period and reset generation. Never exported as an IOCTL. */
+typedef struct {
+    orchard_peer_binding binding;
+    orchard_stamp_word device_ns, first_us, last_us;
+    orchard_stamp_word period_ns, clock_generation;
+} orchard_rx_latch;
+
+/* The controller supplies the two published interface IDs; probe is the
+ * renewal token, not the original registration. No borrowed addresses. */
+typedef struct {
+    orchard_stamp_word station,peer,probe;
+    orchard_peer_binding binding;
+    orchard_stamp_word worst_ns;
+    orchard_stamp_count ppm;
+} orchard_observation;
+
+typedef struct {
+    orchard_stamp_word station,peer,probe;
+    orchard_stamp_count window;
+    orchard_rx_latch left,right;
+} orchard_confirmation;
+
+static inline int orchard_aw_same_peer(const orchard_peer_binding *a,const orchard_peer_binding *b)
+{
+    return a->association==b->association && a->channel==b->channel &&
+        a->epoch[0]==b->epoch[0] && a->epoch[1]==b->epoch[1] &&
+        !__builtin_memcmp(a->local,b->local,6) && !__builtin_memcmp(a->remote,b->remote,6);
+}

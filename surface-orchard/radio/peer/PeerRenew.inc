@@ -49,6 +49,77 @@ bool inputPeerCurrent(Context *host,const orchard_peer_registration &initial) {
     return samePeerPair(host,initial);
 }
 
+// Only immutable registration fields and the phase-protected request
+// cross from the Apple work queue. Never follow a live MLAN pointer here.
+static bool observationTime(Context *host,const orchard_peer_registration &initial,
+                            uint64_t token,uint64_t &now) {
+    if (!samePeerPair(host,initial) || !host->mainCall) return false;
+    const auto &fresh=host->peerRenew.result;
+    return token==fresh.probe && bootTimeCallback(nullptr,&now)==MLAN_STATUS_SUCCESS &&
+        now>=fresh.sampled_ns && now-fresh.requested_ns<100000000 && samePeerPair(host,initial);
+}
+
+static bool postObservation(Context *host,const orchard_peer_registration &initial,t_u32 next) {
+    auto &p=host->peerRenew;
+    t_u32 owned=OrchardPredictOwned;
+    if (samePeerPair(host,initial) &&
+        __atomic_compare_exchange_n(&p.prediction.target.phase,&owned,next,false,
+                                    __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) {
+        thread_call_enter(host->mainCall);
+        if (samePeerPair(host,initial)) return true;
+    }
+    orchard_host_probe_abort(&p);
+    return false;
+}
+
+bool queueObservation(Context *host,const orchard_peer_registration &initial,
+                      const orchard_observation &request) {
+    static const uint8_t zero[6]={};
+    const auto &link=request.binding;
+    uint64_t now=0;
+    if (!request.station || !request.peer || request.station==request.peer ||
+        !request.ppm || request.ppm>1000 || !request.worst_ns || request.worst_ns>=16384000 ||
+        link.association!=initial.association || link.epoch[0]!=initial.epoch[0] ||
+        link.epoch[1]!=initial.epoch[1] || link.channel!=initial.channel ||
+        (link.channel!=6 && link.channel!=44 && link.channel!=149) ||
+        __builtin_memcmp(link.local,initial.local[1],6) || (link.remote[0]&1) ||
+        !__builtin_memcmp(link.remote,zero,6) || !__builtin_memcmp(link.remote,link.local,6) ||
+        !__builtin_memcmp(link.remote,initial.local[0],6) || !__builtin_memcmp(link.remote,initial.bssid,6) ||
+        !observationTime(host,initial,request.probe,now)) return false;
+    auto &s=host->peerRenew.prediction;
+    t_u32 off=OrchardPredictOff;
+    if (!__atomic_compare_exchange_n(&s.target.phase,&off,OrchardPredictOwned,false,
+                                     __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return false;
+    s.peer=link;
+    s.ppm=request.ppm;
+    s.worst_ns=request.worst_ns;
+    s.last_ns=now;
+    return postObservation(host,initial,OrchardPredictQueued);
+}
+
+bool queueConfirmation(Context *host,const orchard_peer_registration &initial,
+                       const orchard_confirmation &proof) {
+    uint64_t now=0;
+    if (!proof.station || !proof.peer || proof.station==proof.peer ||
+        !proof.window || proof.window>2 || !orchard_aw_same_peer(&proof.left.binding,&proof.right.binding) ||
+        !observationTime(host,initial,proof.probe,now)) return false;
+    auto &s=host->peerRenew.prediction;
+    t_u32 prior=OrchardPredictReceived;
+    if (!__atomic_compare_exchange_n(&s.target.phase,&prior,OrchardPredictOwned,false,
+                                     __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return false;
+    if (now<s.last_ns || proof.window!=unsigned(s.count)+1 ||
+        !orchard_aw_same_peer(&proof.left.binding,&s.peer)) {
+        t_u32 owned=OrchardPredictOwned;
+        (void)__atomic_compare_exchange_n(&s.target.phase,&owned,prior,false,
+                                           __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+        return false;
+    }
+    s.latches[0]=proof.left;
+    s.latches[1]=proof.right;
+    s.last_ns=now;
+    return postObservation(host,initial,OrchardPredictLatched);
+}
+
 // A single gate may borrow the renewal's second, confirmed action before
 // calibration begins. Never read live MLAN fields from the IO80211 gate.
 const orchard_management *beginManagement(Context *host,const orchard_peer_registration &initial) {

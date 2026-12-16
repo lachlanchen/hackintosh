@@ -30,8 +30,25 @@ static inline int orchard_predict_mark(mlan_adapter *a,orchard_probe *p)
     return 1;
 }
 
-/* Explicit approval of an existing address. No packet can start this
- * operation or supply a clock calibration, deadline or dispatch budget. */
+/* Both the queued and between-dispatch callers already own the phase.
+ * A received frame cannot supply a budget or authorize a new neighbor. */
+static inline int orchard_predict_bind_owned(mlan_adapter *a,orchard_probe *p)
+{
+    orchard_prediction *s=&p->prediction;
+    orchard_prediction_slot *empty=MNULL;
+    if (!s->ppm || s->ppm>1000 || !s->worst_ns || s->worst_ns>=16384000 ||
+        s->last_ns<p->result.sampled_ns || !orchard_worker_pair(p,a) ||
+        !__atomic_compare_exchange_n(&a->orchard_aw.prediction,&empty,&s->target,0,
+            __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+        return orchard_predict_publish(s,OrchardPredictRetired);
+    s->registration=p->result;
+    s->latest=a->orchard_aw.latest;
+    s->policy=a->orchard_aw.policy;
+    __builtin_memcpy(s->country,a->country_code,sizeof(s->country));
+    return orchard_predict_publish(s,orchard_predict_mark(a,p) ?
+        OrchardPredictOpening : OrchardPredictRetired);
+}
+
 static inline int orchard_predict_begin(mlan_adapter *a,const orchard_peer_binding *link,
                                          t_u32 ppm,t_u64 worst_ns)
 {
@@ -41,20 +58,11 @@ static inline int orchard_predict_begin(mlan_adapter *a,const orchard_peer_bindi
     if (!orchard_worker_pair(p,a)) return 0;
     orchard_prediction *s=&p->prediction;
     if (!orchard_predict_move(s,OrchardPredictOff,OrchardPredictOwned)) return 0;
-    orchard_prediction_slot *empty=MNULL;
-    if (!__atomic_compare_exchange_n(&a->orchard_aw.prediction,&empty,&s->target,0,
-            __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
-        return orchard_predict_publish(s,OrchardPredictRetired);
     s->peer=*link;
-    s->registration=p->result;
     s->ppm=ppm;
     s->worst_ns=worst_ns;
-    s->last_ns=s->registration.sampled_ns;
-    s->latest=a->orchard_aw.latest;
-    s->policy=a->orchard_aw.policy;
-    __builtin_memcpy(s->country,a->country_code,sizeof(s->country));
-    return orchard_predict_publish(s,orchard_predict_mark(a,p) ?
-        OrchardPredictOpening : OrchardPredictRetired);
+    s->last_ns=p->result.sampled_ns;
+    return orchard_predict_bind_owned(a,p);
 }
 
 /* Only after orchard_aw_take validated this exact descriptor, its
@@ -103,14 +111,9 @@ static inline void orchard_predict_receive(mlan_adapter *a,const mlan_buffer *pa
     orchard_predict_publish(s,state);
 }
 
-/* Between dispatches, after the captured buffer has been returned. */
-static inline int orchard_predict_confirm(mlan_adapter *a,const orchard_rx_latch *first,
-                                          const orchard_rx_latch *second)
+static inline int orchard_predict_confirm_owned(mlan_adapter *a,orchard_probe *p,
+                                    const orchard_rx_latch *first,const orchard_rx_latch *second)
 {
-    if (!a || a->mlan_processing || a->mlan_rx_processing) return 0;
-    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
-    if (!p || !orchard_predict_move(&p->prediction,OrchardPredictReceived,
-                                     OrchardPredictOwned)) return 0;
     orchard_prediction *s=&p->prediction;
     if (s->count>=2 || !first || !second || first->device_ns<=s->device_ns ||
         (s->count && (s->device_period!=first->period_ns ||
@@ -125,6 +128,17 @@ static inline int orchard_predict_confirm(mlan_adapter *a,const orchard_rx_latch
     __atomic_store_n(&s->filter.window,s->count==1 ? 2 : 0,__ATOMIC_RELEASE);
     if (s->count==2) s->confirmed_ns=s->last_ns;
     return orchard_predict_publish(s,s->count==1 ? OrchardPredictListening : OrchardPredictClosing);
+}
+
+/* Between dispatches, after the captured buffer has been returned. */
+static inline int orchard_predict_confirm(mlan_adapter *a,const orchard_rx_latch *first,
+                                          const orchard_rx_latch *second)
+{
+    if (!a || a->mlan_processing || a->mlan_rx_processing) return 0;
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!p || !orchard_predict_move(&p->prediction,OrchardPredictReceived,
+                                     OrchardPredictOwned)) return 0;
+    return orchard_predict_confirm_owned(a,p,first,second);
 }
 
 /* A ready, separate station TSF pair must postdate the last confirmation.

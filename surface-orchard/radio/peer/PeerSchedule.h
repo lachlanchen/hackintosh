@@ -87,13 +87,6 @@ static inline int orchard_aw_interior(const orchard_aw_timing *t)
     return phase>=2 && phase<=13;
 }
 
-static inline int orchard_aw_same_peer(const orchard_peer_binding *a, const orchard_peer_binding *b)
-{
-    return a->association == b->association && a->epoch[0] == b->epoch[0] &&
-        a->epoch[1] == b->epoch[1] && a->channel == b->channel &&
-        !__builtin_memcmp(a->local,b->local,6) && !__builtin_memcmp(a->remote,b->remote,6);
-}
-
 /* Bounds must include RX latency and timestamp uncertainty. Only evidence
  * well inside an AW is usable. A frame alone cannot choose a schedule phase. */
 static inline int orchard_aw_finish(orchard_aw_observation *out, const mlan_adapter *a,

@@ -6,12 +6,15 @@
 
 #include "PeerGroups.h"
 #include "PeerManagement.h"
+#include "PeerObservation.h"
 
 namespace MarvellW8897MlanHost {
 struct Context;
 bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
 bool renewPeer(Context *,uint64_t,uint64_t);
 bool armPeerClock(Context *,const orchard_peer_registration &);
+bool queueObservation(Context *,const orchard_peer_registration &,const orchard_observation &);
+bool queueConfirmation(Context *,const orchard_peer_registration &,const orchard_confirmation &);
 bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,uint64_t &,orchard_sync_request *);
 bool changePeer(Context *,const orchard_peer_registration &,bool,uint64_t &,const orchard_sync_request *);
 bool outputPeer(Context *,const orchard_peer_registration &,mbuf_t);
@@ -37,6 +40,8 @@ public:
     // Wi-Fi work queue.
     bool prepare(MarvellW8897Controller *,uint64_t,OrchardPeerCallbacks,Admission);
     bool witness();
+    bool observe(const orchard_observation &);
+    bool confirm(const orchard_confirmation &);
     // One confirmed action, then one request for clock calibration.
     bool management();
     IOReturn create(IO80211SkywalkInterface *,apple80211_virt_if_create_data *);
@@ -60,6 +65,15 @@ public:
     bool read(orchard_sync_key,orchard_sync_request &);
     bool stop();
     bool retire();
+    // The controller pins its three loops, host and call storage until done.
+    // One turn on initial proof, BSD publication, or teardown notification.
+    struct Start {
+        uint64_t token;
+        OrchardPeerCallbacks callbacks;
+        Admission check;
+    };
+    enum class Advance { rejected, waiting, renewing, draining, done };
+    Advance advance(MarvellW8897Controller *,const Start *,bool shutdown=false);
     // Serialized worker, outside both command gates.
     bool publish();
     bool refresh();
@@ -104,7 +118,7 @@ private:
     alignas(8) orchard_sync_request record{};
     uint64_t serial=0,pending=0;
     Stage stage=Stage::idle;
-    bool busy=false,closing=false,attached=false,started=false,network=false,requested=false;
+    bool busy=false,progressing=false,closing=false,attached=false,started=false,network=false,requested=false;
     bool offered=false,claimed=false;
     thread_t actor=nullptr;
     MarvellW8897Controller *card=nullptr;

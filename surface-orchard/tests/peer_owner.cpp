@@ -353,7 +353,99 @@ static void recycledOwner() {
     puts("Peer dispatch: old requests refused after same-address controller reuse and either port replacement.");
 }
 
+static void lifecycle() {
+    using A=OrchardPeerOwner::Advance;
+    using Start=OrchardPeerOwner::Start;
+    for (unsigned n=0;n<17;++n) {
+        Scenario s;
+        auto &c=s.c;
+        auto &o=s.owner;
+        c.work.gate=false;
+        Start start{21,{current,&s.call},allow};
+        if (n<6) {
+            auto &loop=n<2 ? c.work : n<4 ? c.network : c.irq;
+            (n&1 ? loop.thread : loop.gate)=true;
+        } else if (n==6) c.fMlanWorkLoop=nullptr;
+        else if (n==7) c.fMlanWorkLoop=&c.network;
+        else if (n==8) c.fMlanWorkLoop=&c.work;
+        else if (n==9) start.token=0;
+        else if (n==10) start.check=nullptr;
+        else if (n==11) start.callbacks.current=nullptr;
+        else if (n==12) start.callbacks.call=nullptr;
+        else if (n==13) executing=nullptr;
+        OrchardPeerOwner wrong;
+        assert((n==14 ? wrong : o).advance(n==15 ? nullptr : &c,&start,n==16)==A::rejected);
+        executing=&worker;
+        assert(!c.work.calls && !c.client && !s.host.second.probe);
+    }
+    for (unsigned n=0;n<19;++n) {
+        Scenario s;
+        auto &c=s.c;
+        auto &o=s.owner;
+        c.work.gate=false;
+        const Start start{21,{current,&s.call},allow};
+        if (n<=6) c.work.interrupt=n;
+        if (n==7) fault=14;
+        if (n==8) fault=15;
+        if (n==18) fault=16;
+        const auto begun=o.advance(&c,&start);
+        c.work.interrupt=0;
+        fault=0;
+        if (n>=1 && n<=4) {
+            assert(begun==A::rejected && !c.client && o.advance(&c,nullptr,true)==A::done);
+            assert(o.advance(&c,&start)==A::rejected);
+            continue;
+        }
+        if ((n>=6 && n<=8) || n==18) {
+            assert(begun==A::draining && o.advance(&c,&start)==A::rejected);
+        } else {
+            assert(begun==A::waiting && o.advance(&c,&start)==A::rejected);
+            assert(o.advance(&c,nullptr)==A::waiting && !s.host.second.probe);
+            auto *p=s.client();
+            p->open=p->base=p->peer->bsd=true;
+            now+=500000000;
+            if (n==9) c.prohibited=true;
+            if (n==10) p->inactive=true;
+            if (n==11) s.host.accept=false;
+            if (n==12) c.work.interrupt=6;
+            if (n==13) c.inactive=true;
+            const auto result=o.advance(&c,nullptr);
+            c.work.interrupt=0;
+            if (n==9 || n==10 || n==13) assert(result==A::rejected && !s.host.second.probe);
+            else if (n==11 || n==12) assert(result==A::draining && !!s.host.second.probe==(n==11));
+            else assert(result==A::renewing && s.host.second.probe==24);
+            assert(o.advance(&c,nullptr)==A::rejected);
+        }
+        if (n==14) s.client()->blocked=true;
+        if (n==15) c.work.interrupt=6;
+        if (n==16) c.work.interrupt=1;
+        assert(o.advance(&c,nullptr,true)==A::draining);
+        if (n>=14 && n<=16) {
+            assert(!c.terminations);
+            c.work.interrupt=0;
+            s.client()->blocked=false;
+            assert(o.advance(&c,nullptr,true)==A::draining);
+        }
+        if (c.client) {
+            auto *p=s.client();
+            assert(c.terminations==1 && o.advance(&c,nullptr,true)==A::draining);
+            p->inactive=true;
+            p->parent=p->open=p->base=false;
+            if (n==17) {
+                c.work.interrupt=6;
+                assert(o.advance(&c,nullptr,true)==A::draining);
+                c.work.interrupt=0;
+            }
+        }
+        assert(o.advance(&c,nullptr,true)==A::done && o.advance(&c,nullptr,true)==A::done);
+        assert(c.terminations==(n!=6) && !blocks && o.advance(&c,&start)==A::rejected);
+    }
+    assert(!objects);
+    puts("Peer lifecycle: 36 queue, startup, renewal and asynchronous teardown schedules.");
+}
+
 int main() {
+    lifecycle();
     recycledOwner();
     updates();
     calls();

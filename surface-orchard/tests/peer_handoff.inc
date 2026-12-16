@@ -56,15 +56,13 @@ extern "C" void peer_handoff_begin(orchard_probe *first,orchard_probe *second,t_
     const auto accepts=[](IO80211Controller *issuer,const void *p,unsigned n) {
         return issuer->work.gate && p && n==sizeof(apple80211_virt_if_create_data);
     };
-    assert(c.owner.prepare(&c,first->token,{Handoff::current,&path->call},accepts));
+    using A=OrchardPeerOwner::Advance;
+    const OrchardPeerOwner::Start start{first->token,{Handoff::current,&path->call},accepts};
     c.work.gate=false;
-    assert(c.owner.publish());
+    assert(c.owner.advance(&c,&start)==A::waiting && c.owner.advance(&c,nullptr)==A::waiting);
     auto &p=path->port();
     p.open=p.base=p.peer->bsd=true;
-    c.work.gate=true;
-    assert(c.owner.witness());
-    c.work.gate=false;
-    assert(c.owner.refresh());
+    assert(c.owner.advance(&c,nullptr)==A::renewing && c.work.calls==3);
     c.work.gate=true;
     path->leave(1);
 }
@@ -77,6 +75,68 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
     assert(owner.create(&path->station,&req)==kIOReturnSuccess && !strcmp(req.bsd_name,"awdl8"));
     assert(owner.create(&path->station,&req)!=kIOReturnSuccess);
     path->leave(0);
+}
+
+extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *link) {
+    path->enter(stamp);
+    auto &owner=path->card.owner;
+    auto &renew=path->host.peerRenew;
+    orchard_observation request{stationID,peerID,renew.token,*link,100000,100};
+    path->card.work.gate=false;
+    assert(!owner.observe(request));
+    path->card.work.gate=true;
+    for (unsigned i=0;i<15;++i) {
+        auto bad=request;
+        switch (i) {
+        case 0: ++bad.station; break;
+        case 1: ++bad.peer; break;
+        case 2: --bad.probe; break;
+        case 3: ++bad.binding.association; break;
+        case 4: ++bad.binding.epoch[0]; break;
+        case 5: ++bad.binding.epoch[1]; break;
+        case 6: bad.binding.local[1]^=2; break;
+        case 7: bad.binding.remote[0]|=1; break;
+        case 8: memcpy(bad.binding.remote,renew.result.bssid,6); break;
+        case 9: ++bad.binding.channel; break;
+        case 10: bad.ppm=0; break;
+        case 11: bad.ppm=1001; break;
+        case 12: bad.worst_ns=0; break;
+        case 13: bad.worst_ns=16384000; break;
+        case 14: Host::clockNs=renew.result.requested_ns+100000000; break;
+        }
+        assert(!owner.observe(bad) && renew.prediction.target.phase==OrchardPredictOff);
+        Host::clockNs=stamp;
+    }
+    assert(owner.observe(request) && !owner.observe(request));
+    memset(&request,0,sizeof(request));
+    path->leave(1);
+}
+
+extern "C" void peer_handoff_confirm(t_u64 stamp,unsigned window,
+                                      const orchard_rx_latch *left,const orchard_rx_latch *right) {
+    path->enter(stamp);
+    auto &owner=path->card.owner;
+    auto &renew=path->host.peerRenew;
+    orchard_confirmation proof{stationID,peerID,renew.token,window,*left,*right};
+    for (unsigned i=0;i<9;++i) {
+        auto bad=proof;
+        switch (i) {
+        case 0: ++bad.station; break;
+        case 1: ++bad.peer; break;
+        case 2: ++bad.probe; break;
+        case 3: bad.window=3-window; break;
+        case 4: ++bad.left.binding.epoch[1]; break;
+        case 5: ++bad.right.binding.association; break;
+        case 6: bad.left.binding.remote[4]^=2; bad.right.binding=bad.left.binding; break;
+        case 7: bad.window=0; break;
+        case 8: Host::clockNs=renew.prediction.last_ns-1; break;
+        }
+        assert(!owner.confirm(bad) && renew.prediction.target.phase==OrchardPredictReceived);
+        Host::clockNs=stamp;
+    }
+    assert(owner.confirm(proof) && !owner.confirm(proof));
+    memset(&proof,0,sizeof(proof));
+    path->leave(1);
 }
 
 extern "C" void peer_handoff_offer(t_u64 stamp,const orchard_sync_request *record) {
@@ -216,14 +276,15 @@ extern "C" void peer_handoff_stop(t_u64 stamp,unsigned completed) {
         orchard_sync_request out{};
         assert(!c.owner.read(static_cast<orchard_sync_key>(key),out) && !out.count);
     }
-    assert(path->committed==completed && path->read==completed && c.owner.stop());
+    assert(path->committed==completed && path->read==completed);
+    using A=OrchardPeerOwner::Advance;
     c.work.gate=false;
-    assert(c.owner.disconnect());
-    c.work.gate=true;
+    assert(c.owner.advance(&c,nullptr,true)==A::draining && c.terminations==1);
+    assert(c.owner.advance(&c,nullptr,true)==A::draining && c.terminations==1);
     auto &p=path->port();
     p.inactive=true;
     p.parent=p.open=p.base=false;
-    assert(c.owner.retire() && c.wifi==&path->station && path->station.bsd);
+    assert(c.owner.advance(&c,nullptr,true)==A::done && c.wifi==&path->station && path->station.bsd);
     path->leave(1);
     delete path;
     path=nullptr;

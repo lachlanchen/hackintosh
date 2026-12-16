@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerRequest.h"
-
-typedef struct {
-    t_u64 epoch[2], association;
-    t_u8 local[6], remote[6], channel;
-} orchard_peer_binding;
+#include "PeerObservation.h"
 
 /* A synchronized owner must supply this budget. It is not inferred from
  * beacon timing or from a successful remain-on-channel command. */
@@ -68,7 +64,8 @@ enum {
     OrchardPredictOff, OrchardPredictOwned, OrchardPredictListening,
     OrchardPredictReceived, OrchardPredictMeasured, OrchardPredictReading, OrchardPredictWaiting,
     OrchardPredictArmed, OrchardPredictRetired, OrchardPredictDelivering,
-    OrchardPredictOpening, OrchardPredictClosing
+    OrchardPredictOpening, OrchardPredictClosing,
+    OrchardPredictQueued, OrchardPredictLatched
 };
 enum { OrchardChangeUnbound, OrchardChangeIdle, OrchardChangeQueued,
        OrchardChangeApplied, OrchardChangeCancelled };

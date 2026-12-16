@@ -362,3 +362,5 @@ bool OrchardPeerOwner::retire() {
     releaseSkywalk();
     return true;
 }
+
+#include "PeerLifecycle.inc"

@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// runAction is synchronous. Nothing in the gate waits for BSD or MLAN.
+OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *controller,
+                                                   const Start *start,bool shutdown) {
+    if (!controller || &controller->peerOwner!=this || !current_thread() ||
+        (start && (shutdown || !start->token || !start->callbacks.current ||
+                   !start->callbacks.call || !start->check))) return Advance::rejected;
+    auto *wifi=controller->getWorkQueue();
+    auto *net=controller->getWorkLoop();
+    auto *irq=controller->fMlanWorkLoop;
+    if (!wifi || !net || !irq || net==wifi || net==irq || irq==wifi) return Advance::rejected;
+    const auto outside=[&] {
+        return controller->getWorkQueue()==wifi && controller->getWorkLoop()==net &&
+               controller->fMlanWorkLoop==irq && !wifi->inGate() && !wifi->onThread() &&
+               !net->inGate() && !net->onThread() && !irq->inGate() && !irq->onThread();
+    };
+    if (!outside()) return Advance::rejected;
+    if (shutdown) __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
+    Guard worker(progressing);
+    if (!worker) return shutdown ? Advance::draining : Advance::rejected;
+    if (!shutdown && stopping()) return Advance::rejected;
+
+    enum class Step { reject, wait, publish, renew, detach, drain, done };
+    struct Turn {
+        MarvellW8897Controller *controller;
+        IO80211WorkQueue *wifi;
+        IOWorkLoop *net,*irq;
+        const Start *start;
+        bool shutdown,entered=false;
+        Step next=Step::reject;
+    } turn{controller,wifi,net,irq,start,shutdown};
+    auto gated=[](OSObject *target,void *arg,void *,void *,void *) -> IOReturn {
+        if (!arg) return kIOReturnBadArgument;
+        auto &t=*static_cast<Turn *>(arg);
+        auto *c=t.controller;
+        if (t.entered || target!=c || c->getWorkQueue()!=t.wifi || !t.wifi->inGate() ||
+            t.wifi->onThread() || c->getWorkLoop()!=t.net || c->fMlanWorkLoop!=t.irq ||
+            t.net->inGate() || t.net->onThread() || t.irq->inGate() || t.irq->onThread())
+            return kIOReturnNotReady;
+        t.entered=true;
+        auto &o=c->peerOwner;
+        Stage currentStage;
+        {
+            Guard guard(o.busy);
+            if (!guard || (o.card && (o.card!=c || o.queue!=t.wifi))) return kIOReturnNotReady;
+            currentStage=o.stage;
+            if (t.shutdown) {
+                if (currentStage==Stage::idle || currentStage==Stage::retired) t.next=Step::done;
+                else if (currentStage==Stage::stopped) t.next=Step::detach;
+            } else if (currentStage==Stage::waiting && !t.start) {
+                if (!o.valid() || o.port->isInactive()) return kIOReturnNotReady;
+                if (!o.port->published()) t.next=Step::wait;
+            }
+        }
+        if (t.next!=Step::reject) return kIOReturnSuccess;
+        if (t.shutdown) {
+            if (currentStage==Stage::detached) t.next=o.retire() ? Step::done : Step::drain;
+            else t.next=o.stop() ? Step::detach : Step::drain;
+        } else if (currentStage==Stage::idle && t.start) {
+            if (o.prepare(c,t.start->token,t.start->callbacks,t.start->check)) t.next=Step::publish;
+        } else if (currentStage==Stage::waiting && !t.start && o.witness()) t.next=Step::renew;
+        return kIOReturnSuccess;
+    };
+    if (wifi->runAction(gated,controller,&turn,nullptr,nullptr,nullptr)!=kIOReturnSuccess ||
+        !turn.entered || !outside()) {
+        if (turn.next==Step::publish || turn.next==Step::renew)
+            __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
+        return stopping() ? Advance::draining : Advance::rejected;
+    }
+    if (!shutdown && stopping()) return Advance::draining;
+    switch (turn.next) {
+    case Step::wait: return Advance::waiting;
+    case Step::publish:
+        if (publish()) return Advance::waiting;
+        break;
+    case Step::renew:
+        if (refresh()) return Advance::renewing;
+        break;
+    case Step::detach:
+        disconnect();
+        return Advance::draining;
+    case Step::drain: return Advance::draining;
+    case Step::done: return Advance::done;
+    case Step::reject: return Advance::rejected;
+    }
+    // Never repeat registration or a firmware submission after an error.
+    __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
+    return Advance::draining;
+}

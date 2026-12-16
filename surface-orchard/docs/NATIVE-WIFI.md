@@ -3521,6 +3521,62 @@ or reception of management frames on that BSS. Live use still needs
 an independent clock correlation, a real controller attachment and an
 iPhone transfer through [Apple's peer transport](https://support.apple.com/guide/security/airdrop-security-sec2261183f4/web).
 
+#### Observation on the station worker
+
+**2026-12-17, isolated build only.** The Wi-Fi gate can now enqueue an
+already approved [neighbor and timing limits](../radio/peer/PeerObservation.h).
+It checks both published port IDs, the fresh registration, their MAC and
+association generations, and the home channel. A packet does not choose a
+neighbor, authorize discovery, or supply a deadline. This is internal
+controller code, not a user command or a public timing setter.
+
+The [gate](../radio/peer/PeerRenew.inc) owns the slot only while copying
+the values. It wakes the existing station worker without reading live
+MLAN state or retaining the caller's storage. The
+[worker](../radio/peer/PeerActionWorker.h) defers to a busy station,
+revalidates the association and timing, and starts the same checked
+filter sequence as above. Each confirmation requires two independent
+cross-timestamps, the same binding and the matching receive window.
+Only the worker can advance to window two or close the filter after the
+second observation. A late callback cannot bring back a retired slot.
+
+The [integrated test](../tests/peer_prediction.inc) now enters through
+the controller and traverses both queues for the successful examples.
+Both binding 12 and binding 18 passed 17 interrupted handoffs with zero
+simulated firmware writes, 778 simulated receipts and 43 prediction
+refusals. Those are host results. The test supplies the initial approval,
+Apple port objects, hardware timestamps and firmware replies. There is
+no independent source of these cross-timestamps confirmed on the 8897,
+no installed peer controller and no iPhone transfer result.
+
+#### Peer startup and teardown
+
+The [controller turn](../radio/peer/PeerLifecycle.inc) runs only in the
+isolated owner build. A separate worker must pin the controller, station,
+MLAN context, call storage and all three work loops until teardown
+finishes. It may not hold the network, interrupt or Wi-Fi gate or run
+on any of their threads. The Wi-Fi action is synchronous and short:
+only the caller performs network registration, requests a renewal or
+requests network termination, after leaving the gate.
+
+Pass the first station proof once. A pending BSD publication returns
+`waiting`, not a name. On a subsequent port notification the gate
+checks the actual ifnet and both port identities. Only then may the
+worker request fresh station evidence. `renewing` is not a creation
+receipt. The original Apple operation must still pass the normal
+span, role, address and generation checks.
+
+Shutdown closes admission before attempting to take the worker slot.
+An interrupted registration, renewal or asynchronous termination must
+drain; do not repeat the original command. Keep the owner until a
+shutdown turn returns `done`, including after a rejected operation.
+The [lifetime tests](../tests/peer_owner.cpp) cover missing, repeated
+and interrupted callbacks, shutdown during publication, delayed
+finalization, and one detach per attached client. The
+[MLAN handoff](../tests/peer_handoff.inc) uses this same path. The
+host stands in for the Apple callbacks and port notifications. No
+startup task or peer service was installed.
+
 #### Peer import resolution
 
 The two build commands above also run a [kernel library check](../tools/peer_imports.py)

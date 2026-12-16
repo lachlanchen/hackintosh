@@ -5,6 +5,8 @@
 
 extern void peer_handoff_begin(orchard_probe *,orchard_probe *,t_u64);
 extern void peer_handoff_create(t_u64);
+extern void peer_handoff_observe(t_u64,const orchard_peer_binding *);
+extern void peer_handoff_confirm(t_u64,unsigned,const orchard_rx_latch *,const orchard_rx_latch *);
 extern void peer_handoff_management(t_u64,int,const t_u8 *);
 extern void peer_handoff_offer(t_u64,const orchard_sync_request *);
 extern void peer_handoff_finish(t_u64);
@@ -306,9 +308,16 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         assert(!orchard_predict_begin(&adapter,&link,100,16384000));
         return;
     }
-    assert(orchard_predict_begin(&adapter,&link,100,100000));
+    const int via_gate=i<LastInstant || i>=EndDuringAction;
+    if (via_gate) {
+        peer_handoff_observe(now,&link);
+        assert(s->target.phase==OrchardPredictQueued && !adapter.orchard_aw.prediction);
+        predict_main(); // busy station
+        assert(s->target.phase==OrchardPredictQueued && !adapter.orchard_aw.prediction);
+    } else assert(orchard_predict_begin(&adapter,&link,100,100000));
     assert(!orchard_predict_begin(&adapter,&link,100,100000));
-    assert(s->target.phase==OrchardPredictOpening && !peer_gate_clock(p,0));
+    assert(s->target.phase==(via_gate ? OrchardPredictQueued : OrchardPredictOpening));
+    assert(!peer_gate_clock(p,0));
     action_filter(p,1);
     assert(!peer_gate_clock(p,0));
     now=(now/1000+1000)*1000;
@@ -348,13 +357,24 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
             action_filter(p,-1);
             return;
         }
-        assert(orchard_predict_confirm(&adapter,&left,&right));
+        if (via_gate) {
+            peer_handoff_confirm(now,j+1,&left,&right);
+            assert(s->target.phase==OrchardPredictLatched);
+            predict_main();
+            assert(s->target.phase==OrchardPredictLatched && s->count==j);
+            if (j) break; // second confirmation and filter release run on the same turn
+            const mlan_callbacks saved=adapter.callbacks;
+            action_start(p);
+            assert(s->target.phase==OrchardPredictListening && filtering->window==2);
+            action_end(saved,0);
+        } else assert(orchard_predict_confirm(&adapter,&left,&right));
         assert(!orchard_predict_confirm(&adapter,&left,&right));
         assert(s->count==j+1 && !s->pending.stamp.early_ns);
     }
-    assert(s->target.phase==OrchardPredictClosing && !peer_gate_clock(p,0));
+    assert(s->target.phase==(via_gate ? OrchardPredictLatched : OrchardPredictClosing));
+    assert(!peer_gate_clock(p,0));
     action_filter(p,0);
-    assert(s->target.phase==OrchardPredictMeasured);
+    assert(s->target.phase==OrchardPredictMeasured && s->count==2 && !s->pending.stamp.early_ns);
     if (i>=EndDuringAction) {
         peer_handoff_management(now,12+(i==EndAfterAction),fields);
         assert(!peer_gate_clock(p,0));
@@ -457,6 +477,7 @@ static void prediction_cases(t_u8 fields[77])
     ingress_setup();
     action_failures(&first,&second);
     action_cancel(&first,&second);
+    observation_failures(&first,&second);
     /* Repeat the six complete exchanges with a port replacement in
      * the final GET, separately from normal expiration. */
     for (unsigned turn=0;turn<PredictEnd+LastInstant;++turn) {

@@ -53,7 +53,24 @@ static inline int orchard_action_worker(mlan_adapter *a)
     const unsigned phase=state&255;
     if (phase==OrchardActionSent || phase==OrchardActionEcho ||
         phase==OrchardActionUncertain || phase==OrchardActionReleased) return 0;
-    const unsigned prior=__atomic_load_n(&s->target.phase,__ATOMIC_ACQUIRE);
+    unsigned prior=__atomic_load_n(&s->target.phase,__ATOMIC_ACQUIRE);
+    if (prior==OrchardPredictQueued || prior==OrchardPredictLatched) {
+        // A busy station keeps its place. Revalidate after the gate's
+        // handoff; neither a queued request nor a receipt owns the radio.
+        const int current=orchard_worker_pair(p,a);
+        if (current && !orchard_group_idle(a,p)) return 0;
+        if (!orchard_predict_move(s,prior,OrchardPredictOwned)) return 0;
+        if (current && prior==OrchardPredictQueued && phase==OrchardActionIdle && !io->probe)
+            (void)orchard_predict_bind_owned(a,p);
+        else if (current && prior==OrchardPredictLatched && phase==OrchardActionOpen &&
+                 io->probe==p->token && __atomic_load_n(&io->window,__ATOMIC_ACQUIRE)==s->count+1)
+            (void)orchard_predict_confirm_owned(a,p,&s->latches[0],&s->latches[1]);
+        else
+            (void)orchard_predict_publish(s,OrchardPredictRetired);
+        prior=__atomic_load_n(&s->target.phase,__ATOMIC_ACQUIRE);
+        // A new receipt may already be pending after publishing Listening.
+        if (prior==OrchardPredictLatched || prior==OrchardPredictQueued) return 0;
+    }
     if ((phase==OrchardActionIdle && prior!=OrchardPredictOpening) ||
         prior==OrchardPredictOwned) return 0;
     /* Do not wait for queues to drain on a replacement association or

@@ -84,9 +84,9 @@ static void action_start(orchard_probe *p)
     assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && !locked);
 }
 
-static void action_end(mlan_callbacks callbacks)
+static void action_end(mlan_callbacks callbacks,unsigned expected)
 {
-    assert(writes==(filtering->slots[0].pbuf ? 8 : 0));
+    assert(writes==expected);
     assert(!locked && !mapped && !timer && !adapter.curr_cmd && card.cmdrsp_buf==&rx);
     assert(!node.pioctl_buf && !node.respbuf);
     for (unsigned i=0;i<RingSize;++i) {
@@ -116,10 +116,37 @@ static void action_filter(orchard_probe *p,int opening)
         assert(filtering->phase==OrchardActionReleased && !filtering->window);
     }
     assert(primary==station.mgmt_frame_passthru_mask && action_replies==before+(opening>0 ? 3 : 2));
-    action_end(saved);
+    action_end(saved,8);
 }
 
 extern int peer_gate_clock(orchard_probe *second,unsigned interrupt);
+extern void peer_gate_observation(orchard_probe *,t_u64,unsigned);
+
+static void observation_failures(orchard_probe *first,orchard_probe *p)
+{
+    const unsigned mask=station.mgmt_frame_passthru_mask;
+    for (unsigned n=1;n<=17;++n) {
+        adapter.orchard_aw=(orchard_aw_state){0};
+        predict_identity(first,p,300+n,0);
+        orchard_prediction *s=&p->prediction;
+        peer_gate_observation(p,now,n);
+        assert(s->target.phase==(n<13 ? OrchardPredictOff : OrchardPredictQueued));
+        if (n==14) now=p->result.requested_ns+100000000;
+        if (n==15) --now;
+        if (n==16) s->worst_ns=0;
+        if (n==17) orchard_mailbox_cancel(&p->box);
+        const mlan_callbacks saved=adapter.callbacks;
+        action_start(p);
+        assert(s->target.phase==(n<13 ? OrchardPredictOff : OrchardPredictRetired));
+        assert(!filtering->window && !filtering->probe && !filtering->slots[0].pbuf);
+        assert(station.mgmt_frame_passthru_mask==mask && !adapter.priv[1]->mgmt_frame_passthru_mask);
+        action_end(saved,0);
+        orchard_aw_disconnected(&adapter.orchard_aw);
+        adapter.orchard_probe_slot=NULL;
+        adapter.orchard_secondary_owner=NULL;
+    }
+    puts("Peer observation: 17 gate and worker interruptions. Zero firmware writes.");
+}
 
 static void action_failures(orchard_probe *first,orchard_probe *p)
 {
@@ -158,7 +185,7 @@ static void action_failures(orchard_probe *first,orchard_probe *p)
         assert(filtering->phase==((recovered || n==OrchardActionRemove) ?
                                    OrchardActionReleased : OrchardActionUncertain));
         assert(!peer_gate_clock(p,0) && station.mgmt_frame_passthru_mask==primary);
-        action_end(saved);
+        action_end(saved,8);
         orchard_aw_disconnected(&adapter.orchard_aw);
         adapter.orchard_probe_slot=NULL;
         adapter.orchard_secondary_owner=NULL;
@@ -207,7 +234,7 @@ static void action_cancel(orchard_probe *first,orchard_probe *p)
         assert(!filtering->window && p->prediction.target.phase==OrchardPredictRetired);
         assert(!peer_gate_clock(p,0) && !mapped && !timer && !adapter.curr_cmd);
         assert(writes==(n ? 8 : 0));
-        action_end(saved);
+        action_end(saved,n ? 8 : 0);
         orchard_aw_disconnected(&adapter.orchard_aw);
         adapter.orchard_probe_slot=NULL;
         adapter.orchard_secondary_owner=NULL;

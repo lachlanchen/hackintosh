@@ -60,17 +60,6 @@ static inline int orchard_rx_evidence(const mlan_adapter *a, const mlan_buffer *
                                 sizeof(radiotap_timestamp),out);
 }
 
-/* A hardware owner must independently prove two cross-timestamps from
- * this association. RX accuracy alone does not imply station-clock time.
- * Never construct these latches from packet contents or callback times.
- * Both must bracket this descriptor in an independently extended device
- * clock. A narrow counter requires its known period and reset generation. */
-typedef struct {
-    orchard_peer_binding binding;
-    t_u64 device_ns, first_us, last_us;
-    t_u64 period_ns, clock_generation;
-} orchard_rx_latch;
-
 /* The maximum bracket is strictly shorter than either permitted period.
  * Select the first lower edge after the left latch, never the nearest
  * edge. Check relative distances before adding to a large device clock. */
