@@ -21,12 +21,15 @@ static unsigned action_frame(t_u8 *raw,unsigned space,const orchard_peer_binding
     r->rx_pkt_type=PKT_TYPE_MGMT_FRAME;
     r->flags=RXPD_FLAG_EXTRA_HEADER|RXPD_FLAG_RADIOTAP_HEADER_EXTRA;
     r->rx_info=(44<<5)|BAND_5GHZ;
+    r->snr=44;
+    r->nf=95;
     r->rx_pkt_offset=offset;
     r->rx_pkt_length=ies+77-offset;
     wlan_mgmt_pkt *f=(wlan_mgmt_pkt *)(raw+offset);
     f->frm_len=16+77;
     f->wlan_header.frm_ctl=0xd0;
     f->wlan_header.seq_ctl=0xabc0;
+    __builtin_memset(f->wlan_header.addr4,0xcc,6);
     const t_u8 cluster[]={0,0x25,0,0xff,0x94,0x73};
     __builtin_memset(f->wlan_header.addr1,255,6);
     __builtin_memcpy(f->wlan_header.addr2,link->remote,6);

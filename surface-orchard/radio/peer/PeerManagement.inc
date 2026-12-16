@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Included in the isolated controller only. Sequoia 24G720 uses an
+// IO80211Buffer here, not the mbuf overload or the station data path.
+#ifdef KERNEL
+class IO80211Buffer : public OSObject {
+public:
+    void *getBytesNoCopy();
+    size_t getCapacity() const;
+    size_t getLength() const;
+    void setLength(size_t);
+    void returnBuffer();
+};
+class IO80211BufferPool : public OSObject {
+public:
+    virtual IO80211Buffer *getBuffer();
+};
+extern "C" IO80211BufferPool *orchardManagementPool(IO80211Controller *)
+    __asm__("__ZN17IO80211Controller16getMgmtFramePoolEv");
+extern "C" void orchardManagementInput(IO80211VirtualInterface *,IO80211Buffer *,
+    unsigned,void *,unsigned long)
+    __asm__("__ZN23IO80211VirtualInterface11bpfTapInputEP13IO80211BufferjPvm");
+static_assert(APPLE80211_C_FLAG_2GHZ==8 && APPLE80211_C_FLAG_5GHZ==16);
+#endif
+
+namespace {
+struct OrchardActionInfo {
+    uint8_t sender[6],pad[6];
+    uint32_t version,channel,band;
+    uint8_t reserved[20];
+    int32_t signal;
+    uint8_t tail[24];
+};
+static_assert(sizeof(OrchardActionInfo)==72 && __builtin_offsetof(OrchardActionInfo,version)==12 &&
+              __builtin_offsetof(OrchardActionInfo,signal)==44);
+}
+
+bool OrchardPeerOwner::management() {
+    namespace Host=MarvellW8897MlanHost;
+    Guard guard(busy);
+    orchard::wifi::PeerPortReport ports{};
+    if (!guard || pending || !canDispatch() || !matches(ports)) return false;
+    const auto *frame=Host::beginManagement(host,initial);
+    if (!frame) return false;
+    struct Finish {
+        Host::Context *ctx;
+        void release() { Host::endManagement(ctx); ctx=nullptr; }
+        ~Finish() { if (ctx) release(); }
+    } finish{host};
+    auto current=[&] {
+        return canDispatch() && matches(ports) && Host::checkManagement(host,initial) && !stopping();
+    };
+    if (!current() || frame->dbm>=0 || frame->dbm<-127 ||
+        (initial.channel!=6 && initial.channel!=44 && initial.channel!=149)) return false;
+    OrchardActionInfo info{};
+    __builtin_memcpy(info.sender,frame->bytes+10,sizeof(info.sender));
+    info.version=1;
+    info.channel=initial.channel;
+    info.band=info.channel==6 ? 8 : 16;
+    info.signal=frame->dbm;
+    auto *pool=orchardManagementPool(card);
+    if (!pool || !current()) return false;
+    auto *buffer=pool->getBuffer();
+    if (!buffer) return false;
+    const size_t n=frame->length;
+    void *bytes=buffer->getBytesNoCopy();
+    if (!bytes || buffer->getCapacity()<n || !current()) {
+        buffer->returnBuffer();
+        return false;
+    }
+    __builtin_memcpy(bytes,frame->bytes,n);
+    buffer->setLength(n);
+    if (buffer->getLength()!=n || !current()) {
+        buffer->returnBuffer();
+        return false;
+    }
+    // Entry transfers the lease even if the peer manager then drops it.
+    // No retry, post-submit access, success inference or fallback to en*.
+    orchardManagementInput(peer,buffer,12,&info,sizeof(info));
+    if (!current()) return false;
+    finish.release();
+    return Host::armPeerClock(host,initial);
+}

@@ -22,13 +22,14 @@
  };
 --- a/Contents/MacOS/MarvellW8897Controller.cpp
 +++ b/Contents/MacOS/MarvellW8897Controller.cpp
-@@ -867,2 +867,12 @@
+@@ -867,2 +867,13 @@
 -#undef super
 -#include "NativeApple.inc"
 +#undef super
 +#include "NativeApple.inc"
 +#include "PeerOwner.inc"
 +#include "PeerInput.inc"
++#include "PeerManagement.inc"
 +
 +IOReturn OrchardInfra::setVIRTUAL_IF_CREATE(apple80211_virt_if_create_data *data) {
 +    if (!queue || !queue->inGate() || !card || stopped || !up || !published ||

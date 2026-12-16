@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerSchedule.h"
+#include "PeerManagement.h"
 
 /* Narrow receive profile: one complete broadcast PSF or MIF. NXP includes
  * addr4 storage even on three-address frames. Never interpret the two
  * sender timestamps at bytes 8..15 as a local receive-time measurement. */
-enum { ORCHARD_ACTION_BYTES=16 };
+enum { ORCHARD_ACTION_BYTES=OrchardMgmtAction };
 static inline int orchard_aw_action(const wlan_mgmt_pkt *frame,unsigned length,
                                     const orchard_peer_binding *link)
 {
@@ -13,7 +14,7 @@ static inline int orchard_aw_action(const wlan_mgmt_pkt *frame,unsigned length,
     static const t_u8 cluster[]={0,0x25,0,0xff,0x94,0x73};
     static const t_u8 action[]={0x7f,0,0x17,0xf2,8,0x10};
     if (!frame || !link || length<=sizeof(*frame)+ORCHARD_ACTION_BYTES ||
-        length>sizeof(*frame)+ORCHARD_ACTION_BYTES+2048 ||
+        length>sizeof(*frame)+ORCHARD_ACTION_BYTES+OrchardMgmtFields ||
         wlan_le16_to_cpu(frame->frm_len)!=length-sizeof(*frame) ||
         wlan_le16_to_cpu(frame->wlan_header.frm_ctl)!=0xd0 ||
         (wlan_le16_to_cpu(frame->wlan_header.seq_ctl)&15) ||

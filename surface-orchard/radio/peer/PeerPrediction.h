@@ -57,6 +57,27 @@ static inline int orchard_predict_begin(mlan_adapter *a,const orchard_peer_bindi
         OrchardPredictListening : OrchardPredictRetired);
 }
 
+/* Only after orchard_aw_take validated this exact descriptor, its
+ * source, frame and timing fields, while RX still owns all the bytes.
+ * Marvell always reserves addr4. A three-address action has no addr4. */
+static inline void orchard_predict_copy(orchard_management *m,const mlan_buffer *p)
+{
+    _Static_assert(__builtin_offsetof(wlan_802_11_header,addr4)==OrchardMgmtHeader,
+                   "Unexpected management header");
+    const t_u8 *raw=p->pbuf+p->data_offset;
+    const RxPD *r=(const RxPD *)raw;
+    const unsigned offset=wlan_le16_to_cpu(r->rx_pkt_offset);
+    const int32_t dbm=orchard_management_signal(r->snr,r->nf);
+    if (!dbm || offset>p->data_len || p->data_len-offset<=sizeof(wlan_mgmt_pkt)) return;
+    const wlan_mgmt_pkt *frame=(const wlan_mgmt_pkt *)(raw+offset);
+    const unsigned body=p->data_len-offset-sizeof(*frame);
+    if (body<=OrchardMgmtAction || body>sizeof(m->bytes)-OrchardMgmtHeader) return;
+    __builtin_memcpy(m->bytes,&frame->wlan_header,OrchardMgmtHeader);
+    __builtin_memcpy(m->bytes+OrchardMgmtHeader,raw+offset+sizeof(*frame),body);
+    m->dbm=dbm;
+    m->length=OrchardMgmtHeader+body;
+}
+
 /* Before MLAN strips the RX descriptor. No clock reads, allocations,
  * waiting, IOCTLs, data delivery, or references to a returned buffer. */
 static inline void orchard_predict_receive(mlan_adapter *a,const mlan_buffer *packet)
@@ -71,6 +92,7 @@ static inline void orchard_predict_receive(mlan_adapter *a,const mlan_buffer *pa
     t_u32 state=OrchardPredictRetired;
     if (s->count<2 && orchard_predict_current(a,p)) {
         const int taken=orchard_aw_take(&s->pending,a,packet,packet->total_pcie_buf_len,&s->peer);
+        if (taken && s->count==1) orchard_predict_copy(&s->management,packet);
         if (orchard_predict_current(a,p))
             state=taken ? OrchardPredictReceived : OrchardPredictListening;
     }

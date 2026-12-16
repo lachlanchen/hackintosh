@@ -46,6 +46,8 @@ struct Handoff {
 static Handoff *path;
 }
 
+#include "peer_management.inc"
+
 extern "C" void peer_handoff_begin(orchard_probe *first,orchard_probe *second,t_u64 stamp) {
     assert(!path && !objects && !blocks && first && second);
     path=new Handoff(*first,*second);
@@ -207,14 +209,14 @@ extern "C" void peer_handoff_replace(t_u64 stamp,unsigned n) {
     path->leave(1);
 }
 
-extern "C" void peer_handoff_stop(t_u64 stamp) {
+extern "C" void peer_handoff_stop(t_u64 stamp,unsigned completed) {
     path->enter(stamp);
     auto &c=path->card;
     for (unsigned key=1;key<=OrchardSyncSequence;key<<=1) {
         orchard_sync_request out{};
         assert(!c.owner.read(static_cast<orchard_sync_key>(key),out) && !out.count);
     }
-    assert(path->committed==6 && path->read==6 && c.owner.stop());
+    assert(path->committed==completed && path->read==completed && c.owner.stop());
     c.work.gate=false;
     assert(c.owner.disconnect());
     c.work.gate=true;

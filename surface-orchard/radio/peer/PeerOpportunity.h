@@ -67,7 +67,7 @@ typedef struct {
 enum {
     OrchardPredictOff, OrchardPredictOwned, OrchardPredictListening,
     OrchardPredictReceived, OrchardPredictMeasured, OrchardPredictReading, OrchardPredictWaiting,
-    OrchardPredictArmed, OrchardPredictRetired
+    OrchardPredictArmed, OrchardPredictRetired, OrchardPredictDelivering
 };
 enum { OrchardChangeUnbound, OrchardChangeIdle, OrchardChangeQueued,
        OrchardChangeApplied, OrchardChangeCancelled };

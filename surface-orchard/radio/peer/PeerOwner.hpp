@@ -5,6 +5,7 @@
 #endif
 
 #include "PeerGroups.h"
+#include "PeerManagement.h"
 
 namespace MarvellW8897MlanHost {
 struct Context;
@@ -15,6 +16,9 @@ bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,uint
 bool changePeer(Context *,const orchard_peer_registration &,bool,uint64_t &,const orchard_sync_request *);
 bool outputPeer(Context *,const orchard_peer_registration &,mbuf_t);
 bool inputPeerCurrent(Context *,const orchard_peer_registration &);
+const orchard_management *beginManagement(Context *,const orchard_peer_registration &);
+bool checkManagement(Context *,const orchard_peer_registration &);
+void endManagement(Context *);
 bool groupsPeer(Context *,const orchard_peer_registration &,const orchard_groups *,uint64_t &);
 orchard_change_progress peerProgress(Context *,const orchard_peer_registration &,uint64_t);
 }
@@ -33,6 +37,8 @@ public:
     // Wi-Fi work queue.
     bool prepare(MarvellW8897Controller *,uint64_t,OrchardPeerCallbacks,Admission);
     bool witness();
+    // One confirmed action, then one request for clock calibration.
+    bool management();
     IOReturn create(IO80211SkywalkInterface *,apple80211_virt_if_create_data *);
     bool queueChange(orchard_sync_key,const void *,unsigned,uint64_t &);
     orchard_change_progress progress(uint64_t);

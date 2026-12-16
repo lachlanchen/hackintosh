@@ -3221,8 +3221,8 @@ temporary directory goes away.
 
 The [integration test](../tests/peer_prediction.inc) runs the secondary
 startup and both address triples, RX ring, actual STA and main loops,
-station GETs and the C++ timing gate. It overwrites each of 416 returned
-buffers, covers 41 failed cases and the final admissible nanosecond,
+station GETs and the C++ timing gate. It overwrites each of 454 returned
+buffers, covers 43 failed cases and the final admissible nanosecond,
 and completes twelve independent sets of six settings and replies.
 Each clock pair follows the current renewed probe, not a reused test
 index. A pair numbered for a previous registration must fail. A
@@ -3444,6 +3444,43 @@ now covers 22 receipts: two unicast and one subscribed multicast handoff,
 a DNS application payload or a real transmission. There is no physical
 filter result, peer interface, discovery or AirDrop transfer here.
 
+#### Management receive
+
+**2026-12-17, isolated controller and host queues only.** The first
+action has to be deliverable before an IPv6 data connection exists.
+That does not make it a discovery service. A separate owner must already
+have selected a peer on the station channel. Nothing in the packet can
+choose a peer, change frequencies, start a transaction or authorize TX.
+
+1. Only after validation, [RX](../radio/peer/PeerPrediction.h) copies
+   the second action into a fixed renewal slot, before returning the
+   packet. Keep the first 24 bytes of the three-address header and the
+   body. Drop the [Marvell length and fourth-address storage](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_fw.h#L1878-L1902).
+   Compute the [descriptor signal](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_rx.c#L626-L634)
+   in a widened type; reject an unusable reading rather than substitute
+   the access point signal.
+2. Both independent receipt confirmations are required. The [gate](../radio/peer/PeerRenew.inc)
+   owns the measured slot exclusively through delivery. Recheck both
+   address readings, registration generations, sender, actual ports and
+   monotone time. Expire at the earlier of 16 TU from confirmation and
+   100 ms from the start of renewal. No MLAN locks in the Apple gate.
+3. [Copy into a management buffer](../radio/peer/PeerManagement.inc) only
+   after checking its capacity. Check length again after the copy.
+   The Sequoia [type-12 handoff](https://github.com/retropineaple/ForbiddenItlwm/blob/d11dfc95d4156fa91c9eb6d5283b93d218a7bc0a/ForbiddenItlwm/AirportItlwmV2.cpp#L1132-L1158)
+   and [72-byte metadata](https://github.com/retropineaple/ForbiddenItlwm/blob/d11dfc95d4156fa91c9eb6d5283b93d218a7bc0a/include/AWDLManagementFrame.hpp#L4-L50)
+   are interoperability references, not an Apple API guarantee. Return
+   unused buffers once. After submission the receiver owns the buffer,
+   even on a drop. Clear the renewal copy and only then request clock
+   calibration if the association is still valid. Never retry the frame.
+
+The [fixture](../tests/peer_management.inc) checks a poisoned original
+allocation, all 65,536 signal pairs, 24 premature calls, eleven rejects,
+retirement before and after transfer, and one gate-to-clock dispatch.
+The independent clock-only cases exercise the worker separately. The
+test receiver is not Apple and the timing inputs are synthetic. No
+management filter is armed, no native peer is attached and neither
+discovery nor an iPhone transfer has been demonstrated.
+
 #### Peer import resolution
 
 The two build commands above also run a [kernel library check](../tools/peer_imports.py)
@@ -3456,8 +3493,11 @@ import. The table has no controller code, entry point or device match.
 Use the station's pinned library declarations and the system's
 `kmutil libraries` resolver. The canonical path matters: `/var` and
 `/private/var` were not interchangeable in the bundle lookup.
-The following is the pre-multicast baseline; the new port requires
-exactly three additional list functions on top of the original digest.
+The following is the pre-multicast baseline. The extended controller
+requires exactly three list functions and seven management functions
+on top of the original digest. The [ABI check](../tools/peer_controller.py)
+also verifies the IO80211Buffer table and allocation slot 35 in all
+three pool classes. This check does not establish runtime ownership.
 
 | Station | Original names | Additional names | Resolved |
 |---|---:|---:|---:|

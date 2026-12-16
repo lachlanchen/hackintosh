@@ -14,6 +14,24 @@ LINK_HASH = "59e7837313d6f1d40615fe6adfdf9da5032d9fc0c9b6190a8f995f0bdec41ee9"
 # expected set is its verified station plus the same binding-12 additions.
 LINKS = {12: (1058, LINK_HASH),
          18: (1067, "4f17754661df99e44c1edf3bc9990db63511ecbaba14ca1086471652e66fdafa")}
+MANAGEMENT_LINK = frozenset((
+    "__ZN17IO80211Controller16getMgmtFramePoolEv",
+    "__ZN13IO80211Buffer12returnBufferEv",
+    "__ZN13IO80211Buffer14getBytesNoCopyEv",
+    "__ZN13IO80211Buffer9setLengthEm",
+    "__ZNK13IO80211Buffer9getLengthEv",
+    "__ZNK13IO80211Buffer11getCapacityEv",
+    "__ZN23IO80211VirtualInterface11bpfTapInputEP13IO80211BufferjPvm",
+))
+
+
+def check_management(kernel):
+    require(MANAGEMENT_LINK <= kernel.symbols.keys(), "Missing management buffer operation")
+    kernel.table("IO80211Buffer", 35)
+    for name in ("IO80211BufferPool", "IO80211StaticBufferPool", "IO80211DynamicBufferPool"):
+        _, entries = kernel.table(name, 42)
+        expected = f"__ZN{len(name)}{name}9getBufferEv"
+        require(kernel.family_names(entries[35]) == {expected}, f"Changed {name} allocation slot")
 
 
 def stage_owner(source, tmp, work, revision=12):
@@ -57,18 +75,21 @@ def check_station(old, new, cls):
 
 def check_combined(tmp, station, combined, baseline, imports, provided, revision=12):
     from check_peer_build import IMAGE_SYMBOL, IMPORTS, PROBES
-    # Keep the original digest as an independent check on the entire
-    # pre-multicast interface, and admit exactly the three list functions.
-    previous = imports - GROUP_LINK
+    # The original import digest remains independent of both explicit
+    # additions: three multicast list functions and seven buffer operations.
+    additions = GROUP_LINK | MANAGEMENT_LINK
+    previous = imports - additions
     require(len(baseline) == IMPORTS.get(revision) and baseline <= imports and IMAGE_SYMBOL in imports and
-            GROUP_LINK <= imports - baseline and
+            additions <= imports - baseline and
             (len(previous), sha256("\n".join(sorted(previous)).encode()).hexdigest()) == LINKS.get(revision),
             "Unexpected integrated controller imports")
     require(PROBES <= provided and CREATE in provided and
             not {IMAGE_SYMBOL, "_MarvellW8897_start", "_MarvellW8897_stop",
                  "_kmod_info", "__realmain", "__antimain"}.intersection(provided),
             "Incomplete owner or unexpected firmware/loader")
-    require(imports - baseline - {IMAGE_SYMBOL} <= Image(KERNEL, 12).symbols.keys(),
+    kernel = Image(KERNEL, 12)
+    check_management(kernel)
+    require(imports - baseline - {IMAGE_SYMBOL} <= kernel.symbols.keys(),
             "Missing new dependency in recorded family")
     a,b = Image(station, 1),Image(combined, 1)
     for _,cls,_,count in TABLES:

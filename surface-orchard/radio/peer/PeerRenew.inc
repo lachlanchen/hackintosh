@@ -49,6 +49,49 @@ bool inputPeerCurrent(Context *host,const orchard_peer_registration &initial) {
     return samePeerPair(host,initial);
 }
 
+// A single gate may borrow the renewal's second, confirmed action before
+// calibration begins. Never read live MLAN fields from the IO80211 gate.
+const orchard_management *beginManagement(Context *host,const orchard_peer_registration &initial) {
+    if (!samePeerPair(host,initial)) return nullptr;
+    auto &s=host->peerRenew.prediction;
+    t_u32 measured=OrchardPredictMeasured;
+    if (!__atomic_compare_exchange_n(&s.target.phase,&measured,OrchardPredictDelivering,false,
+                                      __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return nullptr;
+    return &s.management;
+}
+
+bool checkManagement(Context *host,const orchard_peer_registration &initial) {
+    if (!samePeerPair(host,initial)) return false;
+    auto &fresh=host->peerRenew;
+    auto &s=fresh.prediction;
+    t_u64 now=0;
+    if (__atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE)!=OrchardPredictDelivering ||
+        s.count!=2 || !s.confirmed_ns || !orchard_registration_same(&s.registration,&fresh.result) ||
+        s.registration.sampled_ns!=fresh.result.sampled_ns ||
+        s.confirmed_ns<fresh.result.sampled_ns || s.peer.channel!=initial.channel ||
+        s.peer.association!=initial.association || s.peer.epoch[0]!=initial.epoch[0] ||
+        s.peer.epoch[1]!=initial.epoch[1] || __builtin_memcmp(s.peer.local,initial.local[1],6) ||
+        s.management.length<=OrchardMgmtHeader+OrchardMgmtAction ||
+        s.management.length>sizeof(s.management.bytes) ||
+        __builtin_memcmp(s.peer.remote,s.management.bytes+10,6) ||
+        bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || now<s.last_ns ||
+        now<s.confirmed_ns || now-s.confirmed_ns>=16384000 ||
+        now-fresh.result.requested_ns>=100000000) return false;
+    s.last_ns=now;
+    return samePeerPair(host,initial) &&
+        __atomic_load_n(&fresh.change.phase,__ATOMIC_ACQUIRE)==OrchardChangeUnbound &&
+        __atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE)==OrchardPredictDelivering;
+}
+
+void endManagement(Context *host) {
+    auto &s=host->peerRenew.prediction;
+    __builtin_memset(&s.management,0,sizeof(s.management));
+    t_u32 held=OrchardPredictDelivering;
+    // Disconnect wins. It must never be possible to resurrect a retired slot.
+    (void)__atomic_compare_exchange_n(&s.target.phase,&held,OrchardPredictMeasured,false,
+                                       __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+}
+
 // Invalidate before copying the BSD list. No firmware access, MLAN locks
 // or allocation on the caller's network thread.
 bool groupsPeer(Context *host,const orchard_peer_registration &initial,

@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 from native_wifi_abi import peer_unsupported
-from peer_controller import CREATE, check_station
+from peer_controller import CREATE, MANAGEMENT_LINK, check_management, check_station
 from boot_imports import check_table, references
 import peer_layout as layout
 import peer_dispatch as dispatch
@@ -37,6 +37,35 @@ def complete():
 
 
 class PeerLayoutTests(unittest.TestCase):
+    def test_management_requires_exact_pool_and_selector(self):
+        class Buffers(Family):
+            symbols = dict.fromkeys(MANAGEMENT_LINK)
+            replace = None
+
+            def table(self, name, count):
+                expected = 35 if name == "IO80211Buffer" else 42
+                if count != expected:
+                    raise ValueError(name)
+                return super().table(name, count)
+
+            def family_names(self, value):
+                name, i = value
+                if i != 35 or self.replace == name:
+                    return {"__Z7missingv"}
+                return {f"__ZN{len(name)}{name}9getBufferEv"}
+
+        kernel = Buffers()
+        check_management(kernel)
+        for operation in MANAGEMENT_LINK:
+            kernel.symbols = dict.fromkeys(MANAGEMENT_LINK - {operation})
+            with self.assertRaisesRegex(ValueError, "Missing management"):
+                check_management(kernel)
+        kernel.symbols = dict.fromkeys(MANAGEMENT_LINK)
+        for name in ("IO80211BufferPool", "IO80211StaticBufferPool", "IO80211DynamicBufferPool"):
+            kernel.replace = name
+            with self.assertRaisesRegex(ValueError, "allocation slot"):
+                check_management(kernel)
+
     def test_import_table_is_only_sorted_pointer_references(self):
         names = {"_z", "__a"}
         self.assertEqual(references(names), ".data\n.quad __a\n.quad _z\n")

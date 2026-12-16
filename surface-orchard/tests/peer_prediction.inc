@@ -5,11 +5,17 @@
 
 extern void peer_handoff_begin(orchard_probe *,orchard_probe *,t_u64);
 extern void peer_handoff_create(t_u64);
+extern void peer_handoff_management(t_u64,int,const t_u8 *);
 extern void peer_handoff_offer(t_u64,const orchard_sync_request *);
 extern void peer_handoff_finish(t_u64);
 extern void peer_handoff_read(t_u64,const orchard_sync_request *);
 extern void peer_handoff_replace(t_u64,unsigned);
-extern void peer_handoff_stop(t_u64);
+extern void peer_handoff_stop(t_u64,unsigned);
+
+void peer_action_disconnect(void)
+{
+    orchard_aw_disconnected(&adapter.orchard_aw);
+}
 
 static void prediction_commands(void)
 {
@@ -152,7 +158,7 @@ static void predict_controls(orchard_probe *p,t_u64 first_ns,unsigned scenario,i
     now=local.close_ns-usable.worst_ns+1;
     predict_main();
     assert(!p->publication.state);
-    peer_handoff_stop(now);
+    peer_handoff_stop(now,6);
     predict_main();
 }
 
@@ -166,12 +172,12 @@ enum predict_fault {
     TokenSwap, PriorClock, PriorProbe, AlreadyUsed, TooLate, Reverse, Disconnect, RejoinNow,
     PolicyMoved, CountryMoved, ChannelMoved, CancelledProbe, AddressMoved,
     InterruptedStart, InterruptedBind, StaleBind, NewPolicyBind, LostTimeBind,
-    PredictEnd
+    EndDuringAction, EndAfterAction, PredictEnd
 };
 
 extern int peer_gate_clock(orchard_probe *second,unsigned interrupt);
 
-static void predict_calibrate(orchard_probe *p,unsigned test)
+static void predict_calibrate(orchard_probe *p,unsigned test,int started)
 {
     const t_ptr token=p->original->token;
     orchard_prediction *s=&p->prediction;
@@ -181,7 +187,7 @@ static void predict_calibrate(orchard_probe *p,unsigned test)
     assert(!orchard_host_clock_arm(p,&adapter,token+1));
     assert(!orchard_host_clock_arm(p,&adapter,(t_ptr)-7));
     for (unsigned i=1;i<=5;++i) assert(!peer_gate_clock(p,i));
-    assert(peer_gate_clock(p,test==ClockGate ? 13 : 0)==(test!=ClockGate));
+    if (!started) assert(peer_gate_clock(p,test==ClockGate ? 13 : 0)==(test!=ClockGate));
     assert(!peer_gate_clock(p,0) && s->target.phase==OrchardPredictReading);
     assert(!orchard_predict_project(&adapter,clocks));
     timed=p;
@@ -310,6 +316,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         predict_packet(&link,fields,device,nanos,narrow,0);
         if (j && i==DifferentMaster) --fields[3+26];
         assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns<device);
+        if (i<LastInstant) peer_handoff_management(now,-1,fields);
         predict_packet(&link,fields,device+200000,nanos,narrow,0); // must not replace the captured sample
         assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns<device);
         if (j && i>=DisconnectRX && i<=CountryRX) {
@@ -329,9 +336,23 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         assert(s->count==j+1 && !s->pending.stamp.early_ns);
     }
     assert(s->target.phase==OrchardPredictMeasured);
+    if (i>=EndDuringAction) {
+        peer_handoff_management(now,12+(i==EndAfterAction),fields);
+        assert(!peer_gate_clock(p,0));
+        peer_handoff_stop(now,0);
+        predict_main();
+        return;
+    }
+    // One real gate-to-clock handoff; other cases independently exercise
+    // the lower-level clock worker even when the test pool rejects a frame.
+    const int started=i==InsideClock && !replace;
+    if (i<LastInstant) {
+        const unsigned n=i+replace*LastInstant;
+        peer_handoff_management(now,n==InsideClock ? 0 : n ? n : InsideClock,fields);
+    }
     prediction_commands();
     if (i==InsideClock || i==InsideNext || (i>=ClockGate && i<=ClockStopped)) {
-        predict_calibrate(p,i);
+        predict_calibrate(p,i,started);
         if (i>LastInstant) return;
     } else {
         static orchard_clock_pair requests;
@@ -406,6 +427,10 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
 
 static void prediction_cases(t_u8 fields[77])
 {
+    for (int snr=-128;snr<128;++snr) for (int nf=-128;nf<128;++nf) {
+        const int ok=nf>0 && nf>snr && nf-snr<=127;
+        assert(orchard_management_signal(snr,nf)==(ok ? snr-nf : 0));
+    }
     static orchard_probe first,second;
     chan_freq_power_t region={.channel=44,.freq=5220};
     adapter.region_channel[0]=(region_chan_t){.valid=1,.band=BAND_A,.num_cfp=1,.pcfp=&region};
@@ -417,13 +442,14 @@ static void prediction_cases(t_u8 fields[77])
         const int replace=turn>=PredictEnd;
         const unsigned i=replace ? turn-PredictEnd : turn;
         adapter.orchard_aw=(orchard_aw_state){0};
-        predict_identity(&first,&second,turn,i<LastInstant);
+        predict_identity(&first,&second,turn,i<LastInstant || i>=EndDuringAction);
         predict_run(&second,fields,i,replace);
         if (i>LastInstant) {
             if (second.prediction.target.phase!=(i==BadBudget ? OrchardPredictOff : OrchardPredictRetired))
                 fprintf(stderr,"unexpected prediction %u in phase %u\n",i,second.prediction.target.phase);
             assert(second.prediction.target.phase==(i==BadBudget ? OrchardPredictOff : OrchardPredictRetired));
-            assert(!second.change.phase && !second.publication.state && !adapter.orchard_aw.local.revision);
+            assert(second.change.phase==(i>=EndDuringAction ? OrchardChangeCancelled : OrchardChangeUnbound));
+            assert(!second.publication.state && !adapter.orchard_aw.local.revision);
         }
         assert(!locked && !mapped && !timer && orchard_clock_idle(&adapter));
         orchard_aw_disconnected(&adapter.orchard_aw);
@@ -442,6 +468,7 @@ static void prediction_cases(t_u8 fields[77])
     assert(ingress.progressed==(PredictEnd+LastInstant-2)*8+22 && ingress.released==ingress.progressed);
     printf("Peer prediction: %u frames, %d refusals, last ns, no hardware TX.\n",
            (unsigned)ingress.progressed,PredictEnd-LastInstant-1);
-    puts("Controller fixture: 12 registrations, 72 updates, 72 replies, six replaced ports and 72 stale reads refused.");
+    puts("Controller fixture: 14 registrations, 72 updates, 72 replies, six replaced ports and 72 stale reads refused.");
+    puts("Management: 65536 signal pairs, 24 early refusals, 11 drops, two retirements and one calibration.");
     puts("Clock worker: same and separate dispatch, 10 refusals, late returns and queue reuse.");
 }
