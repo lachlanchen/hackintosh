@@ -78,8 +78,10 @@ def records(files):
     return payload
 
 
-def check(source, firmware, *, mapped=False, dma=False):
-    mapped = mapped or dma
+def check(source, firmware, *, mapped=False, dma=False, controller=False):
+    if dma and controller:
+        raise ValueError("Build the DMA owner and controller separately")
+    mapped = mapped or dma or controller
     fields, ops, hs_fields, hs_ops = sections(source)
     files = [fw.read_checked(firmware/name, size, digest) for name, size, digest in fw.FILES]
     with tempfile.TemporaryDirectory() as tmp:
@@ -116,6 +118,10 @@ def check(source, firmware, *, mapped=False, dma=False):
             extra = ["-iquote", root, "-DORCHARD_ACR_SPACE", "-Wl,-dead_strip",
                      *(fw.ROOT/"gpu/gp106"/f for f in ("AcrSpace.cpp", "FrameArena.cpp",
                        "Sec2Exchange.cpp", "Sec2Transport.cpp", "FecsExchange.cpp"))]
+        if controller:
+            from check_gp106_boot import build
+            extra += ["-DORCHARD_FALCON_BOOT", fw.ROOT/"gpu/gp106/FalconBoot.cpp",
+                      build(source, root, flags, SOURCES["nvkm/subdev/acr/gp102.c"])]
         if dma:
             from check_gp106_context import dma_headers
             include = root/"fixture"
@@ -132,7 +138,7 @@ def check(source, firmware, *, mapped=False, dma=False):
         if sha256(bank).hexdigest() != fw.BANK_SHA256:
             raise ValueError("Unexpected input firmware bank")
         frames = b"".join(struct.pack("<I", len(component)) + component for component in files)
-        subprocess.run([test, "layout"], input=frames + bank, check=True, timeout=180 if dma else 20)
+        subprocess.run([test, "layout"], input=frames + bank, check=True, timeout=180 if dma or controller else 20)
     print("Matched all six upstream records and rejected each injected error. Host memory only.")
 
 
@@ -141,6 +147,8 @@ if __name__ == "__main__":
     parser.add_argument("nouveau", type=Path)
     parser.add_argument("gp106", type=Path)
     parser.add_argument("--mapped", action="store_true", help="walk the private ACR page tables too")
-    parser.add_argument("--dma", action="store_true", help="also test the private host DMA owner against IOKit fixtures")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dma", action="store_true", help="also test the private host DMA owner against IOKit fixtures")
+    mode.add_argument("--controller", action="store_true", help="compare SEC2/PMU boot writes without MMIO")
     args = parser.parse_args()
-    check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma)
+    check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma, controller=args.controller)

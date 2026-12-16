@@ -1090,6 +1090,17 @@ without copying upstream code into the repository. ASan and UBSan passed
 included. These are not measurements of device latency, memory placement
 or hardware execution. No NVIDIA compute result.
 
+#### Closing during a callback
+
+The first [queue implementation](../gpu/gp106/Sec2Transport.cpp)
+could return success from `begin` after a synchronous cancellation.
+Cancelling in the next ownership callback led to **11 more callbacks**
+in the host reproduction. With the serialized turn guard, the same two
+tests returned failure and issued **zero** further callbacks. Reject a
+second worker turn even if it arrives synchronously on the same thread.
+A successful low-level return cannot restore a closed queue. This
+guard does not replace the worker's cross-thread exclusion.
+
 ### Separate firmware address space
 
 [AcrSpace](../gpu/gp106/AcrSpace.cpp) gives the two high-security
@@ -1179,6 +1190,59 @@ were interrupted one at a time. The x86-64 object linked against 21
 resolved boot-library imports, including three read-only PCI helpers.
 These checks do not measure a Surface DMA translation, test the earlier
 mapper failure or demonstrate a GPU-produced result.
+
+### GP106 Falcon startup
+
+**Unlinked controller, no hardware access.** The
+[bootstrap worker](../gpu/gp106/FalconBoot.cpp) consumes a separate
+confirmed firmware address space. A hardware owner must first verify
+board readiness, pin all immutable production images and mappings,
+own the protected banks and prove reset and interrupt ownership.
+There is no board adapter for these actions in this build. Never
+publish the disposable DMA preflight's root. The test uses no
+unsigned substitute or change to firmware authentication.
+
+- Bind the instance in VRAM. The [SEC2 table](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp102.c#L197-L216)
+  requires a bind interrupt. The [PMU table](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/pmu/gp102.c#L26-L40)
+  uses the same status register without that requirement and a
+  [different binding routine](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/pmu/gm200.c#L32-L43).
+  Check both context transitions independently.
+- Compare controller size and production mode, load two top-aligned
+  [instruction blocks](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/falcon/gm200.c#L97-L140)
+  with virtual tags and the 76-byte DMEM descriptor. Verify the
+  [mailbox sentinel](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/falcon/gm200.c#L218-L302)
+  before launch. Bound each bind to 10 ms and halt to two seconds.
+  Require the [unit-specific result](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gp102.c#L190-L243),
+  stable halted state and confirmed interrupt clearance.
+- Verify both protected-region bounds twice before permitting
+  [SEC2 service](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/base.c#L74-L92).
+  The [start alias](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/falcon/v1.c#L93-L101)
+  depends on control bit six. Events must have a live owner before
+  startup. Unknown queue bounds or loss of the original lease block
+  the handoff. The PMU unload path needs a newer reset and independent
+  quiescence. Never retry an uncertain operation or free on timeout.
+
+```sh
+bash scripts/build_gp106.sh falcon-boot
+# Use the printed path to FalconBootTrace.o:
+python3 -B tools/gp106_imports.py falcon-boot "$FALCON_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$LINUX/drivers/gpu/drm/nouveau" "$GP106_FIRMWARE" --controller
+python3 -B tools/check_gp106_sec2.py "$LINUX/drivers/gpu/drm/nouveau" --transport
+```
+
+The [host comparison](../tests/gp106_falcon_boot.inc) uses the
+digest-checked GP106 files and separately generated reference images.
+The [C oracle](../tools/gp106_boot_reference.c) calls pinned Linux
+v6.12 routines against a register array, with the successful state
+changes supplied by the test. It matched 23,580 ordered register/value
+pairs. All five unresolved symbols in the x86-64 kernel object matched
+the pinned memory and stack helpers in `com.apple.kpi.libkern`. The
+worker also stopped at 5,232 interrupted access points,
+including stale returns after cancellation and synchronous reentry.
+These counts describe program behavior, not real interrupt delivery,
+firmware acceptance or a running GPU. The earlier [physical memory
+test](#physical-v2-on-the-surface) and [later failure on a different
+boot](FUSION.md#all-devices) were separate from this comparison.
 
 ### FECS context handoff
 

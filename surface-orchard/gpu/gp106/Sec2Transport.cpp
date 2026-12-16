@@ -28,7 +28,8 @@ bool QueueTransport::fail() {
 void QueueTransport::cancel() { fail(); }
 
 bool QueueTransport::begin(const Lease &lease) {
-    if (state_!=State::idle || !lease.ticket || !lease.authenticatedAt.generation ||
+    ControllerTurn turn(busy_);
+    if (!turn || state_!=State::idle || !lease.ticket || !lease.authenticatedAt.generation ||
         !lease.authenticatedAt.us || lease.authenticatedAt.us>UINT64_MAX-totalUs ||
         !reportMatches(lease.load,false) || !regionMatches(lease.bank,lease.start,lease.limit) ||
         !validQueues(lease.queues,lease.memory)) return fail();
@@ -46,7 +47,10 @@ void QueueTransport::enter(State next, uint64_t duration) {
 
 bool QueueTransport::check() {
     Stamp s{};
-    if (!port_.owned(lease_,s) || s.generation!=now_.generation ||
+    // Do not issue a post-I/O ownership callback after the port stopped us.
+    const State before=state_;
+    if (!busy_ || before==State::isolated || before==State::transferred ||
+        !port_.owned(lease_,s) || state_!=before || s.generation!=now_.generation ||
         s.us<now_.us || s.us>=expiry_) return false;
     now_=s;
     return true;
@@ -185,7 +189,8 @@ bool QueueTransport::receive(const Snapshot &s) {
 }
 
 bool QueueTransport::step() {
-    if ((state_!=State::init && state_!=State::send && state_!=State::waiting) ||
+    ControllerTurn turn(busy_);
+    if (!turn || (state_!=State::init && state_!=State::send && state_!=State::waiting) ||
         steps_>=maxSteps) return fail();
     ++steps_;
     Snapshot s{};
@@ -197,7 +202,8 @@ bool QueueTransport::step() {
 
 bool QueueTransport::seal(Stamp &out) {
     Snapshot s{};
-    if (state_!=State::complete || !snapshot(s) || !stable(s) ||
+    ControllerTurn turn(busy_);
+    if (!turn || state_!=State::complete || !snapshot(s) || !stable(s) ||
         s.command.head!=head_ || s.command.tail!=head_ ||
         s.message.head!=tail_ || s.message.tail!=tail_) return fail();
     out=now_;

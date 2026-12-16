@@ -47,9 +47,11 @@ PMU = ("3b630f0da73d0aed5d457b29a08e2eac2c0140eb4bc66890deac0e30c5bdc3f2",
 COPY_OBJECT = "002d5df28a52a16a1814b68581c2c103fa5f0161867aa7fe74d96e9ef8e39f2a"
 COPY_PROVIDERS = {"com.apple.kpi.iokit": 12, "com.apple.kpi.libkern": 8,
                   "com.apple.kpi.mach": 3, "com.apple.iokit.IOPCIFamily": 4}
-ACR_OBJECT = "d26f0787cfea9196dc9369358b0c2c6de1fa34c1c100e6c1a21c306e7782a3da"
+ACR_OBJECT = "8873cc4024b4c68d7563e6ee1d5a8ce85dd5517a9e82aa391284f379cf7fd962"
 ACR_PROVIDERS = {"com.apple.kpi.iokit": 9, "com.apple.kpi.libkern": 8,
                  "com.apple.kpi.mach": 1, "com.apple.iokit.IOPCIFamily": 3}
+FALCON_OBJECT = "49c0ddd262a1b11509bb91132011951f5b047c1b6e8bfd59f0450624d8f9f013"
+FALCON_IMPORTS = {"___bzero", "___stack_chk_fail", "___stack_chk_guard", "_memcmp", "_memcpy"}
 LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"
 ENTRY_SYMBOL = "__ZN15IORegistryEntry18getRegistryEntryIDEv"
 ACK_SYMBOL = "__ZN9IOService22acknowledgePowerChangeEPS_"
@@ -69,6 +71,12 @@ def verify_acr(path):
     owners[ENTRY_SYMBOL] = "com.apple.kpi.iokit"
     _object(path, "ACR", "AcrPreflight.o", ACR_OBJECT, ACR_PROVIDERS, owners,
             forbidden={LEAD_SYMBOL, ACK_SYMBOL})
+
+
+def verify_falcon(path):
+    lib = "com.apple.kpi.libkern"
+    _object(path, "Falcon", "FalconBootTrace.o", FALCON_OBJECT, {lib: len(FALCON_IMPORTS)},
+            {name: lib for name in FALCON_IMPORTS})
 
 
 def _object(path, label, filename, expected, counts, owners, forbidden=frozenset()):
@@ -145,5 +153,7 @@ if __name__ == "__main__":
         verify_copy(args.bundle)
     elif args.mode == "acr-memory":
         verify_acr(args.bundle)
+    elif args.mode == "falcon-boot":
+        verify_falcon(args.bundle)
     else:
         check_build(args.mode,args.bundle)

@@ -5,6 +5,21 @@
 namespace orchard::pascal::gr::fecs { class Session; }
 
 namespace orchard::firmware::sec2boot {
+// The enclosing worker serializes threads. A synchronous port callback
+// can still reenter it on that same thread. Only cancellation may nest.
+class ControllerTurn final {
+public:
+    explicit ControllerTurn(bool &busy) : active_(busy ? nullptr : &busy) {
+        if (active_) *active_=true;
+    }
+    ControllerTurn(const ControllerTurn &)=delete;
+    ControllerTurn &operator=(const ControllerTurn &)=delete;
+    ~ControllerTurn() { if (active_) *active_=false; }
+    explicit operator bool() const { return active_!=nullptr; }
+private:
+    bool *active_;
+};
+
 // A separate, single-owner operation after authenticated startup. Queue
 // bounds must be known independently of what the init message reports.
 struct Lease {
@@ -69,7 +84,7 @@ private:
     uint64_t expiry_=0;
     unsigned steps_=0;
     uint32_t head_=0, tail_=0, previous_=0;
-    bool rewound_=false, arrived_=false;
+    bool rewound_=false, arrived_=false, busy_=false;
     bool fail();
     bool check();
     void enter(State, uint64_t duration);

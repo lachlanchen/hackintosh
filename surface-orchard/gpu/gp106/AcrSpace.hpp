@@ -41,7 +41,8 @@ public:
     const Arena *channelArena() const { return phase_==Phase::placed ? &arena_ : nullptr; }
     void cancel();
 private:
-    enum class Phase { idle, prepared, confirmed, started, handed, placed, failed };
+    friend class BootstrapEngine;
+    enum class Phase { idle, prepared, confirmed, started, handed, placed, failed, binding };
     Phase phase_=Phase::idle;
     Arena arena_;
     Grant grant_{};

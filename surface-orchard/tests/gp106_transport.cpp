@@ -39,6 +39,9 @@ struct Board final : QueuePort {
     uint32_t selected=0, mode=0, at=0, target=0, control=0, dataReg=0;
     unsigned operations=0, checks=0, commands=0, acks=0, markers=0, blocks=0;
     unsigned interrupt=0, revoke=0, change=0, timedOut=0;
+    unsigned callbacks=0,stopAt=0;
+    QueueTransport *cancelTarget=nullptr;
+    bool recursive=false;
     bool after=false, immediate=false, overwrite=false;
     bool lost=false, frozen=false;
     bool isRead[256]{};
@@ -63,6 +66,12 @@ struct Board final : QueuePort {
         oracleCursor(uint32_t(Input::messageHead),uint32_t(Input::messageTail),false);
 #endif
     }
+    void returning() {
+        if (++callbacks!=stopAt) return;
+        assert(cancelTarget);
+        if (recursive) assert(!cancelTarget->step());
+        else cancelTarget->cancel();
+    }
     bool owned(const Lease &l, Stamp &result) override {
         assert(!lost);
         ++checks;
@@ -73,6 +82,7 @@ struct Board final : QueuePort {
         assert(l.ticket==lease.ticket && l.authenticatedAt.generation==lease.authenticatedAt.generation);
         result=now;
         if (!frozen) ++now.us;
+        returning();
         return true;
     }
     bool start(Permit p) {
@@ -88,6 +98,7 @@ struct Board final : QueuePort {
     }
     bool finish() {
         if (operations==interrupt) lost=true;
+        returning();
         return !lost;
     }
     void endBlock() {
@@ -210,6 +221,31 @@ static void stopped(Board &b,QueueTransport &t) {
     assert(t.state()==State::isolated && !t.step() && !t.begin(b.lease));
     t.cancel();
     assert(b.operations==operations && b.checks==checks && t.state()==State::isolated);
+}
+
+// The completed operation may report success after synchronously closing
+// the owner. No subsequent port check, write or handoff may take place.
+static unsigned closeInside(uint32_t base) {
+    Board good(base,36,40);
+    good.immediate=true;
+    QueueTransport expected(good);
+    assert(run(good,expected) && good.callbacks==good.operations+good.checks);
+    for (unsigned i=1;i<=good.callbacks;++i) for (bool reenter : {false,true}) {
+        Board b(base,36,40);
+        QueueTransport t(b);
+        b.immediate=true;
+        b.cancelTarget=&t;
+        b.stopAt=i;
+        b.recursive=reenter;
+        if (i==1) {
+            assert(!t.begin(b.lease) && b.callbacks==1);
+            stopped(b,t);
+            continue;
+        }
+        assert(!run(b,t) && b.callbacks==i);
+        stopped(b,t);
+    }
+    return 2*good.callbacks;
 }
 
 static unsigned faults(uint32_t base,unsigned offset) {
@@ -390,6 +426,8 @@ static void stale(uint32_t base) {
 #endif
 
 int main() {
+    const auto stops=closeInside(0)+closeInside(emem);
+    std::printf("SEC2: stopped at %u synchronous cancellation or reentry points.\n",stops);
 #ifdef ORCHARD_ACR_SPACE
     acrTests();
 #endif

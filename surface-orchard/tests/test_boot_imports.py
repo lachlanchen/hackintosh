@@ -11,6 +11,28 @@ import stage_battery_core as battery
 
 
 class BootImportTests(unittest.TestCase):
+    def test_falcon_controller_requires_exact_memory_and_stack_helpers(self):
+        imports = {"___bzero", "___stack_chk_guard", "___stack_chk_fail", "_memcpy", "_memcmp"}
+        lib = "com.apple.kpi.libkern"
+        with tempfile.TemporaryDirectory() as temp, patch.object(gpu, "nm") as names, \
+                patch.object(gpu, "reference_report") as probe, patch.object(gpu, "digest") as digest:
+            obj = Path(temp).resolve()/"FalconBootTrace.o"
+            obj.touch()
+            digest.return_value = gpu.ACR_OBJECT
+            self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_falcon, obj)
+            names.assert_not_called()
+            digest.return_value = gpu.FALCON_OBJECT
+            for extra in (gpu.LEAD_SYMBOL, gpu.ENTRY_SYMBOL, gpu.ACK_SYMBOL, *gpu.CONFIG_READS):
+                names.return_value = imports - {"_memcmp"} | {extra}
+                self.assertRaisesRegex(ValueError, "imports", gpu.verify_falcon, obj)
+            probe.assert_not_called()
+            names.return_value = imports
+            probe.return_value = "\n".join(
+                f"{n} in {boot.KERNEL}: {lib} ({boot.VERSIONS[lib]})" for n in imports)
+            gpu.verify_falcon(obj)
+            digest.side_effect = [gpu.FALCON_OBJECT, "0"*64]
+            self.assertRaisesRegex(ValueError, "changed", gpu.verify_falcon, obj)
+
     def test_firmware_preflight_cannot_inherit_copy_powers(self):
         owners = {f"_ref_{k}_{i}": owner for k, (owner, count) in enumerate(gpu.ACR_PROVIDERS.items())
                   for i in range(count)}

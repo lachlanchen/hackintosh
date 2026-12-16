@@ -173,6 +173,9 @@ static bool placements(const Components &c, const Plan &p, const std::vector<uin
 #ifdef ORCHARD_ACR_DMA
 #include "gp106_acr_dma.inc"
 #endif
+#ifdef ORCHARD_FALCON_BOOT
+#include "gp106_falcon_boot.inc"
+#endif
 
 int main(int argc, char **) {
     selftest();
@@ -226,6 +229,9 @@ int main(int argc, char **) {
 #endif
 #ifdef ORCHARD_ACR_DMA
     verifyDMA(inputs(files));
+#endif
+#ifdef ORCHARD_FALCON_BOOT
+    verifyController(inputs(files));
 #endif
     rejectBootstrap(files);
 #ifdef ORCHARD_HS_REFERENCE
