@@ -16,6 +16,38 @@ SOURCES = {
     "nvkm/engine/sec2/gp102.c": "f4b92c72ed90e7aa828d271012611f6b83df8555a578756f269a0ad10a378050",
     "nvkm/subdev/acr/gm200.c": "e3eb342d116930173c65db020da642eca92e4953fd012976676b98c19af34c62"
 }
+PIO = {
+    "base.c": "ca82bd574209c1f5c759b9e683e527ff207cd48287ad911e416c844043f66706",
+    "gm200.c": "5ca3214734eecbca9124526f45fe2fa710e4b9700d38c58a47e40fb2edc750c6",
+    "gp102.c": "cb167e631f63d042de874cf621010675719ebdb44176c97e5281ea42a2ef666d",
+}
+
+
+def pio_reference(nouveau):
+    falcon = "include/nvkm/core/falcon.h"
+    sec2 = "nvkm/engine/sec2/gp102.c"
+    header = pinned(nouveau/falcon, SOURCES[falcon]).decode()
+    engine = pinned(nouveau/sec2, SOURCES[sec2]).decode()
+    pio = {name: pinned(nouveau/"nvkm/falcon"/name, sha).decode()
+           for name, sha in PIO.items()}
+
+    def part(src, first, after):
+        begin = src.index(first)
+        return src[begin:src.index(after, begin)]
+
+    types = part(header, "enum nvkm_falcon_mem {", "struct nvkm_falcon_func_dma {")
+    table = part(engine, "gp102_sec2_flcn = {", "\n};")
+    fields = [line for line in table.splitlines() if line.strip().startswith(
+        (".dmem_pio =", ".emem_addr =", ".emem_pio =", ".cmdq =", ".msgq ="))]
+    if len(fields) != 5:
+        raise ValueError("Incomplete GP102 port table")
+    routines = (part(pio["gm200.c"], "static void\ngm200_flcn_pio_dmem_rd(",
+                     "static void\ngm200_flcn_pio_imem_wr_init(") +
+                part(pio["gp102.c"], "static void\ngp102_flcn_pio_emem_rd(",
+                     "int\ngp102_flcn_reset_eng(") +
+                part(pio["base.c"], "static const struct nvkm_falcon_func_pio *\nnvkm_falcon_pio(",
+                     "void\nnvkm_falcon_load_imem("))
+    return types, routines + "static const struct ports gp102 = {\n" + "\n".join(fields) + "\n};\n"
 
 
 def reference(nouveau):
@@ -43,7 +75,8 @@ def reference(nouveau):
            block("msgq.c", "static int\nnvkm_falcon_msgq_pop("))
     return definitions, ops
 
-def check(nouveau):
+
+def check(nouveau, *, transport=False):
     definitions, ops = reference(nouveau)
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
@@ -58,10 +91,26 @@ def check(nouveau):
                         ROOT/"tests/gp106_sec2.cpp", ROOT/"gpu/gp106/Sec2Exchange.cpp", obj,
                         "-o", test], check=True, timeout=30)
         subprocess.run([test], check=True, timeout=15)
+        if transport:
+            types, routines = pio_reference(nouveau)
+            (folder/"pio-types.h").write_text(types)
+            (folder/"pio-routines.h").write_text(routines)
+            obj, test = folder/"pio.o", folder/"transport"
+            subprocess.run(["/usr/bin/clang", "-std=gnu11", *opts, "-Wno-unused-parameter",
+                            "-I", folder, "-c", ROOT/"tests/gp106_transport_reference.c",
+                            "-o", obj], check=True, timeout=60)
+            subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts,
+                            "-DORCHARD_SEC2_PIO_REFERENCE", ROOT/"tests/gp106_transport.cpp",
+                            ROOT/"gpu/gp106/Sec2Exchange.cpp", ROOT/"gpu/gp106/Sec2Transport.cpp",
+                            obj, "-o", test], check=True, timeout=120)
+            subprocess.run([test], check=True, timeout=30)
+            print("Matched pinned GP102 queue ports and DMEM/EMEM PIO bursts.")
     print("Matched pinned queue math, GP102 commands, routing and WPR bounds. No GPU access.")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("nouveau", type=Path)
-    check(p.parse_args().nouveau)
+    p.add_argument("--transport", action="store_true", help="also check pinned Falcon PIO")
+    args = p.parse_args()
+    check(args.nouveau, transport=args.transport)

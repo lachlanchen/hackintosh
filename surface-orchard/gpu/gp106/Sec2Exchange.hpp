@@ -25,6 +25,7 @@ struct Delivery { uint32_t address, nextTail; };
 
 bool reportMatches(const BootReport &report, bool unloading);
 bool regionMatches(BankPlacement placement, uint32_t start, uint32_t limit);
+bool validQueues(Queues queues, Window window);
 bool parseQueues(Bytes init, Window window, Queues &out);
 bool reservation(Queue queue, Cursor cursor, uint32_t &address, bool &rewind);
 bool delivery(Queue queue, Cursor cursor, Delivery &out);

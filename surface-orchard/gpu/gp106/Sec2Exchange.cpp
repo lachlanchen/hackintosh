@@ -36,22 +36,28 @@ bool regionMatches(BankPlacement r, uint32_t start, uint32_t limit) {
            (uint64_t(limit & ~255u) << 8) + 0x20000 == r.shadowStart + r.allocationBytes;
 }
 
+bool validQueues(Queues q, Window w) {
+    if ((w.base && w.base != emem) || !w.bytes || w.bytes > 65536 || w.bytes % 4)
+        return false;
+    return valid(q.command) && valid(q.message) &&
+           q.command.base >= w.base && q.command.end <= w.base+w.bytes &&
+           q.message.base >= w.base && q.message.end <= w.base+w.bytes &&
+           (q.command.end <= q.message.base || q.message.end <= q.command.base);
+}
+
 bool parseQueues(Bytes init, Window w, Queues &out) {
     if (!init.p || init.size != 32 || init.p[0] != 1 || init.p[1] != init.size ||
-        init.p[4] != 0 || init.p[5] != 2 || (w.base && w.base != emem) ||
-        !w.bytes || w.bytes > 65536 || w.bytes % 4) return false;
+        init.p[4] != 0 || init.p[5] != 2) return false;
     Queues q{};
     for (unsigned i=0; i<2; ++i) {
         const uint8_t *info = init.p+8+i*8;
         uint32_t offset = word(info), size = half(info+4);
-        if (info[7] > 1 || offset < w.base || offset > w.base+w.bytes ||
-            size > w.base+w.bytes-offset) return false;
+        if (info[7] > 1 || !size || size > UINT32_MAX-offset) return false;
         Queue &slot = info[7] ? q.message : q.command;
         if (slot.end) return false;
         slot = {offset, offset+size, info[6]};
-        if (!valid(slot)) return false;
     }
-    if (q.command.base < q.message.end && q.message.base < q.command.end) return false;
+    if (!validQueues(q,w)) return false;
     out = q;
     return true;
 }

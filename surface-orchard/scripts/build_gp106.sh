@@ -141,7 +141,11 @@ case ${1:-identity} in
     "$out/firmware-test"
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror tests/gp106_sec2.cpp gpu/gp106/Sec2Exchange.cpp -o "$out/sec2-test"
     "$out/sec2-test"
-    for unit in FirmwareBank Sec2Exchange GrProgram; do
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fno-omit-frame-pointer \
+      -fsanitize=address,undefined -fno-sanitize-recover=all tests/gp106_transport.cpp \
+      gpu/gp106/{Sec2Exchange,Sec2Transport}.cpp -o "$out/transport-test"
+    "$out/transport-test"
+    for unit in FirmwareBank Sec2Exchange Sec2Transport GrProgram; do
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
         -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
       file "$out/$unit.o"
@@ -174,6 +178,9 @@ case ${1:-identity} in
       xcrun clang++ "${host_flags[@]}" tests/gp106_context.cpp tests/gp106_workspace.cpp \
         "${gr_sources[@]}" -o "$out/gr-context-test"
       "$out/gr-context-test"
+      xcrun clang++ "${host_flags[@]}" -DORCHARD_SEC2_FECS -Wl,-dead_strip tests/gp106_transport.cpp \
+        gpu/gp106/{Sec2Exchange,Sec2Transport,FecsExchange}.cpp -o "$out/transport-test"
+      "$out/transport-test"
       xcrun clang++ "${host_flags[@]}" -DORCHARD_QUEUE_TEST -iquote tests -I"$out/fixture" -I"$out/probe" \
         tests/gp106_{fecs,queue}.cpp gpu/gp106/{FecsExchange,Sec2Exchange,FrameArena,FirstSpace,FrameProbe}.cpp \
         gpu/gp106/{QueueBacking,QueueControl,UserdPort,Runlist,ChannelSteps,ScheduledEngine,FifoPort,UserdWindow,TrainingMemory,TrainingRun}.cpp \

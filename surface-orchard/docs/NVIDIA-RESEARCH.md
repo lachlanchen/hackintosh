@@ -1044,6 +1044,52 @@ produces separate x86_64 objects, **not** a live transport. The physical
 queue geometry, actual boot replies, authentication and GPU operation
 remain unknown. These checks do not qualify an unattended boot.
 
+### SEC2 queue transport
+
+The [transport](../gpu/gp106/Sec2Transport.cpp) connects the exchange to a
+private, typed port after authenticated firmware startup. **Host tests and
+an unlinked kernel object only.** Nothing here can obtain an authenticated
+lease, load firmware, reset SEC2, change interrupt handling or start a
+hardware test. No change to the installed driver or the Kingston menu.
+
+The board owner must retain the exact firmware, region, port, interrupt
+and power ownership through every operation. The two independently
+approved queue ranges must match the init record before acknowledging
+it. Port zero uses the [GP102 controller layout](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp102.c#L197-L216).
+Addresses in the [external window](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/falcon/base.c#L119-L139)
+are relative to its base, while cursors remain absolute. Only commands
+and the optional rewind marker can be written to the command queue.
+Read back both before publishing. Read each message twice, check the
+cursors, then acknowledge and confirm only the expected tail.
+
+One worker step per event. Fast responses and an advance of either
+controller-owned cursor first are allowed. A disappearing reply,
+regressing cursor, lost lease, expired operation or uncertain write
+isolates the exchange. No automatic retry, reset or release of a possibly
+live reservation. There are at most 512 steps including idle polls.
+Only a fresh [FECS session](../gpu/gp106/FecsExchange.hpp) with a
+cleared mailbox can take the completed exchange, once, after two final
+empty snapshots on the same generation.
+
+```sh
+bash scripts/build_gp106.sh firmware
+python3 -B tools/check_gp106_sec2.py --transport "$LINUX/drivers/gpu/drm/nouveau"
+# Also exercise the FECS handoff with the training headers:
+bash scripts/build_gp106.sh memory
+```
+
+The [host controller model](../tests/gp106_transport.cpp) exercised 8,140
+combinations of aligned offsets, sizes, memory windows and descriptor
+order. The [reference fixture](../tests/gp106_transport_reference.c)
+compares 119,240 data bursts from those runs to the pinned v6.12
+[DMEM](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/falcon/gm200.c#L40-L95)
+and [EMEM](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/falcon/gp102.c#L24-L64)
+operations. It uses the seven exchange files plus three Falcon sources,
+without copying upstream code into the repository. ASan and UBSan passed
+4,292 injected failures before the handoff and 4,580 with the handoff
+included. These are not measurements of device latency, memory placement
+or hardware execution. No NVIDIA compute result.
+
 ### FECS context handoff
 
 The [host exchange](../gpu/gp106/FecsExchange.cpp) connects the two SEC2

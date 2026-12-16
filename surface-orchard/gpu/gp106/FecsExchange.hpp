@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "GrWorkspace.hpp"
-#include "Sec2Exchange.hpp"
+#include "Sec2Transport.hpp"
 
 namespace orchard::pascal::gr::fecs {
 using firmware::sec2boot::Stamp;
@@ -28,6 +28,16 @@ public:
     Session &operator=(const Session &) = delete;
     State state() const { return state_; }
     bool start(Stamp, firmware::sec2boot::Exchange &, uint32_t clearedMailbox);
+    bool start(firmware::sec2boot::QueueTransport &transport, uint32_t clearedMailbox) {
+        Stamp now{};
+        if (state_!=State::initial || clearedMailbox || !transport.seal(now) ||
+            !start(now,transport.exchange_,clearedMailbox)) {
+            transport.cancel();
+            return fail();
+        }
+        transport.state_=firmware::sec2boot::QueueTransport::State::transferred;
+        return true;
+    }
     bool request(Request &) const;
     bool published(Stamp, const Request &, uint32_t clearedMailbox);
     bool observe(Stamp, uint32_t ordinal, uint32_t mailbox);
