@@ -9,6 +9,9 @@
 #include "mlan_main.h"
 #ifndef ORCHARD_STOCK_CLOCK
 #include "PeerTimebase.h"
+#ifdef ORCHARD_PEER_FUSION
+#include "peer_clock_owner.inc"
+#endif
 #endif
 
 static mlan_adapter a;
@@ -63,6 +66,57 @@ static void reject(void)
     assert(!__builtin_memcmp(&before,&result,sizeof(result)));
     ++denied;
 }
+
+#ifdef ORCHARD_PEER_FUSION
+static void claimed(void)
+{
+    static const mlan_card_info info;
+    static const mlan_pcie_card_reg reg;
+    static mlan_pcie_card card={.reg=&reg};
+    a.pcard_pcie=&card;
+    a.pcard_info=&info;
+    a.card_type=CARD_TYPE_PCIE8897;
+    a.mlan_processing=MTRUE;
+    prepare();
+    reject();
+    a.callbacks.orchard_clock_owner=clock_owner;
+    reject();
+    a.callbacks.orchard_clock_owner=MNULL;
+    a.callbacks.orchard_clock_claims=clock_claims;
+    reject();
+    clock_callbacks(&a.callbacks);
+    for (unsigned i=0;i<2;++i) {
+        prepare();
+        orchard_tsf_trial *t=&trial_owner;
+        t->phase=i?ORCHARD_TSF_SECOND:ORCHARD_TSF_FIRST;
+        t->generation=owner_generation=99;
+        t->channel=44;
+        __builtin_memcpy(t->ap,sta.curr_bss_params.bss_descriptor.mac_address,6);
+        __builtin_memcpy(t->local,sta.curr_addr,6);
+        orchard_tsf_io *io=&t->io[i];
+        io->data=result;
+        io->request=request;
+        io->request.pbuf=(t_u8 *)&io->data;
+        io->request.reserved_1=i+1;
+        reject(); // foreign peer response while the station is measuring
+        node.pioctl_buf=&io->request;
+        --owner_generation;
+        assert(wlan_ret_get_tsf(&sta,&rx.cmd,&io->request)==MLAN_STATUS_FAILURE);
+        ++owner_generation;
+        t->phase=ORCHARD_TSF_FAILED;
+        assert(wlan_ret_get_tsf(&sta,&rx.cmd,&io->request)==MLAN_STATUS_FAILURE);
+        assert(!io->request.data_read_written && !io->data.param.misc_tsf);
+        t->phase=i?ORCHARD_TSF_SECOND:ORCHARD_TSF_FIRST;
+        assert(wlan_ret_get_tsf(&sta,&rx.cmd,&io->request)==MLAN_STATUS_SUCCESS);
+        assert(io->data.param.misc_tsf==sample && io->request.data_read_written);
+        assert(wlan_ret_get_tsf(&sta,&rx.cmd,&io->request)==MLAN_STATUS_FAILURE);
+    }
+    trial_owner.phase=ORCHARD_TSF_MATCH;
+    prepare();
+    assert(complete()==MLAN_STATUS_SUCCESS && result.param.misc_tsf==sample);
+    puts("Clock routing: two owned replies, missing callbacks, cancellation, collision and late completion.");
+}
+#endif
 
 static void damaged(void)
 {
@@ -264,14 +318,23 @@ int main(void)
     sta.curr_bss_params.bss_descriptor.channel=44;
 #ifdef ORCHARD_STOCK_CLOCK
     prepare();
+#ifdef ORCHARD_PEER_FUSION
+    assert(complete()==MLAN_STATUS_FAILURE && !result.param.misc_tsf);
+    assert(!request.data_read_written && !tx.cmd.params.tsf.tsf);
+    puts("Mapped station: zero request; refused an unowned clock response.");
+#else
     assert(complete()==MLAN_STATUS_SUCCESS && result.param.misc_tsf==sample);
     assert(!request.data_read_written && tx.cmd.params.tsf.tsf==~(t_u64)0);
     puts("Reference: TSF copied but no completed length; builder leaves request payload to caller.");
+#endif
 #else
     assert(orchard_publish(&sta));
     assert(wlan_cmd_get_tsf(&sta,&tx.cmd,HostCmd_ACT_GEN_GET)==MLAN_STATUS_FAILURE);
     orchard_association_changed(&sta);
     assert(wlan_cmd_get_tsf(&sta,&tx.cmd,HostCmd_ACT_GEN_SET)==MLAN_STATUS_FAILURE);
+#ifdef ORCHARD_PEER_FUSION
+    claimed();
+#endif
     damaged();
     for (unsigned low=0;low<=65535;++low) {
         prepare();

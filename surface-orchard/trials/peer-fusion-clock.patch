@@ -1,0 +1,15 @@
+--- a/nxp-mwifiex/mlan/mlan_cmdevt.c
++++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
+@@ -39 +39,2 @@
+-#include "PeerDwell.h"
++#include "PeerDwell.h"
++#include "PeerSampler.h"
+@@ -51 +52 @@
+-#include "StationTimebase.h"
++#include "PeerClockMux.h"
+@@ -9718 +9719 @@
+-	if (!cmd || cmd_action != HostCmd_ACT_GEN_GET)
++	if (!cmd || cmd_action != HostCmd_ACT_GEN_GET || !orchard_clock_connected(pmpriv))
+@@ -9741 +9742 @@
+-	if (!orchard_tsf_reply(pmpriv, resp, pioctl_buf))
++	if (!orchard_fusion_reply(pmpriv, resp, pioctl_buf))

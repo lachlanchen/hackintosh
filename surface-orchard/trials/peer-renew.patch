@@ -53,7 +53,7 @@
      bzero(&host->secondary,sizeof(host->secondary));
 +    bzero(&host->peerRenew,sizeof(host->peerRenew));
      bzero(&host->peerProbe,sizeof(host->peerProbe));
-@@ -1975,2 +1985,3 @@
- #include "NativeHost.inc"
+@@ -1976,2 +1986,3 @@
 +#include "PeerRenew.inc"
  #include "StationHost.inc"
+ } // namespace MarvellW8897MlanHost

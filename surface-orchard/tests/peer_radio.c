@@ -19,6 +19,9 @@
 #include "PeerAnswer.h"
 #endif
 #include "mlan_pcie.c"
+#ifdef ORCHARD_PEER_FUSION
+#include "peer_clock_owner.inc"
+#endif
 
 static mlan_adapter adapter;
 static mlan_private station;
@@ -226,6 +229,9 @@ static void init(void)
     a->ps_state=PS_STATE_AWAKE;
     a->hw_status=WlanHardwareStatusReady;
     mlan_callbacks *cb=&a->callbacks;
+#ifdef ORCHARD_PEER_FUSION
+    clock_callbacks(cb);
+#endif
     cb->moal_spin_lock=locked_callback;
     cb->moal_spin_unlock=unlocked_callback;
     cb->moal_start_timer=start_timer;

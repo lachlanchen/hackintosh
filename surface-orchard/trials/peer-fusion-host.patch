@@ -1,0 +1,26 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -29,1 +29,3 @@
+-#include "StationClock.h"
++}
++extern "C" {
++#include "StationClock.h"
+@@ -281 +283,7 @@
+-#include "StationOwner.inc"
++#include "StationOwner.inc"
++static t_bool clockClaims(t_void *handle, const mlan_ioctl_req *r)
++{
++    const auto *host=static_cast<const Context *>(handle);
++    return host && r && (r==&host->timebase.io[0].request ||
++                         r==&host->timebase.io[1].request);
++}
+@@ -1611 +1619,2 @@
+-    c.orchard_clock_owner = clockOwner;
++    c.orchard_clock_owner = clockOwner;
++    c.orchard_clock_claims = clockClaims;
+--- a/nxp-mwifiex/mlan/mlan_decl.h
++++ b/nxp-mwifiex/mlan/mlan_decl.h
+@@ -2870 +2870,2 @@
+-	t_void *(*orchard_clock_owner)(t_void *pmoal, t_u32 *generation);
++	t_void *(*orchard_clock_owner)(t_void *pmoal, t_u32 *generation);
++	t_bool (*orchard_clock_claims)(t_void *pmoal, const mlan_ioctl_req *request);

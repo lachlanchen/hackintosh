@@ -10,16 +10,20 @@ from peer_layout import CLASS, COUNT, PORT, entries
 
 CREATE = "__ZN12OrchardInfra20setVIRTUAL_IF_CREATEEP30apple80211_virt_if_create_data"
 LINK_HASH = "59e7837313d6f1d40615fe6adfdf9da5032d9fc0c9b6190a8f995f0bdec41ee9"
+# Binding 18 already imports getRegistryEntryID and gIOServicePlane. The
+# expected set is its verified station plus the same binding-12 additions.
+LINKS = {12: (1058, LINK_HASH),
+         18: (1067, "4f17754661df99e44c1edf3bc9990db63511ecbaba14ca1086471652e66fdafa")}
 
 
-def stage_owner(source, tmp, work):
-    from check_peer_build import RECOVERY_CPP, ROOT, WIFI, host_sources
+def stage_owner(source, tmp, work, revision=12):
+    from check_peer_build import CONTROLLERS, ROOT, WIFI, host_sources
 
-    require(host_sources(source) == RECOVERY_CPP, "Invalid binding-12 sources")
+    require(host_sources(source) == CONTROLLERS.get(revision), f"Invalid binding-{revision} sources")
     # Keep one definition of the controller and station across every C++
     # translation unit. Exclude firmware, kext entry points and old rejects.
     work.mkdir()
-    for folder, suffixes in ((WIFI, (".cpp", ".hpp")), (Path("orchard"), (".inc", ".hpp"))):
+    for folder, suffixes in ((WIFI, (".cpp", ".hpp", ".inc")), (Path("orchard"), (".inc", ".hpp"))):
         (work/folder).mkdir(parents=True)
         for path in sorted((source/folder).iterdir()):
             if path.suffix not in suffixes or path.name == "MarvellW8897EmbeddedFirmware.cpp":
@@ -29,10 +33,13 @@ def stage_owner(source, tmp, work):
                 read = tmp/WIFI/path.name
             require(read.is_file() and not read.is_symlink(), "Invalid peer build source")
             shutil.copyfile(read, work/folder/path.name)
-    shutil.copyfile(ROOT/"radio/personal/StationScratch.hpp", work/WIFI/"StationScratch.hpp")
-    for name in ("StationSpan.hpp", "RadioTrial.hpp"):
-        shutil.copyfile(ROOT/"radio/mapper"/name, work/WIFI/name)
-    for patch in ("peer-owner.patch", "native-stack.patch", "station-span.patch"):
+    patches = ["peer-owner.patch"]
+    if revision == 12:
+        shutil.copyfile(ROOT/"radio/personal/StationScratch.hpp", work/WIFI/"StationScratch.hpp")
+        for name in ("StationSpan.hpp", "RadioTrial.hpp"):
+            shutil.copyfile(ROOT/"radio/mapper"/name, work/WIFI/name)
+        patches.extend(("native-stack.patch", "station-span.patch"))
+    for patch in patches:
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                        cwd=work, stdin=subprocess.DEVNULL, check=True, timeout=30)
     return sorted((work/WIFI).glob("*.cpp"))+[ROOT/"radio/peer"/f"Peer{name}.cpp" for name in ("Virtual", "Port")]
@@ -48,10 +55,10 @@ def check_station(old, new, cls):
             require(old[index] == new[index], f"Station slot changed: {cls} {index}")
 
 
-def check_combined(tmp, station, combined, baseline, imports, provided):
-    from check_peer_build import IMAGE_SYMBOL, PROBES
-    require(len(baseline) == 930 and baseline <= imports and IMAGE_SYMBOL in imports and
-            len(imports) == 1058 and sha256("\n".join(sorted(imports)).encode()).hexdigest() == LINK_HASH,
+def check_combined(tmp, station, combined, baseline, imports, provided, revision=12):
+    from check_peer_build import IMAGE_SYMBOL, IMPORTS, PROBES
+    require(len(baseline) == IMPORTS.get(revision) and baseline <= imports and IMAGE_SYMBOL in imports and
+            (len(imports), sha256("\n".join(sorted(imports)).encode()).hexdigest()) == LINKS.get(revision),
             "Unexpected integrated controller imports")
     require(PROBES <= provided and CREATE in provided and
             not {IMAGE_SYMBOL, "_MarvellW8897_start", "_MarvellW8897_stop",
@@ -66,4 +73,4 @@ def check_combined(tmp, station, combined, baseline, imports, provided):
         require(entries(Image(tmp/path, 1), cls, count) == entries(b, cls, count),
                 f"Combined {cls} differs from isolated object")
     print("Peer owner: 1,458 station slots, only virtual creation changed. "
-          "903 peer slots unchanged. 127 additional system names. No activation.", flush=True)
+          f"903 peer slots unchanged. {len(imports - baseline)-1} additional system names. No activation.", flush=True)

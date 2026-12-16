@@ -3139,6 +3139,45 @@ discovery, network change or over-the-air transmission is involved.
 The test cannot establish a live Apple control caller, usable timestamps,
 an `awdl0` interface, AirDrop or Universal Clipboard.
 
+#### Combined-boot peer build
+
+**2026-12-16.** The same experiment now builds against the mapped
+binding-18 station used by `all.cfg` and `fusion.cfg`. This is a
+**host-side test**, not a new driver on the Kingston. Use the reference
+checkout from [peer isolation](#peer-interface-isolation-experiment).
+Set `FUSION_SOURCE` to the private source directory printed by
+`bash scripts/build_marvell.sh native-fusion`.
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+python3 -B tools/check_peer_build.py "$FUSION_SOURCE" build/peer-35299f91 --slow-host
+python3 -B tools/check_peer_build.py "$FUSION_SOURCE" build/peer-35299f91 --slow-host --thread-sanitizer
+```
+
+The [build](../tools/check_peer_build.py) pins the mapped host, mapper
+include, MLAN tree and executable separately. It reuses the station's
+existing DMA callbacks and scratch storage, not the older station's
+unmapped implementation. All 58 generated daily binding-12 files matched
+their pre-change contents in a side-by-side comparison.
+
+The [reply selector](../radio/peer/PeerClockMux.h) keeps both station
+request addresses reserved after cancellation. A missing ownership
+callback or a pending station measurement blocks a peer reply. Never
+retry a rejected station response under peer rules. The original
+single-station clock measurement still requires one interface. The
+combined experiment does not convert that measurement into a peer clock.
+
+Both sanitizer runs passed on 24G720, including the [clock ownership
+cases](../tests/peer_clock.c), 224 simulated prediction frames and 27
+refusals. The linked host preserved 941 imports. The combined object
+added 125 system names, two fewer than binding-12 because the mapped
+driver already uses them. Of 1,458 station slots only the reviewed
+virtual interface creation changed; 903 peer slots matched. There is
+no loadable bundle, firmware or automatic registration in this build.
+Real simultaneous address readback, a calibrated receive clock, Apple
+peer registration and a two-way [AirDrop transfer](https://support.apple.com/guide/security/airdrop-security-sec2261183f4/web)
+are still unverified.
+
 ### Same-LAN alternative
 
 An optional workaround uses [LocalSend](https://localsend.org/) on both

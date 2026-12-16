@@ -46,15 +46,11 @@
 +	return orchard_worker_arm(p,(mlan_adapter *)adapter,token);
 +}
 +#include "mlan_wmm.h"
-@@ -1762,6 +1767,9 @@
--	} while (MTRUE);
--
+@@ -1764,4 +1769,7 @@
 -	pcb->moal_spin_lock(pmadapter->pmoal_handle,
 -			    pmadapter->pmain_proc_lock);
 -	if (pmadapter->more_task_flag == MTRUE) {
 -		pmadapter->more_task_flag = MFALSE;
-+	} while (MTRUE);
-+
 +	if (ret == MLAN_STATUS_SUCCESS && orchard_worker_step(pmadapter))
 +		goto process_start;
 +

@@ -9,12 +9,12 @@
  struct Context {
 +    orchard_probe peerProbe;
      StationMetrics metrics;
-@@ -1356,2 +1358,5 @@
-     if (!host || !request || !host->scanLock) return MLAN_STATUS_FAILURE;
+@@ -1357,2 +1359,5 @@
 +    if (orchard_mailbox_complete(&host->peerProbe.box,host->adapter,request,status)
 +        != ORCHARD_FOREIGN)
 +        return MLAN_STATUS_SUCCESS;
      if (host->power.complete(request,status)) return MLAN_STATUS_SUCCESS;
+     if (host->address.complete(request,status)) return MLAN_STATUS_SUCCESS;
 @@ -1461,2 +1466,6 @@
      bzero(host, sizeof(*host));
 +    if (!orchard_host_probe_bind(&host->peerProbe)) {

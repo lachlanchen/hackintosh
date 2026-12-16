@@ -28,6 +28,11 @@ class LayoutTests(unittest.TestCase):
             controller.write_bytes(b"changed")
             self.assertNotEqual(peer.host_sources(root), pin)
             controller.write_bytes(b"station")
+            mapper = code/"RadioMapper.inc"
+            mapper.write_bytes(b"mapped")
+            self.assertNotEqual(peer.host_sources(root), pin)
+            mapper.unlink()
+            self.assertEqual(peer.host_sources(root), pin)
             extra = includes/"StationToggle.inc"
             extra.write_bytes(b"changed")
             self.assertNotEqual(peer.host_sources(root), pin)
@@ -41,6 +46,11 @@ class LayoutTests(unittest.TestCase):
         bindings = peer.PROBES
         imports = baseline | {peer.IMAGE_SYMBOL}
         peer.check_link(baseline, bindings, bindings, imports)
+        mapped = {f"_input{i}" for i in range(941)}
+        peer.check_link(mapped, bindings, bindings, mapped | {peer.IMAGE_SYMBOL}, 18)
+        for version, wrong in ((12,mapped), (18,baseline), (19,mapped)):
+            with self.assertRaises(ValueError):
+                peer.check_link(wrong, bindings, bindings, wrong | {peer.IMAGE_SYMBOL}, version)
         for name in bindings:
             for host, provided in ((bindings - {name}, bindings), (bindings, bindings - {name})):
                 with self.assertRaises(ValueError):
@@ -56,13 +66,17 @@ class LayoutTests(unittest.TestCase):
         host = peer.WIFI/"MarvellW8897MlanHost.cpp"
         join = peer.MLAN/"mlan_join.c"
         for revision, digest, expected in (
+            (18, peer.FUSION_HOST, peer.RECOVERY_JOIN),
             (12, peer.RECOVERY_HOST, peer.RECOVERY_JOIN),
             (11, peer.SESSION_HOST, peer.SESSION_DELTA[join.name]),
             (7, peer.INPUTS[host], peer.PROTOCOL_INPUTS[join.name]),
         ):
             version, files = peer.station_inputs(digest)
             self.assertEqual((version, files[host], files[join]), (revision, digest, expected))
-        self.assertEqual(len(set(peer.TREES.values())), 3)
+        self.assertEqual(len(set(peer.TREES.values())), 4)
+        for name, digest in peer.FUSION_DELTA.items():
+            self.assertEqual(peer.station_inputs(peer.FUSION_HOST)[1][peer.MLAN/name], digest)
+            self.assertNotEqual(peer.station_inputs(peer.RECOVERY_HOST)[1][peer.MLAN/name], digest)
         with self.assertRaisesRegex(ValueError, "Unexpected station host"):
             peer.station_inputs("0" * 64)
 

@@ -53,6 +53,16 @@ SESSION_DELTA = {
 }
 RECOVERY_HOST = "44203b6befb1234b2750997b27c696ea31065eef06edbc42856423d52ca46be8"
 RECOVERY_CPP = "913caacc96915c95afab1f9174cf067f636fbe056e8c30bf86f0bae122617ea6"
+FUSION_HOST = "0d27710a5d8e071c9437cd398e8ada5fb4514843748623eae3f87f21080c2992"
+FUSION_DELTA = {
+    "mlan_cmdevt.c": "4cb851d44d6fa5430c8e1d86bf71259ed7650bfa91dfae48b3a40598b8705ea5",
+    "mlan_decl.h": "e2ae8d3bc17624896bda2c01b4cb6d5b7ddd3f39b40bcc2fd4c55662c120a32b",
+    "mlan_pcie.c": "2820bdcd8d16d2167d361c1e653f2fbcd384dc066c58793590065c271f7ab440",
+    "mlan_shim.c": "b04ae11f23d70ed95aa0a9b480b43cb76e9385270636fd299985e0d31e6f27cf",
+}
+CONTROLLERS = {12: RECOVERY_CPP,
+               18: "3754471e5f6fc1017e4a47b53955452189d7d60e47e88efe3e7243b26c97740b"}
+IMPORTS = {12: 930, 18: 941}
 IMAGE_SYMBOL = "__ZN25MarvellW8897FirmwareImage9kEmbeddedE"
 PROBES = {"_orchard_host_probe_arm", "_orchard_host_probe_bind", "_orchard_host_probe_history",
           "_orchard_host_probe_renew", "_orchard_host_probe_read",
@@ -60,7 +70,8 @@ PROBES = {"_orchard_host_probe_arm", "_orchard_host_probe_bind", "_orchard_host_
 RECOVERY_JOIN = "4a77aa837fdd2ac84bb00c436f994c7eff8932cdd0708cd801e06ed8c3383c31"
 TREES = {7:"13115cc512cf0089599a0d32a97f58e04910e5f5c3f7226c305412f336d5df7b",
          11:"d840406a17727afb6ce56dc464c9690026cf4fd5fb2fa5f2596b1ec91753e218",
-         12:"67490638473fc865021b4af1bcff22a5060dd6f65fb9862f862d2bea3e371648"}
+         12:"67490638473fc865021b4af1bcff22a5060dd6f65fb9862f862d2bea3e371648",
+         18:"6a56e40e8a709de224b68ddda85749a7e3842ef7a83f0617edbaee53109f54c3"}
 PEER = {
     "IO80211AWDLProtocol.h": "ba02a5a2fd4b0aa37030be93a350d675e5f8468292c8f6aa5c9941b4588de823",
     "IO80211VirtualInterface.h": "791f4cbf9e5027d00673b15f3bcf3f8792e68c6fc495b2c37f9417703ea5e96e",
@@ -189,21 +200,23 @@ def copy_checked(src, dest, digest):
 
 def station_inputs(host_digest):
     host = WIFI/"MarvellW8897MlanHost.cpp"
-    revision = {INPUTS[host]: 7, SESSION_HOST: 11, RECOVERY_HOST: 12}.get(host_digest)
+    revision = {INPUTS[host]: 7, SESSION_HOST: 11, RECOVERY_HOST: 12, FUSION_HOST: 18}.get(host_digest)
     require(revision in TREES, "Unexpected station host")
     inputs = {MLAN/k:v for k,v in PROTOCOL_INPUTS.items()} | INPUTS
-    if revision in (11, 12):
+    if revision != 7:
         inputs.update({MLAN/k:v for k,v in SESSION_DELTA.items()})
         inputs[host] = host_digest
-    if revision == 12:
+    if revision in CONTROLLERS:
         inputs[MLAN/"mlan_join.c"] = RECOVERY_JOIN
+    if revision == 18:
+        inputs.update({MLAN/k:v for k,v in FUSION_DELTA.items()})
     return revision, inputs
 
 
 def host_sources(source):
     # The power candidate has the same MLAN tree and main host file as
     # binding-12 but a different controller and included station code.
-    paths = [*(source/WIFI).glob("*.cpp"), *(source/WIFI).glob("*.hpp"),
+    paths = [*(source/WIFI).glob("*.cpp"), *(source/WIFI).glob("*.hpp"), *(source/WIFI).glob("*.inc"),
              *(source/"orchard").glob("*")]
     tree = sha256()
     for file in sorted(paths):
@@ -218,8 +231,8 @@ def stage(source, reference, tmp):
     host = source/WIFI/"MarvellW8897MlanHost.cpp"
     require(not host.is_symlink() and host.is_file(), "Unexpected station host path")
     revision, inputs = station_inputs(sha256(host.read_bytes()).hexdigest())
-    if revision == 12:
-        require(host_sources(source) == RECOVERY_CPP, "Unexpected binding-12 controller or station sources")
+    if revision in CONTROLLERS:
+        require(host_sources(source) == CONTROLLERS[revision], f"Unexpected binding-{revision} controller or station sources")
     for path, digest in inputs.items():
         copy_checked(source / path, tmp / path, digest)
     # All translation units must resolve the patched command prototype.
@@ -240,7 +253,7 @@ def stage(source, reference, tmp):
         tree.update(p.name.encode()+b"\0"+sha256(p.read_bytes()).digest())
     require(tree.hexdigest() == TREES[revision],
             "Unexpected MLAN unit or header set")
-    if revision in (11, 12):
+    if revision != 7:
         # The station exports copies of these pragma-once headers. The peer
         # headers include their siblings, so use one physical file per name.
         for name in ("PeerCommand.h","PeerAddress.h"):
@@ -252,28 +265,30 @@ def stage(source, reference, tmp):
         copy_checked(reference / HEADERS / name, tmp / name, digest)
     shutil.copyfile(tmp/MLAN/"mlan_sta_rx.c", tmp/MLAN/"mlan_legacy_rx.c")
     # The session tree already includes the station MAC readback patch.
-    first = ("station-mac.patch",) if revision==7 else ()
+    first = {7: ("station-mac.patch",), 18: ("peer-fusion-host.patch",)}.get(revision, ())
     # Binding-12 retained the binding-11 completion callback.
     completion = 7 if revision == 7 else 11
     for patch in (*first, "peer-rx.patch", "peer-tx.patch", f"peer-complete-{completion}.patch",
                   "peer-lifetime.patch", "peer-dwell.patch",
-                  "peer-ipv6.patch", "peer-clock.patch", "peer-association.patch",
+                  "peer-ipv6.patch", "peer-fusion-clock.patch" if revision==18 else "peer-clock.patch", "peer-association.patch",
                   "peer-profile.patch", "peer-startup.patch"):
         subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                        cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
-    if revision == 12:
+    if revision in CONTROLLERS:
         copy_checked(source/"orchard/NativeHost.inc", tmp/WIFI/"NativeHost.inc",
                      "905b26cf116cb6b48a3535c606b705710a7bd63a6c7cd16fa62f3c85f3fd37fc")
+        # The mapped station already owns the submit/receive callbacks.
+        station = ("station-submit.patch", "station-receive.patch") if revision == 12 else ()
         for patch in ("peer-mailbox.patch", "peer-worker.patch", "peer-history.patch", "peer-secondary.patch",
-                      "peer-renew.patch", "peer-publish.patch", "station-submit.patch",
-                      "station-receive.patch", "peer-prediction.patch"):
+                      "peer-renew.patch", "peer-publish.patch", *station, "peer-prediction.patch"):
             subprocess.run(["/usr/bin/patch", "-F", "0", "-p1", "-i", ROOT/"trials"/patch],
                            cwd=tmp, check=True, stdin=subprocess.DEVNULL, timeout=10)
     return revision
 
 
-def check_link(baseline, host, provided, imports):
-    require(len(baseline) == 930 and IMAGE_SYMBOL not in baseline, "Unexpected binding-12 import set")
+def check_link(baseline, host, provided, imports, revision=12):
+    require(len(baseline) == IMPORTS.get(revision) and IMAGE_SYMBOL not in baseline,
+            f"Unexpected binding-{revision} import set")
     require(PROBES <= host and PROBES <= provided, "Missing C++ to MLAN worker binding")
     require(imports == baseline | {IMAGE_SYMBOL}, "Unexpected peer object dependencies")
     require(not provided.intersection({IMAGE_SYMBOL, "_MarvellW8897_start", "_MarvellW8897_stop",
@@ -292,12 +307,14 @@ def warnings_from(log):
     return warnings
 
 
-def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
+def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=False):
     """An MH_OBJECT, never a kext. No firmware, entry point, bundle or loader."""
     from stage_station import RADIO_12
+    from stage_fusion import EXTRA, WIFI_BIN
+    expected = {12: RADIO_12, 18: EXTRA[WIFI_BIN]}[revision]
     reference = source/"build/xcode/Build/Products/Release/MarvellW8897Kext.kext/Contents/MacOS/MarvellW8897Kext"
-    require(reference.resolve(strict=True) == reference and sha256(reference.read_bytes()).hexdigest() == RADIO_12,
-            "Need the verified binding-12 binary for import comparison")
+    require(reference.resolve(strict=True) == reference and sha256(reference.read_bytes()).hexdigest() == expected,
+            f"Need the verified binding-{revision} binary for import comparison")
     work = tmp/"objects"
     work.mkdir()
     warnings = Counter()
@@ -325,10 +342,13 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
     run("clang++", *common, *cxx, "-fstack-usage", "-c", *sources)
     reference_cpp = warnings.copy()
     frames = Counter({text:n for text,n in reference_cpp.items() if "[-Wframe-larger-than]" in text})
-    require(len(frames)==2 and sum(frames.values())==2 and
-            any("stack frame size (2296)" in s and "connectCallFired(" in s for s in frames) and
-            any("stack frame size (2680)" in s and "MarvellW8897FirmwareProtocol::upload(" in s for s in frames),
-            "Recheck binding-12 kernel stack sizes")
+    if revision == 12:
+        require(len(frames)==2 and sum(frames.values())==2 and
+                any("stack frame size (2296)" in s and "connectCallFired(" in s for s in frames) and
+                any("stack frame size (2680)" in s and "MarvellW8897FirmwareProtocol::upload(" in s for s in frames),
+                "Recheck binding-12 kernel stack sizes")
+    else:
+        require(not frames, "Mapped station stack exceeds 2 KiB")
     for warning in frames:
         print(f"Reference kernel stack: {warning}", flush=True)
     warnings.subtract(frames)
@@ -337,17 +357,17 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
         "-DDEBUG_LEVEL1", "-O2", "-fno-stack-protector", "-c", *units)
     obj = work/"peer.o"
     run("ld", "-r", "-arch", "x86_64", "-o", obj, *(p.stem+".o" for p in sources + units))
-    require(host_sources(source) == RECOVERY_CPP, "Station changed while compiling")
-    check_link(names("-ju", reference), names("-ju", host.stem+".o"), names("-jgU", obj), names("-ju", obj))
+    require(host_sources(source) == CONTROLLERS[revision], "Station changed while compiling")
+    check_link(names("-ju", reference), names("-ju", host.stem+".o"), names("-jgU", obj), names("-ju", obj), revision)
     for warning, count in (warnings - checked).items():
         print(f"New at link ({count}): {warning}")
     require(not warnings - checked, "New diagnostics building the peer object")
     print(f"Linked {len(sources)} C++ and {len(units)} C units. All {len(PROBES)} probe callbacks resolved. "
-          "Matched all 930 station imports; firmware deliberately absent.", flush=True)
+          f"Matched all {IMPORTS[revision]} station imports; firmware deliberately absent.", flush=True)
 
     from peer_controller import check_combined, stage_owner
     overlay = tmp/"controller"
-    changed = stage_owner(source, tmp, overlay)
+    changed = stage_owner(source, tmp, overlay, revision)
     warnings.clear()
     flags = [*common, "-I", overlay/WIFI, "-I", overlay/"orchard", "-I", tmp, *cxx]
     outputs = []
@@ -357,7 +377,7 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
         outputs.append(output)
     combined = work/"controller.o"
     run("ld", "-r", "-arch", "x86_64", "-o", combined, *outputs, *(p.stem+".o" for p in units))
-    require(host_sources(source) == RECOVERY_CPP, "Station changed during controller comparison")
+    require(host_sources(source) == CONTROLLERS[revision], "Station changed during controller comparison")
     for warning, count in (warnings - reference_cpp).items():
         print(f"New in combined controller ({count}): {warning}")
     require(not warnings - reference_cpp, "New diagnostics building the integrated controller")
@@ -372,16 +392,17 @@ def link_host(source, tmp, core, cpp, direct, checked, *, slow_host=False):
             require(len(rows) == 1 and len(rows[0]) == 3 and rows[0][2] == "static",
                     "Unexpected static stack report")
             sizes.append(int(rows[0][1]))
-        require(sizes[0] == previous and 0 < sizes[1] <= 512, "Recheck radio stack budgets")
+        require((sizes[0] == previous if revision==12 else 0 < sizes[0] <= 512) and
+                0 < sizes[1] <= 512, "Recheck radio stack budgets")
         print(f"{unit}: {sizes[0]} to {sizes[1]} stack bytes in controller build.", flush=True)
-    check_combined(tmp, obj, combined, names("-ju", reference), names("-ju", combined), names("-jgU", combined))
+    check_combined(tmp, obj, combined, names("-ju", reference), names("-ju", combined), names("-jgU", combined), revision)
 
 
 def check(source, reference, tmp, *, slow_host=False, threads=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     revision = stage(source, reference, tmp)
-    require(not threads or revision == 12, "Concurrent timing fixtures require the binding-12 tree")
+    require(not threads or revision in CONTROLLERS, "Concurrent timing fixtures require a supported controller")
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
 
     # Only host timeouts: simulators still use their original device deadlines.
@@ -448,15 +469,17 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
         return warnings
 
     direct = ["-DWIFI_DIRECT_SUPPORT", "-DORCHARD_PEER_FIXTURE"]
-    if revision == 12:
+    if revision in CONTROLLERS:
         direct.append("-DORCHARD_HOST_MAILBOX")
+    if revision == 18:
+        direct.append("-DORCHARD_PEER_FUSION")
     clang(["-I", ROOT/"radio/native", *cpp, *direct, "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
            "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-DDEBUG_LEVEL1", "-isystem", tmp/MLAN,
            "-Wall", "-Wextra", "-Werror", "-include", "NativeApple.hpp", "-include", "PeerVisit.hpp",
            "-x", "c++", "/dev/null"], cxx=True)
     # Binding-11 already uses PeerCommand for the station address readback.
     # Match its kernel flags only in the unmodified, single-interface tree.
-    station = ["-DORCHARD_SINGLE_STATION"] if revision in (11, 12) else []
+    station = ["-DORCHARD_SINGLE_STATION"] if revision != 7 else []
     baseline = diagnostics(source, station)
     trial = diagnostics(tmp, direct)
     for warning, count in (trial - baseline).items():
@@ -464,8 +487,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
     require(not trial - baseline, "New compiler diagnostics in the peer experiment")
     print(f"Syntax checked {len(UNITS)} MLAN units + C++ host. Warnings: {sum(baseline.values())} normal,"
           f" {sum(trial.values())} experimental.", flush=True)
-    if revision == 12:
-        link_host(source, tmp, core, cpp, direct, trial, slow_host=slow_host)
+    if revision in CONTROLLERS:
+        link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host)
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
@@ -474,10 +497,11 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
         sanitize = ["-O1", "-gline-tables-only", "-fno-omit-frame-pointer", "-fsanitize=thread", "-flto"]
         print("Host fixtures under ThreadSanitizer (separate from ASan/UBSan).", flush=True)
     ring = []
-    if revision == 12:
+    if revision in CONTROLLERS:
         test_flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", ROOT/"radio/peer", *sanitize]
-        for folder, options in ((source/WIFI, []), (tmp/"controller"/WIFI, ["-DORCHARD_SCRATCH_TEST"])):
-            test = tmp/("peer-upload" if options else "reference-upload")
+        scratch = ["-DORCHARD_SCRATCH_TEST"]
+        for folder, options in ((source/WIFI, scratch if revision==18 else []), (tmp/"controller"/WIFI, scratch)):
+            test = tmp/("reference-upload" if folder==source/WIFI else "peer-upload")
             clang([*test_flags, *options, "-I", folder, ROOT/"tests/firmware_fault_test.cpp",
                    folder/"MarvellW8897FirmwareProtocol.cpp", "-o", test], cxx=True)
             subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
@@ -489,6 +513,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
         subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
         from station_span import station_callbacks
         station_callbacks(tmp/"controller", tmp/"controller")
+        if revision == 18:
+            test_flags.append("-DORCHARD_MAPPED")
         test = tmp/"station-span"
         clang([*test_flags, "-I", tmp/"controller", "-I", tmp/"controller"/WIFI,
                ROOT/"tests/station_span.cpp", "-o", test], cxx=True)
@@ -517,7 +543,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
                   "-I", source/"wcl/AirportItlwm", "-I", ROOT/"radio/native", "-I", ROOT/"radio/peer",
                   *sanitize, "-c"]
     clang([*host_flags, ROOT/"tests/peer_visit.cpp", "-o", visit], cxx=True)
-    if revision == 12:
+    if revision in CONTROLLERS:
         gate = tmp/"gate.o"
         clang([*host_flags, "-DDEBUG_LEVEL1", ROOT/"tests/peer_gate.cpp", "-o", gate], cxx=True)
         protocol.append(gate)
@@ -565,7 +591,7 @@ if __name__ == "__main__":
     parser.add_argument("native_source", type=Path)
     parser.add_argument("peer_reference", type=Path)
     parser.add_argument("--slow-host", action="store_true", help="Allow longer compiler and host fixture wall times")
-    parser.add_argument("--thread-sanitizer", action="store_true", help="Run the binding-12 host fixtures with TSan")
+    parser.add_argument("--thread-sanitizer", action="store_true", help="Run the controller host fixtures with TSan")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         check(args.native_source.resolve(strict=True), args.peer_reference.resolve(strict=True), Path(tmp),
