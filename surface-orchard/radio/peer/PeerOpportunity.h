@@ -66,7 +66,7 @@ typedef struct {
 #ifdef ORCHARD_HOST_MAILBOX
 enum {
     OrchardPredictOff, OrchardPredictOwned, OrchardPredictListening,
-    OrchardPredictReceived, OrchardPredictMeasured, OrchardPredictWaiting,
+    OrchardPredictReceived, OrchardPredictMeasured, OrchardPredictReading, OrchardPredictWaiting,
     OrchardPredictArmed, OrchardPredictRetired
 };
 enum { OrchardChangeUnbound, OrchardChangeIdle, OrchardChangeQueued,

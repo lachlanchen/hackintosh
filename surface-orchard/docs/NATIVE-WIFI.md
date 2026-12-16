@@ -3112,13 +3112,13 @@ and filtering evidence, and a verified transport before attempting that.
 
 #### From two arrivals to one worker target
 
-**Binding-12 host experiment, not an AirDrop service.** The
+**Bindings 12 and 18, host experiment, not an AirDrop service.** The
 [isolated patch](../trials/peer-prediction.patch) saves the host buffer
 capacity and connects the [prediction](../radio/peer/PeerPrediction.h)
 to MLAN before descriptor removal and at the main worker's drain point.
 It does not authorize an address or request a firmware filter. Run
 the [peer build check](#peer-interface-isolation-experiment) on the
-binding-12 source, once with `--slow-host` and again with
+source for each binding, once with `--slow-host` and again with
 `--slow-host --thread-sanitizer`. The build drops all changes when its
 temporary directory goes away.
 
@@ -3145,9 +3145,9 @@ temporary directory goes away.
 
 The [integration test](../tests/peer_prediction.inc) runs the secondary
 startup and both address triples, RX ring, actual STA and main loops,
-station GETs and the C++ timing gate. It overwrites each of 264 returned
-buffers, covers 30 failed cases and the final admissible nanosecond,
-and completes four independent sets of six settings and replies. A
+station GETs and the C++ timing gate. It overwrites each of 360 returned
+buffers, covers 40 failed cases and the final admissible nanosecond,
+and completes six independent sets of six settings and replies. A
 policy replacement during the final clock read originally armed an
 obsolete target. That regression now has an explicit check.
 
@@ -3158,6 +3158,34 @@ of an individual receive descriptor. No GPIO, monitor mode, peer
 discovery, network change or over-the-air transmission is involved.
 The test cannot establish a live Apple control caller, usable timestamps,
 an `awdl0` interface, AirDrop or Universal Clipboard.
+
+#### Clock requests on the MLAN worker
+
+**2026-12-16.** The [host](../radio/peer/PeerRenew.inc) can now ask the
+[worker](../radio/peer/PeerClockWorker.h) to calibrate after two confirmed
+arrivals. Neither RX nor an IOCTL completion can initiate this. The
+[patch](../trials/peer-clock-worker.patch) is confined to the isolated
+build. It routes two fixed request addresses separately from the station
+clock and the two address readbacks. Keep the entire renewal alive until
+the last callback and transport cleanup, even when a disconnect has
+already retired the prediction.
+
+The main loop checks the association, channel, policy, time and command
+queue before each GET. A pending mapped station measurement stops the
+attempt. A busy queue or identical clock tick waits for a separate worker
+pass; a new pending command returns to MLAN's normal dispatch. The first
+sample must postdate confirmation, not the worker's later progress checks.
+The second reply must drain before projection. A valid projection is not
+permission to transmit.
+
+The host fixture covers both immediate and deferred second reads. It
+tests an interrupted host dispatch, competing station ownership (binding
+18) or changed policy (binding 12), a wrong command tag, firmware error,
+late return, disconnect, cancellation, reassociation, swapped token and
+cancelled command. It also offers foreign, duplicate and wrong-slot
+completions under the real command lock. The card, independent latches
+and explicit caller are still test inputs, not evidence that 8897
+firmware provides usable peer timestamps.
 
 #### Combined-boot peer build
 

@@ -96,31 +96,40 @@ static inline int orchard_predict_confirm(mlan_adapter *a,const orchard_rx_latch
     s->device_period=second->period_ns;
     s->clock_generation=second->clock_generation;
     ++s->count;
+    if (s->count==2) s->confirmed_ns=s->last_ns;
     return orchard_predict_publish(s,s->count==1 ? OrchardPredictListening : OrchardPredictMeasured);
 }
 
 /* A ready, separate station TSF pair must postdate the last confirmation.
  * Nothing here starts a command. Discarding the prediction must not free a
  * command object still owned by the transport. */
+static inline int orchard_predict_project_owned(mlan_adapter *a,orchard_probe *p,
+                                                 orchard_clock_pair *pair,t_u32 inside_main)
+{
+    orchard_prediction *s=&p->prediction;
+    orchard_aw_grant *g=&s->target.grant;
+    if (s->count!=2 || !s->confirmed_ns || s->confirmed_ns>s->last_ns ||
+        (inside_main && pair!=&s->calibration) ||
+        pair->issued!=2 || pair->adapter!=a || !pair->sequence ||
+        pair->sequence==(t_ptr)-1 || pair->sequence<=p->token+2 ||
+        pair->io[0].sample.token!=pair->sequence || pair->io[1].sample.token!=pair->sequence+1 ||
+        pair->io[0].sample.before_ns<s->confirmed_ns || !orchard_predict_current(a,p) ||
+        !orchard_aw_project_on(pair,a->priv[0],&s->peer,&s->samples[0],&s->samples[1],
+                               s->ppm,s->worst_ns,g,inside_main) ||
+        !orchard_predict_mark(a,p) || s->last_ns<pair->io[1].sample.after_ns ||
+        !orchard_home_usable(a,&s->peer,&g->slot) || s->last_ns>g->slot.end_ns-s->worst_ns ||
+        g->slot.end_ns-s->worst_ns-s->registration.requested_ns>=100000000)
+        return orchard_predict_publish(s,OrchardPredictRetired);
+    return orchard_predict_publish(s,OrchardPredictWaiting);
+}
+
 static inline int orchard_predict_project(mlan_adapter *a,orchard_clock_pair *pair)
 {
     if (!a || !pair || a->mlan_rx_processing || !orchard_clock_idle(a)) return 0;
     orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
     if (!p || !orchard_predict_move(&p->prediction,OrchardPredictMeasured,
                                      OrchardPredictOwned)) return 0;
-    orchard_prediction *s=&p->prediction;
-    orchard_aw_grant *g=&s->target.grant;
-    if (s->count!=2 || pair->issued!=2 || pair->adapter!=a || !pair->sequence ||
-        pair->sequence==(t_ptr)-1 || pair->sequence<=p->token+2 ||
-        pair->io[0].sample.token!=pair->sequence || pair->io[1].sample.token!=pair->sequence+1 ||
-        pair->io[0].sample.before_ns<s->last_ns || !orchard_predict_current(a,p) ||
-        !orchard_aw_project(pair,a->priv[0],&s->peer,&s->samples[0],&s->samples[1],
-                            s->ppm,s->worst_ns,g) ||
-        !orchard_predict_mark(a,p) || s->last_ns<pair->io[1].sample.after_ns ||
-        !orchard_home_usable(a,&s->peer,&g->slot) || s->last_ns>g->slot.end_ns-s->worst_ns ||
-        g->slot.end_ns-s->worst_ns-s->registration.requested_ns>=100000000)
-        return orchard_predict_publish(s,OrchardPredictRetired);
-    return orchard_predict_publish(s,OrchardPredictWaiting);
+    return orchard_predict_project_owned(a,p,pair,MFALSE);
 }
 
 /* Called under the real main token after events. Early means wait for a

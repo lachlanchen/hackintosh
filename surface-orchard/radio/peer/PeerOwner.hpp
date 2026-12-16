@@ -8,6 +8,7 @@ namespace MarvellW8897MlanHost {
 struct Context;
 bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
 bool renewPeer(Context *,uint64_t,uint64_t);
+bool armPeerClock(Context *,const orchard_peer_registration &);
 bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,uint64_t &,orchard_sync_request *);
 bool changePeer(Context *,const orchard_peer_registration &,bool,uint64_t &,const orchard_sync_request *);
 orchard_change_progress peerProgress(Context *,const orchard_peer_registration &,uint64_t);

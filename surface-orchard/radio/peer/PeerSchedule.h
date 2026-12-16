@@ -124,10 +124,10 @@ static inline int orchard_aw_home_next(t_u16 mask, unsigned last)
  * The observed channel constrains possible sequence offsets. Only use the
  * next AW if *all* remaining offsets predict that channel. This is a
  * prediction, not evidence that a peer or its receiver is awake. */
-static inline int orchard_aw_project(orchard_clock_pair *pair, const mlan_private *sta,
+static inline int orchard_aw_project_on(orchard_clock_pair *pair, const mlan_private *sta,
                                      const orchard_peer_binding *link,
                                      const orchard_aw_observation *a, const orchard_aw_observation *b,
-                                     t_u32 ppm, t_u64 worst_ns, orchard_aw_grant *out)
+                                     t_u32 ppm, t_u64 worst_ns, orchard_aw_grant *out,t_u32 inside_main)
 {
     if (!pair || !sta || !a || !b || !out || !ppm || ppm>1000 || !worst_ns ||
         !orchard_neighbor(sta->adapter,link) || !orchard_clock_connected(sta) ||
@@ -159,7 +159,14 @@ static inline int orchard_aw_project(orchard_clock_pair *pair, const mlan_privat
     orchard_aw_grant nextGrant = {0};
     nextGrant.peer = *link;
     __builtin_memcpy(nextGrant.master,b->timing.master,6);
-    if (!orchard_pair_project(pair,sta,open,close,ppm,worst_ns,&nextGrant.slot)) return 0;
+    if (!orchard_pair_project_on(pair,sta,open,close,ppm,worst_ns,&nextGrant.slot,inside_main)) return 0;
     *out = nextGrant;
     return 1;
+}
+
+static inline int orchard_aw_project(orchard_clock_pair *pair,const mlan_private *sta,
+        const orchard_peer_binding *link,const orchard_aw_observation *a,const orchard_aw_observation *b,
+        t_u32 ppm,t_u64 worst_ns,orchard_aw_grant *out)
+{
+    return orchard_aw_project_on(pair,sta,link,a,b,ppm,worst_ns,out,MFALSE);
 }

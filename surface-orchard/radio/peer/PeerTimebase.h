@@ -2,18 +2,11 @@
 #pragma once
 #include "PeerClock.h"
 #include "PeerPacket.h"
+#include "PeerClockStorage.h"
 
 /* Offline station TSF correlation. These limits are test acceptance bounds,
  * not measured tolerances of a Surface or its firmware. Serialize with MLAN
  * and discard all samples on sleep. Never submit from a completion callback. */
-typedef struct {
-    t_u64 epoch, association, before_ns, after_ns, tsf_us;
-    t_u8 channel, bssid[6];
-    const mlan_ioctl_req *request;
-    const mlan_ds_misc_cfg *result;
-    t_ptr token;
-} orchard_clock_sample;
-
 static inline int orchard_clock_current(const mlan_private *sta, const orchard_clock_sample *s)
 {
     return s && orchard_clock_connected(sta) && s->epoch == orchard_epoch(sta->adapter, 0) &&

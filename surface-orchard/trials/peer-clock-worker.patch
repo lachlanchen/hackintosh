@@ -1,0 +1,29 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -1388,1 +1388,4 @@
+-    if (orchard_mailbox_complete(&host->peerRenew.box,host->adapter,request,status)
++    if (orchard_host_clock_return(&host->peerRenew,host->adapter,request,status)
++        != ORCHARD_FOREIGN)
++        return MLAN_STATUS_SUCCESS;
++    if (orchard_mailbox_complete(&host->peerRenew.box,host->adapter,request,status)
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -40,1 +40,12 @@
+-#include "PeerPrediction.h"
++#include "PeerClockWorker.h"
++
++int orchard_host_clock_arm(orchard_probe *probe,void *adapter,t_ptr token)
++{
++	return orchard_predict_arm_clock(probe,adapter,token);
++}
++
++int orchard_host_clock_return(orchard_probe *probe,void *adapter,
++                              const mlan_ioctl_req *request,mlan_status status)
++{
++	return orchard_predict_clock_return(probe,(mlan_adapter *)adapter,request,status);
++}
+@@ -1811,1 +1822,3 @@
+-		orchard_predict_step(pmadapter);
++		if (orchard_worker_clock(pmadapter))
++			goto process_start;
++		orchard_predict_step(pmadapter);

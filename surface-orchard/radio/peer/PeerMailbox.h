@@ -9,16 +9,19 @@
 #include "PeerPublication.h"
 #include "PeerChange.h"
 #include "PeerEvidence.h"
+#include "PeerClockStorage.h"
 
 /* Mutable only by the phase owner. Single attempt per registration. */
 typedef struct {
     orchard_prediction_slot target;
     t_u32 ppm;
-    t_u64 worst_ns,last_ns,policy,latest,device_ns,device_period,clock_generation;
+    t_u64 worst_ns,last_ns,confirmed_ns,policy,latest,device_ns,device_period,clock_generation;
     orchard_peer_binding peer;
     orchard_peer_registration registration;
     orchard_aw_pending pending;
     orchard_aw_observation samples[2];
+    orchard_clock_pair calibration;
+    t_u32 clock_active;
     t_u8 country[COUNTRY_CODE_LEN],count;
 } orchard_prediction;
 #endif
@@ -70,6 +73,9 @@ int orchard_host_probe_renew(orchard_probe *fresh,const orchard_probe *initial,
                              void *adapter,t_ptr token,t_u64 bound_ns);
 int orchard_host_probe_read(const orchard_probe *probe,const void *adapter,t_ptr token,
                             t_u64 now,orchard_peer_registration *result);
+int orchard_host_clock_arm(orchard_probe *probe,void *adapter,t_ptr token);
+int orchard_host_clock_return(orchard_probe *probe,void *adapter,
+                              const mlan_ioctl_req *request,mlan_status status);
 #endif
 
 enum { ORCHARD_UNOBSERVED, ORCHARD_MATCHED, ORCHARD_REJECTED };

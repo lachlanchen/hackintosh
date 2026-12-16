@@ -45,6 +45,17 @@ static bool samePeerPair(Context *host,const orchard_peer_registration &initial)
         orchard_registration_renewed(&initial,&fresh.result,fresh.bound_ns);
 }
 
+bool armPeerClock(Context *host,const orchard_peer_registration &initial) {
+    if (!host || !host->mainCall || !samePeerPair(host,initial) ||
+        !orchard_host_clock_arm(&host->peerRenew,host->adapter,initial.probe)) return false;
+    if (samePeerPair(host,initial)) {
+        thread_call_enter(host->mainCall);
+        if (samePeerPair(host,initial)) return true;
+    }
+    orchard_host_probe_abort(&host->peerRenew);
+    return false;
+}
+
 bool replyPeer(Context *host,const orchard_peer_registration &initial,orchard_sync_key key,
                uint64_t &serial,orchard_sync_request *out) {
     t_u64 now=0;

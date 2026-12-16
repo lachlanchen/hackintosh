@@ -43,6 +43,10 @@ static orchard_clock_pair *pair;
 static orchard_identity *readback;
 static orchard_probe *probe;
 static orchard_secondary *secondary;
+#ifdef ORCHARD_STATION_RING
+static orchard_probe *timed;
+static int advance_clock;
+#endif
 #endif
 static mlan_status locked_callback(t_void *context,t_void *lock)
 {
@@ -73,6 +77,8 @@ static mlan_status continuous(t_void *c,t_u64 *stamp)
     assert(c==&adapter);
 #ifdef ORCHARD_STATION_TIMEBASE
     *stamp=++now;
+#elif defined(ORCHARD_STATION_RING)
+    *stamp=advance_clock ? ++now : now;
 #else
     *stamp=now;
 #endif
@@ -137,6 +143,12 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
     }
     if (writes==8 && adapter.orchard_probe_slot) {
         assert(mapped && adapter.mlan_processing && card.cmdrsp_buf==&rx);
+#ifdef ORCHARD_STATION_RING
+        if (timed) {
+            assert(!probe && !readback && !locked && adapter.orchard_probe_slot==timed);
+            assert(timed->prediction.calibration.issued==2 && timed->prediction.clock_active==2);
+        } else
+#endif
         assert(probe && adapter.orchard_probe_slot==probe && readback->completed);
         writes=0;
     }
@@ -161,6 +173,25 @@ static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
     assert(orchard_tsf_complete(&clock_trial,r,status,clock_generation,++now));
     assert(orchard_tsf_phase(&clock_trial)==phase);
 #else
+#ifdef ORCHARD_STATION_RING
+    if (timed) {
+        assert(!probe && !readback && !pending && !pair && !secondary);
+        orchard_prediction *s=&timed->prediction;
+        const unsigned n=s->calibration.issued;
+        assert((n==1 || n==2) && s->clock_active==n && r==&s->calibration.io[n-1].request);
+        assert(orchard_host_clock_return(timed,&adapter,&overlap.request,status)==ORCHARD_FOREIGN);
+        assert(orchard_host_clock_return(timed,NULL,r,status)==ORCHARD_STALE);
+        assert(orchard_host_clock_return(timed,&card,r,status)==ORCHARD_STALE);
+        assert(orchard_host_clock_return(timed,&adapter,&s->calibration.io[2-n].request,status)==ORCHARD_STALE);
+        assert(orchard_host_clock_return(timed,&adapter,r,MLAN_STATUS_PENDING)==ORCHARD_STALE);
+        assert(s->clock_active==n && s->calibration.io[n-1].sample.request==r);
+        assert(orchard_host_clock_return(timed,&adapter,r,status)==ORCHARD_DELIVERED);
+        assert(orchard_host_clock_return(timed,&adapter,r,status)==ORCHARD_STALE);
+        assert(s->calibration.issued==n && !s->clock_active && !s->calibration.io[n-1].sample.request);
+        ++completions;
+        return MLAN_STATUS_SUCCESS;
+    }
+#endif
     if (secondary) {
         assert(!readback && !pending && !probe && !pair);
 #ifdef ORCHARD_HOST_MAILBOX
@@ -276,6 +307,27 @@ static void init(void)
 #else
 enum fault {Valid, Tag, Short, Failed, Late, Rejoin, Scan, Cancel, Invalid};
 
+static void clock_response(t_u64 tsf,enum fault fault)
+{
+    assert(tx.data_len==20 && load16(out)==20 && load16(out+2)==MLAN_TYPE_CMD &&
+           load16(out+4)==HostCmd_CMD_GET_TSF && load16(out+6)==16);
+    __builtin_memcpy(in,out,20);
+    store16(in+4,HostCmd_RET_BIT|HostCmd_CMD_GET_TSF);
+    __builtin_memcpy(in+12,&tsf,sizeof(tsf));
+    now+=100000;
+    switch (fault) {
+    case Valid: break;
+    case Tag: in[8]^=1; break;
+    case Short: store16(in,19); break;
+    case Failed: store16(in+10,1); break;
+    case Late: now+=1000000; break;
+    case Rejoin: orchard_association_changed(&station); break;
+    case Scan: adapter.scan_processing=MTRUE; break;
+    case Cancel: node.cmd_flag|=CMD_F_CANCELED; break;
+    case Invalid: __builtin_memset(in+12,0,8); break;
+    }
+}
+
 static void exchange(orchard_clock_io *op,t_ptr id,t_u64 tsf,enum fault fault)
 {
     writes=0;
@@ -299,23 +351,7 @@ static void exchange(orchard_clock_io *op,t_ptr id,t_u64 tsf,enum fault fault)
     assert(writes==6 && !locked && mapped && timer && adapter.curr_cmd==&node);
     if (pair) assert(orchard_pair_step(pair,&station,id)==ORCHARD_PAIR_WAIT);
     assert(!orchard_clock_issue(&station,&overlap,7) && !overlap.sample.before_ns);
-    assert(tx.data_len==20 && load16(out)==20 && load16(out+2)==MLAN_TYPE_CMD &&
-           load16(out+4)==HostCmd_CMD_GET_TSF && load16(out+6)==16);
-    __builtin_memcpy(in,out,20);
-    store16(in+4,HostCmd_RET_BIT|HostCmd_CMD_GET_TSF);
-    __builtin_memcpy(in+12,&tsf,sizeof(tsf));
-    now+=100000;
-    switch (fault) {
-    case Valid: break;
-    case Tag: in[8]^=1; break;
-    case Short: store16(in,19); break;
-    case Failed: store16(in+10,1); break;
-    case Late: now+=1000000; break;
-    case Rejoin: orchard_association_changed(&station); break;
-    case Scan: adapter.scan_processing=MTRUE; break;
-    case Cancel: node.cmd_flag|=CMD_F_CANCELED; break;
-    case Invalid: __builtin_memset(in+12,0,8); break;
-    }
+    clock_response(tsf,fault);
     if (pair && (fault==Late || fault==Rejoin || fault==Scan)) {
         assert(orchard_pair_step(pair,&station,id)==ORCHARD_PAIR_WAIT && pair->discard);
         assert(pending->sample.request && mapped && timer);

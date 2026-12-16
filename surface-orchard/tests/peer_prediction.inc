@@ -135,14 +135,99 @@ static void predict_controls(orchard_probe *p,t_u64 first_ns)
 }
 
 enum predict_fault {
-    Normal, Shared, WrappedNS, WrappedUS, LastInstant, BadPeer, BadBudget, DisconnectRX, WrongStamp,
+    Normal, Shared, WrappedNS, WrappedUS, InsideClock, InsideNext, LastInstant,
+    BadPeer, BadBudget, DisconnectRX, WrongStamp,
     WrongPeriod, ResetRX, WidthRX,
-    NoSecond, OldTime, CountryRX, DifferentMaster, SameCounter, WrongOwner,
+    NoSecond, OldTime, CountryRX, ClockGate, ClockOwner, ClockTag, ClockBad,
+    ClockLate, ClockGone, ClockCancel, ClockStale, ClockToken, ClockStopped,
+    DifferentMaster, SameCounter, WrongOwner,
     TokenSwap, PriorClock, AlreadyUsed, TooLate, Reverse, Disconnect, RejoinNow,
     PolicyMoved, CountryMoved, ChannelMoved, CancelledProbe, AddressMoved,
     InterruptedStart, InterruptedBind, StaleBind, NewPolicyBind, LostTimeBind,
     PredictEnd
 };
+
+extern int peer_gate_clock(orchard_probe *second,unsigned interrupt);
+
+static void predict_calibrate(orchard_probe *p,unsigned test)
+{
+    const t_ptr token=p->original->token;
+    orchard_prediction *s=&p->prediction;
+    orchard_clock_pair *clocks=&s->calibration;
+    assert(!timed && !pair && !pending && !s->clock_active && !clocks->issued);
+    assert(!orchard_host_clock_arm(p,NULL,token));
+    assert(!orchard_host_clock_arm(p,&adapter,token+1));
+    assert(!orchard_host_clock_arm(p,&adapter,(t_ptr)-7));
+    for (unsigned i=1;i<=5;++i) assert(!peer_gate_clock(p,i));
+    assert(peer_gate_clock(p,test==ClockGate ? 13 : 0)==(test!=ClockGate));
+    assert(!peer_gate_clock(p,0) && s->target.phase==OrchardPredictReading);
+    assert(!orchard_predict_project(&adapter,clocks));
+    timed=p;
+    now+=400000;
+    writes=0;
+    const int before=completions;
+    if (test==ClockOwner) {
+#ifdef ORCHARD_PEER_FUSION
+        /* READY is rejected by the single-interface worker before our
+         * drain point. FIRST represents a request still held by MLAN. */
+        trial_owner.phase=ORCHARD_TSF_FIRST;
+#else
+        ++adapter.orchard_aw.policy;
+#endif
+    }
+    advance_clock=test==InsideClock;
+    predict_main();
+#ifdef ORCHARD_PEER_FUSION
+    if (test==ClockOwner) assert(trial_owner.phase==ORCHARD_TSF_FIRST);
+    trial_owner.phase=0;
+#endif
+    if (test==ClockOwner || test==ClockGate) {
+        assert(!writes && !clocks->issued && !s->clock_active);
+        timed=NULL;
+        return;
+    }
+    for (unsigned j=0;j<2;++j) {
+        orchard_clock_io *op=&clocks->io[j];
+        assert(writes==6 && !locked && mapped && timer && adapter.curr_cmd==&node);
+        assert(s->clock_active==j+1 && clocks->issued==j+1 && !clocks->discard);
+        assert(clocks->sequence==token+6 && op->sample.token==token+6+j);
+        assert(op->sample.request==&op->request && node.pioctl_buf==&op->request);
+        predict_main();
+        assert(writes==6 && s->clock_active==j+1 && !peer_gate_clock(p,0));
+        enum fault reply=Valid;
+        if (!j && test==ClockTag) reply=Tag;
+        if (!j && test==ClockGone) orchard_aw_disconnected(&adapter.orchard_aw);
+        if (!j && test==ClockCancel) orchard_host_probe_abort(p);
+        if (j && test==ClockBad) reply=Failed;
+        if (j && test==ClockLate) reply=Late;
+        if (j && test==ClockStale) reply=Rejoin;
+        if (j && test==ClockToken) ++op->request.reserved_1;
+        if (j && test==ClockStopped) reply=Cancel;
+        clock_response(op->sample.before_ns/1000,reply);
+        adapter.cmd_sent=MFALSE;
+        adapter.data_sent=MTRUE;
+        mlan_process_pcie_interrupt_cb(&adapter,RX_CMD_RESP);
+        assert(adapter.data_sent && !adapter.mlan_processing && !locked);
+        adapter.data_sent=MFALSE;
+        assert(completions==before+1+(int)j && !op->sample.request);
+        if (s->target.phase==OrchardPredictRetired || j) break;
+        if (advance_clock) assert(writes==6 && s->clock_active==2);
+        else {
+            assert(writes==8 && !s->clock_active && orchard_clock_idle(&adapter));
+            assert(s->target.phase==OrchardPredictReading && clocks->issued==1);
+            now+=400000;
+            predict_main();
+        }
+    }
+    advance_clock=0;
+    timed=NULL;
+    assert(writes==8 && !s->clock_active && orchard_clock_idle(&adapter));
+    assert(!peer_gate_clock(p,0));
+    for (unsigned j=0;j<2;++j)
+        assert(orchard_host_clock_return(p,&adapter,&clocks->io[j].request,MLAN_STATUS_SUCCESS)==ORCHARD_STALE);
+    if (test<=LastInstant) assert(clocks->consumed && !clocks->discard && clocks->issued==2);
+    else assert(clocks->discard && !clocks->consumed);
+}
 
 static unsigned clock_scenario,clock_read;
 static mlan_status predict_clock(void *ctx,t_u64 *stamp)
@@ -181,6 +266,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i)
     }
     assert(orchard_predict_begin(&adapter,&link,100,100000));
     assert(!orchard_predict_begin(&adapter,&link,100,100000));
+    assert(!peer_gate_clock(p,0));
     now=(now/1000+1000)*1000;
     const t_u64 anchor=now/1000;
     for (unsigned j=0;j<2;++j) {
@@ -222,27 +308,32 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i)
     }
     assert(s->target.phase==OrchardPredictMeasured);
     prediction_commands();
-    static orchard_clock_pair requests;
-    __builtin_memset(&requests,0,sizeof(requests));
-    dispatch=1;
-    pair=&requests;
-    for (unsigned j=0;j<2;++j) {
-        now+=400000;
-        exchange(&pair->io[j],30006+10*i,now/1000,Valid);
-    }
-    if (i>=DifferentMaster && i<=AlreadyUsed) {
-        if (i==WrongOwner) pair->adapter=NULL;
-        if (i==TokenSwap) ++pair->io[1].sample.token;
-        if (i==PriorClock) pair->io[0].sample.before_ns=s->last_ns-1;
-        if (i==AlreadyUsed) pair->consumed=1;
-        assert(!orchard_predict_project(&adapter,pair));
-        assert(!orchard_predict_project(&adapter,pair));
+    if (i==InsideClock || i==InsideNext || (i>=ClockGate && i<=ClockStopped)) {
+        predict_calibrate(p,i);
+        if (i>LastInstant) return;
+    } else {
+        static orchard_clock_pair requests;
+        __builtin_memset(&requests,0,sizeof(requests));
+        dispatch=1;
+        pair=&requests;
+        for (unsigned j=0;j<2;++j) {
+            now+=400000;
+            exchange(&pair->io[j],30006+10*i,now/1000,Valid);
+        }
+        if (i>=DifferentMaster && i<=AlreadyUsed) {
+            if (i==WrongOwner) pair->adapter=NULL;
+            if (i==TokenSwap) ++pair->io[1].sample.token;
+            if (i==PriorClock) pair->io[0].sample.before_ns=s->last_ns-1;
+            if (i==AlreadyUsed) pair->consumed=1;
+            assert(!orchard_predict_project(&adapter,pair));
+            assert(!orchard_predict_project(&adapter,pair));
+            pair=NULL;
+            return;
+        }
+        assert(orchard_predict_project(&adapter,pair));
+        assert(pair->consumed && !orchard_predict_project(&adapter,pair));
         pair=NULL;
-        return;
     }
-    assert(orchard_predict_project(&adapter,pair));
-    assert(pair->consumed && !orchard_predict_project(&adapter,pair));
-    pair=NULL;
     assert(s->target.phase==OrchardPredictWaiting && !p->change.phase);
     const orchard_home_slot slot=s->target.grant.slot;
     now=slot.start_ns-1;
@@ -318,6 +409,8 @@ static void prediction_cases(t_u8 fields[77])
         card.rx_buf_list[i]=NULL;
     }
     station_test_drained(0,ingress.progressed,RingSize);
-    assert(ingress.progressed==264 && ingress.released==ingress.progressed);
-    puts("Peer prediction: 264 frames, 30 refusals, last ns, four sets of six controls and replies, no TX.");
+    assert(ingress.progressed==(PredictEnd-2)*8 && ingress.released==ingress.progressed);
+    printf("Peer prediction: %u frames, %d refusals, last ns, six sets of six controls and replies, no TX.\n",
+           (unsigned)ingress.progressed,PredictEnd-LastInstant-1);
+    puts("Clock worker: same and separate dispatch, 10 refusals, late returns and queue reuse.");
 }
