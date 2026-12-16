@@ -25,7 +25,9 @@ READERS = {
 }
 
 
-def check(nouveau, headers=None):
+def check(nouveau, headers=None, *, falcon=False):
+    if falcon and headers is None:
+        raise ValueError("The Falcon comparison needs the pinned GP106 headers")
     functions = []
     for path, (digest, names) in READERS.items():
         source = pinned(nouveau/"nvkm"/path, digest).decode()
@@ -42,7 +44,7 @@ def check(nouveau, headers=None):
         (work/"operations.h").write_text("".join(functions)+"\n")
         opts = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all", "-I", work]
-        obj, exe = work/"reference.o", work/"compare"
+        obj, exe = work/"reference.o", work/"paths"
         if headers is not None:
             for name, digest in STATUS.items():
                 (work/name).write_bytes(pinned(headers/name, digest))
@@ -58,11 +60,26 @@ def check(nouveau, headers=None):
                             ROOT/"tests/gp106_status_reference.cpp", "-o", work/"status"],
                            timeout=60, check=True)
             subprocess.run([work/"status"], timeout=60, check=True)
+        if falcon:
+            from check_gp106_channel import launch
+            for name, digest in (
+                    ("hw_psec_gp106.h", "8b86e6689b0b5802f42400b036205b59a5d701bdf0368ff777439055087fede9"),
+                    ("hw_pwr_gp106.h", "4666a4b4d7cb87245a20ede38a3f6b15a9119e82887e9187278460acb426105c")):
+                (work/name).write_bytes(pinned(headers/name, digest))
+            image, _ = launch.training_image(ROOT/"gpu/step.sm61.cubin")
+            (work/"OrchardStepImage.hpp").write_text(launch.extract(image).header(), encoding="ascii")
+            header = ROOT/"build/pascal-launch/clc1c0qmd.h"
+            (work/header.name).write_bytes(pinned(header, launch.HEADER_HASH))
+            subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_FALCON_BOOT",
+                            ROOT/"tests/gp106_falcon_registers.cpp", "-o", work/"falcon"],
+                           timeout=120, check=True)
+            subprocess.run([work/"falcon"], timeout=60, check=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("nouveau", type=Path, help="Linux v6.12 drivers/gpu/drm/nouveau")
     parser.add_argument("--gp106-headers", type=Path, help="Pinned nvgpu include/nvgpu/hw/gp106 directory")
+    parser.add_argument("--falcon", action="store_true", help="verify both GP106 controller register pages")
     args = parser.parse_args()
-    check(args.nouveau, args.gp106_headers)
+    check(args.nouveau, args.gp106_headers, falcon=args.falcon)

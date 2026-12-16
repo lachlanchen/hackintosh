@@ -32,6 +32,15 @@ class BootImportTests(unittest.TestCase):
             gpu.verify_falcon(obj)
             digest.side_effect = [gpu.FALCON_OBJECT, "0"*64]
             self.assertRaisesRegex(ValueError, "changed", gpu.verify_falcon, obj)
+            view = obj.with_name("FalconWindowTrace.o")
+            view.touch()
+            digest.side_effect = None
+            self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_falcon, view, window=True)
+            digest.return_value = gpu.WINDOW_OBJECT
+            self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_falcon, view)
+            gpu.verify_falcon(view, window=True)
+            names.return_value = imports - {"_memcpy"} | {gpu.LEAD_SYMBOL}
+            self.assertRaisesRegex(ValueError, "imports", gpu.verify_falcon, view, window=True)
 
     def test_firmware_preflight_cannot_inherit_copy_powers(self):
         owners = {f"_ref_{k}_{i}": owner for k, (owner, count) in enumerate(gpu.ACR_PROVIDERS.items())

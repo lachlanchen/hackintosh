@@ -1,20 +1,11 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "ScheduledEngine.hpp"
+#include "FifoPage.hpp"
 
 namespace orchard::pascal::channel {
 // The exclusive owner supplies exactly two pinned, uncached BAR0 pages.
 // These are not GPU virtual addresses or pointers accepted from user space.
-struct FifoPage {
-    volatile uint32_t *words;
-    uint64_t barOffset, length;
-
-    bool exact(uint64_t offset) const {
-        const auto start=reinterpret_cast<uintptr_t>(words);
-        return start && !(start%page) && start<=~uintptr_t(0)-page &&
-               length==page && barOffset==offset;
-    }
-};
 struct FifoViews {
     FifoPage global, slot;
     uint64_t generation, ticket;

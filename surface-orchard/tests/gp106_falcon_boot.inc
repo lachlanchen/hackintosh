@@ -156,6 +156,21 @@ public:
     bool write(sec2boot::Permit,sec2boot::Output,uint32_t) override { std::abort(); }
 };
 
+static void compareTrace(const Components &c,bool service,const Device &d,
+                         const Layout &layout,Bootstrap &expected) {
+    const bool pmu=d.unit==Unit::pmu;
+    uint32_t reference[Device::max*2]{};
+    auto *code=pmu ? expected.pmuBoot : expected.sec2Boot;
+    auto *record=pmu ? expected.pmuDmem : expected.sec2Dmem;
+    auto *vector=pmu ? &expected.pmuStart : &expected.sec2Start;
+    orchard_hs_reference(pmu ? c.unloadBoot.p : c.loadBoot.p,pmu ? c.unload.p : c.load.p,
+        pmu,pmu ? layout.images.unloadVA : layout.images.loadVA,layout.banks.shadowStart,
+        pmu ? expected.unloadPages : expected.loadPages,code,record,vector);
+    const auto words=oracleBoot(reference,Device::max,layout.instance.offset,d.epoch.hwcfg,
+                                d.seed,code,record,*vector,pmu,service,d.alias);
+    assert(words==d.count && !std::memcmp(reference,d.trace,8*words));
+}
+
 struct Rig {
     Device d;
     Space space{d};
@@ -175,19 +190,7 @@ struct Rig {
         }
     }
 
-    void compare(const Components &c,bool service) {
-        const bool pmu=d.unit==Unit::pmu;
-        uint32_t reference[Device::max*2]{};
-        auto *code=pmu ? expected.pmuBoot : expected.sec2Boot;
-        auto *record=pmu ? expected.pmuDmem : expected.sec2Dmem;
-        auto *vector=pmu ? &expected.pmuStart : &expected.sec2Start;
-        orchard_hs_reference(pmu ? c.unloadBoot.p : c.loadBoot.p,pmu ? c.unload.p : c.load.p,
-            pmu,pmu ? layout.images.unloadVA : layout.images.loadVA,layout.banks.shadowStart,
-            pmu ? expected.unloadPages : expected.loadPages,code,record,vector);
-        const auto words=oracleBoot(reference,Device::max,layout.instance.offset,d.epoch.hwcfg,
-                                    d.seed,code,record,*vector,pmu,service,d.alias);
-        assert(words==d.count && !std::memcmp(reference,d.trace,8*words));
-    }
+    void compare(const Components &c,bool service) { compareTrace(c,service,d,layout,expected); }
 
     bool through(State last) {
         for (unsigned i=0;i<10 && engine.state()!=last;++i) if (!engine.step(backing)) return false;

@@ -90,6 +90,22 @@ static bool do_not_warn(bool c) { assert(!c); return c; }
 #define fallthrough __attribute__((fallthrough))
 #include "operations.h"
 
+bool sec2_reference(const u32 *device,unsigned base,unsigned reset,unsigned irq,unsigned fault) {
+    struct nvkm_top top={0};
+    struct nvkm_device d={device,NULL,0,0,&top};
+    top.subdev.device=&d;
+    assert(!gk104_top_parse(&top));
+    int found=0;
+    for (int i=0;i<top.n;++i) {
+        const struct nvkm_top_device *e=top.device+i;
+        if (e->type!=NVKM_ENGINE_SEC2) continue;
+        if (found || e->inst || e->addr!=(int)base || e->reset!=(int)reset ||
+            e->intr!=(int)irq || e->fault!=(int)fault) return false;
+        ++found;
+    }
+    return found==1;
+}
+
 bool domain_reference(const u32 *device,unsigned instance,unsigned reset,unsigned irq,unsigned fault) {
     struct nvkm_top top={0};
     struct nvkm_device d={device,NULL,0,0,&top};

@@ -42,6 +42,7 @@ public:
     void cancel();
 private:
     friend class BootstrapEngine;
+    template<class> friend class ControllerWindow;
     enum class Phase { idle, prepared, confirmed, started, handed, placed, failed, binding };
     Phase phase_=Phase::idle;
     Arena arena_;

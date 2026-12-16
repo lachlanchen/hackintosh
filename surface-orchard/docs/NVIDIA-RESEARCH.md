@@ -1244,6 +1244,55 @@ firmware acceptance or a running GPU. The earlier [physical memory
 test](#physical-v2-on-the-surface) and [later failure on a different
 boot](FUSION.md#all-devices) were separate from this comparison.
 
+### GP106 controller windows
+
+The [window adapter](../gpu/gp106/FalconWindow.hpp) connects the
+startup worker and SEC2 queues to the same per-card owner. This is
+an unlinked object. It has no PCI provider, user client, reset owner,
+interrupt handler or right to a physical address. The owner must
+independently authenticate the firmware, pin the mappings and confirm
+quiescence before an unload. Memory fences alone cannot flush a PCI
+write or establish ownership.
+
+The [routing check](../gpu/gp106/FalconRoute.hpp) requires two matching
+engine tables and a single SEC2 instance zero. Nouveau takes its address
+from [TOP](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/top/gk104.c#L38-L96) through the
+[Falcon constructor](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/falcon/base.c#L255-L277).
+Require agreement with the GP106
+[controller selection](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/flcn_gp106.c#L57-L72) and
+[base addresses](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/falcon.h#L40-L41):
+PSEC at `0x87000` and PPWR at `0x10a000`. Keep the reset, interrupt
+and fault IDs separate and exclude other active users in each domain.
+The [protected region selector](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gm200.c#L53-L62)
+is in a different page; it may only select the two region limits.
+The PMU unload may not reuse either mapping.
+
+```sh
+bash scripts/build_gp106.sh falcon-window
+python3 -B tools/gp106_imports.py falcon-window "$WINDOW_OBJECT"
+python3 -B tools/check_gp106_route.py "$LINUX/drivers/gpu/drm/nouveau" \
+  --gp106-headers "$NVGPU/include/nvgpu/hw/gp106" --falcon
+python3 -B tools/check_gp106_loaders.py "$LINUX/drivers/gpu/drm/nouveau" "$GP106_FIRMWARE" --windows
+```
+
+Here `WINDOW_OBJECT` is the printed path to `FalconWindowTrace.o`, and
+`NVGPU` is the pinned checkout's `drivers/gpu/nvgpu` directory.
+The [route fixture](../tests/gp106_route.cpp) accepted 30,752 distinct
+domain combinations, checked every possible page field and compared
+[42 register addresses](../tests/gp106_falcon_registers.cpp) against
+the GP106 headers. The [RAM fixture](../tests/gp106_falcon_window.inc)
+exercised the volatile path through initial binding. The separate
+register model covered 1,218 operations and 12,222 interruptions,
+including both queue layouts, the FECS handoff and a subsequent
+PMU unload. These are not counts of actual GPU transactions.
+
+One regression let an unload older than the last SEC2 queue operation
+reach the mapper. Authentication ended before the queue work, so the
+bootstrap engine's last timestamp was insufficient. The window now
+enforces the later timestamp before acquiring the next view. Neither
+the RAM model nor the header comparison measures the Surface's live
+engine table. No controller was started on the card.
+
 ### FECS context handoff
 
 The [host exchange](../gpu/gp106/FecsExchange.cpp) connects the two SEC2

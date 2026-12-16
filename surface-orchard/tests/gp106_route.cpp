@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../gpu/gp106/EngineRoute.hpp"
+#include "../gpu/gp106/FalconRoute.hpp"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -14,6 +15,7 @@ using namespace orchard::pascal::route;
 #ifdef ORCHARD_ROUTE_ORACLE
 extern "C" uint32_t enable_reference(const uint32_t *,unsigned);
 extern "C" bool domain_reference(const uint32_t *,unsigned,unsigned,unsigned,unsigned);
+extern "C" bool sec2_reference(const uint32_t *,unsigned,unsigned,unsigned,unsigned);
 extern "C" bool route_reference(const uint32_t *,const uint32_t *,uint32_t,uint32_t,
                                  unsigned,unsigned,unsigned,unsigned,uint32_t);
 #endif
@@ -158,7 +160,72 @@ static void domainFields() {
     std::printf("GP106 domains: %u triples, %u wide IDs and 768 refusals. No device.\n",accepted,wide);
 }
 
+static void secureController() {
+    using namespace orchard::pascal::frame::acr;
+    auto s=example();
+    auto add=[&](unsigned r,unsigned i,unsigned f) {
+        s.device[6]=0x8000000eu|(r<<9)|(i<<15);
+        s.device[7]=0x80087005u|(f<<3);
+        s.device[8]=type(13);
+    };
+    Controllers answer{};
+    assert(!controllers(s,next(s),answer));
+    unsigned paths=0;
+    for (unsigned r=0;r<32;++r) for (unsigned i=0;i<32;++i) for (unsigned f=0;f<32;++f) {
+        add(r,i,f);
+        const bool permitted=r!=13 && i!=24;
+        const Domains d{1u<<r,1u<<i,1u<<f};
+        assert(controllers(s,next(s),answer)==permitted);
+        if (permitted) {
+            assert(answer.generation==s.generation && answer.ordinal==s.ordinal+1 && answer.sec2==d);
+            ++paths;
+        }
+#ifdef ORCHARD_ROUTE_ORACLE
+        assert(sec2_reference(s.device,sec2Page,r,i,f));
+#endif
+#ifdef ORCHARD_GP106_TOP
+        const unsigned data=s.device[7];
+        assert((top_device_info_data_pri_base_v(data)<<top_device_info_data_pri_base_align_v())==sec2Page);
+        assert(top_device_info_data_inst_id_v(data)==0 && top_device_info_data_fault_id_v(data));
+        assert(top_device_info_data_fault_id_enum_v(data)==f);
+#endif
+    }
+    add(2,9,22);
+    for (unsigned n=0;n<4096;++n) {
+        auto shifted=s;
+        shifted.device[7]=(shifted.device[7]&~0xfff000u)|(n<<12);
+        assert(controllers(shifted,next(shifted),answer)==(n==sec2Page/4096));
+    }
+    for (unsigned i=0;i<16;++i) {
+        auto bad=s;
+        switch (i) {
+        case 0: bad.device[7]|=1u<<26; break;
+        case 1: bad.device[7]|=1u<<8; break;
+        case 2: bad.device[7]&=~4u; break;
+        case 3: bad.device[6]&=~4u; break;
+        case 4: bad.device[6]&=~8u; break;
+        case 5: bad.device[8]=type(12); break;
+        case 6: bad.device[6]|=32; break;
+        case 7: bad.device[7]=0x8010a005; break;
+        case 8: bad.device[7]|=1u<<30; break;
+        case 9: bad.device[0]|=4|(2u<<9); break;
+        case 10: bad.device[3]|=8|(9u<<15); break;
+        case 11: bad.device[4]|=4|(22u<<3); break;
+        case 12: bad.device[1]=0x80087001; break;
+        case 13: bad.device[4]=0x8010a001; break;
+        case 14: for (unsigned j=6;j<9;++j) bad.device[j+3]=s.device[j]; break;
+        case 15: bad.device[9]=6|(2u<<9); break; // no runlist
+        }
+        answer.generation=707;
+        assert(!controllers(bad,next(bad),answer) && answer.generation==707);
+        assert(!controllers(s,next(bad),answer) && answer.generation==707);
+    }
+    assert(paths==30752);
+    std::printf("SEC2: %u distinct routes, all 4096 pages, 32 changes and domain conflicts.\n",paths);
+}
+
 int main() {
+    secureController();
     enableFields();
     domainFields();
     unsigned count=0;

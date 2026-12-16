@@ -136,23 +136,27 @@ case ${1:-identity} in
       exit 1
     fi
     exit 0 ;;
-  acr-memory|falcon-boot)
+  acr-memory|falcon-boot|falcon-window)
     python3 tools/build_pascal_launch.py
     acr_objects=()
     common=(AcrSpace FirmwareBank Sec2Exchange Sec2Transport FecsExchange FrameArena
             GrContext GrDistribution GrWorkspace ChannelImage ChannelTrace)
-    if [[ $mode == falcon-boot ]]; then
-      option=-DORCHARD_FALCON_BOOT
+    if [[ $mode == falcon-window ]]; then
+      option=(-DORCHARD_FALCON_BOOT -DORCHARD_FALCON_WINDOW)
+      object=FalconWindowTrace
+      units=(FalconWindow FalconBoot EngineRoute "${common[@]}")
+    elif [[ $mode == falcon-boot ]]; then
+      option=(-DORCHARD_FALCON_BOOT)
       object=FalconBootTrace
       units=(FalconBoot "${common[@]}")
     else
-      option=-DORCHARD_ACR_DMA
+      option=(-DORCHARD_ACR_DMA)
       object=AcrPreflight
       units=(AcrMemory "${common[@]}" TrainingMemory QueueBacking)
     fi
     for unit in "${units[@]}"; do
       xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext -Wall -Wextra -Werror \
-        -Wframe-larger-than=2048 -Wno-deprecated-declarations "$option" -Ibuild/pascal-launch \
+        -Wframe-larger-than=2048 -Wno-deprecated-declarations "${option[@]}" -Ibuild/pascal-launch \
         -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
       acr_objects+=("$out/$unit.o")
     done
@@ -368,7 +372,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window|pmu-sequence]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window|pmu-sequence]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

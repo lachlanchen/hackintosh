@@ -78,7 +78,8 @@ def records(files):
     return payload
 
 
-def check(source, firmware, *, mapped=False, dma=False, controller=False):
+def check(source, firmware, *, mapped=False, dma=False, controller=False, windows=False):
+    controller = controller or windows
     if dma and controller:
         raise ValueError("Build the DMA owner and controller separately")
     mapped = mapped or dma or controller
@@ -122,6 +123,9 @@ def check(source, firmware, *, mapped=False, dma=False, controller=False):
             from check_gp106_boot import build
             extra += ["-DORCHARD_FALCON_BOOT", fw.ROOT/"gpu/gp106/FalconBoot.cpp",
                       build(source, root, flags, SOURCES["nvkm/subdev/acr/gp102.c"])]
+        if windows:
+            extra += ["-DORCHARD_FALCON_WINDOW", fw.ROOT/"gpu/gp106/FalconWindow.cpp",
+                      fw.ROOT/"gpu/gp106/EngineRoute.cpp"]
         if dma:
             from check_gp106_context import dma_headers
             include = root/"fixture"
@@ -129,8 +133,10 @@ def check(source, firmware, *, mapped=False, dma=False, controller=False):
             dma_headers(include)
             extra += ["-DORCHARD_ACR_DMA", "-I", include, "-iquote", fw.ROOT/"tests",
                       *(fw.ROOT/"gpu/gp106"/f for f in ("AcrMemory.cpp", "TrainingMemory.cpp",
-                        "QueueBacking.cpp", "GrContext.cpp", "GrDistribution.cpp", "GrWorkspace.cpp",
-                        "ChannelImage.cpp", "ChannelTrace.cpp"))]
+                        "QueueBacking.cpp"))]
+        if windows or dma:
+            extra += [fw.ROOT/"gpu/gp106"/f for f in ("GrContext.cpp", "GrDistribution.cpp",
+                      "GrWorkspace.cpp", "ChannelImage.cpp", "ChannelTrace.cpp")]
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags, "-DORCHARD_HS_REFERENCE",
                         fw.ROOT/"tests/gp106_firmware.cpp", fw.ROOT/"gpu/gp106/FirmwareBank.cpp",
                         *extra, obj, "-o", test], check=True, timeout=300 if mapped else 60)
@@ -150,5 +156,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dma", action="store_true", help="also test the private host DMA owner against IOKit fixtures")
     mode.add_argument("--controller", action="store_true", help="compare SEC2/PMU boot writes without MMIO")
+    mode.add_argument("--windows", action="store_true", help="exercise the same writes through RAM-backed pages")
     args = parser.parse_args()
-    check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma, controller=args.controller)
+    check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma,
+          controller=args.controller, windows=args.windows)
