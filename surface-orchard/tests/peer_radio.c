@@ -156,7 +156,12 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
             assert(filtering->phase==orchard_action_state(filtering->step,OrchardActionSent));
         } else if (timed) {
             assert(!probe && !readback && !locked && adapter.orchard_probe_slot==timed);
-            assert(timed->prediction.calibration.issued==2 && timed->prediction.clock_active==2);
+            const orchard_prediction *s=&timed->prediction;
+            if (s->clock_active) assert(s->calibration.issued==2 && s->clock_active==2);
+            else {
+                assert(s->target.phase==OrchardPredictClosing && s->anchors[1].consumed);
+                assert(s->filter.phase==orchard_action_state(OrchardActionRemove,OrchardActionSent));
+            }
         } else
 #endif
         assert(probe && adapter.orchard_probe_slot==probe && readback->completed);

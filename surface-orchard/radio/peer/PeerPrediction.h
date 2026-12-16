@@ -149,12 +149,10 @@ static inline int orchard_predict_bracket(mlan_adapter *a,t_ptr token)
     orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
     if (!p || p->token!=token || !orchard_worker_pair(p,a)) return 0;
     orchard_prediction *s=&p->prediction;
-    const t_u32 phase=__atomic_load_n(&s->target.phase,__ATOMIC_ACQUIRE);
-    if ((phase!=OrchardPredictOpening && phase!=OrchardPredictQueued) ||
-        !orchard_predict_move(s,phase,OrchardPredictOwned)) return 0;
+    if (!orchard_predict_move(s,OrchardPredictOpening,OrchardPredictOwned)) return 0;
     const int ok=!s->bracketed && !s->filter.probe && !s->count && !s->cross_serial;
     if (ok) s->bracketed=MTRUE;
-    return orchard_predict_publish(s,phase) && ok;
+    return orchard_predict_publish(s,OrchardPredictOpening) && ok;
 }
 
 /* The station owner supplies two independent receipt envelopes only
@@ -173,13 +171,7 @@ static inline int orchard_predict_witness(mlan_adapter *a,t_ptr token,unsigned w
         (void)orchard_predict_publish(s,OrchardPredictReceived);
         return 0;
     }
-    const orchard_clock_pair *pair=&s->anchors[s->count];
-    if (!orchard_predict_mark(a,p) || pair->issued!=1 || pair->discard || pair->consumed ||
-        !orchard_aw_same_peer(&s->peer,&x->binding) || !orchard_aw_same_peer(&s->peer,&y->binding) ||
-        x->serial<=s->cross_serial || x->serial>=y->serial || !x->generation ||
-        x->generation!=y->generation || (s->count && s->clock_generation!=x->generation) ||
-        x->before_ns<=pair->io[0].sample.after_ns || x->before_ns>=x->after_ns ||
-        x->after_ns>=y->before_ns || y->before_ns>=y->after_ns || y->after_ns>s->last_ns)
+    if (!orchard_predict_mark(a,p) || !orchard_witness_ready(s,window,x,y,s->last_ns))
         return orchard_predict_publish(s,OrchardPredictRetired);
     s->witnesses[0]=*x;
     s->witnesses[1]=*y;

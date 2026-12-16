@@ -77,13 +77,13 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
     path->leave(0);
 }
 
-extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *link) {
+extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *link,int bracketed) {
     path->enter(stamp);
     auto &owner=path->card.owner;
     auto &renew=path->host.peerRenew;
     orchard_observation request{stationID,peerID,renew.token,*link,100000,100};
     path->card.work.gate=false;
-    assert(!owner.observe(request));
+    assert(!owner.observe(request,bracketed));
     path->card.work.gate=true;
     for (unsigned i=0;i<15;++i) {
         auto bad=request;
@@ -104,11 +104,79 @@ extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *lin
         case 13: bad.worst_ns=16384000; break;
         case 14: Host::clockNs=renew.result.requested_ns+100000000; break;
         }
-        assert(!owner.observe(bad) && renew.prediction.target.phase==OrchardPredictOff);
+        assert(!owner.observe(bad,bracketed) && renew.prediction.target.phase==OrchardPredictOff);
         Host::clockNs=stamp;
     }
-    assert(owner.observe(request) && !owner.observe(request));
+    assert(owner.observe(request,bracketed) && !owner.observe(request,!bracketed));
+    assert(renew.prediction.bracketed==bracketed);
     memset(&request,0,sizeof(request));
+    path->leave(1);
+}
+
+// Synthetic NXP timestamp records. Keep each event independent of the
+// timing and contents of the action being dated.
+static orchard_timed_receipt eventRecord(const orchard_cross_event &e) {
+    orchard_timed_receipt r{e.binding,e.serial,e.generation,e.era_ns,e.before_ns,e.after_ns,{}};
+    const t_u64 period=e.stamp.period_ns;
+    const bool micros=period>((t_u64)1<<32);
+    const t_u64 tick=(e.stamp.early_ns+100)/(micros ? 1000 : 1);
+    for (unsigned j=0;j<8;++j) r.timestamp[j]=t_u8(tick>>(8*j));
+    r.timestamp[8]=micros ? 1 : 100;
+    r.timestamp[10]=micros ? 1 : 2;
+    r.timestamp[11]=period ? 3 : 2;
+    return r;
+}
+
+extern "C" void peer_handoff_receipts(t_u64 stamp,unsigned window,
+                                      const orchard_cross_event *left,const orchard_cross_event *right) {
+    path->enter(stamp);
+    auto &owner=path->card.owner;
+    auto &renew=path->host.peerRenew;
+    auto &s=renew.prediction;
+    orchard_station_receipts proof{stationID,peerID,renew.token,window,
+                                   {eventRecord(*left),eventRecord(*right)}};
+    assert(s.target.phase==OrchardPredictReceived);
+    if (!s.bracketed) {
+        assert(!owner.receipts(proof) && s.target.phase==OrchardPredictReceived);
+        path->leave(0);
+        return;
+    }
+    const auto prior=s.last_ns;
+    for (unsigned i=0;i<20;++i) {
+        auto bad=proof;
+        auto &x=bad.events[0];
+        auto &y=bad.events[1];
+        switch (i) {
+        case 0: ++bad.station; break;
+        case 1: ++bad.peer; break;
+        case 2: ++bad.probe; break;
+        case 3: bad.window=3-window; break;
+        case 4: ++x.binding.epoch[1]; break;
+        case 5: ++y.binding.association; break;
+        case 6: ++x.binding.remote[2]; break;
+        case 7: y.timestamp[8]=0; break;
+        case 8: x.timestamp[10]|=0x10; break;
+        case 9: y.timestamp[11]|=4; break;
+        case 10: ++x.era_ns; break;
+        case 11: ++x.generation; break;
+        case 12: y.serial=x.serial; break;
+        case 13: x.serial=s.cross_serial; break;
+        case 14: x.before_ns=s.anchors[window-1].io[0].sample.after_ns; break;
+        case 15: y.before_ns=x.after_ns; break;
+        case 16: y.after_ns=stamp+1; break;
+        case 17: y.timestamp[11]^=1; break;
+        case 18: Host::clockNs=prior-1; break;
+        case 19: path->card.work.gate=false; break;
+        }
+        assert(!owner.receipts(bad) && s.target.phase==OrchardPredictReceived);
+        assert(s.last_ns==prior && !Host::scheduled);
+        path->card.work.gate=true;
+        Host::clockNs=stamp;
+    }
+    assert(owner.receipts(proof) && !owner.receipts(proof));
+    memset(&proof,0,sizeof(proof));
+    assert(s.target.phase==OrchardPredictTrail && s.last_ns==stamp);
+    assert(s.witnesses[0].serial==left->serial && s.witnesses[1].serial==right->serial);
     path->leave(1);
 }
 

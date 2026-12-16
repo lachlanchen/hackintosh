@@ -73,7 +73,7 @@ static bool postObservation(Context *host,const orchard_peer_registration &initi
 }
 
 bool queueObservation(Context *host,const orchard_peer_registration &initial,
-                      const orchard_observation &request) {
+                      const orchard_observation &request,bool bracketed) {
     static const uint8_t zero[6]={};
     const auto &link=request.binding;
     uint64_t now=0;
@@ -91,10 +91,48 @@ bool queueObservation(Context *host,const orchard_peer_registration &initial,
     if (!__atomic_compare_exchange_n(&s.target.phase,&off,OrchardPredictOwned,false,
                                      __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return false;
     s.peer=link;
+    s.bracketed=bracketed;
     s.ppm=request.ppm;
     s.worst_ns=request.worst_ns;
     s.last_ns=now;
     return postObservation(host,initial,OrchardPredictQueued);
+}
+
+// Reject a late proof without consuming the current window. A loss of
+// registration after acceptance is terminal, as for queueConfirmation.
+bool queueReceipts(Context *host,const orchard_peer_registration &initial,
+                   const orchard_station_receipts &proof) {
+    uint64_t now=0;
+    if (!proof.station || !proof.peer || proof.station==proof.peer ||
+        !proof.window || proof.window>2 || !observationTime(host,initial,proof.probe,now)) return false;
+    orchard_cross_event events[2]{};
+    for (unsigned i=0;i<2;++i) {
+        const auto &v=proof.events[i];
+        auto &e=events[i];
+        if (!orchard_rx_timestamp(v.timestamp,sizeof(v.timestamp),&e.stamp)) return false;
+        const auto period=e.stamp.period_ns;
+        if ((period ? v.era_ns%period : v.era_ns) || v.era_ns>UINT64_MAX-e.stamp.late_ns) return false;
+        e.binding=v.binding;
+        e.serial=v.serial;
+        e.generation=v.generation;
+        e.era_ns=v.era_ns;
+        e.before_ns=v.before_ns;
+        e.after_ns=v.after_ns;
+    }
+    auto &s=host->peerRenew.prediction;
+    t_u32 prior=OrchardPredictReceived;
+    if (!__atomic_compare_exchange_n(&s.target.phase,&prior,OrchardPredictOwned,false,
+                                     __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return false;
+    if (!orchard_witness_ready(&s,proof.window,&events[0],&events[1],now)) {
+        t_u32 owned=OrchardPredictOwned;
+        (void)__atomic_compare_exchange_n(&s.target.phase,&owned,prior,false,
+                                           __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+        return false;
+    }
+    s.witnesses[0]=events[0];
+    s.witnesses[1]=events[1];
+    s.last_ns=now;
+    return postObservation(host,initial,OrchardPredictTrail);
 }
 
 bool queueConfirmation(Context *host,const orchard_peer_registration &initial,

@@ -3631,6 +3631,32 @@ tests the ordering of independent observations, **not** the availability
 of a matching pair on this firmware. The feature remains unselected on
 normal and USB boots. No change to the working station interface.
 
+#### Station receipt handoff
+
+The isolated [controller](../radio/peer/PeerManagement.inc) can choose
+the clocked path when it queues the initial observation. It cannot switch
+an open filter to this mode. The two receipt records for each window
+carry the connection and device-clock identities, prior bounds and just
+the [12 timestamp bytes](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_decl.h#L1363-L1394).
+Use the stated unit, accuracy, position and width. A generic
+[timestamp](https://www.radiotap.org/fields/timestamp.html) is not
+automatically a [station TSFT](https://www.radiotap.org/fields/TSFT.html).
+
+The [gate](../radio/peer/PeerRenew.inc) checks the two live port IDs,
+renewal, window, ordering, generation and rollover era. It copies only
+normalized values. It never follows an MLAN pointer or submits a command.
+A stale handoff does not consume an open window. Only the worker can
+use the trailing station sample to establish the combined bounds. An
+unrelated source of precomputed times cannot complete this path.
+
+The [handoff fixture](../tests/peer_handoff.inc) checks six successful
+pairs and 120 malformed submissions. The [interrupt fixture](../tests/peer_prediction.inc)
+covers a station transfer delaying filter removal and a free queue
+starting removal in the same interrupt turn as the last timing response.
+All timestamp sources and device replies in this test are synthetic.
+Neither an independent hardware clock source nor the two port lifetimes
+on a real Surface are established by this test.
+
 #### Peer import resolution
 
 The two build commands above also run a [kernel library check](../tools/peer_imports.py)

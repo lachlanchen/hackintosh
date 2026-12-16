@@ -155,7 +155,7 @@ extern "C" void peer_gate_observation(orchard_probe *second,t_u64 stamp,unsigned
     case 4: host.adapter=nullptr; break;
     case 5: host.mainCall=nullptr; break;
     }
-    assert(queueObservation(&host,r,request)==(interrupt>13));
+    assert(queueObservation(&host,r,request,false)==(interrupt>13));
     assert(scheduled==unsigned(interrupt>=13));
     if (interrupt==13) assert(second->box.cancelled);
     active=nullptr;

@@ -35,6 +35,20 @@ typedef struct {
     orchard_rx_latch left,right;
 } orchard_confirmation;
 
+// Only from a trusted local clock source, never the frame being dated.
+// Copy just the 12 timestamp bytes, not a descriptor or an address.
+typedef struct {
+    orchard_peer_binding binding;
+    orchard_stamp_word serial,generation,era_ns,before_ns,after_ns;
+    unsigned char timestamp[12];
+} orchard_timed_receipt;
+
+typedef struct {
+    orchard_stamp_word station,peer,probe;
+    orchard_stamp_count window;
+    orchard_timed_receipt events[2];
+} orchard_station_receipts;
+
 static inline int orchard_aw_same_peer(const orchard_peer_binding *a,const orchard_peer_binding *b)
 {
     return a->association==b->association && a->channel==b->channel &&

@@ -36,6 +36,24 @@ typedef struct {
     t_u32 clock_active;
     t_u8 country[COUNTRY_CODE_LEN],count,bracketed;
 } orchard_prediction;
+
+// The gate and the serialized station owner both hold OrchardPredictOwned
+// here. Read only the published measurement, never an MLAN adapter field.
+static inline int orchard_witness_ready(const orchard_prediction *s,unsigned window,
+                      const orchard_cross_event *x,const orchard_cross_event *y,t_u64 now)
+{
+    if (!s->bracketed || s->count>=2 || window!=s->count+1u || now<s->last_ns ||
+        __atomic_load_n(&s->clock_active,__ATOMIC_ACQUIRE)) return 0;
+    const orchard_clock_pair *pair=&s->anchors[s->count];
+    return pair->issued==1 && !pair->discard && !pair->consumed &&
+        orchard_aw_same_peer(&s->peer,&x->binding) && orchard_aw_same_peer(&s->peer,&y->binding) &&
+        x->serial>s->cross_serial && x->serial<y->serial && x->generation &&
+        x->generation==y->generation && (!s->count || s->clock_generation==x->generation) &&
+        x->stamp.period_ns==y->stamp.period_ns && x->stamp.period_ns==s->pending.stamp.period_ns &&
+        (!s->count || s->device_period==x->stamp.period_ns) &&
+        x->before_ns>pair->io[0].sample.after_ns && x->before_ns<x->after_ns &&
+        x->after_ns<y->before_ns && y->before_ns<y->after_ns && y->after_ns<=now;
+}
 #endif
 
 /* Fixed addresses for all three reads. A callback never dereferences a
