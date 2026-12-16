@@ -14,6 +14,28 @@ static void placement() {
     assert(p.generation==7 && p.ticket==43 && p.ordinal==57 && p.slots.instanceVram==0x400000);
     assert(p.slots.userdPoolVram==0x401000 && p.runlist==0x601000);
     assert(p.lane.instance==2 && p.lane.list==3 && p.lane.pbdma==3 && p.lane.engine==1);
+    // Valid generic TOP layouts can exceed the GP106 status arrays.
+    for (unsigned engine=8;engine<15;++engine) {
+        auto e=f.evidence;
+        e.first.device[3]=e.second.device[3]=0x80600032u|(engine<<26);
+        route::Lane lane{};
+        assert(route::dedicatedCopy(e.first,e.second,f.index,p.slots,lane) && lane.engine==engine);
+        Placement unused{};
+        assert(place(f.memory,e,f.grant,f.index,unused)==(engine==8));
+    }
+    for (unsigned queue=4;queue<32;++queue) {
+        Fixture invalid;
+        for (auto *s:{&invalid.evidence.first,&invalid.evidence.second}) {
+            s->queueInfo=(s->queueInfo&~255u)|(queue+1);
+            s->runMask[queue]=s->runMask[3];
+            s->runMask[3]=0;
+        }
+        const auto &e=invalid.evidence;
+        route::Lane lane{};
+        assert(route::dedicatedCopy(e.first,e.second,invalid.index,p.slots,lane) && lane.pbdma==queue);
+        assert(invalid.prepare()==kIOReturnBadArgument && !bus.allocations && !bus.commands && !bus.releases);
+        invalid.released();
+    }
     for (int i=0;i<19;++i) {
         auto g=f.grant;
         auto m=f.memory;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "CopyWindow.hpp"
+#include "CopyStatus.hpp"
 #include "Pramin.hpp"
 
 namespace orchard::pascal::copy {
@@ -24,6 +25,8 @@ bool Window::validViews() const {
     if (!v.selector.exact(selector&~(page-1)) || !v.instance.exact(aperturePage(id_.instance)) ||
         !v.list.exact(aperturePage(p.runlist)) || !v.userd.exact(aperturePage(id_.userd)) ||
         !f.global.exact(0x2000) || !f.slot.exact(0x800000+(id_.channel*8/page)*page) ||
+        !v.dmaStatus.exact(status::dmaPage) || !v.copyStatus.exact(status::copyPage) ||
+        p.lane.engine>=status::engines || p.lane.pbdma>=status::queues || p.lane.instance>=route::copies ||
         f.generation!=p.generation || f.ticket!=p.ticket) return false;
     const auto separate=[this](const volatile void *address,size_t bytes) {
         return memory_.separate(address,bytes) && apart(address,bytes,this,sizeof(*this)) &&
@@ -32,7 +35,8 @@ bool Window::validViews() const {
             apart(address,bytes,&hold_.ticket,8);
     };
     if (!separate(&copies_,sizeof(copies_))) return false;
-    const channel::FifoPage views[]={v.selector,v.instance,v.list,v.userd,f.global,f.slot};
+    const channel::FifoPage views[]={v.selector,v.instance,v.list,v.userd,f.global,f.slot,
+                                    v.dmaStatus,v.copyStatus};
     for (unsigned i=0;i<sizeof(views)/sizeof(*views);++i) {
         if (!separate(views[i].words,page) || !apart(views[i].words,page,&copies_,sizeof(copies_))) return false;
         for (unsigned j=0;j<i;++j)
@@ -63,8 +67,29 @@ bool Window::observe(bool &idle) {
     if (!selected() || !device_.observe(id_,views_,o) || !selected() ||
         o.generation!=p.generation || o.ticket!=p.ticket || o.ordinal<=ordinal_ ||
         !same(o.lane,p.lane) || !o.exclusive || !o.faultFree) return fail();
+    // The owner still has to drain writes and prove exclusivity. Independently
+    // require two stable status samples; these words never establish ownership.
+    const auto &f=views_.fifo;
+    auto sample=[&](status::Sample &s) {
+        if (!selected()) return false;
+        s.fifoInterrupt=f.global.words[(status::fifoInterrupt%page)/4];
+        s.mmuFault=f.global.words[(status::mmuFault%page)/4];
+        s.dmaInterrupt=f.global.words[(status::dmaInterrupt%page)/4];
+        if (!selected()) return false;
+        s.copyInterrupt=views_.copyStatus.words[(status::interrupt(p.lane.instance)%page)/4];
+        if (!selected()) return false;
+        s.engineState=f.global.words[(status::engine(p.lane.engine)%page)/4];
+        s.dmaState=views_.dmaStatus.words[(status::dma(p.lane.pbdma)%page)/4];
+        s.binding=f.slot.words[(id_.channel*8%page)/4];
+        return selected();
+    };
+    status::Sample first{},second{};
+    static_assert(sizeof(first)==7*sizeof(uint32_t));
+    if (!sample(first) || !sample(second) || __builtin_memcmp(&first,&second,sizeof(first))) return fail();
+    const auto checked=status::inspect(first,id_.channel,id_.group,0x80000000u|uint32_t(id_.instance>>12));
+    if (checked==status::Result::reject) return fail();
     ordinal_=o.ordinal;
-    idle=o.idle;
+    idle=o.idle && checked==status::Result::idle;
     return true;
 }
 

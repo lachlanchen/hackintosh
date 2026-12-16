@@ -2,6 +2,7 @@
 #include "gp106_copy_fixture.hpp"
 #include "gp106_copy_model.hpp"
 #include "../gpu/gp106/CopyWindow.hpp"
+#include "../gpu/gp106/CopyStatus.hpp"
 #include <cstdio>
 
 using namespace orchard::pascal;
@@ -12,10 +13,13 @@ using fixture::bus;
 namespace {
 enum class Fault {
     none, reserve, generation, ticket, shortPage, wrongPage, alias, separateMapping, shadow,
-    selected, bound, pending, preempt, dirtyRam, dirtyList, dirtyUser, wrongLane, revoked, error, clock, expire,
+    selected, bound, pending, preempt, dmaShort, ceWrong, ceAlias, fifoFault, dmaFault, mmuFault,
+    ceFault, engineFault, engineBusy, foreignChannel, dmaSwitch, dirtyRam, dirtyList, dirtyUser,
+    wrongLane, revoked, error, clock, expire, changeBinding, statusLoss,
     beforePut, unbound, activePreempt, activePending,
     stale, moved, timeout, corruptRam, corruptList, corruptTail, neverIdle, neverFetched,
-    rewind, overshoot, put, pause, lateFault, losePower, leaveBusy, clear, release, count
+    rewind, overshoot, put, pause, lateFault, lateDma, lateCopy, lateSwitch, losePower, leaveBusy,
+    clear, release, count
 };
 struct alignas(page) Page { uint32_t words[page/4]; };
 constexpr uint32_t guard=0x5a5a5a5a;
@@ -28,9 +32,11 @@ struct Board final : copy::Device {
     Readbacks &readback;
     Binding id{};
     Placement p{};
-    Page global{},slot{},selector{},port[3]{},store[3]{};
+    Page global{},slot{},selector{},port[3]{},store[3]{},dma{},ce{};
     unsigned alias[3]{},offsets[3]{},selected=0,observations=0,changes=0,progress=0,pauses=0;
     unsigned interrupt=0,online=0;
+    unsigned disconnect=0;
+    mutable unsigned checks=0;
     uint64_t now=17,addresses[3]{};
     bool opened=false,isolated=false,released=false,reset=false,transferred=false,injected=false;
 
@@ -81,7 +87,9 @@ struct Board final : copy::Device {
         }
         auto data=[&](unsigned i) { return channel::FifoPage{port[alias[i]].words,offsets[i],page}; };
         v={{selector.words,0x1000,page},data(0),data(1),data(2),
-           {{global.words,0x2000,page},{slot.words,0x800000u+b.channel/512*4096,page},f.epoch,f.ticket}};
+           {{global.words,0x2000,page},{slot.words,0x800000u+b.channel/512*4096,page},f.epoch,f.ticket},
+           {dma.words,0x3000,page},{ce.words,0x104000,page}};
+        assert(p.lane.engine==1 && p.lane.pbdma==3);
         for (auto &x:store[2].words) x=guard;
         auto *user=store[2].words+b.userd%page/4;
         std::memset(user,0,512);
@@ -101,6 +109,17 @@ struct Board final : copy::Device {
         case Fault::bound: slot.words[id.channel%512*2]=1; break;
         case Fault::pending: global.words[(0x284+3*8)/4]=0x100000; break;
         case Fault::preempt: global.words[0x634/4]=0x100000; break;
+        case Fault::dmaShort: --v.dmaStatus.length; break;
+        case Fault::ceWrong: v.copyStatus.barOffset+=page; break;
+        case Fault::ceAlias: v.copyStatus.words=v.dmaStatus.words; break;
+        case Fault::fifoFault: global.words[0x100/4]=1; break;
+        case Fault::mmuFault: global.words[0x59c/4]=2; break;
+        case Fault::dmaFault: global.words[0x5a0/4]=8; break;
+        case Fault::ceFault: ce.words[0x510/4]=4; break;
+        case Fault::engineFault: global.words[0x648/4]=0x40000000; break;
+        case Fault::engineBusy: global.words[0x648/4]=0x80002000|id.channel; break;
+        case Fault::foreignChannel: global.words[0x648/4]=0x2000|(id.channel^1); break;
+        case Fault::dmaSwitch: dma.words[0x8c/4]=0x8000; break;
         case Fault::dirtyRam: store[0].words[1023]=8; break;
         case Fault::dirtyList: store[1].words[456]=23; break;
         case Fault::dirtyUser: user[127]=42; break;
@@ -109,6 +128,17 @@ struct Board final : copy::Device {
         return true;
     }
     bool current(const Binding &b,const Views &v) const override {
+        if (observations==4 && (fault==Fault::changeBinding || fault==Fault::statusLoss)) {
+            ++checks;
+            if (fault==Fault::statusLoss && checks==disconnect) {
+                ++f.ready;
+                return false;
+            }
+            // Each value alone is admissible with zero status words.
+            // A binding change between observations is not.
+            if (fault==Fault::changeBinding && checks==6)
+                v.fifo.slot.words[id.channel%512*2]^=0x80000000u|uint32_t(id.instance>>12);
+        }
         return b==id && opened && !released && !isolated && v.selector.words==selector.words;
     }
 
@@ -125,10 +155,14 @@ struct Board final : copy::Device {
         if (fault==Fault::overshoot) { get=3; return; }
         if (fault==Fault::neverFetched) return;
         if (fault==Fault::neverIdle) { get=2; o.idle=false; return; }
-        if (progress==1) { get=1; o.idle=false; return; }
+        // The owner says idle while the status words show DMA, then engine
+        // activity. GET reaches 2 before the copy is complete.
+        dma.words[0x8c/4]=progress==1 ? 0x2000|id.channel : 0;
+        global.words[0x648/4]=progress==2 ? 0x80003000|id.group : 0;
+        if (progress==1) { get=1; return; }
         if (fault==Fault::rewind) { get=0; return; }
         get=2;
-        if (progress==2) { o.idle=false; return; }
+        if (progress==2) return;
         if (!transferred) {
             auto &d=*reinterpret_cast<Data *>(bus.deviceBytes());
             model::transfer(id.tag,d);
@@ -138,6 +172,9 @@ struct Board final : copy::Device {
         } else if (progress==4) {
             if (fault==Fault::leaveBusy) o.idle=false;
             if (fault==Fault::lateFault) o.faultFree=false;
+            if (fault==Fault::lateCopy) ce.words[0x510/4]=4;
+            if (fault==Fault::lateDma) dma.words[0x8c/4]=0x2000|id.channel;
+            if (fault==Fault::lateSwitch) global.words[0x648/4]=0xa000|id.channel;
         }
     }
     bool viewsUserSelected() const { return id.userd/0x100000*16==selected; }
@@ -200,13 +237,15 @@ struct Board final : copy::Device {
     bool resetConfirmed(const Binding &b) const override { return b==id && isolated && reset; }
 };
 
-unsigned check(Fault fault,unsigned channelId,uint64_t base,bool buffered,unsigned interrupt=0) {
+unsigned check(Fault fault,unsigned channelId,uint64_t base,bool buffered,unsigned interrupt=0,
+               unsigned disconnect=1) {
     Fixture f(buffered);
     f.grant.extent.offset=base;
     f.grant.channel=channelId;
     alignas(page) Readbacks copies{};
     Board board(f,fault,copies);
     board.interrupt=interrupt;
+    board.disconnect=disconnect;
     assert(f.prepare()==kIOReturnSuccess);
     Window window(f.dma,f.hold,board,copies);
     const bool good=fault==Fault::none && !interrupt;
@@ -221,6 +260,10 @@ unsigned check(Fault fault,unsigned channelId,uint64_t base,bool buffered,unsign
         for (unsigned i=0;i<page;++i) assert(!copies.list[i] && !copies.instance[i]);
     } else {
         assert(board.isolated && !board.released && f.dma.discard()==kIOReturnBusy && !bus.detaches);
+        if (fault==Fault::changeBinding || fault==Fault::statusLoss) {
+            assert(board.observations==4 && !board.transferred && !board.progress);
+            assert(board.checks==(fault==Fault::changeBinding ? 9 : disconnect));
+        }
         if (fault>=Fault::reserve && fault<=Fault::dirtyUser) {
             assert(!board.store[0].words[4] && !board.store[1].words[0]);
             assert(!board.slot.words[channelId%512*2+1] && !board.transferred);
@@ -241,6 +284,30 @@ unsigned check(Fault fault,unsigned channelId,uint64_t base,bool buffered,unsign
 }
 
 void copyWindowTests() {
+    constexpr uint32_t bound=0x80000400;
+    status::Sample s{0,0,0,0,0,0,bound};
+    for (uint32_t id=0;id<4096;++id) {
+        const uint32_t group=4095-id;
+        s.engineState=0x2000|id;
+        assert(status::inspect(s,id,group,bound)==status::Result::idle);
+        assert(status::inspect(s,id^1,group,bound)==status::Result::reject);
+        s.engineState=0x80003000|group;
+        assert(status::inspect(s,id,group,bound)==status::Result::busy);
+        assert(status::inspect(s,id,group^1,bound)==status::Result::reject);
+        s.engineState=0;
+        s.dmaState=0x3000|group;
+        assert(status::inspect(s,id,group,bound)==status::Result::busy);
+        assert(status::inspect(s,id,group^1,bound)==status::Result::reject);
+        s.dmaState=0;
+    }
+    for (unsigned i=0;i<32;++i) {
+        s.engineState=1u<<i;
+        assert(status::inspect(s,1,2,bound)==status::Result::reject);
+        s.engineState=0;
+        s.dmaState=1u<<i;
+        assert(status::inspect(s,1,2,bound)==status::Result::reject);
+        s.dmaState=0;
+    }
     unsigned transfers=0,failures=0,interruptions=0;
     for (bool buffered:{false,true}) {
         for (auto base:{0x400000ull,0x4ff000ull,0x100100000ull,0x1400ff000ull}) {
@@ -251,6 +318,10 @@ void copyWindowTests() {
         }
         for (unsigned i=1;i<unsigned(Fault::count);++i) {
             check(static_cast<Fault>(i),0,0x400000,buffered);
+            ++failures;
+        }
+        for (unsigned n=2;n<=9;++n) {
+            check(Fault::statusLoss,4095,0x100100000,buffered,0,n);
             ++failures;
         }
         const auto count=check(Fault::none,4095,0x100100000,buffered);

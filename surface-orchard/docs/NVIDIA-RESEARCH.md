@@ -1512,6 +1512,36 @@ the exact 12 imports. Both `bash scripts/build_gp106.sh memory` and
 the separate Linux context comparison also passed. These results do
 not qualify a physical reservation, copy, CUDA kernel or display mode.
 
+#### GP106 copy status
+
+**2026-12-16, host tests only.** A dedicated route is not an idle engine.
+The [copy window](../gpu/gp106/CopyWindow.cpp) checks two identical sets
+of seven status words after the owner's independent drain. It requires
+distinct pinned pages for DMA and copy status. A pending interrupt, MMU
+fault, changing binding, switched context or another channel stops the
+trial. A busy copy engine or occupied DMA channel cannot complete a job
+just because GET advanced. The [accepted subset](../gpu/gp106/CopyStatus.hpp)
+is intentionally narrow: an all-zero context or the exact channel or
+group with no pending next ID. These reads cannot establish power,
+exclusive ownership, cache coherence or an available VRAM extent.
+
+The reference is NVIDIA's [GP106 FIFO definitions](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_fifo_gp106.h#L413-L567)
+and [CE status](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_ce_gp106.h#L58-L85).
+Reject routes outside the nine engine and four DMA status entries before
+allocation. Use the same Nouveau and nvgpu paths as the routing and VBIOS
+checks. The [comparison](../tools/check_gp106_route.py) verifies both
+header hashes and compiles the originals in a temporary directory.
+
+```sh
+bash scripts/build_gp106.sh copy
+python3 tools/check_gp106_route.py "$NOUVEAU" --gp106-headers "$NVGPU/include/nvgpu/hw/gp106"
+```
+
+The reference matched 4,456,448 register classifications. ASan and
+UBSan passed 90 simulated window transfers, 130 faults and 110 ownership
+interruptions, including loss during either status read. The macOS kernel
+object links offline. No boot profile contains this path.
+
 ### Compute-only submission deadlines
 
 The runner rechecks elapsed time after cursor reads, then passes the

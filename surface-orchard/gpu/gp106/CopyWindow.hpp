@@ -10,6 +10,7 @@ namespace orchard::pascal::copy {
 struct Views {
     channel::FifoPage selector, instance, list, userd;
     channel::FifoViews fifo;
+    channel::FifoPage dmaStatus, copyStatus;
 };
 struct Observation {
     uint64_t generation, ticket, ordinal;

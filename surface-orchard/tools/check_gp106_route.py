@@ -7,6 +7,10 @@ import tempfile
 from check_gp106_channel import pinned, ROUTINES
 
 ROOT = Path(__file__).resolve().parents[1]
+STATUS = {
+    "hw_fifo_gp106.h": "71833ddba644ca2389ecbf58e4953d9fa40a651ec7297d61eb9adff9c9b09c2a",
+    "hw_ce_gp106.h": "ba3c576c1cda0ff5a5b6c7283b148e3f44ef85dbdae4670e385c3c531a73696d",
+}
 READERS = {
     "subdev/top/gk104.c": ("834dcf42fee7cb42442d5a60315f4bf8ab401add3ea2e0845af5b34566843b99",
                            ("gk104_top_parse",)),
@@ -17,7 +21,7 @@ READERS = {
 }
 
 
-def check(nouveau):
+def check(nouveau, headers=None):
     functions = []
     for path, (digest, names) in READERS.items():
         source = pinned(nouveau/"nvkm"/path, digest).decode()
@@ -41,9 +45,18 @@ def check(nouveau):
                         ROOT/"tests/gp106_route.cpp", ROOT/"gpu/gp106/EngineRoute.cpp", obj, "-o", exe],
                        timeout=600, check=True)
         subprocess.run([exe], timeout=600, check=True)
+        if headers is not None:
+            for name, digest in STATUS.items():
+                (work/name).write_bytes(pinned(headers/name, digest))
+            subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts,
+                            ROOT/"tests/gp106_status_reference.cpp", "-o", work/"status"],
+                           timeout=60, check=True)
+            subprocess.run([work/"status"], timeout=60, check=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("nouveau", type=Path, help="Linux v6.12 drivers/gpu/drm/nouveau")
-    check(parser.parse_args().nouveau)
+    parser.add_argument("--gp106-headers", type=Path, help="Pinned nvgpu include/nvgpu/hw/gp106 directory")
+    args = parser.parse_args()
+    check(args.nouveau, args.gp106_headers)

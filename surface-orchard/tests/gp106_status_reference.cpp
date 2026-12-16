@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT
+// Host-only comparison against an independently supplied nvgpu register map.
+#include "../gpu/gp106/CopyStatus.hpp"
+#include <cassert>
+#include <cstdio>
+using u32=uint32_t;
+#include <hw_fifo_gp106.h>
+#include <hw_ce_gp106.h>
+
+using namespace orchard::pascal::copy::status;
+static constexpr u32 bound=0x80000400;
+
+static Result model(u32 word,u32 channel,u32 group,bool dmaWord) {
+    if (!word) return Result::idle;
+    const auto id=dmaWord ? fifo_pbdma_status_id_v(word) : fifo_engine_status_id_v(word);
+    const auto type=dmaWord ? fifo_pbdma_status_id_type_v(word) : fifo_engine_status_id_type_v(word);
+    const auto ctx=dmaWord ? fifo_pbdma_status_chan_status_v(word) : fifo_engine_status_ctx_status_v(word);
+    const auto valid=dmaWord ? fifo_pbdma_status_chan_status_valid_v() : fifo_engine_status_ctx_status_valid_v();
+    const auto chid=dmaWord ? fifo_pbdma_status_id_type_chid_v() : fifo_engine_status_id_type_chid_v();
+    if (ctx!=valid || (type==chid ? id!=channel : id!=group)) return Result::reject;
+    if (dmaWord) return (word>>16) ? Result::reject : Result::busy;
+    if (fifo_engine_status_faulted_v(word) || fifo_engine_status_ctxsw_v(word) ||
+        fifo_engine_status_next_id_v(word) || fifo_engine_status_next_id_type_v(word) ||
+        (word&(1u<<29))) return Result::reject;
+    return fifo_engine_status_engine_v(word)==fifo_engine_status_engine_idle_v() ?
+        Result::idle : Result::busy;
+}
+
+int main() {
+    assert(engines==fifo_engine_status__size_1_v() && queues==fifo_pbdma_status__size_1_v());
+    for (unsigned i=0;i<engines;++i) assert(engine(i)==fifo_engine_status_r(i));
+    for (unsigned i=0;i<queues;++i) assert(dma(i)==fifo_pbdma_status_r(i));
+    for (unsigned i=0;i<4;++i) assert(interrupt(i)==ce_intr_status_r(i));
+    assert(fifoInterrupt==fifo_intr_0_r() && mmuFault==fifo_intr_mmu_fault_id_r() &&
+           dmaInterrupt==fifo_intr_pbdma_id_r());
+    unsigned count=0;
+    for (u32 lo=0;lo<65536;++lo) {
+        const u32 id=lo%4096;
+        for (u32 hi=0;hi<=16;++hi) {
+            const u32 word=lo|(hi ? 1u<<(hi+15) : 0);
+            for (u32 flip=0;flip<=1;++flip) {
+                const auto owner=id^flip;
+                const Sample eng{0,0,0,0,word,0,bound},queue{0,0,0,0,0,word,bound};
+                assert(inspect(eng,owner,owner,bound)==model(word,owner,owner,false));
+                assert(inspect(queue,owner,owner,bound)==model(word,owner,owner,true));
+                count+=2;
+            }
+        }
+    }
+    std::printf("GP106 status: %u register classifications match the host reference. No I/O.\n",count);
+}

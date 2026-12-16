@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "CopyMemory.hpp"
+#include "CopyStatus.hpp"
 #include "DmaWalk.hpp"
 #include <IOKit/IOLib.h>
 #include <mach/task.h>
@@ -22,7 +23,9 @@ bool place(const frame::Reading &capacity,const frame::RouteEvidence &e,
         g.channels,g.channel,g.group,g.runQueue};
     route::Lane lane{};
     // Re-decode both raw observations. Never accept a cached engine ID.
-    if (!route::dedicatedCopy(e.first,e.second,instance,slots,lane)) return false;
+    if (!route::dedicatedCopy(e.first,e.second,instance,slots,lane) ||
+        lane.engine>=status::engines || lane.pbdma>=status::queues ||
+        (e.first.queueInfo&255)>status::queues) return false;
     const auto poolBytes=(g.channels*channel::userdBytes+page-1)&~(page-1);
     const auto list=slots.userdPoolVram+poolBytes;
     if (list+page>range.offset+range.bytes) return false;

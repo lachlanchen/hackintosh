@@ -226,3 +226,11 @@ passed. The refreshed menu identified the waiting station; the installed
 daily jobs and camera release 11 passed their separate file checks.
 This is boot and preflight evidence, not GPU execution, camera capture,
 a Wi-Fi join or a peer connection.
+
+**First attended identification on that login.** The GP106 returned
+BOOT0 `0x136000a1` via the confirmed physical BAR. The original PCI
+command (zero) was restored and the device reported D0. The registry
+still reported an 8 GT/s x4 link and the same seven lifetimes, with AC,
+Intel graphics, closed camera clients, independent en1 and separate
+recovery mounts. Two further status reads agreed on `map-and-release`.
+This establishes identity only, not initialization, VRAM or computation.
