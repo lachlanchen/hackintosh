@@ -44,11 +44,12 @@ PMU = ("3b630f0da73d0aed5d457b29a08e2eac2c0140eb4bc66890deac0e30c5bdc3f2",
        "75a025445c9200119b81662d7692b2e9b16fa787bf883eb3e727cfd4d99d6727", HOST_SURVEY[2])
 
 
-COPY_OBJECT = "435ec62c4b8112c9e2af3035cd816ae9b63e01f7883417a53797dfd8e037e669"
-COPY_PROVIDERS = {"com.apple.kpi.iokit": 11, "com.apple.kpi.libkern": 8,
+COPY_OBJECT = "a4a1603150f181a282c46d66d7b4c1534818468223adba9f6ff35b8df6dab76e"
+COPY_PROVIDERS = {"com.apple.kpi.iokit": 12, "com.apple.kpi.libkern": 8,
                   "com.apple.kpi.mach": 3, "com.apple.iokit.IOPCIFamily": 4}
 LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"
 ENTRY_SYMBOL = "__ZN15IORegistryEntry18getRegistryEntryIDEv"
+ACK_SYMBOL = "__ZN9IOService22acknowledgePowerChangeEPS_"
 
 
 def verify_copy(path):
@@ -62,12 +63,13 @@ def verify_copy(path):
         raise ValueError("Changed qualification library declaration")
     libraries = plistlib.loads(info)["OSBundleLibraries"]
     required = nm(path, "-ju")
-    if len(required) != sum(COPY_PROVIDERS.values()) or not {LEAD_SYMBOL, ENTRY_SYMBOL} <= required:
+    if len(required) != sum(COPY_PROVIDERS.values()) or not {LEAD_SYMBOL, ENTRY_SYMBOL, ACK_SYMBOL} <= required:
         raise ValueError("Unexpected GP106 copy imports")
     found = check(reference_report(required, libraries), required, libraries)
     if (Counter(found.values()) != COPY_PROVIDERS or
             found[LEAD_SYMBOL] != "com.apple.iokit.IOPCIFamily" or
-            found[ENTRY_SYMBOL] != "com.apple.kpi.iokit" or digest(path) != COPY_OBJECT):
+            found[ENTRY_SYMBOL] != "com.apple.kpi.iokit" or found[ACK_SYMBOL] != "com.apple.kpi.iokit" or
+            digest(path) != COPY_OBJECT):
         raise ValueError("Copy providers or object changed")
     print(f"GP106 copy: matched object and {len(found)} boot imports. No driver packaged or loaded.")
 

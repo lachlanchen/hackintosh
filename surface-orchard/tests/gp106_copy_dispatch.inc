@@ -4,7 +4,48 @@ enum class DispatchFault {
     none, oldJob, wrongTicket, wrongWord, wrongInstance, range, multiple, zeroMask,
     channelCount, noTime, staleStart, wrongEngine, wrongRunList, wrongQueue, wrongMask, shortTable,
     stalePlan, staleLead, rewindPlan, rewindLead,
-    barAlias, lost, replaced, end
+    barAlias, lost, replaced, otherParent, otherService, retired, earlyWill, earlyOther,
+    openWill, decodeWill, leadWill, runningWill, releaseWill, closeWill,
+    lateAck, failedAck, duplicate, detach, wrongSource, end
+};
+
+// A notice has a different lifetime from the DMA reservation. An
+// acknowledgement is allowed only after release and PCI close, and never
+// from the callback itself.
+struct DispatchPower {
+    using F=DispatchFault;
+    F fault;
+    Authority &life;
+    HostDispatch &permit;
+    unsigned calls=0,acks=0;
+    bool inside=false;
+
+    static void notice(void *ctx,unsigned stage) {
+        auto &p=*static_cast<DispatchPower *>(ctx);
+        if (p.fault<F::openWill || p.calls) return;
+        const unsigned point=p.fault==F::openWill ? 0 : p.fault==F::decodeWill ? 1 :
+            p.fault==F::leadWill ? 4 : p.fault==F::runningWill ? 5 :
+            p.fault==F::releaseWill ? 6 : 3;
+        if (stage!=point) return;
+        auto &f=p.life.f;
+        p.inside=true;
+        ++p.calls;
+        if (p.fault==F::wrongSource) assert(!p.permit.willChange(&f.owner));
+        else {
+            assert(p.permit.willChange(&f.pci)==orchard::PowerDrain::waitUs);
+            if (p.fault==F::lateAck) board_clock::step=orchard::PowerDrain::sendNs;
+            if (p.fault==F::duplicate) assert(!p.permit.willChange(&f.pci));
+            if (p.fault==F::detach) p.permit.invalidate();
+        }
+        p.inside=false;
+    }
+    static int ack(void *ctx,IOService *owner) {
+        auto &p=*static_cast<DispatchPower *>(ctx);
+        assert(!p.inside && p.calls==1 && owner==&p.life.f.owner && !p.acks++);
+        assert(p.life.opens==1 && p.life.closes==1 && p.life.pinned(0));
+        assert(!bus.allocations && !bus.commands && !bus.controls.commands && !p.life.model.lead);
+        return p.fault==F::failedAck ? 1 : kIOReturnSuccess;
+    }
 };
 
 void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
@@ -35,7 +76,12 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     Authority life(f,hw,DriverFault::none);
     life.domain=&domain;
     pci.driver=&life;
-    pci.lifetime=[](void *p,unsigned op) { return static_cast<Authority *>(p)->lifetime(op); };
+    pci.lifetime=[](void *p,unsigned op) {
+        auto &a=*static_cast<Authority *>(p);
+        const bool result=a.lifetime(op);
+        a.f.pci.notify(op);
+        return result;
+    };
     pci.model=&hw;
     pci.leadEvent=[](void *ctx,bool on) {
         auto &m=*static_cast<Model *>(ctx);
@@ -46,9 +92,16 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
             bar.surveying=false;
             bar.calls=0;
         }
-        return m.changeLead(on);
+        const auto prior=m.changeLead(on);
+        m.lease.board.f.pci.notify(on ? 4 : 6);
+        return prior;
     };
-    pci.event=[](void *ctx,bool drain) { return static_cast<Model *>(ctx)->event(drain); };
+    pci.event=[](void *ctx,bool drain) {
+        auto &m=*static_cast<Model *>(ctx);
+        const auto value=m.event(drain);
+        if (drain && m.lease.board.observations==4) m.lease.board.f.pci.notify(5);
+        return value;
+    };
     if (fault==F::replaced) pci.event=[](void *ctx,bool drain) {
         auto &m=*static_cast<Model *>(ctx);
         const auto value=m.event(drain);
@@ -93,24 +146,49 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
             return backwards ? 0 : ns+1000;
         return tick;
     };
-    alignas(page) HostDispatch permit(offered,lane,channels,mask,fault==F::wrongWord ? other : lead);
+    IOPCIDevice unrelated;
+    alignas(page) HostDispatch permit(offered,lane,channels,mask,fault==F::wrongWord ? other : lead,
+                                      fault==F::otherParent ? unrelated : pci,
+                                      fault==F::otherService ? static_cast<IOService &>(pci) : f.owner);
+    DispatchPower power{fault,life,permit};
+    pci.powerContext=&power;
+    pci.powerNotice=DispatchPower::notice;
+    pci.powerAnswer=DispatchPower::ack;
+    if (fault==F::retired) permit.invalidate();
+    if (fault==F::earlyWill) assert(!permit.willChange(&pci));
+    if (fault==F::earlyOther) assert(!permit.willChange(nullptr));
     if (fault==F::barAlias) pci.bar.pages[1].alias=reinterpret_cast<uintptr_t>(&permit);
     auto call=[&] { return driver.runHost(permit,53,f.tag); };
     const auto result=compete<Result>(call,[](Result r){ return r.provider==Exit::busy; });
     assert(call().provider==Exit::busy && !life.approvals && !other);
     assert(result.copied()==(fault==F::none));
-    const bool early=fault>=F::oldJob && fault<=F::staleStart;
+    const bool early=(fault>=F::oldJob && fault<=F::staleStart) ||
+                     (fault>=F::otherParent && fault<=F::earlyOther);
     assert(life.opens==unsigned(!early));
     assert(mapped==target);
     board_clock::mappedTime=nullptr;
     board_clock::step=1000;
     board_clock::back=board_clock::calls=0;
     assert(lead==(fault==F::replaced ? f.ticket+1 : 0));
-    if (fault==F::none) {
+    using D=orchard::PowerDrain::Exit;
+    assert(power.calls==unsigned(fault>=F::openWill));
+    const bool ack=fault==F::openWill || fault==F::decodeWill || fault==F::closeWill;
+    assert(power.acks==unsigned(ack || fault==F::failedAck));
+    if (ack) assert(result.drain==D::acknowledged);
+    else if (fault==F::failedAck) assert(result.drain==D::ackFailed);
+    else if (fault==F::lateAck) assert(result.drain==D::expired);
+    else if (fault>=F::openWill || fault==F::lost || fault==F::replaced)
+        assert(result.drain==D::interrupted);
+    else assert(result.drain==D::complete);
+    if (fault==F::none || fault>=F::closeWill) {
+        assert(result.provider==Exit::restored && result.job.complete());
         assert(hw.switches==2 && b.transferred && lease.commits==7 && b.release(id));
-    } else if (fault==F::lost || fault==F::replaced) {
+    } else if (fault==F::lost || fault==F::replaced ||
+               (fault>=F::leadWill && fault<=F::releaseWill)) {
         assert(result.provider==Exit::isolated && result.job.transfer==Outcome::isolated);
-        assert(hw.switches==1 && bus.bytes && bus.controls.bytes && life.pinned(1));
+        assert(hw.switches==(fault==F::releaseWill ? 2u : 1u) && bus.bytes &&
+               bus.controls.bytes && life.pinned(1));
+        permit.invalidate(); // A did-change is not evidence of reset.
         assert(driver.releaseAfterReset()==Exit::isolated);
         pci.event=nullptr;
         reset=job.ticket;
@@ -125,6 +203,7 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
         assert(result.provider==(early ? Exit::refused : Exit::restored));
     }
     assert(life.closes==life.opens && life.pinned(0));
+    assert(!permit.willChange(&pci) && power.acks==unsigned(ack || fault==F::failedAck));
     // A fresh provider with the same credentials cannot replay a spent permit.
     if (fault==F::none) {
         Memory fresh;

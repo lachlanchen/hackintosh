@@ -16,6 +16,7 @@ class BootImportTests(unittest.TestCase):
                   for i in range(count)}
         owners[gpu.LEAD_SYMBOL] = owners.pop("_ref_3_0")
         owners[gpu.ENTRY_SYMBOL] = owners.pop("_ref_0_1")
+        owners[gpu.ACK_SYMBOL] = owners.pop("_ref_0_2")
 
         def report(table):
             return "\n".join(f"{n} in {boot.KERNEL}: {owner} ({boot.VERSIONS[owner]})"
@@ -29,8 +30,9 @@ class BootImportTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_copy, obj)
             names.assert_not_called()
             digest.return_value = gpu.COPY_OBJECT
-            names.return_value = set(owners) - {gpu.LEAD_SYMBOL} | {"_other"}
-            self.assertRaisesRegex(ValueError, "imports", gpu.verify_copy, obj)
+            for symbol in (gpu.LEAD_SYMBOL, gpu.ENTRY_SYMBOL, gpu.ACK_SYMBOL):
+                names.return_value = set(owners) - {symbol} | {"_other"}
+                self.assertRaisesRegex(ValueError, "imports", gpu.verify_copy, obj)
             probe.assert_not_called()
             names.return_value = set(owners)
             probe.return_value = report(owners)
@@ -40,10 +42,11 @@ class BootImportTests(unittest.TestCase):
             swapped["_ref_0_0"], swapped[gpu.LEAD_SYMBOL] = owners[gpu.LEAD_SYMBOL], owners["_ref_0_0"]
             probe.return_value = report(swapped)
             self.assertRaisesRegex(ValueError, "providers", gpu.verify_copy, obj)
-            swapped = owners.copy()
-            swapped["_ref_1_0"], swapped[gpu.ENTRY_SYMBOL] = owners[gpu.ENTRY_SYMBOL], owners["_ref_1_0"]
-            probe.return_value = report(swapped)
-            self.assertRaisesRegex(ValueError, "providers", gpu.verify_copy, obj)
+            for symbol in (gpu.ENTRY_SYMBOL, gpu.ACK_SYMBOL):
+                swapped = owners.copy()
+                swapped["_ref_1_0"], swapped[symbol] = owners[symbol], owners["_ref_1_0"]
+                probe.return_value = report(swapped)
+                self.assertRaisesRegex(ValueError, "providers", gpu.verify_copy, obj)
             probe.return_value = report(owners)
             digest.side_effect = [gpu.COPY_OBJECT, "0"*64]
             self.assertRaisesRegex(ValueError, "changed", gpu.verify_copy, obj)

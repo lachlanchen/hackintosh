@@ -45,7 +45,8 @@ bool Reservation::permitted(uint64_t expected) const {
     return g.generation && g.ticket && readToken(a.lead)==expected && readToken(a.ready)==g.ticket &&
         readToken(h.epoch)==g.generation && readToken(h.fifoReady)==g.generation &&
         readToken(h.ticket)==g.ticket && !readToken(a.reset) && readToken(a.ready)==g.ticket &&
-        readToken(a.lead)==expected && (!domain_ || domain_->same(a.device.mapper));
+        readToken(a.lead)==expected && (!domain_ || domain_->same(a.device.mapper)) &&
+        (!dispatch_ || dispatch_->power_.running());
 }
 
 bool Reservation::resetConfirmed() const {

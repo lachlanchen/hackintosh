@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "CopySession.hpp"
+#include "PowerDrain.hpp"
 
 namespace orchard::pascal::copy {
 // A private mapper can lack a registry ID. Require a held qualification
@@ -29,14 +30,22 @@ protected:
 // One such dispatch per ticket; keep it alive until the provider retires.
 class HostDispatch final : private Scheduler {
     friend class Provider;
+    friend class Reservation;
     friend class Session;
 public:
-    HostDispatch(HostGrant job,route::Lane lane,unsigned channels,uint32_t mask,uint64_t &lead)
-        :job_(job),lane_(lane),channels_(channels),mask_(mask),lead_(lead),issued_(nowNs()),last_(issued_) {}
+    HostDispatch(HostGrant job,route::Lane lane,unsigned channels,uint32_t mask,uint64_t &lead,
+                 IOPCIDevice &parent,IOService &owner)
+        :job_(job),lane_(lane),channels_(channels),mask_(mask),lead_(lead),
+         parent_(parent),owner_(owner),issued_(nowNs()),last_(issued_) {}
     HostDispatch(const HostDispatch &)=delete;
     HostDispatch &operator=(const HostDispatch &)=delete;
+    // The interested driver pins both services until after worker and
+    // callback drain. Forward will-change only for the original provider.
+    [[nodiscard]] unsigned willChange(const IOService *source);
+    void invalidate() { power_.retire(); }
 private:
     static uint64_t nowNs();
+    PowerDrain::Exit finish(bool clean);
     bool fresh();
     bool begin(const HostGrant &,const Allocation &,uint64_t previous);
     bool approve(const Placement &) override;
@@ -46,6 +55,9 @@ private:
     const unsigned channels_;
     const uint32_t mask_;
     uint64_t &lead_;
+    IOPCIDevice &parent_;
+    IOService &owner_;
+    PowerDrain power_;
     const uint64_t issued_;
     uint64_t last_,ordinal_=0;
     bool used_=false,published_=false;
@@ -55,7 +67,10 @@ enum class Exit { busy, refused, restored, isolated, retired, failed };
 struct Result {
     Exit provider;
     Report job;
-    bool copied() const { return provider==Exit::restored && job.complete(); }
+    PowerDrain::Exit drain=PowerDrain::Exit::complete;
+    bool copied() const {
+        return provider==Exit::restored && job.complete() && drain==PowerDrain::Exit::complete;
+    }
 };
 
 // One wired object per power epoch. The caller pins the four OSObjects
@@ -83,6 +98,7 @@ private:
     void drop();
     Exit close(bool);
     Result runOnce(Scheduler &,HostDispatch *,uint64_t,uint32_t);
+    Result runAdmitted(Scheduler &,HostDispatch *,uint64_t,uint32_t);
     Report review(Scheduler &,uint64_t,uint32_t);
     Exit release(const Report &);
     const Origin origin_;

@@ -24,6 +24,25 @@ uint64_t HostDispatch::nowNs() {
     return ns;
 }
 
+unsigned HostDispatch::willChange(const IOService *source) {
+    if (source==&parent_) return power_.will(nowNs());
+    invalidate();
+    return 0;
+}
+
+PowerDrain::Exit HostDispatch::finish(bool clean) {
+    // No late acknowledgement for an isolated job. An independent
+    // reset owner is still needed even if macOS later reports a wake.
+    if (!clean) {
+        invalidate();
+        return PowerDrain::Exit::interrupted;
+    }
+    return power_.leave(nowNs,[&] {
+        return !parent_.isInactive() && !owner_.isInactive() && owner_.getProvider()==&parent_ &&
+               !parent_.isOpen(&owner_) && parent_.acknowledgePowerChange(&owner_)==kIOReturnSuccess;
+    });
+}
+
 bool HostDispatch::fresh() {
     // Bound all setup to one runlist interval. This is admission only;
     // expiry must not interfere with stopping DMA or releasing mappings.
@@ -35,6 +54,7 @@ bool HostDispatch::fresh() {
 
 bool HostDispatch::begin(const HostGrant &job,const Allocation &a,uint64_t previous) {
     if (__atomic_exchange_n(&used_,true,__ATOMIC_ACQ_REL) ||
+        &a.device.pci!=&parent_ || &a.device.owner!=&owner_ ||
         &lead_!=&a.lead || !job.ticket || job.ticket!=job_.ticket ||
         !job.generation || job.generation!=job_.generation ||
         a.instance!=lane_.instance || lane_.instance>=route::copies ||
@@ -45,7 +65,7 @@ bool HostDispatch::begin(const HostGrant &job,const Allocation &a,uint64_t previ
     // Two capacity reads and two route reads. Earlier epochs and reused
     // evidence may have exactly the same register contents.
     ordinal_=previous+4;
-    return true;
+    return power_.enter();
 }
 
 bool HostDispatch::approve(const Placement &p) {
@@ -56,11 +76,11 @@ bool HostDispatch::approve(const Placement &p) {
         p.engineMask!=mask_ || !p.enabled.ready(mask_,lane_.pbdma) ||
         s.capacity!=channels_ || s.channel || s.group || s.runQueue ||
         s.vramBytes || s.instanceVram || s.userdPoolVram ||
-        !p.system.valid() || p.system.list!=p.runlist || !fresh()) return false;
+        !p.system.valid() || p.system.list!=p.runlist || !fresh() || !power_.running()) return false;
     uint64_t empty=0;
     published_=__atomic_compare_exchange_n(&lead_,&empty,job_.ticket,false,
                                            __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
-    return published_;
+    return published_ && power_.running();
 }
 
 bool HostDispatch::withdraw() {
@@ -203,13 +223,23 @@ Result Provider::runHost(HostDispatch &dispatch,uint64_t previous,uint32_t tag) 
 Result Provider::runOnce(Scheduler &scheduler,HostDispatch *host,uint64_t previous,uint32_t tag) {
     if (!claim(State::fresh)) return {Exit::busy,refused};
     const auto &a=reservation_.allocation_;
-    const auto &d=a.device;
     if (host) {
         const auto &pool=reservation_.pool_;
         if (!reservation_.system_ || !host->begin({pool.generation,pool.ticket},a,previous))
             return {finish(State::spent,Exit::refused),refused};
         reservation_.dispatch_=host;
     }
+    auto result=runAdmitted(scheduler,host,previous,tag);
+    if (host) {
+        const bool closed=result.provider==Exit::restored || result.provider==Exit::refused;
+        result.drain=host->finish(closed && result.job.cleanup==kIOReturnSuccess);
+    }
+    return result;
+}
+
+Result Provider::runAdmitted(Scheduler &scheduler,HostDispatch *host,uint64_t previous,uint32_t tag) {
+    const auto &a=reservation_.allocation_;
+    const auto &d=a.device;
     if (previous>UINT64_MAX-Reservation::readings || !tag || tag==UINT32_MAX ||
         !a.base || (a.base&0xffffffu) ||
         !reservation_.admissible() || !reservation_.permitted(0) || !closed())

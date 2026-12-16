@@ -1931,6 +1931,34 @@ object, and no result here is a hardware copy or a training step.
 The ASan/UBSan and TSan runs passed. Both produced byte-identical
 `CopyPreflight.o` objects with the same 26 external symbols.
 
+#### Power changes during a copy
+
+**2026-12-17, separate copy object, no live transfer.** Each
+[host dispatch](../gpu/gp106/CopyProvider.hpp) now binds one PCI parent
+and one interested service. The independent owner must retain those
+services and the dispatch through worker and callback drain. The owner
+forwards only the original parent's will-change notification and
+invalidates the dispatch on did-change or detach. The callback makes
+no PCI calls and never waits for a worker.
+
+During an admitted job a single notice can request 500 ms from
+[IOKit](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/IOKit/IOService.h#L1666-L1673).
+It revokes permission for subsequent work. The worker may acknowledge
+only in the first 250 ms, after known clean release and close, with
+the same live parent and service. Expiry, another notice, a lost
+provider or uncertain DMA cannot authorize a late acknowledgment or
+another submission. Even a completed transfer interrupted at close
+is not reported as a successful copy. An isolated job still needs
+independent reset evidence; a power notification cannot replace it.
+
+ASan/UBSan and TSan each completed four host jobs and **152**
+interruptions, including loss of power permission at open, decode,
+enable, active transfer, disable and close. Both builds produced
+byte-identical objects. The [boot check](../tools/gp106_imports.py)
+resolved 27 names; only `IOService::acknowledgePowerChange` was new.
+This supersedes the earlier 26-name copy object. No new kext, boot
+profile, live power callback, or physical GPU test is implied.
+
 ### Compute-only submission deadlines
 
 The runner rechecks elapsed time after cursor reads, then passes the

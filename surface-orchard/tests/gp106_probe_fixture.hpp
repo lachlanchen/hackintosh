@@ -242,6 +242,16 @@ public:
     bool (*leadEvent)(void *,bool)=nullptr;
     void *driver=nullptr;
     bool (*lifetime)(void *,unsigned)=nullptr;
+    void *powerContext=nullptr;
+    void (*powerNotice)(void *,unsigned)=nullptr;
+    int (*powerAnswer)(void *,IOService *)=nullptr;
+    int acknowledgePowerChange(IOService *observer) {
+        assert(powerContext && powerAnswer && !client && !(command&6));
+        return powerAnswer(powerContext,observer);
+    }
+    void notify(unsigned stage) {
+        if (powerNotice) powerNotice(powerContext,stage);
+    }
     bool open(IOService *x) {
         assert(x && !client && lifetime && driver);
         if (!lifetime(driver,0)) return false;
