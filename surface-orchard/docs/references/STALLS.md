@@ -200,6 +200,14 @@ The menu [skips its AirPods reconnect timer](../../menu/main.swift)
 on the manual test profiles. Neither observation proves the cause of
 the earlier panel loss or lag.
 
+A later 55-second sample on the **same stopped boot** counted four
+missing-USB-controller reports and four transport-initialization
+failures. The service had passed 2,000 launch attempts on this boot.
+This is an initialization problem before any pairing request. In the
+same period, CPU-heavy document processing was also active with no
+project documents open in those workers. The service count does not
+establish the cause of CPU protection flags or a display failure.
+
 The Bluetooth diagnostic now distinguishes a stopped combined trial,
 a pending combo-radio stage and a station with no Bluetooth USB
 function. Discard a comparison across stages. For a stopped test,
