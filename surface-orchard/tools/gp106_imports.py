@@ -36,10 +36,11 @@ DRAIN = ("f312f54105fdc8d2ede6b8f9a735b6ab29461a5a762da111515944bf668ea2d6",
          "e20af90ee8ad6587842882e1d624f2598caae8a609847ec4bd0a21d7827a2143", (246,70,4,1))
 
 
-COPY_OBJECT = "d29c2cf0ed9b0cbc5ed7bfb8e1efa8ec60748454990fbf1c345c3db026f2abfb"
-COPY_PROVIDERS = {"com.apple.kpi.iokit": 10, "com.apple.kpi.libkern": 8,
+COPY_OBJECT = "4f32c36cab36c09da9f7e37d74360c1fff2ee93c91cce832e2a23232dfa46756"
+COPY_PROVIDERS = {"com.apple.kpi.iokit": 11, "com.apple.kpi.libkern": 8,
                   "com.apple.kpi.mach": 3, "com.apple.iokit.IOPCIFamily": 4}
 LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"
+ENTRY_SYMBOL = "__ZN15IORegistryEntry18getRegistryEntryIDEv"
 
 
 def verify_copy(path):
@@ -53,11 +54,12 @@ def verify_copy(path):
         raise ValueError("Changed qualification library declaration")
     libraries = plistlib.loads(info)["OSBundleLibraries"]
     required = nm(path, "-ju")
-    if len(required) != sum(COPY_PROVIDERS.values()) or LEAD_SYMBOL not in required:
+    if len(required) != sum(COPY_PROVIDERS.values()) or not {LEAD_SYMBOL, ENTRY_SYMBOL} <= required:
         raise ValueError("Unexpected GP106 copy imports")
     found = check(reference_report(required, libraries), required, libraries)
     if (Counter(found.values()) != COPY_PROVIDERS or
-            found[LEAD_SYMBOL] != "com.apple.iokit.IOPCIFamily" or digest(path) != COPY_OBJECT):
+            found[LEAD_SYMBOL] != "com.apple.iokit.IOPCIFamily" or
+            found[ENTRY_SYMBOL] != "com.apple.kpi.iokit" or digest(path) != COPY_OBJECT):
         raise ValueError("Copy providers or object changed")
     print(f"GP106 copy: matched object and {len(found)} boot imports. No driver packaged or loaded.")
 

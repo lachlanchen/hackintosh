@@ -30,25 +30,53 @@ bool same(const Placement &x,const Placement &y) {
 }
 
 bool Reservation::intact() const {
+    const auto phase=__atomic_load_n(&phase_,__ATOMIC_ACQUIRE);
+    if (phase!=unsigned(Phase::reading) && phase!=unsigned(Phase::verified)) return false;
+    return permitted(phase==unsigned(Phase::reading) ? 0 : pool_.ticket);
+}
+
+bool Reservation::permitted(uint64_t expected) const {
     const auto &a=allocation_;
     const auto &h=a.hold;
     const auto &g=pool_;
-    const auto phase=__atomic_load_n(&phase_,__ATOMIC_ACQUIRE);
-    if (phase!=unsigned(Phase::reading) && phase!=unsigned(Phase::verified)) return false;
-    const uint64_t expected=phase==unsigned(Phase::reading) ? 0 : g.ticket;
     return g.generation && g.ticket && readToken(a.lead)==expected && readToken(a.ready)==g.ticket &&
         readToken(h.epoch)==g.generation && readToken(h.fifoReady)==g.generation &&
         readToken(h.ticket)==g.ticket && !readToken(a.reset) && readToken(a.ready)==g.ticket &&
         readToken(a.lead)==expected;
 }
 
-bool Reservation::separate(const volatile void *p,size_t bytes) const {
+bool Reservation::resetConfirmed() const {
     const auto &a=allocation_;
     const auto &h=a.hold;
-    return apart(p,bytes,this,sizeof(*this)) && apart(p,bytes,&a.ready,sizeof(a.ready)) &&
+    return !readToken(a.lead) && readToken(a.reset)==pool_.ticket && !readToken(a.ready) &&
+        !readToken(h.ticket) && !readToken(h.fifoReady) && readToken(h.epoch)!=pool_.generation &&
+        !readToken(a.lead) && readToken(a.reset)==pool_.ticket;
+}
+
+bool Reservation::apartFromTokens(const volatile void *p,size_t bytes) const {
+    const auto &a=allocation_;
+    const auto &h=a.hold;
+    return apart(p,bytes,&a.ready,sizeof(a.ready)) &&
         apart(p,bytes,&a.reset,sizeof(a.reset)) && apart(p,bytes,&h.epoch,sizeof(h.epoch)) &&
         apart(p,bytes,&h.fifoReady,sizeof(h.fifoReady)) && apart(p,bytes,&h.ticket,sizeof(h.ticket)) &&
         apart(p,bytes,&a.lead,sizeof(a.lead));
+}
+
+bool Reservation::admissible() const {
+    const auto &a=allocation_;
+    if (a.device.fence || (a.command!=6 && a.command!=0x406) || !unique(a) ||
+        !apartFromTokens(storage_,length_)) return false;
+    if (!backing_ && !copies_) return true;
+    return backing_ && copies_ && apart(backing_,sizeof(*backing_),copies_,sizeof(*copies_)) &&
+        apart(backing_,sizeof(*backing_),storage_,length_) && apartFromTokens(backing_,sizeof(*backing_)) &&
+        apart(copies_,sizeof(*copies_),storage_,length_) && apartFromTokens(copies_,sizeof(*copies_));
+}
+
+bool Reservation::separate(const volatile void *p,size_t bytes) const {
+    if (!apart(p,bytes,storage_,length_) || !apartFromTokens(p,bytes)) return false;
+    if (__atomic_load_n(&phase_,__ATOMIC_ACQUIRE)!=unsigned(Phase::reading)) return true;
+    return (!backing_ || apart(p,bytes,backing_,sizeof(*backing_))) &&
+           (!copies_ || apart(p,bytes,copies_,sizeof(*copies_)));
 }
 
 bool Reservation::survey(uint64_t previous) {
@@ -57,8 +85,7 @@ bool Reservation::survey(uint64_t previous) {
                                      __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return false;
     const auto &a=allocation_;
     const auto read=[&]() {
-        if (previous>UINT64_MAX-readings || a.device.fence || (a.command!=6 && a.command!=0x406) ||
-            !unique(a) || !intact()) return false;
+        if (previous>UINT64_MAX-readings || !admissible() || !intact()) return false;
         // Never change PCI state on this read-only path.
         frame::Lease lease{pool_.generation,previous,a.base,uint16_t(a.command&~4u)};
         frame::Probe capacity;
@@ -118,14 +145,10 @@ void Session::isolate(const Binding &id) {
 }
 
 bool Session::resetConfirmed(const Binding &id) const {
-    const auto &h=a_.hold;
     const bool isolated=phase_==Phase::isolated && memory_.pinned_;
     const bool uncertain=phase_==Phase::uncertainPCI && !memory_.pinned_;
-    return (isolated || uncertain) && memory_.leadHeld_ && id==id_ && !readToken(a_.lead) &&
-        readToken(a_.reset)==owner_.pool_.ticket && !readToken(a_.ready) &&
-        !readToken(h.ticket) && !readToken(h.fifoReady) &&
-        readToken(h.epoch)!=id_.generation && !readToken(a_.lead) &&
-        readToken(a_.reset)==owner_.pool_.ticket;
+    return (isolated || uncertain) && memory_.leadHeld_ && id==id_ &&
+        id.generation==owner_.pool_.generation && owner_.resetConfirmed();
 }
 
 Report Session::run(uint32_t tag) {
@@ -144,7 +167,8 @@ Report Session::run(uint32_t tag) {
     IOReturn cleanup=kIOReturnSuccess;
     const auto rc=memory_.prepare(a_.hold,owner_.size_,owner_.routes_,grant,a_.instance,tag,cleanup);
     if (rc!=kIOReturnSuccess) return {Outcome::refused,rc,cleanup};
-    if (!memory_.separate(this,sizeof(*this)) || !memory_.separate(&owner_,sizeof(owner_)) ||
+    if (!memory_.separate(this,sizeof(*this)) || !memory_.separate(owner_.storage_,owner_.length_) ||
+        !memory_.separate(&copies_,sizeof(copies_)) ||
         !memory_.separate(&a_.ready,sizeof(a_.ready)) || !memory_.separate(&a_.reset,sizeof(a_.reset)) ||
         !memory_.separate(&a_.lead,sizeof(a_.lead)) ||
         !ready() || !card_.commandMatches(grant.generation,false) || !ready())

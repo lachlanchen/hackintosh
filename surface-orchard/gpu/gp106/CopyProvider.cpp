@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT
+#include "CopyProvider.hpp"
+#include "PCIState.hpp"
+#include <IOKit/IOMapper.h>
+#if !defined(ORCHARD_COPY_CARD) || defined(ORCHARD_CAPACITY_ONLY)
+#error "The copy provider is not a qualification driver"
+#endif
+
+namespace orchard::pascal::copy {
+namespace {
+constexpr Report refused{Outcome::refused,kIOReturnNotReady,kIOReturnSuccess};
+
+Config inspect(const frame::Device &d,uint64_t generation,uint32_t base,IODeviceMemory *bar) {
+#include "BarState.inc"
+}
+}
+
+Provider::Provider(Origin origin,Allocation a,const Pool &pool,IODeviceMemory &bar,
+                   Memory &memory,Readbacks &copies)
+    :origin_(origin),reservation_(a,pool,bar),session_(reservation_,memory,copies) {
+    reservation_.storage_=this;
+    reservation_.length_=sizeof(*this);
+    reservation_.backing_=&memory;
+    reservation_.copies_=&copies;
+}
+
+bool Provider::claim(State state) {
+    unsigned before=unsigned(state);
+    return __atomic_compare_exchange_n(&state_,&before,unsigned(State::running),false,
+                                       __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+}
+
+Exit Provider::finish(State state,Exit result) {
+    __atomic_store_n(&state_,unsigned(state),__ATOMIC_RELEASE);
+    return result;
+}
+
+bool Provider::attached() const {
+    const auto &d=reservation_.allocation_.device;
+    const auto &o=origin_;
+    return o.service && o.endpoint && o.mapper && o.service!=o.endpoint &&
+        o.endpoint!=o.mapper && o.service!=o.mapper &&
+        __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==reservation_.pool_.generation &&
+        !d.owner.isInactive() && !d.pci.isInactive() && !d.mapper.isInactive() &&
+        d.owner.getProvider()==&d.pci && d.owner.getRegistryEntryID()==o.service &&
+        d.pci.getRegistryEntryID()==o.endpoint && d.mapper.getRegistryEntryID()==o.mapper;
+}
+
+bool Provider::closed() const {
+    const auto &a=reservation_.allocation_;
+    auto &pci=a.device.pci;
+    if (!attached() || pci.isOpen()) return false;
+    const auto state=pciState(&pci);
+    return dmaIdle(state) && (state.command|6u)==a.command &&
+        pci.configRead32(kIOPCIConfigBaseAddress0)==a.base && !pci.isOpen() && attached();
+}
+
+bool Provider::exact(uint16_t command) const {
+    const auto &a=reservation_.allocation_;
+    return attached() && same(inspect(a.device,reservation_.pool_.generation,
+                                    a.base,&reservation_.bar),{true,command,0}) && attached();
+}
+
+void Provider::pin() {
+    const auto &d=reservation_.allocation_.device;
+    d.owner.retain();
+    d.pci.retain();
+    d.mapper.retain();
+    reservation_.bar.retain();
+}
+
+void Provider::drop() {
+    const auto &d=reservation_.allocation_.device;
+    reservation_.bar.release();
+    d.mapper.release();
+    d.pci.release();
+    d.owner.release();
+}
+
+bool Provider::changeDecode(bool enable) {
+    const auto &a=reservation_.allocation_;
+    const uint16_t idle=a.command&~6u,decoded=idle|2;
+    if (!exact(enable ? idle : decoded) || (enable && !reservation_.permitted(0)))
+        return false;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    const bool prior=a.device.pci.setMemoryEnable(enable);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    return prior!=enable && exact(enable ? decoded : idle);
+}
+
+Exit Provider::close(bool verify) {
+    const auto &d=reservation_.allocation_.device;
+    const bool owned=d.pci.isOpen(&d.owner);
+    if (owned) d.pci.close(&d.owner);
+    const bool ok=owned && !d.pci.isOpen(&d.owner) && (!verify || closed());
+    drop();
+    return finish(State::spent,ok ? Exit::restored : Exit::failed);
+}
+
+Report Provider::review(Scheduler &scheduler,uint64_t previous,uint32_t tag) {
+    auto &r=reservation_;
+    if (!r.survey(previous)) return refused;
+    Placement plan{};
+    const uint16_t decoded=r.allocation_.command&~4u;
+    if (!place(r.size_,r.routes_,r.grant_,r.allocation_.instance,plan) ||
+        !r.permitted(0) || !exact(decoded) || !r.permitted(0) || !scheduler.approve(plan) ||
+        !r.intact() || !exact(decoded) || !r.intact()) return refused;
+    return session_.run(tag);
+}
+
+Exit Provider::release(const Report &report) {
+    if (report.transfer==Outcome::isolated) return finish(State::dma,Exit::isolated);
+    if (!changeDecode(false)) return finish(State::decode,Exit::isolated);
+    return close(true);
+}
+
+Result Provider::run(Scheduler &scheduler,uint64_t previous,uint32_t tag) {
+    if (!claim(State::fresh)) return {Exit::busy,refused};
+    const auto &a=reservation_.allocation_;
+    const auto &d=a.device;
+    if (previous>UINT64_MAX-Reservation::readings || !tag || tag==UINT32_MAX ||
+        !a.base || (a.base&0xffffffu) ||
+        !reservation_.admissible() || !reservation_.permitted(0) || !closed())
+        return {finish(State::spent,Exit::refused),refused};
+    pin();
+    if (!reservation_.permitted(0) || !closed() || !d.pci.open(&d.owner)) {
+        drop();
+        return {finish(State::spent,Exit::refused),refused};
+    }
+    if (!reservation_.permitted(0) || !exact(a.command&~6u)) return {close(true),refused};
+    if (!changeDecode(true)) return {finish(State::decode,Exit::isolated),refused};
+    const auto report=review(scheduler,previous,tag);
+    return {release(report),report};
+}
+
+Exit Provider::releaseAfterReset() {
+    const bool dma=claim(State::dma);
+    if (!dma && !claim(State::decode)) return Exit::busy;
+    if (!reservation_.resetConfirmed())
+        return finish(dma ? State::dma : State::decode,Exit::isolated);
+    bool clean=true;
+    if (dma) {
+        const auto result=session_.releaseAfterReset();
+        if (result.bar==Card::Cleanup::refused) return finish(State::dma,Exit::isolated);
+        clean=result.bar==Card::Cleanup::released && result.dma==kIOReturnSuccess;
+    }
+    // A reset ends the old epoch. Never write the old PCI command to the
+    // new device, or interpret a successful cleanup as a completed copy.
+    const auto result=close(false);
+    return clean && result==Exit::restored ? Exit::retired : Exit::failed;
+}
+}

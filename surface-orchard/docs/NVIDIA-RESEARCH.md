@@ -1692,11 +1692,41 @@ python3 -B tools/gp106_imports.py copy "$COPY_BUILD/CopyPreflight.o"
 Both builds produced the same x86-64 object. The [verifier](../tools/gp106_imports.py)
 checks the object digest and the qualification library declaration, then
 uses a temporary table of zero-valued references, not the copy code, for
-`kmutil libraries`. All 25 imports resolved: ten IOKit, eight libkern,
+`kmutil libraries`. All 26 imports resolved: eleven IOKit, eight libkern,
 three Mach and four IOPCIFamily, including the bus-lead setter. This is
 not a load test. No installed driver contains this worker. Real board
 ownership, a verified private VRAM allocation and an actual hardware
 copy are still required before a compute test.
+
+#### Provider lifetime
+
+The private [PCI controller](../gpu/gp106/CopyProvider.cpp) owns the open,
+memory decode and close for a single copy job. It is linked only into
+`CopyPreflight.o`. A service must first pin a qualified GP106, mapper,
+BAR descriptor and its own service object. No parameter comes from an
+application. The service must hold power and reserve a sole scheduler
+and a private region before entry. Finding VRAM is not reserving it.
+
+The controller retains all four objects across the job. Require an idle
+endpoint in D0, the exact original command and three distinct registry
+IDs. [IOPCIFamily can change mapper selection during open](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1987-L2004).
+Check the dedicated mapper and the whole physical aperture again under
+the open. Restore decode only if the same objects, epoch, power state and
+PCI command remain valid. Release DMA before restoring decode. Verify the
+[close](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IOService.cpp#L3324-L3351)
+and read back the idle state before reporting a successful copy.
+
+Only after the final read-only page is gone can the scheduler review
+the actual placement and publish the bus grant. A refusal cannot run the
+queue. A contested write or interrupted transfer keeps the open and
+retains all four objects. The old worker may retire after independent
+reset and complete withdrawal of the old grants. It cannot restore an
+old PCI command in the next power epoch or report retirement as a copy.
+
+The [host test](../tests/gp106_copy_provider.inc) exercises six complete
+lifetimes and 96 faults with two competing workers, under ASan/UBSan
+and TSan. Both variants compile the same kernel object. No system
+extension, OpenCore profile or installed GPU driver was changed.
 
 #### Private copy-engine storage
 

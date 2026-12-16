@@ -15,6 +15,7 @@ class BootImportTests(unittest.TestCase):
         owners = {f"_ref_{k}_{i}": owner for k, (owner, count) in enumerate(gpu.COPY_PROVIDERS.items())
                   for i in range(count)}
         owners[gpu.LEAD_SYMBOL] = owners.pop("_ref_3_0")
+        owners[gpu.ENTRY_SYMBOL] = owners.pop("_ref_0_1")
 
         def report(table):
             return "\n".join(f"{n} in {boot.KERNEL}: {owner} ({boot.VERSIONS[owner]})"
@@ -37,6 +38,10 @@ class BootImportTests(unittest.TestCase):
             self.assertEqual(probe.call_args.args[0], set(owners))
             swapped = owners.copy()
             swapped["_ref_0_0"], swapped[gpu.LEAD_SYMBOL] = owners[gpu.LEAD_SYMBOL], owners["_ref_0_0"]
+            probe.return_value = report(swapped)
+            self.assertRaisesRegex(ValueError, "providers", gpu.verify_copy, obj)
+            swapped = owners.copy()
+            swapped["_ref_1_0"], swapped[gpu.ENTRY_SYMBOL] = owners[gpu.ENTRY_SYMBOL], owners["_ref_1_0"]
             probe.return_value = report(swapped)
             self.assertRaisesRegex(ValueError, "providers", gpu.verify_copy, obj)
             probe.return_value = report(owners)

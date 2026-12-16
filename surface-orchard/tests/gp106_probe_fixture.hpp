@@ -38,6 +38,11 @@ enum { kIOPCIConfigVendorID=0, kIOPCIConfigCommand=4, kIOPCIConfigRevisionID=8,
 class IOService {
 public:
     IOService *provider=nullptr;
+    uint64_t entry=0;
+    unsigned refs=0;
+    uint64_t getRegistryEntryID() { return entry; }
+    void retain() { ++refs; }
+    void release() { assert(refs); --refs; }
     bool active=true;
     bool isInactive() const { return !active; }
     IOService *getProvider() { return provider; }
@@ -45,11 +50,10 @@ public:
 class IOMapper : public IOService {
 public:
     static inline IOMapper *gSystem;
-    unsigned refs=0, page=4096;
+    unsigned page=4096;
     bool dedicated=true;
     unsigned getPageSize() { return page; }
     bool metaCast(const char *key) { assert(!strcmp(key,"AppleVTDDeviceMapper")); return dedicated; }
-    void release() { assert(refs); --refs; }
 };
 
 using OSObject=IOMapper;
@@ -74,6 +78,11 @@ struct IOMemoryMap {
 };
 class IODeviceMemory {
 public:
+#ifdef ORCHARD_COPY_CARD
+    unsigned refs=0;
+    void retain() { ++refs; }
+    void release() { assert(refs); --refs; }
+#endif
     unsigned base=0xe0000000,length=0x1000000,calls=0,fail=0;
     uint64_t shift=0,extent=0x1000000;
     bool topology=false,routing=false,inventory=false;
@@ -175,16 +184,33 @@ public:
     IODeviceMemory *alternate=nullptr;
     unsigned (*event)(void *,bool)=nullptr;
     bool (*leadEvent)(void *,bool)=nullptr;
+    void *driver=nullptr;
+    bool (*lifetime)(void *,unsigned)=nullptr;
+    bool open(IOService *x) {
+        assert(x && !client && lifetime && driver);
+        if (!lifetime(driver,0)) return false;
+        client=x;
+        return true;
+    }
+    void close(IOService *x) {
+        assert(x && client==x && lifetime && driver);
+        client=nullptr;
+        lifetime(driver,3);
+    }
+    bool setMemoryEnable(bool on) {
+        assert(client && lifetime && driver);
+        return lifetime(driver,on ? 1 : 2);
+    }
     bool setBusLeadEnable(bool on) {
         assert(leadEvent && model);
         return leadEvent(model,on);
     }
 #endif
-    bool isOpen(IOService *x) {
+    bool isOpen(IOService *x=nullptr) {
 #ifdef ORCHARD_COPY_CARD
         if (event) event(model,false);
 #endif
-        return x==client;
+        return x ? x==client : client!=nullptr;
     }
     IOMapper *copyProperty(const char *name) {
         assert(!strcmp(name,"iommu-parent"));

@@ -33,7 +33,12 @@ public:
     [[nodiscard]] bool survey(uint64_t previous);
 private:
     friend class Session;
+    friend class Provider;
     enum class Phase : unsigned { fresh, reading, verified, failed };
+    bool admissible() const;
+    bool permitted(uint64_t) const;
+    bool resetConfirmed() const;
+    bool apartFromTokens(const volatile void *,size_t) const;
     bool intact() const override;
     bool separate(const volatile void *,size_t) const override;
     frame::Device device() const {
@@ -43,6 +48,10 @@ private:
     }
     const Allocation allocation_;
     const Pool pool_;
+    const void *storage_=this;
+    size_t length_=sizeof(*this);
+    const Memory *backing_=nullptr;
+    const Readbacks *copies_=nullptr;
     frame::Reading size_{};
     frame::RouteEvidence routes_{};
     frame::Grant grant_{};

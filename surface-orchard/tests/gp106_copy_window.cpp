@@ -4,7 +4,7 @@
 #include "../gpu/gp106/CopyWindow.hpp"
 #include "../gpu/gp106/CopyStatus.hpp"
 #include "../gpu/gp106/CopyCard.hpp"
-#include "../gpu/gp106/CopySession.hpp"
+#include "../gpu/gp106/CopyProvider.hpp"
 #include <atomic>
 #include <thread>
 #include <cstdio>
@@ -246,6 +246,7 @@ struct Board final : copy::Device {
 
 #include "gp106_copy_card.inc"
 #include "gp106_copy_session.inc"
+#include "gp106_copy_provider.inc"
 
 unsigned check(Fault fault,unsigned channelId,uint64_t base,bool buffered,unsigned interrupt=0,
                unsigned disconnect=1) {
@@ -296,6 +297,7 @@ unsigned check(Fault fault,unsigned channelId,uint64_t base,bool buffered,unsign
 void copyWindowTests() {
     cardTests();
     sessionTests();
+    providerTests();
     constexpr uint32_t bound=0x80000400;
     status::Sample s{0,0,0,0,0,0,bound};
     for (uint32_t id=0;id<4096;++id) {
