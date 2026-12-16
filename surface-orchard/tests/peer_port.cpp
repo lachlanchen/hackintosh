@@ -15,7 +15,7 @@ using SInt32=int32_t;
 using IOOptionBits=unsigned;
 using mbuf_t=unsigned *;
 enum { kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnOutputDropped=2,APPLE80211_VIF_AWDL=6,
-       IFF_UP=1,IFNAMSIZ=16 };
+       IFF_UP=1,IFNAMSIZ=16,kIOReturnOutputSuccess=0 };
 constexpr bool kOSBooleanTrue=true;
 constexpr auto kIOMACAddress="IOMACAddress",kIOInterfaceUnit="Unit",kIOInterfaceNamePrefix="Prefix";
 constexpr uint8_t mainMac[]={2,0,0,0,0,1},otherMac[]={2,0,0,0,0,2};
@@ -94,6 +94,10 @@ struct IO80211SkywalkInterface: IOService {
 };
 namespace orchard::wifi { struct PeerPortReport {}; }
 struct OrchardPeerInterface: IO80211SkywalkInterface {
+    struct {
+        void *host=nullptr;
+        bool (*output)(void *,const orchard_peer_registration &,mbuf_t)=nullptr;
+    } ops;
     Work *queue=nullptr;
     orchard_peer_registration binding{};
     bool valid=true,failed=false,partial=false,stale=false,up=false,hold=false;
@@ -139,6 +143,11 @@ struct IOEthernetInterface: IOService {
 };
 #include "PeerPort.hpp"
 #include "PeerPort.inc"
+
+class OrchardPeerOwner {
+public:
+    static void allow(OrchardPeerPort &port) { port.allowOutput(); }
+};
 
 struct Harness {
     IONetworkController card,foreign;
@@ -202,6 +211,25 @@ int main() {
         assert(h.peer.network==&h.child && h.peer.prepares==1 && h.peer.calls==3);
         assert(h.port.attachToDataLinkLayer(0,nullptr) && h.port.joins==1);
         h.blocked();
+        unsigned sent=0;
+        h.peer.ops.host=&sent;
+        h.peer.ops.output=[](void *ctx,const orchard_peer_registration &r,mbuf_t p) {
+            assert(p && !*p && !memcmp(r.local[1],otherMac,6));
+            return ++*static_cast<unsigned *>(ctx)==1;
+        };
+        h.child.flags=IFF_UP;
+        h.blocked();
+        h.child.flags=0;
+        OrchardPeerOwner::allow(h.port);
+        h.blocked();
+        assert(!sent);
+        h.child.flags=IFF_UP;
+        unsigned packet=0;
+        assert((h.port.target->*h.port.action)(&packet,nullptr)==kIOReturnOutputSuccess);
+        assert(packet==1 && sent==1);
+        h.blocked();
+        assert(sent==2);
+        h.child.flags=0;
         h.peer.valid=false;
         if (i==1) h.queue.gated=true;
         if (i==2) h.queue.refuse=h.queue.actions+1;

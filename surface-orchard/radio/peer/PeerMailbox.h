@@ -7,6 +7,7 @@
 #include "PeerSecondaryHost.h"
 #include "PeerRegistration.h"
 #include "PeerPublication.h"
+#include "PeerOutbox.h"
 #include "PeerChange.h"
 #include "PeerEvidence.h"
 #include "PeerClockStorage.h"
@@ -55,6 +56,8 @@ typedef struct orchard_probe {
     const struct orchard_probe *original;
     orchard_peer_registration result;
     orchard_publication publication;
+    orchard_outbox outbox;
+    t_u16 out_sequence; /* only the serialized MLAN worker advances this */
     orchard_change change;
     orchard_prediction prediction;
     t_u64 bound_ns;

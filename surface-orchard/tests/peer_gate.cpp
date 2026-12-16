@@ -9,6 +9,12 @@ extern "C" {
 #include "PeerMailbox.h"
 }
 
+struct TestMbuf {
+    unsigned n=OrchardOutMin;
+    uint8_t bytes[OrchardOutMax]{};
+    bool fail=false;
+};
+using mbuf_t=TestMbuf *;
 namespace MarvellW8897MlanHost {
 struct Context {
     orchard_probe &peerProbe,&peerRenew;
@@ -22,6 +28,13 @@ static t_u64 clockNs;
 static unsigned fault,scheduled;
 static bool isShuttingDown(Context *host) { return host->closing; }
 static bool locked;
+static size_t mbuf_pkthdr_len(mbuf_t b) { return b->n; }
+static int mbuf_copydata(mbuf_t b,size_t offset,size_t n,void *dst) {
+    assert(!offset && n==b->n && n<=sizeof(b->bytes));
+    if (b->fail) return 1;
+    __builtin_memcpy(dst,b->bytes,n);
+    return 0;
+}
 static void IOLockLock(void *lock) {
     assert(!locked && lock && lock==active && lock==active->connectLock);
     locked=true;
@@ -55,6 +68,41 @@ extern "C" void peer_gate(orchard_probe *first,orchard_probe *second,t_u64 sampl
     using namespace MarvellW8897MlanHost;
     assert(first && second && first->token && first->token<=UINT32_MAX);
     clockNs=sampled;
+    for (unsigned i=0;i<10;++i) {
+        Context host{*first,*second,first->reads.owner,t_u32(first->token)};
+        active=&host;
+        scheduled=0;
+        host.mainCall=&host;
+        TestMbuf packet;
+        auto r=first->result;
+        __builtin_memcpy(packet.bytes+6,r.local[1],6);
+        packet.bytes[12]=0x86;
+        packet.bytes[13]=0xdd;
+        fault=0;
+        switch (i) {
+        case 1: packet.n=53; break;
+        case 2: packet.n=1499; break;
+        case 3: packet.fail=true; break;
+        case 4: ++host.linkGeneration; break;
+        case 5: ++r.probe; break;
+        case 6: packet.bytes[6]^=2; break;
+        case 7: packet.bytes[12]=0; break;
+        case 8: fault=12; break;
+        case 9: fault=6; break;
+        }
+        assert(outputPeer(&host,r,&packet)==(i==0));
+        assert(scheduled==unsigned(!i));
+        if (!i) {
+            assert(!outputPeer(&host,r,&packet) && scheduled==1);
+            assert(orchard_out_move(&second->outbox,OrchardOutReady,OrchardOutReading));
+            assert(second->outbox.frame.count==packet.n &&
+                   !__builtin_memcmp(second->outbox.frame.bytes,packet.bytes,packet.n));
+            orchard_out_drop(&second->outbox,OrchardOutReading);
+        }
+        assert(second->outbox.state==OrchardOutEmpty);
+        active=nullptr;
+    }
+    scheduled=0;
     for (unsigned n=1;n<=OrchardSyncSequence;n<<=1) {
         const auto key=static_cast<orchard_sync_key>(n);
         for (unsigned i=0;i<=12;++i) {

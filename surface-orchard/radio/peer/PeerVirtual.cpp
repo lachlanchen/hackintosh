@@ -26,7 +26,7 @@ bool OrchardPeerInterface::configure(IO80211Controller *owner,const orchard_peer
                                      OrchardPeerCallbacks callbacks) {
     if (!owner || card || closed || !orchard_registration_valid(&r) ||
         !callbacks.current || !callbacks.call || !callbacks.host ||
-        !callbacks.reply || !callbacks.change) return false;
+        !callbacks.reply || !callbacks.change || !callbacks.output) return false;
     auto work=owner->getWorkQueue();
     if (!work || !work->inGate() || owner->isInactive() || owner->isCommandProhibited(0) ||
         !callbacks.current(owner,r)) return false;

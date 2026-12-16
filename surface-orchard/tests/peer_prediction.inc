@@ -91,6 +91,8 @@ static void predict_main(void)
     adapter.data_sent=MFALSE;
 }
 
+#include "peer_egress.inc"
+
 static void predict_controls(orchard_probe *p,t_u64 first_ns,unsigned scenario,int replace)
 {
     const orchard_aw_grant *g=&p->prediction.target.grant;
@@ -139,6 +141,7 @@ static void predict_controls(orchard_probe *p,t_u64 first_ns,unsigned scenario,i
         assert(orchard_reply(&p->publication,&p->result,fields_sync[j],now,&ticket,NULL));
         peer_handoff_read(now,&reply);
     }
+    if (!scenario && !replace) check_egress(p,g);
     if (replace) peer_handoff_replace(now,scenario);
     now=local.close_ns-usable.worst_ns+1;
     predict_main();

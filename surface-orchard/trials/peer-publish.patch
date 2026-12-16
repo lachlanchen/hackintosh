@@ -1,19 +1,21 @@
 --- a/nxp-mwifiex/mlan/mlan_shim.c
 +++ b/nxp-mwifiex/mlan/mlan_shim.c
-@@ -38,2 +38,4 @@
+@@ -38,2 +38,5 @@
 -#include "PeerWorker.h"
 -#include "PeerSecondary.h"
 +#include "PeerWorker.h"
 +#include "PeerApply.h"
 +#include "PeerPublish.h"
++#include "PeerEgress.h"
 +#include "PeerSecondary.h"
-@@ -1514,2 +1516,3 @@
+@@ -1514,2 +1517,4 @@
 -process_start:
 -	do {
 +process_start:
++	orchard_worker_egress(pmadapter);
 +	orchard_aw_withdraw(&pmadapter->orchard_aw);
 +	do {
-@@ -1804,2 +1807,8 @@
+@@ -1804,2 +1809,8 @@
 -	if (ret == MLAN_STATUS_SUCCESS && orchard_worker_step(pmadapter))
 -		goto process_start;
 +	if (ret == MLAN_STATUS_SUCCESS && orchard_worker_step(pmadapter))

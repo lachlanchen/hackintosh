@@ -10,7 +10,7 @@
 
 namespace MarvellW8897MlanHost { struct Context; }
 
-// All callbacks run synchronously in the controller gate. In particular,
+// Control callbacks run synchronously in the controller gate. In particular,
 // an envelope supplied by the caller must independently establish both
 // its span and direction; a protocol method has no length argument.
 struct OrchardPeerCallbacks {
@@ -21,6 +21,9 @@ struct OrchardPeerCallbacks {
                   orchard_sync_key,uint64_t &,orchard_sync_request *)=nullptr;
     bool (*change)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
                    bool,uint64_t &,const orchard_sync_request *)=nullptr;
+    // The output callback runs off the gate with the port pinned. It may
+    // copy, never consume or retain, the network stack's packet.
+    bool (*output)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,mbuf_t)=nullptr;
 };
 
 class OrchardPeerInterface;

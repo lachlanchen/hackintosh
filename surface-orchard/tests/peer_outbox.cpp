@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "PeerOutbox.h"
+#include <atomic>
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <thread>
+
+namespace {
+struct Pair {
+    orchard_peer_registration r{{1,3},4,7,8,10,11,{{2,1},{2,2}},{2,3},44};
+    orchard_publication p{};
+    orchard_outbox q{};
+    Pair() {
+        p.registration=r;
+        p.state=OrchardReplyReady;
+        p.serial=1;
+        p.policy=2;
+        p.revision=3;
+        p.observed_ns=p.last_ns=12;
+        p.until_ns=100;
+    }
+    uint8_t *begin(unsigned n=OrchardOutMin) {
+        auto *b=orchard_out_begin(&q,&p,&r,13,n);
+        if (b) {
+            std::memset(b,0x5a,n);
+            std::memcpy(b+6,r.local[1],6);
+            b[12]=0x86;
+            b[13]=0xdd;
+        }
+        return b;
+    }
+    bool commit(bool copied=true) { return orchard_out_commit(&q,&p,&r,14,copied); }
+    void clean(unsigned expected=OrchardOutEmpty) const {
+        assert(q.state==expected);
+        const auto *b=reinterpret_cast<const uint8_t *>(&q.frame);
+        for (unsigned i=0;i<sizeof(q.frame);++i) assert(!b[i]);
+    }
+};
+
+void stale(unsigned kind,bool queued) {
+    Pair a;
+    auto &p=a.p;
+    assert(a.begin());
+    if (queued) assert(a.commit());
+    switch (kind) {
+    case 0: ++p.serial; break;
+    case 1: ++p.revision; break;
+    case 2: ++p.policy; break;
+    case 3: --p.until_ns; break;
+    case 4: p.last_ns=16; break;
+    case 5: p.until_ns=13; break;
+    case 6: ++p.registration.association; break;
+    case 7: ++p.registration.sampled_ns; break;
+    case 8: ++p.registration.bssid[3]; break;
+    case 9: ++p.registration.local[1][3]; break;
+    case 10: p.registration.epoch[0]+=2; break;
+    case 11: ++p.registration.probe; break;
+    case 12: ++p.registration.channel; break;
+    case 13: ++p.registration.adapter; break;
+    case 14: orchard_withdraw(&p); break;
+    case 15: assert(orchard_reply_take(&p)); break;
+    case 16: ++a.r.probe; p.registration=a.r; break;
+    default: assert(false);
+    }
+    if (queued) {
+        assert(orchard_out_move(&a.q,OrchardOutReady,OrchardOutReading));
+        assert(!orchard_out_current(&a.q,OrchardOutReading,&p,&a.r,15));
+        orchard_out_drop(&a.q,OrchardOutReading);
+    } else assert(!a.commit());
+    if (kind==15) orchard_reply_drop(&p);
+    a.clean();
+}
+
+void compete(unsigned kind) {
+    Pair a;
+    std::atomic<unsigned> ready{0},wins{0};
+    auto barrier=[&] {
+        ++ready;
+        while (ready.load()!=3) std::this_thread::yield();
+    };
+    auto send=[&] {
+        barrier();
+        if (a.begin(OrchardOutMax) && a.commit()) ++wins;
+    };
+    auto receive=[&] {
+        barrier();
+        if (orchard_out_move(&a.q,OrchardOutReady,OrchardOutReading)) {
+            if (orchard_out_current(&a.q,OrchardOutReading,&a.p,&a.r,15)) {
+                assert(a.q.frame.count==OrchardOutMax && a.q.frame.bytes[OrchardOutMax-1]==0x5a);
+                ++wins;
+            }
+            orchard_out_drop(&a.q,OrchardOutReading);
+        }
+    };
+    if (kind==2) assert(a.begin(OrchardOutMax) && a.commit());
+    auto actor=[&] { if (kind==2) receive(); else send(); };
+    std::thread first(actor),second(actor);
+    barrier();
+    if (kind) orchard_out_close(&a.q);
+    first.join();
+    second.join();
+    assert(wins<=1 && (kind || wins==1));
+    orchard_out_close(&a.q);
+    a.clean(OrchardOutClosed);
+    assert(!a.begin());
+}
+}
+
+int main() {
+    for (unsigned kind=0;kind<17;++kind) {
+        stale(kind,false);
+        stale(kind,true);
+    }
+    for (unsigned kind=0;kind<4;++kind) {
+        Pair a;
+        assert(!a.begin(OrchardOutMin-1) && !a.begin(OrchardOutMax+1));
+        auto *b=a.begin();
+        assert(b && !a.begin());
+        if (!kind) b[13]=0;
+        if (kind==1) b[6]^=2;
+        if (kind==2) orchard_out_close(&a.q);
+        assert(!a.commit(kind!=3));
+        a.clean(kind==2 ? OrchardOutClosed : OrchardOutEmpty);
+    }
+    for (unsigned i=0;i<384;++i) compete(i%3);
+    std::puts("Peer output: 34 stale agreements, bounds, copy errors, 384 competing send/read/close cases.");
+}

@@ -2935,8 +2935,9 @@ It does not advertise AWDL support.
    and only once. Registration is asynchronous.
 2. Apple's [network controller](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkController.cpp#L885-L917)
    normally selects the controller or its output queue. Override both
-   initial and subsequent handler assignments. Until peer transport is
-   qualified, every peer output is freed and dropped. Reject interface
+   initial and subsequent handler assignments. The down interface drops
+   all output. Only an independently enabled peer in the isolated build
+   can use the [peer output path](#peer-output-path). Reject interface
    commands that could bring up or change the station. The
    [hidden interface property](https://github.com/apple-oss-distributions/configd/blob/main/SystemConfiguration.fproj/SCNetworkInterface.c#L4020-L4045)
    is limited to this new client.
@@ -3301,6 +3302,32 @@ no loadable bundle, firmware or automatic registration in this build.
 Real simultaneous address readback, a calibrated receive clock, Apple
 peer registration and a two-way [AirDrop transfer](https://support.apple.com/guide/security/airdrop-security-sec2261183f4/web)
 are still unverified.
+
+#### Peer output path
+
+**2026-12-16, isolated build only.** [The BSD output handler](../radio/peer/PeerPort.inc)
+never uses the station queue. It requires the completed Apple create
+request, published peer port and an up interface. Take one nonblocking
+borrow, copy the frame into [one owned slot](../radio/peer/PeerOutbox.h)
+and release the original mbuf once. A crowded or closing slot drops
+the packet. The worker owns the copy, not a pointer into BSD. Acceptance
+by the slot is not a transmission receipt.
+
+Only the [MLAN main worker](../radio/peer/PeerEgress.h) may inspect the
+adapter. Before withdrawing its last reply, require both registrations,
+the same association, publication serial, measured prediction, six applied
+controls, local revision, peer, channel and unexpired home slot. Check
+again around allocation and IPv6 serialization. The secondary role owns
+the packet only after a pending return from MLAN. No station fallback.
+
+On binding 18 both ASan/UBSan and TSan passed [384 competing handoffs and
+34 stale cases](../tests/peer_outbox.cpp). The [controller and worker
+test](../tests/peer_egress.inc) produced two secondary packets and rejected
+nine interruptions or invalid frames. The two controller builds resolved
+1,066 system names each. The test supplies the up flag and consumes the
+packets in memory. No physical interface was enabled, no frame was sent
+and no real peer was discovered. The [combined USB entry](FUSION.md#timed-menu)
+uses a separate address survey, not this transport.
 
 #### Peer import resolution
 

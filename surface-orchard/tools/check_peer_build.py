@@ -505,6 +505,9 @@ def check(source, reference, tmp, *, slow_host=False, threads=False):
     ring = []
     if revision in CONTROLLERS:
         test_flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", ROOT/"radio/peer", *sanitize]
+        test = tmp/"peer-outbox"
+        clang([*test_flags, *direct, ROOT/"tests/peer_outbox.cpp", "-o", test], cxx=True)
+        subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
         scratch = ["-DORCHARD_SCRATCH_TEST"]
         for folder, options in ((source/WIFI, scratch if revision==18 else []), (tmp/"controller"/WIFI, scratch)):
             test = tmp/("reference-upload" if folder==source/WIFI else "peer-upload")

@@ -23,6 +23,7 @@ bool OrchardPeerInterface::readSync(orchard_sync_key key,uint64_t &proof,orchard
 }
 
 namespace MarvellW8897MlanHost {
+bool outputPeer(Context *,const orchard_peer_registration &,mbuf_t) { return false; }
 bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,
                uint64_t &,orchard_sync_request *) { return false; }
 struct Context {

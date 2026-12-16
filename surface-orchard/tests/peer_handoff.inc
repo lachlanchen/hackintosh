@@ -109,6 +109,23 @@ extern "C" void peer_handoff_read(t_u64 stamp,const orchard_sync_request *expect
     path->leave(0);
 }
 
+extern "C" void peer_handoff_output(t_u64 stamp,const t_u8 *ether,unsigned n) {
+    path->enter(stamp);
+    auto &port=path->port();
+    auto &ops=port.peer->ops;
+    assert(port.accepted && port.published() && ops.output && ops.host==&path->host);
+    TestMbuf packet;
+    assert(n<=sizeof(packet.bytes));
+    packet.n=n;
+    memcpy(packet.bytes,ether,n);
+    path->card.work.gate=false;
+    assert(ops.output(ops.host,path->host.peerProbe.result,&packet));
+    assert(!ops.output(ops.host,path->host.peerProbe.result,&packet));
+    path->card.work.gate=true;
+    memset(packet.bytes,0xcc,n);
+    path->leave(1);
+}
+
 extern "C" void peer_handoff_replace(t_u64 stamp,unsigned n) {
     path->enter(stamp);
     auto &p=*path->port().peer;

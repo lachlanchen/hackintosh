@@ -56,6 +56,26 @@ bool armPeerClock(Context *host,const orchard_peer_registration &initial) {
     return false;
 }
 
+bool outputPeer(Context *host,const orchard_peer_registration &initial,mbuf_t packet) {
+    t_u64 now=0;
+    if (!packet || !host || !host->mainCall || !samePeerPair(host,initial)) return false;
+    const auto n=mbuf_pkthdr_len(packet);
+    if (n<OrchardOutMin || n>OrchardOutMax ||
+        bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || !samePeerPair(host,initial)) return false;
+    auto &p=host->peerRenew;
+    auto *dest=orchard_out_begin(&p.outbox,&p.publication,&p.result,now,unsigned(n));
+    if (!dest) return false;
+    const bool copied=!mbuf_copydata(packet,0,n,dest) && samePeerPair(host,initial) &&
+        bootTimeCallback(nullptr,&now)==MLAN_STATUS_SUCCESS && samePeerPair(host,initial);
+    if (!orchard_out_commit(&p.outbox,&p.publication,&p.result,now,copied)) return false;
+    if (samePeerPair(host,initial)) {
+        thread_call_enter(host->mainCall);
+        if (samePeerPair(host,initial)) return true;
+    }
+    orchard_out_close(&p.outbox);
+    return false;
+}
+
 bool replyPeer(Context *host,const orchard_peer_registration &initial,orchard_sync_key key,
                uint64_t &serial,orchard_sync_request *out) {
     t_u64 now=0;
@@ -98,6 +118,7 @@ bool changePeer(Context *host,const orchard_peer_registration &initial,bool queu
         }
     }
     orchard_change_cancel(&fresh.change,&fresh.publication);
+    orchard_out_close(&fresh.outbox);
     if (host->mainCall && samePeerHost(host,initial.probe)) thread_call_enter(host->mainCall);
     return false;
 }

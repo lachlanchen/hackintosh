@@ -71,6 +71,7 @@ bool OrchardPeerOwner::prepare(MarvellW8897Controller *controller,uint64_t token
     callbacks.host=host;
     callbacks.reply=MarvellW8897MlanHost::replyPeer;
     callbacks.change=MarvellW8897MlanHost::changePeer;
+    callbacks.output=MarvellW8897MlanHost::outputPeer;
     generation=token;
     accepts=check;
     if (!startSkywalk()) {
@@ -176,6 +177,7 @@ IOReturn OrchardPeerOwner::create(IO80211SkywalkInterface *sender,apple80211_vir
     requested=true;
     const auto result=orchard::wifi::createPeer(*this,data);
     requested=false;
+    if (result==kIOReturnSuccess && claimed && !stopping()) port->allowOutput();
     return result;
 }
 

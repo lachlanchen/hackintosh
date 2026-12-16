@@ -16,12 +16,25 @@ bool OrchardPeerPort::configure(OrchardPeerInterface *p,IO80211SkywalkInterface 
 // station's default output action. Neither may send on this port.
 bool OrchardPeerPort::registerOutputHandler(OSObject *target,IOOutputAction action) {
     return target && action && IOEthernetInterface::registerOutputHandler(
-        this,static_cast<IOOutputAction>(&OrchardPeerPort::discard));
+        this,static_cast<IOOutputAction>(&OrchardPeerPort::enqueue));
 }
 
-UInt32 OrchardPeerPort::discard(mbuf_t packet,void *) {
+UInt32 OrchardPeerPort::enqueue(mbuf_t packet,void *) {
+    bool queued=false;
+    if (packet && __atomic_load_n(&accepted,__ATOMIC_ACQUIRE) &&
+        !__atomic_exchange_n(&busy,true,__ATOMIC_ACQ_REL)) {
+        // quiesce() cannot drain the port until this borrow ends. Never
+        // wait on a controller gate from an ifnet output callback.
+        if (published() && !isInactive() && peer && !peer->isInactive()) {
+            auto fn=getIfnet();
+            const auto &ops=peer->ops;
+            if (fn && (ifnet_flags(fn)&IFF_UP) && ops.host && ops.output && published())
+                queued=ops.output(ops.host,peer->binding,packet);
+        }
+        __atomic_store_n(&busy,false,__ATOMIC_RELEASE);
+    }
     if (packet) mbuf_freem(packet);
-    return kIOReturnOutputDropped;
+    return queued ? kIOReturnOutputSuccess : kIOReturnOutputDropped;
 }
 
 SInt32 OrchardPeerPort::performCommand(IONetworkController *,unsigned long,void *,void *) {

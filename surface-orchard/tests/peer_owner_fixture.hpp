@@ -114,6 +114,8 @@ struct Registration {
 using IOSkywalkEthernetInterface=Registration;
 using IOSkywalkNetworkInterface=Registration;
 namespace MarvellW8897MlanHost { struct Context; }
+struct TestMbuf;
+using mbuf_t=TestMbuf *;
 struct OrchardPeerCallbacks {
     bool (*current)(IO80211Controller *,const orchard_peer_registration &);
     OrchardPeerCall *call;
@@ -122,6 +124,7 @@ struct OrchardPeerCallbacks {
                   uint64_t &,orchard_sync_request *)=nullptr;
     bool (*change)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
                    bool,uint64_t &,const orchard_sync_request *)=nullptr;
+    bool (*output)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,mbuf_t)=nullptr;
 };
 struct OrchardPeerInterface: IO80211SkywalkInterface, OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface> {
     OrchardPeerCall *calls=nullptr;
@@ -196,6 +199,11 @@ struct OrchardPeerInterface: IO80211SkywalkInterface, OrchardPeerTiming<IO80211A
 };
 struct OrchardPeerPort: IONetworkInterface {
     OrchardPeerInterface *peer=nullptr;
+    bool accepted=false;
+    void allowOutput() {
+        assert(!accepted && published() && peer->ops.output);
+        accepted=true;
+    }
     bool waiting=false,blocked=false,base=false;
     bool configure(OrchardPeerInterface *p,IO80211SkywalkInterface *) {
         assert(p->started); peer=p; return fault!=10;

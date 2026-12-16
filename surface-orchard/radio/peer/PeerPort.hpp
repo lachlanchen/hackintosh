@@ -8,12 +8,15 @@
 // peer packet, multicast command or link change to the controller's STA.
 class OrchardPeerPort final : public IOEthernetInterface {
     OSDeclareDefaultStructors(OrchardPeerPort)
+    friend class OrchardPeerOwner;
     enum class Step { inspect, publish, withdraw };
     OrchardPeerInterface *peer=nullptr;
     IO80211SkywalkInterface *station=nullptr;
     uint8_t address[6]{};
     bool attached=false,closed=false,busy=false,claimed=false,prepared=false,baseAttached=false;
-    UInt32 discard(mbuf_t,void *);
+    bool accepted=false;
+    void allowOutput() { __atomic_store_n(&accepted,true,__ATOMIC_RELEASE); }
+    UInt32 enqueue(mbuf_t,void *);
     IOReturn gated(Step);
     bool eligible(ifnet_t) const;
 public:
