@@ -22,6 +22,27 @@ class BluetoothServiceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bt.parse(raw.replace(field,bad))
 
+    def test_fusion_waits_for_the_combo_radio(self):
+        sample=dict(boot_session="private-boot",compute_trial=None,marvell_bluetooth_usb=False,
+                    fusion_trial="manual",station_video=True)
+        service=b"system/com.apple.bluetoothd = {\n\tstate = running\n\truns = 3\n\tpid = 1234\n}"
+        for phase,step,phrase in (("waiting","identify","waits for manual"),("manual","map-camera","all.cfg"),
+                                  ("manual","start","waits for manual"),("stopped","","stopped"),
+                                  ("manual","measure-clock","Do not repeat"),("manual","private-step","unconfirmed"),
+                                  ("unconfirmed","","unconfirmed")):
+            row=sample|dict(fusion_trial=phase,fusion_next=step)
+            with patch.object(bt,"report",return_value=row),patch.object(bt,"run",return_value=service), \
+                    contextlib.redirect_stdout(io.StringIO()) as stream:
+                self.assertEqual(bt.observe(0),77)
+            self.assertIn(phrase,stream.getvalue())
+            for private in ("1234","private-","compute trial"):
+                self.assertNotIn(private,stream.getvalue())
+        with patch.object(bt,"report",side_effect=[sample|dict(fusion_next=step)
+                for step in ("start","measure-clock")]),patch.object(bt,"run",return_value=service), \
+                patch.object(bt.time,"sleep"),contextlib.redirect_stdout(io.StringIO()) as stream:
+            self.assertEqual(bt.observe(30),77)
+            self.assertIn("Cannot compare",stream.getvalue())
+
     def test_delta_and_privacy(self):
         start=("private-boot",None,True,bt.Service(11,9123,True,False))
         after=start[:3]+(bt.Service(13,9999,True,True),)

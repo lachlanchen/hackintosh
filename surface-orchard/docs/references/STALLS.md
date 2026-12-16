@@ -190,6 +190,23 @@ controller online and the owner confirmed automatic AirPods reconnect.
 The separate GPU qualification profile has no Marvell firmware loader.
 No controller reset or agent change was made.
 
+**Combined test, 2026-12-17.** After the 8897 firmware stage was
+blocked on the previous evening's All Devices boot, the Bluetooth
+USB controller remained absent. In 48 seconds the service launched
+three more times with a nonzero last exit. A separate 39-second
+live sample contained two messages about not finding the USB
+controller. Counts only; no peer identities or raw messages retained.
+The menu [skips its AirPods reconnect timer](../../menu/main.swift)
+on the manual test profiles. Neither observation proves the cause of
+the earlier panel loss or lag.
+
+The Bluetooth diagnostic now distinguishes a stopped combined trial,
+a pending combo-radio stage and a station with no Bluetooth USB
+function. Discard a comparison across stages. For a stopped test,
+do not retry firmware, unpair headphones or restart system services.
+At the next ordinary startup, verify that USB is present and the
+service is stable **before** investigating audio or AirDrop.
+
 ## Background CPU load
 
 On the same compute boot, processor limits were still reported while
@@ -215,6 +232,12 @@ behaviors occurred before the GTX trial. A descriptor sample was
 5,846 of 10,240. An earlier attempt to lower the scheduling priority of
 the busy file provider did not resolve the 401.9 MHz sample and was
 reverted. Leave the system power settings and thermal protections alone.
+
+On the same boot after midnight, repeated four-second windows
+reached 100 C while several CGPDFService processes were busy. Later
+a sample measured 73-83 C with the power settings unchanged. These
+are not matched cooling tests. Neither the benefit of the external
+cooler nor the cause of a specific stall can be read from that change.
 
 At this login two Ubuntu mount names resolved to the same device. The
 two Spotlight services were stopped individually during ordinary unmount

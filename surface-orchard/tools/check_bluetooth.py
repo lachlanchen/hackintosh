@@ -4,6 +4,7 @@ import re
 import time
 
 from orchard_postboot import report, run
+from fusion_state import profile_name, UNKNOWN_PROFILE
 
 
 @dataclass(frozen=True)
@@ -35,9 +36,32 @@ def parse(text):
     return Service(int(runs),int(pid or 0),state=="running",bool(re.fullmatch(r"-?[1-9][0-9]*",code)))
 
 
+@dataclass(frozen=True)
+class Combined:
+    profile: str
+    phase: str
+    step: str
+
+    def note(self):
+        if self.phase=="stopped":
+            return "Combined trial stopped for this boot. Do not start the radio. Use normal macOS for Bluetooth."
+        if self.profile==UNKNOWN_PROFILE or self.phase not in ("waiting","manual"):
+            return "Combined trial unconfirmed. No Bluetooth controller or firmware state inferred."
+        if self.step in ("identify","map-and-release","inspect-engines","inspect-board",
+                         "map-camera","ir-pulse","ir-standby","ir-pattern","ir-still",
+                         "seal-camera","map-radio","attach","start"):
+            return self.profile+": Bluetooth USB waits for manual Marvell firmware. Normal macOS starts it automatically."
+        if self.step=="measure-clock":
+            return self.profile+": Wi-Fi controller published but Bluetooth USB missing. Do not repeat firmware startup."
+        return "Combined radio phase unconfirmed. No Bluetooth controller inferred."
+
+
 def sample():
     row=report()
-    return (row["boot_session"],row["compute_trial"],row["marvell_bluetooth_usb"],
+    profile=row["compute_trial"]
+    if "fusion_trial" in row:
+        profile=Combined(profile_name(row),row["fusion_trial"],row.get("fusion_next",""))
+    return (row["boot_session"],profile,row["marvell_bluetooth_usb"],
             parse(run("/bin/launchctl","print","system/com.apple.bluetoothd").decode()))
 
 
@@ -48,7 +72,10 @@ def observe(seconds):
     print("Marvell Bluetooth USB:", "visible" if usb else "not visible")
     print("Bluetooth service launches:",service.runs,"running:",service.running)
     if profile and not usb:
-        print("The compute trial omits Marvell firmware. Ordinary macOS is the Bluetooth profile.")
+        if isinstance(profile,Combined):
+            print(profile.note())
+        else:
+            print("The compute trial omits Marvell firmware. Ordinary macOS is the Bluetooth profile.")
     if not seconds:
         print("Single observation. Use --seconds 45 to check for repeated launches.")
         return 0 if usb and service.running else 77
