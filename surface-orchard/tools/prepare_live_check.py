@@ -11,7 +11,7 @@ from verify_recovery import digest, verify_backup
 
 
 def disk(path):
-    return plistlib.loads(subprocess.check_output(["diskutil", "info", "-plist", str(path)]))
+    return plistlib.loads(subprocess.check_output(["diskutil", "info", "-plist", str(path)], timeout=12))
 
 
 def main():

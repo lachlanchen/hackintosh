@@ -45,6 +45,20 @@ required. `python3 -B tools/stage_all.py prepare "$CAMERA_BUILD" "$HELPER_BUILD"
 validates a private copy. Only the explicit `publish` action adds a new
 entry to the verified removable Kingston. It never replaces an entry.
 `python3 -B tools/stage_all.py check` verifies it without writing.
+It looks for separate mounted Ubuntu volumes, including numbered paths
+such as `/Volumes/ubuntu 1`. For nonstandard mount names use
+`check --volumes "$KINGSTON" "$INSTALLED"` in that order. The second
+volume must already be mounted read-only. Device numbers, the actual
+mount points, both buses and the backup manifest must match. Alternate
+paths are never inputs to `publish`.
+
+On a case-insensitive filesystem, `Ubuntu` and `ubuntu` can both open the
+USB drive even when Disk Utility lists two devices. To check **only** the
+USB profile, run `python3 -B tools/stage_all.py check --usb-only "$KINGSTON"`.
+Status 77 means partial verification only. It does not clear the recovery
+requirement, unmount anything, change Spotlight settings or start a device.
+Never force an unmount to make a test proceed.
+
 Use the isolated GRUB fixture with `--all-devices` instead of `--fusion`.
 For automatic everyday networking, start internal macOS without any CFG.
 

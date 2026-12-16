@@ -4,6 +4,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -95,9 +96,44 @@ def existing(usb):
     base.check(usb/"SB2"/base.FUSION.slug,base.manifest()[0])
 
 
-def media(files,publish):
-    # The two known mounts are distinct even though both volumes are named Ubuntu.
-    paths=(Path("/Volumes/ubuntu"),Path("/Volumes/Surface-Installed-Ubuntu"))
+def detected_paths():
+    """Find only local Ubuntu mount candidates. Do not ask StorageKit to list disks."""
+    found={}
+    for path in Path("/Volumes").iterdir():
+        if not re.fullmatch(r"(?:surface-installed-)?ubuntu(?: [0-9]+)?",path.name.casefold()):
+            continue
+        if path.is_symlink() or not path.is_mount():
+            continue
+        part=base.disk(path)
+        internal=part.get("Internal")
+        mount=Path(part.get("MountPoint") or "/")
+        require(type(internal) is bool and internal not in found and
+                str(mount).casefold()==str(path).casefold() and mount.stat().st_dev==path.stat().st_dev,
+                "Ambiguous Ubuntu mounts. Use check --volumes USB INTERNAL for two separate devices.")
+        found[internal]=mount
+    require(len(found)==2, "Need two separate Ubuntu mounts. A shared name may hide one. "
+            "check --usb-only PATH checks the Kingston profile only.")
+    return found[False],found[True]
+
+
+def profile_only(files,usb):
+    before=base.volume_identity(usb,internal=False)
+    shortcut=usb/"all.cfg"
+    require(base.plain(shortcut) and shortcut.read_bytes()==ALL.shortcut,"Changed all.cfg shortcut")
+    check(usb/"SB2"/ALL.slug,files)
+    existing(usb)
+    require(before==base.volume_identity(usb,internal=False),"USB changed during profile check")
+    print("Partial: verified Kingston all.cfg, all 388 files and earlier profiles. "
+          "Internal recovery NOT checked. Not a hardware preflight.")
+    return 77
+
+
+def media(files,publish,paths=None):
+    require(not publish or paths is None, "Alternate mounts are read-only checks")
+    if publish:
+        paths=(Path("/Volumes/ubuntu"),Path("/Volumes/Surface-Installed-Ubuntu"))
+    elif paths is None:
+        paths=detected_paths()
     before=base.mounted_identity(paths)
     usb=paths[0]
     existing(usb)
@@ -121,7 +157,11 @@ def main():
     local.add_argument("camera",type=Path)
     local.add_argument("helper",type=Path)
     modes.add_parser("publish")
-    modes.add_parser("check")
+    review=modes.add_parser("check",allow_abbrev=False)
+    selection=review.add_mutually_exclusive_group()
+    selection.add_argument("--volumes",nargs=2,type=Path,metavar=("USB","INTERNAL"))
+    selection.add_argument("--usb-only",type=Path,metavar="PATH",
+                           help="Profile readback only; returns 77 without checking the internal backup")
     args=parser.parse_args()
     parent=base.ROOT/"private"
     require(os.getuid()!=0 and parent.resolve(strict=True)==parent and parent.stat().st_uid==os.getuid()
@@ -142,11 +182,13 @@ def main():
     check(ALL.profile,files)
     base.validation(ALL.profile)
     base.libraries(ALL.profile)
-    media(files,args.action=="publish")
+    if args.action=="check" and args.usb_only is not None:
+        return profile_only(files,args.usb_only)
+    media(files,args.action=="publish",getattr(args,"volumes",None))
 
 
 if __name__=="__main__":
     try:
-        main()
+        raise SystemExit(main())
     except (OSError,KeyError,TypeError,ValueError,subprocess.SubprocessError,plistlib.InvalidFileException) as exc:
         raise SystemExit("Stopped: "+str(exc))

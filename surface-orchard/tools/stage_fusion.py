@@ -165,30 +165,33 @@ def protected(usb):
                 "Separate paired or passive entry changed")
 
 
+def volume_identity(path, *, internal):
+    kind,bus = ("ufsd_ExtFS","PCI-Express") if internal else ("msdos","USB")
+    require(path.parent==Path("/Volumes") and path.resolve(strict=True)==path and path.is_mount(),
+            "Need a direct mounted volume")
+    info = disk(path)
+    node = info.get("DeviceNode")
+    require(info.get("MountPoint")==str(path) and info.get("Internal") is internal and
+            info.get("BusProtocol")==bus and info.get("FilesystemType")==kind and
+            info.get("VolumeName","").casefold()=="ubuntu" and node and
+            path.stat().st_dev==os.stat(node).st_rdev,
+            "Volume name, bus or actual mount device disagrees")
+    if internal:
+        require(info.get("VolumeUUID") and os.statvfs(path).f_flag & os.ST_RDONLY,
+                "Internal Ubuntu must already be mounted read-only")
+    else:
+        parent = disk(info["ParentWholeDisk"])
+        require(parent.get("Removable") is True and parent.get("MediaName")=="DataTraveler 3.0",
+                "Need the known removable Kingston")
+    return path.stat().st_dev,info.get("VolumeUUID")
+
+
 def mounted_identity(paths):
     """Read-only alternative when a global StorageKit listing stalls at login."""
     require(len(paths)==2, "Specify the Kingston and the read-only internal recovery volume")
-    ids = []
-    for path,internal,kind,bus in zip(paths,(False,True),("msdos","ufsd_ExtFS"),("USB","PCI-Express")):
-        require(path.parent==Path("/Volumes") and path.resolve(strict=True)==path and path.is_mount(),
-                "Need a direct mounted volume")
-        info = disk(path)
-        node = info.get("DeviceNode")
-        require(info.get("MountPoint")==str(path) and info.get("Internal") is internal and
-                info.get("BusProtocol")==bus and info.get("FilesystemType")==kind and
-                info.get("VolumeName","").casefold()=="ubuntu" and node and
-                path.stat().st_dev==os.stat(node).st_rdev,
-                "Volume name, bus or actual mount device disagrees")
-        if internal:
-            require(info.get("VolumeUUID") and os.statvfs(path).f_flag & os.ST_RDONLY,
-                    "Internal Ubuntu must already be mounted read-only")
-        else:
-            parent = disk(info["ParentWholeDisk"])
-            require(parent.get("Removable") is True and parent.get("MediaName")=="DataTraveler 3.0",
-                    "Need the known removable Kingston")
-        ids.append((path.stat().st_dev,info.get("VolumeUUID")))
+    ids = (volume_identity(paths[0],internal=False),volume_identity(paths[1],internal=True))
     require(ids[0][0]!=ids[1][0], "Overlapping mount points")
-    return tuple(ids)
+    return ids
 
 
 def readback(mode,files,paths=None):

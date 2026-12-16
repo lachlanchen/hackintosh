@@ -363,6 +363,55 @@ class CombinedTrial(unittest.TestCase):
 class RecoveryReadback(unittest.TestCase):
     roots = (Path("/Volumes/ubuntu"),Path("/Volumes/Surface-Installed-Ubuntu"))
 
+    def test_all_readback_finds_numbered_mounts_and_refuses_ambiguity(self):
+        import stage_all as profile
+        usb, installed = Path("/Volumes/ubuntu 1"),Path("/Volumes/Ubuntu")
+        other = Path("/Volumes/ubuntu 2")
+        found = [Path("/Volumes/Unrelated"),installed,usb]
+        def info(path):
+            self.assertIn(path,(usb,installed,other))
+            return dict(Internal=path==installed,MountPoint=str(path))
+        with (patch.object(Path,"iterdir",return_value=found),patch.object(Path,"is_symlink",return_value=False),
+              patch.object(Path,"is_mount",return_value=True),patch.object(stage,"disk",side_effect=info),
+              patch.object(Path,"stat",return_value=SimpleNamespace(st_dev=1))):
+            self.assertEqual(profile.detected_paths(),(usb,installed))
+            found.append(other)
+            self.assertRaisesRegex(ValueError,"Ambiguous",profile.detected_paths)
+            found[:]=[installed]
+            self.assertRaisesRegex(ValueError,"two separate",profile.detected_paths)
+            found.append(usb)
+            with patch.object(Path,"is_symlink",return_value=True):
+                self.assertRaises(ValueError,profile.detected_paths)
+
+    def test_all_alternate_mounts_read_only_and_partial_is_not_a_pass(self):
+        import stage_all as profile
+        usb,installed=self.roots
+        with (patch.object(profile,"add_profile") as write,
+              patch.object(profile,"verify_inputs") as recovery,
+              patch.object(profile,"existing"),patch.object(profile,"check") as check,
+              patch.object(stage,"volume_identity") as inspect,
+              patch.object(stage,"mounted_identity") as both,
+              patch.object(stage,"plain",return_value=True),
+              patch.object(Path,"read_bytes",return_value=profile.ALL.shortcut),
+              contextlib.redirect_stdout(io.StringIO())):
+            self.assertRaises(ValueError,profile.media,{},True,self.roots)
+            write.assert_not_called()
+            inspect.return_value=(1,None)
+            self.assertEqual(profile.profile_only({},usb),77)
+            inspect.side_effect=[(1,None),(2,None)]
+            self.assertRaisesRegex(ValueError,"USB changed",profile.profile_only,{},usb)
+            recovery.assert_not_called()
+            both.assert_not_called()
+            check.reset_mock()
+            both.return_value=((1,None),(2,"local"))
+            profile.media({},False,self.roots)
+            recovery.assert_called_once_with(usb,installed)
+            check.assert_called_once_with(usb/"SB2"/profile.ALL.slug,{})
+            for index in (1,2,3):
+                both.side_effect=["same"]*index+["changed"]
+                self.assertRaises(ValueError,profile.media,{},False,self.roots)
+            write.assert_not_called()
+
     def test_separate_device_checks(self):
         usb, installed = self.roots
         media = {
