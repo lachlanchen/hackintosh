@@ -2792,6 +2792,53 @@ pinned nvgpu fields, plus 1,167 interrupted samples. The board fixture
 checks four additional maps, their releases, a change of each guard,
 and failure at each of the five fields. No hardware result is implied.
 
+### PPWR control sequence (2026-12-17)
+
+The [controller](../gpu/gp106/PmuSequence.cpp) is a separate, unlinked
+kernel object. It accepts the ROM layout already handled by the
+[DEVINIT reader](#gp106-initialization-transcript), not a list of
+addresses or values. No PCI transport, user client, firmware, real
+interrupt registration or boot selection is included. Do not attach
+this object to the read-only board reader. Successful layout validation
+does **not** authenticate an image or prove that a cold startup is needed.
+
+The [GP106 binding](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/flcn_gp106.c#L30-L48)
+selects a PMU-specific reset. The
+[engine function](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/pmu_gp106.c#L50-L81)
+releases reset on a true argument. Compare the register values, not
+the argument name. Recheck both transitions. The
+[common PMU path](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/pmu/pmu.c#L36-L124)
+brackets these with idle and interrupt checks, two clock services and
+an internal memory readiness test. The outer
+[Falcon layer](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/falcon/falcon.c#L64-L108)
+checks readiness again. After the transfer, require the expected halt,
+board marker and interrupt. Clear only the observed halt, verify it is
+gone and recheck idle and the marker. PRE_OS, when required, has its
+own sequence and inherits the DEVINIT marker.
+
+One attempt per owner. The object rejects late or reversed clocks,
+changed capacity, a dead lease and any failure in the transport.
+After a possible side effect the answer is isolation, not another
+reset, a blind restore or a successful receipt. A real adapter would
+need exclusive interrupt, clock, board and power ownership through
+retirement, immutable authenticated firmware from the same board and
+independent recovery. None of those is granted by a size report.
+
+Run `bash scripts/build_gp106.sh pmu-sequence` for the kernel object
+and sanitizer fixtures. For the independent source comparison, add
+`--sequence` to the `tools/check_gp106_vbios.py` command above with
+`--nvgpu`. Use the same revision, including `common/pmu/pmu.c`,
+`common/falcon/falcon.c`, and `gp106/{hal,pmu,flcn}_gp106.c`.
+The comparison refuses `--image`. The [recorder](../tests/gp106_pmu_reference.c)
+compiles pinned control routines and uses synthetic idle, scrub and
+interrupt services. It checks their order and the write stream, not the
+electrical behavior or timing of this Surface.
+
+The 576 cases matched 226,332 modeled writes and service calls;
+8,442 additional interruptions checked the lease, clock, waits,
+capacity and completion observations. No board operation, VRAM test,
+GPU kernel or training step ran on the device.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

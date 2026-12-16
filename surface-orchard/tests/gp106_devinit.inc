@@ -57,6 +57,10 @@ struct Trace final : di::Recorder {
     }
 };
 
+#ifdef ORCHARD_PMU_SEQUENCE
+#include "gp106_sequence.inc"
+#endif
+
 unsigned comparedSteps;
 void compareTrace(const Buffer &b, unsigned prefix, unsigned base, bool both, unsigned n) {
     orchard::firmware::Bytes rom{b.data(), b.size()};
@@ -76,6 +80,9 @@ void compareTrace(const Buffer &b, unsigned prefix, unsigned base, bool both, un
     assert(trace.count == 5 + 67 + plan.init.tags * 65 + 4 + n +
                           (both ? (3 + 32 + 3 * 65 + 4) : 0));
     comparedSteps += trace.count;
+#ifdef ORCHARD_PMU_SEQUENCE
+    sequenceCase(rom,both,n,trace.words);
+#endif
 #ifdef ORCHARD_VBIOS_NVGPU
     uint32_t nv[2048]{};
     const auto len = nvgpu_trace(b.data(), base + app, both ? base + preos : 0,

@@ -64,13 +64,21 @@ case ${1:-identity} in
     done
     printf 'Board window kernel objects only: %s. No installed client or hardware access.\n' "$out"
     exit 0 ;;
-  vbios)
-    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
-      -fno-sanitize-recover=all tests/gp106_vbios.cpp gpu/gp106/{Vbios,Devinit}.cpp -o "$out/vbios-test"
+  vbios|pmu-sequence)
+    units=(Vbios Devinit)
+    opts=(-std=c++17 -Wall -Wextra -Werror)
+    if [[ $mode == pmu-sequence ]]; then
+      units+=(PmuSequence)
+      opts+=(-DORCHARD_PMU_SEQUENCE)
+    fi
+    sources=()
+    for source in "${units[@]}"; do sources+=("gpu/gp106/$source.cpp"); done
+    xcrun clang++ "${opts[@]}" -O1 -fsanitize=address,undefined \
+      -fno-sanitize-recover=all tests/gp106_vbios.cpp "${sources[@]}" -o "$out/vbios-test"
     "$out/vbios-test"
-    for source in Vbios Devinit; do
-      xcrun clang++ "${flags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
-        -Wall -Wextra -Werror -Wframe-larger-than=1024 -c "gpu/gp106/$source.cpp" -o "$out/$source.o"
+    for source in "${units[@]}"; do
+      xcrun clang++ "${flags[@]}" "${opts[@]}" -fno-rtti -fno-exceptions -fapple-kext \
+        -Wframe-larger-than=1024 -c "gpu/gp106/$source.cpp" -o "$out/$source.o"
       file "$out/$source.o"
     done
     exit 0 ;;
@@ -319,7 +327,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window|pmu-sequence]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

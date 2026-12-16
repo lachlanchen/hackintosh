@@ -4,6 +4,9 @@
 #include <cstring>
 #include <vector>
 #include "gp106_pmu.inc"
+#ifdef ORCHARD_PMU_SEQUENCE
+#include "../gpu/gp106/PmuSequence.hpp"
+#endif
 
 using namespace orchard::vbios;
 using Buffer = std::vector<uint8_t>;
@@ -349,6 +352,9 @@ int main(int argc, char **argv) {
     invalid();
     limits();
     checkPmu();
+#ifdef ORCHARD_PMU_SEQUENCE
+    sequenceInterruptions();
+#endif
     interrupted();
     std::printf("GP106 ROM metadata: %u synthetic layouts, %u refusals. No hardware.\n",
                 accepted, rejected);
@@ -359,5 +365,8 @@ int main(int argc, char **argv) {
 #endif
 #ifdef ORCHARD_VBIOS_NVGPU
     std::puts("All 20 fields and complete transfer traces agree with nvgpu on each accepted fixture.");
+#endif
+#ifdef ORCHARD_PMU_REFERENCE
+    std::puts("PPWR writes and service order agree with nvgpu on each accepted fixture.");
 #endif
 }
