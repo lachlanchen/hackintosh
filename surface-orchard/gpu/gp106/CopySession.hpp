@@ -17,15 +17,35 @@ struct Allocation {
     const uint64_t &ready, &reset;
 };
 
-class Reservation final {
+class Reservation final : private frame::SurveyFence {
 public:
-    Reservation(Allocation a,const Pool &p):allocation_(a),pool_(p) {}
+    // Two pairs of readings; 14 PRAMIN visits (at most three stops
+    // apiece); eight standalone checks; bind, retire and GET polling.
+    static constexpr uint64_t readings=4+14*3+8+2*(channel::Runlist::maxWaits+5)+
+                                       (channel::Runlist::maxWaits+1);
+    Reservation(Allocation a,const Pool &p,IODeviceMemory &aperture)
+        :SurveyFence(aperture),allocation_(a),pool_(p) {}
     Reservation(const Reservation &)=delete;
     Reservation &operator=(const Reservation &)=delete;
+    // Must precede any bus-master permission. The provider, aperture,
+    // power and scheduler grants remain held until worker cleanup.
+    [[nodiscard]] bool survey(uint64_t previous);
 private:
     friend class Session;
+    enum class Phase : unsigned { fresh, reading, verified, failed };
+    bool intact() const override;
+    bool separate(const volatile void *,size_t) const override;
+    frame::Device device() const {
+        auto d=allocation_.device;
+        d.fence=this;
+        return d;
+    }
     const Allocation allocation_;
     const Pool pool_;
+    frame::Reading size_{};
+    frame::RouteEvidence routes_{};
+    frame::Grant grant_{};
+    unsigned phase_=unsigned(Phase::fresh);
     uintptr_t consumer_=0;
 };
 
@@ -47,10 +67,10 @@ class Session final : private BoardLease {
 public:
     Session(Reservation &owner,Memory &memory,Readbacks &copies)
         :owner_(owner),a_(owner.allocation_),memory_(memory),copies_(copies),
-         card_(a_.device,a_.base,a_.command,*this,memory,a_.hold,copies) {}
+         card_(owner.device(),a_.base,a_.command,*this,memory,a_.hold,copies) {}
     Session(const Session &)=delete;
     Session &operator=(const Session &)=delete;
-    [[nodiscard]] Report run(const frame::Reading &,const frame::RouteEvidence &,uint32_t tag);
+    [[nodiscard]] Report run(uint32_t tag);
     [[nodiscard]] Recovery releaseAfterReset();
 private:
     using Binding=channel::Binding;

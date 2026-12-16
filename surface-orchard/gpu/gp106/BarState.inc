@@ -3,6 +3,9 @@
 // this in the probe method: an extra call boundary changes its pinned image.
 // d holds the provider open; the caller checks the exact PCI command.
 constexpr Config no{false,0xffff,-1};
+#ifdef ORCHARD_COPY_CARD
+if (d.fence && !d.fence->intact()) return no;
+#endif
 if (__atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)!=generation || d.owner.isInactive() ||
     d.pci.isInactive() || d.owner.getProvider()!=&d.pci || !d.pci.isOpen(&d.owner) ||
     d.mapper.isInactive() || d.mapper.getPageSize()!=4096 ||
@@ -24,4 +27,7 @@ if (!current || (bar && bar!=current) || current->getLength()!=0x1000000 ||
     current->getPhysicalSegment(0,&length,kIOMemoryMapperNone)!=base ||
     length!=0x1000000) return no;
 bar=current; // borrowed from the open provider
+#ifdef ORCHARD_COPY_CARD
+if (d.fence && (current!=&d.fence->bar || !d.fence->intact())) return no;
+#endif
 return __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==generation ? c : no;

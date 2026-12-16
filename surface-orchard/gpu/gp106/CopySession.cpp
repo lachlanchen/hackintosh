@@ -25,18 +25,53 @@ bool same(const Placement &x,const Placement &y) {
 }
 }
 
-bool Session::ready() const {
-    const auto &h=a_.hold;
-    const auto &g=owner_.pool_;
-    return __atomic_load_n(&owner_.consumer_,__ATOMIC_ACQUIRE)==reinterpret_cast<uintptr_t>(this) &&
-        g.generation && g.ticket && readToken(a_.ready)==g.ticket &&
+bool Reservation::intact() const {
+    const auto &a=allocation_;
+    const auto &h=a.hold;
+    const auto &g=pool_;
+    return g.generation && g.ticket && readToken(a.ready)==g.ticket &&
         readToken(h.epoch)==g.generation && readToken(h.fifoReady)==g.generation &&
-        readToken(h.ticket)==g.ticket && !readToken(a_.reset) && readToken(a_.ready)==g.ticket;
+        readToken(h.ticket)==g.ticket && !readToken(a.reset) && readToken(a.ready)==g.ticket;
+}
+
+bool Reservation::separate(const volatile void *p,size_t bytes) const {
+    const auto &a=allocation_;
+    const auto &h=a.hold;
+    return apart(p,bytes,this,sizeof(*this)) && apart(p,bytes,&a.ready,sizeof(a.ready)) &&
+        apart(p,bytes,&a.reset,sizeof(a.reset)) && apart(p,bytes,&h.epoch,sizeof(h.epoch)) &&
+        apart(p,bytes,&h.fifoReady,sizeof(h.fifoReady)) && apart(p,bytes,&h.ticket,sizeof(h.ticket));
+}
+
+bool Reservation::survey(uint64_t previous) {
+    unsigned state=unsigned(Phase::fresh);
+    if (!__atomic_compare_exchange_n(&phase_,&state,unsigned(Phase::reading),false,
+                                     __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return false;
+    const auto &a=allocation_;
+    const auto read=[&]() {
+        if (previous>UINT64_MAX-readings || a.device.fence || (a.command!=6 && a.command!=0x406) ||
+            !unique(a) || !intact()) return false;
+        // The only permitted change between survey and transfer is master
+        // enable, by the separate power owner. Never change PCI state here.
+        frame::Lease lease{pool_.generation,previous,a.base,uint16_t(a.command&~4u)};
+        frame::Probe capacity;
+        frame::RouteProbe route;
+        if (!frame::measure(capacity,device(),lease,size_) || !intact()) return false;
+        lease.previous=size_.second.ordinal;
+        return route.take(device(),lease,a.hold.fifoReady,size_,routes_) && intact() &&
+            allocate(size_,routes_,pool_,a.selection,a.instance,grant_) && intact();
+    };
+    const bool ok=read();
+    __atomic_store_n(&phase_,unsigned(ok ? Phase::verified : Phase::failed),__ATOMIC_RELEASE);
+    return ok;
+}
+
+bool Session::ready() const {
+    return __atomic_load_n(&owner_.consumer_,__ATOMIC_ACQUIRE)==reinterpret_cast<uintptr_t>(this) &&
+        owner_.intact();
 }
 
 bool Session::admits(const volatile void *p,size_t bytes) const {
-    return apart(p,bytes,this,sizeof(*this)) && apart(p,bytes,&owner_,sizeof(owner_)) &&
-        apart(p,bytes,&a_.ready,sizeof(a_.ready)) && apart(p,bytes,&a_.reset,sizeof(a_.reset));
+    return apart(p,bytes,this,sizeof(*this)) && owner_.separate(p,bytes);
 }
 
 bool Session::held(const Binding &id,const Placement &p) const {
@@ -70,7 +105,9 @@ bool Session::resetConfirmed(const Binding &id) const {
         readToken(h.epoch)!=id_.generation && readToken(a_.reset)==owner_.pool_.ticket;
 }
 
-Report Session::run(const frame::Reading &size,const frame::RouteEvidence &route,uint32_t tag) {
+Report Session::run(uint32_t tag) {
+    if (__atomic_load_n(&owner_.phase_,__ATOMIC_ACQUIRE)!=unsigned(Reservation::Phase::verified))
+        return {Outcome::refused,kIOReturnNotReady,kIOReturnSuccess};
     // The service shares this reservation between all competing workers.
     // Even a preflight error consumes it; never recycle an old allocation.
     uintptr_t none=0;
@@ -80,11 +117,9 @@ Report Session::run(const frame::Reading &size,const frame::RouteEvidence &route
     if (!unique(a_) || !admits(&copies_,sizeof(copies_)) || !admits(&memory_,sizeof(memory_)) ||
         !ready() || !card_.preflight(owner_.pool_.generation) || !ready())
         return {Outcome::refused,kIOReturnNotReady,kIOReturnSuccess};
-    frame::Grant grant{};
-    if (!allocate(size,route,owner_.pool_,a_.selection,a_.instance,grant))
-        return {Outcome::refused,kIOReturnBadArgument,kIOReturnSuccess};
+    const auto &grant=owner_.grant_;
     IOReturn cleanup=kIOReturnSuccess;
-    const auto rc=memory_.prepare(a_.hold,size,route,grant,a_.instance,tag,cleanup);
+    const auto rc=memory_.prepare(a_.hold,owner_.size_,owner_.routes_,grant,a_.instance,tag,cleanup);
     if (rc!=kIOReturnSuccess) return {Outcome::refused,rc,cleanup};
     if (!memory_.separate(this,sizeof(*this)) || !memory_.separate(&owner_,sizeof(owner_)) ||
         !memory_.separate(&a_.ready,sizeof(a_.ready)) || !memory_.separate(&a_.reset,sizeof(a_.reset)) ||

@@ -72,7 +72,8 @@ struct IOMemoryMap {
     int unmap() { assert(acquired && !unmapped); unmapped=true; return fail; }
     void release() { assert(unmapped && !released); released=true; }
 };
-struct IODeviceMemory {
+class IODeviceMemory {
+public:
     unsigned base=0xe0000000,length=0x1000000,calls=0,fail=0;
     uint64_t shift=0,extent=0x1000000;
     bool topology=false,routing=false,inventory=false;
@@ -84,6 +85,7 @@ struct IODeviceMemory {
     struct Target { unsigned offset,mode; };
     Target target[10]{};
     unsigned expected=0;
+    bool surveying=false;
     IOMemoryMap pages[10];
 #else
     IOMemoryMap pages[6];
@@ -100,6 +102,19 @@ struct IODeviceMemory {
         constexpr unsigned routes[]={0,0x22000,0x2000};
         constexpr unsigned survey[]={0,0x22000,0x100000};
 #ifdef ORCHARD_COPY_CARD
+        if (surveying) {
+            constexpr unsigned seq[]={0,0x22000,0x100000,0,0x22000,0x2000};
+            assert(calls<6 && off==seq[calls] && !expected);
+            assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
+            if (calls>=3)
+                for (unsigned i=0;i<3;++i) assert(pages[i].unmapped && pages[i].released);
+            auto &p=pages[calls++];
+            if (calls==fail) return nullptr;
+            assert(!p.acquired);
+            p.physical=base+off;
+            p.acquired=true;
+            return &p;
+        }
         if (expected) {
             assert(calls<expected && expected<=10);
             assert(off==target[calls].offset && mode==target[calls].mode);
@@ -157,6 +172,7 @@ public:
     uint64_t *changeEpoch=nullptr;
 #ifdef ORCHARD_COPY_CARD
     void *model=nullptr;
+    IODeviceMemory *alternate=nullptr;
     unsigned (*event)(void *,bool)=nullptr;
 #endif
     bool isOpen(IOService *x) {
@@ -198,5 +214,11 @@ public:
         default: assert(false); return 0;
         }
     }
-    IODeviceMemory *getDeviceMemoryWithRegister(unsigned reg) { assert(reg==16); return &bar; }
+    IODeviceMemory *getDeviceMemoryWithRegister(unsigned reg) {
+        assert(reg==16);
+#ifdef ORCHARD_COPY_CARD
+        if (alternate) return alternate;
+#endif
+        return &bar;
+    }
 };

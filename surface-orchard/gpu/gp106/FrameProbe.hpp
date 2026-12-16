@@ -18,6 +18,7 @@
 class IOPCIDevice;
 class IOService;
 class IOMapper;
+class IODeviceMemory;
 
 namespace orchard::pascal::frame {
 // Captured by an exclusive owner after PCI and device-mapper qualification.
@@ -31,7 +32,12 @@ struct Lease {
                (command==2 || command==0x402);
     }
 };
-struct Reading { Sample first, second; };
+struct Reading {
+    Sample first, second;
+#ifdef ORCHARD_COPY_CARD
+    uint32_t posted=0;
+#endif
+};
 
 constexpr uint32_t sizeOffset=0x100ce0;
 constexpr uint32_t sizePage=sizeOffset&~4095u;
@@ -82,8 +88,18 @@ public:
             if (!id.valid(lease.base) || !current()) return false;
             const auto first=load(id.words);
             if (first!=0x136000a1 || !current()) return false;
+#ifdef ORCHARD_COPY_CARD
+            const auto table=s.post();
+            if (!table.valid(lease.base+0x22000) || table.words==id.words || !current()) return false;
+            const auto marker=table.words+0x40c/4;
+            r.posted=load(marker);
+            if (r.posted==UINT32_MAX || !(r.posted&2) || !current()) return false;
+#endif
             const auto pfb=s.size();
             if (!pfb.valid(lease.base+sizePage) || pfb.words==id.words || !current()) return false;
+#ifdef ORCHARD_COPY_CARD
+            if (pfb.words==table.words || load(marker)!=r.posted || !current()) return false;
+#endif
             const auto size=pfb.words+(sizeOffset-sizePage)/4;
             r.first={lease.generation,lease.previous+1,first,load(size)};
             if (!current()) return false;
@@ -91,6 +107,9 @@ public:
             if (second!=first || !current()) return false;
             r.second={lease.generation,lease.previous+2,second,load(size)};
             if (!current() || load(id.words)!=first || !current()) return false;
+#ifdef ORCHARD_COPY_CARD
+            if (load(marker)!=r.posted || !current()) return false;
+#endif
             Capacity checked{};
             return capacity(r.first,r.second,checked);
         };
@@ -101,6 +120,17 @@ public:
     }
 };
 
+#ifdef ORCHARD_COPY_CARD
+struct SurveyFence {
+    explicit SurveyFence(IODeviceMemory &b):bar(b) {}
+    IODeviceMemory &bar;
+    virtual bool intact() const=0;
+    virtual bool separate(const volatile void *,size_t) const=0;
+protected:
+    ~SurveyFence()=default;
+};
+#endif
+
 // Borrowed, retained by the owner. No public user client, attachment or
 // request path. An epoch change invalidates the entire observation.
 struct Device {
@@ -109,6 +139,9 @@ struct Device {
     IOMapper &mapper;
     MapperBinding binding;
     const uint64_t &epoch;
+#ifdef ORCHARD_COPY_CARD
+    const SurveyFence *fence=nullptr;
+#endif
 };
 #ifdef ORCHARD_INVENTORY_ONLY
 enum class Observation { None, NeedsInit, UnknownTable, Complete };

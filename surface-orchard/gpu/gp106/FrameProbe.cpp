@@ -56,6 +56,9 @@ struct Source {
 #ifdef ORCHARD_ROUTE_PROBE
     View top() { return map(pages[1],0x22000); }
     View fifo() { return map(pages[2],0x2000); }
+#ifdef ORCHARD_COPY_CARD
+    View post() { return map(pages[2],0x22000); }
+#endif
 #endif
 #ifndef ORCHARD_CAPACITY_ONLY
     View engine(unsigned i) { return i<pageCount ? map(pages[i],grPages[i]) : View{}; }
@@ -76,7 +79,11 @@ private:
         IOByteCount length=0;
         const auto physical=m->getPhysicalSegment(0,&length,kIOMemoryMapperNone);
         if (length!=4096 || m->getLength()!=length) return {};
-        return {reinterpret_cast<const volatile uint32_t *>(m->getVirtualAddress()),physical,length};
+        auto words=reinterpret_cast<const volatile uint32_t *>(m->getVirtualAddress());
+#ifdef ORCHARD_COPY_CARD
+        if (d.fence && (!d.fence->separate(words,length) || !d.fence->intact())) return {};
+#endif
+        return {words,physical,length};
     }
     static bool drop(IOMemoryMap *&m) {
         if (!m) return true;
@@ -109,6 +116,9 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
         return false;
     Source source{device};
     auto ready=[&]() {
+#ifdef ORCHARD_COPY_CARD
+        if (device.fence && !device.fence->intact()) return false;
+#endif
         return __atomic_load_n(&fifoReady,__ATOMIC_ACQUIRE)==lease.generation &&
                __atomic_load_n(&device.epoch,__ATOMIC_ACQUIRE)==lease.generation;
     };
@@ -133,11 +143,21 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
         if (!live() || !current()) return false;
         const auto top=source.top();
         if (!top.valid(lease.base+0x22000) || top.words==id.words || !current() || !live()) return false;
+#ifdef ORCHARD_COPY_CARD
+        auto posted=[&]() {
+            return !device.fence || ((prior.posted&2) && prior.posted!=UINT32_MAX &&
+                   ready() && Probe::load(top.words+0x40c/4)==prior.posted && current() && live());
+        };
+        if (!posted()) return false;
+#endif
         const auto fifo=source.fifo();
         if (!fifo.valid(lease.base+0x2000) || fifo.words==id.words || fifo.words==top.words ||
             !current() || !live()) return false;
 
         auto snapshot=[&](route::Snapshot &s,uint64_t ordinal) {
+#ifdef ORCHARD_COPY_CARD
+            if (!posted()) return false;
+#endif
             s.generation=lease.generation;
             s.ordinal=ordinal;
             s.boot=prior.second.boot0;
@@ -156,6 +176,9 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
                 s.runMask[i]=Probe::load(fifo.words+0x390/4+i);
                 if (i%8==7 && (!current() || !live())) return false;
             }
+#ifdef ORCHARD_COPY_CARD
+            if (!posted()) return false;
+#endif
             return current() && live();
         };
         return snapshot(pair.first,lease.previous+1) && snapshot(pair.second,lease.previous+2);
@@ -168,7 +191,7 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
 }
 #endif
 
-#ifndef ORCHARD_CAPACITY_ONLY
+#if !defined(ORCHARD_CAPACITY_ONLY) && !defined(ORCHARD_COPY_CARD)
 bool TopologyProbe::take(Device device,Lease lease,const uint64_t &grReady,
                          const Reading &prior,gr::Routing &out) {
     Capacity cap{};

@@ -1611,8 +1611,21 @@ during retirement and during reset cleanup, in both DMA modes.
 #### One-shot board session
 
 The private [session](../gpu/gp106/CopySession.cpp) now implements
-`BoardLease`. One shared, non-copyable reservation per grant is consumed
-atomically, even if the first preflight fails. The session checks the
+`BoardLease`. Before enabling bus mastering, the power owner must run
+one survey on the shared, non-copyable reservation. It reserves room for
+the entire sequence of observations, not just the first two. A single
+reader wins, even if the read fails. The reservation now obtains its
+own paired size and routing observations from the
+[read-only probes](../gpu/gp106/FrameProbe.cpp). Both check the GP106
+identity and the same POST indication at `0x2240c`. No PFB size access
+before that indication. A set bit does not certify the firmware.
+
+The survey releases all six page mappings before a worker can run.
+Only the separate owner can then change PCI bus mastering; keep the
+same provider, BAR object and physical extent, power, epoch, mapper,
+scheduler and exclusive grant. Neither raw readings nor an allocation
+address can be supplied to the worker. One worker consumes the verified
+reservation atomically, even on failure. The session checks the
 open PCI provider and mapper before and after preparing DMA. It uses
 the actual IOVAs to bind the transfer, not request parameters. Each
 observation includes a fixed status sample, a
@@ -1630,9 +1643,13 @@ instance does not prove that a particular physical CE is enabled.
 The independent comparison covered 10,240 masks and queue selections.
 
 Run `bash scripts/build_gp106.sh copy` and `bash scripts/build_gp106.sh copy-tsan`.
-The [session test](../tests/gp106_copy_session.inc) ran two workers
-on one reservation in each of 12 successful and 50 failed cases under
-ASan/UBSan and separately TSan. A failed comparison, failed DMA cleanup
+The [session test](../tests/gp106_copy_session.inc) covered two racing
+readers, 32 survey faults and 220 interruptions (five ownership words
+at each of 44 PCI checks). The transfer suite ran 12 successful and 54
+failed cases, including six rejected before the two workers race, under
+ASan/UBSan and separately TSan. The inventory, capacity, qualification
+and board kexts kept their pinned executables and boot imports. A
+failed comparison, failed DMA cleanup
 or incomplete release never counts as success. Quarantined memory remains
 pinned until the old epoch ends, the live tickets and readiness clear,
 and the owner independently acknowledges reset for that exact ticket.
