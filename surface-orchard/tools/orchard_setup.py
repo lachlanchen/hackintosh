@@ -59,6 +59,8 @@ def main(argv=None):
                         help="read the verified Kingston kit and test rollback on a disposable private copy")
     action.add_argument("--compare",type=Path,metavar="OC",
                         help="check a proposed OpenCore folder against the recorded automatic startup profiles")
+    action.add_argument("--new",metavar="NAME",
+                        help="create private internal and USB working copies with daily drivers; no installation")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
     bt = commands.add_parser("bluetooth", allow_abbrev=False, help="inspect Marvell USB and Bluetooth service launches")
     bt.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
@@ -165,6 +167,9 @@ def main(argv=None):
         from check_defaults import check
         return check(args.efi)
     if args.action == "daily-base":
+        if args.new is not None:
+            from daily_base import working_copy
+            return working_copy(args.new)
         if args.compare:
             from daily_features import audit
             return audit(args.compare)

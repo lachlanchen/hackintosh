@@ -90,6 +90,63 @@ class DailyBaseTests(unittest.TestCase):
             extra.unlink()
         self.assertEqual(self.command(), 0)
 
+    def workspace(self):
+        self.assertEqual(self.command("--prepare"),0)
+        usb=self.parent/"native"
+        usb.mkdir()
+        (usb/"config.plist").write_bytes(b"station-start")
+        (usb/"Orchard").write_bytes(b"test")
+        self.mock("NATIVE",profile=usb,shortcut=b"native\n")
+        self.mock("USB_TREE",new=daily.fingerprint(daily.inventory(usb)))
+        return usb
+
+    def test_workspaces_have_distinct_files_and_preserve_the_daily_pair(self):
+        usb=self.workspace()
+        self.assertEqual(self.command("--new","next-1"),0)
+        root=self.parent/"everyday-next-1"
+        for source, folder, key in ((self.target,root/"internal","EFI/OC/config.plist"),
+                                    (usb,root/"usb/SB2/native","config.plist")):
+            original=daily.inventory(source)
+            self.assertEqual(daily.inventory(folder),original)
+            for item in original:
+                self.assertNotEqual((folder/item).stat().st_ino,(source/item).stat().st_ino)
+                self.assertEqual((folder/item).stat().st_mode&0o777,0o600 if item==key else 0o400)
+            (folder/key).write_bytes(b"changed")
+            self.assertEqual(daily.inventory(source),original)
+        self.assertEqual((root/"usb/native.cfg").read_bytes(),b"native\n")
+        with self.assertRaises(FileExistsError):
+            self.command("--new","next-1")
+        self.assertEqual((root/"internal/EFI/OC/config.plist").read_bytes(),b"changed")
+
+    def test_recheck_staged_internal_files_before_publishing(self):
+        self.workspace()
+        check = daily.verify_payload.side_effect
+
+        def altered(root):
+            if root.name == "internal":
+                (root/"EFI/OC/config.plist").write_bytes(b"changed")
+            return check(root)
+
+        daily.verify_payload.side_effect = altered
+        with self.assertRaisesRegex(ValueError, "Changed test file"):
+            daily.working_copy("next")
+        self.assertFalse((self.parent/"everyday-next").exists())
+        self.assertEqual(self.command(), 0)
+        self.move.assert_called_once()
+
+    def test_bad_daily_copy_never_publishes(self):
+        usb=self.workspace()
+        for invalid in ("","../old","ABC","a/b","a"*33):
+            self.assertRaises(ValueError,daily.working_copy,invalid)
+        target=self.parent/"everyday-next"
+        target.symlink_to(self.parent/"absent")
+        self.assertRaises(FileExistsError,daily.working_copy,"next")
+        target.unlink()
+        (usb/"Orchard").write_bytes(b"wrong driver")
+        self.assertRaises(ValueError,daily.working_copy,"next")
+        self.assertFalse(target.exists())
+        self.move.assert_called_once()
+
     def test_refuse_bad_staging_without_leaving_a_partial_reference(self):
         for name in ("../outside", "/outside", "EFI/OC/Kexts/mock"):
             self.material.return_value = b"wrong", {name:self.source}

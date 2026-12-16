@@ -76,20 +76,23 @@ not the boot disk. Repeat the live checks above after an ordinary restart.
 
 **Future changes:** use the [private daily reference](docs/FIELD-GUIDE.md#daily-reference),
 not a GPU or recovery entry, as the starting point for this machine.
-`./orchard daily-base` verifies it without mounting a disk. Before
+`./orchard daily-base` verifies it without mounting a disk.
+`./orchard daily-base --new next` creates a new, private working pair
+in `private/everyday-next`: `internal/EFI/OC` for direct startup and
+`usb/SB2/native` with the existing `usb/native.cfg` shortcut for USB.
+The driver files are read-only and the configuration plists are separate
+editable copies. Never publish the pair or copy a test driver into it. Before
 using a proposed daily profile, run `./orchard daily-base --compare /path/to/EFI/OC`
 on the original checkout. This compares the station, camera, Bluetooth,
 touch, network fallback, memory mapping, picker and complete files
 against the known daily or native USB copy. It never installs or selects it.
 
-**One attended boot for GPU, camera and Wi-Fi tests:** On the verified
-Kingston, choose `configfile /fusion.cfg` at GRUB. Keep AC, the base and
-the independent USB network connected. Leave Camera closed, sign in and
-run `./orchard check-fusion-boot` first. Read the [test order](docs/FUSION.md)
-before any request. The **Wi-Fi icon can be off** until the manual
-radio phase. `./orchard wifi` reports why. This is a manual hardware
-trial, not CUDA or AirDrop. Use ordinary startup for automatic Wi-Fi
-and the daily camera drivers.
+**Fusion testing paused after a [physical panel blackout](docs/references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**
+Use ordinary macOS. Do not repeat the test or promote `fusion.cfg` to
+everyday startup. Fusion required AC, the attached base and the independent
+USB network. The [test order](docs/FUSION.md) explains why the **Wi-Fi
+icon can be off** on this profile. `./orchard wifi` reports the current state.
+The trial did not demonstrate CUDA or AirDrop.
 
 **Built-in Wi-Fi off on compute.cfg or pair.cfg?** The GPU driver uses a different
 memory-mapping configuration. The compute test deliberately omits the

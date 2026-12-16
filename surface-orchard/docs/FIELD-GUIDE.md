@@ -26,7 +26,29 @@ It is not a whole-disk backup, an installer or an independent boot disk.
 | `./orchard daily-base` | Private reference only. No mounted boot volume required. |
 | `./orchard daily-base --compare /path/to/EFI/OC` | Read a proposed OpenCore directory and identify differences from the automatic startup set. Does not edit any file in it. |
 | `./orchard daily-base --prepare` | Reconstruct once from pinned local inputs if absent. Never repairs or replaces an existing copy. |
+| `./orchard daily-base --new next` | Prepare a separate private working pair for an everyday change. Does not copy the running trial, overwrite a workspace or edit boot media. |
 | `./orchard daily-base --rehearse` | With separate Kingston and internal Ubuntu mounts, read the rescue kit and exercise the actual recovery code on a temporary private copy. No writes to either volume. |
+
+For a new everyday change choose a short lowercase name. Both copies
+are local and contain private boot identifiers. Only the config plists
+are writable. Review each separately; a changed file requires review,
+not a new automatic startup exception.
+
+```sh
+./orchard daily-base --new next
+./orchard daily-base --compare private/everyday-next/internal/EFI/OC
+./orchard daily-base --compare private/everyday-next/usb/SB2/native
+```
+
+On 2026-12-16 the installed ordinary station helper matched a clean
+rebuild, and the read-only internal EFI check passed both daily loaders
+and the 401-file OpenCore set. All eight comparisons passed on the
+internal EFI and both new copies. The internal partition was unmounted.
+Of 22 observed Kingston OpenCore configurations, only the native copy
+had the automatic station marker. The dispatcher checks hardware and
+the matching driver pair, not the GRUB filename. The diagnostic and
+rescue configurations remain distinct; in particular `normal.cfg` is
+not the ordinary internal macOS boot.
 
 The comparison reads the folder containing `config.plist`, not the
 GRUB shortcut. The USB-only marker selects the known `native.cfg`

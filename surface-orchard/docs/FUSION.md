@@ -1,5 +1,9 @@
 # One boot for three attended tests
 
+**Testing paused after a [physical panel blackout](references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**
+Use ordinary macOS. The sequence below is for review only. Do not
+repeat it on another boot pending investigation.
+
 **2026-12-16, Intel Surface Book 2, Sequoia 15.7.7 (24G720) only.**
 The optional Kingston entry is `fusion.cfg`. It is a separate test profile,
 not an installer, not a new default and not a claim of CUDA or AirDrop.
