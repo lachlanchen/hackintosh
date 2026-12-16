@@ -88,3 +88,6 @@ xcrun clang "${host[@]}" -std=c11 -c "$out/oc_cio2.c" -o "$out/mapped.o"
 xcrun clang++ "${host[@]}" -std=c++17 camera/mapper/CameraMapper.cpp tests/camera_mapper.cpp \
     "$out/mapped.o" -o "$out/mapped"
 "$out/mapped"
+xcrun clang++ "${host[@]}" -DORCHARD_DOMAIN_LEASE -std=c++17 camera/mapper/CameraMapper.cpp tests/camera_mapper.cpp \
+    "$out/mapped.o" -o "$out/leased"
+"$out/leased"

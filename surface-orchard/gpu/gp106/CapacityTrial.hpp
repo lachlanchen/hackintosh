@@ -1,15 +1,26 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "FrameProbe.hpp"
+#ifdef ORCHARD_DOMAIN_LEASE
+#include "../../fusion/DomainLease.hpp"
+#endif
 
 namespace orchard::pascal::frame {
-// Retain registry lifetimes, never a borrowed provider pointer, across
-// the end of the training-memory check and a separate capacity request.
+// A lease belongs to the enclosing service, never to an individual open.
+// An ID of zero alone is not evidence of a shared lifetime.
 struct Receipt {
     Config initial;
     uint64_t endpoint, mapper, generation;
+#ifdef ORCHARD_DOMAIN_LEASE
+    const orchard::DomainLease<IOMapper> *domain=nullptr;
+#endif
     bool valid() const {
+#ifdef ORCHARD_DOMAIN_LEASE
+        return dmaIdle(initial) && endpoint && endpoint!=mapper && generation &&
+               domain && domain->records(mapper);
+#else
         return dmaIdle(initial) && endpoint && mapper && endpoint!=mapper && generation;
+#endif
     }
 };
 
@@ -34,6 +45,9 @@ public:
         unsigned before=available;
         if (!__atomic_compare_exchange_n(&state,&before,spent,false,__ATOMIC_ACQ_REL,
                                          __ATOMIC_ACQUIRE)) return false;
+#ifdef ORCHARD_DOMAIN_LEASE
+        if (!saved.valid()) return false;
+#endif
         out=saved;
         return true;
     }

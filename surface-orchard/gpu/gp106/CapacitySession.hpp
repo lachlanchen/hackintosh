@@ -20,6 +20,9 @@ struct CapacitySession : Session {
         return orchard::pciState(pci);
     }
     bool bound(Receipt r) const {
+#ifdef ORCHARD_DOMAIN_LEASE
+        if (!mapper || !r.domain || !r.domain->same(*mapper)) return false;
+#endif
         return mapper && mapper->getRegistryEntryID()==r.mapper && !mapper->isInactive() &&
                mapper->getPageSize()==4096 && pci->isOpen(client) && current(r,true);
     }
@@ -65,6 +68,9 @@ private:
         auto parent=OSDynamicCast(IOMapper,value);
         const auto address=reinterpret_cast<uintptr_t>(parent);
         const bool ok=parent && (!opened || parent==mapper) &&
+#ifdef ORCHARD_DOMAIN_LEASE
+                      r.domain && r.domain->same(*parent) &&
+#endif
                       parent->getRegistryEntryID()==r.mapper && !parent->isInactive() &&
                       parent->metaCast("AppleVTDDeviceMapper") && parent->getPageSize()==4096 &&
                       binding.bound(systemMapper(),address,address);

@@ -15,7 +15,12 @@ class StationVideo {
     uint64_t radioID=0,pciID=0,domainID=0;
 
     bool pinned() const {
-        return card && pci && domain && system && radioID && pciID && domainID &&
+        return card && pci && domain && system && radioID && pciID &&
+#ifdef ORCHARD_DOMAIN_LEASE
+            domain->metaCast("AppleVTDDeviceMapper") &&
+#else
+            domainID &&
+#endif
             radioID!=pciID && radioID!=domainID && pciID!=domainID &&
             !card->isInactive() && !pci->isInactive() && !domain->isInactive() &&
             card->getProvider()==pci && card->getRegistryEntryID()==radioID &&
@@ -60,8 +65,15 @@ public:
 #endif
     }
     bool separate(IOMapper &receiver) const {
+#ifdef ORCHARD_DOMAIN_LEASE
+        // Both are retained. A duplicate assigned ID is still disallowed;
+        // two absent IDs alone prove neither equality nor separation.
+        return domain && domain!=&receiver && (!domainID || domainID!=receiver.getRegistryEntryID()) &&
+            current();
+#else
         return domain && domain!=&receiver && domain->getRegistryEntryID()!=receiver.getRegistryEntryID()
                && current();
+#endif
     }
     bool acquire() {
         if (attempted) return false;
@@ -94,7 +106,10 @@ public:
             card->getProperty("OrchardNativeController")==kOSBooleanTrue &&
             same(*card,"OrchardStationMapper","device-v1") &&
             domain->metaCast("AppleVTDDeviceMapper") && domain->getPageSize()==4096 &&
-            domain->getRegistryEntryID() && it->isValid() && current();
+#ifndef ORCHARD_DOMAIN_LEASE
+            domain->getRegistryEntryID() &&
+#endif
+            it->isValid() && current();
         it->release();
         if (!ok) drop();
         return ok;

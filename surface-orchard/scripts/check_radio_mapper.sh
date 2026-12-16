@@ -22,6 +22,9 @@ done
 xcrun clang++ "${opts[@]}" -fsanitize=address,undefined -fno-sanitize-recover=all -O1 \
     -I"$out/mock" tests/radio_mapper_adapter.cpp radio/mapper/RadioMapper.cpp -o "$out/adapter"
 "$out/adapter"
+xcrun clang++ "${opts[@]}" -fsanitize=address,undefined -fno-sanitize-recover=all -O1 \
+    -I"$out/mock" -DORCHARD_DOMAIN_LEASE tests/radio_mapper_adapter.cpp radio/mapper/RadioMapper.cpp -o "$out/leased"
+"$out/leased"
 target=(-target x86_64-apple-macos15.2 -isysroot "$sdk")
 kernel=("${target[@]}" -mkernel -Os -DKERNEL -nostdinc
     -isystem "$sdk/System/Library/Frameworks/Kernel.framework/Headers"

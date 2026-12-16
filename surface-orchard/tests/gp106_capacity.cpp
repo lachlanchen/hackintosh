@@ -6,6 +6,17 @@
 using namespace orchard;
 using namespace orchard::pascal::frame;
 
+#ifdef ORCHARD_DOMAIN_LEASE
+class IOMapper {
+public:
+    uint64_t registration;
+    unsigned references=1;
+    uint64_t getRegistryEntryID() const { return registration; }
+    void retain() { ++references; }
+    void release() { assert(references>1); --references; }
+};
+#endif
+
 struct Surface {
     Receipt fixed{{true,0,0},71,72,73};
     unsigned fault=0, lose=0, checks=0, stale=0, pins=0, reads=0, writes=0;
@@ -142,6 +153,15 @@ int main() {
     for (unsigned mask=0;mask<=0x400;mask+=0x400) {
         Surface good;
         good.fixed.initial.command=mask;
+#ifdef ORCHARD_DOMAIN_LEASE
+        IOMapper current{mask ? 72u : 0u}, replacement{current.registration};
+        DomainLease<IOMapper> domain;
+        good.fixed.mapper=current.registration;
+        assert(!good.fixed.valid());
+        good.fixed.domain=&domain;
+        assert(!good.fixed.valid() && domain.acquire(current) && good.fixed.valid());
+        assert(domain.same(current) && !domain.same(replacement));
+#endif
         good.check(true);
 #ifdef ORCHARD_BOARD_WINDOW
         Surface board;
@@ -219,7 +239,11 @@ int main() {
             case 1: r.initial.card=false; break;
             case 2: r.initial.power=3; break;
             case 3: r.initial.command|=4; break;
+#ifdef ORCHARD_DOMAIN_LEASE
+            case 4: r.mapper^=72; break;
+#else
             case 4: r.mapper=0; break;
+#endif
             case 5: r.endpoint=0; break;
             case 6: r.mapper=r.endpoint; break;
             case 7: r.generation=0; break;
@@ -230,6 +254,17 @@ int main() {
                            t.mapper==r.mapper && t.generation==r.generation);
             else ++rejected;
         }
+#ifdef ORCHARD_DOMAIN_LEASE
+        CapacityGate pending;
+        Receipt empty{};
+        assert(pending.arm(good.fixed,true));
+        domain.retire();
+        assert(!pending.take(empty) && !empty.domain && !good.fixed.valid() && current.references==1);
+        Surface stale;
+        stale.fixed=good.fixed;
+        stale.check();
+        assert(!stale.checks && !stale.writes && !stale.closed);
+#endif
     }
     std::printf("GP106 capacity session: %u refusals, both PCI states and both size limits, simulated only.\n",rejected);
 }

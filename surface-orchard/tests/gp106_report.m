@@ -111,6 +111,13 @@ int main(void) {
         d[@"OrchardPowerWindow"]=@"drain-v1";
         assert(report(d)==Stop);
         d[@"OrchardPathPolicy"]=@"domains-v2";
+#ifdef ORCHARD_DOMAIN_LEASE
+        assert(report(d)==Stop);
+        d[@"OrchardDomainPolicy"]=@"direct-retain-v1";
+        d[@"OrchardMapperCheck"]=@"private";
+        assert(report(d)==Stop);
+        [d removeObjectForKey:@"OrchardMapperCheck"];
+#endif
 #endif
 #endif
         d[@"OrchardBoardState"]=@"waiting-for-local-request";
@@ -156,6 +163,14 @@ int main(void) {
 #ifdef ORCHARD_CAPACITY_ONLY
         assert(report(d)==Stop);
         d[@"OrchardCapacityState"]=@"waiting-for-local-request";
+#ifdef ORCHARD_DOMAIN_LEASE
+        assert(report(d)==Stop);
+        d[@"OrchardMapperCheck"]=@"inactive";
+        assert(report(d)==Stop);
+        d[@"OrchardMapperCheck"]=@"registered";
+        assert(report(d)==WaitingForSize);
+        d[@"OrchardMapperCheck"]=@"private";
+#endif
         assert(report(d)==WaitingForSize);
 #ifdef ORCHARD_INVENTORY_ONLY
         for (NSString *state in @[@"init-needed-and-released",@"unknown-table-and-released"]) {

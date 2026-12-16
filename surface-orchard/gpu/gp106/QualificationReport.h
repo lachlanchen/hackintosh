@@ -86,6 +86,13 @@ static QualificationReport report(NSDictionary *d) {
     const QualificationReport prior=inventoryReport(d);
 #ifdef ORCHARD_ENGINE_PATHS
 #ifdef ORCHARD_POWER_DRAIN
+#ifdef ORCHARD_DOMAIN_LEASE
+    if (![d[@"OrchardDomainPolicy"] isEqual:@"direct-retain-v1"]) return Stop;
+    id selected=d[@"OrchardMapperCheck"];
+    if (prior==WaitingForIdentity || prior==WaitingForMemory) {
+        if (selected) return Stop;
+    } else if (![selected isEqual:@"private"] && ![selected isEqual:@"registered"]) return Stop;
+#endif
     if (![d[@"OrchardPathPolicy"] isEqual:@"domains-v2"] ||
         ![d[@"OrchardPowerWindow"] isEqual:@"drain-v1"]) return Stop;
 #else

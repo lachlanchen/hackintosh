@@ -14,6 +14,19 @@ inline bool boardResult(IOService &g) {
     const bool absent=!g.getProperty("OrchardBoardVersion") &&
         !g.getProperty("OrchardBoardImages") && !g.getProperty("OrchardBoardPreOS");
     if (!layout && !absent) return false;
+#ifdef ORCHARD_DOMAIN_LEASE
+    if (!same(g,"OrchardPathPolicy","domains-v2")) return false;
+    if (same(g,"OrchardCapacityState","init-needed-and-released")) {
+        if (g.getProperty("OrchardEnginePaths")) return false;
+    } else {
+        const auto engines=value("OrchardEnginePaths");
+        const auto present=same(g,"OrchardCapacityState","unknown-table-and-released") ?
+                           0 : value("OrchardCopyMask");
+        if (engines>UINT32_MAX || present>=16 ||
+            !orchard_paths_valid(static_cast<uint32_t>(engines),static_cast<unsigned>(present)))
+            return false;
+    }
+#endif
     if (same(g,"OrchardCapacityState","size-confirmed-and-released")) {
         const auto mask=value("OrchardCopyMask"),alone=value("OrchardUnsharedMask");
         return absent && same(g,"OrchardBoardState","not-applicable") &&
@@ -39,6 +52,11 @@ inline bool boardResult(IOService &g) {
 inline bool gpuReleased() {
     return released("OrchardGP106Qualification","orchard,gp106-board-trial",[](IOService &g) {
         return same(g,"OrchardAperturePolicy","board-v1") &&
+#ifdef ORCHARD_DOMAIN_LEASE
+            same(g,"OrchardDomainPolicy","direct-retain-v1") &&
+            same(g,"OrchardPowerWindow","drain-v1") &&
+            (same(g,"OrchardMapperCheck","private") || same(g,"OrchardMapperCheck","registered")) &&
+#endif
             same(g,"OrchardApertureState","GP106-identified") &&
             same(g,"OrchardBAR0Check","physical-confirmed") &&
             number(g,"OrchardBoot0",0x136000a1) && number(g,"OrchardPCIDState",0) &&

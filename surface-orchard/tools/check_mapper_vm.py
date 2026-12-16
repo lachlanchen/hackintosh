@@ -3,12 +3,14 @@ import argparse
 import bz2
 from hashlib import sha256
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import plistlib
 import struct
 import subprocess
 import tempfile
+import time
 from uuid import UUID
 import zipfile
 
@@ -116,7 +118,8 @@ def observer(work, llvm, *, alternate=False):
     return exe.read_bytes()
 
 
-def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False, all_devices=False):
+def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False,
+          all_devices=False, choice=False):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
@@ -144,14 +147,17 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
             raise ValueError("Each profile needs a distinct observer")
         files.update(grub)
         # Always keep both profiles, so an unintended fallback is observable.
-        install("EFI/OC", False, probe)
-        slug = "all" if all_devices else "fusion" if fusion else "compute"
+        install("SB2/native" if choice else "EFI/OC", False, probe)
+        slug = "go" if choice else "all" if all_devices else "fusion" if fusion else "compute"
         install("SB2/"+slug, True, trial)
         base = "SB2/"+slug if emulate else "EFI/OC"
-        shortcut = slug+".cfg" if emulate else "control.cfg"
+        shortcut = slug+".cfg" if emulate or choice else "control.cfg"
         files["boot/grub/grub.cfg"] = f"configfile /{shortcut}\n".encode("ascii")
         files[shortcut] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
-        if all_devices and emulate:
+        if choice:
+            from stage_front_id import Choice
+            files[shortcut] = Choice("go", "", "", "-2").shortcut
+        elif all_devices and emulate:
             from stage_all import ALL
             if files[shortcut] != ALL.shortcut:
                 raise ValueError("All-device shortcut does not match the reviewed entry")
@@ -175,6 +181,8 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         if grub is not None:
             disk.makedirs("boot/grub")
             disk.makedirs("SB2/"+slug+"/Drivers")
+            if choice:
+                disk.makedirs("SB2/native/Drivers")
         # The driver creates this directory if missing. Pre-create it so any
         # subsequent disk change, including a new variable file, fails the test.
         if emulate:
@@ -205,7 +213,34 @@ def firmware(bios, name, expected):
     return data
 
 
-def guest(qemu, bios, work, image):
+def choose_test(cmd, work):
+    # QMP is private to this synthetic guest's pipes. Send only the menu
+    # hotkey, not a timer-dependent sequence of arrow and Return presses.
+    with subprocess.Popen([*cmd, "-qmp", "stdio"], cwd=work, stdin=subprocess.PIPE,
+                          stdout=subprocess.DEVNULL) as proc:
+        try:
+            proc.stdin.write(b'{"execute":"qmp_capabilities"}\r\n')
+            proc.stdin.flush()
+            key = {"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"a"}]}}
+            end = time.monotonic()+90
+            while proc.poll() is None:
+                if time.monotonic()>end:
+                    raise subprocess.TimeoutExpired(cmd,90)
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    proc.stdin.write(json.dumps(key).encode("ascii")+b"\r\n")
+                    proc.stdin.flush()
+        except BrokenPipeError:
+            proc.wait(timeout=3)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        return proc.returncode
+
+
+def guest(qemu, bios, work, image, *, manual=False):
     # QEMU sees temporary raw files, not physical media, host mounts, USB, network
     # or a forwarded GPU. Use relative fixed paths to disallow option injection.
     if image.is_symlink() or image not in (work / "control.img", work / "emulated.img"):
@@ -223,16 +258,18 @@ def guest(qemu, bios, work, image):
     out = work / "result.txt"
     out.unlink(missing_ok=True)
     try:
-        proc = subprocess.run(cmd, check=False, cwd=work, timeout=45, stdin=subprocess.DEVNULL)
+        rc = choose_test(cmd,work) if manual else subprocess.run(
+            cmd, check=False, cwd=work, timeout=90, stdin=subprocess.DEVNULL).returncode
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Observer timed out in the virtual firmware") from exc
-    if proc.returncode != 67 or not out.exists():
-        raise ValueError(f"Missing virtual exit ({proc.returncode})")
+    if rc != 67 or not out.exists():
+        raise ValueError(f"Missing virtual exit ({rc})")
     return out.read_bytes()
 
 
-def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False):
-    if (fusion and all_devices) or ((fusion or all_devices) and grub_dir is None):
+def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False, choice=False):
+    selected=sum((fusion,all_devices,choice))
+    if selected>1 or (selected and grub_dir is None):
         raise ValueError("Choose one combined profile with the reviewed GRUB loaders")
     if os.getuid() == 0:
         raise ValueError("Do not use root")
@@ -264,11 +301,11 @@ def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=F
         with zipfile.ZipFile(BytesIO(data)) as z:
             for label, emulate, saved, legacy, expected in cases:
                 disk = media(work, z, probe, emulate, saved, legacy, grub=grub, trial=trial,
-                             fusion=fusion, all_devices=all_devices)
+                             fusion=fusion, all_devices=all_devices, choice=choice)
                 if grub and emulate:
                     expected = expected.replace(b"after:", b"trial:")
                 before = sha256(disk.read_bytes()).digest()
-                result = guest(qemu, bios, work, disk)
+                result = guest(qemu, bios, work, disk, manual=choice and emulate)
                 if result != expected:
                     raise ValueError(f"{label}: unexpected virtual variable result {result[:32]!r}")
                 if sha256(disk.read_bytes()).digest() != before:
@@ -291,6 +328,7 @@ if __name__ == "__main__":
     choice=parser.add_mutually_exclusive_group()
     choice.add_argument("--fusion", action="store_true", help="Check the exact fusion.cfg path with GRUB")
     choice.add_argument("--all-devices", action="store_true", help="Check the exact all.cfg path with GRUB")
+    choice.add_argument("--choice", action="store_true", help="Test both go.cfg timeout and manual A selection")
     args = parser.parse_args()
     run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
-        grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices)
+        grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices, choice=args.choice)

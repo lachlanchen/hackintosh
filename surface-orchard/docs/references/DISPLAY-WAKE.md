@@ -160,3 +160,27 @@ changes at 19:18:10 and 19:18:14. The owner confirmed the physical image
 returned. A subsequent `./orchard panel` passed, the per-boot stop was
 recorded, and `./orchard check-fusion-boot` returned 77. No reboot,
 power-policy edit or permanent display-mode change was required.
+
+### Second All Devices wake, 2026-12-16
+
+On the boot that started at 19:42:55 (UTC+8), the GPU identification
+finished at 20:25:11. A single memory request failed during mapper
+selection at 20:31:29. The per-boot stop was already in place when
+macOS recorded display off at 20:41:43 and on at 20:42:03. The owner
+reported a black physical screen after the OS had declared it on.
+
+Remote access still worked. One read-only panel check and **one**
+`./orchard panel --restore` completed at 20:43. Both mode transitions
+were observed and the owner confirmed the picture returned. No login,
+reboot, persistent mode or power setting change was needed. The display
+log describes OS state, not visible pixels. These observations do not
+prove a GPU fault or exclude one. Never continue the trial on a boot
+that lost the physical panel.
+
+Later on that same stopped boot, macOS again recorded display off at
+21:20:39 and on at 21:21:57 (UTC+8). The physical screen was black.
+One refresh at 21:23 observed both mode changes, the owner confirmed
+the desktop returned, and the read-only panel check passed. No new
+device request intervened. This recurrence after display idle is a
+reason to investigate the Intel panel wake path separately. No power
+policy change, recurring refresh or login hook was applied.

@@ -36,6 +36,19 @@ class Trial:
         return f"if chainloader /SB2/{self.slug}/OpenCore.efi; then\n  boot\nfi\n".encode()
 
 
+class Choice(Trial):
+    """A nested GRUB menu. No saved selection or automatic experimental fallback."""
+    @property
+    def shortcut(self):
+        if (self.slug,self.revision)!=("go","-2"):
+            raise ValueError("Unexpected combined menu")
+        return (b"set default=0\nunset fallback\nset timeout_style=menu\nset timeout=5\n"
+                b"menuentry 'macOS - automatic Wi-Fi and cameras' {\n"
+                b"  if chainloader /SB2/native/OpenCore.efi; then\n    boot\n  fi\n}\n"
+                b"menuentry 'All devices - manual tests [A]' --hotkey=a {\n"
+                b"  if chainloader /SB2/go/OpenCore.efi; then\n    boot\n  fi\n}\n")
+
+
 ID = Trial("front-id", "FrontID", "Front sensor ID only; manual trigger, no image DMA")
 FRAME = Trial("front-frame", "FrontFrame", "Front test pattern only; manual trigger, private DMA")
 BURST = Trial("front-burst", "FrontFrame", "Front test patterns, six private buffers, manual trigger")

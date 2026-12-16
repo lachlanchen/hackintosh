@@ -34,6 +34,8 @@ PATHS = ("b425b66f8e529df8da7f372ac3fad4a5cfbdd91dd11fe9701a759715eecf8642",
          "5e7aa796017e30d1ef26bc55a2971dfb7ee7674d3148712f2de476ff81eab23d", BOARD[2])
 DRAIN = ("f312f54105fdc8d2ede6b8f9a735b6ab29461a5a762da111515944bf668ea2d6",
          "e20af90ee8ad6587842882e1d624f2598caae8a609847ec4bd0a21d7827a2143", (246,70,4,1))
+LEASE = ("1cc2e557390f6c7c25940f7b5ebc2ffbc9ed335c116442036e3cd778219bfe8b",
+         "f3a75cbe4caa9888ccee7fba5e48e11f9efd0fe5800f820fa50993e535a8a2bc", DRAIN[2])
 
 
 COPY_OBJECT = "7676d9e7a66167c4acde3b49887ecb36f9149d1495f58502260519f7668a9f1e"
@@ -64,13 +66,13 @@ def verify_copy(path):
     print(f"GP106 copy: matched object and {len(found)} boot imports. No driver packaged or loaded.")
 
 
-def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False):
+def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False, lease=False):
     bundle = bundle.absolute()
     name = bundle.stem
     if bundle.name != name+".kext" or name not in BUILDS or bundle.resolve(strict=True) != bundle:
         raise ValueError("Expected a local GP106 trial bundle without symlinks")
     modes = [build for enabled, build in ((capacity, CAPACITY), (survey, INVENTORY),
-                                          (board, BOARD), (paths, PATHS), (drain, DRAIN))
+                                          (board, BOARD), (paths, PATHS), (drain, DRAIN), (lease, LEASE))
              if enabled]
     if len(modes) > 1 or (modes and name != "OrchardGP106Qualification"):
         raise ValueError("Choose one separate qualification build")
@@ -81,9 +83,10 @@ def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False,
     return files,counts
 
 
-def verify(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False):
+def verify(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False, lease=False):
     bundle = bundle.absolute()
-    files,counts = _reviewed(bundle,capacity=capacity,survey=survey,board=board,paths=paths,drain=drain)
+    files,counts = _reviewed(bundle,capacity=capacity,survey=survey,board=board,paths=paths,
+                             drain=drain,lease=lease)
     providers = resolve(bundle)
     expected = {"com.apple.kpi."+key: n for key, n in zip(("iokit", "libkern", "mach", "bsd"), counts) if n}
     expected["com.apple.iokit.IOPCIFamily"] = 4
@@ -96,10 +99,10 @@ def verify(bundle, *, capacity=False, survey=False, board=False, paths=False, dr
 def check_build(mode,bundle):
     """Compare bytes without requiring the build host to have the target BootKC."""
     if (bundle.name!="OrchardGP106Qualification.kext" or
-            mode not in ("qualification","capacity","inventory","board","paths","drain")):
+            mode not in ("qualification","capacity","inventory","board","paths","drain","lease")):
         raise ValueError("Expected a named qualification build")
     _reviewed(bundle,capacity=mode=="capacity",survey=mode=="inventory",board=mode=="board",
-              paths=mode=="paths",drain=mode=="drain")
+              paths=mode=="paths",drain=mode=="drain",lease=mode=="lease")
     print(f"Matched pinned {mode} executable and plist. Boot import verification remains separate.")
 
 

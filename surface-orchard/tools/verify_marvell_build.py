@@ -34,7 +34,7 @@ def stack_frames(paths, expected):
 
 
 def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fusion=False,
-                receipt=False, roles=False):
+                receipt=False, roles=False, lease=False):
     cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
                        {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
                         "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
@@ -42,10 +42,17 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
     check(not fusion or clock, "Combined station needs the clock build")
     check(not receipt or fusion, "Receipt sampling needs the combined station")
     check(not roles or receipt, "Role survey requires the receipt build")
-    check(len(cpp) == (576 if roles else 573 if receipt else 571 if fusion else 561 if clock else
+    check(not lease or roles, "Direct mapper trial requires the role survey")
+    check(len(cpp) == (577 if lease else 576 if roles else 573 if receipt else 571 if fusion else 561 if clock else
                        554 if mapped else 532 if buffer else 528)
           and len(core) == (895 if roles else 865 if receipt else 862 if clock else 859),
           "Recheck compiled station function coverage")
+    if lease:
+        # Only the retained-mapper build has this comparison and two-argument parent check.
+        for name, size in (("_ZNK7orchard11DomainLeaseI8IOMapperE4sameERS1_", 24),
+                           ("_ZN17OrchardNativeGate8parentIDER11IOPCIDeviceb", 56),
+                           ("_ZN7orchard5radio8exerciseINS0_12_GLOBAL__N_15OwnerEEENS0_6ResultERT_", 456)):
+            check([n for symbol,n in cpp if symbol == name] == [size], f"Recheck lease frame: {name}")
     if roles:
         for key in ("13roleConfirmed","12roleFinished","12completionHw","14completionInit",
                     "16networkCallFired","20orchard_role_history"):
@@ -68,7 +75,11 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
         for key in ("10companions", "13willTerminate", "21powerStateDidChangeTo",
                     "22powerStateWillChangeTo", "4stop", "8checkMap", "8parentID"):
             sizes = [size for symbol, size in cpp if symbol.startswith("_ZN17OrchardNativeGate"+key)]
-            check(len(sizes) == 1 and 0 < sizes[0] <= 128, f"Recheck combined gate budget: {key}")
+            if lease and key == "10companions":
+                # Includes the extra path, power-drain and domain-policy checks.
+                check(sizes == [136], "Recheck direct mapper companion frame")
+            else:
+                check(len(sizes) == 1 and 0 < sizes[0] <= 128, f"Recheck combined gate budget: {key}")
         entries = [size for symbol, size in cpp if symbol.startswith("_ZN7orchard6fusion")
                    or symbol.startswith("_ZZN17OrchardNativeGate10companions")]
         check(len(entries) == 3 and all(0 < size <= 128 for size in entries), "Combined handoff budget")
@@ -120,7 +131,9 @@ def main():
     profile.add_argument("--fusion", action="store_true", help="check the combined station trial")
     profile.add_argument("--receipt", action="store_true", help="check the combined receipt experiment")
     profile.add_argument("--roles", action="store_true", help="check the optional two-role survey")
+    profile.add_argument("--lease", action="store_true", help="check the retained mapper role survey")
     args = parser.parse_args()
+    args.roles = args.roles or args.lease
     source = args.source.resolve()
     kext = source / "build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
     with (kext / "Contents/Info.plist").open("rb") as handle:
@@ -154,7 +167,8 @@ def main():
     if args.stack or args.buffer or args.mapped or args.clock or fusion:
         result["stack"] = check_stack(source, objects, buffer=args.buffer,
                                       mapped=args.mapped or args.clock or fusion,
-                                      clock=args.clock or fusion, fusion=fusion, receipt=receipt, roles=args.roles)
+                                      clock=args.clock or fusion, fusion=fusion, receipt=receipt,
+                                      roles=args.roles, lease=args.lease)
     print(json.dumps(result, indent=2))
 
 

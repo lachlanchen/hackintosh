@@ -54,6 +54,26 @@ struct Hardware {
 
 void testStation() {
     using orchard::radio::StationDomain;
+#ifdef ORCHARD_DOMAIN_LEASE
+    for (unsigned change=0;change<3;++change) {
+        Hardware h;
+        IOMapper replacement;
+        replacement.number=h.mapper.number=0;
+        io.retained=true;
+        StationDomain d;
+        assert(d.bind(h.pci,h.client) && d.current() && h.mapper.refs==1);
+        if (change==1) h.pci.parent=&replacement;
+        if (change==2) ++h.mapper.number;
+        assert(d.current()==!change);
+        d.detach();
+        assert(!h.mapper.refs && !replacement.refs);
+    }
+    {
+        Hardware h;
+        h.mapper.number=0;
+        h.closed(Result::passed,1,1);
+    }
+#endif
     for (unsigned initial:{0u, 2u, 0x400u, 0x402u}) {
         Hardware h;
         io.retained=true;

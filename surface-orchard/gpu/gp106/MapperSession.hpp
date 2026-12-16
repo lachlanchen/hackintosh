@@ -27,6 +27,9 @@ inline __attribute__((always_inline)) bool matchesTrial(IOPCIDevice *pci, bool d
     if (!marked("orchard,gp106-path-trial")) return false;
 #ifdef ORCHARD_POWER_DRAIN
     if (!marked("orchard,gp106-drain-trial")) return false;
+#ifdef ORCHARD_DOMAIN_LEASE
+    if (!marked("orchard,gp106-lease-trial")) return false;
+#endif
 #endif
 #endif
 #endif
@@ -40,6 +43,9 @@ struct Session {
     IOService *identity, *client;
     IOMapper *mapper = nullptr;
     IOReturn status = kIOReturnNotReady;
+#ifdef ORCHARD_DOMAIN_LEASE
+    const char *selection="not-requested";
+#endif
     bool identified();
     orchard::Config sample() { return orchard::pciState(pci); }
     bool open() { return !pci->isOpen() && pci->open(client); }
@@ -48,11 +54,25 @@ struct Session {
         // Do not wait at boot on an unresolved phandle or fall back to gSystem.
         OSObject *obj=pci->copyProperty("iommu-parent");
         auto m=OSDynamicCast(IOMapper,obj);
+#ifdef ORCHARD_DOMAIN_LEASE
+        if (!obj) selection="absent";
+        else if (!m) selection="unresolved";
+        else if (m==__atomic_load_n(&IOMapper::gSystem,__ATOMIC_ACQUIRE)) selection="shared";
+        else if (!m->metaCast("AppleVTDDeviceMapper")) selection="wrong-class";
+        else if (m->isInactive()) selection="inactive";
+        else if (m->getPageSize()!=4096) selection="wrong-page";
+        else {
+            selection=m->getRegistryEntryID() ? "registered" : "private";
+            mapper=m;
+            return true;
+        }
+#else
         if (m && m!=IOMapper::gSystem && m->metaCast("AppleVTDDeviceMapper") &&
             !m->isInactive() && m->getPageSize()==4096) {
             mapper=m;
             return true;
         }
+#endif
         if (obj) obj->release();
         return false;
     }

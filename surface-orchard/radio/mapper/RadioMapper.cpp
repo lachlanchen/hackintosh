@@ -67,7 +67,11 @@ struct Owner {
             !device.isOpen(&client) || state.system!=systemMapper() ||
             __atomic_load_n(&generation,__ATOMIC_ACQUIRE)!=state.epoch) return {};
         return {state.endpoint,mapper.getRegistryEntryID(),state.epoch,state.system,
-                reinterpret_cast<uintptr_t>(&mapper),state.command};
+                reinterpret_cast<uintptr_t>(&mapper),state.command
+#ifdef ORCHARD_DOMAIN_LEASE
+                ,&mapper // qualify() still owns the original copyProperty retain
+#endif
+        };
     }
     uint8_t *allocate() {
         buffer=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionOut,

@@ -3372,6 +3372,12 @@ frame. The three measurement functions used 72, 40 and 16 bytes. All
 
 #### Station role survey
 
+The original `all.cfg` stopped during [GTX mapping](FUSION.md#all-devices)
+on 2026-12-16. That boot had no published station, Marvell Bluetooth
+USB function or `awdl0`. It did not reach firmware startup. This is
+neither an authentication failure nor a result for the role survey.
+Do not change saved networks to fix a missing driver on a stopped boot.
+
 Can the 8897 firmware return a second address without changing the one
 used by the connected Mac? The [combined radio rehearsal](FUSION.md#second-radio-role-rehearsal)
 puts that question in the actual mapped driver. Unlike the separate

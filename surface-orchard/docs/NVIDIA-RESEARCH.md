@@ -2306,6 +2306,38 @@ while their accepted values remain limited to 32 bits. The
 preserved forms through the installed framework and the helper parser.
 This is a real serialization test, not a physical register read.
 
+#### Retaining a direct mapper
+
+On 24G720 on 2026-12-16, the original combined inventory driver passed
+physical identity and PCI restoration, then returned
+`no-device-specific-mapper`. Its memory status was still the initial
+`kIOReturnNotReady` (low 32 bits `0xe00002d8`), not a return from a DMA
+operation. [Selection failed before exercise](../gpu/gp106/MapperTrial.hpp).
+No training buffer was mapped. A later registry observation showed an
+AppleVTDDeviceMapper on the endpoint. It cannot say which object was
+present during the open or whether the old check saw a nonzero ID.
+
+Unlike physical-v2, the inventory variant requires a nonzero mapper
+registry ID across independent requests. In [XNU](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IORegistryEntry.cpp#L1957-L1975)
+joining a registry plane and appearing as another entry's property are
+different things. A directly held mapper with no registration is a
+hypothesis, not a diagnosis.
+
+The separate `lease` build requires the power-aware policy and a new
+PCI marker. [DomainLease](../fusion/DomainLease.hpp) retains one object
+between requests, never a PCI open, CPU mapping or DMA buffer. Each open
+and post-close check independently obtains the direct property and must
+match the retained object, the initial ID (including zero), PCI endpoint,
+system mapper and power generation. A different object with the same ID
+fails. Loss of power, detach, failure and the final release retire the
+extra reference. A missing property, unresolved handle, global mapper,
+wrong class, inactive object or non-4-KiB page is not a substitute.
+The report exposes only a fixed reason, never a pointer.
+
+This change does not initialize the GPU, enable bus mastering, submit a
+command, or make CUDA available. If the property disappears after close,
+the next step stays blocked even if the initial map succeeded.
+
 #### Power change during qualification
 
 The private [power-aware reader](FUSION.md#power-aware-rehearsal) uses

@@ -206,3 +206,21 @@ case can refer to different Ubuntu volumes here. Check the filesystem
 device, not just a path. Use `./orchard thermal` and
 `./orchard pressure --seconds 15` to distinguish a limited CPU from
 file activity. Neither probe identifies a failing driver by itself.
+
+### All Devices, 2026-12-16
+
+Short samples on AC showed 100 C with THERMAL even without a build,
+and a separate interval of 401.9 MHz with PROCHOT at 56-62 C. Both
+behaviors occurred before the GTX trial. A descriptor sample was
+5,846 of 10,240. An earlier attempt to lower the scheduling priority of
+the busy file provider did not resolve the 401.9 MHz sample and was
+reverted. Leave the system power settings and thermal protections alone.
+
+At this login two Ubuntu mount names resolved to the same device. The
+two Spotlight services were stopped individually during ordinary unmount
+attempts and restarted, with both verified running afterwards. No forced
+unmount. Only the verified installed ExtFS partition was remounted
+read-only under a distinct name. The USB and internal device checks,
+1,042-file backup and recovery checks passed before any hardware request.
+These are observations on this machine, not an automated mount repair.
+Never infer disk identity from a path, case, or a prior disk number.

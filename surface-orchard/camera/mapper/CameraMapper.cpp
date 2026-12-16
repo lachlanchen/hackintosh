@@ -29,7 +29,15 @@ struct Binding {
 #ifdef ORCHARD_STATION_VIDEO
         if (station && !station->separate(mapper)) return false;
 #endif
-        if (!epoch || !deviceID || !mapperID || deviceID==mapperID || !system || (system&7) ||
+        // Both entry points retain the mapper until the last binding check.
+#ifdef ORCHARD_DOMAIN_LEASE
+        if (!mapper.metaCast("AppleVTDDeviceMapper")) return false;
+#endif
+        if (!epoch || !deviceID ||
+#ifndef ORCHARD_DOMAIN_LEASE
+            !mapperID ||
+#endif
+            deviceID==mapperID || !system || (system&7) ||
             system==reinterpret_cast<uintptr_t>(&mapper) || system!=systemDomain() ||
             __atomic_load_n(&generation,__ATOMIC_ACQUIRE)!=epoch ||
             pci.isInactive() || owner.isInactive() || owner.getProvider()!=&pci || !pci.isOpen(&owner) ||

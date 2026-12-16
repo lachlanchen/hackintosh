@@ -4,6 +4,10 @@
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSString.h>
+#ifdef ORCHARD_DOMAIN_LEASE
+#include "DomainLease.hpp"
+#include "EngineReport.h"
+#endif
 
 namespace orchard::fusion {
 inline bool same(IORegistryEntry &entry,const char *key,const char *expected) {

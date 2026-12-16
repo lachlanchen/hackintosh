@@ -77,6 +77,22 @@ struct Test {
 }
 
 int main() {
+#ifdef ORCHARD_DOMAIN_LEASE
+    {
+        Test t;
+        t.radio.serial=t.receiver.serial=t.replacement.serial=0;
+        assert(t.video.acquire() && !t.video.separate(t.radio) && t.video.separate(t.receiver));
+        t.pci.props["iommu-parent"]=&t.replacement;
+        assert(!t.video.current() && !t.video.separate(t.receiver));
+    }
+    {
+        Test t;
+        t.radio.serial=0;
+        assert(t.video.acquire());
+        ++t.radio.serial;
+        assert(!t.video.current());
+    }
+#endif
     {
         Test t;
         assert(t.video.acquire() && !t.video.acquire() && t.video.current());
@@ -98,6 +114,9 @@ int main() {
         assert(!t.video.current() && !t.video.separate(t.receiver));
     }
     for (unsigned i=0;i<36;++i) {
+#ifdef ORCHARD_DOMAIN_LEASE
+        if (i==14) continue; // Private, held mapper is covered above.
+#endif
         Test t;
         switch (i) {
         case 8: t.pci.props.erase("iommu-parent"); break;
@@ -123,5 +142,9 @@ int main() {
         assert(!accepted && !t.video.current());
         assert(!t.card.refs && !t.pci.refs && !t.radio.refs && !t.other.refs);
     }
+#ifdef ORCHARD_DOMAIN_LEASE
+    std::puts("Station video: 35 refusals and 27 retained-state changes, including private domains.");
+#else
     std::puts("Station video: 36 attachment refusals and 25 retained-state changes; references balanced.");
+#endif
 }

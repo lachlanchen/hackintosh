@@ -69,6 +69,10 @@ static Result attempt(unsigned fault,unsigned at=1,unsigned reject=0) {
     IOMapper::gSystem=nullptr;
     io.device=nullptr;
     io.mapper=nullptr;
+#ifdef ORCHARD_DOMAIN_LEASE
+    if (reject==15) assert(io.attempts==123 && io.sessions==5);
+    else
+#endif
     if (reject) assert(!io.attempts && !io.sessions);
     return result;
 }
@@ -82,7 +86,11 @@ static void capture(const Mode &m,unsigned fault) {
     client.provider=&pci;
     pci.client=&client;
     pci.parent=&mapper;
+#ifdef ORCHARD_DOMAIN_LEASE
+    mapper.number=0;
+#else
     mapper.number=2;
+#endif
     pci.vendor=0x9d328086;
     pci.subsystem=0x72708086;
     pci.revision=0x04800001;
@@ -153,7 +161,12 @@ int main() {
     assert(attempt(0)==Result::passed);
     assert(io.sessions==5 && io.attempts==123 && io.pages==18233 && io.walks==3*io.pages &&
            io.out==123 && io.in==123 && io.completed==123 && io.cleared==123);
-    for (unsigned i=1;i<=32;++i) assert(attempt(0,1,i)!=Result::passed);
+    for (unsigned i=1;i<=32;++i) {
+#ifdef ORCHARD_DOMAIN_LEASE
+        if (i==15) { assert(attempt(0,1,i)==Result::passed); continue; }
+#endif
+        assert(attempt(0,1,i)!=Result::passed);
+    }
     for (unsigned i=1;i<=123;++i) {
         assert(attempt(2,i)==Result::allocation && io.attempts==i);
         assert(io.completed==i-1 && io.cleared==i-1);
@@ -192,7 +205,11 @@ int main() {
         }
     }
     puts("CIO2: 5 layouts, 123 buffers, 18,233 pages, 54,699 segment checks.");
+#ifdef ORCHARD_DOMAIN_LEASE
+    puts("Retained private mapper accepted, 31 binding refusals. No hardware access.");
+#else
     puts("32 binding refusals, every allocation failure, 46 lifecycle and table failures. No hardware access.");
+#endif
 #ifdef ORCHARD_MAPPED_VIDEO
     for (const auto &m:modes) capture(m,0);
     for (unsigned i=1;i<=24;++i) capture(modes[3],i);

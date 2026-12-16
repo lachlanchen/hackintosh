@@ -16,6 +16,8 @@ from cuda_pascal import surface_endpoint, surface_ports
 
 READER = ROOT / "build/gpu-read-dmar"
 SUCCESS = "training-memory-prepared-and-released"
+MAPPER_CHECKS = ("not-requested","absent","unresolved","shared","wrong-class","inactive",
+                 "wrong-page","registered","private","not-pinned")
 BAR_CHECKS = ("not-attempted", "no-descriptor", "register", "descriptor-length", "descriptor-physical",
               "map-failed", "map-protection", "map-range", "map-physical", "owner-changed",
               "physical-confirmed", "unmap-failed")
@@ -23,7 +25,7 @@ FAILURES = {
     "checking", "waiting-for-local-request", "state-changed-during-map",
     "identity-not-confirmed", "device-not-quiescent", "provider-busy", "state-changed-on-open",
     "no-device-specific-mapper", "state-changed-before-map", "final-state-not-confirmed",
-    "training-map-failed", "unmap-not-confirmed", "initial-image-check-failed",
+    "training-map-failed", "unmap-not-confirmed", "initial-image-check-failed", "power-interrupted",
 }
 
 
@@ -384,6 +386,11 @@ def observe():
             else:
                 check = node.get("OrchardBAR0Check")
                 print("Physical BAR0 check:", check if check in BAR_CHECKS else "no confirmed result")
+            if gpu.get("orchard,gp106-lease-trial")==b"\1":
+                selection=node.get("OrchardMapperCheck")
+                print("Mapper selection:", selection if selection in MAPPER_CHECKS else "not confirmed")
+                if node.get("OrchardCapacityState")=="post-close-domain-changed":
+                    print("The closed device did not retain its mapping. Do not retry.")
     elif bdf:
         print("Recorded Microsoft PCI identity not confirmed.")
     print("Aperture:", aperture["state"])

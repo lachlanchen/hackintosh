@@ -11,8 +11,17 @@ struct Binding {
     uint64_t endpoint,mapper,generation;
     uintptr_t system,selected;
     uint16_t command;
+#ifdef ORCHARD_DOMAIN_LEASE
+    const void *retained=nullptr;
+#endif
     bool valid() const {
-        return endpoint && mapper && endpoint!=mapper && generation &&
+        return endpoint &&
+#ifdef ORCHARD_DOMAIN_LEASE
+               retained && reinterpret_cast<uintptr_t>(retained)==selected &&
+#else
+               mapper &&
+#endif
+               endpoint!=mapper && generation &&
                selected && system && selected!=system && !((selected|system)&7u) && !(command&~0x402u);
     }
     bool same(Binding b) const {

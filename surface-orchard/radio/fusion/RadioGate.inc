@@ -2,6 +2,22 @@
 // Included inside the plain IOService, before the Wi-Fi family matches.
 orchard::fusion::RadioPhase trial;
 
+#ifdef ORCHARD_DOMAIN_LEASE
+orchard::DomainLease<IOMapper> parentLease;
+
+uint64_t parentID(IOPCIDevice &pci,bool first=false) {
+    OSObject *property=pci.copyProperty("iommu-parent");
+    if (!property) return parentLease.live() ? UINT64_MAX : 0;
+    auto mapper=OSDynamicCast(IOMapper,property);
+    uint64_t result=UINT64_MAX;
+    if (mapper && !mapper->isInactive() && mapper->metaCast("AppleVTDDeviceMapper") &&
+        mapper->getPageSize()==4096 && mapper!=__atomic_load_n(&IOMapper::gSystem,__ATOMIC_ACQUIRE) &&
+        (first ? parentLease.acquire(*mapper) : parentLease.same(*mapper)))
+        result=mapper->getRegistryEntryID();
+    property->release();
+    return result;
+}
+#else
 static uint64_t parentID(IOPCIDevice &pci) {
     OSObject *property=pci.copyProperty("iommu-parent");
     if (!property) return 0;
@@ -12,6 +28,14 @@ static uint64_t parentID(IOPCIDevice &pci) {
         result=mapper->getRegistryEntryID();
     property->release();
     return result;
+}
+#endif
+
+void invalidateTrial() {
+    trial.invalidate();
+#ifdef ORCHARD_DOMAIN_LEASE
+    parentLease.retire();
+#endif
 }
 
 bool companions() {
@@ -30,8 +54,12 @@ IOReturn checkMap(IOPCIDevice &pci) {
     if (orchard::radio::qualifyClosed(pci,*this,trial.epoch)!=orchard::radio::Result::passed ||
         !companions() || pci.isOpen() || id!=pci.getRegistryEntryID() ||
         !setProperty("OrchardRadioMapState","host-span-checked-and-released") ||
+#ifdef ORCHARD_DOMAIN_LEASE
+        !trial.finish(id,parentID(pci,true))) {
+#else
         !trial.finish(id,parentID(pci))) {
-        trial.invalidate();
+#endif
+        invalidateTrial();
         setProperty("OrchardRadioMapState","blocked");
         return kIOReturnNotReady;
     }
@@ -40,19 +68,19 @@ IOReturn checkMap(IOPCIDevice &pci) {
 
 public:
 IOReturn powerStateWillChangeTo(IOPMPowerFlags,unsigned long,IOService *) override {
-    trial.invalidate();
+    invalidateTrial();
     return kIOPMAckImplied;
 }
 IOReturn powerStateDidChangeTo(IOPMPowerFlags,unsigned long,IOService *) override {
-    trial.invalidate();
+    invalidateTrial();
     return kIOPMAckImplied;
 }
 bool willTerminate(IOService *p,IOOptionBits flags) override {
-    trial.invalidate();
+    invalidateTrial();
     return IOService::willTerminate(p,flags);
 }
 void stop(IOService *p) override {
-    trial.invalidate();
+    invalidateTrial();
     p->deRegisterInterestedDriver(this);
     IOService::stop(p);
 }

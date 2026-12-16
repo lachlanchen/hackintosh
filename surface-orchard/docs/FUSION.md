@@ -1,15 +1,72 @@
 # One boot for three attended tests
 
+## Timed menu
+
+For ordinary startup use internal macOS, no command. After verified
+publication to the original Kingston, `configfile /go.cfg` is one
+additional GRUB menu, not a change to firmware boot order.
+
+| Choice | Startup behavior |
+| --- | --- |
+| Wait five seconds or select the first entry | Chainload the existing `SB2/native` loader. Sign in promptly on AC for the normal native Wi-Fi attempt, Bluetooth provisioning and dual RGB cameras. |
+| Press `a` or choose **All devices** | Chainload `SB2/go`. The GTX, cameras and station must be checked in order. Keep en1 connected. No automatic firmware, capture, GPU or peer traffic. |
+
+The selector does not save the selection or fall back to a hardware
+test on failure. A normal login is not a test login. For the manual
+choice only, use a cold start with work saved, the physical screen
+visible, AC and base attached, both camera lights off and local
+recovery available. Keep the viewer closed. Verify the actual boot
+with `./orchard check-fusion-boot`. Require `go.cfg` and `identify`
+at first sign-in; `./orchard startup` deliberately returns 77 here.
+If the display goes black or a request fails, stop for this boot. A
+display refresh does not authorize retrying the failed test.
+
+The manual choice adds a retained device mapper to the power-aware,
+board and engine reader, the typing guard, mapped RGB and passive IR,
+the station receipt clock and second-role survey. The mapper check
+distinguishes a private mapper from a registered one. It still rejects
+the system mapper or a different object at the next open. An early
+host build leaked one reference in a concurrent shutdown test. That
+private build was rejected before USB publication. The replacement
+pairs publication and removal with atomic exchanges, including when
+removal saw no object. A fresh boot is required to change kernel code.
+These checks do not initialize a cold GPU or send an AirDrop file.
+
+On the exact original checkout and OS build, build with
+`bash scripts/build_gp106.sh lease`, `bash scripts/build_camera.sh mapped-lease`
+(see [camera inputs](CAMERA.md)), `bash scripts/build_marvell.sh native-board-lease`
+and `bash scripts/build_fusion_helper.sh`. Keep the four output paths.
+
+```sh
+python3 -B tools/stage_lease_all.py prepare "$GPU" "$CAMERA" "$RADIO" "$HELPERS"
+python3 -B tools/stage_lease_all.py review
+```
+
+These steps use private, machine-specific references. Only the explicit
+`publish` action adds the new entry to the original removable drive.
+It requires the daily jobs, a verified read-only installed Ubuntu
+volume separate from the USB, the original recovery files and unchanged
+earlier entries. Run `python3 -B tools/stage_lease_all.py check` for an
+independent readback. Do not use a partial check or reuse these private
+files on another machine. The `--choice` option in the GRUB VM fixture
+checks both the automatic timeout and manual key with synthetic
+observers. It does not boot macOS or access the GPU.
+
+**2026-12-16, 24G720, before the first physical boot.** Two independent
+builds of the replacement components matched. The focused host suite
+passed 58 tests. Seven synthetic GRUB boots exercised both choices and
+left the saved test argument unchanged. The Kingston publication verified
+the new 391-file test tree, the existing 385-file daily tree, earlier
+entries and 1,042 recovery files plus rollback helpers. The installed
+startup check passed with the previous boot still stopped. This is media
+and startup configuration evidence, not an observed login, an AirDrop
+transfer, or a successful GTX memory allocation.
+
 ## All Devices
 
-**Separate experimental entry, 2026-12-16.** For one attended boot use
-`configfile /all.cfg` at Kingston GRUB. Do not chain old profiles or
-select `fusion.cfg`. Keep the charger, base and en1 attached. Use a
-cold start with work saved, sign in promptly and keep the camera closed.
-Run `./orchard check-fusion-boot` and `./orchard startup` to identify
-the actual **all.cfg** login. The latter deliberately returns 77 because
-this is not the automatic daily station. A missing observer or any
-different driver means stop. Never use a previous boot's login report.
+**Original experimental entry, stopped 2026-12-16.** Do not retry
+`all.cfg` or chain older profiles. The following records refer to
+the original, unchanged entry, not the manual option in `go.cfg`.
 
 **First all.cfg login, 2026-12-16, 24G720.** The observer and the
 read-only preflight agreed on `identify`. The viewer and active extension
@@ -24,6 +81,15 @@ display idle. A [single mode refresh](references/DISPLAY-WAKE.md#all-devices-idl
 restored the visible desktop. The per-boot stop was recorded and verified
 before any hardware trial. Do not try to advance from `identify` on this
 boot, even after logout.
+
+**Next attended cold boot, 2026-12-16.** After independent recovery and
+power checks, GP106 returned BOOT0 `0x136000a1` from the physical BAR.
+The driver restored the original PCI command (zero) in D0. The next
+single request returned `no-device-specific-mapper` before allocating
+the training image. Capacity stayed at `awaiting-memory`. The stop was
+recorded and a read-only check returned 77. No camera, firmware, radio,
+engine or CUDA request followed. The [later panel wake](references/DISPLAY-WAKE.md#second-all-devices-wake-2026-12-16)
+was recovered without a reboot. Do not retry on the original all.cfg.
 
 `./orchard startup`, `./orchard gpu`, `./orchard cameras` and
 `./orchard airdrop` distinguish this profile from `fusion.cfg` using

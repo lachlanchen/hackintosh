@@ -12,6 +12,9 @@ WIFI_UUID = "54B1B995-0124-3862-A536-57116EE3BF52"
 BOARD_GPU_UUID = "9638CDEB-FC8B-3737-998C-1D1A406D7611"
 PATH_GPU_UUID = "C7AC51E5-89A6-33CF-8DC2-2F0AF5200660"
 DRAIN_GPU_UUID = "06B22C2F-ED3A-3743-848D-0AD733C387E7"
+LEASE_GPU_UUID = "EF80866D-103E-3201-8301-F04B9420DA9F"
+LEASE_CAMERA_UUID = "78E61957-EF20-392A-AD08-BBBF287C2DA9"
+LEASE_WIFI_UUID = "6A553C01-5C40-3766-B6F3-586E715B28A9"
 BOARD_CAMERA_UUID = "5450CC83-D72E-3C48-ACB8-29CC284D1DBA"
 BOARD_WIFI_UUID = "2E466262-783A-3EDA-A2F0-FE442B88B161"
 RECEIPT_UUID = "3B615436-0153-30E1-B071-C36CD7108B0D"
@@ -22,6 +25,7 @@ TYPING_UUID = "E95922D4-AD9A-3F39-AAAC-7D622531AB53"
 BOARD_KEYS = ("gp106-board-trial",)
 PATH_KEYS = ("gp106-path-trial",)
 DRAIN_KEYS = ("gp106-drain-trial",)
+LEASE_KEYS = ("gp106-lease-trial",)
 BOARD_FIELDS = ("OrchardBoardVersion","OrchardBoardImages","OrchardBoardPreOS")
 BOARD_UNAVAILABLE = ("shadowed-and-released","no-header-and-released","unrecognized-and-released")
 LEGACY = "art.lazying.driver.OrchardCamera"
@@ -50,7 +54,7 @@ def marks(keys):
 
 
 def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False,
-            receipt=False, paths=False, roles=False, drain=False):
+            receipt=False, paths=False, roles=False, drain=False, lease=False):
     camera = STATION_VIDEO_UUID if station_video else CAMERA_UUID
     radio = BOARD_WIFI_UUID if board else WIFI_UUID
     if board:
@@ -69,9 +73,14 @@ def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False,
     gpu = BOARD_GPU_UUID if board else inventory_uuid
     if paths:
         gpu=DRAIN_GPU_UUID if drain else PATH_GPU_UUID
+    if board:
+        camera=BOARD_CAMERA_UUID
+    if lease:
+        require(drain and LEASE_CAMERA_UUID and LEASE_WIFI_UUID, "Missing power-aware lease companions")
+        gpu,camera,radio=LEASE_GPU_UUID,LEASE_CAMERA_UUID,LEASE_WIFI_UUID
     wanted = {GPU: ("0.1.0",gpu),
               WIFI: ("1.0.0",radio),
-              CAMERA: ("0.1.0",BOARD_CAMERA_UUID if board else camera)}
+              CAMERA: ("0.1.0",camera)}
     found = set()
     for line in loaded.splitlines():
         if "art.lazying.driver.Orchard" not in line and "brainworks.driver.Marvell" not in line:
@@ -104,11 +113,15 @@ UNKNOWN_PROFILE = "Combined trial"
 
 
 def profile_name(data):
-    """Only a confirmed combined observation distinguishes the two profiles."""
+    """Name only a confirmed combined observation, never the mounted volume."""
     flag=data.get("station_video",False)
     phase=data.get("fusion_trial")
     if (phase not in ("waiting","manual") or type(flag) is not bool or
             (phase=="waiting" and data.get("fusion_next")!="identify")):
+        return UNKNOWN_PROFILE
+    if "fusion_lease" in data:
+        if flag and all(data.get("fusion_"+k) is True for k in ("board","receipt","paths","roles","drain","lease")):
+            return "go.cfg"
         return UNKNOWN_PROFILE
     return "all.cfg" if flag else "fusion.cfg"
 
@@ -265,7 +278,10 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     board = isinstance(gpu,dict) and "orchard,gp106-board-trial" in gpu
     paths = isinstance(gpu,dict) and "orchard,gp106-path-trial" in gpu
     drain = isinstance(gpu,dict) and "orchard,gp106-drain-trial" in gpu
+    lease = isinstance(gpu,dict) and "orchard,gp106-lease-trial" in gpu
     gpu_keys = GPU_KEYS+(BOARD_KEYS if board else ())+(PATH_KEYS if paths else ())+(DRAIN_KEYS if drain else ())
+    if lease:
+        gpu_keys+=LEASE_KEYS
     g = device(gpu,"2:0:0",(0x10de,0x1c20,0x1414,0x24,0xa1,0x030200),
                gpu_keys,"OrchardGP106Qualification",GPU)
     require(g.get("OrchardAperturePolicy")==("board-v1" if board else "inventory-v1") and
@@ -283,7 +299,7 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
             (not roles or gate["OrchardStationRoles"]=="readback-v1") and ROLE_RESULT not in gate,
             "Unexpected station role policy")
     passive=drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video,
-                    board=board, receipt=receipt, paths=paths, roles=roles, drain=drain)
+                    board=board, receipt=receipt, paths=paths, roles=roles, drain=drain, lease=lease)
     engine_paths=path_summary(g,paths=paths,drain=drain)
     require(gate.get("OrchardNativeRevision")=="binding-18" and gate.get("IOPCIUseDeviceMapper") is True and
             gate.get("OrchardNativeState")==("matching" if attached else "waiting") and
@@ -310,6 +326,16 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
         result["roles"]=True
     if drain:
         result["drain"]=True
+    if lease:
+        require(g.get("OrchardDomainPolicy")=="direct-retain-v1", "Wrong mapper lifetime policy")
+        if result["gpu"] in ("identify","map-and-release"):
+            require("OrchardMapperCheck" not in g, "Premature mapper report")
+        else:
+            require(g.get("OrchardMapperCheck") in ("registered","private"), "Unconfirmed device mapper")
+            result["mapper_check"]=g["OrchardMapperCheck"]
+        result["lease"]=True
+    else:
+        require(not {"OrchardDomainPolicy","OrchardMapperCheck"} & g.keys(), "Unexpected mapper report")
     if paths:
         result["paths"]=True
         if engine_paths is not None:

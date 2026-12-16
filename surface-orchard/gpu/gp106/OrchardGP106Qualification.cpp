@@ -6,6 +6,9 @@
 #endif
 #include <IOKit/IOUserClient.h>
 #include <sys/kauth.h>
+#if defined(ORCHARD_DOMAIN_LEASE) && !defined(ORCHARD_POWER_DRAIN)
+#error "A retained domain requires serialized power-aware qualification"
+#endif
 #ifdef ORCHARD_POWER_DRAIN
 #include <kern/clock.h>
 #ifndef ORCHARD_ENGINE_PATHS
@@ -29,6 +32,10 @@ class OrchardGP106Qualification : public IOService {
     uint64_t powerGeneration=1;
 #ifdef ORCHARD_POWER_DRAIN
     orchard::PowerDrain window;
+#ifdef ORCHARD_DOMAIN_LEASE
+    orchard::DomainLease<IOMapper> domain;
+    bool boardPending=false;
+#endif
     static uint64_t nowNs() {
         uint64_t ticks=0,ns=0;
         clock_get_uptime(&ticks);
@@ -38,10 +45,18 @@ class OrchardGP106Qualification : public IOService {
     void invalidate(bool retire=true) {
         if (retire) window.retire();
         __atomic_add_fetch(&powerGeneration,1,__ATOMIC_ACQ_REL);
+#ifdef ORCHARD_DOMAIN_LEASE
+        // A worker retains its own mapper until close. Drop the extra
+        // between-request reference on idle power loss as well as detach.
+        domain.retire();
+#endif
         revokeReport();
     }
     void revokeReport() {
         // The board-aware camera and radio both require this base policy.
+#ifdef ORCHARD_DOMAIN_LEASE
+        removeProperty("OrchardDomainPolicy");
+#endif
         removeProperty("OrchardAperturePolicy");
         removeProperty("OrchardPowerWindow");
     }
@@ -107,6 +122,9 @@ struct CheckedSession : Session {
     orchard::MapperBinding binding;
 #ifdef ORCHARD_POWER_DRAIN
     const orchard::PowerDrain &window;
+#ifdef ORCHARD_DOMAIN_LEASE
+    orchard::DomainLease<IOMapper> &domain;
+#endif
     bool open() { return window.running() && Session::open(); }
     const char *exercise() {
         return window.running() ? Session::exercise() : "power-interrupted";
@@ -120,7 +138,16 @@ struct CheckedSession : Session {
 #endif
         if (!Session::selectMapper()) return false;
         selected=mapper->getRegistryEntryID();
+#ifdef ORCHARD_DOMAIN_LEASE
+        if (selected==pci->getRegistryEntryID() || !domain.acquire(*mapper) ||
+            mapper->getRegistryEntryID()!=selected || !window.running()) {
+            selection="not-pinned";
+            return false;
+        }
+        return true;
+#else
         return selected!=0;
+#endif
     }
 #endif
     bool stillBound() const {
@@ -133,6 +160,9 @@ struct CheckedSession : Session {
         auto parent=pci->copyProperty("iommu-parent");
         const bool valid=binding.bound(systemMapper(),reinterpret_cast<uintptr_t>(mapper),
                                        reinterpret_cast<uintptr_t>(OSDynamicCast(IOMapper,parent))) &&
+#ifdef ORCHARD_DOMAIN_LEASE
+                         domain.same(*mapper) && mapper->getRegistryEntryID()==selected &&
+#endif
                          !mapper->isInactive() && mapper->getPageSize()==4096 && pci->isOpen(client);
         OSSafeReleaseNULL(parent);
         return valid;
@@ -163,6 +193,9 @@ bool OrchardGP106Qualification::start(IOService *provider) {
         !setProperty("OrchardAperturePolicy","board-v1") ||
 #ifdef ORCHARD_ENGINE_PATHS
 #ifdef ORCHARD_POWER_DRAIN
+#ifdef ORCHARD_DOMAIN_LEASE
+        !setProperty("OrchardDomainPolicy","direct-retain-v1") ||
+#endif
         !setProperty("OrchardPathPolicy","domains-v2") ||
         !setProperty("OrchardPowerWindow","drain-v1") ||
 #else
@@ -237,7 +270,9 @@ IOReturn OrchardGP106Qualification::mapOnce(IOPCIDevice *pci) {
     orchard::Config expected;
     if (!gate.beginMemory(expected)) return kIOReturnNotReady;
     if (!setProperty("OrchardTrainingMemoryState","checking")) return kIOReturnNoMemory;
-#ifdef ORCHARD_POWER_DRAIN
+#ifdef ORCHARD_DOMAIN_LEASE
+    CheckedSession session{{pci,this,this},expected,binding,window,domain};
+#elif defined(ORCHARD_POWER_DRAIN)
     CheckedSession session{{pci,this,this},expected,binding,window};
 #else
     CheckedSession session{{pci,this,this},expected,binding};
@@ -247,6 +282,9 @@ IOReturn OrchardGP106Qualification::mapOnce(IOPCIDevice *pci) {
     const auto endpoint=pci->getRegistryEntryID();
 #endif
     const char *state=orchard::qualifyMemory(session);
+#ifdef ORCHARD_DOMAIN_LEASE
+    if (!setProperty("OrchardMapperCheck",session.selection)) return kIOReturnNoMemory;
+#endif
     if (!setProperty("OrchardTrainingMemoryStatus",static_cast<UInt32>(session.status),32) ||
         !setProperty("OrchardTrainingMemoryState",state)) return kIOReturnNoMemory;
 #ifdef ORCHARD_CAPACITY_ONLY
@@ -257,8 +295,22 @@ IOReturn OrchardGP106Qualification::mapOnce(IOPCIDevice *pci) {
         window.running() &&
 #endif
         __atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE)==generation;
+#ifdef ORCHARD_DOMAIN_LEASE
+    orchard::pascal::frame::Receipt receipt{expected,endpoint,session.selected,generation,&domain};
+    // The open has already closed. Reject an absent or replaced parent
+    // before advertising a second request, even on a successful mapping.
+    CapacitySession closed{{pci,this,this},binding,powerGeneration};
+    if (!released || !closed.released(receipt)) {
+        setProperty("OrchardCapacityState","post-close-domain-changed");
+        return kIOReturnNotReady;
+    }
+#endif
     if (!released || !setProperty("OrchardCapacityState","waiting-for-local-request") ||
+#ifdef ORCHARD_DOMAIN_LEASE
+        !capacity.arm(receipt,released)) {
+#else
         !capacity.arm({expected,endpoint,session.selected,generation},released)) {
+#endif
         setProperty("OrchardCapacityState","blocked");
         return kIOReturnNotReady;
     }
@@ -297,6 +349,9 @@ IOReturn OrchardGP106Qualification::capacityOnce(IOPCIDevice *pci) {
                 setProperty("OrchardBoardState","blocked");
                 return kIOReturnNotReady;
             }
+#ifdef ORCHARD_DOMAIN_LEASE
+            boardPending=true;
+#endif
             return kIOReturnSuccess;
         }
         if (!setProperty("OrchardBoardState","not-applicable")) return kIOReturnNoMemory;
@@ -356,6 +411,9 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
         OSSafeReleaseNULL(parent);
         return kIOReturnNotReady;
     }
+#ifdef ORCHARD_DOMAIN_LEASE
+    boardPending=false;
+#endif
 #endif
     if (supported(pci) && !isInactive() && getProvider()==pci) {
         if (identity) result=identifyOnce(pci);
@@ -366,11 +424,19 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
         else result=capacityOnce(pci);
     }
 #ifdef ORCHARD_POWER_DRAIN
+    // Only successful memory -> inventory -> optional board transitions
+    // retain the mapper. No service open or DMA backing crosses the gap.
+#ifdef ORCHARD_DOMAIN_LEASE
+    if (result!=kIOReturnSuccess || (!identity && !memory && !boardPending)) domain.retire();
+#endif
     // The parent retain outlives the last PCI close and any owed PM ack.
     const auto out=window.leave(nowNs,[&] {
         return pci->acknowledgePowerChange(this)==kIOReturnSuccess;
     });
     if (out!=orchard::PowerDrain::Exit::complete) {
+#ifdef ORCHARD_DOMAIN_LEASE
+        domain.retire();
+#endif
         revokeReport();
         result=out==orchard::PowerDrain::Exit::ackFailed ? kIOReturnIOError : kIOReturnNotReady;
     }

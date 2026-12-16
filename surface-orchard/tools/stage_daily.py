@@ -13,7 +13,7 @@ from check_restart import check_picker, route_present, verify_media
 from check_startup import radio_job
 from orchard_postboot import report
 from stage_devices import APP, BASE_PINS, DUAL, ROOT, WIFI_BIN, WIFI_INFO, WLAN
-from stage_front_id import Trial, publish_verified
+from stage_front_id import Choice, Trial, publish_verified
 from update_front_scene import signature
 from usb_gpu_visibility import inventory, verify_inputs
 from verify_recovery import digest
@@ -73,9 +73,11 @@ def add_profile(usb, installed, trial, files, verify):
     # Opt-in, additive only. Never replace a boot entry or set a default.
     part, protected, _, _ = verify_inputs(usb, installed)
     kit, shortcut = usb/"SB2", usb/(trial.slug+".cfg")
+    if trial.slug=="go" and type(trial) is not Choice:
+        raise ValueError("The go entry requires the timed daily menu")
     if (trial.slug, trial.revision) not in (("daily",""), ("station","-5"), ("lab","-2"),
                                             ("native","-12"), ("preview","-1"), ("compute","-1"),
-                                            ("pair","-1"), ("fusion","-1"), ("all","-1")):
+                                            ("pair","-1"), ("fusion","-1"), ("all","-1"), ("go","-2")):
         raise ValueError("Unexpected trial target")
     if any(p.exists() or p.is_symlink() for p in (shortcut, kit/trial.slug)):
         raise FileExistsError("Entry exists. Use --check-usb instead.")

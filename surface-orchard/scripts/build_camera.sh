@@ -11,6 +11,8 @@ mapped=0
 expire_seal=0
 station_video=0
 board=0
+lease=0
+if [[ $what == mapped-lease ]]; then lease=1; what=mapped-board; fi
 if [[ $what == mapped-video || $what == mapped-expiry || $what == mapped-station || $what == mapped-board ]]; then
   [[ $# == 1 && $(xcrun --sdk macosx --show-sdk-version) == 15.2 ]]
   mkdir -p build
@@ -152,6 +154,7 @@ build_kext() {
         cp fusion/{TrialPeers.hpp,BoardGate.inc} "$obj/"
         /usr/bin/patch -d "$obj" -F 0 -p1 < trials/board-peers.patch
         kflags+=(-I"$obj" -DORCHARD_STATION_LEASE)
+        if [[ $lease == 1 ]]; then kflags+=(-DORCHARD_DOMAIN_LEASE -Igpu/gp106); fi
       fi
       kflags+=(-DORCHARD_MAPPED_VIDEO -Icamera/mapper -Ifusion)
       if [[ $expire_seal == 1 ]]; then kflags+=(-DORCHARD_IR_EXPIRED_SEAL); fi
@@ -402,5 +405,5 @@ case $what in
   kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|ir-guard) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|mapped-board|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|mapped-board|mapped-lease|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

@@ -66,6 +66,9 @@ class CombinedTrial(unittest.TestCase):
         self.assertEqual(self.next(),("map-and-release",))
         self.gpu.update(OrchardTrainingMemoryState="training-memory-prepared-and-released",
                         OrchardTrainingMemoryStatus=0,OrchardCapacityState=f.WAIT)
+        if "orchard,gp106-lease-trial" in self.g:
+            self.assertRaises(ValueError,self.next)
+            self.gpu["OrchardMapperCheck"]="private"
         self.assertEqual(self.next(),("inspect-engines",))
         self.gpu["OrchardCapacityState"] = state
 
@@ -489,7 +492,26 @@ class CombinedTrial(unittest.TestCase):
             del self.radio["OrchardStationRoles"]
             self.assertRaises(ValueError,self.next)
 
-    def board_login(self, receipt, *, paths=False,roles=False,drain=False):
+    def test_retained_mapper_report_and_service_set(self):
+        self.board_login(True,paths=True,roles=True,drain=True,lease=True)
+        for key in ("private","registered","not-requested",None):
+            with patch.dict(self.gpu,OrchardMapperCheck=key):
+                self.assertRaises(ValueError,self.next)
+        self.inventory("unknown-table-and-released")
+        self.gpu.update(OrchardBoardState="not-applicable",OrchardEnginePaths=0xa12fa000)
+        for value in ("private","registered"):
+            with patch.dict(self.gpu,OrchardMapperCheck=value):
+                self.assertEqual(self.next(),("map-camera",))
+                self.assertEqual(self.snapshot()["mapper_check"],value)
+        for bad in (1,True,None,"absent","wrong-class","shared","not-pinned","inactive","unresolved"):
+            with patch.dict(self.gpu,OrchardMapperCheck=bad):
+                self.assertRaises(ValueError,self.next)
+        for field in ("OrchardMapperCheck","OrchardDomainPolicy","OrchardPowerWindow"):
+            with patch.dict(self.gpu):
+                del self.gpu[field]
+                self.assertRaises(ValueError,self.next)
+
+    def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -551,6 +573,24 @@ class CombinedTrial(unittest.TestCase):
             self.assertEqual(self.next(),("identify",))
             with patch.dict(self.g,{"orchard,gp106-drain-trial":b"\0"}):
                 self.assertRaises(ValueError,self.next)
+        if lease:
+            self.assertNotIn(f.LEASE_WIFI_UUID,post.STATION_REVISIONS)
+            with patch.dict(self.gpu,OrchardDomainPolicy="direct-retain-v1"):
+                self.assertRaises(ValueError,self.next)
+            self.g.update(f.marks(f.LEASE_KEYS))
+            self.assertRaises(ValueError,self.next)
+            for original,update in ((f.DRAIN_GPU_UUID,f.LEASE_GPU_UUID),(f.BOARD_CAMERA_UUID,f.LEASE_CAMERA_UUID),
+                                    (f.ROLE_UUID,f.LEASE_WIFI_UUID)):
+                self.loaded=self.loaded.replace(original,update)
+                self.assertRaises(ValueError,self.next)
+            self.gpu["OrchardDomainPolicy"]="direct-retain-v1"
+            self.assertEqual(self.next(),("identify",))
+            for before,after in ((f.LEASE_GPU_UUID,f.DRAIN_GPU_UUID),(f.LEASE_CAMERA_UUID,f.BOARD_CAMERA_UUID),
+                                 (f.LEASE_WIFI_UUID,f.ROLE_UUID)):
+                with patch.object(self,"loaded",self.loaded.replace(before,after)):
+                    self.assertRaises(ValueError,self.next)
+            with patch.dict(self.g,{"orchard,gp106-lease-trial":b"\0"}):
+                self.assertRaises(ValueError,self.next)
         def registry(kind,key,*args):
             if key==typing_status.CLASS:
                 return [keyboard]
@@ -575,7 +615,8 @@ class CombinedTrial(unittest.TestCase):
         self.assertIs(login.get("fusion_paths",False),paths)
         self.assertIs(login.get("fusion_roles",False),roles)
         self.assertIs(login.get("fusion_drain",False),drain)
-        self.assertEqual(f.profile_name(login),"all.cfg")
+        self.assertIs(login.get("fusion_lease",False),lease)
+        self.assertEqual(f.profile_name(login),"go.cfg" if lease else "all.cfg")
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
               patch.object(request,"camera_clients_present",return_value=False),
               patch.object(request,"route_present",return_value=True)):
@@ -591,6 +632,8 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_roles":marker})
             for marker in (not drain,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_drain":marker})
+            for marker in (not lease,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_lease":marker})
             for bad in (False,None,1):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_board":bad})
             del login["fusion_board"]
@@ -634,6 +677,43 @@ class CombinedTrial(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root=Path(work).resolve()
             self.assertRaises(ValueError,candidate.path_helper,root,drain=True)
+
+    def test_domain_helpers_require_the_complete_pair(self):
+        import stage_lease_all as candidate
+        with tempfile.TemporaryDirectory() as work:
+            self.assertRaises(ValueError,candidate.lease_helpers,Path(work).resolve())
+        with patch.object(candidate,"lease_helpers",return_value=Path("lease")) as checked:
+            for op in request.GPU+request.HANDOFF:
+                self.assertRaises(ValueError,request.arguments,op,board=True,receipt=True,paths=True,lease=True)
+                args=request.arguments(op,board=True,receipt=True,paths=True,drain=True,lease=True)
+                tool="request-qualification" if op in request.GPU else "request-lease"
+                self.assertEqual(args,[Path("lease")/tool,"--"+op])
+            self.assertEqual(checked.call_count,len(request.GPU+request.HANDOFF))
+
+    def test_timed_menu_defaults_to_existing_daily_not_experimental(self):
+        import stage_lease_all as candidate
+        menu=candidate.GO.shortcut
+        self.assertTrue(menu.startswith(b"set default=0\nunset fallback\nset timeout_style=menu\nset timeout=5\n"))
+        self.assertEqual(menu.count(b"menuentry "),2)
+        self.assertNotIn(b"save_env",menu)
+        self.assertLess(menu.index(b"/SB2/native/OpenCore.efi"),menu.index(b"--hotkey=a"))
+        self.assertLess(menu.index(b"--hotkey=a"),menu.index(b"/SB2/go/OpenCore.efi"))
+        self.assertNotIn(b"EFI/OC",menu)
+        self.assertNotEqual(candidate.GO.slug,candidate.old.ALL.slug)
+        self.assertNotEqual(candidate.GO.profile,candidate.paths.GUARD.profile)
+        with self.assertRaises(ValueError):
+            candidate.Choice("go","","","-1").shortcut
+
+    def test_timed_menu_publication_needs_daily_jobs_and_unchanged_mounts(self):
+        import stage_lease_all as candidate
+        with patch("check_defaults.check",return_value=77),patch.object(candidate,"add_profile") as add:
+            self.assertRaises(ValueError,candidate.media,{},True)
+            add.assert_not_called()
+        with patch("check_defaults.check",return_value=0),patch.object(candidate,"add_profile") as add, \
+                patch.object(candidate.base,"mounted_identity",side_effect=[(1,2),(1,3)]), \
+                patch.object(candidate,"existing"):
+            self.assertRaises(ValueError,candidate.media,{},True)
+            add.assert_not_called()
 
     def test_receipt_helper_is_only_for_new_clock_operations(self):
         import stage_receipt_all as candidate

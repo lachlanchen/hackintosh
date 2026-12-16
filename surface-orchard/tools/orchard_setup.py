@@ -116,7 +116,7 @@ def main(argv=None):
     compute = commands.add_parser("check-compute-boot",allow_abbrev=False,
                                   help="check a fresh compute.cfg or pair.cfg boot without a device request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
-    commands.add_parser("check-fusion-boot", help="inspect all.cfg or the original fusion.cfg without a device test")
+    commands.add_parser("check-fusion-boot", help="inspect the manual go.cfg, all.cfg or fusion.cfg without a device test")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
     revision = lab.add_mutually_exclusive_group()
@@ -147,6 +147,8 @@ def main(argv=None):
                               help="validate the separate domains-v1 build offline only")
             mode.add_argument("--drain", action="store_true",
                               help="validate the separate power-aware domains-v2 build offline only")
+            mode.add_argument("--lease", action="store_true",
+                              help="validate the direct mapper lifetime build offline only")
     gpu.add_argument("bundle", type=Path)
     video = commands.add_parser("check-video-boot", help="compare Kingston video.cfg and current drivers")
     video.add_argument("kingston", type=Path)
@@ -200,7 +202,7 @@ def main(argv=None):
     if args.action == "verify-gpu":
         from gp106_imports import verify
         verify(args.bundle.absolute(), capacity=args.capacity, survey=args.inventory,
-               board=args.board, paths=args.paths, drain=args.drain)
+               board=args.board, paths=args.paths, drain=args.drain, lease=args.lease)
         return 0
     if args.action == "check-station-boot":
         from stage_station import check_boot

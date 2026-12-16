@@ -89,7 +89,11 @@ public:
         // throughout qualification and every allocation until detach().
         domain = mapper->getRegistryEntryID();
         if (!system || (system & 7u) || system == reinterpret_cast<uintptr_t>(mapper) ||
-            !mapper->metaCast("AppleVTDDeviceMapper") || !endpoint || !domain || endpoint == domain ||
+            !mapper->metaCast("AppleVTDDeviceMapper") || !endpoint ||
+#ifndef ORCHARD_DOMAIN_LEASE
+            !domain ||
+#endif
+            endpoint == domain ||
             !current() || qualify(device, owner, generation) != Result::passed || !current()) {
             detach();
             return false;
