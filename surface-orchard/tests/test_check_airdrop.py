@@ -124,6 +124,41 @@ class AirDropTests(unittest.TestCase):
         self.assertFalse(valid({"IORegistryEntryName": "awdl0"}))
         for invalid in (True, None, "4", 0, 1, 2, 3, -1, 1<<64):
             self.assertIsNone(valid(dict(peer,IORegistryEntryID=invalid)))
+        for invalid in ("awdl", "awdl-1", "awdl+1", "awdl01", "awdl2147483648",
+                        "awdl1\0", "awdl1\n", "awdl\u0661", "awdl4x", b"awdl0", False, None):
+            self.assertFalse(check.peer_name(invalid))
+            self.assertIsNone(valid(dict(peer, IOBSDName=invalid)))
+        for number in ("0", "8", "2147483647"):
+            name = "awdl" + number
+            self.assertEqual(valid(dict(peer, IOBSDName=name))[0], name)
+        self.assertIsNone(valid(peer, dict(peer, IOBSDName="awdl1", IORegistryEntryID=5)))
+
+    def test_orchard_peer_requires_matching_direct_bsd_and_skywalk_ports(self):
+        en = {"IOObjectClass":"OrchardPort", "BSD Name":"en6", "IORegistryEntryID":2,
+              "OrchardStationReady":True}
+        station = dict(IOObjectClass="OrchardInfra", IOInterfaceName="en6", IORegistryEntryID=3)
+        port = {"IOObjectClass":"OrchardPeerPort", "BSD Name":"awdl8",
+                "IORegistryEntryID":4, "HiddenInterface":True}
+        sky = dict(IOObjectClass="OrchardPeerInterface", IOInterfaceName="awdl8",
+                   IOInterfaceNamePrefix="awdl", IOInterfaceUnit=8, IORegistryEntryID=5)
+
+        def inspect(*children):
+            return check.peer_identity([dict(IOObjectClass="MarvellW8897Controller",
+                IORegistryEntryID=1, IOPCIPrimaryMatch="0x2b3811ab", OrchardNativeController=True,
+                OrchardNativePort=True, CFBundleIdentifier="brainworks.driver.MarvellW8897",
+                IORegistryEntryChildren=[en,station,*children])])
+
+        self.assertEqual(inspect(port,sky), ("awdl8","OrchardPeerPort",4,5))
+        self.assertEqual(inspect(port,sky), inspect(sky,port))
+        self.assertNotEqual(inspect(port,sky), inspect(port,dict(sky,IORegistryEntryID=6)))
+        for bad in ((port,), (sky,), (port,sky,sky), (port,port,sky),
+                    (port, dict(IORegistryEntryChildren=[sky])),
+                    (port,sky,{"IOObjectClass":"IO80211Interface","BSD Name":"awdl0","IORegistryEntryID":6}),
+                    (dict(port,HiddenInterface=1), sky), (dict(port,IOBSDName="awdl0"),sky),
+                    (port,dict(sky,IOInterfaceName="awdl0")), (port,dict(sky,IOInterfaceUnit="8")),
+                    (port,dict(sky,IOInterfaceUnit=0)), (port,dict(sky,IOInterfaceNamePrefix="en")),
+                    (port,dict(sky,IORegistryEntryID=4)), (port,dict(sky,IORegistryEntryID=3))):
+            self.assertIsNone(inspect(*bad))
 
     @patch("check_airdrop.registry")
     @patch("check_airdrop.subprocess.check_output")
@@ -184,12 +219,14 @@ class StationCheck(unittest.TestCase):
         peer = {"IOObjectClass":"IO80211VirtualInterface","BSD Name":"awdl0","IORegistryEntryID":40}
         full = dict(self.ctrl,IORegistryEntryChildren=[self.en,self.infra,peer])
         other = dict(self.ctrl,IORegistryEntryChildren=[self.en,self.infra,dict(peer,IORegistryEntryID=41)])
+        renamed = dict(self.ctrl,IORegistryEntryChildren=[self.en,self.infra,peer|{"BSD Name":"awdl8"}])
         run.return_value.returncode=0
         with patch("sys.stdout",new=io.StringIO()):
             for before, middle, after, bt, expected in (
                     (full,full,full,[50,50],0), (full,full,full,[50,51],77),
                     (full,full,full,[50,None],77), (full,full,full,[None],77),
                     (full,full,other,[50],77), (full,other,full,[50],77),
+                    (renamed,renamed,renamed,[50,50],0), (full,full,renamed,[50],77),
                     (self.ctrl,full,full,[50],77), (full,self.ctrl,full,[50],77),
                     (self.ctrl,self.ctrl,self.ctrl,[50],77)):
                 registry.side_effect=[[before],[middle],[after]]
@@ -197,6 +234,10 @@ class StationCheck(unittest.TestCase):
                 run.reset_mock()
                 self.assertEqual(check.observe(),expected)
                 self.assertEqual(run.call_count,1 if before!=middle else 2)
+                if before == renamed:
+                    self.assertEqual(run.call_args.args[0][1:], ["en6","--awdl","awdl8"])
+                if before == middle == self.ctrl:
+                    self.assertEqual(run.call_args.args[0][1:], ["en6"])
 
     @patch("check_airdrop.powered_controller")
     @patch("check_airdrop.report")

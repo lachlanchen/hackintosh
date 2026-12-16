@@ -26,10 +26,24 @@ pre-existing validation findings; the USB candidate adds none.
 ## AirDrop acceptance
 
 AirDrop is not Bluetooth file transfer. Apple describes BLE discovery followed
-by Apple peer-to-peer Wi-Fi. The normal Marvell driver exposes an
-Ethernet-style interface. The [native station trial](NATIVE-WIFI.md) does
-not claim peer mode. USB enumeration, a successful WPA2 connection, or the
-existence of an unrelated awdl0 is not proof of native Wi-Fi integration.
+by Apple peer-to-peer Wi-Fi. The older Ethernet-style driver and the current
+[native station](NATIVE-WIFI.md) are distinct. Neither implements the full
+peer path. USB enumeration, a successful WPA2 connection or an unrelated
+`awdl0` does not demonstrate AirDrop.
+
+Run `./orchard airdrop` on a station boot. The [registry check](../tools/check_airdrop.py)
+follows the assigned `awdlN` under the Marvell controller. For the experimental
+Orchard pair it requires both the hidden BSD port and its Skywalk interface,
+different registry identities and a matching name, prefix and unit. The
+[macOS probe](../tools/apple_wifi_preflight.m) checks that same BSD index and
+link-local IPv6 before and after the AppKit eligibility check. An unrelated
+system interface cannot take its place. There is no discovery or send request.
+
+On 24G720, AppKit offered AirDrop even for the loopback negative control
+with no verified peer. The probe rejected it and a missing interface. The
+stopped GPU trial returned 77 before attempting a radio operation. Changed
+ports, ambiguous units and a nonzero assigned name are covered by
+[host fixtures](../tests/test_check_airdrop.py), not a hardware result.
 
 Track Marvell-specific progress separately: PCI attach, firmware-ready, actual
 traffic bound to the built-in adapter, Bluetooth USB enumeration and a working
@@ -38,6 +52,6 @@ exchange a test file in both directions with a consenting nearby Apple device,
 compare SHA-256, and repeat after sleep/wake. Do not log peer identities or
 claim a working transfer on the basis of discovery alone.
 
-- [Apple Platform Security: AirDrop](https://support.apple.com/en-ie/guide/security-pdf/sec2261183f4/web)
+- [Apple Platform Security: AirDrop](https://support.apple.com/guide/security/airdrop-security-sec2261183f4/web)
 - [XNU: out-of-line IOKit inputs](https://github.com/apple-oss-distributions/xnu/blob/main/iokit/Kernel/IOUserClient.cpp)
 - [NVIDIA: CUDA on macOS](https://docs.nvidia.com/cuda/archive/10.2/cuda-installation-guide-mac-os-x/index.html)

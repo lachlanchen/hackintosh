@@ -13,6 +13,12 @@ from fusion_state import role_note, station_matches, wifi_status
 PEER_CLASSES = ("IO80211Interface", "IO80211VirtualInterface", "IO80211AWDLInterface")
 
 
+def peer_name(value):
+    """Same canonical prefix and signed unit range as PeerPortReport."""
+    return (isinstance(value, str) and bool(re.fullmatch(r"awdl(?:0|[1-9][0-9]{0,9})", value))
+            and int(value[4:]) <= 0x7fffffff)
+
+
 def interface(nodes):
     if not isinstance(nodes, list) or len(nodes) != 1 or not isinstance(nodes[0],dict):
         return None
@@ -26,7 +32,7 @@ def interface(nodes):
     classes = ("IOEthernetInterface", "IO80211Interface", "OrchardPort")
     ports = [n.get("BSD Name") for n in children if isinstance(n,dict)
              and n.get("IOObjectClass") in classes
-             and not (n.get("IOObjectClass") in PEER_CLASSES and n.get("BSD Name") == "awdl0")]
+             and not (n.get("IOObjectClass") in PEER_CLASSES and peer_name(n.get("BSD Name")))]
     native = [n for n in children if isinstance(n,dict) and n.get("IOObjectClass") == "OrchardPort"]
     stations = [n for n in children if isinstance(n,dict) and n.get("IOObjectClass") == "OrchardInfra"]
     if native or stations or "OrchardNativeController" in node or "OrchardNativePort" in node:
@@ -53,7 +59,7 @@ def port_identity(nodes):
     if ports[0]["IOObjectClass"] == "OrchardPort":
         objects.extend(c for c in children if isinstance(c,dict) and c.get("IOObjectClass") == "OrchardInfra")
     ids = tuple(obj.get("IORegistryEntryID") for obj in objects)
-    if not all(type(i) is int and i > 0 for i in ids) or len(set(ids)) != len(ids):
+    if not all(type(i) is int and 0 < i < 1 << 64 for i in ids) or len(set(ids)) != len(ids):
         return None
     return name, ids, ports[0]["IOObjectClass"]
 
@@ -72,24 +78,54 @@ def peer_identity(nodes):
     original = port_identity(nodes)
     if not original or original[2] != "OrchardPort":
         return None
-    pending = list(nodes[0]["IORegistryEntryChildren"])
+    pending = [(item, True) for item in nodes[0]["IORegistryEntryChildren"]]
+    pair = {}
     peer = None
     while pending:
-        item = pending.pop()
+        item, direct = pending.pop()
         if not isinstance(item, dict):
             return None
         children = item.get("IORegistryEntryChildren", [])
         if not isinstance(children, list):
             return None
-        pending.extend(children)
+        pending.extend((child, False) for child in children)
+        kind = item.get("IOObjectClass")
+        orchard = kind in ("OrchardPeerPort", "OrchardPeerInterface")
         names = [item[k] for k in ("BSD Name", "IOBSDName") if k in item]
-        if "awdl0" in names:
-            number = item.get("IORegistryEntryID")
-            kind = item.get("IOObjectClass")
-            if (peer is not None or any(n != "awdl0" for n in names) or kind not in PEER_CLASSES
-                    or type(number) is not int or not 0 < number < 1 << 64 or number in original[1]):
+        visible = item.get("IOInterfaceName")
+        if not orchard and not any(isinstance(n, str) and n.startswith("awdl") for n in names):
+            continue
+        # The Orchard implementation registers two different children. The
+        # BSD name belongs to the Ethernet port, not its Skywalk companion.
+        if kind == "OrchardPeerInterface":
+            names.append(visible)
+        if not names or not peer_name(names[0]) or any(n != names[0] for n in names):
+            return None
+        name = names[0]
+        number = item.get("IORegistryEntryID")
+        if (type(number) is not int or not 0 < number < 1 << 64 or number in original[1] or
+                ("IOInterfaceName" in item and visible != name)):
+            return None
+        if orchard:
+            if not direct or kind in pair or peer:
                 return None
-            peer = kind, number
+            if kind == "OrchardPeerPort" and item.get("HiddenInterface") is not True:
+                return None
+            if kind == "OrchardPeerInterface" and (
+                    item.get("IOInterfaceNamePrefix") != "awdl" or
+                    type(item.get("IOInterfaceUnit")) is not int or item["IOInterfaceUnit"] != int(name[4:])):
+                return None
+            pair[kind] = name, number
+        elif pair or peer or kind not in PEER_CLASSES:
+            return None
+        else:
+            peer = name, kind, number
+    if pair:
+        if len(pair) != 2:
+            return None
+        name, port = pair["OrchardPeerPort"]
+        other, sky = pair["OrchardPeerInterface"]
+        return (name, "OrchardPeerPort", port, sky) if name == other and port != sky else None
     return peer
 
 
@@ -463,7 +499,7 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
         peer = peer_identity(nodes)
         bt = powered_controller()
         print("Built-in Bluetooth transport connected and powered:", "yes" if bt else "not confirmed")
-        print("awdl0 under the Marvell controller:", "yes" if peer else "not confirmed", flush=True)
+        print("Peer under the Marvell controller:", peer[0] if peer else "not confirmed", flush=True)
     with tempfile.TemporaryDirectory() as temp:
         probe=Path(temp)/"apple-wifi-preflight"
         subprocess.run(["/usr/bin/xcrun","clang","-fobjc-arc","-Wall","-Wextra","-Werror",
@@ -478,7 +514,11 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             print("Peer interface changed while preparing the check.")
             return 77
         flag = "--review-service" if review_service else "--link" if expected_link is not None else "--station-only"
-        args = [probe, name] + ([flag] if station_only else [])
+        args = [probe, name]
+        if station_only:
+            args.append(flag)
+        elif peer:
+            args.extend(("--awdl", peer[0]))
         result = subprocess.run(args,timeout=20).returncode
         if result:
             return result

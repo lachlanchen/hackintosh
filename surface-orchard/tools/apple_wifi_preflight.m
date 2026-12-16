@@ -9,32 +9,31 @@
 #include <string.h>
 #include <unistd.h>
 
-// The newer standardShareMenuItem displays an interactive picker; this
-// diagnostic only enumerates eligible actions without opening a share UI.
-static BOOL hasLocalSend(NSArray *items) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    NSArray *services = [NSSharingService sharingServicesForItems:items];
-#pragma clang diagnostic pop
-    for (NSSharingService *service in services)
-        if ([service.title localizedCaseInsensitiveContainsString:@"LocalSend"] &&
-            [service canPerformWithItems:items]) return YES;
-    return NO;
+static BOOL validPeer(const char *name) {
+    if (strncmp(name,"awdl",4) || !name[4] || (name[4]=='0' && name[5])) return NO;
+    unsigned long unit = 0;
+    for (const char *p = name+4; *p; ++p) {
+        if (*p<'0' || *p>'9') return NO;
+        unit = unit*10 + (unsigned)(*p-'0');
+        if (unit > 0x7fffffffUL) return NO;
+    }
+    return YES;
 }
 
-static BOOL peerLink(void) {
+static BOOL peerLink(const char *name, unsigned index) {
+    if (!index || if_nametoindex(name) != index) return NO;
     struct ifaddrs *list = NULL;
     if (getifaddrs(&list)) return NO;
     BOOL found = NO;
     for (const struct ifaddrs *p = list; p; p=p->ifa_next) {
-        if (!p->ifa_addr || !p->ifa_name || strcmp(p->ifa_name,"awdl0") ||
+        if (!p->ifa_addr || !p->ifa_name || strcmp(p->ifa_name,name) ||
             !(p->ifa_flags & IFF_UP) || p->ifa_addr->sa_family != AF_INET6 ||
             p->ifa_addr->sa_len < sizeof(struct sockaddr_in6)) continue;
         const struct sockaddr_in6 *address = (const struct sockaddr_in6 *)p->ifa_addr;
         if (IN6_IS_ADDR_LINKLOCAL(&address->sin6_addr)) { found=YES; break; }
     }
     freeifaddrs(list);
-    return found;
+    return found && if_nametoindex(name) == index;
 }
 
 static const char *field(id value) {
@@ -159,9 +158,12 @@ int main(int argc, const char **argv) {
         BOOL link = argc == 3 && !strcmp(argv[2], "--link");
         BOOL review = argc == 3 && !strcmp(argv[2], "--review-service");
         BOOL stationOnly = link || review || (argc == 3 && !strcmp(argv[2], "--station-only"));
-        if (!stationOnly && argc != 2) return 2;
+        const char *peerName = argc == 4 && !strcmp(argv[2],"--awdl") ? argv[3] : NULL;
+        if (peerName ? !validPeer(peerName) : (!stationOnly && argc != 2)) return 2;
         unsigned index = if_nametoindex(argv[1]);
         if (!index) return 2;
+        unsigned peerIndex = peerName ? if_nametoindex(peerName) : 0;
+        if (peerIndex == index) return 2;
         NSString *target = [NSString stringWithUTF8String:argv[1]];
         NSArray *all = CFBridgingRelease(SCNetworkInterfaceCopyAll());
         NSString *type = nil;
@@ -211,20 +213,22 @@ int main(int argc, const char **argv) {
                    station.powerOn ? 0 : 77;
         }
         if (stationOnly) return wifi && powered && active ? 0 : 77;
-        BOOL peer = peerLink();
+        BOOL peer = peerLink(peerName,peerIndex);
         NSSharingService *share = [NSSharingService sharingServiceNamed:NSSharingServiceNameSendViaAirDrop];
         // Only test item eligibility for a stock OS file. Never perform the service.
         NSURL *item = [NSURL fileURLWithPath:@"/System/Library/CoreServices/SystemVersion.plist"];
         BOOL offered = [share canPerformWithItems:@[item]];
-        BOOL localFile = hasLocalSend(@[item]), localText = hasLocalSend(@[@"Orchard"]);
-        printf("System awdl0: %s\n", peer ? "up with link-local IPv6" :
-               if_nametoindex("awdl0") ? "present, no active link-local IPv6" : "absent");
+        peer = peer && peerLink(peerName,peerIndex);
+        if (peerName)
+            printf("Marvell %s: %s\n", peerName, peer ? "up with link-local IPv6" :
+                   peerIndex ? "no stable link-local IPv6" : "absent");
+        else
+            puts("No verified Marvell AWDL interface.");
         printf("AppKit AirDrop action: %s\n", !share ? "not offered" :
                offered ? "offered for a file" : "present but not offered for a file");
-        printf("LocalSend Share action (LAN alternative): file %s, text %s\n",
-               localFile ? "offered" : "not seen", localText ? "offered" : "not seen");
         puts("Local capabilities only. No peer discovery, transfer or clipboard test.");
-        return wifi && powered && peer && offered ? 0 : 77;
+        return wifi && active && powered && peer && offered && if_nametoindex(argv[1]) == index &&
+               [client.interfaceNames isEqual:names] && station.serviceActive && station.powerOn ? 0 : 77;
     }
     return 0;
 }
