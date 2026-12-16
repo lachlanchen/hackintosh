@@ -27,6 +27,13 @@ A black panel, loss of remote access, thermal warning, light that stays
 on or unconfirmed shutdown is reason to stop. Do not repeat a request
 or continue to a different device after a fault.
 
+After a panel failure, use `python3 -B tools/trial_fusion.py --stop`
+in the local checkout. This records a boot-specific veto under the
+ignored private directory for the coordinated trial tool, not a driver
+unload or a way to interrupt an in-flight request. It survives logout.
+`./orchard check-fusion-boot` should now exit 77. Never call a helper
+directly to get past it. A successful panel refresh does not clear it.
+
 The Apple Wi-Fi icon can be disabled here. This is expected until the
 manual radio phase. The Orchard menu identifies the combined test and
 does not scan, join, poll saved passwords or initiate a Bluetooth reconnect.
@@ -234,3 +241,10 @@ still reported an 8 GT/s x4 link and the same seven lifetimes, with AC,
 Intel graphics, closed camera clients, independent en1 and separate
 recovery mounts. Two further status reads agreed on `map-and-release`.
 This establishes identity only, not initialization, VRAM or computation.
+
+**Stopped on this boot.** The owner subsequently reported a black panel.
+One display-only refresh restored the picture and the owner confirmed it.
+The new boot veto was applied and the read-only command confirmed refusal.
+There was no memory request or camera or station test. Return to ordinary
+macOS. See the [timeline](references/DISPLAY-WAKE.md#fusion-identification-2026-12-16)
+before planning any further combined experiment.

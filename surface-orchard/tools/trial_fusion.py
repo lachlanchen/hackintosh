@@ -7,13 +7,14 @@ import re
 import subprocess
 import sys
 import time
+from uuid import UUID
 
 from camera_runtime import registry, run, verify_stream_release
 from check_gpu import READER, camera_clients_present, login_snapshot, recorded_dmar
 from check_restart import route_present
 from cuda_pascal import surface_endpoint, surface_ports
 from fusion_state import require, trial, next_steps, no_legacy_service
-from orchard_postboot import gtx_generation
+from orchard_postboot import ROOT, gtx_generation
 from stage_fusion import HELPERS, check_helpers
 from trial_devices import GUARD, IMAGE, IR_PATTERN, IR_STILL, TOOL, camera_wiring, completed
 
@@ -23,6 +24,23 @@ INFRARED = {"ir-pulse":(GUARD,"--pulse"),"ir-standby":(GUARD,"--standby"),
             "ir-pattern":(IR_PATTERN,"--bars"),"ir-still":(IR_STILL,"--allow-still")}
 ACTIONS = (*GPU,*HANDOFF,*INFRARED,"start","measure-clock","clock-status")
 ADMIN = ["/usr/bin/sudo","-n","--"]
+
+
+def stopped(login, *, record=False):
+    """A local veto survives logout, never grants eligibility and needs no privilege."""
+    directory = ROOT/"private"
+    require(directory.resolve(strict=True)==directory, "Unexpected trial records directory")
+    marker = directory/("fusion-stop-"+UUID(login["boot_session"]).hex)
+    if record:
+        try:
+            marker.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+    try:
+        marker.lstat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def baseline(login):
@@ -74,13 +92,18 @@ def arguments(action):
     raise ValueError("No combined action selected")
 
 
-def check(action=None):
+def check(action=None, *, stop=False):
     login = login_snapshot()
     try:
         baseline(login)
     except ValueError as exc:
         print(str(exc)+". No request.")
         return 77
+    if stop:
+        require(not action and sys.stdin.isatty() and os.getuid()!=0, "Use --stop alone in a local terminal")
+    if stopped(login,record=stop):
+        print("Fusion stopped for this boot. No request. Use ordinary macOS for daily devices.")
+        return 0 if stop else 77
     require(os.getuid()!=0 and run("/usr/bin/sw_vers","-buildVersion").strip()==b"24G720" and
             b"dart=" not in run("/usr/sbin/sysctl","-n","kern.bootargs") and
             registry("-c","IOMapper",1) and recorded_dmar(run(str(READER),"--dmar-stdout")) and
@@ -111,6 +134,7 @@ def check(action=None):
                              r"lastEvent=0x[0-9a-fA-F]+ eventCount=0\s*",current),
                 "Firmware already registered or state uncertain")
     check_helpers()
+    require(not stopped(login), "Fusion stopped for this boot")
     args = [*ADMIN,*arguments(action)]
     rc = subprocess.run(args,timeout=90).returncode
     if rc and not (action=="inspect-engines" and rc==77):
@@ -141,12 +165,15 @@ def check(action=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     parser.add_argument("action",nargs="?",choices=ACTIONS)
-    action = parser.parse_args().action
-    if not action:
+    parser.add_argument("--stop",action="store_true",help="refuse all further trial actions on this boot")
+    args = parser.parse_args()
+    if args.stop and args.action:
+        parser.error("Use --stop without an action")
+    if not args.action and not args.stop:
         return check()
     with (HELPERS/"request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
-        return check(action)
+        return check(args.action,stop=args.stop)
 
 
 if __name__=="__main__":

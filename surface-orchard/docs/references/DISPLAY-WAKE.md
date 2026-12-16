@@ -122,3 +122,24 @@ After one read-only check and one `./orchard panel --restore`, the owner
 reported a flash and a stable picture before restarting into binding-9.
 No change to the GPU plan, normal boot or power settings was needed for
 that recovery. A working temporary modeset is not a fix for the cause.
+
+### Fusion identification, 2026-12-16
+
+Local time (UTC+8), build 24G720. Display off at 12:29:53, on at
+12:49:41. Intel logged eDP training and a short pulse around wake. The
+owner confirmed the physical display visible before one GTX identity
+request at approximately 12:50:35. BOOT0 matched and the original PCI
+command was restored. No training mapping, engine inventory, camera
+operation, station startup or GPU workload followed.
+
+At 13:01 the owner reported a black screen. The intervening power log
+showed no further display-off and no system sleep. No matching Intel
+framebuffer error, eDP transition or hang was found in the reviewed
+interval between identification and recovery. This does not establish
+when the image disappeared or whether the identity read contributed.
+
+One `./orchard panel --restore` observed both mode changes. Intel reported
+`fakeVBL` transaction warnings at 13:01:44 and 13:01:48 **during the
+recovery**, not before it. The owner confirmed the picture returned.
+The read-only mode check passed. The combined trial was stopped for
+the rest of the boot; return to ordinary macOS, not another GPU test.

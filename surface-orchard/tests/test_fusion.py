@@ -3,6 +3,7 @@ import io
 from pathlib import Path
 import plistlib
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -142,6 +143,27 @@ class CombinedTrial(unittest.TestCase):
                     ("OrchardCapacityState","checking"),("OrchardTrainingMemoryStatus",False)):
             with patch.dict(self.gpu,{k:v}):
                 self.assertRaises(ValueError,self.next)
+
+    def test_stop_veto_is_per_boot_and_never_runs_a_helper(self):
+        login={"boot_session":"00000000-0000-0000-0000-00000000000a"}
+        with (tempfile.TemporaryDirectory() as temp, patch.object(request,"ROOT",Path(temp).resolve()),
+              patch.object(request,"login_snapshot",return_value=login), patch.object(request,"baseline"),
+              patch.object(request,"run") as read, patch.object(request.subprocess,"run") as invoke,
+              patch.object(request.os,"getuid",return_value=501), patch.object(request.sys.stdin,"isatty",return_value=True),
+              contextlib.redirect_stdout(io.StringIO())):
+            (Path(temp)/"private").mkdir()
+            self.assertFalse(request.stopped(login))
+            self.assertRaises(ValueError,request.check,"identify",stop=True)
+            self.assertEqual(request.check(stop=True),0)
+            self.assertEqual(request.check(stop=True),0)
+            login["boot_session"]=login["boot_session"].upper()
+            self.assertEqual(request.check(),77)
+            for action in request.ACTIONS:
+                self.assertEqual(request.check(action),77)
+            read.assert_not_called()
+            invoke.assert_not_called()
+            login["boot_session"]="00000000-0000-0000-0000-00000000000b"
+            self.assertFalse(request.stopped(login))
 
     def test_no_permission_by_default(self):
         with patch.object(request,"login_snapshot",return_value=None),patch.object(request.subprocess,"run") as run:
