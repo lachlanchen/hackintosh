@@ -3,6 +3,9 @@
 #define ORCHARD_CAPACITY_ONLY
 #define ORCHARD_INVENTORY_ONLY
 #include "../gpu/gp106/RequestEnvironment.h"
+#ifdef ORCHARD_BOARD_WINDOW
+#include "GpuHandoff.h"
+#endif
 #include "ServiceAbsence.h"
 
 typedef enum { blocked, gpuWaiting, cameraWaiting, cameraReady, radioWaiting, radioReady } Phase;
@@ -51,9 +54,15 @@ static Phase phase(io_service_t gpu,io_service_t cam,io_service_t gate) {
     id b=property(gate,CFSTR("OrchardRadioMapState"));
     bool idle=[b isEqual:@"waiting-for-local-request"];
     if (result==Stop) return blocked;
+#ifdef ORCHARD_BOARD_WINDOW
+    if ([a isEqual:@"waiting-for-local-request"] && idle)
+        return gpuFinished(result) ? cameraWaiting : gpuWaiting;
+    if (!gpuFinished(result)) return blocked;
+#else
     if ([a isEqual:@"waiting-for-local-request"] && idle)
         return (result==Released || result==InitNeeded || result==UnknownEngines) ? cameraWaiting : gpuWaiting;
     if (result!=Released && result!=InitNeeded && result!=UnknownEngines) return blocked;
+#endif
     if ([a isEqual:@"host-checked-and-released"] && idle) return cameraReady;
     if (![a isEqual:@"sealed"]) return blocked;
     if (idle) return radioWaiting;
@@ -107,7 +116,11 @@ static int run(io_service_t gpu,io_service_t cam,io_service_t gate,const char *a
 #endif
         io_service_t card=uniqueService("MarvellW8897Controller");
         const QualificationReport state=snapshot(gpu);
+#ifdef ORCHARD_BOARD_WINDOW
+        bool ok=card && gpuFinished(state) &&
+#else
         bool ok=card && (state==Released || state==InitNeeded || state==UnknownEngines) &&
+#endif
             recordedTable() && allowedBoot() && fallbackReady() &&
             camerasIdle() && serviceAbsent("OrchardRadioQualification") &&
 #ifdef ORCHARD_STATION_VIDEO

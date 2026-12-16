@@ -83,6 +83,68 @@ Seven virtual firmware boots selected the expected observer and retained
 the original synthetic boot argument. None of these checks is evidence
 of physical capture, Wi-Fi, a peer transfer or GPU execution.
 
+### Board reader rehearsal
+
+**Private revision 2, not on the Kingston.** The existing `all.cfg`
+uses the inventory driver. This [separate rehearsal](../tools/stage_board_all.py)
+keeps that shortcut and prepares a different private tree. There is no
+publish command. Do not overwrite a booted profile or assume this
+revision is active from its name.
+
+The goal is to avoid another restart just to check whether this GP106
+exposes its [board ROM](NVIDIA-RESEARCH.md#if-the-card-needs-initialization).
+It does **not** initialize the card, run CUDA or turn on Wi-Fi. The
+reader requires a separate attended invocation and can access the
+device only if the inventory shows a clear initialization marker. Do
+not run after any blackout or partial release.
+
+| Inventory result | Eligible next phase on revision 2 |
+| --- | --- |
+| Size and engine masks confirmed | Camera mapping. No ROM request. |
+| Engine table unknown but device released | No more GPU work. Camera mapping only after physical checks. |
+| Initialization needed, PCI restored, board reader waiting | Separate `inspect-board` only. The camera and radio must wait. |
+| Any ambiguous or incomplete result | Stop. No repeat. |
+
+The [companion predicate](../fusion/BoardGate.inc), [local helper](../fusion/GpuHandoff.h)
+and [observer](../tools/fusion_state.py) require a terminal state. On a
+successful layout read the report contains only a version, number of
+images and PRE_OS presence. A shadowed ROM, absent header or unrecognized
+layout with a verified release means status 77, not a usable ROM. Never
+change the shadow setting. The app and helpers cannot provide a ROM,
+select a PCI address or start a GPU program. The older inventory-only
+profile cannot use the new helper.
+
+Use the same pinned private inputs as the original `all.cfg`, including
+the [signed camera extension and sensor sources](CAMERA.md). Build each
+component independently and use its printed output directory:
+
+```sh
+bash scripts/build_gp106.sh board
+bash scripts/build_camera.sh mapped-board
+bash scripts/build_marvell.sh native-board
+bash scripts/build_fusion_helper.sh
+python3 -B tools/stage_board_all.py prepare "$GPU" "$CAMERA" "$RADIO" "$HELPERS"
+python3 -B tools/stage_board_all.py check
+```
+
+Two independent builds matched on 24G720. Five of the 388 files differ:
+the GPU property list, three driver executables and configuration. Only
+the board marker changes in the configuration. The GPU resolved 324
+imports. The radio and camera retained their original sets of 941 and
+389 imports. No new validator findings. The login observer requires all
+three matching executable UUIDs and the station-video markers. None is
+added to the automatic station or standalone GPU allowlist.
+
+The [host tests](../tests/fusion_board.mm) compared helper and kernel
+decisions, including all 289 engine-mask combinations. The new
+[camera test](../tests/station_video.cpp) reproduced acceptance of a
+changed Wi-Fi PCI client after acquisition. This revision retains the
+three registry identities and checks the station's client, properties
+and system mapper around the retained mapping check. The test rejects
+36 bad attachments and 25 subsequent changes, and verifies reference
+release. These are simulated registry changes, not proof of streaming
+alongside a live radio. The original station video build is unchanged.
+
 ## Original Fusion
 
 **Testing of fusion.cfg paused after a [physical panel blackout](references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**

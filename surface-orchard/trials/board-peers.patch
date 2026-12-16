@@ -1,0 +1,18 @@
+--- a/TrialPeers.hpp
++++ b/TrialPeers.hpp
+@@ -54,14 +54,1 @@
+-inline bool gpuReleased() {
+-    return released("OrchardGP106Qualification","orchard,gp106-manual-trial",[](IOService &g) {
+-        return same(g,"OrchardAperturePolicy","inventory-v1") &&
+-            same(g,"OrchardApertureState","GP106-identified") &&
+-            same(g,"OrchardBAR0Check","physical-confirmed") &&
+-            number(g,"OrchardBoot0",0x136000a1) &&
+-            g.getProperty("OrchardDecodeRestored")==kOSBooleanTrue &&
+-            same(g,"OrchardTrainingMemoryState","training-memory-prepared-and-released") &&
+-            number(g,"OrchardTrainingMemoryStatus",0) &&
+-            (same(g,"OrchardCapacityState","size-confirmed-and-released") ||
+-             same(g,"OrchardCapacityState","init-needed-and-released") ||
+-             same(g,"OrchardCapacityState","unknown-table-and-released"));
+-    });
+-}
++#include "BoardGate.inc"

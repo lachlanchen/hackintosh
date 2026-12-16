@@ -93,6 +93,10 @@ inventory, then mapped cameras, optional passive IR, the native station
 and a separate return to RGB on the same boot. No automatic firmware
 upload, capture or GPU activity. This is an experiment, not CUDA,
 AirDrop or the everyday Wi-Fi default. Keep the independent adapter.
+The [board-reader revision](docs/FUSION.md#board-reader-rehearsal) is a
+private build rehearsal under the same name, not a USB update. It can
+check the ROM layout after a clear initialization marker on a future
+attended boot. It cannot initialize or run the GPU.
 
 **Original Fusion testing paused after a [physical panel blackout](docs/references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**
 Use ordinary macOS. Do not repeat the test or promote `fusion.cfg` to

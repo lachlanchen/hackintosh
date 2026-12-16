@@ -69,6 +69,95 @@ class CombinedTrial(unittest.TestCase):
         self.assertEqual(self.next(),("inspect-engines",))
         self.gpu["OrchardCapacityState"] = state
 
+    def board(self):
+        self.c.update(f.marks(f.STATION_KEYS))
+        self.g.update(f.marks(f.BOARD_KEYS))
+        self.gpu.update(OrchardAperturePolicy="board-v1",OrchardBoardState="awaiting-inventory")
+        for prior,revision in ((f.CAMERA_UUID,f.BOARD_CAMERA_UUID),(f.WIFI_UUID,f.BOARD_WIFI_UUID),
+                               (post.INVENTORY_UUID,f.BOARD_GPU_UUID)):
+            self.loaded=self.loaded.replace(prior,revision)
+
+    def test_board_requires_three_specific_companions(self):
+        self.board()
+        self.assertEqual(self.next(),("identify",))
+        self.assertIsNone(post.compute_owner([self.port],self.bdf,self.loaded))
+        self.assertNotIn(f.BOARD_WIFI_UUID,post.STATION_REVISIONS)
+        self.assertNotIn(f.BOARD_GPU_UUID,post.COMPUTE_REVISIONS)
+        for rev,old in ((f.BOARD_CAMERA_UUID,f.STATION_VIDEO_UUID),(f.BOARD_WIFI_UUID,f.WIFI_UUID),
+                        (f.BOARD_GPU_UUID,post.INVENTORY_UUID)):
+            with patch.object(self,"loaded",self.loaded.replace(rev,old)):
+                self.assertRaises(ValueError,self.next)
+        for key in f.marks(f.GPU_KEYS+f.BOARD_KEYS):
+            with patch.dict(self.g,{key:b"\0"}):
+                self.assertRaises(ValueError,self.next)
+        for key in f.marks(f.STATION_KEYS):
+            with patch.dict(self.c):
+                del self.c[key]
+                self.assertRaises(ValueError,self.next)
+        for key,val in (("OrchardAperturePolicy","inventory-v1"),("OrchardBoardState",f.WAIT),
+                        ("OrchardBoardState","not-applicable"),*((key,0) for key in f.BOARD_FIELDS)):
+            with patch.dict(self.gpu,{key:val}):
+                self.assertRaises(ValueError,self.next)
+
+    def test_board_only_after_clear_initialization_bit(self):
+        import check_gpu as gpu
+        self.board()
+        self.inventory()
+        status=post.aperture_state([self.port],self.bdf)
+        self.assertNotEqual(gpu.memory_state([self.port],self.bdf,status),gpu.SUCCESS)
+        self.assertEqual(gpu.memory_state([self.port],self.bdf,status,board=True),gpu.SUCCESS)
+        with patch.dict(self.g,{"orchard,gp106-board-trial":b"\0"}):
+            self.assertNotEqual(gpu.memory_state([self.port],self.bdf,status,board=True),gpu.SUCCESS)
+        self.assertRaises(ValueError,self.next)
+        self.gpu["OrchardBoardState"]=f.WAIT
+        pending=self.snapshot()
+        before=dict(gpu="inspect-engines",board="awaiting-inventory")
+        self.assertEqual(self.next(),("inspect-board",))
+        self.assertEqual(request.inventory_transition("inspect-engines",0,before,pending),"inspect-board")
+        self.assertRaises(ValueError,request.inventory_transition,"inspect-engines",77,before,pending)
+        with patch.dict(self.camera,OrchardCameraMapState=f.MAPPED):
+            self.assertRaises(ValueError,self.next)
+        for state in ("checking","blocked","read-not-confirmed","allocation-failed","not-applicable"):
+            with patch.dict(self.gpu,OrchardBoardState=state):
+                self.assertRaises(ValueError,self.next)
+        for state in f.BOARD_UNAVAILABLE:
+            with patch.dict(self.gpu,OrchardBoardState=state):
+                self.assertEqual(self.next(),("map-camera",))
+                self.assertEqual(request.inventory_transition("inspect-board",77,pending,self.snapshot()),"map-camera")
+                self.assertRaises(ValueError,request.inventory_transition,"inspect-board",0,pending,self.snapshot())
+                for key in f.BOARD_FIELDS:
+                    with patch.dict(self.gpu,{key:0}):
+                        self.assertRaises(ValueError,self.next)
+        self.gpu.update(OrchardBoardState="layout-checked-and-released",OrchardBoardVersion=0xff001122,
+                        OrchardBoardImages=8,OrchardBoardPreOS=False)
+        row=self.snapshot()
+        self.assertEqual(row["layout"],(0xff001122,8,False))
+        self.assertEqual(self.next(),("map-camera",))
+        self.assertEqual(request.inventory_transition("inspect-board",0,pending,row),"map-camera")
+        self.assertRaises(ValueError,request.inventory_transition,"inspect-board",77,pending,row)
+        for key,values in zip(f.BOARD_FIELDS,((None,0,True,-1,0xffffffff,1.0),(None,0,True,9,1.0),(None,1,0,"0"))):
+            for value in values:
+                with patch.dict(self.gpu,{key:value}):
+                    self.assertRaises(ValueError,self.next)
+
+    def test_posted_board_skips_reader(self):
+        self.board()
+        self.inventory("unknown-table-and-released")
+        before=dict(gpu="inspect-engines",board="awaiting-inventory")
+        for state in ("unknown-table-and-released","size-confirmed-and-released"):
+            rc=77 if state.startswith("unknown") else 0
+            self.gpu["OrchardCapacityState"]=state
+            if not rc:
+                self.gpu.update(OrchardCopyMask=2,OrchardUnsharedMask=2,
+                                OrchardVRAMMiB=6144,OrchardAddressableMiB=5760)
+            for invalid in (f.WAIT,"awaiting-inventory",*f.BOARD_UNAVAILABLE):
+                with patch.dict(self.gpu,OrchardBoardState=invalid):
+                    self.assertRaises(ValueError,self.next)
+            self.gpu["OrchardBoardState"]="not-applicable"
+            self.assertEqual(self.next(),("map-camera",))
+            self.assertEqual(request.inventory_transition("inspect-engines",rc,before,self.snapshot()),"map-camera")
+            self.assertRaises(ValueError,request.inventory_transition,"inspect-engines",77-rc,before,self.snapshot())
+
     def test_all_devices_require_exact_pair_and_live_radio_for_color(self):
         self.c.update(f.marks(f.STATION_KEYS))
         self.assertRaises(ValueError,self.next)
@@ -203,8 +292,17 @@ class CombinedTrial(unittest.TestCase):
                 self.assertEqual(request.check("identify"),77)
             run.assert_not_called()
         self.assertRaises(ValueError,request.arguments,"start-all")
+        self.assertRaises(ValueError,request.arguments,"inspect-board")
+        import stage_board_all as board
         for action in request.ACTIONS:
-            self.assertTrue(request.arguments(action)[0].is_absolute())
+            if action!="inspect-board":
+                self.assertTrue(request.arguments(action)[0].is_absolute())
+            args=request.arguments(action,board=True)
+            if action in request.GPU+request.HANDOFF:
+                tool="request-qualification" if action in request.GPU else "request-board"
+                self.assertEqual(args,[board.HELPERS/tool,"--"+action])
+            else:
+                self.assertEqual(args,request.arguments(action))
 
     def test_auxiliary_must_be_unreferenced_and_unattached(self):
         line=f"  180  0 0x100 0x3000 0x3000 {f.LEGACY} (0.1.0) {f.LEGACY_UUID} <18 7 6 3>"
@@ -305,6 +403,7 @@ class CombinedTrial(unittest.TestCase):
               patch.object(request,"camera_clients_present",return_value=False),
               patch.object(request,"route_present",return_value=True)):
             self.assertEqual(request.observe(login)[1],("identify",))
+            self.assertRaises(ValueError,request.observe,login | {"fusion_board":True})
             self.assertRaises(ValueError,request.observe,passive)
             with patch.object(self,"loaded",self.loaded+aux):
                 self.assertRaises(ValueError,request.observe,login)
@@ -316,6 +415,30 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login)
             with patch.dict(self.camera,IORegistryEntryID=998):
                 self.assertRaises(ValueError,request.observe,login)
+
+    def test_board_login_cannot_cross_profile(self):
+        self.board()
+        def registry(kind,key,*args):
+            return {"RP05":[self.port],"orchard,front-scene-trial":[self.c],"orchard,fusion":[self.w],
+                    "IntelAccelerator":[{}],"IOMapper":[{}]}.get(key,[])
+        def read(path,*args):
+            return {"kmutil":self.loaded.encode(),"pmset":b"AC Power","sw_vers":b"24G720",
+                    "sysctl":b""}[Path(path).name]
+        with (patch.object(post,"registry",side_effect=registry),patch.object(post,"run",side_effect=read),
+              patch.object(post.subprocess,"run") as runner):
+            runner.return_value.returncode=1
+            login=post.report(only_trial=True)
+        request.baseline(login)
+        self.assertIs(login["fusion_board"],True)
+        self.assertEqual(f.profile_name(login),"all.cfg")
+        with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
+              patch.object(request,"camera_clients_present",return_value=False),
+              patch.object(request,"route_present",return_value=True)):
+            self.assertEqual(request.observe(login)[1],("identify",))
+            for bad in (False,None,1):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_board":bad})
+            del login["fusion_board"]
+            self.assertRaises(ValueError,request.observe,login)
 
     def test_read_only_gpu_report_requires_stable_complete_inventory(self):
         import check_gpu as gpu
@@ -359,6 +482,30 @@ class CombinedTrial(unittest.TestCase):
             original["DeviceProperties"]["Delete"][stage.WLAN.upper()]=[]
             self.assertRaises(ValueError,stage.configuration,original)
         self.assertEqual(stage.FUSION.shortcut,b"if chainloader /SB2/fusion/OpenCore.efi; then\n  boot\nfi\n")
+
+    def test_board_rehearsal_preserves_the_existing_profile(self):
+        import stage_all as old
+        import stage_board_all as candidate
+        self.assertEqual(candidate.ALL.shortcut,old.ALL.shortcut)
+        self.assertNotEqual(candidate.ALL.profile,old.ALL.profile)
+        prior={candidate.GPU:f.marks(f.GPU_KEYS),stage.CIO2:f.marks(f.CAMERA_KEYS+f.STATION_KEYS),
+               stage.WLAN:f.marks(f.RADIO_KEYS)}
+        cfg={"DeviceProperties":{"Add":prior,"Delete":{}},"Kernel":{"Add":[{"Enabled":True}]}}
+        raw=plistlib.dumps(cfg)
+        data=candidate.configuration(raw)
+        expected=plistlib.loads(raw)
+        expected["DeviceProperties"]["Add"][candidate.GPU].update(f.marks(f.BOARD_KEYS))
+        self.assertEqual(plistlib.loads(data),expected)
+        self.assertRaises(ValueError,candidate.configuration,data)
+        for node,bad in ((prior[stage.WLAN],f.marks(f.BOARD_KEYS)),
+                         (prior[candidate.GPU],{"orchard,gp106-manual-trial":True}),
+                         (cfg["DeviceProperties"]["Delete"],{candidate.GPU.upper():[]})):
+            with patch.dict(node,bad):
+                self.assertRaises(ValueError,candidate.configuration,plistlib.dumps(cfg))
+        with tempfile.TemporaryDirectory() as folder:
+            location=Path(folder).resolve()
+            self.assertRaises(ValueError,candidate.check_helpers,location)
+            self.assertRaises(ValueError,candidate.check,location,{"config.plist":"wrong"})
 
     def test_all_profile_only_adds_camera_markers_and_reviewed_files(self):
         import stage_all as all_profile

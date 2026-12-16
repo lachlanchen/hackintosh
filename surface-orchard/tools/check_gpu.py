@@ -46,7 +46,14 @@ def recorded_dmar(table):
             and scope(128) == display)
 
 
-def memory_state(ports, bdf, aperture):
+def manual_policy(gpu,node,board):
+    policy=node.get("OrchardAperturePolicy")
+    if board:
+        return policy=="board-v1" and gpu.get("orchard,gp106-board-trial")==b"\1"
+    return policy in COMPUTE_REVISIONS.values() and "orchard,gp106-board-trial" not in gpu
+
+
+def memory_state(ports, bdf, aperture, *, board=False):
     devices = aperture_devices(ports, bdf)
     if devices and (len(devices)!=1 or recorded_gtx(ports,bdf) is not devices[0]):
         return "GPU revision, class or ownership mismatch"
@@ -72,7 +79,7 @@ def memory_state(ports, bdf, aperture):
     if len(trials) != 1:
         return "missing or ambiguous attachment"
     if (devices[0].get("orchard,gp106-manual-trial") == b"\1" and
-            (trials[0].get("OrchardAperturePolicy") not in COMPUTE_REVISIONS.values() or
+            (not manual_policy(devices[0],trials[0],board) or
              trials[0].get("OrchardBAR0Check") != "physical-confirmed")):
         return "physical BAR0 not confirmed"
     state = trials[0].get("OrchardTrainingMemoryState")
@@ -157,8 +164,8 @@ def verified_capacity(node):
     return None
 
 
-def verified_inventory(node):
-    if node.get("OrchardAperturePolicy")!="inventory-v1":
+def verified_inventory(node, *, board=False):
+    if node.get("OrchardAperturePolicy")!=("board-v1" if board else "inventory-v1"):
         return None
     state = node.get("OrchardCapacityState")
     keys = ("OrchardCopyMask","OrchardUnsharedMask","OrchardVRAMMiB","OrchardAddressableMiB")
@@ -280,6 +287,8 @@ def fusion_report(login, memory):
         print("Fusion memory and inventory reports disagree. Do not repeat a request.")
         return 77
     print(profile_name(login)+": training image released. GPU checks finished for this boot. No CUDA execution.")
+    if row.get("board"):
+        print("Board reader:",row["board"]+". No firmware initialization.")
     return report_inventory(row["inventory_result"])
 
 
@@ -287,7 +296,10 @@ def observe():
     ports = surface_ports(registry("-n", "RP05"))
     bdf, note = surface_endpoint(ports)
     aperture = aperture_state(ports, bdf)
-    memory = memory_state(ports, bdf, aperture)
+    login = login_snapshot()
+    board = bool(login and login.get("fusion_trial")=="waiting" and
+                 login.get("station_video") is True and login.get("fusion_board") is True)
+    memory = memory_state(ports, bdf, aperture,board=board)
     args = run("/usr/sbin/sysctl", "-n", "kern.bootargs").split()
     disabled = any(arg.startswith(b"dart=") for arg in args)
     mappers = registry("-c", "IOMapper", 1)
@@ -303,13 +315,12 @@ def observe():
     print("IOMapper services:", len(mappers), "(not proof of GPU isolation)")
     print("Surface GTX:", bdf.decode() if bdf else note)
     gpu = recorded_gtx(ports, bdf)
-    login = login_snapshot()
     epoch = gtx_generation(ports,bdf)
     latest = surface_ports(registry("-n", "RP05"))
     after, reason = surface_endpoint(latest)
     final = aperture_state(latest,after)
     changed = ((after,reason,gtx_generation(latest,after)) != (bdf,note,epoch) or
-               final != aperture or memory_state(latest,after,final) != memory)
+               final != aperture or memory_state(latest,after,final,board=board) != memory)
     if changed:
         print("GP106 enumeration or trial changed during this check. Do not issue a GPU request.")
     elif login and gpu is None:
@@ -327,7 +338,7 @@ def observe():
         clients = [n for n in gpu.get("IORegistryEntryChildren",[]) if n.get("IOObjectClass")==MANUAL]
         if len(clients)==1:
             node = clients[0]
-            if node.get("OrchardAperturePolicy") not in COMPUTE_REVISIONS.values():
+            if not manual_policy(gpu,node,board):
                 print("Previous BAR0 qualification build. Do not repeat the identity request.")
             else:
                 check = node.get("OrchardBAR0Check")

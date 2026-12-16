@@ -9,10 +9,26 @@ mkdir -p build
 out=$(mktemp -d "$PWD/build/fusion.XXXXXXXX")
 xcrun clang -Wall -Wextra -Werror -std=c11 tests/fusion_absence.c -framework IOKit -o "$out/test-absence"
 "$out/test-absence"
+mkdir -p "$out/mock/IOKit/pci" "$out/mock/libkern/c++"
+for f in IOKit/{IOMapper,pci/IOPCIDevice}.h libkern/c++/{OSData,OSNumber,OSString}.h; do
+    ln -s "$PWD/tests/fusion_registry.hpp" "$out/mock/$f"
+done
+cp fusion/{TrialPeers.hpp,BoardGate.inc} "$out/mock/"
+/usr/bin/patch -d "$out/mock" -F 0 -p1 < trials/board-peers.patch
+xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -I"$out/mock" -fobjc-arc -framework Foundation \
+    tests/fusion_board.mm -o "$out/test-board"
+"$out/test-board"
+xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -DORCHARD_STATION_LEASE -I"$out/mock" -Icamera/mapper \
+    tests/station_video.cpp -o "$out/test-station"
+"$out/test-station"
 flags=(-arch x86_64 -fobjc-arc -O2 -Wall -Wextra -Werror -Wl,-reproducible
        -framework Foundation -framework CoreGraphics -framework SystemConfiguration -framework IOKit)
 xcrun clang "${flags[@]}" fusion/request_trial.m -o "$out/request-trial"
 xcrun clang "${flags[@]}" -DORCHARD_STATION_VIDEO fusion/request_trial.m -o "$out/request-color"
+xcrun clang "${flags[@]}" -DORCHARD_STATION_VIDEO -DORCHARD_BOARD_WINDOW fusion/request_trial.m -o "$out/request-board"
 xcrun clang "${flags[@]}" -DORCHARD_FUSION radio/clock/request_clock.m -o "$out/request-clock"
 xcrun clang "${flags[@]}" -DORCHARD_READ_ONLY_DIAGNOSTICS fusion/request_trial.m -o "$out/diagnose"
-shasum -a 256 "$out/request-trial" "$out/request-clock" "$out/diagnose" "$out/request-color"
+python3 -B tools/stage_board_all.py check-build "$out"
+shasum -a 256 "$out/request-trial" "$out/request-clock" "$out/diagnose" "$out/request-color" "$out/request-board"

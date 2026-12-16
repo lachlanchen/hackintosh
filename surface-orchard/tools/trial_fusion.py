@@ -13,12 +13,12 @@ from camera_runtime import registry, run, verify_stream_release
 from check_gpu import READER, camera_clients_present, login_snapshot, recorded_dmar
 from check_restart import route_present
 from cuda_pascal import surface_endpoint, surface_ports
-from fusion_state import require, trial, next_steps, no_legacy_service, profile_name
+from fusion_state import BOARD_UNAVAILABLE, WAIT, require, trial, next_steps, no_legacy_service, profile_name
 from orchard_postboot import ROOT, gtx_generation
 from stage_fusion import HELPERS, check_helpers
 from trial_devices import GUARD, IMAGE, IR_PATTERN, IR_STILL, TOOL, camera_wiring, completed
 
-GPU = ("identify","map-and-release","inspect-engines")
+GPU = ("identify","map-and-release","inspect-engines","inspect-board")
 HANDOFF = ("map-camera","seal-camera","map-radio","attach","resume-color")
 INFRARED = {"ir-pulse":(GUARD,"--pulse"),"ir-standby":(GUARD,"--standby"),
             "ir-pattern":(IR_PATTERN,"--bars"),"ir-still":(IR_STILL,"--allow-still")}
@@ -65,6 +65,7 @@ def observe(login):
     row = trial(loaded,ports,bdf,cameras,radios,legacy_absent=True)
     require(row.get("station_video",False) is login.get("station_video",False),
             "Camera profile changed since login")
+    require(("board" in row) is login.get("fusion_board",False),"GPU profile changed since login")
     require(row["passive_legacy"] is login.get("fusion_passive_legacy",False),
             "Auxiliary camera module changed since login")
     require(gtx_generation(ports,bdf)==login["gtx_generation"] and row["generation"]==login["fusion_generation"],
@@ -80,7 +81,11 @@ def observe(login):
     return row,steps
 
 
-def arguments(action):
+def arguments(action, *, board=False):
+    if board and action in GPU+HANDOFF:
+        from stage_board_all import HELPERS as readers
+        return [readers/("request-qualification" if action in GPU else "request-board"),"--"+action]
+    require(action!="inspect-board","Board inspection requires a separate driver and marker")
     if action in GPU:
         return [HELPERS/"request-qualification","--"+action]
     if action=="resume-color":
@@ -95,6 +100,31 @@ def arguments(action):
     if action in ("measure-clock","clock-status"):
         return [HELPERS/"request-clock","--status" if action=="clock-status" else "--measure-clock"]
     raise ValueError("No combined action selected")
+
+
+def inventory_transition(action,rc,before,now):
+    """A refusal code is only meaningful with an exact one-shot release."""
+    board="board" in before
+    require(("board" in now)==board and before["gpu"]==action, "Changed GPU trial")
+    if action=="inspect-board":
+        require(board and before["board"]==WAIT and
+                before["inventory"]==now["inventory"]=="init-needed-and-released" and
+                now["gpu"]=="released" and
+                ((rc==77 and now["board"] in BOARD_UNAVAILABLE) or
+                 (rc==0 and now["board"]=="layout-checked-and-released")),
+                "Unconfirmed board result. Stop; do not repeat")
+        return "map-camera"
+    require(action=="inspect-engines","Not an inventory action")
+    init=now["inventory"]=="init-needed-and-released"
+    if board and init:
+        require(rc==0 and now["board"]==WAIT and now["gpu"]=="inspect-board",
+                "Board reader not confirmed")
+        return "inspect-board"
+    require(now["gpu"]=="released" and
+            ((rc==77 and (init or now["inventory"]=="unknown-table-and-released")) or
+             (rc==0 and now["inventory"]=="size-confirmed-and-released")),
+            "Unconfirmed inventory result. Stop; do not repeat")
+    return "map-camera"
 
 
 def check(action=None, *, stop=False):
@@ -123,7 +153,11 @@ def check(action=None, *, stop=False):
     if action:
         require(action in steps and sys.stdin.isatty(), "Wrong phase or not in a local terminal")
     helper = HELPERS/"request-trial"
-    if row.get("station_video"):
+    board="board" in row
+    if board:
+        from stage_board_all import check_helpers as board_helpers
+        helper=board_helpers()/"request-board"
+    elif row.get("station_video"):
         from stage_all import color_helper
         helper=color_helper()
     probe = [helper]
@@ -132,6 +166,8 @@ def check(action=None, *, stop=False):
     subprocess.run(probe,check=True,timeout=10)
     require(before==observe(login) and login_snapshot()==login, "Fusion state changed during observation")
     print(profile_name(login)+": GTX",row["gpu"],"("+row["inventory"]+") | camera",row["camera"],"| radio",row["radio"])
+    if board:
+        print("Board reader:",row["board"])
     print("IR:",", ".join(row["ir"]))
     print("Next manual step:", " or ".join(steps))
     if not action:
@@ -143,14 +179,17 @@ def check(action=None, *, stop=False):
                              r"lastEvent=0x[0-9a-fA-F]+ eventCount=0\s*",current),
                 "Firmware already registered or state uncertain")
     check_helpers()
-    if action=="resume-color":
+    if board:
+        require(board_helpers()/"request-board"==helper,"Changed board helpers")
+    elif action=="resume-color":
         require(row.get("station_video") and color_helper()==helper, "Wrong video handoff")
+    if action=="resume-color":
         subprocess.run([HELPERS/"request-clock"],check=True,timeout=10)
         require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
     require(not stopped(login), "Fusion stopped for this boot")
-    args = [*ADMIN,*arguments(action)]
+    args = [*ADMIN,*arguments(action,board=board)]
     rc = subprocess.run(args,timeout=90).returncode
-    if rc and not (action=="inspect-engines" and rc==77):
+    if rc and not (action in ("inspect-engines","inspect-board") and rc==77):
         raise ValueError("Request not confirmed. Stop; do not retry")
     if action in ("ir-still","measure-clock","clock-status"):
         return rc
@@ -163,10 +202,12 @@ def check(action=None, *, stop=False):
         else:
             raise ValueError("No radio completion. Stop; do not repeat")
     now,after = observe(login)
-    expected = {"identify":"map-and-release","map-and-release":"inspect-engines","inspect-engines":"map-camera",
+    expected = {"identify":"map-and-release","map-and-release":"inspect-engines",
                 "map-camera":"ir-pulse","ir-pulse":"ir-standby","ir-standby":"ir-pattern","ir-pattern":"ir-still",
                 "seal-camera":"map-radio","map-radio":"attach","attach":"start","start":"measure-clock",
                 "resume-color":"measure-clock"}
+    if action in ("inspect-engines","inspect-board"):
+        expected[action]=inventory_transition(action,rc,row,now)
     if action=="resume-color":
         require(now["camera"]=="rgb-ready" and now.get("controller")==row["controller"] and
                 "resume-color" not in after, "No confirmed station video transition. Stop.")

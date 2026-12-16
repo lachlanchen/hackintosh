@@ -10,10 +10,12 @@ what=${1:-all}
 mapped=0
 expire_seal=0
 station_video=0
-if [[ $what == mapped-video || $what == mapped-expiry || $what == mapped-station ]]; then
+board=0
+if [[ $what == mapped-video || $what == mapped-expiry || $what == mapped-station || $what == mapped-board ]]; then
   [[ $# == 1 && $(xcrun --sdk macosx --show-sdk-version) == 15.2 ]]
   mkdir -p build
-  if [[ $what == mapped-station ]]; then station_video=1; fi
+  if [[ $what == mapped-board ]]; then board=1; fi
+  if [[ $what == mapped-station || $board == 1 ]]; then station_video=1; fi
   if [[ $what == mapped-expiry || $station_video == 1 ]]; then expire_seal=1; fi
   ORCHARD_CAMERA_OUT=$(mktemp -d "$PWD/build/$what.XXXXXXXX")
   echo "Mapped video build: $ORCHARD_CAMERA_OUT"
@@ -146,6 +148,11 @@ build_kext() {
       fi
     fi
     if [[ $mapped == 1 ]]; then
+      if [[ $board == 1 ]]; then
+        cp fusion/{TrialPeers.hpp,BoardGate.inc} "$obj/"
+        /usr/bin/patch -d "$obj" -F 0 -p1 < trials/board-peers.patch
+        kflags+=(-I"$obj" -DORCHARD_STATION_LEASE)
+      fi
       kflags+=(-DORCHARD_MAPPED_VIDEO -Icamera/mapper -Ifusion)
       if [[ $expire_seal == 1 ]]; then kflags+=(-DORCHARD_IR_EXPIRED_SEAL); fi
       if [[ $station_video == 1 ]]; then kflags+=(-DORCHARD_STATION_VIDEO); fi
@@ -395,5 +402,5 @@ case $what in
   kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|ir-guard) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|mapped-board|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

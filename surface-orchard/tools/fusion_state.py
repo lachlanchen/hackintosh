@@ -9,6 +9,12 @@ CAMERA_UUID = "965CB1C5-C0B1-3D67-8D93-701104783C96"
 STATION_VIDEO_UUID = "98E03FA3-D311-3763-B816-57DB95C856BA"
 STATION_KEYS = ("cio2-expired-seal","station-video")
 WIFI_UUID = "54B1B995-0124-3862-A536-57116EE3BF52"
+BOARD_GPU_UUID = "9638CDEB-FC8B-3737-998C-1D1A406D7611"
+BOARD_CAMERA_UUID = "5450CC83-D72E-3C48-ACB8-29CC284D1DBA"
+BOARD_WIFI_UUID = "2E466262-783A-3EDA-A2F0-FE442B88B161"
+BOARD_KEYS = ("gp106-board-trial",)
+BOARD_FIELDS = ("OrchardBoardVersion","OrchardBoardImages","OrchardBoardPreOS")
+BOARD_UNAVAILABLE = ("shadowed-and-released","no-header-and-released","unrecognized-and-released")
 LEGACY = "art.lazying.driver.OrchardCamera"
 LEGACY_UUID = "AFCE4921-251A-3343-95FF-1F4694AFD502"
 WAIT = "waiting-for-local-request"
@@ -34,9 +40,13 @@ def marks(keys):
     return {"orchard,"+k: b"\1" for k in keys}
 
 
-def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False):
+def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False):
     camera = STATION_VIDEO_UUID if station_video else CAMERA_UUID
-    wanted = {GPU: ("0.1.0",inventory_uuid), WIFI: ("1.0.0",WIFI_UUID), CAMERA: ("0.1.0",camera)}
+    if board:
+        require(station_video, "Board reader requires the station video release")
+    wanted = {GPU: ("0.1.0",BOARD_GPU_UUID if board else inventory_uuid),
+              WIFI: ("1.0.0",BOARD_WIFI_UUID if board else WIFI_UUID),
+              CAMERA: ("0.1.0",BOARD_CAMERA_UUID if board else camera)}
     found = set()
     for line in loaded.splitlines():
         if "art.lazying.driver.Orchard" not in line and "brainworks.driver.Marvell" not in line:
@@ -82,7 +92,7 @@ def wifi_status(data):
     label=name+": "
     if name==UNKNOWN_PROFILE or not isinstance(step,str) or not step:
         return label+"device state unconfirmed. No radio request."
-    if step in ("identify","map-and-release","inspect-engines"):
+    if step in ("identify","map-and-release","inspect-engines","inspect-board"):
         return label+"built-in Wi-Fi waiting for GTX checks. Normal macOS starts Wi-Fi automatically."
     if step in ("map-camera","seal-camera","ir-pulse","ir-standby","ir-pattern","ir-still"):
         return label+"built-in Wi-Fi off until the camera phase is closed."
@@ -102,7 +112,7 @@ def camera_status(data):
     label=name+": "
     if data.get("macos_build") == "24G720" and name!=UNKNOWN_PROFILE:
         if (data.get("fusion_trial") == "waiting" and step == "identify") or (
-                data.get("fusion_trial") == "manual" and step in ("map-and-release", "inspect-engines")):
+                data.get("fusion_trial") == "manual" and step in ("map-and-release", "inspect-engines", "inspect-board")):
             return label+"mapped camera driver present. Camera and IR locked during GTX checks."
         if data.get("fusion_trial") == "manual" and isinstance(step, str):
             if step in ("map-radio", "attach", "start", "measure-clock"):
@@ -146,7 +156,24 @@ def device(node, bdf, ids, keys, kind, bundle):
     return children[0]
 
 
-def stage_gpu(ports, bdf, node):
+def board_stage(node, phase):
+    """Match QualificationReport.h: only a clear DEVINIT marker admits a board check."""
+    status=node["OrchardBoardState"]
+    if phase=="released" and node["OrchardCapacityState"]=="init-needed-and-released":
+        if status=="layout-checked-and-released":
+            version,count,preos=(node.get(k) for k in BOARD_FIELDS)
+            require(type(version) is int and 0<version<0xffffffff and
+                    type(count) is int and 0<count<=8 and type(preos) is bool, "Partial board layout")
+        else:
+            require(not any(k in node for k in BOARD_FIELDS) and status in (WAIT,*BOARD_UNAVAILABLE),
+                    "Unconfirmed board reader release")
+        return "inspect-board" if status==WAIT else "released"
+    expected="not-applicable" if phase=="released" else "awaiting-inventory"
+    require(status==expected and not any(k in node for k in BOARD_FIELDS), "Unexpected board report")
+    return phase
+
+
+def stage_gpu(ports, bdf, node, *, board=False):
     from orchard_postboot import aperture_state
     from check_gpu import verified_inventory, SUCCESS
     status = aperture_state(ports,bdf)
@@ -170,7 +197,7 @@ def stage_gpu(ports, bdf, node):
     if size==WAIT:
         require(not any(k in node for k in values), "Partial inventory")
         return "inspect-engines"
-    require(verified_inventory(node), "GTX inventory not released")
+    require(verified_inventory(node,board=board), "GTX inventory not released")
     return "released"
 
 
@@ -189,11 +216,13 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     from orchard_postboot import INVENTORY_UUID, recorded_gtx
     require(len(cameras)==len(radios)==1, "Require the combined camera and radio")
     station_video = "orchard,station-video" in cameras[0]
-    passive = drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video)
     gpu = recorded_gtx(ports,bdf)
+    board = isinstance(gpu,dict) and "orchard,gp106-board-trial" in gpu
+    passive = drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video,board=board)
     g = device(gpu,"2:0:0",(0x10de,0x1c20,0x1414,0x24,0xa1,0x030200),
-               GPU_KEYS,"OrchardGP106Qualification",GPU)
-    require(g.get("OrchardAperturePolicy")=="inventory-v1", "Not the inventory GPU driver")
+               GPU_KEYS+(BOARD_KEYS if board else ()),"OrchardGP106Qualification",GPU)
+    require(g.get("OrchardAperturePolicy")==("board-v1" if board else "inventory-v1") and
+            (board or not any(k.startswith("OrchardBoard") for k in g)), "Wrong GPU policy or report")
     c,w = cameras[0],radios[0]
     cam = device(c,"0:20:3",(0x8086,0x9d32,0x8086,0x7270,1,0x048000),
                CAMERA_KEYS+(STATION_KEYS if station_video else ()),"OrchardFrontVideo",CAMERA)
@@ -214,14 +243,19 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     require(all(type(v) is int and 0<v<1<<64 for v in ids) and len(set(ids))==len(ids),
             "Invalid driver lifetimes")
     tag = sha256(b"".join(v.to_bytes(8,"little") for v in ids)).hexdigest()
-    result = {"generation":tag,"passive_legacy":passive,"gpu":stage_gpu(ports,bdf,g),
+    result = {"generation":tag,"passive_legacy":passive,"gpu":stage_gpu(ports,bdf,g,board=board),
               "inventory":g["OrchardCapacityState"],"camera":cm,"ir":check_camera(cam),
               "radio":wm,"attached":attached}
     if station_video:
         result["station_video"]=True
+    if board:
+        result["gpu"]=board_stage(g,result["gpu"])
+        result["board"]=g["OrchardBoardState"]
+        if result["board"]=="layout-checked-and-released":
+            result["layout"]=tuple(g[k] for k in BOARD_FIELDS)
     if result["gpu"] == "released":
         from check_gpu import verified_inventory
-        result["inventory_result"] = verified_inventory(g)
+        result["inventory_result"] = verified_inventory(g,board=board)
     if attached:
         siblings = [n for n in w["IORegistryEntryChildren"] if n.get("IOObjectClass")=="MarvellW8897Controller"]
         require(len(siblings)==1 and siblings[0].get("CFBundleIdentifier")==WIFI,

@@ -360,6 +360,8 @@ def report(only_trial=False):
                         legacy_absent=True)
             steps = next_steps(row, controllers)
             fusion.update(fusion_trial="manual",fusion_next=steps[0])
+            if "board" in row:
+                fusion["fusion_board"]=True
             if row.get("station_video"):
                 fusion.update(station_video=True,color_ready=row["camera"]=="rgb-ready")
             if row["attached"] and steps[0]=="measure-clock":

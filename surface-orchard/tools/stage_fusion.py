@@ -95,9 +95,9 @@ def check(folder, files):
             inventory(folder)==files, "Incorrect combined profile")
 
 
-def libraries(folder):
+def libraries(folder, *, board=False):
     signature(folder/APP)
-    verify_gpu(folder/"Kexts"/(MANUAL+".kext"), survey=True)
+    verify_gpu(folder/"Kexts"/(MANUAL+".kext"), survey=not board, board=board)
     radio = verify_radio(folder/RADIO, mapped=True, clock=True, fusion=True)
     symbols = nm(folder/APP/"Contents/MacOS/OrchardFrontVideo","-uj")
     serial = {s for s in symbols if "Voodoo" in s}

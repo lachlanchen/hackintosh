@@ -10,6 +10,24 @@ class StationVideo {
     IOPCIDevice *pci=nullptr;
     IOMapper *domain=nullptr;
     bool attempted=false;
+#ifdef ORCHARD_STATION_LEASE
+    uintptr_t system=0;
+    uint64_t radioID=0,pciID=0,domainID=0;
+
+    bool pinned() const {
+        return card && pci && domain && system && radioID && pciID && domainID &&
+            radioID!=pciID && radioID!=domainID && pciID!=domainID &&
+            !card->isInactive() && !pci->isInactive() && !domain->isInactive() &&
+            card->getProvider()==pci && card->getRegistryEntryID()==radioID &&
+            pci->getRegistryEntryID()==pciID && domain->getRegistryEntryID()==domainID &&
+            domain->getPageSize()==4096 && system!=reinterpret_cast<uintptr_t>(domain) &&
+            system==reinterpret_cast<uintptr_t>(__atomic_load_n(&IOMapper::gSystem,__ATOMIC_ACQUIRE)) &&
+            card->getProperty("IOPCIUseDeviceMapper")==kOSBooleanTrue &&
+            card->getProperty("OrchardNativeController")==kOSBooleanTrue &&
+            card->getProperty("OrchardNativePort")==kOSBooleanTrue &&
+            !card->getProperty("OrchardStationStopped") && !card->getProperty("OrchardNoticeError");
+    }
+#endif
 
 public:
     StationVideo()=default;
@@ -21,6 +39,13 @@ public:
         OSSafeReleaseNULL(card);
     }
     bool current() const {
+#ifdef ORCHARD_STATION_LEASE
+        if (!pinned()) return false;
+        OSObject *parent=pci->copyProperty("iommu-parent");
+        const bool valid=parent==domain;
+        OSSafeReleaseNULL(parent);
+        return valid && pci->isOpen(card) && pinned();
+#else
         if (!card || !pci || !domain || card->isInactive() || pci->isInactive() ||
             domain->isInactive() || card->getProvider()!=pci ||
             domain==__atomic_load_n(&IOMapper::gSystem,__ATOMIC_ACQUIRE) ||
@@ -32,6 +57,7 @@ public:
         OSSafeReleaseNULL(parent);
         return valid && !domain->isInactive() && !card->isInactive() && !pci->isInactive() &&
             card->getProvider()==pci;
+#endif
     }
     bool separate(IOMapper &receiver) const {
         return domain && domain!=&receiver && domain->getRegistryEntryID()!=receiver.getRegistryEntryID()
@@ -52,6 +78,14 @@ public:
         OSObject *mapper=pci ? pci->copyProperty("iommu-parent") : nullptr;
         domain=OSDynamicCast(IOMapper,mapper);
         if (!domain) OSSafeReleaseNULL(mapper);
+#ifdef ORCHARD_STATION_LEASE
+        if (domain) {
+            system=reinterpret_cast<uintptr_t>(__atomic_load_n(&IOMapper::gSystem,__ATOMIC_ACQUIRE));
+            radioID=card->getRegistryEntryID();
+            pciID=pci->getRegistryEntryID();
+            domainID=domain->getRegistryEntryID();
+        }
+#endif
         const bool ok=domain && !it->getNextObject() && it->isValid() && current() &&
             pci->getBusNumber()==1 && !pci->getDeviceNumber() && !pci->getFunctionNumber() &&
             mark(*pci,"orchard,fusion") && mark(*pci,"orchard,station-mapped") &&
