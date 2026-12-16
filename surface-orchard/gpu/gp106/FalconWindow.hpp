@@ -36,6 +36,7 @@ protected:
 // A fence orders the CPU accesses, not completion of posted device writes.
 class RegisterWords final {
     template<class> friend class ControllerWindow;
+    template<class> friend class GraphicsWindow;
     static bool read(channel::FifoPage p,uint32_t offset,uint32_t &word) {
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         word=p.words[offset/4];
@@ -52,6 +53,7 @@ class RegisterWords final {
 
 template<class Words>
 class ControllerWindow final : private BootPort, private firmware::sec2boot::QueuePort {
+    template<class> friend class GraphicsWindow;
     using Stamp=firmware::sec2boot::Stamp;
     using Permit=firmware::sec2boot::Permit;
     using Lease=firmware::sec2boot::Lease;

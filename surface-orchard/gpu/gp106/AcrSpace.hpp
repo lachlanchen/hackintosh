@@ -43,7 +43,8 @@ public:
 private:
     friend class BootstrapEngine;
     template<class> friend class ControllerWindow;
-    enum class Phase { idle, prepared, confirmed, started, handed, placed, failed, binding };
+    template<class> friend class GraphicsWindow;
+    enum class Phase { idle, prepared, confirmed, started, handed, placed, failed, binding, capturing };
     Phase phase_=Phase::idle;
     Arena arena_;
     Grant grant_{};

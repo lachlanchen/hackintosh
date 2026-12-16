@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // RAM only. Use the existing independent SEC2 ring and the C boot oracle.
 #include "../gpu/gp106/FalconWindow.hpp"
+#ifdef ORCHARD_FECS_WINDOW
+#include "../gpu/gp106/GraphicsWindow.hpp"
+#endif
 #include "gp106_sec2_board.inc"
 
 namespace windowtest {
@@ -24,7 +27,12 @@ enum class Bad {
     wrongFB, noFB, pmuWithFB, pmuReuse, pmuSelector, moved, deadline, rollback, refused, badFirst, badEnd
 };
 
-struct Host final : ControllerOwner {
+#ifdef ORCHARD_FECS_WINDOW
+using Provider=GraphicsOwner;
+#else
+using Provider=ControllerOwner;
+#endif
+struct Host final : Provider {
     alignas(4096) uint32_t sec[1024]{},power[1024]{},fb[1024]{};
     Device d;
     sec2fixture::Board ring;
@@ -96,9 +104,21 @@ struct Host final : ControllerOwner {
         return d.allowServiceEvents(access());
     }
 
+#ifdef ORCHARD_FECS_WINDOW
+    alignas(4096) uint32_t fe[1024]{},gp[1024]{};
+    bool graphics(const Hold &,GraphicsViews &) override;
+    bool stable(const Hold &,const GraphicsViews &) override;
+    bool install(const Hold &,const frame::initial::Input &,InstanceViews &) override;
+    bool generate(const Hold &,const frame::initial::Input &,orchard::pascal::gr::fecs::Binding &) override;
+    bool saved(const Hold &,const frame::initial::Input &,SavedViews &) override;
+    bool graphicsIO(Page,uint32_t,bool,uint32_t &);
+#endif
     bool io(Page p,uint32_t offset,bool write,uint32_t &word) {
         ++words;
         assert(offset<4096 && !(offset%4));
+#ifdef ORCHARD_FECS_WINDOW
+        if (p.words==fe || p.words==gp) return graphicsIO(p,offset,write,word);
+#endif
         if (p.words==fb) {
             assert(offset==0xcd4 && d.unit==Unit::sec2 && !d.events);
             if (write) {

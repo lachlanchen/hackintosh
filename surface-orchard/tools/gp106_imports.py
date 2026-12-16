@@ -52,6 +52,7 @@ ACR_PROVIDERS = {"com.apple.kpi.iokit": 9, "com.apple.kpi.libkern": 8,
                  "com.apple.kpi.mach": 1, "com.apple.iokit.IOPCIFamily": 3}
 FALCON_OBJECT = "49c0ddd262a1b11509bb91132011951f5b047c1b6e8bfd59f0450624d8f9f013"
 WINDOW_OBJECT = "f4b4ca04c6e5b3146ea196064896ab31d2653aaa98a01e3d5c21846c3d050f9a"
+GRAPHICS_OBJECT = "b62cce6445bfe6e8af0824cdb2eae234528daddde620b641fe2b96068c031584"
 FALCON_IMPORTS = {"___bzero", "___stack_chk_fail", "___stack_chk_guard", "_memcmp", "_memcpy"}
 LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"
 ENTRY_SYMBOL = "__ZN15IORegistryEntry18getRegistryEntryIDEv"
@@ -74,9 +75,16 @@ def verify_acr(path):
             forbidden={LEAD_SYMBOL, ACK_SYMBOL})
 
 
-def verify_falcon(path, *, window=False):
+def verify_falcon(path, *, window=False, graphics=False):
     lib = "com.apple.kpi.libkern"
-    name, pin = ("FalconWindowTrace.o", WINDOW_OBJECT) if window else ("FalconBootTrace.o", FALCON_OBJECT)
+    if window and graphics:
+        raise ValueError("Choose one controller object")
+    if graphics:
+        name, pin = "GraphicsWindowTrace.o", GRAPHICS_OBJECT
+    elif window:
+        name, pin = "FalconWindowTrace.o", WINDOW_OBJECT
+    else:
+        name, pin = "FalconBootTrace.o", FALCON_OBJECT
     _object(path, "Falcon", name, pin, {lib: len(FALCON_IMPORTS)},
             {name: lib for name in FALCON_IMPORTS})
 
@@ -155,7 +163,7 @@ if __name__ == "__main__":
         verify_copy(args.bundle)
     elif args.mode == "acr-memory":
         verify_acr(args.bundle)
-    elif args.mode in ("falcon-boot", "falcon-window"):
-        verify_falcon(args.bundle, window=args.mode == "falcon-window")
+    elif args.mode in ("falcon-boot", "falcon-window", "graphics-window"):
+        verify_falcon(args.bundle, window=args.mode == "falcon-window", graphics=args.mode == "graphics-window")
     else:
         check_build(args.mode,args.bundle)

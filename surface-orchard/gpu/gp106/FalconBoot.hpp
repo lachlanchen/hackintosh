@@ -65,6 +65,7 @@ public:
     State state() const { return phase_; }
     void cancel();
 private:
+    template<class> friend class GraphicsWindow;
     Space &space_;
     BootPort &port_;
     const firmware::Bootstrap &image_;

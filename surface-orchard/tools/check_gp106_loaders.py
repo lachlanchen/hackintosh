@@ -78,7 +78,8 @@ def records(files):
     return payload
 
 
-def check(source, firmware, *, mapped=False, dma=False, controller=False, windows=False):
+def check(source, firmware, *, mapped=False, dma=False, controller=False, windows=False, graphics=None):
+    windows = windows or graphics is not None
     controller = controller or windows
     if dma and controller:
         raise ValueError("Build the DMA owner and controller separately")
@@ -126,6 +127,10 @@ def check(source, firmware, *, mapped=False, dma=False, controller=False, window
         if windows:
             extra += ["-DORCHARD_FALCON_WINDOW", fw.ROOT/"gpu/gp106/FalconWindow.cpp",
                       fw.ROOT/"gpu/gp106/EngineRoute.cpp"]
+        if graphics is not None:
+            from check_gp106_boot import build_graphics
+            extra += ["-DORCHARD_FECS_WINDOW", fw.ROOT/"gpu/gp106/GraphicsWindow.cpp",
+                      fw.ROOT/"gpu/gp106/FirstSpace.cpp", build_graphics(source, graphics, root, flags)]
         if dma:
             from check_gp106_context import dma_headers
             include = root/"fixture"
@@ -157,6 +162,8 @@ if __name__ == "__main__":
     mode.add_argument("--dma", action="store_true", help="also test the private host DMA owner against IOKit fixtures")
     mode.add_argument("--controller", action="store_true", help="compare SEC2/PMU boot writes without MMIO")
     mode.add_argument("--windows", action="store_true", help="exercise the same writes through RAM-backed pages")
+    mode.add_argument("--graphics", type=Path, metavar="GP106_HEADERS",
+                      help="also compare FECS/GPCCS startup, size, bind and context save")
     args = parser.parse_args()
     check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma,
-          controller=args.controller, windows=args.windows)
+          controller=args.controller, windows=args.windows, graphics=args.graphics)

@@ -1293,6 +1293,45 @@ enforces the later timestamp before acquiring the next view. Neither
 the RAM model nor the header comparison measures the Surface's live
 engine table. No controller was started on the card.
 
+### Graphics controller windows
+
+The unlinked [controller](../gpu/gp106/GraphicsWindow.hpp) consumes the
+two authenticated SEC2 receipts once and reuses the same owner, clock,
+firmware and pinned backing. It requires disjoint, exact FECS and GPCCS
+pages, an idle pair and an empty mailbox. The worker checks the hold
+before and after each word and starts GPCCS first. No generic register
+access, firmware or PCI provider is exported by this object.
+
+The [reference fixture](../tools/gp106_graphics_reference.c) uses the
+pinned Linux v6.12 [startup](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c#L1750-L1813),
+[CPU selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/falcon/v1.c#L93-L101)
+and [bind, save and detach](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/ctxgf100.c#L1486-L1554)
+operations. It compares the GP106
+[register definitions](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_gr_gp106.h)
+from the same NVGPU checkout. The GPCCS alias path comes from the v1
+function, not an assumption that both headers name an alias.
+
+```sh
+bash scripts/build_gp106.sh graphics-window
+python3 -B tools/gp106_imports.py graphics-window "$GRAPHICS_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$LINUX/drivers/gpu/drm/nouveau" "$GP106_FIRMWARE" \
+  --graphics "$NVGPU/include/nvgpu/hw/gp106"
+```
+
+Use the printed path to `GraphicsWindowTrace.o` for `GRAPHICS_OBJECT`.
+The [RAM test](../tests/gp106_graphics_window.inc) compared 24 writes
+on each of four start combinations, covering 232 reads and writes,
+3,104 interrupted calls and 41 additional refusals. None went to PCI.
+The channel is withheld during capture. Before binding, two independent
+instance and page table copies must pass the first-space walker. The
+current instance is checked before and after generation and before
+invalidating it. The saved template still needs matching disjoint
+copies and a cleared instance pointer. Any uncertain outcome isolates
+the owner rather than retrying a launch or unloading under a live engine.
+The board must still provide powered mappings, MC and interrupt control,
+hardware context generation, cache visibility, real readbacks and a
+quiescence guarantee. A successful host comparison is not a GPU launch.
+
 ### FECS context handoff
 
 The [host exchange](../gpu/gp106/FecsExchange.cpp) connects the two SEC2

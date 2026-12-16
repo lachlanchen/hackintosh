@@ -179,6 +179,9 @@ static bool placements(const Components &c, const Plan &p, const std::vector<uin
 #ifdef ORCHARD_FALCON_WINDOW
 #include "gp106_falcon_window.inc"
 #endif
+#ifdef ORCHARD_FECS_WINDOW
+#include "gp106_graphics_window.inc"
+#endif
 
 int main(int argc, char **) {
     selftest();
@@ -238,6 +241,9 @@ int main(int argc, char **) {
 #endif
 #ifdef ORCHARD_FALCON_WINDOW
     verifyWindows(inputs(files));
+#endif
+#ifdef ORCHARD_FECS_WINDOW
+    verifyGraphics(inputs(files));
 #endif
     rejectBootstrap(files);
 #ifdef ORCHARD_HS_REFERENCE
