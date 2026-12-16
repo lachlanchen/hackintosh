@@ -19,7 +19,11 @@ struct Fixture : frame::RouteFixture {
         fixture::bus={};
         fixture::bus.buffered=buffered;
         memory.enabled={0x2030112c,0xa};
-        pci.bar.pages[1].words[0x700/4+3]|=4|(21u<<9);
+        auto *table=pci.bar.pages[1].words+0x700/4;
+        table[0]|=12|(12u<<9)|(12u<<15);
+        table[1]|=4;
+        table[3]|=12|(21u<<9)|(9u<<15);
+        table[4]|=4|(25u<<3);
         frame::RouteProbe probe;
         assert(probe.take(device,lease,ready,memory,evidence));
     }

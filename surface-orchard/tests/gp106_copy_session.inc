@@ -73,6 +73,12 @@ struct Model {
     }
 };
 
+static uint32_t *surveyTable(Fixture &f) {
+    // The first three pages are capacity evidence. TOP is in the
+    // second set of mappings, alongside the route identity and PFIFO.
+    return f.pci.bar.pages[4].words+0x700/4;
+}
+
 static void setupSurvey(Fixture &f) {
     auto &bar=f.pci.bar;
     board_clock::step=1000;
@@ -89,7 +95,7 @@ static void setupSurvey(Fixture &f) {
     }
     bar.pages[2].words[0xce0/4]=0x307;
     const auto &e=f.evidence.second;
-    __builtin_memcpy(bar.pages[4].words+0x700/4,e.device,sizeof(e.device));
+    __builtin_memcpy(surveyTable(f),e.device,sizeof(e.device));
     auto fifo=bar.pages[5].words;
     fifo[1]=e.queueInfo;
     fifo[2]=e.channels;

@@ -33,9 +33,9 @@ class HostDispatch final : private Scheduler {
     friend class Reservation;
     friend class Session;
 public:
-    HostDispatch(HostGrant job,route::Lane lane,unsigned channels,uint32_t mask,uint64_t &lead,
+    HostDispatch(HostGrant job,route::Assignment assignment,uint64_t &lead,
                  IOPCIDevice &parent,IOService &owner)
-        :job_(job),lane_(lane),channels_(channels),mask_(mask),lead_(lead),
+        :job_(job),assignment_(assignment),lead_(lead),
          parent_(parent),owner_(owner),issued_(nowNs()),last_(issued_) {}
     HostDispatch(const HostDispatch &)=delete;
     HostDispatch &operator=(const HostDispatch &)=delete;
@@ -51,9 +51,7 @@ private:
     bool approve(const Placement &) override;
     bool withdraw();
     const HostGrant job_;
-    const route::Lane lane_;
-    const unsigned channels_;
-    const uint32_t mask_;
+    const route::Assignment assignment_;
     uint64_t &lead_;
     IOPCIDevice &parent_;
     IOService &owner_;

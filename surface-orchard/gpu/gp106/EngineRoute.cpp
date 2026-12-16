@@ -52,4 +52,41 @@ bool dedicatedLane(const Snapshot &a,const Snapshot &b,unsigned index,unsigned c
 bool dedicatedCopy(const Snapshot &a,const Snapshot &b,unsigned index,const channel::Slots &slots,Lane &out) {
     return channel::validSlots(slots) && !slots.runQueue && dedicatedLane(a,b,index,slots.capacity,out);
 }
+
+// A private PBDMA need not have private interrupt, reset or fault paths.
+// Include even TOP records with no PFIFO route in the conflict set. No
+// permission to acknowledge interrupts or reset hardware follows from this.
+bool dedicatedAssignment(const Snapshot &a,const Snapshot &b,unsigned index,Assignment &out) {
+    Lane lane{};
+    if (!dedicatedLane(a,b,index,a.channels,lane)) return false;
+    Domains current{},chosen{},other{};
+    bool selected=false;
+    for (const auto word:a.device) {
+        // decode() has already validated both complete TOP chains.
+        if ((word&3)==top::detail::enumeration) {
+            selected=(word&32) && ((word>>26)&15)==lane.engine;
+            if (word&4) current.reset=1u<<((word>>9)&31);
+            if (word&8) current.interrupt=1u<<((word>>15)&31);
+        } else if ((word&3)==top::detail::data && (word&4)) {
+            // The generic Nouveau decoder retains seven bits. GP106's
+            // field is five bits. Never truncate an ambiguous identity.
+            const unsigned id=(word>>3)&127;
+            if (id>=32) return false;
+            current.fault=1u<<id;
+        }
+        if (word&top::detail::chain) continue;
+        if (selected) chosen=current;
+        else {
+            other.reset|=current.reset;
+            other.interrupt|=current.interrupt;
+            other.fault|=current.fault;
+        }
+        selected=false;
+        current={};
+    }
+    if (!chosen.valid() || (other.reset&chosen.reset) || (other.interrupt&chosen.interrupt) ||
+        (other.fault&chosen.fault)) return false;
+    out={lane,a.channels,chosen};
+    return true;
+}
 }

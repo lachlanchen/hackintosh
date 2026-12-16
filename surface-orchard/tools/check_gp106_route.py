@@ -8,6 +8,7 @@ from check_gp106_channel import pinned, ROUTINES
 
 ROOT = Path(__file__).resolve().parents[1]
 STATUS = {
+    "hw_top_gp106.h": "ce1e8f2a41aa5c67ffb3037aee2646b144e208ffc8e6b47c5ffc00dfaa85e049",
     "hw_ccsr_gp106.h": "33085560e2794091bfc6ed10e170d4062f10eced3bd7aea3c4c79f57688af7ad",
     "hw_fifo_gp106.h": "71833ddba644ca2389ecbf58e4953d9fa40a651ec7297d61eb9adff9c9b09c2a",
     "hw_ce_gp106.h": "ba3c576c1cda0ff5a5b6c7283b148e3f44ef85dbdae4670e385c3c531a73696d",
@@ -42,6 +43,10 @@ def check(nouveau, headers=None):
         opts = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all", "-I", work]
         obj, exe = work/"reference.o", work/"compare"
+        if headers is not None:
+            for name, digest in STATUS.items():
+                (work/name).write_bytes(pinned(headers/name, digest))
+            opts.append("-DORCHARD_GP106_TOP")
         subprocess.run(["/usr/bin/clang", "-std=c11", *opts, "-c", ROOT/"tests/gp106_route_reference.c",
                         "-o", obj], timeout=600, check=True)
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_ROUTE_ORACLE",
@@ -49,8 +54,6 @@ def check(nouveau, headers=None):
                        timeout=600, check=True)
         subprocess.run([exe], timeout=600, check=True)
         if headers is not None:
-            for name, digest in STATUS.items():
-                (work/name).write_bytes(pinned(headers/name, digest))
             subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts,
                             ROOT/"tests/gp106_status_reference.cpp", "-o", work/"status"],
                            timeout=60, check=True)

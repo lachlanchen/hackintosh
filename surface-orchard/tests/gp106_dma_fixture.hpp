@@ -32,6 +32,7 @@ struct Mapping {
     bool buffered=false;
     uint8_t *shadow=nullptr;
 #ifdef ORCHARD_COPY_CARD
+    unsigned bufferRequests=0;
     uint64_t physical=0;
     int shortPage=-1,splitPage=-1,badCpu=-1,sameHost=-1,movePage=-1;
     uint64_t cpuPage(unsigned i) const {
@@ -97,6 +98,9 @@ public:
     static IOBufferMemoryDescriptor *inTaskWithOptions(int owner,int access,size_t n,size_t align) {
         auto &b=fixture::mapping(n);
         assert(!b.bytes && owner==kernel_task && access==kIODirectionInOut && align==4096);
+#ifdef ORCHARD_COPY_CARD
+        ++b.bufferRequests;
+#endif
         if (b.failBuffer) return nullptr;
         b.bytes=static_cast<uint8_t *>(std::aligned_alloc(align,n));
         assert(b.bytes);

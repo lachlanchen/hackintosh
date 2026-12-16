@@ -53,14 +53,16 @@ bool HostDispatch::fresh() {
 }
 
 bool HostDispatch::begin(const HostGrant &job,const Allocation &a,uint64_t previous) {
+    const auto &lane=assignment_.lane;
+    const unsigned channels=assignment_.channels;
     if (__atomic_exchange_n(&used_,true,__ATOMIC_ACQ_REL) ||
         &a.device.pci!=&parent_ || &a.device.owner!=&owner_ ||
         &lead_!=&a.lead || !job.ticket || job.ticket!=job_.ticket ||
         !job.generation || job.generation!=job_.generation ||
-        a.instance!=lane_.instance || lane_.instance>=route::copies ||
-        lane_.engine>=status::engines || lane_.pbdma>=status::queues ||
-        lane_.list>=channel::fifo::lists || !mask_ || (mask_&(mask_-1)) ||
-        !channels_ || channels_>channel::fifo::channels || (channels_&(channels_-1)) ||
+        a.instance!=lane.instance || lane.instance>=route::copies ||
+        lane.engine>=status::engines || lane.pbdma>=status::queues ||
+        lane.list>=channel::fifo::lists || !assignment_.domains.valid() ||
+        !channels || channels>channel::fifo::channels || (channels&(channels-1)) ||
         previous>UINT64_MAX-Reservation::readings || !fresh()) return false;
     // Two capacity reads and two route reads. Earlier epochs and reused
     // evidence may have exactly the same register contents.
@@ -71,10 +73,9 @@ bool HostDispatch::begin(const HostGrant &job,const Allocation &a,uint64_t previ
 bool HostDispatch::approve(const Placement &p) {
     const auto &s=p.slots;
     if (!ordinal_ || published_ || p.ordinal!=ordinal_ || p.generation!=job_.generation ||
-        p.ticket!=job_.ticket || p.lane.instance!=lane_.instance || p.lane.engine!=lane_.engine ||
-        p.lane.list!=lane_.list || p.lane.pbdma!=lane_.pbdma ||
-        p.engineMask!=mask_ || !p.enabled.ready(mask_,lane_.pbdma) ||
-        s.capacity!=channels_ || s.channel || s.group || s.runQueue ||
+        p.ticket!=job_.ticket || !(p.lane==assignment_.lane) ||
+        p.engineMask!=assignment_.domains.reset || !p.enabled.ready(p.engineMask,p.lane.pbdma) ||
+        s.capacity!=assignment_.channels || s.channel || s.group || s.runQueue ||
         s.vramBytes || s.instanceVram || s.userdPoolVram ||
         !p.system.valid() || p.system.list!=p.runlist || !fresh() || !power_.running()) return false;
     uint64_t empty=0;
@@ -188,7 +189,10 @@ Report Provider::review(Scheduler &scheduler,uint64_t previous,uint32_t tag) {
     const uint16_t decoded=r.allocation_.command&~4u;
     auto &m=session_.memory_;
     if (r.system_) {
-        if (!r.permitted(0) || !exact(decoded) || !r.permitted(0)) return refused;
+        route::Assignment observed{};
+        if (!route::dedicatedAssignment(r.routes_.first,r.routes_.second,r.allocation_.instance,observed) ||
+            (r.dispatch_ && !(r.dispatch_->assignment_==observed)) ||
+            !r.permitted(0) || !exact(decoded) || !r.permitted(0)) return refused;
         IOReturn cleanup=kIOReturnSuccess;
         const auto rc=m.prepareSystem(r.allocation_.hold,r.size_,r.routes_,r.pool_.ticket,
                                       r.allocation_.instance,tag,cleanup);

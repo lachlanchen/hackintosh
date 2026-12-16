@@ -3,12 +3,17 @@
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
+#ifdef ORCHARD_GP106_TOP
+using u32=uint32_t;
+#include "hw_top_gp106.h"
+#endif
 
 using namespace orchard::pascal;
 using namespace orchard::pascal::route;
 
 #ifdef ORCHARD_ROUTE_ORACLE
 extern "C" uint32_t enable_reference(const uint32_t *,unsigned);
+extern "C" bool domain_reference(const uint32_t *,unsigned,unsigned,unsigned,unsigned);
 extern "C" bool route_reference(const uint32_t *,const uint32_t *,uint32_t,uint32_t,
                                  unsigned,unsigned,unsigned,unsigned,uint32_t);
 #endif
@@ -81,8 +86,81 @@ static void enableFields() {
     std::printf("GP106 TOP: %u reset ID and validity combinations. No device access.\n",count);
 }
 
+static void domainFields() {
+    auto s=example(2);
+    const auto clean=s;
+    unsigned accepted=0,wide=0;
+    for (unsigned reset=0;reset<32;++reset) for (unsigned irq=0;irq<32;++irq)
+        for (unsigned fault=0;fault<128;++fault) {
+            s.device[3]=owner(3,3)|12|(reset<<9)|(irq<<15);
+            s.device[4]=instance(2)|4|(fault<<3);
+#ifdef ORCHARD_ROUTE_ORACLE
+            assert(domain_reference(s.device,2,reset,irq,fault));
+#endif
+#ifdef ORCHARD_GP106_TOP
+            assert(top_device_info_reset_v(s.device[3]) && top_device_info_intr_v(s.device[3]));
+            assert(top_device_info_reset_enum_v(s.device[3])==reset);
+            assert(top_device_info_intr_enum_v(s.device[3])==irq);
+            assert(top_device_info_data_fault_id_v(s.device[4])==top_device_info_data_fault_id_valid_v());
+            assert(top_device_info_data_fault_id_enum_v(s.device[4])==(fault&31));
+#endif
+            Assignment out{};
+            const bool ok=dedicatedAssignment(s,next(s),2,out);
+            if (fault<32) {
+                const Assignment expected{{2,3,3,2},4096,{1u<<reset,1u<<irq,1u<<fault}};
+                assert(ok && out.domains.valid() && out==expected);
+                ++accepted;
+            } else {
+                assert(!ok && out==Assignment{});
+                ++wide;
+            }
+        }
+    auto rejects=[](const Snapshot &a,const Snapshot &b) {
+        const Assignment sentinel{{1,1,1,1},1024,{2,1,4}};
+        auto result=sentinel;
+        assert(!dedicatedAssignment(a,b,2,result) && result==sentinel);
+    };
+    for (unsigned n=0;n<32;++n) {
+        const unsigned other=(n+1)%32;
+        s=clean;
+        s.device[3]|=12|(n<<9)|(n<<15);
+        s.device[4]|=4|(n<<3);
+        s.device[0]|=12|(other<<9)|(other<<15);
+        s.device[1]|=4|(other<<3);
+        Assignment d{};
+        assert(dedicatedAssignment(s,next(s),2,d));
+        assert(!dedicatedAssignment(s,next(s),0,d));
+        for (unsigned i=0;i<12;++i) {
+            auto bad=s;
+            switch (i) {
+            case 0: bad.device[3]&=~4u; break;
+            case 1: bad.device[3]&=~8u; break;
+            case 2: bad.device[4]&=~4u; break;
+            case 3: bad.device[0]=owner(0,2)|4|(n<<9); break;
+            case 4: bad.device[0]=owner(0,2)|8|(n<<15); break;
+            case 5: bad.device[1]=instance(0)|4|(n<<3); break;
+            case 6: bad.device[6]=6|(n<<9); break; // no PFIFO route
+            case 7: bad.device[6]=10|(n<<15); break;
+            case 8: bad.device[6]=0x80000002; bad.device[7]=5|(n<<3); break;
+            case 9: bad.device[1]|=1u<<9; break;
+            case 10: bad.runMask[2]|=1u<<2; break;
+            case 11: bad.device[3]^=1u<<21; break;
+            }
+            rejects(bad,next(bad));
+            rejects(s,next(bad));
+        }
+        // Field order is not significant inside a validated chain.
+        const auto swap=s.device[4]; s.device[4]=s.device[3]; s.device[3]=swap;
+        Assignment result{};
+        assert(dedicatedAssignment(s,next(s),2,result) && result==d);
+    }
+    assert(accepted==32768 && wide==98304);
+    std::printf("GP106 domains: %u triples, %u wide IDs and 768 refusals. No device.\n",accepted,wide);
+}
+
 int main() {
     enableFields();
+    domainFields();
     unsigned count=0;
     for (unsigned i=0;i<copies;++i) for (unsigned list=0;list<16;++list)
         for (unsigned q=0;q<32;++q) for (bool legacy:{false,true}) {

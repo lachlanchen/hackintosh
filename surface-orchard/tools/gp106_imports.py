@@ -44,7 +44,7 @@ PMU = ("3b630f0da73d0aed5d457b29a08e2eac2c0140eb4bc66890deac0e30c5bdc3f2",
        "75a025445c9200119b81662d7692b2e9b16fa787bf883eb3e727cfd4d99d6727", HOST_SURVEY[2])
 
 
-COPY_OBJECT = "a4a1603150f181a282c46d66d7b4c1534818468223adba9f6ff35b8df6dab76e"
+COPY_OBJECT = "002d5df28a52a16a1814b68581c2c103fa5f0161867aa7fe74d96e9ef8e39f2a"
 COPY_PROVIDERS = {"com.apple.kpi.iokit": 12, "com.apple.kpi.libkern": 8,
                   "com.apple.kpi.mach": 3, "com.apple.iokit.IOPCIFamily": 4}
 LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"

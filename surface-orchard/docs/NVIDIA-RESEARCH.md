@@ -1959,6 +1959,36 @@ resolved 27 names; only `IOService::acknowledgePowerChange` was new.
 This supersedes the earlier 26-name copy object. No new kext, boot
 profile, live power callback, or physical GPU test is implied.
 
+#### Assignment before host allocation
+
+The [route decoder](../gpu/gp106/EngineRoute.cpp) now compares the
+interrupt, reset and fault assignments in the two existing TOP reads.
+Keep these three namespaces separate. Sharing a number across **different**
+namespaces is fine. Sharing a line with another TOP device, even one not
+on a PFIFO runlist, is not supported here. The host job also needs its
+own runlist and PBDMA. No extra MMIO or interrupt registration.
+
+The [Nouveau v6.12 TOP reader](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/top/gk104.c#L44-L63)
+retains seven fault ID bits. The [GP106 HAL](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/hal_gp106.c#L505-L551)
+selects a [five-bit decoder](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_top_gp106.h#L223-L245).
+Reject a marked ID above 31 instead of mapping it onto another fault
+source. A valid field containing zero is distinct from a missing field.
+Never inherit a missing interrupt, reset or fault ID from the preceding
+record. These checks apply to declared routes, not all physical wiring.
+
+Before allocating the first DMA buffer the [copy provider](../gpu/gp106/CopyProvider.cpp)
+compares the full table assignment with the dispatch from the board owner.
+It cannot obtain that authority from the hardware table. The dispatch
+fixture counts payload and control buffer requests separately to catch a
+refusal that is too late. Run the [route comparison](#gp106-copy-status)
+with the GP106 headers, including `hw_top_gp106.h`, then both copy
+builds above. The comparison checked 32,768 valid triples, rejected
+98,304 wider identities and exercised 768 missing, shared or inconsistent
+cases. The two sanitizer suites each exercised four complete modeled
+jobs and **192 interruptions**. The two kernel objects matched byte
+for byte, with the same 27 imports as before. No physical interrupt
+assignment or copy has been observed.
+
 ### Compute-only submission deadlines
 
 The runner rechecks elapsed time after cursor reads, then passes the

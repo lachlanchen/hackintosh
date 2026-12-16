@@ -2,7 +2,9 @@
 // The fixture supplies PCI and DMA behavior, not the scheduler decision.
 enum class DispatchFault {
     none, oldJob, wrongTicket, wrongWord, wrongInstance, range, multiple, zeroMask,
-    channelCount, noTime, staleStart, wrongEngine, wrongRunList, wrongQueue, wrongMask, shortTable,
+    missingInterrupt, multipleFaults, channelCount, noTime, staleStart,
+    wrongEngine, wrongRunList, wrongQueue, wrongMask, shortTable, wrongInterrupt, wrongFault,
+    sharedInterrupt, sharedReset, sharedFault, wideFault, unmarkedInterrupt, unmarkedFault,
     stalePlan, staleLead, rewindPlan, rewindLead,
     barAlias, lost, replaced, otherParent, otherService, retired, earlyWill, earlyOther,
     openWill, decodeWill, leadWill, runningWill, releaseWill, closeWill,
@@ -114,19 +116,31 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     Provider driver(ids,a,job,pci.bar,f.dma,copies);
     auto offered=job;
     auto lane=assigned;
-    uint32_t channels=4096,mask=expected.engineMask;
+    uint32_t channels=4096;
+    route::Domains domains{expected.engineMask,1u<<9,1u<<25};
+    auto *table=surveyTable(f);
     switch (fault) {
     case F::oldJob: --offered.generation; break;
     case F::wrongTicket: ++offered.ticket; break;
     case F::wrongInstance: --lane.instance; break;
     case F::range: lane.pbdma=4; break;
-    case F::multiple: ++mask; break;
-    case F::zeroMask: mask=0; break;
+    case F::multiple: ++domains.reset; break;
+    case F::zeroMask: domains.reset=0; break;
+    case F::missingInterrupt: domains.interrupt=0; break;
+    case F::multipleFaults: ++domains.fault; break;
     case F::channelCount: --channels; break;
     case F::wrongEngine: ++lane.engine; break;
     case F::wrongRunList: --lane.list; break;
     case F::wrongQueue: --lane.pbdma; break;
-    case F::wrongMask: mask=4; break;
+    case F::wrongMask: domains.reset=4; break;
+    case F::wrongInterrupt: domains.interrupt=1u<<21; break;
+    case F::wrongFault: domains.fault=1u<<9; break;
+    case F::sharedInterrupt: table[6]=10|(9u<<15); break;
+    case F::sharedReset: table[6]=6|(21u<<9); break;
+    case F::sharedFault: table[1]|=25u<<3; break;
+    case F::wideFault: table[4]|=1u<<8; break;
+    case F::unmarkedInterrupt: table[3]&=~8u; break;
+    case F::unmarkedFault: table[4]&=~4u; break;
     case F::shortTable: channels=2048; break;
     default: break;
     }
@@ -147,7 +161,7 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
         return tick;
     };
     IOPCIDevice unrelated;
-    alignas(page) HostDispatch permit(offered,lane,channels,mask,fault==F::wrongWord ? other : lead,
+    alignas(page) HostDispatch permit(offered,{lane,channels,domains},fault==F::wrongWord ? other : lead,
                                       fault==F::otherParent ? unrelated : pci,
                                       fault==F::otherService ? static_cast<IOService &>(pci) : f.owner);
     DispatchPower power{fault,life,permit};
@@ -162,6 +176,9 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     const auto result=compete<Result>(call,[](Result r){ return r.provider==Exit::busy; });
     assert(call().provider==Exit::busy && !life.approvals && !other);
     assert(result.copied()==(fault==F::none));
+    if (fault==F::none) assert(bus.bufferRequests==1 && bus.controls.bufferRequests==1);
+    if (fault>=F::oldJob && fault<=F::unmarkedFault)
+        assert(!bus.bufferRequests && !bus.controls.bufferRequests && !hw.switches);
     const bool early=(fault>=F::oldJob && fault<=F::staleStart) ||
                      (fault>=F::otherParent && fault<=F::earlyOther);
     assert(life.opens==unsigned(!early));
