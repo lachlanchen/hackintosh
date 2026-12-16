@@ -34,11 +34,11 @@ from verify_recovery import digest
 FUSION = Trial("fusion", MANUAL, "Manual GP106, mapped RGB and IR, native station clock", "-1")
 RADIO = "Kexts/MarvellW8897Kext.kext"
 SERIAL = "Kexts/BigSurface.kext/Contents/PlugIns/VoodooSerial.kext/Contents/MacOS/VoodooSerial"
-HELPERS = INVENTORY.with_name("fusion-helpers-2")
+HELPERS = INVENTORY.with_name("fusion-helpers-3")
 TOOLS = {
     "request-qualification": INVENTORY_HELPER,
-    "request-clock": "df27a43cd7c1329f71baacc6710e52392fe639b6cc9ee7a2290c0ac00deb559f",
-    "request-trial": "ca7c2dbff521f5584e1d5b63b993a0069b32e91e324a4605738e635750a489dc",
+    "request-clock": "c8c6fd3cccee105a9e239c7450bb9fa812df51a7dc1c220dea5c7f9363eaf412",
+    "request-trial": "a7b4477f8cf06d21ad63473a3c1d14e8404c7b83587d1dc6b69d14ab55fee1d8",
 }
 EXTRA = {
     WIFI_BIN: "4531c3c82bf155968eca4207e1ba506e25d483b3748510e80bb91d4bd1b3267d",
@@ -108,7 +108,7 @@ def prepare(builds, files, data):
     gpu,cam,wifi,helper = builds
     sources = {APP:cam/Path(APP).name, RADIO:wifi/"build/xcode/Build/Products/Release"/Path(RADIO).name}
     commands = {"request-qualification":gpu/"request-qualification",
-                "request-clock":wifi/"build/request-clock", "request-trial":helper/"request-trial"}
+                "request-clock":helper/"request-clock", "request-trial":helper/"request-trial"}
     for name,path in commands.items():
         require(plain(path) and digest(path)==TOOLS[name], "Unexpected local helper")
     for name,source in sources.items():

@@ -7,6 +7,8 @@ GPU = "art.lazying.driver.OrchardGP106Qualification"
 WIFI = "brainworks.driver.MarvellW8897"
 CAMERA_UUID = "965CB1C5-C0B1-3D67-8D93-701104783C96"
 WIFI_UUID = "54B1B995-0124-3862-A536-57116EE3BF52"
+LEGACY = "art.lazying.driver.OrchardCamera"
+LEGACY_UUID = "AFCE4921-251A-3343-95FF-1F4694AFD502"
 WAIT = "waiting-for-local-request"
 MAPPED = "host-checked-and-released"
 RELEASED = "host-span-checked-and-released"
@@ -30,7 +32,7 @@ def marks(keys):
     return {"orchard,"+k: b"\1" for k in keys}
 
 
-def drivers(loaded, inventory_uuid):
+def drivers(loaded, inventory_uuid, *, legacy_absent=False):
     wanted = {GPU: ("0.1.0",inventory_uuid), WIFI: ("1.0.0",WIFI_UUID), CAMERA: ("0.1.0",CAMERA_UUID)}
     found = set()
     for line in loaded.splitlines():
@@ -38,10 +40,48 @@ def drivers(loaded, inventory_uuid):
             continue
         m = re.search(r"\b((?:art\.lazying\.driver\.Orchard|brainworks\.driver\.Marvell)\w+)"
                       r"\s+\(([^)]+)\)\s+([\da-fA-F-]{36})\b", line)
+        # The AuxKC can load this exact older module even if the marked
+        # CIO2 device matched only FrontVideo. Never accept a service or client.
+        if m and m[1]==LEGACY and legacy_absent is True:
+            require(re.fullmatch(r"\s*\d+\s+0\s+(?:0x[0-9a-fA-F]+\s+){3}",line[:m.start()]),
+                    "Legacy module is referenced or cannot be identified")
+            wanted[LEGACY]=("0.1.0",LEGACY_UUID)
         require(m and m[1] not in found and wanted.get(m[1]) == (m[2],m[3].upper()),
                 "Unexpected or duplicate trial driver")
         found.add(m[1])
     require(found == wanted.keys(), "Need all three pinned fusion drivers")
+    return LEGACY in found
+
+
+def no_legacy_service(registry):
+    return all(registry("-c",kind,1)==[] for kind in ("OrchardCamera","OrchardCameraUserClient"))
+
+
+def wifi_status(data):
+    """Explain the manual handoff without implying a connection or requesting one."""
+    step=data.get("fusion_next")
+    if data.get("fusion_trial") not in ("waiting","manual") or not isinstance(step,str) or not step:
+        return "Fusion: device state unconfirmed. No radio request."
+    if step in ("identify","map-and-release","inspect-engines"):
+        return "Fusion: built-in Wi-Fi off during GTX checks. Normal macOS starts Wi-Fi automatically."
+    if step=="map-camera" or step=="seal-camera" or step.startswith("ir-"):
+        return "Fusion: built-in Wi-Fi off until the camera phase is closed."
+    if step in ("map-radio","attach","start"):
+        return "Fusion: radio not started. Manual phase: "+step+"."
+    if step=="measure-clock":
+        return "Fusion: station published. Link and traffic need separate checks."
+    return "Fusion: unknown phase. No radio request."
+
+
+def station_matches(data, nodes):
+    """Only for read-only station reports; not authority for a login or firmware action."""
+    ident=data.get("fusion_station")
+    return (data.get("fusion_trial")=="manual" and data.get("fusion_next")=="measure-clock" and
+            data.get("marvell_interface_published") is True and type(ident) is int and
+            0<ident<1<<64 and len(nodes)==1 and isinstance(nodes[0],dict) and
+            type(nodes[0].get("IORegistryEntryID")) is int and nodes[0]["IORegistryEntryID"]==ident and
+            nodes[0].get("IOPCIUseDeviceMapper") is True and
+            nodes[0].get("OrchardStationMapper")=="device-v1")
 
 
 def device(node, bdf, ids, keys, kind, bundle):
@@ -94,9 +134,9 @@ def check_camera(cam):
     return tuple(cam["Infrared"+key+"Status"] for key in ("Light","ID","Pattern","Preview"))
 
 
-def trial(loaded, ports, bdf, cameras, radios):
+def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     from orchard_postboot import INVENTORY_UUID, recorded_gtx
-    drivers(loaded, INVENTORY_UUID)
+    passive = drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent)
     require(len(cameras)==len(radios)==1, "Require the combined camera and radio")
     gpu = recorded_gtx(ports,bdf)
     g = device(gpu,"2:0:0",(0x10de,0x1c20,0x1414,0x24,0xa1,0x030200),
@@ -122,8 +162,18 @@ def trial(loaded, ports, bdf, cameras, radios):
     require(all(type(v) is int and 0<v<1<<64 for v in ids) and len(set(ids))==len(ids),
             "Invalid driver lifetimes")
     tag = sha256(b"".join(v.to_bytes(8,"little") for v in ids)).hexdigest()
-    return {"generation":tag,"gpu":stage_gpu(ports,bdf,g),"inventory":g["OrchardCapacityState"],
-            "camera":cm,"ir":check_camera(cam),"radio":wm,"attached":attached}
+    result = {"generation":tag,"passive_legacy":passive,"gpu":stage_gpu(ports,bdf,g),
+              "inventory":g["OrchardCapacityState"],"camera":cm,"ir":check_camera(cam),
+              "radio":wm,"attached":attached}
+    if attached:
+        siblings = [n for n in w["IORegistryEntryChildren"] if n.get("IOObjectClass")=="MarvellW8897Controller"]
+        require(len(siblings)==1 and siblings[0].get("CFBundleIdentifier")==WIFI,
+                "Missing or competing controller")
+        identity = siblings[0].get("IORegistryEntryID")
+        require(type(identity) is int and 0<identity<1<<64 and identity not in ids,
+                "Invalid controller lifetime")
+        result["controller"]=identity
+    return result
 
 
 def next_steps(row, controllers):
@@ -157,6 +207,9 @@ def next_steps(row, controllers):
     if not controllers:
         return ("attach",)
     card = controllers[0]
+    require(isinstance(card,dict) and card.get("IOObjectClass")=="MarvellW8897Controller" and
+            card.get("CFBundleIdentifier")==WIFI and type(card.get("IORegistryEntryID")) is int and
+            card["IORegistryEntryID"]==row.get("controller"), "Wrong controller")
     require(card.get("IOPCIUseDeviceMapper") is True and card.get("OrchardStationMapper")=="device-v1",
             "Unconfirmed station mapper")
     if idle_controller(card,True):

@@ -3,18 +3,13 @@
 #define ORCHARD_CAPACITY_ONLY
 #define ORCHARD_INVENTORY_ONLY
 #include "../gpu/gp106/RequestEnvironment.h"
+#include "ServiceAbsence.h"
 
 typedef enum { blocked, gpuWaiting, cameraWaiting, cameraReady, radioWaiting, radioReady } Phase;
 
-static bool none(const char *name) {
-    io_iterator_t it=0;
-    if (IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching(name),&it)!=KERN_SUCCESS)
-        return false;
-    io_service_t one=IOIteratorNext(it);
-    bool empty=!one && IOIteratorIsValid(it);
-    if (one) IOObjectRelease(one);
-    IOObjectRelease(it);
-    return empty;
+static bool camerasIdle(void) {
+    return serviceAbsent("OrchardCamera") && serviceAbsent("OrchardCameraUserClient") &&
+           serviceAbsent("OrchardFrontVideoClient");
 }
 
 static bool endpoint(io_service_t service,NSString *addr,NSArray *markers) {
@@ -42,9 +37,8 @@ static bool current(const char *kind,io_service_t wanted) {
 static Phase phase(io_service_t gpu,io_service_t cam,io_service_t gate) {
     if (!allowedBoot() || !recordedTable() || !fallbackReady() ||
         !current("OrchardGP106Qualification",gpu) || !current("OrchardFrontVideo",cam) ||
-        !current("OrchardNativeGate",gate) || !none("OrchardFrontVideoClient") ||
-        !none("OrchardCameraUserClient") || !none("OrchardRadioQualification") ||
-        !none("MarvellW8897Controller") ||
+        !current("OrchardNativeGate",gate) || !camerasIdle() ||
+        !serviceAbsent("OrchardRadioQualification") || !serviceAbsent("MarvellW8897Controller") ||
         !endpoint(cam,@"0:20:3",@[@"orchard,front-scene-trial",@"orchard,passive-preview",
                                    @"orchard,cio2-mapped"]) ||
         !endpoint(gate,@"1:0:0",@[@"orchard,native-wifi-trial",@"orchard,station-mapped",
@@ -66,13 +60,42 @@ static Phase phase(io_service_t gpu,io_service_t cam,io_service_t gate) {
     return [b isEqual:@"host-span-checked-and-released"] ? radioReady : blocked;
 }
 
+#ifdef ORCHARD_READ_ONLY_DIAGNOSTICS
+// Keep the read-only build free of the property setter and of any request arguments.
+static int run(io_service_t gpu,io_service_t cam,io_service_t gate,const char *arg) {
+    if (arg) return 2;
+    bool ready=true;
+#define EXPECT(label, condition) do { if (!(condition)) { puts("Not confirmed: " label); ready=false; } } while (0)
+    EXPECT("build, power and mapper",allowedBoot());
+    EXPECT("DMAR",recordedTable());
+    EXPECT("panel and independent link",fallbackReady());
+    EXPECT("GPU service",current("OrchardGP106Qualification",gpu));
+    EXPECT("camera service",current("OrchardFrontVideo",cam));
+    EXPECT("radio service",current("OrchardNativeGate",gate));
+    EXPECT("no camera clients or legacy service",camerasIdle());
+    EXPECT("no radio qualification driver",serviceAbsent("OrchardRadioQualification"));
+    EXPECT("no active radio",serviceAbsent("MarvellW8897Controller"));
+    EXPECT("camera endpoint",endpoint(cam,@"0:20:3",(@[@"orchard,front-scene-trial",
+           @"orchard,passive-preview",@"orchard,cio2-mapped"])));
+    EXPECT("radio endpoint",endpoint(gate,@"1:0:0",(@[@"orchard,native-wifi-trial",
+           @"orchard,station-mapped",@"orchard,station-clock",@"orchard,fusion"])));
+    EXPECT("station revision",[property(gate,CFSTR("OrchardNativeRevision")) isEqual:@"binding-18"]);
+    EXPECT("station state",[property(gate,CFSTR("OrchardNativeState")) isEqual:@"waiting"]);
+    EXPECT("class compatibility",!property(gate,CFSTR("OrchardClassMismatch")));
+    EXPECT("GTX registry snapshot",snapshot(gpu)!=Stop);
+    EXPECT("coordinated pre-attach phase",phase(gpu,cam,gate)!=blocked);
+#undef EXPECT
+    puts("Read-only diagnostics. No request.");
+    return ready ? 0 : 77;
+}
+#else
 static int run(io_service_t gpu,io_service_t cam,io_service_t gate,const char *arg) {
     if (arg && !strcmp(arg,"--check-attached")) {
         io_service_t card=uniqueService("MarvellW8897Controller");
         const QualificationReport state=snapshot(gpu);
         bool ok=card && (state==Released || state==InitNeeded || state==UnknownEngines) &&
             recordedTable() && allowedBoot() && fallbackReady() &&
-            none("OrchardFrontVideoClient") && none("OrchardCameraUserClient") &&
+            camerasIdle() && serviceAbsent("OrchardRadioQualification") &&
             [property(cam,CFSTR("OrchardCameraMapState")) isEqual:@"sealed"] &&
             [property(gate,CFSTR("OrchardNativeRevision")) isEqual:@"binding-18"] &&
             [property(gate,CFSTR("OrchardNativeState")) isEqual:@"matching"] &&
@@ -117,6 +140,7 @@ static int run(io_service_t gpu,io_service_t cam,io_service_t gate,const char *a
     }
     return 2;
 }
+#endif
 
 int main(int argc,const char **argv) {
     @autoreleasepool {

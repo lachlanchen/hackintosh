@@ -43,7 +43,9 @@ macOS build. Keep build and hardware gates in place across upgrades.
 single attended path for inventory-v1, CIO2 mapping, RGB/IR and the
 binding-18 station clock. It does not share a Wi-Fi owner with the
 mapper-only companion. Two driver builds matched; the host failure tests
-and seven virtual GRUB cases passed. First physical boot pending.
+and seven virtual GRUB cases passed. On a physical Fusion boot the
+[revised login check](FUSION.md#first-fusion-logins) and live observer
+agreed on the initial GTX phase, with the camera and radio waiting.
 Run `./orchard check-fusion-boot`, not the separate compute or lab commands.
 For automatic Wi-Fi and normal RGB service, still boot directly.
 

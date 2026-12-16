@@ -7,7 +7,8 @@ import tempfile
 import time
 
 from check_airdrop import join_totals, linked_port, observe, port_identity
-from orchard_postboot import gate_state, registry
+from orchard_postboot import gate_state, registry, report
+from fusion_state import station_matches, RELEASED, WIFI
 
 SAMPLE_TIMES = (0, 10, 30, 60, 90, 120)
 
@@ -46,10 +47,18 @@ def join_generation(expected):
         return None
     revision = gates[0].get("OrchardNativeRevision")
     identity = gates[0].get("IORegistryEntryID")
-    if type(identity) is not int or identity<=0 or gate_state(gates,revision)!="matching":
+    if type(identity) is not int or identity<=0:
+        return None
+    if revision=="binding-18":
+        gate = gates[0]
+        if (gate.get("IOObjectClass")!="OrchardNativeGate" or gate.get("CFBundleIdentifier")!=WIFI or
+                gate.get("OrchardNativeState")!="matching" or "OrchardClassMismatch" in gate or
+                gate.get("OrchardRadioMapState")!=RELEASED or gate.get("IOPCIUseDeviceMapper") is not True):
+            return None
+    elif gate_state(gates,revision)!="matching":
         return None
     nodes = registry("-c","MarvellW8897Controller",2)
-    if linked_port(nodes)!=expected:
+    if not expected or linked_port(nodes)!=expected or (revision=="binding-18" and not station_matches(report(),nodes)):
         return None
     counts = join_totals(nodes[0],revision=revision)
     if not counts or counts[4] or not counts[7] or counts[2]!=counts[3]:

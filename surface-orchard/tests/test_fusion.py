@@ -98,6 +98,10 @@ class CombinedTrial(unittest.TestCase):
         self.cards.append(card)
         self.w["IORegistryEntryChildren"].append(card)
         self.assertEqual(self.next(),("start",))
+        for bad in (109,True,None):
+            self.assertRaises(ValueError,f.next_steps,self.snapshot(),[dict(card,IORegistryEntryID=bad)])
+        with patch.dict(card,IORegistryEntryID=self.radio["IORegistryEntryID"]):
+            self.assertRaises(ValueError,self.next)
         card.update(OrchardNativePort=True,MarvellFirmwareBands=7,IORegistryEntryChildren=[
             {"IOObjectClass":"OrchardPort","IOInterfaceType":6,"BSD Name":"en4","OrchardStationReady":True},
             dict(IOObjectClass="OrchardInfra",IOInterfaceName="en4")])
@@ -147,6 +151,32 @@ class CombinedTrial(unittest.TestCase):
         for action in request.ACTIONS:
             self.assertTrue(request.arguments(action)[0].is_absolute())
 
+    def test_auxiliary_must_be_unreferenced_and_unattached(self):
+        line=f"  180  0 0x100 0x3000 0x3000 {f.LEGACY} (0.1.0) {f.LEGACY_UUID} <18 7 6 3>"
+        def checked(extra, absent=True):
+            return f.trial(self.loaded+extra,[self.port],self.bdf,[self.c],[self.w],legacy_absent=absent)
+        self.assertTrue(checked(line)["passive_legacy"])
+        self.assertFalse(checked("")["passive_legacy"])
+        for value in (False, None, 1):
+            self.assertRaises(ValueError,checked,line,value)
+        for bad in (line.replace("180  0","180  1"),line.replace(f.LEGACY_UUID,post.INVENTORY_UUID),
+                    line.replace("0.1.0","0.2.0"),line+"\n"+line):
+            self.assertRaises(ValueError,checked,bad)
+        for occupied in ("OrchardCamera","OrchardCameraUserClient"):
+            self.assertFalse(f.no_legacy_service(lambda _,key,d: [{}] if key==occupied else []))
+        self.c["IORegistryEntryChildren"].append({"IOObjectClass":"OrchardCamera"})
+        self.assertRaises(ValueError,checked,line)
+
+    def test_wifi_status_is_not_an_automatic_station(self):
+        self.assertNotIn(f.WIFI_UUID,post.STATION_REVISIONS)
+        self.assertNotIn("binding-18",post.STATION_REVISIONS.values())
+        for phase,word in [("identify","GTX"),("inspect-engines","GTX"),("map-camera","camera"),
+                           ("ir-standby","camera"),("seal-camera","camera"),("attach","not started"),
+                           ("start","not started"),("measure-clock","published")]:
+            data=dict(fusion_trial="manual",fusion_next=phase)
+            self.assertIn(word,f.wifi_status(data))
+            self.assertIn("unconfirmed",f.wifi_status(data | {"fusion_trial":"unconfirmed"}))
+
     def test_camera_skipped_and_no_airdrop_claim(self):
         self.inventory("size-confirmed-and-released")
         self.assertRaises(ValueError,self.next)
@@ -168,7 +198,10 @@ class CombinedTrial(unittest.TestCase):
                     self.assertRaises(ValueError,check_personalities,info,mapped=True,clock=True,fusion=True)
 
     def test_login_report_and_observer_veto(self):
+        busy = set()
         def registry(kind,key,*args):
+            if key in busy:
+                return [{}]
             return {"RP05":[self.port],"orchard,front-scene-trial":[self.c],"orchard,fusion":[self.w],
                     "IntelAccelerator":[{}],"IOMapper":[{}]}.get(key,[])
 
@@ -181,14 +214,33 @@ class CombinedTrial(unittest.TestCase):
             runner.return_value.returncode=1
             login=post.report(only_trial=True)
             request.baseline(login)
+            for bad in ({"legacy_camera_kext_loaded":True},{"fusion_passive_legacy":True},
+                        {"fusion_trial":"unconfirmed"},{"fusion_generation":None}):
+                self.assertRaises(ValueError,request.baseline,login | bad)
             self.assertEqual(login["fusion_generation"],self.snapshot()["generation"])
             self.assertIsNone(login["compute_trial"])
+            aux=f" 180  0 0x100 0x3000 0x3000 {f.LEGACY} (0.1.0) {f.LEGACY_UUID} <18 7 6 3>"
+            with patch.object(self,"loaded",self.loaded+aux):
+                passive=post.report(only_trial=True)
+                request.baseline(passive)
+                self.assertTrue(passive["fusion_passive_legacy"])
+                for kind in ("OrchardCamera","OrchardCameraUserClient","OrchardFrontVideoClient"):
+                    busy.add(kind)
+                    self.assertRaises(ValueError,request.baseline,post.report(only_trial=True))
+                    busy.remove(kind)
             with patch.dict(self.radio,OrchardNativeState="matching"):
                 self.assertRaises(ValueError,request.baseline,post.report(only_trial=True))
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
               patch.object(request,"camera_clients_present",return_value=False),
               patch.object(request,"route_present",return_value=True)):
             self.assertEqual(request.observe(login)[1],("identify",))
+            self.assertRaises(ValueError,request.observe,passive)
+            with patch.object(self,"loaded",self.loaded+aux):
+                self.assertRaises(ValueError,request.observe,login)
+                self.assertEqual(request.observe(passive)[1],("identify",))
+                busy.add("OrchardCamera")
+                self.assertRaises(ValueError,request.observe,passive)
+                busy.clear()
             with patch.dict(self.radio,IORegistryEntryID=999):
                 self.assertRaises(ValueError,request.observe,login)
             with patch.dict(self.camera,IORegistryEntryID=998):

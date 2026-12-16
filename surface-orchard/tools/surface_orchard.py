@@ -62,7 +62,9 @@ def describe(data, version, awdl, active=None):
     scene = camera.get("scene_build")
     print("macOS build:", data.get("macos_build","unknown"))
     if "fusion_trial" in data:
+        from fusion_state import wifi_status
         print("Combined trial (fusion.cfg):",data["fusion_trial"])
+        print(wifi_status(data))
         print("Manual GPU inventory, gated video and mapped station. Run ./orchard check-fusion-boot.")
         print("Station port:",data.get("marvell_interface_published"),"Bluetooth USB:",data.get("marvell_bluetooth_usb"))
         print("awdl0 present:",awdl,"No AirDrop or CUDA completion inferred.")

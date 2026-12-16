@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // One manual action per invocation. Never load firmware, join or change channels.
 #include "../../gpu/gp106/RequestDesktop.h"
+#include "../../fusion/ServiceAbsence.h"
 #include "StationReport.h"
 
 static NSDictionary *fields(io_service_t service,NSArray<NSString *> *names) {
@@ -24,21 +25,11 @@ static bool hasParent(io_service_t child,io_service_t owner) {
     return ok;
 }
 
-static bool none(const char *name) {
-    io_iterator_t it=0;
-    if (IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching(name),&it)!=KERN_SUCCESS)
-        return false;
-    io_service_t s=IOIteratorNext(it);
-    bool empty=!s && IOIteratorIsValid(it);
-    if (s) IOObjectRelease(s);
-    IOObjectRelease(it);
-    return empty;
-}
-
 static bool ready(io_service_t gate,io_service_t pci,io_service_t card) {
     if (!pci || !gate || !IOObjectConformsTo(pci,"IOPCIDevice") || !hasParent(gate,pci) ||
         !recordedTable() || !allowedBoot() || !fallbackReady() ||
-        !none("OrchardRadioQualification") || !none("OrchardFrontVideoClient")) return false;
+        !serviceAbsent("OrchardRadioQualification") || !serviceAbsent("OrchardFrontVideoClient") ||
+        !serviceAbsent("OrchardCameraUserClient") || !serviceAbsent("OrchardCamera")) return false;
     io_service_t again=uniqueService("OrchardNativeGate");
     bool same=again && IOObjectIsEqualTo(gate,again);
     if (again) IOObjectRelease(again);
@@ -55,7 +46,7 @@ static bool ready(io_service_t gate,io_service_t pci,io_service_t card) {
                      @"orchard,native-wifi-trial",@"orchard,native-wifi-ready",@"orchard,normal-station",
                      @"orchard,station-start",@"orchard,8897-map-trial",@"iommu-selection",
                      @"iommu-parent",@"IOPCIUseDeviceMapper"]),card!=0)) return false;
-    if (!card) return none("MarvellW8897Controller");
+    if (!card) return serviceAbsent("MarvellW8897Controller");
     return hasParent(card,pci);
 }
 

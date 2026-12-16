@@ -21,7 +21,7 @@ from verify_recovery import digest
 
 # Recorded internal readback, not a recipe for building a different Surface.
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
-MENU = "a995c09387ade1e81a50f3df439abd0a2c64471931ba08e3a5fc5c7207aa8069"
+MENU = "405c08c83d3a1f2bd610e2f25dc2b784aa7f5ce243433bcd869f96ded165a67e"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 

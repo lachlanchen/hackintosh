@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from orchard_postboot import COMPUTE_REVISIONS, STATION_REVISIONS, marvell_interface, registry, report
+from fusion_state import station_matches, wifi_status
 
 PEER_CLASSES = ("IO80211Interface", "IO80211VirtualInterface", "IO80211AWDLInterface")
 
@@ -171,7 +172,7 @@ POWER_LABELS = ("Off requests", "On requests", "scan waits", "disconnect or busy
 def power_totals(node, *, revision):
     """Station queue snapshot. Do not turn a submission into a radio indication."""
     raw = node.get("OrchardPowerTotals")
-    if revision != "binding-13" or not isinstance(raw, bytes) or len(raw) != 48:
+    if revision not in ("binding-13","binding-18") or not isinstance(raw, bytes) or len(raw) != 48:
         return None
     version, *counts = struct.unpack("<12I", raw)
     off, on, scans, drains, reversed_, started, down, up, refused, expired, failed = counts
@@ -187,7 +188,7 @@ def power_totals(node, *, revision):
 
 def association_totals(node, *, revision):
     raw = node.get("OrchardAssociationFailures")
-    if revision not in ("binding-12","binding-13") or not isinstance(raw,bytes) or len(raw)!=40:
+    if revision not in ("binding-12","binding-13","binding-18") or not isinstance(raw,bytes) or len(raw)!=40:
         return None
     version,last,*values=struct.unpack("<10I",raw)
     kind,code=divmod(last,65536)
@@ -200,7 +201,7 @@ def association_totals(node, *, revision):
 def session_totals(node, *, revision):
     """A sample taken by the manual status call. Counters can advance independently."""
     raw = node.get("OrchardSessionTotals")
-    if revision not in ("binding-11","binding-12","binding-13") or not isinstance(raw,bytes) or len(raw)!=64:
+    if revision not in ("binding-11","binding-12","binding-13","binding-18") or not isinstance(raw,bytes) or len(raw)!=64:
         return None
     version,*values,failure = struct.unpack("<16I",raw)
     if version!=1 or failure>=len(SESSION_FAILURES) or (values[-1] and not failure):
@@ -218,7 +219,8 @@ def join_totals(node, *, revision="binding-8"):
     steps = {("binding-8",1):JOIN_STEPS, ("binding-9",2):PERSONAL_STEPS,
              ("binding-10",2):PERSONAL_STEPS, ("binding-11",2):PERSONAL_STEPS,
              ("binding-12",2):PERSONAL_STEPS+("cooldown",),
-             ("binding-13",2):PERSONAL_STEPS+("cooldown",)}.get((revision,version))
+             ("binding-13",2):PERSONAL_STEPS+("cooldown",),
+             ("binding-18",2):PERSONAL_STEPS+("cooldown",)}.get((revision,version))
     if (not steps or not 0 < step < len(steps) or faults > 1 or
             not verified+faults <= writes <= addresses or not connected <= submitted <= candidates):
         return None
@@ -341,6 +343,14 @@ def corewlan_scan(mode):
 
 def station_status(data, nodes):
     """Report the furthest successful registration stage, not a guessed boot disk."""
+    fusion = "fusion_trial" in data
+    if fusion:
+        print(wifi_status(data))
+        if not station_matches(data,nodes):
+            return False
+        data = dict(data,marvell_build="native-binding-trial",native_gate="matching",native_revision="binding-18")
+    elif data.get("native_revision")=="binding-18":
+        return False
     build = data["marvell_build"]
     print("Marvell driver:", build)
     if build == "native-width-blocked":
@@ -354,7 +364,7 @@ def station_status(data, nodes):
             print("Orchard Ethernet-style driver. Apple Wi-Fi is not provided by this build.")
         return False
     print("Native gate:", data.get("native_gate"))
-    if data.get("native_revision") in STATION_REVISIONS.values():
+    if fusion or data.get("native_revision") in STATION_REVISIONS.values():
         print("Running revision:", data["native_revision"])
     if data.get("native_gate") != "matching" or len(nodes) != 1 or not isinstance(nodes[0], dict):
         print("Native controller not confirmed. No request made.")
@@ -385,7 +395,7 @@ def station_status(data, nodes):
             print("Association failure sample:",", ".join(
                 f"{k}={n}" for k,n in zip(ASSOCIATION_REASONS,values) if n))
             print(f"Last failure: {reason}, status {code}. Not a password diagnosis.")
-    if (data.get("native_revision") in ("binding-8","binding-9","binding-10","binding-11","binding-12","binding-13")
+    if ((fusion or data.get("native_revision") in ("binding-8","binding-9","binding-10","binding-11","binding-12","binding-13"))
             and "OrchardJoinTotals" in node):
         counts = join_totals(node,revision=data["native_revision"])
         if counts is None:
@@ -436,11 +446,13 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
         print("Native link changed or inactive. No CoreWLAN check.")
         return 77
     if not original:
-        if (not station_only and not nodes and registry("-c","OrchardGP106Qualification",1) and
-                report().get("compute_trial") in COMPUTE_REVISIONS.values()):
-            print("Isolated GTX boot: no Marvell station or peer Wi-Fi. Normal macOS has the station driver.")
-            print("The AirDrop menu item alone does not provide a peer connection.")
-            return 77
+        if not station_only and not nodes and registry("-c","OrchardGP106Qualification",1):
+            current = report()
+            if "fusion_trial" in current or current.get("compute_trial") in COMPUTE_REVISIONS.values():
+                print(wifi_status(current) if "fusion_trial" in current else
+                      "Isolated GTX boot: no Marvell station or peer Wi-Fi. Normal macOS has the station driver.")
+                print("The AirDrop menu item alone does not provide a peer connection.")
+                return 77
         print("No unique Surface Marvell network port. No interface guessed.")
         return 77
     name = original[0]
@@ -473,6 +485,9 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             print("Port changed during the check.")
             return 77
         if station_only:
+            if "fusion_trial" in data and not station_matches(report(),current):
+                print("Fusion station changed during the check.")
+                return 77
             if not marvell_interface(current):
                 return 77
             if expected_link is not None:

@@ -27,6 +27,14 @@ A black panel, loss of remote access, thermal warning, light that stays
 on or unconfirmed shutdown is reason to stop. Do not repeat a request
 or continue to a different device after a fault.
 
+The Apple Wi-Fi icon can be disabled here. This is expected until the
+manual radio phase. The Orchard menu identifies the combined test and
+does not scan, join, poll saved passwords or initiate a Bluetooth reconnect.
+Use `./orchard wifi` for the current reason. A status of 77 before
+publication is not a command to reinstall the radio. On the first check
+after login, allow the existing observer to finish. If its report is still
+missing or unconfirmed, check the observer rather than editing the record.
+
 To return to everyday operation, shut down normally, disconnect the
 Kingston and power on directly. No internal loader, NVRAM setting, boot
 order or existing shortcut has to be restored by this procedure.
@@ -80,7 +88,11 @@ same [closed-device check](../radio/mapper/RadioMapper.cpp), requires a
 successful release and admits one subsequent attachment. The mapped
 controller independently qualifies the live mapper before enabling decode.
 
-Use `./orchard airdrop` only after the station is up. A menu item or a
+After publication use `./orchard wifi` to check CoreWLAN and power,
+then `./orchard wifi-link` after a native join. With en1 still primary,
+`./orchard wifi-link --https --sustain` requests six interface-bound
+checks. It requires a stable port, controller, join and local address.
+Only then check `./orchard airdrop` for local prerequisites. A menu item or a
 clock value is not evidence of an Apple peer link. This build does **not**
 publish an AWDL interface or implement the peer synchronization, channel
 schedule and frame exchange. A real iPhone transfer is unverified.
@@ -99,7 +111,10 @@ the same system. They are **not** a general installation recipe.
    Use the known signed camera extension, Voodoo dependencies and pinned
    OV8865/OV7251 inputs from the camera build. Never use a placeholder team.
 2. Build in separate directories. The compiler scripts do not install
-   or activate a driver.
+   or activate a driver. Use the same new helper build directory for
+   both manual commands (station clock and phase handoff). Its
+   `diagnose` executable checks the pre-attachment registry only;
+   it has no property setter and never authorizes a transition.
 3. Prepare a private candidate from those build directories and
    compare it with the reviewed hash set. The stage command with
    `check` only reads the USB. It does not publish or select an entry.
@@ -148,6 +163,32 @@ to OpenCore, not to the preceding Surface boot selection or GRUB.
   pre-existing files under SB2, 20 other shortcuts and the 1,042-file
   recovery check were unchanged. The disposable rollback rehearsal
   restored the known 401-file daily profile and both daily loaders.
-- The old physical-v2 boot refused the fusion preflight. No combined
-  hardware result has been recorded yet. Do not promote this profile to
-  the internal disk based on build, mock, VM or USB evidence.
+- The old physical-v2 boot refused the fusion preflight. Do not promote
+  this profile to the internal disk based on build, mock, VM or USB evidence.
+
+## First Fusion logins
+
+**2026-12-16, 24G720.** The first real login failed closed before a
+request. The original auxiliary camera module was loaded with zero
+references even though the marked CIO2 device had only the mapped
+FrontVideo child. The new observer records this exact auxiliary UUID
+and version separately. It refuses an attached legacy service, either
+client at login, another camera child, a changed module set, or a
+different lifetime of any of the seven required registry objects.
+The ordinary profiles keep their original checks.
+
+Independently, IOKit returned success and a null iterator for every
+absent service tested on this boot. The previous helper called
+`IOIteratorIsValid` on the null handle. The [shared absence check](../fusion/ServiceAbsence.h)
+handles the successful empty case described in the macOS 15.2 SDK
+`IOKitLib.h`, while rejecting failed queries and invalidated iterators.
+The [host test](../tests/fusion_absence.c) also checks object releases.
+Three local builds of the updated helpers matched. No kext changed.
+
+On the next real boot the login observation and the separate live read
+agreed on **identify**, idle camera, locked IR pattern and preview, and
+waiting radio. AC, the Intel panel, en1 and the recorded remapping table
+passed. The refreshed menu identified the waiting station; the installed
+daily jobs and camera release 11 passed their separate file checks.
+This is boot and preflight evidence, not GPU execution, camera capture,
+a Wi-Fi join or a peer connection.

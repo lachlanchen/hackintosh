@@ -12,7 +12,7 @@ from camera_runtime import registry, run, verify_stream_release
 from check_gpu import READER, camera_clients_present, login_snapshot, recorded_dmar
 from check_restart import route_present
 from cuda_pascal import surface_endpoint, surface_ports
-from fusion_state import require, trial, next_steps
+from fusion_state import require, trial, next_steps, no_legacy_service
 from orchard_postboot import gtx_generation
 from stage_fusion import HELPERS, check_helpers
 from trial_devices import GUARD, IMAGE, IR_PATTERN, IR_STILL, TOOL, camera_wiring, completed
@@ -30,7 +30,8 @@ def baseline(login):
             login.get("intel_accelerator_attached") is True and login.get("gtx_generation") and
             login.get("gpu_aperture")=={"state":"waiting-for-local-request","silicon_verified":False} and
             login.get("marvell_controller_attached") is False and login.get("marvell_bluetooth_usb") is False and
-            login.get("legacy_camera_kext_loaded") is False and
+            type(login.get("legacy_camera_kext_loaded")) is bool and
+            login["legacy_camera_kext_loaded"] is login.get("fusion_passive_legacy",False) and
             re.fullmatch("[a-f0-9]{64}",str(login.get("fusion_generation"))),
             "No complete idle fusion.cfg report from this login")
 
@@ -42,22 +43,18 @@ def observe(login):
     ports = surface_ports(roots)
     cameras = registry("-k","orchard,front-scene-trial",2)
     radios = registry("-k","orchard,fusion",2)
-    row = trial(loaded,ports,bdf,cameras,radios)
+    require(no_legacy_service(registry),"Competing camera driver or client")
+    row = trial(loaded,ports,bdf,cameras,radios,legacy_absent=True)
+    require(row["passive_legacy"] is login.get("fusion_passive_legacy",False),
+            "Auxiliary camera module changed since login")
     require(gtx_generation(ports,bdf)==login["gtx_generation"] and row["generation"]==login["fusion_generation"],
             "Different PCI or driver lifetime than login")
     cards = registry("-c","MarvellW8897Controller",2)
     steps = next_steps(row,cards)
-    if cards:
-        sibling = [n for n in radios[0]["IORegistryEntryChildren"]
-                   if n.get("IOObjectClass")=="MarvellW8897Controller"]
-        identity = cards[0].get("IORegistryEntryID")
-        require(type(identity) is int and identity>0 and len(sibling)==1 and
-                sibling[0].get("IORegistryEntryID")==identity, "Wrong controller")
-        row["controller"] = identity
     if steps[0]!="measure-clock":
         require(not any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c
                         for n in registry("-c","IOUSBHostDevice",1)), "Unexpected active Bluetooth radio")
-    require(not camera_clients_present() and route_present() and
+    require(not camera_clients_present() and no_legacy_service(registry) and route_present() and
             b"AC Power" in run("/usr/bin/pmset","-g","ps") and registry("-c","IntelAccelerator",1),
             "Require closed cameras, independent en1, AC and the Intel panel")
     return row,steps

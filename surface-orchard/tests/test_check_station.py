@@ -21,6 +21,27 @@ NATIVE = dict(CTRL, OrchardNativeController=True, OrchardNativePort=True, Marvel
 
 
 class StationTests(unittest.TestCase):
+    @patch("check_station.report")
+    @patch("check_station.registry")
+    def test_mapped_station_requires_complete_fusion_observation(self,registry,report):
+        gate = dict(IOObjectClass="OrchardNativeGate",IORegistryEntryID=100,CFBundleIdentifier=check.WIFI,
+                    OrchardNativeRevision="binding-18",OrchardNativeState="matching",
+                    OrchardRadioMapState=check.RELEASED,IOPCIUseDeviceMapper=True)
+        card = dict(NATIVE,IOPCIUseDeviceMapper=True,OrchardStationMapper="device-v1",
+                    OrchardJoinTotals=struct.pack("<11I",2,20,2,2,2,0,5,1,1,15,0))
+        registry.side_effect=lambda _,kind,d: [gate] if kind=="OrchardNativeGate" else [card]
+        data = dict(fusion_trial="manual",fusion_next="measure-clock",fusion_station=123,
+                    marvell_interface_published=True)
+        report.return_value=data
+        expected=check.linked_port([card])
+        self.assertEqual(check.join_generation(expected),(100,"binding-18",2,1,1))
+        for obj,change in ((gate,dict(OrchardRadioMapState="checking")),(gate,dict(OrchardClassMismatch="X")),
+                           (card,dict(OrchardStationMapper="other")),(card,dict(IOPCIUseDeviceMapper=1)),
+                           (data,dict(fusion_station=456)),(data,dict(fusion_trial="unconfirmed")),
+                           (data,dict(fusion_next="start")),(data,dict(marvell_interface_published=False))):
+            with patch.dict(obj,change):
+                self.assertIsNone(check.join_generation(expected))
+
     @patch("check_station.registry")
     def test_join_fingerprint_tracks_the_record_not_an_en_number(self,registry):
         gate=dict(IOObjectClass="OrchardNativeGate",IORegistryEntryID=100,

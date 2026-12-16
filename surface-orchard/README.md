@@ -83,8 +83,10 @@ maintenance only, not a command to run at sign-in.
 Kingston, choose `configfile /fusion.cfg` at GRUB. Keep AC, the base and
 the independent USB network connected. Leave Camera closed, sign in and
 run `./orchard check-fusion-boot` first. Read the [test order](docs/FUSION.md)
-before any request. This is a manual hardware trial, not CUDA or AirDrop.
-Use ordinary startup for automatic Wi-Fi and the daily camera drivers.
+before any request. The **Wi-Fi icon can be off** until the manual
+radio phase. `./orchard wifi` reports why. This is a manual hardware
+trial, not CUDA or AirDrop. Use ordinary startup for automatic Wi-Fi
+and the daily camera drivers.
 
 **Built-in Wi-Fi off on compute.cfg or pair.cfg?** The GPU driver uses a different
 memory-mapping configuration. The compute test deliberately omits the

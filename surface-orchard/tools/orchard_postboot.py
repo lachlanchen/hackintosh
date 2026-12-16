@@ -351,15 +351,21 @@ def report(only_trial=False):
     if any("orchard,cio2-mapped" in device for device in nodes):
         # Keep the old, mutually exclusive lab and compute checks intact.
         # The combined profile needs all newer UUIDs and a fresh idle snapshot.
-        from fusion_state import trial, next_steps
+        from fusion_state import trial, next_steps, no_legacy_service, require
         fusion["fusion_trial"] = "unconfirmed"
         try:
-            row = trial(loaded, surface_ports(roots), bdf, nodes, registry("-k","orchard,fusion",2))
+            require(no_legacy_service(registry),"Competing camera driver or client")
+            row = trial(loaded, surface_ports(roots), bdf, nodes, registry("-k","orchard,fusion",2),
+                        legacy_absent=True)
             steps = next_steps(row, controllers)
-            fusion["fusion_trial"] = "manual"
-            if (steps == ("identify",) and not camera_clients_present() and
+            fusion.update(fusion_trial="manual",fusion_next=steps[0])
+            if row["attached"] and steps[0]=="measure-clock":
+                # Descriptive only; never include a mapped trial in the startup allowlist.
+                fusion["fusion_station"]=row["controller"]
+            if (steps == ("identify",) and no_legacy_service(registry) and not camera_clients_present() and
                     not any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb)):
-                fusion = {"fusion_trial":"waiting","fusion_generation":row["generation"]}
+                fusion.update(fusion_trial="waiting",fusion_generation=row["generation"],
+                              fusion_passive_legacy=row["passive_legacy"])
         except (KeyError, ValueError, TypeError, AttributeError):
             pass
     return {

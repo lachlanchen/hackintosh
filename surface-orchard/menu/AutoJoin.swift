@@ -3,7 +3,8 @@ import CryptoKit
 import IOKit.kext
 
 enum RadioBuild {
-    case normal, scanList, retired, nativeTrial, compute, unknown
+    case normal, scanList, retired, nativeTrial, compute, fusion, unknown
+    var manualTrial: Bool { self == .compute || self == .fusion }
     enum Refresh { case none, snapshot, scan }
     static let recovery = "7fea12995fcf3d868d5e4526459c9cb3"
 
@@ -27,6 +28,19 @@ enum RadioBuild {
     private static let stationID = "brainworks.driver.MarvellW8897"
     private static let computeID = "art.lazying.driver.OrchardGP106Qualification"
     private static let mapperID = "art.lazying.driver.OrchardRadioQualification"
+    private static let cameraID = "art.lazying.driver.OrchardFrontVideo"
+
+    // Display only. A combined test never grants Orchard login power, join or scan privileges.
+    static func combined(build: String, drivers: [String: [String: Any]]) -> Bool {
+        guard build == "24G720", drivers[mapperID] == nil else { return false }
+        let pinned = [stationID: "54b1b99501243862a53657116ee3bf52",
+                      cameraID: "965cb1c5c0b13d678d93701104783c96",
+                      computeID: "0400a2a77f8f3489aabfa7d53b5c4abb"]
+        return pinned.allSatisfy { name, uuid in
+            guard let data = drivers[name]?["OSBundleUUID"] as? Data, data.count == 16 else { return false }
+            return data.map { String(format: "%02x", $0) }.joined() == uuid
+        }
+    }
 
     static func computeOnly(build: String, drivers: [String: [String: Any]]) -> Bool {
         guard build == "24G720", drivers[stationID] == nil,
@@ -41,7 +55,7 @@ enum RadioBuild {
         var build = [CChar](repeating: 0, count: 64)
         var size = build.count
         guard sysctlbyname("kern.osversion", &build, &size, nil, 0) == 0,
-              let info = KextManagerCopyLoadedKextInfo([stationID, computeID, mapperID] as CFArray, ["OSBundleUUID"] as CFArray)?
+              let info = KextManagerCopyLoadedKextInfo([stationID, computeID, mapperID, cameraID] as CFArray, ["OSBundleUUID"] as CFArray)?
                 .takeRetainedValue() as? [String: [String: Any]] else { return nil }
         return (String(cString: build), info)
     }
@@ -49,6 +63,7 @@ enum RadioBuild {
     static func running() -> RadioBuild {
         guard let (build, info) = loaded() else { return .unknown }
         if computeOnly(build: build, drivers: info) { return .compute }
+        if combined(build: build, drivers: info) { return .fusion }
         guard info[computeID] == nil, info[mapperID] == nil,
               let uuid = info[stationID]?["OSBundleUUID"] as? Data else { return .unknown }
         return identify(build: build, uuid: uuid)
@@ -73,6 +88,11 @@ enum RadioBuild {
     func title(_ link: Link) -> String {
         switch self {
         case .compute: return "GPU test: built-in Wi-Fi off"
+        case .fusion:
+            guard link.native, link.validPort else {
+                return link.present ? "Fusion: Wi-Fi station not ready" : "Fusion: waiting for manual Wi-Fi startup"
+            }
+            return link.active ? "Fusion: Apple Wi-Fi active" : "Fusion: Apple Wi-Fi not connected"
         case .retired: return "Wi-Fi paused: retired driver after a kernel panic"
         case .nativeTrial:
             guard link.native, link.validPort else { return "Apple Wi-Fi: station not ready" }
