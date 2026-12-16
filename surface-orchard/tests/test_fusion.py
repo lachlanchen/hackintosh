@@ -417,8 +417,35 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login)
 
     def test_board_login_cannot_cross_profile(self):
+        self.board_login(False)
+
+    def test_receipt_profile_cannot_assume_the_original_controller_or_keyboard(self):
+        self.board_login(True)
+
+    def board_login(self, receipt):
+        import typing_status
+        from test_typing_status import surface
         self.board()
+        keyboard=surface()
+        if receipt:
+            self.radio["OrchardStationReceipt"]="rx-v1"
+            self.assertRaises(ValueError,self.next)
+            self.loaded=self.loaded.replace(f.BOARD_WIFI_UUID,f.RECEIPT_UUID)
+            self.assertRaises(ValueError,self.next)
+            driver="com.xavier.BigSurfaceHIDDriver (1.0.0) "+f.TYPING_UUID+"\n"
+            self.loaded+=driver
+            self.assertNotIn(f.RECEIPT_UUID,post.STATION_REVISIONS)
+            self.assertEqual(self.next(),("identify",))
+            for fake in (self.loaded+driver,self.loaded.replace(f.TYPING_UUID,f.RECEIPT_UUID),
+                         self.loaded.replace(f.RECEIPT_UUID,f.BOARD_WIFI_UUID)):
+                with patch.object(self,"loaded",fake):
+                    self.assertRaises(ValueError,self.next)
+            for stamp in (1,None,"rx-v2",b"rx-v1"):
+                with patch.dict(self.radio,OrchardStationReceipt=stamp):
+                    self.assertRaises(ValueError,self.next)
         def registry(kind,key,*args):
+            if key==typing_status.CLASS:
+                return [keyboard]
             return {"RP05":[self.port],"orchard,front-scene-trial":[self.c],"orchard,fusion":[self.w],
                     "IntelAccelerator":[{}],"IOMapper":[{}]}.get(key,[])
         def read(path,*args):
@@ -428,6 +455,13 @@ class CombinedTrial(unittest.TestCase):
               patch.object(post.subprocess,"run") as runner):
             runner.return_value.returncode=1
             login=post.report(only_trial=True)
+            if receipt:
+                self.assertIs(login["fusion_receipt"],True)
+                with patch.dict(keyboard,OrchardTypingGuard=False):
+                    denied=post.report(only_trial=True)
+                    self.assertEqual(denied["fusion_trial"],"unconfirmed")
+                    self.assertNotIn("fusion_next",denied)
+                    self.assertRaises(ValueError,request.baseline,denied)
         request.baseline(login)
         self.assertIs(login["fusion_board"],True)
         self.assertEqual(f.profile_name(login),"all.cfg")
@@ -435,10 +469,33 @@ class CombinedTrial(unittest.TestCase):
               patch.object(request,"camera_clients_present",return_value=False),
               patch.object(request,"route_present",return_value=True)):
             self.assertEqual(request.observe(login)[1],("identify",))
+            if receipt:
+                with patch.dict(keyboard,OrchardTypingGuard=False):
+                    self.assertRaises(ValueError,request.observe,login)
+            for marker in (not receipt,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_receipt":marker})
             for bad in (False,None,1):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_board":bad})
             del login["fusion_board"]
             self.assertRaises(ValueError,request.observe,login)
+
+    def test_receipt_helper_is_only_for_new_clock_operations(self):
+        import stage_receipt_all as candidate
+        self.assertEqual(candidate.ALL.shortcut,candidate.board.ALL.shortcut)
+        self.assertNotEqual(candidate.ALL.profile,candidate.board.ALL.profile)
+        with tempfile.TemporaryDirectory() as work:
+            root=Path(work).resolve()
+            self.assertRaises(ValueError,candidate.clock_helper,root)
+            self.assertRaises(ValueError,candidate.check,root,{"config.plist":"wrong"})
+            with patch.object(candidate,"clock_helper",return_value=root/"clock") as validate:
+                for op in ("measure-clock","clock-status"):
+                    self.assertRaises(ValueError,request.arguments,op,receipt=True)
+                    self.assertNotEqual(request.arguments(op,board=True)[0],root/"clock")
+                    self.assertEqual(request.arguments(op,board=True,receipt=True)[0],root/"clock")
+                for op in request.GPU+request.HANDOFF:
+                    self.assertEqual(request.arguments(op,board=True),
+                                     request.arguments(op,board=True,receipt=True))
+                self.assertEqual(validate.call_count,2)
 
     def test_read_only_gpu_report_requires_stable_complete_inventory(self):
         import check_gpu as gpu

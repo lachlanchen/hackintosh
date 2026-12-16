@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerOpportunity.h"
+#include "ReceiptStamp.h"
 
 /* Value types shared by the C receive worker and nonmoving probe.
  * No pointer into a recycled descriptor or firmware packet survives. */
@@ -15,12 +16,6 @@ typedef struct {
     orchard_peer_binding binding;
     t_u64 early, late, confirmed;
 } orchard_aw_observation;
-
-typedef struct {
-    /* Zero period means absolute. For a narrow counter the lower edge is
-     * in (0,period] and the upper edge may extend into the following turn. */
-    t_u64 early_ns, late_ns, period_ns;
-} orchard_rx_stamp;
 
 typedef struct {
     orchard_rx_stamp stamp;

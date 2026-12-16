@@ -16,9 +16,11 @@ static struct {
     t_u32 progressed,received,released,accepted,write_count,checks;
     t_u64 clock[3];
     unsigned limit,clock_fault;
+#ifndef ORCHARD_STATION_TIMEBASE
     const orchard_peer_binding *link;
     orchard_aw_pending pending;
     unsigned sampled;
+#endif
     int normal;
 } ingress;
 
@@ -112,6 +114,7 @@ static void rx_histogram(void *ctx,t_u32 index,t_u16 rate,t_s8 snr,t_s8 floor,t_
     assert(ctx==&adapter && !index && ingress.normal);
 }
 
+#ifndef ORCHARD_STATION_TIMEBASE
 static mlan_status rx_time(void *ctx,t_u64 *ns)
 {
     assert(ctx==&adapter && !locked && !ingress.normal && ingress.checks<3);
@@ -135,6 +138,15 @@ static mlan_status rx_deliver(void *ctx,mlan_buffer *p)
     assert(!__builtin_memcmp(ingress.output+14,p->pbuf+p->data_offset+30,bytes-14));
     return MLAN_STATUS_SUCCESS;
 }
+#else
+static mlan_status rx_deliver(void *ctx,mlan_buffer *p)
+{
+    assert(ctx==&adapter && p==ingress.detached && !locked && !p->bss_index);
+    assert(p->data_len==70 && !__builtin_memcmp(ingress.output,p->pbuf+p->data_offset,70));
+    ++ingress.received;
+    return MLAN_STATUS_SUCCESS;
+}
+#endif
 
 static mlan_status rx_release(mlan_adapter *a,mlan_buffer *p,mlan_status rc)
 {
@@ -146,6 +158,7 @@ static mlan_status rx_release(mlan_adapter *a,mlan_buffer *p,mlan_status rc)
     return rc;
 }
 
+#ifndef ORCHARD_STATION_TIMEBASE
 // Only on the bound peer worker. Never route a management frame to
 // Ethernet or report it as an accepted peer data packet.
 static mlan_status rx_observe(void *ctx,mlan_buffer *p)
@@ -161,6 +174,7 @@ static mlan_status rx_observe(void *ctx,mlan_buffer *p)
     }
     return wlan_ops_sta_process_rx_packet(ctx,p);
 }
+#endif
 
 static void ingress_setup(void)
 {
@@ -172,7 +186,11 @@ static void ingress_setup(void)
     card.rxbd_wrptr=ring_position(RingSize);
     card.txbd_wrptr=0;
     mlan_callbacks *cb=&adapter.callbacks;
+#ifdef ORCHARD_STATION_TIMEBASE
+    cb->moal_get_boot_ktime=continuous;
+#else
     cb->moal_get_boot_ktime=rx_time;
+#endif
     cb->moal_memcmp=rx_compare;
     cb->moal_map_memory=rx_map;
 #ifdef ORCHARD_STATION_RING
@@ -186,9 +204,11 @@ static void ingress_setup(void)
     cb->moal_recv_packet=rx_deliver;
     cb->moal_hist_data_add=rx_histogram;
     adapter.ops.data_complete=rx_release;
-    adapter.priv[1]->rx_pkt_info=1;
     adapter.priv[0]->ops.process_rx_packet=wlan_ops_sta_process_rx_packet;
+#ifndef ORCHARD_STATION_TIMEBASE
+    adapter.priv[1]->rx_pkt_info=1;
     adapter.priv[1]->ops.process_rx_packet=rx_observe;
+#endif
     util_init_list_head(&adapter,&adapter.rx_data_queue,MFALSE,NULL);
     adapter.rx_data_queue.plock=&locked;
     for (unsigned i=0;i<RingSize;++i) {
@@ -204,8 +224,10 @@ static void ingress_setup(void)
 static mlan_buffer *queue_buffer(mlan_buffer *p)
 {
     const unsigned index=ingress.progressed%RingSize;
+#ifndef ORCHARD_STATION_TIMEBASE
     p->orchard_rx_revision=~(t_u64)0; /* recycled private metadata */
     p->orchard_rx_seen=~(t_u64)0;
+#endif
     ++ingress.progressed;
 #ifdef ORCHARD_STATION_RING
     const unsigned previous=ingress.progressed-1;
@@ -228,6 +250,7 @@ static mlan_buffer *queue_buffer(mlan_buffer *p)
     return p;
 }
 
+#ifndef ORCHARD_STATION_TIMEBASE
 static mlan_buffer *ring_arrival(unsigned payload)
 {
     const mlan_adapter *a=&adapter;
@@ -418,3 +441,4 @@ static void ingress_cases(const orchard_aw_grant *remote,orchard_local_aw owner,
     adapter.callbacks.moal_get_boot_ktime=continuous;
     puts("Passed: PCIe RX 3072 peer and 1024 station frames, 17 timing, lifetime and policy failures.");
 }
+#endif

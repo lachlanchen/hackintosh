@@ -37,6 +37,9 @@ static bool ready(io_service_t gate,io_service_t pci,io_service_t card) {
         fields(gate,@[@"OrchardNativeRevision",@"OrchardNativeState",@"OrchardClassMismatch",
 #ifdef ORCHARD_FUSION
                       @"OrchardRadioMapState",@"IOPCIUseDeviceMapper",
+#ifdef ORCHARD_STATION_RECEIPT
+                      @"OrchardStationReceipt",
+#endif
 #endif
                       ]),
         fields(pci,@[@"pcidebug",@"orchard,station-mapped",@"orchard,station-clock",
@@ -88,10 +91,17 @@ static NSArray *station(io_service_t card) {
     return result;
 }
 
+#ifdef ORCHARD_STATION_RECEIPT
+static bool status(io_connect_t handle,uint64_t v[5]) {
+    uint32_t count=5;
+    return IOConnectCallScalarMethod(handle,19,NULL,0,v,&count)==KERN_SUCCESS && receiptResult(v,count);
+}
+#else
 static bool status(io_connect_t handle,uint64_t v[4]) {
     uint32_t count=4;
     return IOConnectCallScalarMethod(handle,19,NULL,0,v,&count)==KERN_SUCCESS && clockResult(v,count);
 }
+#endif
 
 static int inspect(io_service_t gate,io_service_t pci,io_service_t card,
                    bool attach,bool begin,bool read) {
@@ -117,7 +127,11 @@ static int inspect(io_service_t gate,io_service_t pci,io_service_t card,
     if (!link) return 77;
     io_connect_t handle=0;
     if (IOServiceOpen(card,mach_task_self(),0,&handle)!=KERN_SUCCESS) return 77;
+#ifdef ORCHARD_STATION_RECEIPT
+    uint64_t v[5]={0};
+#else
     uint64_t v[4]={0};
+#endif
     bool ok=status(handle,v) && ready(gate,pci,card) && [link isEqual:station(card)];
     if (ok && begin) {
         if (v[0]!=0) {
@@ -132,6 +146,15 @@ static int inspect(io_service_t gate,io_service_t pci,io_service_t card,
     if (IOServiceClose(handle)!=KERN_SUCCESS || !ok ||
         !ready(gate,pci,card) || ![link isEqual:station(card)]) return 77;
     if (begin) return 0;
+#ifdef ORCHARD_STATION_RECEIPT
+    if (v[0]) {
+        unsigned bins[7];
+        for (unsigned i=0;i<7;++i) bins[i]=(v[4]>>(8*i))&255;
+        printf("Station descriptors: other %u, plain %u, base pair %u, partial %u, "
+               "unsuitable %u, candidate 32-bit %u, candidate 64-bit %u. No calibrated RX clock.\n",
+               bins[0],bins[1],bins[2],bins[3],bins[4],bins[5],bins[6]);
+    }
+#endif
     if (v[0]!=5) {
         const char *reason[]={"No request.","Pending.","Failed or disconnected.",
                               "Timing budget exceeded.","Clock samples disagree."};

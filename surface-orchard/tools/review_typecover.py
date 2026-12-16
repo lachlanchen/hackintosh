@@ -128,6 +128,20 @@ def variant(data):
     row.update(BundlePath=BUNDLE, MinKernel="24.6.0", MaxKernel="24.6.0")
     return plistlib.dumps(config, sort_keys=False)
 
+def signed_copy(trial, dest):
+    """Sign the standalone copy only; leave the nested stock plugin intact."""
+    require(trial.resolve(strict=True)==trial and inventory(trial)=={EXE:TYPING,INFO:METADATA},
+            "Unexpected Type Cover build")
+    shutil.copytree(trial, dest, symlinks=True, copy_function=shutil.copyfile)
+    require(inventory(dest) == {EXE:TYPING, INFO:METADATA}, "Unexpected copy of Type Cover build")
+    for args in (("--sign", "-", "--timestamp=none"), ("--verify", "--strict")):
+        subprocess.run(["/usr/bin/codesign", *args, dest], check=True, capture_output=True, timeout=30)
+    extra = inventory(dest)
+    require(set(extra) == {EXE, INFO, "Contents/_CodeSignature/CodeResources"} and
+            extra[INFO] == METADATA, "Unexpected temporary signature")
+    return extra
+
+
 def review(work):
     private = checked_workspace()
     reference = private/NAME
@@ -144,14 +158,7 @@ def review(work):
         shutil.copytree(source, folder, symlinks=True, copy_function=shutil.copyfile)
         require(inventory(folder) == before, "Different scratch profile")
         dest = folder/"Kexts"/BUNDLE
-        shutil.copytree(trial, dest, symlinks=True, copy_function=shutil.copyfile)
-        require(inventory(dest) == {EXE:TYPING, INFO:METADATA}, "Unexpected copy of Type Cover build")
-        # Sign only the temporary standalone plugin. The parent bundle stays intact.
-        for args in (("--sign", "-", "--timestamp=none"), ("--verify", "--strict")):
-            subprocess.run(["/usr/bin/codesign", *args, dest], check=True, capture_output=True, timeout=30)
-        extra = inventory(dest)
-        require(set(extra) == {EXE, INFO, "Contents/_CodeSignature/CodeResources"} and
-                extra[INFO] == METADATA, "Unexpected temporary signature")
+        extra = signed_copy(trial, dest)
         cfg = folder/"config.plist"
         current = source/"config.plist"
         data = variant(current.read_bytes())

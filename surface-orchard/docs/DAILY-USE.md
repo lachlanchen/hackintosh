@@ -400,6 +400,9 @@ for the property override. The shared SDK is unchanged.
 No USB write, keyboard access, startup command or driver load. Do not
 promote this on the basis of a build or replay. An isolated input trial
 needs independent input and recovery, followed by the physical checks above.
+The [combined private rehearsal](FUSION.md#receipt-and-typing-rehearsal)
+now carries the same guard in an offline copy of the board test profile.
+It has not replaced the running driver or an entry on the recovery USB.
 
 ## Isolated boot and rollback
 

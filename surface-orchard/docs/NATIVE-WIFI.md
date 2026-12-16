@@ -3226,6 +3226,51 @@ Real simultaneous address readback, a calibrated receive clock, Apple
 peer registration and a two-way [AirDrop transfer](https://support.apple.com/guide/security/airdrop-security-sec2261183f4/web)
 are still unverified.
 
+#### Station receipt survey
+
+**2026-12-16, private rehearsal only.** Build with
+`bash scripts/build_marvell.sh native-board-rx`. This version of the
+[mapped board trial](FUSION.md#receipt-and-typing-rehearsal) answers a
+narrow question: does an ordinary association expose candidate receipt
+metadata? The pinned NXP code defines both a
+[base descriptor](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_fw.h#L1710-L1760)
+and an [optional timestamp](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_decl.h#L1363-L1417).
+Those declarations do not establish what this firmware delivers.
+
+Only the existing, explicit, privileged `measure-clock` operation arms
+the [observation](../radio/clock/StationObserve.h). It examines at most
+128 ordinary station receipts in the first two seconds. No new command,
+timer, channel or filter change, monitor interface, station join or
+remote discovery. Count only after the mapped receive callback succeeds
+and before MLAN strips the header. Busy writers may skip a sample.
+The five-word report keeps the original four timing words and adds one
+versioned counter word. A new connection cannot inherit those counts.
+There is no packet storage, address, channel or absolute time in this
+report. The earlier four-word helper and station builds remain distinct.
+
+| `clock-status` field | Interpretation |
+|---|---|
+| Other | Unsupported or incomplete descriptor layout. |
+| Plain / base pair | No extra header. Nonzero base ToA/ToD bytes alone are not a calibrated timestamp. |
+| Partial / unsuitable | Incomplete flags, unqualified layout, CRC error or unusable timestamp. |
+| Candidate 32-bit / 64-bit | Passed the [same numeric decoder](../radio/peer/ReceiptStamp.h) as the peer experiment. Counter alignment, accuracy and peer operation remain unverified. |
+
+The manual clock request still has its original eligibility conditions.
+The new status method requires the new gate, helper and controller.
+An early read is a snapshot. Do not repeat the clock request to increase
+the count. Zero samples cannot establish lack of firmware support.
+Station observations neither authorize peer operations nor establish
+an [Apple peer-to-peer link](https://support.apple.com/guide/security/airdrop-security-sec2261183f4/web).
+
+Two clean builds matched exactly for the driver and helper. The
+[ring test](../tests/station_observe.inc) passed 256 synthetic packets
+unchanged through the actual MLAN queue and host mapping callbacks,
+including three refused sync attempts, a 128-sample cap and 32 drained
+slots. Direct checks covered both descriptor sizes, expiry, rejoin and
+truncations. The interrupt function kept its original 104-byte static
+frame. The three measurement functions used 72, 40 and 16 bytes. All
+941 imports matched. No radio test, peer interface or AirDrop result.
+
 ### Same-LAN alternative
 
 An optional workaround uses [LocalSend](https://localsend.org/) on both

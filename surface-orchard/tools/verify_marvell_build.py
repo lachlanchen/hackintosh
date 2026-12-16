@@ -33,15 +33,23 @@ def stack_frames(paths, expected):
     return frames
 
 
-def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fusion=False):
+def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fusion=False, receipt=False):
     cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
                        {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
                         "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
     core = stack_frames(list((source/"build/mlan-core").glob("*.su")), {p.stem for p in objects})
     check(not fusion or clock, "Combined station needs the clock build")
-    check(len(cpp) == (571 if fusion else 561 if clock else 554 if mapped else 532 if buffer else 528)
-          and len(core) == (862 if clock else 859),
+    check(not receipt or fusion, "Receipt sampling needs the combined station")
+    check(len(cpp) == (573 if receipt else 571 if fusion else 561 if clock else 554 if mapped else 532 if buffer else 528)
+          and len(core) == (865 if receipt else 862 if clock else 859),
           "Recheck compiled station function coverage")
+    if receipt:
+        for rows, name in ((cpp, "_ZN20MarvellW8897MlanHost14stationReceiptEPNS_7ContextEbRA5_y"),
+                           (cpp, "_ZN20MarvellW8897MlanHost12_GLOBAL__N_112receiptOwnerEPvPj"),
+                           (core, "wlan_process_pcie_int_status_ext"), (core, "orchard_rx_observe"),
+                           (core, "orchard_rx_kind"), (core, "orchard_rx_timestamp")):
+            sizes = [size for symbol, size in rows if symbol == name]
+            check(len(sizes)==1 and 0 < sizes[0] <= 128, f"Recheck station receipt budget: {name}")
     if fusion:
         for key in ("10companions", "13willTerminate", "21powerStateDidChangeTo",
                     "22powerStateWillChangeTo", "4stop", "8checkMap", "8parentID"):
@@ -96,6 +104,7 @@ def main():
     profile.add_argument("--mapped", action="store_true", help="check the device-mapped station reports")
     profile.add_argument("--clock", action="store_true", help="check the device-mapped station clock trial")
     profile.add_argument("--fusion", action="store_true", help="check the combined station trial")
+    profile.add_argument("--receipt", action="store_true", help="check the combined receipt experiment")
     args = parser.parse_args()
     source = args.source.resolve()
     kext = source / "build/xcode/Build/Products/Release/MarvellW8897Kext.kext"
@@ -122,10 +131,11 @@ def main():
               "no_simd_registers_in_disassembly": True,
               "automatic_firmware_start": False, "pci_match": "11ab:2b38",
               "hardware_tested": False, "installed": False}
-    if args.stack or args.buffer or args.mapped or args.clock or args.fusion:
+    fusion = args.fusion or args.receipt
+    if args.stack or args.buffer or args.mapped or args.clock or fusion:
         result["stack"] = check_stack(source, objects, buffer=args.buffer,
-                                      mapped=args.mapped or args.clock or args.fusion,
-                                      clock=args.clock or args.fusion, fusion=args.fusion)
+                                      mapped=args.mapped or args.clock or fusion,
+                                      clock=args.clock or fusion, fusion=fusion, receipt=args.receipt)
     print(json.dumps(result, indent=2))
 
 

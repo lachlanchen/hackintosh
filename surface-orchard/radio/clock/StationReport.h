@@ -7,6 +7,9 @@ static bool clockProfile(NSDictionary *gate,NSDictionary *pci,bool attached) {
     NSData *mark=[NSData dataWithBytes:&one length:1];
     if (![gate isKindOfClass:NSDictionary.class] || ![pci isKindOfClass:NSDictionary.class] ||
 #ifdef ORCHARD_FUSION
+#ifdef ORCHARD_STATION_RECEIPT
+        ![gate[@"OrchardStationReceipt"] isEqual:@"rx-v1"] ||
+#endif
         !attached || ![gate[@"OrchardNativeRevision"] isEqual:@"binding-18"] ||
         ![gate[@"OrchardRadioMapState"] isEqual:@"host-span-checked-and-released"] ||
         gate[@"IOPCIUseDeviceMapper"]!=(__bridge id)kCFBooleanTrue ||
@@ -60,3 +63,12 @@ static bool clockResult(const uint64_t values[4],uint32_t count) {
     return values[1] && values[1]<=1000000 && values[2] && values[2]<=1000000 &&
         values[3] && values[3]<=65535;
 }
+
+#ifdef ORCHARD_STATION_RECEIPT
+static bool receiptResult(const uint64_t *values,uint32_t count) {
+    if (count!=5 || !clockResult(values,4) || (values[4]>>56)!=0x19) return false;
+    unsigned total=0;
+    for (unsigned i=0;i<7;++i) total+=(values[4]>>(8*i))&255;
+    return total<=128 && (values[0] || !total);
+}
+#endif

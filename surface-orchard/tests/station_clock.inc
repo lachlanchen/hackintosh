@@ -110,8 +110,14 @@ static void sample(t_u64 stamp,unsigned reject,enum bad_clock fault)
     assert(read_clock(clock_generation+1)==2);
 }
 
+#ifdef ORCHARD_RX_CLOSED
+#include "station_observe.inc"
+#endif
 int main(void)
 {
+#ifdef ORCHARD_RX_CLOSED
+    receipt_tests();
+#endif
     for (unsigned i=0;i<256;++i) sample(0x100000000ULL+257*i,0,Success);
     unsigned failures=0;
     for (unsigned i=0;i<2;++i)

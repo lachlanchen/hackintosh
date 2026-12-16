@@ -145,6 +145,42 @@ and system mapper around the retained mapping check. The test rejects
 release. These are simulated registry changes, not proof of streaming
 alongside a live radio. The original station video build is unchanged.
 
+### Receipt and typing rehearsal
+
+**Private revision 3, 2026-12-16.** The boot name is still `all.cfg`.
+The running entry and Kingston remain revision 1. This separate local
+copy builds on the [board rehearsal](#board-reader-rehearsal). Only the
+station executable and configuration change among existing files. The
+three added files form a signed standalone [Type Cover trial](DAILY-USE.md#type-cover-compatibility-rehearsal)
+for exactly Darwin 24.6.0. The original nested plugin, Intel graphics,
+camera, IR, Bluetooth and GPU payloads remain intact. No daily promotion.
+
+Use the original checkout with the verified private board revision and
+daily reference. Set `RADIO_BUILD` and `COVER_BUILD` to the output
+directories of the two build commands, not their kexts:
+
+```sh
+bash scripts/build_marvell.sh native-board-rx
+bash scripts/build_typecover.sh --compare
+python3 -B tools/stage_receipt_all.py prepare "$RADIO_BUILD" "$COVER_BUILD"
+python3 -B tools/stage_receipt_all.py check
+```
+
+There is no publish or boot action here. The [rehearsal](../tools/stage_receipt_all.py)
+verified the 391-file copy, helper, unchanged inherited validator
+findings, stock schema projections and kernel dependencies. The input
+comparison still has 20 unresolved legacy symbols shared with stock.
+An attended trial needs independent input and recovery. Confirm ordinary
+typing, dragging, four-finger gestures and releases before device tests.
+Check wake on a separate run, never across a manual GPU or mapper phase.
+
+The combined observer requires the existing board and camera builds,
+the new radio UUID and receipt marker, the exact input plugin UUID and
+an active guard marker at login and during checks. For this set only,
+the existing manual clock step includes a
+[bounded descriptor count](NATIVE-WIFI.md#station-receipt-survey).
+No additional clock command, automatic firmware start or AirDrop claim.
+
 ## Original Fusion
 
 **Testing of fusion.cfg paused after a [physical panel blackout](references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**

@@ -66,6 +66,26 @@ int main(void) {
             }
             assert(!clockResult(values,3));
         }
+#ifdef ORCHARD_STATION_RECEIPT
+        const uint64_t tag=0x1900000000000000ULL;
+        uint64_t report[5]={0,0,0,0,tag};
+        assert(receiptResult(report,5) && !receiptResult(report,4) && !receiptResult(NULL,5));
+        report[4]|=1;
+        assert(!receiptResult(report,5));
+        report[0]=5; report[1]=report[2]=report[3]=1;
+        for (unsigned i=0;i<7;++i) {
+            for (unsigned n=0;n<256;++n) {
+                report[4]=tag|((uint64_t)n<<(i*8));
+                assert(receiptResult(report,5)==(n<=128));
+            }
+        }
+        report[4]=tag|0x10101010101020ULL;
+        assert(receiptResult(report,5));
+        ++report[4];
+        assert(!receiptResult(report,5));
+        report[4]=tag^(1ULL<<63);
+        assert(!receiptResult(report,5));
+#endif
         puts("Station clock helper: strict gate, port, association and timing reports. Host only.");
     }
 }

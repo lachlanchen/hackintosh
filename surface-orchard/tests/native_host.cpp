@@ -655,8 +655,20 @@ int main() {
         checkHost(Host::clockOwner(&host,&generation)==&host.timebase && generation==7);
         checkHost(!Host::stationTimebase(&host,true,nullptr));
         checkHost(Host::stationTimebase(&host,false,out) && out[0]==1);
+#if __has_include("ReceiptRequest.hpp")
+        t_u64 report[5]={};
+        checkHost(Host::receiptOwner(&host,&generation)==&host.timebase && generation==7);
+        host.timebase.observations=0x8000000000000003ULL;
+        checkHost(!Host::receiptOwner(&host,&generation));
+        checkHost(Host::stationReceipt(&host,false,report) && report[0]==1 &&
+                  report[4]==0x1900000000000003ULL);
+#endif
         ++host.linkGeneration;
         checkHost(Host::stationTimebase(&host,false,out) && out[0]==2);
+#if __has_include("ReceiptRequest.hpp")
+        checkHost(Host::stationReceipt(&host,false,report) && report[0]==2 &&
+                  report[4]==0x1900000000000000ULL);
+#endif
         checkHost(!Host::stationTimebase(&host,true,nullptr));
         checkHost(!Host::clockCompletion(&host,&host.signalRequest,MLAN_STATUS_SUCCESS));
     }

@@ -1,0 +1,83 @@
+--- a/nxp-mwifiex/mlan/mlan_decl.h
++++ b/nxp-mwifiex/mlan/mlan_decl.h
+@@ -2869,1 +2869,2 @@
+-	t_void *(*orchard_clock_owner)(t_void *pmoal, t_u32 *generation);
++	t_void *(*orchard_clock_owner)(t_void *pmoal, t_u32 *generation);
++	t_void *(*orchard_rx_owner)(t_void *pmoal, t_u32 *generation);
+--- a/nxp-mwifiex/mlan/StationClock.h
++++ b/nxp-mwifiex/mlan/StationClock.h
+@@ -21,1 +21,2 @@
+-    t_u64 armed;
++    t_u64 armed;
++    t_u64 observations;
+--- a/nxp-mwifiex/mlan/mlan_pcie.c
++++ b/nxp-mwifiex/mlan/mlan_pcie.c
+@@ -40,1 +40,2 @@
+-#include "mlan_pcie.h"
++#include "mlan_pcie.h"
++#include "StationObserve.h"
+@@ -3371,1 +3372,3 @@
+-			pmbuf->data_offset += PCIE_INTF_HEADER_LEN;
++			pmbuf->data_offset += PCIE_INTF_HEADER_LEN;
++			if (!copy_on_rx)
++				orchard_rx_observe(pmadapter, pmbuf, rx_type);
+--- a/orchard/StationOwner.inc
++++ b/orchard/StationOwner.inc
+@@ -15,1 +15,13 @@
+-static t_void *clockOwner(t_void *value,t_u32 *generation)
++static t_void *receiptOwner(t_void *value,t_u32 *generation)
++{
++    auto *host=static_cast<Context *>(value);
++    if (!host || !generation) return nullptr;
++    auto &t=host->timebase;
++    if (orchard_tsf_phase(&t)<ORCHARD_TSF_READY ||
++        (__atomic_load_n(&t.observations,__ATOMIC_ACQUIRE)>>63))
++        return nullptr;
++    *generation=clockGeneration(host);
++    return &t;
++}
++
++static t_void *clockOwner(t_void *value,t_u32 *generation)
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -1611,1 +1611,2 @@
+-    c.orchard_clock_owner = clockOwner;
++    c.orchard_clock_owner = clockOwner;
++    c.orchard_rx_owner = receiptOwner;
+@@ -1985,1 +1986,2 @@
+-#include "StationRequest.inc"
++#include "StationRequest.inc"
++#include "ReceiptRequest.hpp"
+--- a/Contents/MacOS/MarvellW8897MlanHost.hpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.hpp
+@@ -16,1 +16,2 @@
+-bool stationTimebase(Context*,bool,unsigned long long*);
++bool stationTimebase(Context*,bool,unsigned long long*);
++bool stationReceipt(Context*,bool,unsigned long long (&)[5]);
+--- a/orchard/StationController.inc
++++ b/orchard/StationController.inc
+@@ -6,1 +6,1 @@
+-    unsigned long long result[4]={};
++    unsigned long long result[5]={};
+@@ -10,1 +10,1 @@
+-        MarvellW8897MlanHost::stationTimebase(fMlanContext,begin,begin ? nullptr : result) &&
++        MarvellW8897MlanHost::stationReceipt(fMlanContext,begin,result) &&
+@@ -13,1 +13,1 @@
+-    if (ok && out) for (unsigned i=0;i<4;++i) out[i]=result[i];
++    if (ok && out) for (unsigned i=0;i<5;++i) out[i]=result[i];
+--- a/orchard/StationClient.inc
++++ b/orchard/StationClient.inc
+@@ -21,1 +21,1 @@
+-    if (!args || !args->scalarOutput || args->scalarOutputCount!=4)
++    if (!args || !args->scalarOutput || args->scalarOutputCount!=5)
+--- a/Contents/MacOS/MarvellW8897UserClient.cpp
++++ b/Contents/MacOS/MarvellW8897UserClient.cpp
+@@ -144,1 +144,1 @@
+-    {(IOExternalMethodAction)&MarvellW8897UserClient::sReportStationClock, 0, 0, 4, 0}
++    {(IOExternalMethodAction)&MarvellW8897UserClient::sReportStationClock, 0, 0, 5, 0}
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -80,1 +80,2 @@
+-            !setProperty("OrchardNativeRevision","binding-18") ||
++            !setProperty("OrchardNativeRevision","binding-18") ||
++            !setProperty("OrchardStationReceipt","rx-v1") ||

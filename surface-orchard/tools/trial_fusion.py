@@ -66,6 +66,11 @@ def observe(login):
     require(row.get("station_video",False) is login.get("station_video",False),
             "Camera profile changed since login")
     require(("board" in row) is login.get("fusion_board",False),"GPU profile changed since login")
+    require(row.get("receipt",False) is login.get("fusion_receipt",False),
+            "Station timing profile changed since login")
+    if row.get("receipt"):
+        from fusion_state import receipt_cover
+        receipt_cover(registry)
     require(row["passive_legacy"] is login.get("fusion_passive_legacy",False),
             "Auxiliary camera module changed since login")
     require(gtx_generation(ports,bdf)==login["gtx_generation"] and row["generation"]==login["fusion_generation"],
@@ -81,7 +86,15 @@ def observe(login):
     return row,steps
 
 
-def arguments(action, *, board=False):
+def clock_path(receipt):
+    if receipt:
+        from stage_receipt_all import clock_helper
+        return clock_helper()
+    return HELPERS/"request-clock"
+
+
+def arguments(action, *, board=False, receipt=False):
+    require(not receipt or board, "Receipt helper requires the board trial")
     if board and action in GPU+HANDOFF:
         from stage_board_all import HELPERS as readers
         return [readers/("request-qualification" if action in GPU else "request-board"),"--"+action]
@@ -98,7 +111,7 @@ def arguments(action, *, board=False):
     if action=="start":
         return [TOOL,"--start-core",IMAGE]
     if action in ("measure-clock","clock-status"):
-        return [HELPERS/"request-clock","--status" if action=="clock-status" else "--measure-clock"]
+        return [clock_path(receipt),"--status" if action=="clock-status" else "--measure-clock"]
     raise ValueError("No combined action selected")
 
 
@@ -154,6 +167,9 @@ def check(action=None, *, stop=False):
         require(action in steps and sys.stdin.isatty(), "Wrong phase or not in a local terminal")
     helper = HELPERS/"request-trial"
     board="board" in row
+    receipt=row.get("receipt",False)
+    if receipt:
+        clock_path(True)
     if board:
         from stage_board_all import check_helpers as board_helpers
         helper=board_helpers()/"request-board"
@@ -168,6 +184,8 @@ def check(action=None, *, stop=False):
     print(profile_name(login)+": GTX",row["gpu"],"("+row["inventory"]+") | camera",row["camera"],"| radio",row["radio"])
     if board:
         print("Board reader:",row["board"])
+    if receipt:
+        print("Typing guard confirmed. Clock report includes bounded station receipt counts.")
     print("IR:",", ".join(row["ir"]))
     print("Next manual step:", " or ".join(steps))
     if not action:
@@ -184,10 +202,10 @@ def check(action=None, *, stop=False):
     elif action=="resume-color":
         require(row.get("station_video") and color_helper()==helper, "Wrong video handoff")
     if action=="resume-color":
-        subprocess.run([HELPERS/"request-clock"],check=True,timeout=10)
+        subprocess.run([clock_path(receipt)],check=True,timeout=10)
         require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
     require(not stopped(login), "Fusion stopped for this boot")
-    args = [*ADMIN,*arguments(action,board=board)]
+    args = [*ADMIN,*arguments(action,board=board,receipt=receipt)]
     rc = subprocess.run(args,timeout=90).returncode
     if rc and not (action in ("inspect-engines","inspect-board") and rc==77):
         raise ValueError("Request not confirmed. Stop; do not retry")

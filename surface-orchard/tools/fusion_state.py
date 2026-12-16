@@ -12,6 +12,8 @@ WIFI_UUID = "54B1B995-0124-3862-A536-57116EE3BF52"
 BOARD_GPU_UUID = "9638CDEB-FC8B-3737-998C-1D1A406D7611"
 BOARD_CAMERA_UUID = "5450CC83-D72E-3C48-ACB8-29CC284D1DBA"
 BOARD_WIFI_UUID = "2E466262-783A-3EDA-A2F0-FE442B88B161"
+RECEIPT_UUID = "3B615436-0153-30E1-B071-C36CD7108B0D"
+TYPING_UUID = "E95922D4-AD9A-3F39-AAAC-7D622531AB53"
 BOARD_KEYS = ("gp106-board-trial",)
 BOARD_FIELDS = ("OrchardBoardVersion","OrchardBoardImages","OrchardBoardPreOS")
 BOARD_UNAVAILABLE = ("shadowed-and-released","no-header-and-released","unrecognized-and-released")
@@ -40,12 +42,19 @@ def marks(keys):
     return {"orchard,"+k: b"\1" for k in keys}
 
 
-def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False):
+def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False, receipt=False):
     camera = STATION_VIDEO_UUID if station_video else CAMERA_UUID
+    radio = BOARD_WIFI_UUID if board else WIFI_UUID
     if board:
         require(station_video, "Board reader requires the station video release")
+    if receipt:
+        require(board, "Receipt survey requires the board build")
+        rows=[line for line in loaded.splitlines() if "com.xavier.BigSurfaceHIDDriver" in line]
+        require(len(rows)==1 and re.search(r"\bcom\.xavier\.BigSurfaceHIDDriver\s+\(1\.0\.0\)\s+"+
+                TYPING_UUID+r"\b",rows[0],re.I), "Missing or ambiguous typing trial")
+        radio=RECEIPT_UUID
     wanted = {GPU: ("0.1.0",BOARD_GPU_UUID if board else inventory_uuid),
-              WIFI: ("1.0.0",BOARD_WIFI_UUID if board else WIFI_UUID),
+              WIFI: ("1.0.0",radio),
               CAMERA: ("0.1.0",BOARD_CAMERA_UUID if board else camera)}
     found = set()
     for line in loaded.splitlines():
@@ -68,6 +77,11 @@ def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False,
 
 def no_legacy_service(registry):
     return all(registry("-c",kind,1)==[] for kind in ("OrchardCamera","OrchardCameraUserClient"))
+
+
+def receipt_cover(registry):
+    from typing_status import CLASS, status
+    require(status(registry("-c",CLASS,1))[0]==0, "The trial keyboard did not confirm typing protection")
 
 
 UNKNOWN_PROFILE = "Combined trial"
@@ -218,7 +232,6 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     station_video = "orchard,station-video" in cameras[0]
     gpu = recorded_gtx(ports,bdf)
     board = isinstance(gpu,dict) and "orchard,gp106-board-trial" in gpu
-    passive = drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video,board=board)
     g = device(gpu,"2:0:0",(0x10de,0x1c20,0x1414,0x24,0xa1,0x030200),
                GPU_KEYS+(BOARD_KEYS if board else ()),"OrchardGP106Qualification",GPU)
     require(g.get("OrchardAperturePolicy")==("board-v1" if board else "inventory-v1") and
@@ -229,6 +242,10 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     attached = "orchard,native-wifi-ready" in w
     keys = RADIO_KEYS+(("native-wifi-ready",) if attached else ())
     gate = device(w,"1:0:0",(0x11ab,0x2b38,7,0x045e,0,0x020000),keys,"OrchardNativeGate",WIFI)
+    receipt="OrchardStationReceipt" in gate
+    require(not receipt or gate["OrchardStationReceipt"]=="rx-v1", "Unexpected receipt format")
+    passive=drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video,
+                    board=board, receipt=receipt)
     require(gate.get("OrchardNativeRevision")=="binding-18" and gate.get("IOPCIUseDeviceMapper") is True and
             gate.get("OrchardNativeState")==("matching" if attached else "waiting") and
             "OrchardClassMismatch" not in gate, "Unexpected fusion gate")
@@ -248,6 +265,8 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
               "radio":wm,"attached":attached}
     if station_video:
         result["station_video"]=True
+    if receipt:
+        result["receipt"]=True
     if board:
         result["gpu"]=board_stage(g,result["gpu"])
         result["board"]=g["OrchardBoardState"]

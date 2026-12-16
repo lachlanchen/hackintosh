@@ -29,6 +29,7 @@ def clock_queue(mlan, tmp):
     from check_peer_build import UNITS
     # The fixture includes mlan_pcie.c so it can use the real response path.
     test = tmp/"station-clock"
+    ring = ["-DORCHARD_STATION_RING", tmp/"span.o", "-lc++"] if (mlan/"StationObserve.h").is_file() else []
     units = [mlan/f"mlan_{u}.c" for u in UNITS if u != "pcie"]
     subprocess.run(["xcrun", "clang", "-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign",
                     "-Wno-address-of-packed-member", "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
@@ -36,7 +37,7 @@ def clock_queue(mlan, tmp):
                     "-DDEBUG_LEVEL1", "-DORCHARD_SINGLE_STATION", "-DORCHARD_STATION_TIMEBASE",
                     "-isystem", mlan, "-O0", "-fsanitize=address,undefined",
                     "-fno-sanitize-recover=all", "-fno-omit-frame-pointer",
-                    ROOT/"tests/peer_radio.c", *units, "-o", test], check=True, timeout=1200)
+                    ROOT/"tests/peer_radio.c", *units, *ring, "-o", test], check=True, timeout=1200)
     subprocess.run([test], check=True, timeout=180)
 
 

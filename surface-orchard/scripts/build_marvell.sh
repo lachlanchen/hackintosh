@@ -11,6 +11,12 @@ scratch_fault=()
 verify_flags=()
 mapper_flags=()
 board=false
+receipt=false
+if [[ ${1:-} == native-board-rx ]]; then
+  [[ $# == 1 ]] || exit 2
+  receipt=true
+  set -- native-board
+fi
 if [[ ${1:-} == native-board ]]; then
   [[ $# == 1 ]] || exit 2
   board=true
@@ -22,6 +28,7 @@ case "${1:-baseline}" in
   native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion)
     results="$results/$1"
     if [[ $board == true ]]; then results="$root/results/native-board"; fi
+    if [[ $receipt == true ]]; then results="$root/results/native-board-rx"; fi
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
     if [[ $(git -C "$wcl" rev-parse HEAD) != "$wcl_revision" ]]; then
@@ -30,7 +37,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -148,8 +155,9 @@ if [[ ${1:-baseline} == native* ]]; then
       /usr/bin/patch -F 0 -p1 < "$root/trials/native-compact.patch"
       scratch_host+=(-DORCHARD_SCRATCH_HOST)
       scratch_fault+=(-DORCHARD_SCRATCH_TEST)
-    if [[ $1 == native-fusion ]]; then verify_flags+=(--fusion)
-    elif [[ $1 == native-clock ]]; then verify_flags+=(--clock)
+      if [[ $receipt == true ]]; then verify_flags+=(--receipt)
+      elif [[ $1 == native-fusion ]]; then verify_flags+=(--fusion)
+      elif [[ $1 == native-clock ]]; then verify_flags+=(--clock)
       elif [[ $1 == native-mapped ]]; then verify_flags+=(--mapped)
       elif [[ $buffer == true ]]; then verify_flags+=(--buffer)
       else verify_flags+=(--stack); fi
@@ -174,6 +182,11 @@ if [[ ${1:-baseline} == native* ]]; then
         cp "$root"/radio/clock/Station{Clock,Timebase,Worker}.h nxp-mwifiex/mlan/
         /usr/bin/patch -F 0 -p1 < "$root/trials/native-clock.patch"
         objc=(-fobjc-arc -O2 -Wall -Wextra -Werror -Wl,-reproducible -framework Foundation)
+        if [[ $receipt == true ]]; then
+          cp "$root/radio/peer/ReceiptStamp.h" "$root/radio/clock/StationObserve.h" nxp-mwifiex/mlan/
+          cp "$root/radio/clock/ReceiptRequest.hpp" orchard/
+          objc+=(-DORCHARD_STATION_RECEIPT)
+        fi
         xcrun clang "${objc[@]}" "$root/tests/station_clock.m" -o station_clock
         ./station_clock
         if [[ $1 == native-fusion ]]; then
@@ -183,6 +196,9 @@ if [[ ${1:-baseline} == native* ]]; then
             /usr/bin/patch -d orchard -F 0 -p1 < "$root/trials/board-peers.patch"
           fi
           /usr/bin/patch -F 0 -p1 < "$root/trials/native-fusion.patch"
+          if [[ $receipt == true ]]; then
+            /usr/bin/patch -F 0 -p1 < "$root/trials/native-receipt.patch"
+          fi
           xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
             "$root/tests/fusion_phase.cpp" -o fusion_phase
           ./fusion_phase

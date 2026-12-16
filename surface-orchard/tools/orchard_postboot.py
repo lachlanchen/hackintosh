@@ -362,6 +362,10 @@ def report(only_trial=False):
             fusion.update(fusion_trial="manual",fusion_next=steps[0])
             if "board" in row:
                 fusion["fusion_board"]=True
+            if row.get("receipt"):
+                from fusion_state import receipt_cover
+                receipt_cover(registry)
+                fusion["fusion_receipt"]=True
             if row.get("station_video"):
                 fusion.update(station_video=True,color_ready=row["camera"]=="rgb-ready")
             if row["attached"] and steps[0]=="measure-clock":
@@ -372,7 +376,7 @@ def report(only_trial=False):
                 fusion.update(fusion_trial="waiting",fusion_generation=row["generation"],
                               fusion_passive_legacy=row["passive_legacy"])
         except (KeyError, ValueError, TypeError, AttributeError):
-            pass
+            fusion={"fusion_trial":"unconfirmed"}
         if not only_trial:
             from trial_fusion import stopped
             try:
