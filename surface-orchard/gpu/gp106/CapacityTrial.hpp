@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#ifdef ORCHARD_BOOT_LIMITS
+#include "BootLimits.h"
+#endif
 #include "FrameProbe.hpp"
 #ifdef ORCHARD_DOMAIN_LEASE
 #include "../../fusion/DomainLease.hpp"
@@ -99,10 +102,16 @@ template<class Bus> bool observe(Bus &bus,Lease lease,BoardEvidence &result) {
     if (!bus.readBoard(lease,result)) return false;
     switch (result.state) {
     case BoardStatus::Layout:
+#ifdef ORCHARD_BOOT_LIMITS
+        if (!orchard_boot_blocks(result.initBlocks,result.combinedBlocks,result.preos)) return false;
+#endif
         return result.version && result.version!=UINT32_MAX && result.images && result.images<=8;
     case BoardStatus::Shadowed:
     case BoardStatus::Unrecognized:
     case BoardStatus::NoHeader:
+#ifdef ORCHARD_BOOT_LIMITS
+        if (result.initBlocks || result.combinedBlocks) return false;
+#endif
         return !result.version && !result.images && !result.preos;
     default:
         // Includes a changed DEVINIT bit after the previous observation.

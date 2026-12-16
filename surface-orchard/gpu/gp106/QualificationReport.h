@@ -3,6 +3,9 @@
 #ifdef ORCHARD_ENGINE_PATHS
 #include "EngineReport.h"
 #endif
+#ifdef ORCHARD_BOOT_LIMITS
+#include "BootLimits.h"
+#endif
 
 typedef enum {
     Stop, WaitingForIdentity, WaitingForMemory, Released, WaitingForSize,
@@ -28,7 +31,11 @@ static QualificationReport report(NSDictionary *d) {
 #ifdef ORCHARD_CAPACITY_ONLY
 #ifdef ORCHARD_INVENTORY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
+#ifdef ORCHARD_BOOT_LIMITS
+    if (![d[@"OrchardAperturePolicy"] isEqual:@"board-sizing-v1"]) return Stop;
+#else
     if (![d[@"OrchardAperturePolicy"] isEqual:@"board-v1"]) return Stop;
+#endif
 #else
     if (![d[@"OrchardAperturePolicy"] isEqual:@"inventory-v1"]) return Stop;
 #endif
@@ -116,6 +123,17 @@ static QualificationReport report(NSDictionary *d) {
 #endif
     id state=d[@"OrchardBoardState"], version=d[@"OrchardBoardVersion"];
     id images=d[@"OrchardBoardImages"], preos=d[@"OrchardBoardPreOS"];
+#ifdef ORCHARD_BOOT_LIMITS
+    id init=d[@"OrchardInitBlocks"], both=d[@"OrchardCombinedBlocks"];
+    if (prior==InitNeeded && [state isEqual:@"layout-checked-and-released"]) {
+        const bool pre=preos==(__bridge id)kCFBooleanTrue;
+        if (![init isKindOfClass:NSNumber.class] ||
+            (pre ? ![both isKindOfClass:NSNumber.class] : both!=nil)) return Stop;
+        const unsigned i=[init unsignedIntValue], b=[both unsignedIntValue];
+        if (!exactNumber(init,i) || (pre && !exactNumber(both,b)) ||
+            !orchard_boot_blocks(i,b,pre)) return Stop;
+    } else if (init || both) return Stop;
+#endif
     if (prior==InitNeeded && [state isEqual:@"layout-checked-and-released"]) {
         if (![version isKindOfClass:NSNumber.class] || ![images isKindOfClass:NSNumber.class] ||
             (preos!=(__bridge id)kCFBooleanTrue && preos!=(__bridge id)kCFBooleanFalse)) return Stop;

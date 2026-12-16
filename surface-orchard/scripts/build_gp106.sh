@@ -27,7 +27,9 @@ probe_headers() {
 }
 mode=${1:-identity}
 domain=false
-if [[ $mode == lease || $mode == host-survey ]]; then domain=true; fi
+host=false
+if [[ $mode == host-survey || $mode == sizing ]]; then host=true; fi
+if [[ $mode == lease || $host == true ]]; then domain=true; fi
 if [[ $mode == drain || $domain == true ]]; then
   # Same inventory/board sequence; a different helper and power policy.
   set -- paths
@@ -249,7 +251,11 @@ case ${1:-identity} in
                 if [[ $domain == true ]]; then
                   flags+=(-DORCHARD_DOMAIN_LEASE)
                   objc+=(-DORCHARD_DOMAIN_LEASE)
-                  if [[ $mode == host-survey ]]; then
+                  if [[ $host == true ]]; then
+                    if [[ $mode == sizing ]]; then
+                      opts+=(-DORCHARD_BOOT_LIMITS)
+                      objc+=(-DORCHARD_BOOT_LIMITS)
+                    fi
                     flags+=(-DORCHARD_HOST_SURVEY)
                     objc+=(-DORCHARD_HOST_SURVEY)
                     units+=(HostControls HostSurvey)
@@ -306,7 +312,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|copy|copy-tsan|route|vbios|board-window]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|copy|copy-tsan|route|vbios|board-window]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -336,9 +342,13 @@ elif [[ $name = OrchardGP106Qualification ]]; then
         if [[ $domain == true ]]; then
           plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-lease-trial' \
             -data AQ== "$bundle/Info.plist"
-          if [[ $mode == host-survey ]]; then
+          if [[ $host == true ]]; then
             plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-host-trial' \
               -data AQ== "$bundle/Info.plist"
+            if [[ $mode == sizing ]]; then
+              plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-sizing-trial' \
+                -data AQ== "$bundle/Info.plist"
+            fi
           fi
         fi
       fi

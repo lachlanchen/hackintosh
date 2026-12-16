@@ -64,7 +64,11 @@ struct Surface {
     }
 #ifdef ORCHARD_INVENTORY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
+#ifdef ORCHARD_BOOT_LIMITS
+    BoardEvidence evidence{BoardStatus::Layout,0x86061234,2,true,0x40009,0x140009};
+#else
     BoardEvidence evidence{BoardStatus::Layout,0x86061234,2,true};
+#endif
     bool readBoard(Lease lease,BoardEvidence &r) {
         Reading tmp{};
         if (!read(lease,tmp)) return false;
@@ -77,6 +81,9 @@ struct Surface {
         assert((!error)==success && !opened && reads<=1 && writes<=2);
         if (success) {
             assert(closed && !decoded && reads==1 && writes==2);
+#ifdef ORCHARD_BOOT_LIMITS
+            assert(r.initBlocks==evidence.initBlocks && r.combinedBlocks==evidence.combinedBlocks);
+#endif
             assert(r.state==evidence.state && r.version==evidence.version &&
                    r.images==evidence.images && r.preos==evidence.preos);
         } else {
@@ -185,7 +192,15 @@ int main() {
         }
         const BoardEvidence variants[]={
             {BoardStatus::Shadowed,0,0,false}, {BoardStatus::NoHeader,0,0,false},
-            {BoardStatus::Unrecognized,0,0,false}, {BoardStatus::Layout,1,8,false},
+            {BoardStatus::Unrecognized,0,0,false},
+#ifdef ORCHARD_BOOT_LIMITS
+            {BoardStatus::Layout,1,8,false,0x40009},
+            {BoardStatus::Layout,1,8,true,0x40009}, {BoardStatus::Layout,1,8,false,0x40009,0x140009},
+            {BoardStatus::Layout,1,8,true,0x40009,0x30009}, {BoardStatus::Layout,1,8,true,0x40009,0x40008},
+            {BoardStatus::Layout,1,8,true,0,0x40009}, {BoardStatus::NoHeader,0,0,false,0x20001},
+#else
+            {BoardStatus::Layout,1,8,false},
+#endif
             {}, {BoardStatus::Initialized,0,0,false}, {BoardStatus::Layout,0,2,true},
             {BoardStatus::Layout,UINT32_MAX,2,false}, {BoardStatus::Layout,10,9,true},
             {BoardStatus::Layout,10,0,true}, {BoardStatus::Shadowed,1,0,false},

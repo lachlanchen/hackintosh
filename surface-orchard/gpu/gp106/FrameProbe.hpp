@@ -176,6 +176,9 @@ struct BoardEvidence {
     BoardStatus state;
     uint32_t version, images;
     bool preos;
+#ifdef ORCHARD_BOOT_LIMITS
+    uint32_t initBlocks=0, combinedBlocks=0;
+#endif
 };
 struct BoardScratch { uint8_t bytes[0x90000]; };
 class BoardWindow final {

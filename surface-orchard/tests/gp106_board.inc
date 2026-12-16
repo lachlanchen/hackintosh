@@ -47,8 +47,15 @@ struct BoardFixture {
         assert(report.state==expected);
         if (expected==BoardStatus::Layout) {
             assert(report.version==0x86061234 && report.images==3 && report.preos==pre);
+#ifdef ORCHARD_BOOT_LIMITS
+            assert(report.initBlocks==(pre ? 0x40009u : 0x50009u));
+            assert(report.combinedBlocks==(pre ? 0x140009u : 0u));
+#endif
         } else {
             assert(!report.version && !report.images && !report.preos);
+#ifdef ORCHARD_BOOT_LIMITS
+            assert(!report.initBlocks && !report.combinedBlocks);
+#endif
         }
         const unsigned needed=expected==BoardStatus::Initialized ? 2 :
                               expected==BoardStatus::Shadowed ? 3 :
@@ -69,6 +76,15 @@ void checkBoard() {
     Buffer simple=fixture(0,512,true,false,2);
     simple.resize(sizeof(BoardScratch));
     BoardFixture(simple).check(BoardStatus::Layout);
+#ifdef ORCHARD_BOOT_LIMITS
+    // Valid image metadata but a virtual entry outside the direct boot range.
+    auto misplaced=good;
+    dword(misplaced,primary+512+preos+8,4);
+    checksum(misplaced,primary+512,primary);
+    Layout parsed{};
+    assert(inspect({misplaced.data(),misplaced.size()},parsed)==Result::layoutOnly);
+    BoardFixture(misplaced).check(BoardStatus::Unrecognized);
+#endif
     simple.at(300)^=1;
     BoardFixture(simple).check(BoardStatus::Unrecognized);
     simple[1]=0;

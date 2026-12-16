@@ -95,6 +95,16 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
         if (verdict==vbios::Result::layoutOnly && !layout.primary.offset &&
             layout.version && layout.version!=UINT32_MAX) {
             report={BoardStatus::Layout,layout.version,layout.images,layout.preos.code.bytes!=0};
+#ifdef ORCHARD_BOOT_LIMITS
+            const auto blocks=[&](bool both) {
+                const auto b=vbios::devinit::placement::minimum(layout,both);
+                return (b.imem<<16)|b.dmem;
+            };
+            report.initBlocks=blocks(false);
+            if (report.preos) report.combinedBlocks=blocks(true);
+            if (!orchard_boot_blocks(report.initBlocks,report.combinedBlocks,report.preos))
+                report={BoardStatus::Unrecognized,0,0,false};
+#endif
         } else report.state=BoardStatus::Unrecognized;
     }
     volatile uint8_t *clear=scratch.bytes;

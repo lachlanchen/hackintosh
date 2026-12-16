@@ -1,60 +1,20 @@
 // SPDX-License-Identifier: MIT
-#include "Devinit.hpp"
+#include "DevinitLayout.hpp"
 
 namespace orchard::vbios::devinit {
 namespace {
-constexpr uint32_t block = 256, addressLimit = 256 * block;
+using placement::block;
 constexpr uint32_t halt = 1u << 4, marker = 1u << 1;
 constexpr uint32_t increment = 1u << 24, secure = 1u << 28;
 constexpr uint32_t timeoutUs = 2000000, pollUs = 100;
 
-struct Limits { uint32_t instructions, data; };
-uint32_t limit(uint32_t blocks) {
-    // HWCFG counts nine bits of blocks, but a direct port starts from
-    // an eight-bit block number. Never rely on carry beyond that range.
-    const uint32_t bytes = (blocks & 0x1ffu) * block;
-    return bytes < addressLimit ? bytes : addressLimit;
-}
-
-bool placed(uint32_t start, uint32_t bytes, uint32_t capacity) {
-    return bytes && !((start | bytes) & 3) && start < capacity && bytes <= capacity - start;
-}
-
-bool program(const Application &app, Limits limits, Footprint &out) {
-    // The boot and secure transfers set separate tags. The last block
-    // of code is zero-filled; that entire block must fit in IMEM.
-    if ((app.imem | app.boot.bytes) & (block - 1) ||
-        !placed(app.imem, app.boot.bytes, limits.instructions) ||
-        !placed(app.imem + app.boot.bytes, app.code.bytes, limits.instructions) ||
-        !placed(app.dmem, app.data.bytes, limits.data) ||
-        app.entry < app.imem || app.entry - app.imem >= app.boot.bytes) return false;
-    const auto padded = (app.code.bytes + block - 1) & ~(block - 1);
-    const auto end = app.imem + app.boot.bytes + padded;
-    if (end > limits.instructions) return false;
-    out = {end, app.dmem + app.data.bytes, (end - app.imem) / block,
-           (padded - app.code.bytes) / 4};
-    return true;
-}
-
 Result prepare(firmware::Bytes rom, uint32_t hwcfg, bool preos, Layout &layout, Plan &out) {
     out = {};
-    const Limits limits{limit(hwcfg), limit(hwcfg >> 9)};
+    const placement::Limits limits{placement::limit(hwcfg), placement::limit(hwcfg >> 9)};
     if (hwcfg == UINT32_MAX || !limits.instructions || !limits.data)
         return Result::badCapacity;
     if (inspect(rom, layout) != vbios::Result::layoutOnly) return Result::invalidImage;
-    if (preos && !layout.preos.boot.bytes) return Result::missingPreos;
-    // inspect() already proved that the data, tables and scripts are
-    // disjoint. Do not round a partial source word into an adjacent range.
-    Plan plan{};
-    if (!program(layout.devinit, limits, plan.init) ||
-        !placed(layout.tableBase, layout.tables.bytes, limits.data) ||
-        !placed(layout.scriptBase, layout.scripts.bytes, limits.data) ||
-        (preos && !program(layout.preos, limits, plan.preos))) return Result::badPlacement;
-    const uint32_t tables = layout.tableBase + layout.tables.bytes;
-    const uint32_t scripts = layout.scriptBase + layout.scripts.bytes;
-    plan.init.dataEnd = tables > scripts ? tables : scripts;
-    out = plan;
-    return Result::fits;
+    return placement::prepare(layout, limits, preos, out);
 }
 
 uint32_t word(const uint8_t *p) {

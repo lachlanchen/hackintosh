@@ -2702,6 +2702,31 @@ the second pass, lost the mapper, changed generation and exercised failed
 unmaps and time bounds. The combined [session tests](../tests/gp106_capacity.cpp)
 rejected 144 cases. No simulated result qualifies a ROM, VRAM or CUDA.
 
+### Comparing firmware requirements (2026-12-17)
+
+**Built and host-tested only.** The separate `sizing` build adds two
+derived fields to the board report, not new register reads. It requires
+the `orchard,gp106-sizing-trial` marker and `board-sizing-v1` policy.
+It is not installed or selected by the Kingston profiles.
+
+```sh
+bash scripts/build_gp106.sh sizing
+./orchard verify-gpu --sizing "$BUILD/OrchardGP106Qualification.kext"
+```
+
+After the two ROM passes agree, [placement](../gpu/gp106/DevinitLayout.hpp)
+calculates minimum addressable extents, including alignment, boot code,
+secure code, data and DEVINIT tables and scripts. The reader shares the
+layout checks with the host loader, not its upload or execution path.
+`OrchardInitBlocks` packs the DEVINIT instruction requirement in the upper
+16 bits and data in the lower 16, in 256-byte blocks. With PRE_OS present,
+`OrchardCombinedBlocks` gives the larger requirement for each memory
+independently; the programs run sequentially, so adding the sizes would
+overstate the requirement. Without PRE_OS this field must be zero.
+These are **not** Falcon HWCFG values, GPU memory capacities or evidence
+that the PMU can safely be used. The request helper rejects missing,
+mistyped or inconsistent fields. No ROM bytes leave the reader.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

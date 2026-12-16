@@ -30,6 +30,9 @@ static void transport(NSMutableDictionary *d,NSString *key,uint32_t value,Qualif
 static void boardReports(NSDictionary *prior) {
     NSMutableDictionary *d=prior.mutableCopy;
     NSArray *fields=@[@"OrchardBoardImages",@"OrchardBoardVersion",@"OrchardBoardPreOS"];
+#ifdef ORCHARD_BOOT_LIMITS
+    fields=[fields arrayByAddingObjectsFromArray:@[@"OrchardInitBlocks",@"OrchardCombinedBlocks"]];
+#endif
     for (NSString *state in @[@"checking",@"blocked",@"read-not-confirmed",@"not-applicable",
                                @"awaiting-inventory",@"allocation-failed",@""]) {
         d[@"OrchardBoardState"]=state;
@@ -51,11 +54,39 @@ static void boardReports(NSDictionary *prior) {
     d[@"OrchardBoardVersion"]=@0xf0000000;
     assert(report(d)==Stop);
     d[@"OrchardBoardPreOS"]=@NO;
+#ifdef ORCHARD_BOOT_LIMITS
+    assert(report(d)==Stop);
+    d[@"OrchardInitBlocks"]=@0x00040009;
+    d[@"OrchardCombinedBlocks"]=@0x00140009;
+    assert(report(d)==Stop);
+    [d removeObjectForKey:@"OrchardCombinedBlocks"];
+#endif
     assert(report(d)==BoardChecked);
 #ifdef ORCHARD_ENGINE_PATHS
     transport(d,@"OrchardBoardVersion",0x86061234,BoardChecked);
 #endif
     d[@"OrchardBoardPreOS"]=@YES;
+#ifdef ORCHARD_BOOT_LIMITS
+    assert(report(d)==Stop);
+    for (id bad in @[@0x00030009,@0x00140008,@0x01010009,@0x00140101,@YES,@0x100040009ULL]) {
+        d[@"OrchardCombinedBlocks"]=bad;
+        assert(report(d)==Stop);
+    }
+    d[@"OrchardCombinedBlocks"]=@0x01000100;
+    assert(report(d)==BoardChecked);
+    for (id bad in @[@0x00010008,@0x00080000,@0x01010009,@0x00140101,@YES,@0x100040009ULL]) {
+        d[@"OrchardInitBlocks"]=bad;
+        assert(report(d)==Stop);
+    }
+    for (int binary=0;binary<2;++binary) {
+        d[@"OrchardInitBlocks"]=wireNumber(0x00040009,32,binary);
+        d[@"OrchardCombinedBlocks"]=wireNumber(0x00140009,32,binary);
+        assert(report(d)==BoardChecked);
+    }
+    d[@"OrchardAperturePolicy"]=@"board-v1";
+    assert(report(d)==Stop);
+    d[@"OrchardAperturePolicy"]=@"board-sizing-v1";
+#endif
     for (NSString *key in d.allKeys) {
         id saved=d[key];
         [d removeObjectForKey:key];
@@ -103,6 +134,9 @@ int main(void) {
         d[@"OrchardBoardState"]=@"awaiting-inventory";
         assert(report(d)==Stop);
         d[@"OrchardAperturePolicy"]=@"board-v1";
+#ifdef ORCHARD_BOOT_LIMITS
+        d[@"OrchardAperturePolicy"]=@"board-sizing-v1";
+#endif
 #ifdef ORCHARD_ENGINE_PATHS
         assert(report(d)==Stop);
         d[@"OrchardPathPolicy"]=@"domains-v1";

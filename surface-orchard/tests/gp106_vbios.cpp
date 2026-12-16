@@ -1,4 +1,4 @@
-#include "../gpu/gp106/Devinit.hpp"
+#include "../gpu/gp106/DevinitLayout.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -146,6 +146,20 @@ void compare(const Buffer &b, unsigned prefix, unsigned gap, bool both, unsigned
     assert(out.devinit.imem == n * 256 && out.devinit.dmem == 0 && out.devinit.entry == n * 256 + 4);
     assert(out.tableBase == 1024 + 4 * n && out.scriptBase == 2048 + 4 * n);
     assert(out.preos.boot.bytes == (both ? 256u : 0u));
+    for (bool pre : {false, true}) {
+        const auto need=di::placement::minimum(out,pre);
+        if (pre && !both) {
+            assert(!need.imem && !need.dmem);
+            continue;
+        }
+        assert(need.imem==(pre ? 20 : n+(n ? 3 : 2)) && need.dmem==9);
+        di::Plan check{};
+        const orchard::firmware::Bytes rom{b.data(),b.size()};
+        assert(di::size(rom,config(need.imem,need.dmem),pre,check)==di::Result::fits);
+        assert(di::size(rom,config(need.imem-1,need.dmem),pre,check)==di::Result::badPlacement);
+        assert(di::size(rom,config(need.imem,need.dmem-1),pre,check)==di::Result::badPlacement);
+        assert(!check.init.instructionEnd && !check.preos.dataEnd);
+    }
     compareTrace(b, prefix, base, both, n);
 #ifdef ORCHARD_VBIOS_NVGPU
     uint32_t nv[20]{};
@@ -277,19 +291,15 @@ void invalid() {
     for (size_t len = 0; len < bad.size(); ++len) refuse(bad.data(), len);
 }
 
-void requirements(orchard::firmware::Bytes rom, bool pre) {
-    // Port addressability limit, not a claim about this board's HWCFG.
-    di::Plan plan{};
-    const auto outcome = di::size(rom, config(256, 256), pre, plan);
+void requirements(const Layout &layout, bool pre) {
+    const auto need=di::placement::minimum(layout,pre);
     const char *name = pre ? "DEVINIT + PRE_OS" : "DEVINIT";
-    if (outcome != di::Result::fits) {
+    if (!need.imem || !need.dmem) {
         std::printf("%s: unsupported direct placement.\n", name);
         return;
     }
-    const auto blocks = [](uint32_t a, uint32_t b) { return ((a > b ? a : b) + 255) / 256; };
     std::printf("%s: requires at least %u IMEM and %u DMEM blocks of 256 bytes (capacity unknown).\n",
-                name, blocks(plan.init.instructionEnd, plan.preos.instructionEnd),
-                blocks(plan.init.dataEnd, plan.preos.dataEnd));
+                name, need.imem, need.dmem);
 }
 
 int saved() {
@@ -309,8 +319,8 @@ int saved() {
                 "tables %u, scripts %u, PREOS %s.\n", out.images, out.version, out.oem,
                 out.devinit.boot.bytes, out.devinit.code.bytes, out.devinit.data.bytes,
                 out.tables.bytes, out.scripts.bytes, out.preos.boot.bytes ? "listed" : "not listed");
-    requirements({bytes.data(), n}, false);
-    if (out.preos.boot.bytes) requirements({bytes.data(), n}, true);
+    requirements(out, false);
+    if (out.preos.boot.bytes) requirements(out, true);
     std::puts("No board identification, authenticity check, power-on test or CUDA result.");
     return 0;
 }

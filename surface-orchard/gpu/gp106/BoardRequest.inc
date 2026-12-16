@@ -31,6 +31,11 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
 #else
         constexpr unsigned versionBits=32;
 #endif
+#ifdef ORCHARD_BOOT_LIMITS
+        if (!setProperty("OrchardInitBlocks",report.initBlocks,32) ||
+            (report.preos && !setProperty("OrchardCombinedBlocks",report.combinedBlocks,32)))
+            return kIOReturnNoMemory;
+#endif
         if (!setProperty("OrchardBoardVersion",report.version,versionBits) ||
             !setProperty("OrchardBoardImages",report.images,32) ||
             !setProperty("OrchardBoardPreOS",report.preos ? kOSBooleanTrue : kOSBooleanFalse))

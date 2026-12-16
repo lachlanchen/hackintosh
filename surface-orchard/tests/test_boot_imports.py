@@ -52,7 +52,7 @@ class BootImportTests(unittest.TestCase):
         name="OrchardGP106Qualification"
         modes={"qualification":gpu.BUILDS[name],"capacity":gpu.CAPACITY,
                "inventory":gpu.INVENTORY,"board":gpu.BOARD,"paths":gpu.PATHS,"drain":gpu.DRAIN,
-               "lease":gpu.LEASE,"host-survey":gpu.HOST_SURVEY}
+               "lease":gpu.LEASE,"host-survey":gpu.HOST_SURVEY,"sizing":gpu.SIZING}
         with tempfile.TemporaryDirectory() as temp, patch.object(gpu,"resolve") as resolve:
             bundle=Path(temp).resolve()/(name+".kext")
             bundle.mkdir()
@@ -66,6 +66,28 @@ class BootImportTests(unittest.TestCase):
                     files["Contents/MacOS/"+name]="0"*64
                     self.assertRaises(ValueError,gpu.check_build,expected,bundle)
             resolve.assert_not_called()
+
+    def test_host_build_reports_cannot_cross_over(self):
+        import orchard_setup
+        name="OrchardGP106Qualification"
+        with tempfile.TemporaryDirectory() as temp, patch.object(gpu,"resolve") as resolve:
+            bundle=Path(temp).resolve()/(name+".kext")
+            bundle.mkdir()
+            for flag,pins in (("--host-survey",gpu.HOST_SURVEY),("--sizing",gpu.SIZING)):
+                info,code,counts=pins
+                providers={str(i)+key:"com.apple.kpi."+key for key,n in zip(
+                    ("iokit","libkern","mach","bsd"),counts) for i in range(n)}
+                resolve.return_value=providers|{str(i):"com.apple.iokit.IOPCIFamily" for i in range(4)}
+                files={"Contents/Info.plist":info,"Contents/MacOS/"+name:code}
+                with patch.object(gpu,"inventory",return_value=files):
+                    resolve.reset_mock()
+                    for mode in ("--host-survey","--sizing","--lease"):
+                        if mode!=flag:
+                            self.assertRaises(ValueError,orchard_setup.main,["verify-gpu",mode,str(bundle)])
+                    self.assertRaises(ValueError,gpu.verify,bundle,host_survey=True,sizing=True)
+                    resolve.assert_not_called()
+                    self.assertEqual(orchard_setup.main(["verify-gpu",flag,str(bundle)]),0)
+                    resolve.assert_called_once_with(bundle)
 
     def test_gpu_requires_exact_bundle_before_and_after_resolution(self):
         import orchard_setup

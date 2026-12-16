@@ -22,6 +22,15 @@ static int sizeResult(io_service_t s) {
                "PCI restored. No initialization or execution.\n",
                [d[@"OrchardBoardVersion"] unsignedIntValue],[d[@"OrchardBoardImages"] unsignedIntValue],
                [d[@"OrchardBoardPreOS"] boolValue] ? "present" : "absent");
+#ifdef ORCHARD_BOOT_LIMITS
+        {
+            const unsigned init=[d[@"OrchardInitBlocks"] unsignedIntValue];
+            const unsigned both=[d[@"OrchardCombinedBlocks"] unsignedIntValue];
+            printf("Minimum PMU blocks of 256 bytes: DEVINIT %u IMEM, %u DMEM. ",init>>16,init&65535);
+            if (both) printf("Including PRE_OS: %u IMEM, %u DMEM. ",both>>16,both&65535);
+            puts("Installed PMU capacity unknown.");
+        }
+#endif
         return 0;
 #else
         puts("Firmware marker clear. PCI restored; no engine table or VRAM read. Do not retry.");

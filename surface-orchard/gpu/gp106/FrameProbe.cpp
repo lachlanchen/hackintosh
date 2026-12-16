@@ -10,6 +10,10 @@
 #endif
 #ifdef ORCHARD_BOARD_WINDOW
 #include "Vbios.hpp"
+#ifdef ORCHARD_BOOT_LIMITS
+#include "BootLimits.h"
+#include "DevinitLayout.hpp"
+#endif
 #include <kern/clock.h>
 #ifndef ORCHARD_INVENTORY_ONLY
 #error "Board window requires the bounded inventory probe"
