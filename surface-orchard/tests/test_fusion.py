@@ -3,6 +3,7 @@ import io
 from pathlib import Path
 import plistlib
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -260,3 +261,60 @@ class CombinedTrial(unittest.TestCase):
             original["DeviceProperties"]["Delete"][stage.WLAN.upper()]=[]
             self.assertRaises(ValueError,stage.configuration,original)
         self.assertEqual(stage.FUSION.shortcut,b"if chainloader /SB2/fusion/OpenCore.efi; then\n  boot\nfi\n")
+
+
+class RecoveryReadback(unittest.TestCase):
+    roots = (Path("/Volumes/ubuntu"),Path("/Volumes/Surface-Installed-Ubuntu"))
+
+    def test_separate_device_checks(self):
+        usb, installed = self.roots
+        media = {
+            usb: dict(MountPoint=str(usb),VolumeName="ubuntu",DeviceNode="usb",Internal=False,
+                      BusProtocol="USB",FilesystemType="msdos",ParentWholeDisk="whole"),
+            "whole": dict(Removable=True,MediaName="DataTraveler 3.0"),
+            installed: dict(MountPoint=str(installed),VolumeName="Ubuntu",DeviceNode="ssd",
+                            Internal=True,BusProtocol="PCI-Express",FilesystemType="ufsd_ExtFS",
+                            VolumeUUID="local"),
+        }
+        numbers = {usb:1,installed:2,"usb":1,"ssd":2}
+        def stat(path,**kwargs):
+            return SimpleNamespace(st_dev=numbers[path],st_rdev=numbers[path])
+        with (patch.object(stage,"disk",side_effect=media.__getitem__),
+              patch.object(Path,"is_mount",return_value=True),
+              patch.object(Path,"resolve",autospec=True,side_effect=lambda path,strict:path),
+              patch.object(Path,"stat",autospec=True,side_effect=stat),
+              patch.object(stage.os,"stat",side_effect=stat),
+              patch.object(stage.os,"statvfs",return_value=SimpleNamespace(f_flag=stage.os.ST_RDONLY)) as fs):
+            self.assertEqual(stage.mounted_identity(self.roots),((1,None),(2,"local")))
+            for name,change in ((usb,dict(Internal=True)),(installed,dict(VolumeUUID="")),
+                                ("whole",dict(Removable=False)),(usb,dict(MountPoint=str(installed))),
+                                (installed,dict(BusProtocol="USB")),(usb,dict(FilesystemType="hfs"))):
+                with patch.dict(media[name],change):
+                    self.assertRaises(ValueError,stage.mounted_identity,self.roots)
+            for altered in ({usb:2},{usb:2,"usb":2}):
+                with patch.dict(numbers,altered):
+                    self.assertRaises(ValueError,stage.mounted_identity,self.roots)
+            fs.return_value.f_flag=0
+            self.assertRaises(ValueError,stage.mounted_identity,self.roots)
+
+    def test_explicit_mounts_can_never_publish(self):
+        with (patch.object(stage,"volumes") as enumerate_all,
+              patch.object(stage,"verify_inputs") as verify,
+              patch.object(stage,"protected"),patch.object(stage,"add_profile") as write,
+              patch.object(stage,"check") as check,patch.object(stage,"plain",return_value=True),
+              patch.object(Path,"read_bytes",return_value=stage.FUSION.shortcut),
+              patch.object(stage,"mounted_identity") as inspect,
+              contextlib.redirect_stdout(io.StringIO())):
+            for mode in ("publish","prepare","review"):
+                self.assertRaises(ValueError,stage.run,mode,[],self.roots)
+                self.assertRaises(ValueError,stage.readback,mode,{},self.roots)
+            verify.assert_not_called()
+            inspect.return_value="same"
+            stage.readback("check",{},self.roots)
+            self.assertEqual(verify.call_count,2)
+            check.assert_called_once()
+            for index in (1,2,3):
+                inspect.side_effect=["same"]*index+["other"]
+                self.assertRaises(ValueError,stage.readback,"check",{},self.roots)
+            write.assert_not_called()
+            enumerate_all.assert_not_called()

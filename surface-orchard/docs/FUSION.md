@@ -137,6 +137,25 @@ the shortcut with exclusive creation. A failure means stop; never assume
 the media is ready from a partial write. The five-second timer belongs
 to OpenCore, not to the preceding Surface boot selection or GRUB.
 
+If the system disk listing stalls but both volumes are **already
+mounted separately**, the following read-only alternative uses the
+two mount points directly. These names are examples from the test
+machine, not device identities. Never force an unmount or name a
+directory on the macOS system disk as a recovery volume.
+
+```sh
+python3 -B tools/stage_fusion.py check --volumes /Volumes/ubuntu /Volumes/Surface-Installed-Ubuntu
+```
+
+This mode requires a removable Kingston FAT volume and a distinct,
+read-only internal PCI-Express ExtFS volume. It checks the filesystem
+device behind both paths, the recorded recovery manifest and all
+files, and repeats the identities across readback. Explicit mount
+points are refused for preparation and publication. On this boot
+the 1,042-file recovery verification passed twice, both paths stayed
+distinct, and the 388-file Fusion profile, shortcut and earlier
+protected entries matched. No boot files were changed.
+
 ## Evidence
 
 - Two clean builds matched for the new radio, camera and request helper.

@@ -24,8 +24,20 @@ It is not a whole-disk backup, an installer or an independent boot disk.
 | --- | --- |
 | `./orchard check-defaults` | Installed jobs, files and viewer. Only checks the internal disk with an explicit read-only `--efi` mount. |
 | `./orchard daily-base` | Private reference only. No mounted boot volume required. |
+| `./orchard daily-base --compare /path/to/EFI/OC` | Read a proposed OpenCore directory and identify differences from the automatic startup set. Does not edit any file in it. |
 | `./orchard daily-base --prepare` | Reconstruct once from pinned local inputs if absent. Never repairs or replaces an existing copy. |
 | `./orchard daily-base --rehearse` | With separate Kingston and internal Ubuntu mounts, read the rescue kit and exercise the actual recovery code on a temporary private copy. No writes to either volume. |
+
+The comparison reads the folder containing `config.plist`, not the
+GRUB shortcut. The USB-only marker selects the known `native.cfg`
+layout with its original bundle names; no USB marker selects the internal
+reference with the two aliased bundles. Simultaneous marks are refused.
+Feature lines help locate regressions. Only an exact complete tree can
+return 0; a legitimate change still needs its own review. The check does
+not grant automatic startup to test builds, validate a new OS build or
+verify an EFI loader outside the checked folder. The recorded daily copy
+and the physical Kingston native profile passed. The combined Fusion
+folder returned 77 as intended.
 
 **2026-12-16 local:** The copied 401-file OpenCore tree and both
 loaders matched the internal readback. This includes the normal

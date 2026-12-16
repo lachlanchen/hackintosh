@@ -15,6 +15,7 @@ from front_frame_on_mount import volumes
 from fusion_state import CAMERA_KEYS, RADIO_KEYS, marks, require
 from gp106_imports import verify as verify_gpu
 from orchard_postboot import LABEL, MANUAL, ROOT
+from prepare_live_check import disk
 from review_gpu_mapper import INVENTORY_HELPER, validate_review
 from review_normal_video import FINDINGS, normalized_validation
 from review_radio_mapper import SURVEY_TREE
@@ -164,7 +165,63 @@ def protected(usb):
                 "Separate paired or passive entry changed")
 
 
-def run(mode, builds):
+def mounted_identity(paths):
+    """Read-only alternative when a global StorageKit listing stalls at login."""
+    require(len(paths)==2, "Specify the Kingston and the read-only internal recovery volume")
+    ids = []
+    for path,internal,kind,bus in zip(paths,(False,True),("msdos","ufsd_ExtFS"),("USB","PCI-Express")):
+        require(path.parent==Path("/Volumes") and path.resolve(strict=True)==path and path.is_mount(),
+                "Need a direct mounted volume")
+        info = disk(path)
+        node = info.get("DeviceNode")
+        require(info.get("MountPoint")==str(path) and info.get("Internal") is internal and
+                info.get("BusProtocol")==bus and info.get("FilesystemType")==kind and
+                info.get("VolumeName","").casefold()=="ubuntu" and node and
+                path.stat().st_dev==os.stat(node).st_rdev,
+                "Volume name, bus or actual mount device disagrees")
+        if internal:
+            require(info.get("VolumeUUID") and os.statvfs(path).f_flag & os.ST_RDONLY,
+                    "Internal Ubuntu must already be mounted read-only")
+        else:
+            parent = disk(info["ParentWholeDisk"])
+            require(parent.get("Removable") is True and parent.get("MediaName")=="DataTraveler 3.0",
+                    "Need the known removable Kingston")
+        ids.append((path.stat().st_dev,info.get("VolumeUUID")))
+    require(ids[0][0]!=ids[1][0], "Overlapping mount points")
+    return tuple(ids)
+
+
+def readback(mode,files,paths=None):
+    require(mode in ("check","publish") and (paths is None or mode=="check"),
+            "Explicit mount points are read-only checks, never publication inputs")
+    mounted = volumes() if paths is None else paths
+    require(mounted, "Need separate Kingston and installed Ubuntu volumes")
+    before = mounted_identity(mounted) if paths is not None else None
+
+    def unchanged():
+        if paths is None:
+            return volumes()==mounted
+        return mounted_identity(mounted)==before
+
+    usb,installed = mounted
+    verify_inputs(usb,installed)
+    protected(usb)
+    require(unchanged(), "Recovery media changed")
+    if mode=="publish":
+        add_profile(usb,installed,FUSION,files,check)
+    shortcut = usb/"fusion.cfg"
+    require(unchanged() and plain(shortcut) and shortcut.read_bytes()==FUSION.shortcut,
+            "Combined shortcut or volume mismatch")
+    check(usb/"SB2"/FUSION.slug,files)
+    protected(usb)
+    verify_inputs(usb,installed)
+    require(unchanged(), "Mount changed during readback")
+    print("Verified fusion.cfg, 388 files and original compute, pair, preview and recovery inputs.")
+
+
+def run(mode, builds, paths=None):
+    require(paths is None or (mode=="check" and not builds),
+            "Use --volumes with check only")
     private = ROOT/"private"
     require(os.getuid()!=0 and private.resolve(strict=True)==private and private.stat().st_uid==os.getuid()
             and not private.stat().st_mode & 0o077 and
@@ -189,30 +246,17 @@ def run(mode, builds):
     if mode=="review":
         print("Private fusion profile verified. No USB access.")
         return
-    mounted = volumes()
-    require(mounted, "Need separate Kingston and installed Ubuntu volumes")
-    usb,installed = mounted
-    verify_inputs(usb,installed)
-    protected(usb)
-    require(volumes()==mounted, "Recovery media changed")
-    if mode=="publish":
-        add_profile(usb,installed,FUSION,files,check)
-    shortcut = usb/"fusion.cfg"
-    require(volumes()==mounted and plain(shortcut) and shortcut.read_bytes()==FUSION.shortcut,
-            "Combined shortcut or volume mismatch")
-    check(usb/"SB2"/FUSION.slug,files)
-    protected(usb)
-    verify_inputs(usb,installed)
-    require(volumes()==mounted, "Mount changed during readback")
-    print("Verified fusion.cfg, 388 files and original compute, pair, preview and recovery inputs.")
+    readback(mode,files,paths)
 
 
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("mode", choices=("prepare","review","publish","check"))
+    parser.add_argument("--volumes",nargs=2,type=Path,metavar=("KINGSTON","INTERNAL"),
+                        help="check only: two existing, separate mounts; internal must be read-only")
     parser.add_argument("builds", nargs="*", type=Path)
     args = parser.parse_args()
     try:
-        run(args.mode,[p.absolute() for p in args.builds])
+        run(args.mode,[p.absolute() for p in args.builds],args.volumes)
     except (ValueError, OSError, KeyError, subprocess.SubprocessError, plistlib.InvalidFileException) as exc:
         parser.exit(1,"Stopped: "+str(exc)+"\n")

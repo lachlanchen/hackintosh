@@ -76,8 +76,11 @@ not the boot disk. Repeat the live checks above after an ordinary restart.
 
 **Future changes:** use the [private daily reference](docs/FIELD-GUIDE.md#daily-reference),
 not a GPU or recovery entry, as the starting point for this machine.
-`./orchard daily-base` verifies it without mounting a disk. This is
-maintenance only, not a command to run at sign-in.
+`./orchard daily-base` verifies it without mounting a disk. Before
+using a proposed daily profile, run `./orchard daily-base --compare /path/to/EFI/OC`
+on the original checkout. This compares the station, camera, Bluetooth,
+touch, network fallback, memory mapping, picker and complete files
+against the known daily or native USB copy. It never installs or selects it.
 
 **One attended boot for GPU, camera and Wi-Fi tests:** On the verified
 Kingston, choose `configfile /fusion.cfg` at GRUB. Keep AC, the base and
