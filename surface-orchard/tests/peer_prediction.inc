@@ -44,7 +44,7 @@ static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned
 }
 
 static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77],
-                           t_u64 device,unsigned second,unsigned fault)
+                           t_u64 device,unsigned nanos,int narrow,unsigned fault)
 {
     const unsigned before=ingress.released;
     adapter.callbacks.moal_map_memory=rx_map;
@@ -54,7 +54,12 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
     t_u8 *hdr=rx_device_bytes(p);
     __builtin_memset(hdr,0,RxBytes);
     t_u8 *raw=hdr+PCIE_INTF_HEADER_LEN;
-    unsigned bytes=action_frame(raw,RxBytes-PCIE_INTF_HEADER_LEN,link,fields,device,second);
+    unsigned bytes=action_frame(raw,RxBytes-PCIE_INTF_HEADER_LEN,link,fields,device,nanos);
+    if (narrow) {
+        t_u8 *stamp=raw+Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,timestamp);
+        __builtin_memset(stamp+4,0,4);
+        stamp[11]=3;
+    }
     store16(hdr,bytes+PCIE_INTF_HEADER_LEN);
     store16(hdr+2,MLAN_TYPE_DATA);
     if (fault==1) raw[bytes-77-16]^=1;
@@ -130,7 +135,8 @@ static void predict_controls(orchard_probe *p,t_u64 first_ns)
 }
 
 enum predict_fault {
-    Normal, Shared, LastInstant, BadPeer, BadBudget, DisconnectRX, WrongStamp,
+    Normal, Shared, WrappedNS, WrappedUS, LastInstant, BadPeer, BadBudget, DisconnectRX, WrongStamp,
+    WrongPeriod, ResetRX, WidthRX,
     NoSecond, OldTime, CountryRX, DifferentMaster, SameCounter, WrongOwner,
     TokenSwap, PriorClock, AlreadyUsed, TooLate, Reverse, Disconnect, RejoinNow,
     PolicyMoved, CountryMoved, ChannelMoved, CancelledProbe, AddressMoved,
@@ -178,25 +184,31 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i)
     now=(now/1000+1000)*1000;
     const t_u64 anchor=now/1000;
     for (unsigned j=0;j<2;++j) {
-        const t_u64 tsf=anchor+j*65536,device=(tsf+8765432)*1000;
-        orchard_rx_latch left={link,device-500000,tsf-501,tsf-499};
-        orchard_rx_latch right={link,device+100000,tsf+99,tsf+101};
+        const int small=i==WrappedNS || i==WrappedUS || (i>=WrongPeriod && i<=WidthRX);
+        const int narrow=small && !(i==WidthRX && j);
+        const unsigned nanos=small ? i!=WrappedUS : j;
+        const t_u64 tick=((t_u64)1<<32)*(nanos ? 1 : 1000),tsf=anchor+j*65536;
+        const t_u64 device=small ? tick*3+j*65536000 : (tsf+8765432)*1000;
+        orchard_rx_latch left={link,device-500000,tsf-501,tsf-499,narrow ? tick : 0,small ? 7 : 0};
+        orchard_rx_latch right={link,device+100000,tsf+99,tsf+101,narrow ? tick : 0,small ? 7 : 0};
         now=tsf*1000+150000;
         store16(fields+3+29,j ? 3 : 65535);
         for (unsigned bad=1;bad<=2;++bad) {
-            predict_packet(&link,fields,device,j,bad);
+            predict_packet(&link,fields,device,nanos,narrow,bad);
             assert(s->target.phase==OrchardPredictListening);
         }
         if (j && i==DifferentMaster) ++fields[3+26];
         if (j && i==SameCounter) store16(fields+3+29,65535);
-        predict_packet(&link,fields,device,j,0);
+        predict_packet(&link,fields,device,nanos,narrow,0);
         if (j && i==DifferentMaster) --fields[3+26];
         assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns<device);
-        predict_packet(&link,fields,device+200000,j,0); // must not replace the captured sample
+        predict_packet(&link,fields,device+200000,nanos,narrow,0); // must not replace the captured sample
         assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns<device);
         if (j && i>=DisconnectRX && i<=CountryRX) {
             if (i==DisconnectRX) orchard_aw_disconnected(&adapter.orchard_aw);
             if (i==WrongStamp) ++right.binding.epoch[0];
+            if (i==WrongPeriod) right.period_ns=0;
+            if (i==ResetRX) left.clock_generation=right.clock_generation=8;
             if (i==OldTime) left.device_ns=s->device_ns;
             if (i==CountryRX) ++adapter.country_code[2];
             assert(!orchard_predict_confirm(&adapter,&left,i==NoSecond ? NULL : &right));
@@ -306,6 +318,6 @@ static void prediction_cases(t_u8 fields[77])
         card.rx_buf_list[i]=NULL;
     }
     station_test_drained(0,ingress.progressed,RingSize);
-    assert(ingress.progressed==224 && ingress.released==ingress.progressed);
-    puts("Peer prediction: 224 frames, 27 refusals, last ns, two sets of six controls and replies, no TX.");
+    assert(ingress.progressed==264 && ingress.released==ingress.progressed);
+    puts("Peer prediction: 264 frames, 30 refusals, last ns, four sets of six controls and replies, no TX.");
 }

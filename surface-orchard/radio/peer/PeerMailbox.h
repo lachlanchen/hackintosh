@@ -14,7 +14,7 @@
 typedef struct {
     orchard_prediction_slot target;
     t_u32 ppm;
-    t_u64 worst_ns,last_ns,policy,latest,device_ns;
+    t_u64 worst_ns,last_ns,policy,latest,device_ns,device_period,clock_generation;
     orchard_peer_binding peer;
     orchard_peer_registration registration;
     orchard_aw_pending pending;

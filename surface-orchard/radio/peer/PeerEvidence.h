@@ -17,7 +17,9 @@ typedef struct {
 } orchard_aw_observation;
 
 typedef struct {
-    t_u64 early_ns, late_ns;
+    /* Zero period means absolute. For a narrow counter the lower edge is
+     * in (0,period] and the upper edge may extend into the following turn. */
+    t_u64 early_ns, late_ns, period_ns;
 } orchard_rx_stamp;
 
 typedef struct {

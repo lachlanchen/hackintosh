@@ -269,7 +269,7 @@ static void action_cases(const t_u8 fields[77])
     const unsigned start=ingress.released, delivered=ingress.received;
     const unsigned checked=ingress.checks;
     const t_u64 tsf=now/1000, device=(tsf+7654321)*1000;
-    const orchard_rx_latch first={*link,device-10000000,tsf-10001,tsf-9999};
+    const orchard_rx_latch first={*link,device-10000000,tsf-10001,tsf-9999,0,0};
     unsigned confirmed=0;
     assert(!ingress.sampled && !ingress.pending.stamp.early_ns);
     for (unsigned i=0;i<80;++i) {
@@ -300,7 +300,7 @@ static void action_cases(const t_u8 fields[77])
         assert(!adapter.rx_pkts_queued && ingress.received==delivered && ingress.checks==checked);
         for (unsigned j=0;j<Storage;++j) assert(p->pbuf[j]==0xdd);
         assert(ingress.sampled==samples+(!fault || fault>6));
-        orchard_rx_latch second={*link,device+100000,tsf+99,tsf+101};
+        orchard_rx_latch second={*link,device+100000,tsf+99,tsf+101,0,0};
         orchard_aw_observation result={.late=17};
         orchard_peer_binding bound=*link;
         if (fault==7) ++bound.remote[5];

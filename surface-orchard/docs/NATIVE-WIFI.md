@@ -2689,8 +2689,24 @@ not necessarily [TSFT](https://www.radiotap.org/fields/TSFT.html). Its
 [use in the driver](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_rx.c#L423-L438)
 does not show that this firmware delivers it on an ordinary peer port.
 The test accepts only a bound peer on the station channel, both metadata
-flags and a 64-bit first-bit-of-MPDU timestamp with known nonzero accuracy
+flags and a first-bit-of-MPDU timestamp with known nonzero accuracy
 in microseconds or nanoseconds. It does not request headers or monitor mode.
+
+**Narrow counter update, 2026-12-16.** The optional timestamp may also
+have the 32-bit flag and a zero high word. This is **not** the base
+RxPD ToA field. The [8897 card profile](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_pcie.c#L77-L84)
+declares no 11mc support. Do not infer a ranging clock from the shared
+descriptor layout.
+
+For a narrow counter, two independent hardware latches must supply the
+same period and nonzero reset generation, and bracket this specific
+descriptor in an already extended device clock. Keep both edges of the
+accuracy interval together through wrap. Select the first lower edge
+strictly after the left latch; the entire interval must end before the
+right latch. The 131.072 ms maximum bracket is shorter than even one
+32-bit nanosecond period. A missing extension, domain change or counter
+restart between the two observations disqualifies the prediction.
+Neither a dequeue timestamp nor the peer's clock can create a latch.
 
 The receiver derives the field offset from the
 [NXP management layout](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_rx.c#L724-L746)
@@ -2717,6 +2733,10 @@ must fit in 1,000 us, and the confirming observation must precede the next
 sample. Neither the metadata nor these clock pairs have been obtained on
 the Surface. The fixture uses different simulated clocks, checking all
 65,536 unit/flag combinations for each resolution and every shorter buffer.
+The updated binding-18 ASan/UBSan run additionally checked 49,158
+synthetic narrow counter readings near wraps in both units, including
+large extended clocks and failed brackets. The ring exercised both
+widths, a reset, an invalid period and a mid-pair width change.
 
 The [integrated fixture](../tests/peer_radio.c) ran 1,024 pair attempts
 with 1,664 simulated completions and 192 accepted single-use projections.
@@ -3125,9 +3145,9 @@ temporary directory goes away.
 
 The [integration test](../tests/peer_prediction.inc) runs the secondary
 startup and both address triples, RX ring, actual STA and main loops,
-station GETs and the C++ timing gate. It overwrites each of 224 returned
-buffers, covers 27 failed cases and the final admissible nanosecond,
-and completes two independent sets of six settings and replies. A
+station GETs and the C++ timing gate. It overwrites each of 264 returned
+buffers, covers 30 failed cases and the final admissible nanosecond,
+and completes four independent sets of six settings and replies. A
 policy replacement during the final clock read originally armed an
 obsolete target. That regression now has an explicit check.
 

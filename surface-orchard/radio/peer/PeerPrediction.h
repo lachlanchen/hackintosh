@@ -87,10 +87,14 @@ static inline int orchard_predict_confirm(mlan_adapter *a,const orchard_rx_latch
                                      OrchardPredictOwned)) return 0;
     orchard_prediction *s=&p->prediction;
     if (s->count>=2 || !first || !second || first->device_ns<=s->device_ns ||
+        (s->count && (s->device_period!=first->period_ns ||
+                      s->clock_generation!=first->clock_generation)) ||
         (s->count && first->first_us<=s->samples[0].confirmed) || !orchard_predict_current(a,p) ||
         !orchard_aw_confirm(&s->samples[s->count],&s->pending,a,&s->peer,first,second,s->ppm) ||
         !orchard_predict_mark(a,p)) return orchard_predict_publish(s,OrchardPredictRetired);
     s->device_ns=second->device_ns;
+    s->device_period=second->period_ns;
+    s->clock_generation=second->clock_generation;
     ++s->count;
     return orchard_predict_publish(s,s->count==1 ? OrchardPredictListening : OrchardPredictMeasured);
 }

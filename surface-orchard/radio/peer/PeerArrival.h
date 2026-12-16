@@ -8,17 +8,24 @@
 static inline int orchard_rx_timestamp(const t_u8 *raw, unsigned bytes, orchard_rx_stamp *out)
 {
     if (!raw || !out || bytes!=12 || sizeof(radiotap_timestamp)!=12 ||
-        raw[11]!=2 || (raw[10]!=1 && raw[10]!=2)) return 0;
-    /* First bit of MPDU, 64-bit counter, reported accuracy, us or ns.
+        (raw[11]!=2 && raw[11]!=3) || (raw[10]!=1 && raw[10]!=2)) return 0;
+    /* First bit of MPDU, reported accuracy, us or ns.
      * Read wire bytes rather than relying on packed C bit-field layout. */
     t_u64 tick=0;
     for (unsigned i=0;i<8;++i) tick|=(t_u64)raw[i]<<(8*i);
     const t_u64 error=orchard_aw16(raw+8), scale=raw[10]==1 ? 1000 : 1;
+    const t_u64 wrap=raw[11]==3 ? ((t_u64)1<<32) : 0;
+    if (wrap) {
+        /* Reject nonzero unused bits. Keep the complete uncertainty
+         * interval even if it straddles the narrow counter's zero. */
+        if (tick>=wrap) return 0;
+        if (tick<=error) tick+=wrap;
+    }
     const t_u64 limit=~(t_u64)0/scale;
     if (!error || tick<=error || tick>=limit-error) return 0;
     const t_u64 early=(tick-error)*scale, late=(tick+error+1)*scale;
     if (late-early>1000000) return 0;
-    *out=(orchard_rx_stamp){early,late};
+    *out=(orchard_rx_stamp){early,late,wrap*scale};
     return 1;
 }
 
@@ -81,11 +88,36 @@ static inline int orchard_rx_evidence(const mlan_adapter *a, const mlan_buffer *
 
 /* A hardware owner must independently prove two cross-timestamps from
  * this association. RX accuracy alone does not imply station-clock time.
- * Never construct these latches from packet contents or callback times. */
+ * Never construct these latches from packet contents or callback times.
+ * Both must bracket this descriptor in an independently extended device
+ * clock. A narrow counter requires its known period and reset generation. */
 typedef struct {
     orchard_peer_binding binding;
     t_u64 device_ns, first_us, last_us;
+    t_u64 period_ns, clock_generation;
 } orchard_rx_latch;
+
+/* The maximum bracket is strictly shorter than either permitted period.
+ * Select the first lower edge after the left latch, never the nearest
+ * edge. Check relative distances before adding to a large device clock. */
+static inline int orchard_rx_extend(orchard_rx_stamp *stamp,const orchard_rx_latch *a,
+                                     const orchard_rx_latch *b)
+{
+    if (!stamp || !a || !b || !a->device_ns || b->device_ns<=a->device_ns ||
+        b->device_ns-a->device_ns>131072000 || !stamp->early_ns ||
+        stamp->late_ns<=stamp->early_ns || stamp->late_ns-stamp->early_ns>1000000 ||
+        a->period_ns!=stamp->period_ns || b->period_ns!=a->period_ns ||
+        a->clock_generation!=b->clock_generation) return 0;
+    const t_u64 period=stamp->period_ns, lower=a->device_ns, span=b->device_ns-lower;
+    if (!period) return lower<stamp->early_ns && stamp->late_ns<b->device_ns;
+    const t_u64 ns=(t_u64)1<<32;
+    if (!a->clock_generation || (period!=ns && period!=ns*1000) || stamp->early_ns>period) return 0;
+    const t_u64 width=stamp->late_ns-stamp->early_ns, phase=lower%period;
+    const t_u64 delta=stamp->early_ns>phase ? stamp->early_ns-phase : period-phase+stamp->early_ns;
+    if (delta>=span || width>=span-delta) return 0;
+    *stamp=(orchard_rx_stamp){lower+delta,lower+delta+width,0};
+    return 1;
+}
 
 static inline t_u64 orchard_rx_lower(t_u64 span, t_u32 ppm)
 {
@@ -102,8 +134,7 @@ static inline int orchard_rx_bounds(orchard_rx_stamp stamp, const orchard_rx_lat
 {
     if (!a || !b || !link || !early || !late || early==late || !ppm || ppm>1000 ||
         !orchard_aw_same_peer(&a->binding,link) || !orchard_aw_same_peer(&b->binding,link) ||
-        !a->device_ns || a->device_ns>=stamp.early_ns || stamp.early_ns>=stamp.late_ns ||
-        stamp.late_ns>=b->device_ns || b->device_ns-a->device_ns>131072000 ||
+        !orchard_rx_extend(&stamp,a,b) ||
         !a->first_us || a->first_us>a->last_us || a->last_us>=b->first_us ||
         b->first_us>b->last_us || b->last_us>~(t_u64)0-262144) return 0;
 

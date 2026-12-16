@@ -46,6 +46,54 @@ static unsigned action_frame(t_u8 *raw,unsigned space,const orchard_peer_binding
     return ies+77;
 }
 
+static void narrow_stamps(void)
+{
+    unsigned cases=0;
+    for (unsigned scale=1;scale<=1000;scale*=1000) {
+        const t_u64 period=((t_u64)1<<32)*scale;
+        const unsigned error=2000/scale;
+        const t_u64 turns[]={1,17,(~(t_u64)0)/period-1};
+        for (unsigned j=0;j<3;++j) for (int i=-4096;i<=4096;++i) {
+            const t_u64 absolute=turns[j]*period-4096*scale+(unsigned)(i+4096)*scale;
+            const t_u32 narrow=(t_u32)(absolute/scale);
+            t_u8 raw[12]={0};
+            __builtin_memcpy(raw,&narrow,4);
+            store16(raw+8,error);
+            raw[10]=scale==1 ? 2 : 1;
+            raw[11]=3;
+            orchard_rx_stamp s={0};
+            assert(orchard_rx_timestamp(raw,12,&s) && s.period_ns==period);
+            const t_u64 early=absolute-2000,late=absolute+2000+scale;
+            orchard_rx_latch a={.device_ns=early-1,.period_ns=period,.clock_generation=7};
+            orchard_rx_latch b={.device_ns=late+1,.period_ns=period,.clock_generation=7};
+            orchard_rx_stamp copy=s;
+            assert(orchard_rx_extend(&copy,&a,&b));
+            assert(copy.early_ns==early && copy.late_ns==late && !copy.period_ns);
+            ++a.device_ns;
+            assert(!orchard_rx_extend(&s,&a,&b));
+            --a.device_ns;
+            --b.device_ns;
+            assert(!orchard_rx_extend(&s,&a,&b));
+            ++b.device_ns;
+            ++b.clock_generation;
+            assert(!orchard_rx_extend(&s,&a,&b));
+            b.clock_generation=a.clock_generation=0;
+            assert(!orchard_rx_extend(&s,&a,&b));
+            b.clock_generation=a.clock_generation=7;
+            b.period_ns=0;
+            assert(!orchard_rx_extend(&s,&a,&b));
+            b.period_ns=period;
+            b.device_ns=a.device_ns+131072001;
+            assert(!orchard_rx_extend(&s,&a,&b));
+            raw[4]=1;
+            assert(!orchard_rx_timestamp(raw,12,&s));
+            ++cases;
+        }
+    }
+    assert(cases==49158);
+    puts("RX clock: 49158 narrow timestamps, wraps and invalid brackets checked. No hardware.");
+}
+
 static void arrived(orchard_aw_observation *out, const orchard_peer_binding *link,
                     const t_u8 fields[77], t_u64 tsf, int nanos)
 {
@@ -62,8 +110,8 @@ static void arrived(orchard_aw_observation *out, const orchard_peer_binding *lin
     wlan_mgmt_pkt *f=(wlan_mgmt_pkt *)(raw+offset);
     t_u8 *action=raw+ies-16;
     t_u8 *t=raw+base+__builtin_offsetof(rxpd_extra_info,timestamp);
-    orchard_rx_latch l={*link,device-10000000,tsf-10001,tsf-9999};
-    orchard_rx_latch h={*link,device+100000,tsf+99,tsf+101};
+    orchard_rx_latch l={*link,device-10000000,tsf-10001,tsf-9999,0,0};
+    orchard_rx_latch h={*link,device+100000,tsf+99,tsf+101,0,0};
     orchard_rx_stamp stamp={0};
     const t_u32 card=adapter.card_type;
     adapter.card_type=0;
@@ -75,7 +123,10 @@ static void arrived(orchard_aw_observation *out, const orchard_peer_binding *lin
     const t_u8 units=t[10];
     for (unsigned i=0;i<65536;++i) {
         store16(t+10,i);
-        assert(orchard_rx_timestamp(t,12,&stamp)==(i==0x202u || (!nanos && i==0x201u)));
+        const int narrow=(nanos ? device : device/1000)<=0xffffffffu;
+        const int flags=(i>>8)==2 || ((i>>8)==3 && narrow);
+        assert(orchard_rx_timestamp(t,12,&stamp)==
+               (flags && ((i&255)==2 || (!nanos && (i&255)==1))));
     }
     t[10]=units;
     t[11]=2;

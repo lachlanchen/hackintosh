@@ -420,6 +420,7 @@ static void pairs(void)
 
 static void schedules(void)
 {
+    narrow_stamps();
     static mlan_private peer;
     static orchard_clock_pair storage;
     pair=&storage;
