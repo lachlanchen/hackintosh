@@ -12,6 +12,7 @@ xcrun clang -Wall -Wextra -Werror -std=c11 tests/fusion_absence.c -framework IOK
 flags=(-arch x86_64 -fobjc-arc -O2 -Wall -Wextra -Werror -Wl,-reproducible
        -framework Foundation -framework CoreGraphics -framework SystemConfiguration -framework IOKit)
 xcrun clang "${flags[@]}" fusion/request_trial.m -o "$out/request-trial"
+xcrun clang "${flags[@]}" -DORCHARD_STATION_VIDEO fusion/request_trial.m -o "$out/request-color"
 xcrun clang "${flags[@]}" -DORCHARD_FUSION radio/clock/request_clock.m -o "$out/request-clock"
 xcrun clang "${flags[@]}" -DORCHARD_READ_ONLY_DIAGNOSTICS fusion/request_trial.m -o "$out/diagnose"
-shasum -a 256 "$out/request-trial" "$out/request-clock" "$out/diagnose"
+shasum -a 256 "$out/request-trial" "$out/request-clock" "$out/diagnose" "$out/request-color"

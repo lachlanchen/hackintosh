@@ -69,7 +69,20 @@ class CombinedTrial(unittest.TestCase):
         self.assertEqual(self.next(),("inspect-engines",))
         self.gpu["OrchardCapacityState"] = state
 
+    def test_all_devices_require_exact_pair_and_live_radio_for_color(self):
+        self.c.update(f.marks(f.STATION_KEYS))
+        self.assertRaises(ValueError,self.next)
+        self.loaded=self.loaded.replace(f.CAMERA_UUID,f.STATION_VIDEO_UUID)
+        for key in f.marks(f.STATION_KEYS):
+            with patch.dict(self.c,{key:b"\0"}):
+                self.assertRaises(ValueError,self.next)
+        self.assertTrue(self.snapshot()["station_video"])
+        self.manual_chain(station=True)
+
     def test_manual_chain(self):
+        self.manual_chain(station=False)
+
+    def manual_chain(self,*,station):
         tag = self.snapshot()["generation"]
         self.inventory()
         self.assertEqual(self.next(),("map-camera",))
@@ -101,6 +114,8 @@ class CombinedTrial(unittest.TestCase):
         self.cards.append(card)
         self.w["IORegistryEntryChildren"].append(card)
         self.assertEqual(self.next(),("start",))
+        with patch.dict(self.camera,OrchardCameraMapState="rgb-ready"):
+            self.assertRaises(ValueError,self.next)
         for bad in (109,True,None):
             self.assertRaises(ValueError,f.next_steps,self.snapshot(),[dict(card,IORegistryEntryID=bad)])
         with patch.dict(card,IORegistryEntryID=self.radio["IORegistryEntryID"]):
@@ -108,7 +123,19 @@ class CombinedTrial(unittest.TestCase):
         card.update(OrchardNativePort=True,MarvellFirmwareBands=7,IORegistryEntryChildren=[
             {"IOObjectClass":"OrchardPort","IOInterfaceType":6,"BSD Name":"en4","OrchardStationReady":True},
             dict(IOObjectClass="OrchardInfra",IOInterfaceName="en4")])
-        self.assertEqual(self.next(),("measure-clock","clock-status"))
+        clock=("measure-clock","clock-status")
+        self.assertEqual(self.next(),clock+("resume-color",) if station else clock)
+        with patch.dict(self.camera,OrchardCameraMapState="rgb-ready"):
+            if station:
+                self.assertEqual(self.next(),clock)
+                for fault in ({"OrchardStationStopped":True},{"OrchardNoticeError":1},
+                              {"OrchardStationMapper":"wrong"},{"OrchardNativeController":False}):
+                    with patch.dict(card,fault):
+                        self.assertRaises(ValueError,self.next)
+                with patch.dict(self.camera,InfraredPreviewDeadlineUS=100):
+                    self.assertRaises(ValueError,self.next)
+            else:
+                self.assertRaises(ValueError,self.next)
         self.assertEqual(tag,self.snapshot()["generation"])
         card["OrchardStationStopped"]=True
         self.assertRaises(ValueError,self.next)
@@ -158,6 +185,10 @@ class CombinedTrial(unittest.TestCase):
             self.assertEqual(request.check(stop=True),0)
             login["boot_session"]=login["boot_session"].upper()
             self.assertEqual(request.check(),77)
+            import check_gpu
+            with patch.object(request,"observe") as observe:
+                self.assertEqual(check_gpu.fusion_report(login,check_gpu.SUCCESS),77)
+                observe.assert_not_called()
             for action in request.ACTIONS:
                 self.assertEqual(request.check(action),77)
             read.assert_not_called()
@@ -272,12 +303,13 @@ class CombinedTrial(unittest.TestCase):
 
     def test_read_only_gpu_report_requires_stable_complete_inventory(self):
         import check_gpu as gpu
-        login = dict(fusion_trial="waiting")
+        login = dict(fusion_trial="waiting",boot_session="00000000-0000-0000-0000-00000000000b")
         def check(row, after=None, memory=gpu.SUCCESS):
             def status(data):
                 return data, f.next_steps(data, [])
             with (patch.object(request, "baseline") as guard, patch.object(gpu, "login_snapshot", return_value=login),
                   patch.object(request, "observe", side_effect=[status(row), status(after or row)]),
+                  patch.object(request, "stopped",return_value=False),
                   patch.object(request, "check") as issue, contextlib.redirect_stdout(io.StringIO()) as text):
                 result = gpu.fusion_report(login, memory)
                 guard.assert_called_once_with(login)
@@ -311,6 +343,21 @@ class CombinedTrial(unittest.TestCase):
             original["DeviceProperties"]["Delete"][stage.WLAN.upper()]=[]
             self.assertRaises(ValueError,stage.configuration,original)
         self.assertEqual(stage.FUSION.shortcut,b"if chainloader /SB2/fusion/OpenCore.efi; then\n  boot\nfi\n")
+
+    def test_all_profile_only_adds_camera_markers_and_reviewed_files(self):
+        import stage_all as all_profile
+        cfg={"DeviceProperties":{"Add":{stage.CIO2:f.marks(f.CAMERA_KEYS),stage.WLAN:f.marks(f.RADIO_KEYS)}}}
+        raw=plistlib.dumps(cfg)
+        original={"config.plist":"old","gpu":"fixed","wifi":"fixed"}
+        with (patch.object(stage,"manifest",return_value=(original,raw)),
+              patch.object(all_profile,"fingerprint",return_value=all_profile.TREE),
+              patch.object(all_profile,"CHANGES", {str(i):"fixed" for i in range(385)})):
+            files,data=all_profile.manifest()
+            self.assertEqual(files["gpu"],"fixed")
+            self.assertEqual(files["wifi"],"fixed")
+            cfg["DeviceProperties"]["Add"][stage.CIO2].update(f.marks(f.STATION_KEYS))
+            self.assertEqual(plistlib.loads(data),cfg)
+        self.assertEqual(all_profile.ALL.shortcut,b"if chainloader /SB2/all/OpenCore.efi; then\n  boot\nfi\n")
 
 
 class RecoveryReadback(unittest.TestCase):

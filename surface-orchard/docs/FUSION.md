@@ -1,6 +1,63 @@
 # One boot for three attended tests
 
-**Testing paused after a [physical panel blackout](references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**
+## All Devices
+
+**Separate experimental entry, 2026-12-16.** For one attended boot use
+`configfile /all.cfg` at Kingston GRUB. Do not chain old profiles or
+select `fusion.cfg`. Keep the charger, base and en1 attached. Use a
+cold start with work saved, sign in promptly and keep the camera closed.
+Run `./orchard check-fusion-boot` and `./orchard startup` to identify
+the actual **all.cfg** login. The latter deliberately returns 77 because
+this is not the automatic daily station. A missing observer or any
+different driver means stop. Never use a previous boot's login report.
+
+This does **not** fix the [black panel](references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).
+The GTX and Intel drivers have not changed. No hardware requests after
+a display loss or sleep/wake. Keep en1 primary, require independent
+recovery, a physically visible display and a person able to recover it.
+Check the local panel, AC and temperature before and after every request.
+During a short attended session `caffeinate -di -t 900` inhibits idle
+sleep without changing persistent power settings. It cannot prevent
+all blackouts. Use the per-boot stop below if the screen fails.
+
+The [manual sequence](#test-order) is still one action at a time.
+The system does not perform it at login. GTX has to release its resources
+before the camera can check its host layouts. Skip IR with `seal-camera`
+while the sensor is idle, or finish the attended IR checks first. The
+radio still requires a sealed camera, its own mapper and manual firmware
+startup. A menu alone does not establish a connection. Neither a verified
+GTX inventory nor a station clock establishes CUDA or AirDrop.
+
+Only on the new profile, after a verified Wi-Fi join and with both
+lights off, `python3 -B tools/trial_fusion.py resume-color` can permit
+the signed camera extension to request RGB streaming again. No picture
+is taken by the handoff. The same Marvell controller must keep its
+dedicated mapper, different from the one used for the camera. The
+driver checks that distinction during allocation, before bus mastering
+and while receiving frames. IR and GPU remain closed. Video after the
+handoff is unverified until tested with both real cameras. No automatic
+restart or retry after a refusal.
+
+Build the isolated variant with `bash scripts/build_camera.sh mapped-station`
+using the [camera inputs](CAMERA.md), then `bash scripts/build_fusion_helper.sh`.
+The original private checkout and exact earlier combined trial are
+required. `python3 -B tools/stage_all.py prepare "$CAMERA_BUILD" "$HELPER_BUILD"`
+validates a private copy. Only the explicit `publish` action adds a new
+entry to the verified removable Kingston. It never replaces an entry.
+`python3 -B tools/stage_all.py check` verifies it without writing.
+Use the isolated GRUB fixture with `--all-devices` instead of `--fusion`.
+For automatic everyday networking, start internal macOS without any CFG.
+
+Two independent builds matched. The kernel dependencies resolved to
+the same 386 Apple and three serial camera imports. The offline handoff
+test accepted one valid transition and rejected 23 inconsistent states.
+Seven virtual firmware boots selected the expected observer and retained
+the original synthetic boot argument. None of these checks is evidence
+of physical capture, Wi-Fi, a peer transfer or GPU execution.
+
+## Original Fusion
+
+**Testing of fusion.cfg paused after a [physical panel blackout](references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**
 Use ordinary macOS. The sequence below is for review only. Do not
 repeat it on another boot pending investigation.
 
@@ -75,6 +132,7 @@ sequence. Some stages intentionally expire.
 | Wi-Fi | `map-radio` | Native gate checks the 8897 host span under its own open. No firmware upload. |
 | Wi-Fi | `attach` | Match the native controller, verify a second dedicated mapping and idle controller. |
 | Wi-Fi | `start` | A separate firmware request. Confirm the station, Bluetooth power and a first native menu join before measuring timing. |
+| Color return (all.cfg only) | `resume-color` | Separate attended grant after the station link. No capture or renewed IR permission. |
 | Timing | `measure-clock`, later `clock-status` | A single pair of station clock reads. Inspect the result separately. No peer exchange. |
 
 The inventory helper returns 77 for a clear firmware marker or unknown

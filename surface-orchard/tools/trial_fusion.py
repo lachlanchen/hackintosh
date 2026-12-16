@@ -19,7 +19,7 @@ from stage_fusion import HELPERS, check_helpers
 from trial_devices import GUARD, IMAGE, IR_PATTERN, IR_STILL, TOOL, camera_wiring, completed
 
 GPU = ("identify","map-and-release","inspect-engines")
-HANDOFF = ("map-camera","seal-camera","map-radio","attach")
+HANDOFF = ("map-camera","seal-camera","map-radio","attach","resume-color")
 INFRARED = {"ir-pulse":(GUARD,"--pulse"),"ir-standby":(GUARD,"--standby"),
             "ir-pattern":(IR_PATTERN,"--bars"),"ir-still":(IR_STILL,"--allow-still")}
 ACTIONS = (*GPU,*HANDOFF,*INFRARED,"start","measure-clock","clock-status")
@@ -63,6 +63,8 @@ def observe(login):
     radios = registry("-k","orchard,fusion",2)
     require(no_legacy_service(registry),"Competing camera driver or client")
     row = trial(loaded,ports,bdf,cameras,radios,legacy_absent=True)
+    require(row.get("station_video",False) is login.get("station_video",False),
+            "Camera profile changed since login")
     require(row["passive_legacy"] is login.get("fusion_passive_legacy",False),
             "Auxiliary camera module changed since login")
     require(gtx_generation(ports,bdf)==login["gtx_generation"] and row["generation"]==login["fusion_generation"],
@@ -81,6 +83,9 @@ def observe(login):
 def arguments(action):
     if action in GPU:
         return [HELPERS/"request-qualification","--"+action]
+    if action=="resume-color":
+        from stage_all import HELPER
+        return [HELPER,"--resume-color"]
     if action in HANDOFF:
         return [HELPERS/"request-trial","--"+action]
     if action in INFRARED:
@@ -117,9 +122,13 @@ def check(action=None, *, stop=False):
     require(camera_wiring(), "Camera sensor buses not confirmed")
     if action:
         require(action in steps and sys.stdin.isatty(), "Wrong phase or not in a local terminal")
-    probe = [HELPERS/"request-trial"]
+    helper = HELPERS/"request-trial"
+    if row.get("station_video"):
+        from stage_all import color_helper
+        helper=color_helper()
+    probe = [helper]
     if row["attached"]:
-        probe.append("--check-attached")
+        probe.append("--check-color" if row["camera"]=="rgb-ready" else "--check-attached")
     subprocess.run(probe,check=True,timeout=10)
     require(before==observe(login) and login_snapshot()==login, "Fusion state changed during observation")
     print("Fusion: GTX",row["gpu"],"("+row["inventory"]+") | camera",row["camera"],"| radio",row["radio"])
@@ -134,6 +143,10 @@ def check(action=None, *, stop=False):
                              r"lastEvent=0x[0-9a-fA-F]+ eventCount=0\s*",current),
                 "Firmware already registered or state uncertain")
     check_helpers()
+    if action=="resume-color":
+        require(row.get("station_video") and color_helper()==helper, "Wrong video handoff")
+        subprocess.run([HELPERS/"request-clock"],check=True,timeout=10)
+        require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
     require(not stopped(login), "Fusion stopped for this boot")
     args = [*ADMIN,*arguments(action)]
     rc = subprocess.run(args,timeout=90).returncode
@@ -152,7 +165,11 @@ def check(action=None, *, stop=False):
     now,after = observe(login)
     expected = {"identify":"map-and-release","map-and-release":"inspect-engines","inspect-engines":"map-camera",
                 "map-camera":"ir-pulse","ir-pulse":"ir-standby","ir-standby":"ir-pattern","ir-pattern":"ir-still",
-                "seal-camera":"map-radio","map-radio":"attach","attach":"start","start":"measure-clock"}
+                "seal-camera":"map-radio","map-radio":"attach","attach":"start","start":"measure-clock",
+                "resume-color":"measure-clock"}
+    if action=="resume-color":
+        require(now["camera"]=="rgb-ready" and now.get("controller")==row["controller"] and
+                "resume-color" not in after, "No confirmed station video transition. Stop.")
     require(expected[action] in after, "No exact transition. Stop; do not repeat")
     if rc:
         require(now["inventory"] in ("init-needed-and-released","unknown-table-and-released"),

@@ -116,7 +116,7 @@ def observer(work, llvm, *, alternate=False):
     return exe.read_bytes()
 
 
-def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False):
+def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False, all_devices=False):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
@@ -145,13 +145,17 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         files.update(grub)
         # Always keep both profiles, so an unintended fallback is observable.
         install("EFI/OC", False, probe)
-        slug = "fusion" if fusion else "compute"
+        slug = "all" if all_devices else "fusion" if fusion else "compute"
         install("SB2/"+slug, True, trial)
         base = "SB2/"+slug if emulate else "EFI/OC"
         shortcut = slug+".cfg" if emulate else "control.cfg"
         files["boot/grub/grub.cfg"] = f"configfile /{shortcut}\n".encode("ascii")
         files[shortcut] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
-        if fusion and emulate:
+        if all_devices and emulate:
+            from stage_all import ALL
+            if files[shortcut] != ALL.shortcut:
+                raise ValueError("All-device shortcut does not match the reviewed entry")
+        elif fusion and emulate:
             from stage_fusion import FUSION
             if files[shortcut] != FUSION.shortcut:
                 raise ValueError("Fusion shortcut does not match the reviewed entry")
@@ -227,9 +231,9 @@ def guest(qemu, bios, work, image):
     return out.read_bytes()
 
 
-def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False):
-    if fusion and grub_dir is None:
-        raise ValueError("Fusion requires the reviewed GRUB loaders")
+def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False):
+    if (fusion and all_devices) or ((fusion or all_devices) and grub_dir is None):
+        raise ValueError("Choose one combined profile with the reviewed GRUB loaders")
     if os.getuid() == 0:
         raise ValueError("Do not use root")
     if (archive.is_symlink() or not archive.is_file() or archive.stat().st_size != mapper.ARCHIVE_SIZE or
@@ -259,7 +263,8 @@ def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False):
         )
         with zipfile.ZipFile(BytesIO(data)) as z:
             for label, emulate, saved, legacy, expected in cases:
-                disk = media(work, z, probe, emulate, saved, legacy, grub=grub, trial=trial, fusion=fusion)
+                disk = media(work, z, probe, emulate, saved, legacy, grub=grub, trial=trial,
+                             fusion=fusion, all_devices=all_devices)
                 if grub and emulate:
                     expected = expected.replace(b"after:", b"trial:")
                 before = sha256(disk.read_bytes()).digest()
@@ -283,7 +288,9 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("llvm", type=Path)
     parser.add_argument("--grub-dir", type=Path, help="Use the two pinned Ubuntu EFI loaders in the VM")
-    parser.add_argument("--fusion", action="store_true", help="Check the exact fusion.cfg path with GRUB")
+    choice=parser.add_mutually_exclusive_group()
+    choice.add_argument("--fusion", action="store_true", help="Check the exact fusion.cfg path with GRUB")
+    choice.add_argument("--all-devices", action="store_true", help="Check the exact all.cfg path with GRUB")
     args = parser.parse_args()
     run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
-        grub_dir=args.grub_dir, fusion=args.fusion)
+        grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices)

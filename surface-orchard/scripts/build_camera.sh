@@ -9,10 +9,12 @@ sdk=$(xcrun --sdk macosx --show-sdk-path)
 what=${1:-all}
 mapped=0
 expire_seal=0
-if [[ $what == mapped-video || $what == mapped-expiry ]]; then
+station_video=0
+if [[ $what == mapped-video || $what == mapped-expiry || $what == mapped-station ]]; then
   [[ $# == 1 && $(xcrun --sdk macosx --show-sdk-version) == 15.2 ]]
   mkdir -p build
-  if [[ $what == mapped-expiry ]]; then expire_seal=1; fi
+  if [[ $what == mapped-station ]]; then station_video=1; fi
+  if [[ $what == mapped-expiry || $station_video == 1 ]]; then expire_seal=1; fi
   ORCHARD_CAMERA_OUT=$(mktemp -d "$PWD/build/$what.XXXXXXXX")
   echo "Mapped video build: $ORCHARD_CAMERA_OUT"
   mapped=1
@@ -146,6 +148,7 @@ build_kext() {
     if [[ $mapped == 1 ]]; then
       kflags+=(-DORCHARD_MAPPED_VIDEO -Icamera/mapper -Ifusion)
       if [[ $expire_seal == 1 ]]; then kflags+=(-DORCHARD_IR_EXPIRED_SEAL); fi
+      if [[ $station_video == 1 ]]; then kflags+=(-DORCHARD_STATION_VIDEO); fi
       xcrun clang++ "${kflags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
         -Wall -Wextra -Werror -Wno-deprecated-declarations -c camera/mapper/CameraMapper.cpp -o "$obj/domain.o"
       extra+=("$obj/domain.o")
@@ -170,6 +173,9 @@ build_kext() {
     plutil -insert "$prefix.IOPropertyMatch.orchard,passive-preview" -data AQ== "$b/Info.plist"
     if [[ $expire_seal == 1 ]]; then
       plutil -insert "$prefix.IOPropertyMatch.orchard,cio2-expired-seal" -data AQ== "$b/Info.plist"
+    fi
+    if [[ $station_video == 1 ]]; then
+      plutil -insert "$prefix.IOPropertyMatch.orchard,station-video" -data AQ== "$b/Info.plist"
     fi
   fi
   plutil -lint "$b/Info.plist" >/dev/null
@@ -244,6 +250,11 @@ case $what in
       "$pattern/seal"
       xcrun clang++ -std=c++17 "${flags[@]}" -DORCHARD_IR_EXPIRED_SEAL tests/camera_expired_seal.cpp -o "$pattern/expiry"
       "$pattern/expiry"
+      if [[ $station_video == 1 ]]; then
+        xcrun clang++ -std=c++17 "${flags[@]}" -DORCHARD_IR_EXPIRED_SEAL -DORCHARD_STATION_VIDEO \
+          tests/camera_expired_seal.cpp -o "$pattern/station"
+        "$pattern/station"
+      fi
     fi
     xcrun clang -std=c11 "${flags[@]}" tests/camera_ir_helper.c -framework CoreFoundation -o "$pattern/helper"
     "$pattern/helper"
@@ -384,5 +395,5 @@ case $what in
   kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|ir-guard) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

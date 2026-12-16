@@ -260,11 +260,14 @@ def report_inventory(result):
 
 def fusion_report(login, memory):
     # An isolated compute owner must never be inferred on a combined boot.
-    from trial_fusion import baseline, observe as combined
+    from trial_fusion import baseline, observe as combined, stopped
     try:
         baseline(login)
+        if stopped(login):
+            print("Stopped for this boot. No further GPU requests.")
+            return 77
         row,steps = combined(login)
-        if (row,steps) != combined(login) or login_snapshot() != login:
+        if (row,steps) != combined(login) or login_snapshot() != login or stopped(login):
             raise ValueError("Fusion observation changed")
     except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
         print("Fusion state unconfirmed or changed. Do not issue a request.")

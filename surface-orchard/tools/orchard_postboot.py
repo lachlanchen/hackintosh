@@ -347,6 +347,7 @@ def report(only_trial=False):
     radio_state, radio_generation = (None, None)
     if compute and compute[0] == "inventory-v1":
         radio_state, radio_generation = radio_map_snapshot(registry("-k", "orchard,8897-map-trial", 2), loaded)
+    session = run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip()
     fusion = {}
     if any("orchard,cio2-mapped" in device for device in nodes):
         # Keep the old, mutually exclusive lab and compute checks intact.
@@ -359,6 +360,8 @@ def report(only_trial=False):
                         legacy_absent=True)
             steps = next_steps(row, controllers)
             fusion.update(fusion_trial="manual",fusion_next=steps[0])
+            if row.get("station_video"):
+                fusion.update(station_video=True,color_ready=row["camera"]=="rgb-ready")
             if row["attached"] and steps[0]=="measure-clock":
                 # Descriptive only; never include a mapped trial in the startup allowlist.
                 fusion["fusion_station"]=row["controller"]
@@ -368,10 +371,17 @@ def report(only_trial=False):
                               fusion_passive_legacy=row["passive_legacy"])
         except (KeyError, ValueError, TypeError, AttributeError):
             pass
+        if not only_trial:
+            from trial_fusion import stopped
+            try:
+                if stopped({"boot_session":session}):
+                    fusion={"fusion_trial":"stopped"}
+            except (OSError,TypeError,ValueError):
+                fusion={"fusion_trial":"unconfirmed"}
     return {
         **fusion,
         "observed_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "boot_session": run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip(),
+        "boot_session": session,
         "macos_build": run("/usr/bin/sw_vers", "-buildVersion").decode().strip(),
         "intel_accelerator_attached": bool(registry("-c", "IntelAccelerator", 1)),
         "gtx_pci": bdf.decode() if bdf else note, "gpu_identity": gpu_state(identity),

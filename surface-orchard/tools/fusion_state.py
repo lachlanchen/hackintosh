@@ -6,6 +6,8 @@ CAMERA = "art.lazying.driver.OrchardFrontVideo"
 GPU = "art.lazying.driver.OrchardGP106Qualification"
 WIFI = "brainworks.driver.MarvellW8897"
 CAMERA_UUID = "965CB1C5-C0B1-3D67-8D93-701104783C96"
+STATION_VIDEO_UUID = "98E03FA3-D311-3763-B816-57DB95C856BA"
+STATION_KEYS = ("cio2-expired-seal","station-video")
 WIFI_UUID = "54B1B995-0124-3862-A536-57116EE3BF52"
 LEGACY = "art.lazying.driver.OrchardCamera"
 LEGACY_UUID = "AFCE4921-251A-3343-95FF-1F4694AFD502"
@@ -32,8 +34,9 @@ def marks(keys):
     return {"orchard,"+k: b"\1" for k in keys}
 
 
-def drivers(loaded, inventory_uuid, *, legacy_absent=False):
-    wanted = {GPU: ("0.1.0",inventory_uuid), WIFI: ("1.0.0",WIFI_UUID), CAMERA: ("0.1.0",CAMERA_UUID)}
+def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False):
+    camera = STATION_VIDEO_UUID if station_video else CAMERA_UUID
+    wanted = {GPU: ("0.1.0",inventory_uuid), WIFI: ("1.0.0",WIFI_UUID), CAMERA: ("0.1.0",camera)}
     found = set()
     for line in loaded.splitlines():
         if "art.lazying.driver.Orchard" not in line and "brainworks.driver.Marvell" not in line:
@@ -59,6 +62,8 @@ def no_legacy_service(registry):
 
 def wifi_status(data):
     """Explain the manual handoff without implying a connection or requesting one."""
+    if data.get("fusion_trial")=="stopped":
+        return "Stopped for this boot. No radio or GPU requests."
     step=data.get("fusion_next")
     if data.get("fusion_trial") not in ("waiting","manual") or not isinstance(step,str) or not step:
         return "Fusion: device state unconfirmed. No radio request."
@@ -76,12 +81,18 @@ def wifi_status(data):
 def camera_status(data):
     """Describe the gated transport, never offer it as a normal video source."""
     step = data.get("fusion_next")
+    if data.get("fusion_trial")=="stopped":
+        return "Camera testing stopped for this boot."
     if data.get("macos_build") == "24G720":
         if (data.get("fusion_trial") == "waiting" and step == "identify") or (
                 data.get("fusion_trial") == "manual" and step in ("map-and-release", "inspect-engines")):
             return "Fusion: mapped camera driver present. Camera and IR locked during GTX checks."
         if data.get("fusion_trial") == "manual" and isinstance(step, str):
             if step in ("map-radio", "attach", "start", "measure-clock"):
+                if data.get("station_video") is True:
+                    if step=="measure-clock" and data.get("color_ready") is True:
+                        return "Color stream access enabled. IR sealed. No camera opened."
+                    return "Camera sealed during station startup; color handoff not confirmed."
                 return "Fusion: camera sealed until next boot. No video or IR preview."
             detail = {
                 "map-camera": "camera memory not checked; sensors locked",
@@ -159,15 +170,16 @@ def check_camera(cam):
 
 def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     from orchard_postboot import INVENTORY_UUID, recorded_gtx
-    passive = drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent)
     require(len(cameras)==len(radios)==1, "Require the combined camera and radio")
+    station_video = "orchard,station-video" in cameras[0]
+    passive = drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video)
     gpu = recorded_gtx(ports,bdf)
     g = device(gpu,"2:0:0",(0x10de,0x1c20,0x1414,0x24,0xa1,0x030200),
                GPU_KEYS,"OrchardGP106Qualification",GPU)
     require(g.get("OrchardAperturePolicy")=="inventory-v1", "Not the inventory GPU driver")
     c,w = cameras[0],radios[0]
     cam = device(c,"0:20:3",(0x8086,0x9d32,0x8086,0x7270,1,0x048000),
-                 CAMERA_KEYS,"OrchardFrontVideo",CAMERA)
+               CAMERA_KEYS+(STATION_KEYS if station_video else ()),"OrchardFrontVideo",CAMERA)
     attached = "orchard,native-wifi-ready" in w
     keys = RADIO_KEYS+(("native-wifi-ready",) if attached else ())
     gate = device(w,"1:0:0",(0x11ab,0x2b38,7,0x045e,0,0x020000),keys,"OrchardNativeGate",WIFI)
@@ -188,6 +200,8 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     result = {"generation":tag,"passive_legacy":passive,"gpu":stage_gpu(ports,bdf,g),
               "inventory":g["OrchardCapacityState"],"camera":cm,"ir":check_camera(cam),
               "radio":wm,"attached":attached}
+    if station_video:
+        result["station_video"]=True
     if result["gpu"] == "released":
         from check_gpu import verified_inventory
         result["inventory_result"] = verified_inventory(g)
@@ -207,7 +221,11 @@ def next_steps(row, controllers):
     from trial_devices import idle_controller, completed
     require(isinstance(controllers,list) and len(controllers)==int(row["attached"]), "Controller changed")
     cam,radio,ir = row["camera"],row["radio"],row["ir"]
-    if cam!="sealed":
+    ready=cam=="rgb-ready"
+    if ready:
+        require(row.get("station_video") is True and radio==RELEASED and controllers,
+                "Station video requires a released radio and active controller")
+    if cam!="sealed" and not ready:
         require(radio==WAIT and not controllers, "Radio must wait for camera release")
     if cam==WAIT:
         require(ir==IDLE, "Premature sensor access")
@@ -225,7 +243,7 @@ def next_steps(row, controllers):
         if ir==(WHITE,STANDBY,BARS,EXPOSED):
             return ("seal-camera",)
         raise ValueError("Incomplete or failed IR check; inspect the camera locally")
-    require(cam=="sealed" and ir in (IDLE,(WHITE,STANDBY,BARS,"expired"),(WHITE,STANDBY,BARS,EXPOSED)),
+    require((cam=="sealed" or ready) and ir in (IDLE,(WHITE,STANDBY,BARS,"expired"),(WHITE,STANDBY,BARS,EXPOSED)),
             "Camera not sealed")
     if radio==WAIT and not controllers:
         return ("map-radio",)
@@ -239,6 +257,9 @@ def next_steps(row, controllers):
     require(card.get("IOPCIUseDeviceMapper") is True and card.get("OrchardStationMapper")=="device-v1",
             "Unconfirmed station mapper")
     if idle_controller(card,True):
+        require(not ready,"Station not started for video")
         return ("start",)
     require(completed("start",controllers), "Radio startup not confirmed. Do not retry")
+    if row.get("station_video") is True and not ready:
+        return "measure-clock","clock-status","resume-color"
     return "measure-clock","clock-status"

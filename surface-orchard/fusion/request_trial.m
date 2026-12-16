@@ -89,14 +89,32 @@ static int run(io_service_t gpu,io_service_t cam,io_service_t gate,const char *a
     return ready ? 0 : 77;
 }
 #else
+#ifdef ORCHARD_STATION_VIDEO
+static bool stationCamera(io_service_t cam,bool resumed) {
+    return endpoint(cam,@"0:20:3",@[@"orchard,front-scene-trial",@"orchard,passive-preview",
+        @"orchard,cio2-mapped",@"orchard,cio2-expired-seal",@"orchard,station-video"]) &&
+        [property(cam,CFSTR("OrchardCameraMapState")) isEqual:resumed ? @"rgb-ready" : @"sealed"] &&
+        !property(cam,CFSTR("InfraredPreviewDeadlineUS"));
+}
+#endif
 static int run(io_service_t gpu,io_service_t cam,io_service_t gate,const char *arg) {
+#ifdef ORCHARD_STATION_VIDEO
+    const bool resume=arg && !strcmp(arg,"--resume-color");
+    const bool resumed=arg && !strcmp(arg,"--check-color");
+    if (resume || resumed || (arg && !strcmp(arg,"--check-attached"))) {
+#else
     if (arg && !strcmp(arg,"--check-attached")) {
+#endif
         io_service_t card=uniqueService("MarvellW8897Controller");
         const QualificationReport state=snapshot(gpu);
         bool ok=card && (state==Released || state==InitNeeded || state==UnknownEngines) &&
             recordedTable() && allowedBoot() && fallbackReady() &&
             camerasIdle() && serviceAbsent("OrchardRadioQualification") &&
+#ifdef ORCHARD_STATION_VIDEO
+            stationCamera(cam,resumed) &&
+#else
             [property(cam,CFSTR("OrchardCameraMapState")) isEqual:@"sealed"] &&
+#endif
             [property(gate,CFSTR("OrchardNativeRevision")) isEqual:@"binding-18"] &&
             [property(gate,CFSTR("OrchardNativeState")) isEqual:@"matching"] &&
             [property(gate,CFSTR("OrchardRadioMapState")) isEqual:@"host-span-checked-and-released"] &&
@@ -104,6 +122,19 @@ static int run(io_service_t gpu,io_service_t cam,io_service_t gate,const char *a
             property(card,CFSTR("IOPCIUseDeviceMapper"))==(__bridge id)kCFBooleanTrue &&
             current("OrchardGP106Qualification",gpu) && current("OrchardFrontVideo",cam) &&
             current("OrchardNativeGate",gate) && current("MarvellW8897Controller",card);
+#ifdef ORCHARD_STATION_VIDEO
+        if (ok && (resume || resumed))
+            ok=property(card,CFSTR("OrchardNativePort"))==(__bridge id)kCFBooleanTrue &&
+               !property(card,CFSTR("OrchardStationStopped")) && !property(card,CFSTR("OrchardNoticeError"));
+        if (ok && resume) {
+            ok=geteuid()==0 && isatty(STDIN_FILENO) && allowedBoot() && fallbackReady() && camerasIdle() &&
+               stationCamera(cam,false) && current("MarvellW8897Controller",card) &&
+               IORegistryEntrySetCFProperty(cam,CFSTR("EnableStationVideo"),kCFBooleanTrue)==KERN_SUCCESS &&
+               stationCamera(cam,true) && current("MarvellW8897Controller",card);
+            puts(ok ? "Color stream access enabled. No capture; IR remains sealed." :
+                      "Color handoff not confirmed. Stop; do not retry.");
+        }
+#endif
         if (card) IOObjectRelease(card);
         return ok ? 0 : 77;
     }

@@ -34,7 +34,8 @@ def describe_fusion_camera(data, version, active):
         print("Viewer and active camera extension: build 11. No stream tested.")
     else:
         print("Matching build 11 viewer and active extension not confirmed.")
-    print("Use ordinary macOS for front and rear video.")
+    if not data.get("station_video"):
+        print("Use ordinary macOS for front and rear video.")
 
 
 def check_cameras(data, version, active):
@@ -76,10 +77,12 @@ def describe(data, version, awdl, active=None):
     print("macOS build:", data.get("macos_build","unknown"))
     if "fusion_trial" in data:
         from fusion_state import wifi_status
-        print("Combined trial (fusion.cfg):",data["fusion_trial"])
+        label="all.cfg" if data.get("station_video") else "fusion.cfg"
+        print("Combined trial ("+label+"):",data["fusion_trial"])
         print(wifi_status(data))
         describe_fusion_camera(data, version, active)
-        print("Manual GPU inventory, gated video and mapped station. Run ./orchard check-fusion-boot.")
+        if data["fusion_trial"]!="stopped":
+            print("Manual GPU inventory, gated video and mapped station. Run ./orchard check-fusion-boot.")
         print("Station port:",data.get("marvell_interface_published"),"Bluetooth USB:",data.get("marvell_bluetooth_usb"))
         print("awdl0 present:",awdl,"No AirDrop or CUDA completion inferred.")
         return

@@ -75,7 +75,7 @@ def add_profile(usb, installed, trial, files, verify):
     kit, shortcut = usb/"SB2", usb/(trial.slug+".cfg")
     if (trial.slug, trial.revision) not in (("daily",""), ("station","-5"), ("lab","-2"),
                                             ("native","-12"), ("preview","-1"), ("compute","-1"),
-                                            ("pair","-1"), ("fusion","-1")):
+                                            ("pair","-1"), ("fusion","-1"), ("all","-1")):
         raise ValueError("Unexpected trial target")
     if any(p.exists() or p.is_symlink() for p in (shortcut, kit/trial.slug)):
         raise FileExistsError("Entry exists. Use --check-usb instead.")

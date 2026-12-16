@@ -25,6 +25,14 @@ static Result checkMaps(IOPCIDevice &,IOService &,uint64_t &) {
 namespace orchard::fusion {
 static bool released=true;
 static bool gpuReleased() { return released; }
+#ifdef ORCHARD_STATION_VIDEO
+struct StationVideo {
+    bool acquired=false,ok=true,down=false;
+    bool acquire() { assert(!acquired); return acquired=ok; }
+    bool current() const { return acquired && !down; }
+    void drop() { acquired=false; }
+};
+#endif
 template<class T> bool number(T &s,const char *key,uint64_t n) {
     return s.getProperty(key) && s.deadline==n;
 }
@@ -36,7 +44,13 @@ template<class T> bool same(T &s,const char *key,const char *value) {
 struct Gate : IOService {
     IOPCIDevice pci;
     bool busy=false,*lock=&busy,client=false,offline=false,sleeping=false,streamOwner=false;
-    struct { bool pci=false; struct { bool master=false,quarantine=false,mapping=false; } dev; } live;
+    struct {
+        bool pci=false;
+        struct { bool master=false,quarantine=false,mapping=false; } dev;
+#ifdef ORCHARD_STATION_VIDEO
+        const orchard::fusion::StationVideo *station=nullptr;
+#endif
+    } live;
     bool indicatorUsed=true,infraredUsed=true,indicatorCycled=false,patternReady=false,previewPending=true;
     bool staleDeadline=false,staleState=false,interrupt=false,failPublish=false;
     uint64_t now=0,deadline=0;
@@ -79,6 +93,50 @@ struct Gate : IOService {
 };
 
 int main() {
+#ifdef ORCHARD_STATION_VIDEO
+    for (unsigned fault=0;fault<24;++fault) {
+        Gate c;
+        assert(c.resumeColor()==kIOReturnNotReady);
+        assert(c.mapRequest(true)==0 && !c.videoPermitted());
+        switch (fault) {
+            case 0:break;
+            case 1:c.client=true; break;
+            case 2:c.busy=true; break;
+            case 3:c.sleeping=true; break;
+            case 4:c.expireMaps(); break;
+            case 5:c.live.dev.master=true; break;
+            case 6:c.live.dev.mapping=true; break;
+            case 7:c.live.dev.quarantine=true; break;
+            case 8:c.pci.client=&c; break;
+            case 9:c.pci.active=false; break;
+            case 10:c.streamOwner=true; break;
+            case 11:c.live.pci=true; break;
+            case 12:c.checked=false; break;
+            case 13:c.previewPending=true; break;
+            case 14:c.patternReady=true; break;
+            case 15:c.deadline=4; break;
+            case 16:c.active=false; break;
+            case 17:orchard::fusion::released=false; break;
+            case 18:c.stationVideo.ok=false; break;
+            case 19:c.stationVideo.down=true; break;
+            case 20:c.failPublish=true; break;
+            case 21:c.sealedForStation=false; break;
+            case 22:c.text["OrchardCameraMapState"]="expired"; break;
+            case 23:c.provider=nullptr; break;
+        }
+        assert((c.resumeColor()==0)==(fault==0));
+        assert(c.offline && c.videoPermitted()==!fault && c.busy==(fault==2));
+        if (!fault) {
+            assert(c.text.at("OrchardCameraMapState")=="rgb-ready");
+            assert(c.resumeColor()!=0 && c.mapRequest(false)!=0 && c.mapRequest(true)!=0);
+            assert(!c.previewPending && !c.preview.deadline());
+            c.stationVideo.down=true;
+            assert(!c.videoPermitted());
+        } else assert(!c.live.station && !c.stationVideo.acquired);
+        orchard::fusion::released=true;
+    }
+    std::puts("Station video: one sealed handoff, 23 refusals, radio loss and no repeat.");
+#endif
     for (uint64_t arm:{42u,30000040u,60000039u}) {
         Gate c(arm);
         const auto limit=c.deadline;

@@ -28,6 +28,9 @@ struct LiveDevice {
     oc_cio2 ring{};
 #ifdef ORCHARD_MAPPED_VIDEO
     const uint64_t *generation=nullptr;
+#ifdef ORCHARD_STATION_VIDEO
+    const orchard::fusion::StationVideo *station=nullptr;
+#endif
 #endif
     Pads pads;
     IOPCIDevice *pci=nullptr;
@@ -145,7 +148,11 @@ struct LiveDevice {
         pci->configWrite16(4,cmd|0x402);
         if (pci->configRead16(4)!=(cmd|0x402)) return "PCI command refused";
 #ifdef ORCHARD_MAPPED_VIDEO
+#ifdef ORCHARD_STATION_VIDEO
+        if (!generation || !orchard::cio2::bindCapture(dev,ring,*service,*generation,station))
+#else
         if (!generation || !orchard::cio2::bindCapture(dev,ring,*service,*generation))
+#endif
             return "dedicated capture mapping unavailable";
 #endif
         for (unsigned i=0;i<20;++i)

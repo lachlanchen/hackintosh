@@ -3,6 +3,43 @@
 // stream owner, the IR ticket, and the transition to a sealed camera.
 uint64_t mapEpoch=1;
 bool checked=false;
+#ifdef ORCHARD_STATION_VIDEO
+bool sealedForStation=false;
+orchard::fusion::StationVideo stationVideo;
+
+// Only readLive may use this grant. The seal on IR and all other controls
+// remains permanent and the station must own a different device domain.
+IOReturn resumeColor() {
+    using namespace orchard::fusion;
+    if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
+    const auto perform=[&]() -> IOReturn {
+        auto pci=OSDynamicCast(IOPCIDevice,getProvider());
+        if (!sealedForStation || !checked || !offline || !mapCurrent() || live.station ||
+            !pci || pci->isInactive() || pci->isOpen() || sleeping || isInactive() || isOpen() ||
+            streamOwner || live.pci || live.dev.master || live.dev.mapping || live.dev.quarantine ||
+            patternReady || previewPending || preview.deadline() || getProperty("InfraredPreviewDeadlineUS") ||
+            !same(*this,"OrchardCameraMapState","sealed") || !gpuReleased()) return kIOReturnNotReady;
+        sealedForStation=false;
+        if (!stationVideo.acquire() || !gpuReleased() || !stationVideo.current() ||
+            !mapCurrent() || isInactive() || isOpen() || getProvider()!=pci ||
+            pci->isInactive() || pci->isOpen() || !setProperty("OrchardCameraMapState","rgb-ready") ||
+            !mapCurrent() || !stationVideo.current()) {
+            stationVideo.drop();
+            expireMaps();
+            setProperty("OrchardCameraMapState","blocked");
+            return kIOReturnNotReady;
+        }
+        live.station=&stationVideo;
+        return kIOReturnSuccess;
+    };
+    const auto result=perform();
+    IOLockUnlock(lock);
+    return result;
+}
+bool videoPermitted() {
+    return mapCurrent() && (!offline || (live.station && live.station->current()));
+}
+#endif
 
 bool mapCurrent() const { return __atomic_load_n(&mapEpoch,__ATOMIC_ACQUIRE)==1; }
 void expireMaps() { __atomic_store_n(&mapEpoch,0,__ATOMIC_RELEASE); }
@@ -69,7 +106,11 @@ IOReturn mapRequest(bool seal) {
                 (pending && !same(*this,"InfraredPreviewStatus","expired")))
                 return kIOReturnNotReady;
 #endif
-            return setProperty("OrchardCameraMapState","sealed") ? kIOReturnSuccess : kIOReturnNoMemory;
+            if (!setProperty("OrchardCameraMapState","sealed")) return kIOReturnNoMemory;
+#ifdef ORCHARD_STATION_VIDEO
+            sealedForStation=true;
+#endif
+            return kIOReturnSuccess;
         }
         checked=true;
         if (!setProperty("OrchardCameraMapState","checking")) return kIOReturnNoMemory;

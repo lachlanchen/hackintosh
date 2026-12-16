@@ -30,7 +30,12 @@ bool ready(Session &s,oc_dev &d) {
 }
 }
 
+#ifdef ORCHARD_STATION_VIDEO
+bool bindCapture(oc_dev &d,oc_cio2 &ring,IOService &owner,const uint64_t &generation,
+                 const fusion::StationVideo *station) {
+#else
 bool bindCapture(oc_dev &d,oc_cio2 &ring,IOService &owner,const uint64_t &generation) {
+#endif
     auto pci=static_cast<IOPCIDevice *>(d.pci);
     const uint64_t epoch=__atomic_load_n(&generation,__ATOMIC_ACQUIRE);
     if (!epoch || !pci || d.mapping || d.master || d.quarantine || ring.running ||
@@ -41,6 +46,9 @@ bool bindCapture(oc_dev &d,oc_cio2 &ring,IOService &owner,const uint64_t &genera
     if (mapper && mapper->metaCast("AppleVTDDeviceMapper") && !mapper->isInactive()) {
         Binding b{*pci,owner,*mapper,generation,epoch,pci->getRegistryEntryID(),
                   mapper->getRegistryEntryID(),systemDomain(),0x402};
+#ifdef ORCHARD_STATION_VIDEO
+        b.station=station;
+#endif
         if (b.valid()) {
             auto s=new Session(b);
             if (s) {

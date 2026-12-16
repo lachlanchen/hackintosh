@@ -87,7 +87,14 @@ on the original checkout. This compares the station, camera, Bluetooth,
 touch, network fallback, memory mapping, picker and complete files
 against the known daily or native USB copy. It never installs or selects it.
 
-**Fusion testing paused after a [physical panel blackout](docs/references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**
+**One attended test entry: [all.cfg](docs/FUSION.md#all-devices).**
+This optional Kingston profile tests GTX identity, host mapping and engine
+inventory, then mapped cameras, optional passive IR, the native station
+and a separate return to RGB on the same boot. No automatic firmware
+upload, capture or GPU activity. This is an experiment, not CUDA,
+AirDrop or the everyday Wi-Fi default. Keep the independent adapter.
+
+**Original Fusion testing paused after a [physical panel blackout](docs/references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**
 Use ordinary macOS. Do not repeat the test or promote `fusion.cfg` to
 everyday startup. Fusion required AC, the attached base and the independent
 USB network. The [test order](docs/FUSION.md) explains why the **Wi-Fi

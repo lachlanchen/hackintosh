@@ -22,7 +22,13 @@ struct Binding {
     uint64_t epoch,deviceID,mapperID;
     uintptr_t system;
     uint16_t command;
+#ifdef ORCHARD_STATION_VIDEO
+    const fusion::StationVideo *station=nullptr;
+#endif
     bool valid(bool active=false) const {
+#ifdef ORCHARD_STATION_VIDEO
+        if (station && !station->separate(mapper)) return false;
+#endif
         if (!epoch || !deviceID || !mapperID || deviceID==mapperID || !system || (system&7) ||
             system==reinterpret_cast<uintptr_t>(&mapper) || system!=systemDomain() ||
             __atomic_load_n(&generation,__ATOMIC_ACQUIRE)!=epoch ||

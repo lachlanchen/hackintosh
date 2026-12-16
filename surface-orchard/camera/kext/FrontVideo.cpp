@@ -159,7 +159,13 @@ class OrchardFrontVideo : public IOService {
     }
 
     void finish(const char *status) {
-        if (!live.end(this)) { offline=true; status="stream shutdown unconfirmed"; }
+        if (!live.end(this)) {
+            offline=true; status="stream shutdown unconfirmed";
+#ifdef ORCHARD_STATION_VIDEO
+            expireMaps();
+            setProperty("OrchardCameraMapState","blocked");
+#endif
+        }
         expires=0;
         setProperty(captureKey(),status);
     }
@@ -242,7 +248,12 @@ public:
 #endif
         if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
         IOReturn rc=kIOReturnNotReady;
+#ifdef ORCHARD_STATION_VIDEO
+        if (!videoPermitted() && streamOwner==client && live.pci) finish("station mapping changed");
+        if (videoPermitted() && !sleeping && !isInactive() && isOpen(client) && sequence<UINT64_MAX &&
+#else
         if (!offline && !sleeping && !isInactive() && isOpen(client) && sequence<UINT64_MAX &&
+#endif
             (!streamOwner || (streamOwner==client && expires))) {
             const char *error=nullptr;
             if (!streamOwner) {
@@ -256,6 +267,9 @@ public:
                 error=live.begin(this,OSDynamicCast(IOPCIDevice,getProvider()),field);
             } else if (oc_now_us()>=expires) error="stream idle timeout";
             if (!error) error=live.next(packet,sequence+1);
+#ifdef ORCHARD_STATION_VIDEO
+            if (!error && !videoPermitted()) error="station mapping changed";
+#endif
             if (!error && !expires && timer->setTimeoutMS(100)!=kIOReturnSuccess)
                 error="watchdog unavailable";
             if (error) finish(error);
@@ -285,6 +299,9 @@ public:
         if (!root || version_major!=24 || version_minor!=6 || version_revision!=0 ||
             !orchard::fusion::same(*root,"OS Build Version","24G720") || !pci ||
             !orchard::fusion::mark(*pci,"orchard,cio2-mapped") ||
+#ifdef ORCHARD_STATION_VIDEO
+            !orchard::fusion::mark(*pci,"orchard,station-video") ||
+#endif
 #ifdef ORCHARD_IR_EXPIRED_SEAL
             !orchard::fusion::mark(*pci,"orchard,cio2-expired-seal") ||
 #endif
@@ -402,6 +419,9 @@ public:
         if (d && d->getCount()==1) {
             if (d->getObject("CheckCIO2HostMapping")==kOSBooleanTrue) return mapRequest(false);
             if (d->getObject("SealCIO2Trial")==kOSBooleanTrue) return mapRequest(true);
+#ifdef ORCHARD_STATION_VIDEO
+            if (d->getObject("EnableStationVideo")==kOSBooleanTrue) return resumeColor();
+#endif
         }
 #endif
 #ifdef ORCHARD_IR_ID
@@ -581,6 +601,10 @@ public:
             removeProperty("InfraredPreviewABI");
 #endif
             if (live.pci) finish("service stopped");
+#ifdef ORCHARD_STATION_VIDEO
+            live.station=nullptr;
+            stationVideo.drop();
+#endif
             streamOwner=nullptr;
             IOLockUnlock(lock);
         }
