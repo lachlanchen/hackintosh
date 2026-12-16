@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The only fabricated time sources are the card replies and two independent
-// cross-latches per frame. Nothing is delivered to an Apple interface.
+// Synthetic card replies and independent local receipts only.
+// Nothing is delivered to an Apple interface.
 #include "PeerPrediction.h"
 
 extern void peer_handoff_begin(orchard_probe *,orchard_probe *,t_u64);
@@ -38,7 +38,7 @@ static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned
     for (unsigned i=0;i<2;++i) {
         probe=i ? second : first;
         assert(orchard_host_probe_bind(probe));
-        const t_ptr token=30000+10*index;
+        const t_ptr token=30000+12*index;
         if (!i) assert(orchard_host_probe_arm(first,&adapter,token));
         else if (handoff) peer_handoff_begin(first,second,now);
         else assert(orchard_host_probe_renew(second,first,&adapter,token,now));
@@ -183,10 +183,12 @@ enum predict_fault {
     Normal, Shared, WrappedNS, WrappedUS, InsideClock, InsideNext, LastInstant,
     BadPeer, BadBudget, DisconnectRX, WrongStamp,
     WrongPeriod, ResetRX, WidthRX,
-    NoSecond, OldTime, CountryRX, ClockGate, ClockOwner, ClockTag, ClockBad,
+    NoSecond, OldTime, CountryRX,
+    CrossOrder, CrossSerial, CrossOld, CrossFuture, CrossGeneration, CrossSource, CrossMix, CrossUsed,
+    ClockGate, ClockOwner, ClockTag, ClockBad,
     ClockLate, ClockGone, ClockCancel, ClockStale, ClockToken, ClockStopped,
     DifferentMaster, SameCounter, WrongOwner,
-    TokenSwap, PriorClock, PriorProbe, AlreadyUsed, TooLate, Reverse, Disconnect, RejoinNow,
+    TokenSwap, PriorClock, PriorProbe, CrossReuse, AlreadyUsed, TooLate, Reverse, Disconnect, RejoinNow,
     PolicyMoved, CountryMoved, ChannelMoved, CancelledProbe, AddressMoved,
     InterruptedStart, InterruptedBind, StaleBind, NewPolicyBind, LostTimeBind,
     EndDuringAction, EndAfterAction, PredictEnd
@@ -234,7 +236,8 @@ static void predict_calibrate(orchard_probe *p,unsigned test,int started)
         orchard_clock_io *op=&clocks->io[j];
         assert(writes==6 && !locked && mapped && timer && adapter.curr_cmd==&node);
         assert(s->clock_active==j+1 && clocks->issued==j+1 && !clocks->discard);
-        assert(clocks->sequence==token+6 && op->sample.token==token+6+j);
+        const t_ptr base=token+(s->cross_serial ? 10 : 6);
+        assert(clocks->sequence==base && op->sample.token==base+j);
         assert(op->sample.request==&op->request && node.pioctl_buf==&op->request);
         predict_main();
         assert(writes==6 && s->clock_active==j+1 && !peer_gate_clock(p,0));
@@ -292,6 +295,55 @@ static mlan_status predict_clock(void *ctx,t_u64 *stamp)
     return MLAN_STATUS_SUCCESS;
 }
 
+/* Independent earlier TSF pair, not the final pair used to schedule TX.
+ * Host test anchors deliberately put the narrow sample across zero. */
+static void predict_cross(const orchard_peer_binding *link,unsigned window,t_u64 tsf,
+                          t_u64 device,t_u64 period,orchard_rx_latch *left,orchard_rx_latch *right,
+                          orchard_clock_pair *witnessed,unsigned scenario)
+{
+    const t_u64 edge=tsf*1000;
+    const t_u64 x=device-500000,y=device+100000;
+    const t_u64 ex=period ? x-x%period : 0,ey=period ? y-y%period : 0;
+    orchard_cross_event p={*link,window*2+1,7,ex,edge-501000,edge-499000,
+                           {x-ex-100,x-ex+100,period}};
+    orchard_cross_event q={*link,window*2+2,7,ey,edge+99000,edge+101000,
+                           {y-ey-100,y-ey+100,period}};
+    if (witnessed) {
+        orchard_probe *owner=adapter.orchard_probe_slot;
+        orchard_prediction *s=&owner->prediction;
+        assert(!orchard_predict_cross(&adapter,&owner->prediction.calibration,&p,&q));
+        if (window && scenario>=CrossOrder && scenario<=CrossUsed) {
+            if (scenario==CrossOrder) witnessed->sequence-=2;
+            if (scenario==CrossSerial) p.serial=s->cross_serial;
+            if (scenario==CrossOld) witnessed->io[0].sample.before_ns=s->cross_after;
+            if (scenario==CrossFuture) witnessed->io[1].sample.after_ns=now+1;
+            if (scenario==CrossGeneration) p.generation=q.generation=s->clock_generation+1;
+            if (scenario==CrossUsed) witnessed->consumed=1;
+            if (scenario==CrossSource) {
+                left->clock_generation=right->clock_generation=s->clock_generation;
+                assert(!orchard_predict_confirm(&adapter,left,right));
+            } else assert(!orchard_predict_cross(&adapter,witnessed,&p,&q));
+            assert(s->target.phase==OrchardPredictRetired && s->count==1);
+            assert(!orchard_predict_cross(&adapter,witnessed,&p,&q));
+            return;
+        }
+        assert(orchard_predict_cross(&adapter,witnessed,&p,&q) && witnessed->consumed);
+        assert(!orchard_predict_cross(&adapter,witnessed,&p,&q));
+        return;
+    }
+    orchard_clock_sample a={.epoch=link->epoch[0],.association=link->association,
+        .before_ns=edge-580000,.after_ns=edge-579000,.tsf_us=tsf-580,.channel=link->channel,
+        .token=9101+window*2};
+    __builtin_memcpy(a.bssid,station.curr_bss_params.bss_descriptor.mac_address,6);
+    orchard_clock_sample b=a;
+    b.before_ns=edge+130000;
+    b.after_ns=edge+131000;
+    b.tsf_us=tsf+130;
+    ++b.token;
+    assert(orchard_cross_pair(&adapter,link,&a,&b,&p,&q,100,left,right));
+    assert(left->last_us<tsf && right->first_us>tsf);
+}
+
 static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
 {
     orchard_prediction *s=&p->prediction;
@@ -320,8 +372,11 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
     assert(!peer_gate_clock(p,0));
     action_filter(p,1);
     assert(!peer_gate_clock(p,0));
-    now=(now/1000+1000)*1000;
-    const t_u64 anchor=now/1000;
+    const t_u64 anchor=now/1000+1000;
+    const int witnessed=i==LastInstant || i==CrossReuse || (i>=CrossOrder && i<=ClockStopped);
+    static orchard_clock_pair anchors[2];
+    assert(!pending && !pair);
+    __builtin_memset(anchors,0,sizeof(anchors));
     for (unsigned j=0;j<2;++j) {
         const int small=i==WrappedNS || i==WrappedUS || (i>=WrongPeriod && i<=WidthRX);
         const int narrow=small && !(i==WidthRX && j);
@@ -330,6 +385,15 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         const t_u64 device=small ? tick*3+j*65536000 : (tsf+8765432)*1000;
         orchard_rx_latch left={link,device-500000,tsf-501,tsf-499,narrow ? tick : 0,small ? 7 : 0};
         orchard_rx_latch right={link,device+100000,tsf+99,tsf+101,narrow ? tick : 0,small ? 7 : 0};
+        const int measure=witnessed && (i!=CrossMix || j);
+        if (measure) {
+            prediction_commands();
+            dispatch=0;
+            pair=&anchors[j];
+            now=tsf*1000-800000;
+            exchange(&pair->io[0],p->token+3+2*j,tsf-800,Valid);
+            pair=NULL;
+        }
         now=tsf*1000+150000;
         store16(fields+3+29,j ? 3 : 65535);
         for (unsigned bad=1;bad<=5;++bad) {
@@ -358,6 +422,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
             return;
         }
         if (via_gate) {
+            predict_cross(&link,j,tsf,device,narrow ? tick : 0,&left,&right,NULL,i);
             peer_handoff_confirm(now,j+1,&left,&right);
             assert(s->target.phase==OrchardPredictLatched);
             predict_main();
@@ -367,6 +432,18 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
             action_start(p);
             assert(s->target.phase==OrchardPredictListening && filtering->window==2);
             action_end(saved,0);
+        } else if (measure) {
+            prediction_commands();
+            dispatch=0;
+            pair=&anchors[j];
+            now=tsf*1000+160000;
+            exchange(&pair->io[1],p->token+3+2*j,tsf+160,Valid);
+            predict_cross(&link,j,tsf,device,narrow ? tick : 0,&left,&right,pair,i);
+            pair=NULL;
+            if (j && i>=CrossOrder && i<=CrossUsed) {
+                action_filter(p,-1);
+                return;
+            }
         } else assert(orchard_predict_confirm(&adapter,&left,&right));
         assert(!orchard_predict_confirm(&adapter,&left,&right));
         assert(s->count==j+1 && !s->pending.stamp.early_ns);
@@ -390,7 +467,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         peer_handoff_management(now,n==InsideClock ? 0 : n ? n : InsideClock,fields);
     }
     prediction_commands();
-    if (i==InsideClock || i==InsideNext || (i>=ClockGate && i<=ClockStopped)) {
+    if (i==InsideClock || i==InsideNext || i==LastInstant || (i>=ClockGate && i<=ClockStopped)) {
         predict_calibrate(p,i,started);
         if (i>LastInstant) return;
     } else {
@@ -400,7 +477,8 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         pair=&requests;
         // Repeated scenarios have distinct registrations. The two clock
         // replies follow the renewed probe's three address requests.
-        const t_ptr clock_token=p->token+3-(i==PriorProbe ? 10 : 0);
+        const t_ptr clock_token=p->token+(s->cross_serial ? 7 : 3)
+                                -(i==PriorProbe ? 12 : i==CrossReuse ? 2 : 0);
         for (unsigned j=0;j<2;++j) {
             now+=400000;
             exchange(&pair->io[j],clock_token,now/1000,Valid);
@@ -514,4 +592,5 @@ static void prediction_cases(t_u8 fields[77])
     puts("Management: 65536 signal pairs, 24 early refusals, 11 drops, two retirements and one calibration.");
     puts("Action filter: 96 response faults, 8 interruptions, confirmed install and removal or quarantine.");
     puts("Clock worker: same and separate dispatch, 10 refusals, late returns and queue reuse.");
+    puts("Station anchors: two independent GET_TSF pairs, nine refusals and distinct projection pair.");
 }

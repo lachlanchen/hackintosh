@@ -81,7 +81,9 @@ static inline int orchard_worker_clock(mlan_adapter *a)
         return 0;
     }
     mlan_private *sta=a->priv[0];
-    const t_ptr sequence=p->token+3;
+    if (s->cross_serial && p->token>(t_ptr)-9)
+        return orchard_predict_publish(s,OrchardPredictRetired);
+    const t_ptr sequence=p->token+(s->cross_serial ? 7 : 3);
     const enum orchard_pair_state state=orchard_pair_review(pair,sta,sequence,MTRUE);
     if (state==ORCHARD_PAIR_READY) {
         orchard_predict_project_owned(a,p,pair,MTRUE);

@@ -452,6 +452,7 @@ static void pairs(void)
 #include "peer_secondary.inc"
 #include "peer_identity.inc"
 #include "peer_arrival.inc"
+#include "peer_cross_time.inc"
 #include "peer_control.inc"
 #include "peer_ingress.inc"
 #ifdef ORCHARD_STATION_RING
@@ -470,13 +471,8 @@ static void schedules(void)
     narrow_stamps();
     static mlan_private peer;
     static orchard_clock_pair storage;
-    pair=&storage;
     dispatch=0;
     now+=10000000;
-    exchange(&pair->io[0],9001,now/1000,Valid);
-    now+=900000;
-    const t_u64 anchor=now/1000;
-    exchange(&pair->io[1],9001,anchor,Valid);
     adapter.priv_num=2;
     adapter.priv[1]=&peer;
     peer=(mlan_private){.adapter=&adapter,.bss_index=1,.bss_type=MLAN_BSS_TYPE_WIFIDIRECT,
@@ -485,6 +481,13 @@ static void schedules(void)
     orchard_peer_binding link={.remote={2,8,0,0,0,2},.channel=44,.association=orchard_association(&adapter)};
     orchard_stamp(&adapter,link.epoch);
     __builtin_memcpy(link.local,peer.curr_addr,6);
+    cross_cases(&link);
+    pair=&storage;
+    now+=1000000;
+    exchange(&pair->io[0],9001,now/1000,Valid);
+    now+=900000;
+    const t_u64 anchor=now/1000;
+    exchange(&pair->io[1],9001,anchor,Valid);
     // Synthetic sync and operating-class sequence; arrived() supplies the action header.
     t_u8 fields[77]={4,33,0};
     t_u8 *s=fields+3,*seq=fields+39;

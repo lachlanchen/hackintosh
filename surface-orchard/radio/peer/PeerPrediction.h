@@ -5,6 +5,7 @@
 #endif
 #include "PeerApply.h"
 #include "PeerArrival.h"
+#include "PeerCrossTime.h"
 
 /* One nonmoving renewal, one prediction, no discovery or retuning.
  * The RX and main workers never wait for each other. The station owner
@@ -111,7 +112,7 @@ static inline void orchard_predict_receive(mlan_adapter *a,const mlan_buffer *pa
     orchard_predict_publish(s,state);
 }
 
-static inline int orchard_predict_confirm_owned(mlan_adapter *a,orchard_probe *p,
+static inline int orchard_predict_confirm_evidence(mlan_adapter *a,orchard_probe *p,
                                     const orchard_rx_latch *first,const orchard_rx_latch *second)
 {
     orchard_prediction *s=&p->prediction;
@@ -128,6 +129,40 @@ static inline int orchard_predict_confirm_owned(mlan_adapter *a,orchard_probe *p
     __atomic_store_n(&s->filter.window,s->count==1 ? 2 : 0,__ATOMIC_RELEASE);
     if (s->count==2) s->confirmed_ns=s->last_ns;
     return orchard_predict_publish(s,s->count==1 ? OrchardPredictListening : OrchardPredictClosing);
+}
+
+static inline int orchard_predict_confirm_owned(mlan_adapter *a,orchard_probe *p,
+                                    const orchard_rx_latch *first,const orchard_rx_latch *second)
+{
+    if (p->prediction.cross_serial)
+        return orchard_predict_publish(&p->prediction,OrchardPredictRetired);
+    return orchard_predict_confirm_evidence(a,p,first,second);
+}
+
+/* A worker holding two independently witnessed station receipts may
+ * resolve one window between dispatches. Never mix these measurements
+ * with precomputed latches or consume the pair reserved for projection. */
+static inline int orchard_predict_cross(mlan_adapter *a,orchard_clock_pair *pair,
+                               const orchard_cross_event *x,const orchard_cross_event *y)
+{
+    if (!a || !pair || !x || !y || a->mlan_processing || a->mlan_rx_processing ||
+        !orchard_clock_idle(a)) return 0;
+    orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
+    if (!p || pair==&p->prediction.calibration ||
+        !orchard_predict_move(&p->prediction,OrchardPredictReceived,OrchardPredictOwned)) return 0;
+    orchard_prediction *s=&p->prediction;
+    const t_u64 after=s->count ? s->cross_after : s->registration.sampled_ns;
+    orchard_rx_latch l,r;
+    if (!p->token || p->token>(t_ptr)-9 || s->count>=2 || !after ||
+        !!s->count!=!!s->cross_serial || x->serial<=s->cross_serial ||
+        pair->sequence!=p->token+3u+2u*s->count || pair->issued!=2 ||
+        pair->io[0].sample.before_ns<=after || !orchard_predict_mark(a,p) ||
+        pair->io[1].sample.after_ns>s->last_ns ||
+        !orchard_cross_consume(a,&s->peer,pair,x,y,s->ppm,&l,&r,MFALSE))
+        return orchard_predict_publish(s,OrchardPredictRetired);
+    s->cross_serial=y->serial;
+    s->cross_after=pair->io[1].sample.after_ns;
+    return orchard_predict_confirm_evidence(a,p,&l,&r);
 }
 
 /* Between dispatches, after the captured buffer has been returned. */
@@ -153,6 +188,7 @@ static inline int orchard_predict_project_owned(mlan_adapter *a,orchard_probe *p
         (inside_main && pair!=&s->calibration) ||
         pair->issued!=2 || pair->adapter!=a || !pair->sequence ||
         pair->sequence==(t_ptr)-1 || pair->sequence<=p->token+2 ||
+        (s->cross_serial && (p->token>(t_ptr)-9 || pair->sequence!=p->token+7)) ||
         pair->io[0].sample.token!=pair->sequence || pair->io[1].sample.token!=pair->sequence+1 ||
         pair->io[0].sample.before_ns<s->confirmed_ns || !orchard_predict_current(a,p) ||
         !orchard_aw_project_on(pair,a->priv[0],&s->peer,&s->samples[0],&s->samples[1],

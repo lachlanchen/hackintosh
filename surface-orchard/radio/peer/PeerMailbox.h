@@ -20,6 +20,7 @@ typedef struct {
     orchard_prediction_slot target;
     t_u32 ppm;
     t_u64 worst_ns,last_ns,confirmed_ns,policy,latest,device_ns,device_period,clock_generation;
+    t_u64 cross_serial,cross_after;
     orchard_peer_binding peer;
     orchard_peer_registration registration;
     orchard_rx_latch latches[2]; /* gate writes only while owning the phase */

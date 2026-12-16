@@ -3577,6 +3577,35 @@ finalization, and one detach per attached client. The
 host stands in for the Apple callbacks and port notifications. No
 startup task or peer service was installed.
 
+#### Bounding the radio clock
+
+The [cross-clock solver](../radio/peer/PeerCrossTime.h) needs two
+independent local observations on opposite sides of an action receipt.
+Each observation must be timed *before* it can occur and *after* completion,
+and carry an independently proven RX clock, generation and counter era.
+An interrupt or buffer dequeue is not the start of that interval. A
+timestamp in the action itself is not an independent observation.
+
+Two separate station `GET_TSF` replies surround each pair. The solver
+projects each observation from both ends, rounds outwards for drift
+and quantization, rejects disjoint answers and keeps the wider envelope.
+It handles 64-bit counters and witnessed 32-bit wraps in ns and us.
+The [prediction worker](../radio/peer/PeerPrediction.h) requires
+increasing serials and non-overlapping measurements on the same link.
+After two windows it releases the action filter and reserves a third
+clock pair for scheduling. It cannot reuse a measurement as the final
+clock read or switch receipt sources halfway through.
+
+The [numeric tests](../tests/peer_cross_time.inc) cover 1,203,000
+projections, 180 invalid pairs and six station command pairs. The
+[queue tests](../tests/peer_prediction.inc) also exercise the original
+MLAN command and response paths with synthetic observations. This is
+not a source of measured Surface timestamps. The NXP
+[GPIO timing command](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_fw.h#L4138-L4154)
+is a different mechanism. No usable TSF pin or shared station/peer RX
+clock has been established here. Neither the station-only build nor
+these tests enable AirDrop.
+
 #### Peer import resolution
 
 The two build commands above also run a [kernel library check](../tools/peer_imports.py)
