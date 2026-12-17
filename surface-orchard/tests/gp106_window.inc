@@ -6,11 +6,12 @@ struct WindowRam final : channel::WindowProvider {
     static constexpr uint32_t reserved=0x56a53baa;
     alignas(page) uint32_t control[words],data[words];
     Port &sim;
+    const uint64_t ticket;
     unsigned fault,drains=0,switches=0;
     mutable unsigned checks=0;
     uint32_t selected=0;
     unsigned first=0;
-    explicit WindowRam(Port &p,unsigned f=0):sim(p),fault(f) {}
+    WindowRam(Port &p,frame::Grant g,unsigned f=0):sim(p),ticket(g.ticket),fault(f) {}
     uint64_t nowUs() const override { return sim.time; }
     bool reserve(const Binding &id,channel::WindowPages &views) override {
         assert(sim.bind(id));
@@ -31,7 +32,7 @@ struct WindowRam final : channel::WindowProvider {
         assert(trace[2]==expected+4*first+channel::gpPut);
         assert(trace[3]==expected+4*first+channel::gpGet);
 #endif
-        views={{control,0x1000,page},{data,expected,page},id.generation,7};
+        views={{control,0x1000,page},{data,expected,page},id.generation,ticket};
         switch (fault) {
         case 1: return false;
         case 2: ++views.generation; break;
@@ -115,7 +116,7 @@ static void checkWindows(const frame::Arena &arena,frame::Grant grant,const gr::
         case 11: --lease.extent.bytes; break;
         }
         Port port(in);
-        WindowRam ram(port);
+        WindowRam ram(port,grant);
         channel::UserdWindow access(ram,arena,lease,in);
         channel::EngineOwner &owner=access;
         UserdBlock view{};
@@ -125,7 +126,7 @@ static void checkWindows(const frame::Arena &arena,frame::Grant grant,const gr::
     }
     for (unsigned fault=1;fault<=27;++fault) {
         Port port(in);
-        WindowRam ram(port,fault);
+        WindowRam ram(port,grant,fault);
         channel::UserdWindow access(ram,arena,grant,in);
         channel::EngineOwner &owner=access;
         UserdBlock view{};

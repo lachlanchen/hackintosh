@@ -79,7 +79,8 @@ def records(files):
 
 
 def check(source, firmware, *, mapped=False, dma=False, controller=False, windows=False,
-          graphics=None, bound=False, queue=False):
+          graphics=None, bound=False, queue=False, training=False):
+    queue = queue or training
     bound = bound or queue
     if bound and graphics is None:
         raise ValueError("The context worker needs the GP106 graphics headers")
@@ -150,6 +151,11 @@ def check(source, firmware, *, mapped=False, dma=False, controller=False, window
                       "-I", include, "-iquote", fw.ROOT/"tests",
                       *(fw.ROOT/"gpu/gp106"/f for f in ("QueueWindow.cpp" if queue else "AcrMemory.cpp",
                         "TrainingMemory.cpp", "QueueBacking.cpp"))]
+        if training:
+            extra += ["-DORCHARD_TRAINING_WINDOW", *(fw.ROOT/"gpu/gp106"/f for f in
+                      ("TrainingWindow.cpp", "TrainingRun.cpp", "QueueControl.cpp", "UserdPort.cpp",
+                       "Runlist.cpp", "ChannelSteps.cpp", "ScheduledEngine.cpp",
+                       "FifoPort.cpp", "UserdWindow.cpp"))]
         if windows or dma:
             extra += [fw.ROOT/"gpu/gp106"/f for f in ("GrContext.cpp", "GrDistribution.cpp",
                       "GrWorkspace.cpp", "ChannelImage.cpp", "ChannelTrace.cpp")]
@@ -180,7 +186,10 @@ if __name__ == "__main__":
                       help="run the complete context worker between FECS bind and save on RAM")
     mode.add_argument("--queue", type=Path, metavar="GP106_HEADERS",
                       help="also preserve one training DMA reservation across the controller handoff")
+    mode.add_argument("--training", type=Path, metavar="GP106_HEADERS",
+                      help="drive the fixed training scheduler and shutdown on the same simulated mappings")
     args = parser.parse_args()
     check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma,
-          controller=args.controller, windows=args.windows, graphics=args.graphics or args.bound or args.queue,
-          bound=args.bound is not None, queue=args.queue is not None)
+          controller=args.controller, windows=args.windows,
+          graphics=args.graphics or args.bound or args.queue or args.training,
+          bound=args.bound is not None, queue=args.queue is not None, training=args.training is not None)

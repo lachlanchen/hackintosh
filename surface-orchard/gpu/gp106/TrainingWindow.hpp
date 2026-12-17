@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#ifndef ORCHARD_TRAINING_WINDOW
+#error "Isolated GP106 scheduler only"
+#endif
+#include "QueueWindow.hpp"
+#include "ScheduledEngine.hpp"
+
+namespace orchard::pascal::frame::acr {
+// One off-stack owner, one serialized worker. The device, mapping and
+// QueueWindow outlive this object, including during isolation. No submit
+// or address arguments cross the interface. One turn per event or poll.
+template<class Words>
+class TrainingWindow final : private QueueWindow<Words>::Consumer {
+    using Window=QueueWindow<Words>;
+    using Ready=typename Window::Ready;
+    using Turn=firmware::sec2boot::ControllerTurn;
+public:
+    enum class State { fresh, running, retired, isolated, reset };
+    TrainingWindow(Window &window,channel::EngineOwner &mapping,channel::SchedulerPort &device)
+        : window_(window),mapping_(mapping),device_(device) {}
+    TrainingWindow(const TrainingWindow &)=delete;
+    TrainingWindow &operator=(const TrainingWindow &)=delete;
+    ~TrainingWindow() {
+        if (session_) session_->~Session();
+    }
+    [[nodiscard]] bool begin(const Backing &);
+    [[nodiscard]] bool step();
+    [[nodiscard]] bool cancel();
+    [[nodiscard]] bool releaseAfterReset();
+    State state() const { return state_; }
+    TrainingRun::Result result() const {
+        return session_ ? session_->run.result() : TrainingRun::Result::pending;
+    }
+    unsigned verifiedSteps() const { return session_ ? session_->run.verifiedSteps() : 0; }
+    bool passed() const {
+        return state_==State::retired && session_ && session_->run.passed() && verifiedSteps()==steps;
+    }
+private:
+    // These constructors capture queue identity. Construct in-place only
+    // when the saved context and its published mappings are immutable.
+    struct Session {
+        channel::ScheduledEngine engine;
+        channel::UserdPort port;
+        channel::QueueControl control;
+        TrainingRun run;
+        static void *operator new(size_t,void *p) noexcept { return p; }
+        Session(const Ready &v,channel::EngineOwner &mapping,channel::SchedulerPort &device)
+            : engine(v.queue,v.arena,v.grant,{v.input,v.base,v.layout,v.workspace,v.length},mapping,device),
+              port(v.queue,engine),control(v.queue,port),run(control) {}
+    };
+    Window &window_;
+    channel::EngineOwner &mapping_;
+    channel::SchedulerPort &device_;
+    Backing backing_{};
+    State state_=State::fresh;
+    bool busy_=false;
+    alignas(Session) uint8_t storage_[sizeof(Session)];
+    Session *session_=nullptr;
+    bool accept(const Ready &v) override {
+        if (!busy_ || session_ || state_!=State::fresh || &v.queue!=&window_.queue_ ||
+            !v.queue.backing() || v.queue.backing()->rootIOVA()) return false;
+        session_=new (storage_) Session(v,mapping_,device_);
+        return true;
+    }
+    bool isolate() {
+        state_=State::isolated;
+        if (session_) session_->control.quarantine();
+        return false;
+    }
+    bool advance(bool);
+};
+
+template<class Words>
+bool TrainingWindow<Words>::begin(const Backing &b) {
+    Turn turn(busy_);
+    if (!turn || state_!=State::fresh) return false;
+    backing_=b;
+    if (!window_.deliver(backing_,*this) || !session_) return isolate();
+    state_=State::running;
+    return advance(false);
+}
+
+template<class Words>
+bool TrainingWindow<Words>::advance(bool stop) {
+    auto &run=session_->run;
+    if (!window_.advanceRun(backing_,run,stop)) return isolate();
+    if (run.state()==TrainingRun::State::finished) {
+        if (!window_.retire(backing_)) return isolate();
+        state_=State::retired;
+    }
+    return true;
+}
+
+template<class Words>
+bool TrainingWindow<Words>::step() {
+    Turn turn(busy_);
+    return turn && state_==State::running && advance(false);
+}
+
+template<class Words>
+bool TrainingWindow<Words>::cancel() {
+    Turn turn(busy_);
+    return turn && state_==State::running && advance(true);
+}
+
+template<class Words>
+bool TrainingWindow<Words>::releaseAfterReset() {
+    Turn turn(busy_);
+    if (!turn || state_!=State::isolated || !session_ ||
+        session_->control.releaseAfterReset()!=kIOReturnSuccess) return false;
+    // Reset ended the mapping lifetime, not a verified run. A stale
+    // firmware unload must not be sent to the new device generation.
+    state_=State::reset;
+    return true;
+}
+}

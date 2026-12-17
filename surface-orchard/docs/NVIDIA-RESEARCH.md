@@ -1468,6 +1468,38 @@ reservation through release and 61 negative cases, including a changed
 system mapper, DMA aliases, a nested unload and failed detach. This does
 not supply a live board provider, submit a queue or execute a CUDA kernel.
 
+### Scheduling the saved queue
+
+[TrainingWindow](../gpu/gp106/TrainingWindow.hpp) constructs the runlist,
+USERD port, channel and training run in the same off-stack owner only
+after a successful queue handoff. No code, work sizes or GPU addresses
+are accepted from callers. The mapping owner and FIFO owner must remain
+exclusive throughout, including during a fault. Drive one turn per
+notification or timed poll. A successful turn is not a successful run.
+
+The worker rechecks the original controller and translations around
+each turn. Once the channel releases its pages it must never try to
+translate those fourteen pages again. A healthy cancellation can
+retire without passing. On uncertain ownership, isolate the channel
+and retain both buffers. Only independently confirmed reset can free
+them. A reset does not allow an unload on the old firmware generation.
+
+```sh
+bash scripts/build_gp106.sh training-window
+python3 -B tools/gp106_imports.py training-window "$TRAINING_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$LINUX/drivers/gpu/drm/nouveau" "$GP106_FIRMWARE" \
+  --training "$NVGPU/include/nvgpu/hw/gp106"
+```
+
+Use the printed path to `TrainingWindowTrace.o` for `TRAINING_OBJECT`.
+The object matched 15 kernel imports on 24G720. The [host test](../tests/gp106_training_window.inc)
+uses the same register fixture as the separate scheduler tests. It
+carried the original queue through seven FIFO writes and 24 simulated
+training responses, testing both completion orders. Thirteen other runs
+covered cancellation, delay, mappings, firmware, bad results, a changed
+cursor and failed release. **The host calculated the test responses.**
+The object does not start a device, install a kext or provide CUDA.
+
 ### Training queue backing
 
 [QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context

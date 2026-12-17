@@ -55,6 +55,7 @@ WINDOW_OBJECT = "f4b4ca04c6e5b3146ea196064896ab31d2653aaa98a01e3d5c21846c3d050f9
 GRAPHICS_OBJECT = "b62cce6445bfe6e8af0824cdb2eae234528daddde620b641fe2b96068c031584"
 BOUND_OBJECT = "f198df31d5ce5f293dfbe94808a01a690654c7f0b6b0f9741317967cd4ba281b"
 QUEUE_OBJECT = "ece0bbc0e30a3deee073cf95b743fa002d8d5c1f279f7e674f0a34f63a824642"
+TRAINING_OBJECT = "700b875c2e11ad2fd1490e115881ba6ad17b008bc43ea66d179d3116372931d7"
 QUEUE_IMPORTS = {
     "_IOFree": "com.apple.kpi.iokit",
     "_IOMalloc": "com.apple.kpi.iokit",
@@ -102,6 +103,11 @@ def verify_acr(path):
 
 def verify_queue(path):
     _object(path, "queue", "QueueWindowTrace.o", QUEUE_OBJECT,
+            Counter(QUEUE_IMPORTS.values()), QUEUE_IMPORTS)
+
+
+def verify_training(path):
+    _object(path, "training", "TrainingWindowTrace.o", TRAINING_OBJECT,
             Counter(QUEUE_IMPORTS.values()), QUEUE_IMPORTS)
 
 
@@ -190,6 +196,8 @@ if __name__ == "__main__":
         verify_acr(args.bundle)
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
+    elif args.mode == "training-window":
+        verify_training(args.bundle)
     elif args.mode in CONTROLLER_OBJECTS:
         verify_falcon(args.bundle, mode=args.mode)
     else:

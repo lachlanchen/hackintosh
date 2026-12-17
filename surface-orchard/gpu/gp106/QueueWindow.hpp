@@ -6,6 +6,9 @@
 #include "BoundWindow.hpp"
 #include "QueueBacking.hpp"
 #include "DmaWalk.hpp"
+#ifdef ORCHARD_TRAINING_WINDOW
+#include "TrainingRun.hpp"
+#endif
 #include <IOKit/IOMapper.h>
 #include <IOKit/IOLib.h>
 
@@ -82,6 +85,10 @@ public:
     [[nodiscard]] bool retire(const Backing &);
     IOReturn cleanup() const { return cleanup_; }
 private:
+#ifdef ORCHARD_TRAINING_WINDOW
+    template<class> friend class TrainingWindow;
+    bool advanceRun(const Backing &,TrainingRun &,bool cancel);
+#endif
     enum class Progress { empty, reserved, started, placed, composed, delivered, retired, failed };
     ControllerWindow<Words> &controller_;
     Space &space_;
@@ -276,4 +283,23 @@ bool QueueWindow<Words>::retire(const Backing &b) {
     space_.phase_=Phase::placed;
     return true;
 }
+
+#ifdef ORCHARD_TRAINING_WINDOW
+template<class Words>
+bool QueueWindow<Words>::advanceRun(const Backing &b,TrainingRun &run,bool cancel) {
+    Turn worker(busy_);
+    Turn boot(controller_.boot().busy_);
+    if (!worker || !boot || phase_!=Progress::delivered || !same(b) ||
+        !saved(graphics_.channel()) || !queue_.backing() || !pages(b,false,false))
+        return fail();
+    // This is the only turn that may release the fourteen queue pages.
+    // Never translate them again after TrainingRun has stopped the channel.
+    if (cancel) run.cancel();
+    else run.advance();
+    if (!same(b) || !saved(graphics_.channel())) return fail();
+    if (run.state()==TrainingRun::State::finished)
+        return (run.release()==TrainingRun::Release::released && queue_.retired()) || fail();
+    return (queue_.claimed() && queue_.backing() && pages(b,false,false)) || fail();
+}
+#endif
 }
