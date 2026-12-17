@@ -417,7 +417,7 @@ class CombinedTrial(unittest.TestCase):
         self.assertRaises(ValueError,request.arguments,"inspect-board")
         import stage_board_all as board
         for action in request.ACTIONS:
-            if action in ("station-only","power-on"):
+            if action in ("station-only","power-on","seal-expired"):
                 self.assertRaises(ValueError,request.arguments,action)
                 self.assertRaises(ValueError,request.arguments,action,board=True)
                 continue
@@ -689,6 +689,64 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,f.next_steps,untouched|{name:None},[])
             self.assertRaises(ValueError,f.next_steps,untouched|{"inventory_result":None},[])
         self.manual_chain(station=True,roles=True,unused=True)
+
+    def test_unused_ir_approval_only_closes_after_the_same_raw_deadline(self):
+        policy=dict(receipt=True,paths=True,drain=True,lease=True,pmu=True,audit=True)
+        self.board_login(roles=True,**policy)
+        self.gpu.update(OrchardApertureState="unused-and-retired")
+        self.camera.update(OrchardCameraMapState=f.MAPPED, InfraredLightStatus=f.WHITE,
+                           InfraredIDStatus=f.STANDBY, InfraredPatternStatus=f.BARS,
+                           InfraredPreviewStatus="armed", InfraredPreviewDeadlineUS=40000000)
+        with (patch.object(f.time,"CLOCK_UPTIME_RAW",123,create=True),
+              patch.object(f.time,"clock_gettime_ns") as clock):
+            clock.return_value=39999999999
+            self.assertRaises(ValueError,self.next)
+            clock.assert_called_once_with(123)
+            for instant in (40000000000,40000001000):
+                clock.return_value=instant
+                self.assertEqual(self.next(),("seal-expired",))
+            clock.side_effect=OSError
+            self.assertRaises(ValueError,self.next)
+        with patch.object(f,"uptime_us",return_value=40000000):
+            row=self.snapshot()
+            with patch.dict(self.camera,InfraredPreviewDeadlineUS=39999999):
+                self.assertNotEqual(row,self.snapshot())
+            for value in (0,-1,None,True,False,"40000000",4e7,40000001,1<<64):
+                with patch.dict(self.camera,InfraredPreviewDeadlineUS=value):
+                    self.assertRaises(ValueError,self.next)
+            for key in ("InfraredPreviewDeadlineUS","InfraredLightStatus","InfraredIDStatus",
+                        "InfraredPatternStatus","InfraredPreviewStatus","OrchardCameraMapState",
+                        "RearCaptureStatus","FrontCaptureStatus"):
+                with patch.dict(self.camera,{key:"busy"}):
+                    self.assertRaises(ValueError,self.next)
+            with patch.dict(self.camera):
+                del self.camera["InfraredPreviewDeadlineUS"]
+                self.assertRaises(ValueError,self.next)
+            self.assertRaises(ValueError,f.check_camera,self.camera)
+            for bad in (dict(gpu="inspect-board"),dict(radio=f.RELEASED),dict(station_video=False),
+                        dict(audit=False),dict(camera="sealed"),dict(ir=f.IDLE),dict(ir_deadline=None)):
+                self.assertRaises(ValueError,f.next_steps,row|bad,[])
+        with patch("stage_audit.checked_helpers",return_value=Path("checked")):
+            args=request.arguments("seal-expired",board=True,**policy)
+            self.assertEqual(args,[Path("checked/request-audit"),"--seal-camera"])
+        self.camera.update(InfraredPreviewStatus="expired",OrchardCameraMapState="sealed")
+        self.assertRaises(ValueError,self.next)
+        del self.camera["InfraredPreviewDeadlineUS"]
+        closed=self.snapshot()
+        with (patch.object(request,"observe") as read,patch.object(request.subprocess,"run") as run,
+              contextlib.redirect_stdout(io.StringIO())):
+            run.return_value.returncode=0
+            def submit():
+                return request._submit("seal-expired",args,{},row,True)
+            read.return_value=(closed,self.next())
+            self.assertEqual(submit(),0)
+            run.assert_called_once_with(args,timeout=90)
+            for bad in (dict(generation="new"),dict(ir=f.IDLE),dict(camera=f.MAPPED),
+                        dict(ir_deadline=40000000),dict(radio=f.RELEASED)):
+                read.return_value=(closed|bad,("map-radio",))
+                self.assertRaises(ValueError,submit)
+            read.return_value=(closed,("map-radio","attach"))
+            self.assertRaises(ValueError,submit)
 
     def test_audit_release_still_needs_all_checks_after_identity(self):
         self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,audit=True)

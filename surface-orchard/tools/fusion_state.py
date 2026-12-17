@@ -1,6 +1,7 @@
 """Identity and state of the combined test. No I/O or hardware requests."""
 from hashlib import sha256
 import re
+import time
 
 CAMERA = "art.lazying.driver.OrchardFrontVideo"
 GPU = "art.lazying.driver.OrchardGP106Qualification"
@@ -52,6 +53,7 @@ WHITE = "white indicator GPIO cycled"
 STANDBY = "OV7251 standby; SC_REG5 zero"
 BARS = "OV7251 vertical bars verified"
 EXPOSED = "passive exposure stopped"
+ARMED = (WHITE,STANDBY,BARS,"armed")
 
 
 def require(ok, message):
@@ -165,7 +167,7 @@ def wifi_status(data):
         return label+"Wi-Fi off. Choose station-only before any GTX check to skip GPU access this boot."
     if step in ("identify","map-and-release","inspect-engines","inspect-board"):
         return label+"built-in Wi-Fi waiting for GTX checks. Normal macOS starts Wi-Fi automatically."
-    if step in ("map-camera","seal-camera","ir-pulse","ir-standby","ir-pattern","ir-still"):
+    if step in ("map-camera","seal-camera","seal-expired","ir-pulse","ir-standby","ir-pattern","ir-still"):
         return label+"built-in Wi-Fi off until the camera phase is closed."
     if step in ("map-radio","attach","start"):
         return label+"radio not started. Manual phase: "+step+"."
@@ -199,6 +201,7 @@ def camera_status(data):
                 "ir-pattern": "OV7251 standby reported; no pattern yet",
                 "ir-still": "OV7251 pattern verified; no passive image confirmed",
                 "seal-camera": "passive exposure stopped; image quality not verified",
+                "seal-expired": "unused IR approval expired; camera closure not confirmed",
             }.get(step)
             if detail:
                 return label+detail+". No continuous IR video."
@@ -315,15 +318,28 @@ def stage_gpu(ports, bdf, node, *, board=False, pmu=False, audit=False):
     return "released"
 
 
-def check_camera(cam):
+def check_camera(cam, *, audit=False):
     numbers = {"FrontSceneABI":1,"RearSceneABI":1,"InfraredPreviewABI":1,
                "RearContinuousRate":24,"FrontContinuousRate":24,"FrontSceneWarmup":3,"FrontBurstCount":4}
     require(all(type(cam.get(k)) is int and cam[k]==v for k,v in numbers.items()) and
             all(cam.get(k) is True for k in ("IOPCIUseDeviceMapper","FrontNativeField","FrontPackedField"))
             and cam.get("FrontField")=="full" and
-            all(cam.get(k) in ("idle","stream stopped") for k in ("FrontCaptureStatus","RearCaptureStatus"))
-            and "InfraredPreviewDeadlineUS" not in cam, "Busy or mismatched camera")
-    return tuple(cam["Infrared"+key+"Status"] for key in ("Light","ID","Pattern","Preview"))
+            all(cam.get(k) in ("idle","stream stopped") for k in ("FrontCaptureStatus","RearCaptureStatus")),
+            "Busy or mismatched camera")
+    ir = tuple(cam["Infrared"+key+"Status"] for key in ("Light","ID","Pattern","Preview"))
+    if "InfraredPreviewDeadlineUS" in cam or ir[-1]=="armed":
+        until=cam.get("InfraredPreviewDeadlineUS")
+        require(audit and ir==ARMED and cam["OrchardCameraMapState"]==MAPPED and
+                type(until) is int and 0<until<1<<64, "Unconfirmed IR approval")
+    return ir
+
+
+def uptime_us():
+    # Same clock as ir-still. Python's monotonic epoch can be process-relative.
+    try:
+        return time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)//1000
+    except (AttributeError,OSError,ValueError) as exc:
+        raise ValueError("Raw uptime unavailable; cannot confirm IR expiry") from exc
 
 
 def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
@@ -381,8 +397,10 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
             "Invalid driver lifetimes")
     tag = sha256(b"".join(v.to_bytes(8,"little") for v in ids)).hexdigest()
     result = {"generation":tag,"passive_legacy":passive,"gpu":stage_gpu(ports,bdf,g,board=board,pmu=pmu,audit=audit),
-              "inventory":g["OrchardCapacityState"],"camera":cm,"ir":check_camera(cam),
+              "inventory":g["OrchardCapacityState"],"camera":cm,"ir":check_camera(cam,audit=audit and station_video),
               "radio":wm,"attached":attached}
+    if result["ir"]==ARMED:
+        result["ir_deadline"]=cam["InfraredPreviewDeadlineUS"]
     if station_video:
         result["station_video"]=True
     if receipt:
@@ -445,6 +463,7 @@ def next_steps(row, controllers):
     from trial_devices import idle_controller, completed
     require(isinstance(controllers,list) and len(controllers)==int(row["attached"]), "Controller changed")
     cam,radio,ir = row["camera"],row["radio"],row["ir"]
+    require(("ir_deadline" in row)==(ir==ARMED), "Inconsistent IR deadline")
     ready=cam=="rgb-ready"
     if ready:
         require(row.get("station_video") is True and radio==RELEASED and controllers,
@@ -464,6 +483,12 @@ def next_steps(row, controllers):
         return ("map-camera",) if retired or row["gpu"]=="released" else (row["gpu"],)
     require(retired or row["gpu"]=="released", "GTX still in use")
     if cam==MAPPED:
+        if ir==ARMED:
+            until=row["ir_deadline"]
+            require(row.get("audit") is True and row.get("station_video") is True and
+                    type(until) is int and 0<until<=uptime_us()<(1<<64)-1,
+                    "IR approval not confirmed expired. No request.")
+            return ("seal-expired",)
         if ir==IDLE:
             return "ir-pulse","seal-camera"
         if ir==(WHITE,"idle","locked","locked"):

@@ -2078,7 +2078,7 @@ This does not change the regular dual-video driver or authorize a photo.
 
 ### Unused IR approval
 
-**2026-12-16, isolated build only.** The original mapped driver checks
+**2026-12-16, original isolated build.** The original mapped driver checks
 the deadline on capture, not with a background timer. An unused approval
 can therefore remain `armed` even though it no longer permits a capture.
 The original seal requires either no IR test or a verified pattern with
@@ -2087,9 +2087,18 @@ no approval or a completed exposure. This can prevent radio testing.
 With the same pinned sensor inputs and signed extension as `mapped-video`,
 run `bash scripts/build_camera.sh mapped-expiry` to build the separate
 candidate. It additionally requires `orchard,cio2-expired-seal` in the
-personality and at start. No existing profile carries this marker. The
-current login observer, helper sequence, USB and daily boot do not select
-or authorize the new binary.
+personality and at start. The dedicated `mapped-expiry` binary is not
+the USB or daily driver. Later station video builds include its closure
+logic, with additional identity and mapping checks.
+
+**2026-12-17, audit handoff.** In the [manual sequence](FUSION.md),
+`seal-expired` is limited to the pinned `mapped-audit` generation with
+both the expiry and station-video markers. It uses the same
+`CLOCK_UPTIME_RAW` as the [one-still helper](../camera/tools/ir_pattern.c),
+not wall time or the Python process epoch. It requests only the existing
+`SealCIO2Trial` operation. A live grant, changed deadline, failed exposure,
+busy camera, unconfirmed GTX release or early radio prevents the handoff.
+No change to the ordinary login path, IR illuminator or capture lifetime.
 
 On an explicit close, the [gate](../camera/mapper/CameraGate.inc) checks
 the private ticket and published deadline under the capture lock. Both

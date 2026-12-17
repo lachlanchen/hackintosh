@@ -49,7 +49,7 @@ class Combined:
             return "Combined trial unconfirmed. No Bluetooth controller or firmware state inferred."
         if self.step in ("identify","map-and-release","inspect-engines","inspect-board",
                          "map-camera","ir-pulse","ir-standby","ir-pattern","ir-still",
-                         "seal-camera","map-radio","attach","start"):
+                         "seal-camera","seal-expired","map-radio","attach","start"):
             return self.profile+": Bluetooth USB waits for manual Marvell firmware. Normal macOS starts it automatically."
         if self.step=="measure-clock":
             return self.profile+": Wi-Fi controller published but Bluetooth USB missing. Do not repeat firmware startup."

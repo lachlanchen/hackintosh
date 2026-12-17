@@ -37,6 +37,7 @@ class DiagnosticsTests(unittest.TestCase):
                     ("manual", "ir-pattern", "no pattern"),
                     ("manual", "ir-still", "no passive image"),
                     ("manual", "seal-camera", "exposure stopped"),
+                    ("manual", "seal-expired", "unused IR approval expired"),
                     ("manual", "measure-clock", "sealed until next boot"),
                     ("waiting", "ir-still", "state unconfirmed"),
                     ("manual", [], "state unconfirmed"),

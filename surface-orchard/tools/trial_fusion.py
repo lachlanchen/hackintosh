@@ -23,7 +23,7 @@ GPU = ("identify","map-and-release","inspect-engines","inspect-board")
 HANDOFF = ("map-camera","seal-camera","map-radio","attach","resume-color")
 INFRARED = {"ir-pulse":(GUARD,"--pulse"),"ir-standby":(GUARD,"--standby"),
             "ir-pattern":(IR_PATTERN,"--bars"),"ir-still":(IR_STILL,"--allow-still")}
-ACTIONS = (*GPU,"station-only",*HANDOFF,*INFRARED,"start","power-on","measure-clock","clock-status")
+ACTIONS = (*GPU,"station-only",*HANDOFF,*INFRARED,"seal-expired","start","power-on","measure-clock","clock-status")
 ADMIN = ["/usr/bin/sudo","-n","--"]
 
 
@@ -154,6 +154,9 @@ def arguments(action, *, board=False, receipt=False, paths=False, drain=False, l
     require(not pmu or lease, "Host survey requires the direct mapper")
     require(not audit or pmu, "Board audit requires the host survey")
     require(action!="station-only" or audit, "Only an unused audited GPU can retire")
+    if action=="seal-expired":
+        require(audit, "Expired closure requires the audited camera")
+        action="seal-camera"
     if audit and (action in GPU+HANDOFF or action=="station-only"):
         return [mapper_helper(action,pmu,True),"--"+action]
     if lease and action in GPU+HANDOFF:
@@ -349,6 +352,14 @@ def _submit(action,args,login,row,audit):
         else:
             raise ValueError("No radio completion. Stop; do not repeat")
     now,after = observe(login)
+    if action=="seal-expired":
+        closed=dict(row)
+        del closed["ir_deadline"]
+        closed.update(camera="sealed",ir=(*row["ir"][:3],"expired"))
+        require(audit and now==closed and after==("map-radio",),
+                "Expired IR closure not confirmed. Stop; do not start Wi-Fi.")
+        print("Unused IR approval closed. No capture. Radio still idle.")
+        return 0
     if action=="station-only":
         require(audit and row["gpu"]=="identify" and now=={**row,"gpu":"retired"} and
                 after==("map-camera",), "Unused GPU retirement not confirmed. Stop.")

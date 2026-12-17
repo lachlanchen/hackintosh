@@ -681,6 +681,7 @@ sequence. Some stages intentionally expire.
 | Optional IR | `ir-pattern` | Within 60 seconds, verify the OV7251 internal pattern, complete shutdown and lights off. Not an image. |
 | Optional IR | `ir-still` | Only with local consent. Follow the on-device prompt and the displayed deadline in [Orchard Camera](CAMERA.md#one-passive-ir-still). One passive image, no IR emitter or authentication. |
 | Camera | `seal-camera` | With lights off and no client, close the camera phase for this boot. No automatic transition to Wi-Fi. |
+| Audit only | `seal-expired` | Alternative only for a verified unused, expired IR approval. No new exposure. |
 | Wi-Fi | `map-radio` | Native gate checks the 8897 host span under its own open. No firmware upload. |
 | Wi-Fi | `attach` | Match the native controller, verify a second dedicated mapping and idle controller. |
 | Wi-Fi | `start` | A separate firmware request. Confirm the station, Bluetooth power and a first native menu join before measuring timing. |
@@ -712,10 +713,19 @@ without permitting a photo. Do not try to seal partway through an IR test.
 
 **On the current USB, only authorize a still when ready to take it.**
 If the local authorization expires unused, the driver can still report
-`armed`. This is not permission to open the sensor or start Wi-Fi. Stop;
-do not repeat the approval. If skipping the picture, choose `seal-camera`
-before authorizing it. The [expiry experiment](CAMERA.md#unused-ir-approval)
-is a different build and is not on the USB.
+`armed`. This is not permission to open the sensor or start Wi-Fi.
+Do not repeat the approval. If skipping the picture, choose `seal-camera`
+before authorizing it.
+
+On the manual `audit.cfg` entry (including `max.cfg`), close the viewer,
+confirm both lights are off and run `./orchard check-fusion-boot`.
+Only if it offers `seal-expired`, run
+`python3 -B tools/trial_fusion.py seal-expired`. The tool compares the
+same absolute deadline on two reads. The [camera gate](CAMERA.md#unused-ir-approval)
+independently checks its private ticket under lock. Expect `expired`,
+no remaining deadline, a sealed camera, and `map-radio` as the only
+next step. No radio request is made. On any discrepancy, failed
+exposure, or earlier driver, stop. This does not clear a GTX failure.
 
 For radio checks leave Camera closed. Standard startup flags are absent.
 The combined controller uses the [device-mapped station](NATIVE-WIFI.md#device-mapped-station-candidate)
