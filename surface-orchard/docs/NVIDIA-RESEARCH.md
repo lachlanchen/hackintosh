@@ -3553,6 +3553,66 @@ conditions has been observed. The board still needs an independent
 exact ROM approval and a complete comparison. This does not change the
 USB reader, the installed system or NVIDIA compute availability.
 
+#### Cold command owner
+
+**2026-12-17, separate object only.** The recorded identity result on
+`next.cfg` had command zero and D0. The registry's cached PCI Express
+capability word was 2. These are not live config reads or proof that
+message interrupts are disabled. The identity path temporarily enables
+memory decode alone. That would produce 2, **not** the polling worker's
+required `0x402`. Do not change the identity driver to solve this.
+
+The [cold owner](../gpu/gp106/PmuDecode.hpp) starts from zero only.
+It assumes an open, retained PCI provider, a specific mapper, a power
+lease and independently approved immutable firmware. Check the image
+layout, version and placement before any configuration change. Capture
+the disabled MSI and optional MSI-X controls once. Keep that snapshot
+across all four transitions and the worker. Check D0, PME status and
+[PCIe device errors and pending transactions](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/pci_regs.h#L490-L496).
+No register or command value is selectable by an application.
+
+| Transition | Meaning |
+| --- | --- |
+| `0 -> 0x400` | Disable legacy interrupts. Decode remains off. |
+| `0x400 -> 0x402` | Enable memory only. Keep I/O and bus mastering off. |
+| `0x402 -> 0x400` | Close decode only after the port returns without uncertainty. |
+| `0x400 -> 0` | Return to the captured command with all checks still valid. |
+
+Use a [16-bit write](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1204-L1212)
+to PCI Command only. Apple's [masked helper](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1243-L1271)
+writes a full dword including Status. A sleepable lock serializes the
+transitions with revocation, never with the full firmware run. The
+inner spin lock still protects individual controller stores. A fault
+after a command attempt, a lost binding, a failed unmap or an uncertain
+controller write requires isolation, not another write to force a
+restore. The outer owner must keep all resources pinned and drain the
+worker before changing power, configuration or the generation.
+
+The [host test](../tests/gp106_pmu_decode.inc) covers two capability
+layouts, 537 modeled controller stores each, 30 initial refusals, 48
+interrupted transitions, a last-byte ROM change, failed unmap and
+concurrent revocation. The object has no personality, user client or
+boot entry. It is **not** a PCI restore tool or proof that the card
+completed initialization.
+
+```sh
+bash scripts/build_gp106.sh pmu-decode-tsan
+bash scripts/build_gp106.sh pmu-decode
+python3 -B tools/gp106_imports.py pmu-decode "$BUILD/PmuDecodeTrace.o"
+```
+
+Use the directory from the second command as `BUILD`. The cold object
+has its own pin. Its three extra imports compared with the polling
+worker are the 16-bit writer and the sleepable lock pair.
+
+The installed Ubuntu's old kernel logs independently show a 512 KiB
+expansion ROM resource that could not be assigned through the bridge.
+That is not a measurement of the [BAR0 EEPROM window](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L188-L218).
+The reference reads 576 KiB starting at offset `0x300000`. There is no
+basis for padding a smaller file, treating the audit prefix as an
+approved image or inferring a cause for the earlier board failure.
+No independent, approved image has been obtained.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

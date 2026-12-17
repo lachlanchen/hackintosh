@@ -340,6 +340,9 @@ int saved() {
 #include "gp106_pmu_host.inc"
 #elif defined(ORCHARD_PMU_POLL)
 #include "gp106_pmu_poll.inc"
+#ifdef ORCHARD_PMU_DECODE
+#include "gp106_pmu_decode.inc"
+#endif
 #endif
 
 int main(int argc, char **argv) {
@@ -349,6 +352,9 @@ int main(int argc, char **argv) {
         checkPowerHost();
 #else
         checkPowerPoll();
+#ifdef ORCHARD_PMU_DECODE
+        checkPowerDecode();
+#endif
 #endif
         return 0;
     }
@@ -375,6 +381,9 @@ int main(int argc, char **argv) {
 #endif
 #ifdef ORCHARD_PMU_POLL
     checkPowerPoll();
+#ifdef ORCHARD_PMU_DECODE
+    checkPowerDecode();
+#endif
 #elif defined(ORCHARD_PMU_PORT)
     checkPowerPort();
 #endif

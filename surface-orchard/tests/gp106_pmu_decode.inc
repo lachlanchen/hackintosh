@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: MIT
+#include "../gpu/gp106/PmuDecode.hpp"
+
+namespace {
+using Cold=pp::Decode<PowerBus>;
+
+struct ColdRig {
+    PollRig p;
+    IOLock serial;
+    Words transitions;
+    unsigned fault=0,when=0;
+
+    explicit ColdRig(const Buffer &image) : p(image) {
+        auto &pci=p.pci;
+        pci.command=0;
+        pci.decodeOwner=this;
+        pci.changeCommand=[](IOPCIDevice &dev,uint16_t next) {
+            auto &r=*static_cast<ColdRig *>(dev.decodeOwner);
+            assert(&r.p.pci==&dev && !r.p.locked);
+            assert(r.serial.holder==std::this_thread::get_id());
+            constexpr uint16_t words[]={0,0x400,0x402,0x400,0};
+            const auto n=r.transitions.size();
+            assert(n<4 && words[n]==dev.command && words[n+1]==next);
+            assert(!(next&5) && dev.status==16 && !dev.power);
+            if (n<2) assert(!r.p.bar.calls && !r.p.ops);
+            else for (const auto &page:r.p.bar.pages) assert(!page.acquired || page.released);
+            r.transitions.push_back(next);
+            if (r.when!=n+1) {
+                dev.command=next;
+                return;
+            }
+            if (!r.fault) return; // Ignored write
+            dev.command=next;
+            switch (r.fault) {
+            case 1: dev.command|=4; break;
+            case 2: dev.status|=8; break;
+            case 3: dev.capabilities[0x6a/2]|=1; break;
+            case 4: dev.capabilities[0x8a/2]=32; break;
+            case 5: dev.capabilities[0xb6/2]^=1; break;
+            case 6: dev.power=3; break;
+            case 7: ++r.p.epoch; break;
+            case 8: dev.parent=nullptr; break;
+            case 9: dev.active=false; break;
+            case 10: board_clock::origin+=8000000000ULL; break;
+            case 11: board_clock::back=board_clock::calls+1; break;
+            default: std::abort();
+            }
+        };
+    }
+    Cold make() {
+        return Cold(p.device,p.lease,p.candidate,p.chip.grants,p.loop,p.gate,serial);
+    }
+};
+
+static void checkPowerDecode() {
+    IOMapper system;
+    IOMapper::gSystem=&system;
+    auto image=fixture(0,512,true,true,1);
+    image.resize(0x90000,0xff);
+    const Words complete{0x400,0x402,0x400,0};
+    unsigned writes=0;
+    for (unsigned kind=0;kind<2;++kind) {
+        ColdRig r(image);
+        if (kind) {
+            // Three capabilities, no MSI-X.
+            auto *c=r.p.pci.capabilities;
+            std::memset(c+0x78/2,0,sizeof(r.p.pci.capabilities)-0x78);
+            c[0x68/2]=0x7805; c[0x78/2]=16; c[0x7a/2]=2;
+        }
+        auto worker=r.make();
+        auto answer=worker.run();
+        if (answer.state!=PP::completed)
+            std::fprintf(stderr,"layout %u stopped after %zu commands, %u maps and %u PPWR writes\n",
+                         kind,r.transitions.size(),r.p.bar.calls,r.p.ops);
+        assert(answer.state==PP::completed && answer.transfer==di::Result::traceComplete);
+        assert(!r.p.pci.command && r.p.chip.starts==2 && r.p.chip.clears==2);
+        assert(r.p.ops && (!writes || writes==r.p.ops));
+        writes=r.p.ops;
+        worker.revoke();
+        assert(worker.run().state==PP::refused && r.transitions==complete);
+    }
+    for (unsigned i=0;i<30;++i) {
+        ColdRig r(image);
+        auto &p=r.p.pci;
+        switch (i) {
+        case 0: p.command=0x400; break;
+        case 1: p.command=2; break;
+        case 2: p.command=0x402; break;
+        case 3: p.command=4; break;
+        case 4: p.command=1; break;
+        case 5: p.command=0xffff; break;
+        case 6: p.power=0x8000; break;
+        case 7: p.power=3; break;
+        case 8: p.status=24; break;
+        case 9: p.capabilities[0x6a/2]|=1; break;
+        case 10: p.capabilities[0xb6/2]|=0x8000; break;
+        case 11: p.capabilities[0x8a/2]=2; break;
+        case 12: p.capabilities[0x8a/2]=32; break;
+        case 13: ++p.revision; break;
+        case 14: p.parent=nullptr; break;
+        case 15: p.active=false; break;
+        case 16: p.client=nullptr; break;
+        case 17: p.bar.shift=4096; break;
+        case 18: r.p.loop.own=true; break;
+        case 19: r.p.owner.loop=nullptr; break;
+        case 20: r.p.candidate.image.size=0x80000; break;
+        case 21: r.p.candidate.ticket=0; break;
+        case 22: ++r.p.candidate.version; break;
+        case 23: ++r.p.epoch; break;
+        case 24: r.p.candidate.hwcfg=0; break;
+        case 25: r.p.chip.grants.nonstall=2; break;
+        case 26: r.p.chip.grants.block=PC::unknown; break;
+        case 27: r.p.lease.command=2; break;
+        case 28: p.disturb=3; break;
+        }
+        auto worker=r.make();
+        if (i==29) worker.revoke();
+        assert(worker.run().state==PP::refused && worker.run().state==PP::refused);
+        assert(r.transitions.empty() && !p.bar.calls && !r.p.ops);
+    }
+    for (unsigned phase=1;phase<=4;++phase) {
+        for (unsigned kind=0;kind<12;++kind) {
+            ColdRig r(image);
+            r.when=phase;
+            r.fault=kind;
+            auto worker=r.make();
+            assert(worker.run().state==PP::isolated && worker.run().state==PP::refused);
+            assert(r.transitions==Words(complete.begin(),complete.begin()+phase));
+            assert(r.p.ops==(phase<=2 ? 0 : writes));
+        }
+    }
+    {
+        ColdRig r(image);
+        Buffer changed=image;
+        changed.back()^=1;
+        r.p.bar.rom=changed.data();
+        auto worker=r.make();
+        assert(worker.run().state==PP::refused && !r.p.ops && r.p.bar.calls==147);
+        assert(!r.p.pci.command && r.transitions==complete);
+    }
+    {
+        ColdRig r(image);
+        r.p.bar.failedDrop=5;
+        auto worker=r.make();
+        assert(worker.run().state==PP::isolated && !r.p.ops && r.transitions.size()==2);
+    }
+    {
+        ColdRig r(image);
+        auto worker=r.make();
+        pauseHandshake.store(1);
+        std::thread revoke([&] {
+            while (pauseHandshake.load()==1) std::this_thread::yield();
+            assert(pauseHandshake.load()==2 && worker.run().state==PP::refused);
+            worker.revoke();
+            pauseHandshake.store(3);
+        });
+        const auto outcome=worker.run();
+        pauseHandshake.store(4);
+        revoke.join();
+        assert(outcome.state==PP::isolated && r.transitions.size()==2);
+        assert(r.p.chip.starts==1 && !r.p.chip.clears && !r.p.locked);
+    }
+    IOMapper::gSystem=nullptr;
+    std::printf("PPWR cold decode: 2 round trips, %u PPWR writes each, 30 refusals, "
+                "48 interrupted transitions, changed ROM, failed unmap and revocation. Synthetic only.\n",writes);
+}
+}

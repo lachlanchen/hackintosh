@@ -2,6 +2,8 @@
 #include "PmuPort.hpp"
 #if defined(KERNEL) && defined(ORCHARD_PMU_HOST)
 #include "PmuHost.hpp"
+#elif defined(KERNEL) && defined(ORCHARD_PMU_DECODE)
+#include "PmuDecode.hpp"
 #elif defined(KERNEL) && defined(ORCHARD_PMU_POLL)
 #include "PmuPoll.hpp"
 #endif
@@ -13,5 +15,8 @@ template class Port<PhysicalWords>;
 template class Host<PhysicalWords>;
 #elif defined(KERNEL) && defined(ORCHARD_PMU_POLL)
 template class Poll<PhysicalWords>;
+#ifdef ORCHARD_PMU_DECODE
+template class Decode<PhysicalWords>;
+#endif
 #endif
 }

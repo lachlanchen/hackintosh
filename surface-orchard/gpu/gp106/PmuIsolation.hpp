@@ -7,6 +7,15 @@ namespace orchard::pascal::pmu {
 // not a general capability walker. Never follow a device-supplied pointer
 // outside a checked header or touch a message address, data word or table.
 class Isolation final {
+public:
+    static constexpr uint16_t command=0x402;
+private:
+#ifdef ORCHARD_PMU_DECODE
+    template<class> friend class Decode;
+    uint16_t expected=command;
+#else
+    static constexpr uint16_t expected=command;
+#endif
     struct Capability {
         uint8_t position,id;
         uint16_t control;
@@ -31,16 +40,20 @@ class Isolation final {
         }
     }
 
+#ifdef ORCHARD_PMU_DECODE
+    template<class PCI> bool quiet(PCI &p,bool edge) const {
+#else
+    // The original polling object has a static, fixed-command predicate.
     template<class PCI> static bool quiet(PCI &p,bool edge) {
-        // INTx disabled, memory decode on, I/O and bus mastering off.
+#endif
+        // No I/O or bus mastering. Only the separate cold owner can
+        // select a pre-decode command; polling always requires 0x402.
         // Interrupt status may reflect the internal HALT during polling.
-        if (p.configRead16(uint8_t(4))!=command) return false;
+        if (p.configRead16(uint8_t(4))!=expected) return false;
         const unsigned status=p.configRead16(uint8_t(6));
         return (status&0xf910)==0x10 && (!edge || !(status&8));
     }
 public:
-    static constexpr uint16_t command=0x402;
-
     // Require stable, disabled delivery on both sides of the transaction.
     // The exclusive PCI owner must serialize all configuration changes.
     template<class PCI> bool matches(PCI &p,bool edge) const {
@@ -51,6 +64,12 @@ public:
             const unsigned next=i+1<count ? list[i+1].position : 0;
             if (p.configRead16(c.position)!=(c.id|(next<<8)) ||
                 p.configRead16(uint8_t(c.position+2))!=c.control) return false;
+#ifdef ORCHARD_PMU_DECODE
+            // Require D0 without PME status and no PCIe device errors
+            // or pending transactions even when decode is still off.
+            if ((c.id==1 && (p.configRead16(uint8_t(c.position+4))&0x8003)) ||
+                (c.id==16 && (p.configRead16(uint8_t(c.position+10))&0x2f))) return false;
+#endif
         }
         return quiet(p,edge);
     }
@@ -58,6 +77,9 @@ public:
     template<class PCI> bool capture(PCI &p) {
         if (count || !quiet(p,true)) return false;
         Isolation sample;
+#ifdef ORCHARD_PMU_DECODE
+        sample.expected=expected;
+#endif
         sample.header=p.configRead8(uint8_t(0xe));
         if (sample.header&0x7f) return false;
         unsigned position=p.configRead8(uint8_t(0x34)),low=minimum,seen=0;

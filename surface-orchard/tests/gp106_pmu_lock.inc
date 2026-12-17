@@ -12,6 +12,22 @@ struct IOWorkLoop {
     bool onThread() const { return on; }
 };
 
+#ifdef ORCHARD_PMU_DECODE
+struct IOLock {
+    std::mutex mutex;
+    std::thread::id holder{};
+};
+static void IOLockLock(IOLock *l) {
+    l->mutex.lock();
+    l->holder=std::this_thread::get_id();
+}
+static void IOLockUnlock(IOLock *l) {
+    assert(l->holder==std::this_thread::get_id());
+    l->holder={};
+    l->mutex.unlock();
+}
+#endif
+
 struct IOSimpleLock {
     std::mutex mutex;
     const std::thread::id worker=std::this_thread::get_id();

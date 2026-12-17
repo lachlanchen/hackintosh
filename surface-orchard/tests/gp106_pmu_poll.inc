@@ -73,6 +73,12 @@ static void checkIsolation() {
     c[0xb4/2]=0x11;
     c[0x68/2]=0x7805;
     c[0x78/2]=16; c[0x7a/2]=2;
+#ifdef ORCHARD_PMU_DECODE
+    // The old PCIe version word is now Device Status. A non-fatal
+    // error in the relocated capability must block the cold owner.
+    assert(!accept());
+    c[0x82/2]=0;
+#endif
     assert(accept());
     c[0x6a/2]=0x180; // The mask/pending extension would overlap PCIe.
     assert(!accept());

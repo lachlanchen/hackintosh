@@ -23,6 +23,12 @@ static_assert(Isolation::command==(kIOPCICommandInterruptDisable|kIOPCICommandMe
 // No IOInterruptEventSource is created, borrowed or enabled here.
 template<class Bus>
 class Poll final : private Authority {
+#ifdef ORCHARD_PMU_DECODE
+    template<class> friend class Decode;
+    bool seeded=false;
+    size_t enclosingBytes=0;
+    const IOLock *commandLock=nullptr;
+#endif
     enum State : unsigned { fresh, checking, active, closed };
     frame::Device d;
     const frame::Lease lease;
@@ -52,7 +58,14 @@ class Poll final : private Authority {
                       d.pci.configRead32(kIOPCIConfigSubSystemVendorID),
                       d.pci.configRead32(kIOPCIConfigRevisionID),d.pci.getBusNumber(),
                       d.pci.getDeviceNumber(),d.pci.getFunctionNumber()) ||
-            !live(checking) || !pci.capture(d.pci) || !live(checking)) return false;
+            !live(checking)) return false;
+#ifdef ORCHARD_PMU_DECODE
+        if (seeded) {
+            if (!pci.matches(d.pci,true)) return false;
+        } else
+#endif
+        if (!pci.capture(d.pci)) return false;
+        if (!live(checking)) return false;
         const auto config=pciState(&d.pci);
         return config.card && !config.power && config.command==lease.command && live(checking) && owns();
     }
@@ -70,6 +83,11 @@ class Poll final : private Authority {
         const auto address=reinterpret_cast<uintptr_t>(p);
         const auto start=reinterpret_cast<uintptr_t>(this);
         const auto ownerGate=reinterpret_cast<uintptr_t>(&gate);
+#ifdef ORCHARD_PMU_DECODE
+        const auto serial=reinterpret_cast<uintptr_t>(commandLock);
+        if (seeded && (!serial || (serial>=address && serial-address<n) ||
+                       (start<address && address-start<enclosingBytes))) return false;
+#endif
         return live() && address && n==4096 && address<=UINTPTR_MAX-n &&
                (start<address ? address-start>=sizeof(*this) : start-address>=n) &&
                (ownerGate<address || ownerGate-address>=n);

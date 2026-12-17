@@ -62,6 +62,7 @@ UPLOAD_OBJECT = "1c33f67c21c281ab4512659792b2ac339d23a9aaf5e20bcb6a305b548339aec
 PMU_PORT_OBJECT = "2bb8e79fe8dca6b1e7b857eea40b8f53284b11fe86fed501bf4f9ec00a8d9794"
 PMU_HOST_OBJECT = "0933d3f9e189db1219965fc3ff3efed914aab6ea6f7230020213e02d40f9d9ef"
 PMU_POLL_OBJECT = "20df77a9e7511ee49338208f20e119763dc84c35d96c6041d5715152cad286dd"
+PMU_DECODE_OBJECT = "61228eb62bd233961f80efede25d5e6738815cf7d1a71cacf0a51c787acd0542"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
     "__ZN11IOPCIDevice20extendedConfigRead16Ey": "com.apple.iokit.IOPCIFamily",
@@ -83,6 +84,12 @@ PMU_HOST_IMPORTS = {
     "_IODelay": "com.apple.kpi.iokit",
     "_IOSimpleLockLock": "com.apple.kpi.iokit",
     "_IOSimpleLockUnlock": "com.apple.kpi.iokit",
+}
+PMU_DECODE_IMPORTS = {
+    **PMU_HOST_IMPORTS,
+    "__ZN11IOPCIDevice21extendedConfigWrite16Eyt": "com.apple.iokit.IOPCIFamily",
+    "_IOLockLock": "com.apple.kpi.iokit",
+    "_IOLockUnlock": "com.apple.kpi.iokit",
 }
 QUEUE_IMPORTS = {
     "_IOFree": "com.apple.kpi.iokit",
@@ -145,6 +152,12 @@ def verify_pmu_poll(path):
     # Same three locking/delay KPIs. Do not accept the IRQ object's digest.
     _object(path, "PPWR polling", "PmuPollTrace.o", PMU_POLL_OBJECT,
             Counter(PMU_HOST_IMPORTS.values()), PMU_HOST_IMPORTS,
+            forbidden={LEAD_SYMBOL, ACK_SYMBOL})
+
+
+def verify_pmu_decode(path):
+    _object(path, "PPWR cold decode", "PmuDecodeTrace.o", PMU_DECODE_OBJECT,
+            Counter(PMU_DECODE_IMPORTS.values()), PMU_DECODE_IMPORTS,
             forbidden={LEAD_SYMBOL, ACK_SYMBOL})
 
 
@@ -254,6 +267,8 @@ if __name__ == "__main__":
         verify_pmu_host(args.bundle)
     elif args.mode == "pmu-poll":
         verify_pmu_poll(args.bundle)
+    elif args.mode == "pmu-decode":
+        verify_pmu_decode(args.bundle)
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

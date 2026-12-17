@@ -39,6 +39,17 @@ class BootImportTests(unittest.TestCase):
         self.check_exact_providers("PmuPollTrace.o", gpu.PMU_POLL_OBJECT,
                                    gpu.verify_pmu_poll, gpu.PMU_HOST_IMPORTS, "_IODelay")
 
+    def test_pmu_cold_start_adds_only_command_width_write_and_sleepable_lock(self):
+        owners = gpu.PMU_DECODE_IMPORTS
+        write = "__ZN11IOPCIDevice21extendedConfigWrite16Eyt"
+        self.assertNotIn(gpu.PMU_DECODE_OBJECT, (gpu.PMU_PORT_OBJECT, gpu.PMU_HOST_OBJECT, gpu.PMU_POLL_OBJECT))
+        self.assertEqual({**gpu.PMU_HOST_IMPORTS, write: "com.apple.iokit.IOPCIFamily",
+                          "_IOLockLock": "com.apple.kpi.iokit", "_IOLockUnlock": "com.apple.kpi.iokit"}, owners)
+        self.assertFalse({gpu.LEAD_SYMBOL, gpu.ACK_SYMBOL} & set(owners))
+        self.assertFalse(any("DMA" in s for s in owners))
+        self.check_exact_providers("PmuDecodeTrace.o", gpu.PMU_DECODE_OBJECT,
+                                   gpu.verify_pmu_decode, owners, write)
+
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),
                                     ("Training", gpu.TRAINING_OBJECT, gpu.verify_training),

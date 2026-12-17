@@ -282,6 +282,14 @@ public:
 #ifdef ORCHARD_PMU_POLL
     uint16_t capabilities[128]{};
     unsigned status=16,header=0,head=0x60,inspect=0,disturb=0;
+#ifdef ORCHARD_PMU_DECODE
+    void *decodeOwner=nullptr;
+    void (*changeCommand)(IOPCIDevice &,uint16_t)=nullptr;
+    void configWrite16(unsigned reg,uint16_t next) {
+        assert(reg==4 && changeCommand);
+        changeCommand(*this,next);
+    }
+#endif
 #endif
 #ifdef ORCHARD_PMU_HOST
     int vector=2,kind=0x10000,interruptStatus=0;
