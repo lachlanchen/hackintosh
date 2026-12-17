@@ -69,6 +69,9 @@ class CombinedTrial(unittest.TestCase):
         if "orchard,gp106-lease-trial" in self.g:
             self.assertRaises(ValueError,self.next)
             self.gpu["OrchardMapperCheck"]="private"
+        if "orchard,gp106-pmu-trial" in self.g:
+            self.assertRaises(ValueError,self.next)
+            self.gpu["OrchardHostMapping"]="twelve-direct-and-released"
         self.assertEqual(self.next(),("inspect-engines",))
         self.gpu["OrchardCapacityState"] = state
 
@@ -511,7 +514,75 @@ class CombinedTrial(unittest.TestCase):
                 del self.gpu[field]
                 self.assertRaises(ValueError,self.next)
 
-    def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False):
+    def test_pmu_profile_and_release(self):
+        self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True)
+        for field in ("OrchardHostMapping","OrchardInitBlocks","OrchardCombinedBlocks","OrchardPmuResult"):
+            with patch.dict(self.gpu, {field:None}):
+                self.assertRaises(ValueError,self.next)
+        self.inventory()
+        self.gpu["OrchardBoardState"]=f.WAIT
+        pending=self.snapshot()
+        self.assertEqual(pending["gpu"],"inspect-board")
+        self.assertIs(pending["pmu"],True)
+        self.assertNotIn("pmu_result",pending)
+        for bad in (1,"private","released","twelve-direct",False):
+            with patch.dict(self.gpu,OrchardHostMapping=bad):
+                self.assertRaises(ValueError,self.next)
+        for state in f.BOARD_UNAVAILABLE:
+            with patch.dict(self.gpu,OrchardBoardState=state):
+                self.assertEqual(request.inventory_transition("inspect-board",77,pending,self.snapshot()),"map-camera")
+                with patch.dict(self.gpu,OrchardPmuResult=0x10000000):
+                    self.assertRaises(ValueError,self.next)
+        self.gpu.update(OrchardBoardState="layout-checked-and-released",OrchardBoardVersion=42,
+                        OrchardBoardImages=2,OrchardBoardPreOS=True,OrchardInitBlocks=0x30002,
+                        OrchardCombinedBlocks=0x40003,OrchardPmuResult=0x40040003)
+        for code,label,rc in ((0x10000000,"reset",77),(0x20000000,"occupied",77),
+                             (0x30030002,"insufficient",77),(0x40040003,"fits",0)):
+            with patch.dict(self.gpu,OrchardPmuResult=code):
+                now=self.snapshot()
+                self.assertEqual(now["pmu_result"],label)
+                self.assertEqual(request.inventory_transition("inspect-board",rc,pending,now),"map-camera")
+                self.assertRaises(ValueError,request.inventory_transition,"inspect-board",77-rc,pending,now)
+                self.assertRaises(ValueError,request.inventory_transition,"inspect-board",rc,pending,now | {"pmu":False})
+        for key in ("OrchardInitBlocks","OrchardCombinedBlocks","OrchardPmuResult"):
+            with patch.dict(self.gpu):
+                del self.gpu[key]
+                self.assertRaises(ValueError,self.next)
+            for value in (-1,True,None,0,1<<32,1.,b""):
+                with patch.dict(self.gpu,{key:value}):
+                    self.assertRaises(ValueError,self.next)
+        for word in (0x10000001,0x20010000,0x30040003,0x40030003,0x40040002,0x50040003):
+            with patch.dict(self.gpu,OrchardPmuResult=word):
+                self.assertRaises(ValueError,self.next)
+        for bit in (*range(9,16),*range(25,28)):
+            with patch.dict(self.gpu,OrchardPmuResult=0x40040003 | 1<<bit):
+                self.assertRaises(ValueError,self.next)
+        for bad in (0x20002,0x40001,0x1010003,0x40101):
+            with patch.dict(self.gpu,OrchardCombinedBlocks=bad):
+                self.assertRaises(ValueError,self.next)
+        self.gpu.update(OrchardBoardPreOS=False,OrchardPmuResult=0x40030002)
+        self.assertRaises(ValueError,self.next)
+        del self.gpu["OrchardCombinedBlocks"]
+        self.assertEqual(self.snapshot()["pmu_result"],"fits")
+
+    def test_pmu_profile_on_initialized_endpoint(self):
+        from check_gpu import verified_inventory, path_summary, memory_state, SUCCESS
+        self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True)
+        self.inventory("unknown-table-and-released")
+        self.gpu.update(OrchardBoardState="not-applicable",OrchardEnginePaths=0xa12fa000)
+        self.assertEqual(self.next(),("map-camera",))
+        self.assertIsNone(verified_inventory(self.gpu,board=True))
+        self.assertRaises(ValueError,path_summary,self.gpu,paths=True,drain=True)
+        bdf=b"0000:02:00.0"
+        args=([self.port],bdf,post.aperture_state([self.port],bdf))
+        self.assertEqual(memory_state(*args,board=True,pmu=True),SUCCESS)
+        self.assertNotEqual(memory_state(*args,board=True),SUCCESS)
+        with patch.dict(self.gpu,OrchardHostMapping="incomplete"):
+            self.assertNotEqual(memory_state(*args,board=True,pmu=True),SUCCESS)
+        with patch.dict(self.gpu,OrchardPmuResult=0x20000000):
+            self.assertRaises(ValueError,self.next)
+
+    def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False,pmu=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -591,6 +662,29 @@ class CombinedTrial(unittest.TestCase):
                     self.assertRaises(ValueError,self.next)
             with patch.dict(self.g,{"orchard,gp106-lease-trial":b"\0"}):
                 self.assertRaises(ValueError,self.next)
+        if pmu:
+            self.assertNotIn(f.PMU_WIFI_UUID,post.STATION_REVISIONS)
+            for k in ("OrchardHostMapping","OrchardPmuResult","OrchardInitBlocks","OrchardCombinedBlocks"):
+                with patch.dict(self.gpu,{k:0}):
+                    self.assertRaises(ValueError,self.next)
+            self.g.update(f.marks(f.PMU_KEYS))
+            self.gpu.update(OrchardAperturePolicy="board-pmu-v1",OrchardDomainPolicy="direct-survey-v1")
+            pairs=((f.LEASE_GPU_UUID,f.PMU_GPU_UUID),(f.LEASE_CAMERA_UUID,f.PMU_CAMERA_UUID),
+                   (f.LEASE_WIFI_UUID,f.PMU_WIFI_UUID))
+            for original,update in pairs:
+                self.assertRaises(ValueError,self.next)
+                self.loaded=self.loaded.replace(original,update)
+            self.assertEqual(self.next(),("identify",))
+            for original,update in pairs:
+                with patch.object(self,"loaded",self.loaded.replace(update,original)):
+                    self.assertRaises(ValueError,self.next)
+            for k in f.marks(f.PMU_KEYS + f.LEASE_KEYS):
+                with patch.dict(self.g):
+                    del self.g[k]
+                    self.assertRaises(ValueError,self.next)
+            for k,v in (("OrchardAperturePolicy","board-v1"),("OrchardDomainPolicy","direct-retain-v1")):
+                with patch.dict(self.gpu,{k:v}):
+                    self.assertRaises(ValueError,self.next)
         def registry(kind,key,*args):
             if key==typing_status.CLASS:
                 return [keyboard]
@@ -616,7 +710,8 @@ class CombinedTrial(unittest.TestCase):
         self.assertIs(login.get("fusion_roles",False),roles)
         self.assertIs(login.get("fusion_drain",False),drain)
         self.assertIs(login.get("fusion_lease",False),lease)
-        self.assertEqual(f.profile_name(login),"go.cfg" if lease else "all.cfg")
+        self.assertIs(login.get("fusion_pmu",False),pmu)
+        self.assertEqual(f.profile_name(login),"next.cfg" if pmu else "go.cfg" if lease else "all.cfg")
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
               patch.object(request,"camera_clients_present",return_value=False),
               patch.object(request,"route_present",return_value=True)):
@@ -634,6 +729,8 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_drain":marker})
             for marker in (not lease,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_lease":marker})
+            for marker in (not pmu,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_pmu":marker})
             for bad in (False,None,1):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_board":bad})
             del login["fusion_board"]
@@ -689,6 +786,25 @@ class CombinedTrial(unittest.TestCase):
                 tool="request-qualification" if op in request.GPU else "request-lease"
                 self.assertEqual(args,[Path("lease")/tool,"--"+op])
             self.assertEqual(checked.call_count,len(request.GPU+request.HANDOFF))
+
+    def test_survey_selects_only_its_own_reviewed_helper_pair(self):
+        import stage_lease_all as candidate
+        policy=dict(board=True,receipt=True,paths=True,drain=True,lease=True,pmu=True)
+        self.assertNotEqual(candidate.HELPERS,candidate.PMU_HELPERS)
+        self.assertFalse(set(candidate.TOOLS.values()) & set(candidate.PMU_TOOLS.values()))
+        with patch.object(candidate,"lease_helpers",return_value=Path("survey")) as checked:
+            for op in request.GPU+request.HANDOFF:
+                for flag in ("lease","drain","paths","receipt","board"):
+                    self.assertRaises(ValueError,request.arguments,op,**(policy | {flag:False}))
+                args=request.arguments(op,**policy)
+                tool="request-qualification" if op in request.GPU else "request-pmu"
+                self.assertEqual(args,[Path("survey")/tool,"--"+op])
+                checked.assert_called_with(pmu=True)
+            self.assertEqual(checked.call_count,len(request.GPU+request.HANDOFF))
+        with tempfile.TemporaryDirectory() as work:
+            root=Path(work).resolve()
+            with patch.object(candidate,"inventory",return_value=candidate.TOOLS):
+                self.assertRaises(ValueError,candidate.lease_helpers,root,pmu=True)
 
     def test_read_only_companion_cannot_masquerade_as_lease(self):
         from verify_marvell_build import check_board_variant
@@ -766,6 +882,38 @@ class CombinedTrial(unittest.TestCase):
         self.assertNotEqual(candidate.GO.profile,candidate.paths.GUARD.profile)
         with self.assertRaises(ValueError):
             candidate.Choice("go","","","-1").shortcut
+        self.assertEqual(candidate.NEXT.shortcut,menu.replace(b"/SB2/go/",b"/SB2/next/"))
+        self.assertNotEqual(candidate.NEXT.profile,candidate.GO.profile)
+        for slug,revision in (("next","-2"),("go/../next","-1"),("Next","-1")):
+            with self.assertRaises(ValueError):
+                candidate.Choice(slug,"","",revision).shortcut
+
+    def test_pmu_publication_preserves_the_prior_menu(self):
+        import stage_lease_all as candidate
+        old,new={"old":"one"},{"new":"two"}
+        with patch("check_defaults.check",return_value=0),patch.object(candidate,"add_profile") as add, \
+                patch.object(candidate.base,"mounted_identity",return_value=(1,2)), \
+                patch.object(candidate,"verify_inputs") as recovery,patch.object(candidate,"existing") as daily, \
+                patch.object(candidate,"lease_helpers") as helpers,patch.object(candidate,"checked_entry") as entry, \
+                contextlib.redirect_stdout(io.StringIO()):
+            entry.side_effect=ValueError("old profile changed")
+            self.assertRaises(ValueError,candidate.media,old,True,extended=new)
+            add.assert_not_called()
+            entry.reset_mock()
+            daily.reset_mock()
+            entry.side_effect=None
+            candidate.media(old,True,extended=new)
+            expected=(Path("/Volumes/ubuntu"),Path("/Volumes/Surface-Installed-Ubuntu"))
+            add.assert_called_once_with(*expected,candidate.NEXT,new,candidate.check_pmu)
+            recovery.assert_called_once_with(*expected)
+            helpers.assert_called_once_with(pmu=True)
+            self.assertEqual(daily.call_count,2)
+            self.assertEqual([c.args[1] for c in entry.call_args_list],
+                             [candidate.GO,candidate.GO,candidate.NEXT])
+            add.reset_mock()
+            with patch.object(candidate.old,"detected_paths",return_value=expected):
+                candidate.media(old,False,extended=new)
+            add.assert_not_called()
 
     def test_timed_menu_publication_needs_daily_jobs_and_unchanged_mounts(self):
         import stage_lease_all as candidate

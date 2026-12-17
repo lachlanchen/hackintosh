@@ -1,5 +1,63 @@
 # One boot for three attended tests
 
+## Extended timed menu
+
+**Ordinary startup is unchanged.** On the original Surface only, after
+`check-pmu` passes for the inserted Kingston, `configfile /next.cfg`
+opens the same five-second menu as [go.cfg](#timed-menu). It does not
+change startup disk, firmware boot order or the internal OpenCore.
+
+| Selection | Expected result |
+| --- | --- |
+| Wait five seconds | The original `SB2/native` automatic Wi-Fi, Bluetooth and dual RGB camera loader. No GPU experiment. |
+| `a` while the menu is visible | `SB2/next` with the direct mapper, 12-page host check, engine survey, conditional ROM and power-controller report, Type Cover guard, mapped RGB and passive IR, radio timing and second-role survey. |
+
+For the second choice use the attended conditions below. Leave the
+independent network connected, Camera closed and both indicators off.
+Check the physical display, keyboard, drag, gestures and releases first.
+Require `./orchard check-fusion-boot` to show **next.cfg** and **identify**
+before any request. A previous stop or another name is not clearance.
+The startup job observes only. No simultaneous camera, GTX and radio
+initialization. The Wi-Fi icon can be off until the manual radio stage.
+
+Follow the [test order](#test-order). If the first map succeeds, the
+driver must report the direct mapper and release all twelve additional
+pages. The engine survey determines whether the firmware layout can
+be inspected. Only a known layout permits a PMU reading. A reset, busy
+or undersized controller ends GPU work. Missing, changed or contradictory
+evidence blocks the handoff. A fit is a size comparison only. No action
+here starts firmware on the GTX, runs a CUDA kernel or brings up AWDL.
+Use the read-only `./orchard gpu` report and check the screen between
+steps. Stop on any blackout or uncertain release. Do not repeat a request.
+
+### Preparing the entry
+
+Use the four builds from the [PMU rehearsal](#read-only-pmu-rehearsal).
+The new commands are separate from both the temporary rehearsal and
+the existing `go.cfg` path. Run as the signed-in desktop user:
+
+```sh
+python3 -B tools/stage_lease_all.py prepare-pmu "$GPU" "$CAMERA" "$RADIO" "$HELPERS"
+python3 -B tools/stage_lease_all.py review-pmu
+```
+
+Both run locally. Check the original profile first, match all three
+driver UUIDs against the login observer and verify the two dedicated
+command binaries. The existing helpers are not replaced. Only after
+review, the explicit `publish-pmu` action can add the new menu and
+391 files to the original, verified Kingston. It refuses an existing
+destination. Run `python3 -B tools/stage_lease_all.py check-pmu`
+independently for readback. This also requires the prior `go.cfg`,
+native, earlier entries, recovery payload and rollback helpers.
+Do not distribute EFI copies, firmware or machine-specific inputs.
+
+**2026-12-17, host evidence.** The login decoder agreed with the
+[driver predicate](../gpu/gp106/PmuReport.h) on 21,648 input combinations.
+The focused suite passed 60 tests. The virtual GRUB fixture with
+`--next-menu` passed seven boots including timed return to the daily
+loader; the saved synthetic argument was unchanged. This is not a
+physical Surface boot or a hardware result.
+
 ## Timed menu
 
 For ordinary startup use internal macOS, no command. After verified
@@ -64,7 +122,7 @@ transfer, or a successful GTX memory allocation.
 
 ## Read-only PMU rehearsal
 
-**2026-12-17, not on the Kingston.** The existing `go.cfg` uses
+**2026-12-17, temporary copy only.** The existing `go.cfg` uses
 the retained mapper reader. A separate build combines the
 [host-page survey](NVIDIA-RESEARCH.md#direct-copy-page-survey) and
 [PMU limits](NVIDIA-RESEARCH.md#comparing-pmu-capacity-2026-12-17)

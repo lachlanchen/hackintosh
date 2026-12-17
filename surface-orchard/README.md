@@ -103,10 +103,13 @@ can survey engine paths, conditionally inspect board layout, check
 the camera and passive IR, and test a separate firmware radio role.
 No boot launches a GPU workload, captures an image or starts a peer link.
 
-[Rehearse the combined GP106, camera and station build](docs/FUSION.md#read-only-pmu-rehearsal)
-with `tools/stage_lease_all.py rehearse-pmu`. This checks the additional
-memory and power-controller reader in a temporary copy. It is **not**
-the driver on the Kingston and does not replace `go.cfg`.
+**Extended [next.cfg](docs/FUSION.md#extended-timed-menu) menu:** only
+after `python3 -B tools/stage_lease_all.py check-pmu` passes for the
+recorded Kingston. The same timeout selects the daily USB loader;
+the manual choice adds the 12-page memory survey and conditional GPU
+power-controller check. It does not replace `go.cfg`. The
+[queue ownership tests](docs/NVIDIA-RESEARCH.md#carrying-the-original-mappings-into-the-queue)
+remain separate from the boot driver. No CUDA or AirDrop transfer yet.
 
 **Original Fusion testing paused after a [physical panel blackout](docs/references/DISPLAY-WAKE.md#fusion-identification-2026-12-16).**
 Use ordinary macOS. Do not repeat the test or promote `fusion.cfg` to

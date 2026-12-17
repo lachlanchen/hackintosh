@@ -116,7 +116,7 @@ def main(argv=None):
     compute = commands.add_parser("check-compute-boot",allow_abbrev=False,
                                   help="check a fresh compute.cfg or pair.cfg boot without a device request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
-    commands.add_parser("check-fusion-boot", help="inspect the manual go.cfg, all.cfg or fusion.cfg without a device test")
+    commands.add_parser("check-fusion-boot", help="inspect next.cfg, go.cfg, all.cfg or fusion.cfg without a device test")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
     revision = lab.add_mutually_exclusive_group()

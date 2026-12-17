@@ -10,7 +10,8 @@ import tempfile
 
 from check_restart import check_picker
 from check_startup import radio_job
-from fusion_state import BOARD_KEYS, DRAIN_KEYS, GPU_KEYS, LEASE_KEYS, PATH_KEYS, require
+from fusion_state import BOARD_KEYS, DRAIN_KEYS, GPU_KEYS, LEASE_KEYS, PATH_KEYS, PMU_KEYS, require
+from fusion_state import PMU_GPU_UUID, PMU_CAMERA_UUID, PMU_WIFI_UUID
 from gp106_imports import LEASE, PMU, check_build
 import stage_all as old
 import stage_board_all as board
@@ -24,6 +25,7 @@ from update_camera_app import exchange
 from usb_gpu_visibility import inventory, verify_inputs
 
 GO = Choice("go",base.MANUAL,"Timed daily station or direct mapper checks","-2")
+NEXT = Choice("next",base.MANUAL,"Timed daily station or extended board survey","-1")
 HELPERS = paths.HELPERS.with_name("lease-helpers-2")
 TOOLS = {
     "request-qualification":"35620710f1b5643142193dd1e3277752ff4043bdb84b8ed3f804072be81ca20c",
@@ -36,8 +38,7 @@ CHANGES = paths.gpu_files(LEASE) | {
 }
 TREE = "2c36da1d2bc97cb75538297017fcd64f950beb7a2c2b88d3291ed75159bf5ffb"
 
-# No Choice, loader or publishing target for the PMU rehearsal.
-PMU_KEYS = ("gp106-host-trial","gp106-sizing-trial","gp106-pmu-trial")
+PMU_HELPERS = HELPERS.with_name("pmu-helpers-1")
 PMU_TOOLS = {
     "request-qualification":"8d2251e1196ea044a9fca03654fd39a85a17a385beee2eecacb0d7d68d30fc86",
     "request-pmu":"6f2e12b83cdb30157d937c4953f7e20203e91864da9476ef20b95f31fadbce50",
@@ -49,10 +50,12 @@ PMU_CHANGES = paths.gpu_files(PMU) | {
 PMU_TREE = "7cc1c7d075d8a357cf002425a1b8d475783584e25fd359c6760447341ae18c0a"
 
 
-def lease_helpers(folder=None):
-    folder=HELPERS if folder is None else folder
-    require(folder.resolve(strict=True)==folder and inventory(folder)==TOOLS and
-            all(base.plain(folder/k) and os.access(folder/k,os.X_OK) for k in TOOLS),
+def lease_helpers(folder=None, *, pmu=False):
+    if folder is None:
+        folder=PMU_HELPERS if pmu else HELPERS
+    tools=PMU_TOOLS if pmu else TOOLS
+    require(folder.resolve(strict=True)==folder and inventory(folder)==tools and
+            all(base.plain(folder/k) and os.access(folder/k,os.X_OK) for k in tools),
             "Wrong direct mapper helpers")
     return folder
 
@@ -76,13 +79,26 @@ def check(folder,files):
             inventory(folder)==files, "Different direct mapper profile")
 
 
-def validate(folder,files):
-    check(folder,files)
+def check_pmu(folder,files):
+    require(folder.resolve(strict=True)==folder and base.fingerprint(files)==PMU_TREE and
+            inventory(folder)==files,"Different extended board profile")
+
+
+def validate(folder,files,*,pmu=False):
+    verify=check_pmu if pmu else check
+    verify(folder,files)
+    if pmu:
+        for name,uuid in ((board.KEXT+"/Contents/MacOS/"+base.MANUAL,PMU_GPU_UUID),
+                          (CAMERA_BIN,PMU_CAMERA_UUID),(base.WIFI_BIN,PMU_WIFI_UUID)):
+            stamp=subprocess.check_output(["/usr/bin/xcrun","dwarfdump","--uuid",folder/name],
+                                          text=True,timeout=20).splitlines()
+            require(len(stamp)==1 and stamp[0].split()[:3]==["UUID:",uuid,"(x86_64)"],
+                    "Driver UUID does not match login observer: "+name)
     subprocess.run(["/usr/bin/codesign","--verify","--strict",folder/receipt.HID],
                    check=True,capture_output=True,timeout=30)
     base.validation(folder)
-    base.libraries(folder,paths=True,roles=True,drain=True,lease=True)
-    check(folder,files)
+    base.libraries(folder,paths=True,roles=True,drain=True,lease=True,pmu=pmu)
+    verify(folder,files)
 
 
 @contextmanager
@@ -138,16 +154,23 @@ def candidate(builds,files,data, *, prior, tools, mode):
         yield dest,commands
 
 
-def prepare(builds,files,data):
-    with candidate(builds,files,data,prior=paths.GUARD.profile,tools=TOOLS,mode="lease") as (dest,commands):
-        lease_helpers(commands)
-        validate(dest,files)
-        if not HELPERS.exists():
-            exchange(commands,HELPERS,exclusive=True)
-        lease_helpers()
-        if not GO.profile.exists():
-            exchange(dest,GO.profile,exclusive=True)
-        check(GO.profile,files)
+def prepare(builds,files,data,*,pmu=False):
+    if pmu:
+        prior,tools,mode,target,helpers=GO.profile,PMU_TOOLS,"pmu",NEXT.profile,PMU_HELPERS
+    else:
+        prior,tools,mode,target,helpers=paths.GUARD.profile,TOOLS,"lease",GO.profile,HELPERS
+    verify=check_pmu if pmu else check
+    with candidate(builds,files,data,prior=prior,tools=tools,mode=mode) as (dest,commands):
+        lease_helpers(commands,pmu=pmu)
+        validate(dest,files,pmu=pmu)
+        if target.exists() or target.is_symlink():
+            verify(target,files)
+        if not helpers.exists() and not helpers.is_symlink():
+            exchange(commands,helpers,exclusive=True)
+        lease_helpers(pmu=pmu)
+        if not target.exists():
+            exchange(dest,target,exclusive=True)
+        verify(target,files)
 
 
 def pmu_manifest(files,data):
@@ -192,7 +215,13 @@ def existing(usb):
     daily.check(native,files)
 
 
-def media(files,publish):
+def checked_entry(usb,trial,files,verify):
+    shortcut=usb/(trial.slug+".cfg")
+    require(base.plain(shortcut) and shortcut.read_bytes()==trial.shortcut,"Changed "+trial.slug+" menu")
+    verify(usb/"SB2"/trial.slug,files)
+
+
+def media(files,publish,*,extended=None):
     if publish:
         from check_defaults import check as daily_jobs
         require(daily_jobs()==0, "Daily startup checks failed. Nothing published.")
@@ -200,26 +229,34 @@ def media(files,publish):
     before=base.mounted_identity(mounted)
     usb=mounted[0]
     existing(usb)
+    if extended is not None:
+        checked_entry(usb,GO,files,check)
     require(base.mounted_identity(mounted)==before,"Recovery volume changed")
     if publish:
-        add_profile(*mounted,GO,files,check)
+        if extended is None:
+            add_profile(*mounted,GO,files,check)
+        else:
+            lease_helpers(pmu=True)
+            add_profile(*mounted,NEXT,extended,check_pmu)
     require(base.mounted_identity(mounted)==before,"Recovery volume changed during verification")
     verify_inputs(*mounted)
-    shortcut=usb/(GO.slug+".cfg")
-    require(base.plain(shortcut) and shortcut.read_bytes()==GO.shortcut,"Changed timed menu")
-    check(usb/"SB2"/GO.slug,files)
+    checked_entry(usb,GO,files,check)
+    if extended is not None:
+        checked_entry(usb,NEXT,extended,check_pmu)
     existing(usb)
     require(base.mounted_identity(mounted)==before,"Recovery volume changed after readback")
     print("Verified go.cfg, its 391 test files, the 385 daily files and earlier entries. No default changed.")
+    if extended is not None:
+        print("Verified next.cfg and its 391 files. Only the manual A selection uses the PMU survey.")
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     commands=parser.add_subparsers(dest="action",required=True)
-    for name in ("prepare","rehearse-pmu"):
+    for name in ("prepare","rehearse-pmu","prepare-pmu"):
         build=commands.add_parser(name,allow_abbrev=False)
         build.add_argument("builds",nargs=4,type=Path,metavar="BUILD",help="GPU CAMERA RADIO HELPERS")
-    for name in ("review","publish","check"):
+    for name in ("review","publish","check","review-pmu","publish-pmu","check-pmu"):
         commands.add_parser(name,allow_abbrev=False)
     args=parser.parse_args()
     require(receipt.cover.checked_workspace()==GO.profile.parent==HELPERS.parent and
@@ -240,11 +277,22 @@ def main():
     else:
         validate(GO.profile,files)
     lease_helpers()
+    extended=None
     if args.action=="rehearse-pmu":
         rehearse_pmu([p.absolute() for p in args.builds],files,data)
+    elif args.action.endswith("-pmu"):
+        require(NEXT.profile.parent==PMU_HELPERS.parent==GO.profile.parent,"Changed private root")
+        extended,updated=pmu_manifest(files,data)
+        if args.action=="prepare-pmu":
+            prepare([p.absolute() for p in args.builds],extended,updated,pmu=True)
+        else:
+            validate(NEXT.profile,extended,pmu=True)
+        lease_helpers(pmu=True)
+        check(GO.profile,files)
+        require(pmu_manifest(files,data)==(extended,updated),"Extended reference changed")
     require(manifest()==(files,data),"Reference changed during review")
-    if args.action in ("publish","check"):
-        media(files,args.action=="publish")
+    if args.action in ("publish","check","publish-pmu","check-pmu"):
+        media(files,args.action in ("publish","publish-pmu"),extended=extended)
     else:
         print("Verified private candidate and local helpers. No media or startup change.")
 

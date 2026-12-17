@@ -148,7 +148,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         files.update(grub)
         # Always keep both profiles, so an unintended fallback is observable.
         install("SB2/native" if choice else "EFI/OC", False, probe)
-        slug = "go" if choice else "all" if all_devices else "fusion" if fusion else "compute"
+        slug = "next" if choice=="next" else "go" if choice else "all" if all_devices else "fusion" if fusion else "compute"
         install("SB2/"+slug, True, trial)
         base = "SB2/"+slug if emulate else "EFI/OC"
         shortcut = slug+".cfg" if emulate or choice else "control.cfg"
@@ -156,7 +156,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         files[shortcut] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
         if choice:
             from stage_front_id import Choice
-            files[shortcut] = Choice("go", "", "", "-2").shortcut
+            files[shortcut] = Choice(slug, "", "", "-1" if slug=="next" else "-2").shortcut
         elif all_devices and emulate:
             from stage_all import ALL
             if files[shortcut] != ALL.shortcut:
@@ -268,7 +268,9 @@ def guest(qemu, bios, work, image, *, manual=False):
 
 
 def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False, choice=False):
-    selected=sum((fusion,all_devices,choice))
+    selected=sum((fusion,all_devices,bool(choice)))
+    if choice not in (False,True,"next"):
+        raise ValueError("Unexpected timed menu")
     if selected>1 or (selected and grub_dir is None):
         raise ValueError("Choose one combined profile with the reviewed GRUB loaders")
     if os.getuid() == 0:
@@ -329,6 +331,8 @@ if __name__ == "__main__":
     choice.add_argument("--fusion", action="store_true", help="Check the exact fusion.cfg path with GRUB")
     choice.add_argument("--all-devices", action="store_true", help="Check the exact all.cfg path with GRUB")
     choice.add_argument("--choice", action="store_true", help="Test both go.cfg timeout and manual A selection")
+    choice.add_argument("--next-menu", dest="choice", action="store_const", const="next",
+                        help="Test both next.cfg timeout and manual A selection")
     args = parser.parse_args()
     run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
         grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices, choice=args.choice)

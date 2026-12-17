@@ -76,6 +76,8 @@ def observe(login):
             "GPU power policy changed since login")
     require(row.get("lease",False) is login.get("fusion_lease",False),
             "Mapper lifetime policy changed since login")
+    require(row.get("pmu",False) is login.get("fusion_pmu",False),
+            "GPU host or PMU survey changed since login")
     if row.get("receipt"):
         from fusion_state import receipt_cover
         receipt_cover(registry)
@@ -101,14 +103,20 @@ def clock_path(receipt):
     return HELPERS/"request-clock"
 
 
-def arguments(action, *, board=False, receipt=False, paths=False, drain=False, lease=False):
+def mapper_helper(action,pmu):
+    from stage_lease_all import lease_helpers
+    name="request-qualification" if action in GPU else "request-pmu" if pmu else "request-lease"
+    return lease_helpers(pmu=pmu)/name
+
+
+def arguments(action, *, board=False, receipt=False, paths=False, drain=False, lease=False, pmu=False):
     require(not receipt or board, "Receipt helper requires the board trial")
     require(not paths or receipt, "Engine helper requires the combined receipt trial")
     require(not drain or paths, "Power helper requires the engine reader")
     require(not lease or drain, "Domain helper requires the power window")
+    require(not pmu or lease, "Host survey requires the direct mapper")
     if lease and action in GPU+HANDOFF:
-        from stage_lease_all import lease_helpers
-        return [lease_helpers()/("request-qualification" if action in GPU else "request-lease"),"--"+action]
+        return [mapper_helper(action,pmu),"--"+action]
     if paths and action in GPU:
         from stage_paths_all import path_helper
         return [path_helper(drain=drain),"--"+action]
@@ -135,13 +143,23 @@ def arguments(action, *, board=False, receipt=False, paths=False, drain=False, l
 def inventory_transition(action,rc,before,now):
     """A refusal code is only meaningful with an exact one-shot release."""
     board="board" in before
-    require(("board" in now)==board and before["gpu"]==action, "Changed GPU trial")
+    pmu=before.get("pmu",False)
+    require(("board" in now)==board and before["gpu"]==action and pmu is now.get("pmu",False),
+            "Changed GPU trial")
     if action=="inspect-board":
+        layout=now.get("board")=="layout-checked-and-released"
+        if pmu and layout:
+            result=now.get("pmu_result")
+            require(result in ("fits","reset","occupied","insufficient"),"Missing PMU finding")
+            expected=0 if result=="fits" else 77
+        else:
+            require("pmu_result" not in now,"Unexpected PMU finding")
+            expected=0
         require(board and before["board"]==WAIT and
                 before["inventory"]==now["inventory"]=="init-needed-and-released" and
                 now["gpu"]=="released" and
                 ((rc==77 and now["board"] in BOARD_UNAVAILABLE) or
-                 (rc==0 and now["board"]=="layout-checked-and-released")),
+                 (rc==expected and layout)),
                 "Unconfirmed board result. Stop; do not repeat")
         return "map-camera"
     require(action=="inspect-engines","Not an inventory action")
@@ -188,9 +206,9 @@ def check(action=None, *, stop=False):
     paths=row.get("paths",False)
     drain=row.get("drain",False)
     lease=row.get("lease",False)
+    pmu=row.get("pmu",False)
     if lease:
-        from stage_lease_all import lease_helpers
-        helper=lease_helpers()/"request-lease"
+        helper=mapper_helper(None,pmu)
     elif paths:
         from stage_paths_all import path_helper
         path_helper(drain=drain)
@@ -214,6 +232,9 @@ def check(action=None, *, stop=False):
         print("GPU domain reader: active policy, not proof of enabled engines.")
     if lease:
         print("Device mapper:",row.get("mapper_check","not yet selected"))
+    if pmu:
+        print("Host survey:", "12 pages released" if "mapper_check" in row else "pending")
+        print("PMU:",row.get("pmu_result","not observed"),"(no initialization or execution)")
     if receipt:
         print("Typing guard confirmed. Clock report includes bounded station receipt counts.")
     if row.get("roles"):
@@ -230,7 +251,7 @@ def check(action=None, *, stop=False):
                 "Firmware already registered or state uncertain")
     check_helpers()
     if lease:
-        require(lease_helpers()/"request-lease"==helper,"Changed mapper helpers")
+        require(mapper_helper(None,pmu)==helper,"Changed mapper helpers")
     elif board:
         require(board_helpers()/"request-board"==helper,"Changed board helpers")
     elif action=="resume-color":
@@ -239,7 +260,7 @@ def check(action=None, *, stop=False):
         subprocess.run([clock_path(receipt)],check=True,timeout=10)
         require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
     require(not stopped(login), "Fusion stopped for this boot")
-    args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths,drain=drain,lease=lease)]
+    args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths,drain=drain,lease=lease,pmu=pmu)]
     rc = subprocess.run(args,timeout=90).returncode
     if rc and not (action in ("inspect-engines","inspect-board") and rc==77):
         raise ValueError("Request not confirmed. Stop; do not retry")

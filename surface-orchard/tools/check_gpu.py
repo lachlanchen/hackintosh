@@ -48,14 +48,22 @@ def recorded_dmar(table):
             and scope(128) == display)
 
 
-def manual_policy(gpu,node,board):
+def manual_policy(gpu,node,board,*,pmu=False):
     policy=node.get("OrchardAperturePolicy")
+    from fusion_state import PMU_KEYS, marks
+    required=marks(PMU_KEYS)
+    if pmu:
+        return (board and policy=="board-pmu-v1" and node.get("OrchardDomainPolicy")=="direct-survey-v1" and
+                gpu.get("orchard,gp106-board-trial")==gpu.get("orchard,gp106-lease-trial")==b"\1" and
+                all(gpu.get(k)==v for k,v in required.items()))
+    if required.keys() & gpu.keys():
+        return False
     if board:
         return policy=="board-v1" and gpu.get("orchard,gp106-board-trial")==b"\1"
     return policy in COMPUTE_REVISIONS.values() and "orchard,gp106-board-trial" not in gpu
 
 
-def memory_state(ports, bdf, aperture, *, board=False):
+def memory_state(ports, bdf, aperture, *, board=False, pmu=False):
     devices = aperture_devices(ports, bdf)
     if devices and (len(devices)!=1 or recorded_gtx(ports,bdf) is not devices[0]):
         return "GPU revision, class or ownership mismatch"
@@ -81,7 +89,7 @@ def memory_state(ports, bdf, aperture, *, board=False):
     if len(trials) != 1:
         return "missing or ambiguous attachment"
     if (devices[0].get("orchard,gp106-manual-trial") == b"\1" and
-            (not manual_policy(devices[0],trials[0],board) or
+            (not manual_policy(devices[0],trials[0],board,pmu=pmu) or
              trials[0].get("OrchardBAR0Check") != "physical-confirmed")):
         return "physical BAR0 not confirmed"
     state = trials[0].get("OrchardTrainingMemoryState")
@@ -89,6 +97,8 @@ def memory_state(ports, bdf, aperture, *, board=False):
     if isinstance(state, str) and state in FAILURES:
         return state
     if state == SUCCESS and type(code) is int and code == 0:
+        if pmu and trials[0].get("OrchardHostMapping")!="twelve-direct-and-released":
+            return "host survey unconfirmed"
         return SUCCESS
     return "unconfirmed result"
 
@@ -166,8 +176,9 @@ def verified_capacity(node):
     return None
 
 
-def verified_inventory(node, *, board=False):
-    if node.get("OrchardAperturePolicy")!=("board-v1" if board else "inventory-v1"):
+def verified_inventory(node, *, board=False, pmu=False):
+    policy="board-pmu-v1" if pmu else "board-v1" if board else "inventory-v1"
+    if (pmu and not board) or node.get("OrchardAperturePolicy")!=policy:
         return None
     state = node.get("OrchardCapacityState")
     keys = ("OrchardCopyMask","OrchardUnsharedMask","OrchardVRAMMiB","OrchardAddressableMiB")
@@ -252,8 +263,10 @@ def check_compute_boot(*, capacity=False, survey=False):
     return 0
 
 
-def path_summary(node, *, paths, drain=False):
+def path_summary(node, *, paths, drain=False, pmu=False):
     """Validate optional domain evidence, never use it to authorize GPU work."""
+    if pmu and not (paths and drain):
+        raise ValueError("Missing PMU prerequisites")
     if drain:
         if not paths or node.get("OrchardPowerWindow")!="drain-v1":
             raise ValueError("Missing or revoked GPU power window")
@@ -264,14 +277,15 @@ def path_summary(node, *, paths, drain=False):
             raise ValueError("Unexpected GPU path fields")
         return None
     expected="domains-v2" if drain else "domains-v1"
-    if node.get("OrchardPathPolicy")!=expected or node.get("OrchardAperturePolicy")!="board-v1":
+    policy="board-pmu-v1" if pmu else "board-v1"
+    if node.get("OrchardPathPolicy")!=expected or node.get("OrchardAperturePolicy")!=policy:
         raise ValueError("Different GPU path policy")
     state=node.get("OrchardCapacityState")
     if state in ("awaiting-memory","waiting-for-local-request","init-needed-and-released"):
         if "OrchardEnginePaths" in node:
             raise ValueError("Premature engine report")
         return None
-    inventory=verified_inventory(node,board=True)
+    inventory=verified_inventory(node,board=True,pmu=pmu)
     word=node.get("OrchardEnginePaths")
     if not inventory or type(word) is not int or word>>24!=0xa1:
         raise ValueError("Missing or different engine report")
@@ -332,6 +346,8 @@ def fusion_report(login, memory):
     print(profile_name(login)+": training image released. GPU checks finished for this boot. No CUDA execution.")
     if row.get("board"):
         print("Board reader:",row["board"]+". No firmware initialization.")
+    if row.get("pmu"):
+        print("12 host pages released. PMU:",row.get("pmu_result","not observed")+". No GPU execution.")
     return report_inventory(row["inventory_result"],row.get("engine_paths"))
 
 
@@ -342,7 +358,8 @@ def observe():
     login = login_snapshot()
     board = bool(login and login.get("fusion_trial")=="waiting" and
                  login.get("station_video") is True and login.get("fusion_board") is True)
-    memory = memory_state(ports, bdf, aperture,board=board)
+    pmu = board and login.get("fusion_pmu") is True
+    memory = memory_state(ports, bdf, aperture,board=board,pmu=pmu)
     args = run("/usr/sbin/sysctl", "-n", "kern.bootargs").split()
     disabled = any(arg.startswith(b"dart=") for arg in args)
     mappers = registry("-c", "IOMapper", 1)
@@ -363,7 +380,7 @@ def observe():
     after, reason = surface_endpoint(latest)
     final = aperture_state(latest,after)
     changed = ((after,reason,gtx_generation(latest,after)) != (bdf,note,epoch) or
-               final != aperture or memory_state(latest,after,final,board=board) != memory)
+               final != aperture or memory_state(latest,after,final,board=board,pmu=pmu) != memory)
     if changed:
         print("GP106 enumeration or trial changed during this check. Do not issue a GPU request.")
     elif login and gpu is None:
@@ -381,7 +398,7 @@ def observe():
         clients = [n for n in gpu.get("IORegistryEntryChildren",[]) if n.get("IOObjectClass")==MANUAL]
         if len(clients)==1:
             node = clients[0]
-            if not manual_policy(gpu,node,board):
+            if not manual_policy(gpu,node,board,pmu=pmu):
                 print("Previous BAR0 qualification build. Do not repeat the identity request.")
             else:
                 check = node.get("OrchardBAR0Check")
