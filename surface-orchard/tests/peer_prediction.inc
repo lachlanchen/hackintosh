@@ -74,6 +74,7 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
     __builtin_memset(hdr,0,RxBytes);
     t_u8 *raw=hdr+PCIE_INTF_HEADER_LEN;
     unsigned bytes=action_frame(raw,RxBytes-PCIE_INTF_HEADER_LEN,link,fields,device,nanos);
+    if (fields[46]==128) ((RxPD *)raw)->rx_rate=fields[32]==3 ? 12 : 5;
     if (narrow) {
         t_u8 *stamp=raw+Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,timestamp);
         __builtin_memset(stamp+4,0,4);
@@ -541,6 +542,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         predict_packet(&link,fields,device,nanos,narrow,0);
         if (j && i==DifferentMaster) --fields[3+26];
         assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns<device);
+        if (fields[46]==128) assert(s->pending.timing.primary_rate==(j ? 12 : 5));
         if (i<LastInstant) peer_handoff_management(now,-1,fields);
         predict_packet(&link,fields,device+200000,nanos,narrow,0); // must not replace the captured sample
         assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns<device);
@@ -721,7 +723,14 @@ static void prediction_cases(t_u8 fields[77])
         const unsigned i=replace ? turn-PredictEnd : turn;
         adapter.orchard_aw=(orchard_aw_state){0};
         predict_identity(&first,&second,turn,i<LastInstant || i>=EndDuringAction);
-        predict_run(&second,fields,i,replace);
+        if (i==InsideClock && !replace) {
+            // Exercise both rate endpoints through clock projection and
+            // the successful management handoff, without changing the plan.
+            t_u8 primary[77];
+            __builtin_memcpy(primary,fields,sizeof(primary));
+            for (unsigned k=0;k<16;++k) primary[46+2*k]=128;
+            predict_run(&second,primary,i,replace);
+        } else predict_run(&second,fields,i,replace);
         if (i>LastInstant) {
             if (second.prediction.target.phase!=(i==BadBudget ? OrchardPredictOff : OrchardPredictRetired))
                 fprintf(stderr,"unexpected prediction %u in phase %u\n",i,second.prediction.target.phase);

@@ -13,15 +13,21 @@ static inline t_u16 orchard_aw16(const t_u8 *p)
     return (t_u16)(p[0] | ((unsigned)p[1] << 8));
 }
 
-/* Match the operating class as well as the number. Channel 149 also
- * exists at 6 GHz. An away entry never grants permission to retune. */
-static inline t_u16 orchard_aw_channels(const t_u8 *sequence, t_u8 home)
+/* A class-128 AWDL entry may name the primary of a wider 5 GHz group.
+ * Require independent evidence of a legacy OFDM action on this primary.
+ * Raw NXP RxPD codes 5..12 are not the normalized rate indices 4..11.
+ * Never match a group centre, a neighbouring primary or a 6 GHz class. */
+static inline t_u16 orchard_aw_channels(const t_u8 *sequence, t_u8 home, t_u8 primary_rate)
 {
     t_u16 mask = 0;
     for (unsigned i=0;i<16;++i) {
         const unsigned ch=sequence[2*i], op=sequence[2*i+1];
-        if (ch==home && ((ch==6 && op==81) || (ch==44 && op==115) ||
-                         (ch==149 && (op==124 || op==125))))
+        if (ch!=home) continue;
+        if ((ch==44 || ch==149) && op==128) {
+            if (primary_rate<5 || primary_rate>12) return 0;
+            mask|=(t_u16)(1u<<i);
+        } else if ((ch==6 && op==81) || (ch==44 && op==115) ||
+                   (ch==149 && (op==124 || op==125)))
             mask |= (t_u16)(1u<<i);
     }
     return mask;
@@ -33,11 +39,11 @@ static inline int orchard_aw_consistent(const orchard_aw_timing *t, t_u8 home)
     return !(t->master[0]&1) && __builtin_memcmp(t->master,zero,6) &&
         t->guard<=4 && t->remaining && t->remaining<=64 &&
         ((64u-t->remaining)/16)==(t->counter&3) &&
-        t->home && t->home==orchard_aw_channels(t->sequence,home);
+        t->home && t->home==orchard_aw_channels(t->sequence,home,t->primary_rate);
 }
 
-static inline int orchard_aw_decode(const t_u8 *data, unsigned bytes, t_u8 home,
-                                    orchard_aw_timing *out)
+static inline int orchard_aw_decode_rate(const t_u8 *data, unsigned bytes, t_u8 home,
+                                        t_u8 primary_rate, orchard_aw_timing *out)
 {
     if (!data || !out || bytes > 2048 || (home != 6 && home != 44 && home != 149))
         return 0;
@@ -70,7 +76,8 @@ static inline int orchard_aw_decode(const t_u8 *data, unsigned bytes, t_u8 home,
     value.guard = sync[4];
     __builtin_memcpy(value.master,sync+21,6);
     __builtin_memcpy(value.sequence,seq+6,sizeof(value.sequence));
-    value.home = orchard_aw_channels(value.sequence,home);
+    value.primary_rate = primary_rate;
+    value.home = orchard_aw_channels(value.sequence,home,primary_rate);
     // This profile cannot follow a master or a next window off channel.
     if (sync[0]!=home || sync[3]!=home || sync[28] ||
         orchard_aw16(sync+5)!=16 || orchard_aw16(sync+11)!=16 || orchard_aw16(sync+13)!=16 ||
@@ -79,6 +86,13 @@ static inline int orchard_aw_decode(const t_u8 *data, unsigned bytes, t_u8 home,
         return 0;
     *out = value;
     return 1;
+}
+
+/* A bare sequence has no local primary-channel evidence. */
+static inline int orchard_aw_decode(const t_u8 *data, unsigned bytes, t_u8 home,
+                                    orchard_aw_timing *out)
+{
+    return orchard_aw_decode_rate(data,bytes,home,0,out);
 }
 
 static inline int orchard_aw_interior(const orchard_aw_timing *t)

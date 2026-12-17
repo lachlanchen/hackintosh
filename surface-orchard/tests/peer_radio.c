@@ -511,6 +511,7 @@ static void schedules(void)
     fields[36]=18; fields[37]=38;
     seq[0]=15; seq[1]=3; seq[3]=3; seq[4]=seq[5]=255;
     for (unsigned i=0;i<16;++i) { seq[6+i*2]=44; seq[7+i*2]=115; }
+    primary_receipts(link,fields);
     orchard_aw_timing t={0};
     for (unsigned i=0;i<sizeof(fields);++i)
         assert(!orchard_aw_decode(fields,i,44,&t));

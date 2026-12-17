@@ -3546,6 +3546,28 @@ test receiver is not Apple and the timing inputs are synthetic. No
 management filter is armed, no native peer is attached and neither
 discovery nor an iPhone transfer has been demonstrated.
 
+#### Matching a 5 GHz primary
+
+The [OWL channel constants](https://github.com/seemoo-lab/owl/blob/master/src/channel.h#L48-L50)
+use operating class 128 for both 44 and 149. The original strict
+20 MHz parser missed that representation. A bare sequence still
+cannot qualify a class-128 slot. The [arrival path](../radio/peer/PeerArrival.h)
+requires the authorized sender, matching 5 GHz band and exact primary
+in the received packet. Only a zero [rate_info](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_fw.h#L1725-L1737)
+with a raw legacy [OFDM rate code](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cfp.c#L937-L951)
+of 5 through 12 provides the extra evidence. The normalized indices
+4 through 11 are not the descriptor values. Preserve and recheck that
+evidence separately for each observation. Never infer a primary from
+a group center, an adjacent channel or a 6 GHz operating class.
+
+This affects the isolated receive experiment only. It does not enable
+80 MHz operation, change the station channel, register an Apple peer
+or demonstrate discovery. The [descriptor fixture](../tests/peer_arrival.inc)
+tested all 131,072 rate and format pairs across the two primaries.
+Only 16 qualified. The controller linked with 1,081 resolved system
+imports on the mapped station test build. Both sanitizer runs used
+synthetic frames, not an iPhone.
+
 #### Action filter
 
 **2026-12-17, isolated bindings 12 and 18 only.** No new peer

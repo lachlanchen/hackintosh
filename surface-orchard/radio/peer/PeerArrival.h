@@ -125,7 +125,10 @@ static inline int orchard_aw_take(orchard_aw_pending *slot,const mlan_adapter *a
     const t_u8 *raw=p->pbuf+p->data_offset;
     const RxPD *r=(const RxPD *)raw;
     const unsigned ies=wlan_le16_to_cpu(r->rx_pkt_offset)+sizeof(wlan_mgmt_pkt)+ORCHARD_ACTION_BYTES;
-    if (!orchard_aw_decode(raw+ies,p->data_len-ies,link->channel,&next.timing) ||
+    /* Only after evidence() confirmed the band, exact channel and sender.
+     * A nonzero rate_info cannot supply unambiguous legacy OFDM proof. */
+    const t_u8 rate=r->rate_info==0 ? r->rx_rate : 0;
+    if (!orchard_aw_decode_rate(raw+ies,p->data_len-ies,link->channel,rate,&next.timing) ||
         !orchard_aw_interior(&next.timing)) return 0;
     next.binding=*link;
     __builtin_memcpy(next.station,a->priv[0]->curr_addr,6);

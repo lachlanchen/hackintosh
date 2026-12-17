@@ -49,6 +49,67 @@ static unsigned action_frame(t_u8 *raw,unsigned space,const orchard_peer_binding
     return ies+77;
 }
 
+static void primary_receipts(orchard_peer_binding link,const t_u8 fields[77])
+{
+    const t_u32 saved=adapter.rx_buf_size;
+    const t_u32 original=station.curr_bss_params.bss_descriptor.channel;
+    t_u8 bytes[320]={0};
+    mlan_buffer p={.pbuf=bytes,.data_offset=3,.bss_index=1,.orchard_association=link.association};
+    orchard_stamp(&adapter,p.orchard_rx);
+    adapter.rx_buf_size=sizeof(bytes);
+    t_u8 *raw=bytes+p.data_offset;
+    const t_u8 channels[]={44,149};
+    unsigned accepted=0;
+    for (unsigned i=0;i<2;++i) {
+        link.channel=channels[i];
+        station.curr_bss_params.bss_descriptor.channel=link.channel;
+        p.data_len=action_frame(raw,sizeof(bytes)-p.data_offset,&link,fields,6000000000,1);
+        RxPD *r=(RxPD *)raw;
+        r->rx_info=(link.channel<<5)|BAND_5GHZ;
+        t_u8 *ies=raw+p.data_len-77;
+        ies[3]=ies[6]=link.channel;
+        t_u8 *sequence=ies+45;
+        for (unsigned j=0;j<16;++j) {
+            sequence[j*2]=link.channel;
+            sequence[j*2+1]=128;
+        }
+        orchard_aw_timing bare={0};
+        assert(!orchard_aw_decode(ies,77,link.channel,&bare));
+        for (unsigned rate=0;rate<256;++rate) for (unsigned format=0;format<256;++format) {
+            r->rx_rate=rate;
+            r->rate_info=format;
+            orchard_aw_pending receipt={0};
+            const int ok=orchard_aw_take(&receipt,&adapter,&p,sizeof(bytes),&link);
+            assert(ok==(format==0 && rate>=5 && rate<=12));
+            if (ok) {
+                assert(receipt.timing.home==65535 && receipt.timing.primary_rate==rate);
+                receipt.timing.primary_rate=0;
+                assert(!orchard_aw_consistent(&receipt.timing,link.channel));
+                ++accepted;
+            } else assert(!receipt.stamp.early_ns && !receipt.timing.home);
+        }
+        r->rx_rate=5;
+        r->rate_info=0;
+        orchard_aw_pending rejected={0};
+        r->rx_info=(link.channel<<5)|BAND_2GHZ;
+        assert(!orchard_aw_take(&rejected,&adapter,&p,sizeof(bytes),&link));
+        r->rx_info=((i ? 155 : 42)<<5)|BAND_5GHZ;
+        assert(!orchard_aw_take(&rejected,&adapter,&p,sizeof(bytes),&link));
+        // Only a matching primary counts, never another channel in the group.
+        sequence[0]=i ? 153 : 48;
+        sequence[3]=131;
+        sequence[5]=i ? 125 : 115;
+        r->rx_info=(link.channel<<5)|BAND_5GHZ;
+        assert(orchard_aw_take(&rejected,&adapter,&p,sizeof(bytes),&link));
+        assert(rejected.timing.home==0xfffc);
+        assert(!orchard_aw_decode(ies,77,link.channel,&bare));
+    }
+    assert(accepted==16);
+    station.curr_bss_params.bss_descriptor.channel=original;
+    adapter.rx_buf_size=saved;
+    puts("AWDL primary channel: 131072 rate pairs, 16 legacy OFDM matches. Synthetic only.");
+}
+
 static void narrow_stamps(void)
 {
     unsigned cases=0;
