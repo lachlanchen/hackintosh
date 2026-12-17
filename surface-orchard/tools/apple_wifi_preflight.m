@@ -31,15 +31,36 @@ static BOOL stableChannel(StationChannel a, StationChannel b) {
          (a.band == kCWChannelBand5GHz && a.number >= 36 && a.number <= 165));
 }
 
-static BOOL homeCandidate(StationChannel c) {
-    return (c.band == kCWChannelBand2GHz && c.number == 6) ||
-           (c.band == kCWChannelBand5GHz && (c.number == 44 || c.number == 149));
+enum { Home6 = 1, Home44 = 2, Home149 = 4, HasList = 8 };
+
+static unsigned homeBit(StationChannel c) {
+    if (c.band == kCWChannelBand2GHz && c.number == 6) return Home6;
+    if (c.band == kCWChannelBand5GHz && c.number == 44) return Home44;
+    if (c.band == kCWChannelBand5GHz && c.number == 149) return Home149;
+    return 0;
 }
 
-static void reportHome(StationChannel channel) {
-    puts(homeCandidate(channel) ?
-         "Same-channel peer experiment: candidate channel only. No peer or timing proof." :
-         "Same-channel peer experiment: outside the modeled channel set. Wi-Fi can still work.");
+static unsigned peerBands(CWInterface *station) {
+    NSSet<CWChannel *> *list = station.supportedWLANChannels;
+    if (!list.count) return 0;
+    unsigned mask = HasList;
+    for (CWChannel *c in list) {
+        if (c.channelWidth == kCWChannelWidth20MHz)
+            mask |= homeBit((StationChannel){c.channelBand, c.channelNumber, c.channelWidth});
+    }
+    return mask;
+}
+
+// The 5 GHz experiment also needs 2.4 GHz channel 6. Apple's list is
+// not evidence of permission to transmit or to leave the home channel.
+static const char *peerHint(StationChannel c, unsigned before, unsigned after) {
+    unsigned bit = homeBit(c);
+    if (!bit) return "Outside channels 6, 44 and 149. Wi-Fi can still work.";
+    if (c.width != kCWChannelWidth20MHz) return "20 MHz home width not confirmed.";
+    if (!(before & HasList) || before != after) return "Stable Apple channel list not confirmed.";
+    if (!(before & Home6)) return "Apple did not list channel 6 at 20 MHz.";
+    if (!(before & bit)) return "Apple did not list the 5 GHz home channel at 20 MHz.";
+    return "Required channels listed by Apple. This does not prove transmit permission, timing or a peer.";
 }
 
 static BOOL validPeer(const char *name) {
@@ -220,6 +241,7 @@ int main(int argc, const char **argv) {
         BOOL active = registered && [station serviceActive];
         BOOL inspectHome = (link || !stationOnly) && wifi && powered && active && [names isEqual:@[target]];
         StationChannel initial = inspectHome ? stationChannel(station) : (StationChannel){0};
+        unsigned bands = inspectHome && homeBit(initial) ? peerBands(station) : 0;
         printf("SystemConfiguration type: %s\n", matches > 1 ? "ambiguous" :
                type ? type.UTF8String : "not published");
         NSDictionary *saved = describeSavedService(target);
@@ -233,6 +255,7 @@ int main(int argc, const char **argv) {
             printf("CoreWLAN radio power: %s; network service: %s\n",
                    powered ? "on" : "not confirmed", active ? "active" : "not confirmed");
         if (link) {
+            unsigned latest = inspectHome && homeBit(initial) ? peerBands(station) : 0;
             if (!inspectHome || if_nametoindex(argv[1]) != index ||
                 ![client.interfaceNames isEqual:names] || !station.serviceActive || !station.powerOn ||
                 !stableChannel(initial, stationChannel(station))) {
@@ -241,7 +264,7 @@ int main(int argc, const char **argv) {
             }
             printf("CoreWLAN station mode: yes; current channel: %s\n",
                    initial.band == kCWChannelBand2GHz ? "2.4 GHz" : "5 GHz");
-            reportHome(initial);
+            printf("Same-channel peer experiment: %s\n", peerHint(initial, bands, latest));
             return 0;
         }
         if (stationOnly) return wifi && powered && active ? 0 : 77;
@@ -251,9 +274,10 @@ int main(int argc, const char **argv) {
         NSURL *item = [NSURL fileURLWithPath:@"/System/Library/CoreServices/SystemVersion.plist"];
         BOOL offered = [share canPerformWithItems:@[item]];
         peer = peer && peerLink(peerName,peerIndex);
+        unsigned latest = inspectHome && homeBit(initial) ? peerBands(station) : 0;
         if (inspectHome && if_nametoindex(argv[1]) == index && [client.interfaceNames isEqual:names] &&
             station.serviceActive && station.powerOn && stableChannel(initial, stationChannel(station)))
-            reportHome(initial);
+            printf("Same-channel peer experiment: %s\n", peerHint(initial, bands, latest));
         if (peerName)
             printf("Marvell %s: %s\n", peerName, peer ? "up with link-local IPv6" :
                    peerIndex ? "no stable link-local IPv6" : "absent");

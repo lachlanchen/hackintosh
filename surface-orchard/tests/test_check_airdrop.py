@@ -25,6 +25,7 @@ class AirDropTests(unittest.TestCase):
                            check=True, timeout=90)
             result = subprocess.check_output([exe], text=True, timeout=10)
             self.assertIn("1290 combinations, 3 possible homes", result)
+            self.assertIn("1536 width and list pairs", result)
 
     def test_join_totals_use_only_the_fixed_version_and_valid_phases(self):
         sample=(1,2,1,1,1,0,1,0,0,11,0xe00002c7)
@@ -273,6 +274,7 @@ class StationCheck(unittest.TestCase):
                 self.assertEqual(check.observe(), 77)
                 self.assertIn(note, out.getvalue())
                 self.assertIn("station-only driver", out.getvalue())
+                self.assertEqual("./orchard wifi-link" in out.getvalue(), bool(value))
                 self.assertNotIn("sample", out.getvalue())
         data = dict(state, fusion_roles=True, fusion_role_result=2)
         node = dict(card, OrchardStationRoleResult=2)
@@ -287,6 +289,7 @@ class StationCheck(unittest.TestCase):
                 with patch("sys.stdout", new=io.StringIO()) as out:
                     self.assertEqual(check.observe(), 77)
                     self.assertNotIn("at startup", out.getvalue())
+                    self.assertNotIn("./orchard wifi-link", out.getvalue())
         run.assert_not_called()
         bluetooth.assert_not_called()
 

@@ -4770,12 +4770,22 @@ the two reads. The earlier Marvell association request can refer to a
 network the radio never joined. Do not use it as a channel sample.
 The output shows the band and whether the observed number fits the
 isolated peer model (2.4 GHz channel 6 or 5 GHz 44 or 149), not the
-network name or access point. A different channel does not fail a Wi-Fi
-link. A candidate does not establish country permissions, synchronized
-windows or a peer. The general AirDrop check can show the same hint but
-never requires an access point; the mapped role survey remains separate.
-The [host check](../tests/apple_station_channel.m) tests 1,290 combinations
-and rejects changes in any of the three fields without opening CoreWLAN.
+network name or access point. For those three candidates, also compare
+the 20 MHz entries from two reads of
+[supportedWLANChannels](https://developer.apple.com/documentation/corewlan/cwinterface/supportedwlanchannels%28%29).
+An empty or changing candidate list, a missing 20 MHz home channel,
+or missing channel 6 on a 5 GHz home is inconclusive for peer use.
+The [driver](../radio/peer/PeerCapability.hpp) independently requires
+active channels and a country plan. Supported does not imply active.
+
+An unsupported peer channel does not fail a Wi-Fi link. Even a match
+does not establish synchronized windows or an Apple peer. The general
+AirDrop check can show the same hint but never requires an access
+point; the mapped role survey only points to the separate link check.
+The [host test](../tests/apple_station_channel.m) checks 1,290 station
+combinations and 1,536 width and list pairs without opening CoreWLAN.
+On the stopped 24G720 boot, both commands returned 77 with en1 still
+primary. No built-in link was present to check the real channel list.
 
 The **AirDrop in Finder** command opens only the bundled
 `com.apple.finder.Open-AirDrop` app, on click. The menu checks local

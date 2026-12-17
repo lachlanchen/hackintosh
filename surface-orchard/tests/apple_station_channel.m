@@ -6,7 +6,7 @@
 
 int main(void) {
     StationChannel absent = stationChannel(nil);
-    assert(!stableChannel(absent, absent) && !homeCandidate(absent));
+    assert(!stableChannel(absent, absent) && !homeBit(absent) && !peerBands(nil));
     unsigned count = 0;
     for (NSInteger band = 0; band <= 4; ++band) {
         for (NSInteger n = -1; n <= 256; ++n) {
@@ -14,9 +14,21 @@ int main(void) {
             BOOL low = band == kCWChannelBand2GHz && n >= 1 && n <= 14;
             BOOL high = band == kCWChannelBand5GHz && n >= 36 && n <= 165;
             assert(stableChannel(first, first) == (low || high));
-            if (homeCandidate(first)) {
+            if (homeBit(first)) {
                 ++count;
                 assert((low && n == 6) || (high && (n == 44 || n == 149)));
+                unsigned expected = n == 6 ? 1 : n == 44 ? 2 : 4;
+                assert(homeBit(first) == expected);
+                for (unsigned prior = 0; prior < 16; ++prior) {
+                    for (unsigned now = 0; now < 16; ++now) {
+                        BOOL listed = prior == now && (prior & 8) && (prior & 1) && (prior & expected);
+                        assert((strstr(peerHint(first, prior, now), "Required channels listed") != NULL) == listed);
+                        StationChannel wide = {band, n, kCWChannelWidth40MHz};
+                        assert(!strstr(peerHint(wide, prior, now), "Required channels listed"));
+                    }
+                }
+            } else {
+                assert(!strstr(peerHint(first, 15, 15), "Required channels listed"));
             }
             assert(!stableChannel(first, absent));
             assert(!stableChannel(absent, first));
@@ -26,6 +38,6 @@ int main(void) {
         }
     }
     assert(count == 3);
-    puts("Stable channel checks: 1290 combinations, 3 possible homes. No Wi-Fi I/O.");
+    puts("Stable channel checks: 1290 combinations, 3 possible homes, 1536 width and list pairs. No Wi-Fi I/O.");
     return 0;
 }

@@ -489,6 +489,7 @@ def explain_survey(nodes, original):
         return
     if before.get("fusion_roles"):
         print(role_note(before["fusion_role_result"]))
+        print("After joining Wi-Fi, ./orchard wifi-link checks the current channel without scanning.")
     else:
         print("No second firmware address survey in this build.")
     print("This station-only driver does not implement Apple's peer Wi-Fi transport.")
