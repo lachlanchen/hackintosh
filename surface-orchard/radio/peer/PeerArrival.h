@@ -3,18 +3,34 @@
 #include "PeerSchedule.h"
 #include "PeerManagement.h"
 
+/* Reflected IEEE CRC-32. Only for the bounded, FCS-retaining form.
+ * The kernel overlay must not import a host checksum library. */
+static inline t_u32 orchard_frame_crc(t_u32 state,const t_u8 *bytes,unsigned n)
+{
+    for (unsigned i=0;i<n;++i) {
+        state^=bytes[i];
+        for (unsigned j=0;j<8;++j) state=(state>>1)^((0u-(state&1u))&0xedb88320u);
+    }
+    return state;
+}
+
 /* Narrow receive profile: one complete broadcast PSF or MIF. NXP includes
  * addr4 storage even on three-address frames. Never interpret the two
- * sender timestamps at bytes 8..15 as a local receive-time measurement. */
-enum { ORCHARD_ACTION_BYTES=OrchardMgmtAction };
-static inline int orchard_aw_action(const wlan_mgmt_pkt *frame,unsigned length,
-                                    const orchard_peer_binding *link)
+ * sender timestamps at bytes 8..15 as a local receive-time measurement.
+ * Return the body size excluding the checksum, or zero on rejection. */
+static inline unsigned orchard_aw_action(const wlan_mgmt_pkt *frame,unsigned length,
+                                        const orchard_peer_binding *link,t_u8 flags)
 {
     static const t_u8 broadcast[]={255,255,255,255,255,255};
     static const t_u8 cluster[]={0,0x25,0,0xff,0x94,0x73};
     static const t_u8 action[]={0x7f,0,0x17,0xf2,8,0x10};
-    if (!frame || !link || length<=sizeof(*frame)+ORCHARD_ACTION_BYTES ||
-        length>sizeof(*frame)+ORCHARD_ACTION_BYTES+OrchardMgmtFields ||
+    /* Firmware bit 0x40 is positive FCS evidence, inverted by NXP at
+     * radiotap export. Bit 0x10 identifies four bytes included in both
+     * the descriptor and the body length. Never infer a trailer. */
+    const unsigned tail=flags==0x50 ? 4 : 0;
+    if (!frame || !link || (flags!=0x40 && !tail) ||
+        length<=sizeof(*frame)+OrchardMgmtAction+tail ||
+        length>sizeof(*frame)+OrchardMgmtAction+OrchardMgmtFields+tail ||
         wlan_le16_to_cpu(frame->frm_len)!=length-sizeof(*frame) ||
         wlan_le16_to_cpu(frame->wlan_header.frm_ctl)!=0xd0 ||
         (wlan_le16_to_cpu(frame->wlan_header.seq_ctl)&15) ||
@@ -22,15 +38,74 @@ static inline int orchard_aw_action(const wlan_mgmt_pkt *frame,unsigned length,
         __builtin_memcmp(frame->wlan_header.addr2,link->remote,6) ||
         __builtin_memcmp(frame->wlan_header.addr3,cluster,6)) return 0;
     const t_u8 *body=(const t_u8 *)frame+sizeof(*frame);
-    return !__builtin_memcmp(body,action,sizeof(action)) &&
-           (body[6]==0 || body[6]==3) && !body[7];
+    if (__builtin_memcmp(body,action,sizeof(action)) || (body[6]!=0 && body[6]!=3) || body[7])
+        return 0;
+    const unsigned bytes=length-sizeof(*frame)-tail;
+    if (tail) {
+        _Static_assert(__builtin_offsetof(wlan_802_11_header,addr4)==OrchardMgmtHeader,
+                       "Unexpected management header");
+        const t_u32 start=orchard_frame_crc(0xffffffffu,(const t_u8 *)&frame->wlan_header,OrchardMgmtHeader);
+        const t_u32 expected=~orchard_frame_crc(start,body,bytes);
+        for (unsigned i=0;i<4;++i) if (body[bytes+i]!=(t_u8)(expected>>(8*i))) return 0;
+    }
+    return bytes;
+}
+
+/* Keep both the reported instant and every possible first MPDU bit
+ * inside the two independent latches. Never translate a clock origin.
+ * Only the action path knows the on-air length, channel and rate. */
+static inline int orchard_aw_stamp(const RxPD *r,const t_u8 *extra,unsigned channel,
+                                   unsigned body,orchard_rx_stamp *out)
+{
+    _Static_assert(sizeof(radiotap_timestamp)==12,"Unexpected Marvell timestamp");
+    if (!r || !extra || !out || body<=OrchardMgmtAction ||
+        body>OrchardMgmtAction+OrchardMgmtFields) return 0;
+    const t_u8 *wire=extra+__builtin_offsetof(rxpd_extra_info,timestamp);
+    const unsigned position=wire[10]>>4;
+    if (!position) return orchard_rx_timestamp(wire,12,out);
+
+    /* Require explicit full-rate 5 GHz OFDM without competing MCS,
+     * VHT or HE metadata. The channel and FCS were checked on entry. */
+    if (position>3 || (channel!=44 && channel!=149) || r->rate_info ||
+        r->rx_rate<5 || r->rx_rate>12 ||
+        orchard_aw16(extra+__builtin_offsetof(rxpd_extra_info,channel_flags))!=0x0140) return 0;
+    for (unsigned i=__builtin_offsetof(rxpd_extra_info,mcs_known);
+         i<__builtin_offsetof(rxpd_extra_info,timestamp);++i) if (extra[i]) return 0;
+    t_u8 value[12];
+    __builtin_memcpy(value,wire,sizeof(value));
+    value[10]&=15;
+    orchard_rx_stamp s={0};
+    if (!orchard_rx_timestamp(value,sizeof(value),&s)) return 0;
+    if (position==1) {
+        /* PLCP start: 16 us preamble, 4 us SIGNAL, one whole DATA
+         * symbol for SERVICE and the first bit, plus one us guard. */
+        if (s.late_ns>~(t_u64)0-25000) return 0;
+        s.late_ns+=25000;
+    } else {
+        /* PPDU end or MPDU end: require a positively verified on-air
+         * length. Include the tail and padding even for the latter. */
+        if (extra[__builtin_offsetof(rxpd_extra_info,flags)]!=0x50) return 0;
+        static const t_u8 mbps[]={6,9,12,18,24,36,48,54};
+        const unsigned dbps=4*mbps[r->rx_rate-5];
+        const unsigned bits=16+8*(OrchardMgmtHeader+body+4)+6;
+        const unsigned margin=4000*((bits+dbps-1)/dbps)+1000;
+        if (s.early_ns<=margin) {
+            if (!s.period_ns) return 0;
+            s.early_ns+=s.period_ns;
+            s.late_ns+=s.period_ns;
+        }
+        s.early_ns-=margin;
+    }
+    if (s.late_ns-s.early_ns>1000000) return 0;
+    *out=s;
+    return 1;
 }
 
 /* Only an independently authorized peer management buffer on the same
  * channel, before MLAN strips the descriptor. Do not enable monitor mode
  * or broaden the normal data-port filter to collect timing information. */
-static inline int orchard_rx_evidence(const mlan_adapter *a, const mlan_buffer *p, t_u32 capacity,
-                                      const orchard_peer_binding *link, orchard_rx_stamp *out)
+static inline unsigned orchard_rx_evidence(const mlan_adapter *a,const mlan_buffer *p,t_u32 capacity,
+                                          const orchard_peer_binding *link,orchard_rx_stamp *out)
 {
     if (!p || !out || !p->pbuf || p->buf_type || p->pparent || p->flags || p->bss_index!=1 ||
         p->status_code || p->orchard_rx_seen || p->orchard_rx_revision ||
@@ -53,14 +128,11 @@ static inline int orchard_rx_evidence(const mlan_adapter *a, const mlan_buffer *
         ((info & RXPD_CHAN_MASK)>>5)!=link->channel ||
         (info & 15)!=(link->channel==6 ? BAND_2GHZ : BAND_5GHZ) ||
         offset<base+extra || len<=sizeof(wlan_mgmt_pkt) || offset+len!=p->data_len ||
-        /* NXP inverts this bit when exporting radiotap: on the wire 0x40
-         * means FCS passed. Only the plain, unpadded, FCS-stripped form. */
-        raw[base+__builtin_offsetof(rxpd_extra_info,flags)]!=0x40 ||
         raw[base+__builtin_offsetof(rxpd_extra_info,plcp_crc_failed)]) return 0;
     const wlan_mgmt_pkt *frame=(const wlan_mgmt_pkt *)(raw+offset);
-    if (!orchard_aw_action(frame,len,link)) return 0;
-    return orchard_rx_timestamp(raw+base+__builtin_offsetof(rxpd_extra_info,timestamp),
-                                sizeof(radiotap_timestamp),out);
+    const unsigned bytes=orchard_aw_action(frame,len,link,raw[base+__builtin_offsetof(rxpd_extra_info,flags)]);
+    if (!bytes || !orchard_aw_stamp(r,raw+base,link->channel,bytes,out)) return 0;
+    return bytes;
 }
 
 /* The maximum bracket is strictly shorter than either permitted period.
@@ -120,25 +192,27 @@ static inline int orchard_rx_bounds(orchard_rx_stamp stamp, const orchard_rx_lat
 /* A future cross-timestamp may arrive after MLAN has already returned
  * this packet to the ring. Retain only decoded fields in an initially
  * empty, owner-serialized slot. No pointers into packet memory survive. */
-static inline int orchard_aw_take(orchard_aw_pending *slot,const mlan_adapter *a,
+static inline unsigned orchard_aw_take(orchard_aw_pending *slot,const mlan_adapter *a,
         const mlan_buffer *p,t_u32 capacity,const orchard_peer_binding *link)
 {
     orchard_aw_pending next={0};
-    if (!slot || slot->stamp.early_ns || !orchard_rx_evidence(a,p,capacity,link,&next.stamp)) return 0;
+    if (!slot || slot->stamp.early_ns) return 0;
+    const unsigned body=orchard_rx_evidence(a,p,capacity,link,&next.stamp);
+    if (!body) return 0;
     const t_u8 *raw=p->pbuf+p->data_offset;
     const RxPD *r=(const RxPD *)raw;
-    const unsigned ies=wlan_le16_to_cpu(r->rx_pkt_offset)+sizeof(wlan_mgmt_pkt)+ORCHARD_ACTION_BYTES;
+    const unsigned ies=wlan_le16_to_cpu(r->rx_pkt_offset)+sizeof(wlan_mgmt_pkt)+OrchardMgmtAction;
     /* Only after evidence() confirmed the band, exact channel and sender.
      * A nonzero rate_info cannot supply unambiguous legacy OFDM proof. */
     const t_u8 rate=r->rate_info==0 ? r->rx_rate : 0;
-    if (!orchard_aw_decode_rate(raw+ies,p->data_len-ies,link->channel,rate,&next.timing) ||
+    if (!orchard_aw_decode_rate(raw+ies,body-OrchardMgmtAction,link->channel,rate,&next.timing) ||
         !orchard_aw_interior(&next.timing)) return 0;
     next.binding=*link;
     __builtin_memcpy(next.station,a->priv[0]->curr_addr,6);
     __builtin_memcpy(next.ap,a->priv[0]->curr_bss_params.bss_descriptor.mac_address,6);
     __builtin_memcpy(next.country,a->country_code,sizeof(next.country));
     *slot=next;
-    return 1;
+    return body;
 }
 
 /* A confirmation attempt consumes the sample, including on failure.

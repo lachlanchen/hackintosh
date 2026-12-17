@@ -3575,17 +3575,64 @@ Before admitting timing or copying a management frame, check the
 and [inverts it on export](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_shim.c#L2008-L2019).
 It indicates FCS **success** in the receive descriptor, unlike the
 [radiotap failure flag](https://www.radiotap.org/fields/Flags.html).
-The isolated peer path accepts only `0x40` and zero PLCP error, with
-no retained checksum, padding or other flags. Do not strip an assumed
-trailer or copy it into an Apple action. A valid checksum detects
-corruption; it is not a peer identity, timing or authorization proof.
+The isolated peer path requires zero PLCP error. No padding or extra
+flags are allowed. A valid checksum detects corruption; it is not a
+peer identity, timing or authorization proof.
 
-The descriptor test combines every flags byte with every PLCP status
-on both 5 GHz primaries. The PCIe fixture also places a missing FCS
-confirmation immediately before a valid frame, in both observation
-windows. The [station survey](#station-receipt-survey) still only
+| Raw flags | Handling before any timing or management handoff |
+| --- | --- |
+| `0x40` | Firmware says the FCS passed. No trailer is inferred. |
+| `0x50` | [Bit 4](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_main.h#L2624-L2631) also indicates a retained FCS. Require four bytes counted by **both** lengths. Compare the little-endian IEEE CRC-32 of the 24-byte on-air header and body. Omit the Marvell length word and reserved fourth address. Pass only the validated body length onward. |
+
+NXP [counts the body](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_rx.c#L729-L741)
+before [subtracting an FCS in monitor mode](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_misc.c#L3439-L3440).
+This does **not** establish either representation on the normal 8897
+management path. Monitor mode stays forbidden. The
+[descriptor fixture](../tests/peer_arrival.inc) checks every flags
+byte against every PLCP status on both 5 GHz primaries, for each
+representation. Host zlib generates the test trailers independently;
+the driver imports no checksum library. The tests invert each on-air
+bit individually, truncate the trailer with and without correcting the
+lengths, and check that the management copy contains exactly the
+original header and body. The PCIe fixture places both missing and
+corrupt FCS evidence before a valid frame in each observation window.
+The [station survey](#station-receipt-survey) still only
 counts candidate metadata. It does not feed the isolated peer path.
 Neither an installed station nor its input filter changes.
+
+#### Receive sampling position
+
+Use the [firmware timestamp](https://www.radiotap.org/fields/timestamp.html),
+including its [sampling position](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_decl.h#L1363-L1394).
+Only the isolated [action receiver](../radio/peer/PeerArrival.h) has
+the on-air frame length and PHY metadata needed for conversion. The
+station survey and calibration witnesses still require position zero.
+No signal timing, position or clock relationship on this Surface has
+been established by this calculation.
+
+| Sampling point | Interval that both independent local measurements must enclose |
+| --- | --- |
+| First bit or symbol of the MPDU | The original interval, including accuracy and quantization. |
+| Start of PLCP | Also cover the next 25 us: a 16 us preamble, 4 us SIGNAL, the whole first 4 us DATA symbol and 1 us margin. |
+| End of PPDU or MPDU | Also cover all preceding DATA symbols and 1 us margin. Require a validated retained FCS. Include the tail and padding even when sampling at MPDU end. |
+
+Never shift the measurement out of its original bounds to fit the
+bracket. Nonzero positions additionally require channels 44 or 149,
+explicit [5 GHz OFDM flags](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_main.h#L2368-L2378),
+legacy 20 MHz format, no MCS or wider-format metadata and a known rate.
+Use the [OFDM symbol count](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/util.c#L124-L144)
+with the three-address frame and FCS, excluding the Marvell-specific
+fields and any interframe space. The 16 SERVICE bits fit in the first
+symbol at all eight rates. The 1 us margin covers up to 1,000 ppm
+over a sub-millisecond interval. Preserve 32-bit wraps; reject absolute
+underflow, overflow and any total uncertainty over one millisecond.
+
+The [timing test](../tests/peer_symbol.inc) uses independent symbol
+packing. Of 196,608 length, position, rate and clock cases, 173,112
+fit and 23,496 were too wide. It also checks strict bracket edges,
+all channel flag values, rate/format pairs, unit/position/flag bytes,
+conflicting metadata and the 64-bit bounds. No peer is selected by
+this code and no clock observation is fabricated when metadata is absent.
 
 #### Action filter
 
@@ -3806,8 +3853,11 @@ late. There is no new user selector, timer or firmware command type.
 
 The [worker fixture](../tests/peer_prediction.inc) runs the upstream
 command queue with synthetic replies, including both narrow-clock
-wraps, 12 failed measurements and normal filter release. Its **1,120**
-prediction frames include deliberately early and late packets. This
+wraps, 12 failed measurements and normal filter release. The original
+1,120 prediction frames include deliberately early and late packets.
+One missing-FCS case per active window raises this to 1,269, and a
+corrupt trailer per window to 1,418. The count is derived from the
+number of scheduled windows and injected faults in the test. This
 tests the ordering of independent observations, **not** the availability
 of a matching pair on this firmware. The feature remains unselected on
 normal and USB boots. No change to the working station interface.

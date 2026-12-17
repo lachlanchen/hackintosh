@@ -62,7 +62,7 @@ static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned
     adapter.data_sent=MFALSE;
 }
 
-enum { CorruptAction=1, ShortBuffer, FilterBusy, WrongWindow, WrongProbe, MissingFCS };
+enum { CorruptAction=1, ShortBuffer, FilterBusy, WrongWindow, WrongProbe, MissingFCS, BrokenFCS };
 
 static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77],
                            t_u64 device,unsigned nanos,int narrow,unsigned fault)
@@ -76,16 +76,31 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
     __builtin_memset(hdr,0,RxBytes);
     t_u8 *raw=hdr+PCIE_INTF_HEADER_LEN;
     unsigned bytes=action_frame(raw,RxBytes-PCIE_INTF_HEADER_LEN,link,fields,device,nanos);
-    if (fields[46]==128) ((RxPD *)raw)->rx_rate=fields[32]==3 ? 12 : 5;
+    if (fields[46]==128) {
+        const int last=fields[32]==3;
+        ((RxPD *)raw)->rx_rate=last ? 12 : 5;
+        t_u8 *extra=raw+Rx_PD_SIZEOF((&adapter));
+        t_u8 *stamp=extra+__builtin_offsetof(rxpd_extra_info,timestamp);
+        store16(extra+__builtin_offsetof(rxpd_extra_info,channel_flags),0x140);
+        // SYNTHETIC: first frame at PLCP start, second at PPDU end.
+        // A 121-byte frame at 54 Mbps needs five DATA symbols.
+        const t_u64 at=last ? device+20000 : device-20000;
+        const t_u64 tick=nanos ? at : at/1000;
+        __builtin_memcpy(stamp,&tick,8);
+        stamp[10]|=last ? 0x20 : 0x10;
+    }
     if (narrow) {
         t_u8 *stamp=raw+Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,timestamp);
         __builtin_memset(stamp+4,0,4);
         stamp[11]=3;
     }
+    if (fault==CorruptAction) raw[bytes-77-16]^=1;
+    if (fields[46]==128 || fault==BrokenFCS)
+        bytes=keep_fcs(raw,RxBytes-PCIE_INTF_HEADER_LEN,bytes);
+    if (fault==BrokenFCS) raw[bytes-1]^=1;
+    if (fault==MissingFCS) raw[Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,flags)]=0;
     store16(hdr,bytes+PCIE_INTF_HEADER_LEN);
     store16(hdr+2,MLAN_TYPE_DATA);
-    if (fault==CorruptAction) raw[bytes-77-16]^=1;
-    if (fault==MissingFCS) raw[Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,flags)]=0;
     orchard_probe *owner=adapter.orchard_probe_slot;
     orchard_prediction *s=&owner->prediction;
     p->orchard_action_probe=~(t_ptr)0;
@@ -536,7 +551,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         }
         now=tsf*1000+150000;
         store16(fields+3+29,j ? 3 : 65535);
-        for (unsigned bad=CorruptAction;bad<=MissingFCS;++bad) {
+        for (unsigned bad=CorruptAction;bad<=BrokenFCS;++bad) {
             predict_packet(&link,fields,device,nanos,narrow,bad);
             assert(s->target.phase==OrchardPredictListening);
         }
@@ -545,7 +560,12 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         predict_packet(&link,fields,device,nanos,narrow,0);
         if (j && i==DifferentMaster) --fields[3+26];
         assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns<device);
-        if (fields[46]==128) assert(s->pending.timing.primary_rate==(j ? 12 : 5));
+        if (fields[46]==128) {
+            assert(s->pending.timing.primary_rate==(j ? 12 : 5));
+            assert(s->pending.stamp.early_ns==device-(j ? 3000 : 22000));
+            assert(s->pending.stamp.late_ns==device+(j ? 22001 : 8000));
+            if (j) assert(s->management.length==117 && !__builtin_memcmp(s->management.bytes+40,fields,77));
+        }
         if (i<LastInstant) peer_handoff_management(now,-1,fields);
         predict_packet(&link,fields,device+200000,nanos,narrow,0); // must not replace the captured sample
         assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns<device);
@@ -757,7 +777,7 @@ static void prediction_cases(t_u8 fields[77])
     station_test_drained(peer_tx.maps,ingress.progressed,RingSize);
     // Each window receives every fault, a valid frame and a duplicate.
     // A late lead skips a window and its trail; bad witnesses skip just the trail.
-    const unsigned packets=MissingFCS-CorruptAction+1+2;
+    const unsigned packets=BrokenFCS-CorruptAction+1+2;
     const unsigned windows=2*(PredictEnd+LastInstant-2)-1;
     const unsigned bracket_frames=4*(5+AnchorOverlap-AnchorLeadLate)-1-(AnchorLostEra-AnchorCopied+1);
     assert(ingress.progressed==windows*packets+22+bracket_frames);

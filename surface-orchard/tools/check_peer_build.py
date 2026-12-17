@@ -613,7 +613,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     for name in ("profile", "radio"):
         objects = [tmp/f"mlan_{u}.o" for u in UNITS if u != "pcie" or name == "profile"]
         if name == "radio":
-            objects.extend((*protocol, *(ring or ["-lc++"])))
+            objects.extend((*protocol, *(ring or ["-lc++"]), "-lz"))
         test = tmp/f"peer-{name}"
         # Whole-driver sanitizer LTO can take over two minutes at low priority.
         clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test], timeout=1800 if slow_host else 900)

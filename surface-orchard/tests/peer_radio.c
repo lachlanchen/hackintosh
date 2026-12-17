@@ -464,6 +464,7 @@ static void pairs(void)
 #include "peer_secondary.inc"
 #include "peer_identity.inc"
 #include "peer_arrival.inc"
+#include "peer_symbol.inc"
 #include "peer_cross_time.inc"
 #include "peer_control.inc"
 #include "peer_ingress.inc"
@@ -481,6 +482,7 @@ static void pairs(void)
 static void schedules(void)
 {
     narrow_stamps();
+    symbol_times();
     static mlan_private peer;
     static orchard_clock_pair storage;
     dispatch=0;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // In-memory descriptor, action envelope and test TLVs. Not a radio
 // capture or a sender. The two synthetic clocks have a deliberate offset.
+#include <zlib.h>
+
 static int orchard_aw_receive_time(orchard_aw_observation *out,const mlan_adapter *a,
         const mlan_buffer *p,t_u32 capacity,const orchard_peer_binding *link,
         const orchard_rx_latch *first,const orchard_rx_latch *second,t_u32 ppm)
@@ -50,6 +52,77 @@ static unsigned action_frame(t_u8 *raw,unsigned space,const orchard_peer_binding
     return ies+77;
 }
 
+// Independent host checksum. The length word and the reserved address
+// slot belong to NXP's in-memory layout, not the three-address MPDU.
+static unsigned keep_fcs(t_u8 *raw,unsigned space,unsigned used)
+{
+    RxPD *r=(RxPD *)raw;
+    assert(used<=space && space-used>=4 && used==(unsigned)r->rx_pkt_offset+r->rx_pkt_length);
+    wlan_mgmt_pkt *frame=(wlan_mgmt_pkt *)(raw+r->rx_pkt_offset);
+    assert(frame->frm_len+sizeof(*frame)==r->rx_pkt_length);
+    uLong crc=crc32(0,Z_NULL,0);
+    crc=crc32(crc,(const t_u8 *)&frame->wlan_header,24);
+    crc=crc32(crc,(const t_u8 *)(frame+1),frame->frm_len);
+    for (unsigned i=0;i<4;++i) raw[used+i]=(t_u8)(crc>>(8*i));
+    frame->frm_len+=4;
+    r->rx_pkt_length+=4;
+    raw[Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,flags)]=0x50;
+    return used+4;
+}
+
+static unsigned retained_cases(mlan_buffer *p,const orchard_peer_binding *link,unsigned capacity)
+{
+    t_u8 *raw=p->pbuf+p->data_offset;
+    RxPD *r=(RxPD *)raw;
+    const unsigned n=p->data_len;
+    p->data_len=keep_fcs(raw,capacity-p->data_offset,n);
+    wlan_mgmt_pkt *f=(wlan_mgmt_pkt *)(raw+r->rx_pkt_offset);
+    t_u8 *flags=raw+Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,flags);
+    t_u8 *plcp=raw+Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,plcp_crc_failed);
+    orchard_aw_pending slot={0};
+    assert(orchard_aw_take(&slot,&adapter,p,capacity,link)==93 && slot.timing.home==65535);
+    slot=(orchard_aw_pending){0};
+    const t_u8 saved=f->wlan_header.addr4[2];
+    f->wlan_header.addr4[2]^=1;
+    assert(orchard_aw_take(&slot,&adapter,p,capacity,link)==93);
+    f->wlan_header.addr4[2]=saved;
+    slot=(orchard_aw_pending){0};
+    unsigned rejected=0;
+    for (unsigned i=0;i<24+93+4;++i) {
+        t_u8 *byte=i<24 ? ((t_u8 *)&f->wlan_header)+i : (t_u8 *)(f+1)+(i-24);
+        for (unsigned b=0;b<8;++b) {
+            *byte^=(t_u8)(1u<<b);
+            assert(!orchard_aw_take(&slot,&adapter,p,capacity,link) && !slot.stamp.early_ns);
+            *byte^=(t_u8)(1u<<b);
+            ++rejected;
+        }
+    }
+    for (unsigned i=0;i<256;++i) for (unsigned j=0;j<256;++j) {
+        *flags=(t_u8)i;
+        *plcp=(t_u8)j;
+        slot=(orchard_aw_pending){0};
+        assert(orchard_aw_take(&slot,&adapter,p,capacity,link)==(i==0x50 && !j ? 93 : 0));
+    }
+    *flags=0x50;
+    *plcp=0;
+    slot=(orchard_aw_pending){0};
+    for (unsigned i=1;i<=4;++i) {
+        assert(!orchard_aw_take(&slot,&adapter,p,p->data_offset+p->data_len-i,link));
+        f->frm_len=97-i;
+        assert(!orchard_aw_take(&slot,&adapter,p,capacity,link));
+        p->data_len-=i;
+        r->rx_pkt_length-=i;
+        assert(!orchard_aw_take(&slot,&adapter,p,capacity,link) && !slot.stamp.early_ns);
+        p->data_len+=i;
+        r->rx_pkt_length+=i;
+    }
+    p->data_len=n;
+    r->rx_pkt_length-=4;
+    *flags=0x40;
+    assert(orchard_aw_take(&slot,&adapter,p,capacity,link)==93);
+    return rejected;
+}
+
 static void primary_receipts(orchard_peer_binding link,const t_u8 fields[77])
 {
     const t_u32 saved=adapter.rx_buf_size;
@@ -60,7 +133,7 @@ static void primary_receipts(orchard_peer_binding link,const t_u8 fields[77])
     adapter.rx_buf_size=sizeof(bytes);
     t_u8 *raw=bytes+p.data_offset;
     const t_u8 channels[]={44,149};
-    unsigned accepted=0;
+    unsigned accepted=0,flipped=0;
     for (unsigned i=0;i<2;++i) {
         link.channel=channels[i];
         station.curr_bss_params.bss_descriptor.channel=link.channel;
@@ -80,8 +153,8 @@ static void primary_receipts(orchard_peer_binding link,const t_u8 fields[77])
             r->rx_rate=rate;
             r->rate_info=format;
             orchard_aw_pending receipt={0};
-            const int ok=orchard_aw_take(&receipt,&adapter,&p,sizeof(bytes),&link);
-            assert(ok==(format==0 && rate>=5 && rate<=12));
+            const unsigned ok=orchard_aw_take(&receipt,&adapter,&p,sizeof(bytes),&link);
+            assert(ok==((format==0 && rate>=5 && rate<=12) ? 93 : 0));
             if (ok) {
                 assert(receipt.timing.home==65535 && receipt.timing.primary_rate==rate);
                 receipt.timing.primary_rate=0;
@@ -96,12 +169,13 @@ static void primary_receipts(orchard_peer_binding link,const t_u8 fields[77])
             extra[__builtin_offsetof(rxpd_extra_info,flags)]=flags;
             extra[__builtin_offsetof(rxpd_extra_info,plcp_crc_failed)]=plcp;
             orchard_aw_pending slot={0};
-            const int ok=orchard_aw_take(&slot,&adapter,&p,sizeof(bytes),&link);
-            assert(ok==(flags==0x40 && !plcp));
+            const unsigned ok=orchard_aw_take(&slot,&adapter,&p,sizeof(bytes),&link);
+            assert(ok==((flags==0x40 && !plcp) ? 93 : 0));
             assert(ok || (!slot.stamp.early_ns && !slot.timing.home));
         }
         extra[__builtin_offsetof(rxpd_extra_info,flags)]=0x40;
         extra[__builtin_offsetof(rxpd_extra_info,plcp_crc_failed)]=0;
+        flipped+=retained_cases(&p,&link,sizeof(bytes));
         orchard_aw_pending rejected={0};
         r->rx_info=(link.channel<<5)|BAND_2GHZ;
         assert(!orchard_aw_take(&rejected,&adapter,&p,sizeof(bytes),&link));
@@ -116,11 +190,12 @@ static void primary_receipts(orchard_peer_binding link,const t_u8 fields[77])
         assert(rejected.timing.home==0xfffc);
         assert(!orchard_aw_decode(ies,77,link.channel,&bare));
     }
-    assert(accepted==16);
+    assert(accepted==16 && flipped==1936);
     station.curr_bss_params.bss_descriptor.channel=original;
     adapter.rx_buf_size=saved;
     puts("AWDL primary channel: 131072 rate pairs, 16 legacy OFDM matches. Synthetic only.");
     puts("AWDL receive integrity: 131072 FCS/PLCP pairs, two clean frames. Synthetic only.");
+    puts("Retained FCS: independent zlib, 1936 bit flips, 131072 flag/PLCP pairs. Synthetic only.");
 }
 
 static void narrow_stamps(void)

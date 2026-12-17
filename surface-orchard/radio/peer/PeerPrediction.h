@@ -69,7 +69,7 @@ static inline int orchard_predict_begin(mlan_adapter *a,const orchard_peer_bindi
 /* Only after orchard_aw_take validated this exact descriptor, its
  * source, frame and timing fields, while RX still owns all the bytes.
  * Marvell always reserves addr4. A three-address action has no addr4. */
-static inline void orchard_predict_copy(orchard_management *m,const mlan_buffer *p)
+static inline void orchard_predict_copy(orchard_management *m,const mlan_buffer *p,unsigned body)
 {
     _Static_assert(__builtin_offsetof(wlan_802_11_header,addr4)==OrchardMgmtHeader,
                    "Unexpected management header");
@@ -79,8 +79,9 @@ static inline void orchard_predict_copy(orchard_management *m,const mlan_buffer 
     const int32_t dbm=orchard_management_signal(r->snr,r->nf);
     if (!dbm || offset>p->data_len || p->data_len-offset<=sizeof(wlan_mgmt_pkt)) return;
     const wlan_mgmt_pkt *frame=(const wlan_mgmt_pkt *)(raw+offset);
-    const unsigned body=p->data_len-offset-sizeof(*frame);
-    if (body<=OrchardMgmtAction || body>sizeof(m->bytes)-OrchardMgmtHeader) return;
+    const unsigned available=p->data_len-offset-sizeof(*frame);
+    if (body<=OrchardMgmtAction || body>sizeof(m->bytes)-OrchardMgmtHeader ||
+        (available!=body && available!=body+4)) return;
     __builtin_memcpy(m->bytes,&frame->wlan_header,OrchardMgmtHeader);
     __builtin_memcpy(m->bytes+OrchardMgmtHeader,raw+offset+sizeof(*frame),body);
     m->dbm=dbm;
@@ -102,12 +103,12 @@ static inline void orchard_predict_receive(mlan_adapter *a,const mlan_buffer *pa
     if (s->count<2 && orchard_predict_current(a,p) &&
         __atomic_load_n(&s->filter.phase,__ATOMIC_ACQUIRE)==OrchardActionOpen &&
         s->filter.probe==p->token && !a->priv[1]->mgmt_frame_passthru_mask) {
-        const int taken=packet->orchard_action_probe==s->filter.probe &&
-            packet->orchard_action_window==s->count+1 &&
-            orchard_aw_take(&s->pending,a,packet,packet->total_pcie_buf_len,&s->peer);
-        if (taken && s->count==1) orchard_predict_copy(&s->management,packet);
+        unsigned body=0;
+        if (packet->orchard_action_probe==s->filter.probe && packet->orchard_action_window==s->count+1)
+            body=orchard_aw_take(&s->pending,a,packet,packet->total_pcie_buf_len,&s->peer);
+        if (body && s->count==1) orchard_predict_copy(&s->management,packet,body);
         if (orchard_predict_current(a,p))
-            state=taken ? OrchardPredictReceived : OrchardPredictListening;
+            state=body ? OrchardPredictReceived : OrchardPredictListening;
     }
     orchard_predict_publish(s,state);
 }
