@@ -1,9 +1,9 @@
 """Check an unlinked x86_64 peer object against the recorded Wi-Fi family."""
 from collections import Counter
-from hashlib import sha256
 import struct
 
 from native_layout import Image, load_commands, require, signature
+from peer_create import check as check_creation
 
 CLASS = "OrchardPeerInterface"
 COUNT = 563
@@ -12,15 +12,6 @@ READERS = frozenset((504, 505, 509, 511, 512, 514))
 WRITERS = frozenset((529, 530, 535, 536, 537, 539))
 TEMPLATE = ("__ZN17OrchardPeerTimingI19IO80211AWDLProtocol20OrchardPeerInterfaceE",
             "__ZN18OrchardPeerSettersI19IO80211AWDLProtocol20OrchardPeerInterfaceE")
-
-
-def create_envelope(kernel):
-    name = "__ZL20setVIRTUAL_IF_CREATEP17IO80211ControllerP23IO80211SkywalkInterfaceP13apple80211req"
-    require(name in kernel.symbols, "Missing virtual interface request")
-    code = kernel.read(kernel.symbols[name], 190)
-    require(code[32:36] == bytes.fromhex("837a1820") and sha256(code).hexdigest() ==
-            "7846136f6f8338c72ab86cf65208ebc2aa00be50f430cbaac8fe032e65166333",
-            "Recheck the 32-byte virtual interface request")
 
 
 def sections(image):
@@ -95,7 +86,7 @@ def check_entries(kernel, table):
 
 
 def verify_object(kernel, path, imports):
-    create_envelope(kernel)
+    check_creation(kernel)
     check_entries(kernel, entries(Image(path, 1)))
     require(len(imports) == 538 and imports <= kernel.symbols.keys() and "___cxa_pure_virtual" not in imports,
             "Unreviewed peer dependencies")

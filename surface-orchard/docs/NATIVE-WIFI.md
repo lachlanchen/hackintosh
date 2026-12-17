@@ -4284,8 +4284,29 @@ This is a different boundary from the
 [Intel comparison](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L2663-L2689).
 It requires an already normalized, writable kernel object for the whole
 call. Never pass the contents of a raw BSD ioctl pointer to this path.
-That framework contract and the actual timing of its callback still need
-verification before installation.
+
+On 24G720, `python3 -B tools/peer_create.py` checks nine named methods,
+twelve relative targets and six slots in the installed kernel collection.
+The [offline check](../tools/peer_create.py) and the final link require:
+
+* A direct 32-byte handler and a separate handler that zeroes a local
+  record and copies in at most 32 bytes. Both offer command 94 to WCL
+  before falling back to the typed setter. WCL can consume the request.
+* The command check at slot 408, the infrastructure protocol type check
+  and the setter at slot 546. Bind these to the actual Orchard station
+  table, not a method with a similar name on the controller.
+* The copy handler passes its local record to the setter. Only on success
+  does it attempt to return the same bounded length. The typed callback
+  cannot see that length or the later copy result. A successful return
+  cannot prove that a caller received all 16 name bytes. The other entry
+  point does not itself provide this copy boundary.
+
+The reference chipset's role-6 creation path passes the requested address
+to its proximity interface. This does not tell us which address macOS
+will request on a Surface. Keep the independent Marvell readback check;
+never substitute a station address or silently accept a different one.
+The actual caller, buffer provenance, gate timing and OS acceptance still
+need verification. No live SET was sent in this check.
 
 [Creation](../radio/peer/PeerService.inc) works on an owned copy. Check
 the radio, active country plan and original home channel again, along

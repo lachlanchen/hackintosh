@@ -5,10 +5,10 @@ from pathlib import Path
 import subprocess
 
 from native_layout import Image, KERNEL, TABLES, require
+from peer_create import CREATE
 from peer_layout import CLASS, COUNT, GROUP_LINK, PORT, PORT_LOCK_LINK, entries
 
 
-CREATE = "__ZN12OrchardInfra20setVIRTUAL_IF_CREATEEP30apple80211_virt_if_create_data"
 OWNER_SERVICE = frozenset((
     "__ZN16OrchardPeerOwner7serviceEP22MarvellW8897ControllerPN20MarvellW8897MlanHost7ContextEyb",
     "__ZN16OrchardPeerOwner12ownsCreationEP17IO80211ControllerPKvj",
