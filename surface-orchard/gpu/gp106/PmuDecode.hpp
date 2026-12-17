@@ -56,6 +56,9 @@ class Decode final {
 #include "BarState.inc"
     }
     bool live() const {
+#ifdef ORCHARD_PMU_ROUTES
+        if (!work.discovery.current()) return false;
+#endif
 #ifdef ORCHARD_COLD_COPY
         if (bound && !bound->active()) return false;
 #endif
@@ -124,6 +127,9 @@ class Decode final {
                        (address<other ? other-address>=n : address-other>=size);
             };
             const auto &image=owner.work.image.image;
+#ifdef ORCHARD_PMU_ROUTES
+            if (!owner.work.discovery.separate(address,n)) return false;
+#endif
 #ifdef ORCHARD_COLD_COPY
             if (!owner.work.separateOutputs(address,n)) return false;
 #ifdef ORCHARD_COLD_JOB
@@ -139,7 +145,11 @@ class Decode final {
             local.fence=this;
             return intact() && probe.take(local,owner.work.lease,measured) &&
                    (measured.state==frame::Observation::Complete ||
-                    measured.state==frame::Observation::UnknownTable) && intact();
+                    measured.state==frame::Observation::UnknownTable) &&
+#ifdef ORCHARD_PMU_ROUTES
+                   intact() && owner.work.discovery.observe(local,owner.work.lease,measured) &&
+#endif
+                   intact();
         }
     };
 #endif
@@ -161,6 +171,12 @@ public:
 #if defined(ORCHARD_COLD_COPY)
     [[nodiscard]] Receipt run(frame::Survey &output,const DomainLease<IOMapper> &domain,
                               ColdTicket *ticket=nullptr) {
+#elif defined(ORCHARD_PMU_ROUTES)
+    const Candidates *candidates() const { return work.discovery.report(); }
+    // A separate idle FIFO lease must outlive the worker and every
+    // callback. Never infer it from a POWER or TOP enable bit.
+    [[nodiscard]] Receipt run(frame::Survey &output,const DomainLease<IOMapper> &domain,
+                              const uint64_t *fifoReady=nullptr) {
 #elif defined(ORCHARD_PMU_POST)
     // Caller provides exclusive kernel storage. A survey is historical
     // evidence, never authority to reserve VRAM, open a FIFO or start DMA.
@@ -171,6 +187,16 @@ public:
         const Receipt refused{Progress::refused,vbios::devinit::Result::stale};
         const Receipt uncertain{Progress::isolated,vbios::devinit::Result::badReceipt};
         if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !candidate()) return refused;
+#ifdef ORCHARD_PMU_ROUTES
+        auto &scan=work.discovery;
+        auto separate=[&](const void *addr,size_t bytes) {
+            return scan.separate(reinterpret_cast<uintptr_t>(addr),bytes);
+        };
+        if (!scan.bind(fifoReady,output,work.lease) || !separate(this,sizeof(*this)) ||
+            !separate(&domain,sizeof(domain)) || !separate(&work.d.epoch,sizeof(work.d.epoch)) ||
+            !separate(work.image.image.p,work.image.image.size) || !separate(&commands,1) ||
+            !separate(&work.gate,1) || !scan.current()) return refused;
+#endif
 #ifdef ORCHARD_COLD_COPY
         work.handoff=ticket;
         if (!work.separateOutputs(reinterpret_cast<uintptr_t>(&output),sizeof(output))) return refused;
@@ -223,6 +249,9 @@ public:
 #endif
             }
             output=post.measured;
+#ifdef ORCHARD_PMU_ROUTES
+            if (live()) work.discovery.publish();
+#endif
         }
 #endif
         IOLockUnlock(&commands);

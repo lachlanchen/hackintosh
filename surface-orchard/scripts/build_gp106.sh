@@ -26,6 +26,11 @@ probe_headers() {
   done
 }
 mode=${1:-identity}
+routes=false
+if [[ $mode == pmu-routes || $mode == pmu-routes-tsan ]]; then
+  routes=true
+  mode=${mode/pmu-routes/pmu-post}
+fi
 post=false
 if [[ $mode == pmu-post || $mode == pmu-post-tsan ]]; then
   post=true
@@ -104,6 +109,10 @@ case ${1:-identity} in
       # The inventory reader now compares directly in the result structure.
       flags+=(-fstack-protector-strong)
       opts+=(-DORCHARD_PMU_POST -DORCHARD_CAPACITY_ONLY -DORCHARD_INVENTORY_ONLY -DORCHARD_ENGINE_PATHS)
+      if $routes; then
+        units+=(EngineRoute)
+        opts+=(-DORCHARD_PMU_ROUTES -DORCHARD_ROUTE_PROBE)
+      fi
     fi
     sources=()
     for source in "${units[@]}"; do sources+=("gpu/gp106/$source.cpp"); done
@@ -128,6 +137,7 @@ case ${1:-identity} in
       if [[ $mode == pmu-poll ]]; then trace="$out/PmuPollTrace.o"; fi
       if [[ $mode == pmu-decode ]]; then trace="$out/PmuDecodeTrace.o"; fi
       if $post; then trace="$out/PmuPostTrace.o"; fi
+      if $routes; then trace="$out/PmuRoutesTrace.o"; fi
       objects=()
       for source in "${units[@]}"; do objects+=("$out/$source.o"); done
       xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 \
@@ -530,7 +540,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

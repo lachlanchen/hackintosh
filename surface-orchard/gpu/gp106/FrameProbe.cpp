@@ -198,13 +198,16 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
     if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.valid() ||
 #ifdef ORCHARD_COLD_COPY
         lease.command!=2 || !device.fence || device.fence->expectedMarker() ||
+#elif defined(ORCHARD_PMU_ROUTES)
+        lease.command!=0x402 || !device.fence || !prior.enabled.valid() ||
+        !(prior.posted&2) || device.fence->expectedMarker()!=prior.posted ||
 #endif
         &fifoReady==&device.epoch || !capacity(prior.first,prior.second,cap) ||
         prior.second.generation!=lease.generation || prior.second.ordinal!=lease.previous)
         return false;
     Source source{device};
     auto ready=[&]() {
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_ROUTES)
         if (device.fence && !device.fence->intact()) return false;
 #endif
         return __atomic_load_n(&fifoReady,__ATOMIC_ACQUIRE)==lease.generation &&
@@ -215,7 +218,7 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
         const auto c=source.state(lease.generation,lease.base);
         return c.card && !c.power && c.command==lease.command && ready();
     };
-#ifdef ORCHARD_COLD_COPY
+#if defined(ORCHARD_COLD_COPY) || defined(ORCHARD_PMU_ROUTES)
     auto &pair=staging;
 #else
     RouteEvidence pair{};
@@ -229,9 +232,16 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
             if (!ready() || Probe::load(id.words)!=prior.second.boot0 || !ready()) return false;
             const auto word=Probe::load(id.words+0x200/4);
             if (word==UINT32_MAX || !(word&0x100) || (enabled && word!=enabled)) return false;
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_ROUTES)
             if (device.fence && (!prior.enabled.valid() || word!=prior.enabled.mc || !ready() ||
                 Probe::load(id.words+copy::status::mcPb/4)!=prior.enabled.pb)) return false;
+#endif
+#ifdef ORCHARD_PMU_ROUTES
+            // The prior survey ran with interrupt delivery disabled.
+            // Reject a new pending event or route without clearing it.
+            constexpr unsigned interrupts[]={0x100,0x104,0x140,0x144};
+            for (const unsigned reg : interrupts)
+                if (!ready() || Probe::load(id.words+reg/4)) return false;
 #endif
             enabled=word;
             return ready();
@@ -239,7 +249,7 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
         if (!live() || !current()) return false;
         const auto top=source.top();
         if (!top.valid(lease.base+0x22000) || top.words==id.words || !current() || !live()) return false;
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_ROUTES)
         auto posted=[&]() {
             return !device.fence || ((prior.posted&2) && prior.posted!=UINT32_MAX &&
                    ready() && Probe::load(top.words+0x40c/4)==prior.posted && current() && live());
@@ -251,7 +261,7 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
             !current() || !live()) return false;
 
         auto snapshot=[&](route::Snapshot &s,uint64_t ordinal) {
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_ROUTES)
             if (!posted()) return false;
 #endif
             s.generation=lease.generation;
@@ -260,6 +270,9 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
             s.queueInfo=Probe::load(fifo.words+1);
             const auto count=s.queueInfo&255;
             if (!count || count>route::queues || !ready()) return false;
+#ifdef ORCHARD_PMU_ROUTES
+            if (count>copy::status::queues || prior.enabled.pb>>count) return false;
+#endif
             s.channels=Probe::load(fifo.words+2);
             if (!s.channels || s.channels>4096 || !current() || !live()) return false;
             for (unsigned i=0;i<route::entries;++i) {
@@ -272,7 +285,7 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
                 s.runMask[i]=Probe::load(fifo.words+0x390/4+i);
                 if (i%8==7 && (!current() || !live())) return false;
             }
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_ROUTES)
             if (!posted()) return false;
 #endif
             return current() && live();

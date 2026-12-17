@@ -67,6 +67,7 @@ PMU_HOST_OBJECT = "0933d3f9e189db1219965fc3ff3efed914aab6ea6f7230020213e02d40f9d
 PMU_POLL_OBJECT = "20df77a9e7511ee49338208f20e119763dc84c35d96c6041d5715152cad286dd"
 PMU_DECODE_OBJECT = "48f77699e7fff1a31b689d350509367aeb96628b598d8a4075f6dfc656e91a82"
 PMU_POST_OBJECT = "9ed2ca387af849598ae3cf992bbb5dde0a75d4523b3ca8e1929bf261a1660fcc"
+PMU_ROUTES_OBJECT = "e5720c3ea4abf6758dbcd63ce0b9a28bccb0c5961c206c78dd35484a7502423d"
 COLD_COPY_OBJECT = "2a282a6bb57f85e2f26735515ef3062832fd9dcf07890b469526802de3b7b08d"
 COLD_JOB_OBJECT = "518de95837b0a8ddfc003daebc056a2d642b82c0e104cae0eecdc3bf92078501"
 PMU_PORT_IMPORTS = {
@@ -104,6 +105,7 @@ PMU_POST_IMPORTS = {
     "___stack_chk_fail": "com.apple.kpi.libkern",
     "___stack_chk_guard": "com.apple.kpi.libkern",
 }
+PMU_ROUTES_IMPORTS = {**PMU_POST_IMPORTS, "_memcmp": "com.apple.kpi.libkern"}
 QUEUE_IMPORTS = {
     "_IOFree": "com.apple.kpi.iokit",
     "_IOMalloc": "com.apple.kpi.iokit",
@@ -181,6 +183,12 @@ def verify_pmu_decode(path):
 def verify_pmu_post(path):
     _object(path, "PPWR post survey", "PmuPostTrace.o", PMU_POST_OBJECT,
             Counter(PMU_POST_IMPORTS.values()), PMU_POST_IMPORTS,
+            forbidden={LEAD_SYMBOL, ACK_SYMBOL})
+
+
+def verify_pmu_routes(path):
+    _object(path, "PPWR queue survey", "PmuRoutesTrace.o", PMU_ROUTES_OBJECT,
+            Counter(PMU_ROUTES_IMPORTS.values()), PMU_ROUTES_IMPORTS,
             forbidden={LEAD_SYMBOL, ACK_SYMBOL})
 
 
@@ -331,6 +339,8 @@ if __name__ == "__main__":
         verify_pmu_decode(args.bundle)
     elif args.mode == "pmu-post":
         verify_pmu_post(args.bundle)
+    elif args.mode == "pmu-routes":
+        verify_pmu_routes(args.bundle)
     elif args.mode == "cold-copy":
         verify_cold_copy(args.bundle)
     elif args.mode == "cold-job":

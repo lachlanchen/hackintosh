@@ -3979,6 +3979,41 @@ providers separately from the host tests. The post build explicitly
 uses strong stack protection even after the inventory reader started
 using the caller's table instead of a second 256-byte stack buffer.
 
+#### Finding a copy route after initialization
+
+The [route survey](../gpu/gp106/PostRoutes.hpp) is an optional,
+**non-boot** extension of `pmu-post`. A caller with separate authority
+to inspect PFIFO supplies a distinct, aligned generation word kept
+alive throughout the call. Without that word there is no PFIFO read.
+There is no source of that grant in the USB driver.
+
+* Keep PCI Command at `0x402`, with bus mastering off and interrupt
+  delivery masked. Recheck pending and routing words without clearing
+  events. A complete memory survey with stable enable words is required
+  before opening the additional read-only window.
+* Compare two new snapshots with each other and with the preceding TOP
+  and power observations. Exclude shared reset, interrupt or fault
+  domains, ambiguous or shared queues and disabled paths. A valid
+  observation can return **zero** candidates.
+* Publish the private candidate set only after verified command
+  restoration. It is historical evidence. It cannot reserve an engine,
+  map a channel slot or authorize DMA. A later transaction still needs
+  fresh observations and an independent assignment.
+
+```sh
+bash scripts/build_gp106.sh pmu-routes-tsan
+bash scripts/build_gp106.sh pmu-routes
+python3 -B tools/gp106_imports.py pmu-routes "$BUILD/PmuRoutesTrace.o"
+```
+
+On 24G720 both sanitizer runs completed the
+[fixture](../tests/gp106_post_routes.inc): one candidate, six exclusions,
+four refusals before entry and 72 interruptions. Two builds of the
+relocatable survey matched, with all 24 imports checked against the
+installed kernel collection. The largest of 111 static stack frames
+was 840 bytes. Rebuilding without the extra survey preserved the
+original `PmuPostTrace.o` digest. No controller operation was issued.
+
 #### From initialization to a host copy
 
 A successful power-controller run does not establish that a later copy

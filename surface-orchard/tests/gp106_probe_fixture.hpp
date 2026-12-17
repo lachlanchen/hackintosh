@@ -140,6 +140,8 @@ public:
     void *slotContext=nullptr;
     void (*slotEvent)(void *,IODeviceMemory &,IOMemoryMap &)=nullptr;
     IOMemoryMap pages[10];
+#elif defined(ORCHARD_PMU_ROUTES)
+    IOMemoryMap pages[10];
 #elif defined(ORCHARD_PMU_POST)
     IOMemoryMap pages[7];
 #else
@@ -166,10 +168,16 @@ public:
 #ifdef ORCHARD_PMU_POST
             if (index>=148) {
                 const auto i=index-148;
+#ifdef ORCHARD_PMU_ROUTES
+                assert(i<6 && off==(i<3 ? survey[i] : routes[i-3]) && postEvent && postOwner);
+                const unsigned first=i<3 ? 4 : 7;
+#else
                 assert(i<3 && off==survey[i] && postEvent && postOwner);
+                constexpr unsigned first=4;
+#endif
                 assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
-                for (unsigned j=0;j<4;++j) assert(pages[j].unmapped && pages[j].released);
-                for (unsigned j=4;j<4+i;++j) assert(pages[j].acquired && !pages[j].unmapped);
+                for (unsigned j=0;j<first;++j) assert(pages[j].unmapped && pages[j].released);
+                for (unsigned j=first;j<4+i;++j) assert(pages[j].acquired && !pages[j].unmapped);
                 postEvent(postOwner,i);
                 if (fail==calls) return nullptr;
                 auto &p=pages[4+i];

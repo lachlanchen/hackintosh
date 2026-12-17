@@ -10,7 +10,7 @@ struct ColdRig {
     Words transitions;
     unsigned fault=0,when=0;
 #ifdef ORCHARD_PMU_POST
-    unsigned event=0,trigger=0,checks[3]{};
+    unsigned event=0,trigger=0,checks[6]{};
     Cold *pending=nullptr;
     orchard::DomainLease<IOMapper> domain;
     ~ColdRig() { domain.retire(); }
@@ -79,6 +79,9 @@ struct ColdRig {
 
 #ifdef ORCHARD_PMU_POST
 #include "gp106_pmu_post.inc"
+#ifdef ORCHARD_PMU_ROUTES
+#include "gp106_post_routes.inc"
+#endif
 #endif
 
 // The configuration clock starts before the port exists. A two-second
@@ -156,6 +159,9 @@ static void checkPowerDecode() {
     assert(locks.size()==writes && coldBudget(image,locks));
 #ifdef ORCHARD_PMU_POST
     verifyPost(image,writes);
+#ifdef ORCHARD_PMU_ROUTES
+    verifyPostRoutes(image,writes);
+#endif
 #endif
     for (unsigned i=0;i<30;++i) {
         ColdRig r(image);

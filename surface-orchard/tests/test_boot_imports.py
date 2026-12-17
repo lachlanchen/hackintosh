@@ -93,6 +93,14 @@ class BootImportTests(unittest.TestCase):
         self.check_exact_providers("PmuPostTrace.o", gpu.PMU_POST_OBJECT,
                                    gpu.verify_pmu_post, owners, gpu.ENTRY_SYMBOL)
 
+    def test_initial_route_survey_needs_comparison_but_no_dma(self):
+        owners = gpu.PMU_ROUTES_IMPORTS
+        self.assertNotIn(gpu.PMU_ROUTES_OBJECT, (gpu.PMU_POST_OBJECT, gpu.COLD_JOB_OBJECT, gpu.QUEUE_OBJECT))
+        self.assertEqual({**gpu.PMU_POST_IMPORTS, "_memcmp": "com.apple.kpi.libkern"}, owners)
+        self.assertFalse(any("DMA" in name for name in owners))
+        self.check_exact_providers("PmuRoutesTrace.o", gpu.PMU_ROUTES_OBJECT,
+                                   gpu.verify_pmu_routes, owners, gpu.ENTRY_SYMBOL)
+
     def test_cold_copy_combines_full_import_maps_not_partial_counts(self):
         owners = gpu.COLD_COPY_IMPORTS
         self.assertEqual(31, len(owners))

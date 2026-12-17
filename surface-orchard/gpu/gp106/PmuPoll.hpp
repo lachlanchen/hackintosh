@@ -2,6 +2,9 @@
 #pragma once
 #include "PmuIsolation.hpp"
 #include "PmuPort.hpp"
+#ifdef ORCHARD_PMU_ROUTES
+#include "PostRoutes.hpp"
+#endif
 #if !defined(ORCHARD_PMU_POLL) || defined(ORCHARD_PMU_HOST)
 #error "Polling and message interrupts are distinct, non-boot builds"
 #endif
@@ -33,6 +36,9 @@ class Poll final : private Authority {
     uint32_t posted=0;
     const DomainLease<IOMapper> *domain=nullptr;
     uint64_t service=0,endpointId=0;
+#ifdef ORCHARD_PMU_ROUTES
+    PostRoutes discovery;
+#endif
 #ifdef ORCHARD_COLD_COPY
     const ColdTicket *handoff=nullptr;
     const frame::Survey *report=nullptr;
@@ -57,6 +63,9 @@ class Poll final : private Authority {
     unsigned phase=fresh;
 
     bool live(unsigned state=active) const {
+#ifdef ORCHARD_PMU_ROUTES
+        if (!discovery.current()) return false;
+#endif
 #ifdef ORCHARD_COLD_COPY
         if (handoff && !handoff->active()) return false;
 #endif
@@ -67,6 +76,9 @@ class Poll final : private Authority {
                __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==lease.generation;
     }
     bool owns() const {
+#ifdef ORCHARD_PMU_ROUTES
+        if (!discovery.current()) return false;
+#endif
 #ifdef ORCHARD_COLD_COPY
         if (handoff && !handoff->active()) return false;
 #endif
@@ -116,6 +128,9 @@ class Poll final : private Authority {
         const auto address=reinterpret_cast<uintptr_t>(p);
         const auto start=reinterpret_cast<uintptr_t>(this);
         const auto ownerGate=reinterpret_cast<uintptr_t>(&gate);
+#ifdef ORCHARD_PMU_ROUTES
+        if (!discovery.separate(address,n)) return false;
+#endif
 #ifdef ORCHARD_COLD_COPY
         if (!separateOutputs(address,n)) return false;
 #ifdef ORCHARD_COLD_JOB

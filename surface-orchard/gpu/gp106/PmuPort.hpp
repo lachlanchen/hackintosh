@@ -5,7 +5,7 @@
 #elif defined(ORCHARD_PMU_POST)
 #if !defined(ORCHARD_PMU_DECODE) || !defined(ORCHARD_PMU_POLL) || !defined(ORCHARD_CAPACITY_ONLY) || \
     !defined(ORCHARD_INVENTORY_ONLY) || !defined(ORCHARD_ENGINE_PATHS) || defined(ORCHARD_COPY_CARD) || \
-    defined(ORCHARD_BOARD_WINDOW) || defined(ORCHARD_ROUTE_PROBE)
+    defined(ORCHARD_BOARD_WINDOW) || (defined(ORCHARD_ROUTE_PROBE) != defined(ORCHARD_PMU_ROUTES))
 #error "Post survey requires only the cold polling and inventory subsets"
 #endif
 #elif defined(ORCHARD_CAPACITY_ONLY)

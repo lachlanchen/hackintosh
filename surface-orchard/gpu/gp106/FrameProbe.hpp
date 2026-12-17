@@ -14,8 +14,14 @@
 #endif
 #include "PmuCapacity.hpp"
 #endif
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_ROUTES)
 #include "CopyStatus.hpp"
+#endif
+#ifdef ORCHARD_PMU_ROUTES
+#if !defined(ORCHARD_PMU_POST) || !defined(ORCHARD_INVENTORY_ONLY) || !defined(ORCHARD_ROUTE_PROBE) || \
+    !defined(ORCHARD_ENGINE_PATHS) || defined(ORCHARD_COPY_CARD) || defined(ORCHARD_BOARD_WINDOW)
+#error "Route survey requires the separate polling-only post worker"
+#endif
 #endif
 #ifdef ORCHARD_INVENTORY_ONLY
 #ifndef ORCHARD_CAPACITY_ONLY
@@ -29,7 +35,7 @@
 #endif
 #endif
 #ifdef ORCHARD_ROUTE_PROBE
-#ifdef ORCHARD_CAPACITY_ONLY
+#if defined(ORCHARD_CAPACITY_ONLY) && !defined(ORCHARD_PMU_ROUTES)
 #error "Routing is not part of size qualification"
 #endif
 #include "EngineRoute.hpp"
@@ -54,7 +60,7 @@ struct Lease {
 };
 struct Reading {
     Sample first, second;
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_ROUTES)
     uint32_t posted=0;
     copy::status::Enables enabled{};
 #endif
@@ -247,7 +253,7 @@ struct RouteEvidence {
 };
 class RouteProbe final {
     bool used=false;
-#ifdef ORCHARD_COLD_COPY
+#if defined(ORCHARD_COLD_COPY) || defined(ORCHARD_PMU_ROUTES)
     // Retain both sample tables in the wired reservation until unmap.
     RouteEvidence staging{};
 #endif
