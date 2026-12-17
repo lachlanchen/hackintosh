@@ -245,10 +245,26 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func loadRadio(wake: Bool) {
+        radio = testing ? .scanList : .unknown
+        powerSupported = false
+        if testing { rebuild(); return }
+        RadioBuild.resolveLogin(after: later) { [weak self] profile in
+            guard let self = self, !self.awake.isCancelled else { return }
+            self.radio = profile.radio
+            self.powerSupported = profile.power
+            if !wake && profile.power { self.nativePower.observe(Link.read()) }
+            self.rebuild()
+            guard profile.background else { return }
+            self.pods.schedule(wake ? 8 : 12)
+            self.scheduleAutoJoin(wake ? 8 : 10)
+            // Apple owns network selection. Old Orchard entries are
+            // only needed when the user opens the Forget menu.
+            if profile.radio != .nativeTrial || self.menuPresented { self.refreshSaved() }
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        radio = testing ? .scanList : RadioBuild.running()
-        powerSupported = !testing && radio == .nativeTrial && RadioBuild.loginPowerSupported()
-        if powerSupported { nativePower.observe(Link.read()) }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = " Orchard"
         item.button?.imagePosition = .imageLeading
@@ -260,7 +276,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         center.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.willSleepNotification, object: nil)
         let testingChoice = CommandLine.arguments.contains("--test-choice")
         let testingSaved = CommandLine.arguments.contains("--test-saved-menu")
-        if !testing && !radio.manualTrial { pods.schedule(12); scheduleAutoJoin(10); refreshSaved() }
+        loadRadio(wake: false)
         panel.submit = { [weak self] n,p,remember in
             guard let self = self, !self.testing, !self.awake.isCancelled else { return "No connection requested." }
             let link = self.linkState()
@@ -286,7 +302,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self = self else { return }
             let link = self.linkState()
             self.icon(link)
-            if self.powerSupported { self.nativePower.observe(link) }
+            if self.powerSupported && self.radio == .nativeTrial { self.nativePower.observe(link) }
         }
         timer?.tolerance = 5
         if CommandLine.arguments.contains("--test-radio-menu") {
@@ -426,13 +442,27 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshSaved()
     }
     private func refreshSaved() {
-        guard !radio.manualTrial else { return }
+        let expected = RadioBuild.Profile(radio, power: powerSupported)
+        guard expected.background else { return }
         keychain.submit(awake, latestOnly: true, { store in
-            (store.namesIfAvailable(), RadioBuild.running())
+            (store.namesIfAvailable(), RadioBuild.snapshot())
         }) { [weak self] result in
-            guard let self = self else { return }
+            guard let self = self,
+                  RadioBuild.Profile(self.radio, power: self.powerSupported) == expected else { return }
+            let profile = expected.refreshed(with: result.1)
+            guard result.1 != nil && profile.background else {
+                self.saved.removeAll()
+                if profile != expected {
+                    self.radio = profile.radio
+                    self.powerSupported = false
+                    self.nativePower.cancel()
+                    self.pods.cancelTimer()
+                    self.autoJoin.cancel()
+                }
+                self.rebuild()
+                return
+            }
             self.saved = result.0 ?? []
-            self.radio = result.1
             let link = self.linkState()
             self.rebuild()
             if self.menuPresented { self.refreshNearby(link, unknown: result.0 == nil) }
@@ -579,11 +609,10 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func woke() {
         if !awake.isCancelled { sleeping() }
         awake = DispatchWorkItem {}
-        radio = testing ? .scanList : RadioBuild.running()
-        if !testing && !radio.manualTrial { pods.schedule(8); scheduleAutoJoin(8); refreshSaved() }
+        loadRadio(wake: true)
     }
     @objc func sleeping() {
-        if powerSupported { nativePower.cancel() }
+        if !testing { nativePower.cancel() }
         awake.cancel()
         menuPresented = false
         keychain.cancelRefresh()
@@ -896,10 +925,10 @@ if CommandLine.arguments.contains("--test-refresh") {
         var uuid = UUID(uuidString: id)!.uuid
         return RadioBuild.identify(build: build, uuid: Data(bytes: &uuid, count: 16))
     }
-    let daily = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
+    let legacy = "8C830D72-379C-3812-9B3A-9B0B2D24F733"
     let trial = "858EAD68-CA1F-37AD-880B-770E1636FDD7"
-    precondition(identify("24G720", daily) == .normal && identify("24G720", trial) == .scanList)
-    precondition(identify("24G999", daily) == .unknown && identify("24G999", trial) == .unknown)
+    precondition(identify("24G720", legacy) == .normal && identify("24G720", trial) == .scanList)
+    precondition(identify("24G999", legacy) == .unknown && identify("24G999", trial) == .unknown)
     precondition(RadioBuild.identify(build: "24G720", uuid: Data()) == .unknown)
     precondition(identify("24G720","98A29D6C-5DE2-3413-82A5-40EC6997B469") == .retired)
     precondition(identify("24G720","8E5EFA30-35A7-308F-9521-6984E761F71B") == .unknown)
@@ -929,12 +958,12 @@ if CommandLine.arguments.contains("--test-refresh") {
         var station = UUID(uuidString: "7FEA1299-5FCF-3D86-8D5E-4526459C9CB3")!.uuid
         info["brainworks.driver.MarvellW8897"] = ["OSBundleUUID": Data(bytes: &station, count: 16)]
         precondition(!RadioBuild.computeOnly(build: "24G720", drivers: info))
-        precondition(!RadioBuild.loginPowerSupported(build: "24G720", drivers: info))
+        precondition(RadioBuild.profile(build: "24G720", drivers: info) == .init(.unknown))
         info.removeValue(forKey: "art.lazying.driver.OrchardGP106Qualification")
-        precondition(RadioBuild.loginPowerSupported(build: "24G720", drivers: info))
-        precondition(!RadioBuild.loginPowerSupported(build: "24G999", drivers: info))
+        precondition(RadioBuild.profile(build: "24G720", drivers: info) == .init(.nativeTrial, power: true))
+        precondition(RadioBuild.profile(build: "24G999", drivers: info) == .init(.unknown))
         info["art.lazying.driver.OrchardRadioQualification"] = [:]
-        precondition(!RadioBuild.loginPowerSupported(build: "24G720", drivers: info))
+        precondition(RadioBuild.profile(build: "24G720", drivers: info) == .init(.unknown))
     }
     let fusion = ["art.lazying.driver.OrchardGP106Qualification": "0400A2A7-7F8F-3489-AABF-A7D53B5C4ABB",
                   "art.lazying.driver.OrchardFrontVideo": "965CB1C5-C0B1-3D67-8D93-701104783C96",
@@ -944,7 +973,32 @@ if CommandLine.arguments.contains("--test-refresh") {
     }
     precondition(RadioBuild.combined(build: "24G720", drivers: fusion))
     precondition(!RadioBuild.combined(build: "24G999", drivers: fusion))
-    precondition(!RadioBuild.loginPowerSupported(build: "24G720", drivers: fusion))
+    precondition(RadioBuild.profile(build: "24G720", drivers: fusion) == .init(.fusion))
+    func checkMetadata(_ inputs: [RadioBuild.Profile?], _ delays: [TimeInterval],
+                       _ expected: RadioBuild.Profile) {
+        var pending = inputs, scheduled = [TimeInterval](), results = [RadioBuild.Profile]()
+        RadioBuild.resolveLogin(read: { pending.removeFirst() }, after: { delay, retry in
+            scheduled.append(delay)
+            retry()
+        }, start: { results.append($0) })
+        precondition(scheduled == delays && results == [expected])
+        precondition(inputs.count - pending.count == delays.count + 1)
+    }
+    let daily = RadioBuild.Profile(.nativeTrial, power: true)
+    precondition(daily.refreshed(with: nil) == daily)
+    precondition(daily.refreshed(with: daily) == daily)
+    checkMetadata([daily], [], daily)
+    checkMetadata([nil, daily], [2], daily)
+    checkMetadata([nil, nil, daily], [2, 6], daily)
+    checkMetadata([nil, nil, nil, daily], [2, 6], .init(.unknown))
+    for radio in [RadioBuild.fusion, .compute, .unknown, .retired, .nativeTrial, .normal, .scanList] {
+        let found = RadioBuild.Profile(radio)
+        precondition(!found.power && found.background == [.nativeTrial, .normal, .scanList].contains(radio))
+        precondition(daily.refreshed(with: found) == .init(.unknown))
+        precondition(found.refreshed(with: daily) == .init(.unknown))
+        checkMetadata([found, daily], [], found)
+        checkMetadata([nil, found, daily], [2], found)
+    }
     for name in fusion.keys {
         var missing = fusion
         missing.removeValue(forKey: name)

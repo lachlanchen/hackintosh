@@ -72,26 +72,51 @@ enum RadioBuild {
         return (String(cString: build), info)
     }
 
-    static func running() -> RadioBuild {
-        guard let (build, info) = loaded() else { return .unknown }
-        if computeOnly(build: build, drivers: info) { return .compute }
-        if combined(build: build, drivers: info) { return .fusion }
+    struct Profile: Equatable {
+        let radio: RadioBuild
+        let power: Bool
+        var background: Bool { radio == .nativeTrial || radio == .normal || radio == .scanList }
+        init(_ radio: RadioBuild, power: Bool = false) {
+            self.radio = radio
+            self.power = radio == .nativeTrial && power
+        }
+
+        // A menu refresh can withdraw a login decision, never grant one.
+        func refreshed(with current: Profile?) -> Profile {
+            guard let current = current else { return self }
+            return current == self ? self : Profile(.unknown)
+        }
+    }
+
+    static func profile(build: String, drivers info: [String: [String: Any]]) -> Profile {
+        if computeOnly(build: build, drivers: info) { return Profile(.compute) }
+        if combined(build: build, drivers: info) { return Profile(.fusion) }
         guard info[computeID] == nil, info[mapperID] == nil,
-              let uuid = info[stationID]?["OSBundleUUID"] as? Data else { return .unknown }
-        return identify(build: build, uuid: uuid)
+              let uuid = info[stationID]?["OSBundleUUID"] as? Data else { return Profile(.unknown) }
+        return Profile(identify(build: build, uuid: uuid),
+                       power: uuid.map { String(format: "%02x", $0) }.joined() == recovery)
     }
 
-    static func loginPowerSupported() -> Bool {
-        guard let (build, info) = loaded() else { return false }
-        return loginPowerSupported(build: build, drivers: info)
+    static func snapshot() -> Profile? {
+        guard let (build, info) = loaded() else { return nil }
+        return profile(build: build, drivers: info)
     }
 
-    static func loginPowerSupported(build: String, drivers: [String: [String: Any]]) -> Bool {
-        guard drivers[computeID] == nil, drivers[mapperID] == nil,
-              let uuid = drivers[stationID]?["OSBundleUUID"] as? Data,
-              identify(build: build, uuid: uuid) == .nativeTrial else { return false }
-        return uuid.map { String(format: "%02x", $0) }.joined() == recovery
+    // Retry a failed metadata read, never an unsupported or mixed driver
+    // set. No CoreWLAN call, saved network lookup or power request here.
+    static func resolveLogin(read: @escaping () -> Profile? = snapshot,
+                             after: @escaping (TimeInterval, @escaping () -> Void) -> Void,
+                             start: @escaping (Profile) -> Void) {
+        func resolve(_ attempt: Int) {
+            if let current = read() { start(current) }
+            else if attempt < 2 { after(attempt == 0 ? 2 : 6) { resolve(attempt + 1) } }
+            else { start(Profile(.unknown)) }
+        }
+        resolve(0)
     }
+
+    static func running() -> RadioBuild { snapshot()?.radio ?? .unknown }
+    static func loginPowerSupported() -> Bool { snapshot()?.power == true }
 
     func ready(_ link: Link) -> Bool {
         (self == .normal || self == .scanList) && !link.native && link.validPort

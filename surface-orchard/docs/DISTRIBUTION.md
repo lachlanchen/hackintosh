@@ -135,7 +135,15 @@ source. For immediate activation or rollback, see [daily use](DAILY-USE.md#auto-
 
 On the exact [binding-12 station](NATIVE-WIFI.md#native-startup-trial),
 **Turn On Wi-Fi at Login** defaults to enabled. It requires the
-station to have been started separately. After the Marvell port appears
+station to have been started separately. A single driver snapshot
+decides both menu mode and login eligibility. A failed metadata read
+gets two more chances, after 2 and 6 additional seconds. A returned
+but unsupported or mixed set is final. Sleep cancels pending work;
+wake can refresh the menu, not request power. Opening the saved list
+cannot grant eligibility. On a missing recheck it discards the list
+and keeps the last verified mode; a changed mode withdraws approval.
+
+After the Marvell port appears
 the menu checks for one matching CoreWLAN interface, at most three times
 on its existing status timer. It requests power at most once per boot
 and never selects a network, powers up after sleep, or runs a privileged

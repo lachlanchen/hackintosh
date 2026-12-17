@@ -4066,7 +4066,13 @@ start an AirPods reconnect or request radio power on those trials. It
 distinguishes the GPU board stop from a pending manual station. A mixed
 set or a different macOS build cannot gain login power from the menu.
 On the daily profile the existing one-shot Apple Wi-Fi power preference
-is on by default unless the owner turns it off.
+is on by default unless the owner turns it off. A transient failure
+of the kext metadata service could previously leave power unavailable
+for the session even with a recognized driver. The [login check](DISTRIBUTION.md)
+now uses a single snapshot and bounded metadata retries. Its independent
+preflight and last check before the power request still require the
+same approved driver and idle port. This is separate from an intentional
+stop after a GTX fault, which the menu must not reverse.
 
 The **AirDrop in Finder** command opens only the bundled
 `com.apple.finder.Open-AirDrop` app, on click. The menu checks local
