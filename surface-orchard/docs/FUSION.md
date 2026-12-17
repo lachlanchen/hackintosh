@@ -661,8 +661,9 @@ If a fallback is needed use the [recorded recovery path](FIELD-GUIDE.md).
 
 Only use a local, attended terminal on the qualified host. The manual
 entry point is `python3 tools/trial_fusion.py`; no argument reports status.
-A named action uses the pinned helper with an existing local administrator
-authorization. Never put a password on a command line. Select **one**
+Hardware actions use pinned helpers with an existing local administrator
+authorization. The optional Apple switch check runs as the login user.
+Never put a password on a command line. Select **one**
 action at a time. Check the physical panel, AC, temperature, indicators,
 independent link and read-only status between actions. Do not script a
 sequence. Some stages intentionally expire.
@@ -673,6 +674,7 @@ sequence. Some stages intentionally expire.
 | GTX | `identify` | Requires exact GP106 A1 BOOT0 and restored PCI state. |
 | GTX | `map-and-release` | Prepares, compares and releases the training image in host memory. Not a kernel launch. |
 | GTX | `inspect-engines` | A separately bounded [inventory](NVIDIA-RESEARCH.md#firmware-and-engine-inventory). No writes to VRAM, firmware upload or CUDA. |
+| Conditional GTX | `inspect-board` | Only if explicitly listed after inventory. A missing release stops the entire test, even if the earlier identity read restored PCI. |
 | Camera | `map-camera` | Opens idle CIO2, checks all five buffer layouts and releases the mappings. No camera light, BAR mapping or sensor request in this step. |
 | Optional IR | `ir-pulse` | White indicator only. Physically confirm it came on and went out, and no other light came on. |
 | Optional IR | `ir-standby` | Verify standby only after that physical check. |
@@ -682,12 +684,14 @@ sequence. Some stages intentionally expire.
 | Wi-Fi | `map-radio` | Native gate checks the 8897 host span under its own open. No firmware upload. |
 | Wi-Fi | `attach` | Match the native controller, verify a second dedicated mapping and idle controller. |
 | Wi-Fi | `start` | A separate firmware request. Confirm the station, Bluetooth power and a first native menu join before measuring timing. |
+| Optional audit Wi-Fi | `power-on` | After station publication, before resuming color, if the Apple switch is still off. One unprivileged power check, independent of clock measurement. |
 | Color return (station video profiles only) | `resume-color` | Separate attended grant after the station link. No capture or renewed IR permission. |
 | Timing | `measure-clock`, later `clock-status` | A single pair of station clock reads. Inspect the result separately. No peer exchange. |
 
 The inventory helper returns 77 for a clear firmware marker or unknown
 engine table **even when PCI state has been restored**. Do not repeat
-a GPU operation. Only an independent status read that shows the exact
+a GPU operation. Where the next step is `inspect-board`, check that
+result separately. Only an independent status read that shows the exact
 released state and `map-camera` makes the camera phase eligible. A failed
 or uncertain release blocks the other devices.
 
@@ -732,6 +736,32 @@ publish an AWDL interface or implement the peer synchronization, channel
 schedule and frame exchange. A real iPhone transfer is unverified.
 The GPU test does not initialize graphics, run an NVIDIA kernel or enable
 `nvidia-smi`. Use ordinary macOS for the daily driver set, not this test.
+
+### Apple Wi-Fi switch on the audit boot
+
+On `max.cfg` or the manual `audit.cfg` entry, if `start` completed and
+the Apple switch is still off, check the physical panel and both indicators.
+Leave the camera sealed and en1 connected. Run
+`python3 -B tools/trial_fusion.py power-on` once from the signed-in
+terminal. This is an optional action beside the clock choices; it does
+not consume the clock measurement. It cannot attach hardware, clear a
+stop or recover missing firmware. Do not repeat an uncertain request.
+
+The [gate](../tools/fusion_power.py) checks the current login, firmware
+role result, unchanged controller, native port and station IDs and
+records use before invoking the [CoreWLAN helper](../tools/fusion_power.m).
+The helper requires one active service with those exact identities and a
+stable interface index, never en1. It uses Apple's
+[CWInterface](https://developer.apple.com/documentation/corewlan/cwinterface?language=objc)
+power setter at most once and requires two on readings. It issues no
+scan or join command. macOS can auto-join saved networks when powered.
+Recheck the independent route, `./orchard wifi` and `./orchard wifi-link`.
+Association, traffic and AirDrop are separate results.
+
+On 24G720 the helper compiled and refused nine invalid inputs without
+requesting power. Tests covered both role values, port reuse, wrong
+boot and phase, timeout, refusal and repeat prevention. A physical switch
+result on this profile is pending. Daily login policy is unchanged.
 
 ## Local review
 

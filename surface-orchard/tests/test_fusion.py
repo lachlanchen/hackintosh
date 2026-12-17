@@ -244,6 +244,12 @@ class CombinedTrial(unittest.TestCase):
                 card[f.ROLE_RESULT]=result
                 row=self.snapshot()
                 self.assertEqual(self.next(),clock+("resume-color",))
+                from fusion_power import eligible, target
+                self.assertEqual(eligible(row,self.next()),row.get("audit",False))
+                if row.get("audit"):
+                    port,infra=card["IORegistryEntryChildren"]
+                    with patch.dict(port,IORegistryEntryID=109),patch.dict(infra,IORegistryEntryID=110):
+                        self.assertEqual(target(row,self.cards),("en4",(108,109,110)))
                 self.assertIn(label,f.role_note(row["role_result"]))
                 self.assertIn("No AWDL",f.role_note(row["role_result"]))
                 data=dict(fusion_trial="manual",fusion_next="measure-clock",fusion_station=108,
@@ -411,7 +417,7 @@ class CombinedTrial(unittest.TestCase):
         self.assertRaises(ValueError,request.arguments,"inspect-board")
         import stage_board_all as board
         for action in request.ACTIONS:
-            if action=="station-only":
+            if action in ("station-only","power-on"):
                 self.assertRaises(ValueError,request.arguments,action)
                 self.assertRaises(ValueError,request.arguments,action,board=True)
                 continue

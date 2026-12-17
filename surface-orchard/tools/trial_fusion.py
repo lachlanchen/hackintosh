@@ -23,7 +23,7 @@ GPU = ("identify","map-and-release","inspect-engines","inspect-board")
 HANDOFF = ("map-camera","seal-camera","map-radio","attach","resume-color")
 INFRARED = {"ir-pulse":(GUARD,"--pulse"),"ir-standby":(GUARD,"--standby"),
             "ir-pattern":(IR_PATTERN,"--bars"),"ir-still":(IR_STILL,"--allow-still")}
-ACTIONS = (*GPU,"station-only",*HANDOFF,*INFRARED,"start","measure-clock","clock-status")
+ACTIONS = (*GPU,"station-only",*HANDOFF,*INFRARED,"start","power-on","measure-clock","clock-status")
 ADMIN = ["/usr/bin/sudo","-n","--"]
 
 
@@ -241,7 +241,11 @@ def check(action=None, *, stop=False):
     verify_stream_release(("11",))
     require(camera_wiring(), "Camera sensor buses not confirmed")
     if action:
-        require(action in steps and sys.stdin.isatty(), "Wrong phase or not in a local terminal")
+        allowed = action in steps
+        if action=="power-on":
+            from fusion_power import eligible
+            allowed = eligible(row,steps)
+        require(allowed and sys.stdin.isatty(), "Wrong phase or not in a local terminal")
     helper = HELPERS/"request-trial"
     board="board" in row
     receipt=row.get("receipt",False)
@@ -305,6 +309,16 @@ def check(action=None, *, stop=False):
         subprocess.run([clock_path(receipt)],check=True,timeout=10)
         require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
     require(not stopped(login), "Fusion stopped for this boot")
+    if action=="power-on":
+        # This is a public CoreWLAN call from the login session, not
+        # another privileged firmware or driver request.
+        from fusion_power import enable
+        def refresh():
+            current = observe(login)
+            require(login_snapshot()==login and not stopped(login), "Changed login or stop during power check")
+            return current
+        marker = markers(login)[0].with_name("fusion-power-"+UUID(login["boot_session"]).hex)
+        return enable(before,marker,refresh,lambda:registry("-c","MarvellW8897Controller",2))
     args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths,drain=drain,
                              lease=lease,pmu=pmu,audit=audit)]
     if action in GPU:
@@ -355,6 +369,8 @@ def _submit(action,args,login,row,audit):
         require(expected[action] in after, "No exact transition. Stop; do not repeat")
     if action=="start" and now.get("roles"):
         print(role_note(now["role_result"]))
+        if audit:
+            print("After the physical check, power-on can turn on the published Apple Wi-Fi port once.")
     if rc:
         require(now["inventory"] in ("init-needed-and-released","unknown-table-and-released"),
                 "Unexpected GPU result")
