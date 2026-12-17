@@ -4474,6 +4474,68 @@ faults at each of three replies and ten changes after matching. The
 observations use a synthetic station, not an iPhone. This mode is
 absent from both ordinary startup and the Kingston station drivers.
 
+#### Closing a group without guessing its length
+
+The [controller](../radio/peer/PeerOwner.hpp) can supply a second
+local schedule through a [single-use lease](../radio/peer/PeerEndLease.h).
+Require the same binding, generation, master and exact phase, an
+independent expiration, and overlap with both address observations.
+Cancellation during publication cannot turn a spent lease back into a
+ready one. No firmware, radio plan or port setting changes here.
+
+The [worker](../radio/peer/PeerWindowClose.h) observes the transition
+from ordinal +3 to +4 on separate turns. It does not add 65,536 us to
+the reported start. After the boundary, use the last opening sample
+and **two new** GET_TSF observations to enclose the transition in
+station time. Reject a late turn, a changed opening word or association,
+a boundary wider than 1 ms, non-overlapping durations, or a crossing
+of the low 32-bit clock. The native end check does not handle that wrap.
+An incidental turn less than 136 us after the upper observation cannot
+spend either request. This leaves room for drift and integer rounding;
+it does not waive the final clock comparison.
+
+The [station fixture](../tests/peer_window_end.inc) covers five complete
+groups (including both sides of a wrap, an early wake and a delayed
+turn), 27 refusals, a missed deadline and
+[disconnect then rejoin](../tests/peer_handoff.inc) at each of the nine
+closing callbacks. On stop, withdraw the measurement, retain any
+outstanding request through cleanup and do not rearm.
+
+The Mach timer tool above also accepts `--group` for the current plan,
+`--compare` for the 8 ms versus 16.384 ms lead, `--spaced` for
+dense versus spaced returns with the longer lead, and `--follow` for
+a fixed versus relative final turn. Each comparison
+alternates the order of the two plans over the same 128 local phases.
+The spaced plan requests at most nine closing wakes, starting 16.384,
+8 and 3 ms before the target and then using 0.5 ms steps. The target
+is 0.5 ms **after** the expected transition. The current plan moves the
+last turn to 0.5 ms after the observed wake at or after the transition.
+Require that wake within the original limit. A final turn over 1.5 ms
+late or outside the lease cannot queue work. The extra time does not
+extend the boundary deadline.
+
+On the Surface on 2026-12-18, five paired runs per comparison gave:
+
+| Plans compared | Both edges within 1 ms, first plan | Second plan |
+| --- | ---: | ---: |
+| Original vs earlier | 429/640 | 631/640 |
+| Earlier vs spaced | 640/640 | 640/640 |
+
+The second comparison used 20,758 vs 15,306 total user-space wakes,
+including opening wakes. Load varied; compare within each row only.
+These counts test the brackets, not whether the later command can run.
+The tool now reports that additional wake separately.
+
+A further five alternating runs (`--follow`) under load yielded 548
+qualifying pairs with a fixed final turn and 557 with a relative one.
+Of 640 groups per plan, **467 vs 557** also had a timely follow-up,
+using 13,759 vs 13,792 total wakes. The remaining 83 groups missed at
+least one bracket on the latter plan. These are local Mach waits on a
+generated clock grid, not observations of an Apple peer, kernel dispatch
+or radio timing. The worker retains its evidence privately. No Apple
+event, synthesized counters, replay, discovery or transfer. Neither
+driver on the boot media contains this experiment.
+
 #### Peer import resolution
 
 The two build commands above also run a [kernel library check](../tools/peer_imports.py)

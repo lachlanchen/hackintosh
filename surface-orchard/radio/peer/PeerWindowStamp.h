@@ -5,22 +5,20 @@
 /* Only the fourth phase mark has a complete proof. A watched LOCAL
  * rollover must fall between calibration and both fresh GET_TSF reads.
  * Device and host samples carry independent uncertainties. */
-static inline int orchard_window_station(const orchard_local_phase *proof,
-                                        orchard_management_stamp *stamp)
+static inline int orchard_window_convert(const orchard_clock_pair *q,const orchard_boundary *b,
+                       const orchard_clock_sample *r,t_ptr token,t_u32 ppm,t_u64 now,
+                       orchard_management_stamp *stamp)
 {
-    const orchard_clock_pair *q=proof->pair;
-    const orchard_boundary *b=&proof->boundary;
-    const orchard_clock_sample *r=&proof->reference;
     if (!q || !q->consumed || q->discard || q->issued!=2 ||
-        !q->sequence || q->sequence==(t_ptr)-1 || q->sequence!=proof->token ||
+        !q->sequence || q->sequence==(t_ptr)-1 || q->sequence!=token ||
         !r->token || r->token>=q->sequence || r->result || r->request ||
         q->io[0].sample.after_ns>=q->io[1].sample.before_ns) return 0;
     t_u64 low[2],high[2];
     for (unsigned i=0;i<2;++i) {
         const orchard_clock_sample *x=&q->io[i].sample;
         if (x->token!=q->sequence+i || x->result || x->request ||
-            x->channel!=r->channel || x->after_ns>proof->stamp ||
-            !orchard_cross_interval(r,x,b->lower_ns,b->upper_ns,proof->ppm,&low[i],&high[i]))
+            x->channel!=r->channel || x->after_ns>now ||
+            !orchard_cross_interval(r,x,b->lower_ns,b->upper_ns,ppm,&low[i],&high[i]))
             return 0;
     }
     if (low[0]>high[1] || low[1]>high[0]) return 0;
@@ -29,6 +27,13 @@ static inline int orchard_window_station(const orchard_local_phase *proof,
     if (late>=q->io[0].sample.tsf_us || q->io[0].sample.tsf_us>=q->io[1].sample.tsf_us) return 0;
     const orchard_management_stamp measured={r->tsf_us,early,late,q->io[0].sample.tsf_us,0};
     return orchard_management_bound(stamp,&measured);
+}
+
+static inline int orchard_window_station(const orchard_local_phase *proof,
+                                         orchard_management_stamp *stamp)
+{
+    return orchard_window_convert(proof->pair,&proof->boundary,&proof->reference,
+                                  proof->token,proof->ppm,proof->stamp,stamp);
 }
 
 /* Private worker record, not a channel grant or a posted notification.

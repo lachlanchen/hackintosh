@@ -8,6 +8,9 @@ static inline int orchard_watch_stop(mlan_adapter *a,orchard_probe *p)
 {
     orchard_window_watch *w=&p->watch;
     orchard_mailbox_cancel(&w->box);
+    orchard_end_cancel(&w->lease);
+    orchard_pair_discard(&w->clocks);
+    w->end=(orchard_management_stamp){0};
     w->state=OrchardWatchStopped;
     w->result=(orchard_peer_registration){0};
     w->edge=(orchard_window_edge){0};
@@ -46,7 +49,7 @@ static inline int orchard_watch_current(mlan_adapter *a,orchard_probe *p)
         __atomic_load_n(&w->box.active,__ATOMIC_ACQUIRE) ||
         !orchard_registration_link(&p->result,r) || r->requested_ns!=w->requested_ns ||
         r->requested_ns<p->result.sampled_ns || r->sampled_ns-p->result.requested_ns>=100000000 ||
-        p->token>(t_ptr)-15 || r->probe!=p->token+11 || r->probe!=op->token ||
+        p->token>(t_ptr)-16 || r->probe!=p->token+11 || r->probe!=op->token ||
         op->issued!=3 || op->completed!=3 || op->start_ns<r->requested_ns ||
         op->start_ns>r->sampled_ns || !orchard_identity_current(op,a) ||
         !orchard_clock_now(a,&now) || now<r->sampled_ns || now<w->last_ns ||
@@ -55,11 +58,13 @@ static inline int orchard_watch_current(mlan_adapter *a,orchard_probe *p)
     return 1;
 }
 
+#include "PeerWindowClose.h"
+
 static inline int orchard_watch_step(mlan_adapter *a,orchard_probe *p)
 {
     orchard_window_watch *w=&p->watch;
-    if (w->state==OrchardWatchMatched && !orchard_watch_current(a,p))
-        return orchard_watch_stop(a,p);
+    if (w->state==OrchardWatchMatched)
+        return orchard_watch_current(a,p) ? orchard_end_step(a,p) : orchard_watch_stop(a,p);
     if (w->state!=OrchardWatchReading || __atomic_load_n(&w->box.active,__ATOMIC_ACQUIRE)) return 0;
     orchard_prediction *s=&p->prediction;
     orchard_identity *reads=&w->reads;
@@ -68,7 +73,7 @@ static inline int orchard_watch_step(mlan_adapter *a,orchard_probe *p)
     /* Reserve first+0..5 for registration, +6..13 for all four
      * clock pairs. The renewed probe token is first+3. */
     if (!orchard_watch_bound(a,p) || w->box.owner!=reads || w->box.finish!=orchard_probe_finish ||
-        p->token>(t_ptr)-15 || reads->discard || reads->issued!=reads->completed ||
+        p->token>(t_ptr)-16 || reads->discard || reads->issued!=reads->completed ||
         reads->issued>3 || !s->local.read_local(s->local.context,&tick) ||
         !orchard_aw_same_peer(&tick.binding,&s->peer) || tick.policy!=w->edge.policy ||
         tick.ordinal!=w->edge.ordinal || tick.generation!=w->edge.generation ||
@@ -104,6 +109,8 @@ static inline int orchard_watch_step(mlan_adapter *a,orchard_probe *p)
     w->result=r;
     w->last_ns=now;
     w->state=OrchardWatchMatched;
+    if (!orchard_end_offer(&w->lease,w->requested_ns,now,w->edge.ordinal))
+        return orchard_watch_stop(a,p);
     return 0;
 }
 

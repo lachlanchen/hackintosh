@@ -23,7 +23,7 @@ extern "C" unsigned peer_early_trace(void *data,t_u64 measured,t_u64 *turns) {
         peerWindowFired(&h,nullptr);
         assert(scheduled==count && !s.local.proof.boundary.generation && !s.local.clocks.issued);
     }
-    assert(count>2 && count==windowJobs && h.windowState==3 && clockNs==slot.start_ns);
+    assert(count>2 && count==windowJobs && h.windowState==4 && clockNs==slot.start_ns);
     peerWindowFired(&h,nullptr);
     assert(scheduled==count && s.target.phase==OrchardPredictWaiting);
     active=nullptr;
@@ -145,7 +145,7 @@ extern "C" void peer_window_sample(void *data,t_ptr token,t_u64 measured,t_u64 o
         peerWindowFired(&h,nullptr);
         peerWindowSchedule(&h,token,measured,opening,latest);
         assert(scheduled==unsigned(i<4) && windowJobs==unsigned(queuedHere));
-        if (queuedHere) assert(h.windowState==3);
+        if (queuedHere) assert(h.windowState==(i<4 ? 4u : 3u));
         ran+=scheduled;
         active=nullptr;
     }

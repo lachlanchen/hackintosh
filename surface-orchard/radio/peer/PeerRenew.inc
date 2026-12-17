@@ -107,7 +107,9 @@ static int readLocalSchedule(void *ctx,orchard_local_tick *out) {
     if (!host || !out || !samePeerPair(host,host->peerProbe.result)) return 0;
     const auto &p=host->peerRenew;
     const auto &s=p.prediction;
-    const auto &clock=host->windowClock;
+    const auto &lease=p.watch.lease;
+    const bool end=__atomic_load_n(&lease.phase,__ATOMIC_ACQUIRE)==OrchardEndReady;
+    const auto &clock=end ? lease.clock : host->windowClock;
     const auto phase=__atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE);
     const auto change=__atomic_load_n(&p.change.phase,__ATOMIC_ACQUIRE);
     const bool ready=phase==OrchardPredictArmed && change==OrchardChangeIdle;
@@ -115,11 +117,14 @@ static int readLocalSchedule(void *ctx,orchard_local_tick *out) {
     if ((!ready && (phase!=OrchardPredictOwned || change!=OrchardChangeUnbound)) ||
         !s.bracketed || !s.calibration.consumed || s.local.retired || s.local.context!=ctx ||
         s.local.read_local!=readLocalSchedule || s.policy>=UINT64_MAX-6 ||
-        !clock.generation || clock.probe!=p.token || !orchard_aw_same_peer(&clock.binding,&s.peer) ||
+        !clock.generation || clock.probe!=p.token+(end ? 11 : 0) ||
+        !orchard_aw_same_peer(&clock.binding,&s.peer) ||
         bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || now<s.last_ns ||
         phase!=__atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE) ||
         change!=__atomic_load_n(&p.change.phase,__ATOMIC_ACQUIRE) ||
-        !samePeerPair(host,host->peerProbe.result)) return 0;
+        !samePeerPair(host,host->peerProbe.result) ||
+        (end && (!ready || now<lease.posted_ns ||
+                 __atomic_load_n(&lease.phase,__ATOMIC_ACQUIRE)!=OrchardEndReady))) return 0;
     const t_u64 ordinal=peerOrdinal(clock.ordinal,clock.edge_ns,host->windowSample,clock.expires_ns,now);
     if (ordinal==UINT64_MAX) return 0;
     // The pre-guard prediction and the six subsequent control commits
@@ -166,6 +171,31 @@ bool queueObservation(Context *host,const orchard_peer_registration &initial,
         if (schedule.watch_group) host->peerRenew.watch.state=OrchardWatchRequested;
     }
     return postObservation(host,initial,OrchardPredictQueued);
+}
+
+// Only the retained controller supplying the original clock can renew
+// its measurement. Never inspect worker-owned probe or command storage.
+bool queueWindowEnd(Context *host,const orchard_peer_registration &initial,
+                    const orchard_local_schedule &next) {
+    if (!samePeerPair(host,initial) || !host->mainCall) return false;
+    auto &p=host->peerRenew;
+    auto &l=p.watch.lease;
+    const auto active=[&] {
+        return __atomic_load_n(&p.prediction.target.phase,__ATOMIC_ACQUIRE)==OrchardPredictArmed &&
+            __atomic_load_n(&p.change.phase,__ATOMIC_ACQUIRE)==OrchardChangeIdle &&
+            !__atomic_load_n(&p.watch.box.cancelled,__ATOMIC_ACQUIRE) && samePeerPair(host,initial);
+    };
+    t_u64 now=0;
+    if (__atomic_load_n(&l.phase,__ATOMIC_ACQUIRE)!=OrchardEndOffered || !active() ||
+        host->windowClock.probe!=p.result.probe ||
+        bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS ||
+        !orchard_end_post(&l,&host->windowClock,&next,now)) return false;
+    if (active()) {
+        thread_call_enter(host->mainCall);
+        if (active()) return true;
+    }
+    orchard_end_cancel(&l);
+    return false;
 }
 
 // Reject a late proof without consuming the current window. A loss of

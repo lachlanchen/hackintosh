@@ -184,6 +184,7 @@ static int read_ordinal(void *context,orchard_local_tick *out)
 }
 
 #include "peer_announcement.inc"
+#include "peer_window_end.inc"
 #include "peer_window_watch.inc"
 
 static void measure_local(orchard_probe *p,const orchard_local_tick *start)
@@ -1023,7 +1024,7 @@ static void prediction_cases(t_u8 fields[77])
     }
     boundary_fault=0;
     const unsigned original_frames=ingress.progressed;
-    for (watch_round=1;watch_round<=WatchRounds;++watch_round) {
+    for (watch_round=1;watch_round<=WatchRounds+EndRounds;++watch_round) {
         t_u8 direct[77],root[6]={2,8,0,0,0,2};
         __builtin_memcpy(direct,fields,sizeof(direct));
         __builtin_memcpy(direct+24,root,6);
@@ -1054,7 +1055,7 @@ static void prediction_cases(t_u8 fields[77])
     // These trials take the automatic path, including a frame while
     // each lead and trail clock request is in progress.
     assert(original_frames==measured_frames+20*(packets+2));
-    assert(ingress.progressed==original_frames+2*WatchRounds*(packets+2));
+    assert(ingress.progressed==original_frames+2*(WatchRounds+EndRounds)*(packets+2));
     assert(ingress.released==ingress.progressed);
     printf("Peer prediction: %u frames, %d refusals, last ns, no hardware TX.\n",
            projected_frames,PredictEnd-LastInstant-1);
@@ -1071,6 +1072,8 @@ static void prediction_cases(t_u8 fields[77])
     printf("Pre-guard observations: 10 rejected transitions and %u additional frames. No grants.\n",
            original_frames-measured_frames);
     printf("Window continuity: separate 3-GET mailbox, %u refusals. No port or grant renewal.\n",WatchRounds-1);
+    printf("Window end: measured 4x16 TU, %u refusals, two new clock addresses. No event posted.\n",
+           EndRounds-EndAccepted);
     printf("Worker phase: four local windows, eight fixed request addresses, %u faults, %u additional frames.\n",
            local_refused,measured_frames-projected_frames);
     puts("Station receipt gate: eight timestamp pairs and 160 invalid proofs, including both narrow wraps.");

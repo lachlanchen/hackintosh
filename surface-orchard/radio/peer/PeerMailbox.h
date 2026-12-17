@@ -12,6 +12,7 @@
 #include "PeerChange.h"
 #include "PeerEvidence.h"
 #include "PeerPhaseIO.h"
+#include "PeerEndLease.h"
 #include "PeerManagement.h"
 #include "PeerActionIO.h"
 
@@ -92,6 +93,11 @@ typedef struct {
     orchard_identity reads;
     orchard_peer_registration result;
     orchard_window_edge edge;
+    orchard_end_lease lease;
+    orchard_boundary boundary;
+    orchard_clock_pair clocks;
+    orchard_management_stamp end;
+    t_u32 wake_sent;
     t_u64 requested_ns,last_ns;
     unsigned state;
 } orchard_window_watch;
@@ -146,6 +152,7 @@ static inline void orchard_host_probe_abort(orchard_probe *probe)
         __atomic_store_n(&probe->box.cancelled,1,__ATOMIC_RELEASE);
 #ifdef ORCHARD_HOST_MAILBOX
         orchard_group_close(&probe->groups.queue);
+        orchard_end_cancel(&probe->watch.lease);
 #endif
     }
 }

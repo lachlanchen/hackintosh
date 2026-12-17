@@ -155,6 +155,118 @@ extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *lin
     path->leave(1);
 }
 
+extern "C" void peer_handoff_end(t_u64 stamp,t_u64 opening) {
+    path->enter(stamp);
+    auto &owner=path->card.owner;
+    auto &host=path->host;
+    auto &lease=host.peerRenew.watch.lease;
+    auto next=host.windowClock;
+    next.edge_ns=opening;
+    next.ordinal=lease.ordinal;
+    next.probe+=11;
+    next.expires_ns=lease.requested_ns+100000000;
+    assert(stamp==lease.sampled_ns && stamp<host.windowClock.expires_ns);
+    path->card.work.gate=false;
+    assert(!owner.windowEnd(next));
+    path->card.work.gate=true;
+    for (unsigned i=0;i<16;++i) {
+        auto bad=next;
+        switch (i) {
+        case 0: ++bad.station; break;
+        case 1: ++bad.peer; break;
+        case 2: --bad.probe; break;
+        case 3: ++bad.binding.association; break;
+        case 4: ++bad.binding.epoch[0]; break;
+        case 5: ++bad.binding.epoch[1]; break;
+        case 6: ++bad.binding.channel; break;
+        case 7: ++bad.generation; break;
+        case 8: ++bad.edge_ns; break;
+        case 9: bad.expires_ns=stamp; break;
+        case 10: ++bad.expires_ns; break;
+        case 11: bad.expires_ns=opening+4*Host::localPeriodNs+1000000; break;
+        case 12: ++bad.ordinal; break;
+        case 13: bad.ordinal&=0xffff; break;
+        case 14: ++bad.master[5]; break;
+        case 15: bad.watch_group=0; break;
+        }
+        assert(!owner.windowEnd(bad) && lease.phase==OrchardEndOffered);
+    }
+    assert(owner.windowEnd(next) && lease.phase==OrchardEndReady && !owner.windowEnd(next));
+    memset(&next,0,sizeof(next));
+    assert(lease.clock.probe==host.peerRenew.token+11 && lease.clock.ordinal==lease.ordinal);
+    // The opening call completed in peer_early_trace on its own Context.
+    // Exercise the second schedule on this worker, with the same probe.
+    host.windowCall=&host.windowState;
+    host.windowState=4;
+    assert(!host.peerRenew.prediction.wake);
+    host.peerRenew.prediction.wake_context=&host;
+    host.peerRenew.prediction.wake=[](void *value,t_ptr token,t_u64 measured,t_u64 start,t_u64 latest) {
+        auto &h=path->host;
+        assert(!Host::active && !Host::windowJobs && value==&h && h.windowState==4);
+        path->enter(measured);
+        for (unsigned i=0;i<3;++i) {
+            Host::peerWindowSchedule(value,token+(i==0),measured,start+(i==1),latest+(i==2));
+            assert(h.windowState==4 && !Host::windowJobs);
+        }
+        Host::peerWindowSchedule(value,token,measured,start,latest);
+        Host::peerWindowSchedule(value,token,measured,start,latest);
+        assert(h.windowState==6 && Host::windowJobs==1);
+        path->leave(0);
+    };
+    path->leave(1);
+}
+
+extern "C" unsigned peer_end_turns(t_u64 *turns,t_u64 drift) {
+    auto &h=path->host;
+    assert(!Host::active && h.windowState==6 && Host::windowJobs==1);
+    path->enter(Host::clockNs);
+    unsigned count=0;
+    while (h.windowState==6 || h.windowState==8) {
+        assert(count<9 && Host::windowJobs==count+1 && h.windowNext>Host::clockNs);
+        assert(Host::dueTicks==Host::uptime+h.windowNext-Host::clockNs);
+        Host::clockNs=h.windowNext+(count==7 ? drift : 0);
+        turns[count++]=Host::clockNs;
+        assert(h.windowState==(count==9 ? 8u : 6u));
+        // Lose association after the timer was queued; neither this
+        // callback nor a duplicate after rejoining may schedule work.
+        auto lost=h;
+        Host::active=&lost;
+        lost.mainCall=&lost;
+        lost.windowCall=&lost.windowState;
+        lost.associated=0;
+        Host::peerWindowFired(&lost,nullptr);
+        lost.associated=1;
+        Host::peerWindowFired(&lost,nullptr);
+        assert(lost.windowState==7 && Host::windowJobs==count && Host::scheduled==count-1);
+        auto overdue=h;
+        Host::active=&overdue;
+        overdue.mainCall=&overdue;
+        overdue.windowCall=&overdue.windowState;
+        Host::clockNs=(count==9 ? h.windowNext+3*Host::peerStepNs : h.windowLatest)+1;
+        Host::peerWindowFired(&overdue,nullptr);
+        assert(overdue.windowState==7 && Host::windowJobs==count && Host::scheduled==count-1);
+        Host::clockNs=turns[count-1];
+        Host::active=&h;
+        Host::peerWindowFired(&h,nullptr);
+        assert(Host::scheduled==count && !h.peerRenew.watch.boundary.generation);
+    }
+    assert(count==9 && h.windowState==7 && Host::clockNs==h.windowOpening+drift);
+    assert(Host::clockNs==turns[7]+Host::peerStepNs);
+    assert(!Host::peerFollowTurn(turns[7],h.windowLatest,h.windowNext));
+    assert(!Host::peerFollowTurn(h.windowLatest+1,h.windowLatest,h.windowLatest+2000000));
+    assert(!Host::peerFollowTurn(UINT64_MAX-1,UINT64_MAX,UINT64_MAX));
+    assert(!Host::peerFollowCurrent(h.windowNext,h.windowNext,h.windowNext));
+    assert(!Host::peerFollowCurrent(h.windowNext-1,h.windowNext,h.windowNext+1));
+    assert(turns[0]==h.windowOpening-Host::localPeriodNs);
+    assert(turns[1]==h.windowOpening-8000000 && turns[2]==h.windowOpening-3000000);
+    Host::peerWindowFired(&h,nullptr);
+    Host::peerWindowSchedule(&h,h.windowToken,turns[0],h.windowOpening,h.windowLatest);
+    assert(Host::windowJobs==count && Host::scheduled==count);
+    Host::windowJobs=0;
+    path->leave(count);
+    return count;
+}
+
 extern "C" void peer_handoff_clock_checks(void) {
     auto &h=path->host;
     auto &p=h.peerRenew;

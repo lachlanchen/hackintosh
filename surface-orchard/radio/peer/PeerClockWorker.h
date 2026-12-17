@@ -17,7 +17,7 @@ static inline int orchard_predict_arm_clock(orchard_probe *p,void *adapter,t_ptr
     return orchard_predict_move(&p->prediction,OrchardPredictMeasured,OrchardPredictReading);
 }
 
-/* Keep ownership of all eight addresses through adapter teardown. A
+/* Keep ownership of all ten addresses through adapter teardown. A
  * completion can run under the command lock, including during cancel.
  * It never waits, starts another command or releases the allocation. */
 static inline int orchard_predict_clock_return(orchard_probe *p,mlan_adapter *a,
@@ -30,14 +30,15 @@ static inline int orchard_predict_clock_return(orchard_probe *p,mlan_adapter *a,
     orchard_prediction *s=&p->prediction;
     orchard_clock_pair *pair=MNULL;
     t_u32 slot=0;
-    for (unsigned n=0;n<4 && !slot;++n) {
-        pair=n==3 ? &s->local.clocks : n ? &s->anchors[n-1] : &s->calibration;
+    for (unsigned n=0;n<5 && !slot;++n) {
+        pair=n==4 ? &p->watch.clocks : n==3 ? &s->local.clocks :
+             n ? &s->anchors[n-1] : &s->calibration;
         if (r==&pair->io[0].request) slot=2*n+1;
         if (r==&pair->io[1].request) slot=2*n+2;
     }
     if (!slot) return ORCHARD_FOREIGN;
     if (!a || status==MLAN_STATUS_PENDING ||
-        !__atomic_compare_exchange_n(&s->clock_active,&slot,9,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+        !__atomic_compare_exchange_n(&s->clock_active,&slot,11,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
         return ORCHARD_STALE;
     const unsigned phase=slot>=7 ? OrchardPredictArmed : slot<=2 ? OrchardPredictReading :
         ((slot&1) ? OrchardPredictLead : OrchardPredictTrail);

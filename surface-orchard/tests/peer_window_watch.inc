@@ -48,6 +48,10 @@ static void watch_addresses(orchard_probe *p)
                !orchard_registration_renewed(&p->result,&w->result,w->requested_ns));
         orchard_peer_registration stale={0};
         assert(!orchard_host_probe_read(p,&adapter,p->token,before.requested_ns+100000000,&stale));
+        if (watch_round>WatchRounds) {
+            watch_end(p,watch_round-WatchRounds-1);
+            return;
+        }
         now=before.requested_ns+100000000;
         predict_main();
         assert(w->state==OrchardWatchMatched && !p->publication.state && !adapter.orchard_aw.local.revision);

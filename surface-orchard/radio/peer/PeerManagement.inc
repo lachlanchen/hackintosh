@@ -50,6 +50,14 @@ bool OrchardPeerOwner::observe(const orchard_observation &request,bool bracketed
         MarvellW8897MlanHost::queueObservation(host,initial,request,bracketed,clock);
 }
 
+bool OrchardPeerOwner::windowEnd(const orchard_local_schedule &clock) {
+    Guard guard(busy);
+    orchard::wifi::PeerPortReport ports{};
+    return guard && !pending && canDispatch() && matches(ports) &&
+        clock.station==ports.station && clock.peer==ports.peer &&
+        MarvellW8897MlanHost::queueWindowEnd(host,initial,clock);
+}
+
 bool OrchardPeerOwner::confirm(const orchard_confirmation &proof) {
     Guard guard(busy);
     orchard::wifi::PeerPortReport ports{};

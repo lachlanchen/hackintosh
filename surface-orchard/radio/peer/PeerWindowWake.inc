@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// One renewal and one projected window per pinned station. The extra
-// call may queue mainCall, but must never move an existing job later.
-static bool peerWindowLive(Context *host,t_ptr token) {
+// One opening schedule, then at most one independently authorized end.
+// The extra call may queue mainCall, never move an existing job later.
+static bool peerWindowLive(Context *host,t_ptr token,bool ending) {
     auto &p=host->peerRenew;
     if (token<=3 || token-3>UINT32_MAX || isShuttingDown(host) ||
         !host->mainCall || !host->windowCall || host->windowCall==host->mainCall ||
@@ -11,6 +11,10 @@ static bool peerWindowLive(Context *host,t_ptr token) {
         __atomic_load_n(&host->peerProbe.box.cancelled,__ATOMIC_ACQUIRE) ||
         __atomic_load_n(&p.box.cancelled,__ATOMIC_ACQUIRE)) return false;
     const auto phase=__atomic_load_n(&p.prediction.target.phase,__ATOMIC_ACQUIRE);
+    if (ending)
+        return phase==OrchardPredictArmed &&
+            __atomic_load_n(&p.watch.lease.phase,__ATOMIC_ACQUIRE)==OrchardEndReady &&
+            !__atomic_load_n(&p.watch.box.cancelled,__ATOMIC_ACQUIRE);
     // A main turn can own the prediction briefly while deciding to wait.
     return phase==OrchardPredictWaiting || phase==OrchardPredictOwned;
 }
@@ -22,42 +26,66 @@ static bool peerWindowLive(Context *host,t_ptr token) {
 
 // windowCall has THREAD_CALL_OPTIONS_ONCE. The MLAN owner schedules the
 // first turn. Only that call may then re-arm itself, before kicking main.
+// Opening: 0 unused, 1 claimed, 2 queued, 3 in progress or lost, 4 done.
+// End: 4 available, 5 claimed, 6 queued, 7 in progress or spent,
+// 8 queued for one post-transition turn only.
 // Shutdown excludes new admissions and drains both calls twice.
-static void peerWindowArm(Context *host,t_u64 now,t_u64 next) {
+static void peerWindowArm(Context *host,t_u64 now,t_u64 next,bool ending,bool follow=false) {
     uint64_t deadline=0;
     if (next>now) clock_interval_to_deadline(t_u32(next-now),1,&deadline);
-    if (!peerWindowLive(host,host->windowToken)) return;
+    if (!peerWindowLive(host,host->windowToken,ending)) return;
     host->windowNext=next>now ? next : now;
-    __atomic_store_n(&host->windowState,2,__ATOMIC_RELEASE);
+    __atomic_store_n(&host->windowState,follow ? 8u : ending ? 6u : 2u,__ATOMIC_RELEASE);
     if (next>now) thread_call_enter_delayed(host->windowCall,deadline);
     else thread_call_enter(host->windowCall);
 }
 
 static void peerWindowFired(thread_call_param_t arg,thread_call_param_t) {
     auto *host=static_cast<Context *>(arg);
-    t_u32 armed=2;
-    if (!__atomic_compare_exchange_n(&host->windowState,&armed,3,false,
+    t_u32 armed=__atomic_load_n(&host->windowState,__ATOMIC_ACQUIRE);
+    if (armed!=2 && armed!=6 && armed!=8) return;
+    const bool ending=armed!=2,follow=armed==8;
+    if (!__atomic_compare_exchange_n(&host->windowState,&armed,ending ? 7u : 3u,false,
                                      __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return;
     t_u64 now=0;
     const auto token=host->windowToken;
-    if (!peerWindowLive(host,token) ||
+    if (!peerWindowLive(host,token,ending) ||
         bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || now<host->windowNext ||
-        now>host->windowLatest || !peerWindowLive(host,token)) return;
-    if (now<host->windowOpening)
-        peerWindowArm(host,now,peerNextTurn(now,host->windowOpening));
-    if (peerWindowLive(host,token)) thread_call_enter(host->mainCall);
+        (!follow && now>host->windowLatest) || !peerWindowLive(host,token,ending)) return;
+    if (follow) {
+        if (!peerFollowCurrent(now,host->windowNext,host->peerRenew.watch.lease.clock.expires_ns))
+            return;
+    } else if (ending && now>=host->windowOpening-peerStepNs) {
+        const auto next=peerFollowTurn(now,host->windowLatest,host->peerRenew.watch.lease.clock.expires_ns);
+        if (next) peerWindowArm(host,now,next,true,true);
+    } else if (now<host->windowOpening) {
+        const auto target=host->windowOpening;
+        peerWindowArm(host,now,ending ? peerReturnTurn(now,target) : peerNextTurn(now,target),ending);
+    } else if (!ending) {
+        // Publish completion only after the opening callback is done
+        // with the timer fields. Pending, stale and lost turns stay spent.
+        __atomic_store_n(&host->windowState,4,__ATOMIC_RELEASE);
+    }
+    if (peerWindowLive(host,token,ending)) thread_call_enter(host->mainCall);
 }
 
 static void peerWindowSchedule(void *context,t_ptr token,t_u64 measured,t_u64 opening,t_u64 latest) {
     auto *host=static_cast<Context *>(context);
-    t_u32 unused=0;
-    if (!host || !__atomic_compare_exchange_n(&host->windowState,&unused,1,false,
+    if (!host) return;
+    const auto &lease=host->peerRenew.watch.lease;
+    const bool ending=__atomic_load_n(&lease.phase,__ATOMIC_ACQUIRE)==OrchardEndReady;
+    if (ending && (lease.clock.probe!=token+11 || !lease.clock.edge_ns ||
+                   opening!=lease.clock.edge_ns+4*localPeriodNs+peerStepNs ||
+                   latest!=opening+peerStepNs || measured<lease.posted_ns ||
+                   latest>=lease.clock.expires_ns)) return;
+    t_u32 unused=ending ? 4 : 0;
+    if (!__atomic_compare_exchange_n(&host->windowState,&unused,unused+1,false,
                                               __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return;
     t_u64 now=0;
     if (!measured || !opening || opening>latest || latest<measured ||
-        latest-measured>=100000000 || !peerWindowLive(host,token) ||
+        latest-measured>=100000000 || !peerWindowLive(host,token,ending) ||
         bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || now<measured || now>latest ||
-        !peerWindowLive(host,token)) return;
+        !peerWindowLive(host,token,ending)) return;
     host->windowToken=token;
     host->windowOpening=opening;
     host->windowLatest=latest;
@@ -67,5 +95,6 @@ static void peerWindowSchedule(void *context,t_ptr token,t_u64 measured,t_u64 op
     // the timer nor the network gate can read an ordinal or follow it.
     const auto &s=host->peerRenew.prediction;
     const bool early=s.local.read_local && !s.local.retired && s.calibration.consumed;
-    peerWindowArm(host,now,early ? peerNextTurn(now,opening) : opening);
+    const auto next=ending ? peerReturnTurn(now,opening) : peerNextTurn(now,opening);
+    peerWindowArm(host,now,early ? next : opening,ending);
 }

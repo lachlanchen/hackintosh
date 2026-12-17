@@ -19,6 +19,7 @@ bool queueObservation(Context *,const orchard_peer_registration &,const orchard_
                       const orchard_local_schedule *);
 bool queueConfirmation(Context *,const orchard_peer_registration &,const orchard_confirmation &);
 bool queueReceipts(Context *,const orchard_peer_registration &,const orchard_station_receipts &);
+bool queueWindowEnd(Context *,const orchard_peer_registration &,const orchard_local_schedule &);
 bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,uint64_t &,orchard_sync_request *);
 bool changePeer(Context *,const orchard_peer_registration &,bool,uint64_t &,const orchard_sync_request *);
 bool outputPeer(Context *,const orchard_peer_registration &,mbuf_t);
@@ -45,6 +46,7 @@ public:
     bool prepare(MarvellW8897Controller *,uint64_t,OrchardPeerCall *,Admission);
     bool witness();
     bool observe(const orchard_observation &,bool bracketed=false,const orchard_local_schedule *clock=nullptr);
+    bool windowEnd(const orchard_local_schedule &);
     bool confirm(const orchard_confirmation &);
     bool receipts(const orchard_station_receipts &);
     // One confirmed action, then one request for clock calibration.
