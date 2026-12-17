@@ -103,6 +103,7 @@ class Decode final {
             };
             const auto &image=owner.work.image.image;
             return apart(this,sizeof(*this)) && apart(&owner,sizeof(owner)) &&
+                   apart(owner.work.domain,sizeof(*owner.work.domain)) &&
                    apart(image.p,image.size) && apart(&owner.commands,1) && apart(&owner.work.gate,1);
         }
         bool observe() {
@@ -129,7 +130,7 @@ public:
 #ifdef ORCHARD_PMU_POST
     // Caller provides exclusive kernel storage. A survey is historical
     // evidence, never authority to reserve VRAM, open a FIFO or start DMA.
-    [[nodiscard]] Receipt run(frame::Survey &output) {
+    [[nodiscard]] Receipt run(frame::Survey &output,const DomainLease<IOMapper> &domain) {
 #else
     [[nodiscard]] Receipt run() {
 #endif
@@ -137,7 +138,16 @@ public:
         const Receipt uncertain{Progress::isolated,vbios::devinit::Result::badReceipt};
         if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !candidate()) return refused;
         IOLockLock(&commands);
+#ifdef ORCHARD_PMU_POST
+        if (live() && domain.same(work.d.mapper)) {
+            work.domain=&domain;
+            work.service=work.d.owner.getRegistryEntryID();
+            work.endpointId=work.d.pci.getRegistryEntryID();
+        }
+        const bool ready=work.domain && acquire();
+#else
         const bool ready=acquire();
+#endif
         IOLockUnlock(&commands);
         if (!ready) return attempted ? uncertain : refused;
 
@@ -153,7 +163,16 @@ public:
         IOLockLock(&commands);
         const bool parked=change<enabled,masked>() && change<masked,0>();
 #ifdef ORCHARD_PMU_POST
-        if (parked && result.state==Progress::completed) output=post.measured;
+        if (parked && result.state==Progress::completed) {
+            if (post.measured.state==frame::Observation::Complete) {
+                auto &record=post.measured.post;
+                record.domain=&domain;
+                record.service=work.service;
+                record.endpoint=work.endpointId;
+                record.parkedNs=work.budget.lastNs();
+            }
+            output=post.measured;
+        }
 #endif
         IOLockUnlock(&commands);
         return parked ? result : uncertain;

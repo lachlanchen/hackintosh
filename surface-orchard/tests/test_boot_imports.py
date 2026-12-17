@@ -50,16 +50,17 @@ class BootImportTests(unittest.TestCase):
         self.check_exact_providers("PmuDecodeTrace.o", gpu.PMU_DECODE_OBJECT,
                                    gpu.verify_pmu_decode, owners, write)
 
-    def test_pmu_post_survey_adds_only_stack_protection(self):
+    def test_pmu_post_survey_adds_registry_identity_and_stack_protection(self):
         owners = gpu.PMU_POST_IMPORTS
         self.assertNotIn(gpu.PMU_POST_OBJECT, (gpu.PMU_PORT_OBJECT, gpu.PMU_HOST_OBJECT,
                                                gpu.PMU_POLL_OBJECT, gpu.PMU_DECODE_OBJECT))
         self.assertEqual({**gpu.PMU_DECODE_IMPORTS,
+                          gpu.ENTRY_SYMBOL: "com.apple.kpi.iokit",
                           "___stack_chk_fail": "com.apple.kpi.libkern",
                           "___stack_chk_guard": "com.apple.kpi.libkern"}, owners)
         self.assertFalse(any("DMA" in s for s in owners))
         self.check_exact_providers("PmuPostTrace.o", gpu.PMU_POST_OBJECT,
-                                   gpu.verify_pmu_post, owners, "_IOLockLock")
+                                   gpu.verify_pmu_post, owners, gpu.ENTRY_SYMBOL)
 
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),

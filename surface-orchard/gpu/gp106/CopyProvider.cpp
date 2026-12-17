@@ -47,18 +47,23 @@ bool HostDispatch::fresh() {
     // Bound all setup to one runlist interval. This is admission only;
     // expiry must not interfere with stopping DMA or releasing mappings.
     const auto now=nowNs();
-    if (!issued_ || now<last_ || now-issued_>=channel::Runlist::budgetUs*1000) return false;
+    if (!post_.parkedNs || post_.parkedNs>issued_ || now<last_ ||
+        now-post_.parkedNs>=channel::Runlist::budgetUs*1000) return false;
     last_=now;
     return true;
 }
 
-bool HostDispatch::begin(const HostGrant &job,const Allocation &a,uint64_t previous) {
+bool HostDispatch::begin(const HostGrant &job,const Allocation &a,const Origin &source,uint64_t previous) {
     const auto &lane=assignment_.lane;
     const unsigned channels=assignment_.channels;
     if (__atomic_exchange_n(&used_,true,__ATOMIC_ACQ_REL) ||
         &a.device.pci!=&parent_ || &a.device.owner!=&owner_ ||
         &lead_!=&a.lead || !job.ticket || job.ticket!=job_.ticket ||
         !job.generation || job.generation!=job_.generation ||
+        post_.domain!=&source.domain || !source.domain.same(a.device.mapper) ||
+        post_.service!=source.service || post_.endpoint!=source.endpoint ||
+        post_.generation!=job.generation || post_.base!=a.base ||
+        post_.ordinal!=previous || previous<2 ||
         a.instance!=lane.instance || lane.instance>=route::copies ||
         lane.engine>=status::engines || lane.pbdma>=status::queues ||
         lane.list>=channel::fifo::lists || !assignment_.domains.valid() ||
@@ -68,6 +73,18 @@ bool HostDispatch::begin(const HostGrant &job,const Allocation &a,uint64_t previ
     // evidence may have exactly the same register contents.
     ordinal_=previous+4;
     return power_.enter();
+}
+
+// Compare new observations before any channel mapping. The post table
+// supplies no PFIFO information: that must come from two fresh reads and
+// the independently reserved assignment, even if every word matches.
+bool HostDispatch::continuous(const frame::Reading &r,const frame::RouteEvidence &e) const {
+    const auto &p=post_;
+    return p.generation==r.second.generation && p.ordinal+1==r.first.ordinal &&
+        r.second.ordinal+1==e.first.ordinal && e.second.ordinal==ordinal_ &&
+        p.boot0==r.second.boot0 && p.sizeWord==r.second.sizeWord &&
+        p.posted==r.posted && p.mc==r.enabled.mc && p.pb==r.enabled.pb &&
+        !__builtin_memcmp(p.devices,e.second.device,sizeof(p.devices));
 }
 
 bool HostDispatch::approve(const Placement &p) {
@@ -226,7 +243,7 @@ Result Provider::runOnce(Scheduler &scheduler,HostDispatch *host,uint64_t previo
     const auto &a=reservation_.allocation_;
     if (host) {
         const auto &pool=reservation_.pool_;
-        if (!reservation_.system_ || !host->begin({pool.generation,pool.ticket},a,previous))
+        if (!reservation_.system_ || !host->begin({pool.generation,pool.ticket},a,origin_,previous))
             return {finish(State::spent,Exit::refused),refused};
         reservation_.dispatch_=host;
     }

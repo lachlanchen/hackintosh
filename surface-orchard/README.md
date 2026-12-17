@@ -391,11 +391,11 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Bluetooth | Owner observed automatic AirPods reconnect; macOS reported the Bluetooth audio output selected | Repeated cold-boot and sleep/wake cycles |
 | [Battery](docs/BATTERY.md) | One pack published on macOS; optional read-only historical Windows two-pack comparison | Live base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |
-| [Touchpad while typing](docs/DAILY-USE.md#type-cover-typing-guard) | USB report layout checked; guard built and callbacks replayed with synthetic input | Separate boot and physical typing/drag/wake test; not installed |
+| [Touchpad while typing](docs/DAILY-USE.md#type-cover-typing-guard) | Combined USB boot reports the 400 ms guard enabled. The automatic `work.cfg` also includes the plugin. | Physical typing, click, drag and wake tests; internal daily driver unchanged |
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed. LocalSend is offered in Share for files and text | Native peer transfer, end-to-end LAN sharing and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
 | [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Notarized build 11 installed and activated, both formats verified | Build 11 live calls, front full-window rate, daily boot qualification and IR scene |
-| NVIDIA/CUDA | [GP106 identified and training image mapped and released](docs/NVIDIA-RESEARCH.md#physical-v2-on-the-surface); [training queue and channel retirement simulated](docs/NVIDIA-RESEARCH.md#pascal-channel-lifetime) and [boot variables tested in a VM](docs/NVIDIA-RESEARCH.md#virtual-boot-regression). Normal boot keeps GPU off. | Physical VRAM measurement, GPU command completion and CUDA training on macOS 15 |
+| NVIDIA/CUDA | [GP106 identified](docs/NVIDIA-RESEARCH.md#cached-pci-queries) at PCIe Gen 3 x4. The [combined test](docs/FUSION.md#extended-timed-menu) released 12 host pages. GPU initialization was needed and the board read was not confirmed. Normal boot keeps the GTX off. | Board firmware verification, physical VRAM measurement, GPU command completion and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA
 implementation. Metal reports the spoofed device name `Intel(R) UHD Graphics 617`;

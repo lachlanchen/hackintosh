@@ -31,6 +31,8 @@ class Poll final : private Authority {
     const IOLock *commandLock=nullptr;
 #ifdef ORCHARD_PMU_POST
     uint32_t posted=0;
+    const DomainLease<IOMapper> *domain=nullptr;
+    uint64_t service=0,endpointId=0;
 #endif
 #endif
     enum State : unsigned { fresh, checking, active, closed };
@@ -44,10 +46,17 @@ class Poll final : private Authority {
     unsigned phase=fresh;
 
     bool live(unsigned state=active) const {
+#ifdef ORCHARD_PMU_POST
+        if (domain && !domain->live()) return false;
+#endif
         return __atomic_load_n(&phase,__ATOMIC_ACQUIRE)==state &&
                __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==lease.generation;
     }
     bool owns() const {
+#ifdef ORCHARD_PMU_POST
+        if (domain && (!domain->same(d.mapper) || !service || !endpointId || service==endpointId ||
+            d.owner.getRegistryEntryID()!=service || d.pci.getRegistryEntryID()!=endpointId)) return false;
+#endif
         return !d.owner.isInactive() && !d.pci.isInactive() && d.owner.getProvider()==&d.pci &&
                d.pci.isOpen(&d.owner) && d.owner.getWorkLoop()==&loop &&
                !loop.onThread() && !loop.inGate();
@@ -90,6 +99,12 @@ class Poll final : private Authority {
         const auto address=reinterpret_cast<uintptr_t>(p);
         const auto start=reinterpret_cast<uintptr_t>(this);
         const auto ownerGate=reinterpret_cast<uintptr_t>(&gate);
+#ifdef ORCHARD_PMU_POST
+        if (domain) {
+            const auto held=reinterpret_cast<uintptr_t>(domain);
+            if (address<held ? held-address<n : address-held<sizeof(*domain)) return false;
+        }
+#endif
 #ifdef ORCHARD_PMU_DECODE
         const auto serial=reinterpret_cast<uintptr_t>(commandLock);
         if (seeded && (!serial || (serial>=address && serial-address<n) ||

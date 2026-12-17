@@ -3739,6 +3739,38 @@ installed, executed or copied into the project. In particular, the
 has a board ID in the deprecated v1 layout, not at the same offset in
 v2. Neither that field nor a matching file name proves provenance.
 
+#### Windows display record (2026-12-17)
+
+The active display class from this machine's saved Windows installation
+had exactly one NVIDIA GeForce GTX 1060 with the Microsoft subsystem
+above. Driver `27.21.14.6140` reported the BIOS label `86.6.62.0.1`.
+This is a **Windows string**, not a measured board version, checksum,
+firmware source, active power state or authorization. A read-only check
+of that display slot with [dissect.regf](https://pypi.org/project/dissect.regf/3.14/)
+and the same selection logic found no saved `Session` key (exit 77).
+No registry load, journal replay, live driver call or image export.
+This result cannot tell whether a cache exists while Windows is running.
+
+Optional, only when already running Windows on that same machine:
+with standard Windows Python 3, as a normal user, run
+`py -3 -I tools\gp106_display.py` from the source directory. No project
+dependencies or administrator access. [The check](../tools/gp106_display.py)
+uses [winreg](https://docs.python.org/3/library/winreg.html) on the
+display class only, checks the exact PCI and driver names and compares
+two observations of the optional
+[Session cache](https://github.com/kyokenn/vbios_from_reg).
+Missing or ambiguous data stops the check. No alternate driver, service,
+raw disk, write access to the registry or flash utility is needed.
+
+Only to retain a candidate privately, add `--save-private`. This creates
+one new `AppData\Local\Orchard-GP106-*\display.rom` beneath the Windows
+user profile. Never publish the bytes. Check the unaltered private file
+on macOS with `python3 tools/check_gp106_vbios.py --image "$SAVED_ROM"`.
+Even two identical reads and a valid primary checksum do not establish
+independent provenance. The reported digest is **not** a reference pin.
+Short images can inform layout review but cannot satisfy the 576 KiB
+comparison. The Windows API and actual live cached bytes remain untested.
+
 #### Readback after controller completion
 
 `pmu-post` is a separate **host experiment and relocatable object**.
@@ -3779,9 +3811,39 @@ python3 -B tools/gp106_imports.py pmu-post "$BUILD/PmuPostTrace.o"
 ```
 
 Use the second build's directory as `BUILD`. The post object adds
-only the two stack-protection symbols to the cold worker's import set.
-Check the exact object, all 22 symbols and their providers separately
-from the host tests.
+the two stack-protection symbols and the registry ID getter to the
+cold worker's import set. Check the object, all 23 symbols and their
+providers separately from the host tests. The post build explicitly
+uses strong stack protection even after the inventory reader started
+using the caller's table instead of a second 256-byte stack buffer.
+
+#### From initialization to a host copy
+
+A successful power-controller run does not establish that a later copy
+will use the same GPU or mapper. The private [record](../gpu/gp106/AfterInit.hpp)
+links two **non-boot** builds. It can reject an independently authorized
+job, never issue one. No kernel pointer in this record may cross into
+userspace, the registry or a file. The caller keeps the original mapper
+lease alive through both operations.
+
+* Before the first PCI write, check the exact retained mapper and two
+  distinct registry entries. Check again on the programming and survey
+  paths. Only after a complete survey and verified PCI command restoration
+  may the worker return the binding and the last clock observation.
+* The [copy owner](../gpu/gp106/CopyProvider.cpp) takes a value copy.
+  Require the same lease, registry IDs, epoch, BAR and ordinal before
+  reopening. Bound admission, including publication, to **less than
+  150 ms from the original observation**, not from creating a new job.
+  A late job still has to release its mappings or remain isolated.
+* Before mapping a channel, compare the two fresh capacity and routing
+  surveys with the prior identity, memory size, posted marker, enable
+  words and all 64 TOP words. The new surveys must supply the PFIFO data
+  and match a separate assignment. An unchanged table alone is not one.
+
+The [controller](../tests/gp106_pmu_post.inc) and
+[copy](../tests/gp106_copy_dispatch.inc) fixtures exercise these checks
+independently. A real initialization, DMA copy and verified kernel result
+are still separate, outstanding tests.
 
 ### Device and address checks (2026-12-13)
 

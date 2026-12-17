@@ -101,6 +101,8 @@ case ${1:-identity} in
     fi
     if $post; then
       units+=(FrameProbe FrameArena)
+      # The inventory reader now compares directly in the result structure.
+      flags+=(-fstack-protector-strong)
       opts+=(-DORCHARD_PMU_POST -DORCHARD_CAPACITY_ONLY -DORCHARD_INVENTORY_ONLY -DORCHARD_ENGINE_PATHS)
     fi
     sources=()

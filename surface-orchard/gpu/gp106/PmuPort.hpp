@@ -41,6 +41,9 @@ public:
         absolutetime_to_nanoseconds(ticks,&ns);
         return observe(ns);
     }
+#ifdef ORCHARD_PMU_POST
+    uint64_t lastNs() const { return lost ? 0 : last; }
+#endif
 };
 #endif
 

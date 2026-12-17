@@ -96,7 +96,8 @@ bool Reservation::allowsSlots(const frame::RouteEvidence &evidence) const {
     if (system_) {
         Placement trial{};
         const auto *expected=dispatch_ ? &dispatch_->assignment_ : nullptr;
-        return placeSystem(size_,evidence,pool_.ticket,a.instance,expected,trial) &&
+        return (!dispatch_ || dispatch_->continuous(size_,evidence)) &&
+               placeSystem(size_,evidence,pool_.ticket,a.instance,expected,trial) &&
                (!dispatch_ || dispatch_->fresh()) && permitted(0);
     }
     // Dry placement only. No grant may survive a failed vacancy scan.

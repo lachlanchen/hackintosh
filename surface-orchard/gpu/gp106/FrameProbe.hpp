@@ -2,6 +2,9 @@
 #pragma once
 #include "FrameArena.hpp"
 #include "Qualification.hpp"
+#if defined(ORCHARD_PMU_POST) || defined(ORCHARD_COPY_CARD)
+#include "AfterInit.hpp"
+#endif
 #ifdef ORCHARD_BOARD_WINDOW
 #include "BoardAudit.hpp"
 #endif
@@ -183,6 +186,9 @@ struct Survey {
     Reading size;
 #ifdef ORCHARD_ENGINE_PATHS
     uint32_t paths=0;
+#endif
+#ifdef ORCHARD_PMU_POST
+    AfterInit post{};
 #endif
 };
 

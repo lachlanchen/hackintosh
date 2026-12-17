@@ -381,9 +381,9 @@ timing or gesture recognition. Do not hot-swap the active input driver.
 
 ### Type Cover compatibility rehearsal
 
-**2026-12-16 local, offline only.** The live Type Cover still reports
-400 ms with no guard marker. No typing change is installed or selected
-by a boot entry. On the original Surface checkout, after verifying
+**2026-12-16 local, offline only.** At the time of this rehearsal the
+Type Cover reported 400 ms without the guard marker. No boot entry
+selected the change yet. On the original Surface checkout, after verifying
 the [private daily reference](FIELD-GUIDE.md#daily-reference):
 
 ```sh
@@ -422,8 +422,9 @@ for the property override. The shared SDK is unchanged.
   and removing the temporary plugin restored the exact input tree.
 
 The offline review does not write to USB, read keys or load a driver.
-The later combined trial reported an enabled guard in the registry.
-The automatic USB profile also carries the reviewed plugin. This is
+On 2026-12-17, `./orchard typing` on the manual `next.cfg` trial reported
+both the 400 ms interval and the enabled marker. The automatic
+[`work.cfg` profile](FIELD-GUIDE.md#automatic-usb) also carries the reviewed plugin. This is
 not proof of correct palm rejection, clicks, drags or wake behavior.
 Keep independent input and recovery for the physical checks above.
 The internal daily driver has not been replaced.

@@ -12,6 +12,8 @@ struct ColdRig {
 #ifdef ORCHARD_PMU_POST
     unsigned event=0,trigger=0,checks[3]{};
     Cold *pending=nullptr;
+    orchard::DomainLease<IOMapper> domain;
+    ~ColdRig() { domain.retire(); }
     void setupPost();
 #endif
 
@@ -60,12 +62,13 @@ struct ColdRig {
 #ifdef ORCHARD_PMU_POST
     struct Job {
         Cold worker;
+        const orchard::DomainLease<IOMapper> &domain;
         fp::Survey output{fp::Observation::None,99,98,{}};
-        pp::Receipt run() { return worker.run(output); }
+        pp::Receipt run() { return worker.run(output,domain); }
         void revoke() { worker.revoke(); }
     };
     Job make() {
-        return {Cold(p.device,p.lease,p.candidate,p.chip.grants,p.loop,p.gate,serial)};
+        return {Cold(p.device,p.lease,p.candidate,p.chip.grants,p.loop,p.gate,serial),domain};
     }
 #else
     Cold make() {
@@ -136,6 +139,12 @@ static void checkPowerDecode() {
         assert(worker.output.present==4 && worker.output.unshared==4);
         assert(orchard_paths_valid(worker.output.paths,4));
         assert(worker.output.size.first.sizeWord==0x307 && worker.output.size.second.ordinal==2);
+        const auto &after=worker.output.post;
+        assert(after.domain==&r.domain && r.domain.same(r.p.mapper) && after.parkedNs);
+        assert(after.service==21 && after.endpoint==22 && after.generation==r.p.epoch && after.ordinal==2);
+        assert(after.boot0==0x136000a1 && after.sizeWord==0x307 && after.base==r.p.lease.base);
+        assert(after.posted==0x102 && after.mc==0x2030112c && after.pb==10);
+        assert(!std::memcmp(after.devices,r.p.bar.pages[5].words+0x700/4,sizeof(after.devices)));
 #endif
         assert(!r.p.pci.command && r.p.chip.starts==2 && r.p.chip.clears==2);
         assert(r.p.ops && (!writes || writes==r.p.ops));

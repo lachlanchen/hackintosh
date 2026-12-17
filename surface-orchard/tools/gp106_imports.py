@@ -46,7 +46,7 @@ AUDIT = ("9d0fad7e9dc35288c09cdf2705245014fb778ad48bd90d0aeedd79dae71f2b99",
          "5033c1f7cc0a3c5ac546e0ac501fac2a5452329d5688bfb135ceaeeb08b4c18a", PMU[2])
 
 
-COPY_OBJECT = "f8bdf0c0778596c6bd53f00d51d5e9649f5ea760c76194dcdffd4720d8c18813"
+COPY_OBJECT = "05460add24b1907f4905281993381845feb8939b35a11cf3b2a31575143f580e"
 COPY_PROVIDERS = {"com.apple.kpi.iokit": 12, "com.apple.kpi.libkern": 8,
                   "com.apple.kpi.mach": 3, "com.apple.iokit.IOPCIFamily": 4}
 ACR_OBJECT = "8873cc4024b4c68d7563e6ee1d5a8ce85dd5517a9e82aa391284f379cf7fd962"
@@ -63,7 +63,7 @@ PMU_PORT_OBJECT = "2bb8e79fe8dca6b1e7b857eea40b8f53284b11fe86fed501bf4f9ec00a8d9
 PMU_HOST_OBJECT = "0933d3f9e189db1219965fc3ff3efed914aab6ea6f7230020213e02d40f9d9ef"
 PMU_POLL_OBJECT = "20df77a9e7511ee49338208f20e119763dc84c35d96c6041d5715152cad286dd"
 PMU_DECODE_OBJECT = "48f77699e7fff1a31b689d350509367aeb96628b598d8a4075f6dfc656e91a82"
-PMU_POST_OBJECT = "cece55b5677ecc0c1762681e4ad45cd623a54cd17c7edcebc05ed0d9593f9d78"
+PMU_POST_OBJECT = "9ed2ca387af849598ae3cf992bbb5dde0a75d4523b3ca8e1929bf261a1660fcc"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
     "__ZN11IOPCIDevice20extendedConfigRead16Ey": "com.apple.iokit.IOPCIFamily",
@@ -92,8 +92,10 @@ PMU_DECODE_IMPORTS = {
     "_IOLockLock": "com.apple.kpi.iokit",
     "_IOLockUnlock": "com.apple.kpi.iokit",
 }
+ENTRY_SYMBOL = "__ZN15IORegistryEntry18getRegistryEntryIDEv"
 PMU_POST_IMPORTS = {
     **PMU_DECODE_IMPORTS,
+    ENTRY_SYMBOL: "com.apple.kpi.iokit",
     "___stack_chk_fail": "com.apple.kpi.libkern",
     "___stack_chk_guard": "com.apple.kpi.libkern",
 }
@@ -122,7 +124,6 @@ CONTROLLER_OBJECTS = {
 }
 FALCON_IMPORTS = {"___bzero", "___stack_chk_fail", "___stack_chk_guard", "_memcmp", "_memcpy"}
 LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"
-ENTRY_SYMBOL = "__ZN15IORegistryEntry18getRegistryEntryIDEv"
 ACK_SYMBOL = "__ZN9IOService22acknowledgePowerChangeEPS_"
 CONFIG_READS = {"__ZN11IOPCIDevice19extendedConfigRead8Ey",
                 "__ZN11IOPCIDevice20extendedConfigRead16Ey",

@@ -65,7 +65,11 @@ bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
 #endif
         // Check configuration and identity between groups of eight reads.
         // Compare in place on the second pass to limit kernel stack use.
+#ifdef ORCHARD_PMU_POST
+        auto &words=r.post.devices;
+#else
         uint32_t words[top::entries];
+#endif
         for (unsigned pass=0;pass<2;++pass) {
             for (unsigned i=0;i<top::entries;++i) {
                 const auto w=Probe::load(table.words+0x700/4+i);
@@ -76,6 +80,9 @@ bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
         }
         top::Inventory engines{};
         if (!top::parse(words,engines)) {
+#ifdef ORCHARD_PMU_POST
+            r.post={};
+#endif
             r.state=Observation::UnknownTable;
             return unchanged();
         }
@@ -98,6 +105,18 @@ bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
         r.size.second={lease.generation,lease.previous+2,boot,Probe::load(size)};
         Capacity checked{};
         if (!unchanged() || !capacity(r.size.first,r.size.second,checked)) return false;
+#ifdef ORCHARD_PMU_POST
+        // Only a complete observation can be compared on a later open.
+        // The owner adds the mapper and time after parking PCI.
+        r.post.generation=lease.generation;
+        r.post.ordinal=r.size.second.ordinal;
+        r.post.base=lease.base;
+        r.post.boot0=boot;
+        r.post.sizeWord=r.size.second.sizeWord;
+        r.post.posted=marker;
+        r.post.mc=mc;
+        r.post.pb=pb;
+#endif
         r.state=Observation::Complete;
         return true;
     };

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // All three pages are new after PPWR teardown. They are never writable.
 void ColdRig::setupPost() {
+    p.owner.entry=21;
+    p.pci.entry=22;
+    assert(domain.acquire(p.mapper));
     auto &bar=p.bar;
     auto id=bar.pages[4].words;
     auto table=bar.pages[5].words+0x700/4;
@@ -29,12 +32,31 @@ void ColdRig::setupPost() {
         case 6: r.pending->revoke(); break;
         case 7: p.bar.shift=4096; break;
         case 8: p.pci.parent=nullptr; break;
+        case 9: r.domain.retire(); break;
+        case 10: ++p.owner.entry; break;
+        case 11: ++p.pci.entry; break;
+        case 12: ++p.mapper.entry; break;
         default: std::abort();
         }
     };
 }
 
 static void verifyPost(const Buffer &image,unsigned writes) {
+    // A missing or stale binding must fail before the first PCI write.
+    for (unsigned i=0;i<5;++i) {
+        ColdRig r(image);
+        auto task=r.make();
+        switch (i) {
+        case 0: r.domain.retire(); break;
+        case 1: ++r.p.mapper.entry; break;
+        case 2: r.p.owner.entry=0; break;
+        case 3: r.p.pci.entry=0; break;
+        case 4: r.p.pci.entry=r.p.owner.entry; break;
+        }
+        assert(task.run().state==PP::refused && task.run().state==PP::refused);
+        assert(r.transitions.empty() && !r.p.ops && !r.p.bar.calls && !r.p.pci.command);
+        assert(task.output.present==99 && !task.output.post.domain && !task.output.post.parkedNs);
+    }
     unsigned isolated=0;
     const auto reject=[&](ColdRig &r) {
         auto task=r.make();
@@ -47,12 +69,13 @@ static void verifyPost(const Buffer &image,unsigned writes) {
         }
         assert(task.output.state==fp::Observation::None && task.output.present==99 &&
                task.output.unshared==98 && !task.output.size.first.generation && !task.output.paths);
+        assert(!task.output.post.domain && !task.output.post.parkedNs);
         assert(task.run().state==PP::refused && r.transitions.size()==2 && r.p.ops==writes);
         for (const auto &page:r.p.bar.pages) assert(!page.acquired || (page.released && page.unmapped));
         ++isolated;
     };
     for (unsigned i=0;i<3;++i) {
-        for (unsigned kind=1;kind<=8;++kind) {
+        for (unsigned kind=1;kind<=12;++kind) {
             ColdRig r(image);
             r.event=kind;
             r.trigger=i;
@@ -109,6 +132,7 @@ static void verifyPost(const Buffer &image,unsigned writes) {
         if (i) {
             assert(b.calls==150 && s.state==fp::Observation::UnknownTable);
             assert(!s.present && !s.unshared && !s.size.first.generation);
+            assert(!s.post.domain && !s.post.parkedNs && !s.post.generation);
         } else {
             fp::Capacity cap{};
             assert(b.calls==151 && s.state==fp::Observation::Complete);
@@ -134,6 +158,6 @@ static void verifyPost(const Buffer &image,unsigned writes) {
         reject(r);
         assert(p.checks>=p.changeAt);
     }
-    assert(isolated==63);
-    std::printf("PPWR inventory: 63 isolated changes, reduced PFB, two incomplete surveys. No DMA.\n");
+    assert(isolated==75);
+    std::printf("PPWR inventory: 75 isolated changes, reduced PFB, two incomplete surveys. No DMA.\n");
 }

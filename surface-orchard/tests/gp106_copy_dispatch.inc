@@ -3,6 +3,8 @@
 enum class DispatchFault {
     none, oldJob, wrongTicket, wrongWord, wrongInstance, range, multiple, zeroMask,
     missingInterrupt, multipleFaults, channelCount, noTime, staleStart,
+    postDomain, postService, postEndpoint, postEpoch, postOrdinal, postBase, postZero, postFuture,
+    postBoot, postSize, postMarker, postMc, postPb, postFirst, postLast,
     wrongEngine, wrongRunList, wrongQueue, wrongMask, shortTable, wrongInterrupt, wrongFault,
     sharedInterrupt, sharedReset, sharedFault, wideFault, unmarkedInterrupt, unmarkedFault,
     sharedQueue, disabledCopy, disabledQueue,
@@ -169,9 +171,32 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
         return tick;
     };
     IOPCIDevice unrelated;
-    alignas(page) HostDispatch permit(offered,{lane,channels,domains},fault==F::wrongWord ? other : lead,
+    orchard::DomainLease<IOMapper> different;
+    frame::AfterInit record{&domain,21,22,f.epoch,53,1000,pci.bar.base,0x136000a1,0x307,2,
+                            f.memory.enabled.mc,f.memory.enabled.pb,{}};
+    __builtin_memcpy(record.devices,table,sizeof(record.devices));
+    switch (fault) {
+    case F::postDomain: record.domain=&different; break;
+    case F::postService: ++record.service; break;
+    case F::postEndpoint: ++record.endpoint; break;
+    case F::postEpoch: ++record.generation; break;
+    case F::postOrdinal: --record.ordinal; break;
+    case F::postBase: record.base^=0x1000000; break;
+    case F::postZero: record.parkedNs=0; break;
+    case F::postFuture: ++record.parkedNs; break;
+    case F::postBoot: record.boot0^=1; break;
+    case F::postSize: record.sizeWord^=0x40000000; break;
+    case F::postMarker: record.posted|=4; break;
+    case F::postMc: record.mc^=1; break;
+    case F::postPb: record.pb^=1; break;
+    case F::postFirst: record.devices[0]^=8; break;
+    case F::postLast: record.devices[63]=2; break;
+    default: break;
+    }
+    alignas(page) HostDispatch permit(offered,{lane,channels,domains},record,fault==F::wrongWord ? other : lead,
                                       fault==F::otherParent ? unrelated : pci,
                                       fault==F::otherService ? static_cast<IOService &>(pci) : f.owner);
+    record={};
     DispatchPower power{fault,life,permit};
     pci.powerContext=&power;
     pci.powerNotice=DispatchPower::notice;
@@ -187,11 +212,11 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     if (fault==F::none) assert(bus.bufferRequests==1 && bus.controls.bufferRequests==1);
     if (fault>=F::oldJob && fault<=F::disabledQueue)
         assert(!bus.bufferRequests && !bus.controls.bufferRequests && !hw.switches);
-    if (fault>=F::wrongEngine && fault<=F::disabledQueue) {
+    if (fault>=F::postBoot && fault<=F::disabledQueue) {
         assert(pci.bar.calls==6 && !pci.bar.pages[6].acquired);
         for (const auto &m:pci.bar.pages) assert(m.acquired==m.unmapped && m.acquired==m.released);
     }
-    const bool early=(fault>=F::oldJob && fault<=F::staleStart) ||
+    const bool early=(fault>=F::oldJob && fault<=F::postFuture) ||
                      (fault>=F::otherParent && fault<=F::earlyOther);
     assert(life.opens==unsigned(!early));
     assert(mapped==target);
@@ -251,6 +276,8 @@ void dispatchTests() {
             checkDispatch(static_cast<DispatchFault>(i),privateMapper,buffered);
     std::printf("GP106 dispatch: %u rejected routes with no channel page or buffer request.\n",
                 4*(1+unsigned(DispatchFault::disabledQueue)-unsigned(DispatchFault::wrongEngine)));
+    std::printf("GP106 dispatch: %u refused initialization records before channel access.\n",
+                4*(1+unsigned(DispatchFault::postLast)-unsigned(DispatchFault::postDomain)));
     std::printf("GP106 dispatch: four mapped jobs and %u interruptions with the host scheduler. No device.\n",
                 4*(unsigned(DispatchFault::end)-1));
 }
