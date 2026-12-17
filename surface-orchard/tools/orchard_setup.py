@@ -60,7 +60,7 @@ def main(argv=None):
     action.add_argument("--compare",type=Path,metavar="OC",
                         help="check a proposed OpenCore folder against the recorded automatic startup profiles")
     action.add_argument("--new",metavar="NAME",
-                        help="create private internal and USB working copies with daily drivers; no installation")
+                        help="create private internal, work.cfg and native.cfg copies; no installation")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
     bt = commands.add_parser("bluetooth", allow_abbrev=False, help="inspect Marvell USB and Bluetooth service launches")
     bt.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")

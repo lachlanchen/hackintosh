@@ -4,6 +4,7 @@
 #error "Isolated peer controller only"
 #endif
 #include "PeerPrediction.h"
+#include "PeerPhase.h"
 
 /* The host knows only the first registration token and the pinned
  * renewal. Never read MLAN state from that thread. Reserve six IDs for
@@ -16,7 +17,7 @@ static inline int orchard_predict_arm_clock(orchard_probe *p,void *adapter,t_ptr
     return orchard_predict_move(&p->prediction,OrchardPredictMeasured,OrchardPredictReading);
 }
 
-/* Keep ownership of all six addresses through adapter teardown. A
+/* Keep ownership of all eight addresses through adapter teardown. A
  * completion can run under the command lock, including during cancel.
  * It never waits, starts another command or releases the allocation. */
 static inline int orchard_predict_clock_return(orchard_probe *p,mlan_adapter *a,
@@ -26,16 +27,16 @@ static inline int orchard_predict_clock_return(orchard_probe *p,mlan_adapter *a,
     orchard_prediction *s=&p->prediction;
     orchard_clock_pair *pair=MNULL;
     t_u32 slot=0;
-    for (unsigned n=0;n<3 && !slot;++n) {
-        pair=n ? &s->anchors[n-1] : &s->calibration;
+    for (unsigned n=0;n<4 && !slot;++n) {
+        pair=n==3 ? &s->local.clocks : n ? &s->anchors[n-1] : &s->calibration;
         if (r==&pair->io[0].request) slot=2*n+1;
         if (r==&pair->io[1].request) slot=2*n+2;
     }
     if (!slot) return ORCHARD_FOREIGN;
     if (!a || status==MLAN_STATUS_PENDING ||
-        !__atomic_compare_exchange_n(&s->clock_active,&slot,7,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+        !__atomic_compare_exchange_n(&s->clock_active,&slot,9,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
         return ORCHARD_STALE;
-    const unsigned phase=slot<=2 ? OrchardPredictReading :
+    const unsigned phase=slot>=7 ? OrchardPredictArmed : slot<=2 ? OrchardPredictReading :
         ((slot&1) ? OrchardPredictLead : OrchardPredictTrail);
     const int accepted=pair->adapter==a && pair->issued==1+((slot-1)&1) &&
         orchard_pair_completed(pair,a->priv[0],r,status);
@@ -61,11 +62,10 @@ static inline int orchard_predict_clock_owner_free(mlan_adapter *a,const orchard
 
 static inline int orchard_predict_clock_drained(mlan_adapter *a)
 {
-    wlan_request_cmd_lock(a);
-    const int ok=orchard_commands_drained(a,MTRUE);
-    wlan_release_cmd_lock(a);
-    return ok;
+    return orchard_phase_idle(a,MTRUE);
 }
+
+#include "PeerPhaseWorker.h"
 
 /* End of the real main loop, outside the command lock. Only a pending
  * command needs process_start; a busy bus or equal time waits for the
@@ -77,6 +77,7 @@ static inline int orchard_worker_clock(mlan_adapter *a)
     if (!p) return 0;
     orchard_prediction *s=&p->prediction;
     const t_u32 phase=__atomic_load_n(&s->target.phase,__ATOMIC_ACQUIRE);
+    if (phase==OrchardPredictArmed) return orchard_worker_phase(a,p);
     const int projection=phase==OrchardPredictReading, lead=phase==OrchardPredictLead;
     if ((!projection && !lead && phase!=OrchardPredictTrail) ||
         __atomic_load_n(&s->clock_active,__ATOMIC_ACQUIRE) ||

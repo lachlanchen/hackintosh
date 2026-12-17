@@ -8,6 +8,12 @@ enum ManagementFault {
     ExpiredFrame, BackwardsClock, WrongSource, NoSignal, LinkChanged, RetireBefore, RetireAfter, ActionCount
 };
 void checkStationTime() {
+    const orchard_management_stamp known{0x11223343,0x11223344,0x11223345,0x11223346,5};
+    uint8_t field[4]{};
+    orchard_management_time_be(field,&known);
+    const uint8_t expected[]={0x11,0x22,0x33,0x44};
+    assert(!memcmp(field,expected,sizeof(field)));
+    unsigned reversed=0;
     const uint64_t bases[]={3,(uint64_t(1)<<32)-500,(uint64_t(1)<<63)-500,
                             UINT64_MAX-262144-1000};
     for (const auto start:bases) {
@@ -18,6 +24,11 @@ void checkStationTime() {
             assert(orchard_management_bound(&accepted,&s));
             const __uint128_t average=(__uint128_t(s.early)+s.late)/2;
             assert(orchard_management_tsf(&accepted)==uint32_t(average));
+            orchard_management_time_be(field,&accepted);
+            uint32_t stored;
+            memcpy(&stored,field,sizeof(stored));
+            assert(__builtin_bswap32(stored)==uint32_t(average));
+            reversed+=stored!=uint32_t(average);
             auto wrong=s;
             --wrong.prior;
             assert(!orchard_management_bound(&accepted,&wrong));
@@ -42,6 +53,8 @@ void checkStationTime() {
     };
     orchard_management_stamp empty{};
     for (const auto &s:bad) assert(!orchard_management_bound(&empty,&s) && !empty.early);
+    assert(reversed==3998);
+    printf("Peer timestamp: 4004 round trips, %u changed by byte order.\n",reversed);
     puts("Management TSF: 4004 bounded midpoints, 20020 changed samples, six invalid bounds.");
 }
 
@@ -122,7 +135,7 @@ void orchardManagementInput(OrchardPeerInterface *peer,ManagementPool *p,
     const auto &b=path->host.peerRenew.prediction.samples[1];
     const auto tsf=uint32_t((__uint128_t(b.early)+b.late)/2);
     assert(tsf && tsf!=UINT32_MAX);
-    for (unsigned i=0;i<4;++i) expected[48+i]=uint8_t(tsf>>(8*i));
+    for (unsigned i=0;i<4;++i) expected[48+i]=uint8_t(tsf>>(24-8*i));
     assert(!memcmp(info,expected,sizeof(expected)));
     assert(++p->submitted==1);
     p->held=false;

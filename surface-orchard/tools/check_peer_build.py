@@ -11,6 +11,7 @@ import tempfile
 
 from native_layout import Image, KERNEL, check_class_size, require, signature
 from peer_dispatch import verify_dispatch
+from peer_controller import verify_action_layout
 
 ROOT = Path(__file__).resolve().parents[1]
 MLAN = Path("nxp-mwifiex/mlan")
@@ -172,6 +173,7 @@ def verify_timeline(kernel):
 def verify_peer(kernel, ast):
     verify_dispatch(kernel)
     verify_timeline(kernel)
+    verify_action_layout(kernel)
     verify_controls(kernel)
     for name in ("IO80211VirtualInterface", "IO80211AWDLProtocol"):
         check_class_size(kernel, name, 0x120)

@@ -342,14 +342,14 @@ extern "C" void peer_handoff_replace(t_u64 stamp,unsigned n) {
     path->leave(1);
 }
 
-extern "C" void peer_handoff_stop(t_u64 stamp,unsigned completed) {
+extern "C" void peer_handoff_stop(t_u64 stamp,unsigned committed,unsigned read) {
     path->enter(stamp);
     auto &c=path->card;
     for (unsigned key=1;key<=OrchardSyncSequence;key<<=1) {
         orchard_sync_request out{};
         assert(!c.owner.read(static_cast<orchard_sync_key>(key),out) && !out.count);
     }
-    assert(path->committed==completed && path->read==completed);
+    assert(path->committed==committed && path->read==read);
     using A=OrchardPeerOwner::Advance;
     c.work.gate=false;
     auto stop=[&] { return c.owner.service(&c,&path->host,path->token,true); };

@@ -7,6 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 from native_wifi_abi import peer_unsupported
 from peer_controller import CREATE, MANAGEMENT_LINK, check_management, check_station
+from peer_controller import ACTION_EVENT, ACTION_INPUT, verify_action_call, verify_action_layout
+from peer_controller import PEER_INPUT, verify_action_consumer
 from boot_imports import check_table, references
 import peer_layout as layout
 import peer_dispatch as dispatch
@@ -37,6 +39,45 @@ def complete():
 
 
 class PeerLayoutTests(unittest.TestCase):
+    def test_action_consumer_requires_peer_overload_and_reviewed_time(self):
+        kernel = Family()
+        with self.assertRaisesRegex(ValueError, "peer input slot"):
+            verify_action_consumer(kernel)
+        kernel.family_names = lambda slot: {PEER_INPUT} if slot == ("IO80211AWDLPeerManager", 70) else set()
+        kernel.symbols = {}
+        with self.assertRaisesRegex(ValueError, "timestamp convention"):
+            verify_action_consumer(kernel)
+        kernel.symbols[PEER_INPUT] = 4096
+        kernel.read = lambda address, length: bytes(length)
+        with self.assertRaisesRegex(ValueError, "timestamp convention"):
+            verify_action_consumer(kernel)
+
+    def test_action_path_requires_reviewed_record_and_direct_call(self):
+        start = 8192
+        data = bytearray(2060)
+        data[1657:1663] = b"\x41\xb8" + (72).to_bytes(4, "little")
+        data[1669:1675] = b"\xba" + (12).to_bytes(4, "little") + b"\xe8"
+        for target in (4096, 16384):
+            data[1675:1679] = (target-start-1679).to_bytes(4, "little", signed=True)
+            verify_action_call(data, start, target)
+            for index in (*range(1657, 1663), *range(1669, 1679)):
+                data[index] ^= 1
+                with self.assertRaisesRegex(ValueError, "buffer handoff"):
+                    verify_action_call(data, start, target)
+                data[index] ^= 1
+            with self.assertRaisesRegex(ValueError, "buffer handoff"):
+                verify_action_call(data[:1678], start, target)
+
+        kernel = Family()
+        kernel.read = lambda address, count: data[:count]
+        for key in (ACTION_EVENT, ACTION_INPUT):
+            kernel.symbols = {key: start}
+            with self.assertRaisesRegex(ValueError, "Missing action"):
+                verify_action_layout(kernel)
+        kernel.symbols = {ACTION_EVENT: start, ACTION_INPUT: target}
+        with self.assertRaisesRegex(ValueError, "record layout"):
+            verify_action_layout(kernel)
+
     def test_management_requires_exact_pool_and_selector(self):
         class Buffers(Family):
             symbols = dict.fromkeys(MANAGEMENT_LINK)

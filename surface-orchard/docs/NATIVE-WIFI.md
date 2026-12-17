@@ -3159,6 +3159,68 @@ must synchronize scheduling with queue access, retire schedules on power
 and policy changes and measure actual dispatch-to-air latency. There is
 no installed transmit path or AirDrop transfer result.
 
+#### Measuring a local window
+
+**2026-12-17, isolated host test.** The [local clock bridge](../radio/peer/PeerPhase.h)
+does not take proposed opening and closing times from the caller. It
+needs an independent, synchronized **local** scheduler reporting its
+generation and unwrapped window ordinal. The [combined test](../tests/peer_prediction.inc)
+still simulates that source and the device. The ordinary Marvell station
+and the Kingston profiles have no such source. A remote counter, Wi-Fi
+association or the time an interrupt arrived cannot stand in for it.
+
+After all six settings are committed and the predicted remote interval
+opens, bracket each of two additional station GETs with local scheduler
+observations. The first two observations must agree. The second pair
+must agree on exactly the next ordinal, even across a 16-bit wrap.
+Keep the same association, prediction, owner, master, country, policy
+and synchronization generation throughout. Each command must drain
+before its concluding observation. Do not reuse the command storage
+or tokens from the remote prediction.
+
+For station clock values `A` and `B` in microseconds, the local edge
+lies between `A` and `B + 1`. Reject a bracket wider than 1 ms.
+Open no earlier than `B + 1` and close no later than `A + 16384`,
+subtracting time at **both** ends for guard and outward-rounded drift.
+Project those limits to continuous time with both GET uncertainties,
+then intersect with the prediction and channel plan. This cannot
+extend a remote deadline or authorize a retune. The owner must retire
+the window if its clock or synchronization changes.
+
+An early version accepted a pair 400 microseconds apart at an unrelated
+station epoch. The pair was internally consistent. Both samples must
+now also agree with the last station calibration from the prediction.
+The [queue tests](../tests/peer_phase.inc) cover that regression, ordinal
+wrap, a repeated identical setting, stale association, delayed and
+replaced readings, token overlap and the exact maximum bracket. Eight
+valid cases and 33 refusals passed with the 8,000 boundary checks.
+
+**MLAN worker.** The [worker](../radio/peer/PeerPhaseWorker.h) now
+owns the last two requests. Its [storage](../radio/peer/PeerPhaseIO.h)
+lives with the probe, separate from the four anchor and two calibration
+requests. Completion can claim only the active address and must release
+it before another sample. Neither a late completion nor cancellation
+permits reuse. Inside the worker, check for drained commands without
+holding a queue lock over a clock read or submission.
+
+The worker samples the local ordinal before and after each GET in
+separate dispatches. An unchanged ordinal between GETs waits for the
+next wake, for at most one millisecond from the first request. A new
+generation, lost synchronization or departure from the approved channel
+invalidates the proof. A four-TU guard applies at both ends. The clock
+reader is an internal dependency, not a radio command or a user-supplied
+callback. With no reader the worker cannot establish a window.
+
+Four valid windows ran through the MLAN command and interrupt code with
+simulated device replies. For **each** new request, the test disconnects
+the station, changes the ordinal, changes generation, removes the reader,
+delays the response, reports failure or corrupts the tag in separate
+runs. All 14 runs discarded the pair and refused a repeated completion,
+without publishing a window. The 252 additional input frames are test
+data, not iPhone traffic.
+This is not evidence of a synchronized local radio, an Apple peer
+interface or an iPhone transfer.
+
 #### Receive queue timing
 
 **Offline only.** The [receive check](../radio/peer/PeerIngress.h) stamps
@@ -3553,8 +3615,21 @@ The [earlier implementation](https://github.com/retropineaple/ForbiddenItlwm/blo
 leaves the tail empty. The [Intel handoff](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L424-L443)
 on 24H32 assigns a 32-bit receive time at byte 48.
 [Its clock convention](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L542-L590)
-requires window times in the same units and time domain. This is not
-confirmation of that field's meaning on 24G720.
+requires window times in the same units and time domain.
+
+**24G720, checked locally.** Both receive-event variants match the
+[Broadcom field order](https://github.com/StreamUnlimited/broadcom-bcmdhd-4359/blob/953f6d11b48a8178904c831722f231627a53a6ef/include/bcmevent.h#L649-L669).
+The Apple producer supplies rate, signal and MAC time at bytes 40,
+44 and 48 of its type-12, 72-byte record. The
+[build check](../tools/peer_controller.py) pins the producer, buffer
+overload, peer-manager dispatch slot and receiving methods. The peer
+report reads the last of these words in **big-endian** order and its
+firmware-time getter returns the result directly. This is a field
+conversion, not an instruction to swap the whole record. With the
+previous x86 encoding, modeling the peer read changed 3,998 of 4,004
+timestamps. All 4,004 now round-trip, including wrapped zero. These
+checks establish neither the physical time origin nor the precision
+or units of the Marvell receive sample.
 
 The [Marvell gate](../radio/peer/PeerRenew.inc) now requires both
 confirmed receipts to belong to the live peer. The first confirmation
@@ -3570,7 +3645,7 @@ modulo 2^32 after the calculation. This bounds rounding and measurement
 error together to 500 microseconds for integer timestamps. A wrapped
 zero is possible. Never substitute a host dequeue time or either value
 from the sender. Only a verified 5 GHz legacy OFDM primary adds the
-20 MHz flag. The rate field remains unspecified. The scheduling path
+20 MHz flag. The rate field stays zero, not a Marvell index. The scheduling path
 still uses full intervals, never the midpoint. Do not combine this
 timestamp with a host-clock window message. No window events, clock
 source, entitlement, or peer transport are granted by this change.

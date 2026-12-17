@@ -157,7 +157,8 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
         } else if (timed) {
             assert(!probe && !readback && !locked && adapter.orchard_probe_slot==timed);
             const orchard_prediction *s=&timed->prediction;
-            if (s->clock_active) assert(s->calibration.issued==2 && s->clock_active==2);
+            if (s->clock_active) assert(s->calibration.issued==2 &&
+                (s->clock_active==2 || (s->clock_active==8 && s->local.clocks.issued==2)));
             else {
                 assert(s->target.phase==OrchardPredictClosing && s->anchors[1].consumed);
                 assert(s->filter.phase==orchard_action_state(OrchardActionRemove,OrchardActionSent));
@@ -193,15 +194,16 @@ static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
         assert(!probe && !readback && !pending && !pair && !secondary);
         orchard_prediction *s=&timed->prediction;
         const unsigned slot=s->clock_active;
-        assert(slot>=1 && slot<=6);
-        orchard_clock_pair *clocks=slot<=2 ? &s->calibration : &s->anchors[(slot-3)/2];
+        assert(slot>=1 && slot<=8);
+        orchard_clock_pair *clocks=slot>=7 ? &s->local.clocks :
+            slot<=2 ? &s->calibration : &s->anchors[(slot-3)/2];
         const unsigned n=clocks->issued;
         assert(n==1+(slot-1)%2 && r==&clocks->io[n-1].request);
         assert(orchard_host_clock_return(timed,&adapter,&overlap.request,status)==ORCHARD_FOREIGN);
         assert(orchard_host_clock_return(timed,NULL,r,status)==ORCHARD_STALE);
         assert(orchard_host_clock_return(timed,&card,r,status)==ORCHARD_STALE);
-        for (unsigned i=0;i<6;++i) {
-            orchard_clock_pair *other=i<2 ? &s->calibration : &s->anchors[i/2-1];
+        for (unsigned i=0;i<8;++i) {
+            orchard_clock_pair *other=i>=6 ? &s->local.clocks : i<2 ? &s->calibration : &s->anchors[i/2-1];
             if (i+1!=slot)
                 assert(orchard_host_clock_return(timed,&adapter,&other->io[i%2].request,status)==ORCHARD_STALE);
         }
@@ -474,6 +476,7 @@ static void pairs(void)
 #include "peer_sync.inc"
 #include "peer_answer.inc"
 #include "peer_publish.inc"
+#include "peer_phase.inc"
 #ifdef ORCHARD_STATION_RING
 #include "peer_prediction.inc"
 #endif

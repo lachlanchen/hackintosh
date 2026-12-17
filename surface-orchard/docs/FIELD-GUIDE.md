@@ -26,10 +26,10 @@ It is not a whole-disk backup, an installer or an independent boot disk.
 | `./orchard daily-base` | Private reference only. No mounted boot volume required. |
 | `./orchard daily-base --compare /path/to/EFI/OC` | Read a proposed OpenCore directory and identify differences from the automatic startup set. Does not edit any file in it. |
 | `./orchard daily-base --prepare` | Reconstruct once from pinned local inputs if absent. Never repairs or replaces an existing copy. |
-| `./orchard daily-base --new next` | Prepare a separate private working pair for an everyday change. Does not copy the running trial, overwrite a workspace or edit boot media. |
+| `./orchard daily-base --new next` | Prepare private copies of the three automatic profiles together. Does not copy the running trial, overwrite a workspace or edit boot media. |
 | `./orchard daily-base --rehearse` | With separate Kingston and internal Ubuntu mounts, read the rescue kit and exercise the actual recovery code on a temporary private copy. No writes to either volume. |
 
-For a new everyday change choose a short lowercase name. Both copies
+For a new everyday change choose a short lowercase name. All three copies
 are local and contain private boot identifiers. Only the config plists
 are writable. Review each separately; a changed file requires review,
 not a new automatic startup exception.
@@ -37,8 +37,18 @@ not a new automatic startup exception.
 ```sh
 ./orchard daily-base --new next
 ./orchard daily-base --compare private/everyday-next/internal/EFI/OC
+./orchard daily-base --compare private/everyday-next/usb/SB2/work
 ./orchard daily-base --compare private/everyday-next/usb/SB2/native
 ```
+
+The local `work.cfg` and `native.cfg` shortcuts must each point directly
+to their own loader. The builder now requires the complete private work
+reference as well as the native one. It will not substitute a manual
+station or GPU trial if the typing guard is missing. Only the three
+copied OpenCore configurations are editable. The ordinary internal
+profile remains unchanged; the USB typing guard still needs a physical
+test. To rehearse all three comparisons in a disposable directory on
+the original checkout, run `ORCHARD_REHEARSE_DAILY=1 python3 -B -m unittest discover -s tests -p test_daily_base.py`.
 
 On 2026-12-16 the installed ordinary station helper matched a clean
 rebuild, and the read-only internal EFI check passed both daily loaders
@@ -53,7 +63,9 @@ not the ordinary internal macOS boot.
 The comparison reads the folder containing `config.plist`, not the
 GRUB shortcut. The USB-only marker selects the known `native.cfg`
 layout with its original bundle names; no USB marker selects the internal
-reference with the two aliased bundles. Simultaneous marks are refused.
+reference with the two aliased bundles. USB copies containing the
+standalone Type Cover driver are checked against the exact work
+projection. Simultaneous marks are refused.
 Feature lines help locate regressions. Only an exact complete tree can
 return 0; a legitimate change still needs its own review. The check does
 not grant automatic startup to test builds, validate a new OS build or

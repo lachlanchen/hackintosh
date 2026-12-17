@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import native_layout as layout
 import check_peer_build as peer
+import peer_controller as controller
 
 
 class LayoutTests(unittest.TestCase):
@@ -103,6 +104,28 @@ class LayoutTests(unittest.TestCase):
             self.assertNotEqual(peer.station_inputs(peer.RECOVERY_HOST)[1][peer.MLAN/name], digest)
         with self.assertRaisesRegex(ValueError, "Unexpected station host"):
             peer.station_inputs("0" * 64)
+
+    @unittest.skipUnless(os.getenv("ORCHARD_NATIVE_BINARY"), "needs local 24G720 kernel")
+    def test_peer_receive_time_chain(self):
+        kernel = layout.Image(layout.KERNEL, 12)
+        peer.verify_action_layout(kernel)
+        read = kernel.read
+        for name, offset in (
+            (controller.ACTION_EVENT, 788), (controller.ACTION_EVENT, 1659),
+            (controller.ACTION_INPUT, 73), (controller.PEER_INPUT, 580),
+            ("__ZN22IO80211AWDLPeerManager23actionFrameProcessInputEP13IO80211BufferjPvm", 1168),
+            ("__ZN15IO80211AWDLPeer17actionFrameReportEP24actionFrameReportContext", 1051),
+            ("__ZN15IO80211AWDLPeer23getFwAFReceiveTimeStampEv", 8),
+        ):
+            def altered(where, size):
+                data = read(where, size)
+                if where != kernel.symbols[name]:
+                    return data
+                return data[:offset] + bytes([data[offset] ^ 1]) + data[offset+1:]
+
+            with self.subTest(name=name, offset=offset), patch.object(kernel, "read", side_effect=altered):
+                with self.assertRaisesRegex(ValueError, "action|timestamp"):
+                    peer.verify_action_layout(kernel)
 
     @unittest.skipUnless(os.getenv("ORCHARD_NATIVE_BINARY"), "needs local 24G720 kernel")
     def test_peer_sync_field_readers(self):

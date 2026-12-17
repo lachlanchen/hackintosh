@@ -26,15 +26,17 @@ namespace {
 struct OrchardActionInfo {
     uint8_t sender[6],pad[6];
     uint32_t version,channel,flags;
-    uint8_t reserved[20];
+    uint8_t reserved[16];
+    uint32_t rate;
     int32_t signal;
-    uint32_t stationUs;
+    uint8_t stationUsBE[4];
     uint8_t tail[20];
 };
 static_assert(sizeof(OrchardActionInfo)==72 && __builtin_offsetof(OrchardActionInfo,version)==12 &&
               __builtin_offsetof(OrchardActionInfo,flags)==20 &&
+              __builtin_offsetof(OrchardActionInfo,rate)==40 &&
               __builtin_offsetof(OrchardActionInfo,signal)==44 &&
-              __builtin_offsetof(OrchardActionInfo,stationUs)==48);
+              __builtin_offsetof(OrchardActionInfo,stationUsBE)==48);
 }
 
 // These are internal gate operations, not Apple virtual-interface setters.
@@ -88,9 +90,10 @@ bool OrchardPeerOwner::management() {
     info.flags=info.channel==6 ? 8 : 16;
     // Rate indices 5..12 with zero rate_info identify legacy OFDM on
     // the 5 GHz primary, not the width of the associated access point.
+    // The Marvell index is not Apple's RX rate. Leave that field zero.
     if (info.channel!=6 && stamp.rate>=5 && stamp.rate<=12) info.flags|=2;
     info.signal=frame->dbm;
-    info.stationUs=orchard_management_tsf(&stamp);
+    orchard_management_time_be(info.stationUsBE,&stamp);
     auto *pool=orchardManagementPool(card);
     if (!pool || !current()) return false;
     auto *buffer=pool->getBuffer();

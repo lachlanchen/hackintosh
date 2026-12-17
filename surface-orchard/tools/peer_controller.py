@@ -30,6 +30,9 @@ LINK_HASH = "59e7837313d6f1d40615fe6adfdf9da5032d9fc0c9b6190a8f995f0bdec41ee9"
 # expected set is its verified station plus the same binding-12 additions.
 LINKS = {12: (1058, LINK_HASH),
          18: (1067, "4f17754661df99e44c1edf3bc9990db63511ecbaba14ca1086471652e66fdafa")}
+ACTION_EVENT = "__ZN30AppleBCMWLANProximityInterface20handleActionFrame_rxERK19IO80211BufferCursor"
+ACTION_INPUT = "__ZN23IO80211VirtualInterface11bpfTapInputEP13IO80211BufferjPvm"
+PEER_INPUT = "__ZN22IO80211AWDLPeerManager16actionFrameInputEP13IO80211BufferjPvm"
 MANAGEMENT_LINK = frozenset((
     "__ZN17IO80211Controller16getMgmtFramePoolEv",
     "__ZN13IO80211Buffer12returnBufferEv",
@@ -37,8 +40,52 @@ MANAGEMENT_LINK = frozenset((
     "__ZN13IO80211Buffer9setLengthEm",
     "__ZNK13IO80211Buffer9getLengthEv",
     "__ZNK13IO80211Buffer11getCapacityEv",
-    "__ZN23IO80211VirtualInterface11bpfTapInputEP13IO80211BufferjPvm",
+    ACTION_INPUT,
 ))
+
+
+def verify_action_call(code, origin, target):
+    # Reviewed x86_64 handoff: r8d = length, edx = event, call rel32.
+    require(len(code) >= 1679 and code[1657:1659] == b"\x41\xb8" and
+            int.from_bytes(code[1659:1663], "little") == 72 and code[1669] == 0xba and
+            int.from_bytes(code[1670:1674], "little") == 12 and code[1674] == 0xe8 and
+            origin + 1679 + int.from_bytes(code[1675:1679], "little", signed=True) == target,
+            "Different action buffer handoff")
+
+
+def verify_action_layout(kernel):
+    # On 24G720 both event variants populate rate, RSSI and MAC time at
+    # 40/44/48. Do not infer timestamp units from the width of the stores.
+    require({ACTION_EVENT, ACTION_INPUT} <= kernel.symbols.keys(), "Missing action receive path")
+    source, target = kernel.symbols[ACTION_EVENT], kernel.symbols[ACTION_INPUT]
+    receive = kernel.read(source, 2060)
+    verify_action_call(receive, source, target)
+    require(sha256(receive).hexdigest() ==
+            "dd8c1d1e59e3482bbc5889c1e21d09a883dc256f4ee6f158187ca85eee2e2c3a" and
+            sha256(kernel.read(target, 174)).hexdigest() ==
+            "5a2b1acaa17c70ec9d8b5e907ca375f72afd01180b376465f02d8b3ad4ad1169",
+            "Recheck the native action record layout for this OS")
+    verify_action_consumer(kernel)
+
+
+def verify_action_consumer(kernel):
+    # The manager receives the same metadata pointer at slot 70. The
+    # report byte-swaps the word at 48; the firmware-time getter does not.
+    _, slots = kernel.table("IO80211AWDLPeerManager", 98)
+    require(kernel.family_names(slots[70]) == {PEER_INPUT}, "Changed peer input slot")
+    for name, span, digest in (
+        (PEER_INPUT, 1806,
+         "196ea570dba029c85e5d78b234c4592f14c1f2acae4e8ad30436442eb4bf4496"),
+        ("__ZN22IO80211AWDLPeerManager23actionFrameProcessInputEP13IO80211BufferjPvm", 4526,
+         "c0bcb653ca3b0b67fb4b93042cc399fe76ca1a403d5f0057f8d9dff65fa9a084"),
+        ("__ZN15IO80211AWDLPeer17actionFrameReportEP24actionFrameReportContext", 13650,
+         "8e9906d8f30209af259c6d95f7f68436b8440520ee8e75f50718330230a89416"),
+        ("__ZN15IO80211AWDLPeer23getFwAFReceiveTimeStampEv", 16,
+         "baf15de5349a7d8563853024d37df2223970dac45bd1bc91258b89dc6f4e0831"),
+    ):
+        require(name in kernel.symbols and
+                sha256(kernel.read(kernel.symbols[name], span)).hexdigest() == digest,
+                "Recheck the peer receive timestamp convention for this OS")
 
 
 def check_management(kernel):

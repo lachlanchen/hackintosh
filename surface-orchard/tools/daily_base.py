@@ -1,4 +1,5 @@
 """Reconstruct this machine's daily boot reference without opening a boot volume."""
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -100,25 +101,39 @@ def create(private, target):
 
 
 def working_copy(name):
-    """Start from both verified daily policies, never from the current trial."""
+    """Keep the typing-guard USB profile and its original fallback together."""
+    from stage_work import WORK, TREE as WORK_TREE
+
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,31}",name):
         raise ValueError("Expected a short lowercase profile name, not a path")
     private = private_folder()
     target = private/("everyday-"+name)
     if target.exists() or target.is_symlink():
         raise FileExistsError("Everyday workspace already exists; nothing replaced")
-    internal, usb = private/NAME, NATIVE.profile
+    internal = private/NAME
     verify(internal)
-    if usb.parent!=private or usb.resolve(strict=True)!=usb:
-        raise ValueError("Expected the local native station profile")
-    native = inventory(usb)
-    if fingerprint(native)!=USB_TREE:
-        raise ValueError("USB daily driver set changed")
     daily = inventory(internal)
+    copies = [(internal,"internal",daily)]
+    menus = {}
+    for slug,profile,pin in (("native",NATIVE,USB_TREE),("work",WORK,WORK_TREE)):
+        source = profile.profile
+        if source.parent!=private or source.resolve(strict=True)!=source or not source.is_dir():
+            raise ValueError("Expected the local "+slug+" station profile")
+        files = inventory(source)
+        if fingerprint(files)!=pin:
+            raise ValueError("USB "+slug+" driver set changed")
+        copies.append((source,"usb/SB2/"+slug,files))
+        shortcut = profile.shortcut
+        if shortcut!=f"if chainloader /SB2/{slug}/OpenCore.efi; then\n  boot\nfi\n".encode():
+            raise ValueError("Unexpected "+slug+" shortcut")
+        menus["usb/"+slug+".cfg"] = shortcut
+    expected = {prefix+"/"+key:pin for _,prefix,files in copies for key,pin in files.items()}
+    expected.update({key:sha256(data).hexdigest() for key,data in menus.items()})
     with tempfile.TemporaryDirectory(dir=private,prefix="review-daily-") as scratch:
-        root = Path(scratch)/"pair"
+        root = Path(scratch)/"profiles"
         root.mkdir(mode=0o700)
-        for source, dest, files in ((internal,root/"internal",daily),(usb,root/"usb/SB2/native",native)):
+        for source, prefix, files in copies:
+            dest = root/prefix
             for key in files:
                 original = source/key
                 if original.resolve(strict=True)!=original or not original.is_file():
@@ -129,19 +144,21 @@ def working_copy(name):
                     shutil.copyfileobj(src,dst)
                     dst.flush()
                     os.fchmod(dst.fileno(),0o600 if key in ("EFI/OC/config.plist","config.plist") else 0o400)
-            if inventory(dest)!=files or inventory(source)!=files:
-                raise ValueError("Daily working copy or reference changed")
-        with (root/"usb/native.cfg").open("xb") as menu:
-            menu.write(NATIVE.shortcut)
-            menu.flush()
-            os.fchmod(menu.fileno(),0o400)
+        for key,data in menus.items():
+            with (root/key).open("xb") as menu:
+                menu.write(data)
+                menu.flush()
+                os.fchmod(menu.fileno(),0o400)
         verify(internal)
-        if verify_payload(root/"internal") != set(daily) or inventory(root/"usb/SB2/native") != native:
+        if any(source.resolve(strict=True)!=source or inventory(source)!=files for source,_,files in copies):
+            raise ValueError("Daily reference changed during preparation")
+        if verify_payload(root/"internal") != set(daily) or inventory(root)!=expected:
             raise ValueError("Prepared daily profile changed before publication")
-        if (root/"usb/native.cfg").read_bytes()!=NATIVE.shortcut or private_folder()!=private:
+        if private_folder()!=private:
             raise ValueError("Workspace changed during preparation")
         exchange(root,target,exclusive=True)
-    print("Prepared private/"+target.name+": internal/EFI/OC and usb/SB2/native with usb/native.cfg.")
+    print("Prepared private/"+target.name+": internal/EFI/OC and usb/SB2/{work,native}.")
+    print("USB: work.cfg with typing guard, native.cfg as the original automatic fallback.")
     print("Working copies only. Check each with ./orchard daily-base --compare before review.")
     print("No boot media changed. Contains personal boot data; never publish this directory.")
     return 0

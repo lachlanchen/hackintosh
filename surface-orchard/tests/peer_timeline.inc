@@ -32,6 +32,7 @@ static void timeline(const orchard_aw_grant *remote,const t_u8 fields[77])
     adapter.country_code[0]='U';
     adapter.country_code[1]='S';
     adapter.region_channel[0]=(region_chan_t){.valid=1,.band=BAND_A,.num_cfp=1,.pcfp=&region};
+    check_phase(remote,r);
     orchard_local_aw owner={.binding=remote->peer,.revision=9,.counter=65535,.country={'U','S'},
         .open_ns=remote->slot.start_ns+100000,.close_ns=remote->slot.end_ns-100000};
     orchard_home_slot slot={0};

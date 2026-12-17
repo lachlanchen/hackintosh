@@ -80,15 +80,16 @@ needs review; the check never changes it.
 **Future changes:** use the [private daily reference](docs/FIELD-GUIDE.md#daily-reference),
 not a GPU or recovery entry, as the starting point for this machine.
 `./orchard daily-base` verifies it without mounting a disk.
-`./orchard daily-base --new next` creates a new, private working pair
-in `private/everyday-next`: `internal/EFI/OC` for direct startup and
-`usb/SB2/native` with the existing `usb/native.cfg` shortcut for USB.
+`./orchard daily-base --new next` creates a private workspace in
+`private/everyday-next`: `internal/EFI/OC` for direct startup,
+`usb/SB2/work` with `usb/work.cfg` for typing protection, and
+`usb/SB2/native` with `usb/native.cfg` for the original USB fallback.
 The driver files are read-only and the configuration plists are separate
-editable copies. Never publish the pair or copy a test driver into it. Before
+editable copies. Never publish the workspace or copy a test driver into it. Before
 using a proposed daily profile, run `./orchard daily-base --compare /path/to/EFI/OC`
 on the original checkout. This compares the station, camera, Bluetooth,
 touch, network fallback, memory mapping, picker and complete files
-against the known daily or native USB copy. It never installs or selects it.
+against the recorded daily profiles. It never installs or selects one.
 
 **Automatic USB setup with the typing guard:** [work.cfg](docs/FIELD-GUIDE.md#automatic-usb)
 uses the native station and dual color camera drivers, with no GPU

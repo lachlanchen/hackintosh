@@ -10,6 +10,34 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 import daily_base as daily
 import orchard_setup
+import stage_work
+
+
+@unittest.skipUnless(os.getenv("ORCHARD_REHEARSE_DAILY")=="1",
+                     "requires all three private daily references")
+class DailyWorkspaceTests(unittest.TestCase):
+    def test_disposable_publication_and_comparison(self):
+        from daily_features import audit
+
+        private=daily.private_folder()
+        publish=daily.exchange
+        with tempfile.TemporaryDirectory(dir=private,prefix="review-daily-") as tmp:
+            root=Path(tmp)/"workspace"
+
+            def redirect(source,target,*,exclusive):
+                self.assertEqual(target,private/"everyday-rehearse-three")
+                self.assertTrue(exclusive)
+                publish(source,root,exclusive=True)
+
+            with patch.object(daily,"exchange",side_effect=redirect) as move, redirect_stdout(StringIO()):
+                self.assertEqual(daily.working_copy("rehearse-three"),0)
+                move.assert_called_once()
+            for folder,count in (("internal/EFI/OC",401),("usb/SB2/native",385),("usb/SB2/work",388)):
+                with self.subTest(folder=folder),redirect_stdout(StringIO()):
+                    self.assertEqual(len(daily.inventory(root/folder)),count)
+                    self.assertEqual(audit(root/folder),0)
+            # OpenCore.efi is already counted in EFI/OC. Only BOOT lives outside.
+            self.assertEqual(len(daily.inventory(root)),401+1+385+388+2)
 
 
 class DailyBaseTests(unittest.TestCase):
@@ -96,16 +124,26 @@ class DailyBaseTests(unittest.TestCase):
         usb.mkdir()
         (usb/"config.plist").write_bytes(b"station-start")
         (usb/"Orchard").write_bytes(b"test")
-        self.mock("NATIVE",profile=usb,shortcut=b"native\n")
+        self.mock("NATIVE",profile=usb,shortcut=b"if chainloader /SB2/native/OpenCore.efi; then\n  boot\nfi\n")
         self.mock("USB_TREE",new=daily.fingerprint(daily.inventory(usb)))
+        self.work=self.parent/"work"
+        self.work.mkdir()
+        (self.work/"config.plist").write_bytes(b"station plus typing")
+        (self.work/"HID").write_bytes(b"reviewed input driver")
+        for p in (patch.object(stage_work,"WORK",profile=self.work,
+                               shortcut=b"if chainloader /SB2/work/OpenCore.efi; then\n  boot\nfi\n"),
+                  patch.object(stage_work,"TREE",daily.fingerprint(daily.inventory(self.work)))):
+            p.start()
+            self.addCleanup(p.stop)
         return usb
 
-    def test_workspaces_have_distinct_files_and_preserve_the_daily_pair(self):
+    def test_workspaces_preserve_all_three_profiles_in_distinct_files(self):
         usb=self.workspace()
         self.assertEqual(self.command("--new","next-1"),0)
         root=self.parent/"everyday-next-1"
         for source, folder, key in ((self.target,root/"internal","EFI/OC/config.plist"),
-                                    (usb,root/"usb/SB2/native","config.plist")):
+                                    (usb,root/"usb/SB2/native","config.plist"),
+                                    (self.work,root/"usb/SB2/work","config.plist")):
             original=daily.inventory(source)
             self.assertEqual(daily.inventory(folder),original)
             for item in original:
@@ -113,7 +151,10 @@ class DailyBaseTests(unittest.TestCase):
                 self.assertEqual((folder/item).stat().st_mode&0o777,0o600 if item==key else 0o400)
             (folder/key).write_bytes(b"changed")
             self.assertEqual(daily.inventory(source),original)
-        self.assertEqual((root/"usb/native.cfg").read_bytes(),b"native\n")
+        for slug,profile in (("native",daily.NATIVE),("work",stage_work.WORK)):
+            shortcut=root/"usb"/(slug+".cfg")
+            self.assertEqual(shortcut.read_bytes(),profile.shortcut)
+            self.assertEqual(shortcut.stat().st_mode&0o777,0o400)
         with self.assertRaises(FileExistsError):
             self.command("--new","next-1")
         self.assertEqual((root/"internal/EFI/OC/config.plist").read_bytes(),b"changed")
@@ -145,6 +186,34 @@ class DailyBaseTests(unittest.TestCase):
         (usb/"Orchard").write_bytes(b"wrong driver")
         self.assertRaises(ValueError,daily.working_copy,"next")
         self.assertFalse(target.exists())
+        self.move.assert_called_once()
+
+    def test_no_downgrade_or_trial_shortcut_if_work_is_wrong(self):
+        self.workspace()
+        target=self.parent/"everyday-next"
+        with patch.object(stage_work.WORK,"shortcut",daily.NATIVE.shortcut):
+            self.assertRaisesRegex(ValueError,"shortcut",daily.working_copy,"next")
+        (self.work/"HID").unlink()
+        self.assertRaisesRegex(ValueError,"work driver",daily.working_copy,"next")
+        (self.work/"HID").symlink_to(self.source)
+        self.assertRaises(ValueError,daily.working_copy,"next")
+        self.assertFalse(target.exists())
+        self.move.assert_called_once()
+
+    def test_recheck_usb_tree_and_shortcuts_after_copy(self):
+        self.workspace()
+        check=daily.verify_payload.side_effect
+        for name in ("usb/native.cfg","usb/work.cfg","usb/SB2/work/config.plist","usb/extra.cfg"):
+            def altered(root):
+                if root.name=="internal":
+                    path=root.parent/name
+                    if path.exists():
+                        path.chmod(0o600)
+                    path.write_bytes(b"wrong")
+                return check(root)
+            daily.verify_payload.side_effect=altered
+            self.assertRaisesRegex(ValueError,"changed before publication",daily.working_copy,"next")
+            self.assertFalse((self.parent/"everyday-next").exists())
         self.move.assert_called_once()
 
     def test_refuse_bad_staging_without_leaving_a_partial_reference(self):

@@ -46,6 +46,14 @@ static inline uint32_t orchard_management_tsf(const orchard_management_stamp *st
     return (uint32_t)(stamp->early+(stamp->late-stamp->early)/2);
 }
 
+/* Unlike channel and RSSI, the 24G720 peer consumes this word MSB first.
+ * Keep native station time everywhere outside the 72-byte handoff. */
+static inline void orchard_management_time_be(uint8_t out[4],const orchard_management_stamp *stamp)
+{
+    const uint32_t time=orchard_management_tsf(stamp);
+    for (unsigned i=0;i<4;++i) out[i]=(uint8_t)(time>>(24-8*i));
+}
+
 /* RxPD reports a signed SNR and positive noise-floor magnitude. Avoid
  * narrowing the difference, especially on the invalid/sentinel path. */
 static inline int32_t orchard_management_signal(int8_t snr,int8_t noise)
