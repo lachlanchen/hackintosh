@@ -33,6 +33,9 @@ typedef struct {
      * replies. Never use this allocation on the kernel stack. */
     orchard_clock_pair anchors[2];
     orchard_phase_io local;
+    /* Optional, immutable host binding. A wake is not a clock sample. */
+    void (*wake)(void *,t_ptr,t_u64,t_u64,t_u64);
+    void *wake_context;
     orchard_cross_event witnesses[2];
     t_u32 clock_active;
     t_u8 country[COUNTRY_CODE_LEN],count,bracketed;

@@ -23,10 +23,32 @@ static void timeline(const orchard_aw_grant *remote,const t_u8 fields[77])
     for (unsigned i=0;i<12+16*12;++i) for (unsigned bit=0;bit<8;++bit) {
         r[i]^=1u<<bit;
         const int active=i>=12 && i%12==8 && bit==7;
-        assert(orchard_local_mask(r,400,44,&mask)==active);
+        const int gap=i>=12 && i%12==4 && (bit==2 || bit==3); // 44 -> 40 or 36
+        assert(orchard_local_mask(r,400,44,&mask)==(active || gap));
+        if (gap) assert(mask==(t_u16)~(1u<<(i/12-1)));
         r[i]^=1u<<bit;
     }
     assert(orchard_local_mask(r,400,44,&mask) && mask==65535);
+
+    // Only a matching social entry may contribute to the home mask.
+    static const t_u8 group[]={36,40,44,48,149,153,157,161};
+    unsigned mixed=0;
+    for (unsigned ch=0;ch<=255;++ch) for (unsigned flag=0;flag<=255;++flag) {
+        r[16]=(t_u8)ch;
+        r[20]=(t_u8)flag;
+        const int valid=ch==6 ? (flag==10 || flag==138) :
+            (flag==18 || flag==146) && __builtin_memchr(group,ch,sizeof(group))!=NULL;
+        assert(orchard_local_mask(r,400,44,&mask)==valid);
+        if (valid) {
+            assert(mask==(ch==44 ? 65535 : 65534));
+            if (ch!=6 && ch!=44 && ch!=149) assert(!orchard_local_mask(r,400,(t_u8)ch,&mask));
+            ++mixed;
+        }
+    }
+    assert(mixed==18);
+    r[16]=44;
+    r[20]=0x12;
+    puts("Mixed schedule: 65536 channel and flag pairs; no infrastructure-only grants.");
 
     chan_freq_power_t region={.channel=44,.freq=5220};
     adapter.country_code[0]='U';
@@ -39,7 +61,7 @@ static void timeline(const orchard_aw_grant *remote,const t_u8 fields[77])
     assert(owner.open_ns+remote->slot.worst_ns<owner.close_ns);
     // Only the last of the sixteen positions remains on the AP channel.
     for (unsigned i=0;i<15;++i) {
-        r[16+12*i]=149;
+        r[16+12*i]=i%2 ? 149 : 36;
         r[20+12*i]=0x92;
     }
     for (unsigned n=0;n<65536;++n) {

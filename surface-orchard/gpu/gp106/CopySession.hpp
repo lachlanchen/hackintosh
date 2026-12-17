@@ -41,6 +41,7 @@ private:
     bool permitted(uint64_t) const;
     bool resetConfirmed() const;
     bool apartFromTokens(const volatile void *,size_t) const;
+    bool allowsSlots(const frame::RouteEvidence &) const override;
     bool intact() const override;
     bool separate(const volatile void *,size_t) const override;
     frame::Device device() const {

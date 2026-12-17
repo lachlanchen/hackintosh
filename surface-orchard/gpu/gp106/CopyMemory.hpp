@@ -41,6 +41,8 @@ bool allocate(const frame::Reading &,const frame::RouteEvidence &,const Pool &,
               Selection,unsigned instance,frame::Grant &);
 bool place(const frame::Reading &,const frame::RouteEvidence &,frame::Grant,
            unsigned instance,Placement &);
+bool placeSystem(const frame::Reading &,const frame::RouteEvidence &,uint64_t ticket,
+                 unsigned instance,const route::Assignment *expected,Placement &);
 
 // One transfer, one owner, sleepable context. No MMIO or submission.
 // Destruction must never unmap a possibly active or isolated channel.

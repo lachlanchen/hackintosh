@@ -418,6 +418,12 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         require((sizes[0] == previous if revision==12 else 0 < sizes[0] <= 512) and
                 0 < sizes[1] <= 512, "Recheck radio stack budgets")
         print(f"{unit}: {sizes[0]} to {sizes[1]} stack bytes in controller build.", flush=True)
+    wake = (work/"owner-MarvellW8897MlanHost.su").read_text().splitlines()
+    for symbol in ("peerWindowSchedule", "peerWindowFired"):
+        rows = [line.split("\t") for line in wake if symbol in line]
+        require(len(rows) == 1 and len(rows[0]) == 3 and rows[0][2] == "static" and
+                0 < int(rows[0][1]) <= 256, f"Missing or oversized {symbol} callback")
+        print(f"{symbol}: {rows[0][1]} static stack bytes.", flush=True)
     from peer_imports import compare
     imports = names("-ju", combined)
     check_combined(tmp, obj, combined, names("-ju", reference), imports, names("-jgU", combined), revision)

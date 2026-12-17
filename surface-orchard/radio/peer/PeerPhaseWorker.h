@@ -42,7 +42,7 @@ static inline int orchard_worker_phase(mlan_adapter *a,orchard_probe *p)
     orchard_clock_pair *q=&io->clocks;
     const orchard_aw_grant *g=&s->target.grant;
     if (io->retired || __atomic_load_n(&s->clock_active,__ATOMIC_ACQUIRE)) return 0;
-    if (!io->read_local) return proof->target ? orchard_phase_stop(a,s) : 0;
+    if (!io->read_local) return (proof->target || proof->boundary.generation) ? orchard_phase_stop(a,s) : 0;
     if (!proof->target && (!orchard_aw_settled(&a->orchard_aw) ||
         a->orchard_aw.control.seen!=OrchardSyncComplete)) return 0;
     const t_ptr skip=s->cross_serial ? 7 : 3;
@@ -64,7 +64,7 @@ static inline int orchard_worker_phase(mlan_adapter *a,orchard_probe *p)
     if (proof->marks==4) {
         const orchard_local_aw *held=&a->orchard_aw.local;
         if (held->revision!=proof->latest+1 || held->policy!=tick.policy ||
-            !q->consumed || tick.ordinal!=proof->initial.ordinal+1 ||
+            !q->consumed || tick.ordinal!=proof->initial.ordinal+(proof->boundary.generation ? 0 : 1) ||
             !orchard_home_current(a,&g->peer,&g->slot,now,&proof->stamp) ||
             held->close_ns<g->slot.worst_ns || proof->stamp>held->close_ns-g->slot.worst_ns)
             return orchard_phase_stop(a,s);
@@ -77,7 +77,7 @@ static inline int orchard_worker_phase(mlan_adapter *a,orchard_probe *p)
         if (!orchard_phase_begin_on(a,proof,g,&s->calibration,q,sequence,4,s->ppm,&tick,MTRUE))
             return orchard_phase_stop(a,s);
     } else {
-        if (proof->marks==2 && tick.ordinal==proof->initial.ordinal) {
+        if (proof->marks==2 && !proof->boundary.generation && tick.ordinal==proof->initial.ordinal) {
             if (now<proof->first_start || now-proof->first_start>1000000)
                 return orchard_phase_stop(a,s);
             proof->stamp=now;

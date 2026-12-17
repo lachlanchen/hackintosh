@@ -245,7 +245,12 @@ static inline int orchard_predict_project_owned(mlan_adapter *a,orchard_probe *p
         !orchard_home_usable(a,&s->peer,&g->slot) || s->last_ns>g->slot.end_ns-s->worst_ns ||
         g->slot.end_ns-s->worst_ns-s->registration.requested_ns>=100000000)
         return orchard_predict_publish(s,OrchardPredictRetired);
-    return orchard_predict_publish(s,OrchardPredictWaiting);
+    const t_u64 measured=s->last_ns,opening=g->slot.start_ns,latest=g->slot.end_ns-s->worst_ns;
+    if (!orchard_predict_publish(s,OrchardPredictWaiting)) return 0;
+    /* A quiet station may get no interrupt after calibration. Request
+     * one main-loop turn, never permission to advance or transmit. */
+    if (s->wake) s->wake(s->wake_context,p->token,measured,opening,latest);
+    return 1;
 }
 
 static inline int orchard_predict_project(mlan_adapter *a,orchard_clock_pair *pair)
@@ -255,6 +260,30 @@ static inline int orchard_predict_project(mlan_adapter *a,orchard_clock_pair *pa
     if (!p || !orchard_predict_move(&p->prediction,OrchardPredictMeasured,
                                      OrchardPredictOwned)) return 0;
     return orchard_predict_project_owned(a,p,pair,MFALSE);
+}
+
+/* An independent local transition normally precedes the remote opening
+ * guard. Observe at most once per early main dispatch, bracketing the
+ * actual read on the same continuous clock as the prediction. No GET,
+ * control update or queue grant is permitted by this observation. */
+static inline int orchard_predict_boundary(mlan_adapter *a,orchard_probe *p)
+{
+    orchard_prediction *s=&p->prediction;
+    orchard_phase_io *io=&s->local;
+    orchard_boundary *edge=&io->proof.boundary;
+    const orchard_aw_grant *g=&s->target.grant;
+    if (!io->read_local) return !edge->generation;
+    const t_u64 before=s->last_ns;
+    if (s->calibration.consumed && before==s->calibration.io[1].sample.after_ns)
+        return !edge->generation;
+    orchard_local_tick tick={0};
+    return !io->retired && !io->proof.target && s->calibration.consumed &&
+        s->calibration.io[1].sample.after_ns<before &&
+        io->read_local(io->context,&tick) && orchard_predict_mark(a,p) &&
+        s->last_ns<g->slot.start_ns && tick.policy==s->policy &&
+        orchard_aw_same_peer(&g->peer,&tick.binding) &&
+        !__builtin_memcmp(tick.master,g->master,6) &&
+        orchard_boundary_read(edge,tick.generation,tick.ordinal,tick.policy,before,s->last_ns);
 }
 
 /* Called under the real main token after events. Early means wait for a
@@ -272,7 +301,16 @@ static inline int orchard_predict_step(mlan_adapter *a)
     if (!orchard_predict_mark(a,p) || !orchard_change_station(a,p,g,cc) ||
         s->last_ns>g->slot.end_ns-s->worst_ns)
         return orchard_predict_publish(s,OrchardPredictRetired);
-    if (s->last_ns<g->slot.start_ns || !orchard_commands_drained(a,MTRUE)) {
+    if (s->last_ns<g->slot.start_ns) {
+        if (!orchard_predict_boundary(a,p)) return orchard_predict_publish(s,OrchardPredictRetired);
+        orchard_predict_publish(s,OrchardPredictWaiting);
+        return 0;
+    }
+    const orchard_boundary *edge=&s->local.proof.boundary;
+    if (edge->generation && (!s->local.read_local || !edge->upper_ns ||
+        (t_u16)edge->ordinal!=s->samples[1].timing.counter))
+        return orchard_predict_publish(s,OrchardPredictRetired);
+    if (!orchard_commands_drained(a,MTRUE)) {
         orchard_predict_publish(s,OrchardPredictWaiting);
         return 0;
     }

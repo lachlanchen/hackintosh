@@ -14,6 +14,16 @@ extern void peer_handoff_finish(t_u64);
 extern void peer_handoff_read(t_u64,const orchard_sync_request *);
 extern void peer_handoff_replace(t_u64,unsigned);
 extern void peer_handoff_stop(t_u64,unsigned,unsigned);
+extern void peer_window_sample(void *,t_ptr,t_u64,t_u64,t_u64);
+static unsigned wake_checks;
+
+static void predict_wake(void *context,t_ptr token,t_u64 measured,t_u64 opening,t_u64 latest)
+{
+    assert(context==&adapter && measured==now && opening>measured && latest>=opening);
+    assert(!locked && adapter.mlan_processing && !wake_checks);
+    ++wake_checks;
+    peer_window_sample(adapter.orchard_probe_slot,token,measured,opening,latest);
+}
 
 void peer_action_disconnect(void)
 {
@@ -137,13 +147,20 @@ static void predict_main(void)
 #include "peer_dispatch.inc"
 #include "peer_delivery.inc"
 #include "peer_action.inc"
+#include "peer_boundary.inc"
 
 static orchard_local_tick active_tick;
-static unsigned local_accepted,local_refused,local_fault;
+static unsigned local_accepted,local_refused,local_fault,local_aligned,align_fault,boundary_fault;
+static t_u64 aligned_at;
 static int read_ordinal(void *context,orchard_local_tick *out)
 {
     assert(!locked && adapter.mlan_processing && context==&active_tick);
     *out=active_tick;
+    if (aligned_at) {
+        out->policy=adapter.orchard_aw.policy;
+        if (now>=aligned_at) out->ordinal+=1+(now-aligned_at)/16384000;
+        if (boundary_fault==6 && now>=aligned_at) ++out->policy;
+    }
     return 1;
 }
 
@@ -155,7 +172,7 @@ static void measure_local(orchard_probe *p,const orchard_local_tick *start)
     const int before=completions;
     assert(s->target.phase==OrchardPredictArmed && !s->clock_active && !q->issued);
     assert(!adapter.orchard_aw.local.revision && !timed && !pair && !pending);
-    active_tick=*start;
+    if (!aligned_at) active_tick=*start;
     io->read_local=read_ordinal;
     io->context=&active_tick;
     timed=p;
@@ -195,7 +212,7 @@ static void measure_local(orchard_probe *p,const orchard_local_tick *start)
             return;
         }
         assert(!io->retired && io->proof.marks==2*j+2 && !s->clock_active);
-        if (!j) {
+        if (!j && !aligned_at) {
             now+=100000;
             predict_main();
             assert(!s->clock_active && writes==8 && q->issued==1 && !io->retired);
@@ -205,6 +222,7 @@ static void measure_local(orchard_probe *p,const orchard_local_tick *start)
     }
     timed=NULL;
     assert(q->consumed && !q->discard && orchard_clock_idle(&adapter));
+    if (aligned_at) ++local_aligned;
     ++local_accepted;
 }
 
@@ -274,7 +292,11 @@ static void predict_controls(orchard_probe *p,const orchard_clock_pair *prior,un
         dispatch=previous;
     }
     local=a->local;
-    assert(local.revision==3 && local.counter==124 && local.open_ns>now);
+    assert(local.revision==3 && local.counter==(aligned_at ? 4 : 124) && local.open_ns>now);
+    if (aligned_at) {
+        assert(local.open_ns>=aligned_at+4096000 && local.close_ns<=aligned_at+12288000);
+        assert(p->prediction.local.proof.initial.ordinal==65540);
+    }
     now=local.open_ns;
     predict_main();
     assert(orchard_aw_slot(&adapter,local.revision,&g->peer,&usable));
@@ -747,6 +769,10 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
     // One real gate-to-clock handoff; other cases independently exercise
     // the lower-level clock worker even when the test pool rejects a frame.
     const int started=i==InsideClock && !replace;
+    if (started) {
+        s->wake=predict_wake;
+        s->wake_context=&adapter;
+    }
     if (i<LastInstant) {
         const unsigned n=i+replace*LastInstant;
         peer_handoff_management(now,n==InsideClock ? 0 : n ? n : InsideClock,fields);
@@ -786,8 +812,50 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
     }
     assert(s->target.phase==OrchardPredictWaiting && !p->change.phase);
     const orchard_home_slot slot=s->target.grant.slot;
+    if (started) assert(wake_checks==1);
+    aligned_at=0;
+    if (boundary_fault || (i==InsideNext && (!local_fault || align_fault))) {
+        // The model station and the separate host scheduler are phase
+        // locked. The boundary precedes the predicted opening guard.
+        aligned_at=(anchor+65536+8192)*1000;
+        assert(now<aligned_at-200000 && aligned_at+200000<slot.start_ns);
+        active_tick=(orchard_local_tick){.binding=link,.generation=79,.ordinal=65539};
+        if (boundary_fault==10) ++active_tick.ordinal;
+        __builtin_memcpy(active_tick.master,s->target.grant.master,6);
+        s->local.read_local=read_ordinal;
+        s->local.context=&active_tick;
+        now=aligned_at-200000;
+        predict_main();
+        assert(s->local.proof.boundary.lower_ns==now && !s->local.proof.boundary.upper_ns);
+        now=aligned_at+200000;
+        switch (boundary_fault) {
+        case 1: s->local.read_local=NULL; break;
+        case 2: ++active_tick.generation; break;
+        case 3: ++active_tick.ordinal; break;
+        case 4: ++active_tick.master[5]; break;
+        case 5: ++active_tick.binding.association; break;
+        case 7: now=aligned_at+800001; break;
+        case 8: now=aligned_at-200001; break;
+        case 9: now=slot.start_ns; break;
+        }
+        predict_main();
+        if (boundary_fault) {
+            if (boundary_fault==10) {
+                assert(s->target.phase==OrchardPredictWaiting);
+                now=slot.start_ns;
+                predict_main();
+            }
+            assert(s->target.phase==OrchardPredictRetired && !p->change.phase &&
+                   !s->local.clocks.issued && !s->clock_active && !p->publication.state &&
+                   !adapter.orchard_aw.local.revision);
+            return;
+        }
+        assert(s->local.proof.boundary.upper_ns==now && !s->local.clocks.issued);
+        assert(!p->change.phase && !p->publication.state && !adapter.orchard_aw.local.revision);
+    }
     now=slot.start_ns-1;
     predict_main();
+    if (started) assert(wake_checks==1);
     assert(s->target.phase==OrchardPredictWaiting && !p->change.phase);
     ++now;
     const t_u64 end=slot.end_ns-slot.worst_ns;
@@ -831,6 +899,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
 
 static void prediction_cases(t_u8 fields[77])
 {
+    boundary_cases();
     for (int snr=-128;snr<128;++snr) for (int nf=-128;nf<128;++nf) {
         const int ok=nf>0 && nf>snr && nf-snr<=127;
         assert(orchard_management_signal(snr,nf)==(ok ? snr-nf : 0));
@@ -872,9 +941,10 @@ static void prediction_cases(t_u8 fields[77])
         adapter.orchard_secondary_owner=NULL;
     }
     const unsigned projected_frames=ingress.progressed;
-    for (unsigned i=1;i<=14;++i) {
+    for (unsigned i=1;i<=28;++i) {
         adapter.orchard_aw=(orchard_aw_state){0};
-        local_fault=i;
+        local_fault=1+(i-1)%14;
+        align_fault=i>14;
         predict_identity(&first,&second,PredictEnd+LastInstant+i,1);
         predict_run(&second,fields,InsideNext,0);
         assert(local_refused==i && !locked && !mapped && !timer && orchard_clock_idle(&adapter));
@@ -884,6 +954,18 @@ static void prediction_cases(t_u8 fields[77])
         adapter.orchard_secondary_owner=NULL;
     }
     local_fault=0;
+    const unsigned measured_frames=ingress.progressed;
+    for (unsigned i=1;i<=10;++i) {
+        adapter.orchard_aw=(orchard_aw_state){0};
+        boundary_fault=i;
+        predict_identity(&first,&second,PredictEnd+LastInstant+28+i,0);
+        predict_run(&second,fields,LastInstant,0);
+        assert(!locked && !mapped && !timer && orchard_clock_idle(&adapter));
+        orchard_aw_disconnected(&adapter.orchard_aw);
+        adapter.orchard_probe_slot=NULL;
+        adapter.orchard_secondary_owner=NULL;
+    }
+    boundary_fault=0;
     adapter.region_channel[0]=(region_chan_t){0};
     for (unsigned i=0;i<RingSize;++i) {
         const mlan_buffer *p=card.rx_buf_list[i];
@@ -898,7 +980,10 @@ static void prediction_cases(t_u8 fields[77])
     const unsigned windows=2*(PredictEnd+LastInstant-2)-1;
     const unsigned bracket_frames=4*(5+AnchorOverlap-AnchorLeadLate)-1-(AnchorLostEra-AnchorCopied+1);
     assert(projected_frames==windows*packets+22+bracket_frames);
-    assert(ingress.progressed==projected_frames+28*packets);
+    assert(measured_frames==projected_frames+56*packets);
+    // These trials take the automatic path, including a frame while
+    // each lead and trail clock request is in progress.
+    assert(ingress.progressed==measured_frames+20*(packets+2));
     assert(ingress.released==ingress.progressed);
     printf("Peer prediction: %u frames, %d refusals, last ns, no hardware TX.\n",
            projected_frames,PredictEnd-LastInstant-1);
@@ -908,8 +993,11 @@ static void prediction_cases(t_u8 fields[77])
     puts("Clock worker: same and separate dispatch, 10 refusals, late returns and queue reuse.");
     puts("Station anchors: two independent GET_TSF pairs, nine refusals and distinct projection pair.");
     puts("Worker anchors: six pinned requests, 12 interrupted windows and filter removal.");
-    assert(local_accepted==4);
+    assert(local_accepted==4 && local_aligned==2);
+    puts("Aligned phase: two pre-guard edges, two ordinary windows, 14 faults in each path.");
+    printf("Pre-guard observations: 10 rejected transitions and %u additional frames. No grants.\n",
+           (unsigned)ingress.progressed-measured_frames);
     printf("Worker phase: four local windows, eight fixed request addresses, %u faults, %u additional frames.\n",
-           local_refused,(unsigned)ingress.progressed-projected_frames);
+           local_refused,measured_frames-projected_frames);
     puts("Station receipt gate: six timestamp pairs and 120 invalid proofs, including both narrow wraps.");
 }

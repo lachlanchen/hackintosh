@@ -143,12 +143,18 @@ public:
     }
 };
 
+#ifdef ORCHARD_COPY_CARD
+struct RouteEvidence;
+#endif
 #if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_POST)
 struct SurveyFence {
     explicit SurveyFence(IODeviceMemory &b):bar(b) {}
     IODeviceMemory &bar;
 #ifdef ORCHARD_PMU_POST
     virtual uint32_t expectedMarker() const=0;
+#endif
+#ifdef ORCHARD_COPY_CARD
+    virtual bool allowsSlots(const RouteEvidence &) const=0;
 #endif
     virtual bool intact() const=0;
     virtual bool separate(const volatile void *,size_t) const=0;

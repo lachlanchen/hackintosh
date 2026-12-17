@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerOpportunity.h"
+#include "PeerBoundary.h"
 #include "PeerClockStorage.h"
 
 /* A synchronized LOCAL scheduler reads its unwrapped AW ordinal twice
@@ -19,6 +20,7 @@ typedef struct {
     orchard_clock_pair *pair;
     orchard_clock_sample reference;
     orchard_local_tick initial;
+    orchard_boundary boundary;
     t_u64 latest,stamp,stamp_before;
     t_u64 first_us,first_start,first_end;
     t_ptr token;

@@ -114,7 +114,7 @@ def stage_owner(source, tmp, work, revision=12):
                 read = tmp/WIFI/path.name
             require(read.is_file() and not read.is_symlink(), "Invalid peer build source")
             shutil.copyfile(read, work/folder/path.name)
-    patches = ["peer-owner.patch", "peer-pump.patch"]
+    patches = ["peer-owner.patch", "peer-pump.patch", "peer-window-wake.patch"]
     if revision == 12:
         shutil.copyfile(ROOT/"radio/personal/StationScratch.hpp", work/WIFI/"StationScratch.hpp")
         for name in ("StationSpan.hpp", "RadioTrial.hpp"):

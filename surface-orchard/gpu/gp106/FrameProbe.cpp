@@ -142,6 +142,12 @@ bool vacant(Source &source,uint32_t base,View id,View top,View fifo,
         if (!current() || !match(fifo.words+1,s.queueInfo) || !match(fifo.words+2,s.channels) ||
             !reset(st::fifoInterrupt) || !reset(st::mmuFault) || !reset(st::dmaInterrupt) ||
             !reset(reg::preempt)) return false;
+        // Channel pages may take multiple mappings. A stable queue count
+        // alone does not exclude a change of engine or runlist ownership.
+        for (unsigned i=0;i<route::entries;++i)
+            if (!match(top.words+0x700/4+i,s.device[i])) return false;
+        for (unsigned i=0;i<(s.queueInfo&255);++i)
+            if (!match(fifo.words+0x390/4+i,s.runMask[i])) return false;
         for (unsigned i=0;i<reg::lists;++i) if (!reset(reg::status(i))) return false;
         for (unsigned i=0;i<st::engines;++i) if (!reset(st::engine(i))) return false;
         return current();
@@ -259,6 +265,7 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
             !route::decode(pair.first,pair.second,pair.routes)) return false;
 #ifdef ORCHARD_COPY_CARD
         if (device.fence) {
+            if (!ready() || !device.fence->allowsSlots(pair) || !ready()) return false;
             const auto match=[&](const volatile uint32_t *word,uint32_t expected) {
                 return ready() && Probe::load(word)==expected && ready();
             };

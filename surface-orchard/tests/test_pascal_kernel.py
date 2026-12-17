@@ -6,12 +6,63 @@ import unittest
 from unittest.mock import patch
 
 GPU = Path(__file__).resolve().parents[1] / "gpu"
+sys.path.insert(0, str(GPU.parent / "tools"))
 sys.path.insert(0, str(GPU))
 import cuda_pascal as cuda
-from pascal_step_image import extract
+from build_pascal_kernel import compiler_observation, controls
+from pascal_step_image import attributes, block_dimensions, extract, section_table
 
 
 class PascalKernelTests(unittest.TestCase):
+    def test_compile_controls_do_not_change_loader_inputs(self):
+        original = cuda.PTX
+        variants = list(controls())
+        self.assertEqual(len({(level, source) for _,level,source in variants}), 8)
+        self.assertEqual({level for _,level,source in variants if source==original}, {0,1,2})
+        self.assertEqual(original, cuda.training_image(None)[0])
+        data = (GPU/"step.sm61.cubin").read_bytes()
+        step = extract(data)
+        metadata = "SHT_CUDA_RELOCINFO " + " ".join(
+            "EIATTR_"+name+"_WAR" for name in step.driver.workarounds)
+        self.assertEqual(compiler_observation(data, metadata), (
+            step.text, 7, 336, (32,1,1), step.driver.workarounds, step.driver.relocation_actions))
+        with self.assertRaisesRegex(ValueError, "disagrees"):
+            compiler_observation(data, "")
+        _, sections, _ = section_table(data)
+        changed = bytearray(data)
+        changed[sections[".text.step"][4]] ^= 1
+        self.assertNotEqual(compiler_observation(bytes(changed), metadata)[0], step.text)
+        with self.assertRaisesRegex(ValueError, "reviewed"):
+            extract(bytes(changed))
+
+    def test_block_size_is_independent_of_code(self):
+        data = (GPU/"step.sm61.cubin").read_bytes()
+        _, sections, payload = section_table(data)
+        record = struct.pack("<BBHIII", 4, 0x10, 12, 32, 1, 1)
+        header = sections[".nv.info.step"]
+        offset = header[4] + payload(header).index(record)
+        changed = bytearray(data)
+        struct.pack_into("<I", changed, offset+4, 16)
+        info = "SHT_CUDA_RELOCINFO"
+        self.assertEqual(compiler_observation(data, info)[0], compiler_observation(changed, info)[0])
+        self.assertEqual(compiler_observation(changed, info)[3], (16,1,1))
+        with self.assertRaisesRegex(ValueError, "reviewed"):
+            extract(changed)
+        for bad in (b"", record+record, record[:3], record[:-1], struct.pack("<BBH",4,0x10,0)):
+            with self.assertRaises(ValueError):
+                block_dimensions(attributes(bad))
+
+    def test_compare_needs_a_consistent_section_table(self):
+        data = (GPU/"step.sm61.cubin").read_bytes()
+        start = struct.unpack_from("<Q", data, 40)[0]
+        # Oversized table, bad names index, missing name data and duplicate name.
+        for offset, fmt, value in ((40, "<Q", len(data)), (60, "<H", 65), (62, "<H", 0),
+                                    (start+64+24, "<Q", len(data)), (start+2*64, "<I", 0)):
+            changed = bytearray(data)
+            struct.pack_into(fmt, changed, offset, value)
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                section_table(bytes(changed))
+
     def test_native_step_upload_uses_compiled_abi_not_the_elf_header(self):
         from hashlib import sha256
         blob = (GPU/"step.sm61.cubin").read_bytes()

@@ -22,6 +22,10 @@ struct Context {
     t_u32 linkGeneration,associated=1,published=1;
     bool closing=false;
     void *connectLock=nullptr,*mainCall=nullptr;
+    void *windowCall=nullptr;
+    t_u32 windowState=0;
+    t_ptr windowToken=0;
+    t_u64 windowOpening=0,windowLatest=0;
 };
 static Context *active;
 static t_u64 clockNs;
@@ -43,7 +47,22 @@ static void IOLockUnlock(void *lock) {
     assert(locked && lock && lock==active && lock==active->connectLock);
     locked=false;
 }
+using thread_call_param_t=void *;
+static uint64_t dueTicks;
+static unsigned windowJobs;
+static constexpr uint64_t uptime=0x1000;
+static void clock_interval_to_deadline(unsigned ns,unsigned scale,uint64_t *out) {
+    assert(ns && ns<100000000 && scale==1);
+    *out=uptime+ns;
+}
+static void thread_call_enter_delayed(void *call,uint64_t deadline) {
+    assert(active && call==active->windowCall && call!=active->mainCall && !locked);
+    dueTicks=deadline;
+    ++windowJobs;
+}
 static void thread_call_enter(void *call) {
+    if (active && call && call==active->windowCall)
+        return thread_call_enter_delayed(call,uptime);
     assert(!locked && active && call==active && call==active->mainCall);
     ++scheduled;
     if (fault==13) active->closing=true;
@@ -61,7 +80,9 @@ static mlan_status bootTimeCallback(t_void *,t_u64 *now) {
     }
     return MLAN_STATUS_SUCCESS;
 }
+#include "PeerWindowWake.inc"
 #include "PeerRenew.inc"
+#include "peer_wake.inc"
 }
 
 extern "C" void peer_gate(orchard_probe *first,orchard_probe *second,t_u64 sampled) {

@@ -70,18 +70,59 @@ class Step:
                 f"labelsArg = {self.parameters[1]};\n}} }}\n")
 
 
+def section_table(data):
+    """Inspect small local ptxas outputs. Does not produce a launchable Step."""
+    if not 64 <= len(data) <= 1 << 20:
+        raise ValueError("Unexpected compiler output size")
+    elf = struct.unpack_from("<16sHHIQQQIHHHHHH",data)
+    if (elf[0][:6] != b"\x7fELF\x02\x01" or elf[1:4] != (2,190,124)
+            or elf[7] != 0x3d053d or elf[11] != 64 or not 0 < elf[13] < elf[12] <= 64
+            or elf[6] < 64 or elf[6]+64*elf[12] > len(data)):
+        raise ValueError("Not the expected little-endian CUDA executable")
+    headers = list(struct.iter_unpack("<IIQQQQIIQQ",data[elf[6]:elf[6]+64*elf[12]]))
+
+    def payload(h):
+        if h[1] == 8 or h[4]+h[5] > len(data):
+            raise ValueError("Missing section data")
+        return data[h[4]:h[4]+h[5]]
+
+    names = payload(headers[elf[13]])
+    sections = {names[h[0]:names.index(b"\0",h[0])].decode():h for h in headers}
+    if len(sections) != len(headers):
+        raise ValueError("Duplicate section name")
+    return headers,sections,payload
+
+
+def attributes(stream):
+    """The reviewed .nv.info streams have four-byte records and optional payloads."""
+    at = 0
+    while at < len(stream):
+        if len(stream)-at < 4:
+            raise ValueError("Truncated CUDA attribute")
+        fmt, key, val = struct.unpack_from("<BBH",stream,at)
+        at += 4
+        if fmt == 4:
+            if val > len(stream)-at or val % 4:
+                raise ValueError("Invalid CUDA attribute size")
+            yield key,stream[at:at+val]
+            at += val
+        elif fmt in (1,3):
+            yield key,struct.pack("<H",val)
+        else:
+            raise ValueError("Unexpected CUDA attribute")
+
+
+def block_dimensions(attrs):
+    values = [v for key, v in attrs if key == 0x10]
+    if len(values) != 1 or len(values[0]) != 12:
+        raise ValueError("Expected one REQNTID record")
+    return struct.unpack("<III", values[0])
+
+
 def extract(data):
     if len(data) != 2120 or hashlib.sha256(data).hexdigest() != CUBIN_HASH:
         raise ValueError("Only the reviewed sm_61 step cubin is accepted")
-    elf = struct.unpack_from("<16sHHIQQQIHHHHHH",data)
-    if (elf[0][:6] != b"\x7fELF\x02\x01" or elf[1:4] != (2,190,124)
-            or elf[7] != 0x3d053d or elf[11] != 64):
-        raise ValueError("Not the expected little-endian CUDA executable")
-    headers = list(struct.iter_unpack("<IIQQQQIIQQ",data[elf[6]:elf[6]+64*elf[12]]))
-    def payload(h):
-        return data[h[4]:h[4]+h[5]]
-    names = payload(headers[elf[13]])
-    sections = {names[h[0]:names.index(b"\0",h[0])].decode():h for h in headers}
+    headers,sections,payload = section_table(data)
     text, cb = sections[".text.step"], sections[".nv.constant0.step"]
     syms = list(struct.iter_unpack("<IBBHQQ",payload(sections[".symtab"])))
     name, kind, visibility, section, start, size = syms[text[7]&0xffffff]
@@ -89,35 +130,19 @@ def extract(data):
     if (strings[name:strings.index(b"\0",name)] != b"step" or (kind,visibility,start) != (0x12,0x10,0)
             or headers[section] != text or size != text[5] or text[1:3] != (1,6) or text[8] != 32):
         raise ValueError("Expected one complete executable step symbol")
-    # The fixed .nv.info stream uses 4-byte items with optional inline payloads.
-    def attributes(h):
-        stream = payload(h)
-        at = 0
-        while at < len(stream):
-            fmt, key, val = struct.unpack_from("<BBH",stream,at)
-            at += 4
-            if fmt == 4:
-                if val > len(stream)-at or val % 4:
-                    raise ValueError("Invalid CUDA attribute size")
-                yield key,stream[at:at+val]
-                at += val
-            elif fmt in (1,3):
-                yield key,struct.pack("<H",val)
-            else:
-                raise ValueError("Unexpected CUDA attribute")
-    attrs = list(attributes(sections[".nv.info.step"]))
+    attrs = list(attributes(payload(sections[".nv.info.step"])))
     actions = sections[".nv.rel.action"]
     if (actions[1] != 0x7000000b or actions[8:] != (8, 8) or
             any(h[1] in (4, 9) for h in headers) or sections[".nv.info.step"][7] != section):
         raise ValueError("Unreviewed CUDA relocation or code-section link")
-    notes = driver_notes(list(attributes(sections[".nv.info"])), attrs, text[7] & 0xffffff,
+    notes = driver_notes(list(attributes(payload(sections[".nv.info"]))), attrs, text[7] & 0xffffff,
                          payload(text), payload(actions))
     one = dict(attrs)
     cb_sym, base, count = struct.unpack("<IHH",one[0x0a])
     params = [struct.unpack("<IHHI",value) for key,value in attrs if key == 0x17]
     slots = tuple(base + off for _,_,off,_ in sorted(params,key=lambda p:p[1]))
     registers = text[7] >> 24
-    threads = struct.unpack("<III",one[0x10])
+    threads = block_dimensions(attrs)
     if (headers[syms[cb_sym][3]] != cb or cb[7] != section or cb[5] != base+count or
             (base,count,slots) != (0x140,16,(0x140,0x148)) or
             sorted(params) != [(0, 0, 0, 0x21f000), (0, 1, 8, 0x21f000)] or

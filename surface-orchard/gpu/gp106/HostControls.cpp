@@ -99,7 +99,7 @@ IOReturn Payload::reserve(IOMapper &mapper,const HostControls &controls,bool sys
     auto dst=descriptor->getBytesNoCopy();
     if (!dst || !controls.separate(dst,sizeof(Data))) return kIOReturnNoMemory;
     bzero(dst,sizeof(Data));
-    const auto bits=system ? systemDataBits : vm::dmaBits;
+    const auto bits=system ? uint8_t{systemDataBits} : uint8_t{vm::dmaBits};
     command=IODMACommand::withSpecification(kIODMACommandOutputHost64,bits,page,
         IODMACommand::kMapped,sizeof(Data),page,&mapper);
     return command ? kIOReturnSuccess : kIOReturnNoMemory;

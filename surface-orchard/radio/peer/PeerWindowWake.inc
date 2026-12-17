@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// One renewal and one projected window per pinned station. The extra
+// call may queue mainCall, but must never move an existing job later.
+static bool peerWindowLive(Context *host,t_ptr token) {
+    auto &p=host->peerRenew;
+    if (token<=3 || token-3>UINT32_MAX || isShuttingDown(host) ||
+        !host->mainCall || !host->windowCall || host->windowCall==host->mainCall ||
+        __atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE)!=token-3 ||
+        !__atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) ||
+        !__atomic_load_n(&host->published,__ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&host->peerProbe.box.cancelled,__ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&p.box.cancelled,__ATOMIC_ACQUIRE)) return false;
+    const auto phase=__atomic_load_n(&p.prediction.target.phase,__ATOMIC_ACQUIRE);
+    // A main turn can own the prediction briefly while deciding to wait.
+    return phase==OrchardPredictWaiting || phase==OrchardPredictOwned;
+}
+
+static void peerWindowFired(thread_call_param_t arg,thread_call_param_t) {
+    auto *host=static_cast<Context *>(arg);
+    t_u32 armed=2;
+    if (!__atomic_compare_exchange_n(&host->windowState,&armed,3,false,
+                                     __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return;
+    t_u64 now=0;
+    const auto token=host->windowToken;
+    if (peerWindowLive(host,token) &&
+        bootTimeCallback(nullptr,&now)==MLAN_STATUS_SUCCESS &&
+        now>=host->windowOpening && now<=host->windowLatest && peerWindowLive(host,token))
+        thread_call_enter(host->mainCall);
+}
+
+static void peerWindowSchedule(void *context,t_ptr token,t_u64 measured,t_u64 opening,t_u64 latest) {
+    auto *host=static_cast<Context *>(context);
+    t_u32 unused=0;
+    if (!host || !__atomic_compare_exchange_n(&host->windowState,&unused,1,false,
+                                              __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return;
+    t_u64 now=0;
+    if (!measured || !opening || opening>latest || latest<measured ||
+        latest-measured>=100000000 || !peerWindowLive(host,token) ||
+        bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || now<measured || now>latest ||
+        !peerWindowLive(host,token)) return;
+    host->windowToken=token;
+    host->windowOpening=opening;
+    host->windowLatest=latest;
+    // The predictor uses continuous ns; thread calls use uptime ticks.
+    // Convert only the bounded remainder. Never copy an absolute epoch.
+    uint64_t deadline=0;
+    if (opening>now) clock_interval_to_deadline(t_u32(opening-now),1,&deadline);
+    if (!peerWindowLive(host,token)) return;
+    __atomic_store_n(&host->windowState,2,__ATOMIC_RELEASE);
+    if (opening>now) thread_call_enter_delayed(host->windowCall,deadline);
+    else thread_call_enter(host->windowCall);
+}

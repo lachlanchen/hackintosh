@@ -241,7 +241,7 @@ static void pagesAndLeases(bool buffered) {
 }
 
 static void controls() {
-    for (int i=0;i<22;++i) {
+    for (int i=0;i<27;++i) {
         Fixture f;
         auto &c=bus.controls;
         switch (i) {
@@ -267,8 +267,17 @@ static void controls() {
         case 19: ++f.index; break;
         case 20: f.memory.enabled.pb=0; break;
         case 21: f.tag=0; break;
+        default:
+            for (auto *s:{&f.evidence.first,&f.evidence.second}) {
+                if (i==22) s->device[6]=10|(9u<<15);
+                if (i==23) s->device[6]=6|(21u<<9);
+                if (i==24) s->device[1]|=25u<<3;
+                if (i==25) s->device[3]&=~8u;
+                if (i==26) s->device[4]&=~4u;
+            }
         }
         assert(f.prepareSystem()!=kIOReturnSuccess && !f.cleanup);
+        if (i>=22) assert(!bus.bufferRequests && !c.bufferRequests);
         f.released();
     }
     for (int i=0;i<3;++i) for (int mode=0;mode<8;++mode) {

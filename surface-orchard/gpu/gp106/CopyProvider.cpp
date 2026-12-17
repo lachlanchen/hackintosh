@@ -189,10 +189,7 @@ Report Provider::review(Scheduler &scheduler,uint64_t previous,uint32_t tag) {
     const uint16_t decoded=r.allocation_.command&~4u;
     auto &m=session_.memory_;
     if (r.system_) {
-        route::Assignment observed{};
-        if (!route::dedicatedAssignment(r.routes_.first,r.routes_.second,r.allocation_.instance,observed) ||
-            (r.dispatch_ && !(r.dispatch_->assignment_==observed)) ||
-            !r.permitted(0) || !exact(decoded) || !r.permitted(0)) return refused;
+        if (!r.allowsSlots(r.routes_) || !exact(decoded) || !r.permitted(0)) return refused;
         IOReturn cleanup=kIOReturnSuccess;
         const auto rc=m.prepareSystem(r.allocation_.hold,r.size_,r.routes_,r.pool_.ticket,
                                       r.allocation_.instance,tag,cleanup);

@@ -46,7 +46,7 @@ AUDIT = ("9d0fad7e9dc35288c09cdf2705245014fb778ad48bd90d0aeedd79dae71f2b99",
          "5033c1f7cc0a3c5ac546e0ac501fac2a5452329d5688bfb135ceaeeb08b4c18a", PMU[2])
 
 
-COPY_OBJECT = "002d5df28a52a16a1814b68581c2c103fa5f0161867aa7fe74d96e9ef8e39f2a"
+COPY_OBJECT = "f8bdf0c0778596c6bd53f00d51d5e9649f5ea760c76194dcdffd4720d8c18813"
 COPY_PROVIDERS = {"com.apple.kpi.iokit": 12, "com.apple.kpi.libkern": 8,
                   "com.apple.kpi.mach": 3, "com.apple.iokit.IOPCIFamily": 4}
 ACR_OBJECT = "8873cc4024b4c68d7563e6ee1d5a8ce85dd5517a9e82aa391284f379cf7fd962"

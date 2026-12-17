@@ -331,6 +331,32 @@ ignore the vendor actions. The host launch fixture does not implement them;
 the CUDA test passes the **entire** cubin to the driver. Changes to the
 compiler, architecture or entry require a fresh review.
 
+**Controlled compiler comparison (2026-12-17).** Add
+`--compare-metadata` to either build command below. Only the pinned
+training image is eligible for export. The script also builds eight
+short-lived controls in a private temporary directory and compares
+the instruction streams, declared block shapes, register and CB0
+sizes, both flags and the relocation records. It does not load any
+program on the GPU. See [ptxas options](https://docs.nvidia.com/cuda/archive/12.4.1/cuda-compiler-driver-nvcc/index.html#opt-level-n-o).
+
+| Control relative to step | Code bytes | Registers | CB0 bytes | Same instructions |
+| --- | ---: | ---: | ---: | --- |
+| Optimization 0 | 448 | 9 | 336 | No |
+| Optimization 1 or 2 (two builds) | 192 | 7 | 336 | Yes |
+| Learning rate 0.5 | 192 | 7 | 336 | No |
+| Required block 16 x 1 x 1 | 192 | 7 | 336 | Yes |
+| Return only | 64 | 2 | 336 | No |
+| Return only, no parameters | 64 | 2 | 320 | No |
+| One global load | 128 | 6 | 336 | No |
+
+All eight retained the same 16 action bytes and both workaround
+flags. Even a parameterless return did so. This does **not**
+establish what the actions do. In particular, byte-identical text
+did not imply the same required block dimensions. The [regression
+test](../tests/test_pascal_kernel.py) changes only REQNTID, confirms
+the comparison sees the change and requires the real loader to refuse
+that image. The reviewed training block is 32 x 1 x 1.
+
 To reproduce on a host with both pinned tools in PATH:
 
 ```sh
@@ -2436,6 +2462,38 @@ cases. The two sanitizer suites each exercised four complete modeled
 jobs and **192 interruptions**. The two kernel objects matched byte
 for byte, with the same 27 imports as before. No physical interrupt
 assignment or copy has been observed.
+
+#### Route before channel access
+
+In the isolated `copy` build, a bad route now fails **before the
+first channel page**, not just before allocation. The [reservation](../gpu/gp106/CopySession.cpp)
+checks the two structural reads against the existing capacity and
+enabled domains. For system memory it checks the dedicated lane and,
+when present, the caller's separate assignment. For video memory it
+checks placement without retaining a grant. The provider repeats the
+check before requesting storage. Neither the survey nor a vacant
+channel is an authority to submit.
+
+The [scanner](../gpu/gp106/FrameProbe.cpp) rechecks all 64 TOP words
+and the reported PBDMA membership words while each channel page is
+mapped and again after its release. The two full passes and 100 ms
+limit are unchanged. This can catch a changed table between pages;
+it does not exclude another writer. The owner still has to do that.
+
+The [dispatch test](../tests/gp106_copy_dispatch.inc) separately
+disables the copy engine or queue, shares a queue, and varies the
+assignment. In each of four mapper and buffering combinations the
+same 16 bad routes must reach neither a channel page nor either
+buffer request. The [session fixture](../tests/gp106_copy_session.inc)
+also changes both ends of each table at each mapping. These checks
+do not put a copy driver in the boot profile or exercise a real GPU.
+
+On 24G720 the ASan/UBSan and TSan host runs each passed those
+64 refusals, four modeled jobs and 204 interruptions. The two
+kernel objects matched, as did the clean rebuild after making the
+40-bit and 47-bit width arguments explicitly byte-sized. The
+standalone import check verified all 27 names against the boot
+collection. No kext was packaged or loaded.
 
 ### Compute-only submission deadlines
 

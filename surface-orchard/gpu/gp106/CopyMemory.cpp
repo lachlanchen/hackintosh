@@ -43,6 +43,15 @@ bool qualify(const frame::Reading &size,const frame::RouteEvidence &e,
 }
 }
 
+bool placeSystem(const frame::Reading &size,const frame::RouteEvidence &e,uint64_t ticket,
+                 unsigned instance,const route::Assignment *expected,Placement &out) {
+    route::Assignment observed{};
+    frame::Capacity limit{};
+    return route::dedicatedAssignment(e.first,e.second,instance,observed) &&
+           (!expected || *expected==observed) &&
+           qualify(size,e,size.second.generation,ticket,instance,observed.channels,limit,out);
+}
+
 bool allocate(const frame::Reading &size,const frame::RouteEvidence &e,const Pool &pool,
               Selection request,unsigned instance,frame::Grant &out) {
     frame::Capacity limit{};
@@ -143,9 +152,7 @@ IOReturn Memory::prepareSystem(Hold h,const frame::Reading &size,const frame::Ro
     cleanup=cleanup_;
     if (used_) return kIOReturnBusy;
     used_=true;
-    frame::Capacity limit{};
-    if (!tag || tag==UINT32_MAX ||
-        !qualify(size,e,size.second.generation,ticket,instance,e.second.channels,limit,placement_))
+    if (!tag || tag==UINT32_MAX || !placeSystem(size,e,ticket,instance,nullptr,placement_))
         return kIOReturnBadArgument;
     return allocateData(h,tag,cleanup);
 }

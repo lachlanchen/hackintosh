@@ -24,7 +24,7 @@ static inline int orchard_phase_current(mlan_adapter *a,orchard_local_phase *p,
     t_u8 plan[166]={0},cc[2]={0};
     if (!g || !tick || p->marks>=4 || !tick->generation || !tick->policy ||
         tick->generation!=p->initial.generation || tick->policy!=p->initial.policy ||
-        tick->ordinal!=p->initial.ordinal+(p->marks/2) ||
+        tick->ordinal!=p->initial.ordinal+(p->boundary.generation ? 0 : p->marks/2) ||
         !orchard_aw_same_peer(&tick->binding,&g->peer) ||
         __builtin_memcmp(tick->master,g->master,6) ||
         !orchard_aw_same_peer(&p->saved.peer,&g->peer) ||
@@ -111,9 +111,18 @@ static inline int orchard_phase_mark(mlan_adapter *a,orchard_local_phase *p,
     t_u64 open=0,close=0;
     orchard_home_slot slot;
     const orchard_aw_grant *g=p->target;
-    if (!orchard_phase_bounds(q->io[0].sample.tsf_us,q->io[1].sample.tsf_us,
-                              p->guard,p->ppm,&open,&close) ||
-        !orchard_pair_project_on(q,a->priv[0],open,close,p->ppm,g->slot.worst_ns,&slot,p->inside_main) ||
+    const t_u64 last=q->io[1].sample.tsf_us;
+    if (p->boundary.generation) {
+        // An edge already observed on the host needs no backwards TSF
+        // projection. Use the two GETs strictly as a forward horizon.
+        if (last>~(t_u64)0-16384 ||
+            !orchard_boundary_current(&p->boundary,tick->generation,tick->ordinal,tick->policy,
+                                      p->reference.after_ns,g->slot.start_ns)) return 0;
+        open=last+1;
+        close=last+16384;
+    } else if (!orchard_phase_bounds(q->io[0].sample.tsf_us,last,p->guard,p->ppm,&open,&close)) return 0;
+    if (!orchard_pair_project_on(q,a->priv[0],open,close,p->ppm,g->slot.worst_ns,&slot,p->inside_main) ||
+        (p->boundary.generation && !orchard_boundary_clip(&p->boundary,p->ppm,&slot)) ||
         !orchard_home_current(a,&g->peer,&g->slot,p->stamp,&p->stamp) ||
         slot.start_ns<=p->stamp || p->latest!=a->orchard_aw.latest ||
         orchard_aw_policy(a,&g->peer)!=p->initial.policy) return 0;
@@ -144,6 +153,9 @@ static inline int orchard_phase_begin_on(mlan_adapter *a,orchard_local_phase *p,
     const orchard_clock_sample *last=&prior->io[1].sample;
     if (last->token!=prior->sequence+1 || last->request || last->result || !last->tsf_us ||
         !orchard_clock_current(a->priv[0],last) || last->after_ns>=g->slot.start_ns) return 0;
+    if (p->boundary.generation && (!inside_main || guard!=4 ||
+        !orchard_boundary_current(&p->boundary,tick->generation,tick->ordinal,tick->policy,
+                                  last->after_ns,g->slot.start_ns))) return 0;
     p->reference=*last;
     p->target=g;
     p->saved=*g;

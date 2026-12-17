@@ -111,7 +111,8 @@ static IODeviceMemory replacement;
 
 enum class SlotFault {
     none,absent,drop,shortMap,offset,writable,owner,id,top,fifo,firstBinding,firstState,lastBinding,
-    lastState,queueCount,capacity,preempt,interrupt,translation,dma,runlist,engine,rewind,expired,count
+    lastState,queueCount,capacity,preempt,interrupt,translation,dma,runlist,engine,
+    firstDevice,lastDevice,firstMembership,lastMembership,rewind,expired,count
 };
 
 struct SlotInjection {
@@ -147,6 +148,10 @@ struct SlotInjection {
         case SlotFault::dma: fifo[0x5a0/4]=1; break;
         case SlotFault::runlist: fifo[0x284/4+2*(s.call%7)]=s.call&1 ? 1 : 0x100000; break;
         case SlotFault::engine: fifo[0x640/4+2*(s.call%9)]=0x80000000; break;
+        case SlotFault::firstDevice: bar.pages[4].words[0x700/4]^=1; break;
+        case SlotFault::lastDevice: bar.pages[4].words[0x700/4+route::entries-1]^=1; break;
+        case SlotFault::firstMembership: fifo[0x390/4]^=1; break;
+        case SlotFault::lastMembership: fifo[0x390/4+(fifo[1]&255)-1]^=1; break;
         case SlotFault::rewind: board_clock::back=board_clock::calls+1; break;
         case SlotFault::expired: board_clock::step=100000000; break;
         default: assert(false);
@@ -237,7 +242,7 @@ static unsigned surveyRead(ReadFault fault,unsigned n=0) {
         if (fault==ReadFault::dead || fault==ReadFault::clear) assert(bar.calls==2);
         if (fault==ReadFault::changed) assert(bar.calls==5);
         if (fault==ReadFault::unpowered) assert(bar.calls==1);
-        if (fault==ReadFault::ceOff) assert(bar.calls==22);
+        if (fault==ReadFault::ceOff) assert(bar.calls==6 && !bar.pages[6].acquired);
         if (fault==ReadFault::newMask || fault==ReadFault::newPb) assert(bar.calls==4);
         if (fault==ReadFault::overlap || fault==ReadFault::missing || fault==ReadFault::wrongPage)
             assert(bar.calls==n+1);

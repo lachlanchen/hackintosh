@@ -5,6 +5,7 @@ enum class DispatchFault {
     missingInterrupt, multipleFaults, channelCount, noTime, staleStart,
     wrongEngine, wrongRunList, wrongQueue, wrongMask, shortTable, wrongInterrupt, wrongFault,
     sharedInterrupt, sharedReset, sharedFault, wideFault, unmarkedInterrupt, unmarkedFault,
+    sharedQueue, disabledCopy, disabledQueue,
     stalePlan, staleLead, rewindPlan, rewindLead,
     barAlias, lost, replaced, otherParent, otherService, retired, earlyWill, earlyOther,
     openWill, decodeWill, leadWill, runningWill, releaseWill, closeWill,
@@ -141,6 +142,13 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     case F::wideFault: table[4]|=1u<<8; break;
     case F::unmarkedInterrupt: table[3]&=~8u; break;
     case F::unmarkedFault: table[4]&=~4u; break;
+    case F::sharedQueue: pci.bar.pages[5].words[0x390/4+1]|=1u<<assigned.list; break;
+    case F::disabledCopy:
+        for (unsigned n:{0,3}) pci.bar.pages[n].words[0x200/4]&=~expected.engineMask;
+        break;
+    case F::disabledQueue:
+        for (unsigned n:{0,3}) pci.bar.pages[n].words[0x204/4]&=~(1u<<assigned.pbdma);
+        break;
     case F::shortTable: channels=2048; break;
     default: break;
     }
@@ -177,8 +185,12 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     assert(call().provider==Exit::busy && !life.approvals && !other);
     assert(result.copied()==(fault==F::none));
     if (fault==F::none) assert(bus.bufferRequests==1 && bus.controls.bufferRequests==1);
-    if (fault>=F::oldJob && fault<=F::unmarkedFault)
+    if (fault>=F::oldJob && fault<=F::disabledQueue)
         assert(!bus.bufferRequests && !bus.controls.bufferRequests && !hw.switches);
+    if (fault>=F::wrongEngine && fault<=F::disabledQueue) {
+        assert(pci.bar.calls==6 && !pci.bar.pages[6].acquired);
+        for (const auto &m:pci.bar.pages) assert(m.acquired==m.unmapped && m.acquired==m.released);
+    }
     const bool early=(fault>=F::oldJob && fault<=F::staleStart) ||
                      (fault>=F::otherParent && fault<=F::earlyOther);
     assert(life.opens==unsigned(!early));
@@ -237,6 +249,8 @@ void dispatchTests() {
     for (bool privateMapper:{false,true}) for (bool buffered:{false,true})
         for (unsigned i=0;i<unsigned(DispatchFault::end);++i)
             checkDispatch(static_cast<DispatchFault>(i),privateMapper,buffered);
+    std::printf("GP106 dispatch: %u rejected routes with no channel page or buffer request.\n",
+                4*(1+unsigned(DispatchFault::disabledQueue)-unsigned(DispatchFault::wrongEngine)));
     std::printf("GP106 dispatch: four mapped jobs and %u interruptions with the host scheduler. No device.\n",
                 4*(unsigned(DispatchFault::end)-1));
 }

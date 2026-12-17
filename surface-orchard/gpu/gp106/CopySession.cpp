@@ -90,6 +90,20 @@ bool Reservation::separate(const volatile void *p,size_t bytes) const {
            (!copies_ || apart(p,bytes,copies_,sizeof(*copies_)));
 }
 
+bool Reservation::allowsSlots(const frame::RouteEvidence &evidence) const {
+    if (!permitted(0) || size_.second.generation!=pool_.generation) return false;
+    const auto &a=allocation_;
+    if (system_) {
+        Placement trial{};
+        const auto *expected=dispatch_ ? &dispatch_->assignment_ : nullptr;
+        return placeSystem(size_,evidence,pool_.ticket,a.instance,expected,trial) &&
+               (!dispatch_ || dispatch_->fresh()) && permitted(0);
+    }
+    // Dry placement only. No grant may survive a failed vacancy scan.
+    frame::Grant trial{};
+    return allocate(size_,evidence,pool_,a.selection,a.instance,trial) && permitted(0);
+}
+
 bool Reservation::survey(uint64_t previous) {
     unsigned state=unsigned(Phase::fresh);
     if (!__atomic_compare_exchange_n(&phase_,&state,unsigned(Phase::reading),false,
