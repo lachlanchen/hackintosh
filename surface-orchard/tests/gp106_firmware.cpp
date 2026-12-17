@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -182,6 +183,9 @@ static bool placements(const Components &c, const Plan &p, const std::vector<uin
 #ifdef ORCHARD_FECS_WINDOW
 #include "gp106_graphics_window.inc"
 #endif
+#ifdef ORCHARD_BOUND_WINDOW
+#include "gp106_bound_window.inc"
+#endif
 
 int main(int argc, char **) {
     selftest();
@@ -199,6 +203,9 @@ int main(int argc, char **) {
         if (std::fread(payloads[i].data(), 1, size, stdin) != size) return 2;
         files[i] = {payloads[i].data(), size};
     }
+#ifdef ORCHARD_BOUND_WINDOW
+    if (!windowtest::readTables()) return 2;
+#endif
     Plan p{};
     Image images[3]{};
     if (!layout(inputs(files), images, p)) return 2;
@@ -244,6 +251,9 @@ int main(int argc, char **) {
 #endif
 #ifdef ORCHARD_FECS_WINDOW
     verifyGraphics(inputs(files));
+#endif
+#ifdef ORCHARD_BOUND_WINDOW
+    windowtest::verifyBound(inputs(files));
 #endif
     rejectBootstrap(files);
 #ifdef ORCHARD_HS_REFERENCE

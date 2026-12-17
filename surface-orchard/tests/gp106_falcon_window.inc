@@ -4,6 +4,9 @@
 #ifdef ORCHARD_FECS_WINDOW
 #include "../gpu/gp106/GraphicsWindow.hpp"
 #endif
+#ifdef ORCHARD_BOUND_WINDOW
+#include "../gpu/gp106/BoundWindow.hpp"
+#endif
 #include "gp106_sec2_board.inc"
 
 namespace windowtest {
@@ -19,6 +22,10 @@ static Snapshot table(uint64_t n) {
                 0x8000000eu|(14<<9)|(19<<15),0x80087005u|(7<<3),0x37},{}};
     t.runMask[2]=8;
     t.runMask[3]=4;
+#ifdef ORCHARD_BOUND_WINDOW
+    t.device[0]|=4|(12u<<9);
+    t.channels=64;
+#endif
     return t;
 }
 
@@ -27,7 +34,9 @@ enum class Bad {
     wrongFB, noFB, pmuWithFB, pmuReuse, pmuSelector, moved, deadline, rollback, refused, badFirst, badEnd
 };
 
-#ifdef ORCHARD_FECS_WINDOW
+#ifdef ORCHARD_BOUND_WINDOW
+using Provider=ContextOwner;
+#elif defined(ORCHARD_FECS_WINDOW)
 using Provider=GraphicsOwner;
 #else
 using Provider=ControllerOwner;
@@ -113,11 +122,18 @@ struct Host final : Provider {
     bool saved(const Hold &,const frame::initial::Input &,SavedViews &) override;
     bool graphicsIO(Page,uint32_t,bool,uint32_t &);
 #endif
+#ifdef ORCHARD_BOUND_WINDOW
+    bool bound(const Hold &,const frame::initial::Input &,ContextViews &) override;
+    bool boundIO(Page,uint32_t,bool,uint32_t &);
+#endif
     bool io(Page p,uint32_t offset,bool write,uint32_t &word) {
         ++words;
         assert(offset<4096 && !(offset%4));
 #ifdef ORCHARD_FECS_WINDOW
         if (p.words==fe || p.words==gp) return graphicsIO(p,offset,write,word);
+#endif
+#ifdef ORCHARD_BOUND_WINDOW
+        if (p.words!=sec && p.words!=power && p.words!=fb) return boundIO(p,offset,write,word);
 #endif
         if (p.words==fb) {
             assert(offset==0xcd4 && d.unit==Unit::sec2 && !d.events);

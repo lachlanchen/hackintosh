@@ -32,24 +32,22 @@ class BootImportTests(unittest.TestCase):
             gpu.verify_falcon(obj)
             digest.side_effect = [gpu.FALCON_OBJECT, "0"*64]
             self.assertRaisesRegex(ValueError, "changed", gpu.verify_falcon, obj)
-            view = obj.with_name("FalconWindowTrace.o")
-            view.touch()
             digest.side_effect = None
-            self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_falcon, view, window=True)
-            digest.return_value = gpu.WINDOW_OBJECT
-            self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_falcon, view)
-            gpu.verify_falcon(view, window=True)
-            names.return_value = imports - {"_memcpy"} | {gpu.LEAD_SYMBOL}
-            self.assertRaisesRegex(ValueError, "imports", gpu.verify_falcon, view, window=True)
-            display = obj.with_name("GraphicsWindowTrace.o")
-            display.touch()
-            self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_falcon, display, graphics=True)
-            digest.return_value = gpu.GRAPHICS_OBJECT
-            self.assertRaisesRegex(ValueError, "imports", gpu.verify_falcon, display, graphics=True)
-            names.return_value = imports
-            self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_falcon, display, window=True)
-            self.assertRaisesRegex(ValueError, "Choose one", gpu.verify_falcon, display, window=True, graphics=True)
-            gpu.verify_falcon(display, graphics=True)
+            self.assertRaisesRegex(ValueError, "Choose one", gpu.verify_falcon, obj, mode="copy")
+            for mode, label, pin in (("falcon-window", "Falcon", gpu.WINDOW_OBJECT),
+                                     ("graphics-window", "Graphics", gpu.GRAPHICS_OBJECT),
+                                     ("bound-window", "Bound", gpu.BOUND_OBJECT)):
+                view = obj.with_name(label+"WindowTrace.o")
+                view.touch()
+                self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_falcon, view, mode=mode)
+                digest.return_value = pin
+                for other in gpu.CONTROLLER_OBJECTS:
+                    if other!=mode:
+                        self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_falcon, view, mode=other)
+                names.return_value = imports
+                gpu.verify_falcon(view, mode=mode)
+                names.return_value = imports - {"_memcpy"} | {gpu.LEAD_SYMBOL}
+                self.assertRaisesRegex(ValueError, "imports", gpu.verify_falcon, view, mode=mode)
 
     def test_firmware_preflight_cannot_inherit_copy_powers(self):
         owners = {f"_ref_{k}_{i}": owner for k, (owner, count) in enumerate(gpu.ACR_PROVIDERS.items())

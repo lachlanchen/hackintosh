@@ -149,14 +149,18 @@ bool Host::graphicsIO(Page p,uint32_t offset,bool write,uint32_t &value) {
     return d.event();
 }
 
-static bool runGraphics(Graphics &g,GrFault fault) {
+template<class Controller>
+static bool runGraphics(Controller &g,GrFault fault,bool full=false) {
     if (!g.begin(backing)) return false;
-    for (unsigned i=0;i<32 && g.state()!=GState::complete;++i) {
+    for (unsigned i=0;i<(full ? 8192u : 32u) && g.state()!=GState::complete;++i) {
         assert(!g.channel());
         if (g.state()==GState::sized) {
             graph::Routing route{};
             route.first={1,40,0x136000a1,5,{{0x409604,1},{0x502608,1},
                          {0x500c30,1},{0x500c34,0},{0x500c38,0}}};
+            if (full) route.first={1,40,0x136000a1,9,{{0x409604,2},{0x502608,5},
+                {0x500c30,3},{0x500c34,4},{0x500c38,24},{0x50a608,5},
+                {0x508c30,1},{0x508c34,6},{0x508c38,24}}};
             route.second=route.first;
             ++route.second.ordinal;
             assert(graph::distribution(route.first,route.second,route.image));

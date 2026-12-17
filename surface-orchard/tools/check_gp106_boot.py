@@ -9,6 +9,25 @@ FALCON_V1 = "e70866998b34433a30b7b03a5f614332ac2902cc252bb15aecc3f0cd827bf9c9"
 GR_HEADER = "00599dcceae5f161e0eeada4eaeb55f08a114b852446fe31deb216949a965f12"
 
 
+def context_inputs(source, firmware):
+    from check_gp106_context import PINS
+    from check_gp106_firmware import read_checked
+    from check_gp106_tables import TABLES
+    device = pinned(source/"nvkm/engine/device/base.c", PINS["device/base.c"]).decode()
+    mc = source/"nvkm/subdev/mc"
+    init = pinned(mc/"gp100.c", "0d5aca122ac4aecea77c668924bbaf491b642e7c103ce4b1d33d00e0289ab626").decode()
+    base = pinned(mc/"base.c", "aca570e3b6d297b7d0bf7997aac8c6766c09d531da47f066d814540088a81171").decode()
+    chip = device.split("nv136_chipset = {", 1)[1].split("\n};", 1)[0]
+    ops = init.split("gp100_mc = {", 1)[1].split("\n};", 1)[0]
+    if ("gp100_mc_new" not in chip or "nvkm_mc_new_(&gp100_mc," not in init or
+            "unk260" in ops or "if (likely(mc) && mc->func->unk260)" not in base):
+        raise ValueError("Unexpected GP106 MC gate")
+    # The installed package links GP106 tables to GP102. Authenticate the
+    # bounded firmware bytes, not their location, just like the SEC2 images.
+    return b"".join(read_checked(firmware/"gr"/name, count*(12 if name=="sw_ctx.bin" else 8), digest)
+                    for name, count, digest in TABLES)
+
+
 def build(source, root, flags, acr_digest):
     def read(path, digest):
         return pinned(source/"nvkm"/path, digest).decode()

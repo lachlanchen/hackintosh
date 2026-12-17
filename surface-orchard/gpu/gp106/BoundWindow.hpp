@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#if !defined(ORCHARD_BOUND_WINDOW)
+#error "Only for the isolated GP106 context object"
+#endif
+#include "GraphicsWindow.hpp"
+#include "GrBound.hpp"
+#include "GrTable.hpp"
+
+namespace orchard::pascal::frame::acr {
+struct ContextViews {
+    // Only MC and PFIFO status are read on the first two pages.
+    static constexpr uint32_t offsets[]={
+        0,0x2000,0x400000,0x404000,0x405000,0x406000,0x407000,0x408000,
+        0x40a000,0x418000,0x419000,0x41b000,0x500000,0x503000,0x504000,
+        0x505000,0x506000,0x508000,0x50b000,0x50c000,0x50d000,0x50e000
+    };
+    static constexpr unsigned count=sizeof(offsets)/sizeof(*offsets);
+    channel::FifoPage pages[count];
+    const route::Snapshot *first,*second;
+    const gr::program::Tables *tables;
+    const gr::program::Plan *plan;
+    firmware::Bytes header;
+};
+
+class ContextOwner : public GraphicsOwner {
+public:
+    // Return the original TOP pair, whole-file authenticated and pinned
+    // programs and a readback of the first 0x30 scratch bytes after bind.
+    // stable() covers all of these resources until the controller retires.
+    // generate() is now solely the post-program binding readback.
+    virtual bool bound(const Hold &,const initial::Input &,ContextViews &)=0;
+protected:
+    ~ContextOwner()=default;
+};
+
+template<class Words>
+class BoundWindow final {
+    using Window=GraphicsWindow<Words>;
+    using Step=gr::bound::Op;
+    using Kind=gr::bound::Kind;
+    using Page=channel::FifoPage;
+    friend class GraphicsWindow<Words>;
+    static constexpr unsigned timeout=0x404154, status=0x400700, enable=0x200, busy=0x40060c;
+    static constexpr unsigned batchSize=32, maxWaits=4096;
+public:
+    using State=typename Window::State;
+    BoundWindow(ControllerWindow<Words> &controller,ContextOwner &owner)
+        : g_(controller,owner),owner_(owner) {}
+    BoundWindow(const BoundWindow &)=delete;
+    BoundWindow &operator=(const BoundWindow &)=delete;
+    State state() const { return g_.state(); }
+    const gr::Input *channel() const { return g_.channel(); }
+    [[nodiscard]] bool begin(const Backing &b) { return g_.begin(b); }
+    [[nodiscard]] bool place(const Backing &b,const gr::Routing &r,
+                             const channel::Mappings &m,uint32_t tag) {
+        return g_.place(b,r,m,tag);
+    }
+    [[nodiscard]] bool step(const Backing &b) {
+        return state()==State::bound ? g_.batch(b,*this) : g_.step(b);
+    }
+private:
+    Window g_;
+    ContextOwner &owner_;
+    ContextViews views_{};
+    gr::PatchPage patch_{};
+    // Allocate this worker off-stack. The sequencer spans callbacks: it
+    // must never obtain a later store from the owner's mutable plan.
+    static_assert(sizeof(gr::program::Step)==4*sizeof(uint32_t));
+    gr::program::Tables tables_{};
+    gr::program::Plan plan_{};
+    gr::bound::Sequence seq_{};
+    Step waiting_{};
+    uint32_t engine_=0,saved_=0;
+    unsigned gates_=0,waits_=0;
+    bool pending_=false,cleared_=false,restored_=false;
+
+    bool host(const void *p,size_t n) const {
+        if (!g_.host(p,n) || !Window::apart(p,n,this,sizeof(*this))) return false;
+        for (const auto &v:views_.pages) if (!Window::apart(p,n,v.words,page)) return false;
+        return true;
+    }
+    template<class T> bool record(const T *p) const {
+        return !(reinterpret_cast<uintptr_t>(p)%alignof(T)) && host(p,sizeof(T));
+    }
+    bool mappings() const {
+        for (unsigned i=0;i<ContextViews::count;++i) {
+            const auto p=views_.pages[i];
+            if (!g_.mapped(p,ContextViews::offsets[i]) ||
+                !Window::apart(p.words,page,this,sizeof(*this)) ||
+                p.words==g_.views_.fecs.words || p.words==g_.views_.gpccs.words) return false;
+            for (unsigned j=0;j<i;++j) if (views_.pages[j].words==p.words) return false;
+        }
+        return true;
+    }
+    bool start(const Hold &);
+    bool advance(const Hold &,bool &);
+    bool perform(Step,bool &);
+    bool idle(bool &);
+    bool restore();
+    Page select(unsigned key) const {
+        for (unsigned i=0;i<ContextViews::count;++i)
+            if ((key&~(page-1))==ContextViews::offsets[i]) return views_.pages[i];
+        return {};
+    }
+    bool read(unsigned key,uint32_t &word) {
+        const Page p=select(key);
+        return p.words && g_.read(p,key&(page-1),word);
+    }
+    bool write(unsigned key,uint32_t value) {
+        const Page p=select(key);
+        return key>=0x400000 && key!=status && key!=busy && p.words &&
+            g_.write(p,key&(page-1),value);
+    }
+};
+
+template<class Words>
+bool BoundWindow<Words>::start(const Hold &h) {
+    auto &v=views_;
+    if (!owner_.bound(h,g_.initialSpace(),v) || !g_.check() || !mappings() ||
+        !record(v.first) || !record(v.second) || !record(v.tables) || !record(v.plan) ||
+        v.header.size!=0x30 || !host(v.header.p,v.header.size)) return false;
+    tables_=*v.tables;
+    const auto &t=tables_;
+    const firmware::Bytes inputs[]={t.noncontext,t.context,t.bundle,t.methods};
+    for (auto b:inputs)
+        if (!host(b.p,b.size)) return false;
+    const auto *p=v.header.p;
+    if (::orchard::gr::word(p+0x1c)!=1 || ::orchard::gr::word(p+0x20) ||
+        ::orchard::gr::word(p+0x28) || ::orchard::gr::word(p+0x2c)) return false;
+    Controllers c{};
+    route::Routes routes{};
+    if (!controllers(*v.first,*v.second,c) || c.generation!=h.routes.generation ||
+        c.ordinal!=h.routes.ordinal || !(c.sec2==h.routes.sec2) ||
+        !route::decode(*v.first,*v.second,routes) || routes.graphics.number>=9 ||
+        top::enableMask(v.first->device,routes.graphics.number)!=0x1000 ||
+        routes.capacity!=g_.grant_.channels || (routes.graphics.queueMask&~15u)) return false;
+    engine_=0x2640+8*routes.graphics.number;
+    plan_=*v.plan;
+    gr::Workspace w{};
+    gr::fecs::Sizes sizes{};
+    const auto &topology=g_.route_.image.topology;
+    return g_.session_.sizes(sizes) && gr::workspace(topology,sizes.context,w) &&
+        gr::encode(topology,w.buffers,patch_) &&
+        seq_.start({&tables_,&plan_,&g_.route_,&patch_,c.generation,sizes.context,0}) && g_.check();
+}
+
+template<class Words>
+bool BoundWindow<Words>::idle(bool &wait) {
+    // The GR status read orders the later PFIFO status sample. A powered
+    // down engine must not count as idle during a context capture.
+    uint32_t posted,mc,engine,grBusy;
+    if (!read(status,posted) || !read(enable,mc) || !(mc&0x1000) ||
+        !read(engine_,engine) || (engine&0x40000000) || !read(busy,grBusy)) return false;
+    wait=(engine&0x8000) || (grBusy&1);
+    return true;
+}
+
+template<class Words>
+bool BoundWindow<Words>::restore() {
+    uint32_t value;
+    if (restored_ || !read(timeout,value) || value || !write(timeout,saved_) ||
+        !read(timeout,value) || value!=saved_) return false;
+    restored_=true;
+    return true;
+}
+
+template<class Words>
+bool BoundWindow<Words>::perform(Step op,bool &wait) {
+    uint32_t value;
+    wait=false;
+    switch (op.kind) {
+    case Kind::mcGate:
+        // GP106 selects gp100_mc, which has no unk260 callback. Preserve
+        // both ordering points without guessing a write to register 0x260.
+        if (op.value!=gates_ || gates_>=2 || (gates_ && !restored_) ||
+            !read(enable,value) || !(value&0x1000)) return false;
+        ++gates_;
+        return true;
+    case Kind::store:
+        if (gates_!=1) return false;
+        if (op.key==timeout && cleared_) return !op.value && restore();
+        return write(op.key,op.value);
+    case Kind::idle:
+        return idle(wait);
+    case Kind::modify:
+        if (!op.mask || (op.value&~op.mask) || !read(op.key,value)) return false;
+        return write(op.key,(value&~op.mask)|op.value);
+    case Kind::saveAndClear:
+        // sw_ctx itself sets this register. Only the value *after*
+        // the full table and the first idle is valid for restoration.
+        if (cleared_ || op.key!=timeout || !read(timeout,saved_) ||
+            !write(timeout,0) || !read(timeout,value) || value) return false;
+        cleared_=true;
+        return true;
+    case Kind::waitClear:
+        if (op.key!=status || op.mask!=4 || !read(status,value)) return false;
+        wait=value&op.mask;
+        return true;
+    }
+    return false;
+}
+
+template<class Words>
+bool BoundWindow<Words>::advance(const Hold &h,bool &ready) {
+    if (!seq_.count() && !start(h)) return false;
+    for (unsigned n=0;n<batchSize;++n) {
+        if (!pending_ && !seq_.next(waiting_)) return false;
+        if (!perform(waiting_,pending_)) return false;
+        if (pending_) return ++waits_<=maxWaits;
+        if (seq_.exhausted()) {
+            if (gates_!=2 || !restored_ || waiting_.kind!=Kind::idle ||
+                !gr::program::matches(tables_,plan_) ||
+                __builtin_memcmp(&plan_,views_.plan,sizeof(plan_))) return false;
+            ready=true;
+            return true;
+        }
+    }
+    return true;
+}
+}

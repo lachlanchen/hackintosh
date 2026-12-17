@@ -883,6 +883,59 @@ does not mean the chip accepted a store, an idle condition completed, a
 timeout was restored or a context was saved. The MC gate is a symbolic
 owner operation, not a register. No live transport is linked.
 
+#### Executing the bound sequence on mapped windows
+
+The [bound worker](../gpu/gp106/BoundWindow.hpp) now runs the iterator
+between the FECS bind and save methods in the unlinked object. It needs
+22 distinct pages: two read-only status views, ten GR pages and five
+per GPC. No offsets are accepted from a caller. Before the first store,
+check the original TOP identity and channel capacity, MC enable mask,
+scratch header, table plan and two-GPC placement. The owner must pin
+the inputs, authenticate the complete files and retain exclusive GR
+ownership throughout. Allocate the worker off-stack: it owns a 75,840-byte
+snapshot of the program. Validate the snapshot against the tables, execute
+only from that copy and require an unchanged source before FECS save.
+Revalidating only after the last store was too late: a host test changed
+the 65th store after the first batch began and reproduced a changed
+write before the old check rejected the context. This is not an
+interface for supplying tables.
+
+The [GP106 chipset](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c#L2177-L2207)
+selects [gp100_mc](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mc/gp100.c#L85-L101).
+It leaves [unk260](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/mc/base.c#L28-L33)
+unset. Keep both ordering points, but do not write MC 0x260.
+Each [idle check](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c#L1049-L1075)
+reads GR status, MC, the selected FIFO engine and GR busy in order.
+Loss of power or a FIFO fault aborts. A pending wait yields without
+replaying a store. At most 32 operations run per turn, with a total
+4,096 delayed-poll limit and the original two-second FECS deadline.
+
+The reviewed context table writes `0x1800` to `0x404154`. Sample
+the actual timeout after the table and first idle; confirm the clear and
+restore the observed value before method initialization. If a command
+or readback fails, isolate the controller. Do not assume a failed
+transaction left a usable board or attempt further unowned writes.
+
+```sh
+bash scripts/build_gp106.sh bound-window
+python3 -B tools/gp106_imports.py bound-window "$BOUND_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$LINUX/drivers/gpu/drm/nouveau" "$GP106_FIRMWARE" \
+  --bound "$NVGPU/include/nvgpu/hw/gp106"
+```
+
+Use the printed path to `BoundWindowTrace.o`. In addition to the graphics
+comparison inputs, provide v6.12 `nvkm/engine/device/base.c`,
+`nvkm/subdev/mc/{base,gp100}.c` and all four reviewed software tables
+in the installed firmware's `gr` directory. The [host fixture](../tests/gp106_bound_window.inc)
+observed 3,624 stores in 4,625 register operations, including the eight
+compute method records. It exercised 221 interruptions, 26 other failures,
+delayed replies and a changed timeout. It passed the resulting saved image
+and the pinned mappings to the training-channel builder, walked the
+completed image and rejected a changed mapping, an alias, a moved
+reservation and damage to the instance, first page table or context.
+These are not compute launches. No live mappings or board owner are
+supplied by this target.
+
 ### Offline GP106 firmware layout (2026-12-12)
 
 ```sh

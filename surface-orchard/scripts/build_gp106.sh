@@ -136,19 +136,24 @@ case ${1:-identity} in
       exit 1
     fi
     exit 0 ;;
-  acr-memory|falcon-boot|falcon-window|graphics-window)
+  acr-memory|falcon-boot|falcon-window|graphics-window|bound-window)
     python3 tools/build_pascal_launch.py
     acr_objects=()
     common=(AcrSpace FirmwareBank Sec2Exchange Sec2Transport FecsExchange FrameArena
             GrContext GrDistribution GrWorkspace ChannelImage ChannelTrace)
-    if [[ $mode == falcon-window || $mode == graphics-window ]]; then
+    if [[ $mode == *-window ]]; then
       option=(-DORCHARD_FALCON_BOOT -DORCHARD_FALCON_WINDOW)
       object=FalconWindowTrace
       units=(FalconWindow FalconBoot EngineRoute "${common[@]}")
-      if [[ $mode == graphics-window ]]; then
+      if [[ $mode != falcon-window ]]; then
         option+=(-DORCHARD_FECS_WINDOW)
         object=GraphicsWindowTrace
         units+=(GraphicsWindow FirstSpace)
+      fi
+      if [[ $mode == bound-window ]]; then
+        option+=(-DORCHARD_BOUND_WINDOW)
+        object=BoundWindowTrace
+        units+=(BoundWindow GrProgram GrBound)
       fi
     elif [[ $mode == falcon-boot ]]; then
       option=(-DORCHARD_FALCON_BOOT)
@@ -377,7 +382,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window|pmu-sequence]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window|pmu-sequence]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

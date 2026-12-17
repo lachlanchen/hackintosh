@@ -29,6 +29,7 @@ protected:
 
 template<class Words>
 class GraphicsWindow final {
+    template<class> friend class BoundWindow;
     using Session=gr::fecs::Session;
     using Stamp=firmware::sec2boot::Stamp;
     using Turn=firmware::sec2boot::ControllerTurn;
@@ -169,6 +170,19 @@ private:
             apart(p,n,w_.hold_.views.regions.words,page);
     }
     bool mirror(const initial::Mirror *p) const { return host(p,sizeof(*p)); }
+    // While bound, only the original worker may advance the larger GR
+    // program. A partial batch is not an acknowledgment of generation.
+    template<class Worker>
+    bool batch(const Backing &b,Worker &worker) {
+        Turn turn(w_.boot_.busy_);
+        uint32_t ctx;
+        bool ready=false;
+        if (!turn || !space_.same(b) || state()!=State::bound ||
+            !read(views_.fecs,current,ctx) || ctx!=binding_.instance ||
+            !worker.advance(w_.hold_,ready) || !check() ||
+            !read(views_.fecs,current,ctx) || ctx!=binding_.instance) return fail();
+        return !ready || generate() || fail();
+    }
     bool submit();
     bool generate();
     bool capture();

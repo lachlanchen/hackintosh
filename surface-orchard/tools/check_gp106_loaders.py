@@ -78,7 +78,10 @@ def records(files):
     return payload
 
 
-def check(source, firmware, *, mapped=False, dma=False, controller=False, windows=False, graphics=None):
+def check(source, firmware, *, mapped=False, dma=False, controller=False, windows=False,
+          graphics=None, bound=False):
+    if bound and graphics is None:
+        raise ValueError("The context worker needs the GP106 graphics headers")
     windows = windows or graphics is not None
     controller = controller or windows
     if dma and controller:
@@ -131,6 +134,12 @@ def check(source, firmware, *, mapped=False, dma=False, controller=False, window
             from check_gp106_boot import build_graphics
             extra += ["-DORCHARD_FECS_WINDOW", fw.ROOT/"gpu/gp106/GraphicsWindow.cpp",
                       fw.ROOT/"gpu/gp106/FirstSpace.cpp", build_graphics(source, graphics, root, flags)]
+        tables = b""
+        if bound:
+            from check_gp106_boot import context_inputs
+            tables = context_inputs(source, firmware)
+            extra += ["-DORCHARD_BOUND_WINDOW", *(fw.ROOT/"gpu/gp106"/name for name in
+                      ("GrBound.cpp", "GrProgram.cpp", "BoundWindow.cpp"))]
         if dma:
             from check_gp106_context import dma_headers
             include = root/"fixture"
@@ -149,7 +158,8 @@ def check(source, firmware, *, mapped=False, dma=False, controller=False, window
         if sha256(bank).hexdigest() != fw.BANK_SHA256:
             raise ValueError("Unexpected input firmware bank")
         frames = b"".join(struct.pack("<I", len(component)) + component for component in files)
-        subprocess.run([test, "layout"], input=frames + bank, check=True, timeout=180 if dma or controller else 20)
+        subprocess.run([test, "layout"], input=frames + tables + bank, check=True,
+                       timeout=180 if dma or controller else 20)
     print("Matched all six upstream records and rejected each injected error. Host memory only.")
 
 
@@ -164,6 +174,9 @@ if __name__ == "__main__":
     mode.add_argument("--windows", action="store_true", help="exercise the same writes through RAM-backed pages")
     mode.add_argument("--graphics", type=Path, metavar="GP106_HEADERS",
                       help="also compare FECS/GPCCS startup, size, bind and context save")
+    mode.add_argument("--bound", type=Path, metavar="GP106_HEADERS",
+                      help="run the complete context worker between FECS bind and save on RAM")
     args = parser.parse_args()
     check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma,
-          controller=args.controller, windows=args.windows, graphics=args.graphics)
+          controller=args.controller, windows=args.windows, graphics=args.graphics or args.bound,
+          bound=args.bound is not None)
