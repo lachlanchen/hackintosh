@@ -60,6 +60,7 @@ QUEUE_OBJECT = "ece0bbc0e30a3deee073cf95b743fa002d8d5c1f279f7e674f0a34f63a824642
 TRAINING_OBJECT = "700b875c2e11ad2fd1490e115881ba6ad17b008bc43ea66d179d3116372931d7"
 UPLOAD_OBJECT = "1c33f67c21c281ab4512659792b2ac339d23a9aaf5e20bcb6a305b548339aecc"
 PMU_PORT_OBJECT = "2bb8e79fe8dca6b1e7b857eea40b8f53284b11fe86fed501bf4f9ec00a8d9794"
+PMU_HOST_OBJECT = "8d9bc057b2f61cdaba6694392b11c746caf18c1ede76b4ac28f6c0f4a8227141"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
     "__ZN11IOPCIDevice20extendedConfigRead16Ey": "com.apple.iokit.IOPCIFamily",
@@ -75,6 +76,12 @@ PMU_PORT_IMPORTS = {
     "_clock_get_uptime": "com.apple.kpi.mach",
     "_kernel_task": "com.apple.kpi.mach",
     "_memcpy": "com.apple.kpi.libkern",
+}
+PMU_HOST_IMPORTS = {
+    **PMU_PORT_IMPORTS,
+    "_IODelay": "com.apple.kpi.iokit",
+    "_IOSimpleLockLock": "com.apple.kpi.iokit",
+    "_IOSimpleLockUnlock": "com.apple.kpi.iokit",
 }
 QUEUE_IMPORTS = {
     "_IOFree": "com.apple.kpi.iokit",
@@ -124,6 +131,12 @@ def verify_acr(path):
 def verify_pmu_port(path):
     _object(path, "PPWR", "PmuPortTrace.o", PMU_PORT_OBJECT,
             Counter(PMU_PORT_IMPORTS.values()), PMU_PORT_IMPORTS,
+            forbidden={LEAD_SYMBOL, ACK_SYMBOL})
+
+
+def verify_pmu_host(path):
+    _object(path, "PPWR host", "PmuHostTrace.o", PMU_HOST_OBJECT,
+            Counter(PMU_HOST_IMPORTS.values()), PMU_HOST_IMPORTS,
             forbidden={LEAD_SYMBOL, ACK_SYMBOL})
 
 
@@ -229,6 +242,8 @@ if __name__ == "__main__":
         verify_acr(args.bundle)
     elif args.mode == "pmu-port":
         verify_pmu_port(args.bundle)
+    elif args.mode == "pmu-host":
+        verify_pmu_host(args.bundle)
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

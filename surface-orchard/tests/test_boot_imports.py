@@ -23,6 +23,17 @@ class BootImportTests(unittest.TestCase):
         self.check_exact_providers("PmuPortTrace.o", gpu.PMU_PORT_OBJECT,
                                    gpu.verify_pmu_port, owners, "_kernel_task")
 
+    def test_pmu_host_adds_only_simple_lock_and_delay(self):
+        owners = gpu.PMU_HOST_IMPORTS
+        self.assertEqual(17, len(owners))
+        self.assertEqual({**gpu.PMU_PORT_IMPORTS,
+                          "_IODelay": "com.apple.kpi.iokit",
+                          "_IOSimpleLockLock": "com.apple.kpi.iokit",
+                          "_IOSimpleLockUnlock": "com.apple.kpi.iokit"}, owners)
+        self.assertNotEqual(gpu.PMU_PORT_OBJECT, gpu.PMU_HOST_OBJECT)
+        self.check_exact_providers("PmuHostTrace.o", gpu.PMU_HOST_OBJECT,
+                                   gpu.verify_pmu_host, owners, "_IOSimpleLockLock")
+
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),
                                     ("Training", gpu.TRAINING_OBJECT, gpu.verify_training),

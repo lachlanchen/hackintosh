@@ -3434,6 +3434,45 @@ the mapper types, uptime and PCI configuration reads. Neither a bus-lead
 setter nor a DMA command is imported. An import check is not evidence that
 a particular MMIO transaction is safe on this machine.
 
+#### Connecting the PPWR worker
+
+The [host adapter](../gpu/gp106/PmuHost.hpp) is a separate relocatable
+object. It borrows an already-open PCI provider, a fixed interrupt
+source, a work loop, two separate controller mappings and the owner's
+saved enable words. The owner must have independently approved and
+pinned the exact image for this power generation. The adapter neither
+issues that approval nor registers an interrupt or a user client.
+
+```sh
+bash scripts/build_gp106.sh pmu-host-tsan
+bash scripts/build_gp106.sh pmu-host
+python3 -B tools/gp106_imports.py pmu-host "$BUILD/PmuHostTrace.o"
+```
+
+Set `BUILD` to the directory printed by the **second** build. This is
+not a bootable driver. Apple
+[includes the MSI flag for MSI-X](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIMessagedInterruptController.cpp#L76-L85).
+Require the exact edge MSI type, enabled source, provider, index, action
+and work loop. The worker cannot run on the loop's thread or under its
+gate. Share a simple lock only with the secondary controller action.
+Revoke under that lock, then drain outside the gate before changing
+power, removing the source or releasing any borrowed object.
+
+The [interrupt fixture](../tests/gp106_pmu_host.inc) covered 33 initial
+refusals and nine ownership or policy changes, including a concurrent
+second run and revocation during the worker's delay. Both sanitizer
+variants passed. A simultaneous change to the restore word and hardware
+between approval and the first lock now blocks the first write. A
+change at the last handoff prevents a success receipt.
+
+The first separate link left an unresolved port vtable despite a
+successful relocatable link. Instantiate both templates in the same
+translation unit and reject undefined project names. The corrected
+object matched all 17 imports on 24G720: the same 14 as the port plus
+delay, lock and unlock from IOKit. The largest static frame in the
+adapter unit was 312 bytes, not a total call-stack bound. No physical
+interrupt, ROM execution or GPU training result follows from this.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

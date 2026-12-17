@@ -72,7 +72,7 @@ case ${1:-identity} in
     done
     printf 'Board window kernel objects only: %s. No installed client or hardware access.\n' "$out"
     exit 0 ;;
-  vbios|pmu-sequence|pmu-port)
+  vbios|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan)
     units=(Vbios Devinit)
     opts=(-std=c++17 -Wall -Wextra -Werror)
     if [[ $mode != vbios ]]; then
@@ -80,15 +80,24 @@ case ${1:-identity} in
       opts+=(-DORCHARD_PMU_SEQUENCE)
     fi
     host_opts=(-O1)
-    if [[ $mode == pmu-port ]]; then
+    if [[ $mode == pmu-port || $mode == pmu-host* ]]; then
       python3 tools/build_pascal_launch.py
       probe_headers
       units+=(PmuPort)
       opts+=(-DORCHARD_PMU_PORT -Ibuild/pascal-launch)
       host_opts+=(-I"$out/probe")
     fi
+    if [[ $mode == pmu-host* ]]; then
+      opts+=(-DORCHARD_PMU_HOST)
+    fi
     sources=()
     for source in "${units[@]}"; do sources+=("gpu/gp106/$source.cpp"); done
+    if [[ $mode == pmu-host-tsan ]]; then
+      xcrun clang++ "${opts[@]}" "${host_opts[@]}" -fsanitize=thread \
+        tests/gp106_vbios.cpp "${sources[@]}" -o "$out/interrupt-test"
+      "$out/interrupt-test" --interrupt-only
+      exit 0
+    fi
     xcrun clang++ "${opts[@]}" "${host_opts[@]}" -fsanitize=address,undefined \
       -fno-sanitize-recover=all tests/gp106_vbios.cpp "${sources[@]}" -o "$out/vbios-test"
     "$out/vbios-test"
@@ -98,10 +107,18 @@ case ${1:-identity} in
         -c "gpu/gp106/$source.cpp" -o "$out/$source.o"
       file "$out/$source.o"
     done
-    if [[ $mode == pmu-port ]]; then
+    if [[ $mode == pmu-port || $mode == pmu-host ]]; then
+      trace="$out/PmuPortTrace.o"
+      if [[ $mode == pmu-host ]]; then trace="$out/PmuHostTrace.o"; fi
       xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 \
-        "$out"/{Vbios,Devinit,PmuSequence,PmuPort}.o -o "$out/PmuPortTrace.o"
-      file "$out/PmuPortTrace.o"
+        "$out"/{Vbios,Devinit,PmuSequence,PmuPort}.o -o "$trace"
+      # A relocatable link can leave a file-local vtable unresolved.
+      undefined=$(xcrun nm -ju "$trace")
+      if [[ $undefined == *7orchard6pascal* ]]; then
+        echo "Unresolved Pascal method or vtable in the PPWR object." >&2
+        exit 1
+      fi
+      file "$trace"
     fi
     exit 0 ;;
   route)
@@ -423,7 +440,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

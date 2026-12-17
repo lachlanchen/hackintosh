@@ -272,6 +272,14 @@ public:
     IOMapper *parent=nullptr;
     IODeviceMemory bar;
     unsigned checks=0,loseAt=0,revision=0x030200a1,power=0,command=2;
+#ifdef ORCHARD_PMU_HOST
+    int vector=2,kind=0x10000,interruptStatus=0;
+    int getInterruptType(int index,int *out) {
+        if (index!=vector) return -1;
+        *out=kind;
+        return interruptStatus;
+    }
+#endif
     unsigned changeAt=0;
     uint32_t *changeWord=nullptr;
     uint64_t *changeEpoch=nullptr;
