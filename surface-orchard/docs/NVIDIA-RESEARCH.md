@@ -3925,6 +3925,19 @@ wired storage, not a user-supplied report.
   it. Keep this storage wired through the last power callback, even if
   the copy has already consumed the ticket. Revocation signals lost
   ownership, **not** confirmation that the device stopped writing.
+* **One power observer for both workers.** Bind the ticket to the
+  retained PCI device and service before starting. Route
+  [will-change](https://developer.apple.com/documentation/kernel/ioservice/1810597-powerstatewillchangeto)
+  to the ticket throughout, including the gap between workers. The
+  callback uses the same [power window](../gpu/gp106/PowerDrain.hpp) as
+  the dispatcher. Never take the sleeping programming lock from a
+  power callback. A wrong owner cannot reserve the window. A notification
+  before reservation prevents PCI access; during programming it cancels
+  authorization. The copy side can still attempt bounded cleanup in a
+  deferred notification, not acquire a new grant. Only confirmed closure
+  can acknowledge a deferred change. On a refused adoption the original
+  owner keeps the open, must retire the ticket and remains responsible
+  for release. An unconfirmed write or detach still requires isolation.
 * Require the same off-gate worker context (same work loop, not running
   on its thread), PCI and service objects, epoch storage, BAR, mapper
   lease and interrupt controls. A refusal before adoption leaves close
@@ -3958,10 +3971,13 @@ python3 tools/gp106_imports.py cold-copy "$BUILD/ColdCopy.o"
 The [combined fixture](../tests/gp106_cold_start.inc) carries the same
 emulated device objects, epoch and monotone clock through both workers.
 It checks four mappings overlapping the outputs, four completed jobs,
-four spent-ticket rejections and 132 interruptions, including a revoked
+four spent-ticket rejections and 180 interruptions, including a revoked
 close/reopen, lost ownership, changed worker, MSI changes and retirement
 during submission, drain or shutdown. Separate races cover retirement
-before PCI access and while polling the controller. The
+before PCI access and while polling the controller, via both the
+programming lock and the nonblocking notification path. Additional
+checks reject four wrong-owner or retired grants and require the
+original window to stay active on refused adoption. The
 [command test](../tests/gp106_copy_dispatch.inc) compared 262,144 initial
 word and transition combinations. It then suppressed each of the four
 writes in turn. Every lost response kept the provider pinned until
@@ -3970,7 +3986,9 @@ hardware owner or prove a firmware load, physical copy, CUDA or training.
 No bytes or entry point from this object are in `max.cfg`.
 
 On 24G720, the ASan/UBSan and TSan builds produced identical x86-64
-kernel objects. The largest static frame reported by Clang was 632
+kernel objects. Both host processes reported falling back from the
+malloc nano zone. Both completed their assertions. The largest of the
+282 static frames reported by Clang was 632
 bytes, **not** a cumulative call-depth bound. The
 [import check](../tools/gp106_imports.py) resolved all 31 names and
 their exact libraries in the installed boot collection. Rebuilding the

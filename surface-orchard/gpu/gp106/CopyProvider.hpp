@@ -40,7 +40,7 @@ public:
     HostDispatch(HostGrant job,route::Assignment assignment,ColdTicket &ticket,uint64_t &lead,
                  IOPCIDevice &parent,IOService &owner)
         :job_(job),assignment_(assignment),post_(ticket.take(cold_)),lead_(lead),
-         parent_(parent),owner_(owner),issued_(nowNs()),last_(issued_) {}
+         parent_(parent),owner_(owner),power_(ticket.power_),issued_(nowNs()),last_(issued_) {}
 #else
     HostDispatch(HostGrant job,route::Assignment assignment,const frame::AfterInit &post,uint64_t &lead,
                  IOPCIDevice &parent,IOService &owner)
@@ -49,10 +49,14 @@ public:
 #endif
     HostDispatch(const HostDispatch &)=delete;
     HostDispatch &operator=(const HostDispatch &)=delete;
+#ifdef ORCHARD_COLD_COPY
+    friend class orchard::pascal::ColdTicket;
+#else
     // The interested driver pins both services until after worker and
     // callback drain. Forward will-change only for the original provider.
     [[nodiscard]] unsigned willChange(const IOService *source);
     void invalidate() { power_.retire(); }
+#endif
 private:
     static uint64_t nowNs();
     PowerDrain::Exit finish(bool clean);
@@ -71,7 +75,11 @@ private:
     uint64_t &lead_;
     IOPCIDevice &parent_;
     IOService &owner_;
+#ifdef ORCHARD_COLD_COPY
+    PowerDrain &power_;
+#else
     PowerDrain power_;
+#endif
     const uint64_t issued_;
     uint64_t last_,ordinal_=0;
     bool used_=false,published_=false;

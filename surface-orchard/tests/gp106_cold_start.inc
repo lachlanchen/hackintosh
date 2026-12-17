@@ -5,10 +5,10 @@ static void checkColdAliases() {
     Buffer image=fixture(0,512,true,true,1);
     image.resize(0x90000,0xff);
     for (bool early:{true,false}) for (bool record:{true,false}) {
-        alignas(4096) orchard::pascal::ColdTicket ticket;
+        ColdRig r(image);
+        alignas(4096) orchard::pascal::ColdTicket ticket(r.p.pci,r.p.owner);
         alignas(4096) fp::Survey output{};
         output.present=99;
-        ColdRig r(image);
         auto task=r.make();
         r.p.bar.pages[early ? 0 : 6].alias=record ? reinterpret_cast<uintptr_t>(&ticket) :
                                                  reinterpret_cast<uintptr_t>(&output);
@@ -101,12 +101,25 @@ void prepareCold(ColdFixture &f) {
 static void checkColdCancellation() {
     Buffer image=fixture(0,512,true,true,1);
     image.resize(0x90000,0xff);
-    for (bool before:{true,false}) {
-        orchard::pascal::ColdTicket ticket;
+    for (unsigned i=0;i<4;++i) {
         ColdRig r(image);
+        IOService other;
+        IOPCIDevice different;
+        orchard::pascal::ColdTicket ticket(i==0 ? different : r.p.pci,i==1 ? other : r.p.owner);
+        auto task=r.make();
+        if (i==2) assert(!ticket.willChange(&r.p.pci));
+        if (i==3) assert(!ticket.willChange(nullptr));
+        assert(task.worker.run(task.output,r.domain,&ticket).state==PP::refused);
+        assert(!ticket.active() && r.transitions.empty() && !r.p.bar.calls && !r.p.ops);
+        ticket.revoke();
+    }
+    for (bool before:{true,false}) for (bool notification:{true,false}) {
+        ColdRig r(image);
+        orchard::pascal::ColdTicket ticket(r.p.pci,r.p.owner);
         auto task=r.make();
         if (before) {
-            task.revoke();
+            if (notification) assert(!ticket.willChange(&r.p.pci));
+            else task.revoke();
             assert(task.worker.run(task.output,r.domain,&ticket).state==PP::refused);
             assert(r.transitions.empty() && !r.p.bar.calls && !r.p.ops);
         } else {
@@ -114,8 +127,11 @@ static void checkColdCancellation() {
             std::thread retire([&] {
                 while (pauseHandshake.load()==1) std::this_thread::yield();
                 assert(pauseHandshake.load()==2 && ticket.live());
-                task.revoke();
-                assert(!ticket.live());
+                if (notification) {
+                    assert(ticket.active());
+                    assert(ticket.willChange(&r.p.pci)==orchard::PowerDrain::waitUs);
+                } else task.revoke();
+                assert(!ticket.active());
                 pauseHandshake.store(3);
             });
             const auto rc=task.worker.run(task.output,r.domain,&ticket);
@@ -124,7 +140,12 @@ static void checkColdCancellation() {
             assert(rc.state==PP::isolated && r.transitions.size()==2);
             assert(r.p.chip.starts==1 && !r.p.chip.clears && !r.p.locked);
         }
-        assert(!ticket.live() && task.output.present==99 && !task.output.post.domain);
+        assert(!ticket.active() && task.output.present==99 && !task.output.post.domain);
+        if (notification) {
+            assert(!ticket.willChange(&r.p.pci));
+            ticket.revoke();
+        }
+        assert(!ticket.live());
     }
-    std::puts("GP106 cold copy: cancellation before PCI access and during PPWR polling.");
+    std::puts("GP106 cold copy: four owner/power refusals, four cancellations including concurrent PPWR polling.");
 }

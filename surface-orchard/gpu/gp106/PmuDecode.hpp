@@ -46,7 +46,7 @@ class Decode final {
     }
     bool live() const {
 #ifdef ORCHARD_COLD_COPY
-        if (bound && !bound->live()) return false;
+        if (bound && !bound->active()) return false;
 #endif
         return !retired && __atomic_load_n(&work.d.epoch,__ATOMIC_ACQUIRE)==work.lease.generation;
     }
@@ -165,7 +165,7 @@ public:
             !work.separateOutputs(reinterpret_cast<uintptr_t>(&domain),sizeof(domain)) ||
             !work.separateOutputs(reinterpret_cast<uintptr_t>(work.image.image.p),work.image.image.size) ||
             !work.separateOutputs(reinterpret_cast<uintptr_t>(&work.d.epoch),sizeof(work.d.epoch)) ||
-            (ticket && !ticket->reserve())) return refused;
+            (ticket && !ticket->reserve(work.d))) return refused;
 #endif
         IOLockLock(&commands);
 #ifdef ORCHARD_COLD_COPY

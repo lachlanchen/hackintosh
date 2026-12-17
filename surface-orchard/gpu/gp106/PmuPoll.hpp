@@ -58,7 +58,7 @@ class Poll final : private Authority {
 
     bool live(unsigned state=active) const {
 #ifdef ORCHARD_COLD_COPY
-        if (handoff && !handoff->live()) return false;
+        if (handoff && !handoff->active()) return false;
 #endif
 #ifdef ORCHARD_PMU_POST
         if (domain && !domain->live()) return false;
@@ -68,7 +68,7 @@ class Poll final : private Authority {
     }
     bool owns() const {
 #ifdef ORCHARD_COLD_COPY
-        if (handoff && !handoff->live()) return false;
+        if (handoff && !handoff->active()) return false;
 #endif
 #ifdef ORCHARD_PMU_POST
         if (domain && (!domain->same(d.mapper) || !service || !endpointId || service==endpointId ||

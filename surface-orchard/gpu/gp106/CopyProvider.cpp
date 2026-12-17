@@ -8,6 +8,16 @@
 #error "The copy provider is not a qualification driver"
 #endif
 
+#ifdef ORCHARD_COLD_COPY
+namespace orchard::pascal {
+unsigned ColdTicket::willChange(const IOService *provider) {
+    if (provider==&parent_) return power_.will(copy::HostDispatch::nowNs());
+    revoke();
+    return 0;
+}
+}
+#endif
+
 namespace orchard::pascal::copy {
 namespace {
 constexpr Report refused{Outcome::refused,kIOReturnNotReady,kIOReturnSuccess};
@@ -24,17 +34,19 @@ uint64_t HostDispatch::nowNs() {
     return ns;
 }
 
+#ifndef ORCHARD_COLD_COPY
 unsigned HostDispatch::willChange(const IOService *source) {
     if (source==&parent_) return power_.will(nowNs());
     invalidate();
     return 0;
 }
+#endif
 
 PowerDrain::Exit HostDispatch::finish(bool clean) {
     // No late acknowledgement for an isolated job. An independent
     // reset owner is still needed even if macOS later reports a wake.
     if (!clean) {
-        invalidate();
+        power_.retire();
         return PowerDrain::Exit::interrupted;
     }
     return power_.leave(nowNs,[&] {
@@ -84,7 +96,13 @@ bool HostDispatch::begin(const HostGrant &job,const Allocation &a,const Origin &
     // Two capacity reads and two route reads. Earlier epochs and reused
     // evidence may have exactly the same register contents.
     ordinal_=previous+4;
+#ifdef ORCHARD_COLD_COPY
+    // Decode reserved this same window before touching PCI. Do not
+    // admit a second window in the handoff, even for the same owner.
+    return power_.running();
+#else
     return power_.enter();
+#endif
 }
 
 // Compare new observations before any channel mapping. The post table
@@ -274,7 +292,10 @@ Result Provider::runHost(HostDispatch &dispatch,uint64_t previous,uint32_t tag) 
 Result Provider::runOnce(Scheduler &scheduler,HostDispatch *host,uint64_t previous,uint32_t tag) {
     if (!claim(State::fresh)) return {Exit::busy,refused};
 #ifdef ORCHARD_COLD_COPY
-    if (!host) return {finish(State::spent,Exit::refused),refused};
+    constexpr auto unclaimed=PowerDrain::Exit::interrupted;
+    if (!host) return {finish(State::spent,Exit::refused),refused,unclaimed};
+#else
+    constexpr auto unclaimed=PowerDrain::Exit::complete;
 #endif
     const auto &a=reservation_.allocation_;
     if (host) {
@@ -284,15 +305,17 @@ Result Provider::runOnce(Scheduler &scheduler,HostDispatch *host,uint64_t previo
             host->cold_.bar!=&reservation_.bar ||
 #endif
             !host->begin({pool.generation,pool.ticket},a,origin_,previous))
-            return {finish(State::spent,Exit::refused),refused};
+            return {finish(State::spent,Exit::refused),refused,unclaimed};
         reservation_.dispatch_=host;
     }
     auto result=runAdmitted(scheduler,host,previous,tag);
     if (host) {
         const bool closed=result.provider==Exit::restored;
 #ifdef ORCHARD_COLD_COPY
-        // Before adoption only the original owner can report a release.
-        const bool idle=result.provider==Exit::refused && host->power_.running();
+        // A refused adoption leaves the open and any deferred notification
+        // with the programming owner. Do not send an ack or return to idle.
+        if (result.provider==Exit::refused) return {Exit::refused,result.job,unclaimed};
+        constexpr bool idle=false;
 #else
         const bool idle=result.provider==Exit::refused;
 #endif
