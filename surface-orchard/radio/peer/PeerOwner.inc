@@ -183,7 +183,11 @@ bool OrchardPeerOwner::matches(orchard::wifi::PeerPortReport &r) {
 // as evidence of a new 100 ms interval. Never wait on the MLAN thread.
 unsigned OrchardPeerOwner::peerChannel(IO80211SkywalkInterface *sender) {
     Guard guard(busy);
-    if (!guard || !sender || sender!=station || stage!=Stage::checking || !network ||
+    return guard ? checkedChannel(sender) : 0;
+}
+
+unsigned OrchardPeerOwner::checkedChannel(IO80211SkywalkInterface *sender) {
+    if (!sender || sender!=station || stage!=Stage::checking || !network ||
         !callbacks.call || !callbacks.paired || !accepts || !valid()) return 0;
     const auto channel=initial.channel;
     orchard::wifi::PeerPortReport observed{};
@@ -468,6 +472,7 @@ bool OrchardPeerOwner::stop() {
     if (!guard) return false;
     if (stage==Stage::idle || stage==Stage::retired) return true;
     if (stage==Stage::stopped || stage==Stage::detached || !queue->inGate()) return false;
+    if (!withdrawCapabilities()) return false;
     // Withdraw the protocol once, even if BSD finalization must retry.
     // The interface cancels the worker; the owner only retires its record.
     if (!peer->withdraw()) return false;
@@ -498,5 +503,6 @@ bool OrchardPeerOwner::retire() {
     return true;
 }
 
+#include "PeerCache.inc"
 #include "PeerLifecycle.inc"
 #include "PeerService.inc"

@@ -107,17 +107,26 @@ void OrchardPeerPump::turn() {
     // done permits dropping the pins; a refused callback is not a stop.
     if (next==Advance::done || (last==Advance::rejected && next==Advance::rejected))
         return finish();
-    const bool failed=measured && (next!=Advance::renewing ||
-        !controller->peerOwner.dispatchManagement(controller,context,token));
+    using Refresh=OrchardPeerOwner::Refresh;
+    bool waiting=false,failed=false;
+    if (measured) {
+        failed=next!=Advance::renewing || !controller->peerOwner.dispatchManagement(controller,context,token);
+    } else if (next==Advance::renewing) {
+        const auto caps=controller->peerOwner.refreshCapabilities(controller,context,token);
+        waiting=caps==Refresh::waiting;
+        failed=caps==Refresh::refused;
+    }
     IOLockLock(lock);
     const bool stopping=drain || closing || failed || next==Advance::draining || next==Advance::rejected;
     if (stopping) closeLocked();
     const auto state=stopping ? Advance::draining : next;
     if (state!=last) interval=0;
     last=state;
-    if (state==Advance::renewing) interval=interval ? 250 : 100;
+    if (state==Advance::renewing && !waiting) interval=250;
     else {
-        const unsigned cap=stopping ? 250 : 64;
+        // Firmware evidence expires at 100 ms. Do not wait a full
+        // period between the first request and reading its response.
+        const unsigned cap=stopping ? 250 : waiting ? 16 : 64;
         interval=!interval ? 4 : interval<cap/2 ? 2*interval : cap;
     }
     uint64_t deadline=0;

@@ -138,9 +138,10 @@ def check_station(old, new, cls):
 
 def check_combined(tmp, station, combined, baseline, imports, provided, revision=12):
     from check_peer_build import IMAGE_SYMBOL, IMPORTS, PROBES
+    from peer_capabilities import CACHE_LINK, check as check_cache
     # Keep the original digest. Require each new multicast, management
     # and data-link serialization dependency separately.
-    additions = GROUP_LINK | MANAGEMENT_LINK | PORT_LOCK_LINK
+    additions = GROUP_LINK | MANAGEMENT_LINK | PORT_LOCK_LINK | CACHE_LINK
     previous = imports - additions
     require(len(baseline) == IMPORTS.get(revision) and baseline <= imports and IMAGE_SYMBOL in imports and
             additions <= imports - baseline and
@@ -152,6 +153,7 @@ def check_combined(tmp, station, combined, baseline, imports, provided, revision
             "Incomplete owner or unexpected firmware/loader")
     kernel = Image(KERNEL, 12)
     check_management(kernel)
+    check_cache(kernel)
     require(imports - baseline - {IMAGE_SYMBOL} <= kernel.symbols.keys(),
             "Missing new dependency in recorded family")
     a,b = Image(station, 1),Image(combined, 1)

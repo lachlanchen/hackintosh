@@ -85,6 +85,18 @@ OrchardPeerOwner::Advance OrchardPeerOwner::service(MarvellW8897Controller *c,
 
 bool OrchardPeerOwner::dispatchManagement(MarvellW8897Controller *c,
         MarvellW8897MlanHost::Context *ctx,uint64_t token) {
+    return dispatch(c,ctx,token,nullptr);
+}
+
+OrchardPeerOwner::Refresh OrchardPeerOwner::refreshCapabilities(MarvellW8897Controller *c,
+        MarvellW8897MlanHost::Context *ctx,uint64_t token) {
+    bool waiting=true;
+    if (!dispatch(c,ctx,token,&waiting)) return Refresh::refused;
+    return waiting ? Refresh::waiting : Refresh::claimed;
+}
+
+bool OrchardPeerOwner::dispatch(MarvellW8897Controller *c,
+        MarvellW8897MlanHost::Context *ctx,uint64_t token,bool *waiting) {
     Guard worker(task.worker);
     if (!worker || !c || !ctx || !token || !current_thread() || stopping() ||
         &c->peerOwner!=this || task.controller!=c || task.context!=ctx ||
@@ -100,16 +112,18 @@ bool OrchardPeerOwner::dispatchManagement(MarvellW8897Controller *c,
     struct Turn {
         MarvellW8897Controller *card;
         decltype(available) &ok;
+        thread_t caller;
+        bool *waiting;
         bool entered=false,delivered=false;
-    } turn{c,available};
+    } turn{c,available,current_thread(),waiting};
     auto gated=[](OSObject *target,void *arg,void *,void *,void *) -> IOReturn {
         if (!arg) return kIOReturnBadArgument;
         auto &t=*static_cast<Turn *>(arg);
-        if (t.entered || target!=t.card || !t.ok()) return kIOReturnNotReady;
+        if (t.entered || t.caller!=current_thread() || target!=t.card || !t.ok()) return kIOReturnNotReady;
         auto &o=t.card->peerOwner;
         if (!o.task.wifi->inGate()) return kIOReturnNotReady;
         t.entered=true;
-        t.delivered=o.management();
+        t.delivered=t.waiting ? o.publishCapabilities(*t.waiting) : o.management();
         return t.delivered ? kIOReturnSuccess : kIOReturnNotReady;
     };
     return task.wifi->runAction(gated,c,&turn,nullptr,nullptr,nullptr)==kIOReturnSuccess &&

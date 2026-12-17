@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <new>
 #include "PeerRegistration.h"
+#include "PeerCapability.hpp"
 #include "PeerGroups.h"
 #include "PeerCall.hpp"
 
@@ -393,6 +394,12 @@ class MarvellW8897Controller;
 
 class MarvellW8897Controller: public IO80211Controller {
 public:
+    struct Card {
+        enum Fault { none, noGetter, wrongSender, duplicate, lostFlag, unexpected, expired,
+                     terminate, retainBits, discardWrite } error=none;
+        uint8_t bits[19]{8,64,0,0,0,64};
+        unsigned loads=0,reads=0;
+    } cache;
     struct Plan {
         uint8_t country[2]={'U','S'},channels[166]{};
         Plan() { channels[6]=channels[44]=channels[149]=1; }
@@ -430,5 +437,38 @@ inline IOReturn IO80211SkywalkInterface::setVIRTUAL_IF_CREATE(apple80211_virt_if
         assert(owner.service(c,c->fMlanContext,21,true)==OrchardPeerOwner::Advance::draining);
     }
     return result;
+}
+namespace orchard::wifi {
+inline void stationCapabilities(uint8_t (&flags)[19]) {
+    memset(flags,0,sizeof(flags));
+    flags[0]=8;
+    flags[1]=flags[5]=64;
+}
+}
+static bool orchardHasCard(IO80211Controller *owner,uint32_t bit) {
+    auto &c=*static_cast<MarvellW8897Controller *>(owner);
+    assert(c.work.inGate() && bit<152);
+    ++c.cache.reads;
+    return c.cache.bits[bit/8]&(1u<<(bit%8));
+}
+static void orchardLoadCard(IO80211Controller *owner,IO80211SkywalkInterface *sender) {
+    auto &c=*static_cast<MarvellW8897Controller *>(owner);
+    auto &r=c.cache;
+    using Card=MarvellW8897Controller::Card;
+    assert(c.work.inGate() && !c.work.onThread() && sender==c.wifi && !sender->isInactive());
+    assert(++r.loads<=2);
+    if (r.error==Card::noGetter || (r.loads==2 && r.error==Card::retainBits)) return;
+    const unsigned home=c.owner.advertisedChannel(r.error==Card::wrongSender ? nullptr : sender);
+    if (r.loads>1) assert(!home);
+    if (r.error==Card::duplicate) assert(!c.owner.advertisedChannel(sender));
+    if (r.error==Card::discardWrite) return;
+    orchard::wifi::stationCapabilities(r.bits);
+    if (home) orchard::wifi::addPeerCapability(home,c.countryPlan.country,c.countryPlan.channels,r.bits);
+    if (r.loads==1) {
+        if (r.error==Card::lostFlag) r.bits[5]=0;
+        if (r.error==Card::unexpected) r.bits[18]=1;
+        if (r.error==Card::expired) now+=100000000;
+        if (r.error==Card::terminate) c.owner.endAdmission();
+    }
 }
 #include "PeerOwner.inc"

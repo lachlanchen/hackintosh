@@ -4227,6 +4227,55 @@ positions and an out-of-range index, plus lost links, an expired renewal,
 the wrong sender and shutdown. It passed with ASan/UBSan and TSan in
 separate runs. The callbacks and channel plans in this check are simulated.
 
+#### Refreshing the recorded capabilities
+
+The installed 24G720 family has a second path besides a direct station
+query. Its controller retains a copy of the capability record. The two
+observed callers of its loader set OS features or reset the interface;
+neither is a suitable way to respond to a late firmware renewal. The
+[ABI check](../tools/peer_capabilities.py) matches eight named methods,
+four direct calls and three virtual slots. It follows both the WCL and
+the direct getter paths. The [final link](../tools/check_peer_final.py)
+also checks the local controller and station slots. A code-free import
+table resolved the loader and bit query to IO80211Family 1200.13.1 on
+the Surface. This is a private interface, specific to the recorded build.
+
+Only the isolated owner calls the [loader](../radio/peer/PeerCache.inc).
+On the retained worker the [pump](../radio/peer/PeerPump.inc) now checks
+at 4, 8, then 16 ms intervals while waiting for CREATE. Waiting 100 ms
+before looking again could miss the entire renewal. The original 100 ms
+expiry still applies. The claimed interval is 250 ms; the independent
+wakeup for a measured management frame is unchanged.
+
+* Require two matching firmware observations and an eligible current
+  channel. Check all 152 flag positions against station-only output
+  before requesting a refresh. Never touch a cache with unknown flags.
+* Hold the Wi-Fi gate and require exactly one matching getter callback
+  from the same thread and station during the load. Verify the flags
+  again using the family bit reader. A load routed elsewhere, changed
+  flags, a lost pair or a late answer cannot authorize another load.
+* Close admission before withdrawing. An active station that retains
+  stale peer bits holds teardown until the bits clear or the original
+  interface goes away. Never repeat an uncertain write or load through
+  a replacement interface. No cache offsets are written, no feature
+  setter is called, and the station is not reset.
+
+The [cache tests](../tests/peer_cache.inc) change each of 152 bits on
+three home channels, then test 451 changes outside the owner's bits
+after publication. An unrelated change must not be overwritten on
+withdrawal. They also cover duplicate, missing and wrong-sender calls,
+stale answers and interrupted publication. The
+[integrated test](../tests/peer_handoff.inc) carries
+the same MLAN registration into a simulated station cache, through
+creation and retirement. The system may still not request a virtual
+interface. None of this starts the peer driver, publishes an interface
+on the Surface or proves that an iPhone can see it.
+
+On a daily boot, the Wi-Fi power preference is separate from this
+experiment. On a [combined boot](FUSION.md#station-or-board-audit)
+a missing GPU release blocks starting the radio, including Bluetooth.
+Neither the login helper nor the capability reader may override that stop.
+
 #### Returning an assigned name
 
 The isolated [station setter](../trials/peer-owner.patch) now accepts a
@@ -4574,6 +4623,7 @@ login user on the reviewed development Mac. It is not an installer.
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 python3 -B tools/peer_events.py
+python3 -B tools/peer_capabilities.py
 python3 -B tools/check_peer_final.py "$FUSION_SOURCE" build/peer-35299f91 "$BOARD_SOURCE" --thread-sanitizer
 ```
 
@@ -4593,6 +4643,13 @@ On 2026-12-17 the 24G720 ThreadSanitizer run and private link passed:
 addresses. No radio registration, peer message, real transfer or
 Apple interface was tested. No firmware or build product is distributed
 here. The Kingston and internal drivers remain separate.
+
+**2026-12-18, capability refresh.** On 24G720 the integrated
+ThreadSanitizer run passed with the three-channel cache tests and
+the second firmware query. The private link retained 2,361 method
+slots and the same firmware, with 1,083 imports. The two additions
+are the family capability loader and bit reader. This does not put
+the peer build on the Kingston, turn on Wi-Fi or test a transfer.
 
 #### Station receipt survey
 

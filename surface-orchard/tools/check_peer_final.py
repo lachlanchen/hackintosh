@@ -11,6 +11,7 @@ from boot_imports import nm
 from check_peer_build import IMAGE_SYMBOL, ROOT, check
 from native_layout import Image, KERNEL, TABLES, load_commands, require, verify_layout
 from peer_board import BASE, Board, regular
+import peer_capabilities
 from peer_controller import CREATE, OWNER_SERVICE
 from peer_events import check as check_events
 from peer_layout import CLASS, COUNT, PORT, entries
@@ -90,7 +91,9 @@ def check_endpoints(driver, station):
 
 
 def finish(source, board, tmp):
-    check_events(Image(KERNEL, 12))
+    kernel = Image(KERNEL, 12)
+    check_events(kernel)
+    peer_capabilities.check(kernel)
     station_path, confirmed = reviewed(source, board.root)
     require(confirmed == board, "Changed board during build")
     linked = tmp / "objects/controller.o"
@@ -100,6 +103,7 @@ def finish(source, board, tmp):
     required.remove(IMAGE_SYMBOL)
     tables = [(name, size) for _, name, _, size in TABLES] + [(CLASS, COUNT), (PORT, 340)]
     methods = [(name, entries(obj, name, count)) for name, count in tables]
+    peer_capabilities.check_station(dict(methods))
     with tempfile.TemporaryDirectory(dir=tmp) as folder:
         target = Path(folder)
         info, image, main = ordered_inputs(source, board, target)

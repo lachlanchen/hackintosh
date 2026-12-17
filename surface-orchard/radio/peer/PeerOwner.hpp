@@ -53,9 +53,12 @@ public:
     bool management();
     // Synchronous trampoline from the retained, off-gate peer worker.
     bool dispatchManagement(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t);
+    enum class Refresh { refused, waiting, claimed };
+    Refresh refreshCapabilities(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t);
     // Only in the isolated controller. Does not create an interface,
     // authorize a request, start a dwell or change station capabilities.
     unsigned peerChannel(IO80211SkywalkInterface *);
+    unsigned advertisedChannel(IO80211SkywalkInterface *);
     IOReturn create(IO80211SkywalkInterface *,apple80211_virt_if_create_data *);
     bool queueChange(orchard_sync_key,const void *,unsigned,uint64_t &);
     orchard_change_progress progress(uint64_t);
@@ -134,6 +137,17 @@ public:
     bool commit(Hold &);
     void cancel(Hold &hold) { hold.valid=false; }
 private:
+    enum class Cache { idle, offering, current, withdrawing, unconfirmed };
+    struct {
+        Cache phase=Cache::idle;
+        thread_t caller=nullptr;
+        bool answered=false,duplicate=false;
+    } cache;
+    unsigned checkedChannel(IO80211SkywalkInterface *);
+    bool cacheMatches(unsigned,bool retiring=false);
+    bool publishCapabilities(bool &waiting);
+    bool withdrawCapabilities();
+    bool dispatch(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t,bool *);
     enum class Stage { idle, staged, failed, waiting, observed, checking, stopped, detached, retired };
     // IOKit can reenter while preparing or terminating an interface.
     // An interrupting stop latches closing; the original worker drains.

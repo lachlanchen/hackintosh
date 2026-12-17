@@ -28,7 +28,7 @@ static void edge() {
         assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnSuccess);
         c.work.gate=false;
         assert(!p->measured(nullptr,&s.host,21) && !p->measured(&c,nullptr,21) &&
-               !p->measured(&c,&s.host,22) && scheduled->due-now==100000000);
+               !p->measured(&c,&s.host,22) && scheduled->due-now==4000000);
         dispatches=0;
         acceptManagement=i!=7;
         if (i==8) {
@@ -85,7 +85,10 @@ static void edge() {
     puts("Measured actions: 12 queue and teardown boundaries, 64 competing wakeups, no repeated delivery.");
 }
 
+#include "peer_cache.inc"
+
 static void pump() {
+    capabilityCache();
     edge();
     for (pumpFault=1;pumpFault<=5;++pumpFault) {
         Scenario s;
@@ -160,6 +163,7 @@ static void pump() {
                     }
                 }
                 for (unsigned j=0;j<5 && !c.terminations;++j) fire();
+                if (i>=8) assert(c.cache.loads==((i==9 || i==11) ? 1u : 2u));
                 assert(c.terminations==1 && scheduled->pending && !p->notifications);
                 for (unsigned j=0;j<14;++j) {
                     fire();
