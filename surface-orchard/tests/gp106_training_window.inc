@@ -24,7 +24,12 @@ static void verifyTrainingWindow(const Components &c) {
     constexpr unsigned count=orchard::pascal::steps;
     auto &bus=fixture::bus;
     const frame::Grant usable{1,5,{high,64*1024*1024-sizeof(Mirror)},64,1,1,0};
-    for (unsigned fault=0;fault<14;++fault) {
+#ifdef ORCHARD_UPLOAD_WINDOW
+    constexpr unsigned trials=uploadCases;
+#else
+    constexpr unsigned trials=14;
+#endif
+    for (unsigned fault=0;fault<trials;++fault) {
         Trial<> t(c);
         FirmwarePin pin(t.image);
         t.host.pinned=pin.view;
@@ -44,10 +49,20 @@ static void verifyTrainingWindow(const Components &c) {
         std::vector<uint8_t> scratch(in->reservation.bytes);
         assert(graph::compose(*in,base,overlay,scratch.data(),scratch.size()));
         assert(q->compose(backing) && !q->channel());
+#ifdef ORCHARD_UPLOAD_WINDOW
+        if (!transferTest(t,*q,*in,base,overlay,scratch,fault)) {
+            assert(fault);
+            continue;
+        }
+        assert(!fault);
+#endif
         if (!fault) trainingtest::checkWindows(*arena,usable,*in);
         trainingtest::driven=fault;
         trainingtest::Port port(*in);
         trainingtest::Device modelFifo(*arena,usable,base,port);
+#ifdef ORCHARD_UPLOAD_WINDOW
+        modelFifo.readback=ap.at(ap.list);
+#endif
         trainingtest::Registers registers(modelFifo);
         trainingtest::WindowRam ram(port,usable);
         chan::UserdWindow window(ram,*arena,usable,*in);
@@ -119,6 +134,11 @@ static void verifyTrainingWindow(const Components &c) {
         }
         assert(bus.releases==1 && bus.fifo.releases==1 && !bus.boot.releases);
     }
+#ifdef ORCHARD_UPLOAD_WINDOW
+    std::printf("Upload: %u refusals, full PRAMIN comparison before 24 host responses. No GPU execution.\n",
+                trials-1);
+#else
     std::puts("Scheduled GP106: 24 host responses, 13 interruptions, unchanged queue through retirement. No GPU execution.");
+#endif
 }
 }

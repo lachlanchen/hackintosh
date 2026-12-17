@@ -6,6 +6,9 @@
 #include "GraphicsWindow.hpp"
 #include "GrBound.hpp"
 #include "GrTable.hpp"
+#ifdef ORCHARD_UPLOAD_WINDOW
+#include "FifoRegisters.hpp"
+#endif
 
 namespace orchard::pascal::frame::acr {
 struct ContextViews {
@@ -51,6 +54,23 @@ public:
     BoundWindow &operator=(const BoundWindow &)=delete;
     State state() const { return g_.state(); }
     const gr::Input *channel() const { return g_.channel(); }
+#ifdef ORCHARD_UPLOAD_WINDOW
+    bool inactive(const Hold &hold) const {
+        namespace fifo=channel::fifo;
+        const auto *in=channel();
+        if (!in || !owner_.stable(hold,g_.views_) || !channel()) return false;
+        const auto *global=views_.pages[1].words;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        const bool idle=g_.views_.fecs.words[Window::current/4]==(in->slots.instanceVram>>12) &&
+            !(global[(fifo::preempt-fifo::global)/4]&fifo::pending) &&
+            !(global[(fifo::status(list_)-fifo::global)/4]&fifo::pending);
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        return idle;
+    }
+    bool disjoint(const volatile uint32_t *p,size_t n) const {
+        return host(const_cast<const uint32_t *>(p),n);
+    }
+#endif
     [[nodiscard]] bool begin(const Backing &b) { return g_.begin(b); }
     [[nodiscard]] bool place(const Backing &b,const gr::Routing &r,
                              const channel::Mappings &m,uint32_t tag) {
@@ -72,6 +92,9 @@ private:
     gr::bound::Sequence seq_{};
     Step waiting_{};
     uint32_t engine_=0,saved_=0;
+#ifdef ORCHARD_UPLOAD_WINDOW
+    uint32_t list_=0;
+#endif
     unsigned gates_=0,waits_=0;
     bool pending_=false,cleared_=false,restored_=false;
 
@@ -136,6 +159,10 @@ bool BoundWindow<Words>::start(const Hold &h) {
         top::enableMask(v.first->device,routes.graphics.number)!=0x1000 ||
         routes.capacity!=g_.grant_.channels || (routes.graphics.queueMask&~15u)) return false;
     engine_=0x2640+8*routes.graphics.number;
+#ifdef ORCHARD_UPLOAD_WINDOW
+    if (routes.graphics.list>=channel::fifo::lists) return false;
+    list_=routes.graphics.list;
+#endif
     plan_=*v.plan;
     gr::Workspace w{};
     gr::fecs::Sizes sizes{};

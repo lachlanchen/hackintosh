@@ -47,6 +47,11 @@ using Provider=GraphicsOwner;
 using Provider=ControllerOwner;
 #endif
 struct Host final : Provider {
+#ifdef ORCHARD_UPLOAD_WINDOW
+    bool aperture(const Hold &,frame::Grant,UploadViews &) override;
+    bool owns(const Hold &,frame::Grant,const UploadViews &) override;
+    bool synchronize(const Hold &,frame::Grant,const UploadViews &,UploadSync) override;
+#endif
 #ifdef ORCHARD_QUEUE_WINDOW
     BootMapping pinned{};
     unsigned matches=0,decline=0;

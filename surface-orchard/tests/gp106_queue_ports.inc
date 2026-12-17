@@ -255,6 +255,9 @@ struct Device final : channel::SchedulerPort {
     frame::Grant grant;
     const channel::Image &image;
     Port &sim;
+#ifdef ORCHARD_UPLOAD_WINDOW
+    const uint8_t *readback=nullptr;
+#endif
     uint8_t snapshot[page]{};
     uint32_t words[7*4]{};
     channel::ChannelReading next{};
@@ -266,6 +269,10 @@ struct Device final : channel::SchedulerPort {
         sim.check(id);
         gr::Reservation slot{};
         assert(arena.runlist(grant,sim.in,slot) && slot.bytes==page);
+#ifdef ORCHARD_UPLOAD_WINDOW
+        if (readback) std::memcpy(snapshot,readback,page);
+        else
+#endif
         std::memcpy(snapshot,image.runlist,sizeof(image.runlist));
         const unsigned route=driven%channel::fifo::lists;
         r.before={grant.generation,grant.ticket,sim.in.routing->image.ordinal+1,slot.offset,route,3,true,true};

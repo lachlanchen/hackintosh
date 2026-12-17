@@ -9,6 +9,9 @@
 #ifdef ORCHARD_TRAINING_WINDOW
 #include "TrainingRun.hpp"
 #endif
+#ifdef ORCHARD_UPLOAD_WINDOW
+#include "Pramin.hpp"
+#endif
 #include <IOKit/IOMapper.h>
 #include <IOKit/IOLib.h>
 
@@ -22,9 +25,30 @@ struct BootMapping {
     IOBufferMemoryDescriptor *memory;
     IODMACommand *command;
 };
+#ifdef ORCHARD_UPLOAD_WINDOW
+struct UploadViews {
+    channel::FifoPage selector,slot;
+    struct Aperture {
+        volatile uint32_t *words;
+        uint64_t barOffset,length;
+    } data;
+    uint64_t generation,ticket;
+};
+enum class UploadSync { drain, visibility, invalidate };
+enum class UploadResult { pending, ready, refused };
+#endif
 class QueueOwner : public ContextOwner {
 public:
     virtual bool mapping(const Backing &,BootMapping &)=0;
+#ifdef ORCHARD_UPLOAD_WINDOW
+    // Same exclusive grant, stopped engines, empty scheduler and uncached
+    // mappings through handoff. Quarantine all of them on any failure.
+    virtual bool aperture(const Hold &,Grant,UploadViews &)=0;
+    virtual bool owns(const Hold &,Grant,const UploadViews &)=0;
+    // Synchronous completion, including posted writes, GPU cache maintenance
+    // and the final page-table invalidation. A CPU fence is not sufficient.
+    virtual bool synchronize(const Hold &,Grant,const UploadViews &,UploadSync)=0;
+#endif
 protected:
     ~QueueOwner()=default;
 };
@@ -80,6 +104,9 @@ public:
             graphics_.channel() : nullptr;
     }
     [[nodiscard]] bool compose(const Backing &);
+#ifdef ORCHARD_UPLOAD_WINDOW
+    [[nodiscard]] UploadResult upload(const Backing &);
+#endif
     [[nodiscard]] bool deliver(const Backing &,Consumer &);
     // After a successful handoff and confirmed unbinding, never on a timeout.
     [[nodiscard]] bool retire(const Backing &);
@@ -108,6 +135,25 @@ private:
     gr::Overlay layout_{};
     uint8_t *workspace_=nullptr;
     size_t length_=0;
+#ifdef ORCHARD_UPLOAD_WINDOW
+    enum class Stage { acquire, fill, publish, compare, finish, ready };
+    enum class Access { temporary, empty, read, write };
+    enum class Region { instance, userd, list, workspace };
+    struct Transfer {
+        Stage stage=Stage::acquire;
+        UploadViews views{};
+        uint32_t selector=0;
+        uint64_t start=0,instance=0,userd=0,list=0,workspace=0;
+        size_t cursor=0;
+    } transfer_;
+    bool startUpload(const Backing &,const gr::Input &);
+    bool uploadHeld(const Backing &);
+    bool selected() const;
+    bool flush(const Backing &,UploadSync);
+    bool select(const Backing &,uint32_t);
+    bool visit(const Backing &,Region,Access);
+    bool batch(const Backing &,const gr::Input &);
+#endif
 
     bool fail() {
         phase_=Progress::failed;
@@ -261,10 +307,16 @@ template<class Words>
 bool QueueWindow<Words>::deliver(const Backing &b,Consumer &consumer) {
     Turn worker(busy_);
     if (!worker || phase_!=Progress::composed) return false;
+#ifdef ORCHARD_UPLOAD_WINDOW
+    if (transfer_.stage!=Stage::ready) return false;
+#endif
     Turn boot(controller_.boot().busy_);
     const auto *in=graphics_.channel();
     if (!boot || !saved(in) || !verify(b,false,true) || !saved(in) ||
         !gr::inspect(*in,base_,layout_,workspace_,length_)) return fail();
+#ifdef ORCHARD_UPLOAD_WINDOW
+    if (!uploadHeld(b) || !selected()) return fail();
+#endif
     phase_=Progress::delivered;
     // The consumer owns retirement from this point, including on failure.
     return (consumer.accept(Ready{queue_,space_.arena_,space_.grant_,*in,base_,layout_,workspace_,length_}) &&
@@ -284,6 +336,9 @@ bool QueueWindow<Words>::retire(const Backing &b) {
     return true;
 }
 
+#ifdef ORCHARD_UPLOAD_WINDOW
+#include "UploadWindow.inc"
+#endif
 #ifdef ORCHARD_TRAINING_WINDOW
 template<class Words>
 bool QueueWindow<Words>::advanceRun(const Backing &b,TrainingRun &run,bool cancel) {

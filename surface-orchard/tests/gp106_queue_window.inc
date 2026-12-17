@@ -71,6 +71,7 @@ struct Receiver final : Queued::Consumer {
     }
 };
 
+#ifndef ORCHARD_UPLOAD_WINDOW
 static void verifyQueuedWindow(const Components &c) {
     auto &bus=fixture::bus;
     for (unsigned fault=0;fault<62;++fault) {
@@ -199,4 +200,5 @@ static void verifyQueuedWindow(const Components &c) {
     }
     std::puts("Queued GP106: one 20-page lifetime, 61 refusal and handoff cases, retired before unload. No device access.");
 }
+#endif
 }

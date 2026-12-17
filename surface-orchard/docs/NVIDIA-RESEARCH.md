@@ -1500,6 +1500,44 @@ covered cancellation, delay, mappings, firmware, bad results, a changed
 cursor and failed release. **The host calculated the test responses.**
 The object does not start a device, install a kext or provide CUDA.
 
+### Transferring the saved context
+
+The isolated [upload build](../gpu/gp106/UploadWindow.inc) adds one
+required step between `compose` and `TrainingWindow::begin`. Call
+`upload` once per worker turn until it returns `ready`. A pending
+transfer cannot deliver a queue. On refusal keep the whole owner
+alive and isolate the board. Do not reuse or destroy a partial transfer
+until the board owner has independently confirmed reset.
+
+The queue derives every destination from the original grant. It checks
+the cleared FECS instance, stopped channel, idle scheduler, empty list
+and selected 512-byte USERD block, leaving neighboring channels alone.
+It writes at most eight workspace pages in a turn through the
+[Pascal BAR0 aperture](../gpu/gp106/Pramin.hpp), then publishes the
+16-byte list and the final instance with the new root and saved context.
+Only after the writes and a visibility barrier does it compare **all**
+workspace and instance bytes, list padding and USERD again. The selector
+must return to zero and the board must complete translation invalidation
+before handoff. Posted-write drains, cache visibility, fault monitoring,
+quiescence and invalidation require real board support. CPU fences alone
+do not provide these operations.
+
+```sh
+bash scripts/build_gp106.sh upload-window
+python3 -B tools/gp106_imports.py upload-window "$UPLOAD_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$LINUX/drivers/gpu/drm/nouveau" "$GP106_FIRMWARE" \
+  --upload "$NVGPU/include/nvgpu/hw/gp106"
+```
+
+Use the path to `UploadWindowTrace.o` printed by the build. The
+[test](../tests/gp106_upload_window.inc) used a RAM aperture, not
+physical VRAM. It compared a 2,351,104-byte workspace and the complete
+guarded allocation after ten selector changes in 147 turns. The
+scheduler consumed the list read back from that allocation and completed
+24 **host-generated** responses. All 34 injected faults prevented
+submission. No upload object is part of a boot driver; this does not
+demonstrate NVIDIA execution, CUDA or an actual transfer to the card.
+
 ### Training queue backing
 
 [QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context

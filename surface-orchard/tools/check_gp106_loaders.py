@@ -79,7 +79,8 @@ def records(files):
 
 
 def check(source, firmware, *, mapped=False, dma=False, controller=False, windows=False,
-          graphics=None, bound=False, queue=False, training=False):
+          graphics=None, bound=False, queue=False, training=False, upload=False):
+    training = training or upload
     queue = queue or training
     bound = bound or queue
     if bound and graphics is None:
@@ -156,6 +157,8 @@ def check(source, firmware, *, mapped=False, dma=False, controller=False, window
                       ("TrainingWindow.cpp", "TrainingRun.cpp", "QueueControl.cpp", "UserdPort.cpp",
                        "Runlist.cpp", "ChannelSteps.cpp", "ScheduledEngine.cpp",
                        "FifoPort.cpp", "UserdWindow.cpp"))]
+        if upload:
+            extra += ["-DORCHARD_UPLOAD_WINDOW"]
         if windows or dma:
             extra += [fw.ROOT/"gpu/gp106"/f for f in ("GrContext.cpp", "GrDistribution.cpp",
                       "GrWorkspace.cpp", "ChannelImage.cpp", "ChannelTrace.cpp")]
@@ -188,8 +191,11 @@ if __name__ == "__main__":
                       help="also preserve one training DMA reservation across the controller handoff")
     mode.add_argument("--training", type=Path, metavar="GP106_HEADERS",
                       help="drive the fixed training scheduler and shutdown on the same simulated mappings")
+    mode.add_argument("--upload", type=Path, metavar="GP106_HEADERS",
+                      help="copy and compare the channel through a RAM model of the VRAM aperture")
     args = parser.parse_args()
     check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma,
           controller=args.controller, windows=args.windows,
-          graphics=args.graphics or args.bound or args.queue or args.training,
-          bound=args.bound is not None, queue=args.queue is not None, training=args.training is not None)
+          graphics=args.graphics or args.bound or args.queue or args.training or args.upload,
+          bound=args.bound is not None, queue=args.queue is not None, training=args.training is not None,
+          upload=args.upload is not None)

@@ -13,7 +13,8 @@ import stage_battery_core as battery
 class BootImportTests(unittest.TestCase):
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),
-                                    ("Training", gpu.TRAINING_OBJECT, gpu.verify_training)):
+                                    ("Training", gpu.TRAINING_OBJECT, gpu.verify_training),
+                                    ("Upload", gpu.UPLOAD_OBJECT, gpu.verify_upload)):
             with self.subTest(name=name):
                 self.check_queue_providers(name, expected, check)
 
