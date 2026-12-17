@@ -2914,10 +2914,10 @@ simultaneous Marvell address operation or peer traffic is established.
 #### Command routing
 
 Run `python3 tools/peer_dispatch.py` on the pinned 24G720 collection.
-The [offline check](../tools/peer_dispatch.py) verifies 42 entries across
+The [offline check](../tools/peer_dispatch.py) verifies 48 entries across
 the legacy, external and internal GET and SET tables, including expected
 empty entries. It checks the individual command and final virtual slot
-in 13 typed operations: creation and six pairs of timing methods.
+in 14 typed operations: creation, six timing pairs and a template setter.
 The 32- and 40-byte virtual BSD envelopes use a different route from
 internal Skywalk calls. The legacy tables lack the six timing pairs.
 Do not use a header's fallback ioctl size as evidence of a valid span.
@@ -2928,6 +2928,36 @@ checks grants access to the address in a request header. A runtime
 owner must still supply a verified kernel buffer with the correct
 direction, lifetime and exact length. The checker sends no requests
 and cannot establish that macOS has called the driver.
+
+#### Sync frame template
+
+Request 151 on 24G720 has **one internal setter**, slot 542. Neither
+the external and legacy tables nor the internal getter provide a route.
+The peer manager prepares a 16-byte descriptor with a zero first word,
+length at byte 4 and a separate temporary buffer at byte 8. The
+[Intel comparison](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L3372-L3395)
+also distinguishes this data from a complete frame. The comparison
+does not establish a buffer lifetime or a Marvell transmit command.
+
+The isolated [template holder](../radio/peer/PeerTemplate.hpp) accepts
+only a normalized value supplied by the gated owner. It checks the
+lengths of the [tagged fields](https://github.com/seemoo-lab/owl/blob/master/src/frame.h#L56-L85)
+within 512 bytes. It rejects duplicate types, fragments, timing fields,
+channel sequences and unknown types. Service parameters and data path
+state remain opaque beyond minimum lengths; this does not interpret or
+authorize their contents.
+
+Only a descriptor made by that holder can meet the typed setter.
+Neither address from an external caller is dereferenced. The
+[owner](../radio/peer/PeerOwner.inc) checks the original bytes and both
+ports again on return. A successful call permits one local copy for
+less than 100 ms, not a transmission. A new update, failed replacement,
+timing change or withdrawal retires the copy. The
+[host fixture](../tests/peer_template.inc) uses invented records.
+There is no live Apple buffer owner, radio advertising or peer discovery
+in this test. Normal Wi-Fi and the [automatic USB path](FUSION.md#station-or-board-audit)
+do not include this object. Selecting the manual audit path with A
+does not enable AWDL either.
 
 #### Second address check
 

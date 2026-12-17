@@ -28,6 +28,7 @@ struct apple80211_virt_if_create_data {
 #include "peer_protocol_fixture.hpp"
 #include "PeerGetters.hpp"
 #include "PeerInvoke.hpp"
+#include "PeerTemplate.hpp"
 
 static unsigned fault,blocks,allocated,objects;
 static uint64_t stationID=1,peerID=2;
@@ -182,11 +183,45 @@ struct OrchardPeerCallbacks {
     bool (*groups)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
                    const orchard_groups *,uint64_t &)=nullptr;
 };
-struct OrchardPeerInterface: IO80211SkywalkInterface, OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface> {
+class OrchardPeerInterface: public IO80211SkywalkInterface,
+                            public OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface> {
+public:
     OrchardPeerCall *calls=nullptr;
     orchard_sync_request wanted{};
     unsigned writes=0,reads=0;
     bool pretend=false,revoke=false;
+    OrchardPeerTemplate syncTemplate;
+    bool templateBlocked=false;
+    unsigned templateFault=0;
+    bool templateAllowed() {
+        return !closed && !templateBlocked && ops.current && ops.current(controller,binding);
+    }
+    IOReturn setAWDL_SYNC_FRAME_TEMPLATE(apple80211_awdl_sync_frame_template *p) {
+        if (!queue || !queue->inGate()) return kIOReturnNotReady;
+        if (pretend) return kIOReturnSuccess;
+        if (templateFault==1) ++syncTemplate.header.version;
+        if (templateFault==2) --syncTemplate.header.length;
+        if (templateFault==3) syncTemplate.header.payload=nullptr;
+        if (templateFault==4) ++syncTemplate.header.payload;
+        if (templateFault==5) p=nullptr;
+        if (templateFault==6) p=reinterpret_cast<apple80211_awdl_sync_frame_template *>(this);
+        const auto ok=syncTemplate.consume(p,[this,p] {
+            if (templateFault==7) assert(!syncTemplate.consume(p,[]{ return true; }));
+            return templateAllowed();
+        });
+        if (templateFault==8) syncTemplate.saved.bytes[3]^=1;
+        if (templateFault==9) ++syncTemplate.header.length;
+        if (templateFault==10) now+=100000000;
+        if (templateFault==11) assert(!syncTemplate.consume(p,[]{ return true; }));
+        if (replaceOnReturn) ++*replaceOnReturn;
+        return ok && templateFault!=12 ? kIOReturnSuccess : kIOReturnNotReady;
+    }
+    bool templateEmpty() const {
+        const OrchardPeerTemplate::Payload empty{};
+        return syncTemplate.stage==OrchardPeerTemplate::Stage::empty &&
+            !syncTemplate.header.payload && !syncTemplate.header.length &&
+            !memcmp(&empty,&syncTemplate.saved,sizeof(empty));
+    }
     uint64_t *replaceOnReturn=nullptr;
     uint64_t expected=0;
     bool matchesEnvelope(orchard_sync_key field,const void *p,unsigned n,OrchardPeerCall::Receipt &proof) {

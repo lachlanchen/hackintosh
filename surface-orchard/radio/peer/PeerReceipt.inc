@@ -7,6 +7,7 @@ bool OrchardPeerInterface::readSync(orchard_sync_key key,uint64_t &serial,orchar
 IOReturn OrchardPeerInterface::commitSync(const orchard_sync_request &request,
                                           const OrchardPeerCall::Receipt &proof) {
     if (!queue || !queue->inGate() || closed || !ops.change || !ops.host) return kIOReturnNotReady;
+    syncTemplate.clear();
     uint64_t ticket=proof.ticket();
     const bool valid=request.count && ticket;
     if (valid && permitted(request.key) && proof.current() &&

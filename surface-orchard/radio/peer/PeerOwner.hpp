@@ -7,6 +7,7 @@
 #include "PeerGroups.h"
 #include "PeerManagement.h"
 #include "PeerObservation.h"
+#include "PeerTemplate.hpp"
 
 namespace MarvellW8897MlanHost {
 struct Context;
@@ -71,6 +72,10 @@ public:
     Result complete(const Update &);
     bool abandon(const Update &);
     bool read(orchard_sync_key,orchard_sync_request &);
+    // Control data only. A ticket authorizes one bounded local copy,
+    // never an action frame or an availability window.
+    bool stageTemplate(OrchardPeerTemplate::Ticket &,const OrchardPeerTemplate::Payload &);
+    bool takeTemplate(const OrchardPeerTemplate::Ticket &,OrchardPeerTemplate::Payload &);
     bool stop();
     bool retire();
     // The controller pins its three loops, host and call storage until done.

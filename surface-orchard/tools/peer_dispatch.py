@@ -40,6 +40,22 @@ DISPATCH = (
 )
 
 
+# Request 151 carries an indirect payload, unlike every timing pair. Pin
+# both ends of the reviewed internal route, including the unused getter.
+TEMPLATE_METHODS = (
+    ("__ZN30AppleBCMWLANProximityInterface27setAWDL_SYNC_FRAME_TEMPLATEEP35apple80211_awdl_sync_frame_template", 306,
+     "29728ac75bb91b2205e4bb98bd3712d7bf08148e1535e902f238c914c42a5624"),
+    ("__Z37apple80211getAWDL_SYNC_FRAME_TEMPLATEP23IO80211SkywalkInterfaceP35apple80211_awdl_sync_frame_template", 11,
+     "9e4580f0175946d7624b2451e6ffda84a93e91e3e2d852d7a2c7998ee2d78576"),
+    ("__Z37apple80211setAWDL_SYNC_FRAME_TEMPLATEP23IO80211SkywalkInterfaceP35apple80211_awdl_sync_frame_template", 85,
+     "e4568d3541e47ae9750d2584c0d849a117ff2fd6b6898806dfd6ccc92a600d75"),
+    ("__ZN22IO80211AWDLPeerManager23updateSyncFrameTemplateEb", 1120,
+     "59e63e7105e41978cec379ee00e3f99a407db1a83e9192b3d46abecbdb534565"),
+    ("__ZN22IO80211AWDLPeerManager24setAwdlSyncFrameTemplateEP35apple80211_awdl_sync_frame_template", 8,
+     "5b1ee01dedea0fcb3ecce46b2207fda587d289c2e69a0afdb9d54f2595762f2e"),
+)
+
+
 def targets(number, suffix, record, operation):
     if operation == "get" and number == 94:
         return None, None, None
@@ -71,10 +87,22 @@ def check_thunk(code, number, slot):
             f"Unexpected internal dispatch for request {number} slot {slot}")
 
 
+def check_template(kernel):
+    setter = targets(151, "AWDL_SYNC_FRAME_TEMPLATE", "awdl_sync_frame_template", "set")[1]
+    for action in ("Get", "Set"):
+        check_entry(kernel, f"__ZL16g{action}HandlerTable", 151, None)
+        check_entry(kernel, f"_g{action}HandlerTableLegacy", 151, None)
+        check_entry(kernel, f"__ZL24gInternal{action}HandlerTable", 151,
+                    setter if action == "Set" else None)
+    require(setter in kernel.symbols, "Missing internal template setter")
+    check_thunk(kernel.read(kernel.symbols[setter], 85), 151, 542)
+
+
 def verify_dispatch(kernel):
-    for name, size, digest in DISPATCH:
+    for name, size, digest in DISPATCH + TEMPLATE_METHODS:
         require(name in kernel.symbols and sha256(kernel.read(kernel.symbols[name], size)).hexdigest() == digest,
                 "Unreviewed Wi-Fi dispatch: " + name)
+    check_template(kernel)
     digest = sha256()
     for operation, slots in (("get", READERS), ("set", WRITERS)):
         action = operation.title()
@@ -100,4 +128,4 @@ def verify_dispatch(kernel):
 
 if __name__ == "__main__":
     verify_dispatch(Image(KERNEL, 12))
-    print("Peer routing: 42 table entries and 13 typed operations. No IOCTL or interface request.")
+    print("Peer routing: 48 table entries and 14 typed operations. No IOCTL or interface request.")

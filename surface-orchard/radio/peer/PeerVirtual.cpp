@@ -59,6 +59,7 @@ bool OrchardPeerInterface::inspect(IO80211SkywalkInterface *station,
 
 void OrchardPeerInterface::free() {
     closed=true;
+    syncTemplate.clear();
     OSSafeReleaseNULL(queue);
     OSSafeReleaseNULL(card);
     IO80211AWDLProtocol::free();

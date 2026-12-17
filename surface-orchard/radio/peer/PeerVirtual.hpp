@@ -8,6 +8,7 @@
 #include "PeerGetters.hpp"
 #include "PeerBSD.hpp"
 #include "PeerGroups.h"
+#include "PeerTemplate.hpp"
 
 namespace MarvellW8897MlanHost { struct Context; }
 
@@ -43,6 +44,8 @@ class OrchardPeerInterface final : public OrchardPeerBase {
     IO80211WorkQueue *queue=nullptr;
     orchard_peer_registration binding{};
     OrchardPeerCallbacks ops{};
+    OrchardPeerTemplate syncTemplate;
+    bool templateAllowed() { return current() && !isCommandProhibited(151) && current(); }
     bool closed=false;
     bool current() const;
     IOReturn invokeTiming(orchard_sync_request &,bool);
@@ -57,5 +60,10 @@ public:
     bool withdraw();
     void free() override;
     IOReturn setMacAddress(ether_addr &) override;
+    IOReturn setAWDL_SYNC_FRAME_TEMPLATE(apple80211_awdl_sync_frame_template *p) override {
+        if (!queue || !queue->inGate()) return kIOReturnNotReady;
+        return syncTemplate.consume(p,[this]{ return templateAllowed(); }) ?
+            kIOReturnSuccess : kIOReturnNotReady;
+    }
 #include "PeerUnsupported.inc"
 };

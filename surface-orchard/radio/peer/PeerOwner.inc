@@ -254,6 +254,7 @@ bool OrchardPeerOwner::canDispatch() const {
 
 bool OrchardPeerOwner::enqueueTiming(orchard_sync_key key,const void *src,unsigned n,uint64_t &ticket) {
     if (!canDispatch()) return false;
+    peer->syncTemplate.clear();
     orchard::wifi::PeerPortReport ports{};
     orchard_sync_request input{};
     OrchardPeerCall::Receipt call;
@@ -313,6 +314,38 @@ bool OrchardPeerOwner::read(orchard_sync_key key,orchard_sync_request &out) {
     return ok;
 }
 
+bool OrchardPeerOwner::stageTemplate(OrchardPeerTemplate::Ticket &ticket,
+                                     const OrchardPeerTemplate::Payload &input) {
+    Guard guard(busy);
+    if (!guard || pending || !canDispatch()) return false;
+    auto &slot=peer->syncTemplate;
+    orchard::wifi::PeerPortReport ports{};
+    if (!matches(ports)) {
+        slot.clear();
+        return false;
+    }
+    auto *data=slot.offer(ticket,input,assigned.station,assigned.peer,timeNS());
+    if (!data) return false;
+    if (peer->setAWDL_SYNC_FRAME_TEMPLATE(data)==kIOReturnSuccess && matches(ports) &&
+        OrchardPeerTemplate::fresh(ticket,timeNS()) && slot.publish(input)) return true;
+    slot.clear();
+    return false;
+}
+
+bool OrchardPeerOwner::takeTemplate(const OrchardPeerTemplate::Ticket &ticket,
+                                    OrchardPeerTemplate::Payload &out) {
+    Guard guard(busy);
+    if (!guard || pending || !canDispatch()) return false;
+    auto &slot=peer->syncTemplate;
+    if (!slot.owns(ticket,assigned.station,assigned.peer)) return false;
+    orchard::wifi::PeerPortReport ports{};
+    const bool ok=peer->templateAllowed() && matches(ports) &&
+        OrchardPeerTemplate::fresh(ticket,timeNS()) && slot.owns(ticket,assigned.station,assigned.peer);
+    if (ok) out=slot.saved;
+    slot.clear();
+    return ok;
+}
+
 bool OrchardPeerOwner::submit(Update &op,const orchard_sync_request &input) {
     Guard guard(busy);
     if (!guard || op.owner || pending || serial==UINT64_MAX || !canDispatch()) return false;
@@ -346,6 +379,7 @@ bool OrchardPeerOwner::owns(const Update &op) const {
 }
 
 void OrchardPeerOwner::discardChange(bool cancel) {
+    peer->syncTemplate.clear();
     uint64_t ticket=pending;
     pending=0;
     record={};
@@ -379,6 +413,7 @@ bool OrchardPeerInterface::withdraw() {
     if (!queue || !queue->inGate()) return false;
     if (closed) return true;
     closed=true;
+    syncTemplate.clear();
     if (ops.call) ops.call->cancel();
     if (ops.change && ops.host) {
         uint64_t none=0;
