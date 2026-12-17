@@ -15,6 +15,7 @@ enum class DispatchFault {
     stalePlan, staleLead, rewindPlan, rewindLead,
 #ifdef ORCHARD_COLD_COPY
     msiOnLead, msiOnDrain, msiOnRelease, retireOnLead, retireOnDrain, retireOnRelease,
+    ignoreDecode, ignoreLead, ignoreRelease, ignoreClose,
 #endif
     barAlias, lost, replaced, otherParent, otherService, retired, earlyWill, earlyOther,
     openWill, decodeWill, leadWill, runningWill, releaseWill, closeWill,
@@ -33,6 +34,21 @@ struct DispatchPower {
     bool inside=false;
 #ifdef ORCHARD_COLD_COPY
     ColdTicket *ticket=nullptr;
+    unsigned writes=0;
+    static void command(IOPCIDevice &pci,uint16_t value) {
+        // A narrow configuration write has no success return. Model a
+        // silently ignored write independently at each of the four edges.
+        auto &p=*static_cast<DispatchPower *>(pci.powerContext);
+        const auto attempt=p.writes++;
+        // A rejected route can close decode without ever owning DMA.
+        const auto n=(attempt==1 && !value) ? 3u : attempt;
+        constexpr unsigned path[]={0,2,6,2,0};
+        assert(n<4 && pci.command==path[n] && value==path[n+1] && pci.client==&p.life.f.owner);
+        p.life.opens=1;
+        if (unsigned(p.fault)==unsigned(F::ignoreDecode)+n) return;
+        if (n==0 || n==3) pci.lifetime(pci.driver,n ? 2 : 1);
+        else pci.leadEvent(pci.model,n==1);
+    }
 #endif
 
     static void notice(void *ctx,unsigned stage) {
@@ -287,6 +303,7 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     pci.powerNotice=DispatchPower::notice;
 #ifdef ORCHARD_COLD_COPY
     power.ticket=&ticket;
+    pci.changeCommand=DispatchPower::command;
 #endif
     pci.powerAnswer=DispatchPower::ack;
     if (fault==F::retired) permit.invalidate();
@@ -299,6 +316,27 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     assert(result.copied()==(fault==F::none));
 #ifdef ORCHARD_COLD_COPY
     assert(input.opens==1);
+    if (fault==F::none) assert(power.writes==4 && !pci.command);
+    if (fault>=F::ignoreDecode && fault<=F::ignoreClose) {
+        const unsigned step=unsigned(fault)-unsigned(F::ignoreDecode);
+        assert(power.writes==step+1 && result.provider==Exit::isolated);
+        assert(result.drain==orchard::PowerDrain::Exit::interrupted && !power.acks);
+        assert(life.pinned(1) && !life.closes && !lead && pci.client==&f.owner);
+        assert(b.transferred==(step>=2));
+        assert(bool(bus.bytes)==(step==1 || step==2));
+        assert(driver.releaseAfterReset()==Exit::isolated);
+        ready=f.ready=f.ticket=0;
+        ++f.epoch;
+        reset=job.ticket;
+        pci.command=0x400;
+        pci.event=nullptr;
+        assert(driver.releaseAfterReset()==Exit::retired && power.writes==step+1);
+        assert(life.closes==1 && life.pinned(0) && !bus.bytes && !bus.controls.bytes &&
+               !bus.allocations && !bus.commands && !bus.controls.commands);
+        domain.retire();
+        assert(!f.mapper.refs);
+        return;
+    }
     if (result.provider==Exit::refused) {
         assert(!life.opens && !life.closes && !life.decodes && !hw.switches && life.pinned(0));
         assert(pci.client==(fault==F::differentOwner ? &competitor : fault==F::closed ? nullptr : &f.owner));
@@ -377,13 +415,47 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     assert(!f.mapper.refs);
 }
 
+#ifdef ORCHARD_COLD_COPY
+template<uint16_t Before,uint16_t After>
+static void checkCommandWord() {
+    struct Port {
+        uint16_t word;
+        unsigned writes=0,reads=0;
+        uint16_t configRead16(unsigned offset) {
+            assert(offset==4 && ++reads<=2);
+            return word;
+        }
+        void configWrite16(unsigned offset,uint16_t value) {
+            assert(offset==4 && reads==1 && !writes++ && word==Before && value==After);
+            word=value;
+        }
+    };
+    for (unsigned word=0;word<=UINT16_MAX;++word) {
+        Port port{uint16_t(word)};
+        unsigned grants=0;
+        const bool changed=changeCommand<Before,After>(port,[&] { return !grants++; });
+        assert(changed==(word==Before) && grants==unsigned(changed) && port.writes==grants);
+        assert(port.word==(changed ? After : word) && port.reads==1+grants);
+    }
+    Port revoked{Before};
+    assert((!changeCommand<Before,After>(revoked,[] { return false; })));
+    assert(revoked.reads==1 && !revoked.writes && revoked.word==Before);
+}
+#endif
+
 void dispatchTests() {
 #ifdef ORCHARD_COLD_COPY
+    checkCommandWord<0,2>();
+    checkCommandWord<2,6>();
+    checkCommandWord<6,2>();
+    checkCommandWord<2,0>();
+    std::puts("GP106 command: 262144 initial words, four legal transitions, four revocations.");
     using F=DispatchFault;
     constexpr F tests[]={F::none,F::beforeReady,F::taken,F::incomplete,F::masked,F::enabledMsi,
         F::changedPcie,F::deadline,F::closed,F::differentOwner,F::changedLoop,F::onLoop,F::inGate,
         F::revokedTicket,F::revokedProducer,F::reopened,F::postMarker,F::postLast,F::wrongQueue,F::staleStart,
         F::msiOnLead,F::msiOnDrain,F::msiOnRelease,F::retireOnLead,F::retireOnDrain,F::retireOnRelease,
+        F::ignoreDecode,F::ignoreLead,F::ignoreRelease,F::ignoreClose,
         F::leadWill,F::releaseWill,F::lost,F::replaced};
     for (bool privateMapper:{false,true}) for (bool buffered:{false,true})
         for (auto fault:tests) checkDispatch(fault,privateMapper,buffered);

@@ -45,6 +45,9 @@ class Decode final {
 #include "BarState.inc"
     }
     bool live() const {
+#ifdef ORCHARD_COLD_COPY
+        if (bound && !bound->live()) return false;
+#endif
         return !retired && __atomic_load_n(&work.d.epoch,__ATOMIC_ACQUIRE)==work.lease.generation;
     }
     bool timed() { return work.budget.check(); }

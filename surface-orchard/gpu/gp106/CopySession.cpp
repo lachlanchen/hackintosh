@@ -153,19 +153,20 @@ bool Session::changeLead(bool enable) {
         return false;
 #ifdef ORCHARD_COLD_COPY
     auto *host=owner_.dispatch_;
-    if (!host || !host->cold_.isolation.copyState(a_.device.pci,enable ? 2 : 6) ||
-        !ready() || (enable && !host->fresh())) return false;
-#endif
+    auto &pci=a_.device.pci;
+    if (!host || !host->cold_.isolation.copyState(pci,enable ? 2 : 6) || !ready()) return false;
+    auto granted=[&] { return (!enable || host->fresh()) && ready(); };
+    const bool ok=enable ? changeCommand<2,6>(pci,granted) : changeCommand<6,2>(pci,granted);
+    return ok && ready() && host->cold_.isolation.copyState(pci,enable ? 6 : 2) &&
+           ready() && card_.commandMatches(gen,enable) && ready();
+#else
     // IOPCIFamily reports the previous bit, not success. Never retry a
     // contested transition or clear a bit acquired by another driver.
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     const bool prior=a_.device.pci.setBusLeadEnable(enable);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-#ifdef ORCHARD_COLD_COPY
-    if (prior==enable || !ready() ||
-        !host->cold_.isolation.copyState(a_.device.pci,enable ? 6 : 2)) return false;
-#endif
     return prior!=enable && ready() && card_.commandMatches(gen,enable) && ready();
+#endif
 }
 
 bool Session::admits(const volatile void *p,size_t bytes) const {

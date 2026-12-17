@@ -64,13 +64,14 @@ class BootImportTests(unittest.TestCase):
 
     def test_cold_copy_combines_full_import_maps_not_partial_counts(self):
         owners = gpu.COLD_COPY_IMPORTS
-        self.assertEqual(32, len(owners))
+        self.assertEqual(31, len(owners))
         self.assertNotIn(gpu.COLD_COPY_OBJECT, (gpu.PMU_POST_OBJECT, gpu.COPY_OBJECT, gpu.QUEUE_OBJECT))
         self.assertEqual({**gpu.PMU_POST_IMPORTS, **gpu.QUEUE_IMPORTS,
-                          gpu.LEAD_SYMBOL: "com.apple.iokit.IOPCIFamily",
                           gpu.ACK_SYMBOL: "com.apple.kpi.iokit"}, owners)
+        self.assertNotIn(gpu.LEAD_SYMBOL, owners)
+        self.assertFalse(any("ConfigWrite32" in name for name in owners))
         self.check_exact_providers("ColdCopy.o", gpu.COLD_COPY_OBJECT,
-                                   gpu.verify_cold_copy, owners, gpu.LEAD_SYMBOL)
+                                   gpu.verify_cold_copy, owners, "__ZN11IOPCIDevice21extendedConfigWrite16Eyt")
 
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),

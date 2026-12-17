@@ -19,6 +19,22 @@ namespace orchard::pascal {
 namespace pmu { template<class> class Decode; }
 namespace copy { class HostDispatch; }
 
+// Exclusive PCI ownership is required. A dword read/modify/write would
+// echo Status, including errors latched since the previous observation.
+namespace copy {
+template<uint16_t Before,uint16_t After,class PCI,class Granted>
+[[nodiscard]] bool changeCommand(PCI &pci,Granted granted) {
+    static_assert((Before==2 && (After==0 || After==6)) ||
+                  (After==2 && (Before==0 || Before==6)));
+    constexpr uint8_t command=4;
+    if (pci.configRead16(command)!=Before || !granted()) return false;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    pci.configWrite16(command,After);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    return pci.configRead16(command)==After;
+}
+}
+
 // Wired, private storage owned until both workers and any callbacks drain,
 // including the last Decode::revoke() even after the ticket was consumed.
 // One cold attempt, one consumer. A premature claim burns the ticket

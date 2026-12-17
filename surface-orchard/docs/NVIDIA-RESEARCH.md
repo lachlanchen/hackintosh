@@ -3776,6 +3776,53 @@ independent provenance. The reported digest is **not** a reference pin.
 Short images can inform layout review but cannot satisfy the 576 KiB
 comparison. The Windows API and actual live cached bytes remain untested.
 
+#### Preboot cache check
+
+The Windows label and the expansion ROM resource do not prove that
+UEFI kept a copy. An optional, standalone
+[EFI application](../tools/gp106_efi_cache.cpp) asks the PCI bus driver
+for the location of its registered handles, then inspects **only** the
+existing [in-memory copy](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/PciIo.h#L518-L536)
+for one `0000:02:00.0`. The firmware may have obtained it from a card
+or a platform source. [EDK II](https://github.com/tianocore/edk2/blob/master/MdeModulePkg/Bus/Pci/PciBusDxe/PciOptionRomSupport.c#L502-L542)
+can retain an extent based on image headers rather than a complete
+EEPROM. No cache is a valid outcome, not proof of missing hardware.
+
+* Require one RAM range marked boot-services data, no read protection,
+  runtime mapping, or overlapping descriptor. A missing, oversized,
+  unaligned-length or unstable image gives no layout.
+* Parse a private copy with the [same metadata reader](../gpu/gp106/Vbios.cpp).
+  Require a primary at zero, expected PCI device ID and a usable version.
+  Recheck the location and bytes. Clear the scratch copy before returning.
+  Only size, BIOS version, image count and PRE_OS presence can be printed.
+* There are no PCI configuration or BAR requests, ROM execution, files,
+  network connections, variable writes, or requests to start a driver.
+  The program cannot provide a firmware file, validate its provenance,
+  authorize initialization or confirm PCI restoration under macOS.
+
+Use an ordinary account in the source checkout. `EDK` is the EDK II tree
+in QEMU 11.1.4's `roms/edk2`; `LLVM` contains clang++ and lld-link.
+The optional guest uses the same pinned OVMF inputs and PyFatFS
+environment as the [boot regression](#virtual-boot-regression).
+
+```sh
+python3 -B tools/check_gp106_cache.py "$LLVM" "$EDK"
+python3 -B tools/check_gp106_cache.py "$LLVM" "$EDK" --qemu "$QEMU" --bios "$BIOS"
+```
+
+By default the [builder](../tools/check_gp106_cache.py) removes the
+private build directory at exit. `--keep` retains the application alone
+in a new subdirectory of `build/`. No boot configuration uses it.
+
+Two builds on the Surface produced the same 8,704-byte PE32+ application
+(SHA-256 `c7477996af51d24d87e786ce400d9a0ca772629bfca980091275e9b61d053463`).
+The [host test](../tests/gp106_efi_cache.cpp) under ASan/UBSan accepted
+one synthetic layout and refused 13 negative cases. The guest ran
+the actual EFI application and reported **no matching location**, as
+expected with no passed-through GPU. The [file checks](../tests/test_gp106_cache.py)
+reject a driver subsystem, imports, truncation, and invalid entry points.
+These are not a boot on the Surface or evidence of a cached board ROM.
+
 #### Readback after controller completion
 
 `pmu-post` is a separate **host experiment and relocatable object**.
@@ -3891,6 +3938,16 @@ wired storage, not a user-supplied report.
   isolated until a separate reset receipt. Do not free its mappings.
   The [route scratch](../gpu/gp106/CopySession.hpp) is per reservation,
   not a large temporary on the kernel stack.
+* Restrict the [copy command](../gpu/gp106/ColdTicket.hpp) to the
+  16-bit PCI Command register. Apple's
+  [masked helpers](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1243-L1271)
+  can write back the adjacent Status word. Neither the programming
+  nor the copy half of this combined object uses those helpers.
+  Check the whole expected command and the grant before writing, then
+  require an exact readback. A refused route may follow `0 -> 2 -> 0`.
+  Only a separate DMA grant can extend this to `0 -> 2 -> 6 -> 2 -> 0`.
+  A missing write response does not license a second attempt or
+  another owner. These transitions are not part of identification.
 
 ```sh
 bash scripts/build_gp106.sh cold-copy-tsan
@@ -3901,17 +3958,21 @@ python3 tools/gp106_imports.py cold-copy "$BUILD/ColdCopy.o"
 The [combined fixture](../tests/gp106_cold_start.inc) carries the same
 emulated device objects, epoch and monotone clock through both workers.
 It checks four mappings overlapping the outputs, four completed jobs,
-four spent-ticket rejections and 116 interruptions, including a revoked
+four spent-ticket rejections and 132 interruptions, including a revoked
 close/reopen, lost ownership, changed worker, MSI changes and retirement
 during submission, drain or shutdown. Separate races cover retirement
-before PCI access and while polling the controller. This does not replace the
+before PCI access and while polling the controller. The
+[command test](../tests/gp106_copy_dispatch.inc) compared 262,144 initial
+word and transition combinations. It then suppressed each of the four
+writes in turn. Every lost response kept the provider pinned until
+the modeled external reset. This does not replace the
 hardware owner or prove a firmware load, physical copy, CUDA or training.
 No bytes or entry point from this object are in `max.cfg`.
 
 On 24G720, the ASan/UBSan and TSan builds produced identical x86-64
 kernel objects. The largest static frame reported by Clang was 632
 bytes, **not** a cumulative call-depth bound. The
-[import check](../tools/gp106_imports.py) resolved all 32 names and
+[import check](../tools/gp106_imports.py) resolved all 31 names and
 their exact libraries in the installed boot collection. Rebuilding the
 two separate objects above preserved their original hashes and import
 counts (23 and 27 respectively). No extension was installed or loaded.

@@ -371,7 +371,17 @@ int saved(bool board) {
 #ifdef ORCHARD_COLD_COPY
 #include "gp106_cold_start.inc"
 #endif
+#ifdef ORCHARD_TEST_EFI_CACHE
+void testCache(const uint8_t *input,size_t size);
+#endif
 int main(int argc, char **argv) {
+#ifdef ORCHARD_TEST_EFI_CACHE
+    if (argc==2 && !std::strcmp(argv[1],"--efi-cache")) {
+        const auto data=fixture(0,512,true,true,1);
+        testCache(data.data(),data.size());
+        return 0;
+    }
+#endif
 #ifdef ORCHARD_COLD_COPY
     if (argc==2 && !std::strcmp(argv[1],"--cold-copy")) {
         IOMapper system;

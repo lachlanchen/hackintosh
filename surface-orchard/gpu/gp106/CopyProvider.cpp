@@ -205,10 +205,22 @@ bool Provider::changeDecode(bool enable) {
     const uint16_t idle=a.command&~6u,decoded=idle|2;
     if (!exact(enable ? idle : decoded) || (enable && !reservation_.permitted(0)))
         return false;
+#ifdef ORCHARD_COLD_COPY
+    auto granted=[&] {
+        const auto *ticket=reservation_.dispatch_->cold_.token;
+        return ticket && ticket->live() &&
+            __atomic_load_n(&a.device.epoch,__ATOMIC_ACQUIRE)==reservation_.pool_.generation &&
+            (!enable || reservation_.permitted(0));
+    };
+    auto &pci=a.device.pci;
+    const bool ok=enable ? changeCommand<0,2>(pci,granted) : changeCommand<2,0>(pci,granted);
+    return ok && exact(enable ? decoded : idle);
+#else
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     const bool prior=a.device.pci.setMemoryEnable(enable);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return prior!=enable && exact(enable ? decoded : idle);
+#endif
 }
 
 Exit Provider::close(bool verify) {
