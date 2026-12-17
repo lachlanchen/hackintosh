@@ -365,6 +365,9 @@ IOReturn OrchardGP106Qualification::capacityOnce(IOPCIDevice *pci) {
     if (!capacity.take(receipt)) return kIOReturnNotReady;
     if (!setProperty("OrchardCapacityState","checking")) return kIOReturnNoMemory;
     CapacitySession session{{pci,this,this},binding,powerGeneration};
+#ifdef ORCHARD_WORD_REVIEW
+    session.wordWindow=&window;
+#endif
     Measurement result{};
     const char *error=readCapacity(session,receipt,result);
     if (error) {

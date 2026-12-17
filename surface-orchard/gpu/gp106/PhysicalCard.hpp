@@ -12,6 +12,17 @@ struct PhysicalCard : Card {
         return opened && !pci->isInactive() && !client->isInactive() &&
                client->getProvider()==pci && pci->isOpen(client);
     }
+#ifdef ORCHARD_WORD_REVIEW
+    orchard::WordChange changeDecode(orchard::Config idle,bool enable,const orchard::PowerDrain &window) {
+        auto expected=idle;
+        if (!enable) expected.command|=2;
+        if (!orchard::commandWindow(window,enable) || !owned() || !orchard::same(sample(),expected))
+            return orchard::WordChange::denied;
+        return orchard::decodeWord(*pci,idle.command,enable,[&] {
+            return owned() && orchard::commandWindow(window,enable);
+        });
+    }
+#endif
     IODeviceMemory *descriptor() const {
         return owned() ? pci->getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0) : nullptr;
     }

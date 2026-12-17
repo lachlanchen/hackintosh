@@ -5,6 +5,9 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
     if (!board.take(receipt)) return kIOReturnNotReady;
     if (!setProperty("OrchardBoardState","checking")) return kIOReturnNoMemory;
     CapacitySession session{{pci,this,this},binding,powerGeneration};
+#ifdef ORCHARD_WORD_REVIEW
+    session.wordWindow=&window;
+#endif
     // Allocate before opening the endpoint. The window scrubs any image
     // before returning. Neither the image nor its offsets leave the kernel.
     session.scratch=static_cast<BoardScratch *>(IOMalloc(sizeof(BoardScratch)));

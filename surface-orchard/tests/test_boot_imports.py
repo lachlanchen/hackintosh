@@ -11,6 +11,37 @@ import stage_battery_core as battery
 
 
 class BootImportTests(unittest.TestCase):
+    def test_diagnostic_word_extends_only_audit_imports(self):
+        pci = "com.apple.iokit.IOPCIFamily"
+        table = {s:pci for s in gpu.CONFIG_READS | {"_metadata"}}
+        table[gpu.ACK_SYMBOL] = "com.apple.kpi.iokit"
+        for lib, count in zip(("iokit","libkern","mach","bsd"), gpu.AUDIT[2]):
+            for i in range(count-(lib=="iokit")):
+                table[f"_{lib}{i}"] = "com.apple.kpi."+lib
+        self.assertEqual(len(table), 326)
+        previous = gpu.sha256("\n".join(sorted(table)).encode("ascii")).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(gpu, "AUDIT_IMPORTS", previous), \
+                patch.object(gpu, "digest", return_value=gpu.WORD_OBJECT), patch.object(gpu, "nm") as nm, \
+                patch.object(gpu, "reference_report") as report:
+            obj = Path(tmp).resolve()/"WordReview.o"
+            obj.touch()
+            for other in ("__ZN11IOPCIDevice21extendedConfigWrite32Eyj", gpu.LEAD_SYMBOL, "_writer"):
+                nm.return_value = set(table) | {other}
+                self.assertRaisesRegex(ValueError, "imports", gpu.verify_word, obj)
+            nm.return_value = set(table)-{"_metadata"} | {gpu.WORD_WRITE, "_alternate"}
+            self.assertRaisesRegex(ValueError, "imports", gpu.verify_word, obj, build=True)
+            table[gpu.WORD_WRITE] = pci
+            nm.return_value = set(table)
+            gpu.verify_word(obj, build=True)
+            report.assert_not_called()
+            def resolve():
+                report.return_value = "\n".join(
+                    f"{s} in {boot.KERNEL}: {lib} ({boot.VERSIONS[lib]})" for s,lib in table.items())
+                gpu.verify_word(obj)
+            resolve()
+            table[gpu.WORD_WRITE],table["_iokit0"] = table["_iokit0"],pci
+            self.assertRaisesRegex(ValueError, "providers", resolve)
+
     def test_pmu_port_requires_read_only_config_and_no_dma_commands(self):
         owners = gpu.PMU_PORT_IMPORTS
         self.assertEqual(14, len(owners))

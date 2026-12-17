@@ -46,6 +46,19 @@ struct Surface {
         if (fault!=6 && !(fault==7 && !value)) decoded=value;
         return was;
     }
+#ifdef ORCHARD_WORD_REVIEW
+    uint16_t configRead16(uint8_t offset) const {
+        assert((offset==4 || offset==6) && opened && !removed);
+        return offset==6 ? 0x10 : uint16_t(fixed.initial.command|(decoded?2:0));
+    }
+    void configWrite16(uint8_t offset,uint16_t value) {
+        assert(offset==4 && value==(fixed.initial.command|(decoded?0:2)));
+        memoryEnable(!decoded);
+    }
+    WordChange changeDecode(Receipt receipt,bool enable) {
+        return decodeWord(*this,receipt.initial.command,enable,[&] { return opened && !removed; });
+    }
+#endif
     bool read(Lease lease,Reading &r) {
         assert(lease.valid() && lease.generation==fixed.generation && !lease.previous &&
                lease.base==0xe0000000 && lease.command==(fixed.initial.command|2));

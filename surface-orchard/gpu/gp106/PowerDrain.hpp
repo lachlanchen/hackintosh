@@ -28,6 +28,16 @@ public:
     bool running() const {
         return __atomic_load_n(&state_,__ATOMIC_ACQUIRE)==busy;
     }
+    // Only for undoing a command issued inside this same open. Never
+    // admit another read or enable while a notification is pending.
+    template<class Clock> bool restoring(Clock now) const {
+        const uint64_t before=__atomic_load_n(&state_,__ATOMIC_ACQUIRE);
+        if (before==busy) return true;
+        if (before<=dead) return false;
+        const uint64_t end=now();
+        return end>=before && end-before<sendNs &&
+               __atomic_load_n(&state_,__ATOMIC_ACQUIRE)==before;
+    }
     void retire() {
         __atomic_exchange_n(&state_,dead,__ATOMIC_ACQ_REL);
     }

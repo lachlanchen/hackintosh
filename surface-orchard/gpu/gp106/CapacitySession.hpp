@@ -34,7 +34,23 @@ struct CapacitySession : Session {
         return bar && bar->getLength()==0x1000000 &&
                bar->getPhysicalSegment(0,&length,kIOMemoryMapperNone)==base && length==0x1000000;
     }
+#ifdef ORCHARD_WORD_REVIEW
+    const orchard::PowerDrain *wordWindow=nullptr;
+    orchard::WordChange changeDecode(Receipt receipt,bool enable) {
+        const auto currentOwner=[&] {
+            return wordWindow && !client->isInactive() && client->getProvider()==pci &&
+                   !pci->isInactive() && pci->isOpen(client) &&
+                   pci->getRegistryEntryID()==receipt.endpoint && orchard::commandWindow(*wordWindow,enable);
+        };
+        auto expected=receipt.initial;
+        if (!enable) expected.command|=2;
+        if (!currentOwner() || (enable && !bound(receipt)) ||
+            !orchard::same(expected,pciState(receipt.endpoint))) return orchard::WordChange::denied;
+        return orchard::decodeWord(*pci,receipt.initial.command,enable,currentOwner);
+    }
+#else
     bool memoryEnable(bool enable) { return pci->setMemoryEnable(enable); }
+#endif
 #ifdef ORCHARD_INVENTORY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
     orchard::pascal::frame::BoardScratch *scratch=nullptr;

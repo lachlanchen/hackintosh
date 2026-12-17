@@ -3351,6 +3351,57 @@ not measured. This result is **not** a complete image comparison for
 the isolated PPWR port, a hardware timing measurement, an explanation
 for the earlier stop or permission to initialize the controller.
 
+#### Narrow PCI access for identification and inventory
+
+The installed audit driver still calls the IOPCI memory-enable helper.
+In Apple's published [IOPCIDevice](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1243-L1271)
+that helper reads and rewrites a full configuration dword, including
+the adjacent Status register. This can acknowledge latched error bits.
+It does **not** explain the previous board failure or physical blackouts.
+
+The separate [word review](../gpu/gp106/WordDecode.hpp) compiles the
+actual identification, inventory and board service with a different
+PCI accessor. No kext, personality or boot shortcut for this build.
+Both the idle command and the command at the write must match exactly.
+Permit only memory decoding: 0 to 2 or 0x400 to 0x402 and the matching
+return. Leave [the other command bits](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/pci_regs.h#L38-L67)
+unchanged, including bus mastering, I/O space and the original interrupt mask.
+The driver requests a 16-bit store at offset 4, never a Status write.
+Reject an unexpected command or an error at entry. After a store, require
+a matching command, clear status and the same open. An ambiguous enable
+cannot reach a BAR read. A newly latched error can still allow undo of
+our decode bit but cannot qualify the transaction as successful.
+
+A deferred will-change can allow **cleanup only**, in the first half
+of the notification interval. Recheck the notification after sampling
+the clock. A repeated notification, expired or reversed clock, lost
+provider or changed power state cannot grant a new operation. Keep all
+the earlier release checks. Never repeat an uncertain store.
+
+```sh
+bash scripts/build_gp106.sh audit-word
+python3 -B tools/gp106_imports.py audit-word "$BUILD/WordReview.o"
+```
+
+Use the directory printed by the build. The [test](../tests/gp106_word.cpp)
+checks 655,360 combinations across three sweeps of the idle, live Command
+and Status words. Four lost writes, four late errors and 72 interruptions
+exercise identification and cleanup. The existing inventory and board
+tests also run with the word accessor. The [import checker](../tools/gp106_imports.py)
+subtracts exactly one new symbol, the SDK's 16-bit configuration writer,
+and compares the other 326 names to the pinned audit driver. This is
+not a measurement of the underlying electrical transaction or a GPU
+execution result.
+
+On the Surface's 24G720 boot collection all 327 imports resolved.
+Two compilations of the diagnostic object gave SHA-256
+`cc3b8b4a4d07c1d836592f5248756984d996428d57545187ad975467afd506f8`.
+Both sanitizer configurations fell back from the malloc nano zone and
+finished their assertions. An independent rebuild of the **existing**
+`audit` release matched its original plist and executable
+`5033c1f7cc0a3c5ac546e0ac501fac2a5452329d5688bfb135ceaeeb08b4c18a`.
+No diagnostic object was packaged, loaded or added to the Kingston.
+
 ### Comparing firmware requirements (2026-12-17)
 
 **Built and host-tested only.** The separate `sizing` build adds two

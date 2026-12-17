@@ -44,6 +44,9 @@ PMU = ("3b630f0da73d0aed5d457b29a08e2eac2c0140eb4bc66890deac0e30c5bdc3f2",
        "75a025445c9200119b81662d7692b2e9b16fa787bf883eb3e727cfd4d99d6727", HOST_SURVEY[2])
 AUDIT = ("9d0fad7e9dc35288c09cdf2705245014fb778ad48bd90d0aeedd79dae71f2b99",
          "5033c1f7cc0a3c5ac546e0ac501fac2a5452329d5688bfb135ceaeeb08b4c18a", PMU[2])
+AUDIT_IMPORTS = "1e3f0ff58c979a7c6d047edca1761d98ae128dd07bd353844313fc2e67af5696"
+WORD_OBJECT = "cc3b8b4a4d07c1d836592f5248756984d996428d57545187ad975467afd506f8"
+WORD_WRITE = "__ZN11IOPCIDevice21extendedConfigWrite16Eyt"
 
 
 COPY_OBJECT = "05460add24b1907f4905281993381845feb8939b35a11cf3b2a31575143f580e"
@@ -89,7 +92,7 @@ PMU_HOST_IMPORTS = {
 }
 PMU_DECODE_IMPORTS = {
     **PMU_HOST_IMPORTS,
-    "__ZN11IOPCIDevice21extendedConfigWrite16Eyt": "com.apple.iokit.IOPCIFamily",
+    WORD_WRITE: "com.apple.iokit.IOPCIFamily",
     "_IOLockLock": "com.apple.kpi.iokit",
     "_IOLockUnlock": "com.apple.kpi.iokit",
 }
@@ -209,7 +212,25 @@ def verify_falcon(path, *, mode="falcon-boot"):
             {name: lib for name in FALCON_IMPORTS})
 
 
-def _object(path, label, filename, expected, counts, owners, forbidden=frozenset()):
+def word_table(required):
+    # Remove only the extra 16-bit writer. Pin every other name to the
+    # deployed audit binary, including the original mapper and power calls.
+    prior = required - {WORD_WRITE}
+    if (WORD_WRITE not in required or len(prior)!=326 or
+            sha256("\n".join(sorted(prior)).encode("ascii")).hexdigest()!=AUDIT_IMPORTS):
+        raise ValueError("Review the diagnostic PCI accessors and imports")
+
+
+def verify_word(path, *, build=False):
+    owners = {n: "com.apple.iokit.IOPCIFamily" for n in CONFIG_READS | {WORD_WRITE}}
+    owners[ACK_SYMBOL] = "com.apple.kpi.iokit"
+    counts = {"com.apple.kpi."+name:n for name,n in zip(("iokit","libkern","mach","bsd"),AUDIT[2])}
+    counts["com.apple.iokit.IOPCIFamily"] = 5
+    _object(path, "diagnostic command", "WordReview.o", WORD_OBJECT, counts, owners,
+            forbidden={LEAD_SYMBOL}, table=word_table, build=build)
+
+
+def _object(path, label, filename, expected, counts, owners, forbidden=frozenset(), *, table=None, build=False):
     """Check the preflight object against the qualification driver's library declaration."""
     path = path.absolute()
     if (path.name != filename or path.resolve(strict=True) != path or
@@ -222,6 +243,13 @@ def _object(path, label, filename, expected, counts, owners, forbidden=frozenset
     required = nm(path, "-ju")
     if len(required) != sum(counts.values()) or not set(owners) <= required or forbidden & required:
         raise ValueError(f"Unexpected GP106 {label} imports")
+    if table is not None:
+        table(required)
+    if build:
+        if digest(path)!=expected:
+            raise ValueError("Object changed during import review")
+        print(f"Matched pinned {label} object and {len(required)} names. Boot import check still required.")
+        return
     found = check(reference_report(required, libraries), required, libraries)
     if (Counter(found.values()) != counts or any(found[n] != provider for n, provider in owners.items())
             or digest(path) != expected):
@@ -281,7 +309,9 @@ if __name__ == "__main__":
     parser.add_argument("mode")
     parser.add_argument("bundle",type=Path)
     args=parser.parse_args()
-    if args.mode == "copy":
+    if args.mode in ("audit-word", "audit-word-build"):
+        verify_word(args.bundle, build=args.mode=="audit-word-build")
+    elif args.mode == "copy":
         verify_copy(args.bundle)
     elif args.mode == "acr-memory":
         verify_acr(args.bundle)

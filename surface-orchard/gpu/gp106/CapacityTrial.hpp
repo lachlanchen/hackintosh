@@ -152,9 +152,16 @@ template<class Bus> const char *readCapacity(Bus &bus,Receipt receipt,Measuremen
         if (!same(initial,bus.pciState(receipt.endpoint)) || !bus.pin(receipt,base) ||
             !base || (base&0xffffffu) || !bus.bound(receipt) ||
             !same(initial,bus.pciState(receipt.endpoint))) return "ownership-not-confirmed";
+#ifdef ORCHARD_WORD_REVIEW
+        const auto request=bus.changeDecode(receipt,true);
+        if (request==WordChange::denied) return "ownership-not-confirmed";
+        const bool accepted=request==WordChange::confirmed;
+#else
+        constexpr bool accepted=true;
         if (bus.memoryEnable(true)) return "decode-already-held";
+#endif
         bool ok=false;
-        if (same(decoding,bus.pciState(receipt.endpoint)) && bus.bound(receipt)) {
+        if (accepted && same(decoding,bus.pciState(receipt.endpoint)) && bus.bound(receipt)) {
             const Lease lease{receipt.generation,0,base,decoding.command};
 #ifdef ORCHARD_INVENTORY_ONLY
             ok=observe(bus,lease,result) && bus.bound(receipt);
@@ -166,7 +173,13 @@ template<class Bus> const char *readCapacity(Bus &bus,Receipt receipt,Measuremen
 #endif
         }
         const auto after=bus.pciState(receipt.endpoint);
-        if (same(decoding,after)) bus.memoryEnable(false);
+        if (same(decoding,after)) {
+#ifdef ORCHARD_WORD_REVIEW
+            if (bus.changeDecode(receipt,false)!=WordChange::confirmed) return "restore-not-confirmed";
+#else
+            bus.memoryEnable(false);
+#endif
+        }
         else if (!same(initial,after)) return "restore-not-confirmed";
         if (!same(initial,bus.pciState(receipt.endpoint))) return "restore-not-confirmed";
         return ok && same(decoding,after) && bus.bound(receipt) ? nullptr : "size-not-confirmed";

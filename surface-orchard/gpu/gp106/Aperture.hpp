@@ -3,6 +3,12 @@
 #ifdef ORCHARD_POWER_DRAIN
 #include "PowerDrain.hpp"
 #endif
+#ifdef ORCHARD_WORD_REVIEW
+#if !defined(ORCHARD_POWER_DRAIN) || !defined(ORCHARD_BOARD_AUDIT)
+#error "Command-only review requires the power-aware audit"
+#endif
+#include "WordDecode.hpp"
+#endif
 
 namespace orchard {
 struct Config {
@@ -46,20 +52,35 @@ template <class Device> const char *identify(Device &d, Evidence &out,
     if (!same(start, d.sample())) return "state-changed-on-open";
     if (!permitted() || !d.mapBAR0Page()) return "BAR0-not-confirmed";
     if (!same(start, d.sample()) || !permitted()) return "state-changed-before-read";
+#ifdef ORCHARD_WORD_REVIEW
+    if (!needsEnable) return "not-quiescent";
+    const WordChange request=d.changeDecode(start,true,window);
+    if (request==WordChange::denied) return "decode-not-confirmed";
+    out.changed=true;
+    const bool accepted=request==WordChange::confirmed;
+#else
+    constexpr bool accepted=true;
     if (needsEnable) {
         if (d.memoryEnable(true)) return "decode-already-acquired-elsewhere";
         out.changed = true;
     }
+#endif
     const Config enabled{true, static_cast<uint16_t>(start.command | 2), 0};
     const char *result = "decode-not-confirmed";
-    if (same(enabled, d.sample()) && permitted()) {
+    if (accepted && same(enabled, d.sample()) && permitted()) {
         out.boot0 = d.readBoot0();
         out.read = true;
         result = gp106(out.boot0) ? "GP106-identified" : "unexpected-hardware-id";
     }
     if (out.changed) {
         const Config now = d.sample();
-        if (same(enabled, now)) d.memoryEnable(false);
+        if (same(enabled, now)) {
+#ifdef ORCHARD_WORD_REVIEW
+            if (d.changeDecode(start,false,window)!=WordChange::confirmed) return "restore-not-confirmed";
+#else
+            d.memoryEnable(false);
+#endif
+        }
         else if (!same(start, now)) return "restore-not-confirmed";
         out.restored = same(start, d.sample());
         if (!out.restored) return "restore-not-confirmed";

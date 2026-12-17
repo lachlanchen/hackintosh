@@ -159,6 +159,34 @@ case ${1:-identity} in
       -Wframe-larger-than=2048 -Wno-deprecated-declarations -c gpu/gp106/FrameProbe.cpp -o "$out/RouteProbe.o"
     file "$out/RouteProbe.o"
     exit 0 ;;
+  audit-word)
+    # Separate from the pinned audit extension. No module or personality.
+    python3 tools/build_pascal_launch.py
+    opts=(-std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch
+          -DORCHARD_CAPACITY_ONLY -DORCHARD_INVENTORY_ONLY -DORCHARD_ENGINE_PATHS
+          -DORCHARD_POWER_DRAIN -DORCHARD_DOMAIN_LEASE -DORCHARD_HOST_SURVEY
+          -DORCHARD_BOARD_WINDOW -DORCHARD_BOARD_AUDIT -DORCHARD_BOOT_LIMITS
+          -DORCHARD_PMU_WINDOW -DORCHARD_WORD_REVIEW)
+    for sanitizer in address,undefined thread; do
+      xcrun clang++ "${opts[@]}" -O1 -fsanitize="$sanitizer" -fno-sanitize-recover=all \
+        tests/gp106_word.cpp -o "$out/word-test"
+      "$out/word-test"
+      xcrun clang++ "${opts[@]}" -O1 -fsanitize="$sanitizer" -fno-sanitize-recover=all \
+        tests/gp106_capacity.cpp gpu/gp106/FrameArena.cpp -o "$out/word-capacity-test"
+      "$out/word-capacity-test"
+    done
+    objects=()
+    for unit in OrchardGP106Qualification TrainingMemory FrameArena FrameProbe HostControls HostSurvey Vbios; do
+      xcrun clang++ "${flags[@]}" "${opts[@]}" -fno-rtti -fno-exceptions -fapple-kext \
+        -Wframe-larger-than=2048 -Wno-deprecated-declarations -fstack-usage \
+        -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
+      objects+=("$out/$unit.o")
+    done
+    trace="$out/WordReview.o"
+    xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 "${objects[@]}" -o "$trace"
+    python3 -B tools/gp106_imports.py audit-word-build "$trace"
+    file "$trace"
+    exit 0 ;;
   cold-copy|cold-copy-tsan)
     python3 tools/build_pascal_launch.py
     probe_headers
@@ -498,7 +526,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|cold-copy|cold-copy-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|cold-copy|cold-copy-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
