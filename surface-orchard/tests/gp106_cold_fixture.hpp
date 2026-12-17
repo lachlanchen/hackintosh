@@ -15,6 +15,8 @@ struct ColdFixture {
     const orchard::pascal::frame::RouteEvidence &table;
     bool incomplete=false;
     void (*during)(ColdFixture &)=nullptr;
+    IOWorkLoop loop{};
+    unsigned opens=0;
 };
 void prepareCold(ColdFixture &);
 void coldDispatchTests();

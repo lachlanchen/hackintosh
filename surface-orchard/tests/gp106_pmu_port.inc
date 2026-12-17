@@ -52,7 +52,8 @@ struct PowerRig : pp::Authority {
         board_clock::step=1;
         board_clock::origin=first.us*1000;
         owner.provider=&pci;
-        pci.client=&owner;
+        if (shared) assert(pci.client==&owner);
+        else pci.client=&owner;
         pci.parent=&mapper;
         bar.rom=image.data();
         bar.pages[0].words[0]=0x136000a1;

@@ -1,5 +1,6 @@
 """Read-only fusion inventory by default. One local, attended request at a time."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 import os
 import plistlib
@@ -26,21 +27,48 @@ ACTIONS = (*GPU,"station-only",*HANDOFF,*INFRARED,"start","measure-clock","clock
 ADMIN = ["/usr/bin/sudo","-n","--"]
 
 
-def stopped(login, *, record=False):
-    """A local veto survives logout, never grants eligibility and needs no privilege."""
+def markers(login):
     directory = ROOT/"private"
     require(directory.resolve(strict=True)==directory, "Unexpected trial records directory")
-    marker = directory/("fusion-stop-"+UUID(login["boot_session"]).hex)
+    session = UUID(login["boot_session"]).hex
+    return directory/("fusion-stop-"+session), directory/("fusion-gpu-pending-"+session)
+
+
+def present(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def stopped(login, *, record=False):
+    """A local veto survives logout, never grants eligibility and needs no privilege."""
+    marker, pending = markers(login)
     if record:
         try:
             marker.mkdir(mode=0o700)
         except FileExistsError:
             pass
-    try:
-        marker.lstat()
-    except FileNotFoundError:
-        return False
-    return True
+    return present(marker) or present(pending)
+
+
+@contextmanager
+def gpu_pending(login):
+    """The request lock is held. A crash must leave a veto, not an invitation to retry."""
+    stop, pending = markers(login)
+    parent = pending.parent.stat()
+    require(parent.st_uid==os.getuid() and (parent.st_mode & 0o022)==0 and not present(stop),
+            "Unsafe records directory or trial stopped")
+    pending.mkdir(mode=0o700, exist_ok=False)
+    claim = pending.lstat()
+    require(not present(stop) and login_snapshot()==login, "Login changed before GTX request")
+    yield
+    # Deliberately not in a finally: only an exact, verified transition
+    # may remove our own empty directory. Never remove the manual veto.
+    require(login_snapshot()==login and not present(stop) and os.path.samestat(claim,pending.lstat()),
+            "GTX request owner changed. Stop; do not retry")
+    pending.rmdir()
 
 
 def baseline(login):
@@ -279,7 +307,21 @@ def check(action=None, *, stop=False):
     require(not stopped(login), "Fusion stopped for this boot")
     args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths,drain=drain,
                              lease=lease,pmu=pmu,audit=audit)]
+    if action in GPU:
+        with gpu_pending(login):
+            rc = _submit(action,args,login,row,audit)
+        print("Verified one GTX transition. Check physical display and indicator state before continuing.")
+        return rc
+    return _submit(action,args,login,row,audit)
+
+
+def _submit(action,args,login,row,audit):
+    if action in GPU:
+        started = time.monotonic_ns()
     rc = subprocess.run(args,timeout=90).returncode
+    if action in GPU:
+        elapsed = time.monotonic_ns()-started
+        print(f"GTX helper round trip: {elapsed//1_000_000} ms including process startup; not device time.")
     if rc and not (action in ("inspect-engines","inspect-board") and rc==77):
         raise ValueError("Request not confirmed. Stop; do not retry")
     if action in ("ir-still","measure-clock","clock-status"):
@@ -307,14 +349,18 @@ def check(action=None, *, stop=False):
     if action=="resume-color":
         require(now["camera"]=="rgb-ready" and now.get("controller")==row["controller"] and
                 "resume-color" not in after, "No confirmed station video transition. Stop.")
-    require(expected[action] in after, "No exact transition. Stop; do not repeat")
+    if action in GPU:
+        require(after==(expected[action],), "Ambiguous GTX transition. Stop; do not repeat")
+    else:
+        require(expected[action] in after, "No exact transition. Stop; do not repeat")
     if action=="start" and now.get("roles"):
         print(role_note(now["role_result"]))
     if rc:
         require(now["inventory"] in ("init-needed-and-released","unknown-table-and-released"),
                 "Unexpected GPU result")
         print("GTX released, NOT initialized or usable. Stop GPU work on this boot.")
-    print("Verified one transition. Check physical display and indicator state before continuing.")
+    if action not in GPU:
+        print("Verified one transition. Check physical display and indicator state before continuing.")
     return rc
 
 
@@ -325,11 +371,13 @@ def main():
     args = parser.parse_args()
     if args.stop and args.action:
         parser.error("Use --stop without an action")
-    if not args.action and not args.stop:
-        return check()
+    if not args.action:
+        # A manual veto can arrive during a request. It cannot interrupt
+        # the helper, but it must not be lost to the request's file lock.
+        return check(stop=args.stop)
     with (HELPERS/"request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
-        return check(args.action,stop=args.stop)
+        return check(args.action)
 
 
 if __name__=="__main__":

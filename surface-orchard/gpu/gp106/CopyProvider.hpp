@@ -65,6 +65,7 @@ private:
     const route::Assignment assignment_;
 #ifdef ORCHARD_COLD_COPY
     ColdTicket::Source cold_{};
+    bool held() const;
 #endif
     const frame::AfterInit post_;
     uint64_t &lead_;

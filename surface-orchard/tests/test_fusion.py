@@ -328,6 +328,79 @@ class CombinedTrial(unittest.TestCase):
             login["boot_session"]="00000000-0000-0000-0000-00000000000b"
             self.assertFalse(request.stopped(login))
 
+    def test_interrupted_gpu_turn_vetoes_every_other_action_on_that_boot(self):
+        login={"boot_session":str(request.UUID(int=3))}
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(request,"ROOT",Path(tmp).resolve()),
+              patch.object(request,"login_snapshot",return_value=login), patch.object(request,"baseline"),
+              patch.object(request,"observe") as observe, patch.object(request.subprocess,"run") as invoke,
+              contextlib.redirect_stdout(io.StringIO())):
+            (Path(tmp)/"private").mkdir(mode=0o700)
+            with self.assertRaises(KeyboardInterrupt):
+                with request.gpu_pending(login):
+                    self.assertTrue(request.stopped(login))
+                    with self.assertRaises(FileExistsError), request.gpu_pending(login):
+                        self.fail("Two helpers admitted")
+                    raise KeyboardInterrupt
+            for action in request.ACTIONS:
+                self.assertEqual(request.check(action),77)
+            observe.assert_not_called()
+            invoke.assert_not_called()
+            self.assertFalse(request.stopped({"boot_session":str(request.UUID(int=4))}))
+
+    def test_verified_gpu_turn_cannot_clear_another_owners_veto(self):
+        for fault in ("success","stop","login","replaced","timeout","ambiguous","helper"):
+            login={"boot_session":str(request.UUID(int=5))}
+            with (self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp,
+                  patch.object(request,"ROOT",Path(tmp).resolve()),
+                  patch.object(request,"login_snapshot",return_value=login) as snapshot,
+                  patch.object(request,"observe") as observe, patch.object(request.subprocess,"run") as invoke,
+                  contextlib.redirect_stdout(io.StringIO())):
+                (Path(tmp)/"private").mkdir(mode=0o700)
+                stop,pending=request.markers(login)
+                def run(args,timeout):
+                    self.assertTrue(request.stopped(login))
+                    if fault=="stop":
+                        request.stopped(login,record=True)
+                    elif fault=="login":
+                        snapshot.return_value=None
+                    elif fault=="replaced":
+                        pending.rename(pending.with_suffix(".old"))
+                        pending.mkdir()
+                    elif fault=="timeout":
+                        raise request.subprocess.TimeoutExpired(args,timeout)
+                    return SimpleNamespace(returncode=1 if fault=="helper" else 0)
+                invoke.side_effect=run
+                after=("map-and-release",)
+                observe.return_value=({},after+("station-only",) if fault=="ambiguous" else after)
+                expected=contextlib.nullcontext() if fault=="success" else self.assertRaises(
+                    request.subprocess.TimeoutExpired if fault=="timeout" else ValueError)
+                with expected, request.gpu_pending(login):
+                    self.assertEqual(request._submit("identify",["never-run"],login,{},True),0)
+                self.assertEqual(invoke.call_count,1)
+                self.assertEqual(stop.is_dir(),fault=="stop")
+                self.assertEqual(pending.is_dir(),fault!="success")
+                self.assertEqual(request.stopped(login),fault!="success")
+
+    def test_unavailable_board_must_still_have_released_before_handoff(self):
+        before=dict(gpu="inspect-board",board=f.WAIT,inventory="init-needed-and-released",
+                    pmu=True,audit=True)
+        login={"boot_session":str(request.UUID(int=6))}
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(request,"ROOT",Path(tmp).resolve()),
+              patch.object(request,"login_snapshot",return_value=login),
+              patch.object(request,"observe") as observe,patch.object(request.subprocess,"run") as invoke,
+              contextlib.redirect_stdout(io.StringIO())):
+            (Path(tmp)/"private").mkdir(mode=0o700)
+            invoke.return_value.returncode=77
+            for status in f.BOARD_UNAVAILABLE:
+                observe.return_value=(before|dict(board=status,gpu="released"),("map-camera",))
+                with request.gpu_pending(login):
+                    self.assertEqual(request._submit("inspect-board",["never-run"],login,before,True),77)
+                self.assertFalse(request.stopped(login))
+            observe.return_value=(before|dict(board="read-not-confirmed",gpu="released"),("map-camera",))
+            with self.assertRaisesRegex(ValueError,"Unconfirmed board"), request.gpu_pending(login):
+                request._submit("inspect-board",["never-run"],login,before,True)
+            self.assertTrue(request.stopped(login))
+
     def test_no_permission_by_default(self):
         with patch.object(request,"login_snapshot",return_value=None),patch.object(request.subprocess,"run") as run:
             with contextlib.redirect_stdout(io.StringIO()):

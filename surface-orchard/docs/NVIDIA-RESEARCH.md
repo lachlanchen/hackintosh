@@ -3272,6 +3272,11 @@ Inventory required initialization. Its board step returned
 and cleanup. Neither a board image nor a clean release was confirmed.
 Do not infer an enabled ROM or run the initialization sequence from this.
 
+On the same stopped boot two read-only registry observations found
+61 entries under RP05. Neither held a property of the expected 576 KiB
+size or a ROM, VBIOS or firmware property name. This does not inspect
+the contents of the physical ROM. No PCI transaction was requested.
+
 ```sh
 scripts/build_gp106.sh board
 ./orchard verify-gpu --board "$BUILD/OrchardGP106Qualification.kext"
@@ -3859,13 +3864,21 @@ wired storage, not a user-supplied report.
   or mapped windows. An incomplete survey or a failed return to PCI
   command zero never seals a ticket. A premature claim consumes it
   without reading the producer's fields.
-* A dispatcher takes the ticket exactly once. It must present the same
-  PCI and service objects, epoch storage, BAR, mapper lease and context
-  described above. This build rejects the ordinary copy entry point.
+* A dispatcher takes the ticket exactly once, **without closing and
+  reopening PCI**. Apple's [close path](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L2041-L2077)
+  can remove mapper settings. A second open by the same service does
+  not prove uninterrupted ownership. The programming owner must revoke
+  the ticket before abandoning the original open, and keep the wired
+  ticket and provider alive through the last callback.
+* Require the same off-gate worker context (same work loop, not running
+  on its thread), PCI and service objects, epoch storage, BAR, mapper
+  lease and interrupt controls. A refusal before adoption leaves close
+  to the programming owner. After adoption the copy provider owns close
+  or isolation. This build rejects the ordinary copy entry point.
   It still needs the board owner's independent FIFO, power, route and
   DMA grants. A ticket cannot create those grants.
 * Revalidate the original disabled interrupt controls and PCI status
-  at open, across memory decode, at **both edges** of bus mastering
+  at adoption, across memory decode, at **both edges** of bus mastering
   and at close. A change during an ambiguous switch leaves the job
   isolated until a separate reset receipt. Do not free its mappings.
   The [route scratch](../gpu/gp106/CopySession.hpp) is per reservation,
@@ -3880,8 +3893,9 @@ python3 tools/gp106_imports.py cold-copy "$BUILD/ColdCopy.o"
 The [combined fixture](../tests/gp106_cold_start.inc) carries the same
 emulated device objects, epoch and monotone clock through both workers.
 It checks four mappings overlapping the outputs, four completed jobs,
-four spent-ticket rejections and 76 interruptions, including an MSI
-change during submission, drain or shutdown. This does not replace the
+four spent-ticket rejections and 112 interruptions, including a revoked
+close/reopen, lost ownership, changed worker, MSI changes and retirement
+during submission, drain or shutdown. This does not replace the
 hardware owner or prove a firmware load, physical copy, CUDA or training.
 No bytes or entry point from this object are in `max.cfg`.
 

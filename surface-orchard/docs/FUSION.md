@@ -45,6 +45,11 @@ script a chain. Power changes, a failed cleanup, stale results or a
 per-boot stop cannot be converted to a retirement. No GPU result is
 reported on this path.
 
+The GTX, camera and station phases validate ownership of DMA mappings.
+Selecting all three drivers does not mean they can all be started at
+login. The next phase needs proof of release from the preceding one.
+An idle screen or an earlier successful PCI read is not such proof.
+
 On the GTX path follow the same inventory order. If initialization is
 needed, `inspect-board` uses the [bounded layout audit](NVIDIA-RESEARCH.md#bounded-layout-audit).
 An error is terminal even if a cleanup label looks good. Use
@@ -622,6 +627,22 @@ ignored private directory for the coordinated trial tool, not a driver
 unload or a way to interrupt an in-flight request. It survives logout.
 `./orchard check-fusion-boot` should now exit 77. Never call a helper
 directly to get past it. A successful panel refresh does not clear it.
+
+The local tool reserves a separate **pending GTX request** directory
+before starting any of the four hardware helpers. Until it sees the
+same login and the exact next phase, the other coordinated checks see
+a veto for this boot. A timeout, terminal exit or ambiguous reply leaves
+the veto in place. A helper exit of 77 is not sufficient: an unavailable
+board must also have a confirmed release and only the camera mapping
+as the next step. The manual stop can be recorded during a request and
+is never removed. These directories are not grants and cannot cancel
+hardware already in flight. Do not remove them to repeat a test.
+
+The terminal reports elapsed time around each GPU helper, including
+startup and system scheduling. This is not device time or evidence of
+a timeout inside the driver. A separate process was terminated inside
+the guard in a temporary directory: the same boot stayed blocked and
+a different boot was unaffected. No device helper ran in that test.
 
 The Apple Wi-Fi icon can be disabled here. This is expected until the
 manual radio phase. The Orchard menu identifies the combined test and

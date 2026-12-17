@@ -190,7 +190,7 @@ public:
                 record.endpoint=work.endpointId;
                 record.parkedNs=work.budget.lastNs();
 #ifdef ORCHARD_COLD_COPY
-                if (ticket) ticket->publish(record,work.d,*bar,work.pci);
+                if (ticket) ticket->publish(record,work.d,work.loop,*bar,work.pci);
 #endif
             }
             output=post.measured;

@@ -4,7 +4,8 @@ enum class DispatchFault {
     none, oldJob, wrongTicket, wrongWord, wrongInstance, range, multiple, zeroMask,
     missingInterrupt, multipleFaults, channelCount, noTime, staleStart,
 #ifdef ORCHARD_COLD_COPY
-    beforeReady, taken, incomplete, masked, enabledMsi, changedPcie, deadline, afterOpen,
+    beforeReady, taken, incomplete, masked, enabledMsi, changedPcie, deadline, closed,
+    differentOwner, changedLoop, onLoop, inGate, revokedTicket, reopened,
 #endif
     postDomain, postService, postEndpoint, postEpoch, postOrdinal, postBase, postZero, postFuture,
     postBoot, postSize, postMarker, postMc, postPb, postFirst, postLast,
@@ -13,7 +14,7 @@ enum class DispatchFault {
     sharedQueue, disabledCopy, disabledQueue,
     stalePlan, staleLead, rewindPlan, rewindLead,
 #ifdef ORCHARD_COLD_COPY
-    msiOnLead, msiOnDrain, msiOnRelease,
+    msiOnLead, msiOnDrain, msiOnRelease, retireOnLead, retireOnDrain, retireOnRelease,
 #endif
     barAlias, lost, replaced, otherParent, otherService, retired, earlyWill, earlyOther,
     openWill, decodeWill, leadWill, runningWill, releaseWill, closeWill,
@@ -30,12 +31,17 @@ struct DispatchPower {
     HostDispatch &permit;
     unsigned calls=0,acks=0;
     bool inside=false;
+#ifdef ORCHARD_COLD_COPY
+    ColdTicket *ticket=nullptr;
+#endif
 
     static void notice(void *ctx,unsigned stage) {
         auto &p=*static_cast<DispatchPower *>(ctx);
 #ifdef ORCHARD_COLD_COPY
         if ((p.fault==F::msiOnLead && stage==4) || (p.fault==F::msiOnDrain && stage==5) ||
             (p.fault==F::msiOnRelease && stage==6)) p.life.f.pci.capabilities[0x6a/2]|=1;
+        if ((p.fault==F::retireOnLead && stage==4) || (p.fault==F::retireOnDrain && stage==5) ||
+            (p.fault==F::retireOnRelease && stage==6)) p.ticket->revoke();
 #endif
         if (p.fault<F::openWill || p.calls) return;
         const unsigned point=p.fault==F::openWill ? 0 : p.fault==F::decodeWill ? 1 :
@@ -94,6 +100,8 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     if (fault==F::beforeReady) input.during=take;
     prepareCold(input);
     if (fault==F::taken) take(input);
+    IOService competitor;
+    IOWorkLoop otherLoop;
     setupSurvey(f);
     for (unsigned i:{1,4}) pci.bar.pages[i].words[0x40c/4]=0x102;
     switch (fault) {
@@ -101,6 +109,12 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     case F::enabledMsi: pci.capabilities[0x6a/2]|=1; break;
     case F::changedPcie: pci.capabilities[0x82/2]|=0x100; break;
     case F::deadline: board_clock::origin+=channel::Runlist::budgetUs*1000; break;
+    case F::closed: pci.client=nullptr; break;
+    case F::differentOwner: pci.client=&competitor; break;
+    case F::changedLoop: f.owner.loop=&otherLoop; break;
+    case F::onLoop: input.loop.on=true; break;
+    case F::inGate: input.loop.own=true; break;
+    case F::revokedTicket: ticket.revoke(); break;
     case F::postMarker: for (unsigned i:{1,4}) pci.bar.pages[i].words[0x40c/4]^=4; break;
     case F::postLast: surveyTable(f)[63]^=1; break;
     default: break;
@@ -124,19 +138,17 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     pci.driver=&life;
     pci.lifetime=[](void *p,unsigned op) {
         auto &a=*static_cast<Authority *>(p);
+#ifdef ORCHARD_COLD_COPY
+        // The power worker already took the sole open. Count adoption,
+        // and reject a second open even if the mock client went away.
+        assert(op);
+        a.opens=1;
+#endif
         const bool result=a.lifetime(op);
         a.f.pci.notify(op);
         return result;
     };
     pci.model=&hw;
-#ifdef ORCHARD_COLD_COPY
-    if (fault==F::afterOpen) pci.lifetime=[](void *p,unsigned op) {
-        auto &a=*static_cast<Authority *>(p);
-        const bool result=a.lifetime(op);
-        if (op==0) a.f.pci.capabilities[0x6a/2]|=1;
-        return result;
-    };
-#endif
     pci.leadEvent=[](void *ctx,bool on) {
         auto &m=*static_cast<Model *>(ctx);
         auto &bar=m.lease.board.f.pci.bar;
@@ -221,6 +233,25 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     };
 #ifdef ORCHARD_COLD_COPY
     alignas(page) HostDispatch permit(offered,{lane,channels,domains},ticket,lead,pci,f.owner);
+    if (fault==F::reopened) {
+        // A second open by the original owner looks identical to isOpen().
+        // Exercise the provider's callbacks, not just a different pointer.
+        auto lifetime=pci.lifetime;
+        unsigned step=0;
+        pci.driver=&step;
+        pci.lifetime=[](void *p,unsigned op) {
+            auto &i=*static_cast<unsigned *>(p);
+            assert(i<2 && op==(i ? 0u : 3u));
+            ++i;
+            return true;
+        };
+        ticket.revoke();
+        pci.close(&f.owner);
+        assert(!pci.isOpen(&f.owner));
+        assert(pci.open(&f.owner) && pci.isOpen(&f.owner) && step==2);
+        pci.lifetime=lifetime;
+        pci.driver=&life;
+    }
 #else
     IOPCIDevice unrelated;
     orchard::DomainLease<IOMapper> different;
@@ -253,6 +284,9 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     DispatchPower power{fault,life,permit};
     pci.powerContext=&power;
     pci.powerNotice=DispatchPower::notice;
+#ifdef ORCHARD_COLD_COPY
+    power.ticket=&ticket;
+#endif
     pci.powerAnswer=DispatchPower::ack;
     if (fault==F::retired) permit.invalidate();
     if (fault==F::earlyWill) assert(!permit.willChange(&pci));
@@ -263,13 +297,11 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     assert(call().provider==Exit::busy && !life.approvals && !other);
     assert(result.copied()==(fault==F::none));
 #ifdef ORCHARD_COLD_COPY
-    if (fault==F::afterOpen) {
-        assert(result.provider==Exit::failed && result.drain==orchard::PowerDrain::Exit::interrupted);
-        assert(life.opens==1 && life.closes==1 && !life.decodes && !hw.switches && life.pinned(0));
+    assert(input.opens==1);
+    if (result.provider==Exit::refused) {
+        assert(!life.opens && !life.closes && !life.decodes && !hw.switches && life.pinned(0));
+        assert(pci.client==(fault==F::differentOwner ? &competitor : fault==F::closed ? nullptr : &f.owner));
         assert(!pci.bar.calls && !bus.bufferRequests && !bus.controls.bufferRequests);
-        domain.retire();
-        assert(!f.mapper.refs);
-        return;
     }
 #endif
     if (fault==F::none) assert(bus.bufferRequests==1 && bus.controls.bufferRequests==1);
@@ -290,9 +322,9 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     using D=orchard::PowerDrain::Exit;
     bool interrupted=false,switchedOff=fault==F::releaseWill;
 #ifdef ORCHARD_COLD_COPY
-    interrupted=fault==F::msiOnLead || fault==F::msiOnDrain || fault==F::msiOnRelease;
-    switchedOff=switchedOff || fault==F::msiOnRelease;
-    if (fault==F::msiOnLead) assert(!b.opened && !b.transferred);
+    interrupted=fault>=F::msiOnLead && fault<=F::retireOnRelease;
+    switchedOff=switchedOff || fault==F::msiOnRelease || fault==F::retireOnRelease;
+    if (fault==F::msiOnLead || fault==F::retireOnLead) assert(!b.opened && !b.transferred);
 #endif
     assert(power.calls==unsigned(fault>=F::openWill));
     const bool ack=fault==F::openWill || fault==F::decodeWill || fault==F::closeWill;
@@ -348,8 +380,10 @@ void dispatchTests() {
 #ifdef ORCHARD_COLD_COPY
     using F=DispatchFault;
     constexpr F tests[]={F::none,F::beforeReady,F::taken,F::incomplete,F::masked,F::enabledMsi,
-        F::changedPcie,F::deadline,F::afterOpen,F::postMarker,F::postLast,F::wrongQueue,F::staleStart,
-        F::msiOnLead,F::msiOnDrain,F::msiOnRelease,F::leadWill,F::releaseWill,F::lost,F::replaced};
+        F::changedPcie,F::deadline,F::closed,F::differentOwner,F::changedLoop,F::onLoop,F::inGate,
+        F::revokedTicket,F::reopened,F::postMarker,F::postLast,F::wrongQueue,F::staleStart,
+        F::msiOnLead,F::msiOnDrain,F::msiOnRelease,F::retireOnLead,F::retireOnDrain,F::retireOnRelease,
+        F::leadWill,F::releaseWill,F::lost,F::replaced};
     for (bool privateMapper:{false,true}) for (bool buffered:{false,true})
         for (auto fault:tests) checkDispatch(fault,privateMapper,buffered);
     std::printf("GP106 cold copy: four complete jobs, four spent-ticket checks, %zu interruptions. Host only.\n",

@@ -53,14 +53,22 @@ bool HostDispatch::fresh() {
     return true;
 }
 
+#ifdef ORCHARD_COLD_COPY
+bool HostDispatch::held() const {
+    return cold_.token && cold_.token->live() && cold_.owner==&owner_ && cold_.parent==&parent_ &&
+        cold_.loop && owner_.getWorkLoop()==cold_.loop &&
+        !cold_.loop->onThread() && !cold_.loop->inGate() &&
+        parent_.isOpen(&owner_) && cold_.token->live();
+}
+#endif
+
 bool HostDispatch::begin(const HostGrant &job,const Allocation &a,const Origin &source,uint64_t previous) {
     const auto &lane=assignment_.lane;
     const unsigned channels=assignment_.channels;
     if (__atomic_exchange_n(&used_,true,__ATOMIC_ACQ_REL) ||
         &a.device.pci!=&parent_ || &a.device.owner!=&owner_ ||
 #ifdef ORCHARD_COLD_COPY
-        cold_.owner!=&owner_ || cold_.parent!=&parent_ ||
-        cold_.epoch!=&a.device.epoch || a.command!=6 ||
+        cold_.epoch!=&a.device.epoch || a.command!=6 || !held() ||
 #endif
         &lead_!=&a.lead || !job.ticket || job.ticket!=job_.ticket ||
         !job.generation || job.generation!=job_.generation ||
@@ -169,8 +177,8 @@ bool Provider::exact(uint16_t command) const {
     const auto &a=reservation_.allocation_;
     return attached() &&
 #ifdef ORCHARD_COLD_COPY
-        (!reservation_.dispatch_ ||
-         reservation_.dispatch_->cold_.isolation.copyState(a.device.pci,command)) &&
+        reservation_.dispatch_ && reservation_.dispatch_->held() &&
+        reservation_.dispatch_->cold_.isolation.copyState(a.device.pci,command) &&
 #endif
         same(inspect(a.device,reservation_.pool_.generation,
                                     a.base,&reservation_.bar),{true,command,0}) && attached();
@@ -269,24 +277,42 @@ Result Provider::runOnce(Scheduler &scheduler,HostDispatch *host,uint64_t previo
     }
     auto result=runAdmitted(scheduler,host,previous,tag);
     if (host) {
-        const bool closed=result.provider==Exit::restored || result.provider==Exit::refused;
-        result.drain=host->finish(closed && result.job.cleanup==kIOReturnSuccess);
+        const bool closed=result.provider==Exit::restored;
+#ifdef ORCHARD_COLD_COPY
+        // Before adoption only the original owner can report a release.
+        const bool idle=result.provider==Exit::refused && host->power_.running();
+#else
+        const bool idle=result.provider==Exit::refused;
+#endif
+        result.drain=host->finish((closed || idle) && result.job.cleanup==kIOReturnSuccess);
     }
     return result;
 }
 
 Result Provider::runAdmitted(Scheduler &scheduler,HostDispatch *host,uint64_t previous,uint32_t tag) {
     const auto &a=reservation_.allocation_;
+#ifndef ORCHARD_COLD_COPY
     const auto &d=a.device;
+#endif
     if (previous>UINT64_MAX-Reservation::readings || !tag || tag==UINT32_MAX ||
         !a.base || (a.base&0xffffffu) ||
-        !reservation_.admissible() || !reservation_.permitted(0) || !closed())
+        !reservation_.admissible() || !reservation_.permitted(0) ||
+#ifdef ORCHARD_COLD_COPY
+        !exact(0))
+#else
+        !closed())
+#endif
         return {finish(State::spent,Exit::refused),refused};
+    // In the combined build, take custody of the original PCI open only
+    // after the caller and the parked hardware match. A refusal before
+    // this point leaves the programming owner responsible for it.
     pin();
+#ifndef ORCHARD_COLD_COPY
     if (!reservation_.permitted(0) || !closed() || !d.pci.open(&d.owner)) {
         drop();
         return {finish(State::spent,Exit::refused),refused};
     }
+#endif
     if (!reservation_.permitted(0) || !exact(a.command&~6u)) return {close(true),refused};
     if (!changeDecode(true)) return {finish(State::decode,Exit::isolated),refused};
     auto report=review(scheduler,previous,tag);

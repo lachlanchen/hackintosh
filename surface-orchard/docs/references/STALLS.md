@@ -270,3 +270,20 @@ that limit. A later sample reached 95 C. This is evidence of throttling
 without a running compiler, not a cause for a specific blackout or a
 controlled comparison of the external cooler. The login service, power
 settings and thermal protections were left alone.
+
+**Same stopped boot, later on December 17.** A repeat
+`./orchard bluetooth --seconds 45` found no Marvell USB controller and
+three additional launches, last exit nonzero. An independent
+`./orchard pressure --seconds 12` found no low headroom in 121 samples
+(peak 7,229 of 10,240). Neither sample rules out intermittent failures
+or establishes the cause of a panel blackout. The installed Ubuntu
+volume still reported indexing disabled. No device, daemon, indexing
+or power setting was changed.
+
+The compile guard recorded a 100 C peak, including its pre-build
+sampling period. Subsequent readings were 48-50 C, then 86-87 C with
+the compiler suspended. For comparison on ordinary macOS, first wait
+for automatic Marvell firmware startup, require the USB function at
+both checks, and compare the Bluetooth launch count and CPU limits
+before starting a workload. A running process by itself is insufficient.
+Do not clear the combined-trial stop or erase Bluetooth pairings.

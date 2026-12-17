@@ -42,6 +42,9 @@ bool Reservation::permitted(uint64_t expected) const {
     const auto &a=allocation_;
     const auto &h=a.hold;
     const auto &g=pool_;
+#ifdef ORCHARD_COLD_COPY
+    if (!dispatch_ || !dispatch_->cold_.token || !dispatch_->cold_.token->live()) return false;
+#endif
     return g.generation && g.ticket && readToken(a.lead)==expected && readToken(a.ready)==g.ticket &&
         readToken(h.epoch)==g.generation && readToken(h.fifoReady)==g.generation &&
         readToken(h.ticket)==g.ticket && !readToken(a.reset) && readToken(a.ready)==g.ticket &&
@@ -69,6 +72,13 @@ bool Reservation::apartFromTokens(const volatile void *p,size_t bytes) const {
 
 bool Reservation::admissible() const {
     const auto &a=allocation_;
+#ifdef ORCHARD_COLD_COPY
+    if (!dispatch_ || !dispatch_->cold_.token || !backing_ || !copies_) return false;
+    const auto *t=dispatch_->cold_.token;
+    if (!apartFromTokens(t,sizeof(*t)) || !apart(t,sizeof(*t),dispatch_,sizeof(*dispatch_)) ||
+        !apart(t,sizeof(*t),storage_,length_) || !apart(t,sizeof(*t),backing_,sizeof(*backing_)) ||
+        !apart(t,sizeof(*t),copies_,sizeof(*copies_))) return false;
+#endif
     if ((system_ && (a.selection.channel || a.selection.group || a.selection.runQueue)) ||
         a.device.fence || (a.command!=6 && a.command!=0x406) || !unique(a) ||
         !apartFromTokens(storage_,length_)) return false;
@@ -83,6 +93,10 @@ bool Reservation::admissible() const {
 }
 
 bool Reservation::separate(const volatile void *p,size_t bytes) const {
+#ifdef ORCHARD_COLD_COPY
+    if (!dispatch_ || !dispatch_->cold_.token ||
+        !apart(p,bytes,dispatch_->cold_.token,sizeof(ColdTicket))) return false;
+#endif
     if (!apart(p,bytes,storage_,length_) || !apartFromTokens(p,bytes) ||
         (dispatch_ && !apart(p,bytes,dispatch_,sizeof(*dispatch_)))) return false;
     if (__atomic_load_n(&phase_,__ATOMIC_ACQUIRE)!=unsigned(Phase::reading)) return true;

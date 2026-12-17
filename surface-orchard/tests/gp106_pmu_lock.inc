@@ -6,12 +6,6 @@
 #include <mutex>
 #include <thread>
 
-struct IOWorkLoop {
-    bool own=false,on=false;
-    bool inGate() const { return own; }
-    bool onThread() const { return on; }
-};
-
 #ifdef ORCHARD_PMU_DECODE
 struct IOLock {
     std::mutex mutex;

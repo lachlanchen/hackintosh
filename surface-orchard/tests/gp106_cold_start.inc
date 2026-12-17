@@ -40,6 +40,13 @@ void prepareCold(ColdFixture &f) {
     image.resize(0x90000,0xff);
     const PowerHardware shared{pci,f.owner,f.mapper,f.epoch};
     {
+        pci.driver=&f;
+        pci.lifetime=[](void *ctx,unsigned action) {
+            auto &s=*static_cast<ColdFixture *>(ctx);
+            assert(!action && !s.opens++ && !s.pci.client && !s.pci.command);
+            return true;
+        };
+        assert(pci.open(&f.owner));
         ColdRig r(image,&shared);
         r.p.lease.previous=51;
         auto *top=bar.pages[5].words+0x700/4;
@@ -52,10 +59,11 @@ void prepareCold(ColdFixture &f) {
                 if (!i) input.during(input);
             };
         }
-        auto worker=r.make();
-        auto rc=worker.worker.run(worker.output,f.domain,&f.ticket);
+        f.owner.loop=&f.loop;
+        Cold worker(r.p.device,r.p.lease,r.p.candidate,r.p.chip.grants,f.loop,r.p.gate,r.serial);
+        fp::Survey survey{};
+        auto rc=worker.run(survey,f.domain,&f.ticket);
         assert(rc.state==PP::completed && !pci.command && r.transitions.size()==4);
-        const auto &survey=worker.output;
         if (f.incomplete)
             assert(survey.state==fp::Observation::UnknownTable && !survey.post.domain);
         else
@@ -63,10 +71,11 @@ void prepareCold(ColdFixture &f) {
                    survey.post.ordinal==53 && survey.post.posted==0x102 && survey.post.parkedNs);
         assert(bar.calls==(f.incomplete ? 150u : 151u));
         assert(!r.p.locked && pci.client==&f.owner);
-        pci.client=nullptr;
+        assert(f.opens==1);
+        pci.lifetime=nullptr;
+        pci.driver=nullptr;
         pci.decodeOwner=nullptr;
         pci.changeCommand=nullptr;
-        f.owner.loop=nullptr;
         bar.rom=nullptr;
         bar.postOwner=nullptr;
         bar.postEvent=nullptr;

@@ -51,8 +51,12 @@ enum { kIOPCIConfigVendorID=0, kIOPCIConfigCommand=4, kIOPCIConfigRevisionID=8,
 #define OSDynamicCast(t,x) static_cast<t *>(x)
 #define OSSafeReleaseNULL(x) do { if (x) (x)->release(); (x)=nullptr; } while (0)
 
-#ifdef ORCHARD_PMU_POLL
-struct IOWorkLoop;
+#if defined(ORCHARD_PMU_POLL) || defined(ORCHARD_PMU_HOST)
+struct IOWorkLoop {
+    bool own=false,on=false;
+    bool inGate() const { return own; }
+    bool onThread() const { return on; }
+};
 #endif
 class IOService {
 public:

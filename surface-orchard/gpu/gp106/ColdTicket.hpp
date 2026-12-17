@@ -9,6 +9,11 @@
 #endif
 #include "FrameProbe.hpp"
 #include "PmuIsolation.hpp"
+#ifdef KERNEL
+#include <IOKit/IOWorkLoop.h>
+#else
+struct IOWorkLoop;
+#endif
 
 namespace orchard::pascal {
 namespace pmu { template<class> class Decode; }
@@ -24,31 +29,38 @@ public:
     ColdTicket()=default;
     ColdTicket(const ColdTicket &)=delete;
     ColdTicket &operator=(const ColdTicket &)=delete;
+    // The power owner invalidates custody before giving up its original
+    // open. A later open by the very same service cannot restore it.
+    void revoke() { __atomic_store_n(&retired,true,__ATOMIC_RELEASE); }
+    bool live() const { return !__atomic_load_n(&retired,__ATOMIC_ACQUIRE); }
 private:
     struct Source {
+        const ColdTicket *token;
         IOPCIDevice *parent;
         IOService *owner;
+        IOWorkLoop *loop;
         IODeviceMemory *bar;
         const uint64_t *epoch;
         pmu::Isolation isolation;
     };
     enum Phase : unsigned { fresh, filling, sealed, spent };
     unsigned phase=fresh;
+    bool retired=false;
     Source source{};
     frame::AfterInit record{};
 
     bool move(unsigned from,unsigned to) {
         return __atomic_compare_exchange_n(&phase,&from,to,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
     }
-    bool reserve() { return move(fresh,filling); }
+    bool reserve() { return live() && move(fresh,filling) && live(); }
     void publish(const frame::AfterInit &r,const frame::Device &d,
-                 IODeviceMemory &bar,const pmu::Isolation &pci) {
-        source={&d.pci,&d.owner,&bar,&d.epoch,pci};
+                 IOWorkLoop &loop,IODeviceMemory &bar,const pmu::Isolation &pci) {
+        source={this,&d.pci,&d.owner,&loop,&bar,&d.epoch,pci};
         record=r;
         (void)move(filling,sealed);
     }
     frame::AfterInit take(Source &out) {
-        if (__atomic_exchange_n(&phase,spent,__ATOMIC_ACQ_REL)!=sealed) return {};
+        if (__atomic_exchange_n(&phase,spent,__ATOMIC_ACQ_REL)!=sealed || !live()) return {};
         out=source;
         return record;
     }
