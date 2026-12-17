@@ -18,6 +18,9 @@ class Decode final {
     bool used=false,retired=false,attempted=false;
 
     bool candidate() const {
+#ifdef ORCHARD_PMU_POST
+        if (work.d.fence) return false;
+#endif
         const auto &a=work.image;
         const auto &r=work.routes;
         const auto valid=[](Clock c) { return c==Clock::leave || c==Clock::production; };
@@ -72,6 +75,45 @@ class Decode final {
         work.commandLock=&commands;
         return true;
     }
+#ifdef ORCHARD_PMU_POST
+    // The programming mappings and store authority have already gone.
+    // Do not hold either lock across an IOKit map, unmap or the survey.
+    struct PostFence final : frame::SurveyFence {
+        Decode &owner;
+        frame::InventoryProbe probe;
+        frame::Survey measured{};
+        PostFence(Decode &o,IODeviceMemory &b):SurveyFence(b),owner(o) {}
+        uint32_t expectedMarker() const override { return owner.work.posted; }
+        bool intact() const override {
+            auto &w=owner.work;
+            IOLockLock(&owner.commands);
+            const bool ok=owner.live() && owner.bar==&bar && owner.timed() && w.owns() &&
+                w.pci.expected==enabled && w.pci.matches(w.d.pci,true) &&
+                owner.live() && owner.timed();
+            IOLockUnlock(&owner.commands);
+            return ok;
+        }
+        bool separate(const volatile void *p,size_t n) const override {
+            const auto address=reinterpret_cast<uintptr_t>(p);
+            if (!address || n!=4096 || address%4096 || address>UINTPTR_MAX-n) return false;
+            auto apart=[&](const void *v,size_t size) {
+                const auto other=reinterpret_cast<uintptr_t>(v);
+                return other && other<=UINTPTR_MAX-size &&
+                       (address<other ? other-address>=n : address-other>=size);
+            };
+            const auto &image=owner.work.image.image;
+            return apart(this,sizeof(*this)) && apart(&owner,sizeof(owner)) &&
+                   apart(image.p,image.size) && apart(&owner.commands,1) && apart(&owner.work.gate,1);
+        }
+        bool observe() {
+            auto local=owner.work.d;
+            local.fence=this;
+            return intact() && probe.take(local,owner.work.lease,measured) &&
+                   (measured.state==frame::Observation::Complete ||
+                    measured.state==frame::Observation::UnknownTable) && intact();
+        }
+    };
+#endif
 public:
     Decode(frame::Device device,frame::Lease target,Approval a,Controls c,
            IOWorkLoop &loop,IOSimpleLock &gate,IOLock &config)
@@ -84,7 +126,13 @@ public:
         work.revoke();
         IOLockUnlock(&commands);
     }
+#ifdef ORCHARD_PMU_POST
+    // Caller provides exclusive kernel storage. A survey is historical
+    // evidence, never authority to reserve VRAM, open a FIFO or start DMA.
+    [[nodiscard]] Receipt run(frame::Survey &output) {
+#else
     [[nodiscard]] Receipt run() {
+#endif
         const Receipt refused{Progress::refused,vbios::devinit::Result::stale};
         const Receipt uncertain{Progress::isolated,vbios::devinit::Result::badReceipt};
         if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !candidate()) return refused;
@@ -97,8 +145,16 @@ public:
         // Retirement can win during any of those operations.
         const auto result=work.run();
         if (result.state==Progress::isolated) return result;
+#ifdef ORCHARD_PMU_POST
+        if (!bar) return uncertain;
+        PostFence post(*this,*bar);
+        if (result.state==Progress::completed && !post.observe()) return uncertain;
+#endif
         IOLockLock(&commands);
         const bool parked=change<enabled,masked>() && change<masked,0>();
+#ifdef ORCHARD_PMU_POST
+        if (parked && result.state==Progress::completed) output=post.measured;
+#endif
         IOLockUnlock(&commands);
         return parked ? result : uncertain;
     }

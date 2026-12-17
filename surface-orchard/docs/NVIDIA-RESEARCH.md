@@ -3654,6 +3654,50 @@ installed, executed or copied into the project. In particular, the
 has a board ID in the deprecated v1 layout, not at the same offset in
 v2. Neither that field nor a matching file name proves provenance.
 
+#### Readback after controller completion
+
+`pmu-post` is a separate **host experiment and relocatable object**.
+It is not in the Kingston or normal boot. A firmware completion flag
+does not show that the graphics, copy and memory domains are ready.
+The [cold worker](../gpu/gp106/PmuDecode.hpp) now has a variant that
+checks the resulting state before closing PCI memory decode. The
+independently approved board image is still required. Nothing here
+produces that image, runs a kernel or establishes CUDA support.
+
+1. Finish polling, mask the interrupt routes and surrender the programming
+   mappings. Do not carry write authority into the survey. Keep the
+   original PCI capability snapshot, provider, generation and deadline.
+2. With Command still `0x402` (bus mastering off), use fresh read-only
+   mappings for identity and TOP. Require the **same** posted marker
+   observed by the polling worker, with both pending words and both
+   interrupt routes clear. Recheck the binding across each mapping and
+   read sequence. No lock spans an IOKit map or unmap.
+3. Use the [inventory reader](../gpu/gp106/InventoryProbe.inc) to check
+   engine registration and enable words twice. A stable incomplete table
+   or disabled memory path can return `UnknownTable` **without** mapping
+   the capacity register. Only an eligible path can read that third page.
+4. Publish the survey only after the original command has been restored
+   and verified. On ambiguous state, leave the caller's output untouched
+   and require isolation. A complete survey is history, not permission
+   to allocate VRAM, start DMA or submit work.
+
+The [synthetic tests](../tests/gp106_pmu_post.inc) include changed words
+between reads, mapping aliases, lost ownership, expired time, revocation,
+reduced capacity and the two incomplete cases. They deliberately keep
+the command and controller writes observable on the host. These are not
+measurements of installed memory.
+
+```sh
+bash scripts/build_gp106.sh pmu-post-tsan
+bash scripts/build_gp106.sh pmu-post
+python3 -B tools/gp106_imports.py pmu-post "$BUILD/PmuPostTrace.o"
+```
+
+Use the second build's directory as `BUILD`. The post object adds
+only the two stack-protection symbols to the cold worker's import set.
+Check the exact object, all 22 symbols and their providers separately
+from the host tests.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

@@ -89,6 +89,9 @@ struct Source {
 private:
     View map(IOMemoryMap *&m,uint32_t offset) {
         if (!bar || m) return {};
+#ifdef ORCHARD_PMU_POST
+        if (!d.fence || !d.fence->intact()) return {};
+#endif
         constexpr IOOptionBits mode=kIOMapReadOnly|kIOMapInhibitCache;
         m=bar->createMappingInTask(kernel_task,0,kIOMapAnywhere|kIOMapUnique|mode,offset,4096);
         if (!m || m->getAddressTask()!=kernel_task ||
@@ -97,7 +100,7 @@ private:
         const auto physical=m->getPhysicalSegment(0,&length,kIOMemoryMapperNone);
         if (length!=4096 || m->getLength()!=length) return {};
         auto words=reinterpret_cast<const volatile uint32_t *>(m->getVirtualAddress());
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_POST)
         if (d.fence && (!d.fence->separate(words,length) || !d.fence->intact())) return {};
 #endif
         return {words,physical,length};

@@ -132,6 +132,10 @@ public:
     void *slotContext=nullptr;
     void (*slotEvent)(void *,IODeviceMemory &,IOMemoryMap &)=nullptr;
     IOMemoryMap pages[10];
+#elif defined(ORCHARD_PMU_POST)
+    void *postOwner=nullptr;
+    void (*postEvent)(void *,unsigned)=nullptr;
+    IOMemoryMap pages[7];
 #else
     IOMemoryMap pages[6];
 #endif
@@ -149,6 +153,24 @@ public:
 #ifdef ORCHARD_PMU_PORT
         if (rom) {
             const auto index=calls++;
+#ifdef ORCHARD_PMU_POST
+            if (index>=148) {
+                const auto i=index-148;
+                assert(i<3 && off==survey[i] && postEvent && postOwner);
+                assert(mode==(kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly|kIOMapInhibitCache));
+                for (unsigned j=0;j<4;++j) assert(pages[j].unmapped && pages[j].released);
+                for (unsigned j=4;j<4+i;++j) assert(pages[j].acquired && !pages[j].unmapped);
+                postEvent(postOwner,i);
+                if (fail==calls) return nullptr;
+                auto &p=pages[4+i];
+                assert(!p.acquired);
+                p.acquired=true;
+                p.physical=base+off;
+                p.fail=failedDrop==calls;
+                if (changed==calls) p.options^=kIOMapReadOnly;
+                return &p;
+            }
+#endif
             const unsigned slot=index<3 ? index : 3;
             const bool firmware=index>=3 && index<147;
             constexpr unsigned offsets[]={0,0x22000,0x88000,0x10a000};

@@ -9,8 +9,16 @@ struct ColdRig {
     IOLock serial;
     Words transitions;
     unsigned fault=0,when=0;
+#ifdef ORCHARD_PMU_POST
+    unsigned event=0,trigger=0,checks[3]{};
+    Cold *pending=nullptr;
+    void setupPost();
+#endif
 
     explicit ColdRig(const Buffer &image) : p(image) {
+#ifdef ORCHARD_PMU_POST
+        setupPost();
+#endif
         auto &pci=p.pci;
         pci.command=0;
         pci.decodeOwner=this;
@@ -49,10 +57,26 @@ struct ColdRig {
             }
         };
     }
+#ifdef ORCHARD_PMU_POST
+    struct Job {
+        Cold worker;
+        fp::Survey output{fp::Observation::None,99,98,{}};
+        pp::Receipt run() { return worker.run(output); }
+        void revoke() { worker.revoke(); }
+    };
+    Job make() {
+        return {Cold(p.device,p.lease,p.candidate,p.chip.grants,p.loop,p.gate,serial)};
+    }
+#else
     Cold make() {
         return Cold(p.device,p.lease,p.candidate,p.chip.grants,p.loop,p.gate,serial);
     }
+#endif
 };
+
+#ifdef ORCHARD_PMU_POST
+#include "gp106_pmu_post.inc"
+#endif
 
 // The configuration clock starts before the port exists. A two-second
 // delay under the store gate can exhaust only the enclosing deadline.
@@ -107,6 +131,12 @@ static void checkPowerDecode() {
             std::fprintf(stderr,"layout %u stopped after %zu commands, %u maps and %u PPWR writes\n",
                          kind,r.transitions.size(),r.p.bar.calls,r.p.ops);
         assert(answer.state==PP::completed && answer.transfer==di::Result::traceComplete);
+#ifdef ORCHARD_PMU_POST
+        assert(r.p.bar.calls==151 && worker.output.state==fp::Observation::Complete);
+        assert(worker.output.present==4 && worker.output.unshared==4);
+        assert(orchard_paths_valid(worker.output.paths,4));
+        assert(worker.output.size.first.sizeWord==0x307 && worker.output.size.second.ordinal==2);
+#endif
         assert(!r.p.pci.command && r.p.chip.starts==2 && r.p.chip.clears==2);
         assert(r.p.ops && (!writes || writes==r.p.ops));
         writes=r.p.ops;
@@ -115,6 +145,9 @@ static void checkPowerDecode() {
         assert(worker.run().state==PP::refused && r.transitions==complete);
     }
     assert(locks.size()==writes && coldBudget(image,locks));
+#ifdef ORCHARD_PMU_POST
+    verifyPost(image,writes);
+#endif
     for (unsigned i=0;i<30;++i) {
         ColdRig r(image);
         auto &p=r.p.pci;
@@ -161,6 +194,9 @@ static void checkPowerDecode() {
             r.fault=kind;
             auto worker=r.make();
             assert(worker.run().state==PP::isolated && worker.run().state==PP::refused);
+#ifdef ORCHARD_PMU_POST
+            assert(worker.output.state==fp::Observation::None && worker.output.present==99);
+#endif
             assert(r.transitions==Words(complete.begin(),complete.begin()+phase));
             assert(r.p.ops==(phase<=2 ? 0 : writes));
         }

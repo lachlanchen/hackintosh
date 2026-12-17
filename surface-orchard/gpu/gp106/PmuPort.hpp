@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#if !defined(ORCHARD_PMU_PORT) || !defined(ORCHARD_PMU_SEQUENCE) || defined(ORCHARD_CAPACITY_ONLY)
+#if defined(ORCHARD_PMU_POST)
+#if !defined(ORCHARD_PMU_DECODE) || !defined(ORCHARD_PMU_POLL) || !defined(ORCHARD_CAPACITY_ONLY) || \
+    !defined(ORCHARD_INVENTORY_ONLY) || !defined(ORCHARD_ENGINE_PATHS) || defined(ORCHARD_COPY_CARD) || \
+    defined(ORCHARD_BOARD_WINDOW) || defined(ORCHARD_ROUTE_PROBE)
+#error "Post survey requires only the cold polling and inventory subsets"
+#endif
+#elif defined(ORCHARD_CAPACITY_ONLY)
+#error "Not part of capacity qualification"
+#endif
+#if !defined(ORCHARD_PMU_PORT) || !defined(ORCHARD_PMU_SEQUENCE)
 #error "Isolated PPWR adapter only"
 #endif
 #include "PmuSequence.hpp"

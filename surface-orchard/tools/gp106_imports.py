@@ -63,6 +63,7 @@ PMU_PORT_OBJECT = "2bb8e79fe8dca6b1e7b857eea40b8f53284b11fe86fed501bf4f9ec00a8d9
 PMU_HOST_OBJECT = "0933d3f9e189db1219965fc3ff3efed914aab6ea6f7230020213e02d40f9d9ef"
 PMU_POLL_OBJECT = "20df77a9e7511ee49338208f20e119763dc84c35d96c6041d5715152cad286dd"
 PMU_DECODE_OBJECT = "48f77699e7fff1a31b689d350509367aeb96628b598d8a4075f6dfc656e91a82"
+PMU_POST_OBJECT = "cece55b5677ecc0c1762681e4ad45cd623a54cd17c7edcebc05ed0d9593f9d78"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
     "__ZN11IOPCIDevice20extendedConfigRead16Ey": "com.apple.iokit.IOPCIFamily",
@@ -90,6 +91,11 @@ PMU_DECODE_IMPORTS = {
     "__ZN11IOPCIDevice21extendedConfigWrite16Eyt": "com.apple.iokit.IOPCIFamily",
     "_IOLockLock": "com.apple.kpi.iokit",
     "_IOLockUnlock": "com.apple.kpi.iokit",
+}
+PMU_POST_IMPORTS = {
+    **PMU_DECODE_IMPORTS,
+    "___stack_chk_fail": "com.apple.kpi.libkern",
+    "___stack_chk_guard": "com.apple.kpi.libkern",
 }
 QUEUE_IMPORTS = {
     "_IOFree": "com.apple.kpi.iokit",
@@ -158,6 +164,12 @@ def verify_pmu_poll(path):
 def verify_pmu_decode(path):
     _object(path, "PPWR cold decode", "PmuDecodeTrace.o", PMU_DECODE_OBJECT,
             Counter(PMU_DECODE_IMPORTS.values()), PMU_DECODE_IMPORTS,
+            forbidden={LEAD_SYMBOL, ACK_SYMBOL})
+
+
+def verify_pmu_post(path):
+    _object(path, "PPWR post survey", "PmuPostTrace.o", PMU_POST_OBJECT,
+            Counter(PMU_POST_IMPORTS.values()), PMU_POST_IMPORTS,
             forbidden={LEAD_SYMBOL, ACK_SYMBOL})
 
 
@@ -269,6 +281,8 @@ if __name__ == "__main__":
         verify_pmu_poll(args.bundle)
     elif args.mode == "pmu-decode":
         verify_pmu_decode(args.bundle)
+    elif args.mode == "pmu-post":
+        verify_pmu_post(args.bundle)
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

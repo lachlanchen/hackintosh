@@ -29,6 +29,9 @@ class Poll final : private Authority {
     bool seeded=false;
     size_t enclosingBytes=0;
     const IOLock *commandLock=nullptr;
+#ifdef ORCHARD_PMU_POST
+    uint32_t posted=0;
+#endif
 #endif
     enum State : unsigned { fresh, checking, active, closed };
     frame::Device d;
@@ -149,6 +152,9 @@ public:
         IOSimpleLockUnlock(&gate);
         if (!valid && result.state==Progress::completed)
             return {Progress::isolated,vbios::devinit::Result::badReceipt};
+#ifdef ORCHARD_PMU_POST
+        if (valid) posted=port.initial|2u;
+#endif
         return result;
     }
 };

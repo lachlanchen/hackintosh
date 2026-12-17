@@ -143,10 +143,13 @@ public:
     }
 };
 
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_POST)
 struct SurveyFence {
     explicit SurveyFence(IODeviceMemory &b):bar(b) {}
     IODeviceMemory &bar;
+#ifdef ORCHARD_PMU_POST
+    virtual uint32_t expectedMarker() const=0;
+#endif
     virtual bool intact() const=0;
     virtual bool separate(const volatile void *,size_t) const=0;
 protected:
@@ -162,7 +165,7 @@ struct Device {
     IOMapper &mapper;
     MapperBinding binding;
     const uint64_t &epoch;
-#ifdef ORCHARD_COPY_CARD
+#if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_POST)
     const SurveyFence *fence=nullptr;
 #endif
 };

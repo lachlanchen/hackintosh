@@ -2,6 +2,9 @@
 // Included by FrameProbe.cpp only in the separate inventory build.
 bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
     if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.valid()) return false;
+#ifdef ORCHARD_PMU_POST
+    if (lease.command!=0x402 || !device.fence || !device.fence->intact()) return false;
+#endif
     Source source{device};
     auto current=[&]() {
         auto c=source.state(lease.generation,lease.base);
@@ -19,10 +22,18 @@ bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
             !current() || Probe::load(id.words)!=boot || !current()) return false;
         const auto status=table.words+0x40c/4;
         const auto marker=Probe::load(status);
+#ifdef ORCHARD_PMU_POST
+        if (!(marker&2) || marker!=device.fence->expectedMarker()) return false;
+#endif
 #ifdef ORCHARD_ENGINE_PATHS
         using namespace copy::status;
         uint32_t mc=0,pb=0;
         auto stable=[&]() {
+#ifdef ORCHARD_PMU_POST
+            // Polling left both pending words and both routes clear.
+            if (Probe::load(id.words+mcStall/4) || Probe::load(id.words+mcNonstall/4) ||
+                Probe::load(id.words+0x140/4) || Probe::load(id.words+0x144/4)) return false;
+#endif
             return !r.paths || (Probe::load(id.words+mcEnable/4)==mc &&
                                 Probe::load(id.words+mcPb/4)==pb);
         };

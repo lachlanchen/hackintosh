@@ -26,6 +26,12 @@ probe_headers() {
   done
 }
 mode=${1:-identity}
+post=false
+if [[ $mode == pmu-post || $mode == pmu-post-tsan ]]; then
+  post=true
+  mode=${mode/pmu-post/pmu-decode}
+  set -- "$mode"
+fi
 audit=false
 choice=()
 if [[ $mode == audit ]]; then
@@ -93,6 +99,10 @@ case ${1:-identity} in
       opts+=(-DORCHARD_PMU_POLL)
       if [[ $mode == pmu-decode* ]]; then opts+=(-DORCHARD_PMU_DECODE); fi
     fi
+    if $post; then
+      units+=(FrameProbe FrameArena)
+      opts+=(-DORCHARD_PMU_POST -DORCHARD_CAPACITY_ONLY -DORCHARD_INVENTORY_ONLY -DORCHARD_ENGINE_PATHS)
+    fi
     sources=()
     for source in "${units[@]}"; do sources+=("gpu/gp106/$source.cpp"); done
     if [[ $mode == *-tsan ]]; then
@@ -115,8 +125,11 @@ case ${1:-identity} in
       if [[ $mode == pmu-host ]]; then trace="$out/PmuHostTrace.o"; fi
       if [[ $mode == pmu-poll ]]; then trace="$out/PmuPollTrace.o"; fi
       if [[ $mode == pmu-decode ]]; then trace="$out/PmuDecodeTrace.o"; fi
+      if $post; then trace="$out/PmuPostTrace.o"; fi
+      objects=()
+      for source in "${units[@]}"; do objects+=("$out/$source.o"); done
       xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 \
-        "$out"/{Vbios,Devinit,PmuSequence,PmuPort}.o -o "$trace"
+        "${objects[@]}" -o "$trace"
       # A relocatable link can leave a file-local vtable unresolved.
       undefined=$(xcrun nm -ju "$trace")
       if [[ $undefined == *7orchard6pascal* ]]; then
@@ -445,7 +458,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
