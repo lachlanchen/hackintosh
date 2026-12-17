@@ -407,6 +407,48 @@ python3 tools/build_pascal_kernel.py --blink build/pascal-tools/blink/o/blink/bl
   --guest-root build/pascal-tools/root
 ```
 
+#### Same launch from CUDA 10.2 and 12.4 (2026-12-18)
+
+This Surface ran NVIDIA's 10.2.89 assembler and disassembler under
+Blink in interpreter mode with memory checks (`-jm`). Only the compiler
+tools ran. The [NVIDIA archive](https://developer.download.nvidia.com/compute/cuda/repos/ubuntu1804/x86_64/)
+was verified against its signed package list using the
+[repository key](https://developer.nvidia.com/blog/updating-the-cuda-linux-gpg-repository-key).
+The two `10.2.89-1_amd64.deb` packages had these SHA-256 digests:
+
+| Package | SHA-256 |
+| --- | --- |
+| cuda-nvcc-10-2 | `15889be8f16e85eb57133b901c56f55714ddb6124091b0636d866dea741104b7` |
+| cuda-nvdisasm-10-2 | `d7bf9b5506ca030b71c6f1e612e4063609d0f8940aa43644d07942bebda647e9` |
+
+To reproduce with those tools already available on the build host,
+use an empty private build directory. Run from the project root:
+
+```sh
+out=$(mktemp -d build/compare.XXXXXXXX)
+ptxas -arch=sm_61 -v -o "$out/step.cubin" gpu/step.ptx
+nvdisasm -ndf "$out/step.cubin"
+python3 tools/build_pascal_launch.py --archive "$out/step.cubin"
+```
+
+Both 10.2 builds produced the same 1,736 bytes. The 10.2 ELF version
+field is 102, but this image has no CUDA API attribute. It has a
+maximum-stack record and no relocation-action section. Both compilers
+still report SW2393858 and SW1850030. This does **not** establish that
+the newer relocation records can be ignored or that the workarounds
+are applied. The [comparison](../gpu/pascal_step_image.py) requires
+both exact inputs, including the unchanged 2,120-byte 12.4.131 file.
+The default loader does not accept the older image.
+
+All 192 instruction bytes, the 336-byte constant buffer, both parameter
+offsets, register count, exit offset and thread dimensions agreed. The
+[separate build](../tools/build_pascal_launch.py) places its files under
+`build/pascal-launch-102`. Both 32 KiB fixtures (including all 24
+descriptors) had SHA-256
+`013f772e014df984ed1ba5635aabc4b46dc582470cbaa8a04891074d904d3b86`.
+Flipping one bit at each of the 3,856 input byte positions in turn
+rejected every comparison. This is a host result, not a GPU launch.
+
 The [NVIDIA Mac network installer](https://developer.download.nvidia.com/compute/cuda/10.2/Prod/network_installers/cuda_10.2.89_mac_network.dmg)
 was inspected read-only, not executed. Its signed application's component
 manifest explicitly disables the CUDA driver above macOS 10.13. Its toolkit

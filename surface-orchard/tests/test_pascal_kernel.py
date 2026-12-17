@@ -10,7 +10,7 @@ sys.path.insert(0, str(GPU.parent / "tools"))
 sys.path.insert(0, str(GPU))
 import cuda_pascal as cuda
 from build_pascal_kernel import compiler_observation, controls
-from pascal_step_image import attributes, block_dimensions, extract, section_table
+from pascal_step_image import attributes, block_dimensions, compare_archive, driver_notes, extract, section_table
 
 
 class PascalKernelTests(unittest.TestCase):
@@ -62,6 +62,43 @@ class PascalKernelTests(unittest.TestCase):
             struct.pack_into(fmt, changed, offset, value)
             with self.subTest(offset=offset), self.assertRaises(ValueError):
                 section_table(bytes(changed))
+
+    def test_comparison_does_not_admit_another_cubin_to_the_loader(self):
+        data = (GPU/"step.sm61.cubin").read_bytes()
+        with self.assertRaisesRegex(ValueError, "10.2.89"):
+            compare_archive(data, data)
+        with self.assertRaisesRegex(ValueError, "reviewed"):
+            compare_archive(bytes(1736), data[:-1])
+        wrong = bytearray(data)
+        struct.pack_into("<I", wrong, 20, 102)
+        for parser in (extract, section_table):
+            with self.assertRaises(ValueError):
+                parser(bytes(wrong))
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            extract(bytearray(data))
+
+    def test_archive_has_no_api_attribute_or_action_section(self):
+        data = (GPU/"step.sm61.cubin").read_bytes()
+        _, sections, payload = section_table(data)
+        text = payload(sections[".text.step"])
+        # The 10.2 format uses a MAX_STACK_SIZE and no API attribute.
+        # Only test the attribute reader here, not an alternative file.
+        attrs = list(attributes(payload(sections[".nv.info.step"])))[1:]
+        global_attrs = [(k,struct.pack("<II",3,v)) for k,v in
+                        ((0x2f,7),(0x23,0),(0x12,0),(0x11,0))]
+        notes = driver_notes(global_attrs, attrs, 3, text, None, archived=True)
+        self.assertIsNone(notes.api)
+        self.assertFalse(notes.relocation_actions)
+        self.assertEqual(notes.workarounds, extract(data).driver.workarounds)
+        for records, entry, actions in (
+                (global_attrs, attrs, b""),
+                (global_attrs, attrs, payload(sections[".nv.rel.action"])),
+                (global_attrs, attrs[1:], None),
+                (global_attrs, [(0x37,struct.pack("<I",102))]+attrs, None),
+                (global_attrs[:-1], attrs, None),
+                (global_attrs[::-1], attrs, None)):
+            with self.assertRaises(ValueError):
+                driver_notes(records, entry, 3, text, actions, archived=True)
 
     def test_native_step_upload_uses_compiled_abi_not_the_elf_header(self):
         from hashlib import sha256
