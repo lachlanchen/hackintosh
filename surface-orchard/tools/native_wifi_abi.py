@@ -52,7 +52,7 @@ def peer_unsupported(ast):
     pairs = {action+"AWDL_"+key for action in ("get", "set") for key in (
         "SYNC_PARAMS", "SYNC_ENABLED", "MASTER_CHANNEL", "SYNC_STATE", "PRESENCE_MODE",
         "SYNCHRONIZATION_CHANNEL_SEQUENCE")}
-    pairs.add("setAWDL_SYNC_FRAME_TEMPLATE")
+    pairs.update(("setAWDL_SYNC_FRAME_TEMPLATE", "setAWDL_OOB_REQUEST", "setAWDL_OOB_AUTO_REQUEST"))
     if not pairs <= methods.keys():
         raise ValueError("Missing AWDL timing controls")
     lines = [stem + " { return kIOReturnUnsupported; }"

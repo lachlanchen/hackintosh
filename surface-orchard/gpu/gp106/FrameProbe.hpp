@@ -21,6 +21,8 @@
 #ifndef ORCHARD_CAPACITY_ONLY
 #error "Inventory requires the read-only capacity subset"
 #endif
+#endif
+#if defined(ORCHARD_INVENTORY_ONLY) || defined(ORCHARD_COLD_COPY)
 #include "EngineInventory.hpp"
 #ifdef ORCHARD_ENGINE_PATHS
 #include "EnginePaths.hpp"
@@ -71,7 +73,7 @@ struct View {
 
 class Probe final {
     friend class TopologyProbe;
-#ifdef ORCHARD_INVENTORY_ONLY
+#if defined(ORCHARD_INVENTORY_ONLY) || defined(ORCHARD_COLD_COPY)
     friend class InventoryProbe;
 #ifdef ORCHARD_BOARD_WINDOW
     friend class BoardWindow;
@@ -178,7 +180,7 @@ struct Device {
     const SurveyFence *fence=nullptr;
 #endif
 };
-#ifdef ORCHARD_INVENTORY_ONLY
+#if defined(ORCHARD_INVENTORY_ONLY) || defined(ORCHARD_COLD_COPY)
 enum class Observation { None, NeedsInit, UnknownTable, Complete };
 struct Survey {
     Observation state;
@@ -231,7 +233,8 @@ public:
     InventoryProbe &operator=(const InventoryProbe &)=delete;
     bool take(Device,Lease,Survey &);
 };
-#else
+#endif
+#ifndef ORCHARD_INVENTORY_ONLY
 bool measure(Probe &,Device,Lease,Reading &);
 #endif
 
@@ -244,6 +247,10 @@ struct RouteEvidence {
 };
 class RouteProbe final {
     bool used=false;
+#ifdef ORCHARD_COLD_COPY
+    // Retain both sample tables in the wired reservation until unmap.
+    RouteEvidence staging{};
+#endif
 public:
     RouteProbe()=default;
     RouteProbe(const RouteProbe &)=delete;

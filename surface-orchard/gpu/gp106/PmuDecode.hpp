@@ -84,6 +84,9 @@ class Decode final {
         frame::Survey measured{};
         PostFence(Decode &o,IODeviceMemory &b):SurveyFence(b),owner(o) {}
         uint32_t expectedMarker() const override { return owner.work.posted; }
+#ifdef ORCHARD_COLD_COPY
+        bool allowsSlots(const frame::RouteEvidence &) const override { return false; }
+#endif
         bool intact() const override {
             auto &w=owner.work;
             IOLockLock(&owner.commands);
@@ -102,6 +105,9 @@ class Decode final {
                        (address<other ? other-address>=n : address-other>=size);
             };
             const auto &image=owner.work.image.image;
+#ifdef ORCHARD_COLD_COPY
+            if (!owner.work.separateOutputs(address,n)) return false;
+#endif
             return apart(this,sizeof(*this)) && apart(&owner,sizeof(owner)) &&
                    apart(owner.work.domain,sizeof(*owner.work.domain)) &&
                    apart(image.p,image.size) && apart(&owner.commands,1) && apart(&owner.work.gate,1);
@@ -127,7 +133,10 @@ public:
         work.revoke();
         IOLockUnlock(&commands);
     }
-#ifdef ORCHARD_PMU_POST
+#if defined(ORCHARD_COLD_COPY)
+    [[nodiscard]] Receipt run(frame::Survey &output,const DomainLease<IOMapper> &domain,
+                              ColdTicket *ticket=nullptr) {
+#elif defined(ORCHARD_PMU_POST)
     // Caller provides exclusive kernel storage. A survey is historical
     // evidence, never authority to reserve VRAM, open a FIFO or start DMA.
     [[nodiscard]] Receipt run(frame::Survey &output,const DomainLease<IOMapper> &domain) {
@@ -137,6 +146,16 @@ public:
         const Receipt refused{Progress::refused,vbios::devinit::Result::stale};
         const Receipt uncertain{Progress::isolated,vbios::devinit::Result::badReceipt};
         if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !candidate()) return refused;
+#ifdef ORCHARD_COLD_COPY
+        work.handoff=ticket;
+        if (!work.separateOutputs(reinterpret_cast<uintptr_t>(&output),sizeof(output))) return refused;
+        work.report=&output;
+        if (!work.separateOutputs(reinterpret_cast<uintptr_t>(this),sizeof(*this)) ||
+            !work.separateOutputs(reinterpret_cast<uintptr_t>(&domain),sizeof(domain)) ||
+            !work.separateOutputs(reinterpret_cast<uintptr_t>(work.image.image.p),work.image.image.size) ||
+            !work.separateOutputs(reinterpret_cast<uintptr_t>(&work.d.epoch),sizeof(work.d.epoch)) ||
+            (ticket && !ticket->reserve())) return refused;
+#endif
         IOLockLock(&commands);
 #ifdef ORCHARD_PMU_POST
         if (live() && domain.same(work.d.mapper)) {
@@ -170,6 +189,9 @@ public:
                 record.service=work.service;
                 record.endpoint=work.endpointId;
                 record.parkedNs=work.budget.lastNs();
+#ifdef ORCHARD_COLD_COPY
+                if (ticket) ticket->publish(record,work.d,*bar,work.pci);
+#endif
             }
             output=post.measured;
         }

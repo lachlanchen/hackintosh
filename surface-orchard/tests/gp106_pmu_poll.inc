@@ -87,7 +87,7 @@ static void checkIsolation() {
 struct PollRig final : PowerRig {
     IOSimpleLock gate;
     IOWorkLoop loop;
-    explicit PollRig(const Buffer &image) : PowerRig(image) {
+    explicit PollRig(const Buffer &image,const PowerHardware *shared=nullptr) : PowerRig(image,shared) {
         disabledMessages(pci);
         lease.command=pci.command;
         chip.polled=true;

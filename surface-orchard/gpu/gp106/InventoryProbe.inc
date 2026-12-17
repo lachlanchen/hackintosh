@@ -4,6 +4,9 @@ bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
     if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.valid()) return false;
 #ifdef ORCHARD_PMU_POST
     if (lease.command!=0x402 || !device.fence || !device.fence->intact()) return false;
+#ifdef ORCHARD_COLD_COPY
+    if (!(device.fence->expectedMarker()&2)) return false;
+#endif
 #endif
     Source source{device};
     auto current=[&]() {
@@ -96,7 +99,11 @@ bool InventoryProbe::take(Device device,Lease lease,Survey &out) {
                 r.unshared|=1u<<i;
         }
         if (!unchanged()) return false;
+#ifdef ORCHARD_COLD_COPY
+        const auto pfb=source.inventorySize();
+#else
         const auto pfb=source.size();
+#endif
         if (!pfb.valid(lease.base+sizePage) || pfb.words==id.words ||
             pfb.words==table.words || !unchanged()) return false;
         const auto size=pfb.words+(sizeOffset-sizePage)/4;

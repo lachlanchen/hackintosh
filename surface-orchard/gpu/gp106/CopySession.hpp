@@ -36,6 +36,10 @@ public:
 private:
     friend class Session;
     friend class Provider;
+#ifdef ORCHARD_COLD_COPY
+    // A copy grant cannot vouch for completion of the power controller.
+    uint32_t expectedMarker() const override { return 0; }
+#endif
     enum class Phase : unsigned { fresh, reading, verified, failed };
     bool admissible() const;
     bool permitted(uint64_t) const;
@@ -58,6 +62,9 @@ private:
     const DomainLease<IOMapper> *domain_=nullptr;
     HostDispatch *dispatch_=nullptr;
     frame::Reading size_{};
+#ifdef ORCHARD_COLD_COPY
+    frame::RouteProbe route;
+#endif
     frame::RouteEvidence routes_{};
     frame::Grant grant_{};
     bool system_=false;

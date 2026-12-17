@@ -76,6 +76,8 @@ public:
     // never an action frame or an availability window.
     bool stageTemplate(OrchardPeerTemplate::Ticket &,const OrchardPeerTemplate::Payload &);
     bool takeTemplate(const OrchardPeerTemplate::Ticket &,OrchardPeerTemplate::Payload &);
+    bool stageIndication(OrchardPeerIndication::Ticket &,const OrchardPeerIndication::Payload &);
+    bool takeIndication(const OrchardPeerIndication::Ticket &,OrchardPeerIndication::Payload &);
     bool stop();
     bool retire();
     // The controller pins its three loops, host and call storage until done.
@@ -158,6 +160,10 @@ private:
     bool owns(const Update &) const;
     void discardChange(bool);
     bool canDispatch() const;
+    template<class Slot,class Submit>
+    bool stageMessage(Slot &,typename Slot::Ticket &,const typename Slot::Payload &,Submit);
+    template<class Slot,class Check>
+    bool takeMessage(Slot &,const typename Slot::Ticket &,typename Slot::Payload &,Check);
     static bool ownsCreation(IO80211Controller *,const void *,unsigned);
     IOReturn finishCreation(IO80211SkywalkInterface *,Creation &,apple80211_virt_if_create_data *);
     struct Task {

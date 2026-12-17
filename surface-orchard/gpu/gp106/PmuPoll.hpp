@@ -33,6 +33,17 @@ class Poll final : private Authority {
     uint32_t posted=0;
     const DomainLease<IOMapper> *domain=nullptr;
     uint64_t service=0,endpointId=0;
+#ifdef ORCHARD_COLD_COPY
+    const ColdTicket *handoff=nullptr;
+    const frame::Survey *report=nullptr;
+    bool separateOutputs(uintptr_t address,size_t n) const {
+        auto apart=[&](const void *value,size_t bytes) {
+            const auto p=reinterpret_cast<uintptr_t>(value);
+            return !p || (address<p ? p-address>=n : address-p>=bytes);
+        };
+        return apart(handoff,sizeof(*handoff)) && apart(report,sizeof(*report));
+    }
+#endif
 #endif
 #endif
     enum State : unsigned { fresh, checking, active, closed };
@@ -99,6 +110,9 @@ class Poll final : private Authority {
         const auto address=reinterpret_cast<uintptr_t>(p);
         const auto start=reinterpret_cast<uintptr_t>(this);
         const auto ownerGate=reinterpret_cast<uintptr_t>(&gate);
+#ifdef ORCHARD_COLD_COPY
+        if (!separateOutputs(address,n)) return false;
+#endif
 #ifdef ORCHARD_PMU_POST
         if (domain) {
             const auto held=reinterpret_cast<uintptr_t>(domain);

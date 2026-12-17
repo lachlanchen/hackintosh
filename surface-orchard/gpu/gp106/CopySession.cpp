@@ -115,7 +115,9 @@ bool Reservation::survey(uint64_t previous) {
         // Never change PCI state on this read-only path.
         frame::Lease lease{pool_.generation,previous,a.base,uint16_t(a.command&~4u)};
         frame::Probe capacity;
+#ifndef ORCHARD_COLD_COPY
         frame::RouteProbe route;
+#endif
         if (!frame::measure(capacity,device(),lease,size_) || !intact()) return false;
         lease.previous=size_.second.ordinal;
         return route.take(device(),lease,a.hold.fifoReady,size_,routes_) && intact() &&
@@ -135,11 +137,20 @@ bool Session::changeLead(bool enable) {
     const auto gen=owner_.pool_.generation;
     if (!memory_.leadHeld_ || !ready() || !card_.commandMatches(gen,!enable) || !ready())
         return false;
+#ifdef ORCHARD_COLD_COPY
+    auto *host=owner_.dispatch_;
+    if (!host || !host->cold_.isolation.copyState(a_.device.pci,enable ? 2 : 6) ||
+        !ready() || (enable && !host->fresh())) return false;
+#endif
     // IOPCIFamily reports the previous bit, not success. Never retry a
     // contested transition or clear a bit acquired by another driver.
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     const bool prior=a_.device.pci.setBusLeadEnable(enable);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+#ifdef ORCHARD_COLD_COPY
+    if (prior==enable || !ready() ||
+        !host->cold_.isolation.copyState(a_.device.pci,enable ? 6 : 2)) return false;
+#endif
     return prior!=enable && ready() && card_.commandMatches(gen,enable) && ready();
 }
 

@@ -3845,6 +3845,54 @@ The [controller](../tests/gp106_pmu_post.inc) and
 independently. A real initialization, DMA copy and verified kernel result
 are still separate, outstanding tests.
 
+#### One build for initialization and copy
+
+`cold-copy` is a relocatable kernel object, **not a boot profile**.
+It builds the programming worker, survey, scheduler, mapper and copy
+provider with a single definition of the device, lease and fence.
+The post-programming survey still cannot inspect channel storage.
+The new [single-use handoff](../gpu/gp106/ColdTicket.hpp) is private
+wired storage, not a user-supplied report.
+
+* A worker reserves an empty ticket before claiming the command lock.
+  Reject overlaps with the output, owner, epoch, mapper lease, image
+  or mapped windows. An incomplete survey or a failed return to PCI
+  command zero never seals a ticket. A premature claim consumes it
+  without reading the producer's fields.
+* A dispatcher takes the ticket exactly once. It must present the same
+  PCI and service objects, epoch storage, BAR, mapper lease and context
+  described above. This build rejects the ordinary copy entry point.
+  It still needs the board owner's independent FIFO, power, route and
+  DMA grants. A ticket cannot create those grants.
+* Revalidate the original disabled interrupt controls and PCI status
+  at open, across memory decode, at **both edges** of bus mastering
+  and at close. A change during an ambiguous switch leaves the job
+  isolated until a separate reset receipt. Do not free its mappings.
+  The [route scratch](../gpu/gp106/CopySession.hpp) is per reservation,
+  not a large temporary on the kernel stack.
+
+```sh
+bash scripts/build_gp106.sh cold-copy-tsan
+bash scripts/build_gp106.sh cold-copy
+python3 tools/gp106_imports.py cold-copy "$BUILD/ColdCopy.o"
+```
+
+The [combined fixture](../tests/gp106_cold_start.inc) carries the same
+emulated device objects, epoch and monotone clock through both workers.
+It checks four mappings overlapping the outputs, four completed jobs,
+four spent-ticket rejections and 76 interruptions, including an MSI
+change during submission, drain or shutdown. This does not replace the
+hardware owner or prove a firmware load, physical copy, CUDA or training.
+No bytes or entry point from this object are in `max.cfg`.
+
+On 24G720, the ASan/UBSan and TSan builds produced identical x86-64
+kernel objects. The largest static frame reported by Clang was 632
+bytes, **not** a cumulative call-depth bound. The
+[import check](../tools/gp106_imports.py) resolved all 32 names and
+their exact libraries in the installed boot collection. Rebuilding the
+two separate objects above preserved their original hashes and import
+counts (23 and 27 respectively). No extension was installed or loaded.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

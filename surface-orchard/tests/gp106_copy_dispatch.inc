@@ -3,12 +3,18 @@
 enum class DispatchFault {
     none, oldJob, wrongTicket, wrongWord, wrongInstance, range, multiple, zeroMask,
     missingInterrupt, multipleFaults, channelCount, noTime, staleStart,
+#ifdef ORCHARD_COLD_COPY
+    beforeReady, taken, incomplete, masked, enabledMsi, changedPcie, deadline, afterOpen,
+#endif
     postDomain, postService, postEndpoint, postEpoch, postOrdinal, postBase, postZero, postFuture,
     postBoot, postSize, postMarker, postMc, postPb, postFirst, postLast,
     wrongEngine, wrongRunList, wrongQueue, wrongMask, shortTable, wrongInterrupt, wrongFault,
     sharedInterrupt, sharedReset, sharedFault, wideFault, unmarkedInterrupt, unmarkedFault,
     sharedQueue, disabledCopy, disabledQueue,
     stalePlan, staleLead, rewindPlan, rewindLead,
+#ifdef ORCHARD_COLD_COPY
+    msiOnLead, msiOnDrain, msiOnRelease,
+#endif
     barAlias, lost, replaced, otherParent, otherService, retired, earlyWill, earlyOther,
     openWill, decodeWill, leadWill, runningWill, releaseWill, closeWill,
     lateAck, failedAck, duplicate, detach, wrongSource, end
@@ -27,6 +33,10 @@ struct DispatchPower {
 
     static void notice(void *ctx,unsigned stage) {
         auto &p=*static_cast<DispatchPower *>(ctx);
+#ifdef ORCHARD_COLD_COPY
+        if ((p.fault==F::msiOnLead && stage==4) || (p.fault==F::msiOnDrain && stage==5) ||
+            (p.fault==F::msiOnRelease && stage==6)) p.life.f.pci.capabilities[0x6a/2]|=1;
+#endif
         if (p.fault<F::openWill || p.calls) return;
         const unsigned point=p.fault==F::openWill ? 0 : p.fault==F::decodeWill ? 1 :
             p.fault==F::leadWill ? 4 : p.fault==F::runningWill ? 5 :
@@ -55,16 +65,47 @@ struct DispatchPower {
 
 void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     using F=DispatchFault;
+#ifdef ORCHARD_COLD_COPY
+    Fixture f(buffered,71);
+#else
     Fixture f(buffered);
     setupSurvey(f);
+#endif
     auto &pci=f.pci;
+#ifdef ORCHARD_COLD_COPY
+    pci.command=0;
+#else
     pci.command=buffered ? 0x400 : 0;
+#endif
     pci.client=nullptr;
     f.owner.entry=21;
     pci.entry=22;
     f.mapper.entry=privateMapper ? 0 : 23;
     orchard::DomainLease<IOMapper> domain;
     assert(domain.acquire(f.mapper));
+#ifdef ORCHARD_COLD_COPY
+    ColdTicket ticket;
+    ColdFixture input{pci,f.owner,f.mapper,f.epoch,domain,ticket,f.evidence,fault==F::incomplete};
+    auto take=[](ColdFixture &cold) {
+        uint64_t lead=0;
+        HostDispatch early({}, {},cold.ticket,lead,cold.pci,cold.owner);
+        early.invalidate();
+    };
+    if (fault==F::beforeReady) input.during=take;
+    prepareCold(input);
+    if (fault==F::taken) take(input);
+    setupSurvey(f);
+    for (unsigned i:{1,4}) pci.bar.pages[i].words[0x40c/4]=0x102;
+    switch (fault) {
+    case F::masked: pci.command=0x400; break;
+    case F::enabledMsi: pci.capabilities[0x6a/2]|=1; break;
+    case F::changedPcie: pci.capabilities[0x82/2]|=0x100; break;
+    case F::deadline: board_clock::origin+=channel::Runlist::budgetUs*1000; break;
+    case F::postMarker: for (unsigned i:{1,4}) pci.bar.pages[i].words[0x40c/4]^=4; break;
+    case F::postLast: surveyTable(f)[63]^=1; break;
+    default: break;
+    }
+#endif
     Origin ids{f.owner.entry,pci.entry,f.mapper.entry,domain};
     uint64_t ready=f.ticket,reset=0,lead=0,other=0;
     Readbacks copies{};
@@ -88,6 +129,14 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
         return result;
     };
     pci.model=&hw;
+#ifdef ORCHARD_COLD_COPY
+    if (fault==F::afterOpen) pci.lifetime=[](void *p,unsigned op) {
+        auto &a=*static_cast<Authority *>(p);
+        const bool result=a.lifetime(op);
+        if (op==0) a.f.pci.capabilities[0x6a/2]|=1;
+        return result;
+    };
+#endif
     pci.leadEvent=[](void *ctx,bool on) {
         auto &m=*static_cast<Model *>(ctx);
         auto &bar=m.lease.board.f.pci.bar;
@@ -170,6 +219,9 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
             return backwards ? 0 : ns+1000;
         return tick;
     };
+#ifdef ORCHARD_COLD_COPY
+    alignas(page) HostDispatch permit(offered,{lane,channels,domains},ticket,lead,pci,f.owner);
+#else
     IOPCIDevice unrelated;
     orchard::DomainLease<IOMapper> different;
     frame::AfterInit record{&domain,21,22,f.epoch,53,1000,pci.bar.base,0x136000a1,0x307,2,
@@ -197,6 +249,7 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
                                       fault==F::otherParent ? unrelated : pci,
                                       fault==F::otherService ? static_cast<IOService &>(pci) : f.owner);
     record={};
+#endif
     DispatchPower power{fault,life,permit};
     pci.powerContext=&power;
     pci.powerNotice=DispatchPower::notice;
@@ -209,6 +262,16 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     const auto result=compete<Result>(call,[](Result r){ return r.provider==Exit::busy; });
     assert(call().provider==Exit::busy && !life.approvals && !other);
     assert(result.copied()==(fault==F::none));
+#ifdef ORCHARD_COLD_COPY
+    if (fault==F::afterOpen) {
+        assert(result.provider==Exit::failed && result.drain==orchard::PowerDrain::Exit::interrupted);
+        assert(life.opens==1 && life.closes==1 && !life.decodes && !hw.switches && life.pinned(0));
+        assert(!pci.bar.calls && !bus.bufferRequests && !bus.controls.bufferRequests);
+        domain.retire();
+        assert(!f.mapper.refs);
+        return;
+    }
+#endif
     if (fault==F::none) assert(bus.bufferRequests==1 && bus.controls.bufferRequests==1);
     if (fault>=F::oldJob && fault<=F::disabledQueue)
         assert(!bus.bufferRequests && !bus.controls.bufferRequests && !hw.switches);
@@ -225,22 +288,28 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     board_clock::back=board_clock::calls=0;
     assert(lead==(fault==F::replaced ? f.ticket+1 : 0));
     using D=orchard::PowerDrain::Exit;
+    bool interrupted=false,switchedOff=fault==F::releaseWill;
+#ifdef ORCHARD_COLD_COPY
+    interrupted=fault==F::msiOnLead || fault==F::msiOnDrain || fault==F::msiOnRelease;
+    switchedOff=switchedOff || fault==F::msiOnRelease;
+    if (fault==F::msiOnLead) assert(!b.opened && !b.transferred);
+#endif
     assert(power.calls==unsigned(fault>=F::openWill));
     const bool ack=fault==F::openWill || fault==F::decodeWill || fault==F::closeWill;
     assert(power.acks==unsigned(ack || fault==F::failedAck));
     if (ack) assert(result.drain==D::acknowledged);
     else if (fault==F::failedAck) assert(result.drain==D::ackFailed);
     else if (fault==F::lateAck) assert(result.drain==D::expired);
-    else if (fault>=F::openWill || fault==F::lost || fault==F::replaced)
+    else if (interrupted || fault>=F::openWill || fault==F::lost || fault==F::replaced)
         assert(result.drain==D::interrupted);
     else assert(result.drain==D::complete);
     if (fault==F::none || fault>=F::closeWill) {
         assert(result.provider==Exit::restored && result.job.complete());
         assert(hw.switches==2 && b.transferred && lease.commits==7 && b.release(id));
-    } else if (fault==F::lost || fault==F::replaced ||
+    } else if (interrupted || fault==F::lost || fault==F::replaced ||
                (fault>=F::leadWill && fault<=F::releaseWill)) {
         assert(result.provider==Exit::isolated && result.job.transfer==Outcome::isolated);
-        assert(hw.switches==(fault==F::releaseWill ? 2u : 1u) && bus.bytes &&
+        assert(hw.switches==(switchedOff ? 2u : 1u) && bus.bytes &&
                bus.controls.bytes && life.pinned(1));
         permit.invalidate(); // A did-change is not evidence of reset.
         assert(driver.releaseAfterReset()==Exit::isolated);
@@ -263,6 +332,11 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
         Memory fresh;
         Provider retry(ids,a,job,pci.bar,fresh,copies);
         assert(retry.runHost(permit,53,f.tag).provider==Exit::refused);
+#ifdef ORCHARD_COLD_COPY
+        HostDispatch second(offered,{lane,channels,domains},ticket,lead,pci,f.owner);
+        Provider replay(ids,a,job,pci.bar,fresh,copies);
+        assert(replay.runHost(second,53,f.tag).provider==Exit::refused);
+#endif
         assert(life.opens==1 && life.closes==1 && life.pinned(0) && !lead);
     }
     assert(!bus.bytes && !bus.controls.bytes && !bus.allocations && !bus.commands && !bus.controls.commands);
@@ -271,6 +345,16 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
 }
 
 void dispatchTests() {
+#ifdef ORCHARD_COLD_COPY
+    using F=DispatchFault;
+    constexpr F tests[]={F::none,F::beforeReady,F::taken,F::incomplete,F::masked,F::enabledMsi,
+        F::changedPcie,F::deadline,F::afterOpen,F::postMarker,F::postLast,F::wrongQueue,F::staleStart,
+        F::msiOnLead,F::msiOnDrain,F::msiOnRelease,F::leadWill,F::releaseWill,F::lost,F::replaced};
+    for (bool privateMapper:{false,true}) for (bool buffered:{false,true})
+        for (auto fault:tests) checkDispatch(fault,privateMapper,buffered);
+    std::printf("GP106 cold copy: four complete jobs, four spent-ticket checks, %zu interruptions. Host only.\n",
+                4*(sizeof(tests)/sizeof(tests[0])-1));
+#else
     for (bool privateMapper:{false,true}) for (bool buffered:{false,true})
         for (unsigned i=0;i<unsigned(DispatchFault::end);++i)
             checkDispatch(static_cast<DispatchFault>(i),privateMapper,buffered);
@@ -280,4 +364,5 @@ void dispatchTests() {
                 4*(1+unsigned(DispatchFault::postLast)-unsigned(DispatchFault::postDomain)));
     std::printf("GP106 dispatch: four mapped jobs and %u interruptions with the host scheduler. No device.\n",
                 4*(unsigned(DispatchFault::end)-1));
+#endif
 }

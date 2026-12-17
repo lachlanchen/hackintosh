@@ -64,6 +64,7 @@ PMU_HOST_OBJECT = "0933d3f9e189db1219965fc3ff3efed914aab6ea6f7230020213e02d40f9d
 PMU_POLL_OBJECT = "20df77a9e7511ee49338208f20e119763dc84c35d96c6041d5715152cad286dd"
 PMU_DECODE_OBJECT = "48f77699e7fff1a31b689d350509367aeb96628b598d8a4075f6dfc656e91a82"
 PMU_POST_OBJECT = "9ed2ca387af849598ae3cf992bbb5dde0a75d4523b3ca8e1929bf261a1660fcc"
+COLD_COPY_OBJECT = "015c877979a7f33f13a8df00ddc63f30fd53789a63ee23451ae56c52f5c56299"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
     "__ZN11IOPCIDevice20extendedConfigRead16Ey": "com.apple.iokit.IOPCIFamily",
@@ -125,6 +126,12 @@ CONTROLLER_OBJECTS = {
 FALCON_IMPORTS = {"___bzero", "___stack_chk_fail", "___stack_chk_guard", "_memcmp", "_memcpy"}
 LEAD_SYMBOL = "__ZN11IOPCIDevice16setBusLeadEnableEb"
 ACK_SYMBOL = "__ZN9IOService22acknowledgePowerChangeEPS_"
+COLD_COPY_IMPORTS = {
+    **PMU_POST_IMPORTS,
+    **QUEUE_IMPORTS,
+    LEAD_SYMBOL: "com.apple.iokit.IOPCIFamily",
+    ACK_SYMBOL: "com.apple.kpi.iokit",
+}
 CONFIG_READS = {"__ZN11IOPCIDevice19extendedConfigRead8Ey",
                 "__ZN11IOPCIDevice20extendedConfigRead16Ey",
                 "__ZN11IOPCIDevice20extendedConfigRead32Ey"}
@@ -172,6 +179,11 @@ def verify_pmu_post(path):
     _object(path, "PPWR post survey", "PmuPostTrace.o", PMU_POST_OBJECT,
             Counter(PMU_POST_IMPORTS.values()), PMU_POST_IMPORTS,
             forbidden={LEAD_SYMBOL, ACK_SYMBOL})
+
+
+def verify_cold_copy(path):
+    _object(path, "cold copy", "ColdCopy.o", COLD_COPY_OBJECT,
+            Counter(COLD_COPY_IMPORTS.values()), COLD_COPY_IMPORTS)
 
 
 def verify_queue(path):
@@ -284,6 +296,8 @@ if __name__ == "__main__":
         verify_pmu_decode(args.bundle)
     elif args.mode == "pmu-post":
         verify_pmu_post(args.bundle)
+    elif args.mode == "cold-copy":
+        verify_cold_copy(args.bundle)
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

@@ -15,7 +15,7 @@ struct Fixture : frame::RouteFixture {
     Memory dma;
     IOReturn cleanup=kIOReturnBusy;
 
-    explicit Fixture(bool buffered=false) {
+    explicit Fixture(bool buffered=false,uint64_t generation=7) : frame::RouteFixture(generation) {
         fixture::bus={};
         fixture::bus.buffered=buffered;
         memory.enabled={0x2030112c,0xa};
@@ -24,8 +24,19 @@ struct Fixture : frame::RouteFixture {
         table[1]|=4;
         table[3]|=12|(21u<<9)|(9u<<15);
         table[4]|=4|(25u<<3);
+#ifdef ORCHARD_COLD_COPY
+        // Initial hardware contents, not a pre-probe. The first real
+        // route read in this fixture is made by the copy reservation.
+        const auto *fifo=pci.bar.pages[2].words;
+        auto &s=evidence.second;
+        s.queueInfo=fifo[1];
+        s.channels=fifo[2];
+        __builtin_memcpy(s.device,table,sizeof(s.device));
+        __builtin_memcpy(s.runMask,fifo+0x390/4,sizeof(s.runMask));
+#else
         frame::RouteProbe probe;
         assert(probe.take(device,lease,ready,memory,evidence));
+#endif
     }
     IOReturn prepare() { return dma.prepare(hold,memory,evidence,grant,index,tag,cleanup); }
     IOReturn prepareSystem() {

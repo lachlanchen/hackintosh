@@ -62,6 +62,16 @@ class BootImportTests(unittest.TestCase):
         self.check_exact_providers("PmuPostTrace.o", gpu.PMU_POST_OBJECT,
                                    gpu.verify_pmu_post, owners, gpu.ENTRY_SYMBOL)
 
+    def test_cold_copy_combines_full_import_maps_not_partial_counts(self):
+        owners = gpu.COLD_COPY_IMPORTS
+        self.assertEqual(32, len(owners))
+        self.assertNotIn(gpu.COLD_COPY_OBJECT, (gpu.PMU_POST_OBJECT, gpu.COPY_OBJECT, gpu.QUEUE_OBJECT))
+        self.assertEqual({**gpu.PMU_POST_IMPORTS, **gpu.QUEUE_IMPORTS,
+                          gpu.LEAD_SYMBOL: "com.apple.iokit.IOPCIFamily",
+                          gpu.ACK_SYMBOL: "com.apple.kpi.iokit"}, owners)
+        self.check_exact_providers("ColdCopy.o", gpu.COLD_COPY_OBJECT,
+                                   gpu.verify_cold_copy, owners, gpu.LEAD_SYMBOL)
+
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),
                                     ("Training", gpu.TRAINING_OBJECT, gpu.verify_training),
@@ -94,8 +104,9 @@ class BootImportTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "reviewed", check, obj)
             names.assert_not_called()
             digest.return_value = expected
+            unexpected = gpu.LEAD_SYMBOL if gpu.LEAD_SYMBOL not in owners else "_IOUnreviewed"
             for n in owners:
-                names.return_value = set(owners) - {n} | {gpu.LEAD_SYMBOL}
+                names.return_value = set(owners) - {n} | {unexpected}
                 self.assertRaisesRegex(ValueError, "imports", check, obj)
             probe.assert_not_called()
             names.return_value = set(owners)

@@ -46,14 +46,22 @@ private:
     // The original polling object has a static, fixed-command predicate.
     template<class PCI> static bool quiet(PCI &p,bool edge) {
 #endif
-        // No I/O or bus mastering. Only the separate cold owner can
-        // select a pre-decode command; polling always requires 0x402.
+        // Polling always requires 0x402. Only the cold copy consumer
+        // can compare a snapshot against a bus-mastering command.
         // Interrupt status may reflect the internal HALT during polling.
         if (p.configRead16(uint8_t(4))!=expected) return false;
         const unsigned status=p.configRead16(uint8_t(6));
         return (status&0xf910)==0x10 && (!edge || !(status&8));
     }
 public:
+#ifdef ORCHARD_COLD_COPY
+    template<class PCI> bool copyState(PCI &p,uint16_t word) const {
+        if (expected || (word!=0 && word!=2 && word!=6)) return false;
+        auto snapshot=*this;
+        snapshot.expected=word;
+        return snapshot.matches(p,true);
+    }
+#endif
     // Require stable, disabled delivery on both sides of the transaction.
     // The exclusive PCI owner must serialize all configuration changes.
     template<class PCI> bool matches(PCI &p,bool edge) const {

@@ -58,6 +58,10 @@ bool HostDispatch::begin(const HostGrant &job,const Allocation &a,const Origin &
     const unsigned channels=assignment_.channels;
     if (__atomic_exchange_n(&used_,true,__ATOMIC_ACQ_REL) ||
         &a.device.pci!=&parent_ || &a.device.owner!=&owner_ ||
+#ifdef ORCHARD_COLD_COPY
+        cold_.owner!=&owner_ || cold_.parent!=&parent_ ||
+        cold_.epoch!=&a.device.epoch || a.command!=6 ||
+#endif
         &lead_!=&a.lead || !job.ticket || job.ticket!=job_.ticket ||
         !job.generation || job.generation!=job_.generation ||
         post_.domain!=&source.domain || !source.domain.same(a.device.mapper) ||
@@ -154,12 +158,21 @@ bool Provider::closed() const {
     if (!attached() || pci.isOpen()) return false;
     const auto state=pciState(&pci);
     return dmaIdle(state) && (state.command|6u)==a.command &&
+#ifdef ORCHARD_COLD_COPY
+        (!reservation_.dispatch_ ||
+         reservation_.dispatch_->cold_.isolation.copyState(pci,0)) &&
+#endif
         pci.configRead32(kIOPCIConfigBaseAddress0)==a.base && !pci.isOpen() && attached();
 }
 
 bool Provider::exact(uint16_t command) const {
     const auto &a=reservation_.allocation_;
-    return attached() && same(inspect(a.device,reservation_.pool_.generation,
+    return attached() &&
+#ifdef ORCHARD_COLD_COPY
+        (!reservation_.dispatch_ ||
+         reservation_.dispatch_->cold_.isolation.copyState(a.device.pci,command)) &&
+#endif
+        same(inspect(a.device,reservation_.pool_.generation,
                                     a.base,&reservation_.bar),{true,command,0}) && attached();
 }
 
@@ -240,10 +253,17 @@ Result Provider::runHost(HostDispatch &dispatch,uint64_t previous,uint32_t tag) 
 
 Result Provider::runOnce(Scheduler &scheduler,HostDispatch *host,uint64_t previous,uint32_t tag) {
     if (!claim(State::fresh)) return {Exit::busy,refused};
+#ifdef ORCHARD_COLD_COPY
+    if (!host) return {finish(State::spent,Exit::refused),refused};
+#endif
     const auto &a=reservation_.allocation_;
     if (host) {
         const auto &pool=reservation_.pool_;
-        if (!reservation_.system_ || !host->begin({pool.generation,pool.ticket},a,origin_,previous))
+        if (!reservation_.system_ ||
+#ifdef ORCHARD_COLD_COPY
+            host->cold_.bar!=&reservation_.bar ||
+#endif
+            !host->begin({pool.generation,pool.ticket},a,origin_,previous))
             return {finish(State::spent,Exit::refused),refused};
         reservation_.dispatch_=host;
     }

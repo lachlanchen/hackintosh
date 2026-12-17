@@ -159,6 +159,44 @@ case ${1:-identity} in
       -Wframe-larger-than=2048 -Wno-deprecated-declarations -c gpu/gp106/FrameProbe.cpp -o "$out/RouteProbe.o"
     file "$out/RouteProbe.o"
     exit 0 ;;
+  cold-copy|cold-copy-tsan)
+    python3 tools/build_pascal_launch.py
+    probe_headers
+    dma_headers
+    # Both owners must agree on the layout and vtable of the MMIO fence.
+    # Never combine the two standalone relocatable objects.
+    opts=(-std=c++17 -Wall -Wextra -Werror -Ibuild/pascal-launch
+          -DORCHARD_COLD_COPY -DORCHARD_COPY_CARD -DORCHARD_ROUTE_PROBE -DORCHARD_ENGINE_PATHS
+          -DORCHARD_PMU_SEQUENCE -DORCHARD_PMU_PORT -DORCHARD_PMU_POLL -DORCHARD_PMU_DECODE -DORCHARD_PMU_POST)
+    units=(HostControls CopyMemory CopyTrial CopyQueue CopyWindow CopyCard CopySession CopyProvider
+           FifoPort ChannelSteps EngineRoute FrameProbe FrameArena
+           Vbios Devinit PmuSequence PmuPort)
+    sources=()
+    for unit in "${units[@]}"; do sources+=("gpu/gp106/$unit.cpp"); done
+    sanitizer=address,undefined
+    if [[ $mode == cold-copy-tsan ]]; then sanitizer=thread; fi
+    xcrun clang++ "${opts[@]}" -O1 -fsanitize="$sanitizer" -fno-sanitize-recover=all \
+      -I"$out/probe" -I"$out/fixture" -iquote tests -Wl,-dead_strip \
+      tests/gp106_vbios.cpp tests/gp106_copy_window.cpp "${sources[@]}" -o "$out/cold-copy-test"
+    "$out/cold-copy-test" --cold-copy
+    objects=()
+    for unit in "${units[@]}"; do
+      extra=()
+      if [[ $unit == FrameArena ]]; then extra+=(-DORCHARD_CAPACITY_ONLY); fi
+      xcrun clang++ "${flags[@]}" "${opts[@]}" ${extra[@]+"${extra[@]}"} -fno-rtti -fno-exceptions -fapple-kext -fstack-protector-strong \
+        -Wframe-larger-than=1024 -Wno-deprecated-declarations -fstack-usage \
+        -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
+      objects+=("$out/$unit.o")
+    done
+    trace="$out/ColdCopy.o"
+    xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 "${objects[@]}" -o "$trace"
+    imports=$(xcrun nm -ju "$trace")
+    if [[ -z "$imports" || "$imports" == *orchard* ]]; then
+      echo "Missing import table or unresolved cold-copy symbols" >&2
+      exit 1
+    fi
+    file "$trace"
+    exit 0 ;;
   copy|copy-tsan)
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
       -fno-sanitize-recover=all tests/gp106_copy.cpp gpu/gp106/CopyTrial.cpp -o "$out/copy-test"
@@ -460,7 +498,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|cold-copy|cold-copy-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

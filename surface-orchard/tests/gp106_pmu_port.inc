@@ -12,11 +12,22 @@ struct PowerBus {
     static uint32_t read(const volatile uint32_t *);
     static void write(volatile uint32_t *,uint32_t);
 };
+struct PowerHardware {
+    IOPCIDevice &pci;
+    IOService &owner;
+    IOMapper &mapper;
+    uint64_t &epoch;
+};
 struct PowerRig : pp::Authority {
-    IOPCIDevice pci;
-    IOService owner;
-    IOMapper mapper;
-    uint64_t epoch=first.generation;
+    IOPCIDevice localPci;
+    IOService localOwner;
+    IOMapper localMapper;
+    uint64_t localEpoch=first.generation;
+    IOPCIDevice &pci;
+    IOService &owner;
+    IOMapper &mapper;
+    uint64_t &epoch;
+    const unsigned refs;
     fp::Lease lease{epoch,0,0xe0000000,2};
     fp::Device device{pci,owner,mapper,{reinterpret_cast<uintptr_t>(IOMapper::gSystem)},epoch};
     pp::Approval candidate{};
@@ -30,8 +41,12 @@ struct PowerRig : pp::Authority {
 #endif
     unsigned disruptAt=0,disruption=0;
 
-    explicit PowerRig(const Buffer &image) {
+    explicit PowerRig(const Buffer &image,const PowerHardware *shared=nullptr)
+        :pci(shared ? shared->pci : localPci),owner(shared ? shared->owner : localOwner),
+         mapper(shared ? shared->mapper : localMapper),epoch(shared ? shared->epoch : localEpoch),
+         refs(mapper.refs) {
         assert(!rig && image.size()==0x90000);
+        assert(epoch==first.generation && refs==unsigned(shared!=nullptr));
         rig=this;
         board_clock::calls=board_clock::back=0;
         board_clock::step=1;
@@ -49,7 +64,7 @@ struct PowerRig : pp::Authority {
         candidate={epoch,41,{bar.rom,image.size()},layout.version,first.hwcfg,bool(layout.preos.code.bytes)};
     }
     ~PowerRig() {
-        assert(rig==this && !locked && !mapper.refs && !IOMapper::gSystem->refs);
+        assert(rig==this && !locked && mapper.refs==refs && !IOMapper::gSystem->refs);
         for (const auto &m:bar.pages) if (m.acquired) assert(m.unmapped && m.released);
         rig=nullptr;
     }

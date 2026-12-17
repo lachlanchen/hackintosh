@@ -368,7 +368,21 @@ int saved(bool board) {
 #endif
 #endif
 
+#ifdef ORCHARD_COLD_COPY
+#include "gp106_cold_start.inc"
+#endif
 int main(int argc, char **argv) {
+#ifdef ORCHARD_COLD_COPY
+    if (argc==2 && !std::strcmp(argv[1],"--cold-copy")) {
+        IOMapper system;
+        IOMapper::gSystem=&system;
+        checkColdAliases();
+        coldDispatchTests();
+        assert(!system.refs);
+        IOMapper::gSystem=nullptr;
+        return 0;
+    }
+#endif
 #if defined(ORCHARD_PMU_HOST) || defined(ORCHARD_PMU_POLL)
     if (argc==2 && !std::strcmp(argv[1],"--interrupt-only")) {
 #ifdef ORCHARD_PMU_HOST

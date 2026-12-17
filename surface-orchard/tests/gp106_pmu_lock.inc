@@ -53,7 +53,16 @@ static void IOSimpleLockUnlock(IOSimpleLock *l) {
     l->mutex.unlock();
 }
 static std::atomic<unsigned> pauseHandshake{0};
+#ifdef ORCHARD_COLD_COPY
+void IODelay(unsigned us) {
+    if (!rig) {
+        assert(us==5);
+        ++delays;
+        return;
+    }
+#else
 static void IODelay(unsigned us) {
+#endif
     assert(rig && !rig->locked);
     if (!rig->pause(us)) std::abort();
     if (pauseHandshake.load()==1) {

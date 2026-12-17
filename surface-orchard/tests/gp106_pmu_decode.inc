@@ -17,7 +17,7 @@ struct ColdRig {
     void setupPost();
 #endif
 
-    explicit ColdRig(const Buffer &image) : p(image) {
+    explicit ColdRig(const Buffer &image,const PowerHardware *shared=nullptr) : p(image,shared) {
 #ifdef ORCHARD_PMU_POST
         setupPost();
 #endif

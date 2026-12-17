@@ -31,7 +31,11 @@ inline void clock_get_uptime(uint64_t *result) {
 inline void absolutetime_to_nanoseconds(uint64_t input,uint64_t *output) { *output=input; }
 #ifdef ORCHARD_COPY_CARD
 inline unsigned delays=0;
+#ifdef ORCHARD_COLD_COPY
+void IODelay(unsigned);
+#else
 inline void IODelay(unsigned us) { assert(us==5); ++delays; }
+#endif
 #endif
 #endif
 
@@ -133,11 +137,13 @@ public:
     void (*slotEvent)(void *,IODeviceMemory &,IOMemoryMap &)=nullptr;
     IOMemoryMap pages[10];
 #elif defined(ORCHARD_PMU_POST)
-    void *postOwner=nullptr;
-    void (*postEvent)(void *,unsigned)=nullptr;
     IOMemoryMap pages[7];
 #else
     IOMemoryMap pages[6];
+#endif
+#ifdef ORCHARD_PMU_POST
+    void *postOwner=nullptr;
+    void (*postEvent)(void *,unsigned)=nullptr;
 #endif
     unsigned getLength() { return length; }
     uint64_t getPhysicalSegment(uint64_t off,IOByteCount *size,unsigned opts) {

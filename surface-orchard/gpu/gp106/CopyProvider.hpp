@@ -2,6 +2,9 @@
 #pragma once
 #include "CopySession.hpp"
 #include "PowerDrain.hpp"
+#ifdef ORCHARD_COLD_COPY
+#include "ColdTicket.hpp"
+#endif
 
 namespace orchard::pascal::copy {
 // A private mapper can lack a registry ID. Require a held qualification
@@ -33,10 +36,17 @@ class HostDispatch final : private Scheduler {
     friend class Reservation;
     friend class Session;
 public:
+#ifdef ORCHARD_COLD_COPY
+    HostDispatch(HostGrant job,route::Assignment assignment,ColdTicket &ticket,uint64_t &lead,
+                 IOPCIDevice &parent,IOService &owner)
+        :job_(job),assignment_(assignment),post_(ticket.take(cold_)),lead_(lead),
+         parent_(parent),owner_(owner),issued_(nowNs()),last_(issued_) {}
+#else
     HostDispatch(HostGrant job,route::Assignment assignment,const frame::AfterInit &post,uint64_t &lead,
                  IOPCIDevice &parent,IOService &owner)
         :job_(job),assignment_(assignment),post_(post),lead_(lead),
          parent_(parent),owner_(owner),issued_(nowNs()),last_(issued_) {}
+#endif
     HostDispatch(const HostDispatch &)=delete;
     HostDispatch &operator=(const HostDispatch &)=delete;
     // The interested driver pins both services until after worker and
@@ -53,6 +63,9 @@ private:
     bool withdraw();
     const HostGrant job_;
     const route::Assignment assignment_;
+#ifdef ORCHARD_COLD_COPY
+    ColdTicket::Source cold_{};
+#endif
     const frame::AfterInit post_;
     uint64_t &lead_;
     IOPCIDevice &parent_;

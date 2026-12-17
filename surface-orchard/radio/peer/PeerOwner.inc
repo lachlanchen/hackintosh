@@ -254,7 +254,7 @@ bool OrchardPeerOwner::canDispatch() const {
 
 bool OrchardPeerOwner::enqueueTiming(orchard_sync_key key,const void *src,unsigned n,uint64_t &ticket) {
     if (!canDispatch()) return false;
-    peer->syncTemplate.clear();
+    peer->clearTemplates();
     orchard::wifi::PeerPortReport ports{};
     orchard_sync_request input{};
     OrchardPeerCall::Receipt call;
@@ -314,36 +314,76 @@ bool OrchardPeerOwner::read(orchard_sync_key key,orchard_sync_request &out) {
     return ok;
 }
 
-bool OrchardPeerOwner::stageTemplate(OrchardPeerTemplate::Ticket &ticket,
-                                     const OrchardPeerTemplate::Payload &input) {
-    Guard guard(busy);
-    if (!guard || pending || !canDispatch()) return false;
-    auto &slot=peer->syncTemplate;
+template<class Slot,class Submit>
+bool OrchardPeerOwner::stageMessage(Slot &slot,typename Slot::Ticket &ticket,
+                                    const typename Slot::Payload &input,Submit submit) {
     orchard::wifi::PeerPortReport ports{};
     if (!matches(ports)) {
-        slot.clear();
+        peer->clearTemplates();
         return false;
     }
     auto *data=slot.offer(ticket,input,assigned.station,assigned.peer,timeNS());
     if (!data) return false;
-    if (peer->setAWDL_SYNC_FRAME_TEMPLATE(data)==kIOReturnSuccess && matches(ports) &&
-        OrchardPeerTemplate::fresh(ticket,timeNS()) && slot.publish(input)) return true;
-    slot.clear();
+    if (submit(data)==kIOReturnSuccess && matches(ports) &&
+        Slot::fresh(ticket,timeNS()) && slot.publish(input)) return true;
+    peer->clearTemplates();
     return false;
+}
+
+template<class Slot,class Check>
+bool OrchardPeerOwner::takeMessage(Slot &slot,const typename Slot::Ticket &ticket,
+                                   typename Slot::Payload &out,Check check) {
+    if (!slot.owns(ticket,assigned.station,assigned.peer)) return false;
+    orchard::wifi::PeerPortReport ports{};
+    if (!check() || !matches(ports) || !Slot::fresh(ticket,timeNS()) ||
+        !slot.owns(ticket,assigned.station,assigned.peer) || !Slot::valid(slot.saved)) {
+        peer->clearTemplates();
+        return false;
+    }
+    out=slot.saved;
+    slot.clear();
+    return true;
+}
+
+bool OrchardPeerOwner::stageTemplate(OrchardPeerTemplate::Ticket &ticket,
+                                     const OrchardPeerTemplate::Payload &input) {
+    Guard guard(busy);
+    if (!guard || pending || !canDispatch()) return false;
+    return stageMessage(peer->syncTemplate,ticket,input,[this](auto *p) {
+        return peer->setAWDL_SYNC_FRAME_TEMPLATE(p);
+    });
 }
 
 bool OrchardPeerOwner::takeTemplate(const OrchardPeerTemplate::Ticket &ticket,
                                     OrchardPeerTemplate::Payload &out) {
     Guard guard(busy);
     if (!guard || pending || !canDispatch()) return false;
-    auto &slot=peer->syncTemplate;
-    if (!slot.owns(ticket,assigned.station,assigned.peer)) return false;
-    orchard::wifi::PeerPortReport ports{};
-    const bool ok=peer->templateAllowed() && matches(ports) &&
-        OrchardPeerTemplate::fresh(ticket,timeNS()) && slot.owns(ticket,assigned.station,assigned.peer);
-    if (ok) out=slot.saved;
-    slot.clear();
-    return ok;
+    return takeMessage(peer->syncTemplate,ticket,out,[this]{ return peer->templateAllowed(); });
+}
+
+bool OrchardPeerOwner::stageIndication(OrchardPeerIndication::Ticket &ticket,
+                                       const OrchardPeerIndication::Payload &input) {
+    Guard guard(busy);
+    if (!guard || pending || !canDispatch()) return false;
+    using MI=OrchardIndicationFormat;
+    if (!MI::belongs(input,initial.local[1])) {
+        peer->indication.clear();
+        return false;
+    }
+    return stageMessage(peer->indication,ticket,input,[this](auto *p) {
+        return peer->indication.saved.command==MI::immediate ?
+            peer->setAWDL_OOB_REQUEST(p) : peer->setAWDL_OOB_AUTO_REQUEST(p);
+    });
+}
+
+bool OrchardPeerOwner::takeIndication(const OrchardPeerIndication::Ticket &ticket,
+                                      OrchardPeerIndication::Payload &out) {
+    Guard guard(busy);
+    if (!guard || pending || !canDispatch()) return false;
+    return takeMessage(peer->indication,ticket,out,[this] {
+        const auto &p=peer->indication.saved;
+        return OrchardIndicationFormat::belongs(p,initial.local[1]) && peer->indicationAllowed(p.command);
+    });
 }
 
 bool OrchardPeerOwner::submit(Update &op,const orchard_sync_request &input) {
@@ -379,7 +419,7 @@ bool OrchardPeerOwner::owns(const Update &op) const {
 }
 
 void OrchardPeerOwner::discardChange(bool cancel) {
-    peer->syncTemplate.clear();
+    peer->clearTemplates();
     uint64_t ticket=pending;
     pending=0;
     record={};
@@ -413,7 +453,7 @@ bool OrchardPeerInterface::withdraw() {
     if (!queue || !queue->inGate()) return false;
     if (closed) return true;
     closed=true;
-    syncTemplate.clear();
+    clearTemplates();
     if (ops.call) ops.call->cancel();
     if (ops.change && ops.host) {
         uint64_t none=0;

@@ -59,7 +59,8 @@ struct EngineFixture {
 };
 #ifdef ORCHARD_ROUTE_PROBE
 struct RouteFixture : EngineFixture {
-    RouteFixture() {
+    explicit RouteFixture(uint64_t generation=7)
+        :EngineFixture({{generation,54,0x136000a1,0x307},{generation,55,0x136000a1,0x307}}) {
         auto &bar=pci.bar;
         bar.topology=false;
         bar.routing=true;

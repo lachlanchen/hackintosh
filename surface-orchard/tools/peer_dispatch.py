@@ -87,22 +87,52 @@ def check_thunk(code, number, slot):
             f"Unexpected internal dispatch for request {number} slot {slot}")
 
 
-def check_template(kernel):
-    setter = targets(151, "AWDL_SYNC_FRAME_TEMPLATE", "awdl_sync_frame_template", "set")[1]
+INDICATION_METHODS = (
+    ("__Z29apple80211getAWDL_OOB_REQUESTP23IO80211SkywalkInterfaceP27apple80211_awdl_oob_request", 11,
+     "9e4580f0175946d7624b2451e6ffda84a93e91e3e2d852d7a2c7998ee2d78576"),
+    ("__Z29apple80211setAWDL_OOB_REQUESTP23IO80211SkywalkInterfaceP27apple80211_awdl_oob_request", 85,
+     "8fb4ac3ce280f7333fc5e4600d784cc6806d137d840528234ca3cb0a76d65a70"),
+    ("__Z34apple80211getAWDL_OOB_AUTO_REQUESTP23IO80211SkywalkInterfaceP27apple80211_awdl_oob_request", 11,
+     "9e4580f0175946d7624b2451e6ffda84a93e91e3e2d852d7a2c7998ee2d78576"),
+    ("__Z34apple80211setAWDL_OOB_AUTO_REQUESTP23IO80211SkywalkInterfaceP27apple80211_awdl_oob_request", 85,
+     "9360aa21f370b0c6b7f54dadc73997f12d5cabc5f6b65b4f124623f4fa58220b"),
+    ("__ZN22IO80211AWDLPeerManager13sendUnicastMIEP15IO80211AWDLPeerjjPh", 1130,
+     "c660b00b09ae31c4f20f0c8773a26ce5fb12ca16c4ba1c53ddc0de36ae069318"),
+    ("__ZN22IO80211AWDLPeerManager17setAwdlOOBRequestEP27apple80211_awdl_oob_request", 8,
+     "5b1ee01dedea0fcb3ecce46b2207fda587d289c2e69a0afdb9d54f2595762f2e"),
+    ("__ZN22IO80211AWDLPeerManager22updatePrimaryPayloadMIE23MIPayloadUpdateReason_tbb", 830,
+     "147b6d3bec936ef511d9331f866d7456562c0d5e6b6c293de40bceee50bb5c1d"),
+    ("__ZN22IO80211AWDLPeerManager29buildMasterIndicationTemplateEPhjbjjbS0_P15IO80211AWDLPeer", 1788,
+     "89f5d372b299774753fddafadc1a2ce70107feb052e2daf6791d42c783249888"),
+    ("__ZN30AppleBCMWLANProximityInterface19setAWDL_OOB_REQUESTEP27apple80211_awdl_oob_request", 1376,
+     "26caefe9cabeb846a96378b99d3bdb0a816433a6e630ad5a9683fc7bd31598fb"),
+    ("__ZN30AppleBCMWLANProximityInterface24setAWDL_OOB_AUTO_REQUESTEP27apple80211_awdl_oob_request", 328,
+     "e1d87ade7f06640f343f138aa383cbdfbc93c4b20462deef6eb1c7d444029c8c"),
+)
+INDIRECT = (
+    (149, "AWDL_OOB_REQUEST", "awdl_oob_request", 541),
+    (151, "AWDL_SYNC_FRAME_TEMPLATE", "awdl_sync_frame_template", 542),
+    (225, "AWDL_OOB_AUTO_REQUEST", "awdl_oob_request", 550),
+)
+
+
+def check_indirect(kernel, number, suffix, record, slot):
+    setter = targets(number, suffix, record, "set")[1]
     for action in ("Get", "Set"):
-        check_entry(kernel, f"__ZL16g{action}HandlerTable", 151, None)
-        check_entry(kernel, f"_g{action}HandlerTableLegacy", 151, None)
-        check_entry(kernel, f"__ZL24gInternal{action}HandlerTable", 151,
+        check_entry(kernel, f"__ZL16g{action}HandlerTable", number, None)
+        check_entry(kernel, f"_g{action}HandlerTableLegacy", number, None)
+        check_entry(kernel, f"__ZL24gInternal{action}HandlerTable", number,
                     setter if action == "Set" else None)
     require(setter in kernel.symbols, "Missing internal template setter")
-    check_thunk(kernel.read(kernel.symbols[setter], 85), 151, 542)
+    check_thunk(kernel.read(kernel.symbols[setter], 85), number, slot)
 
 
 def verify_dispatch(kernel):
-    for name, size, digest in DISPATCH + TEMPLATE_METHODS:
+    for name, size, digest in DISPATCH + TEMPLATE_METHODS + INDICATION_METHODS:
         require(name in kernel.symbols and sha256(kernel.read(kernel.symbols[name], size)).hexdigest() == digest,
                 "Unreviewed Wi-Fi dispatch: " + name)
-    check_template(kernel)
+    for indirect in INDIRECT:
+        check_indirect(kernel, *indirect)
     digest = sha256()
     for operation, slots in (("get", READERS), ("set", WRITERS)):
         action = operation.title()
@@ -128,4 +158,4 @@ def verify_dispatch(kernel):
 
 if __name__ == "__main__":
     verify_dispatch(Image(KERNEL, 12))
-    print("Peer routing: 48 table entries and 14 typed operations. No IOCTL or interface request.")
+    print("Peer routing: 60 table entries and 16 typed operations. No IOCTL or interface request.")

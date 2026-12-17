@@ -45,7 +45,21 @@ class OrchardPeerInterface final : public OrchardPeerBase {
     orchard_peer_registration binding{};
     OrchardPeerCallbacks ops{};
     OrchardPeerTemplate syncTemplate;
+    OrchardPeerIndication indication;
+    void clearTemplates() { syncTemplate.clear(); indication.clear(); }
     bool templateAllowed() { return current() && !isCommandProhibited(151) && current(); }
+    bool indicationAllowed(unsigned command) {
+        using MI=OrchardIndicationFormat;
+        return (command==MI::immediate || command==MI::scheduled) &&
+            current() && !isCommandProhibited(static_cast<int>(command)) && current();
+    }
+    IOReturn applyIndication(apple80211_awdl_oob_request *p,unsigned command) {
+        if (!queue || !queue->inGate()) return kIOReturnNotReady;
+        const bool ok=indication.consume(p,[this,command] {
+            return indication.saved.command==command && indicationAllowed(command);
+        });
+        return ok ? kIOReturnSuccess : kIOReturnNotReady;
+    }
     bool closed=false;
     bool current() const;
     IOReturn invokeTiming(orchard_sync_request &,bool);
@@ -60,6 +74,12 @@ public:
     bool withdraw();
     void free() override;
     IOReturn setMacAddress(ether_addr &) override;
+    IOReturn setAWDL_OOB_REQUEST(apple80211_awdl_oob_request *p) override {
+        return applyIndication(p,OrchardIndicationFormat::immediate);
+    }
+    IOReturn setAWDL_OOB_AUTO_REQUEST(apple80211_awdl_oob_request *p) override {
+        return applyIndication(p,OrchardIndicationFormat::scheduled);
+    }
     IOReturn setAWDL_SYNC_FRAME_TEMPLATE(apple80211_awdl_sync_frame_template *p) override {
         if (!queue || !queue->inGate()) return kIOReturnNotReady;
         return syncTemplate.consume(p,[this]{ return templateAllowed(); }) ?

@@ -164,6 +164,8 @@ static int read_ordinal(void *context,orchard_local_tick *out)
     return 1;
 }
 
+#include "peer_announcement.inc"
+
 static void measure_local(orchard_probe *p,const orchard_local_tick *start)
 {
     orchard_prediction *s=&p->prediction;
@@ -302,6 +304,7 @@ static void predict_controls(orchard_probe *p,const orchard_clock_pair *prior,un
     assert(orchard_aw_slot(&adapter,local.revision,&g->peer,&usable));
     assert(usable.start_ns==local.open_ns && usable.end_ns<=local.close_ns);
     assert(p->publication.state==OrchardReplyReady);
+    if (aligned_at) announcement_worker(p,usable);
     for (unsigned j=0;j<6;++j) {
         orchard_sync_request reply={0};
         uint64_t ticket=0;
@@ -900,6 +903,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
 static void prediction_cases(t_u8 fields[77])
 {
     boundary_cases();
+    announcement_bounds();
     for (int snr=-128;snr<128;++snr) for (int nf=-128;nf<128;++nf) {
         const int ok=nf>0 && nf>snr && nf-snr<=127;
         assert(orchard_management_signal(snr,nf)==(ok ? snr-nf : 0));
@@ -995,6 +999,8 @@ static void prediction_cases(t_u8 fields[77])
     puts("Worker anchors: six pinned requests, 12 interrupted windows and filter removal.");
     assert(local_accepted==4 && local_aligned==2);
     puts("Aligned phase: two pre-guard edges, two ordinary windows, 14 faults in each path.");
+    assert(announcement_ok==2);
+    puts("Discovery worker: two local timing records, 58 refusals, 96 mixed schedules rejected. No packet submission.");
     printf("Pre-guard observations: 10 rejected transitions and %u additional frames. No grants.\n",
            (unsigned)ingress.progressed-measured_frames);
     printf("Worker phase: four local windows, eight fixed request addresses, %u faults, %u additional frames.\n",

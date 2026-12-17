@@ -151,30 +151,38 @@ class PeerLayoutTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 dispatch.check_thunk(damaged, 117, 505)
 
-    def test_template_only_has_one_internal_setter(self):
+    def test_indirect_calls_only_have_one_internal_setter(self):
+        expected = {149: 541, 151: 542, 225: 550}
+        self.assertEqual({n: slot for n, _, _, slot in dispatch.INDIRECT}, expected)
+        for route in dispatch.INDIRECT:
+            with self.subTest(command=route[0]):
+                self.check_indirect(route)
+
+    def check_indirect(self, route):
+        number, suffix, _, slot = route
         kernel = Family()
         tables = ("__ZL16gGetHandlerTable", "__ZL16gSetHandlerTable",
                   "_gGetHandlerTableLegacy", "_gSetHandlerTableLegacy",
                   "__ZL24gInternalGetHandlerTable", "__ZL24gInternalSetHandlerTable")
-        name = next(n for n, size, _ in dispatch.TEMPLATE_METHODS
-                    if "apple80211setAWDL_SYNC_FRAME_TEMPLATE" in n and size == 85)
+        name = next(n for n, size, _ in dispatch.TEMPLATE_METHODS + dispatch.INDICATION_METHODS
+                    if "apple80211set"+suffix+"P" in n and size == 85)
         setter = 100
         kernel.symbols = {n: i * 4096 for i, n in enumerate(tables, 1)} | {name: setter}
-        entries = {kernel.symbols[n]+8*150: int(n == tables[-1])*setter for n in tables}
+        entries = {kernel.symbols[n]+8*(number-1): int(n == tables[-1])*setter for n in tables}
         code = bytearray(85)
-        code[16:27] = bytes.fromhex("be97000000ff90c00c0000")
-        code[59:66] = bytes.fromhex("488b80f0100000")
+        code[16:27] = bytes([0xbe, number, 0, 0, 0])+bytes.fromhex("ff90c00c0000")
+        code[59:66] = bytes.fromhex("488b80")+(8*slot).to_bytes(4, "little")
         kernel.read = lambda a, n: code[:n] if a == setter else entries[a].to_bytes(n, "little")
         kernel.family_names = lambda a: {name} if a == setter else set()
-        dispatch.check_template(kernel)
+        dispatch.check_indirect(kernel, *route)
         for address in entries:
             entries[address] ^= setter
-            with self.assertRaisesRegex(ValueError, "handler 151"):
-                dispatch.check_template(kernel)
+            with self.assertRaisesRegex(ValueError, f"handler {number}"):
+                dispatch.check_indirect(kernel, *route)
             entries[address] ^= setter
         code[62] ^= 8
-        with self.assertRaisesRegex(ValueError, "request 151 slot 542"):
-            dispatch.check_template(kernel)
+        with self.assertRaisesRegex(ValueError, f"request {number} slot {slot}"):
+            dispatch.check_indirect(kernel, *route)
 
     def test_one_based_tables_and_empty_legacy(self):
         family = Family()
@@ -261,16 +269,18 @@ class PeerLayoutTests(unittest.TestCase):
         names = [action+"AWDL_"+name for action in ("get","set") for name in (
             "SYNC_ENABLED", "SYNC_PARAMS", "SYNC_STATE", "PRESENCE_MODE",
             "MASTER_CHANNEL", "SYNCHRONIZATION_CHANNEL_SEQUENCE")]
-        names.append("setAWDL_SYNC_FRAME_TEMPLATE")
-        names.extend(f"getOP{i}" for i in range(50))
+        names.extend(("setAWDL_SYNC_FRAME_TEMPLATE", "setAWDL_OOB_REQUEST", "setAWDL_OOB_AUTO_REQUEST"))
+        names.extend(f"getOP{i}" for i in range(48))
         methods = [dict(name=n,kind="CXXMethodDecl",virtual=True,pure=True,
                         type={"qualType":"IOReturn (void *)"}) for n in names]
         ast = dict(kind="CXXRecordDecl",name="IO80211AWDLProtocol",completeDefinition=True,inner=methods)
         code = peer_unsupported(ast)
         self.assertNotIn("AWDL_",code)
-        self.assertEqual(code.count("kIOReturnUnsupported"),50)
+        self.assertEqual(code.count("kIOReturnUnsupported"),48)
+        for i in (12, 13, 14):
+            with self.assertRaisesRegex(ValueError, "Missing AWDL"):
+                peer_unsupported(ast | dict(inner=methods[:i]+[methods[i] | {"name":"getOP50"}]+methods[i+1:]))
         for change in (dict(inner=methods[:-1]), dict(name="IO80211InfraProtocol"),
-                       dict(inner=methods[:12]+[methods[12] | {"name":"getOP50"}]+methods[13:]),
                        dict(inner=[methods[0] | {"name":"setOTHER"}, *methods[1:]]),
                        dict(inner=[methods[1],*methods[1:]])):
             with self.assertRaises(ValueError):

@@ -868,10 +868,13 @@ static void registrationTimes() {
 
 #include "peer_pump.inc"
 #include "peer_template.inc"
+#include "peer_indication.inc"
 
 int main() {
     templateRecords();
     templateOwnership();
+    indicationRecords();
+    indicationOwnership();
     pump();
     typedCreation();
     registrationTimes();

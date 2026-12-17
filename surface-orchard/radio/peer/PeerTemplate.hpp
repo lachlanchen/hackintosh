@@ -3,18 +3,17 @@
 #ifndef ORCHARD_PEER_FIXTURE
 #error "No template handling in the normal station"
 #endif
-#include <stdint.h>
-struct apple80211_awdl_sync_frame_template;
+#include "PeerPayload.hpp"
 
-// Request 151 is indirect, not an orchard_sync_request. The serialized
-// owner supplies a bounded value. Never follow either caller-supplied
-// address, including one that happens to look like a kernel pointer.
-class OrchardPeerTemplate final {
+// The setter only consumes a descriptor created inside its own slot.
+// Both legacy caller addresses can be rejected without reading either.
+template<class Format> class OrchardPeerMessage final {
 public:
-    struct Payload { uint32_t length; uint8_t bytes[512]; };
+    using Payload=typename Format::Payload;
+    using Request=typename Format::Request;
     class Ticket final {
-        friend class OrchardPeerTemplate;
-        const OrchardPeerTemplate *source=nullptr;
+        friend class OrchardPeerMessage;
+        const OrchardPeerMessage *source=nullptr;
         uint64_t serial=0,station=0,port=0,started=0;
     public:
         Ticket()=default;
@@ -22,42 +21,14 @@ public:
         Ticket &operator=(const Ticket &)=delete;
     };
 
-    // Only structural bounds. No header, channel sequence, synchronization
-    // parameters or unknown types. No inference about service availability.
-    static bool valid(const Payload &p) {
-        if (!p.length || p.length>sizeof(p.bytes)) return false;
-        unsigned seen=0;
-        for (unsigned i=0;i<p.length;) {
-            if (p.length-i<3) return false;
-            const unsigned tag=p.bytes[i];
-            const unsigned n=p.bytes[i+1] | (unsigned(p.bytes[i+2])<<8);
-            i+=3;
-            if (n>p.length-i) return false;
-            switch (tag) {
-            case 6:  if (n<5) return false; break;    // Service parameters
-            case 12: if (n<2) return false; break;    // Data path flags
-            case 21: if (n!=2) return false; break;   // Version
-            case 24: if (n!=40) return false; break;  // Election v2
-            default: return false;
-            }
-            if (seen & (1u<<tag)) return false;
-            seen|=1u<<tag;
-            i+=n;
-        }
-        return true;
-    }
-    OrchardPeerTemplate()=default;
-    OrchardPeerTemplate(const OrchardPeerTemplate &)=delete;
-    OrchardPeerTemplate &operator=(const OrchardPeerTemplate &)=delete;
+    static bool valid(const Payload &p) { return Format::valid(p); }
+    OrchardPeerMessage()=default;
+    OrchardPeerMessage(const OrchardPeerMessage &)=delete;
+    OrchardPeerMessage &operator=(const OrchardPeerMessage &)=delete;
 private:
     friend class OrchardPeerOwner;
     friend class OrchardPeerInterface;
-    struct Envelope {
-        uint32_t version,length;
-        const uint8_t *payload;
-    };
-    static_assert(sizeof(Envelope)==16 && __builtin_offsetof(Envelope,length)==4 &&
-                  __builtin_offsetof(Envelope,payload)==8);
+    using Envelope=typename Format::Envelope;
     enum class Stage { empty, offered, checking, consumed, ready };
     Stage stage=Stage::empty;
     uint64_t serial=0;
@@ -70,8 +41,8 @@ private:
         saved={};
     }
     bool intact() const {
-        return !header.version && header.payload==saved.bytes && header.length==saved.length &&
-            valid(saved);
+        auto expected=Format::wrap(saved);
+        return !__builtin_memcmp(&header,&expected,sizeof(header)) && valid(saved);
     }
     bool owns(const Ticket &t,uint64_t station,uint64_t port) const {
         return stage==Stage::ready && t.source==this && t.serial==serial &&
@@ -80,8 +51,7 @@ private:
     static bool fresh(const Ticket &t,uint64_t now) {
         return now>=t.started && now-t.started<100000000;
     }
-    apple80211_awdl_sync_frame_template *offer(Ticket &t,const Payload &p,
-                                              uint64_t station,uint64_t port,uint64_t now) {
+    Request *offer(Ticket &t,const Payload &p,uint64_t station,uint64_t port,uint64_t now) {
         if (t.source) return nullptr;
         clear();
         if (!station || !port || !now || serial==UINT64_MAX || !valid(p)) return nullptr;
@@ -90,11 +60,12 @@ private:
         t.station=station;
         t.port=port;
         t.started=now;
+        Format::metadata(saved,p);
         saved.length=p.length;
         __builtin_memcpy(saved.bytes,p.bytes,p.length);
-        header={0,saved.length,saved.bytes};
+        header=Format::wrap(saved);
         stage=Stage::offered;
-        return reinterpret_cast<apple80211_awdl_sync_frame_template *>(&header);
+        return reinterpret_cast<Request *>(&header);
     }
     template<class Allowed>
     bool consume(const void *candidate,Allowed allowed) {
@@ -109,7 +80,8 @@ private:
         return false;
     }
     bool publish(const Payload &original) {
-        if (stage!=Stage::consumed || !intact() || original.length!=saved.length ||
+        if (stage!=Stage::consumed || !intact() || !Format::same(original,saved) ||
+            original.length!=saved.length ||
             __builtin_memcmp(original.bytes,saved.bytes,saved.length)) {
             clear();
             return false;
@@ -119,3 +91,6 @@ private:
         return true;
     }
 };
+
+using OrchardPeerTemplate=OrchardPeerMessage<OrchardSyncFormat>;
+using OrchardPeerIndication=OrchardPeerMessage<OrchardIndicationFormat>;

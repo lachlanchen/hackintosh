@@ -191,6 +191,49 @@ public:
     unsigned writes=0,reads=0;
     bool pretend=false,revoke=false;
     OrchardPeerTemplate syncTemplate;
+    OrchardPeerIndication indication;
+    void clearTemplates() { syncTemplate.clear(); indication.clear(); }
+    unsigned indicationFault=0,indicationBlocked=0,lastCommand=0;
+    bool indicationAllowed(unsigned command) {
+        return (command==149 || command==225) && command!=indicationBlocked && templateAllowed();
+    }
+    bool indicationEmpty() const {
+        const OrchardPeerIndication::Payload empty{};
+        return indication.stage==OrchardPeerIndication::Stage::empty &&
+            !indication.header.payload && !indication.header.length &&
+            !memcmp(&empty,&indication.saved,sizeof(empty));
+    }
+    IOReturn applyIndication(apple80211_awdl_oob_request *p,unsigned command) {
+        if (!queue || !queue->inGate()) return kIOReturnNotReady;
+        lastCommand=command;
+        if (pretend) return kIOReturnSuccess;
+        if (indicationFault==1) command=command==225 ? 149 : 225;
+        if (indicationFault==2) p=nullptr;
+        if (indicationFault==3) p=reinterpret_cast<apple80211_awdl_oob_request *>(this);
+        if (indicationFault>=16) {
+            auto i=indicationFault-16;
+            assert(i<sizeof(indication.header));
+            reinterpret_cast<unsigned char *>(&indication.header)[i]^=1;
+        }
+        const bool ok=indication.consume(p,[this,p,command] {
+            if (indicationFault==4) assert(!indication.consume(p,[]{ return true; }));
+            return indication.saved.command==command && indicationAllowed(command);
+        });
+        if (indicationFault==5) indication.saved.bytes[3]^=1;
+        if (indicationFault==6) ++indication.header.offsetUs;
+        if (indicationFault==7) now+=100000000;
+        if (indicationFault==8) assert(!indication.consume(p,[]{ return true; }));
+        if (indicationFault==9) indication.saved.command=0;
+        if (indicationFault==10) ++indication.saved.context[5];
+        if (replaceOnReturn) ++*replaceOnReturn;
+        return ok && indicationFault!=11 ? kIOReturnSuccess : kIOReturnNotReady;
+    }
+    IOReturn setAWDL_OOB_REQUEST(apple80211_awdl_oob_request *p) {
+        return applyIndication(p,149);
+    }
+    IOReturn setAWDL_OOB_AUTO_REQUEST(apple80211_awdl_oob_request *p) {
+        return applyIndication(p,225);
+    }
     bool templateBlocked=false;
     unsigned templateFault=0;
     bool templateAllowed() {

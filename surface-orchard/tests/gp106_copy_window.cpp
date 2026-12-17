@@ -5,6 +5,9 @@
 #include "../gpu/gp106/CopyStatus.hpp"
 #include "../gpu/gp106/CopyCard.hpp"
 #include "../gpu/gp106/CopyProvider.hpp"
+#ifdef ORCHARD_COLD_COPY
+#include "gp106_cold_fixture.hpp"
+#endif
 #include <atomic>
 #include <thread>
 #include <cstdio>
@@ -359,6 +362,9 @@ unsigned check(Fault fault,unsigned channelId,uint64_t base,bool buffered,unsign
 }
 }
 
+#ifdef ORCHARD_COLD_COPY
+void coldDispatchTests() { dispatchTests(); }
+#endif
 void copyWindowTests() {
     cardTests();
     sessionTests();

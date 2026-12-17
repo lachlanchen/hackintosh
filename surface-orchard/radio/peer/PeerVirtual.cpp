@@ -14,7 +14,9 @@ static_assert(APPLE80211_IOC_VIRTUAL_IF_CREATE==94 && APPLE80211_IOC_AWDL_SYNC_P
               APPLE80211_IOC_AWDL_SYNC_ENABLED==117 &&
               APPLE80211_IOC_AWDL_SYNCHRONIZATION_CHANNEL_SEQUENCE==129 &&
               APPLE80211_IOC_AWDL_MASTER_CHANNEL==132 && APPLE80211_IOC_AWDL_SYNC_STATE==134 &&
-              APPLE80211_IOC_AWDL_PRESENCE_MODE==136);
+              APPLE80211_IOC_AWDL_PRESENCE_MODE==136 &&
+              APPLE80211_IOC_AWDL_OOB_REQUEST==OrchardIndicationFormat::immediate &&
+              APPLE80211_IOC_AWDL_OOB_AUTO_REQUEST==OrchardIndicationFormat::scheduled);
 
 bool OrchardPeerInterface::current() const {
     return queue && queue->inGate() && !closed && card && !card->isInactive() &&
@@ -59,7 +61,7 @@ bool OrchardPeerInterface::inspect(IO80211SkywalkInterface *station,
 
 void OrchardPeerInterface::free() {
     closed=true;
-    syncTemplate.clear();
+    clearTemplates();
     OSSafeReleaseNULL(queue);
     OSSafeReleaseNULL(card);
     IO80211AWDLProtocol::free();

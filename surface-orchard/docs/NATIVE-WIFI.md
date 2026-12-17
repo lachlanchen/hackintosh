@@ -2914,10 +2914,10 @@ simultaneous Marvell address operation or peer traffic is established.
 #### Command routing
 
 Run `python3 tools/peer_dispatch.py` on the pinned 24G720 collection.
-The [offline check](../tools/peer_dispatch.py) verifies 48 entries across
+The [offline check](../tools/peer_dispatch.py) verifies 60 entries across
 the legacy, external and internal GET and SET tables, including expected
 empty entries. It checks the individual command and final virtual slot
-in 14 typed operations: creation, six timing pairs and a template setter.
+in 16 typed operations: creation, six timing pairs and three template setters.
 The 32- and 40-byte virtual BSD envelopes use a different route from
 internal Skywalk calls. The legacy tables lack the six timing pairs.
 Do not use a header's fallback ioctl size as evidence of a valid span.
@@ -2958,6 +2958,82 @@ There is no live Apple buffer owner, radio advertising or peer discovery
 in this test. Normal Wi-Fi and the [automatic USB path](FUSION.md#station-or-board-audit)
 do not include this object. Selecting the manual audit path with A
 does not enable AWDL either.
+
+#### Primary discovery messages
+
+The original USB and internal drivers do **not** advertise to iPhones.
+The reviewed 24G720 collection has three distinct internal-only template
+routes. There is no corresponding external or legacy table entry.
+The [checker](../tools/peer_dispatch.py) also compares the primary
+message builder, both setters and the receiving driver methods.
+
+| Request | Driver slot | Format in the isolated peer build |
+| --- | --- | --- |
+| 149 | 541 | One immediate broadcast master indication |
+| 151 | 542 | Sync template, not a master indication |
+| 225 | 550 | One scheduled broadcast master indication |
+
+For 149 and 225, the local Sequoia producer uses a 1,200-byte limit.
+The consumers load a 16-bit length at +40 and a **pointer**, not inline
+bytes, at +48. This agrees with the
+[Intel reference](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L3396-L3429).
+Do not cast the older packed header to an array or infer pointer validity
+from an address range. The shape is not proof of a buffer lifetime.
+
+The [message formats](../radio/peer/PeerPayload.hpp) and
+[shared holder](../radio/peer/PeerTemplate.hpp) accept only bounded,
+normalized values. The first profile accepts the broadcast destination,
+profile word 6 and a context matching the local peer address or AWDL
+cluster. It does not infer the meaning of those six bytes. The immediate
+route requires zero scheduling fields. The scheduled route requires a
+nonempty bitmap and an offset inside one 16 TU interval. Repeated service
+response fields are possible; their contents are opaque. These are local
+limits, not an assertion that all Apple messages meet them.
+
+The caller must supply a fresh station and peer, and hold the controller
+gate. The recipient must consume the exact descriptor from that slot,
+on the correct method. A sync record and an indication may coexist;
+timing updates and withdrawal retire both. The
+[tests](../tests/peer_indication.inc) use invented fields and never
+transmit them. This still needs a trusted producer of the normalized
+input, device clock and second-role evidence, a supported transmit
+path and a real transfer in both directions. No device names, addresses
+or contents from this Mac are logged.
+
+#### Local discovery timing
+
+The [timing builder](../radio/peer/PeerAnnouncement.h) is for the isolated
+MLAN worker, not the installed station. It produces just two elements:
+synchronization parameters and a separate channel sequence. It cannot
+issue a clock read, set a channel, start a radio, return an interface name
+or send a frame. Neither element is an entire PSF or MIF.
+
+The source of the channel list is the **local 400-byte agreement**,
+not a packet from another device. Check all 16 positions. Require the
+same eligible home channel throughout; channel 6 uses operating class 81,
+44 uses 115 and 149 uses 124 for this 20 MHz subset. Never advertise an
+infrastructure gap as an available home slot. The field order and
+countdown convention can be compared with
+[OWL's layouts](https://github.com/seemoo-lab/owl/blob/master/src/frame.h#L87-L123),
+[transmitter](https://github.com/seemoo-lab/owl/blob/master/src/tx.c#L89-L130)
+and [local counter](https://github.com/seemoo-lab/owl/blob/master/src/sync.c#L30-L49).
+The profile flags are an interop hypothesis, not a macOS contract.
+
+Require the existing pre-guard edge, six committed timing fields, two
+station reads, four phase observations and matching unwrapped local
+ordinal. Account for the whole edge interval and outward-rounded drift.
+Both extremal start times must indicate the **same** 1,024-microsecond
+unit. Reject a window without room for the remaining cost. Validate the
+session, publication serial, association, country plan and live slot on
+both sides of the local scheduler reads. Build twice, parse the results
+with the receive decoder and compare before returning anything.
+
+The [worker test](../tests/peer_announcement.inc) exercises the actual
+patched MLAN control path with host clocks. It does not measure firmware
+queue latency. A callback timestamp or a queued packet is **not** a
+bound on the first transmitted bit. Validated device timing, an owned
+Apple message, two simultaneous firmware roles and real peer traffic
+are still needed. The normal, work and audit drivers are unchanged.
 
 #### Second address check
 

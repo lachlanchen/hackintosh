@@ -58,8 +58,13 @@ struct Source {
     View power() { return map(pages[3],pmu::page); }
 #endif
 #endif
-#ifdef ORCHARD_INVENTORY_ONLY
+#if defined(ORCHARD_INVENTORY_ONLY) || defined(ORCHARD_COLD_COPY)
     View table() { return map(pages[1],0x22000); }
+#endif
+#ifdef ORCHARD_COLD_COPY
+    View inventorySize() { return map(pages[2],sizePage); }
+#endif
+#ifdef ORCHARD_INVENTORY_ONLY
     View size() { return map(pages[2],sizePage); }
 #else
     View size() { return map(pages[1],sizePage); }
@@ -170,13 +175,17 @@ bool vacant(Source &source,uint32_t base,View id,View top,View fifo,
 #endif
 }
 
-#ifdef ORCHARD_INVENTORY_ONLY
+#if defined(ORCHARD_INVENTORY_ONLY) || defined(ORCHARD_COLD_COPY)
 #include "InventoryProbe.inc"
 #ifdef ORCHARD_BOARD_WINDOW
 #include "BoardWindow.inc"
 #endif
-#else
+#endif
+#ifndef ORCHARD_INVENTORY_ONLY
 bool measure(Probe &probe,Device device,Lease lease,Reading &out) {
+#ifdef ORCHARD_COLD_COPY
+    if (lease.command!=2 || !device.fence || device.fence->expectedMarker()) return false;
+#endif
     Source source{device};
     return probe.take(source,lease,out);
 }
@@ -187,6 +196,9 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
                       const Reading &prior,RouteEvidence &out) {
     Capacity cap{};
     if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.valid() ||
+#ifdef ORCHARD_COLD_COPY
+        lease.command!=2 || !device.fence || device.fence->expectedMarker() ||
+#endif
         &fifoReady==&device.epoch || !capacity(prior.first,prior.second,cap) ||
         prior.second.generation!=lease.generation || prior.second.ordinal!=lease.previous)
         return false;
@@ -203,7 +215,11 @@ bool RouteProbe::take(Device device,Lease lease,const uint64_t &fifoReady,
         const auto c=source.state(lease.generation,lease.base);
         return c.card && !c.power && c.command==lease.command && ready();
     };
+#ifdef ORCHARD_COLD_COPY
+    auto &pair=staging;
+#else
     RouteEvidence pair{};
+#endif
     auto read=[&]() {
         if (!current()) return false;
         const auto id=source.identity();
