@@ -127,7 +127,11 @@ channel::Binding Memory::binding() const {
 
 bool Memory::separate(const volatile void *p,size_t n) const {
     return payload_.descriptor && controls_.separate(p,n) && apart(p,n,reference_,sizeof(Reference)) &&
+#ifdef ORCHARD_COLD_JOB
+        apart(p,n,payload_.currentAddress(),sizeof(Data));
+#else
         apart(p,n,payload_.descriptor->getBytesNoCopy(),sizeof(Data));
+#endif
 }
 
 bool Memory::current(Hold h) const {
@@ -176,12 +180,23 @@ IOReturn Memory::allocateData(Hold h,uint32_t tag,IOReturn &cleanup) {
     if (!current(h)) return reject(kIOReturnNotReady);
     rc=payload_.map(h.mapper,controls_);
     if (rc!=kIOReturnSuccess) return reject(rc);
+#ifdef ORCHARD_COLD_JOB
+    auto dst=payload_.currentAddress();
+#else
     auto dst=payload_.descriptor->getBytesNoCopy();
+#endif
     if (!dst || !controls_.separate(dst,sizeof(Data))) return reject(kIOReturnIOError);
+#ifdef ORCHARD_COLD_JOB
+    if (controls_.ranges_ && !controls_.ranges_->separate(dst,sizeof(Data))) return reject(kIOReturnIOError);
+#endif
     Plan plan{placement_.slots,{},tag,placement_.system};
     bcopy(payload_.io,plan.io,sizeof(payload_.io));
     reference_=new Reference;
     if (!reference_) return reject(kIOReturnNoMemory);
+#ifdef ORCHARD_COLD_JOB
+    if (controls_.ranges_ && !controls_.ranges_->separate(reference_,sizeof(Reference)))
+        return reject(kIOReturnIOError);
+#endif
     if (!controls_.separate(reference_,sizeof(Reference)) ||
         !apart(dst,sizeof(Data),reference_,sizeof(Reference))) return reject(kIOReturnIOError);
     if (!reference_->trial.prepare(plan)) return reject(kIOReturnBadArgument);
@@ -216,7 +231,11 @@ IOReturn Memory::verify(Hold h,State expected) {
     uint64_t now[pages]{};
     rc=vm::walk(*payload_.command,*payload_.descriptor,now);
     if (rc!=kIOReturnSuccess) return fault(rc);
+#ifdef ORCHARD_COLD_JOB
+    const auto src=static_cast<const Data *>(payload_.currentAddress());
+#else
     const auto src=static_cast<const Data *>(payload_.descriptor->getBytesNoCopy());
+#endif
     if (!src || __builtin_memcmp(payload_.io,now,sizeof(now)) ||
         (placement_.system.any() ? !controls_.check(h.mapper,placement_.system,now)
                                  : controls_.active_ || !placement_.slots.vramBytes) ||

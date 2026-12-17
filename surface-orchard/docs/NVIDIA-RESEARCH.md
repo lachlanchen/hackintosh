@@ -4092,6 +4092,66 @@ The new [cold-copy pin](../tools/gp106_imports.py) retained all 31 exact
 kernel providers; no bootable GPU binary or loader changed. This does
 not supply the board ROM or establish that a GPU copy or CUDA ran.
 
+#### Who closes the original PCI open? (2026-12-18)
+
+The [single job](../gpu/gp106/ColdJob.hpp) now drives both workers in
+one call. Start with the original service open, Command zero, private
+mapper, independently approved ROM and both sets of grants. Require the
+same target, generation, device, work loop, BAR and lead word. A caller
+cannot substitute an ordinal for a queue allocation, or a queue allocation
+for permission to program the controller. A second invocation on this
+object, including one racing the first, cannot begin another transaction.
+
+* If admission fails, the caller retains the open. No PCI close.
+* After programming, adopt the ticket only with a complete inventory.
+  An unadopted open goes back to the programming worker for a verified
+  park, close and drain. Otherwise the copy worker owns the one close.
+* Check Command and ownership separately from
+  [IOPCIDevice::handleClose](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L2041-L2077).
+  Its DriverKit-specific cleanup is not a guarantee for this client.
+  A deferred [power acknowledgment](https://github.com/apple-oss-distributions/xnu/blob/main/iokit/IOKit/IOService.h#L1667-L1674)
+  after cleanup is not evidence that data was copied.
+* On uncertain release, do not run either worker again. Only the copy
+  isolation path can accept independent proof of reset to retire pinned
+  resources. A programming failure has no such local recovery path.
+
+The [range check](../gpu/gp106/ColdRanges.hpp) protects the live worker,
+immutable image, grants, locks and readbacks against overlapping CPU
+mappings during admission and allocation. This supplements, not replaces,
+the physical-page and mapper checks. The service must keep those objects
+alive through the last callback even after a failed job.
+
+```sh
+bash scripts/build_gp106.sh cold-job-tsan
+bash scripts/build_gp106.sh cold-job
+python3 tools/gp106_imports.py cold-job "$BUILD/ColdJob.o"
+```
+
+This is a separate relocatable object, not a service or a boot driver.
+It still needs an independent owner of the board and queue grants. It
+does not change PCI state on the Surface or supply an approved ROM.
+
+**Local check on 24G720.** Both TSan and ASan/UBSan completed
+[four whole jobs and 112 interruptions](../tests/gp106_cold_job.inc)
+with one open apiece, including competing callers, overlapping mappings,
+lost writes, deferred power and a reset after isolation. Both host
+processes reported the malloc nano-zone fallback. The resulting kernel
+objects matched; all 31 imports resolved to the expected providers.
+The largest of 304 static stack frames was 632 bytes, not a call-depth
+bound. No device operation was requested.
+
+**Detachable base.** Microsoft lists the
+[Surface Base 2 update](https://support.microsoft.com/en-us/surface/updates/surface-book-2-update-history)
+separately from display driver 27.21.14.6140. In the installed Windows
+package 1.91.137.0, a read-only PE resource inspection found ten 16-byte
+offers and ten payloads in `SurfaceBase2FwUpdate.dll`. Compare Microsoft's
+[component update format](https://learn.microsoft.com/en-us/windows-hardware/drivers/cfu/cfu-firmware-implementation-guide).
+The payloads parse as a sequence of 32-bit little-endian addresses, byte
+counts and data. Each offer was segment zero, with separate banks and
+component IDs. The largest contained 241,664 data bytes. None of the
+ten data streams contained a raw PCIR marker. Do not concatenate banks
+or treat this as a reference image. No updater was run.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

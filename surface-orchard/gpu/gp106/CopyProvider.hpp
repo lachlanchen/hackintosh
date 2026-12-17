@@ -58,6 +58,23 @@ public:
     void invalidate() { power_.retire(); }
 #endif
 private:
+#ifdef ORCHARD_COLD_JOB
+    // Construct in wired job storage before programming, without taking
+    // an empty ticket. Only ColdJob can bind the producer's later result.
+    template<class> friend class ColdJob;
+    HostDispatch(HostGrant job,route::Assignment assignment,ColdTicket &ticket,uint64_t &lead,
+                 const Allocation &a,IOWorkLoop &loop,IODeviceMemory &bar)
+        :job_(job),assignment_(assignment),
+         cold_{&ticket,&a.device.pci,&a.device.owner,&loop,&bar,&a.device.epoch,{}},
+         post_{},lead_(lead),parent_(a.device.pci),owner_(a.device.owner),power_(ticket.power_),
+         issued_(0),last_(0) {}
+    bool receive(ColdTicket &ticket) {
+        if (used_ || issued_ || post_.domain || cold_.token!=&ticket) return false;
+        post_=ticket.take(cold_);
+        issued_=last_=nowNs();
+        return issued_ && post_.domain;
+    }
+#endif
     static uint64_t nowNs();
     PowerDrain::Exit finish(bool clean);
     bool fresh();
@@ -72,7 +89,11 @@ private:
     bool accessible() const;
     bool held() const;
 #endif
+#ifdef ORCHARD_COLD_JOB
+    frame::AfterInit post_;
+#else
     const frame::AfterInit post_;
+#endif
     uint64_t &lead_;
     IOPCIDevice &parent_;
     IOService &owner_;
@@ -81,7 +102,11 @@ private:
 #else
     PowerDrain power_;
 #endif
+#ifdef ORCHARD_COLD_JOB
+    uint64_t issued_;
+#else
     const uint64_t issued_;
+#endif
     uint64_t last_,ordinal_=0;
     bool used_=false,published_=false;
 };
@@ -110,6 +135,9 @@ public:
     // Only the separate power/reset owner may end an isolated job.
     [[nodiscard]] Exit releaseAfterReset();
 private:
+#ifdef ORCHARD_COLD_JOB
+    template<class> friend class ColdJob;
+#endif
     enum class State : unsigned { fresh, running, decode, dma, spent };
     bool claim(State);
     Exit finish(State,Exit);

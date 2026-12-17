@@ -95,7 +95,7 @@ void compareTrace(const Buffer &b, unsigned prefix, unsigned base, bool both, un
 }
 
 void limits() {
-    Buffer b = fixture(0, 0, false, true, 1);
+    Buffer b = romFixture(0, 0, false, true, 1);
     orchard::firmware::Bytes rom{b.data(), b.size()};
     di::Plan plan{};
     for (unsigned i = 0; i < 512; ++i) {
@@ -131,7 +131,7 @@ void limits() {
             assert(!trace.count && !output.init.dataEnd && !output.preos.tags);
         }
     };
-    check(fixture(0, 0, false, false, 0), di::Result::missingPreos);
+    check(romFixture(0, 0, false, false, 0), di::Result::missingPreos);
     Buffer v = b;
     dword(v, app + 8, 4); // would need a virtual tag other than the physical block
     check(v, di::Result::badPlacement);
@@ -180,7 +180,7 @@ void limits() {
 }
 
 void interrupted() {
-    const Buffer b = fixture(0, 0, true, true, 5);
+    const Buffer b = romFixture(0, 0, true, true, 5);
     orchard::firmware::Bytes rom{b.data(), b.size()};
     Trace good;
     assert(di::replay(rom, true, first, good) == di::Result::traceComplete);

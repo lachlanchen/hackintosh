@@ -92,7 +92,7 @@ struct BoardFixture {
 void checkBoard() {
     IOMapper system;
     IOMapper::gSystem=&system;
-    Buffer good=fixture(0,512,true,true,1);
+    Buffer good=romFixture(0,512,true,true,1);
     good.resize(sizeof(BoardScratch),0xff);
     BoardFixture full(good);
     full.check(BoardStatus::Layout,true);
@@ -192,7 +192,7 @@ void checkBoard() {
         f.check(BoardStatus::Layout,true);
     }
 #endif
-    Buffer simple=fixture(0,512,true,false,2);
+    Buffer simple=romFixture(0,512,true,false,2);
     simple.resize(sizeof(BoardScratch));
     BoardFixture(simple).check(BoardStatus::Layout);
 #ifdef ORCHARD_BOOT_LIMITS

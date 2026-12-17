@@ -118,6 +118,9 @@ class Poll final : private Authority {
         const auto ownerGate=reinterpret_cast<uintptr_t>(&gate);
 #ifdef ORCHARD_COLD_COPY
         if (!separateOutputs(address,n)) return false;
+#ifdef ORCHARD_COLD_JOB
+        if (handoff && !handoff->separate(p,n)) return false;
+#endif
 #endif
 #ifdef ORCHARD_PMU_POST
         if (domain) {

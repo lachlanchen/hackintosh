@@ -68,6 +68,7 @@ PMU_POLL_OBJECT = "20df77a9e7511ee49338208f20e119763dc84c35d96c6041d5715152cad28
 PMU_DECODE_OBJECT = "48f77699e7fff1a31b689d350509367aeb96628b598d8a4075f6dfc656e91a82"
 PMU_POST_OBJECT = "9ed2ca387af849598ae3cf992bbb5dde0a75d4523b3ca8e1929bf261a1660fcc"
 COLD_COPY_OBJECT = "2a282a6bb57f85e2f26735515ef3062832fd9dcf07890b469526802de3b7b08d"
+COLD_JOB_OBJECT = "518de95837b0a8ddfc003daebc056a2d642b82c0e104cae0eecdc3bf92078501"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
     "__ZN11IOPCIDevice20extendedConfigRead16Ey": "com.apple.iokit.IOPCIFamily",
@@ -185,6 +186,11 @@ def verify_pmu_post(path):
 
 def verify_cold_copy(path):
     _object(path, "cold copy", "ColdCopy.o", COLD_COPY_OBJECT,
+            Counter(COLD_COPY_IMPORTS.values()), COLD_COPY_IMPORTS)
+
+
+def verify_cold_job(path):
+    _object(path, "combined cold job", "ColdJob.o", COLD_JOB_OBJECT,
             Counter(COLD_COPY_IMPORTS.values()), COLD_COPY_IMPORTS)
 
 
@@ -327,6 +333,8 @@ if __name__ == "__main__":
         verify_pmu_post(args.bundle)
     elif args.mode == "cold-copy":
         verify_cold_copy(args.bundle)
+    elif args.mode == "cold-job":
+        verify_cold_job(args.bundle)
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

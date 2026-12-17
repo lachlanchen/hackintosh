@@ -21,3 +21,31 @@ struct ColdFixture {
 };
 void prepareCold(ColdFixture &);
 void coldDispatchTests();
+
+#ifdef ORCHARD_COLD_JOB
+#include "../gpu/gp106/CopyProvider.hpp"
+namespace job_fixture {
+using namespace orchard::pascal::copy;
+enum class Case { separate, normal, badLength, late, noFifo, changed, revoked, incomplete,
+                  wrongRoute, earlier, aliases, badEpoch, badTag, wrongLead, wrongMask,
+                  changedOwner, noReply, lateReply, postAlias, auditAlias,
+                  aliasControl, aliasPayload, replacePayload, willBefore, returnWill,
+                  copyWill, loseDecode, loseLead, loseReturn, loseClose, count };
+struct Input {
+    Case which;
+    Origin origin;
+    Allocation allocation;
+    HostGrant copy;
+    orchard::pascal::route::Assignment route;
+    uint64_t &lead,&epoch,&ready,&fifo,&ticket,&reset;
+    Memory &memory;
+    Readbacks &read;
+    const orchard::pascal::frame::RouteEvidence &table;
+    uint32_t tag;
+    void *context;
+    void (*next)(Input &);
+    void (*initial)(IOPCIDevice &,uint16_t)=nullptr;
+};
+void run(Input &);
+}
+#endif

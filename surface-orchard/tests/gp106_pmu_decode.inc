@@ -115,7 +115,7 @@ static bool coldBudget(const Buffer &image,const Words &locks) {
 static void checkPowerDecode() {
     IOMapper system;
     IOMapper::gSystem=&system;
-    auto image=fixture(0,512,true,true,1);
+    auto image=romFixture(0,512,true,true,1);
     image.resize(0x90000,0xff);
     const Words complete{0x400,0x402,0x400,0};
     unsigned writes=0;

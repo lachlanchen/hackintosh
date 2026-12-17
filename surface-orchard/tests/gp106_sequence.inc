@@ -153,7 +153,7 @@ void sequenceCase(orchard::firmware::Bytes image,bool both,unsigned busy,const W
 }
 
 void sequenceInterruptions() {
-    auto input=fixture(0,0,false,true,1);
+    auto input=romFixture(0,0,false,true,1);
     orchard::firmware::Bytes image{input.data(),input.size()};
     Chip base;
     assert(base.exercise(image).state==PP::completed && base.starts==2);

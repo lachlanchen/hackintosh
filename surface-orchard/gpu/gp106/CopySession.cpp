@@ -38,18 +38,30 @@ bool Reservation::intact() const {
     return permitted(phase==unsigned(Phase::reading) ? 0 : pool_.ticket);
 }
 
+#ifdef ORCHARD_COLD_JOB
 bool Reservation::permitted(uint64_t expected) const {
+    return contract(expected) && dispatch_->power_.running();
+}
+
+bool Reservation::contract(uint64_t expected) const {
+#else
+bool Reservation::permitted(uint64_t expected) const {
+#endif
     const auto &a=allocation_;
     const auto &h=a.hold;
     const auto &g=pool_;
 #ifdef ORCHARD_COLD_COPY
     if (!dispatch_ || !dispatch_->cold_.token || !dispatch_->cold_.token->live()) return false;
 #endif
-    return g.generation && g.ticket && readToken(a.lead)==expected && readToken(a.ready)==g.ticket &&
+    const bool current=g.generation && g.ticket && readToken(a.lead)==expected && readToken(a.ready)==g.ticket &&
         readToken(h.epoch)==g.generation && readToken(h.fifoReady)==g.generation &&
         readToken(h.ticket)==g.ticket && !readToken(a.reset) && readToken(a.ready)==g.ticket &&
-        readToken(a.lead)==expected && (!domain_ || domain_->same(a.device.mapper)) &&
-        (!dispatch_ || dispatch_->power_.running());
+        readToken(a.lead)==expected && (!domain_ || domain_->same(a.device.mapper));
+#ifdef ORCHARD_COLD_JOB
+    return current;
+#else
+    return current && (!dispatch_ || dispatch_->power_.running());
+#endif
 }
 
 bool Reservation::resetConfirmed() const {
@@ -93,6 +105,13 @@ bool Reservation::admissible() const {
 }
 
 bool Reservation::separate(const volatile void *p,size_t bytes) const {
+#ifdef ORCHARD_COLD_JOB
+    return dispatch_ && dispatch_->cold_.token && dispatch_->cold_.token->separate(p,bytes) &&
+           separateOwner(p,bytes);
+}
+
+bool Reservation::separateOwner(const volatile void *p,size_t bytes) const {
+#endif
 #ifdef ORCHARD_COLD_COPY
     if (!dispatch_ || !dispatch_->cold_.token ||
         !apart(p,bytes,dispatch_->cold_.token,sizeof(ColdTicket))) return false;
@@ -219,7 +238,16 @@ Report Session::execute(uint32_t tag,const Placement *prepared) {
                                      false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE) ||
         owner_.system_!=(prepared!=nullptr) || memory_.used_!=owner_.system_)
         return {Outcome::refused,kIOReturnBusy,kIOReturnBusy};
+#ifdef ORCHARD_COLD_JOB
+    // The two caller-owned objects are protected from all mapped pages.
+    // Check them against the worker itself, not against their own ranges.
+    const auto outside=[&](const volatile void *p,size_t n) {
+        return apart(p,n,this,sizeof(*this)) && owner_.separateOwner(p,n);
+    };
+    if (!unique(a_) || !outside(&copies_,sizeof(copies_)) || !outside(&memory_,sizeof(memory_)) ||
+#else
     if (!unique(a_) || !admits(&copies_,sizeof(copies_)) || !admits(&memory_,sizeof(memory_)) ||
+#endif
         !ready() || !card_.commandMatches(owner_.pool_.generation,false) || !ready())
         return {Outcome::refused,kIOReturnNotReady,kIOReturnSuccess};
     IOReturn cleanup=kIOReturnSuccess;

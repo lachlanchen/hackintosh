@@ -63,6 +63,15 @@ private:
     friend class Window;
     friend class Session;
     friend class Provider;
+#ifdef ORCHARD_COLD_JOB
+    template<class> friend class ColdJob;
+    bool protect(const ColdRanges &ranges) {
+        if (used_ || controls_.ranges_ || !ranges.full()) return false;
+        controls_.ranges_=&ranges;
+        return true;
+    }
+    void unprotect() { controls_.ranges_=nullptr; }
+#endif
     struct Reference;
     channel::Binding binding() const;
     bool current(Hold) const;

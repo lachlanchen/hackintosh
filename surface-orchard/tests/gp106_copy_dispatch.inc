@@ -102,7 +102,13 @@ struct DispatchPower {
     }
 };
 
+#ifdef ORCHARD_COLD_JOB
+void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered,
+                   job_fixture::Case which=job_fixture::Case::separate) {
+    using Case=job_fixture::Case;
+#else
 void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
+#endif
     using F=DispatchFault;
 #ifdef ORCHARD_COLD_COPY
     Fixture f(buffered,71);
@@ -131,7 +137,10 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     };
     if (fault==F::beforeReady) input.during=take;
     input.revokePower=fault==F::revokedProducer;
-    prepareCold(input);
+#ifdef ORCHARD_COLD_JOB
+    if (which==Case::separate)
+#endif
+        prepareCold(input);
     if (fault==F::betweenWill) {
         assert(ticket.active() && ticket.willChange(&pci)==orchard::PowerDrain::waitUs);
         assert(!ticket.active() && !ticket.willChange(&pci));
@@ -175,6 +184,15 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     pci.driver=&life;
     pci.lifetime=[](void *p,unsigned op) {
         auto &a=*static_cast<Authority *>(p);
+#ifdef ORCHARD_COLD_JOB
+        // Before adoption the programming side still holds the sole open.
+        if (a.pinned(0)) {
+            assert(!a.f.pci.client && !a.f.pci.command && !a.closes);
+            if (!op) assert(!a.opens++);
+            else assert(op==3 && a.opens==1 && !a.closes++);
+            return true;
+        }
+#endif
 #ifdef ORCHARD_COLD_COPY
         // The power worker already took the sole open. Count adoption,
         // and reject a second open even if the mock client went away.
@@ -329,6 +347,44 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     pci.changeCommand=DispatchPower::command;
 #endif
     pci.powerAnswer=DispatchPower::ack;
+#ifdef ORCHARD_COLD_JOB
+    if (which!=Case::separate) {
+        assert(fault==F::none && !pci.command && !life.opens && !life.closes);
+        assert(pci.open(&f.owner));
+        auto *const method=pci.changeCommand;
+        if (which>=Case::loseDecode)
+            power.fault=F(unsigned(F::ignoreDecode)+unsigned(which)-unsigned(Case::loseDecode));
+        job_fixture::Input request{which,ids,a,job,{lane,channels,domains},lead,f.epoch,ready,
+                                   f.ready,f.ticket,reset,
+                                   f.dma,copies,f.evidence,f.tag,&power,[](job_fixture::Input &x) {
+            auto &p=*static_cast<DispatchPower *>(x.context);
+            auto &device=p.life.f.pci;
+            assert(!device.command && device.client==&p.life.f.owner && !p.writes);
+            setupSurvey(p.life.f);
+            for (unsigned i:{1,4}) device.bar.pages[i].words[0x40c/4]=0x102;
+            device.changeCommand=DispatchPower::command;
+        }};
+        job_fixture::run(request);
+        assert(life.opens==1 && life.closes<=1 && !lead && life.pinned(0));
+        assert(!bus.bytes && !bus.controls.bytes && !bus.allocations &&
+               !bus.commands && !bus.controls.commands);
+        if (which>=Case::loseDecode) {
+            assert(life.closes==1 && b.transferred==(which>=Case::loseReturn));
+            assert(power.writes==1+unsigned(which)-unsigned(Case::loseDecode));
+        } else if (which==Case::normal || which==Case::copyWill) {
+            assert(life.closes==1 && hw.switches==2 && b.transferred && lease.commits==7 &&
+                   b.release(id) && power.writes==4);
+        } else {
+            assert(!hw.switches && !b.transferred);
+            const bool decode=which==Case::wrongRoute || (which>=Case::auditAlias && which<=Case::replacePayload);
+            assert(power.writes==(decode ? 2u : 0u));
+        }
+        pci.changeCommand=method;
+        domain.retire();
+        assert(!f.mapper.refs);
+        return;
+    }
+#endif
     if (fault==F::retired) power.retire();
 #ifdef ORCHARD_COLD_COPY
     if (fault==F::earlyWill) assert(ticket.willChange(&pci)==orchard::PowerDrain::waitUs);
@@ -532,6 +588,14 @@ static void checkCommandWord() {
 #endif
 
 void dispatchTests() {
+#ifdef ORCHARD_COLD_JOB
+    using Case=job_fixture::Case;
+    for (bool direct:{true,false}) for (bool buffered:{true,false})
+        for (unsigned i=1;i<unsigned(Case::count);++i)
+            checkDispatch(DispatchFault::none,direct,buffered,Case(i));
+    std::printf("GP106 combined worker: four complete jobs, %u interruptions, one open each. Host only.\n",
+                4*(unsigned(Case::count)-2));
+#endif
 #ifdef ORCHARD_COLD_COPY
     checkCommandWord<0,2>();
     checkCommandWord<2,6>();

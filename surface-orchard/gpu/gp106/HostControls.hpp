@@ -5,6 +5,9 @@
 #endif
 #include <IOKit/IOTypes.h>
 #include "CopyTrial.hpp"
+#ifdef ORCHARD_COLD_JOB
+#include "ColdRanges.hpp"
+#endif
 
 class IOBufferMemoryDescriptor;
 class IODMACommand;
@@ -24,6 +27,9 @@ class HostControls final {
     friend class HostSurvey;
     friend class Payload;
     friend class Window;
+#ifdef ORCHARD_COLD_JOB
+    const ColdRanges *ranges_=nullptr;
+#endif
     HostControls()=default;
     HostControls(const HostControls &)=delete;
     HostControls &operator=(const HostControls &)=delete;
@@ -60,6 +66,10 @@ class Payload final {
     IOReturn map(IOMapper &,HostControls &);
     IOReturn discard();
     IOBufferMemoryDescriptor *descriptor=nullptr;
+#ifdef ORCHARD_COLD_JOB
+    void *address_=nullptr;
+    void *currentAddress() const;
+#endif
     IODMACommand *command=nullptr;
     uint64_t io[pages]{};
     bool prepared=false;

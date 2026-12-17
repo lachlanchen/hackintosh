@@ -21,6 +21,17 @@ class Decode final {
     ColdTicket *bound=nullptr;
 #endif
     bool used=false,retired=false,attempted=false;
+#ifdef ORCHARD_COLD_JOB
+    template<class> friend class orchard::pascal::copy::ColdJob;
+    // The worker has returned. An initial refusal is not evidence
+    // that this open can be returned to the bus owner.
+    bool parked(const ColdTicket &ticket,const IODeviceMemory &expected,Isolation &out) const {
+        if (bound!=&ticket || !work.seeded || !attempted || bar!=&expected ||
+            work.pci.expected || !ticket.live()) return false;
+        out=work.pci;
+        return true;
+    }
+#endif
 
     bool candidate() const {
 #ifdef ORCHARD_PMU_POST
@@ -115,6 +126,9 @@ class Decode final {
             const auto &image=owner.work.image.image;
 #ifdef ORCHARD_COLD_COPY
             if (!owner.work.separateOutputs(address,n)) return false;
+#ifdef ORCHARD_COLD_JOB
+            if (owner.work.handoff && !owner.work.handoff->separate(p,n)) return false;
+#endif
 #endif
             return apart(this,sizeof(*this)) && apart(&owner,sizeof(owner)) &&
                    apart(owner.work.domain,sizeof(*owner.work.domain)) &&

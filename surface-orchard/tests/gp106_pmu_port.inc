@@ -203,7 +203,7 @@ static void checkPowerPort() {
     unsigned accepted=0,refused=0,cuts=0,ops=0,last=0;
     Words edges;
     for (bool both:{false,true}) {
-        Buffer good=fixture(0,512,true,both,1);
+        Buffer good=romFixture(0,512,true,both,1);
         good.resize(0x90000,0xff);
         for (unsigned policy=0;policy<4;++policy) {
             PowerRig r(good);

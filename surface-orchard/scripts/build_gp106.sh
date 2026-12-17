@@ -187,7 +187,7 @@ case ${1:-identity} in
     python3 -B tools/gp106_imports.py audit-word-build "$trace"
     file "$trace"
     exit 0 ;;
-  cold-copy|cold-copy-tsan)
+  cold-copy|cold-copy-tsan|cold-job|cold-job-tsan)
     python3 tools/build_pascal_launch.py
     probe_headers
     dma_headers
@@ -202,7 +202,12 @@ case ${1:-identity} in
     sources=()
     for unit in "${units[@]}"; do sources+=("gpu/gp106/$unit.cpp"); done
     sanitizer=address,undefined
-    if [[ $mode == cold-copy-tsan ]]; then sanitizer=thread; fi
+    if [[ $mode == *-tsan ]]; then sanitizer=thread; fi
+    trace="$out/ColdCopy.o"
+    if [[ $mode == cold-job* ]]; then
+      opts+=(-DORCHARD_COLD_JOB)
+      trace="$out/ColdJob.o"
+    fi
     xcrun clang++ "${opts[@]}" -O1 -fsanitize="$sanitizer" -fno-sanitize-recover=all \
       -I"$out/probe" -I"$out/fixture" -iquote tests -Wl,-dead_strip \
       tests/gp106_vbios.cpp tests/gp106_copy_window.cpp "${sources[@]}" -o "$out/cold-copy-test"
@@ -216,7 +221,6 @@ case ${1:-identity} in
         -c "gpu/gp106/$unit.cpp" -o "$out/$unit.o"
       objects+=("$out/$unit.o")
     done
-    trace="$out/ColdCopy.o"
     xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 "${objects[@]}" -o "$trace"
     imports=$(xcrun nm -ju "$trace")
     if [[ -z "$imports" || "$imports" == *orchard* ]]; then
@@ -526,7 +530,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|cold-copy|cold-copy-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

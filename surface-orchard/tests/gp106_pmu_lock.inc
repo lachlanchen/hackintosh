@@ -49,7 +49,9 @@ static void IOSimpleLockUnlock(IOSimpleLock *l) {
 static std::atomic<unsigned> pauseHandshake{0};
 #ifdef ORCHARD_COLD_COPY
 void IODelay(unsigned us) {
-    if (!rig) {
+    // The combined worker outlives the programming mappings. Once the
+    // fixture changes to the FIFO pages, advance the copy clock instead.
+    if (!rig || !rig->bar.rom) {
         assert(us==5);
         ++delays;
         return;

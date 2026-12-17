@@ -104,6 +104,11 @@ class BootImportTests(unittest.TestCase):
         self.check_exact_providers("ColdCopy.o", gpu.COLD_COPY_OBJECT,
                                    gpu.verify_cold_copy, owners, "__ZN11IOPCIDevice21extendedConfigWrite16Eyt")
 
+    def test_cold_job_uses_same_providers_but_its_own_worker(self):
+        self.assertNotIn(gpu.COLD_JOB_OBJECT, (gpu.COLD_COPY_OBJECT, gpu.PMU_POST_OBJECT, gpu.COPY_OBJECT))
+        self.check_exact_providers("ColdJob.o", gpu.COLD_JOB_OBJECT, gpu.verify_cold_job,
+                                   gpu.COLD_COPY_IMPORTS, gpu.ACK_SYMBOL)
+
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),
                                     ("Training", gpu.TRAINING_OBJECT, gpu.verify_training),

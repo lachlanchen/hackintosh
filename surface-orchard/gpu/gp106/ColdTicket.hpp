@@ -10,6 +10,9 @@
 #include "FrameProbe.hpp"
 #include "PmuIsolation.hpp"
 #include "PowerDrain.hpp"
+#ifdef ORCHARD_COLD_JOB
+#include "ColdRanges.hpp"
+#endif
 #ifdef KERNEL
 #include <IOKit/IOWorkLoop.h>
 #else
@@ -19,6 +22,9 @@ struct IOWorkLoop;
 namespace orchard::pascal {
 namespace pmu { template<class> class Decode; }
 namespace copy { class HostDispatch; }
+#ifdef ORCHARD_COLD_JOB
+namespace copy { template<class> class ColdJob; }
+#endif
 
 // Exclusive PCI ownership is required. A dword read/modify/write would
 // echo Status, including errors latched since the previous observation.
@@ -48,7 +54,16 @@ template<uint16_t Before,uint16_t After,class PCI,class Granted,class Accessible
 class ColdTicket final {
     template<class> friend class pmu::Decode;
     friend class copy::HostDispatch;
+#ifdef ORCHARD_COLD_JOB
+    template<class> friend class copy::ColdJob;
+    const ColdRanges *ranges_=nullptr;
+#endif
 public:
+#ifdef ORCHARD_COLD_JOB
+    bool separate(const volatile void *p,size_t length) const {
+        return !ranges_ || ranges_->separate(p,length);
+    }
+#endif
     ColdTicket(IOPCIDevice &parent,IOService &owner):parent_(parent),owner_(owner) {}
     ColdTicket(const ColdTicket &)=delete;
     ColdTicket &operator=(const ColdTicket &)=delete;

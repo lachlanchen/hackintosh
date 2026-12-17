@@ -111,7 +111,7 @@ struct Signal {
 static void checkPowerHost() {
     IOMapper system;
     IOMapper::gSystem=&system;
-    Buffer image=fixture(0,512,true,true,1);
+    Buffer image=romFixture(0,512,true,true,1);
     image.resize(0x90000,0xff);
     Words at,clear;
     unsigned finish=0;

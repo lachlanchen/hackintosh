@@ -36,6 +36,11 @@ public:
 private:
     friend class Session;
     friend class Provider;
+#ifdef ORCHARD_COLD_JOB
+    template<class> friend class ColdJob;
+    bool contract(uint64_t) const;
+    bool separateOwner(const volatile void *,size_t) const;
+#endif
 #ifdef ORCHARD_COLD_COPY
     // A copy grant cannot vouch for completion of the power controller.
     uint32_t expectedMarker() const override { return 0; }

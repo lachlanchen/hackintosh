@@ -104,7 +104,7 @@ static void checkPowerPoll() {
     checkIsolation();
     IOMapper system;
     IOMapper::gSystem=&system;
-    Buffer image=fixture(0,512,true,true,1);
+    Buffer image=romFixture(0,512,true,true,1);
     image.resize(0x90000,0xff);
     Words checks,acquisitions,clears;
     unsigned finish=0,finalRead=0;

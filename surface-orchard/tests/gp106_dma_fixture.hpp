@@ -33,6 +33,10 @@ struct Mapping {
     uint8_t *shadow=nullptr;
 #if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_ACR_DMA) || defined(ORCHARD_QUEUE_WINDOW)
     unsigned bufferRequests=0;
+#ifdef ORCHARD_COLD_JOB
+    void *redirect=nullptr;
+    unsigned after=0,views=0;
+#endif
     uint64_t physical=0;
     int shortPage=-1,splitPage=-1,badCpu=-1,sameHost=-1,movePage=-1;
     uint64_t cpuPage(unsigned i) const {
@@ -126,7 +130,13 @@ public:
         if (b.buffered) b.shadow=static_cast<uint8_t *>(std::calloc(1,n));
         return new IOBufferMemoryDescriptor{n};
     }
-    void *getBytesNoCopy() { return fixture::mapping(size).bytes; }
+    void *getBytesNoCopy() {
+        auto &b=fixture::mapping(size);
+#ifdef ORCHARD_COLD_JOB
+        if (b.redirect && ++b.views>b.after) return b.redirect;
+#endif
+        return b.bytes;
+    }
 #if defined(ORCHARD_COPY_CARD) || defined(ORCHARD_ACR_DMA) || defined(ORCHARD_QUEUE_WINDOW)
     uint64_t getPhysicalSegment(uint64_t off,IOByteCount *span,unsigned opts) {
         auto &b=fixture::mapping(size);

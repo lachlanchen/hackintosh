@@ -31,6 +31,10 @@ IOReturn HostControls::prepare(IOMapper &mapper) {
     if (!buffer_ || buffer_->getLength()!=bytes) return kIOReturnNoMemory;
     base_=static_cast<uint8_t *>(buffer_->getBytesNoCopy());
     if (!base_) return kIOReturnNoMemory;
+#ifdef ORCHARD_COLD_JOB
+    if (reinterpret_cast<uintptr_t>(base_)%page || (ranges_ && !ranges_->separate(base_,bytes)))
+        return kIOReturnIOError;
+#endif
     bzero(base_,bytes);
     cmd_=IODMACommand::withSpecification(kIODMACommandOutputHost64,systemDataBits,page,
         IODMACommand::kMapped,bytes,page,&mapper);
@@ -91,6 +95,13 @@ IOReturn HostControls::discard() {
     return rc;
 }
 
+#ifdef ORCHARD_COLD_JOB
+void *Payload::currentAddress() const {
+    return descriptor && address_ && descriptor->getLength()==sizeof(Data) &&
+           descriptor->getBytesNoCopy()==address_ ? address_ : nullptr;
+}
+#endif
+
 IOReturn Payload::reserve(IOMapper &mapper,const HostControls &controls,bool system) {
     if (descriptor || command || prepared) return kIOReturnBusy;
     if (system!=controls.active_) return kIOReturnNotReady;
@@ -98,6 +109,11 @@ IOReturn Payload::reserve(IOMapper &mapper,const HostControls &controls,bool sys
     if (!descriptor || descriptor->getLength()!=sizeof(Data)) return kIOReturnNoMemory;
     auto dst=descriptor->getBytesNoCopy();
     if (!dst || !controls.separate(dst,sizeof(Data))) return kIOReturnNoMemory;
+#ifdef ORCHARD_COLD_JOB
+    if (reinterpret_cast<uintptr_t>(dst)%page ||
+        (controls.ranges_ && !controls.ranges_->separate(dst,sizeof(Data)))) return kIOReturnIOError;
+    address_=dst;
+#endif
     bzero(dst,sizeof(Data));
     const auto bits=system ? uint8_t{systemDataBits} : uint8_t{vm::dmaBits};
     command=IODMACommand::withSpecification(kIODMACommandOutputHost64,bits,page,
@@ -117,6 +133,9 @@ IOReturn Payload::map(IOMapper &mapper,HostControls &controls) {
 }
 
 IOReturn Payload::discard() {
+#ifdef ORCHARD_COLD_JOB
+    address_=nullptr;
+#endif
     IOReturn rc=kIOReturnSuccess;
     bzero(io,sizeof(io));
     if (command) {

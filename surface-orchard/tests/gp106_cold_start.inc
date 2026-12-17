@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "gp106_cold_fixture.hpp"
+#ifdef ORCHARD_COLD_JOB
+#include "gp106_cold_job.inc"
+#endif
 
 static void checkColdAliases() {
-    Buffer image=fixture(0,512,true,true,1);
+    Buffer image=romFixture(0,512,true,true,1);
     image.resize(0x90000,0xff);
     for (bool early:{true,false}) for (bool record:{true,false}) {
         ColdRig r(image);
@@ -36,7 +39,7 @@ void prepareCold(ColdFixture &f) {
     }
     bar.calls=0;
     bar.routing=false;
-    Buffer image=fixture(0,512,true,true,1);
+    Buffer image=romFixture(0,512,true,true,1);
     image.resize(0x90000,0xff);
     const PowerHardware shared{pci,f.owner,f.mapper,f.epoch};
     {
@@ -99,7 +102,7 @@ void prepareCold(ColdFixture &f) {
 }
 
 static void checkColdCancellation() {
-    Buffer image=fixture(0,512,true,true,1);
+    Buffer image=romFixture(0,512,true,true,1);
     image.resize(0x90000,0xff);
     for (unsigned i=0;i<4;++i) {
         ColdRig r(image);

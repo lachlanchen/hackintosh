@@ -88,7 +88,7 @@ void descriptor(Buffer &b, unsigned at, unsigned n, bool main) {
     word(b, mem + 60, 76);
 }
 
-Buffer fixture(unsigned prefix, unsigned gap, bool extend, bool both, unsigned n) {
+Buffer romFixture(unsigned prefix, unsigned gap, bool extend, bool both, unsigned n) {
     const unsigned logical = gap ? primary : 0, phys = prefix + logical + gap;
     Buffer b(phys + primary);
     image(b, prefix, 0, 8, !gap, extend);
@@ -226,7 +226,7 @@ Result refuse(const uint8_t *bytes, size_t size) {
 }
 
 void invalid() {
-    const Buffer b = fixture(0, 0, true, true, 0);
+    const Buffer b = romFixture(0, 0, true, true, 0);
     auto expect = [&b](unsigned at, uint32_t v, unsigned len, Result why) {
         Buffer bad = b;
         for (unsigned k = 0; k < len; ++k) bad.at(at + k) = uint8_t(v >> (k * 8));
@@ -306,11 +306,11 @@ void invalid() {
     token(bad, 0, 2, 'i', 1, 5, 378);
     checksum(bad, 0, primary);
     assert(refuse(bad.data(), bad.size()) == Result::ambiguous);
-    bad = fixture(0, 512, true, true, 1);
+    bad = romFixture(0, 512, true, true, 1);
     word(bad, init + 24, primary - 6);
     checksum(bad, 0, primary);
     assert(refuse(bad.data(), bad.size()) == Result::initData);
-    bad = fixture(512, 1536, true, true, 1);
+    bad = romFixture(512, 1536, true, true, 1);
     for (size_t len = 0; len < bad.size(); ++len) refuse(bad.data(), len);
 }
 
@@ -377,7 +377,7 @@ void testCache(const uint8_t *input,size_t size);
 int main(int argc, char **argv) {
 #ifdef ORCHARD_TEST_EFI_CACHE
     if (argc==2 && !std::strcmp(argv[1],"--efi-cache")) {
-        const auto data=fixture(0,512,true,true,1);
+        const auto data=romFixture(0,512,true,true,1);
         testCache(data.data(),data.size());
         return 0;
     }
@@ -419,7 +419,7 @@ int main(int argc, char **argv) {
             for (bool extended : {false, true})
                 for (bool both : {false, true})
                     for (unsigned n = 0; n < 16; ++n) {
-                        compare(fixture(prefix, gap, extended, both, n), prefix, gap, both, n);
+                        compare(romFixture(prefix, gap, extended, both, n), prefix, gap, both, n);
                         ++accepted;
                     }
     invalid();
