@@ -37,6 +37,7 @@ typedef struct {
     orchard_stamp_word station,peer,probe,generation;
     orchard_stamp_word ordinal,edge_ns,expires_ns;
     unsigned char master[6];
+    unsigned char watch_group; /* Observe only. Consume the local slot before its first use. */
 } orchard_local_schedule;
 
 typedef struct {

@@ -33,6 +33,7 @@ static inline int orchard_phase_bound(mlan_adapter *a,orchard_probe *p)
 }
 
 #include "PeerWindowStamp.h"
+#include "PeerWindowWatch.h"
 
 /* The four observations are made in different dispatches, not in the
  * completion callback. If the scheduler has not advanced, wait for a
@@ -45,6 +46,7 @@ static inline int orchard_worker_phase(mlan_adapter *a,orchard_probe *p)
     orchard_clock_pair *q=&io->clocks;
     const orchard_aw_grant *g=&s->target.grant;
     if (io->retired || __atomic_load_n(&s->clock_active,__ATOMIC_ACQUIRE)) return 0;
+    if (p->watch.state>=OrchardWatchReading) return orchard_watch_step(a,p);
     if (!io->read_local) return (proof->target || proof->boundary.generation) ? orchard_phase_stop(a,s) : 0;
     if (!proof->target && (!orchard_aw_settled(&a->orchard_aw) ||
         a->orchard_aw.control.seen!=OrchardSyncComplete)) return 0;
@@ -88,7 +90,10 @@ static inline int orchard_worker_phase(mlan_adapter *a,orchard_probe *p)
         }
         if (!orchard_phase_mark(a,proof,&tick)) return orchard_phase_stop(a,s);
         if (!(proof->marks&1)) {
-            if (proof->marks==4) orchard_window_observe(a,p);
+            if (proof->marks==4) {
+                orchard_window_observe(a,p);
+                if (p->watch.state==OrchardWatchRequested) return orchard_watch_begin(a,p);
+            }
             return 0;
         }
     }

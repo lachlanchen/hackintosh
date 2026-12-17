@@ -89,7 +89,8 @@ static bool postObservation(Context *host,const orchard_peer_registration &initi
 static bool localScheduleValid(const orchard_local_schedule &clock,const orchard_observation &request,
                                const orchard_peer_registration &r,t_u64 now) {
     static const t_u8 zero[6]={};
-    return clock.generation && clock.station==request.station && clock.peer==request.peer &&
+    return clock.generation && clock.watch_group<=1 &&
+        clock.station==request.station && clock.peer==request.peer &&
         clock.probe==request.probe && orchard_aw_same_peer(&clock.binding,&request.binding) &&
         !(clock.master[0]&1) && __builtin_memcmp(clock.master,zero,6) &&
         __builtin_memcmp(clock.master,r.local[0],6) && __builtin_memcmp(clock.master,r.local[1],6) &&
@@ -162,6 +163,7 @@ bool queueObservation(Context *host,const orchard_peer_registration &initial,
         host->windowSample=now;
         s.local.context=host;
         s.local.read_local=readLocalSchedule;
+        if (schedule.watch_group) host->peerRenew.watch.state=OrchardWatchRequested;
     }
     return postObservation(host,initial,OrchardPredictQueued);
 }

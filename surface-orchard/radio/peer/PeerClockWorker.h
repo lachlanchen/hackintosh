@@ -24,6 +24,9 @@ static inline int orchard_predict_clock_return(orchard_probe *p,mlan_adapter *a,
                                                 const mlan_ioctl_req *r,mlan_status status)
 {
     if (!p || !r) return ORCHARD_FOREIGN;
+    // A late address response belongs to this mailbox even after a stop.
+    const int delivered=orchard_mailbox_complete(&p->watch.box,a,r,status);
+    if (delivered!=ORCHARD_FOREIGN) return delivered;
     orchard_prediction *s=&p->prediction;
     orchard_clock_pair *pair=MNULL;
     t_u32 slot=0;

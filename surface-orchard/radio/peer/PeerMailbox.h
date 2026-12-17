@@ -81,6 +81,22 @@ typedef struct {
     unsigned issued, completed, discard;
 } orchard_identity;
 
+#ifdef ORCHARD_HOST_MAILBOX
+enum { OrchardWatchOff, OrchardWatchRequested, OrchardWatchReading,
+       OrchardWatchMatched, OrchardWatchStopped };
+
+/* A third triple observes continuity after the first local edge. Never
+ * replace the two registration records or recycle their request buffers. */
+typedef struct {
+    orchard_mailbox box;
+    orchard_identity reads;
+    orchard_peer_registration result;
+    orchard_window_edge edge;
+    t_u64 requested_ns,last_ns;
+    unsigned state;
+} orchard_window_watch;
+#endif
+
 typedef struct orchard_probe {
     orchard_mailbox box;
     orchard_identity reads;
@@ -96,6 +112,7 @@ typedef struct orchard_probe {
     t_u16 out_sequence; /* only the serialized MLAN worker advances this */
     orchard_change change;
     orchard_prediction prediction;
+    orchard_window_watch watch;
     t_u64 bound_ns;
 #endif
     unsigned retired;

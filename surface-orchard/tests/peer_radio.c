@@ -154,6 +154,11 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
         if (filtering) {
             assert(!probe && !readback && !locked && !timed && filtering->step<OrchardActionSteps);
             assert(filtering->phase==orchard_action_state(filtering->step,OrchardActionSent));
+        } else if (timed && timed->watch.state==OrchardWatchReading) {
+            assert(!locked && !probe && adapter.orchard_probe_slot==timed);
+            assert(!timed->prediction.clock_active && !timed->publication.state);
+            assert(!adapter.orchard_aw.local.revision && !adapter.orchard_aw.remote.slot.start_ns);
+            assert(timed->watch.reads.completed+1==timed->watch.reads.issued);
         } else if (timed) {
             assert(!probe && !readback && !locked && adapter.orchard_probe_slot==timed);
             const orchard_prediction *s=&timed->prediction;
@@ -190,6 +195,14 @@ static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
     assert(orchard_tsf_phase(&clock_trial)==phase);
 #else
 #ifdef ORCHARD_STATION_RING
+    if (timed && readback) {
+        assert(readback==&timed->watch.reads && !probe && !pending && !pair && !secondary);
+        assert(orchard_mailbox_complete(&timed->box,&adapter,r,status)==ORCHARD_FOREIGN);
+        assert(orchard_host_clock_return(timed,&adapter,r,MLAN_STATUS_PENDING)==ORCHARD_STALE);
+        assert(orchard_host_clock_return(timed,&adapter,r,status)==ORCHARD_DELIVERED);
+        assert(orchard_host_clock_return(timed,&adapter,r,status)==ORCHARD_STALE);
+        return MLAN_STATUS_SUCCESS;
+    }
     if (timed) {
         assert(!probe && !readback && !pending && !pair && !secondary);
         orchard_prediction *s=&timed->prediction;

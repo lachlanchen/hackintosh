@@ -78,7 +78,7 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
 }
 
 extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *link,int bracketed,
-                                      const t_u64 *workerNow) {
+                                      const t_u64 *workerNow,int watch) {
     path->enter(stamp);
     auto &owner=path->card.owner;
     auto &renew=path->host.peerRenew;
@@ -112,13 +112,13 @@ extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *lin
     // A 16-bit rollover happens before the independently observed edge.
     orchard_local_schedule clock{*link,stationID,peerID,renew.token,79,65535,
         (stamp/1000+1000+65536+8192)*1000-5*Host::localPeriodNs,
-        renew.result.requested_ns+100000000,{}};
+        renew.result.requested_ns+100000000,{},static_cast<unsigned char>(watch)};
     // Direct-root test: the scheduler and both election frames agree.
     memcpy(clock.master,link->remote,6);
     if (workerNow) {
         assert(!Host::workerNow && bracketed && *workerNow==stamp);
         assert(!owner.observe(request,false,&clock));
-        for (unsigned n=0;n<16;++n) {
+        for (unsigned n=0;n<17;++n) {
             auto bad=clock;
             switch (n) {
             case 0: ++bad.station; break;
@@ -137,6 +137,7 @@ extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *lin
             case 13: memset(bad.master,0,6); break;
             case 14: memcpy(bad.master,link->local,6); break;
             case 15: memcpy(bad.master,renew.result.bssid,6); break;
+            case 16: bad.watch_group=2; break;
             }
             assert(!owner.observe(request,true,&bad) && renew.prediction.target.phase==OrchardPredictOff);
         }
@@ -145,6 +146,7 @@ extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *lin
     if (workerNow) {
         assert(renew.prediction.local.read_local==Host::readLocalSchedule);
         assert(renew.prediction.local.context==&path->host);
+        assert(renew.watch.state==(watch ? OrchardWatchRequested : OrchardWatchOff));
         Host::workerNow=workerNow;
         memset(&clock,0,sizeof(clock));
     }

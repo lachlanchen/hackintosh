@@ -4444,6 +4444,36 @@ posted without a corresponding end and a verified interface lifetime.
 This calculation does not authorize a transmission or change the
 station or any boot profile.
 
+#### Address continuity across a window group
+
+Four 16 TU windows occupy 65.536 ms. The first 100 ms address sample
+may expire between the measured start and the end of that group.
+Reusing a timestamp from a packet, or just moving the expiry, could
+pair measurements taken on different associations.
+
+The isolated controller can ask to observe one group by setting
+`watch_group=1` on its local schedule. The [MLAN worker](../radio/peer/PeerWindowWatch.h)
+withdraws the local slot immediately after measuring the fourth phase
+mark. There is no transmit opportunity on this path. Require a clean
+mailbox, the same channel plan and policy, and the same address,
+association and scheduler identities. While the original observation
+is still valid, issue a separate three-GET address check. It has private
+storage, callback routing and tokens 14 through 16 relative to the
+original probe. The [issue path](../radio/peer/PeerIdentity.h) checks
+the overlap deadline again immediately before publishing each request.
+
+All three replies must arrive before the old deadline. Date the new
+100 ms **measurement** from the fourth mark, not the last reply. This
+does not refresh the port registration, extend the local clock, change
+the active policy or restore a slot. On a stale result the worker
+discards the edge. No call transfers an event to Apple.
+
+The [station-ring fixture](../tests/peer_window_watch.inc) checks a
+match across the original expiry and refusal at the new expiry, eight
+faults at each of three replies and ten changes after matching. The
+observations use a synthetic station, not an iPhone. This mode is
+absent from both ordinary startup and the Kingston station drivers.
+
 #### Peer import resolution
 
 The two build commands above also run a [kernel library check](../tools/peer_imports.py)
