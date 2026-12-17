@@ -43,6 +43,15 @@ static void capabilityCache() {
                 c.work.gate=true;
                 assert(s.owner.advertisedChannel(&s.station)==home);
                 assert(!s.owner.advertisedChannel(port->peer));
+                assert(s.owner.creationHistory()==1 && !c.reportCalls);
+                if (i==Card::none) {
+                    auto wrong=s.request;
+                    wrong.mac[4]^=0x80;
+                    const auto original=wrong;
+                    assert(s.station.setVIRTUAL_IF_CREATE(&wrong)==kIOReturnNotReady);
+                    assert(!memcmp(&original,&wrong,sizeof(wrong)) && !port->accepted);
+                    assert(s.owner.creationHistory()==(1|2|64|128) && !c.reportCalls);
+                }
                 if (i!=unclaimed)
                     assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnSuccess);
                 c.work.gate=false;
@@ -50,6 +59,7 @@ static void capabilityCache() {
                 else {
                     fire();
                     assert(r.loads==1 && scheduled->due==now+250000000);
+                    assert(c.reportCalls==1 && c.reported==(i==Card::none ? (1|2|64|128|256) : (1|2|256)));
                     if (i==revoked) s.host.paired=false;
                     if (i==changed) r.bits[4]=0;
                     if (foreign) {

@@ -155,22 +155,37 @@ IOReturn OrchardPeerOwner::typedCreation(IO80211SkywalkInterface *sender,
     // An existing dispatch can only enter with our exact owned copy.
     // A different typed call must acquire its own turn, even on reentry.
     if (&request==&task.command) return create(sender,&request);
+    // Internal submissions above do not prove that the family asked.
+    note(CreationBit::entered);
+    auto refuse=[&](CreationBit bit) {
+        note(bit);
+        return kIOReturnNotReady;
+    };
     Guard running(task.worker);
     if (!running || !sender || !task.wifi || !task.wifi->inGate() || !current_thread() ||
-        sender!=task.infra || task.last!=Advance::renewing) return kIOReturnNotReady;
+        sender!=task.infra || task.last!=Advance::renewing) return refuse(CreationBit::notReady);
     const auto original=request;
-    if (original.role!=APPLE80211_VIF_AWDL) return kIOReturnUnsupported;
+    if (original.role!=APPLE80211_VIF_AWDL) {
+        note(CreationBit::otherRole);
+        return kIOReturnUnsupported;
+    }
     orchard_peer_registration fresh{};
     {
         Guard guard(busy);
-        if (!guard || claimed || task.writer || stage!=Stage::checking || !valid() ||
-            !MarvellW8897MlanHost::readPeer(host,generation,true,fresh) ||
+        if (!guard || claimed || task.writer || stage!=Stage::checking || !valid())
+            return refuse(CreationBit::notReady);
+        if (!creating(timeNS())) return refuse(CreationBit::tooLate);
+        if (!MarvellW8897MlanHost::readPeer(host,generation,true,fresh) ||
             !orchard_registration_renewed(&initial,&fresh,bound) ||
-            !valid() || !creating(timeNS())) return kIOReturnNotReady;
+            !valid()) return refuse(creating(timeNS()) ? CreationBit::noPair : CreationBit::tooLate);
+        if (!creating(timeNS())) return refuse(CreationBit::tooLate);
+        if (__builtin_memcmp(original.mac,fresh.local[1],6)) note(CreationBit::differentAddress);
     }
     Creation op(fresh,original);
     op.used=true;
-    return finishCreation(sender,op,&request);
+    const auto rc=finishCreation(sender,op,&request);
+    note(rc==kIOReturnSuccess ? CreationBit::nameReturned : CreationBit::denied);
+    return rc;
 }
 
 IOReturn OrchardPeerOwner::finishCreation(IO80211SkywalkInterface *sender,Creation &op,

@@ -57,7 +57,10 @@ bool OrchardPeerOwner::publishCapabilities(bool &waiting) {
     cache.caller=nullptr;
     cache.phase=Cache::current;
     if (cache.answered && !cache.duplicate && valid() && cacheMatches(home) &&
-        checkedChannel(station)==home) return true;
+        checkedChannel(station)==home) {
+        note(CreationBit::offered);
+        return true;
+    }
     endAdmission();
     (void)withdrawCapabilities();
     return false;

@@ -4318,6 +4318,31 @@ of trying a second name. The host test compares one successful return,
 22 refusal cases and a late change to each of 32 request bytes. This
 does not start the worker on hardware or implement a peer data path.
 
+#### Creation history
+
+Only the isolated peer build reports `OrchardPeerCreateHistory`.
+The retained worker publishes after a claim or during teardown, never
+from the setter. Bits accumulate; they are not a current link state.
+Missing history is inconclusive. No names, addresses or packets are
+included. Internal submissions do not count as inbound requests.
+
+| Bit value | Observation |
+|---:|---|
+| 1 | Family capability offer verified |
+| 2 | External typed setter entered |
+| 4 | Worker, sender or station not ready |
+| 8 | Different role |
+| 16 | No current paired registration |
+| 32 | Creation window expired or clock invalid |
+| 64 | Address differed from the firmware readback |
+| 128 | Final creation refused |
+| 256 | Name returned to the typed caller, not proof of delivery |
+
+Host tests reject a mismatched address without opening output, then
+accept the correct request before expiry. The TSan build linked with
+1,083 imports and 2,361 methods. The Kingston survey does not include
+this experimental peer controller.
+
 #### One off-gate network worker
 
 The [experimental overlay](../trials/peer-pump.patch) adds one passive

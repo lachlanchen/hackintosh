@@ -136,8 +136,10 @@ static void pump() {
                         s.host.ready=s.host.paired=true;
                         c.work.gate=true;
                         assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnSuccess);
+                        assert(!c.reportCalls);
                         c.work.gate=false;
                         for (unsigned j=0;j<6;++j) fire();
+                        assert(c.reportCalls==1 && (c.reported&(2|256))==(2|256));
                         if (i==8) end();
                         if (i==9) c.inactive=true;
                         if (i==10) s.host.paired=false;

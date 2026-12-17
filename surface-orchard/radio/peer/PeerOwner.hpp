@@ -118,6 +118,13 @@ public:
     // Only the synchronous typed IO80211InfraProtocol method. Never use
     // a BSD envelope, an opaque ioctl argument or a saved address here.
     IOReturn typedCreation(IO80211SkywalkInterface *,apple80211_virt_if_create_data &);
+    // Historical observations, not current state or authority. Never
+    // retain a request, address, caller or timing sample for diagnostics.
+    enum class CreationBit : uint32_t {
+        offered=1, entered=2, notReady=4, otherRole=8, noPair=16,
+        tooLate=32, differentAddress=64, denied=128, nameReturned=256
+    };
+    uint32_t creationHistory() const { return __atomic_load_n(&history,__ATOMIC_RELAXED); }
     // Serialized worker, outside both command gates.
     bool publish();
     bool refresh();
@@ -161,6 +168,8 @@ private:
         explicit operator bool() const { return flag!=nullptr; }
     };
     bool stopping() const { return __atomic_load_n(&closing,__ATOMIC_ACQUIRE); }
+    uint32_t history=0;
+    void note(CreationBit bit) { __atomic_fetch_or(&history,uint32_t(bit),__ATOMIC_RELAXED); }
     static uint64_t timeNS();
     bool publishing(uint64_t now) const {
         return initial.sampled_ns && now>=initial.sampled_ns && now-initial.sampled_ns<5000000000ULL;

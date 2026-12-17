@@ -27,6 +27,7 @@ public:
 private:
     static void fired(thread_call_param_t,thread_call_param_t);
     void turn();
+    void reportCreation();
     void closeLocked();
     void finish();
     IOLock *lock=nullptr;
@@ -42,5 +43,6 @@ private:
     Host *context=nullptr;
     uint64_t token=0;
     unsigned interval=0;
+    uint32_t reported=UINT32_MAX;
     Advance last=Advance::rejected;
 };

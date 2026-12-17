@@ -411,6 +411,15 @@ public:
     IO80211SkywalkInterface *wifi=nullptr;
     OrchardPeerOwner owner;
     OrchardPeerOwner &peerOwner=owner;
+    unsigned reportCalls=0,reported=0;
+    bool setProperty(const char *name,uint32_t bits,unsigned width) {
+        assert(!work.inGate() && !isInactive() && width==32 && !(bits&~511u));
+        assert(!strcmp(name,"OrchardPeerCreateHistory") && (bits&reported)==reported);
+        assert(!reportCalls || bits!=reported);
+        ++reportCalls;
+        reported=bits;
+        return true;
+    }
     bool get(IONetworkInterface *&p) override { return owner.offer(p); }
     void abortOffer() override {
         if (fault==16) {

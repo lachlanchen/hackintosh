@@ -707,7 +707,9 @@ static void typedCreation() {
         auto &o=s.owner;
         auto turn=[&](bool close=false) { return o.service(&c,&s.host,21,close); };
         auto &v=s.request;
+        assert(!o.creationHistory());
         assert(o.typedCreation(&s.station,v)==kIOReturnNotReady);
+        assert(o.creationHistory()==(2|4));
         c.work.gate=false;
         assert(turn()==A::waiting);
         auto *p=s.client();
@@ -747,6 +749,12 @@ static void typedCreation() {
         const auto before=v;
         const auto result=s.station.setVIRTUAL_IF_CREATE(&v);
         assert((result==kIOReturnSuccess)==(i==0) && p->accepted==(i==0));
+        const auto bits=o.creationHistory();
+        assert((bits&6)==6 && !(bits&~511u) && bool(bits&256)==(i==0));
+        assert(bool(bits&8)==(i==1) && bool(bits&64)==(i==5));
+        if (i==5) assert(bits&128);
+        if (i==6) assert(bits&16);
+        if (i==12) assert(bits&32);
         auto expected=before;
         if (i==0) memcpy(expected.bsd_name,"awdl8",6);
         if (i==11) expected.role=0;
@@ -848,6 +856,7 @@ static void registrationTimes() {
                 const bool ok=o.submit(&s.station,job)==kIOReturnSuccess;
                 fault=0;
                 assert(ok==(mode==3) && bool(job.name())==ok && p->accepted==ok);
+                assert(!o.creationHistory()); // Not an external family request.
             }
             c.work.gate=false;
             assert(turn(true)==A::draining);
