@@ -25,10 +25,13 @@ struct Context {
     void *windowCall=nullptr;
     t_u32 windowState=0;
     t_ptr windowToken=0;
-    t_u64 windowOpening=0,windowLatest=0;
+    t_u64 windowOpening=0,windowLatest=0,windowNext=0;
+    orchard_local_schedule windowClock{};
+    t_u64 windowSample=0;
 };
 static Context *active;
 static t_u64 clockNs;
+static const t_u64 *workerNow;
 static unsigned fault,scheduled;
 static bool isShuttingDown(Context *host) { return host->closing; }
 static bool locked;
@@ -68,6 +71,10 @@ static void thread_call_enter(void *call) {
     if (fault==13) active->closing=true;
 }
 static mlan_status bootTimeCallback(t_void *,t_u64 *now) {
+    if (workerNow && !active) {
+        *now=*workerNow;
+        return MLAN_STATUS_SUCCESS;
+    }
     *now=clockNs;
     switch (fault) {
     case 6: ++active->linkGeneration; break;
@@ -213,7 +220,7 @@ extern "C" void peer_gate_observation(orchard_probe *second,t_u64 stamp,unsigned
     case 4: host.adapter=nullptr; break;
     case 5: host.mainCall=nullptr; break;
     }
-    assert(queueObservation(&host,r,request,false)==(interrupt>13));
+    assert(queueObservation(&host,r,request,false,nullptr)==(interrupt>13));
     assert(scheduled==unsigned(interrupt>=13));
     if (interrupt==13) assert(second->box.cancelled);
     active=nullptr;

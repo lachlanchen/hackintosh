@@ -377,6 +377,7 @@ int main(int argc, char **argv) {
         IOMapper system;
         IOMapper::gSystem=&system;
         checkColdAliases();
+        checkColdCancellation();
         coldDispatchTests();
         assert(!system.refs);
         IOMapper::gSystem=nullptr;

@@ -15,6 +15,11 @@ class Decode final {
     Poll<Bus> work;
     IOLock &commands;
     IODeviceMemory *bar=nullptr;
+#ifdef ORCHARD_COLD_COPY
+    // Only the winner of reserve() can bind or revoke this ticket.
+    // Access under commands; work.handoff is also used during preflight.
+    ColdTicket *bound=nullptr;
+#endif
     bool used=false,retired=false,attempted=false;
 
     bool candidate() const {
@@ -131,6 +136,9 @@ public:
         IOLockLock(&commands);
         retired=true;
         work.revoke();
+#ifdef ORCHARD_COLD_COPY
+        if (bound) bound->revoke();
+#endif
         IOLockUnlock(&commands);
     }
 #if defined(ORCHARD_COLD_COPY)
@@ -157,6 +165,10 @@ public:
             (ticket && !ticket->reserve())) return refused;
 #endif
         IOLockLock(&commands);
+#ifdef ORCHARD_COLD_COPY
+        bound=ticket;
+        if (retired && bound) bound->revoke();
+#endif
 #ifdef ORCHARD_PMU_POST
         if (live() && domain.same(work.d.mapper)) {
             work.domain=&domain;

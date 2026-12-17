@@ -19,7 +19,8 @@ namespace orchard::pascal {
 namespace pmu { template<class> class Decode; }
 namespace copy { class HostDispatch; }
 
-// Wired, private storage owned until both workers and any callbacks drain.
+// Wired, private storage owned until both workers and any callbacks drain,
+// including the last Decode::revoke() even after the ticket was consumed.
 // One cold attempt, one consumer. A premature claim burns the ticket
 // without reading any field that the producer could still be writing.
 class ColdTicket final {

@@ -84,9 +84,58 @@ static bool postObservation(Context *host,const orchard_peer_registration &initi
     return false;
 }
 
+#include "PeerTurn.hpp"
+
+static bool localScheduleValid(const orchard_local_schedule &clock,const orchard_observation &request,
+                               const orchard_peer_registration &r,t_u64 now) {
+    static const t_u8 zero[6]={};
+    return clock.generation && clock.station==request.station && clock.peer==request.peer &&
+        clock.probe==request.probe && orchard_aw_same_peer(&clock.binding,&request.binding) &&
+        !(clock.master[0]&1) && __builtin_memcmp(clock.master,zero,6) &&
+        __builtin_memcmp(clock.master,r.local[0],6) && __builtin_memcmp(clock.master,r.local[1],6) &&
+        __builtin_memcmp(clock.master,r.bssid,6) &&
+        clock.edge_ns && clock.edge_ns<=now && now-clock.edge_ns<localPeriodNs &&
+        clock.expires_ns>now && clock.expires_ns-r.requested_ns<=100000000 &&
+        clock.ordinal<UINT64_MAX-(clock.expires_ns-clock.edge_ns-1)/localPeriodNs;
+}
+
+// MLAN worker only. The callback is fixed here; neither a remote frame nor
+// an Apple control supplies a function pointer or a borrowed clock object.
+static int readLocalSchedule(void *ctx,orchard_local_tick *out) {
+    auto *host=static_cast<Context *>(ctx);
+    if (!host || !out || !samePeerPair(host,host->peerProbe.result)) return 0;
+    const auto &p=host->peerRenew;
+    const auto &s=p.prediction;
+    const auto &clock=host->windowClock;
+    const auto phase=__atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE);
+    const auto change=__atomic_load_n(&p.change.phase,__ATOMIC_ACQUIRE);
+    const bool ready=phase==OrchardPredictArmed && change==OrchardChangeIdle;
+    t_u64 now=0;
+    if ((!ready && (phase!=OrchardPredictOwned || change!=OrchardChangeUnbound)) ||
+        !s.bracketed || !s.calibration.consumed || s.local.retired || s.local.context!=ctx ||
+        s.local.read_local!=readLocalSchedule || s.policy>=UINT64_MAX-6 ||
+        !clock.generation || clock.probe!=p.token || !orchard_aw_same_peer(&clock.binding,&s.peer) ||
+        bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || now<s.last_ns ||
+        phase!=__atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE) ||
+        change!=__atomic_load_n(&p.change.phase,__ATOMIC_ACQUIRE) ||
+        !samePeerPair(host,host->peerProbe.result)) return 0;
+    const t_u64 ordinal=peerOrdinal(clock.ordinal,clock.edge_ns,host->windowSample,clock.expires_ns,now);
+    if (ordinal==UINT64_MAX) return 0;
+    // The pre-guard prediction and the six subsequent control commits
+    // have different policy numbers. MLAN checks the live number as well.
+    out->binding=clock.binding;
+    out->generation=clock.generation;
+    out->policy=s.policy+(ready ? 6 : 0);
+    out->ordinal=ordinal;
+    __builtin_memcpy(out->master,clock.master,6);
+    host->windowSample=now;
+    return 1;
+}
+
 bool queueObservation(Context *host,const orchard_peer_registration &initial,
-                      const orchard_observation &request,bool bracketed) {
+                      const orchard_observation &request,bool bracketed,const orchard_local_schedule *clock) {
     static const uint8_t zero[6]={};
+    const auto schedule=clock ? *clock : orchard_local_schedule{};
     const auto &link=request.binding;
     uint64_t now=0;
     if (!request.station || !request.peer || request.station==request.peer ||
@@ -97,7 +146,8 @@ bool queueObservation(Context *host,const orchard_peer_registration &initial,
         __builtin_memcmp(link.local,initial.local[1],6) || (link.remote[0]&1) ||
         !__builtin_memcmp(link.remote,zero,6) || !__builtin_memcmp(link.remote,link.local,6) ||
         !__builtin_memcmp(link.remote,initial.local[0],6) || !__builtin_memcmp(link.remote,initial.bssid,6) ||
-        !observationTime(host,initial,request.probe,now)) return false;
+        !observationTime(host,initial,request.probe,now) ||
+        (clock && (!bracketed || !localScheduleValid(schedule,request,host->peerRenew.result,now)))) return false;
     auto &s=host->peerRenew.prediction;
     t_u32 off=OrchardPredictOff;
     if (!__atomic_compare_exchange_n(&s.target.phase,&off,OrchardPredictOwned,false,
@@ -107,6 +157,12 @@ bool queueObservation(Context *host,const orchard_peer_registration &initial,
     s.ppm=request.ppm;
     s.worst_ns=request.worst_ns;
     s.last_ns=now;
+    if (clock) {
+        host->windowClock=schedule;
+        host->windowSample=now;
+        s.local.context=host;
+        s.local.read_local=readLocalSchedule;
+    }
     return postObservation(host,initial,OrchardPredictQueued);
 }
 

@@ -17,6 +17,7 @@ struct ColdFixture {
     void (*during)(ColdFixture &)=nullptr;
     IOWorkLoop loop{};
     unsigned opens=0;
+    bool revokePower=false;
 };
 void prepareCold(ColdFixture &);
 void coldDispatchTests();

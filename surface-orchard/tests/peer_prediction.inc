@@ -5,7 +5,8 @@
 
 extern void peer_handoff_begin(orchard_probe *,orchard_probe *,t_u64);
 extern void peer_handoff_create(t_u64);
-extern void peer_handoff_observe(t_u64,const orchard_peer_binding *,int);
+extern void peer_handoff_observe(t_u64,const orchard_peer_binding *,int,const t_u64 *);
+extern void peer_handoff_clock_checks(void);
 extern void peer_handoff_receipts(t_u64,unsigned,const orchard_cross_event *,const orchard_cross_event *);
 extern void peer_handoff_confirm(t_u64,unsigned,const orchard_rx_latch *,const orchard_rx_latch *);
 extern void peer_handoff_management(t_u64,int,const t_u8 *);
@@ -15,6 +16,7 @@ extern void peer_handoff_read(t_u64,const orchard_sync_request *);
 extern void peer_handoff_replace(t_u64,unsigned);
 extern void peer_handoff_stop(t_u64,unsigned,unsigned);
 extern void peer_window_sample(void *,t_ptr,t_u64,t_u64,t_u64);
+extern unsigned peer_early_trace(void *,t_u64,t_u64 *);
 static unsigned wake_checks;
 
 static void predict_wake(void *context,t_ptr token,t_u64 measured,t_u64 opening,t_u64 latest)
@@ -152,6 +154,7 @@ static void predict_main(void)
 static orchard_local_tick active_tick;
 static unsigned local_accepted,local_refused,local_fault,local_aligned,align_fault,boundary_fault;
 static t_u64 aligned_at;
+static int binding_clock;
 static int read_ordinal(void *context,orchard_local_tick *out)
 {
     assert(!locked && adapter.mlan_processing && context==&active_tick);
@@ -175,8 +178,10 @@ static void measure_local(orchard_probe *p,const orchard_local_tick *start)
     assert(s->target.phase==OrchardPredictArmed && !s->clock_active && !q->issued);
     assert(!adapter.orchard_aw.local.revision && !timed && !pair && !pending);
     if (!aligned_at) active_tick=*start;
-    io->read_local=read_ordinal;
-    io->context=&active_tick;
+    if (!binding_clock) {
+        io->read_local=read_ordinal;
+        io->context=&active_tick;
+    }
     timed=p;
     for (unsigned j=0;j<2;++j) {
         writes=0;
@@ -623,12 +628,13 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         return;
     }
     const int via_gate=i<LastInstant || i>=EndDuringAction;
-    const int automated=i==LastInstant || (i>=AnchorLeadLate && i<=AnchorOverlap) ||
+    binding_clock=i==InsideNext && !replace && !local_fault;
+    const int automated=binding_clock || i==LastInstant || (i>=AnchorLeadLate && i<=AnchorOverlap) ||
                         (!replace && (i==InsideClock || i==WrappedNS || i==WrappedUS));
     const enum anchor_path path=!(via_gate && automated) ? SplitCommand :
                                 i==WrappedNS ? BusyStation : FreeStation;
     if (via_gate) {
-        peer_handoff_observe(now,&link,automated);
+        peer_handoff_observe(now,&link,automated,binding_clock ? &now : NULL);
         assert(s->target.phase==OrchardPredictQueued && !adapter.orchard_aw.prediction);
         predict_main(); // busy station
         assert(s->target.phase==OrchardPredictQueued && !adapter.orchard_aw.prediction);
@@ -825,24 +831,40 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         active_tick=(orchard_local_tick){.binding=link,.generation=79,.ordinal=65539};
         if (boundary_fault==10) ++active_tick.ordinal;
         __builtin_memcpy(active_tick.master,s->target.grant.master,6);
-        s->local.read_local=read_ordinal;
-        s->local.context=&active_tick;
-        now=aligned_at-200000;
-        predict_main();
-        assert(s->local.proof.boundary.lower_ns==now && !s->local.proof.boundary.upper_ns);
-        now=aligned_at+200000;
-        switch (boundary_fault) {
-        case 1: s->local.read_local=NULL; break;
-        case 2: ++active_tick.generation; break;
-        case 3: ++active_tick.ordinal; break;
-        case 4: ++active_tick.master[5]; break;
-        case 5: ++active_tick.binding.association; break;
-        case 7: now=aligned_at+800001; break;
-        case 8: now=aligned_at-200001; break;
-        case 9: now=slot.start_ns; break;
+        if (!binding_clock) {
+            s->local.read_local=read_ordinal;
+            s->local.context=&active_tick;
         }
-        predict_main();
-        if (boundary_fault) {
+        if (!boundary_fault) {
+            t_u64 turns[17];
+            const unsigned count=peer_early_trace(p,now,turns);
+            assert(count>2 && count<=17 && turns[count-1]==slot.start_ns);
+            for (unsigned n=0;n+1<count;++n) {
+                assert(now<turns[n] && turns[n]<slot.start_ns);
+                now=turns[n];
+                predict_main();
+                assert(s->target.phase==OrchardPredictWaiting && !p->change.phase &&
+                       !s->local.clocks.issued && !p->publication.state);
+            }
+            const orchard_boundary *edge=&s->local.proof.boundary;
+            assert(edge->lower_ns<aligned_at && edge->upper_ns>=aligned_at &&
+                   edge->upper_ns-edge->lower_ns==500000);
+        } else {
+            now=aligned_at-200000;
+            predict_main();
+            assert(s->local.proof.boundary.lower_ns==now && !s->local.proof.boundary.upper_ns);
+            now=aligned_at+200000;
+            switch (boundary_fault) {
+            case 1: s->local.read_local=NULL; break;
+            case 2: ++active_tick.generation; break;
+            case 3: ++active_tick.ordinal; break;
+            case 4: ++active_tick.master[5]; break;
+            case 5: ++active_tick.binding.association; break;
+            case 7: now=aligned_at+800001; break;
+            case 8: now=aligned_at-200001; break;
+            case 9: now=slot.start_ns; break;
+            }
+            predict_main();
             if (boundary_fault==10) {
                 assert(s->target.phase==OrchardPredictWaiting);
                 now=slot.start_ns;
@@ -853,14 +875,15 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
                    !adapter.orchard_aw.local.revision);
             return;
         }
-        assert(s->local.proof.boundary.upper_ns==now && !s->local.clocks.issued);
         assert(!p->change.phase && !p->publication.state && !adapter.orchard_aw.local.revision);
     }
-    now=slot.start_ns-1;
-    predict_main();
+    if (!aligned_at) {
+        now=slot.start_ns-1;
+        predict_main();
+    }
     if (started) assert(wake_checks==1);
     assert(s->target.phase==OrchardPredictWaiting && !p->change.phase);
-    ++now;
+    now=slot.start_ns;
     const t_u64 end=slot.end_ns-slot.worst_ns;
     if (i==LastInstant) now=end;
     if (i>=TooLate) {
@@ -982,7 +1005,7 @@ static void prediction_cases(t_u8 fields[77])
     // A late lead skips a window and its trail; bad witnesses skip just the trail.
     const unsigned packets=BrokenFCS-CorruptAction+1+2;
     const unsigned windows=2*(PredictEnd+LastInstant-2)-1;
-    const unsigned bracket_frames=4*(5+AnchorOverlap-AnchorLeadLate)-1-(AnchorLostEra-AnchorCopied+1);
+    const unsigned bracket_frames=4*(6+AnchorOverlap-AnchorLeadLate)-1-(AnchorLostEra-AnchorCopied+1);
     assert(projected_frames==windows*packets+22+bracket_frames);
     assert(measured_frames==projected_frames+56*packets);
     // These trials take the automatic path, including a frame while
@@ -1005,5 +1028,5 @@ static void prediction_cases(t_u8 fields[77])
            (unsigned)ingress.progressed-measured_frames);
     printf("Worker phase: four local windows, eight fixed request addresses, %u faults, %u additional frames.\n",
            local_refused,measured_frames-projected_frames);
-    puts("Station receipt gate: six timestamp pairs and 120 invalid proofs, including both narrow wraps.");
+    puts("Station receipt gate: eight timestamp pairs and 160 invalid proofs, including both narrow wraps.");
 }

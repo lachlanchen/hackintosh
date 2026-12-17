@@ -77,7 +77,8 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
     path->leave(0);
 }
 
-extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *link,int bracketed) {
+extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *link,int bracketed,
+                                      const t_u64 *workerNow) {
     path->enter(stamp);
     auto &owner=path->card.owner;
     auto &renew=path->host.peerRenew;
@@ -107,10 +108,98 @@ extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *lin
         assert(!owner.observe(bad,bracketed) && renew.prediction.target.phase==OrchardPredictOff);
         Host::clockNs=stamp;
     }
-    assert(owner.observe(request,bracketed) && !owner.observe(request,!bracketed));
+    // The synchronized software clock was already running at registration.
+    // A 16-bit rollover happens before the independently observed edge.
+    orchard_local_schedule clock{*link,stationID,peerID,renew.token,79,65535,
+        (stamp/1000+1000+65536+8192)*1000-5*Host::localPeriodNs,
+        renew.result.requested_ns+100000000,{2,0,0,0,0,17}};
+    if (workerNow) {
+        assert(!Host::workerNow && bracketed && *workerNow==stamp);
+        assert(!owner.observe(request,false,&clock));
+        for (unsigned n=0;n<16;++n) {
+            auto bad=clock;
+            switch (n) {
+            case 0: ++bad.station; break;
+            case 1: ++bad.peer; break;
+            case 2: ++bad.probe; break;
+            case 3: ++bad.binding.epoch[1]; break;
+            case 4: ++bad.binding.channel; break;
+            case 5: ++bad.binding.association; break;
+            case 6: bad.generation=0; break;
+            case 7: bad.edge_ns=stamp+1; break;
+            case 8: bad.edge_ns=stamp-Host::localPeriodNs; break;
+            case 9: bad.expires_ns=stamp; break;
+            case 10: ++bad.expires_ns; break;
+            case 11: bad.ordinal=UINT64_MAX-1; break;
+            case 12: bad.master[0]|=1; break;
+            case 13: memset(bad.master,0,6); break;
+            case 14: memcpy(bad.master,link->local,6); break;
+            case 15: memcpy(bad.master,renew.result.bssid,6); break;
+            }
+            assert(!owner.observe(request,true,&bad) && renew.prediction.target.phase==OrchardPredictOff);
+        }
+    }
+    assert(owner.observe(request,bracketed,workerNow ? &clock : nullptr) && !owner.observe(request,!bracketed));
+    if (workerNow) {
+        assert(renew.prediction.local.read_local==Host::readLocalSchedule);
+        assert(renew.prediction.local.context==&path->host);
+        Host::workerNow=workerNow;
+        memset(&clock,0,sizeof(clock));
+    }
     assert(renew.prediction.bracketed==bracketed);
     memset(&request,0,sizeof(request));
     path->leave(1);
+}
+
+extern "C" void peer_handoff_clock_checks(void) {
+    auto &h=path->host;
+    auto &p=h.peerRenew;
+    auto &s=p.prediction;
+    const auto stamp=*Host::workerNow;
+    const auto lease=h.windowClock;
+    const auto link=h.linkGeneration;
+    const auto phase=s.target.phase;
+    const auto control=p.change.phase;
+    assert(!Host::active && phase==OrchardPredictArmed && control==OrchardChangeIdle);
+    orchard_local_tick sample{};
+    assert(Host::readLocalSchedule(&h,&sample) && sample.ordinal==65540 && sample.generation==79);
+    for (unsigned i=0;i<14;++i) {
+        switch (i) {
+        case 0: ++h.linkGeneration; break;
+        case 1: h.associated=0; break;
+        case 2: h.published=0; break;
+        case 3: h.closing=true; break;
+        case 4: h.windowClock.expires_ns=stamp; break;
+        case 5: h.windowSample=stamp+1; break;
+        case 6: h.windowClock.generation=0; break;
+        case 7: ++h.windowClock.binding.association; break;
+        case 8: ++h.windowClock.probe; break;
+        case 9: s.target.phase=OrchardPredictRetired; break;
+        case 10: p.change.phase=OrchardChangeQueued; break;
+        case 11: s.local.retired=1; break;
+        case 12: s.calibration.consumed=0; break;
+        case 13: s.bracketed=0; break;
+        }
+        orchard_local_tick out{};
+        assert(!Host::readLocalSchedule(&h,&out) && !out.generation && !out.ordinal);
+        h.linkGeneration=link;
+        h.associated=h.published=1;
+        h.closing=false;
+        h.windowClock=lease;
+        h.windowSample=stamp;
+        s.target.phase=phase;
+        p.change.phase=control;
+        s.local.retired=0;
+        s.calibration.consumed=s.bracketed=1;
+    }
+    assert(Host::readLocalSchedule(&h,&sample) && sample.ordinal==65540);
+    const auto max=UINT64_MAX;
+    assert(Host::peerOrdinal(0,1,1,max,1)==0);
+    assert(Host::peerOrdinal(max-2,1,1,max,1+Host::localPeriodNs)==max-1);
+    assert(Host::peerOrdinal(max-1,1,1,max,1+Host::localPeriodNs)==max);
+    assert(Host::peerOrdinal(1,1,1,max,max)==max);
+    assert(Host::peerOrdinal(1,1,3,max,2)==max);
+    std::puts("Controller clock: 17 invalid bindings, 14 stale readings, no late output.");
 }
 
 // Synthetic NXP timestamp records. Keep each event independent of the
@@ -361,6 +450,11 @@ extern "C" void peer_handoff_stop(t_u64 stamp,unsigned committed,unsigned read) 
     assert(stop()==A::done && c.wifi==&path->station && path->station.bsd);
     assert(c.work.refs==1 && c.network.refs==1 && c.irq.refs==1);
     path->leave(1);
+    if (Host::workerNow) {
+        orchard_local_tick out{};
+        assert(!Host::readLocalSchedule(&path->host,&out) && !out.generation);
+        Host::workerNow=nullptr;
+    }
     delete path;
     path=nullptr;
     assert(!objects && !blocks);

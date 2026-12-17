@@ -64,6 +64,18 @@ void prepareCold(ColdFixture &f) {
         fp::Survey survey{};
         auto rc=worker.run(survey,f.domain,&f.ticket);
         assert(rc.state==PP::completed && !pci.command && r.transitions.size()==4);
+        if (!f.incomplete && !f.during) {
+            Cold other(r.p.device,r.p.lease,r.p.candidate,r.p.chip.grants,f.loop,r.p.gate,r.serial);
+            fp::Survey untouched{};
+            assert(other.run(untouched,f.domain,&f.ticket).state==PP::refused);
+            other.revoke();
+            assert(f.ticket.live() && !untouched.post.domain && r.transitions.size()==4);
+        }
+        if (f.revokePower) {
+            assert(f.ticket.live());
+            worker.revoke();
+            assert(!f.ticket.live() && !pci.command && r.transitions.size()==4);
+        }
         if (f.incomplete)
             assert(survey.state==fp::Observation::UnknownTable && !survey.post.domain);
         else
@@ -84,4 +96,35 @@ void prepareCold(ColdFixture &f) {
     // Keep the elapsed time when the next fixture changes the clock step.
     board_clock::origin+=board_clock::calls*board_clock::step;
     board_clock::calls=0;
+}
+
+static void checkColdCancellation() {
+    Buffer image=fixture(0,512,true,true,1);
+    image.resize(0x90000,0xff);
+    for (bool before:{true,false}) {
+        orchard::pascal::ColdTicket ticket;
+        ColdRig r(image);
+        auto task=r.make();
+        if (before) {
+            task.revoke();
+            assert(task.worker.run(task.output,r.domain,&ticket).state==PP::refused);
+            assert(r.transitions.empty() && !r.p.bar.calls && !r.p.ops);
+        } else {
+            pauseHandshake.store(1);
+            std::thread retire([&] {
+                while (pauseHandshake.load()==1) std::this_thread::yield();
+                assert(pauseHandshake.load()==2 && ticket.live());
+                task.revoke();
+                assert(!ticket.live());
+                pauseHandshake.store(3);
+            });
+            const auto rc=task.worker.run(task.output,r.domain,&ticket);
+            pauseHandshake.store(4);
+            retire.join();
+            assert(rc.state==PP::isolated && r.transitions.size()==2);
+            assert(r.p.chip.starts==1 && !r.p.chip.clears && !r.p.locked);
+        }
+        assert(!ticket.live() && task.output.present==99 && !task.output.post.domain);
+    }
+    std::puts("GP106 cold copy: cancellation before PCI access and during PPWR polling.");
 }

@@ -1,35 +1,35 @@
 --- a/Contents/MacOS/MarvellW8897MlanHost.cpp
 +++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
-@@ -65,2 +65,6 @@
+@@ -67,2 +67,6 @@
      thread_call_t mainCall;
 +    thread_call_t windowCall;
 +    t_u32 windowState;
 +    t_ptr windowToken;
-+    t_u64 windowOpening,windowLatest;
++    t_u64 windowOpening,windowLatest,windowNext;
      thread_call_t rxCall;
-@@ -174,2 +178,2 @@
+@@ -176,2 +180,2 @@
 -    thread_call_t jobs[] = {host->mainCall, host->rxCall, host->txCall,
 +    thread_call_t jobs[] = {host->windowCall, host->mainCall, host->rxCall, host->txCall,
          host->commandCall, host->networkCall, host->scanReadCall,
-@@ -1328,1 +1332,2 @@
+@@ -1330,1 +1334,2 @@
 +#include "PeerWindowWake.inc"
  void mainCallFired(thread_call_param_t value, thread_call_param_t)
-@@ -1617,2 +1622,5 @@
+@@ -1619,2 +1624,5 @@
      host->mainCall = workerCall(mainCallFired, host);
 +    host->windowCall = workerCall(peerWindowFired, host);
 +    host->peerRenew.prediction.wake_context=host;
 +    host->peerRenew.prediction.wake=peerWindowSchedule;
      host->rxCall = workerCall(rxCallFired, host);
-@@ -1625,2 +1633,2 @@
+@@ -1627,2 +1635,2 @@
 -    if (!host->mainCall || !host->rxCall || !host->txCall ||
 +    if (!host->windowCall || !host->mainCall || !host->rxCall || !host->txCall ||
          !host->commandCall || !host->networkCall || !host->scanReadCall ||
-@@ -1629,1 +1637,2 @@
+@@ -1631,1 +1639,2 @@
 +        if (host->windowCall) thread_call_free(host->windowCall);
          if (host->mainCall) thread_call_free(host->mainCall);
-@@ -1732,1 +1741,2 @@
+@@ -1734,1 +1743,2 @@
 +        thread_call_free(host->windowCall);
          thread_call_free(host->mainCall);
-@@ -1766,1 +1776,2 @@
+@@ -1768,1 +1778,2 @@
 +    thread_call_free(host->windowCall);
      thread_call_free(host->mainCall);

@@ -5,7 +5,7 @@ enum class DispatchFault {
     missingInterrupt, multipleFaults, channelCount, noTime, staleStart,
 #ifdef ORCHARD_COLD_COPY
     beforeReady, taken, incomplete, masked, enabledMsi, changedPcie, deadline, closed,
-    differentOwner, changedLoop, onLoop, inGate, revokedTicket, reopened,
+    differentOwner, changedLoop, onLoop, inGate, revokedTicket, revokedProducer, reopened,
 #endif
     postDomain, postService, postEndpoint, postEpoch, postOrdinal, postBase, postZero, postFuture,
     postBoot, postSize, postMarker, postMc, postPb, postFirst, postLast,
@@ -98,6 +98,7 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
         early.invalidate();
     };
     if (fault==F::beforeReady) input.during=take;
+    input.revokePower=fault==F::revokedProducer;
     prepareCold(input);
     if (fault==F::taken) take(input);
     IOService competitor;
@@ -381,7 +382,7 @@ void dispatchTests() {
     using F=DispatchFault;
     constexpr F tests[]={F::none,F::beforeReady,F::taken,F::incomplete,F::masked,F::enabledMsi,
         F::changedPcie,F::deadline,F::closed,F::differentOwner,F::changedLoop,F::onLoop,F::inGate,
-        F::revokedTicket,F::reopened,F::postMarker,F::postLast,F::wrongQueue,F::staleStart,
+        F::revokedTicket,F::revokedProducer,F::reopened,F::postMarker,F::postLast,F::wrongQueue,F::staleStart,
         F::msiOnLead,F::msiOnDrain,F::msiOnRelease,F::retireOnLead,F::retireOnDrain,F::retireOnRelease,
         F::leadWill,F::releaseWill,F::lost,F::replaced};
     for (bool privateMapper:{false,true}) for (bool buffered:{false,true})

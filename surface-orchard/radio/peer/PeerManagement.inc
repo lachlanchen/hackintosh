@@ -41,12 +41,13 @@ static_assert(sizeof(OrchardActionInfo)==72 && __builtin_offsetof(OrchardActionI
 
 // These are internal gate operations, not Apple virtual-interface setters.
 // The caller pins the owner and the source of the two cross-timestamps.
-bool OrchardPeerOwner::observe(const orchard_observation &request,bool bracketed) {
+bool OrchardPeerOwner::observe(const orchard_observation &request,bool bracketed,
+                               const orchard_local_schedule *clock) {
     Guard guard(busy);
     orchard::wifi::PeerPortReport ports{};
     return guard && !pending && canDispatch() && matches(ports) &&
         request.station==ports.station && request.peer==ports.peer &&
-        MarvellW8897MlanHost::queueObservation(host,initial,request,bracketed);
+        MarvellW8897MlanHost::queueObservation(host,initial,request,bracketed,clock);
 }
 
 bool OrchardPeerOwner::confirm(const orchard_confirmation &proof) {

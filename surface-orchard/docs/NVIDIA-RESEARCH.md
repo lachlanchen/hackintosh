@@ -3870,6 +3870,14 @@ wired storage, not a user-supplied report.
   not prove uninterrupted ownership. The programming owner must revoke
   the ticket before abandoning the original open, and keep the wired
   ticket and provider alive through the last callback.
+* Retiring the [programming worker](../gpu/gp106/PmuDecode.hpp) also
+  revokes its reserved ticket, including after publication and during
+  the copy. The command lock orders retirement against the handoff.
+  A retirement before binding is recorded and applied at binding; a
+  worker that failed to reserve another worker's ticket cannot cancel
+  it. Keep this storage wired through the last power callback, even if
+  the copy has already consumed the ticket. Revocation signals lost
+  ownership, **not** confirmation that the device stopped writing.
 * Require the same off-gate worker context (same work loop, not running
   on its thread), PCI and service objects, epoch storage, BAR, mapper
   lease and interrupt controls. A refusal before adoption leaves close
@@ -3893,9 +3901,10 @@ python3 tools/gp106_imports.py cold-copy "$BUILD/ColdCopy.o"
 The [combined fixture](../tests/gp106_cold_start.inc) carries the same
 emulated device objects, epoch and monotone clock through both workers.
 It checks four mappings overlapping the outputs, four completed jobs,
-four spent-ticket rejections and 112 interruptions, including a revoked
+four spent-ticket rejections and 116 interruptions, including a revoked
 close/reopen, lost ownership, changed worker, MSI changes and retirement
-during submission, drain or shutdown. This does not replace the
+during submission, drain or shutdown. Separate races cover retirement
+before PCI access and while polling the controller. This does not replace the
 hardware owner or prove a firmware load, physical copy, CUDA or training.
 No bytes or entry point from this object are in `max.cfg`.
 

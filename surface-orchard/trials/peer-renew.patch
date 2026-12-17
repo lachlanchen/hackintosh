@@ -17,43 +17,47 @@
  #include "mlan_wmm.h"
 --- a/Contents/MacOS/MarvellW8897MlanHost.cpp
 +++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
-@@ -44,2 +44,3 @@
+@@ -44,2 +44,5 @@
      orchard_probe peerProbe;
 +    orchard_probe peerRenew;
++    orchard_local_schedule windowClock;
++    t_u64 windowSample;
      orchard_secondary secondary;
-@@ -148,3 +149,4 @@
+@@ -148,3 +151,4 @@
      orchard_secondary_cancel(&host->secondary);
      orchard_mailbox_cancel(&host->peerProbe.box);
 +    orchard_mailbox_cancel(&host->peerRenew.box);
  }
-@@ -1307,2 +1309,3 @@
+@@ -1307,2 +1311,3 @@
              orchard_host_probe_abort(&host->peerProbe);
 +            orchard_host_probe_abort(&host->peerRenew);
              __atomic_store_n(&host->published,0U,__ATOMIC_RELEASE);
-@@ -1342,2 +1345,3 @@
+@@ -1342,2 +1347,3 @@
          orchard_host_probe_abort(&host->peerProbe);
 +        orchard_host_probe_abort(&host->peerRenew);
          __atomic_store_n(&host->associated, 0U, __ATOMIC_RELEASE);
-@@ -1384,2 +1388,5 @@
+@@ -1384,2 +1390,5 @@
 +    if (orchard_mailbox_complete(&host->peerRenew.box,host->adapter,request,status)
 +        != ORCHARD_FOREIGN)
 +        return MLAN_STATUS_SUCCESS;
      if (orchard_mailbox_complete(&host->peerProbe.box,host->adapter,request,status)
          != ORCHARD_FOREIGN)
-@@ -1488,2 +1495,3 @@
+@@ -1488,2 +1497,3 @@
 -    if (!orchard_host_probe_bind(&host->peerProbe)) {
 +    if (!orchard_host_probe_bind(&host->peerProbe) ||
 +        !orchard_host_probe_bind(&host->peerRenew)) {
          IOFree(host, sizeof(*host));
-@@ -1648,2 +1656,3 @@
+@@ -1648,2 +1658,3 @@
      orchard_mailbox_cancel(&host->peerProbe.box);
 +    orchard_mailbox_cancel(&host->peerRenew.box);
      drainCore(host);
-@@ -1667,2 +1676,3 @@
+@@ -1667,2 +1678,5 @@
      bzero(&host->secondary,sizeof(host->secondary));
++    bzero(&host->windowClock,sizeof(host->windowClock));
++    host->windowSample=0;
 +    bzero(&host->peerRenew,sizeof(host->peerRenew));
      bzero(&host->peerProbe,sizeof(host->peerProbe));
-@@ -1976,2 +1986,3 @@
+@@ -1976,2 +1990,3 @@
 +#include "PeerRenew.inc"
  #include "StationHost.inc"
  } // namespace MarvellW8897MlanHost

@@ -15,7 +15,8 @@ bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
 bool stationPeerCurrent(Context *,const orchard_peer_registration &);
 bool renewPeer(Context *,uint64_t,uint64_t);
 bool armPeerClock(Context *,const orchard_peer_registration &);
-bool queueObservation(Context *,const orchard_peer_registration &,const orchard_observation &,bool);
+bool queueObservation(Context *,const orchard_peer_registration &,const orchard_observation &,bool,
+                      const orchard_local_schedule *);
 bool queueConfirmation(Context *,const orchard_peer_registration &,const orchard_confirmation &);
 bool queueReceipts(Context *,const orchard_peer_registration &,const orchard_station_receipts &);
 bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,uint64_t &,orchard_sync_request *);
@@ -43,7 +44,7 @@ public:
     // Wi-Fi work queue.
     bool prepare(MarvellW8897Controller *,uint64_t,OrchardPeerCall *,Admission);
     bool witness();
-    bool observe(const orchard_observation &,bool bracketed=false);
+    bool observe(const orchard_observation &,bool bracketed=false,const orchard_local_schedule *clock=nullptr);
     bool confirm(const orchard_confirmation &);
     bool receipts(const orchard_station_receipts &);
     // One confirmed action, then one request for clock calibration.

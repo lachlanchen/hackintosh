@@ -96,6 +96,16 @@ static void announcement_worker(orchard_probe *p,orchard_home_slot usable)
                                   start,start+1000,&countdown)) break;
     assert(start+1000<=end && countdown && now>=usable.start_ns);
     assert(orchard_announce_plan(&adapter,p,policy,rev,start,start+1000,&record));
+    int (*reader)(void *,orchard_local_tick *)=io->read_local;
+    void *context=io->context;
+    if (binding_clock) {
+        assert(reader && reader!=read_ordinal && context!=&active_tick);
+        peer_handoff_clock_checks();
+        puts("Controller clock: synchronized local rollover through two anchors, calibration and four marks.");
+        // Fault injection below requires a writer for the otherwise private counter.
+        io->read_local=read_ordinal;
+        io->context=&active_tick;
+    }
     const t_u8 *d=record.bytes;
     assert(sizeof(record)==77 && d[0]==4 && d[1]==33 && !d[2] && d[3]==44 && d[6]==44 &&
            orchard_aw16(d+4)==countdown && orchard_aw16(d+10)==s->control.period &&
@@ -157,7 +167,8 @@ static void announcement_worker(orchard_probe *p,orchard_home_slot usable)
         p->publication=saved;
         *s=stable;
     }
-    io->read_local=read_ordinal;
+    io->read_local=reader;
+    io->context=context;
     announcement_change.probe=NULL;
     adapter.mlan_processing=MFALSE;
     assert(!orchard_announce_plan(&adapter,p,policy,rev,start,start+1000,&record));
