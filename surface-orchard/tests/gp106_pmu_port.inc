@@ -12,7 +12,7 @@ struct PowerBus {
     static uint32_t read(const volatile uint32_t *);
     static void write(volatile uint32_t *,uint32_t);
 };
-struct PowerRig final : pp::Authority {
+struct PowerRig : pp::Authority {
     IOPCIDevice pci;
     IOService owner;
     IOMapper mapper;
@@ -25,6 +25,9 @@ struct PowerRig final : pp::Authority {
     bool claimed=false,deny=false,locked=false;
     unsigned fault=0,checks=0,locks=0,stopAt=0,ops=0;
     Words trace,writeLocks;
+#ifdef ORCHARD_PMU_POLL
+    Words writeChecks;
+#endif
     unsigned disruptAt=0,disruption=0;
 
     explicit PowerRig(const Buffer &image) {
@@ -125,10 +128,22 @@ uint32_t PowerBus::read(const volatile uint32_t *p) {
     const auto off=offset(p);
     uint32_t value=0;
     if (off>=pp::page && off<pp::page+4096) {
+#ifdef ORCHARD_PMU_POLL
+        assert(rig->chip.read(PI(off),value));
+#else
         assert(!rig->locked && rig->chip.read(PI(off),value));
+#endif
         return value;
     }
     if (off==0x2240c) return *p|rig->chip.scratch;
+#ifdef ORCHARD_PMU_POLL
+    if (off==0x100 || off==0x104) {
+        assert(rig->locked);
+        if (off==0x100 && rig->fault==12) board_clock::origin+=5000000000ULL;
+        if (off==0x100 && rig->chip.interrupts && rig->fault!=11) return *p|pp::pmuUnit;
+        return *p;
+    }
+#endif
     if (off==0x140 || off==0x144) assert(rig->locked);
     else assert(!off || off==0x88050 || (off>=0x300000 && off<0x390000));
     return *p;
@@ -140,6 +155,9 @@ void PowerBus::write(volatile uint32_t *p,uint32_t value) {
     ++r.ops;
     assert(r.locked && (r.writeLocks.empty() || r.writeLocks.back()<r.locks));
     r.writeLocks.push_back(r.locks);
+#ifdef ORCHARD_PMU_POLL
+    r.writeChecks.push_back(r.pci.inspect);
+#endif
     r.trace.push_back(off);
     r.trace.push_back(value);
     if (off>=pp::page && off<pp::page+4096) {
@@ -151,6 +169,10 @@ void PowerBus::write(volatile uint32_t *p,uint32_t value) {
         auto &word=mc[(off==0x184 ? 0x144 : 0x140)/4];
         if (r.fault!=5) word=off==0x160 ? word|value : word&~value;
         if (r.fault==6) mc[0x144/4]^=8;
+#ifdef ORCHARD_PMU_POLL
+        r.chip.grants.stall=mc[0x140/4];
+        r.chip.grants.nonstall=mc[0x144/4];
+#endif
     }
     if (r.fault==7 && r.ops==5) ++r.epoch;
     if (r.fault==8 && r.ops==6) r.pci.power=3;
@@ -158,6 +180,7 @@ void PowerBus::write(volatile uint32_t *p,uint32_t value) {
     if (r.fault==10 && r.ops==10) r.bar.pages[2].words[0x50/4]=1;
 }
 
+#ifndef ORCHARD_PMU_POLL
 static void checkPowerPort() {
     IOMapper system;
     IOMapper::gSystem=&system;
@@ -289,4 +312,5 @@ static void checkPowerPort() {
     std::printf("PPWR port: %u model runs, %u matched bus writes, %u initial refusals, %u interruptions. No device.\n",
                 accepted,ops,refused,cuts);
 }
+#endif
 }

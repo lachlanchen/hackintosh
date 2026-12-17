@@ -2,6 +2,8 @@
 #include "PmuPort.hpp"
 #if defined(KERNEL) && defined(ORCHARD_PMU_HOST)
 #include "PmuHost.hpp"
+#elif defined(KERNEL) && defined(ORCHARD_PMU_POLL)
+#include "PmuPoll.hpp"
 #endif
 
 namespace orchard::pascal::pmu {
@@ -9,5 +11,7 @@ template class Port<PhysicalWords>;
 #if defined(KERNEL) && defined(ORCHARD_PMU_HOST)
 // -fapple-kext keeps the port vtable local to this translation unit.
 template class Host<PhysicalWords>;
+#elif defined(KERNEL) && defined(ORCHARD_PMU_POLL)
+template class Poll<PhysicalWords>;
 #endif
 }

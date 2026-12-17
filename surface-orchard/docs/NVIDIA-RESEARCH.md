@@ -3436,6 +3436,9 @@ a particular MMIO transaction is safe on this machine.
 
 #### Connecting the PPWR worker
 
+**Not a usable interrupt path for the current lease.** See
+[polling without bus mastering](#polling-without-bus-mastering) below.
+
 The [host adapter](../gpu/gp106/PmuHost.hpp) is a separate relocatable
 object. It borrows an already-open PCI provider, a fixed interrupt
 source, a work loop, two separate controller mappings and the owner's
@@ -3493,6 +3496,62 @@ The 44 simulated secondary cases include both pre-write faults and
 ASan/UBSan and thread sanitizer runs passed with the same 17 kernel
 imports. These tests do not install a source, run an actual interrupt
 handler on the Surface or authorize the board ROM.
+
+#### Polling without bus mastering
+
+**2026-12-17.** Registering an interrupt is not a harmless preparation
+step. [XNU's event source](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IOInterruptEventSource.cpp#L87-L153)
+registers with its provider during initialization. In Apple's published
+[PCI registration](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIMessagedInterruptController.cpp#L95-L138),
+[enabling MSI](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIMessagedInterruptController.cpp#L610-L718)
+also sets Bus Lead. The unregister path does not promise to restore the
+original PCI command. [Message interrupts are memory writes](https://edc.intel.com/content/www/us/en/design/publications/13th-generation-core-processor-datasheet-volume-2-of-2/command-and-status-command-status-offset-4/).
+The older host fixture could present an enabled source while bus
+mastering was off. That simulated combination does **not** establish
+delivery. Do not register a source, set Bus Lead, or loosen the existing
+[lease](../gpu/gp106/FrameProbe.hpp) to work around this.
+
+The alternative [polling owner](../gpu/gp106/PmuPoll.hpp) requires an
+already open, exclusively controlled, awake endpoint. It neither sets
+nor restores PCI command bits. Require exactly `0x402` (INTx disabled,
+memory decode on), a quiet controller, no existing route and a matching
+power epoch. The [PCI check](../gpu/gp106/PmuIsolation.hpp) accepts
+only the reviewed ascending conventional capability types and bounds
+each extent, including the optional [MSI mask and pending words](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/pci_regs.h#L284-L312).
+It does not read MSI targets or data. Check the same disabled
+configuration before each locked operation and on return. The owner
+must revoke under that lock before any configuration change and then
+drain the worker before releasing power, mappings or ROM storage.
+
+The internal GP106 stall route is distinct from delivery to the host.
+The polling build checks the controller latches under the same lock as
+the store, including a second check of the HALT cause and deadline.
+Reject a simultaneous cause. Only on a clean completion, close the
+stall route and clear the firmware mask, then verify quiet hardware
+and unchanged PCI state. Failure after a possible write requires
+isolation, never a retry or a speculative restore.
+
+```sh
+bash scripts/build_gp106.sh pmu-poll-tsan
+bash scripts/build_gp106.sh pmu-poll
+python3 -B tools/gp106_imports.py pmu-poll "$BUILD/PmuPollTrace.o"
+```
+
+Use the directory printed by the second command as `BUILD`.
+Two independent builds matched. The polling object resolved the same
+17 kernel dependencies as the host, with a distinct object digest.
+The [fixture](../tests/gp106_pmu_poll.inc) exercised all 262,144 command,
+status, MSI and MSI-X control values, 23 startup refusals and 37 cutoffs.
+Both sanitizer versions passed. In particular, an expired deadline
+after the controller read blocks the very next store. The original
+14-import port remained byte-identical. Its trace still agreed with the
+reference service order on 576 ROM fixtures.
+
+These targets do not build a loadable driver, issue an image approval
+or run anything on the card. No real configuration satisfying these
+conditions has been observed. The board still needs an independent
+exact ROM approval and a complete comparison. This does not change the
+USB reader, the installed system or NVIDIA compute availability.
 
 ### Device and address checks (2026-12-13)
 

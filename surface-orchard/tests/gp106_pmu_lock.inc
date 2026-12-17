@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT
+#ifdef KERNEL
+#error "Host-only IOKit fixture"
+#endif
+#include <atomic>
+#include <mutex>
+#include <thread>
+
+struct IOWorkLoop {
+    bool own=false,on=false;
+    bool inGate() const { return own; }
+    bool onThread() const { return on; }
+};
+
+struct IOSimpleLock {
+    std::mutex mutex;
+    const std::thread::id worker=std::this_thread::get_id();
+    unsigned interrupt=0;
+    void (*callback)(void *)=nullptr;
+    void *owner=nullptr;
+};
+static void IOSimpleLockLock(IOSimpleLock *l) {
+    l->mutex.lock();
+    if (l->worker!=std::this_thread::get_id()) return;
+    assert(!rig->locked);
+    rig->locked=true;
+    if (++rig->locks==l->interrupt) {
+        assert(l->callback && l->owner);
+        l->callback(l->owner);
+    }
+}
+static void IOSimpleLockUnlock(IOSimpleLock *l) {
+    if (l->worker==std::this_thread::get_id()) {
+        assert(rig->locked);
+        rig->locked=false;
+    }
+    l->mutex.unlock();
+}
+static std::atomic<unsigned> pauseHandshake{0};
+static void IODelay(unsigned us) {
+    assert(rig && !rig->locked);
+    if (!rig->pause(us)) std::abort();
+    if (pauseHandshake.load()==1) {
+        pauseHandshake.store(2);
+        while (pauseHandshake.load()==2) std::this_thread::yield();
+    }
+}

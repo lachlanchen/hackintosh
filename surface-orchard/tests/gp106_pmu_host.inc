@@ -1,18 +1,8 @@
 // SPDX-License-Identifier: MIT
-#ifdef KERNEL
-#error "Host-only IOKit fixture"
-#endif
-#include <atomic>
-#include <mutex>
-#include <thread>
+#include "gp106_pmu_lock.inc"
 
 constexpr int kIOInterruptTypeEdge=0,kIOInterruptTypePCIMessaged=0x10000,
               kIOInterruptTypePCIMessagedX=0x20000;
-struct IOWorkLoop {
-    bool own=false,on=false;
-    bool inGate() const { return own; }
-    bool onThread() const { return on; }
-};
 struct IOEventSource {
     using Action=void (*)(void *);
 };
@@ -29,40 +19,6 @@ struct IOInterruptEventSource : IOEventSource {
     bool getAutoDisable() const { return automatic; }
     bool isEnabled() const { return enabled; }
 };
-
-struct IOSimpleLock {
-    std::mutex mutex;
-    const std::thread::id worker=std::this_thread::get_id();
-    unsigned interrupt=0;
-    void (*callback)(void *)=nullptr;
-    void *owner=nullptr;
-};
-static void IOSimpleLockLock(IOSimpleLock *l) {
-    l->mutex.lock();
-    if (l->worker!=std::this_thread::get_id()) return;
-    assert(!rig->locked);
-    rig->locked=true;
-    if (++rig->locks==l->interrupt) {
-        assert(l->callback && l->owner);
-        l->callback(l->owner);
-    }
-}
-static void IOSimpleLockUnlock(IOSimpleLock *l) {
-    if (l->worker==std::this_thread::get_id()) {
-        assert(rig->locked);
-        rig->locked=false;
-    }
-    l->mutex.unlock();
-}
-static std::atomic<unsigned> pauseHandshake{0};
-static void IODelay(unsigned us) {
-    assert(rig && !rig->locked);
-    if (!rig->pause(us)) std::abort();
-    if (pauseHandshake.load()==1) {
-        pauseHandshake.store(2);
-        while (pauseHandshake.load()==2) std::this_thread::yield();
-    }
-}
 #include "../gpu/gp106/PmuHost.hpp"
 
 namespace {

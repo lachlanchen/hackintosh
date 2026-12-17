@@ -98,6 +98,10 @@ private:
     bool match();
     bool prepare();
     bool enabled(uint32_t,uint32_t) const;
+#ifdef ORCHARD_PMU_POLL
+    bool pending(bool) const;
+    bool boundary(bool);
+#endif
     template<class Apply> bool locked(Apply);
     uint64_t now(uint64_t) override;
     bool controls(Controls &v) override {
@@ -236,6 +240,11 @@ bool Port<Bus>::write(Output reg,uint32_t value) {
     const auto key=uint32_t(reg);
     if (key<page || key>=page+block || (key&3) || !expected.generation) return fail();
     return locked([&](Controls &) {
+#ifdef ORCHARD_PMU_POLL
+        const bool clearing=reg==Output::clear;
+        if ((clearing && value!=delivery::halt) || !pending(clearing) ||
+            !now(lease.generation)) return false;
+#endif
         written=true;
         Bus::write(words[program]+(key-page)/4,value);
         return true;
@@ -248,6 +257,38 @@ bool Port<Bus>::enabled(uint32_t a,uint32_t b) const {
            Bus::read(words[mc]+mcStall/4)==a && alive() &&
            Bus::read(words[mc]+mcNonstall/4)==b && alive();
 }
+
+#ifdef ORCHARD_PMU_POLL
+// No interrupt source: check the controller latch while holding the
+// board gate. Only the already verified HALT may precede its own clear.
+template<class Bus>
+bool Port<Bus>::pending(bool clearing) const {
+    auto stable=[&] {
+        return alive() && Bus::read(words[mc]+0x104/4)==0 &&
+               alive() && Bus::read(words[mc]+0x100/4)==(clearing ? pmuUnit : 0) && alive();
+    };
+    if (!clearing) return stable();
+    auto word=[&](Input input) {
+        return Bus::read(words[program]+(uint32_t(input)-page)/4);
+    };
+    return stable() && word(Input::irq)==delivery::halt && alive() &&
+           word(Input::mask)==delivery::enabled && alive() &&
+           word(Input::destination)==delivery::destination && alive() &&
+           word(Input::control)==delivery::halt && alive() &&
+           !(word(Input::externalStatus)&delivery::externalValid) && alive() &&
+           Bus::read(words[marker]+0x40c/4)==(initial|2u) && stable();
+}
+
+template<class Bus>
+bool Port<Bus>::boundary(bool done) {
+    if (done && (!route(Route::disableStall,pmuUnit,0) ||
+                 !write(Output::clearMask,UINT32_MAX))) return false;
+    uint32_t word=0;
+    return read(Input::mask,word) && !word && read(Input::irq,word) && !word &&
+        read(Input::externalStatus,word) && !(word&delivery::externalValid) &&
+        locked([&](Controls &s) { return !s.stall && !s.nonstall && pending(false); });
+}
+#endif
 
 template<class Bus>
 template<class Apply>
@@ -277,6 +318,9 @@ bool Port<Bus>::route(Route alias,uint32_t before,uint32_t after) {
     return locked([&](Controls &s) {
         auto &old=nonstall ? s.nonstall : s.stall;
         if (old!=before) return false;
+#ifdef ORCHARD_PMU_POLL
+        if (!pending(false) || !now(lease.generation)) return false;
+#endif
         written=true;
         Bus::write(words[mc]+uint32_t(alias)/4,pmuUnit);
         if (!enabled(nonstall ? s.stall : after,nonstall ? after : s.nonstall)) return false;
@@ -294,10 +338,18 @@ template<class Bus>
 Receipt Port<Bus>::run() {
     Receipt result{Progress::refused,Result::stale};
     if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL)) return result;
-    if (prepare()) {
+    if (prepare()
+#ifdef ORCHARD_PMU_POLL
+        && boundary(false)
+#endif
+    ) {
         Sequence sequence;
         issued=last;
         result=sequence.run(*this,permit.image,{lease.generation,issued,permit.hwcfg,permit.preos});
+#ifdef ORCHARD_PMU_POLL
+        if (result.state==Progress::completed && !boundary(true))
+            result={Progress::isolated,Result::badReceipt};
+#endif
         if (result.state==Progress::completed && (!guards() ||
             Bus::read(words[marker]+0x40c/4)!=(initial|2u) || !guards()))
             result={Progress::isolated,Result::badReceipt};

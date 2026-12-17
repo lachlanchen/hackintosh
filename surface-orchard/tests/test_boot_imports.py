@@ -34,6 +34,11 @@ class BootImportTests(unittest.TestCase):
         self.check_exact_providers("PmuHostTrace.o", gpu.PMU_HOST_OBJECT,
                                    gpu.verify_pmu_host, owners, "_IOSimpleLockLock")
 
+    def test_pmu_poll_requires_distinct_worker_without_new_providers(self):
+        self.assertNotIn(gpu.PMU_POLL_OBJECT, (gpu.PMU_PORT_OBJECT, gpu.PMU_HOST_OBJECT))
+        self.check_exact_providers("PmuPollTrace.o", gpu.PMU_POLL_OBJECT,
+                                   gpu.verify_pmu_poll, gpu.PMU_HOST_IMPORTS, "_IODelay")
+
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),
                                     ("Training", gpu.TRAINING_OBJECT, gpu.verify_training),

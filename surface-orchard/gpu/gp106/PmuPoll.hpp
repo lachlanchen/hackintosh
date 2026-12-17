@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "PmuIsolation.hpp"
+#include "PmuPort.hpp"
+#if !defined(ORCHARD_PMU_POLL) || defined(ORCHARD_PMU_HOST)
+#error "Polling and message interrupts are distinct, non-boot builds"
+#endif
+#ifdef KERNEL
+#include <IOKit/IOLib.h>
+#include <IOKit/IOLocks.h>
+#include <IOKit/IOWorkLoop.h>
+#include <IOKit/pci/IOPCIFamilyDefinitions.h>
+#endif
+
+namespace orchard::pascal::pmu {
+#ifdef KERNEL
+static_assert(Isolation::command==(kIOPCICommandInterruptDisable|kIOPCICommandMemorySpace) &&
+              !(Isolation::command&kIOPCICommandBusLead));
+#endif
+
+// The controller must own all config changes, keep delivery disabled,
+// and retain the board, ROM, gate, loop and mapper through retirement.
+// No IOInterruptEventSource is created, borrowed or enabled here.
+template<class Bus>
+class Poll final : private Authority {
+    enum State : unsigned { fresh, checking, active, closed };
+    frame::Device d;
+    const frame::Lease lease;
+    const Approval image;
+    Controls routes;
+    IOWorkLoop &loop;
+    IOSimpleLock &gate;
+    Isolation pci{};
+    unsigned phase=fresh;
+
+    bool live(unsigned state=active) const {
+        return __atomic_load_n(&phase,__ATOMIC_ACQUIRE)==state &&
+               __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==lease.generation;
+    }
+    bool owns() const {
+        return !d.owner.isInactive() && !d.pci.isInactive() && d.owner.getProvider()==&d.pci &&
+               d.pci.isOpen(&d.owner) && d.owner.getWorkLoop()==&loop &&
+               !loop.onThread() && !loop.inGate();
+    }
+    bool begin() {
+        const auto known=[](Clock c) { return c==Clock::production || c==Clock::leave; };
+        if (!lease.valid() || lease.command!=Isolation::command || !image.ticket ||
+            image.generation!=lease.generation || !image.image.p || image.image.size!=0x90000 ||
+            routes.generation!=lease.generation || routes.stall || routes.nonstall ||
+            !known(routes.subsystem) || !known(routes.block) || !live(checking) || !owns()) return false;
+        if (!endpoint(d.pci.configRead32(kIOPCIConfigVendorID),
+                      d.pci.configRead32(kIOPCIConfigSubSystemVendorID),
+                      d.pci.configRead32(kIOPCIConfigRevisionID),d.pci.getBusNumber(),
+                      d.pci.getDeviceNumber(),d.pci.getFunctionNumber()) ||
+            !live(checking) || !pci.capture(d.pci) || !live(checking)) return false;
+        const auto config=pciState(&d.pci);
+        return config.card && !config.power && config.command==lease.command && live(checking) && owns();
+    }
+    bool approval(Approval &a) override {
+        if (!live()) return false;
+        a=image;
+        return true;
+    }
+    bool intact(const Approval &a) override {
+        return live() && a.generation==image.generation && a.ticket==image.ticket &&
+               a.image.p==image.image.p && a.image.size==image.image.size &&
+               a.version==image.version && a.hwcfg==image.hwcfg && a.preos==image.preos;
+    }
+    bool separate(const volatile void *p,size_t n) override {
+        const auto address=reinterpret_cast<uintptr_t>(p);
+        const auto start=reinterpret_cast<uintptr_t>(this);
+        const auto ownerGate=reinterpret_cast<uintptr_t>(&gate);
+        return live() && address && n==4096 && address<=UINTPTR_MAX-n &&
+               (start<address ? address-start>=sizeof(*this) : start-address>=n) &&
+               (ownerGate<address || ownerGate-address>=n);
+    }
+    Controls *lock(const Approval &a) override {
+        // PCI queries may sleep. The owner must revoke under the gate
+        // before changing config and drain outside the gate before teardown.
+        if (!intact(a) || !owns() || !pci.matches(d.pci,false)) return nullptr;
+        IOSimpleLockLock(&gate);
+        if (intact(a)) return &routes;
+        IOSimpleLockUnlock(&gate);
+        return nullptr;
+    }
+    void unlock(Controls *) override { IOSimpleLockUnlock(&gate); }
+    bool pause(unsigned us) override {
+        if (!live() || (us!=1 && us!=10 && us!=100)) return false;
+        IODelay(us);
+        return live();
+    }
+public:
+    Poll(frame::Device device,frame::Lease grant,Approval candidate,Controls initial,
+         IOWorkLoop &work,IOSimpleLock &lock)
+        :d(device),lease(grant),image(candidate),routes(initial),loop(work),gate(lock) {}
+    Poll(const Poll &)=delete;
+    Poll &operator=(const Poll &)=delete;
+
+    void revokeLocked() { __atomic_store_n(&phase,closed,__ATOMIC_RELEASE); }
+    void revoke() {
+        IOSimpleLockLock(&gate);
+        revokeLocked();
+        IOSimpleLockUnlock(&gate);
+    }
+    [[nodiscard]] Receipt run() {
+        unsigned before=fresh;
+        const Receipt refused{Progress::refused,vbios::devinit::Result::stale};
+        if (!__atomic_compare_exchange_n(&phase,&before,checking,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+            return refused;
+        const bool ready=begin();
+        IOSimpleLockLock(&gate);
+        const bool granted=ready && live(checking);
+        __atomic_store_n(&phase,granted ? active : closed,__ATOMIC_RELEASE);
+        IOSimpleLockUnlock(&gate);
+        if (!granted) return refused;
+
+        Port<Bus> port(d,lease,*this);
+        const auto result=port.run();
+        const bool complete=result.state==Progress::completed && live() && owns() &&
+                            pci.matches(d.pci,true) && !routes.stall && !routes.nonstall;
+        IOSimpleLockLock(&gate);
+        const bool valid=complete && live();
+        revokeLocked();
+        IOSimpleLockUnlock(&gate);
+        if (!valid && result.state==Progress::completed)
+            return {Progress::isolated,vbios::devinit::Result::badReceipt};
+        return result;
+    }
+};
+}

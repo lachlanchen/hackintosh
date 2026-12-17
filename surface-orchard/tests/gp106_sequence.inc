@@ -19,6 +19,9 @@ struct Chip final : pp::Transport {
     uint32_t external=0,whenRunning=0,whenCleared=0;
     pp::Controls grants{first.generation,0x12500001,0x0c500043,PC::production,PC::production};
     bool lost=false,save=false;
+#ifdef ORCHARD_PMU_POLL
+    bool polled=false;
+#endif
     Words ops;
     bool edge() {
         assert(!lost);
@@ -80,7 +83,12 @@ struct Chip final : pp::Transport {
         if (reg==PO::setMask && fault!=Break::badMask) mask|=value;
         if (reg==PO::destination && fault!=Break::badDest) dest=value;
         if (reg==PO::start) {
-            assert(value==2 && starts==clears && grants.stall==0x13500001 && grants.nonstall==0x0c500043);
+            assert(value==2 && starts==clears);
+#ifdef ORCHARD_PMU_POLL
+            if (polled) assert(grants.stall==pp::pmuUnit && !grants.nonstall);
+            else
+#endif
+                assert(grants.stall==0x13500001 && grants.nonstall==0x0c500043);
             assert(mask==0xf3 && dest==0xff01ff52);
             external|=whenRunning;
             ++starts;

@@ -61,6 +61,7 @@ TRAINING_OBJECT = "700b875c2e11ad2fd1490e115881ba6ad17b008bc43ea66d179d311637293
 UPLOAD_OBJECT = "1c33f67c21c281ab4512659792b2ac339d23a9aaf5e20bcb6a305b548339aecc"
 PMU_PORT_OBJECT = "2bb8e79fe8dca6b1e7b857eea40b8f53284b11fe86fed501bf4f9ec00a8d9794"
 PMU_HOST_OBJECT = "0933d3f9e189db1219965fc3ff3efed914aab6ea6f7230020213e02d40f9d9ef"
+PMU_POLL_OBJECT = "20df77a9e7511ee49338208f20e119763dc84c35d96c6041d5715152cad286dd"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
     "__ZN11IOPCIDevice20extendedConfigRead16Ey": "com.apple.iokit.IOPCIFamily",
@@ -136,6 +137,13 @@ def verify_pmu_port(path):
 
 def verify_pmu_host(path):
     _object(path, "PPWR host", "PmuHostTrace.o", PMU_HOST_OBJECT,
+            Counter(PMU_HOST_IMPORTS.values()), PMU_HOST_IMPORTS,
+            forbidden={LEAD_SYMBOL, ACK_SYMBOL})
+
+
+def verify_pmu_poll(path):
+    # Same three locking/delay KPIs. Do not accept the IRQ object's digest.
+    _object(path, "PPWR polling", "PmuPollTrace.o", PMU_POLL_OBJECT,
             Counter(PMU_HOST_IMPORTS.values()), PMU_HOST_IMPORTS,
             forbidden={LEAD_SYMBOL, ACK_SYMBOL})
 
@@ -244,6 +252,8 @@ if __name__ == "__main__":
         verify_pmu_port(args.bundle)
     elif args.mode == "pmu-host":
         verify_pmu_host(args.bundle)
+    elif args.mode == "pmu-poll":
+        verify_pmu_poll(args.bundle)
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

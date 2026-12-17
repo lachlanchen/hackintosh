@@ -338,12 +338,18 @@ int saved() {
 #endif
 #ifdef ORCHARD_PMU_HOST
 #include "gp106_pmu_host.inc"
+#elif defined(ORCHARD_PMU_POLL)
+#include "gp106_pmu_poll.inc"
 #endif
 
 int main(int argc, char **argv) {
-#ifdef ORCHARD_PMU_HOST
+#if defined(ORCHARD_PMU_HOST) || defined(ORCHARD_PMU_POLL)
     if (argc==2 && !std::strcmp(argv[1],"--interrupt-only")) {
+#ifdef ORCHARD_PMU_HOST
         checkPowerHost();
+#else
+        checkPowerPoll();
+#endif
         return 0;
     }
 #endif
@@ -367,7 +373,9 @@ int main(int argc, char **argv) {
 #ifdef ORCHARD_PMU_SEQUENCE
     sequenceInterruptions();
 #endif
-#ifdef ORCHARD_PMU_PORT
+#ifdef ORCHARD_PMU_POLL
+    checkPowerPoll();
+#elif defined(ORCHARD_PMU_PORT)
     checkPowerPort();
 #endif
 #ifdef ORCHARD_PMU_HOST

@@ -47,8 +47,15 @@ enum { kIOPCIConfigVendorID=0, kIOPCIConfigCommand=4, kIOPCIConfigRevisionID=8,
 #define OSDynamicCast(t,x) static_cast<t *>(x)
 #define OSSafeReleaseNULL(x) do { if (x) (x)->release(); (x)=nullptr; } while (0)
 
+#ifdef ORCHARD_PMU_POLL
+struct IOWorkLoop;
+#endif
 class IOService {
 public:
+#ifdef ORCHARD_PMU_POLL
+    IOWorkLoop *loop=nullptr;
+    IOWorkLoop *getWorkLoop() const { return loop; }
+#endif
     IOService *provider=nullptr;
     uint64_t entry=0;
     unsigned refs=0;
@@ -272,6 +279,10 @@ public:
     IOMapper *parent=nullptr;
     IODeviceMemory bar;
     unsigned checks=0,loseAt=0,revision=0x030200a1,power=0,command=2;
+#ifdef ORCHARD_PMU_POLL
+    uint16_t capabilities[128]{};
+    unsigned status=16,header=0,head=0x60,inspect=0,disturb=0;
+#endif
 #ifdef ORCHARD_PMU_HOST
     int vector=2,kind=0x10000,interruptStatus=0;
     int getInterruptType(int index,int *out) {
@@ -342,8 +353,24 @@ public:
     bool findPCICapability(unsigned cap,UInt8 *pos) {
         assert(cap==1); *pos=0x60; return true;
     }
-    unsigned configRead8(unsigned reg) { assert(reg==0x60); return 1; }
+    unsigned configRead8(unsigned reg) {
+#ifdef ORCHARD_PMU_POLL
+        if (reg==14) return header;
+        if (reg==0x34) return head;
+#endif
+        assert(reg==0x60); return 1;
+    }
     unsigned configRead16(unsigned reg) {
+#ifdef ORCHARD_PMU_POLL
+        if (reg==6) {
+            if (++inspect==disturb) capabilities[0x6a/2]|=1;
+            return status;
+        }
+        if (reg>=0x40 && reg!=0x64) {
+            assert(reg<=0xfe && !(reg&1));
+            return capabilities[reg/2];
+        }
+#endif
 #ifdef ORCHARD_COPY_CARD
         if (!reg && event) return event(model,true);
 #endif
