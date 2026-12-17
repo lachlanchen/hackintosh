@@ -15,7 +15,8 @@ struct Chip final : pp::Transport {
     uint64_t time=first.us;
     unsigned failAt=0,calls=0,changes=0,starts=0,clears=0,polls=0,busy=0;
     uint32_t engine=0,control=0,scratch=0,interrupts=0;
-    uint32_t mask=0,dest=0;
+    uint32_t mask=0,dest=0,onHalt=0,afterClear=0;
+    uint32_t external=0,whenRunning=0,whenCleared=0;
     pp::Controls grants{first.generation,0x12500001,0x0c500043,PC::production,PC::production};
     bool lost=false,save=false;
     Words ops;
@@ -40,6 +41,7 @@ struct Chip final : pp::Transport {
         case PI::dma: out=fault==Break::dirty && changes ? 4 : 0; break;
         case PI::size: out=first.hwcfg+(fault==Break::shrink && changes ? 1 : 0); break;
         case PI::irq: out=interrupts; break;
+        case PI::externalStatus: out=external; break;
         case PI::control: out=control; break;
         case PI::scratch: out=scratch; break;
         case PI::mask: out=mask; break;
@@ -80,12 +82,15 @@ struct Chip final : pp::Transport {
         if (reg==PO::start) {
             assert(value==2 && starts==clears && grants.stall==0x13500001 && grants.nonstall==0x0c500043);
             assert(mask==0xf3 && dest==0xff01ff52);
+            external|=whenRunning;
             ++starts;
         }
         if (reg==PO::clear) {
             assert(value==16 && (interrupts&value) && starts==clears+1);
             ++clears;
             if (fault!=Break::clearStuck) interrupts&=~value;
+            interrupts|=afterClear;
+            external|=whenCleared;
             if (fault!=Break::clearLost) control=0;
             if (fault==Break::lateDest && clears==2) dest^=1;
         }
@@ -98,7 +103,7 @@ struct Chip final : pp::Transport {
             assert(us==100);
             if (fault!=Break::noHalt) control=16;
             if (fault!=Break::noMarker) scratch=2;
-            if (fault!=Break::noCause) interrupts=16|(fault==Break::extra ? 4 : 0);
+            if (fault!=Break::noCause) interrupts=16|onHalt|(fault==Break::extra ? 4 : 0);
         }
         return true;
     }
@@ -174,6 +179,29 @@ void sequenceInterruptions() {
     Chip extra;
     extra.fault=Break::extra;
     assert(extra.exercise(image).state==PP::completed && extra.interrupts==4);
+    for (const auto cause:{2u,32u,64u}) {
+        Chip pending,during,following;
+        pending.interrupts=cause;
+        during.onHalt=cause;
+        following.afterClear=cause;
+        assert(pending.exercise(image).state==PP::refused && !pending.changes);
+        assert(during.exercise(image).state==PP::isolated && during.starts==1 && !during.clears);
+        assert(following.exercise(image).state==PP::isolated && following.starts==1 && following.clears==1);
+        assert(during.interrupts==(16|cause) && following.interrupts==cause);
+        faults+=3;
+    }
+    for (const auto error:{1u<<31,0xffffffffu}) {
+        Chip pending,during,following;
+        pending.external=error;
+        during.whenRunning=error;
+        following.whenCleared=error;
+        assert(pending.exercise(image).state==PP::refused && !pending.changes);
+        assert(during.exercise(image).state==PP::isolated && during.starts==1 &&
+               !during.clears && !during.polls);
+        assert(following.exercise(image).state==PP::isolated && following.starts==1 && following.clears==1);
+        assert(during.external==error && following.external==error);
+        faults+=3;
+    }
     Chip late;
     late.fault=Break::lateDest;
     assert(late.exercise(image).state==PP::isolated && late.clears==2);

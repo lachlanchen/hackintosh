@@ -13,7 +13,7 @@ namespace orchard::pascal::pmu {
 enum class Input : uint32_t {
     engine=page+0x3c0, idle=page+0x04c, dma=page+0x10c, size=page+0x108,
     control=page+0x100, irq=page+0x008, scratch=0x2240c,
-    mask=page+0x018, destination=page+0x01c
+    mask=page+0x018, destination=page+0x01c, externalStatus=page+0x16c
 };
 enum class Output : uint32_t {
     engine=page+0x3c0, dma=page+0x10c, vector=page+0x104, start=page+0x100,

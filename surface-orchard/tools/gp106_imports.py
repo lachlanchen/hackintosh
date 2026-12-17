@@ -57,6 +57,23 @@ BOUND_OBJECT = "f198df31d5ce5f293dfbe94808a01a690654c7f0b6b0f9741317967cd4ba281b
 QUEUE_OBJECT = "ece0bbc0e30a3deee073cf95b743fa002d8d5c1f279f7e674f0a34f63a824642"
 TRAINING_OBJECT = "700b875c2e11ad2fd1490e115881ba6ad17b008bc43ea66d179d3116372931d7"
 UPLOAD_OBJECT = "1c33f67c21c281ab4512659792b2ac339d23a9aaf5e20bcb6a305b548339aecc"
+PMU_PORT_OBJECT = "3397fb003d2f2d0150b241cfe5bc1a478107840940164f7e8e6ad30942647f56"
+PMU_PORT_IMPORTS = {
+    "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
+    "__ZN11IOPCIDevice20extendedConfigRead16Ey": "com.apple.iokit.IOPCIFamily",
+    "__ZN11IOPCIDevice20extendedConfigRead32Ey": "com.apple.iokit.IOPCIFamily",
+    "__ZN15OSMetaClassBase12safeMetaCastEPKS_PK11OSMetaClass": "com.apple.kpi.libkern",
+    "__ZN18IOMemoryDescriptor19createMappingInTaskEP4taskyjyy": "com.apple.kpi.iokit",
+    "__ZN8IOMapper7gSystemE": "com.apple.kpi.iokit",
+    "__ZN8IOMapper9metaClassE": "com.apple.kpi.iokit",
+    "__ZNK15OSMetaClassBase8metaCastEPKc": "com.apple.kpi.libkern",
+    "__ZNK9IOService10isInactiveEv": "com.apple.kpi.iokit",
+    "___bzero": "com.apple.kpi.libkern",
+    "_absolutetime_to_nanoseconds": "com.apple.kpi.mach",
+    "_clock_get_uptime": "com.apple.kpi.mach",
+    "_kernel_task": "com.apple.kpi.mach",
+    "_memcpy": "com.apple.kpi.libkern",
+}
 QUEUE_IMPORTS = {
     "_IOFree": "com.apple.kpi.iokit",
     "_IOMalloc": "com.apple.kpi.iokit",
@@ -99,6 +116,12 @@ def verify_acr(path):
     owners = {n: "com.apple.iokit.IOPCIFamily" for n in CONFIG_READS}
     owners[ENTRY_SYMBOL] = "com.apple.kpi.iokit"
     _object(path, "ACR", "AcrPreflight.o", ACR_OBJECT, ACR_PROVIDERS, owners,
+            forbidden={LEAD_SYMBOL, ACK_SYMBOL})
+
+
+def verify_pmu_port(path):
+    _object(path, "PPWR", "PmuPortTrace.o", PMU_PORT_OBJECT,
+            Counter(PMU_PORT_IMPORTS.values()), PMU_PORT_IMPORTS,
             forbidden={LEAD_SYMBOL, ACK_SYMBOL})
 
 
@@ -200,6 +223,8 @@ if __name__ == "__main__":
         verify_copy(args.bundle)
     elif args.mode == "acr-memory":
         verify_acr(args.bundle)
+    elif args.mode == "pmu-port":
+        verify_pmu_port(args.bundle)
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

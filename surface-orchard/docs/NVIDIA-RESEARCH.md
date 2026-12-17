@@ -3162,9 +3162,15 @@ The physical-v2 identity and memory receipts are already consumed. On that
 boot the registry did not expose an option ROM on the GPU. None of the
 14 saved ACPI tables contained an `_ROM` method name. This limits the
 [ACPI approach](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/bios/shadowacpi.c#L98-L112);
-it does not tell us whether the card was initialized. The existing
-Kingston inventory remains the first test. **No board reader was installed
-or run on the card.** Do not issue another request on physical-v2.
+it does not tell us whether the card was initialized. No board reader
+ran on physical-v2. Do not issue another request on that boot.
+
+On **2026-12-17** the [later PMU qualification](FUSION.md#extended-timed-menu)
+passed identification, private mapping and release of twelve host pages.
+Inventory required initialization. Its board step returned
+`read-not-confirmed`, which does not distinguish access, invalid data
+and cleanup. Neither a board image nor a clean release was confirmed.
+Do not infer an enabled ROM or run the initialization sequence from this.
 
 ```sh
 scripts/build_gp106.sh board
@@ -3235,7 +3241,9 @@ mistyped or inconsistent fields. No ROM bytes leave the reader.
 
 ### Comparing PMU capacity (2026-12-17)
 
-**Separate build, not installed or staged.** `bash scripts/build_gp106.sh pmu-window`
+**Read only.** The separate [next.cfg](FUSION.md#extended-timed-menu)
+USB entry includes the capacity reader, not a firmware loader.
+`bash scripts/build_gp106.sh pmu-window`
 tests the [read-only adapter](../gpu/gp106/BoardWindow.inc) and builds
 unlinked objects. The `pmu` target includes that code in an independently
 matched qualification driver. It requires the previous markers plus
@@ -3336,10 +3344,52 @@ and clock paths and their chip-specific headers, not stub operations.
 
 The [updated cases](../tests/gp106_sequence.inc) compared **929,520**
 modeled port operations (576 layouts, four clock policies) and checked
-8,715 interruptions. This supersedes the original service-only count.
+8,866 interruptions. HALT alone cannot establish success when a watchdog,
+software error or external error is also pending. These cases include
+the external error latch even when its interrupt has not propagated.
 No electrical behavior or timing of this Surface has been verified by
 that comparison. The object does not install an interrupt handler and
 is not linked into the read-only qualification kext.
+
+#### Isolated PPWR port
+
+`bash scripts/build_gp106.sh pmu-port` links the control sequence to a
+[PCI adapter](../gpu/gp106/PmuPort.hpp) **only in a relocatable object**.
+It is not the `pmu` qualification driver. No boot profile includes this
+adapter. There is no user client, PCI configuration write, DMA transfer
+or way to supply an image or register from an app.
+
+The caller must hold the open device, its specific mapper and the power
+epoch. A distinct board owner must pin an independently approved exact ROM,
+maintain the interrupt handler and provide both clock policies. Without
+that owner the adapter cannot operate. A matching board ID, ROM layout
+or size report is insufficient. There is no approved Surface ROM here.
+
+* Check decode without bus mastering and compare all 144 read-only ROM
+  pages with the immutable input. Reuse one slot. An ambiguous unmap,
+  including a temporary ROM mapping, requires isolation.
+* Keep the TOP marker and XVE shadow read-only. In the fourth slot,
+  replace the last ROM page with the PPWR page only after comparison.
+  Check the capacity against the approved plan before reset.
+* Under the owner's interrupt lock, compare **both**
+  [GP106 enable words](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_mc_gp106.h#L111-L123)
+  to the handler's restore state. Write only the PMU bit through a set
+  or clear alias. Update the restore word only after both readbacks.
+  Recheck the five-second sequence deadline inside the lock.
+
+Add `--port` to the independent source comparison above. It implies
+`--sequence` and rejects `--image`. The [fixture](../tests/gp106_pmu_port.inc)
+compared **3,260 writes** over eight synthetic runs with nvgpu and
+exercised 31 initial refusals and 518 interruptions. It found a lost
+temporary-unmap failure, now latched through final cleanup. Delaying
+the first route lock past the deadline produced no write. These checks
+do not measure the card, run its firmware or validate CUDA.
+
+`python3 -B tools/gp106_imports.py pmu-port "$BUILD/PmuPortTrace.o"`
+checks the exact linked object and providers for all 14 imports including
+the mapper types, uptime and PCI configuration reads. Neither a bus-lead
+setter nor a DMA command is imported. An import check is not evidence that
+a particular MMIO transaction is safe on this machine.
 
 ### Device and address checks (2026-12-13)
 

@@ -87,7 +87,8 @@ def devinit_reference(folder, tmp):
         "pwr": ("dmemc_r dmemc_offs_f dmemc_blk_f dmemc_aincw_f dmemd_r cpuctl_r cpuctl_halt_intr_v "
                 "imemc_r imemd_r imemt_r hwcfg_imem_size_v hwcfg_dmem_size_v "
                 "engine_r engine_reset_true_f engine_reset_false_f idlestate_r dmactl_r "
-                "dmactl_imem_scrubbing_m dmactl_dmem_scrubbing_m hwcfg_r"),
+                "dmactl_imem_scrubbing_m dmactl_dmem_scrubbing_m hwcfg_r irqstat_halt_true_f "
+                "irqstat_exterr_true_f irqstat_swgen0_true_f exterrstat_r exterrstat_valid_m"),
         "top": "scratch1_r scratch1_devinit_completed_v",
     }
     functions = []
@@ -114,6 +115,8 @@ def service_reference(read, function, hal, falcon, common):
              "62fb92ffef4a3931b576015b878db8c2b4ccf45402dee80a03774f879e1d2480")
     mc_hw = read("include/nvgpu/hw/gp10b/hw_mc_gp10b.h",
                 "8ceac87daacacc1c1dbf2f170caacce22a6024ad69ee0484557557edd75bbc7d")
+    mc_gp106 = read("include/nvgpu/hw/gp106/hw_mc_gp106.h",
+                    "9933a63965f312303afc58ffab6ae7d5c26e18a79f220e437615983bdef3ac31")
     mask = read("include/nvgpu/hw/gk20a/hw_mc_gk20a.h",
                "188c5cdab2a8298b0f7baf612c69494882ffebee89d3a44bb51eaa228863b7b5")
     gates = read("common/clock_gating/gp106_gating_reglist.c",
@@ -135,6 +138,7 @@ def service_reference(read, function, hal, falcon, common):
     if len(parts) != 4:
         raise ValueError("Missing master interrupt fields")
     sources = (
+        (mc_gp106, ("mc_intr_en_r",)),
         (mc_hw, ("mc_intr_en_set_r", "mc_intr_en_clear_r")),
         (mask, ("mc_intr_mask_0_pmu_enabled_f", "mc_intr_mask_1_pmu_enabled_f")),
         (irq_hw, ("falcon_falcon_irqmset_r", "falcon_falcon_irqmclr_r", "falcon_falcon_irqdest_r")),
@@ -218,7 +222,8 @@ def nvgpu_reference(folder, tmp, flags):
     return ["-DORCHARD_VBIOS_NVGPU", obj]
 
 
-def check(nouveau, image, nvgpu=None, sequence=False):
+def check(nouveau, image, nvgpu=None, sequence=False, port=False):
+    sequence = sequence or port
     if sequence and image:
         raise ValueError("The PPWR sequence comparison accepts generated images only")
     data = read_saved(image) if image else None
@@ -233,6 +238,18 @@ def check(nouveau, image, nvgpu=None, sequence=False):
                 extra.extend(power_reference(nvgpu, work, flags))
         if sequence:
             extra.extend(["-DORCHARD_PMU_SEQUENCE", ROOT/"gpu/gp106/PmuSequence.cpp"])
+        if port:
+            from check_gp106_channel import launch
+            cubin, _ = launch.training_image(ROOT/"gpu/step.sm61.cubin")
+            (work/"OrchardStepImage.hpp").write_text(launch.extract(cubin).header(), encoding="ascii")
+            header = ROOT/"build/pascal-launch/clc1c0qmd.h"
+            (work/header.name).write_bytes(pinned(header, launch.HEADER_HASH))
+            for h in ("IOKit/pci/IOPCIDevice", "IOKit/IOMapper", "IOKit/IOMemoryDescriptor",
+                      "mach/task", "kern/clock"):
+                dest = work/(h+".h")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.symlink_to(ROOT/"tests/gp106_probe_fixture.hpp")
+            extra.extend(["-DORCHARD_PMU_PORT", "-I", work, ROOT/"gpu/gp106/PmuPort.cpp"])
         exe = work/"check"
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags,
                         ROOT/"tests/gp106_vbios.cpp", ROOT/"gpu/gp106/Vbios.cpp",
@@ -250,8 +267,9 @@ if __name__ == "__main__":
     parser.add_argument("--nvgpu", type=Path, help="linux-nvgpu 25bddffb drivers/gpu/nvgpu")
     parser.add_argument("--image", type=Path, help="Previously saved ROM, not a live device")
     parser.add_argument("--sequence", action="store_true", help="Also check synthetic PPWR control transitions")
+    parser.add_argument("--port", action="store_true", help="Include the PPWR adapter on synthetic PCI mappings")
     args = parser.parse_args()
     try:
-        raise SystemExit(check(args.reference, args.image, args.nvgpu, args.sequence))
+        raise SystemExit(check(args.reference, args.image, args.nvgpu, args.sequence, args.port))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))

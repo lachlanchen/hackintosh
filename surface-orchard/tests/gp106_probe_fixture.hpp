@@ -6,10 +6,13 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
-#if defined(ORCHARD_BOARD_WINDOW) || defined(ORCHARD_COPY_CARD)
+#if defined(ORCHARD_BOARD_WINDOW) || defined(ORCHARD_COPY_CARD) || defined(ORCHARD_PMU_PORT)
 namespace board_clock {
 inline uint64_t step=1;
 inline unsigned calls=0,back=0;
+#ifdef ORCHARD_PMU_PORT
+inline uint64_t origin=0;
+#endif
 #ifdef ORCHARD_COPY_CARD
 inline uint64_t (*mappedTime)(uint64_t)=nullptr;
 #endif
@@ -18,6 +21,9 @@ inline void clock_get_uptime(uint64_t *result) {
     using namespace board_clock;
     ++calls;
     *result=(calls==back) ? 0 : calls*step;
+#ifdef ORCHARD_PMU_PORT
+    if (*result) *result+=origin;
+#endif
 #ifdef ORCHARD_COPY_CARD
     if (mappedTime) *result=mappedTime(*result);
 #endif
@@ -95,6 +101,10 @@ public:
     unsigned base=0xe0000000,length=0x1000000,calls=0,fail=0;
     uint64_t shift=0,extent=0x1000000;
     bool topology=false,routing=false,inventory=false;
+#ifdef ORCHARD_PMU_PORT
+    const uint8_t *rom=nullptr;
+    unsigned failedDrop=0,changed=0;
+#endif
 #ifdef ORCHARD_BOARD_WINDOW
     const uint8_t *rom=nullptr;
     unsigned change=0,failedDrop=0;
@@ -126,6 +136,29 @@ public:
         assert(task==kernel_task && !addr && bytes==4096);
         constexpr unsigned routes[]={0,0x22000,0x2000};
         constexpr unsigned survey[]={0,0x22000,0x100000};
+#ifdef ORCHARD_PMU_PORT
+        if (rom) {
+            const auto index=calls++;
+            const unsigned slot=index<3 ? index : 3;
+            const bool firmware=index>=3 && index<147;
+            constexpr unsigned offsets[]={0,0x22000,0x88000,0x10a000};
+            assert(index<148 && off==(firmware ? 0x300000+(index-3)*4096 : offsets[slot]));
+            const unsigned access=kIOMapInhibitCache|((!index || index==147) ? 0 : kIOMapReadOnly);
+            assert(mode==(kIOMapAnywhere|kIOMapUnique|access));
+            auto &m=pages[slot];
+            if (index>3) {
+                assert(m.unmapped && m.released);
+                m={};
+            }
+            if (fail==calls) return nullptr;
+            m.options=access^(changed==calls ? kIOMapReadOnly : 0);
+            m.acquired=true;
+            m.physical=base+off;
+            m.fail=failedDrop==calls;
+            if (firmware) std::memcpy(m.words,rom+(index-3)*4096,4096);
+            return &m;
+        }
+#endif
 #ifdef ORCHARD_COPY_CARD
         if (surveying) {
             constexpr unsigned seq[]={0,0x22000,0x100000,0,0x22000,0x2000};

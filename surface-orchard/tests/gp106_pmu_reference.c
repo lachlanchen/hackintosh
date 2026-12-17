@@ -93,6 +93,12 @@ static int nvgpu_flcn_mem_scrub_wait(struct nvgpu_falcon *f) {
 }
 
 unsigned nvgpu_sequence(const u32 *steps,unsigned count,u32 *out,unsigned limit,unsigned clocks) {
+    assert(mc_intr_en_r(NVGPU_MC_INTR_STALLING)==0x140 &&
+           mc_intr_en_r(NVGPU_MC_INTR_NONSTALLING)==0x144);
+    assert(pwr_falcon_exterrstat_r()==0x10a16c && pwr_falcon_exterrstat_valid_m()==0x80000000U);
+    assert(pwr_falcon_irqstat_halt_true_f()==16 &&
+           (pwr_falcon_irqmset_wdtmr_f(1)|pwr_falcon_irqstat_exterr_true_f()|
+            pwr_falcon_irqstat_swgen0_true_f())==0x62);
     assert(count && !(count&1) && clocks<4);
     struct gk20a g={.output=out,.limit=limit,.mc_intr_mask_restore={0x12500001,0x0c500043},
                     .slcg_enabled=(clocks&1)!=0,.blcg_enabled=(clocks&2)!=0};

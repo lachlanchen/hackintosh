@@ -333,6 +333,9 @@ int saved() {
 #ifdef ORCHARD_BOARD_WINDOW
 #include "gp106_board.inc"
 #endif
+#ifdef ORCHARD_PMU_PORT
+#include "gp106_pmu_port.inc"
+#endif
 
 int main(int argc, char **argv) {
     if (argc == 2 && !std::strcmp(argv[1], "--saved")) return saved();
@@ -354,6 +357,9 @@ int main(int argc, char **argv) {
     checkPmu();
 #ifdef ORCHARD_PMU_SEQUENCE
     sequenceInterruptions();
+#endif
+#ifdef ORCHARD_PMU_PORT
+    checkPowerPort();
 #endif
     interrupted();
     std::printf("GP106 ROM metadata: %u synthetic layouts, %u refusals. No hardware.\n",

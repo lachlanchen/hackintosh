@@ -64,23 +64,37 @@ case ${1:-identity} in
     done
     printf 'Board window kernel objects only: %s. No installed client or hardware access.\n' "$out"
     exit 0 ;;
-  vbios|pmu-sequence)
+  vbios|pmu-sequence|pmu-port)
     units=(Vbios Devinit)
     opts=(-std=c++17 -Wall -Wextra -Werror)
-    if [[ $mode == pmu-sequence ]]; then
+    if [[ $mode != vbios ]]; then
       units+=(PmuSequence)
       opts+=(-DORCHARD_PMU_SEQUENCE)
     fi
+    host_opts=(-O1)
+    if [[ $mode == pmu-port ]]; then
+      python3 tools/build_pascal_launch.py
+      probe_headers
+      units+=(PmuPort)
+      opts+=(-DORCHARD_PMU_PORT -Ibuild/pascal-launch)
+      host_opts+=(-I"$out/probe")
+    fi
     sources=()
     for source in "${units[@]}"; do sources+=("gpu/gp106/$source.cpp"); done
-    xcrun clang++ "${opts[@]}" -O1 -fsanitize=address,undefined \
+    xcrun clang++ "${opts[@]}" "${host_opts[@]}" -fsanitize=address,undefined \
       -fno-sanitize-recover=all tests/gp106_vbios.cpp "${sources[@]}" -o "$out/vbios-test"
     "$out/vbios-test"
     for source in "${units[@]}"; do
       xcrun clang++ "${flags[@]}" "${opts[@]}" -fno-rtti -fno-exceptions -fapple-kext \
-        -Wframe-larger-than=1024 -c "gpu/gp106/$source.cpp" -o "$out/$source.o"
+        -Wno-deprecated-declarations -Wframe-larger-than=1024 -fstack-usage \
+        -c "gpu/gp106/$source.cpp" -o "$out/$source.o"
       file "$out/$source.o"
     done
+    if [[ $mode == pmu-port ]]; then
+      xcrun ld -r -arch x86_64 -platform_version macos 15.2 15.2 \
+        "$out"/{Vbios,Devinit,PmuSequence,PmuPort}.o -o "$out/PmuPortTrace.o"
+      file "$out/PmuPortTrace.o"
+    fi
     exit 0 ;;
   route)
     xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
@@ -397,7 +411,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window|pmu-sequence]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window|pmu-sequence|pmu-port]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

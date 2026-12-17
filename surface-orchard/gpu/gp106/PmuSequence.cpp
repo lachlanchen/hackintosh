@@ -7,6 +7,11 @@ namespace di=vbios::devinit;
 constexpr uint32_t halt=16,complete=2,run=2;
 // GP106 uses GK20A PMU routing, with GP10B MC set/clear aliases.
 constexpr uint32_t enabled=0xf3,destination=0xff01ff52;
+// Only HALT belongs to the ROM worker. Leave WDT, SWGEN0 and external
+// failures to the owner, even if HALT and the completion flag also arrived.
+constexpr uint32_t unexpected=((enabled&destination)&~halt)|0x20;
+constexpr uint32_t externalValid=1u<<31;
+static_assert(unexpected==0x62);
 constexpr uint64_t budgetUs=5000000;
 
 class Session final : public di::Recorder {
@@ -24,7 +29,11 @@ class Session final : public di::Recorder {
         return true;
     }
     bool read(Input reg,uint32_t &value) {
-        return live() && port.read(reg,value) && value!=UINT32_MAX && live();
+        if (!live() || !port.read(reg,value) || value==UINT32_MAX || !live()) return false;
+        if (reg!=Input::irq) return true;
+        uint32_t status=0;
+        return !(value&unexpected) && port.read(Input::externalStatus,status) &&
+               !(status&externalValid) && live();
     }
     bool equals(Input reg,uint32_t value) {
         uint32_t actual=0;
@@ -78,8 +87,9 @@ class Session final : public di::Recorder {
         return port.delay(us) && live() && last-before>=us;
     }
     bool sample(di::Sample &out) {
-        uint32_t hwcfg=0,control=0,scratch=0;
-        if (!read(Input::size,hwcfg) || hwcfg!=job.hwcfg ||
+        uint32_t hwcfg=0,control=0,scratch=0,irq=0;
+        if ((starts!=finishes && !read(Input::irq,irq)) ||
+            !read(Input::size,hwcfg) || hwcfg!=job.hwcfg ||
             !read(Input::control,control) || !read(Input::scratch,scratch)) return false;
         out={job.generation,last,hwcfg,control,scratch};
         return true;
@@ -118,7 +128,7 @@ class Session final : public di::Recorder {
     bool launch(uint32_t entry) {
         if (!held() || !ready() || !equals(Input::mask,enabled) ||
             !equals(Input::destination,destination) || !write(Output::dma,0) || !write(Output::vector,entry) ||
-            !write(Output::start,run)) return false;
+            !ready() || !write(Output::start,run)) return false;
         ++starts;
         return true;
     }

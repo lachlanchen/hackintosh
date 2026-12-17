@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#if !defined(ORCHARD_PMU_PORT) || !defined(ORCHARD_PMU_SEQUENCE) || defined(ORCHARD_CAPACITY_ONLY)
+#error "Isolated PPWR adapter only"
+#endif
+#include "PmuSequence.hpp"
+#include "FrameProbe.hpp"
+#include "PCIState.hpp"
+#include <IOKit/IOMapper.h>
+#include <IOKit/IOMemoryDescriptor.h>
+#include <mach/task.h>
+#include <kern/clock.h>
+
+namespace orchard::pascal::pmu {
+// Issued by a trusted in-kernel board owner for one power epoch. The
+// approved, immutable ROM is never supplied by an application. Separately
+// compare it against the board and validate all extents before writing.
+struct Approval {
+    uint64_t generation,ticket;
+    firmware::Bytes image;
+    uint32_t version,hwcfg;
+    bool preos;
+};
+class Authority {
+public:
+    // Pin the independently reviewed exact ROM, open PCI provider, mapper,
+    // installed IRQ handler and both clock policies until retirement. Keep
+    // separate IRQ mappings: none of this port's CPU maps may escape.
+    virtual bool approval(Approval &)=0;
+    virtual bool intact(const Approval &)=0;
+    virtual bool separate(const volatile void *,size_t)=0;
+    // Lock returns the authoritative pair of MC restore words. The owner
+    // excludes its handler from changing either until unlock. No sleeping.
+    virtual Controls *lock(const Approval &)=0;
+    virtual void unlock(Controls *)=0;
+    virtual bool pause(unsigned us)=0;
+protected:
+    ~Authority()=default;
+};
+
+template<class Bus> class Port;
+class PhysicalWords final {
+    friend class Port<PhysicalWords>;
+    static uint32_t read(const volatile uint32_t *p) {
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        const uint32_t value=*p;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        return value;
+    }
+    static void write(volatile uint32_t *p,uint32_t value) {
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        *p=value;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    }
+};
+
+// One serialized worker. Even a successful return is not IRQ teardown,
+// release of the board or permission for a second attempt.
+template<class Bus>
+class Port final : private Transport {
+    static constexpr unsigned romBytes=0x90000,block=4096;
+    static constexpr uint32_t top=0x22000,xve=0x88000,rom=0x300000;
+    static constexpr unsigned mcStall=0x140,mcNonstall=0x144;
+    static_assert(page==0x10a000 && __BYTE_ORDER__==__ORDER_LITTLE_ENDIAN__);
+    using Result=vbios::devinit::Result;
+    using Word=volatile uint32_t;
+    enum Slot : unsigned { mc,marker,shadow,program,total };
+    frame::Device d;
+    const frame::Lease lease;
+    Authority &owner;
+    Approval permit{};
+    IODeviceMemory *bar=nullptr;
+    IOMemoryMap *maps[total]{};
+    Word *words[total]{};
+    uint64_t started=0,issued=0,last=0;
+    uint32_t initial=0;
+    bool used=false,failed=false,written=false,dropFailed=false;
+public:
+    Port(frame::Device device,frame::Lease l,Authority &a):d(device),lease(l),owner(a) {}
+    Port(const Port &)=delete;
+    Port &operator=(const Port &)=delete;
+    [[nodiscard]] Receipt run();
+private:
+    Config state(uint64_t generation,uint32_t base) {
+#include "BarState.inc"
+    }
+    bool fail() { failed=true; return false; }
+    bool alive() const;
+    bool current();
+    bool guards(bool cold=false);
+    bool open(Slot,uint32_t,bool);
+    bool drop(Slot);
+    bool match();
+    bool prepare();
+    bool check(Controls &,const Route *,uint32_t,uint32_t);
+    uint64_t now(uint64_t) override;
+    bool controls(Controls &v) override { return check(v,nullptr,0,0); }
+    bool route(Route r,uint32_t before,uint32_t after) override {
+        Controls v{};
+        return check(v,&r,before,after);
+    }
+    bool read(Input,uint32_t &) override;
+    bool write(Output,uint32_t) override;
+    bool delay(unsigned) override;
+};
+
+template<class Bus>
+bool Port<Bus>::alive() const {
+    return !failed && __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==lease.generation;
+}
+
+template<class Bus>
+bool Port<Bus>::current() {
+    if (!alive() || !owner.intact(permit)) return fail();
+    const auto config=state(lease.generation,lease.base);
+    return (config.card && !config.power && config.command==lease.command &&
+            owner.intact(permit) && alive()) || fail();
+}
+
+template<class Bus>
+uint64_t Port<Bus>::now(uint64_t generation) {
+    uint64_t ticks=0,nanos=0;
+    clock_get_uptime(&ticks);
+    absolutetime_to_nanoseconds(ticks,&nanos);
+    const auto us=nanos/1000;
+    if (!us || generation!=lease.generation || us<last || !alive() ||
+        (started && us-started>=7000000) || (issued && us-issued>=5000000)) {
+        fail();
+        return 0;
+    }
+    last=us;
+    return us;
+}
+
+template<class Bus>
+bool Port<Bus>::guards(bool cold) {
+    if (!current() || !now(lease.generation) || Bus::read(words[mc])!=0x136000a1 ||
+        !alive() || Bus::read(words[shadow]+0x50/4)!=0 || !alive()) return fail();
+    const auto value=Bus::read(words[marker]+0x40c/4);
+    return (value!=UINT32_MAX && (value&~2u)==initial && (!cold || !(value&2)) &&
+            alive() && owner.intact(permit) && now(lease.generation)) || fail();
+}
+
+template<class Bus>
+bool Port<Bus>::open(Slot s,uint32_t offset,bool writable) {
+    if (!current() || maps[s]) return fail();
+    const IOOptionBits mode=kIOMapInhibitCache|(writable ? 0u : unsigned(kIOMapReadOnly));
+    auto *m=maps[s]=bar->createMappingInTask(kernel_task,0,kIOMapAnywhere|kIOMapUnique|mode,
+                                            offset,block);
+    if (!m || m->getAddressTask()!=kernel_task || m->getLength()!=block ||
+        (m->getMapOptions()&(kIOMapReadOnly|kIOMapCacheMask))!=mode) return fail();
+    IOByteCount length=0;
+    if (m->getPhysicalSegment(0,&length,kIOMemoryMapperNone)!=lease.base+offset ||
+        length!=block) return fail();
+    const uintptr_t start=m->getVirtualAddress();
+    auto apart=[&](const void *p,size_t size) {
+        const auto other=reinterpret_cast<uintptr_t>(p);
+        return other && other<=UINTPTR_MAX-size && (start<other ? other-start>=block : start-other>=size);
+    };
+    auto *addr=reinterpret_cast<Word *>(start);
+    if (!start || start%block || start>UINTPTR_MAX-block ||
+        !apart(this,sizeof(*this)) || !apart(permit.image.p,permit.image.size) ||
+        !owner.separate(addr,block)) return fail();
+    for (const auto *p:words) if (p==addr) return fail();
+    words[s]=addr;
+    return current();
+}
+
+template<class Bus>
+bool Port<Bus>::drop(Slot s) {
+    auto *&map=maps[s];
+    if (!map) return true;
+    words[s]=nullptr;
+    const auto status=map->unmap();
+    map->release();
+    map=nullptr;
+    if (status!=kIOReturnSuccess) dropFailed=true;
+    return !dropFailed;
+}
+
+template<class Bus>
+bool Port<Bus>::match() {
+    // Reuse the fourth CPU window. No ROM page is ever writable or
+    // retained while the PPWR page is mapped. No change to XVE shadowing.
+    for (unsigned off=0;off<romBytes;off+=block) {
+        if (!guards(true) || !open(program,rom+off,false)) return false;
+        for (unsigned i=0;i<block;i+=4) {
+            if (!(i%128) && (!guards(true) || last-started>=2000000)) return false;
+            uint32_t value=0;
+            __builtin_memcpy(&value,permit.image.p+off+i,sizeof(value));
+            if (Bus::read(words[program]+i/4)!=value) return false;
+        }
+        if (!drop(program) || !guards(true)) return false;
+    }
+    return true;
+}
+
+template<class Bus>
+bool Port<Bus>::prepare() {
+    if (!lease.valid() || !alive() || !owner.approval(permit) || !permit.ticket ||
+        permit.generation!=lease.generation || !permit.image.p || permit.image.size!=romBytes ||
+        !permit.version || permit.version==UINT32_MAX || !current()) return false;
+    started=now(lease.generation);
+    vbios::Layout layout{};
+    vbios::devinit::Plan plan{};
+    if (!started || vbios::inspect(permit.image,layout)!=vbios::Result::layoutOnly ||
+        layout.primary.offset || layout.version!=permit.version ||
+        bool(layout.preos.code.bytes)!=permit.preos ||
+        vbios::devinit::size(permit.image,permit.hwcfg,permit.preos,plan)!=Result::fits ||
+        !open(mc,0,true) || Bus::read(words[mc])!=0x136000a1 ||
+        !open(marker,top,false)) return false;
+    initial=Bus::read(words[marker]+0x40c/4);
+    return !(initial&2) && open(shadow,xve,false) && match() && last-started<2000000 &&
+           open(program,page,true) && guards(true) &&
+           Bus::read(words[program]+uint32_t(Field::capacity)/4)==permit.hwcfg && guards(true);
+}
+
+template<class Bus>
+bool Port<Bus>::read(Input reg,uint32_t &out) {
+    if (!guards()) return false;
+    const auto key=uint32_t(reg);
+    if (reg==Input::scratch) out=Bus::read(words[marker]+(key-top)/4);
+    else if (key>=page && key<page+block && !(key&3))
+        out=Bus::read(words[program]+(key-page)/4);
+    else return fail();
+    return alive() && owner.intact(permit);
+}
+
+template<class Bus>
+bool Port<Bus>::write(Output reg,uint32_t value) {
+    const auto key=uint32_t(reg);
+    if (key<page || key>=page+block || (key&3) || !guards()) return fail();
+    written=true;
+    Bus::write(words[program]+(key-page)/4,value);
+    return guards();
+}
+
+template<class Bus>
+bool Port<Bus>::check(Controls &out,const Route *route,uint32_t before,uint32_t after) {
+    if (!guards()) return false;
+    auto *shadowWords=owner.lock(permit);
+    if (!shadowWords) return fail();
+    auto &s=*shadowWords;
+    auto matches=[&](uint32_t a,uint32_t b) {
+        return alive() && s.generation==lease.generation && a!=UINT32_MAX && b!=UINT32_MAX &&
+               Bus::read(words[mc]+mcStall/4)==a && alive() &&
+               Bus::read(words[mc]+mcNonstall/4)==b && alive();
+    };
+    // Acquiring the handler lock can consume the remaining sequence time.
+    bool ok=now(lease.generation) && matches(s.stall,s.nonstall);
+    if (ok && route) {
+        const bool nonstall=*route==Route::disableNonstall;
+        const bool enable=*route==Route::enableStall;
+        auto &old=nonstall ? s.nonstall : s.stall;
+        ok=(nonstall || enable || *route==Route::disableStall) && old==before &&
+           after==(enable ? before|pmuUnit : before&~pmuUnit) && now(lease.generation);
+        if (ok) {
+            written=true;
+            Bus::write(words[mc]+uint32_t(*route)/4,pmuUnit);
+            ok=matches(nonstall ? s.stall : after,nonstall ? after : s.nonstall);
+            if (ok) old=after;
+        }
+    }
+    if (ok) out=s;
+    owner.unlock(shadowWords);
+    return (ok && guards()) || fail();
+}
+
+template<class Bus>
+bool Port<Bus>::delay(unsigned us) {
+    return ((us==1 || us==10 || us==100) && guards() && owner.pause(us) && guards()) || fail();
+}
+
+template<class Bus>
+Receipt Port<Bus>::run() {
+    Receipt result{Progress::refused,Result::stale};
+    if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL)) return result;
+    if (prepare()) {
+        Sequence sequence;
+        issued=last;
+        result=sequence.run(*this,permit.image,{lease.generation,issued,permit.hwcfg,permit.preos});
+        if (result.state==Progress::completed && (!guards() ||
+            Bus::read(words[marker]+0x40c/4)!=(initial|2u) || !guards()))
+            result={Progress::isolated,Result::badReceipt};
+    }
+    // CPU windows only. Do not touch the IRQ owner's mappings, change
+    // decode or undo an ambiguous write, even when a map fails to drop.
+    // A ROM page may already have failed to unmap during comparison.
+    // Releasing the other pages must not erase that failure.
+    for (unsigned i=total;i;--i) (void)drop(Slot(i-1));
+    if (dropFailed || (written && (result.state!=Progress::completed || !current())))
+        return {Progress::isolated,result.state==Progress::isolated ? result.transfer : Result::badReceipt};
+    return result;
+}
+}

@@ -11,6 +11,18 @@ import stage_battery_core as battery
 
 
 class BootImportTests(unittest.TestCase):
+    def test_pmu_port_requires_read_only_config_and_no_dma_commands(self):
+        owners = gpu.PMU_PORT_IMPORTS
+        self.assertEqual(14, len(owners))
+        self.assertEqual(gpu.CONFIG_READS, {s for s, v in owners.items()
+                                          if v == "com.apple.iokit.IOPCIFamily"})
+        self.assertFalse(any("DMA" in s for s in owners))
+        self.assertFalse({gpu.LEAD_SYMBOL, gpu.ACK_SYMBOL} & set(owners))
+        for symbol in ("__ZN8IOMapper7gSystemE", "__ZN8IOMapper9metaClassE"):
+            self.assertEqual("com.apple.kpi.iokit", owners[symbol])
+        self.check_exact_providers("PmuPortTrace.o", gpu.PMU_PORT_OBJECT,
+                                   gpu.verify_pmu_port, owners, "_kernel_task")
+
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),
                                     ("Training", gpu.TRAINING_OBJECT, gpu.verify_training),
@@ -24,15 +36,21 @@ class BootImportTests(unittest.TestCase):
         self.assertEqual("com.apple.kpi.mach", owners["_kernel_task"])
         self.assertEqual("com.apple.kpi.iokit", owners["__ZN8IOMapper7gSystemE"])
         self.assertFalse(set(owners) & (gpu.CONFIG_READS | {gpu.LEAD_SYMBOL, gpu.ACK_SYMBOL}))
+        self.check_exact_providers(f"{name}WindowTrace.o", expected, check, owners, "_IOFree")
 
+    def check_exact_providers(self, filename, expected, check, owners, first):
         def report(table):
             return "\n".join(f"{n} in {boot.KERNEL}: {owner} ({boot.VERSIONS[owner]})"
                              for n, owner in table.items())
 
         with tempfile.TemporaryDirectory() as temp, patch.object(gpu, "nm") as names, \
                 patch.object(gpu, "reference_report") as probe, patch.object(gpu, "digest") as digest:
-            obj = Path(temp).resolve()/f"{name}WindowTrace.o"
+            obj = Path(temp).resolve()/filename
             obj.touch()
+            wrong = obj.with_name("OtherTrace.o")
+            wrong.touch()
+            digest.return_value = expected
+            self.assertRaisesRegex(ValueError, "reviewed", check, wrong)
             digest.return_value = gpu.BOUND_OBJECT
             self.assertRaisesRegex(ValueError, "reviewed", check, obj)
             names.assert_not_called()
@@ -43,7 +61,7 @@ class BootImportTests(unittest.TestCase):
             probe.assert_not_called()
             names.return_value = set(owners)
             swapped = owners.copy()
-            swapped["_IOFree"], swapped["_memcmp"] = owners["_memcmp"], owners["_IOFree"]
+            swapped[first], swapped["_memcpy"] = owners["_memcpy"], owners[first]
             probe.return_value = report(swapped)
             self.assertRaisesRegex(ValueError, "providers", check, obj)
             probe.return_value = report(owners)
