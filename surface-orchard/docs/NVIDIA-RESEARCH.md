@@ -3082,7 +3082,22 @@ the same card, outside the checkout or under the ignored `private/`.
 bash scripts/build_gp106.sh vbios
 python3 tools/check_gp106_vbios.py --reference "$NOUVEAU" --nvgpu "$NVGPU"
 python3 tools/check_gp106_vbios.py --image "$SAVED_ROM"
+python3 tools/check_gp106_vbios.py --image "$SAVED_ROM" \
+  --reference-rom "$KNOWN_BOARD_ROM" --reference-sha256 "$APPROVED_SHA256"
 ```
+
+The last command is an optional offline check, not a way to create an
+approval. It requires a separate, independently obtained full image for
+this board and its previously reviewed SHA-256 from a trusted source.
+Do not copy the candidate or hash it to make the reference. Both files
+must be stable, distinct regular files of exactly 576 KiB without hard
+links, symlinks, added padding or prefixes. The checker compares every
+byte, including bytes outside declared PCI images. It also requires a
+primary at zero, a nonblank BIOS version, and valid direct placement
+for DEVINIT and any listed PRE_OS. A match cannot prove the origin of
+the files, identify the physical card, or tell how much PMU memory is
+installed. No file, digest or approval is passed to the PPWR code.
+Never use `--sequence` or `--port` with saved images.
 
 - `NOUVEAU` is `drivers/gpu/drm/nouveau` in Linux v6.12. The
   [PCI chain](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/bios/image.c#L30-L82)
@@ -3590,8 +3605,8 @@ worker before changing power, configuration or the generation.
 
 The [host test](../tests/gp106_pmu_decode.inc) covers two capability
 layouts, 537 modeled controller stores each, 30 initial refusals, 48
-interrupted transitions, a last-byte ROM change, failed unmap and
-concurrent revocation. The object has no personality, user client or
+interrupted transitions, nine clock failures, a last-byte ROM change,
+failed unmap and concurrent revocation. The object has no personality, user client or
 boot entry. It is **not** a PCI restore tool or proof that the card
 completed initialization.
 
@@ -3605,6 +3620,20 @@ Use the directory from the second command as `BUILD`. The cold object
 has its own pin. Its three extra imports compared with the polling
 worker are the 16-bit writer and the sleepable lock pair.
 
+**End-to-end deadline.** The eight-second PCI window starts with
+acquisition. The shorter ROM, port and programming limits are additional
+limits, not new grants of time. With six seconds spent in setup and a
+two-second interruption just before the first store, the previous model
+still issued all 537 controller writes. The [shared clock](../gpu/gp106/PmuPort.hpp)
+now checks raw nanoseconds before rounding to the worker's microseconds,
+including inside the gate after pending-interrupt checks. The replay
+stops before the first write. Tests also expire or reverse time at
+later stores and expire the acquisition during ROM comparison. Once
+the clock fails it cannot recover on that request. A possibly changed
+PCI command with no time left to prove the restore requires isolation.
+This was a host regression, **not** an explanation of the physical
+board failure. No initialization worker was present on that boot.
+
 The installed Ubuntu's old kernel logs independently show a 512 KiB
 expansion ROM resource that could not be assigned through the bridge.
 That is not a measurement of the [BAR0 EEPROM window](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L188-L218).
@@ -3612,6 +3641,18 @@ The reference reads 576 KiB starting at offset `0x300000`. There is no
 basis for padding a smaller file, treating the audit prefix as an
 approved image or inferring a cause for the earlier board failure.
 No independent, approved image has been obtained.
+
+The installed Windows NVIDIA package was also checked read-only.
+Across 20 selected files (570,887,503 bytes, including the display
+miniport and installers), none of the 21 raw PCIR markers identified
+`10de:1c20`. The three embedded 7-Zip indexes had 575 entries. The
+standalone `nvcoproc.bin` in the control panel archive had neither a
+PCIR marker nor a BIT signature. This was a targeted check, **not**
+recursive inspection of every compressed component. Nothing was
+installed, executed or copied into the project. In particular, the
+[BIT BIOS data](https://download.nvidia.com/open-gpu-doc/BIOS-Information-Table/1/BIOS-Information-Table.html)
+has a board ID in the deprecated v1 layout, not at the same offset in
+v2. Neither that field nor a matching file name proves provenance.
 
 ### Device and address checks (2026-12-13)
 

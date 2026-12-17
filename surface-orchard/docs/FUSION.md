@@ -97,6 +97,21 @@ No camera, radio, Bluetooth firmware, clock or peer action followed.
 This is why selecting **All devices** did not turn Wi-Fi on. Use ordinary
 macOS or the [automatic USB setup](FIELD-GUIDE.md#automatic-usb).
 
+**Bluetooth on the stopped boot.** No Marvell USB controller appeared.
+The service could be running at one instant and still be restarting.
+An aggregate 25-second log sample saw two Bluetooth processes and USB
+transport initialization failures. A separate
+`./orchard bluetooth --seconds 45` check observed two additional
+launches with a nonzero last exit (status 2). No controller reset,
+pairing change or service restart was requested. This does not establish
+the cause of a stall or a panel blackout. Thermal throttling was also
+observed with the compiler paused.
+
+After an automatic station boot, check the controller and the launch
+counter together. A stable counter with a visible USB function is a
+prerequisite, not evidence of AirPods playback or AirDrop. Do not reset
+pairing records when the USB function is absent.
+
 The following describes how the historical profile was constructed.
 
 **Ordinary startup is unchanged.** On the original Surface only, after

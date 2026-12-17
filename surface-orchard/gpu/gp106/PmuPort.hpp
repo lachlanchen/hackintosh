@@ -12,6 +12,29 @@
 #include <kern/clock.h>
 
 namespace orchard::pascal::pmu {
+#ifdef ORCHARD_PMU_DECODE
+// Single worker, from first PCI access through final readback. Keep a
+// lost clock terminal, even before the controller's own timer starts.
+class CommandBudget final {
+    uint64_t start=0,last=0;
+    bool lost=false;
+public:
+    bool observe(uint64_t ns) {
+        if (!ns || ns<last || (start && ns-start>=8000000000ULL)) lost=true;
+        if (lost) return false;
+        if (!start) start=ns;
+        last=ns;
+        return true;
+    }
+    bool check() {
+        uint64_t ticks=0,ns=0;
+        clock_get_uptime(&ticks);
+        absolutetime_to_nanoseconds(ticks,&ns);
+        return observe(ns);
+    }
+};
+#endif
+
 // Issued by a trusted in-kernel board owner for one power epoch. The
 // approved, immutable ROM is never supplied by an application. Separately
 // compare it against the board and validate all extents before writing.
@@ -62,6 +85,10 @@ class PhysicalWords final {
 // release of the board or permission for a second attempt.
 template<class Bus>
 class Port final : private Transport {
+#ifdef ORCHARD_PMU_DECODE
+    template<class> friend class Poll;
+    CommandBudget *outer=nullptr;
+#endif
     static constexpr unsigned romBytes=0x90000,block=4096;
     static constexpr uint32_t top=0x22000,xve=0x88000,rom=0x300000;
     static constexpr unsigned mcStall=0x140,mcNonstall=0x144;
@@ -120,6 +147,9 @@ bool Port<Bus>::alive() const {
 
 template<class Bus>
 bool Port<Bus>::current() {
+#ifdef ORCHARD_PMU_DECODE
+    if (outer && !outer->check()) return fail();
+#endif
     if (!alive() || !owner.intact(permit)) return fail();
     const auto config=state(lease.generation,lease.base);
     return (config.card && !config.power && config.command==lease.command &&
@@ -131,6 +161,12 @@ uint64_t Port<Bus>::now(uint64_t generation) {
     uint64_t ticks=0,nanos=0;
     clock_get_uptime(&ticks);
     absolutetime_to_nanoseconds(ticks,&nanos);
+#ifdef ORCHARD_PMU_DECODE
+    if (outer && !outer->observe(nanos)) {
+        fail();
+        return 0;
+    }
+#endif
     const auto us=nanos/1000;
     if (!us || generation!=lease.generation || us<last || !alive() ||
         (started && us-started>=7000000) || (issued && us-issued>=5000000)) {

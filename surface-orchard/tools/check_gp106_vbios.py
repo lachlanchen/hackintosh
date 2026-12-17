@@ -1,7 +1,10 @@
 """GP106 ROM metadata and synthetic transfer check. No GPU, upload or output image."""
 import argparse
+from hashlib import sha256
+from hmac import compare_digest
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import tempfile
@@ -9,6 +12,7 @@ import tempfile
 from check_gp106_channel import pinned
 
 ROOT = Path(__file__).resolve().parents[1]
+BOARD_BYTES = 0x90000
 READERS = {
     "base.c": ("46ed30acc887a81f9f7f6e1e13ebaf1eb89f61d4e4f9461b3bf88eb65e722541",
                 "nvbios_addr nvbios_rd08 nvbios_rd16 nvbios_rd32 nvbios_checksum nvbios_findstr"),
@@ -40,6 +44,12 @@ def reference(nouveau, tmp, flags):
     return ["-DORCHARD_VBIOS_REFERENCE", obj]
 
 
+def _unchanged(before, after):
+    return os.path.samestat(before, after) and (
+        before.st_size, before.st_mtime_ns, before.st_ctime_ns, before.st_nlink
+    ) == (after.st_size, after.st_mtime_ns, after.st_ctime_ns, after.st_nlink)
+
+
 def read_saved(path):
     before = path.lstat()
     if not stat.S_ISREG(before.st_mode) or not 512 <= before.st_size <= 2 * 1024 * 1024:
@@ -49,8 +59,30 @@ def read_saved(path):
             raise ValueError("Input file replaced")
         data = stream.read(before.st_size + 1)
         after = os.fstat(stream.fileno())
-        if len(data) != before.st_size or after.st_mtime_ns != before.st_mtime_ns:
+        if len(data) != before.st_size or not _unchanged(before, after) or not _unchanged(before, path.lstat()):
             raise ValueError("Input file changed")
+    return data
+
+
+def compare_saved(image, reference, expected):
+    """Byte comparison only. No authority to boot or derive a new reference."""
+    if (not image or not reference or not isinstance(expected, str) or
+            not re.fullmatch(r"[a-fA-F0-9]{64}", expected)):
+        raise ValueError("Comparison requires two saved images and an independent SHA-256 digest")
+    paths = image, reference
+    board, known = (path.lstat() for path in paths)
+    if any(not stat.S_ISREG(s.st_mode) or s.st_size != BOARD_BYTES for s in (board, known)):
+        raise ValueError("Both saved images must be full 576 KiB files, with no padding or prefix added")
+    if os.path.samestat(board, known) or board.st_nlink != 1 or known.st_nlink != 1:
+        raise ValueError("Separate board and reference files required; no aliases or hard links")
+    anchor = read_saved(reference)
+    if not compare_digest(sha256(anchor).digest(), bytes.fromhex(expected)):
+        raise ValueError("Reference does not match the supplied SHA-256 digest")
+    data = read_saved(image)
+    if any(not _unchanged(s, p.lstat()) for s, p in zip((board, known), paths)):
+        raise ValueError("An input changed during the comparison")
+    if not compare_digest(data, anchor):
+        raise ValueError("Board and reference differ; no partial or padded matches")
     return data
 
 
@@ -222,11 +254,15 @@ def nvgpu_reference(folder, tmp, flags):
     return ["-DORCHARD_VBIOS_NVGPU", obj]
 
 
-def check(nouveau, image, nvgpu=None, sequence=False, port=False):
+def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_rom=None, reference_sha256=None):
     sequence = sequence or port
-    if sequence and image:
+    comparing = reference_rom is not None or reference_sha256 is not None
+    if sequence and (image or comparing):
         raise ValueError("The PPWR sequence comparison accepts generated images only")
-    data = read_saved(image) if image else None
+    if comparing:
+        data = compare_saved(image, reference_rom, reference_sha256)
+    else:
+        data = read_saved(image) if image else None
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
@@ -257,19 +293,29 @@ def check(nouveau, image, nvgpu=None, sequence=False, port=False):
                         *extra, "-o", exe], timeout=600, check=True)
         subprocess.run([exe], timeout=600, check=True)
         if data is not None:
-            return subprocess.run([exe, "--saved"], input=data, timeout=60).returncode
+            result = subprocess.run([exe, "--saved-board" if comparing else "--saved"],
+                                    input=data, timeout=60)
+            if result.returncode not in (0, 77):
+                result.check_returncode()
+            if comparing and not result.returncode:
+                print("Full saved board and reference match the provided digest and supported layout.")
+                print("No independent provenance, physical card identity or permission to load firmware inferred.")
+            return result.returncode
     return 0
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--reference", type=Path, help="Linux v6.12 drivers/gpu/drm/nouveau")
     parser.add_argument("--nvgpu", type=Path, help="linux-nvgpu 25bddffb drivers/gpu/nvgpu")
     parser.add_argument("--image", type=Path, help="Previously saved ROM, not a live device")
+    parser.add_argument("--reference-rom", type=Path, help="Independent full 576 KiB board reference")
+    parser.add_argument("--reference-sha256", help="Already reviewed reference digest, not computed here")
     parser.add_argument("--sequence", action="store_true", help="Also check synthetic PPWR control transitions")
     parser.add_argument("--port", action="store_true", help="Include the PPWR adapter on synthetic PCI mappings")
     args = parser.parse_args()
     try:
-        raise SystemExit(check(args.reference, args.image, args.nvgpu, args.sequence, args.port))
+        raise SystemExit(check(args.reference, args.image, args.nvgpu, args.sequence, args.port,
+                               reference_rom=args.reference_rom, reference_sha256=args.reference_sha256))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))

@@ -15,7 +15,6 @@ class Decode final {
     Poll<Bus> work;
     IOLock &commands;
     IODeviceMemory *bar=nullptr;
-    uint64_t started=0,last=0;
     bool used=false,retired=false,attempted=false;
 
     bool candidate() const {
@@ -40,15 +39,7 @@ class Decode final {
     bool live() const {
         return !retired && __atomic_load_n(&work.d.epoch,__ATOMIC_ACQUIRE)==work.lease.generation;
     }
-    bool timed() {
-        uint64_t ticks=0,ns=0;
-        clock_get_uptime(&ticks);
-        absolutetime_to_nanoseconds(ticks,&ns);
-        if (!ns || ns<last) return false;
-        last=ns;
-        if (!started) started=ns;
-        return ns-started<8000000000ULL;
-    }
+    bool timed() { return work.budget.check(); }
     bool confirm() {
         if (!live() || !work.owns() || !timed()) return false;
         const auto s=state(work.lease.generation,work.lease.base);

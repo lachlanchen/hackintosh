@@ -25,6 +25,7 @@ template<class Bus>
 class Poll final : private Authority {
 #ifdef ORCHARD_PMU_DECODE
     template<class> friend class Decode;
+    CommandBudget budget{};
     bool seeded=false;
     size_t enclosingBytes=0;
     const IOLock *commandLock=nullptr;
@@ -49,6 +50,9 @@ class Poll final : private Authority {
                !loop.onThread() && !loop.inGate();
     }
     bool begin() {
+#ifdef ORCHARD_PMU_DECODE
+        if (seeded && !budget.check()) return false;
+#endif
         const auto known=[](Clock c) { return c==Clock::production || c==Clock::leave; };
         if (!lease.valid() || lease.command!=Isolation::command || !image.ticket ||
             image.generation!=lease.generation || !image.image.p || image.image.size!=0x90000 ||
@@ -133,6 +137,9 @@ public:
         if (!granted) return refused;
 
         Port<Bus> port(d,lease,*this);
+#ifdef ORCHARD_PMU_DECODE
+        if (seeded) port.outer=&budget;
+#endif
         const auto result=port.run();
         const bool complete=result.state==Progress::completed && live() && owns() &&
                             pci.matches(d.pci,true) && !routes.stall && !routes.nonstall;

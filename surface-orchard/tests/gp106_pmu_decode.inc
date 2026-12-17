@@ -43,6 +43,8 @@ struct ColdRig {
             case 9: dev.active=false; break;
             case 10: board_clock::origin+=8000000000ULL; break;
             case 11: board_clock::back=board_clock::calls+1; break;
+            case 12: board_clock::origin+=6000000000ULL; break;
+            case 13: board_clock::origin+=7999999000ULL; break;
             default: std::abort();
             }
         };
@@ -52,6 +54,37 @@ struct ColdRig {
     }
 };
 
+// The configuration clock starts before the port exists. A two-second
+// delay under the store gate can exhaust only the enclosing deadline.
+static bool coldBudget(const Buffer &image,const Words &locks) {
+    for (unsigned kind=0;kind<2;++kind) {
+        const unsigned end=unsigned(locks.size()-1);
+        for (unsigned n : {0u,1u,end/2,end}) {
+            ColdRig r(image);
+            r.when=2;
+            r.fault=12;
+            auto &gate=r.p.gate;
+            gate.interrupt=locks[n];
+            gate.owner=&r;
+            gate.callback=kind ? +[](void *) { board_clock::origin-=2; } :
+                                 +[](void *) { board_clock::origin+=2000000000ULL; };
+            auto worker=r.make();
+            if (worker.run().state!=PP::isolated || r.p.ops!=n || r.transitions.size()!=2 ||
+                worker.run().state!=PP::refused) {
+                std::fprintf(stderr,"Cold budget %u: %u stores allowed, %u observed, %zu transitions\n",
+                             kind,n,r.p.ops,r.transitions.size());
+                return false;
+            }
+        }
+    }
+    ColdRig r(image);
+    r.when=2;
+    r.fault=13;
+    auto worker=r.make();
+    return worker.run().state==PP::isolated && !r.p.ops && r.transitions.size()==2 &&
+           r.p.bar.calls>0 && r.p.bar.calls<147;
+}
+
 static void checkPowerDecode() {
     IOMapper system;
     IOMapper::gSystem=&system;
@@ -59,6 +92,7 @@ static void checkPowerDecode() {
     image.resize(0x90000,0xff);
     const Words complete{0x400,0x402,0x400,0};
     unsigned writes=0;
+    Words locks;
     for (unsigned kind=0;kind<2;++kind) {
         ColdRig r(image);
         if (kind) {
@@ -76,9 +110,11 @@ static void checkPowerDecode() {
         assert(!r.p.pci.command && r.p.chip.starts==2 && r.p.chip.clears==2);
         assert(r.p.ops && (!writes || writes==r.p.ops));
         writes=r.p.ops;
+        if (!kind) locks=r.p.writeLocks;
         worker.revoke();
         assert(worker.run().state==PP::refused && r.transitions==complete);
     }
+    assert(locks.size()==writes && coldBudget(image,locks));
     for (unsigned i=0;i<30;++i) {
         ColdRig r(image);
         auto &p=r.p.pci;
@@ -162,6 +198,6 @@ static void checkPowerDecode() {
     }
     IOMapper::gSystem=nullptr;
     std::printf("PPWR cold decode: 2 round trips, %u PPWR writes each, 30 refusals, "
-                "48 interrupted transitions, changed ROM, failed unmap and revocation. Synthetic only.\n",writes);
+                "48 interrupted transitions, 9 clock cutoffs, changed ROM, failed unmap and revocation. Synthetic only.\n",writes);
 }
 }

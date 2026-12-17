@@ -4171,6 +4171,20 @@ preflight and last check before the power request still require the
 same approved driver and idle port. This is separate from an intentional
 stop after a GTX fault, which the menu must not reverse.
 
+On a connected native station, `./orchard wifi-link` reads
+[CoreWLAN's current channel](https://developer.apple.com/documentation/corewlan/cwinterface/wlanchannel%28%29)
+twice. Require station mode and the same band, number and width across
+the two reads. The earlier Marvell association request can refer to a
+network the radio never joined. Do not use it as a channel sample.
+The output shows the band and whether the observed number fits the
+isolated peer model (2.4 GHz channel 6 or 5 GHz 44 or 149), not the
+network name or access point. A different channel does not fail a Wi-Fi
+link. A candidate does not establish country permissions, synchronized
+windows or a peer. The general AirDrop check can show the same hint but
+never requires an access point; the mapped role survey remains separate.
+The [host check](../tests/apple_station_channel.m) tests 1,290 combinations
+and rejects changes in any of the three fields without opening CoreWLAN.
+
 The **AirDrop in Finder** command opens only the bundled
 `com.apple.finder.Open-AirDrop` app, on click. The menu checks local
 interface names for a canonical `awdl` unit. It does not probe other

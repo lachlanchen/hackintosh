@@ -9,6 +9,39 @@
 #include <string.h>
 #include <unistd.h>
 
+// A CoreWLAN channel is a local observation, not a regulatory grant
+// or proof of an Apple peer. Do not use a cached association request.
+typedef struct {
+    CWChannelBand band;
+    NSInteger number;
+    CWChannelWidth width;
+} StationChannel;
+
+static StationChannel stationChannel(CWInterface *station) {
+    if (station && station.interfaceMode == kCWInterfaceModeStation) {
+        CWChannel *value = station.wlanChannel;
+        if (value) return (StationChannel){value.channelBand, value.channelNumber, value.channelWidth};
+    }
+    return (StationChannel){0};
+}
+
+static BOOL stableChannel(StationChannel a, StationChannel b) {
+    return a.number == b.number && a.band == b.band && a.width == b.width &&
+        ((a.band == kCWChannelBand2GHz && a.number >= 1 && a.number <= 14) ||
+         (a.band == kCWChannelBand5GHz && a.number >= 36 && a.number <= 165));
+}
+
+static BOOL homeCandidate(StationChannel c) {
+    return (c.band == kCWChannelBand2GHz && c.number == 6) ||
+           (c.band == kCWChannelBand5GHz && (c.number == 44 || c.number == 149));
+}
+
+static void reportHome(StationChannel channel) {
+    puts(homeCandidate(channel) ?
+         "Same-channel peer experiment: candidate channel only. No peer or timing proof." :
+         "Same-channel peer experiment: outside the modeled channel set. Wi-Fi can still work.");
+}
+
 static BOOL validPeer(const char *name) {
     if (strncmp(name,"awdl",4) || !name[4] || (name[4]=='0' && name[5])) return NO;
     unsigned long unit = 0;
@@ -185,6 +218,8 @@ int main(int argc, const char **argv) {
         BOOL registered = [station.interfaceName isEqualToString:target];
         BOOL powered = registered && [station powerOn];
         BOOL active = registered && [station serviceActive];
+        BOOL inspectHome = (link || !stationOnly) && wifi && powered && active && [names isEqual:@[target]];
+        StationChannel initial = inspectHome ? stationChannel(station) : (StationChannel){0};
         printf("SystemConfiguration type: %s\n", matches > 1 ? "ambiguous" :
                type ? type.UTF8String : "not published");
         NSDictionary *saved = describeSavedService(target);
@@ -198,19 +233,16 @@ int main(int argc, const char **argv) {
             printf("CoreWLAN radio power: %s; network service: %s\n",
                    powered ? "on" : "not confirmed", active ? "active" : "not confirmed");
         if (link) {
-            if (!wifi || !powered || !active || ![names isEqual:@[target]]) return 77;
-            CWChannel *channel = station.wlanChannel;
-            BOOL clientMode = station.interfaceMode == kCWInterfaceModeStation;
-            BOOL low = channel.channelBand == kCWChannelBand2GHz &&
-                       channel.channelNumber >= 1 && channel.channelNumber <= 14;
-            BOOL high = channel.channelBand == kCWChannelBand5GHz &&
-                        channel.channelNumber >= 36 && channel.channelNumber <= 165;
-            printf("CoreWLAN station mode: %s; current channel: %s\n",
-                   clientMode ? "yes" : "not confirmed",
-                   low ? "2.4 GHz" : high ? "5 GHz" : "not confirmed");
-            return clientMode && (low || high) && if_nametoindex(argv[1]) == index &&
-                   [client.interfaceNames isEqual:names] && station.serviceActive &&
-                   station.powerOn ? 0 : 77;
+            if (!inspectHome || if_nametoindex(argv[1]) != index ||
+                ![client.interfaceNames isEqual:names] || !station.serviceActive || !station.powerOn ||
+                !stableChannel(initial, stationChannel(station))) {
+                puts("CoreWLAN station mode and stable channel not confirmed.");
+                return 77;
+            }
+            printf("CoreWLAN station mode: yes; current channel: %s\n",
+                   initial.band == kCWChannelBand2GHz ? "2.4 GHz" : "5 GHz");
+            reportHome(initial);
+            return 0;
         }
         if (stationOnly) return wifi && powered && active ? 0 : 77;
         BOOL peer = peerLink(peerName,peerIndex);
@@ -219,6 +251,9 @@ int main(int argc, const char **argv) {
         NSURL *item = [NSURL fileURLWithPath:@"/System/Library/CoreServices/SystemVersion.plist"];
         BOOL offered = [share canPerformWithItems:@[item]];
         peer = peer && peerLink(peerName,peerIndex);
+        if (inspectHome && if_nametoindex(argv[1]) == index && [client.interfaceNames isEqual:names] &&
+            station.serviceActive && station.powerOn && stableChannel(initial, stationChannel(station)))
+            reportHome(initial);
         if (peerName)
             printf("Marvell %s: %s\n", peerName, peer ? "up with link-local IPv6" :
                    peerIndex ? "no stable link-local IPv6" : "absent");

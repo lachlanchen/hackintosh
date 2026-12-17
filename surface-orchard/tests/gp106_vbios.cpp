@@ -133,6 +133,15 @@ Buffer fixture(unsigned prefix, unsigned gap, bool extend, bool both, unsigned n
 
 #include "gp106_devinit.inc"
 
+constexpr size_t boardBytes = 0x90000;
+
+bool boardLayout(const Layout &layout, size_t bytes) {
+    if (bytes != boardBytes || layout.primary.offset ||
+        !layout.version || layout.version == UINT32_MAX) return false;
+    const auto need = di::placement::minimum(layout, bool(layout.preos.boot.bytes));
+    return need.imem && need.dmem;
+}
+
 void compare(const Buffer &b, unsigned prefix, unsigned gap, bool both, unsigned n) {
     Layout out{};
     const unsigned base = gap ? prefix + primary + gap : prefix;
@@ -142,6 +151,16 @@ void compare(const Buffer &b, unsigned prefix, unsigned gap, bool both, unsigned
     assert(out.extension.offset == (gap ? base : 0) && out.extension.bytes == (gap ? primary : 0));
     assert(out.bit.offset == prefix + bit && out.bit.bytes == 30);
     assert(out.version == 0x86061234 && out.oem == 7);
+    assert(boardLayout(out, boardBytes) == !prefix);
+    assert(!boardLayout(out, boardBytes - 1) && !boardLayout(out, boardBytes + 1));
+    Layout changed = out;
+    changed.version = 0;
+    assert(!boardLayout(changed, boardBytes));
+    changed.version = UINT32_MAX;
+    assert(!boardLayout(changed, boardBytes));
+    changed = out;
+    (both ? changed.preos : changed.devinit).imem = 1;
+    assert(!boardLayout(changed, boardBytes));
     assert(out.tables.offset == base + 512 && out.tables.bytes == 64);
     assert(out.scripts.offset == prefix + 640 && out.scripts.bytes == 76);
     assert(out.directory.offset == base + directory && out.directory.bytes == (both ? 18u : 12u));
@@ -306,7 +325,7 @@ void requirements(const Layout &layout, bool pre) {
                 name, need.imem, need.dmem);
 }
 
-int saved() {
+int saved(bool board) {
     Buffer bytes(maxBytes + 1);
     const size_t n = std::fread(bytes.data(), 1, bytes.size(), stdin);
     if (std::ferror(stdin) || n > maxBytes) return 1;
@@ -317,6 +336,10 @@ int saved() {
             "checksum", "missing BIT data", "unsupported BIT", "initialization data",
             "Falcon directory", "program descriptor"};
         std::fprintf(stderr, "No supported GP106 layout: %s.\n", reason[unsigned(why)]);
+        return 77;
+    }
+    if (board && !boardLayout(out, n)) {
+        std::fputs("No supported full GP106 board layout or direct placement.\n", stderr);
         return 77;
     }
     std::printf("GP106 layout only: %u PCI images; BIOS %08x.%02x; DEVINIT %u+%u+%u bytes; "
@@ -359,7 +382,8 @@ int main(int argc, char **argv) {
         return 0;
     }
 #endif
-    if (argc == 2 && !std::strcmp(argv[1], "--saved")) return saved();
+    if (argc == 2 && !std::strcmp(argv[1], "--saved")) return saved(false);
+    if (argc == 2 && !std::strcmp(argv[1], "--saved-board")) return saved(true);
     if (argc != 1) return 1;
 #ifdef ORCHARD_BOARD_WINDOW
     checkBoard();

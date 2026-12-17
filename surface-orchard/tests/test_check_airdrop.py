@@ -1,7 +1,9 @@
 import io
 import json
 import struct
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -13,6 +15,17 @@ import trial_devices as trial
 
 
 class AirDropTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS CoreWLAN headers")
+    def test_stable_channel_hints_do_not_contact_wifi(self):
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work)/"check-channel"
+            subprocess.run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+                            Path(__file__).with_name("apple_station_channel.m"), "-framework", "AppKit",
+                            "-framework", "CoreWLAN", "-framework", "SystemConfiguration", "-o", exe],
+                           check=True, timeout=90)
+            result = subprocess.check_output([exe], text=True, timeout=10)
+            self.assertIn("1290 combinations, 3 possible homes", result)
+
     def test_join_totals_use_only_the_fixed_version_and_valid_phases(self):
         sample=(1,2,1,1,1,0,1,0,0,11,0xe00002c7)
         node=lambda raw: {"OrchardJoinTotals":raw}
