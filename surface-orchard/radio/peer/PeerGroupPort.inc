@@ -24,10 +24,11 @@ bool OrchardPeerPort::syncGroups(ifnet_t fn,uint64_t serial,bool up) {
 
 SInt32 OrchardPeerPort::groupCommand(IONetworkController *controller,void *arg) {
     const uint64_t serial=orchard_group_next(&groupSerial);
-    if (__atomic_exchange_n(&busy,true,__ATOMIC_ACQ_REL)) return EBUSY;
+    Turn turn(*this);
+    if (!turn) return EBUSY;
+    if (!published()) return ENXIO;
     auto fn=getIfnet();
     const bool sent=fn && arg==fn && fn==assigned && peer && peer->card==controller &&
         online(fn) && syncGroups(fn,serial,true);
-    __atomic_store_n(&busy,false,__ATOMIC_RELEASE);
     return sent ? 0 : ENXIO;
 }

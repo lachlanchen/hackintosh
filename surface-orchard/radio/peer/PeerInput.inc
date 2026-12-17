@@ -8,7 +8,7 @@ bool OrchardPeerOwner::input(MarvellW8897MlanHost::Context *ctx,const orchard_pe
         !card || !port || !peer || !data || !check || !arg || count<54 || count>1498 ||
         data[12]!=0x86 || data[13]!=0xdd || !orchard_registration_same(&initial,&r) ||
         initial.sampled_ns!=r.sampled_ns) return false;
-    Guard borrow(port->busy);
+    OrchardPeerPort::Turn borrow(*port);
     if (!borrow || !__atomic_load_n(&port->accepted,__ATOMIC_ACQUIRE) || !port->published())
         return false;
     const auto fn=port->getIfnet();

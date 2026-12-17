@@ -52,3 +52,22 @@
 +    IONetworkInterface *candidate=nullptr;
 +    if (peerOwner.offer(candidate)) return candidate;
      auto port=new OrchardPort;
+--- a/orchard/NativeApple.inc
++++ b/orchard/NativeApple.inc
+@@ -82,7 +82,15 @@
+-IOReturn MarvellW8897Controller::getCARD_CAPABILITIES(IO80211SkywalkInterface *,apple80211_capability_data *p) {
++#include "PeerCapability.hpp"
++IOReturn MarvellW8897Controller::getCARD_CAPABILITIES(IO80211SkywalkInterface *sender,apple80211_capability_data *p) {
+     if (!p) return kIOReturnBadArgument;
++    unsigned home=0;
++    auto *gate=getWorkQueue();
++    if (sender && gate && gate->inGate() && !gate->onThread() &&
++        __atomic_load_n(&radioState,__ATOMIC_ACQUIRE)==1)
++        home=peerOwner.peerChannel(sender);
+     *p={};
+     p->version=APPLE80211_VERSION;
+     static_assert(APPLE80211_CAP_AES_CCM==3 && APPLE80211_CAP_WPA2==14);
+     orchard::wifi::stationCapabilities(p->capabilities);
++    if (home && __atomic_load_n(&radioState,__ATOMIC_ACQUIRE)==1 && !isCommandProhibited(0))
++        orchard::wifi::addPeerCapability(home,countryPlan.country,countryPlan.channels,p->capabilities);
+     return kIOReturnSuccess;

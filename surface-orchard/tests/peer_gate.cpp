@@ -68,6 +68,43 @@ extern "C" void peer_gate(orchard_probe *first,orchard_probe *second,t_u64 sampl
     using namespace MarvellW8897MlanHost;
     assert(first && second && first->token && first->token<=UINT32_MAX);
     clockNs=sampled;
+    for (unsigned n=0;n<24;++n) {
+        Context host{*first,*second,first->reads.owner,t_u32(first->token)};
+        auto r=first->result;
+        const auto observed=second->observation;
+        assert(!first->box.cancelled && !second->box.cancelled);
+        assert(stationPeerCurrent(&host,r) && inputPeerCurrent(&host,r));
+        switch (n) {
+        case 0: ++r.probe; break;
+        case 1: ++r.association; break;
+        case 2: r.epoch[0]+=2; break;
+        case 3: r.epoch[1]+=2; break;
+        case 4: r.local[0][5]^=2; break;
+        case 5: r.local[1][5]^=2; break;
+        case 6: r.bssid[5]^=2; break;
+        case 7: ++r.channel; break;
+        case 8: ++r.requested_ns; break;
+        case 9: --r.sampled_ns; break;
+        case 10: ++r.sampled_ns; break;
+        case 11: ++r.adapter; break;
+        case 12: ++host.linkGeneration; break;
+        case 13: host.associated=0; break;
+        case 14: host.published=0; break;
+        case 15: host.adapter=nullptr; break;
+        case 16: host.closing=true; break;
+        case 17: first->box.cancelled=1; break;
+        case 18: second->box.cancelled=1; break;
+        case 19: second->observation=ORCHARD_REJECTED; break;
+        case 20: r.probe=uint64_t(UINT32_MAX)+1; break;
+        case 21: r=second->result; break;
+        case 22: host.adapter=&host; break;
+        case 23: r.probe=0; break;
+        }
+        assert(!stationPeerCurrent(&host,r) && !inputPeerCurrent(&host,r));
+        first->box.cancelled=second->box.cancelled=0;
+        second->observation=observed;
+    }
+    std::puts("Station ownership: 24 stale records, connection losses and cancellations refused.");
     for (unsigned i=0;i<10;++i) {
         Context host{*first,*second,first->reads.owner,t_u32(first->token)};
         active=&host;

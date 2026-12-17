@@ -3,6 +3,9 @@
 #error "Host-only data-link fixture"
 #endif
 #include <cassert>
+#include <atomic>
+#include <mutex>
+#include <thread>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -156,6 +159,17 @@ struct IOEthernetInterface: IOService {
     virtual IOReturn attachToDataLinkLayer(IOOptionBits,void *) { ++joins; return baseFailure; }
     virtual void detachFromDataLinkLayer(IOOptionBits,void *) { assert(joins && !leaves); ++leaves; }
 };
+static std::atomic<bool> stackWaiting;
+static bool refuseMutex;
+using IORecursiveLock=std::recursive_mutex;
+static auto IORecursiveLockAlloc() { return refuseMutex ? nullptr : new IORecursiveLock; }
+static void IORecursiveLockFree(IORecursiveLock *l) { delete l; }
+static void IORecursiveLockLock(IORecursiveLock *l) {
+    stackWaiting=true;
+    l->lock();
+}
+static bool IORecursiveLockTryLock(IORecursiveLock *l) { return l->try_lock(); }
+static void IORecursiveLockUnlock(IORecursiveLock *l) { l->unlock(); }
 #include "PeerPort.hpp"
 #include "PeerPort.inc"
 
@@ -215,6 +229,44 @@ struct Harness {
         assert(peer.refs==1 && station.refs==1);
     }
 };
+
+static void concurrentDetach() {
+    struct Flight {
+        std::atomic<bool> inside{false},release{false},returned{false};
+    } flight;
+    Harness h;
+    h.bind();
+    assert(!h.port.attachToDataLinkLayer(0,nullptr));
+    OrchardPeerOwner::allow(h.port);
+    h.peer.ops.host=&flight;
+    h.peer.ops.paired=[](void *,const orchard_peer_registration &) { return true; };
+    h.peer.ops.output=[](void *ctx,const orchard_peer_registration &,mbuf_t) {
+        auto &f=*static_cast<Flight *>(ctx);
+        f.inside=true;
+        while (!f.release) std::this_thread::yield();
+        return true;
+    };
+    h.child.flags|=IFF_UP;
+    assert(!h.port.performCommand(&h.card,SIOCSIFFLAGS,&h.child,nullptr));
+    stackWaiting=false;
+    unsigned packet=0;
+    std::thread output([&] {
+        assert((h.port.target->*h.port.action)(&packet,nullptr)==kIOReturnOutputSuccess);
+    });
+    while (!flight.inside) std::this_thread::yield();
+    std::thread stack([&] {
+        h.port.detachFromDataLinkLayer(0,nullptr);
+        flight.returned=true;
+    });
+    while (!stackWaiting && !flight.returned) std::this_thread::yield();
+    assert(!flight.returned && !h.port.published() && !h.port.drained());
+    assert(!h.port.quiesce());
+    flight.release=true;
+    stack.join();
+    output.join();
+    assert(flight.returned && packet==1 && h.port.drained());
+    assert(h.port.leaves==1 && !h.peer.network && h.peer.finalizes==1);
+}
 
 static void check_group_port() {
     struct Groups {
@@ -277,6 +329,14 @@ static void check_group_port() {
 }
 
 int main() {
+    {
+        Harness h;
+        refuseMutex=true;
+        assert(!h.configure());
+        refuseMutex=false;
+    }
+    for (unsigned i=0;i<64;++i) concurrentDetach();
+    puts("Peer BSD: 64 concurrent output and final detach handoffs; one allocation failure.");
     check_group_list();
     check_group_port();
     for (unsigned i=0;i<19;++i) {
@@ -372,7 +432,13 @@ int main() {
         assert(h.child.flags==IFF_MULTICAST && !h.sta.flags && !h.sta.changes);
         h.blocked();
         h.peer.valid=false;
-        if (i==1) h.queue.gated=true;
+        if (i==1) {
+            h.queue.gated=true;
+            h.port.detachFromDataLinkLayer(0,nullptr);
+            assert(!h.port.leaves && !h.port.drained() && !h.port.published());
+            assert(h.port.quiesce() && !h.peer.network && !h.port.drained());
+            h.queue.gated=false;
+        }
         if (i==2) h.queue.refuse=h.queue.actions+1;
         if (i==3) h.peer.hold=true;
         if (i>=2) {

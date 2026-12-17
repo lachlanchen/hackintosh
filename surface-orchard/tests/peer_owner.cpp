@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "peer_owner_fixture.hpp"
+#include "PeerCapability.hpp"
 
 IOReturn OrchardPeerInterface::commitSync(const orchard_sync_request &r,const OrchardPeerCall::Receipt &proof) {
     assert(r.key==wanted.key && r.count==wanted.count && proof.ticket()==expected &&
@@ -24,7 +25,6 @@ bool OrchardPeerInterface::readSync(orchard_sync_key key,uint64_t &proof,orchard
 
 namespace MarvellW8897MlanHost {
 bool outputPeer(Context *,const orchard_peer_registration &,mbuf_t) { return false; }
-bool inputPeerCurrent(Context *,const orchard_peer_registration &) { return false; }
 bool groupsPeer(Context *,const orchard_peer_registration &,const orchard_groups *,uint64_t &) {
     return false;
 }
@@ -32,7 +32,9 @@ bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,
                uint64_t &,orchard_sync_request *) { return false; }
 struct Context {
     orchard_peer_registration first{},second{};
-    bool ready=false,accept=true;
+    unsigned reviews=0,disconnectAt=0;
+    bool ready=false,accept=true,paired=false;
+    unsigned pairChecks=0,losePair=0;
     unsigned reads=0,changeAt=0;
     unsigned queued=0,cancelled=0;
     bool wait=false,invalid=false;
@@ -41,6 +43,10 @@ struct Context {
     apple80211_virt_if_create_data *replace=nullptr;
     OrchardPeerCall *duringOffer=nullptr;
 };
+bool inputPeerCurrent(Context *host,const orchard_peer_registration &initial) {
+    assert(host && orchard_registration_same(&host->first,&initial));
+    return host->paired && ++host->pairChecks!=host->losePair;
+}
 bool changePeer(Context *ctx,const orchard_peer_registration &r,bool queue,
                 uint64_t &ticket,const orchard_sync_request *input) {
     assert(orchard_registration_same(&r,&ctx->first));
@@ -70,6 +76,13 @@ orchard_change_progress peerProgress(Context *ctx,const orchard_peer_registratio
     if (ctx->wait && ctx->queued==ticket) return OrchardChangePending;
     return ctx->queued==ticket && !ctx->cancelled ? OrchardChangeCanConfirm : OrchardChangeInvalid;
 }
+bool stationPeerCurrent(Context *ctx,const orchard_peer_registration &r) {
+    if (!ctx) return false;
+    ++ctx->reviews;
+    if (ctx->disconnectAt && ctx->reviews>=ctx->disconnectAt) return false;
+    return fault!=11 && r.sampled_ns==ctx->first.sampled_ns &&
+           orchard_registration_same(&r,&ctx->first);
+}
 bool readPeer(Context *ctx,uint64_t token,bool fresh,orchard_peer_registration &out) {
     assert(token==21);
     if ((fresh && !ctx->ready) || (!fresh && fault==1)) return false;
@@ -96,9 +109,6 @@ static bool grant=true;
 static bool allow(IO80211Controller *,const void *data,unsigned size) {
     return grant && data && size==32;
 }
-static bool current(IO80211Controller *c,const orchard_peer_registration &r) {
-    return fault!=11 && c->work.gate && r.association==5;
-}
 struct Scenario {
     OrchardPeerCall call;
     MarvellW8897Controller c;
@@ -119,7 +129,7 @@ struct Scenario {
     bool begin() {
         IONetworkInterface *out=nullptr;
         assert(!c.get(out) && !out && !owner.publish());
-        return owner.prepare(&c,21,{current,&call},allow);
+        return owner.prepare(&c,21,&call,allow);
     }
     void build() {
         assert(begin() && !owner.publish());
@@ -361,7 +371,7 @@ static void lifecycle() {
         auto &c=s.c;
         auto &o=s.owner;
         c.work.gate=false;
-        Start start{21,{current,&s.call},allow};
+        Start start{21,&s.call,allow};
         if (n<6) {
             auto &loop=n<2 ? c.work : n<4 ? c.network : c.irq;
             (n&1 ? loop.thread : loop.gate)=true;
@@ -370,8 +380,8 @@ static void lifecycle() {
         else if (n==8) c.fMlanWorkLoop=&c.work;
         else if (n==9) start.token=0;
         else if (n==10) start.check=nullptr;
-        else if (n==11) start.callbacks.current=nullptr;
-        else if (n==12) start.callbacks.call=nullptr;
+        else if (n==11) start.token=uint64_t(UINT32_MAX)+1;
+        else if (n==12) start.call=nullptr;
         else if (n==13) executing=nullptr;
         OrchardPeerOwner wrong;
         assert((n==14 ? wrong : o).advance(n==15 ? nullptr : &c,&start,n==16)==A::rejected);
@@ -383,7 +393,7 @@ static void lifecycle() {
         auto &c=s.c;
         auto &o=s.owner;
         c.work.gate=false;
-        const Start start{21,{current,&s.call},allow};
+        const Start start{21,&s.call,allow};
         if (n<=6) c.work.interrupt=n;
         if (n==7) fault=14;
         if (n==8) fault=15;
@@ -444,7 +454,342 @@ static void lifecycle() {
     puts("Peer lifecycle: 36 queue, startup, renewal and asynchronous teardown schedules.");
 }
 
+static void controllerOwnership() {
+    for (unsigned n=1;n<=6;++n) {
+        Scenario s;
+        if (n<=4) assert(s.begin());
+        else s.build();
+        s.c.work.gate=false;
+        s.host.disconnectAt=s.host.reviews+(n<=4 ? n : n-4);
+        if (n<=4) {
+            assert(!s.owner.publish());
+            assert(bool(s.c.client)==(n>=3));
+            if (s.c.client) assert(s.client()->waiting==(n==4));
+        } else {
+            assert(!s.owner.refresh() && !!s.host.second.probe==(n==6));
+        }
+        assert(s.host.reviews==s.host.disconnectAt);
+        s.close();
+    }
+    for (unsigned n=0;n<13;++n) {
+        Scenario s;
+        s.verify();
+        auto &card=s.c;
+        auto *peer=s.client()->peer;
+        auto r=s.host.first;
+        const auto validate=peer->ops.current;
+        assert(validate && validate(&card,r));
+        MarvellW8897Controller other;
+        assert(!validate(nullptr,r) && !validate(&other,r));
+        const auto first=r;
+        switch (n) {
+        case 0: r.sampled_ns++; break;
+        case 1: r.epoch[1]+=2; break;
+        case 2: r.local[1][5]^=2; break;
+        case 3: ++r.association; break;
+        case 4: ++s.host.first.association; break;
+        case 5: ++s.host.first.sampled_ns; break;
+        case 6: ++s.host.first.probe; break;
+        case 7: s.host.first.bssid[5]^=2; break;
+        case 8: card.work.gate=false; break;
+        case 9: card.prohibited=true; break;
+        case 10: card.fMlanContext=nullptr; break;
+        case 11: card.wifi=nullptr; break;
+        case 12: card.inactive=true; break;
+        }
+        assert(!validate(&card,r));
+        if (n>=4) {
+            assert(s.owner.create(&s.station,&s.request)!=kIOReturnSuccess);
+            assert(!s.request.bsd_name[0]);
+        }
+        s.host.first=first;
+        card.work.gate=true;
+        card.prohibited=card.inactive=false;
+        card.fMlanContext=&s.host;
+        card.wifi=&s.station;
+        s.close();
+        assert(!validate(&card,first));
+    }
+    puts("Controller-owned station check: 6 interruptions, 13 stale leases and post-retirement calls refused.");
+}
+
+static void capabilities() {
+    const uint8_t country[]={'U','S'};
+    uint8_t channels[166]{};
+    channels[6]=channels[44]=channels[149]=1;
+    auto check=[&](unsigned home,const uint8_t (&cc)[2],bool peer) {
+        uint8_t bits[19],expected[19];
+        memset(bits,0x88,sizeof(bits));
+        memcpy(expected,bits,sizeof(bits));
+        if (peer) expected[4]|=1;
+        if (peer && home!=6) expected[3]|=0x20;
+        orchard::wifi::addPeerCapability(home,cc,channels,bits);
+        orchard::wifi::addPeerCapability(home,cc,channels,bits);
+        assert(!memcmp(expected,bits,sizeof(bits)));
+    };
+    for (unsigned n=0;n<256;++n) {
+        check(n,country,n==6 || n==44 || n==149);
+        for (unsigned home : {6u,44u,149u}) {
+            channels[home]=uint8_t(n);
+            check(home,country,n==1);
+            channels[home]=1;
+            channels[6]=uint8_t(n);
+            check(home,country,n==1);
+            channels[6]=1;
+        }
+        const uint8_t a[]={'U',uint8_t(n)},b[]={uint8_t(n),'S'};
+        check(6,a,n>='A' && n<='Z');
+        check(44,b,n>='A' && n<='Z');
+    }
+    check(UINT32_MAX,country,false);
+    for (unsigned home : {6u,11u,36u,44u,149u}) {
+        Scenario s;
+        s.host.first.channel=home;
+        auto read=[&]() { return s.owner.peerChannel(&s.station); };
+        assert(!read());
+        s.verify();
+        assert(!read());
+        s.host.paired=true;
+        const bool social=home==6 || home==44 || home==149;
+        assert(read()==(social ? home : 0) && !s.owner.peerChannel(s.client()->peer));
+        if (social) {
+            s.host.losePair=s.host.pairChecks+2;
+            assert(!read());
+            s.host.changeAt=s.host.reads+1;
+            assert(!read());
+            s.c.work.gate=false;
+            assert(!read());
+            s.c.work.gate=true;
+            const auto sample=now;
+            now+=100000000;
+            assert(!read());
+            now=sample;
+            assert(s.owner.create(&s.station,&s.request)==kIOReturnSuccess);
+            now+=500000000;
+            assert(read()==home);
+            s.c.prohibited=true;
+            assert(!read());
+            s.c.prohibited=false;
+            s.host.paired=false;
+            assert(!read());
+            s.host.paired=true;
+            s.host.disconnectAt=s.host.reviews+1;
+            assert(!read());
+        }
+        s.close();
+        assert(!read());
+    }
+    puts("Peer capabilities: 2305 channel, country and plan cases, expiry, lost pair and withdrawal.");
+}
+
+static void service() {
+    using A=OrchardPeerOwner::Advance;
+    using Creation=OrchardPeerOwner::Creation;
+    for (unsigned n=0;n<38;++n) {
+        Scenario s;
+        auto &c=s.c;
+        auto &o=s.owner;
+        auto step=[&](bool close=false) { return o.service(&c,&s.host,21,close); };
+        auto refs=[&](unsigned count) {
+            assert(c.work.refs==count && c.irq.refs==count && c.network.refs==count);
+            assert(c.refs>=count && s.station.refs>=count);
+        };
+        assert(step()==A::rejected);
+        c.work.gate=false;
+        assert(o.service(&c,nullptr,21)==A::rejected);
+        assert(o.service(&c,&s.host,0)==A::rejected);
+        assert(o.service(&c,&s.host,uint64_t(UINT32_MAX)+1)==A::rejected);
+        refs(1);
+        if (n==0) {
+            assert(step(true)==A::done && step()==A::rejected);
+            continue;
+        }
+        if (n<=4) c.work.interrupt=n;
+        if (n==5) fault=1;
+        if (n==6) fault=16;
+        auto result=step();
+        c.work.interrupt=fault=0;
+        refs(2);
+        if (n<=6) assert(result==A::draining);
+        else {
+            assert(result==A::waiting && step()==A::waiting);
+            assert(o.service(&c,&s.host,22)==A::rejected);
+            auto otherLoop=c.fMlanWorkLoop;
+            c.fMlanWorkLoop=&c.network;
+            assert(step()==A::rejected);
+            c.fMlanWorkLoop=otherLoop;
+            auto *p=s.client();
+            p->open=p->base=p->peer->bsd=true;
+            now+=500000000;
+            if (n==7) c.prohibited=true;
+            if (n==8) s.host.accept=false;
+            if (n==9) s.station.inactive=true;
+            result=step();
+            if (n<=9) assert(result==A::draining);
+            else {
+                assert(result==A::renewing && step()==A::renewing);
+                auto r=s.host.second;
+                switch (n) {
+                case 10: ++r.epoch[0]; break;
+                case 11: ++r.epoch[1]; break;
+                case 12: ++r.association; break;
+                case 13: ++r.adapter; break;
+                case 14: ++r.requested_ns; break;
+                case 15: ++r.sampled_ns; break;
+                case 16: --r.sampled_ns; break;
+                case 17: ++r.channel; break;
+                case 18: ++r.probe; break;
+                case 19: ++r.local[0][5]; break;
+                case 20: ++r.local[1][5]; break;
+                case 21: ++r.bssid[5]; break;
+                case 22: s.request.role=1; break;
+                case 23: s.request.bsd_name[0]='x'; break;
+                case 24: ++s.request.mac[5]; break;
+                case 25: s.host.changeAt=2; break;
+                case 26: now+=100000000; break;
+                case 27: s.host.disconnectAt=s.host.reviews+1; break;
+                }
+                Creation job(r,s.request);
+                assert(!job.name() && o.submit(&s.station,job)!=kIOReturnSuccess);
+                c.work.gate=true;
+                s.host.ready=n!=28;
+                s.host.paired=n!=35;
+                if (n==36 || n==37) s.host.losePair=n-35;
+                assert(o.create(&s.station,&s.request)!=kIOReturnSuccess);
+                assert(o.submit(p->peer,job)!=kIOReturnSuccess);
+                if (n>=30 && n<35) fault=n-13;
+                const auto ok=o.submit(&s.station,job)==kIOReturnSuccess;
+                fault=0;
+                assert(ok==(n==29) && bool(job.name())==ok);
+                if ((n>=30 && n<=35) || n==37) assert(!o.peerChannel(&s.station));
+                assert(p->accepted==ok);
+                if (ok) assert(!strcmp(job.name(),"awdl8") && !s.request.bsd_name[0]);
+                s.host.ready=true;
+                s.host.disconnectAt=s.host.changeAt=0;
+                assert(o.submit(&s.station,job)!=kIOReturnSuccess);
+                c.work.gate=false;
+            }
+        }
+        if (result!=A::draining || n==5 || n==6 || n==8) {
+            result=step(true);
+            assert(result==A::draining || result==A::done);
+        }
+        if (c.client) {
+            auto *p=s.client();
+            assert(step(true)==A::draining && c.terminations==1);
+            refs(2);
+            p->inactive=true;
+            p->parent=p->open=p->base=false;
+        }
+        assert(step(true)==A::done && step(true)==A::done && step()==A::rejected);
+        refs(1);
+    }
+    assert(!objects);
+    puts("Peer session: 38 gated dispatch, shutdown and pinned-lifetime schedules.");
+}
+
+static void linkLoss() {
+    using A=OrchardPeerOwner::Advance;
+    for (unsigned trial=0;trial<10;++trial) {
+        Scenario s;
+        auto &c=s.c;
+        auto &o=s.owner;
+        auto turn=[&](bool close=false) { return o.service(&c,&s.host,21,close); };
+        c.work.gate=false;
+        assert(turn()==A::waiting);
+        auto *p=s.client();
+        p->open=p->base=p->peer->bsd=true;
+        now+=500000000;
+        assert(turn()==A::renewing);
+        const bool accepted=trial>=5;
+        if (accepted) {
+            s.host.ready=s.host.paired=true;
+            c.work.gate=true;
+            OrchardPeerOwner::Creation op(s.host.second,s.request);
+            assert(o.submit(&s.station,op)==kIOReturnSuccess && op.name());
+            c.work.gate=false;
+            now+=2000000000;
+            assert(turn()==A::renewing);
+        }
+        switch (trial%5) {
+        case 0: s.host.disconnectAt=s.host.reviews+1; break;
+        case 1: p->peer->bsd=false; break;
+        case 2: p->inactive=true; break;
+        case 3: p->peer->inactive=true; break;
+        case 4:
+            if (accepted) s.host.paired=false;
+            else {
+                now+=99999999;
+                assert(turn()==A::renewing);
+                ++now;
+            }
+            break;
+        }
+        assert(turn()==A::draining);
+        assert(turn()==A::draining && c.terminations==1);
+        p->inactive=true;
+        p->parent=p->open=p->base=false;
+        assert(turn(true)==A::done && c.refs==1 && c.work.refs==1 && c.irq.refs==1);
+        assert(s.station.refs==1 && !blocks && c.network.refs==1);
+    }
+    assert(!objects);
+    puts("Peer session: 10 association, publication, pairing and renewal failures drained.");
+}
+
+static void registrationTimes() {
+    using A=OrchardPeerOwner::Advance;
+    for (unsigned mode=0;mode<8;++mode) {
+        Scenario s;
+        auto &c=s.c;
+        auto &o=s.owner;
+        auto turn=[&](bool close=false) { return o.service(&c,&s.host,21,close); };
+        c.work.gate=false;
+        assert(turn()==A::waiting);
+        auto *p=s.client();
+        now+=4999999999ULL;
+        assert(turn()==A::waiting);
+        if (mode!=4 && mode!=7) p->open=p->base=p->peer->bsd=true;
+        if (mode<4) {
+            assert(turn()==A::renewing);
+            // The renewal command is dispatched later than the BSD witness.
+            // Its own clock must not silently extend the registration.
+            auto &r=s.host.second;
+            r.requested_ns+=40000000;
+            r.sampled_ns=r.requested_ns+1;
+            s.host.ready=s.host.paired=true;
+            now+=mode<2 ? 100000000 : 99999999;
+            c.work.gate=true;
+            if (!mode) assert(!o.peerChannel(&s.station));
+            else {
+                OrchardPeerOwner::Creation job(r,s.request);
+                if (mode==2) fault=22;
+                const bool ok=o.submit(&s.station,job)==kIOReturnSuccess;
+                fault=0;
+                assert(ok==(mode==3) && bool(job.name())==ok && p->accepted==ok);
+            }
+            c.work.gate=false;
+            assert(turn(true)==A::draining);
+        } else {
+            if (mode<6) ++now;
+            else now=s.host.first.sampled_ns-1;
+            assert(turn()==A::draining && !s.host.second.probe);
+        }
+        assert(turn(true)==A::draining && c.terminations==1);
+        p->inactive=true;
+        p->open=p->base=p->parent=false;
+        assert(turn(true)==A::done && c.refs==1 && c.work.refs==1 && c.irq.refs==1);
+        assert(s.station.refs==1 && !blocks && c.network.refs==1);
+    }
+    assert(!objects);
+    puts("Peer session: 8 publication and dispatch clock boundaries.");
+}
+
 int main() {
+    registrationTimes();
+    service();
+    linkLoss();
+    capabilities();
+    controllerOwnership();
     lifecycle();
     recycledOwner();
     updates();

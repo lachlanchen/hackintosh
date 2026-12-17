@@ -62,6 +62,9 @@ using OSObject=TestService;
 struct IO80211WorkQueue {
     bool gate=true,thread=false;
     unsigned calls=0,interrupt=0;
+    unsigned refs=1;
+    void retain() { assert(refs); ++refs; }
+    void release() { assert(refs>1); --refs; }
     bool inGate() const { return gate; }
     bool onThread() const { return thread; }
     using Action=IOReturn (*)(OSObject *,void *,void *,void *,void *);
@@ -94,7 +97,8 @@ struct IONetworkController: TestService {
         executing=&other;
         assert(get(*out) && !*out);
         executing=&worker;
-        assert(get(*out) && *out);
+        assert(get(*out));
+        if (!*out) return false;
         IONetworkInterface *again=nullptr;
         assert(get(again) && !again);
         if (fault==13) { OSSafeReleaseNULL(*out); return false; }
@@ -124,6 +128,7 @@ struct IO80211SkywalkInterface: TestService {
     auto getController() const { return controller; }
     auto getInterfaceRole() const { return role; }
     bool getBSDInterface() const { return bsd; }
+    IOReturn setVIRTUAL_IF_CREATE(apple80211_virt_if_create_data *);
 };
 struct Registration {
     struct RegistrationInfo { uint8_t bytes[0x130]; };
@@ -220,6 +225,13 @@ struct OrchardPeerInterface: IO80211SkywalkInterface, OrchardPeerTiming<IO80211A
     ~OrchardPeerInterface() override { assert(!started && !attached); }
 };
 struct OrchardPeerPort: IONetworkInterface {
+    struct Turn {
+        bool *held;
+        explicit Turn(OrchardPeerPort &p)
+            :held(__atomic_exchange_n(&p.busy,true,__ATOMIC_ACQ_REL) ? nullptr : &p.busy) {}
+        ~Turn() { if (held) __atomic_store_n(held,false,__ATOMIC_RELEASE); }
+        explicit operator bool() const { return held!=nullptr; }
+    };
     OrchardPeerInterface *peer=nullptr;
     bool accepted=false,busy=false;
     unsigned flags=0;
@@ -273,4 +285,22 @@ public:
         } else assert(!owner.stop());
     }
 };
+inline IOReturn IO80211SkywalkInterface::setVIRTUAL_IF_CREATE(apple80211_virt_if_create_data *p) {
+    auto &owner=static_cast<MarvellW8897Controller *>(controller)->peerOwner;
+    assert(controller->work.inGate() && role==1 && p);
+    auto copy=*p;
+    assert(owner.create(this,&copy)!=kIOReturnSuccess);
+    if (fault==17) return kIOReturnSuccess;
+    auto result=owner.create(this,p);
+    if (result==kIOReturnSuccess) assert(owner.create(this,p)==kIOReturnNotReady);
+    if (fault==18) p->bsd_name[4]='9';
+    if (fault==19) return kIOReturnNotReady;
+    if (fault==20) ++p->mac[5];
+    if (fault==22) ++now;
+    if (fault==21) {
+        auto *c=static_cast<MarvellW8897Controller *>(controller);
+        assert(owner.service(c,c->fMlanContext,21,true)==OrchardPeerOwner::Advance::draining);
+    }
+    return result;
+}
 #include "PeerOwner.inc"

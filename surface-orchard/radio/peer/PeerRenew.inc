@@ -31,18 +31,30 @@ bool renewPeer(Context *host,t_ptr generation,t_u64 attached) {
     return armed;
 }
 
-// Gate-side checks use only atomic lifetime markers and immutable
-// published results. The 100 ms registration read is not a radio lease.
-static bool samePeerPair(Context *host,const orchard_peer_registration &initial) {
+// Only the first, release-published address record can identify the
+// station while BSD attaches. It is not a new observation or airtime.
+bool stationPeerCurrent(Context *host,const orchard_peer_registration &initial) {
     const uint64_t token=initial.probe;
     if (!host || token>UINT32_MAX || !samePeerHost(host,token)) return false;
-    auto &first=host->peerProbe;
-    auto &fresh=host->peerRenew;
+    const auto &first=host->peerProbe;
+    const auto &fresh=host->peerRenew;
     return orchard_host_probe_history(&first,host->adapter,token)==ORCHARD_MATCHED &&
-        orchard_host_probe_history(&fresh,host->adapter,token+3)==ORCHARD_MATCHED &&
-        fresh.original==&first && orchard_registration_same(&initial,&first.result) &&
+        !first.original && initial.adapter==reinterpret_cast<uintptr_t>(host->adapter) &&
+        orchard_registration_same(&initial,&first.result) &&
         initial.sampled_ns==first.result.sampled_ns &&
-        orchard_registration_renewed(&initial,&fresh.result,fresh.bound_ns);
+        !__atomic_load_n(&fresh.box.cancelled,__ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&fresh.observation,__ATOMIC_ACQUIRE)!=ORCHARD_REJECTED &&
+        orchard_host_probe_history(&first,host->adapter,token)==ORCHARD_MATCHED &&
+        samePeerHost(host,token);
+}
+
+static bool samePeerPair(Context *host,const orchard_peer_registration &initial) {
+    if (!stationPeerCurrent(host,initial)) return false;
+    const auto &fresh=host->peerRenew;
+    return orchard_host_probe_history(&fresh,host->adapter,initial.probe+3)==ORCHARD_MATCHED &&
+        fresh.original==&host->peerProbe &&
+        orchard_registration_renewed(&initial,&fresh.result,fresh.bound_ns) &&
+        stationPeerCurrent(host,initial);
 }
 
 bool inputPeerCurrent(Context *host,const orchard_peer_registration &initial) {

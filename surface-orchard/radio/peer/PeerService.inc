@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The outer network worker owns the Context (not an OSObject) and a
+// controller reference until done. These additional retains protect the
+// asynchronous interval between BSD registration and final detachment.
+OrchardPeerOwner::Advance OrchardPeerOwner::service(MarvellW8897Controller *c,
+        MarvellW8897MlanHost::Context *ctx,uint64_t token,bool shutdown) {
+    if (!c || &c->peerOwner!=this || !ctx || !token || token>UINT32_MAX ||
+        !current_thread() || c->fMlanContext!=ctx) return Advance::rejected;
+    Guard running(task.worker);
+    if (!running) {
+        if (!shutdown) return Advance::rejected;
+        __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
+        return Advance::draining;
+    }
+    if (task.last==Advance::done) return shutdown ? Advance::done : Advance::rejected;
+    auto wifi=c->getWorkQueue();
+    auto net=c->getWorkLoop();
+    auto irq=c->fMlanWorkLoop;
+    if (!wifi || !net || !irq || net==irq || net==wifi || irq==wifi ||
+        wifi->inGate() || wifi->onThread() || net->inGate() || net->onThread() ||
+        irq->inGate() || irq->onThread()) return Advance::rejected;
+    const bool first=!task.controller;
+    if (first) {
+        Guard guard(busy);
+        if (!guard || stage!=Stage::idle) return Advance::rejected;
+        if (shutdown || stopping()) {
+            __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
+            return task.last=Advance::done;
+        }
+        auto infra=c->wifi;
+        if (!infra || infra->isInactive() || c->isInactive() || c->isCommandProhibited(0))
+            return Advance::rejected;
+        c->retain();
+        infra->retain();
+        wifi->retain();
+        net->retain();
+        irq->retain();
+        task.controller=c;
+        task.infra=infra;
+        task.wifi=wifi;
+        task.net=net;
+        task.irq=irq;
+        task.context=ctx;
+        task.token=token;
+    } else if (task.controller!=c || task.token!=token || task.context!=ctx ||
+               task.wifi!=wifi || task.net!=net || task.irq!=irq) {
+        return Advance::rejected;
+    }
+    bool drain=shutdown || stopping() || task.last==Advance::draining ||
+        c->wifi!=task.infra || task.infra->isInactive() || c->isInactive() ||
+        c->isCommandProhibited(0);
+    if (!drain && task.last==Advance::renewing) {
+        // A completed registration outlives the short CREATE window, not
+        // the original station. Never renew again just because it expired.
+        Guard guard(busy);
+        if (!guard) return stopping() ? Advance::draining : Advance::renewing;
+        const auto now=timeNS();
+        if (stage==Stage::checking && connected() && port && port->published() &&
+            !port->isInactive() && peer && !peer->isInactive() && bound && now>=bound &&
+            (claimed ? callbacks.paired && callbacks.paired(host,initial) :
+                       creating(now)) && !stopping()) return Advance::renewing;
+        __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
+        drain=true;
+    }
+    const Start start{token,&task.call,ownsCreation};
+    const auto result=advance(c,first && !drain ? &start : nullptr,drain);
+    if (result==Advance::done && drain) {
+        task.call.cancel();
+        task.last=Advance::done;
+        task.context=nullptr;
+        task.token=0;
+        OSSafeReleaseNULL(task.irq);
+        OSSafeReleaseNULL(task.net);
+        OSSafeReleaseNULL(task.wifi);
+        OSSafeReleaseNULL(task.infra);
+        OSSafeReleaseNULL(task.controller);
+        return Advance::done;
+    }
+    if (drain || stopping() || (result!=Advance::waiting && result!=Advance::renewing)) {
+        __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
+        return task.last=Advance::draining;
+    }
+    return task.last=result;
+}
+
+bool OrchardPeerOwner::ownsCreation(IO80211Controller *source,const void *p,unsigned n) {
+    // Installed solely by service() for this controller's own dispatch.
+    auto *c=static_cast<MarvellW8897Controller *>(source);
+    auto &o=c->peerOwner;
+    const auto &t=o.task;
+    return t.writer && t.writer==current_thread() && t.controller==c && t.infra==o.station &&
+        t.wifi==o.queue && t.token==o.generation && t.context==o.host &&
+        t.last==Advance::renewing && p==&t.command && n==sizeof(t.command);
+}
+
+IOReturn OrchardPeerOwner::submit(IO80211SkywalkInterface *sender,Creation &op) {
+    // A trusted producer must normalize the original kernel operation
+    // before entry. Do not construct a Creation from a raw ioctl pointer.
+    Guard running(task.worker);
+    if (!running || !sender || !task.wifi || !task.wifi->inGate() || !current_thread() ||
+        op.used || sender!=task.infra || task.last!=Advance::renewing) return kIOReturnNotReady;
+    op.used=true;
+    {
+        Guard guard(busy);
+        orchard_peer_registration fresh{};
+        if (!guard || claimed || stage!=Stage::checking || task.writer || !valid() ||
+            task.controller!=card || task.context!=host || task.token!=generation ||
+            accepts!=ownsCreation || callbacks.call!=&task.call ||
+            !callbacks.paired || !callbacks.paired(host,initial) ||
+            !MarvellW8897MlanHost::readPeer(host,generation,true,fresh) ||
+            !orchard_registration_renewed(&initial,&fresh,bound) ||
+            !orchard_registration_same(&op.link,&fresh) || op.link.sampled_ns!=fresh.sampled_ns ||
+            !valid() || !creating(timeNS())) return kIOReturnNotReady;
+    }
+    // Let the station's typed setter enforce its own radio/command policy.
+    // The owner still checks the registration twice and compares all input
+    // bytes immediately before commit. No external address is admitted.
+    task.command=op.body;
+    task.writer=current_thread();
+    const auto result=task.controller->wifi->setVIRTUAL_IF_CREATE(&task.command);
+    task.writer=nullptr;
+    Guard guard(busy);
+    orchard::wifi::PeerPortReport observed{};
+    if (guard && result==kIOReturnSuccess && claimed && !stopping() &&
+        !__builtin_memcmp(&op.body,&task.command,__builtin_offsetof(apple80211_virt_if_create_data,bsd_name)) &&
+        !__builtin_memcmp(assigned.name,task.command.bsd_name,sizeof(assigned.name)) &&
+        matches(observed) && callbacks.paired && callbacks.paired(host,initial) && valid() &&
+        creating(timeNS())) {
+        port->allowOutput();
+        __builtin_memcpy(op.body.bsd_name,task.command.bsd_name,sizeof(op.body.bsd_name));
+        op.returned=true;
+    } else if (!guard || result==kIOReturnSuccess || claimed) {
+        // An ambiguous commit cannot be repeated or used for another operation.
+        __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
+    }
+    task.command={};
+    return result==kIOReturnSuccess && !op.returned ? kIOReturnNotReady : result;
+}

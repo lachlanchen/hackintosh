@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+#ifndef ORCHARD_PEER_FIXTURE
+#error "The station-only controller has no peer feature"
+#endif
+
+namespace orchard::wifi {
+// Capability 32 invites a virtual-interface request. Capability 29
+// permits 5 GHz slots. This experiment only offers home-channel overlap,
+// never an off-channel visit. Do not relax a passive/DFS restriction.
+inline void addPeerCapability(unsigned home,const uint8_t (&country)[2],
+                              const uint8_t (&channels)[166],uint8_t (&bits)[19]) {
+    if ((home!=6 && home!=44 && home!=149) ||
+        country[0]<'A' || country[0]>'Z' || country[1]<'A' || country[1]>'Z' ||
+        channels[6]!=1 || channels[home]!=1) return;
+    bits[4]|=1;
+    if (home!=6) bits[3]|=0x20;
+}
+}

@@ -11,6 +11,7 @@
 namespace MarvellW8897MlanHost {
 struct Context;
 bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
+bool stationPeerCurrent(Context *,const orchard_peer_registration &);
 bool renewPeer(Context *,uint64_t,uint64_t);
 bool armPeerClock(Context *,const orchard_peer_registration &);
 bool queueObservation(Context *,const orchard_peer_registration &,const orchard_observation &,bool);
@@ -39,13 +40,16 @@ public:
     OrchardPeerOwner &operator=(const OrchardPeerOwner &)=delete;
 
     // Wi-Fi work queue.
-    bool prepare(MarvellW8897Controller *,uint64_t,OrchardPeerCallbacks,Admission);
+    bool prepare(MarvellW8897Controller *,uint64_t,OrchardPeerCall *,Admission);
     bool witness();
     bool observe(const orchard_observation &,bool bracketed=false);
     bool confirm(const orchard_confirmation &);
     bool receipts(const orchard_station_receipts &);
     // One confirmed action, then one request for clock calibration.
     bool management();
+    // Only in the isolated controller. Does not create an interface,
+    // authorize a request, start a dwell or change station capabilities.
+    unsigned peerChannel(IO80211SkywalkInterface *);
     IOReturn create(IO80211SkywalkInterface *,apple80211_virt_if_create_data *);
     bool queueChange(orchard_sync_key,const void *,unsigned,uint64_t &);
     orchard_change_progress progress(uint64_t);
@@ -71,11 +75,30 @@ public:
     // One turn on initial proof, BSD publication, or teardown notification.
     struct Start {
         uint64_t token;
-        OrchardPeerCallbacks callbacks;
+        OrchardPeerCall *call;
         Admission check;
     };
     enum class Advance { rejected, waiting, renewing, draining, done };
     Advance advance(MarvellW8897Controller *,const Start *,bool shutdown=false);
+    // One serialized network worker. The host owner must hold the original
+    // Context and controller through a final done, including on errors.
+    Advance service(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,
+                    uint64_t token,bool shutdown=false);
+    // A trusted dispatcher supplies a normalized, kernel-owned operation.
+    // No apple80211req, user pointer, arbitrary size or address is accepted.
+    class Creation final {
+        friend class OrchardPeerOwner;
+        const orchard_peer_registration link;
+        apple80211_virt_if_create_data body;
+        bool used=false,returned=false;
+    public:
+        Creation(const orchard_peer_registration &r,const apple80211_virt_if_create_data &input)
+            : link(r),body(input) {}
+        Creation(const Creation &)=delete;
+        Creation &operator=(const Creation &)=delete;
+        const char *name() const { return returned ? reinterpret_cast<const char *>(body.bsd_name) : nullptr; }
+    };
+    IOReturn submit(IO80211SkywalkInterface *,Creation &);
     // Serialized worker, outside both command gates.
     bool publish();
     bool refresh();
@@ -108,6 +131,13 @@ private:
         explicit operator bool() const { return flag!=nullptr; }
     };
     bool stopping() const { return __atomic_load_n(&closing,__ATOMIC_ACQUIRE); }
+    static uint64_t timeNS();
+    bool publishing(uint64_t now) const {
+        return initial.sampled_ns && now>=initial.sampled_ns && now-initial.sampled_ns<5000000000ULL;
+    }
+    bool creating(uint64_t now) const { return bound && now>=bound && now-bound<100000000; }
+    static bool current(IO80211Controller *,const orchard_peer_registration &);
+    bool connected() const;
     bool valid() const;
     bool startSkywalk();
     void releaseSkywalk();
@@ -117,6 +147,20 @@ private:
     bool owns(const Update &) const;
     void discardChange(bool);
     bool canDispatch() const;
+    static bool ownsCreation(IO80211Controller *,const void *,unsigned);
+    struct Task {
+        MarvellW8897Controller *controller=nullptr;
+        MarvellW8897MlanHost::Context *context=nullptr;
+        IO80211SkywalkInterface *infra=nullptr;
+        IO80211WorkQueue *wifi=nullptr;
+        IOWorkLoop *net=nullptr,*irq=nullptr;
+        uint64_t token=0;
+        OrchardPeerCall call;
+        Advance last=Advance::rejected;
+        bool worker=false;
+        thread_t writer=nullptr;
+        apple80211_virt_if_create_data command{};
+    } task;
     alignas(8) orchard_sync_request record{};
     uint64_t serial=0,pending=0;
     Stage stage=Stage::idle;

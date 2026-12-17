@@ -1,10 +1,26 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Also usable by the network worker while it owns busy. Do not touch
+// Skywalk or follow mutable MLAN fields outside their respective gates.
+bool OrchardPeerOwner::connected() const {
+    return !stopping() && host && initial.probe==generation &&
+        MarvellW8897MlanHost::stationPeerCurrent(host,initial) && !stopping();
+}
+
 bool OrchardPeerOwner::valid() const {
     return !stopping() && queue && queue->inGate() && card && !card->isInactive() &&
         card->getWorkQueue()==queue && !card->isCommandProhibited(0) && host && card->fMlanContext==host &&
         station && card->wifi==station && !station->isInactive() && station->getController()==card &&
-        station->getInterfaceRole()==1 && station->getBSDInterface() && callbacks.current &&
-        callbacks.current(card,initial) && !stopping();
+        station->getInterfaceRole()==1 && station->getBSDInterface() && connected();
+}
+
+// Installed here only for this controller's peer. The interface owns
+// its controller reference; the cast reverses the upcast in configure.
+bool OrchardPeerOwner::current(IO80211Controller *source,const orchard_peer_registration &r) {
+    auto *work=source ? source->getWorkQueue() : nullptr;
+    if (!work || !work->inGate()) return false;
+    auto &o=static_cast<MarvellW8897Controller *>(source)->peerOwner;
+    return o.card==source && r.probe==o.generation && r.sampled_ns==o.initial.sampled_ns &&
+        orchard_registration_same(&o.initial,&r) && o.valid();
 }
 
 bool OrchardPeerOwner::startSkywalk() {
@@ -55,9 +71,10 @@ void OrchardPeerOwner::releaseSkywalk() {
 }
 
 bool OrchardPeerOwner::prepare(MarvellW8897Controller *controller,uint64_t token,
-                               OrchardPeerCallbacks ops,Admission check) {
+                               OrchardPeerCall *call,Admission check) {
     Guard guard(busy);
-    if (!guard || stopping() || stage!=Stage::idle || !controller || !token || !check ||
+    if (!guard || stopping() || stage!=Stage::idle || !controller || &controller->peerOwner!=this ||
+        !token || token>UINT32_MAX || !call || !check ||
         !controller->getWorkQueue() || !controller->getWorkQueue()->inGate() ||
         !controller->wifi || !controller->fMlanContext ||
         !MarvellW8897MlanHost::readPeer(controller->fMlanContext,token,false,initial) ||
@@ -67,7 +84,7 @@ bool OrchardPeerOwner::prepare(MarvellW8897Controller *controller,uint64_t token
     station=card->wifi;
     station->retain();
     host=card->fMlanContext;
-    callbacks=ops;
+    callbacks={current,call};
     callbacks.host=host;
     callbacks.reply=MarvellW8897MlanHost::replyPeer;
     callbacks.change=MarvellW8897MlanHost::changePeer;
@@ -88,7 +105,7 @@ bool OrchardPeerOwner::offer(IONetworkInterface *&out) {
     auto who=__atomic_load_n(&actor,__ATOMIC_ACQUIRE);
     if (!who) return false;
     out=nullptr;
-    if (who!=current_thread() || offered || stopping()) return true;
+    if (who!=current_thread() || offered || !connected()) return true;
     offered=true;
     port->retain(); // the network factory owns exactly one reference
     out=port;
@@ -98,7 +115,7 @@ bool OrchardPeerOwner::offer(IONetworkInterface *&out) {
 bool OrchardPeerOwner::publish() {
     Guard guard(busy);
     if (!guard || stopping() || stage!=Stage::staged || queue->inGate() || queue->onThread() ||
-        !current_thread() || card->isCommandProhibited(0)) return false;
+        !current_thread() || card->isCommandProhibited(0) || !connected()) return false;
     stage=Stage::failed;
     IONetworkInterface *out=nullptr;
     __atomic_store_n(&actor,current_thread(),__ATOMIC_RELEASE);
@@ -107,11 +124,17 @@ bool OrchardPeerOwner::publish() {
     if (!offered || !attachedOK || out!=port) return false;
     network=true;
     out->release();
-    if (stopping() || card->isCommandProhibited(0)) return false;
+    if (card->isCommandProhibited(0) || !connected()) return false;
     port->registerService();
-    if (stopping() || card->isCommandProhibited(0)) return false;
+    if (card->isCommandProhibited(0) || !connected()) return false;
     stage=Stage::waiting;
     return true;
+}
+
+uint64_t OrchardPeerOwner::timeNS() {
+    uint64_t ns=0;
+    absolutetime_to_nanoseconds(mach_continuous_time(),&ns);
+    return ns;
 }
 
 bool OrchardPeerOwner::witness() {
@@ -119,8 +142,8 @@ bool OrchardPeerOwner::witness() {
     if (!guard || stage!=Stage::waiting || !valid() || !port->published() ||
         port->getProvider()!=peer || !peer->inspect(station,assigned) || !assigned.matches(initial))
         return false;
-    absolutetime_to_nanoseconds(mach_continuous_time(),&bound);
-    if (!bound || bound<initial.sampled_ns || !valid()) return false;
+    bound=timeNS();
+    if (!publishing(bound) || !valid()) return false;
     stage=Stage::observed;
     return true;
 }
@@ -128,9 +151,10 @@ bool OrchardPeerOwner::witness() {
 bool OrchardPeerOwner::refresh() {
     Guard guard(busy);
     if (!guard || stopping() || stage!=Stage::observed || queue->inGate() || queue->onThread() ||
-        !port->published() || card->isCommandProhibited(0)) return false;
+        !port->published() || card->isCommandProhibited(0) || !connected()) return false;
     stage=Stage::failed;
-    if (!MarvellW8897MlanHost::renewPeer(host,generation,bound) || stopping()) return false;
+    if (!creating(timeNS()) || !MarvellW8897MlanHost::renewPeer(host,generation,bound) ||
+        !connected() || !creating(timeNS())) return false;
     stage=Stage::checking;
     return true;
 }
@@ -140,6 +164,25 @@ bool OrchardPeerOwner::matches(orchard::wifi::PeerPortReport &r) {
         peer->inspect(station,r) && r.matches(initial) && r.station==assigned.station &&
         r.peer==assigned.peer && r.stationIndex==assigned.stationIndex &&
         r.peerIndex==assigned.peerIndex && r.unit==assigned.unit && valid();
+}
+
+// An unclaimed port still needs the same fresh renewal as CREATE. A
+// claimed one uses the immutable pair until withdrawal, not its old time
+// as evidence of a new 100 ms interval. Never wait on the MLAN thread.
+unsigned OrchardPeerOwner::peerChannel(IO80211SkywalkInterface *sender) {
+    Guard guard(busy);
+    if (!guard || !sender || sender!=station || stage!=Stage::checking || !network ||
+        !callbacks.call || !callbacks.paired || !accepts || !valid()) return 0;
+    const auto channel=initial.channel;
+    if (channel!=6 && channel!=44 && channel!=149) return 0;
+    orchard::wifi::PeerPortReport observed{};
+    if (!callbacks.paired(host,initial) || !matches(observed)) return 0;
+    if (!claimed) {
+        orchard_peer_registration fresh{};
+        if (!MarvellW8897MlanHost::readPeer(host,generation,true,fresh) ||
+            !orchard_registration_renewed(&initial,&fresh,bound)) return 0;
+    }
+    return callbacks.paired(host,initial) && valid() && (claimed || creating(timeNS())) ? channel : 0;
 }
 
 bool OrchardPeerOwner::writable(const void *p,unsigned n) {
@@ -167,7 +210,7 @@ bool OrchardPeerOwner::review(Hold &hold,const orchard_peer_registration &r) {
 }
 
 bool OrchardPeerOwner::commit(Hold &hold) {
-    if (!hold.valid || !requested || claimed || stopping()) return false;
+    if (!hold.valid || !requested || claimed || stopping() || !creating(timeNS())) return false;
     hold.valid=false;
     claimed=true;
     return true;
@@ -179,7 +222,10 @@ IOReturn OrchardPeerOwner::create(IO80211SkywalkInterface *sender,apple80211_vir
     requested=true;
     const auto result=orchard::wifi::createPeer(*this,data);
     requested=false;
-    if (result==kIOReturnSuccess && claimed && !stopping()) port->allowOutput();
+    // A managed CREATE still has to return to the original caller, who
+    // verifies the live pair and station's result before exposing output.
+    if (result==kIOReturnSuccess && claimed && !stopping() && accepts!=ownsCreation)
+        port->allowOutput();
     return result;
 }
 
@@ -364,3 +410,4 @@ bool OrchardPeerOwner::retire() {
 }
 
 #include "PeerLifecycle.inc"
+#include "PeerService.inc"

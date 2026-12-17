@@ -3360,6 +3360,29 @@ packets in memory. No physical interface was enabled, no frame was sent
 and no real peer was discovered. The [combined USB entry](FUSION.md#timed-menu)
 uses a separate address survey, not this transport.
 
+#### Finishing a BSD detach
+
+**2026-12-17, isolated build.** The [network stack](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkStack.cpp#L506-L529)
+can release the unit number once the detach call returns. The
+[superclass](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkInterface.cpp#L2139-L2158)
+stops output and blocks for the ifnet. Returning early just because
+a packet callback is active is not a completed detach.
+
+Close admission first. Use a per-port
+[recursive mutex](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/IOKit/IOLocks.h#L193-L237)
+and reject reentry. Packet, flag, multicast, attach and gated shutdown
+paths can only try the lock. The final network stack callback, off the
+Wi-Fi work loop, waits for the last borrower and retains the turn through
+superclass detach. Do not wait from the Wi-Fi queue. An unconfirmed
+withdrawal is still a reason to retain the owner, not to free a live port.
+
+The [two-thread test](../tests/peer_port.cpp) reproduced early return
+with the old busy flag. It now checks 64 overlapping output and detach
+pairs, one release per packet, a single detach per interface, rejection
+on the Wi-Fi gate and failed lock allocation under ASan/UBSan and TSan.
+The separate kernel object requires all five lock operations. This
+test is not evidence of live macOS publication or a file transfer.
+
 #### Queued peer transmission
 
 **2026-12-16, host fixture only.** A pending return was misleading.
@@ -3605,6 +3628,82 @@ finalization, and one detach per attached client. The
 host stands in for the Apple callbacks and port notifications. No
 startup task or peer service was installed.
 
+#### One peer attachment per controller
+
+The [isolated service](../radio/peer/PeerService.inc) supplies the
+attachment worker's call record and exact creation buffer. The outer
+worker must keep the original MLAN context and controller alive until
+`done`. The service additionally retains the station and three work
+loops until that last turn. It never schedules itself. A wait for BSD
+publication, renewal, drain or termination is a return to the caller,
+not permission to sleep on the Wi-Fi queue. Close admission before
+draining. [XNU cancellation](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/thread_call.c#L1319-L1369)
+does not make later submissions impossible. A retained OSObject also
+does not pin the C host or keep a terminated service active.
+
+An original, normalized creation record must match the renewed link,
+including the sampling time. Only its controller's 32-byte copy, on
+the issuing thread inside the Wi-Fi gate, is admitted by the typed
+station method. A raw pointer or a copy at another address fails.
+After the method returns, require the owner's claim, the unchanged
+input and the exact assigned name. A success without a claim, a
+changed name, a late error after commit or a shutdown during return
+closes the session. Never infer a name or retry an uncertain claim.
+
+The [host tests](../tests/peer_owner.cpp) reproduced an earlier
+false success when the simulated method skipped the owner entirely.
+The corrected version passed 35 registration, interruption and drain
+sequences under ASan/UBSan and separately under TSan. The
+[MLAN integration fixture](../tests/peer_handoff.inc) now exercises
+this path instead of supplying a permissive writable-span callback.
+The [combined build](../tools/peer_controller.py) requires the worker,
+admission and typed submission symbols. A binding-12 x86-64 kernel
+object reported 120, 40 and 152 static stack bytes respectively.
+These figures are per method, not the total call-chain cost.
+Neither a typed pointer alone nor the fixture is proof of a live Apple
+request. The OS ingress still needs a trusted normalization and
+completion path, and the real network worker must close before the
+station, interrupt loop and MLAN context are dismantled. These changes
+are not in an installed driver or the role survey.
+
+#### Link loss during peer registration
+
+The first worker could report `renewing` after the link was gone. A
+second test showed that an unpaired address record could still obtain
+the assigned name. The [service](../radio/peer/PeerService.inc) now
+checks the original station and port publication on subsequent turns.
+Before creation, it stops at 100 ms from the BSD witness. This is a
+conservative upper bound, not a substitute for checking the request's
+own clock. A claimed port can survive that interval only with the
+original, still paired records. A reconnect is not a renewal.
+
+For managed requests, the inner setter no longer opens the output
+path. The outer caller checks the pair both before submission and
+after the typed method returns, compares the two live port identities
+and validates the returned name before opening output. A lost match
+after commit closes the owner; there is no second attempt. The
+[host fixture](../tests/peer_owner.cpp) passed 38 creation and shutdown
+cases plus 10 association, pairing and expiration cases under both
+ASan/UBSan and TSan. This is not an on-air result.
+
+#### Registration deadlines
+
+Use the host's continuous nanosecond clock at both ends. Reject a
+reversed clock or five seconds without a verified BSD attachment,
+measured from the original sample. This is a local resource limit,
+not a radio timeout. A caller must still schedule an off-gate turn to
+observe the limit if no publication arrives.
+
+Use the earlier of the BSD witness plus 100 ms and the command's own
+expiry for initial capability and CREATE. Waiting for the command to
+reach MLAN must not extend the first deadline. The controller test
+reproduced an advertised channel after the first deadline by delaying
+command dispatch 40 ms. Recheck at commit and again after the station
+method returns, before allowing output or returning a name. Do not
+expire a completed pair merely because CREATE is no longer possible.
+All eight boundary cases, including expiry on return, passed with
+ASan/UBSan and TSan. No kernel request or peer discovery was made.
+
 #### Bounding the radio clock
 
 The [cross-clock solver](../radio/peer/PeerCrossTime.h) needs two
@@ -3684,6 +3783,59 @@ starting removal in the same interrupt turn as the last timing response.
 All timestamp sources and device replies in this test are synthetic.
 Neither an independent hardware clock source nor the two port lifetimes
 on a real Surface are established by this test.
+
+#### Keeping the station through attachment
+
+The isolated [controller](../radio/peer/PeerOwner.inc) now owns its
+station-validity callback. The worker cannot install an arbitrary
+callback that approves a stale connection. It supplies the initial
+token, call storage and independent request admission. None of these
+is a substitute for a verified Apple dispatch buffer.
+
+The [host check](../radio/peer/PeerRenew.inc) uses the first immutable
+registration and atomic lifetime markers. The exact adapter, both
+epochs, original sample, addresses, channel and association must match.
+Check for a lost or withdrawn link both before and after the network
+factory, service registration and address renewal. A cancelled renewal
+cannot leave the interface current. Do not walk the live station cache
+or take its connection lock from the Wi-Fi gate.
+
+The first record identifies the station during asynchronous BSD
+attachment, even if registration takes half a second. It does not
+extend the 100 ms window for fresh address evidence. A second
+registration and independent timing observations are still required.
+No changes to the installed controller, scan list or automatic join.
+
+#### Requesting a peer from macOS
+
+Only the [isolated controller patch](../trials/peer-owner.patch) changes
+the station's existing capability query. The
+[Intel comparison](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmV2.cpp#L1228-L1238)
+reports bit 32 for a role-6 request and bit 29 for dual-band scheduling.
+These are implementation observations, not a published Apple contract.
+On the 8897, [offer the first bit](../radio/peer/PeerCapability.hpp)
+only for an eligible home channel. Permit the second bit only for a
+5 GHz home on 44 or 149 with both that channel and channel 6 active.
+Do not set either for an unrecognized country, a blocked, passive or
+DFS channel, or an ordinary 5 GHz home outside this set.
+
+Before creation the [owner](../radio/peer/PeerOwner.inc) checks the
+registered ports, current station, two firmware address observations
+and the original 100 ms renewal limit. After a claim the connection
+identities must still match. A capability read does not extend the
+deadline, claim a name, open a transmit window or force macOS to
+request an interface. An early or cached system query may never
+see a new answer. The corresponding
+[reference creation code](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L2779-L2848)
+is for a different chipset. Never substitute a guessed interface name.
+The installed station and the Kingston role survey remain station-only.
+This does not establish system discovery or an AirDrop transfer.
+
+The [host owner test](../tests/peer_owner.cpp) covered 2,305 capability
+cases including every single-byte channel and plan value, both country
+positions and an out-of-range index, plus lost links, an expired renewal,
+the wrong sender and shutdown. It passed with ASan/UBSan and TSan in
+separate runs. The callbacks and channel plans in this check are simulated.
 
 #### Peer import resolution
 

@@ -3,6 +3,9 @@
 #ifndef ORCHARD_PEER_FIXTURE
 #error "No peer port in the station target"
 #endif
+#ifdef KERNEL
+#include <IOKit/IOLocks.h>
+#endif
 
 // The port owns a different ifnet, not a second station. Never route a
 // peer packet, multicast command or link change to the controller's STA.
@@ -13,6 +16,19 @@ class OrchardPeerPort final : public IOEthernetInterface {
     OrchardPeerInterface *peer=nullptr;
     IO80211SkywalkInterface *station=nullptr;
     uint8_t address[6]{};
+    IORecursiveLock *turnLock=nullptr;
+    // Only BSD's final detach thread may wait. Every producer, including
+    // the owner in the Wi-Fi gate, takes a non-blocking turn. Reject
+    // same-thread reentry even though the underlying mutex permits it.
+    class Turn {
+        OrchardPeerPort *held=nullptr;
+    public:
+        explicit Turn(OrchardPeerPort &,bool wait=false);
+        ~Turn();
+        Turn(const Turn &)=delete;
+        Turn &operator=(const Turn &)=delete;
+        explicit operator bool() const { return held!=nullptr; }
+    };
     bool attached=false,closed=false,busy=false,claimed=false,prepared=false,baseAttached=false;
     bool accepted=false;
     uint64_t flagSerial=0,running=0;

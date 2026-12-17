@@ -108,9 +108,11 @@ PORT_LOCAL = frozenset((0, 1, 7, 18, 208, 275, 276, 300, 308, 309, 312))
 PORT_LINK = frozenset(("__ZNK20OrchardPeerInterface7currentEv",
                        "__ZN20OrchardPeerInterface7inspectEP23IO80211SkywalkInterfaceRN7orchard4wifi14PeerPortReportE"))
 GROUP_LINK = frozenset(("_ifnet_get_multicast_list", "_ifnet_free_multicast_list", "_ifmaddr_address"))
+PORT_LOCK_LINK = frozenset("_IORecursiveLock" + name for name in
+                           ("Alloc", "Free", "Lock", "TryLock", "Unlock"))
 # The port also copies and clears snapshots. Both routines were already
 # linked elsewhere in each combined object.
-PORT_GROUP_LINK = GROUP_LINK | {"___bzero", "_memcpy"}
+PORT_GROUP_LINK = GROUP_LINK | PORT_LOCK_LINK | {"___bzero", "_memcpy"}
 
 
 def check_port(kernel, table, imports, peer_symbols):

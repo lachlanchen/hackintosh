@@ -1,8 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-only
+OrchardPeerPort::Turn::Turn(OrchardPeerPort &p,bool wait) {
+    if (!p.turnLock) return;
+    if (wait) IORecursiveLockLock(p.turnLock);
+    else if (!IORecursiveLockTryLock(p.turnLock)) return;
+    if (__atomic_exchange_n(&p.busy,true,__ATOMIC_ACQ_REL)) IORecursiveLockUnlock(p.turnLock);
+    else held=&p;
+}
+
+OrchardPeerPort::Turn::~Turn() {
+    if (!held) return;
+    __atomic_store_n(&held->busy,false,__ATOMIC_RELEASE);
+    IORecursiveLockUnlock(held->turnLock);
+}
+
 bool OrchardPeerPort::configure(OrchardPeerInterface *p,IO80211SkywalkInterface *sta) {
     if (peer || !p || !sta || sta==p || !p->current() || sta->isInactive() ||
         sta->getController()!=p->card || sta->getInterfaceRole()!=1 || !sta->getBSDInterface() ||
         !IOEthernetInterface::init(p->card)) return false;
+    turnLock=IORecursiveLockAlloc();
+    if (!turnLock) return false;
     p->retain();
     sta->retain();
     peer=p;
@@ -23,17 +39,16 @@ bool OrchardPeerPort::registerOutputHandler(OSObject *target,IOOutputAction acti
 
 UInt32 OrchardPeerPort::enqueue(mbuf_t packet,void *) {
     bool queued=false;
-    if (packet && __atomic_load_n(&accepted,__ATOMIC_ACQUIRE) &&
-        !__atomic_exchange_n(&busy,true,__ATOMIC_ACQ_REL)) {
+    if (packet && __atomic_load_n(&accepted,__ATOMIC_ACQUIRE)) {
+        Turn turn(*this);
         // quiesce() cannot drain the port until this borrow ends. Never
         // wait on a controller gate from an ifnet output callback.
-        if (published() && !isInactive() && peer && !peer->isInactive()) {
+        if (turn && published() && !isInactive() && peer && !peer->isInactive()) {
             auto fn=getIfnet();
             const auto &ops=peer->ops;
             if (ops.output && online(fn))
                 queued=ops.output(ops.host,peer->binding,packet);
         }
-        __atomic_store_n(&busy,false,__ATOMIC_RELEASE);
     }
     if (packet) mbuf_freem(packet);
     return queued ? kIOReturnOutputSuccess : kIOReturnOutputDropped;
@@ -65,7 +80,9 @@ SInt32 OrchardPeerPort::performCommand(IONetworkController *controller,unsigned 
     if (command!=SIOCSIFFLAGS) return groupCommand(controller,arg);
     const auto serial=orchard_group_next(&flagSerial);
     const auto membership=orchard_group_next(&groupSerial);
-    if (__atomic_exchange_n(&busy,true,__ATOMIC_ACQ_REL)) return EBUSY;
+    Turn turn(*this);
+    if (!turn) return EBUSY;
+    if (!published()) return ENXIO;
     running=0;
     groupsQueued=0;
     auto fn=getIfnet();
@@ -85,7 +102,6 @@ SInt32 OrchardPeerPort::performCommand(IONetworkController *controller,unsigned 
             !(ifnet_flags(fn)&(IFF_UP|IFF_RUNNING))) result=0;
         if (!result) (void)syncGroups(fn,membership,up);
     }
-    __atomic_store_n(&busy,false,__ATOMIC_RELEASE);
     return result;
 }
 
@@ -176,17 +192,13 @@ IOReturn OrchardPeerPort::gated(Step step) {
 }
 
 IOReturn OrchardPeerPort::attachToDataLinkLayer(IOOptionBits opts,void *arg) {
-    if (!peer || !peer->queue || peer->queue->onThread() || peer->queue->inGate() ||
-        __atomic_exchange_n(&busy,true,__ATOMIC_ACQ_REL))
+    Turn turn(*this);
+    if (!turn || !peer || !peer->queue || peer->queue->onThread() || peer->queue->inGate() ||
+        claimed || __atomic_load_n(&closed,__ATOMIC_ACQUIRE))
         return kIOReturnNotReady;
-    auto finish=[&](IOReturn rc) {
-        __atomic_store_n(&busy,false,__ATOMIC_RELEASE);
-        return rc;
-    };
-    if (claimed || __atomic_load_n(&closed,__ATOMIC_ACQUIRE)) return finish(kIOReturnNotReady);
     claimed=true;
     auto status=IOEthernetInterface::attachToDataLinkLayer(opts,arg);
-    if (status) return finish(status);
+    if (status) return status;
     __atomic_store_n(&baseAttached,true,__ATOMIC_RELEASE);
     // The base attachment uses the controller MAC. Only replace it on
     // this new, down, private ifnet, with the verified firmware address.
@@ -197,33 +209,41 @@ IOReturn OrchardPeerPort::attachToDataLinkLayer(IOOptionBits opts,void *arg) {
         !__atomic_load_n(&closed,__ATOMIC_ACQUIRE) && orchardPeerDown(fn) &&
         (!memcmp(original,address,6) ||
          (!memcmp(original,peer->binding.local[0],6) && !ifnet_set_lladdr(fn,address,6))) &&
-        !gated(Step::publish) && published()) return finish(kIOReturnSuccess);
+        !gated(Step::publish) && published()) return kIOReturnSuccess;
     __atomic_store_n(&closed,true,__ATOMIC_RELEASE);
     if (!prepared || !gated(Step::withdraw)) {
         IOEthernetInterface::detachFromDataLinkLayer(opts,arg);
         __atomic_store_n(&baseAttached,false,__ATOMIC_RELEASE);
     }
-    return finish(kIOReturnNotReady);
+    return kIOReturnNotReady;
 }
 
 bool OrchardPeerPort::quiesce() {
     __atomic_store_n(&closed,true,__ATOMIC_RELEASE);
     // Do not wait for an asynchronous attach while holding the work
     // queue. The owner must retain the port on any inconclusive drain.
-    if (__atomic_exchange_n(&busy,true,__ATOMIC_ACQ_REL)) return false;
-    const bool done=!prepared || !gated(Step::withdraw);
-    __atomic_store_n(&busy,false,__ATOMIC_RELEASE);
-    return done;
+    Turn turn(*this);
+    return turn && (!prepared || !gated(Step::withdraw));
 }
 
 void OrchardPeerPort::detachFromDataLinkLayer(IOOptionBits opts,void *arg) {
-    if (quiesce() && __atomic_load_n(&baseAttached,__ATOMIC_ACQUIRE)) {
+    // IONetworkStack releases the unit as soon as this call returns.
+    // Keep the last turn through the synchronous superclass detach.
+    __atomic_store_n(&closed,true,__ATOMIC_RELEASE);
+    if (!peer || !peer->queue || peer->queue->onThread() || peer->queue->inGate()) return;
+    Turn turn(*this,true);
+    if (turn && (!prepared || !gated(Step::withdraw)) &&
+        __atomic_load_n(&baseAttached,__ATOMIC_ACQUIRE)) {
         IOEthernetInterface::detachFromDataLinkLayer(opts,arg);
         __atomic_store_n(&baseAttached,false,__ATOMIC_RELEASE);
     }
 }
 
 void OrchardPeerPort::free() {
+    if (turnLock) {
+        IORecursiveLockFree(turnLock);
+        turnLock=nullptr;
+    }
     OSSafeReleaseNULL(station);
     OSSafeReleaseNULL(peer);
     IOEthernetInterface::free();

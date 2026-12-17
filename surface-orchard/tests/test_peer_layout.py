@@ -128,6 +128,9 @@ class PeerLayoutTests(unittest.TestCase):
                 self.assertEqual(bool(legacy), number == 94 and op == "set")
 
     def test_port_and_output_routing(self):
+        self.assertEqual(layout.PORT_LOCK_LINK, {
+            "_IORecursiveLockAlloc", "_IORecursiveLockFree", "_IORecursiveLockLock",
+            "_IORecursiveLockTryLock", "_IORecursiveLockUnlock"})
         family = Family()
         family.symbols = {f"kernel{i}": i for i in range(372)}
         family.symbols.update(dict.fromkeys(layout.PORT_GROUP_LINK, 1))

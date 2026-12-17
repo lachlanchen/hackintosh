@@ -5,10 +5,15 @@ from pathlib import Path
 import subprocess
 
 from native_layout import Image, KERNEL, TABLES, require
-from peer_layout import CLASS, COUNT, GROUP_LINK, PORT, entries
+from peer_layout import CLASS, COUNT, GROUP_LINK, PORT, PORT_LOCK_LINK, entries
 
 
 CREATE = "__ZN12OrchardInfra20setVIRTUAL_IF_CREATEEP30apple80211_virt_if_create_data"
+OWNER_SERVICE = frozenset((
+    "__ZN16OrchardPeerOwner7serviceEP22MarvellW8897ControllerPN20MarvellW8897MlanHost7ContextEyb",
+    "__ZN16OrchardPeerOwner12ownsCreationEP17IO80211ControllerPKvj",
+    "__ZN16OrchardPeerOwner6submitEP23IO80211SkywalkInterfaceRNS_8CreationE",
+))
 LINK_HASH = "59e7837313d6f1d40615fe6adfdf9da5032d9fc0c9b6190a8f995f0bdec41ee9"
 # Binding 18 already imports getRegistryEntryID and gIOServicePlane. The
 # expected set is its verified station plus the same binding-12 additions.
@@ -75,15 +80,15 @@ def check_station(old, new, cls):
 
 def check_combined(tmp, station, combined, baseline, imports, provided, revision=12):
     from check_peer_build import IMAGE_SYMBOL, IMPORTS, PROBES
-    # The original import digest remains independent of both explicit
-    # additions: three multicast list functions and seven buffer operations.
-    additions = GROUP_LINK | MANAGEMENT_LINK
+    # Keep the original digest. Require each new multicast, management
+    # and data-link serialization dependency separately.
+    additions = GROUP_LINK | MANAGEMENT_LINK | PORT_LOCK_LINK
     previous = imports - additions
     require(len(baseline) == IMPORTS.get(revision) and baseline <= imports and IMAGE_SYMBOL in imports and
             additions <= imports - baseline and
             (len(previous), sha256("\n".join(sorted(previous)).encode()).hexdigest()) == LINKS.get(revision),
             "Unexpected integrated controller imports")
-    require(PROBES <= provided and CREATE in provided and
+    require(PROBES <= provided and OWNER_SERVICE <= provided and CREATE in provided and
             not {IMAGE_SYMBOL, "_MarvellW8897_start", "_MarvellW8897_stop",
                  "_kmod_info", "__realmain", "__antimain"}.intersection(provided),
             "Incomplete owner or unexpected firmware/loader")

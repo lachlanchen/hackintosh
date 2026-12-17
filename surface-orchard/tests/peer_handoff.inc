@@ -9,7 +9,7 @@ namespace {
 namespace Host=MarvellW8897MlanHost;
 using Result=OrchardPeerOwner::Result;
 struct Handoff {
-    OrchardPeerCall call;
+    const uint64_t token;
     MarvellW8897Controller card;
     IO80211SkywalkInterface station;
     Host::Context host;
@@ -17,7 +17,7 @@ struct Handoff {
     unsigned committed=0,read=0;
 
     Handoff(orchard_probe &first,orchard_probe &second)
-        :host{first,second,first.reads.owner,t_u32(first.token)} {
+        :token(first.token),host{first,second,first.reads.owner,t_u32(first.token)} {
         card.fMlanContext=&host;
         card.wifi=&station;
         station.controller=&card;
@@ -32,11 +32,6 @@ struct Handoff {
     void leave(unsigned scheduled) {
         assert(Host::active==&host && !Host::locked && Host::scheduled==scheduled);
         Host::active=nullptr;
-    }
-    static bool current(IO80211Controller *card,const orchard_peer_registration &r) {
-        auto *h=static_cast<MarvellW8897Controller *>(card)->fMlanContext;
-        return h==Host::active && card->work.gate && Host::samePeerHost(h,r.probe) &&
-            orchard_registration_same(&h->peerProbe.result,&r);
     }
     OrchardPeerPort &port() {
         assert(card.client);
@@ -53,16 +48,14 @@ extern "C" void peer_handoff_begin(orchard_probe *first,orchard_probe *second,t_
     path=new Handoff(*first,*second);
     path->enter(stamp);
     auto &c=path->card;
-    const auto accepts=[](IO80211Controller *issuer,const void *p,unsigned n) {
-        return issuer->work.gate && p && n==sizeof(apple80211_virt_if_create_data);
-    };
     using A=OrchardPeerOwner::Advance;
-    const OrchardPeerOwner::Start start{first->token,{Handoff::current,&path->call},accepts};
+    auto turn=[&] { return c.owner.service(&c,&path->host,path->token); };
     c.work.gate=false;
-    assert(c.owner.advance(&c,&start)==A::waiting && c.owner.advance(&c,nullptr)==A::waiting);
+    assert(turn()==A::waiting && turn()==A::waiting);
+    assert(c.work.refs==2 && c.network.refs==2 && c.irq.refs==2);
     auto &p=path->port();
     p.open=p.base=p.peer->bsd=true;
-    assert(c.owner.advance(&c,nullptr)==A::renewing && c.work.calls==3);
+    assert(turn()==A::renewing && c.work.calls==3);
     c.work.gate=true;
     path->leave(1);
 }
@@ -72,7 +65,13 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
     apple80211_virt_if_create_data req{1,{},0,APPLE80211_VIF_AWDL,{}};
     memcpy(req.mac,path->host.peerRenew.result.local[1],sizeof(req.mac));
     auto &owner=path->card.owner;
-    assert(owner.create(&path->station,&req)==kIOReturnSuccess && !strcmp(req.bsd_name,"awdl8"));
+    const unsigned home=path->host.peerRenew.result.channel;
+    assert(owner.peerChannel(&path->station)==home);
+    OrchardPeerOwner::Creation op(path->host.peerRenew.result,req);
+    assert(owner.create(&path->station,&req)!=kIOReturnSuccess && !op.name());
+    assert(owner.submit(&path->station,op)==kIOReturnSuccess && !strcmp(op.name(),"awdl8"));
+    assert(owner.submit(&path->station,op)==kIOReturnNotReady && !req.bsd_name[0]);
+    assert(owner.peerChannel(&path->station)==home);
     assert(owner.create(&path->station,&req)!=kIOReturnSuccess);
     path->leave(0);
 }
@@ -352,12 +351,14 @@ extern "C" void peer_handoff_stop(t_u64 stamp,unsigned completed) {
     assert(path->committed==completed && path->read==completed);
     using A=OrchardPeerOwner::Advance;
     c.work.gate=false;
-    assert(c.owner.advance(&c,nullptr,true)==A::draining && c.terminations==1);
-    assert(c.owner.advance(&c,nullptr,true)==A::draining && c.terminations==1);
+    auto stop=[&] { return c.owner.service(&c,&path->host,path->token,true); };
+    assert(stop()==A::draining && c.terminations==1);
+    assert(stop()==A::draining && c.terminations==1);
     auto &p=path->port();
     p.inactive=true;
     p.parent=p.open=p.base=false;
-    assert(c.owner.advance(&c,nullptr,true)==A::done && c.wifi==&path->station && path->station.bsd);
+    assert(stop()==A::done && c.wifi==&path->station && path->station.bsd);
+    assert(c.work.refs==1 && c.network.refs==1 && c.irq.refs==1);
     path->leave(1);
     delete path;
     path=nullptr;

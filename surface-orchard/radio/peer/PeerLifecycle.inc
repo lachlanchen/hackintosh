@@ -3,8 +3,8 @@
 OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *controller,
                                                    const Start *start,bool shutdown) {
     if (!controller || &controller->peerOwner!=this || !current_thread() ||
-        (start && (shutdown || !start->token || !start->callbacks.current ||
-                   !start->callbacks.call || !start->check))) return Advance::rejected;
+        (start && (shutdown || !start->token || start->token>UINT32_MAX ||
+                   !start->call || !start->check))) return Advance::rejected;
     auto *wifi=controller->getWorkQueue();
     auto *net=controller->getWorkLoop();
     auto *irq=controller->fMlanWorkLoop;
@@ -48,7 +48,7 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
                 if (currentStage==Stage::idle || currentStage==Stage::retired) t.next=Step::done;
                 else if (currentStage==Stage::stopped) t.next=Step::detach;
             } else if (currentStage==Stage::waiting && !t.start) {
-                if (!o.valid() || o.port->isInactive()) return kIOReturnNotReady;
+                if (!o.valid() || o.port->isInactive() || !o.publishing(timeNS())) return kIOReturnNotReady;
                 if (!o.port->published()) t.next=Step::wait;
             }
         }
@@ -57,7 +57,7 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
             if (currentStage==Stage::detached) t.next=o.retire() ? Step::done : Step::drain;
             else t.next=o.stop() ? Step::detach : Step::drain;
         } else if (currentStage==Stage::idle && t.start) {
-            if (o.prepare(c,t.start->token,t.start->callbacks,t.start->check)) t.next=Step::publish;
+            if (o.prepare(c,t.start->token,t.start->call,t.start->check)) t.next=Step::publish;
         } else if (currentStage==Stage::waiting && !t.start && o.witness()) t.next=Step::renew;
         return kIOReturnSuccess;
     };
