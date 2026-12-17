@@ -64,6 +64,36 @@ class NativeStartup(unittest.TestCase):
                 self.assertEqual(audit.check(), result)
             link.assert_called_with()
 
+    def test_startup_diagnoses_the_selected_path_without_retry(self):
+        data = dict(boot_session="boot", marvell_bluetooth_usb=False)
+        with patch.object(audit, "report", return_value=data), patch.object(audit, "registry", return_value=[]), \
+             patch.object(audit, "selected", return_value=True), patch.object(audit, "trusted", return_value=False), \
+             patch.object(audit, "station_phase") as phase, patch.object(audit, "camera_job", return_value=True), \
+             patch.object(audit, "token") as token, patch.object(audit, "linked_port") as link, \
+             patch.object(audit, "connection") as connection, patch("builtins.print") as show:
+            def failed(normal):
+                show.reset_mock()
+                self.assertEqual(audit.check(normal=normal), 77)
+                show.assert_any_call("Do not repeat attach or firmware startup.")
+                connection.assert_not_called()
+                return " ".join(str(call.args[0]) for call in show.call_args_list)
+
+            phase.return_value = "waiting; no controller"
+            token.return_value = False
+            self.assertIn("Ordinary startup does not require", failed(True))
+            self.assertIn("Kingston and active en1", failed(False))
+            token.return_value = True
+            self.assertIn("Completion is not confirmed", failed(True))
+            phase.return_value = None
+            token.return_value = False
+            self.assertNotIn("No startup claim observed yet", failed(False))
+            link.assert_not_called()
+            phase.return_value = "station and port registered; traffic not tested"
+            link.return_value = None
+            self.assertIn("No active Wi-Fi link observed", failed(True))
+            link.return_value = ("en7", (4, 5, 6), "OrchardPort")
+            self.assertIn("Marvell reports an active Wi-Fi link", failed(False))
+
     @patch("check_native_startup.subprocess.run")
     def test_power_observation_belongs_to_this_boot(self, run):
         session = uuid4()

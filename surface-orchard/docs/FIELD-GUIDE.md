@@ -13,6 +13,14 @@ while powered off. Sign in within three minutes and keep Camera closed
 until the radio starts. Use [the normal checks](NATIVE-WIFI.md#normal-station-recovery)
 after sign-in. The tools below are **not** startup requirements.
 
+`./orchard startup` on a daily profile checks the current boot's
+one-shot claim separately from station registration and the native
+link flag. A claim precedes attachment and is **not** proof of
+firmware completion. A registered Wi-Fi port may be unlinked. An
+active link need not have a usable address. Check `./orchard wifi-link`
+for IPv4. A failed camera or Bluetooth check can still make the overall
+report incomplete. Never repeat firmware startup to fix a join.
+
 The original private checkout now has a reference at
 `private/daily-24G720`. A developer preparing a future everyday
 profile should start from a disposable copy of this reference and

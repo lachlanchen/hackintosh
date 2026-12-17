@@ -54,11 +54,16 @@ def startup(*, normal=False):
     controllers = registry("-c", "MarvellW8897Controller", 2)
     phase = station_phase(data, roots, controllers)
     print("Station:", phase or "registration incomplete or inconsistent")
+    registered = phase == "station and port registered; traffic not tested"
+    if registered:
+        print("Marvell reports an active Wi-Fi link. IPv4 and traffic not tested." if linked_port(controllers)
+              else "Marvell station registered. No active Wi-Fi link observed.")
+    claimed = token(data["boot_session"])
     dispatch = trusted(RADIO/SCRIPT, NORMAL_SCRIPT) or (not normal and trusted(RADIO/SCRIPT, NATIVE_SCRIPT))
     checks = {
         "Native startup dispatch and successful job exit": dispatch and radio_job(),
-        "This boot's one-shot attempt recorded": token(data["boot_session"]),
-        "Firmware bands and matching Apple station": phase == "station and port registered; traffic not tested",
+        "This boot's one-shot claim recorded": claimed,
+        "Firmware bands and matching Apple station": registered,
         "Built-in Bluetooth USB and power": data.get("marvell_bluetooth_usb") and bluetooth_ready(),
         "Original camera startup policy": camera_job(),
         "Orchard menu and touch jobs": data.get("orchard_menu_running") and data.get("touch_agent_running"),
@@ -66,7 +71,14 @@ def startup(*, normal=False):
     for name, ok in checks.items():
         print(("  OK: " if ok else "  CHECK: ") + name)
     if not all(checks.values()):
-        print("Do not repeat attach or firmware startup. Check power, recovery USB and the independent adapter.")
+        if not registered:
+            if claimed:
+                print("Startup was claimed. Completion is not confirmed.")
+            elif phase == "waiting; no controller":
+                print("No startup claim observed yet. Sign in on AC within three minutes with Camera closed.")
+                print("Ordinary startup does not require USB media or an independent adapter." if normal else
+                      "USB startup also needs the Kingston and active en1 as the primary connection.")
+        print("Do not repeat attach or firmware startup.")
         return None
     return data, controllers
 
