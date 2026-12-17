@@ -119,7 +119,7 @@ def observer(work, llvm, *, alternate=False):
 
 
 def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False,
-          all_devices=False, choice=False):
+          all_devices=False, choice=False, work_profile=False):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
@@ -147,14 +147,19 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
             raise ValueError("Each profile needs a distinct observer")
         files.update(grub)
         # Always keep both profiles, so an unintended fallback is observable.
-        install("SB2/native" if choice else "EFI/OC", False, probe)
-        slug = "next" if choice=="next" else "go" if choice else "all" if all_devices else "fusion" if fusion else "compute"
-        install("SB2/"+slug, True, trial)
-        base = "SB2/"+slug if emulate else "EFI/OC"
-        shortcut = slug+".cfg" if emulate or choice else "control.cfg"
+        install("SB2/native" if choice or work_profile else "EFI/OC", False, probe)
+        slug = ("work" if work_profile else "next" if choice=="next" else "go" if choice else
+                "all" if all_devices else "fusion" if fusion else "compute")
+        install("SB2/"+slug, not work_profile, trial)
+        base = "SB2/"+slug if emulate else "SB2/native" if work_profile else "EFI/OC"
+        shortcut = slug+".cfg" if emulate or choice else "native.cfg" if work_profile else "control.cfg"
         files["boot/grub/grub.cfg"] = f"configfile /{shortcut}\n".encode("ascii")
         files[shortcut] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
-        if choice:
+        if work_profile:
+            from stage_work import WORK, native
+            if files[shortcut] != (WORK if emulate else native.NATIVE).shortcut:
+                raise ValueError("Automatic profile shortcut mismatch")
+        elif choice:
             from stage_front_id import Choice
             files[shortcut] = Choice(slug, "", "", "-1" if slug=="next" else "-2").shortcut
         elif all_devices and emulate:
@@ -181,7 +186,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         if grub is not None:
             disk.makedirs("boot/grub")
             disk.makedirs("SB2/"+slug+"/Drivers")
-            if choice:
+            if choice or work_profile:
                 disk.makedirs("SB2/native/Drivers")
         # The driver creates this directory if missing. Pre-create it so any
         # subsequent disk change, including a new variable file, fails the test.
@@ -267,8 +272,9 @@ def guest(qemu, bios, work, image, *, manual=False):
     return out.read_bytes()
 
 
-def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False, choice=False):
-    selected=sum((fusion,all_devices,bool(choice)))
+def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False, choice=False,
+        work_profile=False):
+    selected=sum((fusion,all_devices,bool(choice),work_profile))
     if choice not in (False,True,"next"):
         raise ValueError("Unexpected timed menu")
     if selected>1 or (selected and grub_dir is None):
@@ -303,7 +309,10 @@ def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=F
         with zipfile.ZipFile(BytesIO(data)) as z:
             for label, emulate, saved, legacy, expected in cases:
                 disk = media(work, z, probe, emulate, saved, legacy, grub=grub, trial=trial,
-                             fusion=fusion, all_devices=all_devices, choice=choice)
+                             fusion=fusion, all_devices=all_devices, choice=choice, work_profile=work_profile)
+                if work_profile:
+                    # The two daily loaders must both ignore stale trial variable files.
+                    expected=b"after:old:nv\n"
                 if grub and emulate:
                     expected = expected.replace(b"after:", b"trial:")
                 before = sha256(disk.read_bytes()).digest()
@@ -329,10 +338,12 @@ if __name__ == "__main__":
     parser.add_argument("--grub-dir", type=Path, help="Use the two pinned Ubuntu EFI loaders in the VM")
     choice=parser.add_mutually_exclusive_group()
     choice.add_argument("--fusion", action="store_true", help="Check the exact fusion.cfg path with GRUB")
+    choice.add_argument("--work", action="store_true", help="Check direct work.cfg and native.cfg without manual selection")
     choice.add_argument("--all-devices", action="store_true", help="Check the exact all.cfg path with GRUB")
     choice.add_argument("--choice", action="store_true", help="Test both go.cfg timeout and manual A selection")
     choice.add_argument("--next-menu", dest="choice", action="store_const", const="next",
                         help="Test both next.cfg timeout and manual A selection")
     args = parser.parse_args()
     run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
-        grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices, choice=args.choice)
+        grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices, choice=args.choice,
+        work_profile=args.work)

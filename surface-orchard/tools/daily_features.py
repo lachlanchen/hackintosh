@@ -67,6 +67,9 @@ def compare(reference,candidate,*,usb):
 
     station="MarvellW8897Kext.kext"
     camera="OrchardFrontVideo.kext"
+    touch=("BigSurface.kext",)
+    if any(k.startswith("Kexts/BigSurfaceHIDDriver.kext/") for k in pins.keys() | files.keys()):
+        touch+=("BigSurfaceHIDDriver.kext",)
     if not usb:
         station,camera=NAMES[station],NAMES[camera]
     checks={
@@ -74,7 +77,7 @@ def compare(reference,candidate,*,usb):
             same("DeviceProperties","Add",WLAN) and group((station,)),
         "Dual RGB camera":same("DeviceProperties","Add",CIO2) and group((camera,)),
         "Bluetooth and USB support files":group(("BlueToolFixup.kext","USBPorts.kext")),
-        "Surface touch, input and serial dependencies":group(("BigSurface.kext",)),
+        "Surface touch, input and serial dependencies":group(touch),
         "Independent adapter drivers":group(("RtWlanU.kext","RtWlanU1827.kext")),
         "Daily GPU and memory mapping policy":same("ACPI") and same("NVRAM") and
             same("DeviceProperties","Add",IGPU) and
@@ -108,7 +111,14 @@ def audit(folder):
     reference=snapshot(root)
     if fingerprint(reference[1])!=(TREE if usb else NORMAL_TREE):
         raise ValueError("Unverified daily reference")
-    print("Compared with:", "native.cfg (USB)" if usb else "ordinary internal macOS")
+    title="native.cfg (USB)" if usb else "ordinary internal macOS"
+    if usb:
+        from stage_work import HID, project
+        if any(name.startswith(HID+"/") for name in candidate[1]):
+            files,encoded=project((root/"config.plist").read_bytes(),reference[1])
+            reference=plistlib.loads(encoded),files
+            title="work.cfg (automatic station and typing guard)"
+    print("Compared with:",title)
     checks=compare(reference,candidate,usb=usb)
     for label,ok in checks.items():
         print(("  MATCH: " if ok else "  CHECK: ")+label)

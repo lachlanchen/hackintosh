@@ -184,3 +184,11 @@ the desktop returned, and the read-only panel check passed. No new
 device request intervened. This recurrence after display idle is a
 reason to investigate the Intel panel wake path separately. No power
 policy change, recurring refresh or login hook was applied.
+
+On 2026-12-17 (UTC+8), still on the same stopped All boot, macOS logged
+display off at 09:07:23 and on at 10:04:38. The owner reported a black
+panel at 10:06. A single refresh observed the alternate mode and restored
+the original at 10:06:58. Physical recovery on this occurrence was not
+independently confirmed before shutdown. No new GTX operation occurred
+in this interval. The next boot had a visible display. Keep panel wake
+separate from any claim of GPU acceleration or a permanent display fix.

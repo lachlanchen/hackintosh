@@ -1,5 +1,15 @@
 # Surface Book 2 full-trial record
 
+**2026-12-17, macOS 15.7.7 (24G720).** The [manual device
+trial](FUSION.md#extended-timed-menu) identified GP106 A1, qualified a
+private mapper, verified a training image in host memory and released all
+twelve pages. Inventory required initialization. Board read or final
+release was not confirmed; the trial stopped before the camera and
+station steps. No GPU work was submitted. No new AirDrop transport was
+established. For automatic Wi-Fi use ordinary startup or the separate
+[automatic USB entry](FIELD-GUIDE.md#automatic-usb), not the manual trial.
+Media readback is not a physical login test.
+
 **2026-12-02 combined trial, macOS 15.7.7 (24G720):** The front camera passed
 the cropped hardware test-frame check ([measurements](CAMERA.md#measured-on-2026-12-02-24g720-combined-trial)).
 The GTX 1060 at 02:00.0 was in D0; with PCI command initially zero, the

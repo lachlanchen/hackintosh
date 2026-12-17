@@ -78,8 +78,12 @@ def add_profile(usb, installed, trial, files, verify):
     if (trial.slug, trial.revision) not in (("daily",""), ("station","-5"), ("lab","-2"),
                                             ("native","-12"), ("preview","-1"), ("compute","-1"),
                                             ("pair","-1"), ("fusion","-1"), ("all","-1"), ("go","-2"),
-                                            ("next","-1")):
+                                            ("next","-1"), ("work","-1")):
         raise ValueError("Unexpected trial target")
+    if trial.slug == "work":
+        from stage_work import WORK, TREE
+        if type(trial) is not Trial or trial != WORK or fingerprint(files) != TREE:
+            raise ValueError("Only the reviewed automatic station and typing profile may use work.cfg")
     if any(p.exists() or p.is_symlink() for p in (shortcut, kit/trial.slug)):
         raise FileExistsError("Entry exists. Use --check-usb instead.")
     verify(trial.profile, files)

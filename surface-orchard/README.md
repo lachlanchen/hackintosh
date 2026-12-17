@@ -87,7 +87,13 @@ on the original checkout. This compares the station, camera, Bluetooth,
 touch, network fallback, memory mapping, picker and complete files
 against the known daily or native USB copy. It never installs or selects it.
 
-**One Kingston menu: [go.cfg](docs/FUSION.md#timed-menu).** Only after
+**Automatic USB setup with the typing guard:** [work.cfg](docs/FIELD-GUIDE.md#automatic-usb)
+uses the native station and dual color camera drivers, with no GPU
+prerequisite. There is no second menu. On this machine the original
+station job requires AC, the Kingston, active independent en1 and
+prompt login. For standalone daily use, start internal macOS normally.
+
+**Earlier Kingston menu: [go.cfg](docs/FUSION.md#timed-menu).** Only after
 the media check passes, use `configfile /go.cfg` at GRUB. The five-second
 default is the existing automatic Wi-Fi and dual-camera boot. Press
 `a` during the menu only for an attended **All devices** experiment.
@@ -103,11 +109,11 @@ can survey engine paths, conditionally inspect board layout, check
 the camera and passive IR, and test a separate firmware radio role.
 No boot launches a GPU workload, captures an image or starts a peer link.
 
-**Extended [next.cfg](docs/FUSION.md#extended-timed-menu) menu:** only
-after `python3 -B tools/stage_lease_all.py check-pmu` passes for the
-recorded Kingston. The same timeout selects the daily USB loader;
-the manual choice adds the 12-page memory survey and conditional GPU
-power-controller check. It does not replace `go.cfg`. The
+**Do not repeat the manual [next.cfg](docs/FUSION.md#extended-timed-menu)
+test.** The real GP106 passed the 12-page memory check but needed
+initialization. Its separate board read did not confirm release.
+The manual choice called **All devices** leaves camera and Wi-Fi
+blocked in that case. It is not an all-features daily setup. The
 [queue ownership tests](docs/NVIDIA-RESEARCH.md#carrying-the-original-mappings-into-the-queue)
 remain separate from the boot driver. No CUDA or AirDrop transfer yet.
 
@@ -159,7 +165,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
-| Combined device tests | `configfile /fusion.cfg` | [GTX inventory, mapped RGB/IR, then a native Wi-Fi station and clock](docs/FUSION.md). One phase at a time. No automatic activation or peer interface. |
+| Automatic USB with typing guard | `configfile /work.cfg` | [One automatic station attempt](docs/FIELD-GUIDE.md#automatic-usb), dual RGB, Intel display and Type Cover guard. Requires the recorded USB and independent adapter. No GTX experiment. |
 | Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Automatic join and bound traffic verified. |
 | Native Wi-Fi development | `configfile /lab.cfg` | [Binding-12 lab](docs/NATIVE-WIFI.md#binding-12-recovery-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |
 | One attended IR still | `configfile /preview.cfg` | [Preview trial](docs/CAMERA.md#one-passive-ir-still) only after USB verification. Run `./orchard check-preview-boot` first. Manual radio, no IR illumination, hardware result pending. |

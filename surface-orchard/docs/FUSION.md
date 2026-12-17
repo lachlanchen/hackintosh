@@ -2,6 +2,25 @@
 
 ## Extended timed menu
 
+**2026-12-17, 24G720, manual branch stopped. Do not repeat.**
+On the 10:22:45 (UTC+8) boot, the correct profile, Type Cover guard,
+AC, en1 and independent recovery were confirmed. The owner confirmed a
+stable local display after identification. GP106 A1 returned the expected
+BOOT0; the PCI command was restored. The private device mapper qualified,
+the training image passed and all 12 direct host pages were released.
+Inventory returned `init-needed-and-released`. This is not a GPU submission.
+
+The subsequent one-shot board request returned `read-not-confirmed`.
+This driver combines read, validation and final release errors in one
+status. The earlier decode-restored property belongs to identification,
+not this request. No board layout, PMU capacity or clean final release
+can be inferred. The per-boot stop was recorded and checked (exit 77).
+No camera, radio, Bluetooth firmware, clock or peer action followed.
+This is why selecting **All devices** did not turn Wi-Fi on. Use ordinary
+macOS or the [automatic USB setup](FIELD-GUIDE.md#automatic-usb).
+
+The following describes how the historical profile was constructed.
+
 **Ordinary startup is unchanged.** On the original Surface only, after
 `check-pmu` passes for the inserted Kingston, `configfile /next.cfg`
 opens the same five-second menu as [go.cfg](#timed-menu). It does not

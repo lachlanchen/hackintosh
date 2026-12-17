@@ -71,6 +71,49 @@ rollback, then successfully activated the exact normal profile, all on
 disposable files. These tests do not establish bootability on a different
 macOS build. Keep build and hardware gates in place across upgrades.
 
+## Automatic USB
+
+For the original Surface and Kingston only: `configfile /work.cfg` goes
+straight to the five-second OpenCore picker. No second menu, GPU request
+or manual station command. Keep AC, the base, the original USB and active
+independent en1 connected. Sign in within three minutes with Camera closed.
+Use `./orchard startup`, `./orchard wifi-link` and `./orchard typing`.
+Confirm Bluetooth audio, each RGB preview, touchscreen, keyboard, dragging
+and gestures. A successful file check is not proof of a join.
+
+The [builder](../tools/stage_work.py) starts with the exact 385-file
+native station reference. Only the Type Cover selection in `config.plist`
+and the three signed standalone driver files differ. The previous nested
+plugin stays on disk but is not selected. No change to radio firmware,
+launch jobs, GPU visibility, DMA policy, camera extension or internal EFI.
+This is **not** the mapped station, IR or NVIDIA experiment. The original
+`native.cfg` remains the USB fallback. For everyday use without the USB
+or independent network adapter, boot internal macOS normally on AC.
+
+From the original private checkout only:
+
+```sh
+python3 -B tools/stage_work.py prepare
+python3 -B tools/stage_work.py review
+./orchard daily-base --compare private/camera-work-1
+```
+
+With the separately mounted, verified Kingston and read-only internal
+Ubuntu backup, the explicit `publish` action adds a new entry only;
+`check` repeats readback without writing. Neither changes the startup
+disk. In the isolated [GRUB test](NVIDIA-RESEARCH.md#grub-path-check)
+add `--work` to check both shortcuts. Seven synthetic starts selected
+the expected loader and kept the saved variable record intact.
+No drivers or private firmware run inside that test.
+
+**2026-12-17, physical USB readback (24G720).** The additive install
+verified all 388 work files. Both checks of the 1,042-file recovery
+set and rollback helpers passed. The 391-file go and next profiles,
+385-file native station and older entries were preserved. Internal
+startup was not changed. The owner confirmed automatic association,
+Bluetooth audio, dual RGB and touch on the native reference. The
+combined work profile still needs its own physical login and typing test.
+
 ## What actually happened
 
 **2026-12-16, combined preparation:** [fusion.cfg](FUSION.md) is the
