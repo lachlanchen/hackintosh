@@ -145,7 +145,12 @@ mode cycle restored the physical screen without rebooting. See the
 On the installed station build use the Apple Wi-Fi menu. Orchard's
 **Turn On Wi-Fi at Login** defaults on for supported station pairs.
 This is a one-time power preference, not a firmware retry. The manual
-diagnostic profiles do not use it. Check `./orchard wifi` before changing
+diagnostic profiles do not use it. Run `./orchard check-defaults` as the
+desktop user to distinguish an absent key (on by default) from a saved
+choice. Off or an unexpected value returns 77. Use the menu on a daily
+boot to change it. The check reads only that preference, not saved
+networks. An enabled preference does not establish a connection.
+Check `./orchard wifi` before changing
 a network. **AirDrop in Finder** opens Apple's own window. A visible
 window does not establish a working link; check `./orchard airdrop` and
 test discovery and transfers separately.

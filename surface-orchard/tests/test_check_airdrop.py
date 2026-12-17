@@ -220,10 +220,12 @@ class StationCheck(unittest.TestCase):
         full = dict(self.ctrl,IORegistryEntryChildren=[self.en,self.infra,peer])
         other = dict(self.ctrl,IORegistryEntryChildren=[self.en,self.infra,dict(peer,IORegistryEntryID=41)])
         renamed = dict(self.ctrl,IORegistryEntryChildren=[self.en,self.infra,peer|{"BSD Name":"awdl8"}])
+        mapped = dict(full, OrchardStationMapper="device-v1")
         run.return_value.returncode=0
         with patch("sys.stdout",new=io.StringIO()):
             for before, middle, after, bt, expected in (
                     (full,full,full,[50,50],0), (full,full,full,[50,51],77),
+                    (full,mapped,full,[50],77), (full,full,mapped,[50],77),
                     (full,full,full,[50,None],77), (full,full,full,[None],77),
                     (full,full,other,[50],77), (full,other,full,[50],77),
                     (renamed,renamed,renamed,[50,50],0), (full,full,renamed,[50],77),
@@ -238,6 +240,42 @@ class StationCheck(unittest.TestCase):
                     self.assertEqual(run.call_args.args[0][1:], ["en6","--awdl","awdl8"])
                 if before == middle == self.ctrl:
                     self.assertEqual(run.call_args.args[0][1:], ["en6"])
+
+    @patch("check_airdrop.powered_controller")
+    @patch("check_airdrop.report")
+    @patch("check_airdrop.registry")
+    @patch("check_airdrop.subprocess.run")
+    def test_role_readback_is_stable_private_and_never_a_peer(self, run, registry, report, bluetooth):
+        ap = {"IOObjectClass":"IO80211VirtualInterface","BSD Name":"awdl0","IORegistryEntryID":40}
+        card = dict(self.ctrl, IOPCIUseDeviceMapper=True, OrchardStationMapper="device-v1",
+                    IORegistryEntryChildren=[self.en, self.infra, ap])
+        state = dict(macos_build="24G720", boot_session="sample", fusion_trial="manual",
+                     fusion_next="measure-clock", fusion_station=10, marvell_interface_published=True)
+        for value, note in ((None,"No second"), (1,"distinct at startup"), (2,"shared at startup")):
+            data = dict(state, fusion_roles=True, fusion_role_result=value) if value else state
+            node = dict(card, OrchardStationRoleResult=value) if value else card
+            registry.side_effect = [[node], [node]]
+            report.side_effect = [data, data]
+            with patch("sys.stdout", new=io.StringIO()) as out:
+                self.assertEqual(check.observe(), 77)
+                self.assertIn(note, out.getvalue())
+                self.assertIn("station-only driver", out.getvalue())
+                self.assertNotIn("sample", out.getvalue())
+        data = dict(state, fusion_roles=True, fusion_role_result=2)
+        node = dict(card, OrchardStationRoleResult=2)
+        for d, n in (({"fusion_trial":"stopped"}, {}), ({"boot_session":"other"}, {}),
+                     ({"fusion_station":41}, {}), ({"fusion_station_only":True}, {}),
+                     ({"fusion_role_result":1},{"OrchardStationRoleResult":1}),
+                     ({}, {"OrchardStationRoleResult":True}), ({}, {"IOPCIUseDeviceMapper":False}),
+                     ({}, {"IORegistryEntryChildren":[dict(self.en, IORegistryEntryID=41),self.infra]})):
+            for first in (False, True):
+                report.side_effect = [data | d, data] if first else [data, data | d]
+                registry.side_effect = [[node | n], [node]] if first else [[node], [node | n]]
+                with patch("sys.stdout", new=io.StringIO()) as out:
+                    self.assertEqual(check.observe(), 77)
+                    self.assertNotIn("at startup", out.getvalue())
+        run.assert_not_called()
+        bluetooth.assert_not_called()
 
     @patch("check_airdrop.powered_controller")
     @patch("check_airdrop.report")

@@ -23,11 +23,14 @@ class DefaultTests(unittest.TestCase):
              patch.object(defaults, "camera_job", return_value=True) as camera, \
              patch.object(defaults, "verify_stream_release", return_value="team") as release, \
              patch.object(defaults, "menu", return_value=True) as menu, \
+             patch.object(defaults, "login_power", return_value=None) as power, \
              patch.object(defaults, "touch", return_value=True) as touch, \
              patch.object(defaults, "verify_efi", return_value=True) as efi, \
              redirect_stdout(StringIO()) as out:
             self.assertEqual(orchard_setup.main(["check-defaults"]), 0)
             self.assertIn("GPU test profile", out.getvalue())
+            self.assertIn("Turn On Wi-Fi at Login is on (default)", out.getvalue())
+            self.assertIn("does not start the radio on this test boot", out.getvalue())
             self.assertIn("EFI not checked", out.getvalue())
             with patch.dict(data, fusion_trial="waiting", fusion_next="identify", station_video=True):
                 self.assertEqual(defaults.check(), 0)
@@ -40,10 +43,17 @@ class DefaultTests(unittest.TestCase):
             self.assertEqual(orchard_setup.main(["check-defaults", "--efi", "/Volumes/ESP"]), 0)
             efi.assert_called_once_with(Path("/Volumes/ESP"))
             self.assertIn("direct-start station marker", out.getvalue())
-            for item in (dispatch, radio, camera, release, menu, touch, efi):
+            power.return_value = False
+            self.assertEqual(defaults.check(), 77)
+            self.assertIn("off by preference", out.getvalue())
+            power.return_value = True
+            self.assertEqual(defaults.check(), 0)
+            self.assertIn("Turn On Wi-Fi at Login is on.", out.getvalue())
+            for item in (dispatch, radio, camera, release, menu, touch, efi, power):
                 item.side_effect = ValueError("test")
                 self.assertEqual(defaults.check(Path("/Volumes/ESP")), 77)
                 item.side_effect = None
+            self.assertIn("Turn On Wi-Fi at Login is not confirmed", out.getvalue())
             data["macos_build"] = "other"
             self.assertEqual(defaults.check(), 77)
 

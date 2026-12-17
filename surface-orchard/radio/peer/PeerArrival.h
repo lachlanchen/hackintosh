@@ -53,6 +53,9 @@ static inline int orchard_rx_evidence(const mlan_adapter *a, const mlan_buffer *
         ((info & RXPD_CHAN_MASK)>>5)!=link->channel ||
         (info & 15)!=(link->channel==6 ? BAND_2GHZ : BAND_5GHZ) ||
         offset<base+extra || len<=sizeof(wlan_mgmt_pkt) || offset+len!=p->data_len ||
+        /* NXP inverts this bit when exporting radiotap: on the wire 0x40
+         * means FCS passed. Only the plain, unpadded, FCS-stripped form. */
+        raw[base+__builtin_offsetof(rxpd_extra_info,flags)]!=0x40 ||
         raw[base+__builtin_offsetof(rxpd_extra_info,plcp_crc_failed)]) return 0;
     const wlan_mgmt_pkt *frame=(const wlan_mgmt_pkt *)(raw+offset);
     if (!orchard_aw_action(frame,len,link)) return 0;

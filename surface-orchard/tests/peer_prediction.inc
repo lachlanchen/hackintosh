@@ -62,6 +62,8 @@ static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned
     adapter.data_sent=MFALSE;
 }
 
+enum { CorruptAction=1, ShortBuffer, FilterBusy, WrongWindow, WrongProbe, MissingFCS };
+
 static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77],
                            t_u64 device,unsigned nanos,int narrow,unsigned fault)
 {
@@ -82,23 +84,24 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
     }
     store16(hdr,bytes+PCIE_INTF_HEADER_LEN);
     store16(hdr+2,MLAN_TYPE_DATA);
-    if (fault==1) raw[bytes-77-16]^=1;
+    if (fault==CorruptAction) raw[bytes-77-16]^=1;
+    if (fault==MissingFCS) raw[Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,flags)]=0;
     orchard_probe *owner=adapter.orchard_probe_slot;
     orchard_prediction *s=&owner->prediction;
     p->orchard_action_probe=~(t_ptr)0;
     p->orchard_action_window=~(t_u32)0;
-    if (fault==3) s->filter.phase=orchard_action_state(OrchardActionInspect,OrchardActionSent);
-    if (fault==4) s->filter.window=2-s->count;
+    if (fault==FilterBusy) s->filter.phase=orchard_action_state(OrchardActionInspect,OrchardActionSent);
+    if (fault==WrongWindow) s->filter.window=2-s->count;
     queue_buffer(p);
-    if (fault==3 || s->target.phase!=OrchardPredictListening) {
+    if (fault==FilterBusy || s->target.phase!=OrchardPredictListening) {
         assert(!p->orchard_action_probe && !p->orchard_action_window);
-        if (fault==3) s->filter.phase=OrchardActionOpen;
+        if (fault==FilterBusy) s->filter.phase=OrchardActionOpen;
     } else {
         assert(p->orchard_action_probe==owner->token && p->orchard_action_window==s->filter.window);
-        if (fault==4) s->filter.window=s->count+1;
+        if (fault==WrongWindow) s->filter.window=s->count+1;
     }
-    if (fault==5) p->orchard_action_probe^=1;
-    if (fault==2) --p->total_pcie_buf_len;
+    if (fault==WrongProbe) p->orchard_action_probe^=1;
+    if (fault==ShortBuffer) --p->total_pcie_buf_len;
     t_u8 n=1;
     assert(mlan_rx_process(&adapter,&n)==MLAN_STATUS_SUCCESS && n==1);
     assert(!ingress.detached && ingress.spare==p && ingress.released==before+1);
@@ -533,7 +536,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
         }
         now=tsf*1000+150000;
         store16(fields+3+29,j ? 3 : 65535);
-        for (unsigned bad=1;bad<=5;++bad) {
+        for (unsigned bad=CorruptAction;bad<=MissingFCS;++bad) {
             predict_packet(&link,fields,device,nanos,narrow,bad);
             assert(s->target.phase==OrchardPredictListening);
         }
@@ -752,10 +755,12 @@ static void prediction_cases(t_u8 fields[77])
     }
     assert(peer_tx.posted==2*RingSize && peer_tx.maps==peer_tx.unmaps);
     station_test_drained(peer_tx.maps,ingress.progressed,RingSize);
-    // Two extra out-of-window frames per bracket. The late lead stops
-    // before seven second-window packets; rejected witnesses have no trail.
-    const unsigned bracket_frames=4*(5+AnchorOverlap-AnchorLeadLate)-8-(AnchorLostEra-AnchorCopied+1);
-    assert(ingress.progressed==(PredictEnd+LastInstant-2)*14+22+bracket_frames);
+    // Each window receives every fault, a valid frame and a duplicate.
+    // A late lead skips a window and its trail; bad witnesses skip just the trail.
+    const unsigned packets=MissingFCS-CorruptAction+1+2;
+    const unsigned windows=2*(PredictEnd+LastInstant-2)-1;
+    const unsigned bracket_frames=4*(5+AnchorOverlap-AnchorLeadLate)-1-(AnchorLostEra-AnchorCopied+1);
+    assert(ingress.progressed==windows*packets+22+bracket_frames);
     assert(ingress.released==ingress.progressed);
     printf("Peer prediction: %u frames, %d refusals, last ns, no hardware TX.\n",
            (unsigned)ingress.progressed,PredictEnd-LastInstant-1);

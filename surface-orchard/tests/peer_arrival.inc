@@ -20,6 +20,7 @@ static unsigned action_frame(t_u8 *raw,unsigned space,const orchard_peer_binding
     r->bss_type=MLAN_BSS_TYPE_WIFIDIRECT;
     r->rx_pkt_type=PKT_TYPE_MGMT_FRAME;
     r->flags=RXPD_FLAG_EXTRA_HEADER|RXPD_FLAG_RADIOTAP_HEADER_EXTRA;
+    raw[base+__builtin_offsetof(rxpd_extra_info,flags)]=0x40;
     r->rx_info=(44<<5)|BAND_5GHZ;
     r->snr=44;
     r->nf=95;
@@ -90,6 +91,17 @@ static void primary_receipts(orchard_peer_binding link,const t_u8 fields[77])
         }
         r->rx_rate=5;
         r->rate_info=0;
+        t_u8 *extra=raw+Rx_PD_SIZEOF((&adapter));
+        for (unsigned flags=0;flags<256;++flags) for (unsigned plcp=0;plcp<256;++plcp) {
+            extra[__builtin_offsetof(rxpd_extra_info,flags)]=flags;
+            extra[__builtin_offsetof(rxpd_extra_info,plcp_crc_failed)]=plcp;
+            orchard_aw_pending slot={0};
+            const int ok=orchard_aw_take(&slot,&adapter,&p,sizeof(bytes),&link);
+            assert(ok==(flags==0x40 && !plcp));
+            assert(ok || (!slot.stamp.early_ns && !slot.timing.home));
+        }
+        extra[__builtin_offsetof(rxpd_extra_info,flags)]=0x40;
+        extra[__builtin_offsetof(rxpd_extra_info,plcp_crc_failed)]=0;
         orchard_aw_pending rejected={0};
         r->rx_info=(link.channel<<5)|BAND_2GHZ;
         assert(!orchard_aw_take(&rejected,&adapter,&p,sizeof(bytes),&link));
@@ -108,6 +120,7 @@ static void primary_receipts(orchard_peer_binding link,const t_u8 fields[77])
     station.curr_bss_params.bss_descriptor.channel=original;
     adapter.rx_buf_size=saved;
     puts("AWDL primary channel: 131072 rate pairs, 16 legacy OFDM matches. Synthetic only.");
+    puts("AWDL receive integrity: 131072 FCS/PLCP pairs, two clean frames. Synthetic only.");
 }
 
 static void narrow_stamps(void)

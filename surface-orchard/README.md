@@ -73,6 +73,9 @@ and all 401 OpenCore files **only if** that is the existing read-only
 internal EFI mount. It does not mount anything, choose a boot device or
 power on hardware. A pass without `--efi` covers the installed services,
 not the boot disk. Repeat the live checks above after an ordinary restart.
+The check distinguishes the menu's daily Wi-Fi power preference from
+the running profile. An explicit opt-out or unrecognized setting
+needs review; the check never changes it.
 
 **Future changes:** use the [private daily reference](docs/FIELD-GUIDE.md#daily-reference),
 not a GPU or recovery entry, as the starting point for this machine.

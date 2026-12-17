@@ -1,4 +1,6 @@
 """Read installed daily startup inputs, even from a different running profile."""
+from contextlib import ExitStack
+import ctypes
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -59,6 +61,34 @@ def menu():
     return agent("wifi-menu", "Menu", "OrchardWiFi") and sha256(existing()[1]).hexdigest() == MENU
 
 
+def login_power():
+    """Read only NativePower.enabled. An absent key is not an explicit opt-out."""
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    ref = ctypes.c_void_p
+    string = cf.CFStringCreateWithCString
+    string.argtypes, string.restype = (ref, ctypes.c_char_p, ctypes.c_uint32), ref
+    read = cf.CFPreferencesCopyAppValue
+    read.argtypes, read.restype = (ref, ref), ref
+    release = cf.CFRelease
+    release.argtypes, release.restype = (ref,), None
+    with ExitStack() as stack:
+        args = []
+        for field in (b"powerOnAppleWiFiAtLogin", b"art.lazying.surface-orchard.wifi"):
+            arg = string(None, field, 0x0600)  # kCFStringEncodingASCII
+            if not arg:
+                raise ValueError("Cannot create preference key")
+            stack.callback(release, arg)
+            args.append(arg)
+        value = read(*args)
+        if not value:
+            return None
+        stack.callback(release, value)
+        for flag, name in ((True, "kCFBooleanTrue"), (False, "kCFBooleanFalse")):
+            if value == ref.in_dll(cf, name).value:
+                return flag
+        raise ValueError("Not an Orchard Boolean")
+
+
 def touch():
     path = Path.home()/"Library/Application Support/SurfaceOrchard/Touch/OrchardTouch"
     return (agent("touch", "Touch", "OrchardTouch") and path.resolve(strict=True) == path and
@@ -99,6 +129,19 @@ def check(esp=None):
             ok = False
         print(("  OK: " if ok else "  CHECK: ") + label)
         passed = passed and bool(ok)
+    try:
+        setting = login_power()
+        state = "on (default)" if setting is None else "on" if setting else "off by preference"
+    except (AttributeError, OSError, ValueError):
+        state = "not confirmed"
+        setting = False
+    print(("  OK: " if setting is not False else "  CHECK: ") +
+          "Daily menu: Turn On Wi-Fi at Login is " + state + ".")
+    if setting is False:
+        print("Check Orchard on a daily boot. No preference changed.")
+        passed = False
+    if data.get("fusion_trial") or data.get("compute_trial"):
+        print("The daily power setting does not start the radio on this test boot.")
     if esp is None:
         print("EFI not checked. --efi accepts the existing read-only internal mount.")
     if passed:

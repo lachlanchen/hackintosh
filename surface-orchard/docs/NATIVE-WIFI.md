@@ -3568,6 +3568,25 @@ Only 16 qualified. The controller linked with 1,081 resolved system
 imports on the mapped station test build. Both sanitizer runs used
 synthetic frames, not an iPhone.
 
+#### Management receipt integrity
+
+Before admitting timing or copying a management frame, check the
+**firmware** flags. NXP [defines bit 6](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_main.h#L2624-L2631)
+and [inverts it on export](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_shim.c#L2008-L2019).
+It indicates FCS **success** in the receive descriptor, unlike the
+[radiotap failure flag](https://www.radiotap.org/fields/Flags.html).
+The isolated peer path accepts only `0x40` and zero PLCP error, with
+no retained checksum, padding or other flags. Do not strip an assumed
+trailer or copy it into an Apple action. A valid checksum detects
+corruption; it is not a peer identity, timing or authorization proof.
+
+The descriptor test combines every flags byte with every PLCP status
+on both 5 GHz primaries. The PCIe fixture also places a missing FCS
+confirmation immediately before a valid frame, in both observation
+windows. The [station survey](#station-receipt-survey) still only
+counts candidate metadata. It does not feed the isolated peer path.
+Neither an installed station nor its input filter changes.
+
 #### Action filter
 
 **2026-12-17, isolated bindings 12 and 18 only.** No new peer
@@ -4064,6 +4083,12 @@ unchanged station address and a valid second response give **1**
 operation. A changed station address, stale owner, missing response or
 cancelled operation cannot qualify the station. A shared reply is not
 treated as a peer identity. No public API selects or rewrites a slot.
+
+On a mapped station `./orchard airdrop` now checks the same startup
+result against two station snapshots before printing the category.
+It returns 77 even for a distinct address. The released survey builds
+have no peer transport, so there is no Bluetooth or AppKit probe in
+this branch. No new firmware request, device search or file transfer.
 
 The [receive check](../radio/peer/RoleLink.h) records both live slot
 generations only for approved station data at PCI receipt. Dispatch

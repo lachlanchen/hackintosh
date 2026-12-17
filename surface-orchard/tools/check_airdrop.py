@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from orchard_postboot import COMPUTE_REVISIONS, STATION_REVISIONS, marvell_interface, registry, report
-from fusion_state import role_note, station_matches, wifi_status
+from fusion_state import ROLE_RESULT, role_note, station_matches, wifi_status
 
 PEER_CLASSES = ("IO80211Interface", "IO80211VirtualInterface", "IO80211AWDLInterface")
 
@@ -468,6 +468,32 @@ def station_status(data, nodes):
     return False
 
 
+def mapped_station(nodes):
+    return any("OrchardStationMapper" in node or ROLE_RESULT in node for node in nodes)
+
+
+def explain_survey(nodes, original):
+    # The released mapped drivers are station-only. A matching second
+    # role is diagnostic information, never a virtual port or permission.
+    before = report()
+    if (before.get("macos_build") != "24G720" or not before.get("boot_session") or
+            not station_matches(before, nodes)):
+        print("Mapped station startup not confirmed. No AirDrop check.")
+        return
+    current = registry("-c", "MarvellW8897Controller", 6)
+    after = report()
+    if (port_identity(current) != original or not station_matches(before, current) or
+            not station_matches(after, current) or
+            any(before.get(k) != after.get(k) for k in ("macos_build", "boot_session", "fusion_station_only"))):
+        print("Mapped station or firmware role changed. No AirDrop result.")
+        return
+    if before.get("fusion_roles"):
+        print(role_note(before["fusion_role_result"]))
+    else:
+        print("No second firmware address survey in this build.")
+    print("This station-only driver does not implement Apple's peer Wi-Fi transport.")
+
+
 def observe(*, station_only=False, expected_link=None, review_service=False):
     if review_service and (not station_only or expected_link is not None):
         raise ValueError("Review the service separately from link or sharing checks")
@@ -496,6 +522,9 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
     name = original[0]
     print("Surface Marvell port:", name, flush=True)
     if not station_only:
+        if mapped_station(nodes):
+            explain_survey(nodes, original)
+            return 77
         peer = peer_identity(nodes)
         bt = powered_controller()
         print("Built-in Bluetooth transport connected and powered:", "yes" if bt else "not confirmed")
@@ -510,7 +539,7 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
         if identity(current) != original:
             print("Port changed while preparing the check.")
             return 77
-        if not station_only and peer_identity(current) != peer:
+        if not station_only and (mapped_station(current) or peer_identity(current) != peer):
             print("Peer interface changed while preparing the check.")
             return 77
         flag = "--review-service" if review_service else "--link" if expected_link is not None else "--station-only"
@@ -537,7 +566,7 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             else:
                 print("Native service and radio power confirmed. No join, traffic or AirDrop test.")
             return 0
-        if not peer or not bt or peer_identity(current) != peer or powered_controller() != bt:
+        if not peer or not bt or mapped_station(current) or peer_identity(current) != peer or powered_controller() != bt:
             print("Stable Marvell peer and powered Bluetooth not confirmed.")
             return 77
         print("Local prerequisites stayed present. An iPhone transfer is still required.")
