@@ -89,10 +89,16 @@ extern "C" void peer_handoff_management(t_u64 stamp,int mode,const t_u8 *fields)
     actionPool.test=mode;
     path->card.work.gate=false;
     assert(!owner.management() && s.management.length);
+    assert(!owner.dispatchManagement(&path->card,&path->host,path->token+1));
+    assert(!owner.dispatchManagement(&path->card,nullptr,path->token));
+    assert(!owner.dispatchManagement(nullptr,&path->host,path->token));
     path->card.work.gate=true;
+    assert(!owner.dispatchManagement(&path->card,&path->host,path->token));
     if (mode==WrongSource) ++s.management.bytes[10];
     if (mode==NoSignal) s.management.dbm=0;
-    assert(owner.management()==(mode==ActionGood));
+    path->card.work.gate=false;
+    assert(owner.dispatchManagement(&path->card,&path->host,path->token)==(mode==ActionGood));
+    path->card.work.gate=true;
     peerID=id;
     path->host.linkGeneration=generation;
     assert(!actionPool.held && actionPool.given==actionPool.returned+actionPool.submitted);

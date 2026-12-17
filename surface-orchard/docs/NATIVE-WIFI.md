@@ -3871,7 +3871,7 @@ active country plan must allow them. There is no automatic retune.
 
 The [worker](../radio/peer/PeerPump.inc) uses a
 [non-overlapping thread call](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/thread_call.h#L68-L91).
-Only its own callback may schedule another turn. Short delays allow BSD
+Only its own callback may add a turn. Short delays allow BSD
 publication to complete; a pending detach backs off to 250 ms. A callback
 cannot renew the original 100 ms firmware deadline. On removal, close
 admission first, then use the
@@ -3895,6 +3895,37 @@ two station overlays build separately from firmware. No peer worker
 is present in normal startup, the Kingston role survey or a packaged
 driver. The real typed callback, controller detach, independent radio
 timing and bidirectional data still require on-device validation.
+
+#### Waking for one confirmed management frame
+
+The 100 to 250 ms idle cadence above cannot deliver a frame that is
+valid for less than 16.384 ms after confirmation. After MLAN returns,
+the [host hook](../trials/peer-pump.patch) checks for the measured phase
+and the renewed association. It can signal the original worker once.
+The signal contains no MAC address, timing, buffer pointer or packet.
+It cannot approve a neighbor or turn a normal Wi-Fi frame into an action.
+
+The worker replaces a pending deadline only if XNU
+[actually cancels it](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/thread_call.c#L1256-L1298).
+If the callback has already begun, its next decision consumes the
+pending flag under the same lock. This avoids an extra invocation
+after final detach. An immediate request is **not** a scheduling
+guarantee. Stale frames and stale registrations still fail.
+
+Only the [retained worker](../radio/peer/PeerService.inc) enters the
+Wi-Fi gate from outside all three work loops. There the existing
+[management handoff](../radio/peer/PeerManagement.inc) rechecks both
+interfaces, the receipt and the clock before loaning one buffer to
+the Apple interface. An ambiguous return closes admission without
+repeating the handoff. No gate waits for the firmware worker.
+
+The [worker tests](../tests/peer_pump.inc) exercised twelve dispatch
+and shutdown cases and 64 pairs of competing notifications with both
+sanitizer builds. The [MLAN fixture](../tests/peer_management.inc) uses
+the same gate with synthetic clock readings and an Apple buffer model.
+These are not over-the-air results. The hardware timing inputs,
+initial neighbor authorization and a real peer connection remain
+unverified. Nothing in the normal or survey driver submits these events.
 
 #### Peer import resolution
 

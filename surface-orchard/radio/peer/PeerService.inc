@@ -83,6 +83,39 @@ OrchardPeerOwner::Advance OrchardPeerOwner::service(MarvellW8897Controller *c,
     return task.last=result;
 }
 
+bool OrchardPeerOwner::dispatchManagement(MarvellW8897Controller *c,
+        MarvellW8897MlanHost::Context *ctx,uint64_t token) {
+    Guard worker(task.worker);
+    if (!worker || !c || !ctx || !token || !current_thread() || stopping() ||
+        &c->peerOwner!=this || task.controller!=c || task.context!=ctx ||
+        task.token!=token || task.last!=Advance::renewing) return false;
+    auto available=[&] {
+        return !stopping() && task.wifi && task.net && task.irq &&
+            task.wifi==c->getWorkQueue() && task.net==c->getWorkLoop() && task.irq==c->fMlanWorkLoop &&
+            c->fMlanContext==ctx && c->wifi==task.infra && !c->isInactive() &&
+            !c->isCommandProhibited(0) && !task.wifi->onThread() && !task.net->onThread() &&
+            !task.irq->onThread() && !task.net->inGate() && !task.irq->inGate();
+    };
+    if (!available() || task.wifi->inGate()) return false;
+    struct Turn {
+        MarvellW8897Controller *card;
+        decltype(available) &ok;
+        bool entered=false,delivered=false;
+    } turn{c,available};
+    auto gated=[](OSObject *target,void *arg,void *,void *,void *) -> IOReturn {
+        if (!arg) return kIOReturnBadArgument;
+        auto &t=*static_cast<Turn *>(arg);
+        if (t.entered || target!=t.card || !t.ok()) return kIOReturnNotReady;
+        auto &o=t.card->peerOwner;
+        if (!o.task.wifi->inGate()) return kIOReturnNotReady;
+        t.entered=true;
+        t.delivered=o.management();
+        return t.delivered ? kIOReturnSuccess : kIOReturnNotReady;
+    };
+    return task.wifi->runAction(gated,c,&turn,nullptr,nullptr,nullptr)==kIOReturnSuccess &&
+        turn.entered && turn.delivered && available() && !task.wifi->inGate();
+}
+
 bool OrchardPeerOwner::ownsCreation(IO80211Controller *source,const void *p,unsigned n) {
     // Installed solely by service() for this controller's own dispatch.
     auto *c=static_cast<MarvellW8897Controller *>(source);

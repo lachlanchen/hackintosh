@@ -47,6 +47,8 @@ public:
     bool receipts(const orchard_station_receipts &);
     // One confirmed action, then one request for clock calibration.
     bool management();
+    // Synchronous trampoline from the retained, off-gate peer worker.
+    bool dispatchManagement(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t);
     // Only in the isolated controller. Does not create an interface,
     // authorize a request, start a dwell or change station capabilities.
     unsigned peerChannel(IO80211SkywalkInterface *);

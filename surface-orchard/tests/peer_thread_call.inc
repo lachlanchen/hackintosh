@@ -49,6 +49,12 @@ static void thread_call_enter_delayed(thread_call_t job,uint64_t due) {
     job->due=due;
 }
 static void thread_call_enter(thread_call_t job) { thread_call_enter_delayed(job,now); }
+static bool thread_call_cancel(thread_call_t job) {
+    assert(job==scheduled);
+    const bool queued=job->pending;
+    job->pending=false;
+    return queued;
+}
 static void fire() {
     assert(scheduled && scheduled->pending);
     if (now<scheduled->due) now=scheduled->due;

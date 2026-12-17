@@ -18,6 +18,7 @@ class OrchardPeerPump final : public IOService {
 public:
     static OrchardPeerPump *install(MarvellW8897Controller *);
     bool arm(MarvellW8897Controller *,Host *,uint64_t);
+    bool measured(MarvellW8897Controller *,Host *,uint64_t);
     bool requestTerminate(IOService *,IOOptionBits) override;
     bool terminate(IOOptionBits) override;
     bool willTerminate(IOService *,IOOptionBits) override;
@@ -30,11 +31,12 @@ private:
     void finish();
     IOLock *lock=nullptr;
     thread_call_t call=nullptr;
-    // Only the caller that changes fresh to active can schedule the
-    // first invocation. Only that callback can schedule another one.
+    // An event may bring an existing deadline forward, but cannot
+    // create an extra callback during teardown.
     enum class Phase { fresh, active, finished };
     Phase phase=Phase::fresh;
     bool closing=false,providerEnding=false,deferred=false;
+    bool urgent=false,issued=false;
     IOOptionBits options=0;
     MarvellW8897Controller *controller=nullptr;
     Host *context=nullptr;

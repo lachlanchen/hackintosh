@@ -34,6 +34,20 @@ bool OrchardPeerPump::arm(MarvellW8897Controller *c,Host *h,uint64_t generation)
     return startNow;
 }
 
+bool OrchardPeerPump::measured(MarvellW8897Controller *c,Host *h,uint64_t generation) {
+    IOLockLock(lock);
+    const bool accepted=phase==Phase::active && !closing && !issued &&
+        controller==c && context==h && token==generation;
+    if (accepted) {
+        issued=urgent=true;
+        // Only replace a pending call. If already running, the current
+        // callback consumes urgent at entry or when choosing its deadline.
+        if (thread_call_cancel(call)) thread_call_enter(call);
+    }
+    IOLockUnlock(lock);
+    return accepted;
+}
+
 void OrchardPeerPump::closeLocked() {
     closing=true;
     if (controller) controller->peerOwner.endAdmission();
@@ -85,13 +99,19 @@ void OrchardPeerPump::fired(thread_call_param_t data,thread_call_param_t) {
 void OrchardPeerPump::turn() {
     IOLockLock(lock);
     const bool drain=closing || last==Advance::draining;
+    const bool measured=urgent && !drain;
+    urgent=false;
     IOLockUnlock(lock);
     const auto next=controller->peerOwner.service(controller,context,token,drain);
     // A first rejection precedes the worker pin. Once engaged, only
     // done permits dropping the pins; a refused callback is not a stop.
     if (next==Advance::done || (last==Advance::rejected && next==Advance::rejected))
         return finish();
-    const bool stopping=drain || next==Advance::draining || next==Advance::rejected;
+    const bool failed=measured && (next!=Advance::renewing ||
+        !controller->peerOwner.dispatchManagement(controller,context,token));
+    IOLockLock(lock);
+    const bool stopping=drain || closing || failed || next==Advance::draining || next==Advance::rejected;
+    if (stopping) closeLocked();
     const auto state=stopping ? Advance::draining : next;
     if (state!=last) interval=0;
     last=state;
@@ -102,7 +122,9 @@ void OrchardPeerPump::turn() {
     }
     uint64_t deadline=0;
     clock_interval_to_deadline(interval,kMillisecondScale,&deadline);
-    thread_call_enter_delayed(call,deadline);
+    if (urgent && !stopping) thread_call_enter(call);
+    else thread_call_enter_delayed(call,deadline);
+    IOLockUnlock(lock);
 }
 
 void OrchardPeerPump::finish() {

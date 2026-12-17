@@ -4,12 +4,13 @@
  #include "PeerOwner.hpp"
 +class OrchardPeerPump;
  #include "MarvellW8897Bringup.hpp"
-@@ -115,3 +116,6 @@
+@@ -115,3 +116,7 @@
      OrchardPeerOwner peerOwner;
 +    friend class OrchardPeerPump;
 +    OrchardPeerPump *peerPump=nullptr;
  public:
 +    void peerReady(MarvellW8897MlanHost::Context *,uint64_t);
++    void peerMeasured(MarvellW8897MlanHost::Context *,uint64_t);
      bool receivePeer(MarvellW8897MlanHost::Context *ctx,const orchard_peer_registration &r,
 --- a/Contents/MacOS/MarvellW8897Controller.cpp
 +++ b/Contents/MacOS/MarvellW8897Controller.cpp
@@ -33,21 +34,25 @@
 +    OSSafeReleaseNULL(peerPump);
 +
      releaseMappedBars();
-@@ -870,2 +873,7 @@
+@@ -870,2 +873,11 @@
  #include "PeerInput.inc"
 +#include "PeerPump.inc"
 +
 +void MarvellW8897Controller::peerReady(MarvellW8897MlanHost::Context *ctx,uint64_t token) {
 +    if (peerPump) peerPump->arm(this,ctx,token);
 +}
++
++void MarvellW8897Controller::peerMeasured(MarvellW8897MlanHost::Context *ctx,uint64_t token) {
++    if (peerPump) peerPump->measured(this,ctx,token);
++}
  #include "PeerManagement.inc"
 --- a/Contents/MacOS/MarvellW8897MlanHost.cpp
 +++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
 @@ -44,2 +44,3 @@
      orchard_probe peerProbe;
-+    bool peerNotified;
++    bool peerNotified,peerMeasured;
      orchard_probe peerRenew;
-@@ -1226,2 +1227,9 @@
+@@ -1226,2 +1227,16 @@
      if (!isShuttingDown(host) && host->adapter) mlan_main_process(host->adapter);
 +    if (!isShuttingDown(host) && host->controller &&
 +        __atomic_load_n(&host->peerProbe.observation,__ATOMIC_ACQUIRE)==ORCHARD_MATCHED &&
@@ -55,5 +60,12 @@
 +        const auto token=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
 +        if (orchard_host_probe_history(&host->peerProbe,host->adapter,token)==ORCHARD_MATCHED)
 +            host->controller->peerReady(host,token);
++    }
++    if (!isShuttingDown(host) && host->controller &&
++        __atomic_load_n(&host->peerRenew.prediction.target.phase,__ATOMIC_ACQUIRE)==OrchardPredictMeasured &&
++        !__atomic_exchange_n(&host->peerMeasured,true,__ATOMIC_ACQ_REL)) {
++        const auto token=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
++        if (orchard_host_probe_history(&host->peerRenew,host->adapter,t_ptr(token)+3)==ORCHARD_MATCHED)
++            host->controller->peerMeasured(host,token);
 +    }
  }

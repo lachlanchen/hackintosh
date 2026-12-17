@@ -44,9 +44,15 @@ struct Context {
     bool *withdraw=nullptr;
     apple80211_virt_if_create_data *replace=nullptr;
     OrchardPeerCall *duringOffer=nullptr;
+    void (*wake)(void *)=nullptr;
+    void *arg=nullptr;
 };
 bool inputPeerCurrent(Context *host,const orchard_peer_registration &initial) {
     assert(host && orchard_registration_same(&host->first,&initial));
+    if (auto wake=host->wake) {
+        host->wake=nullptr;
+        wake(host->arg);
+    }
     if (host->lateByte && host->pairChecks==1) *host->lateByte^=1;
     return host->paired && ++host->pairChecks!=host->losePair;
 }

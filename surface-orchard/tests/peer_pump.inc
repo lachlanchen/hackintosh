@@ -1,7 +1,92 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "PeerPump.inc"
 
+static unsigned dispatches;
+static bool acceptManagement;
+bool OrchardPeerOwner::management() {
+    Guard guard(busy);
+    orchard::wifi::PeerPortReport ports{};
+    assert(guard && !pending && canDispatch() && matches(ports) && task.worker);
+    assert(!dispatchManagement(card,host,generation));
+    ++dispatches;
+    return acceptManagement;
+}
+
+static void edge() {
+    for (unsigned i=0;i<76;++i) {
+        Scenario s;
+        auto &c=s.c;
+        c.work.gate=false;
+        auto *p=OrchardPeerPump::install(&c);
+        assert(p && !p->measured(&c,&s.host,21) && p->arm(&c,&s.host,21));
+        fire();
+        auto *port=s.client();
+        port->open=port->base=port->peer->bsd=true;
+        fire();
+        s.host.ready=s.host.paired=true;
+        c.work.gate=true;
+        assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnSuccess);
+        c.work.gate=false;
+        assert(!p->measured(nullptr,&s.host,21) && !p->measured(&c,nullptr,21) &&
+               !p->measured(&c,&s.host,22) && scheduled->due-now==100000000);
+        dispatches=0;
+        acceptManagement=i!=7;
+        if (i==8) {
+            // The callback already started. It must choose an immediate
+            // next turn rather than lose the event beneath its idle timer.
+            struct Event { OrchardPeerPump *p; Scenario *s; } e{p,&s};
+            s.host.arg=&e;
+            s.host.wake=[](void *arg) {
+                auto &e=*static_cast<Event *>(arg);
+                assert(!scheduled->pending && e.p->measured(&e.s->c,&e.s->host,21));
+            };
+            fire();
+            assert(!s.host.wake && !dispatches);
+        } else if (i>=12) {
+            std::atomic<unsigned> wins{0};
+            auto notify=[&] { if (p->measured(&c,&s.host,21)) ++wins; };
+            std::thread other(notify);
+            notify();
+            other.join();
+            assert(wins==1);
+        } else assert(p->measured(&c,&s.host,21));
+        assert(scheduled->pending && scheduled->due==now && !p->measured(&c,&s.host,21));
+        bool defer=false;
+        auto end=[&] {
+            assert(p->requestTerminate(&c,67) && p->willTerminate(&c,67) &&
+                   p->didTerminate(&c,67,&defer) && defer);
+        };
+        if (i>=1 && i<=6) c.work.interrupt=i;
+        if (i==9) end();
+        if (i==10) s.host.paired=false;
+        if (i==11) c.radioState=0;
+        const auto stamp=now;
+        fire();
+        c.work.interrupt=0;
+        assert(now==stamp && scheduled->pending && scheduled->due>now);
+        const unsigned expected=i==0 || (i>=5 && i<=8) || i>=12;
+        assert(dispatches==expected && !p->measured(&c,&s.host,21));
+        if (i==0 || i==5 || i==8 || i>=12) {
+            assert(!c.terminations && scheduled->due-now==250000000);
+            end();
+        }
+        for (unsigned n=0;n<5 && !c.terminations;++n) fire();
+        assert(c.terminations==1 && scheduled->pending && !p->notifications);
+        if (!defer) end();
+        port->inactive=true;
+        port->base=port->open=port->parent=false;
+        fire();
+        assert(!scheduled->pending && dispatches==expected && p->notifications==1);
+        assert(c.refs==1 && s.station.refs==1 && p->refs==1 && !blocks);
+        p->detach(&c);
+        p->release();
+    }
+    assert(!scheduled && !pumpLocks && !objects && !blocks);
+    puts("Measured actions: 12 queue and teardown boundaries, 64 competing wakeups, no repeated delivery.");
+}
+
 static void pump() {
+    edge();
     for (pumpFault=1;pumpFault<=5;++pumpFault) {
         Scenario s;
         assert(!OrchardPeerPump::install(&s.c) && !scheduled && !pumpLocks);
