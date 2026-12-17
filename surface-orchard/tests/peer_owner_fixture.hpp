@@ -270,6 +270,11 @@ class MarvellW8897Controller;
 
 class MarvellW8897Controller: public IO80211Controller {
 public:
+    struct Plan {
+        uint8_t country[2]={'U','S'},channels[166]{};
+        Plan() { channels[6]=channels[44]=channels[149]=1; }
+    } countryPlan;
+    int radioState=1;
     mbuf_t allocatePacket(unsigned);
     void freePacket(mbuf_t);
     MarvellW8897MlanHost::Context *fMlanContext=nullptr;
@@ -291,7 +296,7 @@ inline IOReturn IO80211SkywalkInterface::setVIRTUAL_IF_CREATE(apple80211_virt_if
     auto copy=*p;
     assert(owner.create(this,&copy)!=kIOReturnSuccess);
     if (fault==17) return kIOReturnSuccess;
-    auto result=owner.create(this,p);
+    auto result=owner.typedCreation(this,*p);
     if (result==kIOReturnSuccess) assert(owner.create(this,p)==kIOReturnNotReady);
     if (fault==18) p->bsd_name[4]='9';
     if (fault==19) return kIOReturnNotReady;

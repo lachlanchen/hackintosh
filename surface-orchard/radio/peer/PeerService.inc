@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include "PeerCapability.hpp"
 // The outer network worker owns the Context (not an OSObject) and a
 // controller reference until done. These additional retains protect the
 // asynchronous interval between BSD registration and final detachment.
@@ -100,24 +101,66 @@ IOReturn OrchardPeerOwner::submit(IO80211SkywalkInterface *sender,Creation &op) 
     if (!running || !sender || !task.wifi || !task.wifi->inGate() || !current_thread() ||
         op.used || sender!=task.infra || task.last!=Advance::renewing) return kIOReturnNotReady;
     op.used=true;
+    return finishCreation(sender,op,nullptr);
+}
+
+IOReturn OrchardPeerOwner::typedCreation(IO80211SkywalkInterface *sender,
+                                        apple80211_virt_if_create_data &request) {
+    // An existing dispatch can only enter with our exact owned copy.
+    // A different typed call must acquire its own turn, even on reentry.
+    if (&request==&task.command) return create(sender,&request);
+    Guard running(task.worker);
+    if (!running || !sender || !task.wifi || !task.wifi->inGate() || !current_thread() ||
+        sender!=task.infra || task.last!=Advance::renewing) return kIOReturnNotReady;
+    const auto original=request;
+    if (original.role!=APPLE80211_VIF_AWDL) return kIOReturnUnsupported;
+    orchard_peer_registration fresh{};
+    {
+        Guard guard(busy);
+        if (!guard || claimed || task.writer || stage!=Stage::checking || !valid() ||
+            !MarvellW8897MlanHost::readPeer(host,generation,true,fresh) ||
+            !orchard_registration_renewed(&initial,&fresh,bound) ||
+            !valid() || !creating(timeNS())) return kIOReturnNotReady;
+    }
+    Creation op(fresh,original);
+    op.used=true;
+    return finishCreation(sender,op,&request);
+}
+
+IOReturn OrchardPeerOwner::finishCreation(IO80211SkywalkInterface *sender,Creation &op,
+                                         apple80211_virt_if_create_data *original) {
+    auto *c=task.controller;
+    if (!c || __atomic_load_n(&c->radioState,__ATOMIC_ACQUIRE)!=1) return kIOReturnNotReady;
+    // On the station gate, pin the actual permission bytes for the duration
+    // of this operation, not the earlier capability query.
+    uint8_t country[2],channels[166];
+    __builtin_memcpy(country,c->countryPlan.country,sizeof(country));
+    __builtin_memcpy(channels,c->countryPlan.channels,sizeof(channels));
+    const auto stillAllowed=[&]() {
+        return __atomic_load_n(&c->radioState,__ATOMIC_ACQUIRE)==1 &&
+            !__builtin_memcmp(country,c->countryPlan.country,sizeof(country)) &&
+            !__builtin_memcmp(channels,c->countryPlan.channels,sizeof(channels));
+    };
     {
         Guard guard(busy);
         orchard_peer_registration fresh{};
         if (!guard || claimed || stage!=Stage::checking || task.writer || !valid() ||
+            !orchard::wifi::eligiblePeer(initial.channel,country,channels) ||
             task.controller!=card || task.context!=host || task.token!=generation ||
             accepts!=ownsCreation || callbacks.call!=&task.call ||
             !callbacks.paired || !callbacks.paired(host,initial) ||
             !MarvellW8897MlanHost::readPeer(host,generation,true,fresh) ||
             !orchard_registration_renewed(&initial,&fresh,bound) ||
             !orchard_registration_same(&op.link,&fresh) || op.link.sampled_ns!=fresh.sampled_ns ||
-            !valid() || !creating(timeNS())) return kIOReturnNotReady;
+            !valid() || !creating(timeNS()) || !stillAllowed()) return kIOReturnNotReady;
     }
     // Let the station's typed setter enforce its own radio/command policy.
     // The owner still checks the registration twice and compares all input
     // bytes immediately before commit. No external address is admitted.
     task.command=op.body;
     task.writer=current_thread();
-    const auto result=task.controller->wifi->setVIRTUAL_IF_CREATE(&task.command);
+    const auto result=original ? create(sender,&task.command) :
+        task.controller->wifi->setVIRTUAL_IF_CREATE(&task.command);
     task.writer=nullptr;
     Guard guard(busy);
     orchard::wifi::PeerPortReport observed{};
@@ -125,9 +168,13 @@ IOReturn OrchardPeerOwner::submit(IO80211SkywalkInterface *sender,Creation &op) 
         !__builtin_memcmp(&op.body,&task.command,__builtin_offsetof(apple80211_virt_if_create_data,bsd_name)) &&
         !__builtin_memcmp(assigned.name,task.command.bsd_name,sizeof(assigned.name)) &&
         matches(observed) && callbacks.paired && callbacks.paired(host,initial) && valid() &&
-        creating(timeNS())) {
+        creating(timeNS()) && stillAllowed() &&
+        (!original || !__builtin_memcmp(original,&op.body,sizeof(*original)))) {
+        // No callback after this comparison. Only the name leaves our
+        // private buffer, never the caller's version, address or role.
+        auto &destination=original ? *original : op.body;
         port->allowOutput();
-        __builtin_memcpy(op.body.bsd_name,task.command.bsd_name,sizeof(op.body.bsd_name));
+        __builtin_memcpy(destination.bsd_name,task.command.bsd_name,sizeof(destination.bsd_name));
         op.returned=true;
     } else if (!guard || result==kIOReturnSuccess || claimed) {
         // An ambiguous commit cannot be repeated or used for another operation.

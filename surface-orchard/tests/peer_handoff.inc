@@ -69,8 +69,9 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
     assert(owner.peerChannel(&path->station)==home);
     OrchardPeerOwner::Creation op(path->host.peerRenew.result,req);
     assert(owner.create(&path->station,&req)!=kIOReturnSuccess && !op.name());
-    assert(owner.submit(&path->station,op)==kIOReturnSuccess && !strcmp(op.name(),"awdl8"));
-    assert(owner.submit(&path->station,op)==kIOReturnNotReady && !req.bsd_name[0]);
+    assert(path->station.setVIRTUAL_IF_CREATE(&req)==kIOReturnSuccess);
+    assert(!strcmp(reinterpret_cast<const char *>(req.bsd_name),"awdl8"));
+    assert(owner.submit(&path->station,op)==kIOReturnNotReady && !op.name());
     assert(owner.peerChannel(&path->station)==home);
     assert(owner.create(&path->station,&req)!=kIOReturnSuccess);
     path->leave(0);

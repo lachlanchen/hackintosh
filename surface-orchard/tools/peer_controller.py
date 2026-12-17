@@ -13,6 +13,7 @@ OWNER_SERVICE = frozenset((
     "__ZN16OrchardPeerOwner7serviceEP22MarvellW8897ControllerPN20MarvellW8897MlanHost7ContextEyb",
     "__ZN16OrchardPeerOwner12ownsCreationEP17IO80211ControllerPKvj",
     "__ZN16OrchardPeerOwner6submitEP23IO80211SkywalkInterfaceRNS_8CreationE",
+    "__ZN16OrchardPeerOwner13typedCreationEP23IO80211SkywalkInterfaceR30apple80211_virt_if_create_data",
 ))
 LINK_HASH = "59e7837313d6f1d40615fe6adfdf9da5032d9fc0c9b6190a8f995f0bdec41ee9"
 # Binding 18 already imports getRegistryEntryID and gIOServicePlane. The

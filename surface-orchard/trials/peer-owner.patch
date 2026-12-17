@@ -36,7 +36,7 @@
 +        phase!=Phase::idle || card->isCommandProhibited(0) || card->wifi!=this ||
 +        isCommandProhibited(APPLE80211_IOC_VIRTUAL_IF_CREATE))
 +        return kIOReturnNotReady;
-+    return card->peerOwner.create(this,data);
++    return data ? card->peerOwner.typedCreation(this,*data) : kIOReturnBadArgument;
 +}
 --- a/orchard/NativeABI.inc
 +++ b/orchard/NativeABI.inc

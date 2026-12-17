@@ -99,6 +99,9 @@ public:
         const char *name() const { return returned ? reinterpret_cast<const char *>(body.bsd_name) : nullptr; }
     };
     IOReturn submit(IO80211SkywalkInterface *,Creation &);
+    // Only the synchronous typed IO80211InfraProtocol method. Never use
+    // a BSD envelope, an opaque ioctl argument or a saved address here.
+    IOReturn typedCreation(IO80211SkywalkInterface *,apple80211_virt_if_create_data &);
     // Serialized worker, outside both command gates.
     bool publish();
     bool refresh();
@@ -148,6 +151,7 @@ private:
     void discardChange(bool);
     bool canDispatch() const;
     static bool ownsCreation(IO80211Controller *,const void *,unsigned);
+    IOReturn finishCreation(IO80211SkywalkInterface *,Creation &,apple80211_virt_if_create_data *);
     struct Task {
         MarvellW8897Controller *controller=nullptr;
         MarvellW8897MlanHost::Context *context=nullptr;

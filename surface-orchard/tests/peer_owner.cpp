@@ -35,6 +35,7 @@ struct Context {
     unsigned reviews=0,disconnectAt=0;
     bool ready=false,accept=true,paired=false;
     unsigned pairChecks=0,losePair=0;
+    uint8_t *lateByte=nullptr;
     unsigned reads=0,changeAt=0;
     unsigned queued=0,cancelled=0;
     bool wait=false,invalid=false;
@@ -45,6 +46,7 @@ struct Context {
 };
 bool inputPeerCurrent(Context *host,const orchard_peer_registration &initial) {
     assert(host && orchard_registration_same(&host->first,&initial));
+    if (host->lateByte && host->pairChecks==1) *host->lateByte^=1;
     return host->paired && ++host->pairChecks!=host->losePair;
 }
 bool changePeer(Context *ctx,const orchard_peer_registration &r,bool queue,
@@ -688,6 +690,77 @@ static void service() {
     puts("Peer session: 38 gated dispatch, shutdown and pinned-lifetime schedules.");
 }
 
+static void typedCreation() {
+    using A=OrchardPeerOwner::Advance;
+    constexpr unsigned refusal=23;
+    for (unsigned i=0;i<refusal+sizeof(apple80211_virt_if_create_data);++i) {
+        Scenario s;
+        auto &c=s.c;
+        auto &o=s.owner;
+        auto turn=[&](bool close=false) { return o.service(&c,&s.host,21,close); };
+        auto &v=s.request;
+        assert(o.typedCreation(&s.station,v)==kIOReturnNotReady);
+        c.work.gate=false;
+        assert(turn()==A::waiting);
+        auto *p=s.client();
+        p->open=p->base=p->peer->bsd=true;
+        now+=500000000;
+        assert(turn()==A::renewing);
+        s.host.ready=s.host.paired=true;
+        assert(o.typedCreation(&s.station,v)==kIOReturnNotReady);
+        c.work.gate=true;
+        assert(o.typedCreation(p->peer,v)==kIOReturnNotReady);
+        switch (i) {
+        case 0: break;
+        case 1: v.role=1; break;
+        case 2: v.unk1=1; break;
+        case 3: ++v.version; break;
+        case 4: v.bsd_name[15]='x'; break;
+        case 5: ++v.mac[1]; break;
+        case 6: s.host.ready=false; break;
+        case 7: s.host.losePair=1; break;
+        case 8: s.host.losePair=2; break;
+        case 9: s.host.disconnectAt=s.host.reviews+2; break;
+        case 10: s.host.changeAt=2; break;
+        case 11: s.host.replace=&v; break;
+        case 12: now+=100000000; break;
+        case 13: p->peer->unit=9; break;
+        case 14: s.host.paired=false; break;
+        case 15: c.prohibited=true; break;
+        case 16: c.radioState=0; break;
+        case 17: c.radioState=-1; break;
+        case 18: c.countryPlan.country[0]=0; break;
+        case 19: c.countryPlan.channels[6]=0; break;
+        case 20: c.countryPlan.channels[6]=2; break;
+        case 21: s.host.lateByte=&c.countryPlan.channels[6]; break;
+        case 22: s.host.lateByte=&c.countryPlan.country[0]; break;
+        default: s.host.lateByte=reinterpret_cast<uint8_t *>(&v)+(i-refusal);
+        }
+        const auto before=v;
+        const auto result=s.station.setVIRTUAL_IF_CREATE(&v);
+        assert((result==kIOReturnSuccess)==(i==0) && p->accepted==(i==0));
+        auto expected=before;
+        if (i==0) memcpy(expected.bsd_name,"awdl8",6);
+        if (i==11) expected.role=0;
+        if (i>=refusal) {
+            assert(s.host.pairChecks==2);
+            reinterpret_cast<uint8_t *>(&expected)[i-refusal]^=1;
+        }
+        assert(!memcmp(&expected,&v,sizeof(v)));
+        if (i==0 || i>=refusal) {
+            auto retry=before;
+            assert(o.typedCreation(&s.station,retry)!=kIOReturnSuccess && !retry.bsd_name[0]);
+        }
+        c.work.gate=false;
+        assert(turn(true)==A::draining && c.terminations==1);
+        p->inactive=true;
+        p->parent=p->open=p->base=false;
+        assert(turn(true)==A::done && c.refs==1 && s.station.refs==1);
+    }
+    assert(!objects);
+    puts("Typed CREATE: assigned name only, 22 refusals and all 32 late byte changes.");
+}
+
 static void linkLoss() {
     using A=OrchardPeerOwner::Advance;
     for (unsigned trial=0;trial<10;++trial) {
@@ -785,6 +858,7 @@ static void registrationTimes() {
 }
 
 int main() {
+    typedCreation();
     registrationTimes();
     service();
     linkLoss();

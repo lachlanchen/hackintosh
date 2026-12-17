@@ -3837,6 +3837,27 @@ positions and an out-of-range index, plus lost links, an expired renewal,
 the wrong sender and shutdown. It passed with ASan/UBSan and TSan in
 separate runs. The callbacks and channel plans in this check are simulated.
 
+#### Returning an assigned name
+
+The isolated [station setter](../trials/peer-owner.patch) now accepts a
+typed framework request on the station gate during the renewal turn.
+This is a different boundary from the
+[Intel comparison](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L2663-L2689).
+It requires an already normalized, writable kernel object for the whole
+call. Never pass the contents of a raw BSD ioctl pointer to this path.
+That framework contract and the actual timing of its callback still need
+verification before installation.
+
+[Creation](../radio/peer/PeerService.inc) works on an owned copy. Check
+the radio, active country plan and original home channel again, along
+with current registration and the two address receipts. Commit only
+the assigned BSD name after comparing the complete request and plan.
+Reentry with a different pointer cannot borrow the current claim. A
+lost receipt or changed output after claim closes the owner instead
+of trying a second name. The host test compares one successful return,
+22 refusal cases and a late change to each of 32 request bytes. This
+does not start the worker on hardware or implement a peer data path.
+
 #### Peer import resolution
 
 The two build commands above also run a [kernel library check](../tools/peer_imports.py)
