@@ -24,7 +24,8 @@ struct PowerRig final : pp::Authority {
     IODeviceMemory &bar=pci.bar;
     bool claimed=false,deny=false,locked=false;
     unsigned fault=0,checks=0,locks=0,stopAt=0,ops=0;
-    Words trace;
+    Words trace,writeLocks;
+    unsigned disruptAt=0,disruption=0;
 
     explicit PowerRig(const Buffer &image) {
         assert(!rig && image.size()==0x90000);
@@ -68,6 +69,23 @@ struct PowerRig final : pp::Authority {
         assert(!locked);
         if (++locks==1 && fault==2) return nullptr;
         if (fault==11 && locks==3) board_clock::origin+=5000000000ULL;
+        if (locks==disruptAt) {
+            auto &g=chip.grants;
+            auto *mc=bar.pages[0].words;
+            switch (disruption) {
+            case 0: return nullptr;
+            case 1: ++epoch; break;
+            case 2: ++g.generation; break;
+            case 3: g.block=PC::leave; break;
+            case 4: g.subsystem=PC::leave; break;
+            case 5: g.stall^=8; mc[0x140/4]=g.stall; break;
+            case 6: g.nonstall^=8; mc[0x144/4]=g.nonstall; break;
+            case 7: mc[0x140/4]^=8; break;
+            case 8: mc[0x144/4]^=8; break;
+            case 9: board_clock::origin+=5000000000ULL; break;
+            default: std::abort();
+            }
+        }
         locked=true;
         return &chip.grants;
     }
@@ -120,10 +138,12 @@ void PowerBus::write(volatile uint32_t *p,uint32_t value) {
     const auto off=offset(p);
     auto &r=*rig;
     ++r.ops;
+    assert(r.locked && (r.writeLocks.empty() || r.writeLocks.back()<r.locks));
+    r.writeLocks.push_back(r.locks);
     r.trace.push_back(off);
     r.trace.push_back(value);
     if (off>=pp::page && off<pp::page+4096) {
-        assert(!r.locked && r.chip.write(PO(off),value));
+        assert(r.chip.write(PO(off),value));
     } else {
         assert((off==0x160 || off==0x180 || off==0x184) && value==pp::pmuUnit && r.locked);
         r.chip.append(off,value);
@@ -142,6 +162,7 @@ static void checkPowerPort() {
     IOMapper system;
     IOMapper::gSystem=&system;
     unsigned accepted=0,refused=0,cuts=0,ops=0,last=0;
+    Words edges;
     for (bool both:{false,true}) {
         Buffer good=fixture(0,512,true,both,1);
         good.resize(0x90000,0xff);
@@ -168,6 +189,7 @@ static void checkPowerPort() {
             assert(r.chip.grants.stall==0x13500001 && r.chip.grants.nonstall==0x0c500043);
             ops+=r.ops;
             last=r.checks;
+            if (both && policy==3) edges=r.writeLocks;
             ++accepted;
         }
         if (!both) continue;
@@ -241,6 +263,19 @@ static void checkPowerPort() {
             assert(r.run().state==PP::isolated && r.locks==3 && !r.ops);
             ++cuts;
         }
+        // Use actual acquisition ordinals, including both route and firmware
+        // stores. A changed grant must prevent the selected store itself.
+        assert(edges.size()>32);
+        const unsigned count=unsigned(edges.size());
+        for (unsigned at:{0u,1u,2u,3u,11u,count/3,count/2,count-2,count-1})
+            for (unsigned why=0;why<10;++why) {
+                PowerRig r(good);
+                r.disruptAt=edges[at];
+                r.disruption=why;
+                const auto out=r.run();
+                assert(out.state==PP::isolated && r.ops==at && r.locks==edges[at]);
+                ++cuts;
+            }
         assert(last>=64);
         for (unsigned i=1;i<=last;i+=last/64) {
             PowerRig r(good);

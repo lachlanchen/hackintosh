@@ -29,8 +29,9 @@ public:
     virtual bool approval(Approval &)=0;
     virtual bool intact(const Approval &)=0;
     virtual bool separate(const volatile void *,size_t)=0;
-    // Lock returns the authoritative pair of MC restore words. The owner
-    // excludes its handler from changing either until unlock. No sleeping.
+    // Lock rechecks the ticket and returns the authoritative MC words.
+    // It excludes retirement, policy changes and IRQ service until unlock.
+    // One bus store at most per acquisition; no sleeping or PCI lookups.
     virtual Controls *lock(const Approval &)=0;
     virtual void unlock(Controls *)=0;
     virtual bool pause(unsigned us)=0;
@@ -74,6 +75,7 @@ class Port final : private Transport {
     Word *words[total]{};
     uint64_t started=0,issued=0,last=0;
     uint32_t initial=0;
+    Controls expected{};
     bool used=false,failed=false,written=false,dropFailed=false;
 public:
     Port(frame::Device device,frame::Lease l,Authority &a):d(device),lease(l),owner(a) {}
@@ -92,13 +94,13 @@ private:
     bool drop(Slot);
     bool match();
     bool prepare();
-    bool check(Controls &,const Route *,uint32_t,uint32_t);
+    bool enabled(uint32_t,uint32_t) const;
+    template<class Apply> bool locked(Apply);
     uint64_t now(uint64_t) override;
-    bool controls(Controls &v) override { return check(v,nullptr,0,0); }
-    bool route(Route r,uint32_t before,uint32_t after) override {
-        Controls v{};
-        return check(v,&r,before,after);
+    bool controls(Controls &v) override {
+        return locked([&](Controls &s) { v=s; return true; });
     }
+    bool route(Route,uint32_t,uint32_t) override;
     bool read(Input,uint32_t &) override;
     bool write(Output,uint32_t) override;
     bool delay(unsigned) override;
@@ -229,41 +231,55 @@ bool Port<Bus>::read(Input reg,uint32_t &out) {
 template<class Bus>
 bool Port<Bus>::write(Output reg,uint32_t value) {
     const auto key=uint32_t(reg);
-    if (key<page || key>=page+block || (key&3) || !guards()) return fail();
-    written=true;
-    Bus::write(words[program]+(key-page)/4,value);
-    return guards();
+    if (key<page || key>=page+block || (key&3) || !expected.generation) return fail();
+    return locked([&](Controls &) {
+        written=true;
+        Bus::write(words[program]+(key-page)/4,value);
+        return true;
+    });
 }
 
 template<class Bus>
-bool Port<Bus>::check(Controls &out,const Route *route,uint32_t before,uint32_t after) {
+bool Port<Bus>::enabled(uint32_t a,uint32_t b) const {
+    return alive() && a!=UINT32_MAX && b!=UINT32_MAX &&
+           Bus::read(words[mc]+mcStall/4)==a && alive() &&
+           Bus::read(words[mc]+mcNonstall/4)==b && alive();
+}
+
+template<class Bus>
+template<class Apply>
+bool Port<Bus>::locked(Apply apply) {
     if (!guards()) return false;
     auto *shadowWords=owner.lock(permit);
     if (!shadowWords) return fail();
     auto &s=*shadowWords;
-    auto matches=[&](uint32_t a,uint32_t b) {
-        return alive() && s.generation==lease.generation && a!=UINT32_MAX && b!=UINT32_MAX &&
-               Bus::read(words[mc]+mcStall/4)==a && alive() &&
-               Bus::read(words[mc]+mcNonstall/4)==b && alive();
-    };
-    // Acquiring the handler lock can consume the remaining sequence time.
-    bool ok=now(lease.generation) && matches(s.stall,s.nonstall);
-    if (ok && route) {
-        const bool nonstall=*route==Route::disableNonstall;
-        const bool enable=*route==Route::enableStall;
-        auto &old=nonstall ? s.nonstall : s.stall;
-        ok=(nonstall || enable || *route==Route::disableStall) && old==before &&
-           after==(enable ? before|pmuUnit : before&~pmuUnit) && now(lease.generation);
-        if (ok) {
-            written=true;
-            Bus::write(words[mc]+uint32_t(*route)/4,pmuUnit);
-            ok=matches(nonstall ? s.stall : after,nonstall ? after : s.nonstall);
-            if (ok) old=after;
-        }
-    }
-    if (ok) out=s;
+    // Matching the hardware alone misses a simultaneous change to the
+    // handler's saved state. Only this worker can advance the shadow.
+    const bool current=!expected.generation ||
+        (s.stall==expected.stall && s.nonstall==expected.nonstall &&
+         s.subsystem==expected.subsystem && s.block==expected.block);
+    const bool ok=current && s.generation==lease.generation && now(lease.generation) &&
+                  enabled(s.stall,s.nonstall) && now(lease.generation) && apply(s);
+    if (ok) expected=s;
     owner.unlock(shadowWords);
     return (ok && guards()) || fail();
+}
+
+template<class Bus>
+bool Port<Bus>::route(Route alias,uint32_t before,uint32_t after) {
+    const bool nonstall=alias==Route::disableNonstall;
+    const bool enable=alias==Route::enableStall;
+    if (!expected.generation || !(nonstall || enable || alias==Route::disableStall) ||
+        after!=(enable ? before|pmuUnit : before&~pmuUnit)) return fail();
+    return locked([&](Controls &s) {
+        auto &old=nonstall ? s.nonstall : s.stall;
+        if (old!=before) return false;
+        written=true;
+        Bus::write(words[mc]+uint32_t(alias)/4,pmuUnit);
+        if (!enabled(nonstall ? s.stall : after,nonstall ? after : s.nonstall)) return false;
+        old=after;
+        return true;
+    });
 }
 
 template<class Bus>

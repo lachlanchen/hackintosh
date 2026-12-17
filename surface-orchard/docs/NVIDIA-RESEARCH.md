@@ -3412,10 +3412,21 @@ or size report is insufficient. There is no approved Surface ROM here.
 Add `--port` to the independent source comparison above. It implies
 `--sequence` and rejects `--image`. The [fixture](../tests/gp106_pmu_port.inc)
 compared **3,260 writes** over eight synthetic runs with nvgpu and
-exercised 31 initial refusals and 518 interruptions. It found a lost
+exercised 31 initial refusals and 608 interruptions. It found a lost
 temporary-unmap failure, now latched through final cleanup. Delaying
 the first route lock past the deadline produced no write. These checks
 do not measure the card, run its firmware or validate CUDA.
+
+The updated port takes the handler lock around **every** store, not
+only the interrupt route changes. Compare the restore words with both
+hardware and the prior accepted snapshot. Recheck both clock policies,
+epoch and the time limit inside the lock. No map calls, delays, PCI
+lookups or owner callbacks other than unlock are allowed while held.
+The extra 90 interruptions changed the grant, power, masks, timing or
+policy at nine actual write boundaries, including the final store.
+Even a simultaneous change to the software and hardware masks blocked
+the selected store. Both clean object builds matched. Only the adapter
+changed, not the reference transfer, parser or sequence.
 
 `python3 -B tools/gp106_imports.py pmu-port "$BUILD/PmuPortTrace.o"`
 checks the exact linked object and providers for all 14 imports including
