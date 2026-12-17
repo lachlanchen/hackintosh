@@ -42,12 +42,37 @@ static inline int orchard_aw_consistent(const orchard_aw_timing *t, t_u8 home)
         t->home && t->home==orchard_aw_channels(t->sequence,home,t->primary_rate);
 }
 
+/* Only a direct election-v2 root is eligible for our narrow event
+ * representation. Do not guess the root from the sender, the AP or
+ * the synchronization TLV alone. This is a claim, never peer authority. */
+static inline int orchard_aw_root_claim(const t_u8 master[6],const t_u8 *election,
+                                        const t_u8 *legacy,const t_u8 *tree)
+{
+    static const t_u8 zero[8]={0};
+    return election && !__builtin_memcmp(election,master,6) &&
+        !__builtin_memcmp(election+6,master,6) && !__builtin_memcmp(election+16,zero,4) &&
+        !__builtin_memcmp(election+12,election+36,4) &&
+        !__builtin_memcmp(election+20,election+24,4) && __builtin_memcmp(election+20,zero,4) &&
+        !__builtin_memcmp(election+28,zero,8) &&
+        (!legacy || (!legacy[3] && !__builtin_memcmp(legacy+5,master,6) &&
+                     !__builtin_memcmp(legacy+11,election+20,8))) &&
+        (!tree || !__builtin_memcmp(tree,master,6));
+}
+
+static inline int orchard_aw_direct_source(const orchard_aw_timing *t,const orchard_peer_binding *link)
+{
+    return t && link && t->root_claim==1 && orchard_aw_consistent(t,link->channel) &&
+        !__builtin_memcmp(t->master,link->remote,6) && __builtin_memcmp(t->master,link->local,6);
+}
+
 static inline int orchard_aw_decode_rate(const t_u8 *data, unsigned bytes, t_u8 home,
                                         t_u8 primary_rate, orchard_aw_timing *out)
 {
     if (!data || !out || bytes > 2048 || (home != 6 && home != 44 && home != 149))
         return 0;
     const t_u8 *sync = MNULL, *seq = MNULL;
+    const t_u8 *election=MNULL,*legacy=MNULL,*tree=MNULL;
+    int ambiguous=0;
     unsigned sync_n = 0;
     while (bytes) {
         if (bytes < 3) return 0;
@@ -62,6 +87,11 @@ static inline int orchard_aw_decode_rate(const t_u8 *data, unsigned bytes, t_u8 
             if (seq || (count != 38 && count != 41)) return 0;
             if (count == 41 && (data[38] || data[39] || data[40])) return 0;
             seq = data;
+        } else if (tag==24 || tag==5 || tag==20) {
+            const t_u8 **p=tag==24 ? &election : tag==5 ? &legacy : &tree;
+            const unsigned expected=tag==24 ? 40 : tag==5 ? 21 : 6;
+            if (*p || count!=expected) ambiguous=1;
+            else *p=data;
         }
         data += count;
         bytes -= count+3;
@@ -75,6 +105,7 @@ static inline int orchard_aw_decode_rate(const t_u8 *data, unsigned bytes, t_u8 
     value.remaining = orchard_aw16(sync+1);
     value.guard = sync[4];
     __builtin_memcpy(value.master,sync+21,6);
+    value.root_claim=(t_u8)(!ambiguous && orchard_aw_root_claim(value.master,election,legacy,tree));
     __builtin_memcpy(value.sequence,seq+6,sizeof(value.sequence));
     value.primary_rate = primary_rate;
     value.home = orchard_aw_channels(value.sequence,home,primary_rate);

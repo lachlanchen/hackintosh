@@ -10,6 +10,7 @@ static inline int orchard_phase_stop(mlan_adapter *a,orchard_prediction *s)
 {
     orchard_phase_io *local=&s->local;
     local->retired=1;
+    local->edge=(orchard_window_edge){0};
     orchard_pair_discard(&local->clocks);
     if (__atomic_load_n(&a->orchard_aw.prediction,__ATOMIC_ACQUIRE)==&s->target &&
         local->proof.target && a->orchard_aw.local.revision==local->proof.latest+1)
@@ -30,6 +31,8 @@ static inline int orchard_phase_bound(mlan_adapter *a,orchard_probe *p)
         !__builtin_memcmp(s->country,a->country_code,sizeof(s->country)) &&
         orchard_home_usable(a,&g->peer,&g->slot);
 }
+
+#include "PeerWindowStamp.h"
 
 /* The four observations are made in different dispatches, not in the
  * completion callback. If the scheduler has not advanced, wait for a
@@ -84,7 +87,10 @@ static inline int orchard_worker_phase(mlan_adapter *a,orchard_probe *p)
             return 0;
         }
         if (!orchard_phase_mark(a,proof,&tick)) return orchard_phase_stop(a,s);
-        if (!(proof->marks&1)) return 0;
+        if (!(proof->marks&1)) {
+            if (proof->marks==4) orchard_window_observe(a,p);
+            return 0;
+        }
     }
 
     const unsigned index=q->issued;

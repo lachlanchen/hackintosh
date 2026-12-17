@@ -15,6 +15,36 @@ static inline t_u64 orchard_cross_ceil(t_u64 ns,t_u32 ppm)
     return (ns*1000+divider-1)/divider;
 }
 
+/* Enclose a continuous-time observation in station microseconds. This is
+ * common to device latches and the independently watched local scheduler.
+ * A host timestamp alone cannot establish either endpoint of this pair. */
+static inline int orchard_cross_interval(const orchard_clock_sample *a,const orchard_clock_sample *b,
+        t_u64 first,t_u64 last,t_u32 ppm,t_u64 *lower,t_u64 *upper)
+{
+    if (!a || !b || !lower || !upper || lower==upper || !ppm || ppm>1000 ||
+        !a->before_ns || a->before_ns>=a->after_ns || a->after_ns>=first || first>=last ||
+        last>=b->before_ns || b->before_ns>=b->after_ns || b->after_ns-a->before_ns>131072000 ||
+        a->after_ns-a->before_ns>1000000 || b->after_ns-b->before_ns>1000000 ||
+        !a->tsf_us || b->tsf_us<=a->tsf_us || b->tsf_us>~(t_u64)0-524288) return 0;
+    const t_u64 dt=b->tsf_us-a->tsf_us;
+    if (dt+1<orchard_cross_floor(b->before_ns-a->after_ns,ppm) ||
+        dt>1+orchard_cross_ceil(b->after_ns-a->before_ns,ppm)) return 0;
+    const t_u64 da=orchard_cross_floor(first-a->after_ns,ppm);
+    const t_u64 db=orchard_cross_ceil(last-a->before_ns,ppm);
+    const t_u64 dc=orchard_cross_ceil(b->after_ns-first,ppm);
+    const t_u64 dd=orchard_cross_floor(b->before_ns-last,ppm);
+    if (b->tsf_us<=dc) return 0;
+    const t_u64 lo1=a->tsf_us+da,hi1=a->tsf_us+1+db;
+    const t_u64 lo2=b->tsf_us-dc,hi2=b->tsf_us+1-dd;
+    if (lo1>hi2 || lo2>hi1) return 0;
+    /* Both samples are quantized. Never narrow to their intersection. */
+    const t_u64 lo=lo1<lo2 ? lo1 : lo2,hi=hi1>hi2 ? hi1 : hi2;
+    if (hi<lo || hi-lo>1000) return 0;
+    *lower=lo;
+    *upper=hi;
+    return 1;
+}
+
 static inline int orchard_cross_edge(orchard_rx_latch *out,int right,
                     const orchard_cross_event *e,const orchard_clock_sample *a,
                     const orchard_clock_sample *b,t_u32 ppm)
@@ -24,19 +54,8 @@ static inline int orchard_cross_edge(orchard_rx_latch *out,int right,
     if (!early || late<=early || late-early>1000000 || e->era_ns>~(t_u64)0-late ||
         (period ? ((period!=ns && period!=ns*1000) || early>period || e->era_ns%period)
                 : e->era_ns!=0)) return 0;
-    if (a->after_ns>=e->before_ns || e->before_ns>=e->after_ns || e->after_ns>=b->before_ns)
-        return 0;
-    /* Both station samples are quantized. Use the union of the two
-     * projections only if they overlap, never the narrower intersection. */
-    const t_u64 da=orchard_cross_floor(e->before_ns-a->after_ns,ppm);
-    const t_u64 db=orchard_cross_ceil(e->after_ns-a->before_ns,ppm);
-    const t_u64 dc=orchard_cross_ceil(b->after_ns-e->before_ns,ppm);
-    const t_u64 dd=orchard_cross_floor(b->before_ns-e->after_ns,ppm);
-    if (b->tsf_us<=dc) return 0;
-    const t_u64 lo1=a->tsf_us+da,hi1=a->tsf_us+1+db;
-    const t_u64 lo2=b->tsf_us-dc,hi2=b->tsf_us+1-dd;
-    if (lo1>hi2 || lo2>hi1) return 0;
-    t_u64 lo=lo1<lo2 ? lo1 : lo2,hi=hi1>hi2 ? hi1 : hi2;
+    t_u64 lo,hi;
+    if (!orchard_cross_interval(a,b,e->before_ns,e->after_ns,ppm,&lo,&hi)) return 0;
     /* Use the inside device edge on each side. Account for the entire
      * device uncertainty in station time, including across counter zero. */
     const t_u64 pad=orchard_rx_upper(late-early,ppm);
@@ -70,9 +89,6 @@ static inline int orchard_cross_pair(const mlan_adapter *card,const orchard_peer
         !x->generation || x->generation!=y->generation || x->after_ns>=y->before_ns ||
         x->stamp.period_ns!=y->stamp.period_ns || !orchard_aw_same_peer(&x->binding,link) ||
         !orchard_aw_same_peer(&y->binding,link)) return 0;
-    const t_u64 dt=b->tsf_us-a->tsf_us;
-    if (dt+1<orchard_cross_floor(b->before_ns-a->after_ns,ppm) ||
-        dt>1+orchard_cross_ceil(b->after_ns-a->before_ns,ppm)) return 0;
     orchard_rx_latch l,r;
     if (!orchard_cross_edge(&l,0,x,a,b,ppm) || !orchard_cross_edge(&r,1,y,a,b,ppm) ||
         l.device_ns>=r.device_ns || l.last_us>=r.first_us) return 0;

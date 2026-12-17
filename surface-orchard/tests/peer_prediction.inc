@@ -76,6 +76,8 @@ static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned
 
 enum { CorruptAction=1, ShortBuffer, FilterBusy, WrongWindow, WrongProbe, MissingFCS, BrokenFCS };
 
+static int binding_clock;
+
 static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77],
                            t_u64 device,unsigned nanos,int narrow,unsigned fault)
 {
@@ -88,6 +90,21 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
     __builtin_memset(hdr,0,RxBytes);
     t_u8 *raw=hdr+PCIE_INTF_HEADER_LEN;
     unsigned bytes=action_frame(raw,RxBytes-PCIE_INTF_HEADER_LEN,link,fields,device,nanos);
+    if (binding_clock && !fault) {
+        RxPD *r=(RxPD *)raw;
+        wlan_mgmt_pkt *f=(wlan_mgmt_pkt *)(raw+r->rx_pkt_offset);
+        assert(!__builtin_memcmp(fields+24,link->remote,6) &&
+               bytes+43<=RxBytes-PCIE_INTF_HEADER_LEN);
+        t_u8 *v=raw+bytes;
+        v[0]=24; v[1]=40;
+        __builtin_memcpy(v+3,link->remote,6);
+        __builtin_memcpy(v+9,link->remote,6);
+        v[15]=v[39]=9;
+        v[23]=v[27]=4;
+        r->rx_pkt_length+=43;
+        f->frm_len+=43;
+        bytes+=43;
+    }
     if (fields[46]==128) {
         const int last=fields[32]==3;
         ((RxPD *)raw)->rx_rate=last ? 12 : 5;
@@ -154,7 +171,6 @@ static void predict_main(void)
 static orchard_local_tick active_tick;
 static unsigned local_accepted,local_refused,local_fault,local_aligned,align_fault,boundary_fault;
 static t_u64 aligned_at;
-static int binding_clock;
 static int read_ordinal(void *context,orchard_local_tick *out)
 {
     assert(!locked && adapter.mlan_processing && context==&active_tick);
@@ -953,6 +969,12 @@ static void prediction_cases(t_u8 fields[77])
             __builtin_memcpy(primary,fields,sizeof(primary));
             for (unsigned k=0;k<16;++k) primary[46+2*k]=128;
             predict_run(&second,primary,i,replace);
+        } else if (i==InsideNext && !replace) {
+            t_u8 direct[77];
+            const t_u8 root[6]={2,8,0,0,0,2};
+            __builtin_memcpy(direct,fields,sizeof(direct));
+            __builtin_memcpy(direct+24,root,6);
+            predict_run(&second,direct,i,replace);
         } else predict_run(&second,fields,i,replace);
         if (i>LastInstant) {
             if (second.prediction.target.phase!=(i==BadBudget ? OrchardPredictOff : OrchardPredictRetired))

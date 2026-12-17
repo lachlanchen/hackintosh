@@ -28,6 +28,17 @@ static void cross_cases(const orchard_peer_binding *link)
         now=start+1000000;
         exchange(&pair->io[1],tag,tsf+1000,Valid);
         const orchard_clock_sample *a=&pair->io[0].sample,*b=&pair->io[1].sample;
+        t_u64 low=31,high=49;
+        assert(!orchard_cross_interval(a,b,x.before_ns,x.after_ns,100,&low,&low));
+        assert(!orchard_cross_interval(a,b,x.after_ns,x.before_ns,100,&low,&high));
+        orchard_clock_sample far=*b;
+        far.before_ns+=1000000;
+        far.after_ns+=1000000;
+        far.tsf_us+=1000;
+        assert(!orchard_cross_interval(a,&far,x.before_ns,x.before_ns+1000000,100,&low,&high));
+        assert(low==31 && high==49);
+        assert(orchard_cross_interval(a,b,x.before_ns,x.after_ns,100,&low,&high));
+        assert(low<=tsf+220 && high>=tsf+240 && high-low<=1000);
         for (unsigned bad=0;bad<30;++bad) {
             orchard_clock_sample u=*a,v=*b;
             orchard_cross_event p=x,q=y;

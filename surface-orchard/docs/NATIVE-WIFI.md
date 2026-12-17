@@ -4405,6 +4405,45 @@ The isolated controller is not in the daily or combined USB drivers.
 An accepted native peer port, actual synchronization, radio delivery
 and an iPhone transfer remain unverified.
 
+#### Window start on the station clock
+
+On macOS 15.7.7 build 24G720, the [event check](../tools/peer_events.py)
+reads the installed kernel collection without contacting the adapter.
+It checks three virtual slots, ten function bodies and the three cases
+for start, extension and end (41, 42 and 43). A different build needs a
+new review. The [Intel implementation](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L557-L583)
+is a comparison, not an ABI guarantee. Its host time is not a timestamp
+for a Marvell frame.
+
+The [MLAN worker](../radio/peer/PeerPhaseWorker.h) now builds a **private**
+[36-byte start record](../radio/peer/PeerWindowStamp.h) at the fourth
+local phase mark. It requires a watched group boundary (every four
+16 TU windows). The full ordinal, controller generation, policy,
+revision and 64-bit clock interval stay with the worker. Copy the
+12-byte channel description from the checked local sequence, not
+from a received operating class. Use follower role 2 only for the
+narrow direct-root case. The parser compares both received claims
+against the peer address, master, [election-v2 fields](https://github.com/seemoo-lab/owl/blob/master/src/frame.h#L128-L156)
+and any legacy election or synchronization tree. A sender claiming
+to be root is not proof of authority or a way to select a peer.
+
+Use the last station calibration before the edge and both GET_TSF
+replies after it. Bound the observed transition twice, including
+sampling duration, tick quantization and drift. Require overlap and
+keep the **union** of the bounds, at most 1 ms. Only the time at byte
+20 is narrowed to a big-endian 32-bit midpoint. This uses the same
+timebase as [management receive](#management-receive). A packet arrival
+timestamp or a predicted remote interval is not a local window edge.
+
+The [queue test](../tests/peer_prediction.inc) carries two synthetic
+election records through the patched receive path. The unwrapped
+window 65540 becomes sequence 4. The [record test](../tests/peer_announcement.inc)
+rejects 19 changes including network replacement on the same channel.
+This does not provide a live synchronization source. No start is
+posted without a corresponding end and a verified interface lifetime.
+This calculation does not authorize a transmission or change the
+station or any boot profile.
+
 #### Peer import resolution
 
 The two build commands above also run a [kernel library check](../tools/peer_imports.py)
@@ -4432,6 +4471,36 @@ The same table check resolved the 941 original station names alone.
 These counts establish library resolution, not a successful load or an
 Apple peer connection. Neither installed station changed. Nothing from
 the combined controller is inside the temporary bundle.
+
+#### Private controller link
+
+The [final-link check](../tools/check_peer_final.py) takes the same
+binding-18 source and reference as the [board comparison](#peer-build-with-board-checks)
+and requires the **audit** build for its third argument. Run it as the
+login user on the reviewed development Mac. It is not an installer.
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+python3 -B tools/peer_events.py
+python3 -B tools/check_peer_final.py "$FUSION_SOURCE" build/peer-35299f91 "$BOARD_SOURCE" --thread-sanitizer
+```
+
+The original object-only check and the host queue tests have to finish
+first. In a private temporary directory, compare the three remaining
+module, firmware and entry objects against both station builds. Link
+the reviewed controller there without a personality or loading it.
+Require a distinct build ID, exact imports, both entry addresses and
+the same firmware bytes occurring once. Compare every method against
+the combined controller before relocation, distinguishing local
+addresses from imported methods. An unchanged symbol list alone would
+miss a method in the wrong slot. Remove the executable after checking.
+
+On 2026-12-17 the 24G720 ThreadSanitizer run and private link passed:
+1,081 imports, 2,361 method slots, both entry points and one unmodified
+723,540-byte firmware image. The host test used synthetic packets and
+addresses. No radio registration, peer message, real transfer or
+Apple interface was tested. No firmware or build product is distributed
+here. The Kingston and internal drivers remain separate.
 
 #### Station receipt survey
 

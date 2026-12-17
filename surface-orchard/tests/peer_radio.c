@@ -482,6 +482,61 @@ static void pairs(void)
 #endif
 #include "peer_timeline.inc"
 
+static void direct_claim(const t_u8 fields[77],orchard_peer_binding link)
+{
+    t_u8 bytes[200]={0};
+    __builtin_memcpy(bytes,fields,77);
+    orchard_aw_timing t={0};
+    t_u8 *master=bytes+24;
+    __builtin_memcpy(master,link.remote,6);
+    assert(orchard_aw_decode(bytes,77,link.channel,&t) && !orchard_aw_direct_source(&t,&link));
+    t_u8 *v=bytes+80;
+    bytes[77]=24; bytes[78]=40;
+    __builtin_memcpy(v,master,6);
+    __builtin_memcpy(v+6,master,6);
+    v[12]=v[36]=9;
+    v[20]=v[24]=4;
+    assert(orchard_aw_decode(bytes,120,link.channel,&t) && orchard_aw_direct_source(&t,&link));
+    for (unsigned i=78;i<120;++i)
+        assert(!orchard_aw_decode(bytes,i,link.channel,&t));
+    for (unsigned i=0;i<40;++i) {
+        v[i]^=1;
+        assert(orchard_aw_decode(bytes,120,link.channel,&t) && !orchard_aw_direct_source(&t,&link));
+        v[i]^=1;
+    }
+    v[20]=v[24]=0;
+    assert(orchard_aw_decode(bytes,120,link.channel,&t) && !t.root_claim);
+    v[20]=v[24]=4;
+    __builtin_memcpy(bytes+120,bytes+77,43);
+    assert(orchard_aw_decode(bytes,163,link.channel,&t) && !t.root_claim);
+    bytes[120]=5; bytes[121]=21;
+    __builtin_memset(bytes+122,0,78);
+    __builtin_memcpy(bytes+128,master,6);
+    __builtin_memcpy(bytes+134,v+20,8);
+    bytes[144]=20; bytes[145]=6;
+    __builtin_memcpy(bytes+147,master,6);
+    assert(orchard_aw_decode(bytes,153,link.channel,&t) && orchard_aw_direct_source(&t,&link));
+    for (unsigned i=126;i<153;++i) {
+        if (i==127 || (i>=142 && i<147)) continue;
+        bytes[i]^=1;
+        assert(orchard_aw_decode(bytes,153,link.channel,&t) && !t.root_claim);
+        bytes[i]^=1;
+    }
+    for (unsigned i=0;i<42;++i) {
+        if (i==40) continue;
+        bytes[78]=(t_u8)i;
+        assert(orchard_aw_decode(bytes,80+i,link.channel,&t) && !t.root_claim);
+    }
+    bytes[78]=40;
+    assert(orchard_aw_decode(bytes,153,link.channel,&t) && t.root_claim);
+    link.remote[1]^=1;
+    assert(!orchard_aw_direct_source(&t,&link));
+    link.remote[1]^=1;
+    __builtin_memcpy(link.local,link.remote,6);
+    assert(!orchard_aw_direct_source(&t,&link));
+    puts("Election: direct root, 40 field mutations, 41 lengths, duplicate, relay, tree and legacy conflicts.");
+}
+
 static void schedules(void)
 {
     narrow_stamps();
@@ -517,6 +572,7 @@ static void schedules(void)
     seq[0]=15; seq[1]=3; seq[3]=3; seq[4]=seq[5]=255;
     for (unsigned i=0;i<16;++i) { seq[6+i*2]=44; seq[7+i*2]=115; }
     primary_receipts(link,fields);
+    direct_claim(fields,link);
     orchard_aw_timing t={0};
     for (unsigned i=0;i<sizeof(fields);++i)
         assert(!orchard_aw_decode(fields,i,44,&t));

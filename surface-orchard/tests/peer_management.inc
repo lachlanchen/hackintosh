@@ -85,7 +85,8 @@ void endLink() {
 struct ManagementPool {
     unsigned test=0,requested=0,given=0,returned=0,submitted=0;
     bool held=false;
-    uint8_t data[118]{};
+    uint8_t data[161]{};
+    size_t expected=117;
     size_t length=0;
 
     ManagementPool *getBuffer() {
@@ -96,10 +97,10 @@ struct ManagementPool {
         return this;
     }
     void *getBytesNoCopy() { assert(held); return test==NoStorage ? nullptr : data; }
-    size_t getCapacity() const { assert(held); return test==ShortStorage ? 116 : 117; }
+    size_t getCapacity() const { assert(held); return expected-(test==ShortStorage); }
     size_t getLength() const { assert(held); return length; }
     void setLength(size_t n) {
-        assert(held && n==117 && n<=getCapacity() && !length && data[n]==0);
+        assert(held && n==expected && n<=getCapacity() && !length && data[n]==0);
         if (test==ActionGood) challengeReceipt();
         length=n-(test==ShortLength);
         if (test==PortChanged) ++peerID;
@@ -156,12 +157,18 @@ extern "C" void peer_handoff_management(t_u64 stamp,int mode,const t_u8 *fields)
     }
     assert(mode<ActionCount && s.target.phase==OrchardPredictMeasured);
     if (mode==ActionGood) checkStationTime();
-    assert(s.management.length==117 && !memcmp(s.management.bytes+40,fields,77));
+    const size_t length=s.samples[1].timing.root_claim ? 160 : 117;
+    assert(s.management.length==length && !memcmp(s.management.bytes+40,fields,77));
+    if (length==160)
+        assert(mode==ShortLength && s.samples[0].timing.root_claim &&
+               s.management.bytes[117]==24 && s.management.bytes[118]==40 &&
+               !memcmp(s.management.bytes+120,fields+24,6));
     assert(s.management.dbm==-51);
     const auto id=peerID;
     const auto generation=path->host.linkGeneration;
     actionPool=ManagementPool{};
     actionPool.test=mode;
+    actionPool.expected=length;
     path->card.work.gate=false;
     assert(!owner.management() && s.management.length);
     assert(!owner.dispatchManagement(&path->card,&path->host,path->token+1));

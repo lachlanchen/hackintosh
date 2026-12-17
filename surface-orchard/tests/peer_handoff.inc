@@ -112,7 +112,9 @@ extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *lin
     // A 16-bit rollover happens before the independently observed edge.
     orchard_local_schedule clock{*link,stationID,peerID,renew.token,79,65535,
         (stamp/1000+1000+65536+8192)*1000-5*Host::localPeriodNs,
-        renew.result.requested_ns+100000000,{2,0,0,0,0,17}};
+        renew.result.requested_ns+100000000,{}};
+    // Direct-root test: the scheduler and both election frames agree.
+    memcpy(clock.master,link->remote,6);
     if (workerNow) {
         assert(!Host::workerNow && bracketed && *workerNow==stamp);
         assert(!owner.observe(request,false,&clock));

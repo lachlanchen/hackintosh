@@ -80,6 +80,67 @@ static void announcement_channels(const orchard_aw_state *s,t_u16 countdown)
     }
 }
 
+static void window_observation(orchard_probe *p)
+{
+    orchard_prediction *s=&p->prediction;
+    orchard_phase_io *io=&s->local;
+    const orchard_window_edge record=io->edge;
+    if (!binding_clock) {
+        assert(!record.revision);
+        return;
+    }
+    orchard_aw_state *state=&adapter.orchard_aw;
+    const orchard_window_start *v=&record.value;
+    const t_u64 mid=(record.early+record.late)/2;
+    assert(record.revision==state->latest && record.revision==3 &&
+           record.generation==io->proof.initial.generation && record.policy==state->policy &&
+           record.ordinal==65540 && record.early<=aligned_at/1000 && record.late>=aligned_at/1000 &&
+           record.late-record.early<=1000 && v->sequence==4 && v->role==2 &&
+           !__builtin_memcmp(v->master,s->peer.remote,6) && !__builtin_memcmp(v->root,v->master,6) &&
+           v->version==1 && v->channel==44 && (v->flags&~0x80u)==0x12 &&
+           !__builtin_memcmp(&v->version,state->request+24,12));
+    for (unsigned i=0;i<4;++i) assert(v->start_us[i]==(t_u8)(mid>>(24-i*8)));
+    const orchard_aw_state approved=*state;
+    const orchard_local_phase phase=io->proof;
+    const orchard_clock_sample x=io->clocks.io[1].sample;
+    const size_t used=__builtin_offsetof(orchard_window_edge,value)+sizeof(record.value);
+    for (unsigned f=0;f<19;++f) {
+        switch (f) {
+        case 0: case 1: s->samples[f].timing.root_claim=0; break;
+        case 2: ++s->samples[0].binding.association; break;
+        case 3: ++io->proof.initial.generation; break;
+        case 4: ++io->proof.initial.ordinal; break;
+        case 5: io->proof.initial.ordinal+=65536; break;
+        case 6: ++io->proof.initial.master[5]; break;
+        case 7: ++state->policy; break;
+        case 8: ++state->local.revision; break;
+        case 9: state->request[28]=48; break;
+        case 10: io->proof.boundary.upper_ns=io->proof.boundary.lower_ns+1000001; break;
+        case 11: io->clocks.io[1].sample.tsf_us+=1280; break;
+        case 12: ++io->clocks.io[1].sample.token; break;
+        case 13: io->proof.reference.after_ns=io->proof.boundary.lower_ns; break;
+        case 14: io->retired=1; break;
+        case 15: io->clocks.consumed=0; break;
+        case 16: ++io->clocks.io[1].sample.association; break;
+        case 17: ++io->clocks.io[1].sample.bssid[5]; break;
+        case 18: ++io->proof.reference.epoch; break;
+        }
+        orchard_window_observe(&adapter,p);
+        const orchard_window_edge empty={0};
+        assert(!__builtin_memcmp(&io->edge,&empty,used));
+        if (f<2) s->samples[f].timing.root_claim=1;
+        if (f==2) --s->samples[0].binding.association;
+        io->proof=phase;
+        io->clocks.io[1].sample=x;
+        io->clocks.consumed=1;
+        io->retired=0;
+        *state=approved;
+        orchard_window_observe(&adapter,p);
+        assert(!__builtin_memcmp(&io->edge,&record,used));
+    }
+    puts("AW start: direct election, counted rollover, two TSF brackets, 36-byte record, 19 refusals.");
+}
+
 static void announcement_worker(orchard_probe *p,orchard_home_slot usable)
 {
     orchard_aw_state *s=&adapter.orchard_aw;
@@ -87,6 +148,7 @@ static void announcement_worker(orchard_probe *p,orchard_home_slot usable)
     const t_u64 policy=s->policy,rev=s->local.revision;
     assert(!adapter.mlan_processing && !locked && aligned_at && io->read_local);
     adapter.mlan_processing=MTRUE;
+    window_observation(p);
     t_u64 start=now;
     const t_u64 end=usable.end_ns-usable.worst_ns;
     orchard_announcement record={{0}};

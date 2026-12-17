@@ -19,7 +19,7 @@ typedef struct {
  * No pointer into a recycled descriptor or firmware packet survives. */
 typedef struct {
     t_u16 counter, remaining;
-    t_u8 master[6], guard, sequence[32], primary_rate;
+    t_u8 master[6], guard, sequence[32], primary_rate, root_claim;
     t_u16 home;
 } orchard_aw_timing;
 
