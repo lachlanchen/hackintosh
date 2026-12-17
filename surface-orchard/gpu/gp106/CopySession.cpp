@@ -156,7 +156,9 @@ bool Session::changeLead(bool enable) {
     auto &pci=a_.device.pci;
     if (!host || !host->cold_.isolation.copyState(pci,enable ? 2 : 6) || !ready()) return false;
     auto granted=[&] { return (!enable || host->fresh()) && ready(); };
-    const bool ok=enable ? changeCommand<2,6>(pci,granted) : changeCommand<6,2>(pci,granted);
+    auto readyTask=[&] { return host->accessible() && ready(); };
+    const bool ok=enable ? changeCommand<2,6>(pci,granted,readyTask) :
+                           changeCommand<6,2>(pci,granted,readyTask);
     return ok && ready() && host->cold_.isolation.copyState(pci,enable ? 6 : 2) &&
            ready() && card_.commandMatches(gen,enable) && ready();
 #else

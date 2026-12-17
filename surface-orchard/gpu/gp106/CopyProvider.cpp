@@ -66,11 +66,15 @@ bool HostDispatch::fresh() {
 }
 
 #ifdef ORCHARD_COLD_COPY
+bool HostDispatch::accessible() const {
+    return cold_.token && cold_.token->live() && power_.restoring(nowNs) && cold_.token->live();
+}
+
 bool HostDispatch::held() const {
     return cold_.token && cold_.token->live() && cold_.owner==&owner_ && cold_.parent==&parent_ &&
         cold_.loop && owner_.getWorkLoop()==cold_.loop &&
         !cold_.loop->onThread() && !cold_.loop->inGate() &&
-        parent_.isOpen(&owner_) && cold_.token->live();
+        parent_.isOpen(&owner_) && accessible();
 }
 #endif
 
@@ -182,13 +186,21 @@ bool Provider::closed() const {
     const auto &a=reservation_.allocation_;
     auto &pci=a.device.pci;
     if (!attached() || pci.isOpen()) return false;
+#ifdef ORCHARD_COLD_COPY
+    auto accessible=[&] { return reservation_.dispatch_ && reservation_.dispatch_->accessible(); };
+    if (!accessible()) return false;
+#endif
     const auto state=pciState(&pci);
     return dmaIdle(state) && (state.command|6u)==a.command &&
 #ifdef ORCHARD_COLD_COPY
-        (!reservation_.dispatch_ ||
-         reservation_.dispatch_->cold_.isolation.copyState(pci,0)) &&
+        accessible() && reservation_.dispatch_->cold_.isolation.copyState(pci,0) &&
+        accessible() &&
 #endif
-        pci.configRead32(kIOPCIConfigBaseAddress0)==a.base && !pci.isOpen() && attached();
+        pci.configRead32(kIOPCIConfigBaseAddress0)==a.base &&
+#ifdef ORCHARD_COLD_COPY
+        accessible() &&
+#endif
+        !pci.isOpen() && attached();
 }
 
 bool Provider::exact(uint16_t command) const {
@@ -197,9 +209,14 @@ bool Provider::exact(uint16_t command) const {
 #ifdef ORCHARD_COLD_COPY
         reservation_.dispatch_ && reservation_.dispatch_->held() &&
         reservation_.dispatch_->cold_.isolation.copyState(a.device.pci,command) &&
+        reservation_.dispatch_->accessible() &&
 #endif
         same(inspect(a.device,reservation_.pool_.generation,
-                                    a.base,&reservation_.bar),{true,command,0}) && attached();
+                                    a.base,&reservation_.bar),{true,command,0}) &&
+#ifdef ORCHARD_COLD_COPY
+        reservation_.dispatch_->accessible() &&
+#endif
+        attached();
 }
 
 void Provider::pin() {
@@ -224,14 +241,18 @@ bool Provider::changeDecode(bool enable) {
     if (!exact(enable ? idle : decoded) || (enable && !reservation_.permitted(0)))
         return false;
 #ifdef ORCHARD_COLD_COPY
+    auto accessible=[&] {
+        return reservation_.dispatch_->accessible() &&
+            __atomic_load_n(&a.device.epoch,__ATOMIC_ACQUIRE)==reservation_.pool_.generation;
+    };
     auto granted=[&] {
-        const auto *ticket=reservation_.dispatch_->cold_.token;
-        return ticket && ticket->live() &&
+        return reservation_.dispatch_->held() &&
             __atomic_load_n(&a.device.epoch,__ATOMIC_ACQUIRE)==reservation_.pool_.generation &&
             (!enable || reservation_.permitted(0));
     };
     auto &pci=a.device.pci;
-    const bool ok=enable ? changeCommand<0,2>(pci,granted) : changeCommand<2,0>(pci,granted);
+    const bool ok=enable ? changeCommand<0,2>(pci,granted,accessible) :
+                           changeCommand<2,0>(pci,granted,accessible);
     return ok && exact(enable ? decoded : idle);
 #else
     __atomic_thread_fence(__ATOMIC_SEQ_CST);

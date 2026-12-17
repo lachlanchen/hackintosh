@@ -23,16 +23,21 @@ namespace copy { class HostDispatch; }
 // Exclusive PCI ownership is required. A dword read/modify/write would
 // echo Status, including errors latched since the previous observation.
 namespace copy {
-template<uint16_t Before,uint16_t After,class PCI,class Granted>
-[[nodiscard]] bool changeCommand(PCI &pci,Granted granted) {
+template<uint16_t Before,uint16_t After,class PCI,class Granted,class Accessible>
+[[nodiscard]] bool changeCommand(PCI &pci,Granted granted,Accessible accessible) {
     static_assert((Before==2 && (After==0 || After==6)) ||
                   (After==2 && (Before==0 || Before==6)));
-    constexpr uint8_t command=4;
-    if (pci.configRead16(command)!=Before || !granted()) return false;
+    constexpr uint8_t command=4,status=6;
+    const auto quiet=[&] { return (pci.configRead16(status)&0xf918)==0x10; };
+    // A deferred power change can still allow readback (or the final
+    // decode undo), but not a new enable. Recheck after every access.
+    if (!accessible() || !quiet() || !accessible() || pci.configRead16(command)!=Before ||
+        !accessible() || !granted()) return false;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     pci.configWrite16(command,After);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    return pci.configRead16(command)==After;
+    return accessible() && pci.configRead16(command)==After && accessible() &&
+           quiet() && accessible();
 }
 }
 

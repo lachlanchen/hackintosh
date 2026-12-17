@@ -4046,6 +4046,35 @@ their exact libraries in the installed boot collection. Rebuilding the
 two separate objects above preserved their original hashes and import
 counts (23 and 27 respectively). No extension was installed or loaded.
 
+#### Losing power during the command change (2026-12-18)
+
+The combined object originally checked that the owner and epoch still
+matched when undoing decode. During a deferred will-change, both can
+outlive the [250 ms cleanup window](../gpu/gp106/PowerDrain.hpp). A late
+worker could therefore attempt a PCI store after it should have stopped.
+The [copy provider](../gpu/gp106/CopyProvider.cpp) now checks that window
+when confirming the open, around the state checks, and before confirming
+release. A deferred callback cannot grant a new enable. An expired or
+duplicate notice cannot authorize even the final decode undo.
+
+The [word transition](../gpu/gp106/ColdTicket.hpp) separately checks
+access before and after every Command and Status operation. Require the
+capability bit, no pending INTx, no latched PCI error, and the exact
+Command. Write only Command. A loss after the store cannot trigger a
+second write. If it happened before close, keep the provider pinned until
+an independent reset. A failure to verify the already closed device is
+not a successful release or an acknowledged power change.
+
+On this Surface, the [dispatch tests](../tests/gp106_copy_dispatch.inc)
+ran under TSan and separately under ASan/UBSan. Both checked 262,144
+initial command combinations, 524,288 status combinations, 24 access
+cutoffs, four revocations and **204** interruptions. Both reported the
+malloc nano-zone fallback and completed. The two 24G720 kernel objects
+matched byte for byte. The largest of 284 static frames was 632 bytes.
+The new [cold-copy pin](../tools/gp106_imports.py) retained all 31 exact
+kernel providers; no bootable GPU binary or loader changed. This does
+not supply the board ROM or establish that a GPU copy or CUDA ran.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

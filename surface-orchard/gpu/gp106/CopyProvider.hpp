@@ -69,6 +69,7 @@ private:
     const route::Assignment assignment_;
 #ifdef ORCHARD_COLD_COPY
     ColdTicket::Source cold_{};
+    bool accessible() const;
     bool held() const;
 #endif
     const frame::AfterInit post_;

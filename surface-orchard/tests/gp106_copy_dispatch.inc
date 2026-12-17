@@ -16,6 +16,8 @@ enum class DispatchFault {
 #ifdef ORCHARD_COLD_COPY
     msiOnLead, msiOnDrain, msiOnRelease, retireOnLead, retireOnDrain, retireOnRelease,
     ignoreDecode, ignoreLead, ignoreRelease, ignoreClose,
+    expiredOnDecode, expiredOnRestore, duplicateOnDecode, duplicateOnRestore,
+    statusOnDecode, statusOnRestore,
 #endif
     barAlias, lost, replaced, otherParent, otherService, retired, earlyWill, earlyOther,
     openWill, decodeWill, leadWill, runningWill, releaseWill, closeWill,
@@ -63,6 +65,16 @@ struct DispatchPower {
             (p.fault==F::msiOnRelease && stage==6)) p.life.f.pci.capabilities[0x6a/2]|=1;
         if ((p.fault==F::retireOnLead && stage==4) || (p.fault==F::retireOnDrain && stage==5) ||
             (p.fault==F::retireOnRelease && stage==6)) p.retire();
+        if (p.fault>=F::expiredOnDecode && p.fault<=F::statusOnRestore &&
+            stage==1+(unsigned(p.fault)-unsigned(F::expiredOnDecode))%2) {
+            auto &pci=p.life.f.pci;
+            if (p.fault>=F::statusOnDecode) pci.status|=0x8000;
+            else {
+                assert(!p.calls++ && p.permit.willChange(&pci)==orchard::PowerDrain::waitUs);
+                if (p.fault>=F::duplicateOnDecode) assert(!p.permit.willChange(&pci));
+                else board_clock::origin+=orchard::PowerDrain::sendNs;
+            }
+        }
 #endif
         if (p.fault<F::openWill || p.calls) return;
         const unsigned point=p.fault==F::openWill ? 0 : p.fault==F::decodeWill ? 1 :
@@ -332,6 +344,25 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
 #ifdef ORCHARD_COLD_COPY
     assert(input.opens==1);
     if (fault==F::none) assert(power.writes==4 && !pci.command);
+    if (fault>=F::expiredOnDecode && fault<=F::statusOnRestore) {
+        const bool undo=(unsigned(fault)-unsigned(F::expiredOnDecode))%2;
+        assert(power.writes==(undo ? 4u : 1u) && pci.command==(undo ? 0u : 2u));
+        assert(result.provider==Exit::isolated && result.drain==orchard::PowerDrain::Exit::interrupted);
+        assert(power.calls==unsigned(fault<F::statusOnDecode) && !power.acks);
+        assert(!life.closes && life.pinned(1) && pci.client==&f.owner);
+        assert(b.transferred==undo && !lead && !bus.bytes && !bus.controls.bytes);
+        assert(driver.releaseAfterReset()==Exit::isolated);
+        ready=f.ready=f.ticket=0;
+        ++f.epoch;
+        reset=job.ticket;
+        pci.command=0x400;
+        pci.event=nullptr;
+        assert(driver.releaseAfterReset()==Exit::retired && power.writes==(undo ? 4u : 1u));
+        assert(life.closes==1 && life.pinned(0) && !power.acks);
+        domain.retire();
+        assert(!f.mapper.refs);
+        return;
+    }
     if (fault>=F::ignoreDecode && fault<=F::ignoreClose) {
         const unsigned step=unsigned(fault)-unsigned(F::ignoreDecode);
         assert(power.writes==step+1 && result.provider==Exit::isolated);
@@ -393,6 +424,16 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
     assert(power.acks==unsigned(ack || fault==F::failedAck));
     if (ack) assert(result.drain==D::acknowledged);
 #ifdef ORCHARD_COLD_COPY
+    else if (fault==F::lateAck || fault==F::duplicate || fault==F::detach || fault==F::wrongSource) {
+        // A close without a safe post-close PCI observation is not a
+        // confirmed release. The command word must not be rewritten.
+        assert(result.provider==Exit::failed && result.job.complete() && result.drain==D::interrupted);
+        assert(!power.acks && !pci.client && !pci.command && power.writes==4);
+        assert(life.closes==1 && life.pinned(0) && !bus.bytes && !bus.controls.bytes);
+        domain.retire();
+        assert(!f.mapper.refs);
+        return;
+    }
     else if (early) assert(result.drain==D::interrupted);
 #endif
     else if (fault==F::failedAck) assert(result.drain==D::ackFailed);
@@ -446,8 +487,13 @@ template<uint16_t Before,uint16_t After>
 static void checkCommandWord() {
     struct Port {
         uint16_t word;
-        unsigned writes=0,reads=0;
+        uint16_t before=0x10,after=0x10;
+        unsigned writes=0,reads=0,status=0;
         uint16_t configRead16(unsigned offset) {
+            if (offset==6) {
+                assert(++status==writes+1);
+                return writes ? after : before;
+            }
             assert(offset==4 && ++reads<=2);
             return word;
         }
@@ -456,16 +502,32 @@ static void checkCommandWord() {
             word=value;
         }
     };
+    auto allow=[] { return true; };
     for (unsigned word=0;word<=UINT16_MAX;++word) {
         Port port{uint16_t(word)};
         unsigned grants=0;
-        const bool changed=changeCommand<Before,After>(port,[&] { return !grants++; });
+        const bool changed=changeCommand<Before,After>(port,[&] { return !grants++; },allow);
         assert(changed==(word==Before) && grants==unsigned(changed) && port.writes==grants);
         assert(port.word==(changed ? After : word) && port.reads==1+grants);
+        for (bool late:{false,true}) {
+            Port error{Before};
+            (late ? error.after : error.before)=uint16_t(word);
+            const bool ok=changeCommand<Before,After>(error,allow,allow);
+            const bool quiet=(word&0x10) && !(word&0xf908);
+            assert(ok==quiet && error.writes==unsigned(late || quiet));
+            assert(error.status==1+error.writes && error.reads==2*error.writes);
+        }
     }
     Port revoked{Before};
-    assert((!changeCommand<Before,After>(revoked,[] { return false; })));
+    assert((!changeCommand<Before,After>(revoked,[] { return false; },allow)));
     assert(revoked.reads==1 && !revoked.writes && revoked.word==Before);
+    for (unsigned cutoff=0;cutoff<6;++cutoff) {
+        unsigned checks=0;
+        Port timed{Before};
+        assert((!changeCommand<Before,After>(timed,allow,[&] { return checks++!=cutoff; })));
+        assert(checks==cutoff+1 && timed.writes==unsigned(cutoff>=3));
+        assert(timed.reads+timed.status+timed.writes==cutoff);
+    }
 }
 #endif
 
@@ -475,13 +537,15 @@ void dispatchTests() {
     checkCommandWord<2,6>();
     checkCommandWord<6,2>();
     checkCommandWord<2,0>();
-    std::puts("GP106 command: 262144 initial words, four legal transitions, four revocations.");
+    std::puts("GP106 command: 262144 initial words, 524288 status words, 24 cutoffs, four revocations.");
     using F=DispatchFault;
     constexpr F tests[]={F::none,F::beforeReady,F::taken,F::betweenWill,F::incomplete,F::masked,F::enabledMsi,
         F::changedPcie,F::deadline,F::closed,F::differentOwner,F::changedLoop,F::onLoop,F::inGate,
         F::revokedTicket,F::revokedProducer,F::reopened,F::postMarker,F::postLast,F::wrongQueue,F::staleStart,
         F::msiOnLead,F::msiOnDrain,F::msiOnRelease,F::retireOnLead,F::retireOnDrain,F::retireOnRelease,
         F::ignoreDecode,F::ignoreLead,F::ignoreRelease,F::ignoreClose,
+        F::expiredOnDecode,F::expiredOnRestore,F::duplicateOnDecode,F::duplicateOnRestore,
+        F::statusOnDecode,F::statusOnRestore,
         F::retired,F::earlyWill,F::earlyOther,F::decodeWill,F::leadWill,F::runningWill,F::releaseWill,
         F::closeWill,F::lateAck,F::failedAck,F::duplicate,F::detach,F::wrongSource,F::lost,F::replaced};
     for (bool privateMapper:{false,true}) for (bool buffered:{false,true})
