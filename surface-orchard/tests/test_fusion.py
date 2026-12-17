@@ -1189,6 +1189,34 @@ class CombinedTrial(unittest.TestCase):
         self.gpu.update(OrchardAddressableMiB=6144)
         self.assertEqual(check(ready, self.snapshot())[0],77)
 
+    def test_board_label_compares_only_the_verified_prefix(self):
+        import check_gpu as gpu
+        from uuid import UUID
+        self.assertEqual(gpu.board_note({"board":True}),"Board reader: no observation.")
+        self.board()
+        self.inventory()
+        self.gpu["OrchardBoardState"]=f.WAIT
+        self.assertNotIn("BIOS word",gpu.board_note(self.snapshot()))
+        self.gpu.update(OrchardBoardState="layout-checked-and-released",OrchardBoardVersion=0x86066200,
+                        OrchardBoardImages=2,OrchardBoardPreOS=False)
+        row=self.snapshot()
+        note=gpu.board_note(row)
+        self.assertIn("86066200 agrees with",note)
+        self.assertIn("OEM byte not reported",note)
+        self.assertNotIn(".01",note)
+        before=self.next()
+        self.gpu["OrchardBoardVersion"]+=1
+        change=self.snapshot()
+        self.assertIn("86066201 differs from",gpu.board_note(change))
+        self.assertEqual(before,self.next())
+        login=dict(fusion_trial="waiting",boot_session=str(UUID(int=11)))
+        with (patch.object(request,"baseline"),patch.object(request,"stopped",return_value=False),
+              patch.object(request,"observe",side_effect=[(row,before),(change,before)]),
+              patch.object(request,"check") as issue,contextlib.redirect_stdout(io.StringIO()) as text):
+            self.assertEqual(gpu.fusion_report(login,gpu.SUCCESS),77)
+            self.assertNotIn("BIOS word",text.getvalue())
+            issue.assert_not_called()
+
     def test_additive_configuration(self):
         original = {"Kernel":{"Add":[{"Enabled":True,"Arch":"x86_64","MinKernel":"24.6.0",
                                        "MaxKernel":"24.6.0","BundlePath":"OrchardGP106Qualification.kext"}]},

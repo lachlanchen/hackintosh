@@ -405,6 +405,21 @@ def report_inventory(result, paths=None):
     return 0
 
 
+def board_note(row):
+    """Describe an already validated, stable board observation. Never authorize a request."""
+    if type(row.get("board")) is not str:
+        return "Board reader: no observation."
+    text="Board reader: "+row["board"]+". No firmware initialization."
+    if row.get("gpu")!="released" or row["board"]!="layout-checked-and-released":
+        return text
+    # This Surface's Windows and Linux reports agree on the first
+    # four bytes. QualificationReport.h deliberately omits the OEM byte.
+    word,_,_=row["layout"]
+    relation="agrees with" if word==0x86066200 else "differs from"
+    return (text+f" BIOS word {word:08x} {relation} the recorded SB2 prefix 86066200. "
+            "OEM byte not reported. This does not verify the image.")
+
+
 def fusion_report(login, memory):
     # An isolated compute owner must never be inferred on a combined boot.
     from fusion_state import profile_name
@@ -431,7 +446,7 @@ def fusion_report(login, memory):
         return 77
     print(profile_name(login)+": training image released. GPU checks finished for this boot. No CUDA execution.")
     if row.get("board"):
-        print("Board reader:",row["board"]+". No firmware initialization.")
+        print(board_note(row))
     if row.get("pmu"):
         print("12 host pages released. PMU:",row.get("pmu_result","not observed")+". No GPU execution.")
     return report_inventory(row["inventory_result"],row.get("engine_paths"))

@@ -11,7 +11,7 @@ import time
 from uuid import UUID
 
 from camera_runtime import registry, run, verify_stream_release
-from check_gpu import READER, camera_clients_present, login_snapshot, recorded_dmar
+from check_gpu import READER, board_note, camera_clients_present, login_snapshot, recorded_dmar
 from check_restart import route_present
 from cuda_pascal import surface_endpoint, surface_ports
 from fusion_state import BOARD_UNAVAILABLE, WAIT, require, trial, next_steps, no_legacy_service, profile_name, role_note
@@ -279,7 +279,7 @@ def check(action=None, *, stop=False):
     if row["gpu"]=="retired":
         print("Station-only: GTX access retired before identity. No GPU tests on this boot.")
     elif board:
-        print("Board reader:",row["board"])
+        print(board_note(row))
     if paths and row["gpu"]!="retired":
         print("GPU domain reader: active policy, not proof of enabled engines.")
     if lease and row["gpu"]!="retired":

@@ -3807,6 +3807,23 @@ and the same selection logic found no saved `Session` key (exit 77).
 No registry load, journal replay, live driver call or image export.
 This result cannot tell whether a cache exists while Windows is running.
 
+**Cross-check on 2026-12-18.** A read-only search of the installed
+Ubuntu system journals found eight NVIDIA G0 VideoBIOS records. All
+reported `86.06.62.00.01`. The associated X driver records identify
+a GP106-A GTX 1060 and 6,291,456 KiB (6 GiB). This matches the Windows
+label when each byte is written with two hex digits. It describes
+earlier Linux sessions, not the current PCI state or usable VRAM.
+
+Compare the [BIT information token](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/bios/base.c#L184-L200)
+with [our parser](../gpu/gp106/Vbios.cpp): the little-endian word for
+this version is `0x86066200`, with a separate OEM byte `0x01`. The
+macOS board request reports only that word. The [read-only GPU report](../tools/check_gpu.py)
+compares it with the historical prefix only after a stable, released
+layout report. This does not change the next action. The private image checker
+prints both as `86066200.01`. A different value needs investigation;
+a match is not proof of identity, approval, a firmware source or a reason
+to program the controller.
+
 Optional, only when already running Windows on that same machine:
 with standard Windows Python 3, as a normal user, run
 `py -3 -I tools\gp106_display.py` from the source directory. No project
