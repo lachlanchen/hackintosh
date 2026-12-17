@@ -5,6 +5,9 @@
 namespace {
 using namespace orchard::pascal::frame;
 struct BoardFixture {
+#ifdef ORCHARD_BOARD_AUDIT
+    BoardAudit detail;
+#endif
     IOPCIDevice pci;
     IOService owner;
     IOMapper mapper;
@@ -42,6 +45,12 @@ struct BoardFixture {
         const auto checks=pci.checks;
         const auto maps=pci.bar.calls;
         assert(!reader.take(device,lease,scratch,report));
+#ifdef ORCHARD_BOARD_AUDIT
+        detail=reader.audit;
+        assert(ok==!detail.fault);
+        assert(detail.drops || !ok);
+        assert(std::strcmp(detail.phase,"not-entered"));
+#endif
         assert(checks==pci.checks && maps==pci.bar.calls && !mapper.refs && !IOMapper::gSystem->refs);
         for (const auto &p:pci.bar.pages)
             assert(p.acquired==p.unmapped && p.acquired==p.released);
@@ -89,6 +98,73 @@ void checkBoard() {
     full.check(BoardStatus::Layout,true);
     const auto steps=board_clock::calls;
     const auto checks=full.pci.checks;
+#ifdef ORCHARD_BOARD_AUDIT
+    assert(!std::strcmp(full.detail.phase,"observed"));
+    constexpr unsigned cut=16384;
+    assert(closedPrefix({good.data(),cut}));
+    assert(!closedPrefix({nullptr,cut}) && !closedPrefix({good.data(),0}));
+    assert(!closedPrefix({good.data(),cut-1}) && !closedPrefix({good.data(),4096}));
+    // A second signature inside the prefix may point beyond the cut.
+    // The full walker must see that PCIR, even if the prefix parsed alone.
+    Buffer split(good);
+    const unsigned start=cut-512;
+    word(split,start,0xaa55);
+    word(split,start+24,512);
+    dword(split,cut,0x52494350);
+    dword(split,cut+4,0x1c2010de);
+    split[cut+20]=0;
+    Layout discarded{};
+    assert(inspect({split.data(),cut},discarded)==Result::layoutOnly);
+    assert(!closedPrefix({split.data(),cut}));
+    assert(inspect({split.data(),split.size()},discarded)==Result::ambiguous);
+    BoardFixture(split).check(BoardStatus::Unrecognized);
+    // No skipped sector can introduce another primary header.
+    for (unsigned sector=0;sector<8;++sector) {
+        for (const unsigned page:{4u,72u,143u}) {
+            Buffer conflict(good);
+            image(conflict,page*4096+sector*512,0,1,true,false);
+            assert(inspect({conflict.data(),conflict.size()},discarded)==Result::ambiguous);
+            BoardFixture other(conflict);
+            other.check();
+            assert(!std::strcmp(other.detail.fault,"extra-header"));
+            for (const unsigned edge:{0u,127u}) {
+                BoardFixture moved(good);
+                moved.pci.bar.change=148+page;
+                moved.pci.bar.changedWord=sector*128+edge;
+                moved.check();
+                assert(!std::strcmp(moved.detail.fault,"image-changed"));
+            }
+        }
+    }
+    // Unused bytes are not evidence of a complete ROM. The second pass
+    // compares the entire prefix, plus only the edges beyond that prefix.
+    BoardFixture ignored(good);
+    ignored.pci.bar.change=152;
+    ignored.pci.bar.changedWord=1;
+    ignored.check(BoardStatus::Layout,true);
+    // All 288 ROM page mappings are still guarded, with fewer groups
+    // than the original full-window walk on this short three-image input.
+    assert(checks>1688 && checks<2048);
+    BoardFixture dual(good);
+    dual.pci.bar.change=148;
+    dual.pci.bar.failedDrop=148;
+    dual.check();
+    assert(!std::strcmp(dual.detail.phase,"rom-compare"));
+    assert(!std::strcmp(dual.detail.fault,"image-changed") && !dual.detail.drops);
+    dual.detail.closed=dual.detail.restored=dual.detail.released=true;
+    assert(!std::strcmp(dual.detail.cleanup(),"mapping-unconfirmed"));
+    BoardFixture nonstandard(good);
+    nonstandard.shadow=0x100;
+    nonstandard.check();
+    assert(!std::strcmp(nonstandard.detail.fault,"shadow-unreadable") && nonstandard.detail.drops);
+    for (const auto fill:{0,255}) {
+        Buffer empty(good);
+        std::memset(empty.data(),fill,4);
+        BoardFixture unavailable(empty);
+        unavailable.check();
+        assert(!std::strcmp(unavailable.detail.fault,"empty-header") && unavailable.detail.drops);
+    }
+#endif
 #ifdef ORCHARD_PMU_WINDOW
     for (unsigned i=292;i<=295;++i) {
         BoardFixture fault(good);
@@ -107,6 +183,9 @@ void checkBoard() {
         BoardFixture bad(good);
         bad.pci.bar.pmu[i]=0xbadf5040;
         bad.check();
+#ifdef ORCHARD_BOARD_AUDIT
+        assert(!std::strcmp(bad.detail.fault,"power-sample"));
+#endif
         BoardFixture f(good);
         f.pci.bar.pmu[i]=i==4 ? (19u|(9u<<9)) : i==1 ? 2 : 1;
         f.wanted=i==4 ? PState::tooSmall : i ? PState::occupied : PState::reset;
@@ -146,11 +225,19 @@ void checkBoard() {
         BoardFixture unmap(good);
         unmap.pci.bar.failedDrop=i;
         unmap.check();
+#ifdef ORCHARD_BOARD_AUDIT
+        assert(!std::strcmp(unmap.detail.fault,"unmap") && !unmap.detail.drops);
+        assert(!std::strcmp(fault.detail.fault,"mapping") && fault.detail.drops);
+#endif
     }
     for (unsigned i=148;i<=291;++i) {
         BoardFixture change(good);
         change.pci.bar.change=i;
         change.check();
+#ifdef ORCHARD_BOARD_AUDIT
+        assert(!std::strcmp(change.detail.phase,"rom-compare"));
+        assert(!std::strcmp(change.detail.fault,"image-changed") && change.detail.drops);
+#endif
     }
     for (unsigned i:{1u,4u,checks/2,checks-2,checks-1,checks}) {
         BoardFixture lost(good);
@@ -173,10 +260,17 @@ void checkBoard() {
         BoardFixture back(good);
         board_clock::back=i;
         back.check();
+#ifdef ORCHARD_BOARD_AUDIT
+        assert(!std::strcmp(back.detail.fault,"clock-reversed"));
+#endif
     }
     BoardFixture slow(good);
     board_clock::step=1000000000;
     slow.check();
+#ifdef ORCHARD_BOARD_AUDIT
+    assert(!std::strcmp(slow.detail.fault,"deadline"));
+    std::puts("GP106 audit: first fault and cleanup retained independently. No device.");
+#endif
     IOMapper::gSystem=nullptr;
     std::printf("GP106 ROM: 144 pages twice, 144 changed pages, %u owner checks. Host only.\n",checks);
 }

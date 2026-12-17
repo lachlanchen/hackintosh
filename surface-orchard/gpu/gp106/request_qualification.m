@@ -110,7 +110,26 @@ static int inspectBoard(io_service_t s) {
         puts("Board preflight refused. No request.");
         return 77;
     }
+#ifdef ORCHARD_BOARD_AUDIT
+    if (IORegistryEntrySetCFProperty(s,CFSTR("AuditGP106BoardLayout"),kCFBooleanTrue)!=KERN_SUCCESS) {
+        CFMutableDictionaryRef raw=NULL;
+        if (markedParent(s) && IORegistryEntryCreateCFProperties(s,&raw,NULL,0)==KERN_SUCCESS) {
+            NSDictionary *d=CFBridgingRelease(raw);
+            if ([d[@"OrchardBoardState"] isEqual:@"read-not-confirmed"]) {
+                for (NSString *key in @[@"OrchardBoardStep",@"OrchardBoardFault",
+                                         @"OrchardBoardTransaction",@"OrchardBoardCleanup"]) {
+                    NSString *value=d[key];
+                    NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:
+                                             @"abcdefghijklmnopqrstuvwxyz-"];
+                    if ([value isKindOfClass:NSString.class] && value.length && value.length<=40 &&
+                        [value rangeOfCharacterFromSet:allowed.invertedSet].location==NSNotFound)
+                        printf("%s: %s\n",key.UTF8String,value.UTF8String);
+                }
+            }
+        }
+#else
     if (IORegistryEntrySetCFProperty(s,CFSTR("CheckGP106BoardLayout"),kCFBooleanTrue)!=KERN_SUCCESS) {
+#endif
         puts("Board check not confirmed. Stop. Do not retry.");
         return 1;
     }
@@ -131,6 +150,12 @@ static int inspect(io_service_t s, bool identify, bool map) {
         return 77;
     }
     if (!identify && !map) {
+#ifdef ORCHARD_BOARD_AUDIT
+        if (before==UnusedRetired) {
+            puts("Unused GPU retired on this boot. No identification, mapping or board request.");
+            return 0;
+        }
+#endif
 #ifdef ORCHARD_CAPACITY_ONLY
 #ifdef ORCHARD_INVENTORY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
@@ -191,7 +216,12 @@ int main(int argc, const char **argv) {
 #endif
 #ifdef ORCHARD_BOARD_WINDOW
         bool board=argc==2 && !strcmp(argv[1],"--inspect-board");
+#ifdef ORCHARD_BOARD_AUDIT
+        bool decline=argc==2 && !strcmp(argv[1],"--station-only");
+        if (argc!=1 && !identify && !map && !size && !board && !decline) return 2;
+#else
         if (argc!=1 && !identify && !map && !size && !board) return 2;
+#endif
 #else
         if (argc!=1 && !identify && !map && !size) return 2;
 #endif
@@ -211,6 +241,18 @@ int main(int argc, const char **argv) {
             return 77;
         }
 #ifdef ORCHARD_BOARD_WINDOW
+#ifdef ORCHARD_BOARD_AUDIT
+        if (decline) {
+            const bool ok=snapshot(s)==WaitingForIdentity && geteuid()==0 && isatty(STDIN_FILENO) &&
+                recordedTable() && allowedBoot() && fallbackReady() && snapshot(s)==WaitingForIdentity &&
+                IORegistryEntrySetCFProperty(s,CFSTR("RetireUnusedGP106"),kCFBooleanTrue)==KERN_SUCCESS &&
+                snapshot(s)==UnusedRetired;
+            IOObjectRelease(s);
+            puts(ok ? "Unused GPU retired for this boot. No PCI request or radio start." :
+                      "GPU retirement unconfirmed. Stop. Do not retry.");
+            return ok ? 0 : 77;
+        }
+#endif
         int status=board ? inspectBoard(s) : size ? measure(s) : inspect(s,identify,map);
 #elif defined(ORCHARD_CAPACITY_ONLY)
         int status=size ? measure(s) : inspect(s,identify,map);

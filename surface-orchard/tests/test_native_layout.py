@@ -1,10 +1,11 @@
 import os
 from pathlib import Path
+import plistlib
 import struct
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import native_layout as layout
@@ -12,6 +13,29 @@ import check_peer_build as peer
 
 
 class LayoutTests(unittest.TestCase):
+    def test_mapper_callbacks_must_be_all_local_or_all_inherited(self):
+        for mapped in (False, True):
+            slots = [0]*463
+            links, symbols = {}, {}
+            for i, inherited in layout.MAPPER_CALLBACKS.items():
+                if mapped:
+                    local = "__ZN22MarvellW8897Controller" + layout.SERVICE_SIGNATURES[inherited]
+                    slots[i] = symbols[local] = 4096+i
+                else:
+                    links[1024+i*8] = inherited
+            driver = Mock(symbols=symbols)
+            driver.table.return_value = (1024, slots)
+            driver.bindings.return_value = links
+            layout.check_mapper_callbacks(driver, mapped=mapped)
+            for wrong in (not mapped, int(mapped), None):
+                self.assertRaises(ValueError, layout.check_mapper_callbacks, driver, mapped=wrong)
+            for i in (128, 257, 258):
+                old, slots[i] = slots[i], slots[i]+1
+                self.assertRaisesRegex(ValueError, str(i), layout.check_mapper_callbacks, driver, mapped=mapped)
+                slots[i] = old
+                with patch.dict(links, {1024+i*8: "wrong"}):
+                    self.assertRaisesRegex(ValueError, str(i), layout.check_mapper_callbacks, driver, mapped=mapped)
+
     def test_peer_host_digest_covers_controller_and_included_station_code(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -135,7 +159,15 @@ class LayoutTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("ORCHARD_NATIVE_BINARY"), "needs local 24G720 and compiled Marvell executable")
     def test_exact_files_and_bad_in_memory_readbacks(self):
         kernel = layout.Image(layout.KERNEL, 12)
-        driver = layout.Image(Path(os.environ["ORCHARD_NATIVE_BINARY"]), 11)
+        path = Path(os.environ["ORCHARD_NATIVE_BINARY"])
+        driver = layout.Image(path, 11)
+        info = plistlib.loads((path.parent.parent/"Info.plist").read_bytes())
+        station = info["IOKitPersonalities"]["MarvellW8897-PCIe"]
+        mapped = "IOPCIUseDeviceMapper" in station
+        if mapped:
+            self.assertIs(station["IOPCIUseDeviceMapper"], True)
+        layout.check_mapper_callbacks(driver, mapped=mapped)
+        self.assertRaises(ValueError, layout.check_mapper_callbacks, driver, mapped=not mapped)
         table, read = driver.table, driver.read
         base = driver.symbols["__ZZN12_GLOBAL__N_114differentClassEvE7classes"]
 
@@ -182,7 +214,7 @@ class LayoutTests(unittest.TestCase):
             broken[index] = int(not port[index])
             with patch.object(driver, "table", return_value=(0, broken)), self.assertRaises(ValueError):
                 layout.check_binding(driver)
-        self.assertEqual(layout.check_methods(kernel, driver), (231, 1227))
+        self.assertEqual(layout.check_methods(kernel, driver), (234, 1224) if mapped else (231, 1227))
 
     def check_message_mutations(self, kernel):
         layout.check_station_messages(kernel)

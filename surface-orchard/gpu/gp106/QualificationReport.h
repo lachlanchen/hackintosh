@@ -15,6 +15,9 @@ typedef enum {
     InitNeeded, UnknownEngines
 #ifdef ORCHARD_BOARD_WINDOW
     , BoardBlocked, BoardChecked
+#ifdef ORCHARD_BOARD_AUDIT
+    , UnusedRetired
+#endif
 #endif
 } QualificationReport;
 
@@ -34,7 +37,11 @@ static QualificationReport report(NSDictionary *d) {
 #ifdef ORCHARD_CAPACITY_ONLY
 #ifdef ORCHARD_INVENTORY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
-#ifdef ORCHARD_PMU_WINDOW
+#ifdef ORCHARD_BOARD_AUDIT
+    if (![d[@"OrchardAperturePolicy"] isEqual:@"board-audit-v1"] || d[@"OrchardBoardStep"] ||
+        d[@"OrchardBoardFault"] || d[@"OrchardBoardTransaction"] || d[@"OrchardBoardCleanup"])
+        return Stop;
+#elif defined(ORCHARD_PMU_WINDOW)
     if (![d[@"OrchardAperturePolicy"] isEqual:@"board-pmu-v1"]) return Stop;
 #elif defined(ORCHARD_BOOT_LIMITS)
     if (![d[@"OrchardAperturePolicy"] isEqual:@"board-sizing-v1"]) return Stop;
@@ -61,7 +68,13 @@ static QualificationReport report(NSDictionary *d) {
     id code=d[@"OrchardTrainingMemoryStatus"], command=d[@"OrchardPCICommand"];
     id d0=d[@"OrchardPCIDState"], boot=d[@"OrchardBoot0"];
     id issued=d[@"OrchardDecodeEnableIssued"], restored=d[@"OrchardDecodeRestored"];
+#ifdef ORCHARD_BOARD_AUDIT
+    const bool retired=[state isEqual:@"unused-and-retired"];
+    if ((retired || [state isEqual:@"waiting-for-local-request"]) &&
+        [memory isEqual:@"awaiting-identity"] &&
+#else
     if ([state isEqual:@"waiting-for-local-request"] && [memory isEqual:@"awaiting-identity"] &&
+#endif
         !page && !code && !command && !boot && !d0 && !issued && !restored)
         return WaitingForIdentity;
     if (![page isEqual:@"physical-confirmed"] ||
@@ -164,6 +177,11 @@ static QualificationReport report(NSDictionary *d) {
         return Stop;
     }
     NSString *expected=prior==Released || prior==UnknownEngines ? @"not-applicable" : @"awaiting-inventory";
+#ifdef ORCHARD_BOARD_AUDIT
+    if (prior==WaitingForIdentity && [state isEqual:expected] &&
+        [d[@"OrchardApertureState"] isEqual:@"unused-and-retired"])
+        return UnusedRetired;
+#endif
     return [state isEqual:expected] ? prior : Stop;
 }
 #endif

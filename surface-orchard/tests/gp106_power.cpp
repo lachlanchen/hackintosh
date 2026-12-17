@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "../gpu/gp106/PowerDrain.hpp"
 #include "../gpu/gp106/Aperture.hpp"
+#ifdef ORCHARD_BOARD_AUDIT
+#include "../gpu/gp106/Qualification.hpp"
+#endif
 #include <atomic>
 #include <cassert>
 #include <cstdio>
@@ -132,7 +135,35 @@ static void race() {
     }
 }
 
+#ifdef ORCHARD_BOARD_AUDIT
+static void exclusiveChoice() {
+    orchard::Qualification unused,requested;
+    orchard::Config never{};
+    assert(unused.declineUnused() && !unused.beginIdentity() && !unused.beginMemory(never));
+    assert(requested.beginIdentity() && !requested.declineUnused());
+    assert(!requested.finishIdentity({}, {}, false) && !requested.declineUnused());
+    for (unsigned i=0;i<256;++i) {
+        orchard::Qualification q;
+        std::atomic<bool> go{false};
+        bool station=false;
+        std::thread radio([&] {
+            while (!go.load()) std::this_thread::yield();
+            station=q.declineUnused();
+        });
+        go.store(true);
+        const bool identified=q.beginIdentity();
+        radio.join();
+        assert(station!=identified && !q.beginIdentity() && !q.declineUnused());
+        assert(!q.beginMemory(never));
+    }
+    puts("GTX: unused retirement and identity mutually exclusive in 256 races. Host only.");
+}
+#endif
+
 int main() {
+#ifdef ORCHARD_BOARD_AUDIT
+    exclusiveChoice();
+#endif
     identity();
     timeline();
     race();

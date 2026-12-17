@@ -18,6 +18,9 @@ LEASE_WIFI_UUID = "6A553C01-5C40-3766-B6F3-586E715B28A9"
 PMU_GPU_UUID = "CE2F8E74-F679-314C-AAE7-874855CFD709"
 PMU_CAMERA_UUID = "CCF7FACA-7C8D-3D53-B091-10AD37DEA07E"
 PMU_WIFI_UUID = "1660D6A4-E3C0-305D-8FBE-8746418F7C7D"
+AUDIT_GPU_UUID = "37FEFC73-E204-31BE-ADF5-CC57C5A88E3C"
+AUDIT_CAMERA_UUID = "62379B92-B367-3952-B2B8-7F2A79BD5A80"
+AUDIT_WIFI_UUID = "1CCA3F5F-28F9-3FD4-A1C0-3F72A1E2DC09"
 BOARD_CAMERA_UUID = "5450CC83-D72E-3C48-ACB8-29CC284D1DBA"
 BOARD_WIFI_UUID = "2E466262-783A-3EDA-A2F0-FE442B88B161"
 RECEIPT_UUID = "3B615436-0153-30E1-B071-C36CD7108B0D"
@@ -30,6 +33,8 @@ PATH_KEYS = ("gp106-path-trial",)
 DRAIN_KEYS = ("gp106-drain-trial",)
 LEASE_KEYS = ("gp106-lease-trial",)
 PMU_KEYS = ("gp106-host-trial","gp106-sizing-trial","gp106-pmu-trial")
+AUDIT_KEYS = ("gp106-audit-trial",)
+AUDIT_FAULT = ("OrchardBoardStep","OrchardBoardFault","OrchardBoardTransaction","OrchardBoardCleanup")
 PMU_FIELDS = ("OrchardInitBlocks","OrchardCombinedBlocks","OrchardPmuResult")
 BOARD_FIELDS = ("OrchardBoardVersion","OrchardBoardImages","OrchardBoardPreOS")
 BOARD_UNAVAILABLE = ("shadowed-and-released","no-header-and-released","unrecognized-and-released")
@@ -59,7 +64,7 @@ def marks(keys):
 
 
 def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False,
-            receipt=False, paths=False, roles=False, drain=False, lease=False, pmu=False):
+            receipt=False, paths=False, roles=False, drain=False, lease=False, pmu=False, audit=False):
     camera = STATION_VIDEO_UUID if station_video else CAMERA_UUID
     radio = BOARD_WIFI_UUID if board else WIFI_UUID
     if board:
@@ -86,6 +91,9 @@ def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False,
     if pmu:
         require(lease,"PMU survey requires the direct mapper")
         gpu,camera,radio=PMU_GPU_UUID,PMU_CAMERA_UUID,PMU_WIFI_UUID
+    if audit:
+        require(pmu and AUDIT_CAMERA_UUID and AUDIT_WIFI_UUID, "Missing audit companions")
+        gpu,camera,radio=AUDIT_GPU_UUID,AUDIT_CAMERA_UUID,AUDIT_WIFI_UUID
     wanted = {GPU: ("0.1.0",gpu),
               WIFI: ("1.0.0",radio),
               CAMERA: ("0.1.0",camera)}
@@ -129,8 +137,16 @@ def profile_name(data):
         return UNKNOWN_PROFILE
     if "fusion_pmu" in data and (data["fusion_pmu"] is not True or "fusion_lease" not in data):
         return UNKNOWN_PROFILE
+    if "fusion_audit" in data and (data["fusion_audit"] is not True or "fusion_pmu" not in data):
+        return UNKNOWN_PROFILE
+    if "fusion_station_only" in data and (data["fusion_station_only"] is not True or
+            not data.get("fusion_audit") or phase!="manual" or data.get("fusion_next") in
+            ("identify","map-and-release","inspect-engines","inspect-board")):
+        return UNKNOWN_PROFILE
     if "fusion_lease" in data:
         if flag and all(data.get("fusion_"+k) is True for k in ("board","receipt","paths","roles","drain","lease")):
+            if data.get("fusion_audit"):
+                return "audit.cfg"
             return "next.cfg" if data.get("fusion_pmu") else "go.cfg"
         return UNKNOWN_PROFILE
     return "all.cfg" if flag else "fusion.cfg"
@@ -145,6 +161,8 @@ def wifi_status(data):
     label=name+": "
     if name==UNKNOWN_PROFILE or not isinstance(step,str) or not step:
         return label+"device state unconfirmed. No radio request."
+    if name=="audit.cfg" and step=="identify" and data.get("fusion_trial")=="waiting":
+        return label+"Wi-Fi off. Choose station-only before any GTX check to skip GPU access this boot."
     if step in ("identify","map-and-release","inspect-engines","inspect-board"):
         return label+"built-in Wi-Fi waiting for GTX checks. Normal macOS starts Wi-Fi automatically."
     if step in ("map-camera","seal-camera","ir-pulse","ir-standby","ir-pattern","ir-still"):
@@ -268,19 +286,20 @@ def pmu_report(node):
     return "fits" if fits else "insufficient"
 
 
-def stage_gpu(ports, bdf, node, *, board=False, pmu=False):
+def stage_gpu(ports, bdf, node, *, board=False, pmu=False, audit=False):
     from orchard_postboot import aperture_state
     from check_gpu import verified_inventory, SUCCESS
     status = aperture_state(ports,bdf)
     size = node["OrchardCapacityState"]
     memory = node["OrchardTrainingMemoryState"]
     values = ("OrchardCopyMask","OrchardUnsharedMask","OrchardVRAMMiB","OrchardAddressableMiB")
-    if status["state"]==WAIT:
+    retired=audit and status["state"]=="unused-and-retired"
+    if status["state"]==WAIT or retired:
         require(size=="awaiting-memory" and memory=="awaiting-identity" and
                 not any(k in node for k in (*values,"OrchardTrainingMemoryStatus","OrchardBAR0Check",
                     "OrchardPCICommand","OrchardPCIDState","OrchardBoot0","OrchardDecodeEnableIssued",
                     "OrchardDecodeRestored")), "GTX identity already attempted")
-        return "identify"
+        return "retired" if retired else "identify"
     require(status["silicon_verified"] and node.get("OrchardBAR0Check")=="physical-confirmed",
             "GTX PCI state or identity not confirmed")
     if memory==WAIT:
@@ -292,7 +311,7 @@ def stage_gpu(ports, bdf, node, *, board=False, pmu=False):
     if size==WAIT:
         require(not any(k in node for k in values), "Partial inventory")
         return "inspect-engines"
-    require(verified_inventory(node,board=board,pmu=pmu), "GTX inventory not released")
+    require(verified_inventory(node,board=board,pmu=pmu,audit=audit), "GTX inventory not released")
     return "released"
 
 
@@ -309,7 +328,7 @@ def check_camera(cam):
 
 def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     from orchard_postboot import INVENTORY_UUID, recorded_gtx
-    from check_gpu import path_summary, verified_inventory
+    from check_gpu import aperture_policy, path_summary, verified_inventory
     require(len(cameras)==len(radios)==1, "Require the combined camera and radio")
     station_video = "orchard,station-video" in cameras[0]
     gpu = recorded_gtx(ports,bdf)
@@ -318,15 +337,18 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     drain = isinstance(gpu,dict) and "orchard,gp106-drain-trial" in gpu
     lease = isinstance(gpu,dict) and "orchard,gp106-lease-trial" in gpu
     pmu = isinstance(gpu,dict) and "orchard,gp106-pmu-trial" in gpu
+    audit = isinstance(gpu,dict) and "orchard,gp106-audit-trial" in gpu
     gpu_keys = GPU_KEYS+(BOARD_KEYS if board else ())+(PATH_KEYS if paths else ())+(DRAIN_KEYS if drain else ())
     if lease:
         gpu_keys+=LEASE_KEYS
     if pmu:
         gpu_keys+=PMU_KEYS
+    if audit:
+        gpu_keys+=AUDIT_KEYS
     g = device(gpu,"2:0:0",(0x10de,0x1c20,0x1414,0x24,0xa1,0x030200),
                gpu_keys,"OrchardGP106Qualification",GPU)
-    policy="board-pmu-v1" if pmu else "board-v1" if board else "inventory-v1"
-    require(g.get("OrchardAperturePolicy")==policy and
+    policy=aperture_policy(board,pmu,audit)
+    require(policy and g.get("OrchardAperturePolicy")==policy and not set(AUDIT_FAULT) & g.keys() and
             (board or not any(k.startswith("OrchardBoard") for k in g)), "Wrong GPU policy or report")
     c,w = cameras[0],radios[0]
     cam = device(c,"0:20:3",(0x8086,0x9d32,0x8086,0x7270,1,0x048000),
@@ -341,8 +363,9 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
             (not roles or gate["OrchardStationRoles"]=="readback-v1") and ROLE_RESULT not in gate,
             "Unexpected station role policy")
     passive=drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video,
-                    board=board, receipt=receipt, paths=paths, roles=roles, drain=drain, lease=lease, pmu=pmu)
-    engine_paths=path_summary(g,paths=paths,drain=drain,pmu=pmu)
+                    board=board, receipt=receipt, paths=paths, roles=roles, drain=drain, lease=lease,
+                    pmu=pmu,audit=audit)
+    engine_paths=path_summary(g,paths=paths,drain=drain,pmu=pmu,audit=audit)
     require(gate.get("OrchardNativeRevision")=="binding-18" and gate.get("IOPCIUseDeviceMapper") is True and
             gate.get("OrchardNativeState")==("matching" if attached else "waiting") and
             "OrchardClassMismatch" not in gate, "Unexpected fusion gate")
@@ -357,7 +380,7 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     require(all(type(v) is int and 0<v<1<<64 for v in ids) and len(set(ids))==len(ids),
             "Invalid driver lifetimes")
     tag = sha256(b"".join(v.to_bytes(8,"little") for v in ids)).hexdigest()
-    result = {"generation":tag,"passive_legacy":passive,"gpu":stage_gpu(ports,bdf,g,board=board,pmu=pmu),
+    result = {"generation":tag,"passive_legacy":passive,"gpu":stage_gpu(ports,bdf,g,board=board,pmu=pmu,audit=audit),
               "inventory":g["OrchardCapacityState"],"camera":cm,"ir":check_camera(cam),
               "radio":wm,"attached":attached}
     if station_video:
@@ -371,7 +394,7 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     if lease:
         require(g.get("OrchardDomainPolicy")==("direct-survey-v1" if pmu else "direct-retain-v1"),
                 "Wrong mapper lifetime policy")
-        if result["gpu"] in ("identify","map-and-release"):
+        if result["gpu"] in ("identify","map-and-release","retired"):
             require("OrchardMapperCheck" not in g, "Premature mapper report")
         else:
             require(g.get("OrchardMapperCheck") in ("registered","private"), "Unconfirmed device mapper")
@@ -381,6 +404,8 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
         require(not {"OrchardDomainPolicy","OrchardMapperCheck"} & g.keys(), "Unexpected mapper report")
     if pmu:
         result["pmu"]=True
+    if audit:
+        result["audit"]=True
     if pmu and "mapper_check" in result:
         require(g.get("OrchardHostMapping")=="twelve-direct-and-released","Incomplete host survey")
     else:
@@ -399,7 +424,7 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     else:
         require(not any(k in g for k in PMU_FIELDS), "Unexpected PMU summary")
     if result["gpu"] == "released":
-        result["inventory_result"] = verified_inventory(g,board=board,pmu=pmu)
+        result["inventory_result"] = verified_inventory(g,board=board,pmu=pmu,audit=audit)
     if attached:
         siblings = [n for n in w["IORegistryEntryChildren"] if n.get("IOObjectClass")=="MarvellW8897Controller"]
         require(len(siblings)==1 and siblings[0].get("CFBundleIdentifier")==WIFI,
@@ -426,10 +451,18 @@ def next_steps(row, controllers):
                 "Station video requires a released radio and active controller")
     if cam!="sealed" and not ready:
         require(radio==WAIT and not controllers, "Radio must wait for camera release")
+    retired=row["gpu"]=="retired"
+    if retired:
+        require(row.get("audit") is True and row.get("pmu") is True and
+                row.get("inventory")=="awaiting-memory" and row.get("board")=="awaiting-inventory" and
+                not {"inventory_result","mapper_check","pmu_result","engine_paths","layout"} & row.keys(),
+                "GPU retirement is not an unused owner")
     if cam==WAIT:
         require(ir==IDLE, "Premature sensor access")
-        return (row["gpu"],) if row["gpu"]!="released" else ("map-camera",)
-    require(row["gpu"]=="released", "GTX still in use")
+        if row["gpu"]=="identify" and row.get("audit") is True:
+            return ("identify","station-only")
+        return ("map-camera",) if retired or row["gpu"]=="released" else (row["gpu"],)
+    require(retired or row["gpu"]=="released", "GTX still in use")
     if cam==MAPPED:
         if ir==IDLE:
             return "ir-pulse","seal-camera"

@@ -625,7 +625,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native_source", type=Path)
     parser.add_argument("peer_reference", type=Path)
-    parser.add_argument("--board", type=Path, help="also require this verified lease or PMU board policy")
+    parser.add_argument("--board", type=Path, help="also require this verified lease, PMU or audit board policy")
     parser.add_argument("--slow-host", action="store_true", help="Allow longer compiler and host fixture wall times")
     parser.add_argument("--thread-sanitizer", action="store_true", help="Run the controller host fixtures with TSan")
     args = parser.parse_args()

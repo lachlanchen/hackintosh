@@ -148,6 +148,9 @@ def aperture_state(roots, bdf):
                          device.get("orchard,gp106-memory-trial") != b"\1"))):
         return out | {"state":"inconsistent trial markers"}
     state = node.get("OrchardApertureState")
+    if (manual and state=="unused-and-retired" and device.get("orchard,gp106-audit-trial")==b"\1" and
+            node.get("OrchardAperturePolicy")=="board-audit-v1"):
+        return out | {"state":state}
     if manual and state in ("checking", "waiting-for-local-request", "final-state-not-confirmed"):
         return out | {"state":state}
     if state not in ("GP106-identified","pci-config-unavailable","power-capability-unavailable","not-in-D0",
@@ -376,6 +379,10 @@ def report(only_trial=False):
                 fusion["fusion_lease"]=True
             if row.get("pmu"):
                 fusion["fusion_pmu"]=True
+            if row.get("audit"):
+                fusion["fusion_audit"]=True
+                if row["gpu"]=="retired":
+                    fusion["fusion_station_only"]=True
             if row.get("station_video"):
                 fusion.update(station_video=True,color_ready=row["camera"]=="rgb-ready")
             if row["attached"] and steps[0]=="measure-clock":
@@ -383,7 +390,8 @@ def report(only_trial=False):
                 fusion["fusion_station"]=row["controller"]
                 if row.get("roles"):
                     fusion["fusion_role_result"]=row["role_result"]
-            if (steps == ("identify",) and no_legacy_service(registry) and not camera_clients_present() and
+            initial=("identify","station-only") if row.get("audit") else ("identify",)
+            if (steps == initial and no_legacy_service(registry) and not camera_clients_present() and
                     not any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb)):
                 fusion.update(fusion_trial="waiting",fusion_generation=row["generation"],
                               fusion_passive_legacy=row["passive_legacy"])

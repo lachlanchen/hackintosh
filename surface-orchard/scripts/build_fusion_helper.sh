@@ -37,6 +37,12 @@ xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined 
     -fno-sanitize-recover=all -DORCHARD_STATION_LEASE -DORCHARD_DOMAIN_LEASE -I"$out/mock" -Icamera/mapper -Ifusion -Igpu/gp106 \
     tests/station_video.cpp -o "$out/test-private-station"
 "$out/test-private-station"
+audit=("${pmu[@]}" -DORCHARD_BOARD_AUDIT)
+/usr/bin/patch -d "$out/mock" -F 0 -p1 < trials/audit-peers.patch
+xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+    -fno-sanitize-recover=all "${audit[@]}" -I"$out/mock" -Ifusion -Igpu/gp106 -fobjc-arc \
+    -framework Foundation -framework IOKit tests/fusion_board.mm -o "$out/test-audit"
+"$out/test-audit"
 flags=(-arch x86_64 -fobjc-arc -O2 -Wall -Wextra -Werror -Wl,-reproducible
        -framework Foundation -framework CoreGraphics -framework SystemConfiguration -framework IOKit)
 xcrun clang "${flags[@]}" fusion/request_trial.m -o "$out/request-trial"
@@ -46,8 +52,10 @@ xcrun clang "${flags[@]}" "${lease[@]}" -DORCHARD_STATION_VIDEO -DORCHARD_BOARD_
     fusion/request_trial.m -o "$out/request-lease"
 xcrun clang "${flags[@]}" "${pmu[@]}" -DORCHARD_STATION_VIDEO -DORCHARD_BOARD_WINDOW \
     fusion/request_trial.m -o "$out/request-pmu"
+xcrun clang "${flags[@]}" "${audit[@]}" -DORCHARD_STATION_VIDEO -DORCHARD_BOARD_WINDOW \
+    fusion/request_trial.m -o "$out/request-audit"
 xcrun clang "${flags[@]}" -DORCHARD_FUSION radio/clock/request_clock.m -o "$out/request-clock"
 xcrun clang "${flags[@]}" -DORCHARD_READ_ONLY_DIAGNOSTICS fusion/request_trial.m -o "$out/diagnose"
 python3 -B tools/stage_board_all.py check-build "$out"
 shasum -a 256 "$out/request-trial" "$out/request-clock" "$out/diagnose" "$out/request-color" "$out/request-board"
-shasum -a 256 "$out/request-lease" "$out/request-pmu"
+shasum -a 256 "$out/request-lease" "$out/request-pmu" "$out/request-audit"

@@ -16,6 +16,7 @@ PMU = (Path("orchard/BootLimits.h"), Path("orchard/PmuReport.h"))
 HOSTS = {
     "8f477b49bab29e306de0830d914717b0900ab82043236354043ac91258ffcfa4": "lease",
     "14e39cba7d910add42685423b3fb39c12f82cbedf13bec5ebbafcf84f3169945": "pmu",
+    "877b97c10d0912336b50222ee38d39d4618493395dbf76a4a5bc67aec8eb669a": "audit",
 }
 
 
@@ -35,25 +36,26 @@ class Board:
 
     @property
     def policy(self):
-        return MAPPER + GATE + (PMU if self.kind == "pmu" else ())
+        return MAPPER + GATE + (PMU if self.kind in ("pmu","audit") else ())
 
     @property
     def flags(self):
         extra = ["-DORCHARD_HOST_SURVEY", "-DORCHARD_BOOT_LIMITS", "-DORCHARD_PMU_WINDOW"]
-        return ["-DORCHARD_DOMAIN_LEASE"] + (extra if self.kind == "pmu" else [])
+        return ["-DORCHARD_DOMAIN_LEASE"] + (extra if self.kind in ("pmu","audit") else [])
 
     @classmethod
     def checked(cls, root, station, revision):
         from check_peer_build import host_sources
         from stage_fusion import WIFI_BIN, WIFI_INFO
         from stage_lease_all import CHANGES, PMU_CHANGES
+        from stage_audit import CHANGES as AUDIT_CHANGES
         from stage_paths_all import RADIO
 
         require(revision == 18, "A board comparison requires the mapped Fusion station")
         kind = HOSTS.get(host_sources(root))
         require(kind is not None, "Unknown board policy source set")
         board = cls(root, kind)
-        pinned = PMU_CHANGES if kind == "pmu" else CHANGES
+        pinned = {"lease": CHANGES, "pmu": PMU_CHANGES, "audit": AUDIT_CHANGES}[kind]
         require(sha256(regular(board.reference)).hexdigest() == pinned[WIFI_BIN],
                 "Wrong board station binary")
         info = regular(root/BASE/"Info.plist")

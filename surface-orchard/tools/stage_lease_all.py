@@ -53,7 +53,10 @@ PMU_TREE = "7cc1c7d075d8a357cf002425a1b8d475783584e25fd359c6760447341ae18c0a"
 def lease_helpers(folder=None, *, pmu=False):
     if folder is None:
         folder=PMU_HELPERS if pmu else HELPERS
-    tools=PMU_TOOLS if pmu else TOOLS
+    return verified_helpers(folder,PMU_TOOLS if pmu else TOOLS)
+
+
+def verified_helpers(folder,tools):
     require(folder.resolve(strict=True)==folder and inventory(folder)==tools and
             all(base.plain(folder/k) and os.access(folder/k,os.X_OK) for k in tools),
             "Wrong direct mapper helpers")
@@ -86,10 +89,15 @@ def check_pmu(folder,files):
 
 def validate(folder,files,*,pmu=False):
     verify=check_pmu if pmu else check
+    uuids=(PMU_GPU_UUID,PMU_CAMERA_UUID,PMU_WIFI_UUID) if pmu else ()
+    validate_bundle(folder,files,verify,uuids,pmu=pmu)
+
+
+def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False):
     verify(folder,files)
+    require(len(uuids)==(3 if pmu else 0) and (not audit or pmu), "Missing driver identities")
     if pmu:
-        for name,uuid in ((board.KEXT+"/Contents/MacOS/"+base.MANUAL,PMU_GPU_UUID),
-                          (CAMERA_BIN,PMU_CAMERA_UUID),(base.WIFI_BIN,PMU_WIFI_UUID)):
+        for name,uuid in zip((board.KEXT+"/Contents/MacOS/"+base.MANUAL,CAMERA_BIN,base.WIFI_BIN),uuids):
             stamp=subprocess.check_output(["/usr/bin/xcrun","dwarfdump","--uuid",folder/name],
                                           text=True,timeout=20).splitlines()
             require(len(stamp)==1 and stamp[0].split()[:3]==["UUID:",uuid,"(x86_64)"],
@@ -97,14 +105,14 @@ def validate(folder,files,*,pmu=False):
     subprocess.run(["/usr/bin/codesign","--verify","--strict",folder/receipt.HID],
                    check=True,capture_output=True,timeout=30)
     base.validation(folder)
-    base.libraries(folder,paths=True,roles=True,drain=True,lease=True,pmu=pmu)
+    base.libraries(folder,paths=True,roles=True,drain=True,lease=True,pmu=pmu,audit=audit)
     verify(folder,files)
 
 
 @contextmanager
 def candidate(builds,files,data, *, prior, tools, mode):
     """Assemble under a temporary private root; no USB or publication here."""
-    require((mode,prior) in (("lease",paths.GUARD.profile),("pmu",GO.profile)),
+    require((mode,prior) in (("lease",paths.GUARD.profile),("pmu",GO.profile),("audit",NEXT.profile)),
             "Unknown combined candidate")
     partner="request-"+mode
     require(set(tools)=={"request-qualification",partner} and
@@ -250,15 +258,7 @@ def media(files,publish,*,extended=None):
         print("Verified next.cfg and its 391 files. Only the manual A selection uses the PMU survey.")
 
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    commands=parser.add_subparsers(dest="action",required=True)
-    for name in ("prepare","rehearse-pmu","prepare-pmu"):
-        build=commands.add_parser(name,allow_abbrev=False)
-        build.add_argument("builds",nargs=4,type=Path,metavar="BUILD",help="GPU CAMERA RADIO HELPERS")
-    for name in ("review","publish","check","review-pmu","publish-pmu","check-pmu"):
-        commands.add_parser(name,allow_abbrev=False)
-    args=parser.parse_args()
+def platform():
     require(receipt.cover.checked_workspace()==GO.profile.parent==HELPERS.parent and
             subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"]).strip()==b"24G720",
             "Require the original workspace on the recorded Surface")
@@ -271,6 +271,18 @@ def main():
             [str(base.ROOT/"tools/orchard_postboot.py"),"--on-login"] and
             not (GO.profile.parent/"open-viewer-next-boot").exists(),
             "Need the existing daily station job and idle login observer")
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+    commands=parser.add_subparsers(dest="action",required=True)
+    for name in ("prepare","rehearse-pmu","prepare-pmu"):
+        build=commands.add_parser(name,allow_abbrev=False)
+        build.add_argument("builds",nargs=4,type=Path,metavar="BUILD",help="GPU CAMERA RADIO HELPERS")
+    for name in ("review","publish","check","review-pmu","publish-pmu","check-pmu"):
+        commands.add_parser(name,allow_abbrev=False)
+    args=parser.parse_args()
+    platform()
     files,data=manifest()
     if args.action=="prepare":
         prepare([p.absolute() for p in args.builds],files,data)

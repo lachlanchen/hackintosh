@@ -58,7 +58,8 @@ class CombinedTrial(unittest.TestCase):
         return f.next_steps(self.snapshot(),self.cards)
 
     def inventory(self, state="init-needed-and-released"):
-        self.assertEqual(self.next(),("identify",))
+        initial=("identify","station-only") if "orchard,gp106-audit-trial" in self.g else ("identify",)
+        self.assertEqual(self.next(),initial)
         self.gpu.update(OrchardApertureState="GP106-identified",OrchardBAR0Check="physical-confirmed",
                         OrchardPCICommand=0,OrchardPCIDState=0,OrchardBoot0=0x136000a1,
                         OrchardDecodeEnableIssued=True,OrchardDecodeRestored=True,
@@ -181,13 +182,19 @@ class CombinedTrial(unittest.TestCase):
         self.board_login(True,paths=True,roles=True)
         self.manual_chain(station=True,roles=True)
 
-    def manual_chain(self,*,station,roles=False):
+    def manual_chain(self,*,station,roles=False,unused=False):
         tag = self.snapshot()["generation"]
-        self.inventory()
-        if roles:
-            self.gpu["OrchardBoardState"]="no-header-and-released"
+        if unused:
+            self.assertEqual(self.next(),("identify","station-only"))
+            self.gpu["OrchardApertureState"]="unused-and-retired"
+            self.assertEqual(self.snapshot()["gpu"],"retired")
+            self.assertNotIn("inventory_result",self.snapshot())
+        else:
+            self.inventory()
+            if roles:
+                self.gpu["OrchardBoardState"]="no-header-and-released"
+            self.assertEqual(self.snapshot()["inventory_result"],("init-needed-and-released",0,0,0))
         self.assertEqual(self.next(),("map-camera",))
-        self.assertEqual(self.snapshot()["inventory_result"],("init-needed-and-released",0,0,0))
         self.camera["OrchardCameraMapState"]=f.MAPPED
         self.assertEqual(self.next(),("ir-pulse","seal-camera"))
         self.camera["InfraredLightStatus"]=f.WHITE
@@ -331,6 +338,10 @@ class CombinedTrial(unittest.TestCase):
         self.assertRaises(ValueError,request.arguments,"inspect-board")
         import stage_board_all as board
         for action in request.ACTIONS:
+            if action=="station-only":
+                self.assertRaises(ValueError,request.arguments,action)
+                self.assertRaises(ValueError,request.arguments,action,board=True)
+                continue
             if action!="inspect-board":
                 self.assertTrue(request.arguments(action)[0].is_absolute())
             args=request.arguments(action,board=True)
@@ -582,7 +593,41 @@ class CombinedTrial(unittest.TestCase):
         with patch.dict(self.gpu,OrchardPmuResult=0x20000000):
             self.assertRaises(ValueError,self.next)
 
-    def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False,pmu=False):
+    def test_station_branch_is_exclusive_and_never_claims_hardware(self):
+        self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,audit=True)
+        with patch.dict(self.gpu,OrchardApertureState="unused-and-retired"):
+            self.assertEqual(self.next(),("map-camera",))
+            untouched=self.snapshot()
+            self.assertEqual(untouched["gpu"],"retired")
+            for name in (*f.AUDIT_FAULT,*f.PMU_FIELDS,*f.BOARD_FIELDS,"OrchardMapperCheck",
+                         "OrchardHostMapping","OrchardBoot0","OrchardBAR0Check","OrchardPCIDState",
+                         "OrchardDecodeRestored","OrchardTrainingMemoryStatus","OrchardPCICommand",
+                         "OrchardDecodeEnableIssued","OrchardEnginePaths","OrchardVRAMMiB",
+                         "OrchardAddressableMiB","OrchardCopyMask","OrchardUnsharedMask"):
+                with patch.dict(self.gpu,{name:0}):
+                    self.assertRaises(ValueError,self.next)
+            for name in ("audit","pmu","inventory","board"):
+                self.assertRaises(ValueError,f.next_steps,untouched|{name:None},[])
+            self.assertRaises(ValueError,f.next_steps,untouched|{"inventory_result":None},[])
+        self.manual_chain(station=True,roles=True,unused=True)
+
+    def test_audit_release_still_needs_all_checks_after_identity(self):
+        self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,audit=True)
+        self.inventory()
+        self.gpu["OrchardBoardState"]=f.WAIT
+        self.assertEqual(self.next(),("inspect-board",))
+        for bad in ("read-not-confirmed","checking","unused-and-retired"):
+            with patch.dict(self.gpu,OrchardBoardState=bad):
+                self.assertRaises(ValueError,self.next)
+        self.gpu["OrchardBoardState"]="shadowed-and-released"
+        self.assertEqual(self.next(),("map-camera",))
+        for key in f.AUDIT_FAULT:
+            with patch.dict(self.gpu,{key:"postconditions-observed"}):
+                self.assertRaises(ValueError,self.next)
+        with patch.dict(self.gpu,OrchardApertureState="unused-and-retired"):
+            self.assertRaises(ValueError,self.next)
+
+    def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False,pmu=False,audit=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -685,6 +730,27 @@ class CombinedTrial(unittest.TestCase):
             for k,v in (("OrchardAperturePolicy","board-v1"),("OrchardDomainPolicy","direct-retain-v1")):
                 with patch.dict(self.gpu,{k:v}):
                     self.assertRaises(ValueError,self.next)
+        initial=("identify",)
+        if audit:
+            self.assertTrue(pmu)
+            self.g.update(f.marks(f.AUDIT_KEYS))
+            self.assertRaises(ValueError,self.next)
+            self.gpu["OrchardAperturePolicy"]="board-audit-v1"
+            pairs=((f.PMU_GPU_UUID,f.AUDIT_GPU_UUID),(f.PMU_CAMERA_UUID,f.AUDIT_CAMERA_UUID),
+                   (f.PMU_WIFI_UUID,f.AUDIT_WIFI_UUID))
+            for before,after in pairs:
+                self.assertRaises(ValueError,self.next)
+                self.loaded=self.loaded.replace(before,after)
+            initial=("identify","station-only")
+            self.assertEqual(self.next(),initial)
+            self.assertNotIn(f.AUDIT_WIFI_UUID,post.STATION_REVISIONS)
+            for before,after in pairs:
+                with patch.object(self,"loaded",self.loaded.replace(after,before)):
+                    self.assertRaises(ValueError,self.next)
+            for key in f.marks(f.AUDIT_KEYS+f.PMU_KEYS):
+                with patch.dict(self.g):
+                    del self.g[key]
+                    self.assertRaises(ValueError,self.next)
         def registry(kind,key,*args):
             if key==typing_status.CLASS:
                 return [keyboard]
@@ -711,11 +777,15 @@ class CombinedTrial(unittest.TestCase):
         self.assertIs(login.get("fusion_drain",False),drain)
         self.assertIs(login.get("fusion_lease",False),lease)
         self.assertIs(login.get("fusion_pmu",False),pmu)
-        self.assertEqual(f.profile_name(login),"next.cfg" if pmu else "go.cfg" if lease else "all.cfg")
+        self.assertIs(login.get("fusion_audit",False),audit)
+        self.assertEqual(f.profile_name(login),"audit.cfg" if audit else "next.cfg" if pmu else "go.cfg" if lease else "all.cfg")
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
               patch.object(request,"camera_clients_present",return_value=False),
               patch.object(request,"route_present",return_value=True)):
-            self.assertEqual(request.observe(login)[1],("identify",))
+            self.assertEqual(request.observe(login)[1],initial)
+            for marker in (not audit,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_audit":marker})
+            self.assertRaises(ValueError,request.observe,login | {"fusion_station_only":True})
             if receipt:
                 with patch.dict(keyboard,OrchardTypingGuard=False):
                     self.assertRaises(ValueError,request.observe,login)
@@ -815,6 +885,16 @@ class CombinedTrial(unittest.TestCase):
             check_board_variant(data,pmu)
             for other in (old+new,b"",data[:-1],old if pmu else new):
                 self.assertRaises(RuntimeError,check_board_variant,other,pmu)
+        audit = (new.replace(b"board-pmu-v1",b"board-audit-v1") +
+                 b"orchard,gp106-audit-trial\0unused-and-retired\0OrchardBoardStep\0" +
+                 b"OrchardBoardTransaction\0OrchardBoardFault\0OrchardBoardCleanup\0")
+        check_board_variant(audit,True,audit=True)
+        self.assertRaises(RuntimeError,check_board_variant,audit,False,audit=True)
+        for missing in audit.split(b"\0")[:-1]:
+            self.assertRaises(RuntimeError,check_board_variant,
+                              audit.replace(missing+b"\0",b""),True,audit=True)
+        for other in (old,new,old+audit,new+audit):
+            self.assertRaises(RuntimeError,check_board_variant,other,True,audit=True)
 
     def test_temporary_profiles_do_not_accept_mixed_inputs(self):
         import stage_lease_all as candidate

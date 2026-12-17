@@ -82,7 +82,7 @@ def verify(bundle, *, archived=False, mapped=False, clock=False, fusion=False, r
     raw=subprocess.check_output(["/usr/bin/kmutil","libraries","-a","x86_64","-p",bundle],
                                 text=True,stderr=subprocess.STDOUT,timeout=300)
     count = check_symbols(required,raw,info["OSBundleLibraries"])
-    local, inherited = verify_layout(binary, archived=archived)
+    local, inherited = verify_layout(binary, archived=archived, mapped=mapped)
     print(f"Matched nine class sizes, {local} local and {inherited} inherited virtual slots.")
     if not archived:
         print("Matched 11 station events, scan limits, beacon consumer and station message sizes.")

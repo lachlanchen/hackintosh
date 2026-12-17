@@ -93,6 +93,17 @@ prerequisite. There is no second menu. On this machine the original
 station job requires AC, the Kingston, active independent en1 and
 prompt login. For standalone daily use, start internal macOS normally.
 
+**Station or GTX diagnostics:** [audit.cfg](docs/FUSION.md#station-or-board-audit)
+was read back from the Kingston. It times out to the same automatic
+**work** profile. Its physical login has not been tested. Press `a` only for
+attended troubleshooting. This selection starts with Wi-Fi off. Choose
+the station path **before** any GPU request to skip GTX access for the
+entire boot. A failed GTX test cannot switch paths.
+
+Orchard's **AirDrop in Finder** opens Apple's existing window. The
+peer status line does not enable AirDrop. Opening Finder, a Wi-Fi icon
+or an attached Bluetooth device is not evidence of a transfer.
+
 **Earlier Kingston menu: [go.cfg](docs/FUSION.md#timed-menu).** Only after
 the media check passes, use `configfile /go.cfg` at GRUB. The five-second
 default is the existing automatic Wi-Fi and dual-camera boot. Press
@@ -165,6 +176,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
+| Automatic fallback or manual checks | `configfile /audit.cfg` | [Automatic work by default](docs/FUSION.md#station-or-board-audit). The optional manual entry allows either station-first or GTX checks. |
 | Automatic USB with typing guard | `configfile /work.cfg` | [One automatic station attempt](docs/FIELD-GUIDE.md#automatic-usb), dual RGB, Intel display and Type Cover guard. Requires the recorded USB and independent adapter. No GTX experiment. |
 | Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Automatic join and bound traffic verified. |
 | Native Wi-Fi development | `configfile /lab.cfg` | [Binding-12 lab](docs/NATIVE-WIFI.md#binding-12-recovery-trial). Manual radio, dual RGB video, guarded IR test and passive GTX visibility. Keep the independent adapter connected. |

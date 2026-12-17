@@ -1,5 +1,83 @@
 # One boot for three attended tests
 
+## Station or board audit
+
+**2026-12-17, prepared and verified on the Kingston. Physical login
+pending.** Two separate builds of the GPU, camera, station and request
+helpers matched. All 428 Python tests including the local kernel and
+five private rollback exercises passed. The seven virtual GRUB boots
+checked timeout, explicit selection, retained settings and return.
+The USB installer read back the new 391 files, 388 automatic work files,
+both earlier 391-file profiles, the 385-file native reference and
+1,042 recovery files with the rollback helpers. It did not modify
+internal startup. These results do **not** verify a radio, a camera
+stream or a GPU operation on this new profile.
+
+**24G720 only.** This is an optional extra menu, not a replacement for
+the internal boot or any existing shortcut. For automatic Wi-Fi, start
+ordinary macOS or use [work.cfg](FIELD-GUIDE.md#automatic-usb) on the
+verified Kingston. At `configfile /audit.cfg` the five-second default
+also selects that exact **work** loader. Do not press A for daily use.
+
+Only the second entry, **Wi-Fi or GTX checks - manual startup [A]**,
+uses the new drivers. Follow the [physical precautions](#startup) with
+the base, charger, recovery USB and independent en1 attached. Sign in
+with Camera closed. The original login observer must confirm all three
+driver UUIDs, the typing guard and a fresh idle state. Require
+`./orchard check-fusion-boot` to show `audit.cfg` and both initial
+choices. This boot is not authorized by a successful check of any
+other profile. No device request runs at login.
+
+Choose one initial action from the [attended terminal](#test-order):
+
+| Intent | First action | Effect |
+| --- | --- | --- |
+| Prioritize Marvell and passive IR | `station-only` | Irrevocably decline the unused GTX identity request for this boot. No PCI open, BAR read, power change, image capture or radio start. |
+| Diagnose the GTX | `identify` | Spend the same choice on identification. A partial or failed GPU request can never take the other path. |
+
+On the station path require `unused-and-retired` with no hardware
+evidence and `map-camera` as the **only** next step. The two companion
+drivers check this state independently. To skip infrared, seal the
+unused sensor phase after the camera mapping. Only after that can
+the radio mapping, attachment and single firmware request be tested.
+This still requires local checks between individual actions; never
+script a chain. Power changes, a failed cleanup, stale results or a
+per-boot stop cannot be converted to a retirement. No GPU result is
+reported on this path.
+
+On the GTX path follow the same inventory order. If initialization is
+needed, `inspect-board` uses the [bounded layout audit](NVIDIA-RESEARCH.md#bounded-layout-audit).
+An error is terminal even if a cleanup label looks good. Use
+`./orchard gpu` to read the failure and record the stop. A completely
+released survey can hand off to the camera phase. **Neither path**
+boots the PMU, runs CUDA, creates an AWDL interface or authorizes a
+peer. The [station role](NATIVE-WIFI.md#station-role-survey) and
+[timing](NATIVE-WIFI.md#station-receipt-survey) observations are separate
+from Wi-Fi association and real iPhone transfers.
+
+### Private staging
+
+Use separate builds of `scripts/build_gp106.sh audit`,
+`scripts/build_camera.sh mapped-audit`,
+`scripts/build_marvell.sh native-board-audit` and
+`scripts/build_fusion_helper.sh` with the previously reviewed private
+inputs. Build commands are not installation commands. On the original
+checkout, with the recorded extended board reference:
+
+```sh
+python3 -B tools/stage_audit.py prepare "$GPU" "$CAMERA" "$RADIO" "$HELPERS"
+python3 -B tools/stage_audit.py review
+```
+
+The candidate changes only the configuration, GPU plist and three
+driver executables among 391 files. The local request pair stays off
+the USB. The two previous profiles, the daily fallback, the complete
+rollback inventory and the old shortcuts must still pass readback.
+Only a separate `publish` on the verified medium adds the entry;
+`check` verifies it without installing anything. Never copy a private
+EFI to another machine. The VM command accepts `--audit-menu` with
+the existing [GRUB test inputs](NVIDIA-RESEARCH.md#grub-path-check).
+
 ## Extended timed menu
 
 **2026-12-17, 24G720, manual branch stopped. Do not repeat.**
@@ -522,6 +600,7 @@ sequence. Some stages intentionally expire.
 
 | Phase | Manual action | Evidence and limits |
 |---|---|---|
+| Audit only | `station-only` | Alternative to identification before any hardware request. No GTX test this boot. |
 | GTX | `identify` | Requires exact GP106 A1 BOOT0 and restored PCI state. |
 | GTX | `map-and-release` | Prepares, compares and releases the training image in host memory. Not a kernel launch. |
 | GTX | `inspect-engines` | A separately bounded [inventory](NVIDIA-RESEARCH.md#firmware-and-engine-inventory). No writes to VRAM, firmware upload or CUDA. |
@@ -534,7 +613,7 @@ sequence. Some stages intentionally expire.
 | Wi-Fi | `map-radio` | Native gate checks the 8897 host span under its own open. No firmware upload. |
 | Wi-Fi | `attach` | Match the native controller, verify a second dedicated mapping and idle controller. |
 | Wi-Fi | `start` | A separate firmware request. Confirm the station, Bluetooth power and a first native menu join before measuring timing. |
-| Color return (all.cfg only) | `resume-color` | Separate attended grant after the station link. No capture or renewed IR permission. |
+| Color return (station video profiles only) | `resume-color` | Separate attended grant after the station link. No capture or renewed IR permission. |
 | Timing | `measure-clock`, later `clock-status` | A single pair of station clock reads. Inspect the result separately. No peer exchange. |
 
 The inventory helper returns 77 for a clear firmware marker or unknown

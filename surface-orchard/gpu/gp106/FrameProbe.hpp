@@ -2,6 +2,9 @@
 #pragma once
 #include "FrameArena.hpp"
 #include "Qualification.hpp"
+#ifdef ORCHARD_BOARD_WINDOW
+#include "BoardAudit.hpp"
+#endif
 #ifdef ORCHARD_PMU_WINDOW
 #if !defined(ORCHARD_BOARD_WINDOW) || !defined(ORCHARD_BOOT_LIMITS)
 #error "PMU comparison requires the read-only board layout reader"
@@ -175,7 +178,7 @@ struct Survey {
 };
 
 #ifdef ORCHARD_BOARD_WINDOW
-// Offline-only, separate from the inventory driver. The caller owns
+// Separate request after qualified inventory. The caller owns
 // wired scratch, never the kernel stack or a user-provided range.
 enum class BoardStatus { None, Initialized, Shadowed, NoHeader, Unrecognized, Layout };
 struct BoardEvidence {
@@ -193,6 +196,9 @@ struct BoardScratch { uint8_t bytes[0x90000]; };
 class BoardWindow final {
     bool used=false;
 public:
+#ifdef ORCHARD_BOARD_AUDIT
+    BoardAudit audit{};
+#endif
     BoardWindow()=default;
     BoardWindow(const BoardWindow &)=delete;
     BoardWindow &operator=(const BoardWindow &)=delete;

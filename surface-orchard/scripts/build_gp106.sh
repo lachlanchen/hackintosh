@@ -26,6 +26,13 @@ probe_headers() {
   done
 }
 mode=${1:-identity}
+audit=false
+choice=()
+if [[ $mode == audit ]]; then
+  audit=true
+  choice=(-DORCHARD_BOARD_AUDIT)
+  mode=pmu
+fi
 domain=false
 host=false
 if [[ $mode == host-survey || $mode == sizing || $mode == pmu ]]; then host=true; fi
@@ -34,7 +41,7 @@ if [[ $mode == drain || $domain == true ]]; then
   # Same inventory/board sequence; a different helper and power policy.
   set -- paths
   for sanitizer in address,undefined thread; do
-    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DORCHARD_POWER_DRAIN \
+    xcrun clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DORCHARD_POWER_DRAIN ${choice[@]+"${choice[@]}"} \
       -fsanitize="$sanitizer" -fno-sanitize-recover=all tests/gp106_power.cpp -o "$out/power-test"
     "$out/power-test"
     if [[ $domain == true ]]; then
@@ -45,13 +52,14 @@ if [[ $mode == drain || $domain == true ]]; then
   done
 fi
 case ${1:-identity} in
-  board-window|pmu-window)
+  board-window|pmu-window|audit-window)
     python3 tools/build_pascal_launch.py
     probe_headers
     opts=(-std=c++17 -Wall -Wextra -Werror -DORCHARD_CAPACITY_ONLY -DORCHARD_INVENTORY_ONLY
           -DORCHARD_BOARD_WINDOW -Ibuild/pascal-launch)
-    if [[ $mode == pmu-window ]]; then
+    if [[ $mode == pmu-window || $mode == audit-window ]]; then
       opts+=(-DORCHARD_BOOT_LIMITS -DORCHARD_PMU_WINDOW)
+      if [[ $mode == audit-window ]]; then opts+=(-DORCHARD_BOARD_AUDIT); fi
     fi
     xcrun clang++ "${opts[@]}" -I"$out/probe" -O1 -fsanitize=address,undefined \
       -fno-sanitize-recover=all tests/gp106_vbios.cpp \
@@ -353,6 +361,10 @@ case ${1:-identity} in
                       if [[ $mode == pmu ]]; then
                         opts+=(-DORCHARD_PMU_WINDOW)
                         objc+=(-DORCHARD_PMU_WINDOW)
+                        if [[ $audit == true ]]; then
+                          opts+=(-DORCHARD_BOARD_AUDIT)
+                          objc+=(-DORCHARD_BOARD_AUDIT)
+                        fi
                       fi
                     fi
                     flags+=(-DORCHARD_HOST_SURVEY)
@@ -411,7 +423,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|copy|copy-tsan|route|vbios|board-window|pmu-window|pmu-sequence|pmu-port]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -450,6 +462,10 @@ elif [[ $name = OrchardGP106Qualification ]]; then
               if [[ $mode == pmu ]]; then
                 plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-pmu-trial' \
                   -data AQ== "$bundle/Info.plist"
+                if [[ $audit == true ]]; then
+                  plutil -insert 'IOKitPersonalities.Surface GP106 manual qualification.IOPropertyMatch.orchard,gp106-audit-trial' \
+                    -data AQ== "$bundle/Info.plist"
+                fi
               fi
             fi
           fi
@@ -462,6 +478,7 @@ else
 fi
 plutil -lint "$bundle/Info.plist"
 if [[ $name = OrchardGP106Qualification ]]; then
+  if [[ $audit == true ]]; then mode=audit; fi
   python3 -B tools/gp106_imports.py "$mode" "${bundle%/Contents}"
 fi
 file "$bundle/MacOS/$name"

@@ -121,14 +121,18 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
             for name, rows in (("cpp", cpp), ("mlan", core))}
 
 
-def check_board_variant(binary, pmu):
-    required = (b"board-pmu-v1", b"direct-survey-v1", b"twelve-direct-and-released",
-                b"OrchardPmuResult", b"orchard,gp106-pmu-trial")
+def check_board_variant(binary, pmu, *, audit=False):
+    check(not audit or pmu, "Audit requires the PMU release gate")
+    shared = (b"direct-survey-v1", b"twelve-direct-and-released",
+              b"OrchardPmuResult", b"orchard,gp106-pmu-trial")
     old = (b"board-v1", b"direct-retain-v1")
+    survey = (b"board-pmu-v1",)
+    audited = (b"board-audit-v1", b"orchard,gp106-audit-trial", b"unused-and-retired",
+               b"OrchardBoardStep", b"OrchardBoardTransaction", b"OrchardBoardFault", b"OrchardBoardCleanup")
+    wanted = shared + (audited if audit else survey) if pmu else old
     def contains(key):
         return key+b"\x00" in binary
-    check(all(contains(key) for key in (required if pmu else old)) and
-          not any(contains(key) for key in (old if pmu else required)), "Wrong combined board gate")
+    check(all(contains(k)==(k in wanted) for k in shared+old+survey+audited), "Wrong combined board gate")
 
 
 def main():
@@ -144,7 +148,9 @@ def main():
     profile.add_argument("--roles", action="store_true", help="check the optional two-role survey")
     profile.add_argument("--lease", action="store_true", help="check the retained mapper role survey")
     profile.add_argument("--pmu", action="store_true", help="check the read-only PMU companion")
+    profile.add_argument("--audit", action="store_true", help="check the unused or audited GTX companion")
     args = parser.parse_args()
+    args.pmu = args.pmu or args.audit
     args.lease = args.lease or args.pmu
     args.roles = args.roles or args.lease
     source = args.source.resolve()
@@ -159,7 +165,7 @@ def main():
     check(personality["IOPCIPrimaryMatch"] == "0x2b3811ab", "Unexpected PCI match")
     executable = kext / "Contents/MacOS" / info["CFBundleExecutable"]
     if args.lease:
-        check_board_variant(executable.read_bytes(),args.pmu)
+        check_board_variant(executable.read_bytes(),args.pmu,audit=args.audit)
     objects = list((source / "build/mlan-core").glob("mlan_*.o"))
     check(len(objects) == 27, "Expected 27 compiled MLAN objects")
     for path in [*objects, executable]:

@@ -132,7 +132,10 @@ using Measurement=Capacity;
 // One fixed read-only measurement. Keep PCI recovery independent from
 // mapper lifetime: after losing the mapper it can still be necessary to
 // restore *our* decode bit on the exact same live D0 device.
-#ifdef ORCHARD_BOARD_WINDOW
+#ifdef ORCHARD_BOARD_AUDIT
+template<class Bus, class Evidence> const char *readCapacity(Bus &bus,Receipt receipt,Evidence &out,
+                                                            BoardAudit *audit=nullptr) {
+#elif defined(ORCHARD_BOARD_WINDOW)
 template<class Bus, class Evidence> const char *readCapacity(Bus &bus,Receipt receipt,Evidence &out) {
 #else
 template<class Bus> const char *readCapacity(Bus &bus,Receipt receipt,Measurement &out) {
@@ -170,6 +173,20 @@ template<class Bus> const char *readCapacity(Bus &bus,Receipt receipt,Measuremen
     };
     const char *error=attempt();
     bus.close();
+#ifdef ORCHARD_BOARD_AUDIT
+    // Check the post-close state even on an unsuccessful observation.
+    // A clean observation never converts a failed attempt into a success.
+    if (audit) {
+        audit->closed=true;
+        audit->restored=same(initial,bus.pciState(receipt.endpoint));
+        audit->released=audit->restored && bus.released(receipt);
+        if (!audit->restored) return "final-state-not-confirmed";
+        if (error) return error;
+        if (!audit->released) return "release-not-confirmed";
+        out=result;
+        return nullptr;
+    }
+#endif
     if (!same(initial,bus.pciState(receipt.endpoint))) return "final-state-not-confirmed";
     if (error) return error;
     if (!bus.released(receipt)) return "release-not-confirmed";

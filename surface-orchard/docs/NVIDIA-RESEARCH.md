@@ -3214,6 +3214,38 @@ the second pass, lost the mapper, changed generation and exercised failed
 unmaps and time bounds. The combined [session tests](../tests/gp106_capacity.cpp)
 rejected 144 cases. No simulated result qualifies a ROM, VRAM or CUDA.
 
+#### Bounded layout audit
+
+On the [audit branch](FUSION.md#station-or-board-audit), a failed read
+publishes four categories: step, first fault, transaction and cleanup.
+For example, a changed word during comparison followed by a failed
+unmap retains both errors. `./orchard gpu` checks the service identity
+and two observations before showing these fixed labels. Even
+`postconditions-observed` on a failed read is **not** a release. No
+firmware bytes, offsets, PCI addresses or timestamps are in this record.
+The older driver cannot supply this detail retroactively.
+
+The audit still has a two-second deadline and visits all 144 pages in
+order, twice. The original walk does 294,912 uncached ROM word reads
+plus preliminary header reads. The new path needs the **image chain**,
+not a complete ROM copy. At 16 KiB boundaries the [parser](../gpu/gp106/Vbios.cpp)
+can prove a complete chain from byte zero. It must account for every
+possible primary signature already seen, including one whose PCIR
+pointer reaches beyond this boundary. The second pass compares every
+byte of the selected prefix. For every subsequent 512-byte sector both
+passes check its first and last words. Any additional primary signature
+there is a stop. Unsampled bytes are never passed to the parser. If no
+early boundary qualifies the original full-length comparison runs.
+
+The [short fixture](../tests/gp106_board.inc) qualified 16 KiB, requiring
+12,672 ROM word reads plus initial header reads and 1,726 ownership
+checks instead of 10,406. The tests also cover a split PCIR, extra
+signatures and changes on all 144 pages, including both edge words
+in each sector of three tail pages. Interior padding is deliberately
+not measured. This result is **not** a complete image comparison for
+the isolated PPWR port, a hardware timing measurement, an explanation
+for the earlier stop or permission to initialize the controller.
+
 ### Comparing firmware requirements (2026-12-17)
 
 **Built and host-tested only.** The separate `sizing` build adds two

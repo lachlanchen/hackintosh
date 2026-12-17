@@ -4,11 +4,18 @@
 bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvidence &out) {
     static_assert(sizeof(scratch)==0x90000 && sizeof(scratch)%4096==0);
     if (__atomic_exchange_n(&used,true,__ATOMIC_ACQ_REL) || !lease.valid()) return false;
+#ifndef ORCHARD_BOARD_AUDIT
+    static constexpr BoardAudit audit{};
+#endif
+    audit.step("ownership");
     uint64_t start=0,prior=0;
     clock_get_uptime(&start);
     prior=start;
     Source source{device};
     BoardEvidence report{};
+#ifdef ORCHARD_BOARD_AUDIT
+    uint32_t prefix=sizeof(scratch);
+#endif
 #ifdef ORCHARD_PMU_WINDOW
     uint32_t originalMarker=0;
 #endif
@@ -16,28 +23,36 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
         const auto state=source.state(lease.generation,lease.base);
         uint64_t now=0,elapsed=0;
         clock_get_uptime(&now);
-        if (now<prior) return false;
+        if (now<prior) return audit.fail("clock-reversed");
         prior=now;
         absolutetime_to_nanoseconds(now-start,&elapsed);
-        return elapsed<2000000000 && state.card && !state.power && state.command==lease.command &&
-               __atomic_load_n(&device.epoch,__ATOMIC_ACQUIRE)==lease.generation;
+        if (elapsed>=2000000000) return audit.fail("deadline");
+        if (!state.card || state.power || state.command!=lease.command)
+            return audit.fail("device-state");
+        return __atomic_load_n(&device.epoch,__ATOMIC_ACQUIRE)==lease.generation ||
+               audit.fail("power-generation");
     };
     auto inspectWindow=[&]() {
         if (!current()) return false;
+        audit.step("identity");
         const auto id=source.identity();
-        if (!id.valid(lease.base) || !current() || Probe::load(id.words)!=0x136000a1 || !current())
-            return false;
+        if (!id.valid(lease.base) || !current()) return audit.fail("mapping");
+        if (Probe::load(id.words)!=0x136000a1 || !current()) return audit.fail("identity");
+        audit.step("inventory");
         const auto table=source.table();
-        if (!table.valid(lease.base+0x22000) || table.words==id.words || !current()) return false;
+        if (!table.valid(lease.base+0x22000) || table.words==id.words || !current())
+            return audit.fail("mapping");
         const auto status=table.words+0x40c/4;
         const auto marker=Probe::load(status);
         auto unchanged=[&]() {
-            return current() && Probe::load(id.words)==0x136000a1 && Probe::load(status)==marker;
+            if (!current() || Probe::load(id.words)!=0x136000a1) return audit.fail("identity");
+            return Probe::load(status)==marker || audit.fail("marker-changed");
         };
-        if (marker==UINT32_MAX || !unchanged()) return false;
+        if (marker==UINT32_MAX || !unchanged()) return audit.fail("marker-unreadable");
 #ifdef ORCHARD_PMU_WINDOW
         const bool compare=report.state==BoardStatus::Layout;
-        if (!pmu::detail::readable(marker) || (compare && marker!=originalMarker)) return false;
+        if (!pmu::detail::readable(marker)) return audit.fail("marker-unreadable");
+        if (compare && marker!=originalMarker) return audit.fail("marker-changed");
         originalMarker=marker;
 #endif
         if (marker&2) {
@@ -46,27 +61,35 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
         }
         // The reference reader can disable XVE shadowing. Never do that
         // here: accept only the exact already-disabled value.
+        audit.step("shadow");
         const auto control=source.control();
         if (!control.valid(lease.base+0x88000) || control.words==id.words ||
-            control.words==table.words || !unchanged()) return false;
+            control.words==table.words || !unchanged()) return audit.fail("mapping");
         const auto reg=control.words+0x50/4;
         const auto shadow=Probe::load(reg);
         auto readable=[&]() {
+#ifdef ORCHARD_BOARD_AUDIT
+            return (unchanged() && Probe::load(reg)==shadow) || audit.fail("shadow-changed");
+#else
+            // Keep the original polling path in the pinned readers.
             return unchanged() && Probe::load(reg)==shadow;
+#endif
         };
-        if (shadow>1 || !readable()) return false;
+        if (shadow>1 || !readable()) return audit.fail("shadow-unreadable");
 #ifdef ORCHARD_PMU_WINDOW
         if (compare) {
-            if (shadow) return false;
+            if (shadow) return audit.fail("shadow-changed");
+            audit.step("power-controller");
             const auto power=source.power();
             if (!power.valid(lease.base+pmu::page) || power.words==id.words ||
-                power.words==table.words || power.words==control.words) return false;
+                power.words==table.words || power.words==control.words) return audit.fail("mapping");
             auto read=[&](pmu::Field field,uint32_t &word) {
                 if (!readable()) return false;
                 word=Probe::load(power.words+uint32_t(field)/4);
                 return readable();
             };
-            return pmu::compare(read,report.initBlocks,report.combinedBlocks,report.preos,report.power);
+            return pmu::compare(read,report.initBlocks,report.combinedBlocks,report.preos,report.power) ||
+                   audit.fail("power-sample");
         }
 #endif
         if (shadow) {
@@ -80,40 +103,67 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
         uint32_t header=0;
         for (unsigned pass=0;pass<2;++pass) {
             for (uint32_t off=0;off<sizeof(scratch);off+=4096) {
+                audit.step(pass ? "rom-compare" : off ? "rom-read" : "rom-header");
                 if (!readable()) return false;
                 const auto page=source.board(off);
                 if (!page.valid(lease.base+0x300000+off) || page.words==id.words ||
-                    page.words==table.words || page.words==control.words || !readable()) return false;
+                    page.words==table.words || page.words==control.words || !readable())
+                    return audit.fail("mapping");
                 if (!pass && !off) {
                     header=Probe::load(page.words);
-                    if (!header || header==UINT32_MAX || !readable() || header!=Probe::load(page.words))
-                        return false;
+                    if (!header || header==UINT32_MAX) return audit.fail("empty-header");
+                    if (!readable() || header!=Probe::load(page.words)) return audit.fail("header-changed");
                     if ((header&0xffff)!=0xaa55) {
                         report.state=BoardStatus::NoHeader;
-                        return readable() && source.unmapBoard() && readable();
+                        return readable() && audit.drop(source.unmapBoard()) && readable();
                     }
                 }
+#ifdef ORCHARD_BOARD_AUDIT
+                // After a complete PCI image chain, the layout parser can
+                // only discover another primary on a sector boundary. Compare
+                // both edges of every unused sector; never parse its contents.
+                const bool tail=off>=prefix;
+                const unsigned count=tail ? 16 : 1024;
+                for (unsigned n=0;n<count;++n) {
+                    if (!(n%32) && !readable()) return false;
+                    const unsigned i=tail ? (n/2)*128+(n%2)*127 : n;
+#else
                 for (unsigned i=0;i<1024;++i) {
                     if (!(i%32) && !readable()) return false;
+#endif
                     const auto word=Probe::load(page.words+i);
-                    if (!off && !i && word!=header) return false;
+#ifdef ORCHARD_BOARD_AUDIT
+                    if (tail && !(n%2) && (word&0xffff)==0xaa55)
+                        return audit.fail("extra-header");
+#endif
+                    if (!off && !i && word!=header) return audit.fail("header-changed");
                     for (unsigned j=0;j<4;++j) {
                         auto &byte=scratch.bytes[off+i*4+j];
                         const auto value=uint8_t(word>>(8*j));
                         if (!pass) byte=value;
-                        else if (byte!=value) return false;
+                        else if (byte!=value) return audit.fail("image-changed");
                     }
                 }
-                if (!readable() || !source.unmapBoard() || !readable()) return false;
+                if (!readable() || !audit.drop(source.unmapBoard()) || !readable()) return false;
+#ifdef ORCHARD_BOARD_AUDIT
+                const uint32_t end=off+4096;
+                if (!pass && end<prefix && !(end%16384) &&
+                    vbios::closedPrefix({scratch.bytes,end})) prefix=end;
+#endif
             }
         }
         return readable();
     };
     bool ok=inspectWindow();
-    if (!source.release() || !ok || !current()) ok=false;
+    audit.step("release");
+    if (!audit.drop(source.release()) || !ok || !current()) ok=false;
     if (ok && report.state==BoardStatus::None) {
         vbios::Layout layout{};
+#ifdef ORCHARD_BOARD_AUDIT
+        const auto verdict=vbios::inspect({scratch.bytes,prefix},layout);
+#else
         const auto verdict=vbios::inspect({scratch.bytes,sizeof(scratch)},layout);
+#endif
         if (verdict==vbios::Result::layoutOnly && !layout.primary.offset &&
             layout.version && layout.version!=UINT32_MAX) {
             report={BoardStatus::Layout,layout.version,layout.images,layout.preos.code.bytes!=0};
@@ -135,11 +185,15 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
     // The guard mappings are reacquired; do not keep a ROM page or its
     // bytes around while sampling the power controller.
     if (ok && report.state==BoardStatus::Layout) {
+        audit.step("power-guards");
         ok=inspectWindow();
-        if (!source.release()) ok=false;
+        audit.step("power-release");
+        if (!audit.drop(source.release())) ok=false;
     }
 #endif
+    audit.step("final-check");
     if (!ok || !current()) return false;
+    audit.step(report.state==BoardStatus::Initialized ? "marker-already-set" : "observed");
     out=report;
     return true;
 }

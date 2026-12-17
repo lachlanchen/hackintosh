@@ -199,6 +199,29 @@ def check_methods(kernel, driver):
     return local, inherited
 
 
+MAPPER_CALLBACKS = {
+    128: "__ZN9IOService13willTerminateEPS_j",
+    257: "__ZN9IOService22powerStateWillChangeToEmmPS_",
+    258: "__ZN9IOService21powerStateDidChangeToEmmPS_",
+}
+
+
+def check_mapper_callbacks(driver, *, mapped):
+    # A valid inherited method still skips the mapper's invalidation fence.
+    require(type(mapped) is bool, "Unknown station mapper policy")
+    start, slots = driver.table("MarvellW8897Controller", 463)
+    links = driver.bindings()
+    for index, inherited in MAPPER_CALLBACKS.items():
+        target = slots[index]
+        imported = links.get(start + index*8)
+        if mapped:
+            local = "__ZN22MarvellW8897Controller" + SERVICE_SIGNATURES[inherited]
+            match = target and target == driver.symbols.get(local) and imported is None
+        else:
+            match = not target and imported == inherited
+        require(match, f"Wrong station mapper callback {index}")
+
+
 def check_workers(driver):
     # A valid inherited createWorkLoop can delegate to a threadless Wi-Fi
     # queue. Require local dispatch of both pairs on this exact controller.
@@ -373,13 +396,14 @@ def check_join_messages(kernel):
                 f"Unreviewed station join fields: {method}")
 
 
-def verify_layout(binary, *, archived=False):
+def verify_layout(binary, *, archived=False, mapped=False):
     try:
         kernel = Image(KERNEL, 12)
         driver = Image(binary, 11)
         check_sizes(kernel, driver)
         check_workers(driver)
         check_binding(driver)
+        check_mapper_callbacks(driver, mapped=mapped)
         if archived:
             require(sha256(driver.data).hexdigest() == "eee75a034700d274305eed442e342f37fb80189d51280434f87793dea50d1244",
                     "Only binding-5 may be checked as a historical baseline")

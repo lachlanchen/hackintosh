@@ -1,0 +1,158 @@
+import io
+import json
+from contextlib import redirect_stdout
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
+import fusion_state as state
+import orchard_postboot as post
+import stage_audit as audit
+import stage_daily as daily
+import trial_fusion as request
+
+
+class StationChoice(unittest.TestCase):
+    def setUp(self):
+        self.policy=dict(board=True,receipt=True,paths=True,drain=True,lease=True,pmu=True,audit=True)
+
+    def test_display_only_combined_profiles_match_observer(self):
+        source=Path(__file__).resolve().parents[1]/"menu/AutoJoin.swift"
+        content=source.read_text().split("static func combined(",1)[1].split("let known = ",1)[1]
+        table,_=json.JSONDecoder().raw_decode(content)
+        expected=[
+            (post.INVENTORY_UUID,state.CAMERA_UUID,state.WIFI_UUID),
+            (post.INVENTORY_UUID,state.STATION_VIDEO_UUID,state.WIFI_UUID),
+            (state.BOARD_GPU_UUID,state.BOARD_CAMERA_UUID,state.BOARD_WIFI_UUID),
+            (state.BOARD_GPU_UUID,state.BOARD_CAMERA_UUID,state.RECEIPT_UUID),
+            (state.PATH_GPU_UUID,state.BOARD_CAMERA_UUID,state.RECEIPT_UUID),
+            (state.PATH_GPU_UUID,state.BOARD_CAMERA_UUID,state.ROLE_UUID),
+            (state.DRAIN_GPU_UUID,state.BOARD_CAMERA_UUID,state.ROLE_UUID),
+            (state.LEASE_GPU_UUID,state.LEASE_CAMERA_UUID,state.LEASE_WIFI_UUID),
+            (state.PMU_GPU_UUID,state.PMU_CAMERA_UUID,state.PMU_WIFI_UUID),
+            (state.AUDIT_GPU_UUID,state.AUDIT_CAMERA_UUID,state.AUDIT_WIFI_UUID),
+        ]
+        self.assertEqual(table,[[s.replace("-","").lower() for s in row] for row in expected])
+        self.assertFalse({v for _,_,v in expected} & post.STATION_REVISIONS.keys())
+
+    def test_no_station_action_on_other_profiles(self):
+        with patch.object(audit,"checked_helpers",return_value=Path("pair")) as checked:
+            for op in (*request.GPU,"station-only",*request.HANDOFF):
+                exe="request-audit" if op in request.HANDOFF else "request-qualification"
+                self.assertEqual(request.arguments(op,**self.policy),[Path("pair")/exe,"--"+op])
+                for key in self.policy:
+                    if key!="audit" or op=="station-only":
+                        self.assertRaises(ValueError,request.arguments,op,**(self.policy|{key:False}))
+            self.assertEqual(checked.call_count,len(request.HANDOFF)+len(request.GPU)+1)
+        with tempfile.TemporaryDirectory() as root:
+            self.assertRaises(ValueError,audit.checked_helpers,Path(root).resolve())
+        self.assertFalse(set(audit.TOOLS.values()) & set(audit.lease.PMU_TOOLS.values()))
+
+    def test_observer_distinguishes_retirement_from_active_survey(self):
+        data={"fusion_"+key:True for key in (*self.policy,"roles")}
+        data.update(station_video=True,fusion_trial="waiting",fusion_next="identify")
+        self.assertIn("station-only",state.wifi_status(data))
+        self.assertEqual(state.profile_name(data|{"fusion_station_only":True}),state.UNKNOWN_PROFILE)
+        data.update(fusion_trial="manual",fusion_station_only=True)
+        self.assertEqual(state.profile_name(data),state.UNKNOWN_PROFILE)
+        data["fusion_next"]="map-camera"
+        self.assertEqual(state.profile_name(data),"audit.cfg")
+        self.assertIn("camera",state.wifi_status(data))
+        for key in ("roles",*self.policy):
+            other=dict(data)
+            other.pop("fusion_"+key)
+            self.assertEqual(state.profile_name(other),state.UNKNOWN_PROFILE)
+        self.assertEqual(state.profile_name(data|{"fusion_station_only":1}),state.UNKNOWN_PROFILE)
+        self.assertNotIn("station-only",state.wifi_status(data|{"fusion_trial":"stopped"}))
+
+    def test_one_command_no_hardware_side_effects_in_guard(self):
+        before=self.policy|dict(gpu="identify",inventory=state.WAIT,camera=state.WAIT,radio=state.WAIT,
+                                roles=True,ir=state.IDLE,attached=False)
+        first=(before,("identify","station-only"))
+        final=(before|{"gpu":"retired"},("map-camera",))
+        with (patch.object(request,"baseline"),patch.object(request,"login_snapshot",return_value={}),
+              patch.object(request,"stopped",return_value=False),patch.object(request.os,"getuid",return_value=501),
+              patch.object(request,"run",return_value=b"24G720"),
+              patch.object(request,"registry",side_effect=lambda _,k,*a: k=="IOMapper"),
+              patch.object(request,"recorded_dmar",return_value=True),patch.object(request,"check_helpers"),
+              patch.object(request,"camera_wiring",return_value=True),
+              patch.object(request,"verify_stream_release"),patch.object(request.sys.stdin,"isatty",return_value=True),
+              patch.object(request,"observe") as observer,patch.object(request,"clock_path"),
+              patch.object(audit,"checked_helpers",return_value=Path("audit")),
+              patch.object(request.subprocess,"run") as run,redirect_stdout(io.StringIO())):
+            run.return_value.returncode=0
+            observer.side_effect=[first,first,final]
+            self.assertEqual(request.check("station-only"),0)
+            self.assertEqual([call.args[0] for call in run.call_args_list],
+                [[Path("audit/request-audit")],
+                 [*request.ADMIN,Path("audit/request-qualification"),"--station-only"]])
+            for result in (first,(final[0]|{"layout":None},final[1]),(final[0],("map-radio",))):
+                run.reset_mock()
+                observer.side_effect=[first,first,result]
+                self.assertRaisesRegex(ValueError,"retirement",request.check,"station-only")
+                self.assertEqual(run.call_count,2)
+            run.reset_mock()
+            observer.side_effect=[final]
+            self.assertRaises(ValueError,request.check,"station-only")
+            run.assert_not_called()
+
+
+class AuditMenu(unittest.TestCase):
+    def test_timeout_uses_only_the_daily_work_loader(self):
+        shortcut=audit.AUDIT.shortcut
+        self.assertTrue(shortcut.startswith(b"set default=0\nunset fallback\nset timeout_style=menu\nset timeout=5\n"))
+        self.assertIn(b"manual startup",shortcut)
+        self.assertNotIn(b"All devices",shortcut)
+        self.assertEqual(shortcut.count(b"chainloader "),2)
+        first,second=shortcut.split(b"--hotkey=a")
+        self.assertIn(b"chainloader /SB2/work/OpenCore.efi;",first)
+        self.assertIn(b"chainloader /SB2/audit/OpenCore.efi;",second)
+        self.assertNotIn(b"save_env",shortcut)
+        self.assertNotEqual(audit.AUDIT.profile,audit.lease.NEXT.profile)
+        self.assertRaises(ValueError,audit.project,{},b"")
+
+    def test_target_requires_work_profile_and_verified_config(self):
+        from dataclasses import replace
+        choice=audit.AUDIT
+        with (patch.object(daily,"verify_inputs",return_value=(None,None,None,None)),
+              patch.object(daily,"publish_verified") as publish,patch.object(audit,"default_entry") as verify):
+            for other in (daily.Trial("audit",choice.driver,choice.comment,"-1"),
+                          replace(choice,revision="-2"),replace(choice,driver="different"),choice):
+                self.assertRaises(ValueError,daily.add_profile,Path("usb"),None,other,{},audit.check)
+            verify.assert_not_called()
+            verify.side_effect=ValueError("Invalid daily fallback")
+            with patch.object(daily,"fingerprint",return_value=audit.TREE):
+                self.assertRaisesRegex(ValueError,"fallback",daily.add_profile,Path("usb"),None,choice,{},audit.check)
+            verify.assert_called_once_with(Path("usb"))
+            publish.assert_not_called()
+
+    def test_chain_checks_recovery_and_the_daily_default_before_and_after(self):
+        mounted=Path("usb"),Path("internal")
+        lease=audit.lease
+        with (patch.object(lease.old,"detected_paths",return_value=mounted),
+              patch.object(lease.base,"mounted_identity",return_value=1) as identity,
+              patch.object(audit.work,"manifest",return_value=({"daily":1},b"")),
+              patch.object(audit.work,"media") as prior,patch.object(audit.work,"check_jobs",return_value=0) as jobs,
+              patch.object(lease,"checked_entry") as readback,patch.object(audit,"checked_helpers") as pair,
+              patch.object(lease,"add_profile") as write,redirect_stdout(io.StringIO())):
+            audit.media({})
+            self.assertEqual(prior.call_count,1)
+            write.assert_not_called()
+            jobs.assert_not_called()
+            prior.reset_mock()
+            audit.media({},True)
+            write.assert_called_once_with(*mounted,audit.AUDIT,{},audit.check)
+            readback.assert_called_with(mounted[0],audit.AUDIT,{},audit.check)
+            pair.assert_called_once()
+            self.assertEqual([call.args for call in prior.call_args_list],[({"daily":1},)]*2)
+            write.reset_mock()
+            for outcome in (77,1):
+                jobs.return_value=outcome
+                self.assertRaises(ValueError,audit.media,{},True)
+            jobs.return_value=0
+            identity.side_effect=[1,2]
+            self.assertRaises(ValueError,audit.media,{},True)
+            write.assert_not_called()

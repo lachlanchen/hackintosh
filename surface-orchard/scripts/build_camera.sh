@@ -13,6 +13,8 @@ station_video=0
 board=0
 lease=0
 pmu=0
+audit=0
+if [[ $what == mapped-audit ]]; then audit=1; what=mapped-pmu; fi
 if [[ $what == mapped-pmu ]]; then pmu=1; what=mapped-lease; fi
 if [[ $what == mapped-lease ]]; then lease=1; what=mapped-board; fi
 if [[ $what == mapped-video || $what == mapped-expiry || $what == mapped-station || $what == mapped-board ]]; then
@@ -155,6 +157,9 @@ build_kext() {
       if [[ $board == 1 ]]; then
         cp fusion/{TrialPeers.hpp,BoardGate.inc} "$obj/"
         /usr/bin/patch -d "$obj" -F 0 -p1 < trials/board-peers.patch
+        if [[ $audit == 1 ]]; then
+          /usr/bin/patch -d "$obj" -F 0 -p1 < trials/audit-peers.patch
+        fi
         kflags+=(-I"$obj" -DORCHARD_STATION_LEASE)
         if [[ $lease == 1 ]]; then kflags+=(-DORCHARD_DOMAIN_LEASE -Igpu/gp106); fi
         if [[ $pmu == 1 ]]; then
@@ -410,5 +415,5 @@ case $what in
   kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|ir-guard) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|mapped-board|mapped-lease|mapped-pmu|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|mapped-board|mapped-lease|mapped-pmu|mapped-audit|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

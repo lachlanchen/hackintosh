@@ -22,7 +22,7 @@ GPU = ("identify","map-and-release","inspect-engines","inspect-board")
 HANDOFF = ("map-camera","seal-camera","map-radio","attach","resume-color")
 INFRARED = {"ir-pulse":(GUARD,"--pulse"),"ir-standby":(GUARD,"--standby"),
             "ir-pattern":(IR_PATTERN,"--bars"),"ir-still":(IR_STILL,"--allow-still")}
-ACTIONS = (*GPU,*HANDOFF,*INFRARED,"start","measure-clock","clock-status")
+ACTIONS = (*GPU,"station-only",*HANDOFF,*INFRARED,"start","measure-clock","clock-status")
 ADMIN = ["/usr/bin/sudo","-n","--"]
 
 
@@ -78,6 +78,8 @@ def observe(login):
             "Mapper lifetime policy changed since login")
     require(row.get("pmu",False) is login.get("fusion_pmu",False),
             "GPU host or PMU survey changed since login")
+    require(row.get("audit",False) is login.get("fusion_audit",False) and
+            "fusion_station_only" not in login, "Different board choice or no fresh login")
     if row.get("receipt"):
         from fusion_state import receipt_cover
         receipt_cover(registry)
@@ -103,18 +105,29 @@ def clock_path(receipt):
     return HELPERS/"request-clock"
 
 
-def mapper_helper(action,pmu):
+def mapper_helper(action,pmu,audit=False):
+    if audit:
+        from stage_audit import checked_helpers
+        require(pmu, "Missing survey for audit")
+        name="request-qualification" if action in GPU or action=="station-only" else "request-audit"
+        return checked_helpers()/name
+    require(action!="station-only", "Cannot retire an older GPU build")
     from stage_lease_all import lease_helpers
     name="request-qualification" if action in GPU else "request-pmu" if pmu else "request-lease"
     return lease_helpers(pmu=pmu)/name
 
 
-def arguments(action, *, board=False, receipt=False, paths=False, drain=False, lease=False, pmu=False):
+def arguments(action, *, board=False, receipt=False, paths=False, drain=False, lease=False, pmu=False,
+              audit=False):
     require(not receipt or board, "Receipt helper requires the board trial")
     require(not paths or receipt, "Engine helper requires the combined receipt trial")
     require(not drain or paths, "Power helper requires the engine reader")
     require(not lease or drain, "Domain helper requires the power window")
     require(not pmu or lease, "Host survey requires the direct mapper")
+    require(not audit or pmu, "Board audit requires the host survey")
+    require(action!="station-only" or audit, "Only an unused audited GPU can retire")
+    if audit and (action in GPU+HANDOFF or action=="station-only"):
+        return [mapper_helper(action,pmu,True),"--"+action]
     if lease and action in GPU+HANDOFF:
         return [mapper_helper(action,pmu),"--"+action]
     if paths and action in GPU:
@@ -144,7 +157,8 @@ def inventory_transition(action,rc,before,now):
     """A refusal code is only meaningful with an exact one-shot release."""
     board="board" in before
     pmu=before.get("pmu",False)
-    require(("board" in now)==board and before["gpu"]==action and pmu is now.get("pmu",False),
+    require(("board" in now)==board and before["gpu"]==action and pmu is now.get("pmu",False) and
+            before.get("audit",False) is now.get("audit",False),
             "Changed GPU trial")
     if action=="inspect-board":
         layout=now.get("board")=="layout-checked-and-released"
@@ -207,8 +221,9 @@ def check(action=None, *, stop=False):
     drain=row.get("drain",False)
     lease=row.get("lease",False)
     pmu=row.get("pmu",False)
+    audit=row.get("audit",False)
     if lease:
-        helper=mapper_helper(None,pmu)
+        helper=mapper_helper(None,pmu,audit)
     elif paths:
         from stage_paths_all import path_helper
         path_helper(drain=drain)
@@ -226,13 +241,15 @@ def check(action=None, *, stop=False):
     subprocess.run(probe,check=True,timeout=10)
     require(before==observe(login) and login_snapshot()==login, "Fusion state changed during observation")
     print(profile_name(login)+": GTX",row["gpu"],"("+row["inventory"]+") | camera",row["camera"],"| radio",row["radio"])
-    if board:
+    if row["gpu"]=="retired":
+        print("Station-only: GTX access retired before identity. No GPU tests on this boot.")
+    elif board:
         print("Board reader:",row["board"])
-    if paths:
+    if paths and row["gpu"]!="retired":
         print("GPU domain reader: active policy, not proof of enabled engines.")
-    if lease:
+    if lease and row["gpu"]!="retired":
         print("Device mapper:",row.get("mapper_check","not yet selected"))
-    if pmu:
+    if pmu and row["gpu"]!="retired":
         print("Host survey:", "12 pages released" if "mapper_check" in row else "pending")
         print("PMU:",row.get("pmu_result","not observed"),"(no initialization or execution)")
     if receipt:
@@ -251,7 +268,7 @@ def check(action=None, *, stop=False):
                 "Firmware already registered or state uncertain")
     check_helpers()
     if lease:
-        require(mapper_helper(None,pmu)==helper,"Changed mapper helpers")
+        require(mapper_helper(None,pmu,audit)==helper,"Changed mapper helpers")
     elif board:
         require(board_helpers()/"request-board"==helper,"Changed board helpers")
     elif action=="resume-color":
@@ -260,7 +277,8 @@ def check(action=None, *, stop=False):
         subprocess.run([clock_path(receipt)],check=True,timeout=10)
         require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
     require(not stopped(login), "Fusion stopped for this boot")
-    args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths,drain=drain,lease=lease,pmu=pmu)]
+    args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths,drain=drain,
+                             lease=lease,pmu=pmu,audit=audit)]
     rc = subprocess.run(args,timeout=90).returncode
     if rc and not (action in ("inspect-engines","inspect-board") and rc==77):
         raise ValueError("Request not confirmed. Stop; do not retry")
@@ -275,6 +293,11 @@ def check(action=None, *, stop=False):
         else:
             raise ValueError("No radio completion. Stop; do not repeat")
     now,after = observe(login)
+    if action=="station-only":
+        require(audit and row["gpu"]=="identify" and now=={**row,"gpu":"retired"} and
+                after==("map-camera",), "Unused GPU retirement not confirmed. Stop.")
+        print("GTX closed for this boot. Camera and radio still idle.")
+        return 0
     expected = {"identify":"map-and-release","map-and-release":"inspect-engines",
                 "map-camera":"ir-pulse","ir-pulse":"ir-standby","ir-standby":"ir-pattern","ir-pattern":"ir-still",
                 "seal-camera":"map-radio","map-radio":"attach","attach":"start","start":"measure-clock",

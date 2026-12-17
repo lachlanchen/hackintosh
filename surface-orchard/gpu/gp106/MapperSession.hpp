@@ -31,6 +31,10 @@ inline __attribute__((always_inline)) bool matchesTrial(IOPCIDevice *pci, bool d
     if (!marked("orchard,gp106-lease-trial")) return false;
 #ifdef ORCHARD_HOST_SURVEY
     if (!marked("orchard,gp106-host-trial")) return false;
+#ifdef ORCHARD_BOARD_AUDIT
+    if (!marked("orchard,gp106-sizing-trial") || !marked("orchard,gp106-pmu-trial") ||
+        !marked("orchard,gp106-audit-trial")) return false;
+#endif
 #endif
 #endif
 #endif

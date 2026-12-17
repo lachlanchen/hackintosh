@@ -33,13 +33,25 @@ enum RadioBuild {
     // Display only. A combined test never grants Orchard login power, join or scan privileges.
     static func combined(build: String, drivers: [String: [String: Any]]) -> Bool {
         guard build == "24G720", drivers[mapperID] == nil else { return false }
-        let pinned = [stationID: "54b1b99501243862a53657116ee3bf52",
-                      cameraID: "965cb1c5c0b13d678d93701104783c96",
-                      computeID: "0400a2a77f8f3489aabfa7d53b5c4abb"]
-        return pinned.allSatisfy { name, uuid in
+        // Match a complete GPU / camera / station build, not three independent allowlists.
+        let known = [
+            ["0400a2a77f8f3489aabfa7d53b5c4abb", "965cb1c5c0b13d678d93701104783c96", "54b1b99501243862a53657116ee3bf52"],
+            ["0400a2a77f8f3489aabfa7d53b5c4abb", "98e03fa3d3113763b81657db95c856ba", "54b1b99501243862a53657116ee3bf52"],
+            ["9638cdebfc8b3737998c1d1a406d7611", "5450cc83d72e3c48acb829cc284d1dba", "2e466262783a3edaa2f0fe442b88b161"],
+            ["9638cdebfc8b3737998c1d1a406d7611", "5450cc83d72e3c48acb829cc284d1dba", "3b615436015330e1b071c36cd7108b0d"],
+            ["c7ac51e589a633cf8dc22f0af5200660", "5450cc83d72e3c48acb829cc284d1dba", "3b615436015330e1b071c36cd7108b0d"],
+            ["c7ac51e589a633cf8dc22f0af5200660", "5450cc83d72e3c48acb829cc284d1dba", "dc6435f6fc0c380e83db2362ee36a09c"],
+            ["06b22c2fed3a3743848d0ad733c387e7", "5450cc83d72e3c48acb829cc284d1dba", "dc6435f6fc0c380e83db2362ee36a09c"],
+            ["ef80866d103e32018301f04b9420da9f", "78e61957ef20392aad08bbbf287c2da9", "6a553c015c403766b6f3586e715b28a9"],
+            ["ce2f8e74f679314caae7874855cfd709", "ccf7faca7c8d3d53b09110ad37dea07e", "1660d6a4e3c0305d8fbe8746418f7c7d"],
+            ["37fefc73e20431beadf5cc57c5a88e3c", "62379b92b3673952b2b87f2a79bd5a80", "1cca3f5f28f93fd4a1c03f72a1e2dc09"]
+        ]
+        var ids = [String]()
+        for name in [computeID, cameraID, stationID] {
             guard let data = drivers[name]?["OSBundleUUID"] as? Data, data.count == 16 else { return false }
-            return data.map { String(format: "%02x", $0) }.joined() == uuid
+            ids.append(data.map { String(format: "%02x", $0) }.joined())
         }
+        return known.contains(ids)
     }
 
     static func computeOnly(build: String, drivers: [String: [String: Any]]) -> Bool {
@@ -90,9 +102,10 @@ enum RadioBuild {
         case .compute: return "GPU test: built-in Wi-Fi off"
         case .fusion:
             guard link.native, link.validPort else {
-                return link.present ? "Fusion: Wi-Fi station not ready" : "Fusion: waiting for manual Wi-Fi startup"
+                if link.boardReadFailed { return "Wi-Fi off: GTX test stopped" }
+                return link.present ? "Test boot: Wi-Fi station not ready" : "Test boot: Wi-Fi starts manually"
             }
-            return link.active ? "Fusion: Apple Wi-Fi active" : "Fusion: Apple Wi-Fi not connected"
+            return link.active ? "Test boot: Apple Wi-Fi active" : "Test boot: Apple Wi-Fi not connected"
         case .retired: return "Wi-Fi paused: retired driver after a kernel panic"
         case .nativeTrial:
             guard link.native, link.validPort else { return "Apple Wi-Fi: station not ready" }

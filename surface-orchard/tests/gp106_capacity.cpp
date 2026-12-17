@@ -2,6 +2,7 @@
 #include "../gpu/gp106/CapacityTrial.hpp"
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 
 using namespace orchard;
 using namespace orchard::pascal::frame;
@@ -80,7 +81,18 @@ struct Surface {
     }
     void checkBoard(bool success=false) {
         BoardEvidence r{BoardStatus::None,13,14,true};
+#ifdef ORCHARD_BOARD_AUDIT
+        BoardAudit audit;
+        const auto error=readCapacity(*this,fixed,r,&audit);
+        assert(audit.closed==closed && audit.restored==(closed && !decoded && !removed));
+        assert(audit.released==(audit.restored && fault!=15));
+        assert(!std::strcmp(audit.cleanup(), !closed ? "not-observed" :
+                            decoded || removed ? "pci-unconfirmed" :
+                            fault==15 ? "owner-unconfirmed" : "postconditions-observed"));
+        if (fault==8) assert(error && audit.released);
+#else
         const auto error=readCapacity(*this,fixed,r);
+#endif
         assert((!error)==success && !opened && reads<=1 && writes<=2);
         if (success) {
             assert(closed && !decoded && reads==1 && writes==2);

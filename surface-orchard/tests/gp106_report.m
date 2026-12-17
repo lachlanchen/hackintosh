@@ -111,6 +111,16 @@ static void boardReports(NSDictionary *prior) {
 #ifdef ORCHARD_PMU_WINDOW
     assert(report(d)==Stop);
     d[@"OrchardAperturePolicy"]=@"board-pmu-v1";
+#ifdef ORCHARD_BOARD_AUDIT
+    assert(report(d)==Stop);
+    d[@"OrchardAperturePolicy"]=@"board-audit-v1";
+    for (NSString *name in @[@"OrchardBoardStep",@"OrchardBoardFault",
+                              @"OrchardBoardTransaction",@"OrchardBoardCleanup"]) {
+        d[name]=@"postconditions-observed";
+        assert(report(d)==Stop);
+        [d removeObjectForKey:name];
+    }
+#endif
 #endif
 #endif
     for (NSString *key in d.allKeys) {
@@ -165,6 +175,10 @@ int main(void) {
 #ifdef ORCHARD_PMU_WINDOW
         assert(report(d)==Stop);
         d[@"OrchardAperturePolicy"]=@"board-pmu-v1";
+#ifdef ORCHARD_BOARD_AUDIT
+        assert(report(d)==Stop);
+        d[@"OrchardAperturePolicy"]=@"board-audit-v1";
+#endif
 #endif
 #endif
 #ifdef ORCHARD_ENGINE_PATHS
@@ -204,6 +218,30 @@ int main(void) {
         [d removeObjectForKey:@"OrchardVRAMMiB"];
 #endif
         assert(report(d)==WaitingForIdentity);
+#ifdef ORCHARD_BOARD_AUDIT
+        d[@"OrchardApertureState"]=@"unused-and-retired";
+        assert(report(d)==UnusedRetired);
+        for (NSString *key in d.allKeys) {
+            id saved=d[key];
+            [d removeObjectForKey:key];
+            assert(report(d)==Stop);
+            d[key]=saved;
+        }
+        for (NSString *key in @[@"OrchardBoot0",@"OrchardDecodeRestored",@"OrchardBAR0Check",
+                @"OrchardPCICommand",@"OrchardPCIDState",@"OrchardDecodeEnableIssued",
+                @"OrchardBoardVersion",@"OrchardBoardImages",@"OrchardBoardPreOS",
+                @"OrchardBoardStep",@"OrchardBoardFault",@"OrchardBoardTransaction",@"OrchardBoardCleanup",
+                @"OrchardTrainingMemoryStatus",@"OrchardHostMapping",@"OrchardMapperCheck",
+                @"OrchardInitBlocks",@"OrchardCombinedBlocks",@"OrchardPmuResult",
+                @"OrchardCopyMask",@"OrchardUnsharedMask",@"OrchardVRAMMiB",
+                @"OrchardAddressableMiB",@"OrchardEnginePaths"]) {
+            d[key]=@0;
+            assert(report(d)==Stop);
+            [d removeObjectForKey:key];
+        }
+        d[@"OrchardApertureState"]=@"waiting-for-local-request";
+        assert(report(d)==WaitingForIdentity);
+#endif
 #ifdef ORCHARD_POWER_DRAIN
         [d removeObjectForKey:@"OrchardPowerWindow"];
         assert(report(d)==Stop);

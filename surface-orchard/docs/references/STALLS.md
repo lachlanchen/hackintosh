@@ -255,3 +255,18 @@ read-only under a distinct name. The USB and internal device checks,
 1,042-file backup and recovery checks passed before any hardware request.
 These are observations on this machine, not an automated mount repair.
 Never infer disk identity from a path, case, or a prior disk number.
+
+### Next, 2026-12-17
+
+After the manual board test stopped, Bluetooth USB was absent and
+macOS recorded recurring Bluetooth service faults. This is not evidence
+of a bad pairing. Compare with a powered controller after automatic
+station startup. No firmware retry or service restart was requested.
+
+During a separate twelve-second interval, both project build process
+groups were suspended. One sample reached 100 C with THERMAL while
+`efilogin-helper` was busy. Two subsequent samples were 60 C without
+that limit. A later sample reached 95 C. This is evidence of throttling
+without a running compiler, not a cause for a specific blackout or a
+controlled comparison of the external cooler. The login service, power
+settings and thermal protections were left alone.

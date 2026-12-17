@@ -40,12 +40,15 @@ class Choice(Trial):
     """A nested GRUB menu. No saved selection or automatic experimental fallback."""
     @property
     def shortcut(self):
-        if (self.slug,self.revision) not in (("go","-2"),("next","-1")):
+        if (self.slug,self.revision) not in (("go","-2"),("next","-1"),("audit","-1")):
             raise ValueError("Unexpected combined menu")
+        daily=b"work" if self.slug=="audit" else b"native"
+        label=(b"Wi-Fi or GTX checks - manual startup" if self.slug=="audit"
+               else b"All devices - manual tests")
         return (b"set default=0\nunset fallback\nset timeout_style=menu\nset timeout=5\n"
                 b"menuentry 'macOS - automatic Wi-Fi and cameras' {\n"
-                b"  if chainloader /SB2/native/OpenCore.efi; then\n    boot\n  fi\n}\n"
-                b"menuentry 'All devices - manual tests [A]' --hotkey=a {\n"
+                b"  if chainloader /SB2/"+daily+b"/OpenCore.efi; then\n    boot\n  fi\n}\n"
+                b"menuentry '"+label+b" [A]' --hotkey=a {\n"
                 b"  if chainloader /SB2/"+self.slug.encode("ascii")+b"/OpenCore.efi; then\n    boot\n  fi\n}\n")
 
 

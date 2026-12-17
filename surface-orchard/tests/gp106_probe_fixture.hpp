@@ -108,6 +108,9 @@ public:
 #ifdef ORCHARD_BOARD_WINDOW
     const uint8_t *rom=nullptr;
     unsigned change=0,failedDrop=0;
+#ifdef ORCHARD_BOARD_AUDIT
+    unsigned changedWord=1023;
+#endif
 #ifdef ORCHARD_PMU_WINDOW
     unsigned pmu[5]={0,0,0,0,20u|(9u<<9)};
     unsigned changeGuard=0;
@@ -239,7 +242,11 @@ public:
             }
             if (index>=3) {
                 std::memcpy(page.words,rom+(off-0x300000),4096);
+#ifdef ORCHARD_BOARD_AUDIT
+                if (change==calls) page.words[changedWord]^=1;
+#else
                 if (change==calls) page.words[1023]^=1;
+#endif
             }
             page.physical=base+off;
             page.acquired=true;

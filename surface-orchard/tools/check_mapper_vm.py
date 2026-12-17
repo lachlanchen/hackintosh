@@ -147,8 +147,9 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
             raise ValueError("Each profile needs a distinct observer")
         files.update(grub)
         # Always keep both profiles, so an unintended fallback is observable.
-        install("SB2/native" if choice or work_profile else "EFI/OC", False, probe)
-        slug = ("work" if work_profile else "next" if choice=="next" else "go" if choice else
+        daily = "SB2/work" if choice=="audit" else "SB2/native"
+        install(daily if choice or work_profile else "EFI/OC", False, probe)
+        slug = ("work" if work_profile else choice if choice in ("audit","next") else "go" if choice else
                 "all" if all_devices else "fusion" if fusion else "compute")
         install("SB2/"+slug, not work_profile, trial)
         base = "SB2/"+slug if emulate else "SB2/native" if work_profile else "EFI/OC"
@@ -161,7 +162,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
                 raise ValueError("Automatic profile shortcut mismatch")
         elif choice:
             from stage_front_id import Choice
-            files[shortcut] = Choice(slug, "", "", "-1" if slug=="next" else "-2").shortcut
+            files[shortcut] = Choice(slug, "", "", "-2" if slug=="go" else "-1").shortcut
         elif all_devices and emulate:
             from stage_all import ALL
             if files[shortcut] != ALL.shortcut:
@@ -187,7 +188,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
             disk.makedirs("boot/grub")
             disk.makedirs("SB2/"+slug+"/Drivers")
             if choice or work_profile:
-                disk.makedirs("SB2/native/Drivers")
+                disk.makedirs(daily+"/Drivers")
         # The driver creates this directory if missing. Pre-create it so any
         # subsequent disk change, including a new variable file, fails the test.
         if emulate:
@@ -275,7 +276,7 @@ def guest(qemu, bios, work, image, *, manual=False):
 def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False, choice=False,
         work_profile=False):
     selected=sum((fusion,all_devices,bool(choice),work_profile))
-    if choice not in (False,True,"next"):
+    if choice not in (False,True,"next","audit"):
         raise ValueError("Unexpected timed menu")
     if selected>1 or (selected and grub_dir is None):
         raise ValueError("Choose one combined profile with the reviewed GRUB loaders")
@@ -343,6 +344,8 @@ if __name__ == "__main__":
     choice.add_argument("--choice", action="store_true", help="Test both go.cfg timeout and manual A selection")
     choice.add_argument("--next-menu", dest="choice", action="store_const", const="next",
                         help="Test both next.cfg timeout and manual A selection")
+    choice.add_argument("--audit-menu", dest="choice", action="store_const", const="audit",
+                        help="Test audit.cfg with automatic work or manual diagnostics")
     args = parser.parse_args()
     run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
         grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices, choice=args.choice,

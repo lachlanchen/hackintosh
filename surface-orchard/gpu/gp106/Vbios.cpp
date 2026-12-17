@@ -237,6 +237,18 @@ Result Reader::directory(uint32_t addr) {
 }
 }
 
+#ifdef ORCHARD_BOARD_AUDIT
+bool closedPrefix(Bytes file) {
+    if (!file.p || !file.size || file.size>maxBytes || file.size%4096) return false;
+    // The image walker ignores PCIR pointers past its end. Those bytes
+    // might still exist on the card; never truncate such a candidate.
+    for (uint32_t i=0;i<file.size;i+=512)
+        if (le16(file.p+i)==0xaa55 && !file.has(i+le16(file.p+i+0x18),24)) return false;
+    Reader reader{file, {}, {}, 0};
+    return reader.images()==Result::layoutOnly && reader.layout.primary.offset==0;
+}
+#endif
+
 Result inspect(Bytes file, Layout &output) {
     output = {};
     if (!file.p || file.size > maxBytes) return Result::malformed;

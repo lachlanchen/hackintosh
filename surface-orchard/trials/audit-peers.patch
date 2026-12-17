@@ -1,0 +1,30 @@
+--- a/BoardGate.inc
++++ b/BoardGate.inc
+@@ -66,1 +66,2 @@
+-inline bool pmuParent(IOPCIDevice &pci) {
++inline bool pmuParent(IOPCIDevice &pci) {
++    if (!mark(pci,"orchard,gp106-audit-trial")) return false;
+@@ -79,1 +80,22 @@
+-        return same(g,"OrchardAperturePolicy","board-pmu-v1") &&
++        if (!same(g,"OrchardAperturePolicy","board-audit-v1") ||
++            g.getProperty("OrchardBoardStep") || g.getProperty("OrchardBoardFault") ||
++            g.getProperty("OrchardBoardTransaction") || g.getProperty("OrchardBoardCleanup"))
++            return false;
++        if (same(g,"OrchardApertureState","unused-and-retired")) {
++            static constexpr const char *absent[]={
++                "OrchardBoot0","OrchardBAR0Check","OrchardPCIDState","OrchardPCICommand",
++                "OrchardDecodeEnableIssued","OrchardDecodeRestored","OrchardTrainingMemoryStatus",
++                "OrchardHostMapping","OrchardMapperCheck","OrchardEnginePaths","OrchardCopyMask",
++                "OrchardUnsharedMask","OrchardVRAMMiB","OrchardAddressableMiB","OrchardBoardVersion",
++                "OrchardBoardImages","OrchardBoardPreOS","OrchardInitBlocks","OrchardCombinedBlocks",
++                "OrchardPmuResult"
++            };
++            for (auto key:absent) if (g.getProperty(key)) return false;
++            return same(g,"OrchardTrainingMemoryState","awaiting-identity") &&
++                same(g,"OrchardCapacityState","awaiting-memory") &&
++                same(g,"OrchardBoardState","awaiting-inventory") &&
++                same(g,"OrchardPathPolicy","domains-v2") &&
++                same(g,"OrchardDomainPolicy","direct-survey-v1") &&
++                same(g,"OrchardPowerWindow","drain-v1");
++        }
++        return

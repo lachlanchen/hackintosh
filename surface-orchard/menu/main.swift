@@ -16,6 +16,15 @@ struct Link {
     var interface = ""
     var entry: UInt64 = 0
     var native = false
+    var boardReadFailed = false
+    static func failedBoardRead() -> Bool {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("OrchardGP106Qualification"))
+        guard service != IO_OBJECT_NULL else { return false }
+        defer { IOObjectRelease(service) }
+        let state = IORegistryEntryCreateCFProperty(service, "OrchardBoardState" as CFString,
+                                                   kCFAllocatorDefault, 0)?.takeRetainedValue()
+        return state as? String == "read-not-confirmed"
+    }
     func port(_ driver: RadioBuild) -> Port? {
         driver.ready(self) ? Port(driver: driver, name: interface, entry: entry) : nil
     }
@@ -222,7 +231,10 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var awake = DispatchWorkItem {}
     private var timer: Timer?
     private func linkState() -> Link {
-        testing ? Link(present: true, interface: "en7", entry: 42) : Link.read()
+        if testing { return Link(present: true, interface: "en7", entry: 42) }
+        var link = Link.read()
+        if radio == .fusion && !link.present { link.boardReadFailed = Link.failedBoardRead() }
+        return link
     }
     private func joinable(_ link: Link) -> Bool {
         !awake.isCancelled && radio.ready(link) && !link.active && !joining && !scanning
@@ -287,7 +299,8 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             precondition(item.button?.image != nil)
             radio = .fusion
             rebuild()
-            precondition(menu.items.first?.title == "Fusion: Wi-Fi station not ready")
+            precondition(menu.items.first?.title == "Test boot: Wi-Fi station not ready")
+            precondition(menu.items.filter { $0.action == #selector(openAirDrop) }.count == 1)
             precondition(!menu.items.contains { $0.title == "Remembered" || $0.action == #selector(showJoin)
                 || $0.action == #selector(scan) || $0.action == #selector(joinSaved(_:))
                 || $0.action == #selector(toggleLoginPower) || $0.action == #selector(wifiSettings) })
@@ -296,6 +309,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 rebuild()
                 let available = driver == .normal || driver == .scanList
                 let apple = driver == .nativeTrial
+                precondition(menu.items.contains { $0.action == #selector(openAirDrop) } == apple)
                 precondition((menu.items.first { $0.action == #selector(wifiSettings) }?.isEnabled == true) == apple)
                 for action in [#selector(joinSaved(_:)), #selector(showJoin), #selector(scan)] {
                     let entry = menu.items.first { $0.action == action }
@@ -455,6 +469,18 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return entry
         }
         row(radio.title(link))
+        if radio == .nativeTrial || radio == .fusion {
+            menu.addItem(.separator())
+            let sharing = row("AirDrop in Finder...", #selector(openAirDrop), AppleSharing.finder != nil)
+            sharing.image = NSImage(systemSymbolName: "airdrop", accessibilityDescription: nil)
+            if sharing.image == nil, let url = AppleSharing.finder {
+                let image = NSWorkspace.shared.icon(forFile: url.path)
+                image.size = NSSize(width: 16, height: 16)
+                sharing.image = image
+            }
+            sharing.toolTip = "Open Apple's AirDrop window without changing visibility"
+            row(testing ? "Peer Wi-Fi not detected" : AppleSharing.peerStatus())
+        }
         if radio.manualTrial {
             menu.addItem(.separator())
             if radio == .fusion && link.native && link.validPort {
@@ -610,6 +636,10 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
+    }
+    @objc func openAirDrop() {
+        guard !testing, radio == .nativeTrial || radio == .fusion, let url = AppleSharing.finder else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
     @objc func bluetooth() {
         guard !testing else { return }
@@ -920,14 +950,19 @@ if CommandLine.arguments.contains("--test-refresh") {
         missing.removeValue(forKey: name)
         precondition(!RadioBuild.combined(build: "24G720", drivers: missing))
     }
-    precondition(RadioBuild.fusion.title(Link()) == "Fusion: waiting for manual Wi-Fi startup")
+    precondition(RadioBuild.fusion.title(Link()) == "Test boot: Wi-Fi starts manually")
+    precondition(RadioBuild.fusion.title(Link(boardReadFailed: true)) == "Wi-Fi off: GTX test stopped")
+    for name in ["awdl0", "awdl1", "awdl2147483647"] { precondition(AppleSharing.peerName(name)) }
+    for name in ["awdl", "awdl00", "awdl+1", "awdl2147483648", "en1", "awdl0\n"] {
+        precondition(!AppleSharing.peerName(name))
+    }
     for build in [RadioBuild.normal, .scanList, .unknown, .retired, .nativeTrial, .compute, .fusion] {
         precondition(native.port(build) == nil)
         precondition(build.onOpen(link: native, saved: false, busy: false) == .none)
     }
     native.active = true
     precondition(RadioBuild.nativeTrial.title(native) == "Apple Wi-Fi: link active")
-    precondition(RadioBuild.fusion.title(native) == "Fusion: Apple Wi-Fi active")
+    precondition(RadioBuild.fusion.title(native) == "Test boot: Apple Wi-Fi active")
     let port = idle.port(.normal)!
     precondition(port == online.port(.normal) && port != idle.port(.scanList))
     precondition(port != Link(present: true, interface: "en5", entry: 19).port(.normal))

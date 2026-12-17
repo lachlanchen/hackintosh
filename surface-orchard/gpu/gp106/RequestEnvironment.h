@@ -25,6 +25,9 @@ static bool markedParent(io_service_t s) {
         [property(pci,CFSTR("orchard,gp106-sizing-trial")) isEqual:marker] &&
 #ifdef ORCHARD_PMU_WINDOW
         [property(pci,CFSTR("orchard,gp106-pmu-trial")) isEqual:marker] &&
+#ifdef ORCHARD_BOARD_AUDIT
+        [property(pci,CFSTR("orchard,gp106-audit-trial")) isEqual:marker] &&
+#endif
 #endif
 #endif
 #endif

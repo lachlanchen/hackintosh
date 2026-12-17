@@ -21,7 +21,11 @@ static QualificationReport compareReport(NSDictionary *d) {
 #ifdef ORCHARD_PMU_WINDOW
     OSString bdf("2:0:0"),other("1:0:0");
     device.props["pcidebug"]=&bdf;
-    const char *tags[]={"manual","memory","path","drain","lease","host","sizing","pmu"};
+    const char *tags[]={"manual","memory","path","drain","lease","host","sizing","pmu"
+#ifdef ORCHARD_BOARD_AUDIT
+                       ,"audit"
+#endif
+    };
     for (auto tag:tags) device.props[std::string("orchard,gp106-")+tag+"-trial"]=&mark;
 #endif
     for (NSString *field in d) {
@@ -91,7 +95,7 @@ static QualificationReport compareReport(NSDictionary *d) {
         assert(!gpuReleased());
         device.inactive=false;
         g.afterCopy=[](IORegistryEntry &owner,const char *key) {
-            if (!strcmp(key,"OrchardTrainingMemoryStatus"))
+            if (!strcmp(key,"OrchardTrainingMemoryState"))
                 static_cast<IOService &>(owner).inactive=true;
         };
         assert(!gpuReleased() && g.inactive);

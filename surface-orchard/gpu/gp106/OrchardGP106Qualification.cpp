@@ -213,7 +213,9 @@ bool OrchardGP106Qualification::start(IOService *provider) {
     if (!supported(pci) || !IOService::start(provider) ||
 #ifdef ORCHARD_CAPACITY_ONLY
 #ifdef ORCHARD_BOARD_WINDOW
-#ifdef ORCHARD_PMU_WINDOW
+#ifdef ORCHARD_BOARD_AUDIT
+        !setProperty("OrchardAperturePolicy","board-audit-v1") ||
+#elif defined(ORCHARD_PMU_WINDOW)
         !setProperty("OrchardAperturePolicy","board-pmu-v1") ||
 #elif defined(ORCHARD_BOOT_LIMITS)
         !setProperty("OrchardAperturePolicy","board-sizing-v1") ||
@@ -425,8 +427,15 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
 #ifdef ORCHARD_CAPACITY_ONLY
     const bool memory=dict->getObject("QualifyTrainingMemory")==kOSBooleanTrue;
 #ifdef ORCHARD_BOARD_WINDOW
+#ifdef ORCHARD_BOARD_AUDIT
+    const bool inspectBoard=dict->getObject("AuditGP106BoardLayout")==kOSBooleanTrue;
+    const bool decline=dict->getObject("RetireUnusedGP106")==kOSBooleanTrue;
+    if (!identity && !memory && !inspectBoard && !decline &&
+        dict->getObject("InspectGP106Inventory")!=kOSBooleanTrue)
+#else
     const bool inspectBoard=dict->getObject("CheckGP106BoardLayout")==kOSBooleanTrue;
     if (!identity && !memory && !inspectBoard && dict->getObject("InspectGP106Inventory")!=kOSBooleanTrue)
+#endif
 #elif defined(ORCHARD_INVENTORY_ONLY)
     if (!identity && !memory && dict->getObject("InspectGP106Inventory")!=kOSBooleanTrue)
 #else
@@ -452,6 +461,12 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
 #endif
 #endif
     if (supported(pci) && !isInactive() && getProvider()==pci) {
+#ifdef ORCHARD_BOARD_AUDIT
+        if (decline) {
+            if (!pci->isOpen() && gate.declineUnused() && window.running() &&
+                __atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE)==1 && !pci->isOpen()) result=kIOReturnSuccess;
+        } else
+#endif
         if (identity) result=identifyOnce(pci);
         else if (memory) result=mapOnce(pci);
 #ifdef ORCHARD_BOARD_WINDOW
@@ -476,6 +491,17 @@ IOReturn OrchardGP106Qualification::setProperties(OSObject *value) {
         revokeReport();
         result=out==orchard::PowerDrain::Exit::ackFailed ? kIOReturnIOError : kIOReturnNotReady;
     }
+#ifdef ORCHARD_BOARD_AUDIT
+    if (decline && result==kIOReturnSuccess) {
+        if (!supported(pci) || isInactive() || getProvider()!=pci || pci->isOpen() ||
+            __atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE)!=1 ||
+            !setProperty("OrchardApertureState","unused-and-retired") ||
+            __atomic_load_n(&powerGeneration,__ATOMIC_ACQUIRE)!=1) {
+            revokeReport();
+            result=kIOReturnNotReady;
+        }
+    }
+#endif
 #endif
 #else
     if (supported(pci) && !isInactive() && getProvider()==pci)

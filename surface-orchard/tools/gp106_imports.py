@@ -42,6 +42,8 @@ SIZING = ("e72ad399c6cd497e65ff036698fc10759ac6bb91accb11d55291c2a3be7e14c8",
           "f2d25219893ea384f73426b38ecf72ac495dfe19168f17910f78b89ea2c1588b", HOST_SURVEY[2])
 PMU = ("3b630f0da73d0aed5d457b29a08e2eac2c0140eb4bc66890deac0e30c5bdc3f2",
        "75a025445c9200119b81662d7692b2e9b16fa787bf883eb3e727cfd4d99d6727", HOST_SURVEY[2])
+AUDIT = ("9d0fad7e9dc35288c09cdf2705245014fb778ad48bd90d0aeedd79dae71f2b99",
+         "5033c1f7cc0a3c5ac546e0ac501fac2a5452329d5688bfb135ceaeeb08b4c18a", PMU[2])
 
 
 COPY_OBJECT = "002d5df28a52a16a1814b68581c2c103fa5f0161867aa7fe74d96e9ef8e39f2a"
@@ -170,14 +172,15 @@ def _object(path, label, filename, expected, counts, owners, forbidden=frozenset
 
 
 def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False, lease=False,
-              host_survey=False, sizing=False, pmu=False):
+              host_survey=False, sizing=False, pmu=False, audit=False):
     bundle = bundle.absolute()
     name = bundle.stem
     if bundle.name != name+".kext" or name not in BUILDS or bundle.resolve(strict=True) != bundle:
         raise ValueError("Expected a local GP106 trial bundle without symlinks")
     modes = [build for enabled, build in ((capacity, CAPACITY), (survey, INVENTORY),
                                           (board, BOARD), (paths, PATHS), (drain, DRAIN), (lease, LEASE),
-                                          (host_survey, HOST_SURVEY), (sizing, SIZING), (pmu, PMU))
+                                          (host_survey, HOST_SURVEY), (sizing, SIZING), (pmu, PMU),
+                                          (audit, AUDIT))
              if enabled]
     if len(modes) > 1 or (modes and name != "OrchardGP106Qualification"):
         raise ValueError("Choose one separate qualification build")
@@ -189,10 +192,10 @@ def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False,
 
 
 def verify(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False, lease=False,
-           host_survey=False, sizing=False, pmu=False):
+           host_survey=False, sizing=False, pmu=False, audit=False):
     bundle = bundle.absolute()
     files,counts = _reviewed(bundle,capacity=capacity,survey=survey,board=board,paths=paths,
-                             drain=drain,lease=lease,host_survey=host_survey,sizing=sizing,pmu=pmu)
+                             drain=drain,lease=lease,host_survey=host_survey,sizing=sizing,pmu=pmu,audit=audit)
     providers = resolve(bundle)
     expected = {"com.apple.kpi."+key: n for key, n in zip(("iokit", "libkern", "mach", "bsd"), counts) if n}
     expected["com.apple.iokit.IOPCIFamily"] = 4
@@ -205,11 +208,12 @@ def verify(bundle, *, capacity=False, survey=False, board=False, paths=False, dr
 def check_build(mode,bundle):
     """Compare bytes without requiring the build host to have the target BootKC."""
     if (bundle.name!="OrchardGP106Qualification.kext" or
-            mode not in ("qualification","capacity","inventory","board","paths","drain","lease","host-survey","sizing","pmu")):
+            mode not in ("qualification","capacity","inventory","board","paths","drain",
+                         "lease","host-survey","sizing","pmu","audit")):
         raise ValueError("Expected a named qualification build")
     _reviewed(bundle,capacity=mode=="capacity",survey=mode=="inventory",board=mode=="board",
               paths=mode=="paths",drain=mode=="drain",lease=mode=="lease",
-              host_survey=mode=="host-survey",sizing=mode=="sizing",pmu=mode=="pmu")
+              host_survey=mode=="host-survey",sizing=mode=="sizing",pmu=mode=="pmu",audit=mode=="audit")
     print(f"Matched pinned {mode} executable and plist. Boot import verification remains separate.")
 
 

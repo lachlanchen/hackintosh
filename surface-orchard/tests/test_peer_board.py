@@ -30,14 +30,14 @@ class BoardTests(unittest.TestCase):
         return file
 
     def test_owns_mapper_and_gate(self):
-        for kind in ("lease", "pmu"):
+        for kind in ("lease", "pmu", "audit"):
             b = Board(self.root, kind)
             old = self.owner/MAPPER[0]
             old.write_bytes(b"earlier mapper")
             b.apply(self.owner)
             self.assertEqual(old.read_bytes(), MAPPER[0].name.encode())
-            self.assertEqual("-DORCHARD_PMU_WINDOW" in b.flags, kind == "pmu")
-            self.assertEqual((self.owner/PMU[0]).is_file(), kind == "pmu")
+            self.assertEqual("-DORCHARD_PMU_WINDOW" in b.flags, kind != "lease")
+            self.assertEqual((self.owner/PMU[0]).is_file(), kind != "lease")
             reports = [self.report("main", [self.owner/p for p in b.policy[:3]]),
                        self.report("host", [self.owner/p for p in b.policy[3:]])]
             b.dependencies(self.owner, reports)

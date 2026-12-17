@@ -13,10 +13,28 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
         return kIOReturnNoMemory;
     }
     BoardEvidence report{};
+#ifdef ORCHARD_BOARD_AUDIT
+    BoardAudit &audit=session.audit;
+    const char *error=readCapacity(session,receipt,report,&audit);
+#else
     const char *error=readCapacity(session,receipt,report);
+#endif
     IOFree(session.scratch,sizeof(BoardScratch));
     session.scratch=nullptr;
+#ifdef ORCHARD_BOARD_AUDIT
+    if (!error && !session.released(receipt)) {
+        audit.released=false;
+        error="owner-changed";
+    }
+    if (error || audit.fault || !audit.drops || !audit.closed || !audit.restored || !audit.released) {
+        // Diagnostics only. Never give a failed transaction a release state.
+        setProperty("OrchardBoardStep",audit.phase);
+        setProperty("OrchardBoardFault",audit.fault ? audit.fault : "outside-window");
+        setProperty("OrchardBoardTransaction",error ? error : "incomplete");
+        setProperty("OrchardBoardCleanup",audit.cleanup());
+#else
     if (error || !session.released(receipt)) {
+#endif
         setProperty("OrchardBoardState","read-not-confirmed");
         return kIOReturnIOError;
     }

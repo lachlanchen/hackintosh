@@ -12,6 +12,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import check_gpu as gpu
 
 
+class AuditFailure(unittest.TestCase):
+    def test_only_matching_failed_reads_are_printed(self):
+        import fusion_state as f
+        node=dict(IOObjectClass=gpu.MANUAL,CFBundleIdentifier=f.GPU,IORegistryEntryID=23,
+                  OrchardAperturePolicy="board-audit-v1",OrchardDomainPolicy="direct-survey-v1",
+                  OrchardBoardState="read-not-confirmed",OrchardBoardStep="rom-compare",
+                  OrchardBoardFault="deadline",OrchardBoardTransaction="size-not-confirmed",
+                  OrchardBoardCleanup="postconditions-observed")
+        def device(*rows):
+            return f.marks(f.BOARD_KEYS+f.LEASE_KEYS+f.PMU_KEYS+f.AUDIT_KEYS) | {"IORegistryEntryChildren":rows}
+        original=device(node)
+        message=gpu.audit_failure(original,device(dict(node)))
+        self.assertIn("step=rom-compare fault=deadline",message)
+        self.assertIn("Do not retry",message)
+        for changed in (None,device(),device(node,node),device(node|{"IORegistryEntryID":24}),
+                        device(node|{"OrchardBoardFault":"unmap"})):
+            self.assertIsNone(gpu.audit_failure(original,changed))
+        for key in (*f.AUDIT_FAULT,"OrchardBoardState","OrchardAperturePolicy","CFBundleIdentifier"):
+            for value in (None,"not-a-status",[],b"deadline","deadline\nextra"):
+                invalid=device(node|{key:value})
+                self.assertIsNone(gpu.audit_failure(invalid,invalid))
+
+
 def header(body):
     data = bytearray(b"DMAR" + struct.pack("<IB", 36 + len(body), 1) + bytes(27) + body)
     data[9] = -sum(data) % 256

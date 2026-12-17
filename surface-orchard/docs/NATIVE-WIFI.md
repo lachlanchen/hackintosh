@@ -340,7 +340,8 @@ both event orderings. All 160 invalid inputs were rejected before a
 new host request, including an unknown first address with a valid second
 choice. This is not permission to choose a different access point.
 
-With `ORCHARD_NATIVE_BINARY` set to the kext **executable**, the
+With `ORCHARD_NATIVE_BINARY` set to the **executable inside the kext**
+(keep its matching `Contents/Info.plist`), the
 [negative tests](../tests/test_native_layout.py) also change in-memory
 readbacks of the table, sizes, beacon consumer, scan and join producers. Each of
 the eleven event substitutions and eighteen other mutations was rejected. A clean
@@ -1418,6 +1419,16 @@ completion failures, all four permitted initial PCI command words,
 The recorded 12, 15 and 16 builds passed their own binary checks and
 each refused both other revisions. No on-card DMA, association, wake,
 Bluetooth or peer transfer is claimed for binding-16.
+
+**Mapper lifetime check, 2026-12-17.** The matching total of 1,458
+method slots does not establish who handles power changes. The regular
+station inherits controller slots 128, 257 and 258 from IOService.
+The mapped station must handle termination and both power notifications
+itself. The [verifier](../tools/native_layout.py) now checks each exact
+binding against the mapper policy from the matching plist. The recorded
+binding-12 and binding-18 audit binaries passed (231 and 234 local
+methods respectively). Each rejected the other policy. This verifies
+dispatch, not attachment, a suspend/resume cycle or a transfer.
 
 ### Isolated radio mapper bundle
 
@@ -3311,8 +3322,10 @@ are still unverified.
 uses a second private build alongside the pinned binding-18 Fusion
 station. Give it the source directory reported by either
 `bash scripts/build_marvell.sh native-board-lease` (the Kingston
-mapper policy) or `bash scripts/build_marvell.sh native-board-pmu`
-(the [PMU rehearsal](FUSION.md#read-only-pmu-rehearsal)).
+mapper policy), `bash scripts/build_marvell.sh native-board-pmu`
+(the [PMU rehearsal](FUSION.md#read-only-pmu-rehearsal)) or
+`bash scripts/build_marvell.sh native-board-audit`
+(the [station or board audit](FUSION.md#station-or-board-audit)).
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -4044,6 +4057,24 @@ Even a distinct result needs independent clock evidence and a live
 Apple peer interface before testing discovery and transfers in both
 directions with an iPhone. Wi-Fi association and Bluetooth audio alone
 are not that evidence.
+
+### Apple menu and peer status
+
+On the recorded macOS build the menu treats matched combined driver
+triples as display-only. Orchard does not ask Keychain for saved networks,
+start an AirPods reconnect or request radio power on those trials. It
+distinguishes the GPU board stop from a pending manual station. A mixed
+set or a different macOS build cannot gain login power from the menu.
+On the daily profile the existing one-shot Apple Wi-Fi power preference
+is on by default unless the owner turns it off.
+
+The **AirDrop in Finder** command opens only the bundled
+`com.apple.finder.Open-AirDrop` app, on click. The menu checks local
+interface names for a canonical `awdl` unit. It does not probe other
+devices, change visibility or treat a name as evidence of a link.
+Use `./orchard airdrop` for the stricter Marvell interface check.
+An actual iPhone discovery and completed transfers in both directions
+remain separate tests. No other sharing service is substituted.
 
 ### Same-LAN alternative
 

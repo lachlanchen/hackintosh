@@ -15,6 +15,12 @@ receipt=false
 roles=false
 lease=false
 pmu=false
+audit=false
+if [[ ${1:-} == native-board-audit ]]; then
+  [[ $# == 1 ]] || exit 2
+  audit=true
+  set -- native-board-pmu
+fi
 if [[ ${1:-} == native-board-pmu ]]; then
   [[ $# == 1 ]] || exit 2
   pmu=true
@@ -50,6 +56,7 @@ case "${1:-baseline}" in
     if [[ $roles == true ]]; then results="$root/results/native-board-roles"; fi
     if [[ $lease == true ]]; then results="$root/results/native-board-lease"; fi
     if [[ $pmu == true ]]; then results="$root/results/native-board-pmu"; fi
+    if [[ $audit == true ]]; then results="$root/results/native-board-audit"; fi
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
     if [[ $(git -C "$wcl" rev-parse HEAD) != "$wcl_revision" ]]; then
@@ -58,7 +65,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease|native-board-pmu]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease|native-board-pmu|native-board-audit]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -219,6 +226,9 @@ if [[ ${1:-baseline} == native* ]]; then
               if [[ $pmu == true ]]; then cp "$root"/gpu/gp106/{BootLimits,PmuReport}.h orchard/; fi
             fi
             /usr/bin/patch -d orchard -F 0 -p1 < "$root/trials/board-peers.patch"
+            if [[ $audit == true ]]; then
+              /usr/bin/patch -d orchard -F 0 -p1 < "$root/trials/audit-peers.patch"
+            fi
           fi
           /usr/bin/patch -F 0 -p1 < "$root/trials/native-fusion.patch"
           if [[ $receipt == true ]]; then
@@ -309,6 +319,7 @@ if [[ ${1:-baseline} == native* ]]; then
     verify_flags=(--roles)
     if [[ $lease == true ]]; then verify_flags=(--lease); fi
     if [[ $pmu == true ]]; then verify_flags=(--pmu); fi
+    if [[ $audit == true ]]; then verify_flags=(--audit); fi
     mapper_flags+=(--roles)
     python3 -B "$root/tools/station_span.py" "$source" "${mapper_flags[@]}"
   fi

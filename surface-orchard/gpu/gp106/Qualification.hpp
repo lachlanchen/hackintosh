@@ -24,6 +24,11 @@ class Qualification {
     }
 public:
     bool beginIdentity() { return move(Waiting,Checking); }
+#ifdef ORCHARD_BOARD_AUDIT
+    // Same atomic word as identification. Only an untouched service can
+    // surrender access and there is no transition back to Waiting.
+    bool declineUnused() { return move(Waiting,Spent); }
+#endif
     static bool confirmed(const Evidence &e, Config afterClose) {
         return dmaIdle(e.initial) && same(e.initial,afterClose) && e.changed && e.restored &&
                e.read && e.boot0==0x136000a1;
