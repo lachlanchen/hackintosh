@@ -287,3 +287,13 @@ for automatic Marvell firmware startup, require the USB function at
 both checks, and compare the Bluetooth launch count and CPU limits
 before starting a workload. A running process by itself is insufficient.
 Do not clear the combined-trial stop or erase Bluetooth pairings.
+
+**Same boot, December 18 (local time).** The next 60-second sample
+went from 3,429 to 3,433 service launches, last exit nonzero. The USB
+controller was still missing. All 31 retained Bluetooth user-fault
+reports from this boot had `isSimulated=1`, `EXC_GUARD` and
+`os_fault_with_payload`. Count these separately: neither the number of
+reports nor a single "running" snapshot measures how often launchd
+starts the service. The reports do not establish what caused an exit.
+Repeat `./orchard bluetooth --seconds 60` with a powered controller
+before attributing stalls to this behavior.
