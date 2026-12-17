@@ -49,14 +49,43 @@ static void IOFree(void *ptr,size_t bytes) {
 }
 #define OSSafeReleaseNULL(p) do { if (p) (p)->release(); (p)=nullptr; } while (0)
 
+#ifdef ORCHARD_PUMP_TEST
+#include "peer_thread_call.inc"
+#endif
 struct TestService {
     unsigned refs=1;
     bool inactive=false;
     TestService() { ++objects; }
     virtual ~TestService() { assert(objects); --objects; }
     void retain() { assert(refs); ++refs; }
-    void release() { assert(refs); if (!--refs) delete this; }
+    void release() { assert(refs); if (!--refs) { free(); delete this; } }
+    virtual void free() {}
     bool isInactive() const { return inactive; }
+    virtual bool terminate(unsigned) { inactive=true; return true; }
+#ifdef ORCHARD_PUMP_TEST
+    TestService *provider=nullptr;
+    unsigned notifications=0,lastOptions=0;
+    bool init() { return pumpFault!=1; }
+    bool attach(TestService *p) {
+        if (pumpFault==4) return false;
+        provider=p;
+        return true;
+    }
+    bool start(TestService *p) { assert(p==provider); return pumpFault!=5; }
+    void detach(TestService *p) { assert(p==provider); provider=nullptr; }
+    TestService *getProvider() { return provider; }
+    virtual bool requestTerminate(TestService *p,IOOptionBits opts) {
+        assert(p==provider);
+        return terminate(opts);
+    }
+    virtual bool willTerminate(TestService *p,IOOptionBits) { return p==provider; }
+    virtual bool didTerminate(TestService *p,IOOptionBits opts,bool *defer) {
+        assert(p==provider && !*defer);
+        lastOptions=opts;
+        ++notifications;
+        return true;
+    }
+#endif
 };
 using OSObject=TestService;
 struct IO80211WorkQueue {
@@ -222,6 +251,22 @@ struct OrchardPeerInterface: IO80211SkywalkInterface, OrchardPeerTiming<IO80211A
     bool withdraw();
     void stop(IO80211Controller *c) { assert(c==controller && started && !bsd); started=false; }
     void detach(IO80211Controller *c) { assert(c==controller && !started && attached); attached=false; }
+    bool delayed=false,held=false;
+    unsigned requested=0;
+    bool getParentEntry(int plane) const { assert(plane==gIOServicePlane); return attached; }
+    bool isOpen() const { return held; }
+    void finishStop() {
+        assert(inactive && !controller->work.gate);
+        stop(controller);
+        detach(controller);
+    }
+    bool terminate(unsigned opts) override {
+        assert(!opts && !controller->work.gate && !inactive && !requested && !bsd);
+        inactive=true;
+        ++requested;
+        if (!delayed) finishStop();
+        return true;
+    }
     ~OrchardPeerInterface() override { assert(!started && !attached); }
 };
 struct OrchardPeerPort: IONetworkInterface {

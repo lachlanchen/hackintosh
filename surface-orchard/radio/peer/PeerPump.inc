@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "PeerPump.hpp"
+OSDefineMetaClassAndStructors(OrchardPeerPump,IOService)
+
+OrchardPeerPump *OrchardPeerPump::install(MarvellW8897Controller *c) {
+    if (!c || c->isInactive()) return nullptr;
+    auto *p=new OrchardPeerPump;
+    if (!p) return nullptr;
+    if (p->init() && (p->lock=IOLockAlloc()) &&
+        (p->call=thread_call_allocate_with_options(fired,p,THREAD_CALL_PRIORITY_KERNEL,
+                                                    THREAD_CALL_OPTIONS_ONCE)) && p->attach(c)) {
+        if (p->start(c)) return p;
+        p->detach(c);
+    }
+    p->release();
+    return nullptr;
+}
+
+bool OrchardPeerPump::arm(MarvellW8897Controller *c,Host *h,uint64_t generation) {
+    if (!c || !h || !generation || generation>UINT32_MAX || isInactive() ||
+        c->isInactive() || c!=getProvider() || c->isCommandProhibited(0)) return false;
+    IOLockLock(lock);
+    const bool startNow=!closing && phase==Phase::fresh;
+    if (startNow) {
+        phase=Phase::active;
+        controller=c;
+        context=h;
+        token=generation;
+        retain();
+        c->retain();
+    }
+    IOLockUnlock(lock);
+    if (startNow) thread_call_enter(call);
+    return startNow;
+}
+
+void OrchardPeerPump::closeLocked() {
+    closing=true;
+    if (controller) controller->peerOwner.endAdmission();
+}
+
+bool OrchardPeerPump::requestTerminate(IOService *p,IOOptionBits opts) {
+    if (p!=getProvider()) return false;
+    IOLockLock(lock);
+    providerEnding=true;
+    closeLocked();
+    IOLockUnlock(lock);
+    return IOService::requestTerminate(p,opts);
+}
+
+bool OrchardPeerPump::terminate(IOOptionBits opts) {
+    // An independent attempt cannot drop the child's provider edge in
+    // the middle of a callback. A later attempt after the drain is safe.
+    IOLockLock(lock);
+    closeLocked();
+    const bool allowed=providerEnding || phase!=Phase::active;
+    IOLockUnlock(lock);
+    return allowed && IOService::terminate(opts);
+}
+
+bool OrchardPeerPump::willTerminate(IOService *p,IOOptionBits opts) {
+    IOLockLock(lock);
+    closeLocked();
+    IOLockUnlock(lock);
+    return IOService::willTerminate(p,opts);
+}
+
+bool OrchardPeerPump::didTerminate(IOService *p,IOOptionBits opts,bool *defer) {
+    IOLockLock(lock);
+    closeLocked();
+    const bool wait=phase==Phase::active && p==controller;
+    if (wait) {
+        if (!deferred) options=opts;
+        deferred=true;
+        *defer=true;
+    }
+    IOLockUnlock(lock);
+    return wait || IOService::didTerminate(p,opts,defer);
+}
+
+void OrchardPeerPump::fired(thread_call_param_t data,thread_call_param_t) {
+    static_cast<OrchardPeerPump *>(data)->turn();
+}
+
+void OrchardPeerPump::turn() {
+    IOLockLock(lock);
+    const bool drain=closing || last==Advance::draining;
+    IOLockUnlock(lock);
+    const auto next=controller->peerOwner.service(controller,context,token,drain);
+    // A first rejection precedes the worker pin. Once engaged, only
+    // done permits dropping the pins; a refused callback is not a stop.
+    if (next==Advance::done || (last==Advance::rejected && next==Advance::rejected))
+        return finish();
+    const bool stopping=drain || next==Advance::draining || next==Advance::rejected;
+    const auto state=stopping ? Advance::draining : next;
+    if (state!=last) interval=0;
+    last=state;
+    if (state==Advance::renewing) interval=interval ? 250 : 100;
+    else {
+        const unsigned cap=stopping ? 250 : 64;
+        interval=!interval ? 4 : interval<cap/2 ? 2*interval : cap;
+    }
+    uint64_t deadline=0;
+    clock_interval_to_deadline(interval,kMillisecondScale,&deadline);
+    thread_call_enter_delayed(call,deadline);
+}
+
+void OrchardPeerPump::finish() {
+    IOLockLock(lock);
+    auto *c=controller;
+    const bool notify=deferred;
+    const auto opts=options;
+    phase=Phase::finished;
+    controller=nullptr;
+    context=nullptr;
+    token=0;
+    deferred=false;
+    IOLockUnlock(lock);
+    if (notify) {
+        bool defer=false;
+        IOService::didTerminate(c,opts,&defer);
+    }
+    c->release();
+    release();
+}
+
+void OrchardPeerPump::free() {
+    if (call) thread_call_free(call);
+    if (lock) IOLockFree(lock);
+    IOService::free();
+}

@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+#ifndef ORCHARD_PEER_FIXTURE
+#error "Not part of the daily station"
+#endif
+#ifdef KERNEL
+#include <IOKit/IOLocks.h>
+#include <kern/clock.h>
+#include <kern/thread_call.h>
+#endif
+
+// Unpublished IOService client. Never open the provider: didTerminate
+// must be able to hold its stop until the last BSD detach completes.
+class OrchardPeerPump final : public IOService {
+    OSDeclareDefaultStructors(OrchardPeerPump)
+    using Host=MarvellW8897MlanHost::Context;
+    using Advance=OrchardPeerOwner::Advance;
+public:
+    static OrchardPeerPump *install(MarvellW8897Controller *);
+    bool arm(MarvellW8897Controller *,Host *,uint64_t);
+    bool requestTerminate(IOService *,IOOptionBits) override;
+    bool terminate(IOOptionBits) override;
+    bool willTerminate(IOService *,IOOptionBits) override;
+    bool didTerminate(IOService *,IOOptionBits,bool *) override;
+    void free() override;
+private:
+    static void fired(thread_call_param_t,thread_call_param_t);
+    void turn();
+    void closeLocked();
+    void finish();
+    IOLock *lock=nullptr;
+    thread_call_t call=nullptr;
+    // Only the caller that changes fresh to active can schedule the
+    // first invocation. Only that callback can schedule another one.
+    enum class Phase { fresh, active, finished };
+    Phase phase=Phase::fresh;
+    bool closing=false,providerEnding=false,deferred=false;
+    IOOptionBits options=0;
+    MarvellW8897Controller *controller=nullptr;
+    Host *context=nullptr;
+    uint64_t token=0;
+    unsigned interval=0;
+    Advance last=Advance::rejected;
+};

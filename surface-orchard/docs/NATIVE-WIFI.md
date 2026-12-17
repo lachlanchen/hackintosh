@@ -3858,6 +3858,44 @@ of trying a second name. The host test compares one successful return,
 22 refusal cases and a late change to each of 32 request bytes. This
 does not start the worker on hardware or implement a peer data path.
 
+#### One off-gate network worker
+
+The [experimental overlay](../trials/peer-pump.patch) adds one passive
+[client](../radio/peer/PeerPump.hpp) to the controller before station
+publication. It has no personality, user client or service announcement.
+It does not open its provider. Only the main MLAN callback after a
+completed first address observation may arm it. The worker checks the
+session again. An expired observation or changed radio cannot authorize
+registration. Only channels 6, 44 and 149 are candidates and the
+active country plan must allow them. There is no automatic retune.
+
+The [worker](../radio/peer/PeerPump.inc) uses a
+[non-overlapping thread call](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/thread_call.h#L68-L91).
+Only its own callback may schedule another turn. Short delays allow BSD
+publication to complete; a pending detach backs off to 250 ms. A callback
+cannot renew the original 100 ms firmware deadline. On removal, close
+admission first, then use the
+[unopened-provider deferral](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/IOKit/IOService.h#L455-L462).
+The controller must retain the context and loops until the last worker
+notification. Do not wait for a queue action from its own work loop.
+
+The first delayed-detach test caught a direct stop of an already started
+Skywalk interface. Request termination off the Wi-Fi gate instead. Wait
+for the network port and peer to lose their parents and open clients
+before releasing either. This also covers failure between a successful
+Skywalk start and port setup. See XNU's
+[finalization and stop order](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/iokit/Kernel/IOService.cpp#L3065-L3159).
+When there is no confirmed detach the worker holds the resources; it
+does not retry registration or release them on a timer.
+
+The [host test](../tests/peer_pump.inc) runs the worker with simulated
+thread calls. Both sanitizer runs passed five setup failures, 17 stop
+orders and 128 races. This is not a live IOKit termination test. The
+two station overlays build separately from firmware. No peer worker
+is present in normal startup, the Kingston role survey or a packaged
+driver. The real typed callback, controller detach, independent radio
+timing and bidirectional data still require on-device validation.
+
 #### Peer import resolution
 
 The two build commands above also run a [kernel library check](../tools/peer_imports.py)

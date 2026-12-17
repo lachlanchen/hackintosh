@@ -1,0 +1,59 @@
+--- a/Contents/MacOS/MarvellW8897Controller.hpp
++++ b/Contents/MacOS/MarvellW8897Controller.hpp
+@@ -21,2 +21,3 @@
+ #include "PeerOwner.hpp"
++class OrchardPeerPump;
+ #include "MarvellW8897Bringup.hpp"
+@@ -115,3 +116,6 @@
+     OrchardPeerOwner peerOwner;
++    friend class OrchardPeerPump;
++    OrchardPeerPump *peerPump=nullptr;
+ public:
++    void peerReady(MarvellW8897MlanHost::Context *,uint64_t);
+     bool receivePeer(MarvellW8897MlanHost::Context *ctx,const orchard_peer_registration &r,
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -152,2 +152,3 @@
+ #include "NativeGate.inc"
++#include "PeerPump.hpp"
+ #define super IO80211Controller
+@@ -321,2 +322,3 @@
+-    registerService();
++    peerPump=OrchardPeerPump::install(this);
++    registerService();
+     // Firmware upload enables DMA. Require explicit opt-in on a test boot.
+@@ -374,5 +376,6 @@
+-        MarvellW8897MlanHost::unregisterCore(fMlanContext);
+-        fMlanContext = nullptr;
+-    }
+-
++        MarvellW8897MlanHost::unregisterCore(fMlanContext);
++        fMlanContext = nullptr;
++    }
++    OSSafeReleaseNULL(peerPump);
++
+     releaseMappedBars();
+@@ -870,2 +873,7 @@
+ #include "PeerInput.inc"
++#include "PeerPump.inc"
++
++void MarvellW8897Controller::peerReady(MarvellW8897MlanHost::Context *ctx,uint64_t token) {
++    if (peerPump) peerPump->arm(this,ctx,token);
++}
+ #include "PeerManagement.inc"
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -44,2 +44,3 @@
+     orchard_probe peerProbe;
++    bool peerNotified;
+     orchard_probe peerRenew;
+@@ -1226,2 +1227,9 @@
+     if (!isShuttingDown(host) && host->adapter) mlan_main_process(host->adapter);
++    if (!isShuttingDown(host) && host->controller &&
++        __atomic_load_n(&host->peerProbe.observation,__ATOMIC_ACQUIRE)==ORCHARD_MATCHED &&
++        !__atomic_exchange_n(&host->peerNotified,true,__ATOMIC_ACQ_REL)) {
++        const auto token=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
++        if (orchard_host_probe_history(&host->peerProbe,host->adapter,token)==ORCHARD_MATCHED)
++            host->controller->peerReady(host,token);
++    }
+ }

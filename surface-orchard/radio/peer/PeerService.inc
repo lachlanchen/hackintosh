@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-only
-#include "PeerCapability.hpp"
 // The outer network worker owns the Context (not an OSObject) and a
 // controller reference until done. These additional retains protect the
 // asynchronous interval between BSD registration and final detachment.

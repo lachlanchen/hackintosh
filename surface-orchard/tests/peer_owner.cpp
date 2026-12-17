@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#define ORCHARD_PUMP_TEST 1
 #include "peer_owner_fixture.hpp"
 #include "PeerCapability.hpp"
 
@@ -440,7 +441,7 @@ static void lifecycle() {
         }
         if (c.client) {
             auto *p=s.client();
-            assert(c.terminations==1 && o.advance(&c,nullptr,true)==A::draining);
+            assert(c.terminations==unsigned(n!=10) && o.advance(&c,nullptr,true)==A::draining);
             p->inactive=true;
             p->parent=p->open=p->base=false;
             if (n==17) {
@@ -450,7 +451,7 @@ static void lifecycle() {
             }
         }
         assert(o.advance(&c,nullptr,true)==A::done && o.advance(&c,nullptr,true)==A::done);
-        assert(c.terminations==(n!=6) && !blocks && o.advance(&c,&start)==A::rejected);
+        assert(c.terminations==(n!=6 && n!=10) && !blocks && o.advance(&c,&start)==A::rejected);
     }
     assert(!objects);
     puts("Peer lifecycle: 36 queue, startup, renewal and asynchronous teardown schedules.");
@@ -549,35 +550,36 @@ static void capabilities() {
         s.host.first.channel=home;
         auto read=[&]() { return s.owner.peerChannel(&s.station); };
         assert(!read());
+        if (home==11 || home==36) {
+            assert(!s.begin() && !s.c.client && !read());
+            continue;
+        }
         s.verify();
         assert(!read());
         s.host.paired=true;
-        const bool social=home==6 || home==44 || home==149;
-        assert(read()==(social ? home : 0) && !s.owner.peerChannel(s.client()->peer));
-        if (social) {
-            s.host.losePair=s.host.pairChecks+2;
-            assert(!read());
-            s.host.changeAt=s.host.reads+1;
-            assert(!read());
-            s.c.work.gate=false;
-            assert(!read());
-            s.c.work.gate=true;
-            const auto sample=now;
-            now+=100000000;
-            assert(!read());
-            now=sample;
-            assert(s.owner.create(&s.station,&s.request)==kIOReturnSuccess);
-            now+=500000000;
-            assert(read()==home);
-            s.c.prohibited=true;
-            assert(!read());
-            s.c.prohibited=false;
-            s.host.paired=false;
-            assert(!read());
-            s.host.paired=true;
-            s.host.disconnectAt=s.host.reviews+1;
-            assert(!read());
-        }
+        assert(read()==home && !s.owner.peerChannel(s.client()->peer));
+        s.host.losePair=s.host.pairChecks+2;
+        assert(!read());
+        s.host.changeAt=s.host.reads+1;
+        assert(!read());
+        s.c.work.gate=false;
+        assert(!read());
+        s.c.work.gate=true;
+        const auto sample=now;
+        now+=100000000;
+        assert(!read());
+        now=sample;
+        assert(s.owner.create(&s.station,&s.request)==kIOReturnSuccess);
+        now+=500000000;
+        assert(read()==home);
+        s.c.prohibited=true;
+        assert(!read());
+        s.c.prohibited=false;
+        s.host.paired=false;
+        assert(!read());
+        s.host.paired=true;
+        s.host.disconnectAt=s.host.reviews+1;
+        assert(!read());
         s.close();
         assert(!read());
     }
@@ -799,7 +801,8 @@ static void linkLoss() {
             break;
         }
         assert(turn()==A::draining);
-        assert(turn()==A::draining && c.terminations==1);
+        assert(turn()==A::draining && c.terminations==unsigned(trial%5!=2));
+        if (trial%5==3) p->peer->finishStop();
         p->inactive=true;
         p->parent=p->open=p->base=false;
         assert(turn(true)==A::done && c.refs==1 && c.work.refs==1 && c.irq.refs==1);
@@ -857,7 +860,10 @@ static void registrationTimes() {
     puts("Peer session: 8 publication and dispatch clock boundaries.");
 }
 
+#include "peer_pump.inc"
+
 int main() {
+    pump();
     typedCreation();
     registrationTimes();
     service();
@@ -874,6 +880,7 @@ int main() {
         Scenario s;
         assert(!s.begin());
         assert(!s.owner.witness() && !s.owner.publish());
+        if (fault==10) s.close();
     }
     for (fault=12;fault<=15;++fault) {
         Scenario s;

@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include "PeerCapability.hpp"
 // Also usable by the network worker while it owns busy. Do not touch
 // Skywalk or follow mutable MLAN fields outside their respective gates.
 bool OrchardPeerOwner::connected() const {
-    return !stopping() && host && initial.probe==generation &&
-        MarvellW8897MlanHost::stationPeerCurrent(host,initial) && !stopping();
+    return !stopping() && card && host && initial.probe==generation &&
+        __atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)==1 &&
+        MarvellW8897MlanHost::stationPeerCurrent(host,initial) && !stopping() &&
+        __atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)==1;
 }
 
 bool OrchardPeerOwner::valid() const {
     return !stopping() && queue && queue->inGate() && card && !card->isInactive() &&
         card->getWorkQueue()==queue && !card->isCommandProhibited(0) && host && card->fMlanContext==host &&
         station && card->wifi==station && !station->isInactive() && station->getController()==card &&
-        station->getInterfaceRole()==1 && station->getBSDInterface() && connected();
+        station->getInterfaceRole()==1 && station->getBSDInterface() &&
+        orchard::wifi::eligiblePeer(initial.channel,card->countryPlan.country,card->countryPlan.channels) &&
+        connected();
 }
 
 // Installed here only for this controller's peer. The interface owns
@@ -56,8 +61,9 @@ bool OrchardPeerOwner::startSkywalk() {
 
 void OrchardPeerOwner::releaseSkywalk() {
     OSSafeReleaseNULL(port);
-    if (started) peer->stop(card);
-    if (attached) peer->detach(card);
+    // Only an incomplete start needs a manual rollback. IOKit owns
+    // stop and detach after a successful start or provider termination.
+    if (attached && !started && !peer->isInactive()) peer->detach(card);
     OSSafeReleaseNULL(peer);
     OSSafeReleaseNULL(station);
     card=nullptr;
@@ -94,7 +100,13 @@ bool OrchardPeerOwner::prepare(MarvellW8897Controller *controller,uint64_t token
     generation=token;
     accepts=check;
     if (!startSkywalk()) {
-        releaseSkywalk();
+        if (started) {
+            // Never offered to IONetworkController. A partially initialized
+            // port cannot be asked to acquire its normal quiesce lock.
+            OSSafeReleaseNULL(port);
+            stage=Stage::failed;
+            endAdmission();
+        } else releaseSkywalk();
         return false;
     }
     stage=Stage::staged;
@@ -174,7 +186,6 @@ unsigned OrchardPeerOwner::peerChannel(IO80211SkywalkInterface *sender) {
     if (!guard || !sender || sender!=station || stage!=Stage::checking || !network ||
         !callbacks.call || !callbacks.paired || !accepts || !valid()) return 0;
     const auto channel=initial.channel;
-    if (channel!=6 && channel!=44 && channel!=149) return 0;
     orchard::wifi::PeerPortReport observed{};
     if (!callbacks.paired(host,initial) || !matches(observed)) return 0;
     if (!claimed) {
@@ -387,7 +398,7 @@ bool OrchardPeerOwner::stop() {
     if (!peer->withdraw()) return false;
     discardChange(false);
     claimed=false;
-    if (!port->quiesce() || peer->getBSDInterface()) return false;
+    if ((port && !port->quiesce()) || peer->getBSDInterface()) return false;
     stage=Stage::stopped;
     return true;
 }
@@ -395,14 +406,17 @@ bool OrchardPeerOwner::stop() {
 bool OrchardPeerOwner::disconnect() {
     Guard guard(busy);
     if (!guard || stage!=Stage::stopped || queue->inGate() || queue->onThread()) return false;
-    if (network) card->IONetworkController::detachInterface(port,false);
+    if (network && !port->isInactive()) card->IONetworkController::detachInterface(port,false);
+    if (!peer->isInactive()) peer->terminate(0);
     stage=Stage::detached;
     return true;
 }
 
 bool OrchardPeerOwner::retire() {
     Guard guard(busy);
-    if (!guard || stage!=Stage::detached || !queue->inGate() || peer->getBSDInterface() || !port->drained() ||
+    if (!guard || stage!=Stage::detached || !queue->inGate() ||
+        !peer->isInactive() || peer->getParentEntry(gIOServicePlane) || peer->isOpen() ||
+        (port && !port->drained()) ||
         (network && (!port->isInactive() || port->isOpen() || port->getParentEntry(gIOServicePlane))))
         return false;
     releaseSkywalk();

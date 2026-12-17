@@ -14,6 +14,13 @@ OWNER_SERVICE = frozenset((
     "__ZN16OrchardPeerOwner12ownsCreationEP17IO80211ControllerPKvj",
     "__ZN16OrchardPeerOwner6submitEP23IO80211SkywalkInterfaceRNS_8CreationE",
     "__ZN16OrchardPeerOwner13typedCreationEP23IO80211SkywalkInterfaceR30apple80211_virt_if_create_data",
+    "__ZN15OrchardPeerPump7installEP22MarvellW8897Controller",
+    "__ZN15OrchardPeerPump3armEP22MarvellW8897ControllerPN20MarvellW8897MlanHost7ContextEy",
+    "__ZN15OrchardPeerPump5firedEPvS0_",
+    "__ZN15OrchardPeerPump4turnEv",
+    "__ZN15OrchardPeerPump12didTerminateEP9IOServicejPb",
+    "__ZN15OrchardPeerPump6finishEv",
+    "__ZN22MarvellW8897Controller9peerReadyEPN20MarvellW8897MlanHost7ContextEy",
 ))
 LINK_HASH = "59e7837313d6f1d40615fe6adfdf9da5032d9fc0c9b6190a8f995f0bdec41ee9"
 # Binding 18 already imports getRegistryEntryID and gIOServicePlane. The
@@ -57,7 +64,7 @@ def stage_owner(source, tmp, work, revision=12):
                 read = tmp/WIFI/path.name
             require(read.is_file() and not read.is_symlink(), "Invalid peer build source")
             shutil.copyfile(read, work/folder/path.name)
-    patches = ["peer-owner.patch"]
+    patches = ["peer-owner.patch", "peer-pump.patch"]
     if revision == 12:
         shutil.copyfile(ROOT/"radio/personal/StationScratch.hpp", work/WIFI/"StationScratch.hpp")
         for name in ("StationSpan.hpp", "RadioTrial.hpp"):

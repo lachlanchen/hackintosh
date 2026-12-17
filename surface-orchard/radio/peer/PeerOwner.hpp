@@ -84,6 +84,7 @@ public:
     // Context and controller through a final done, including on errors.
     Advance service(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,
                     uint64_t token,bool shutdown=false);
+    void endAdmission() { __atomic_store_n(&closing,true,__ATOMIC_RELEASE); }
     // A trusted dispatcher supplies a normalized, kernel-owned operation.
     // No apple80211req, user pointer, arbitrary size or address is accepted.
     class Creation final {
