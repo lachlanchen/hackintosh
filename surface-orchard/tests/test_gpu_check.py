@@ -116,6 +116,45 @@ class GpuAudit(unittest.TestCase):
         self.output = out.getvalue()
         return result
 
+    def test_stopped_board_uses_current_registry_pair_without_gpu_request(self):
+        import fusion_state as f
+        self.dev.pop("orchard,gp106-aperture-trial")
+        self.dev.update(f.marks(f.BOARD_KEYS+f.LEASE_KEYS+f.PMU_KEYS+("gp106-manual-trial",)))
+        self.probe.update(IOObjectClass=gpu.MANUAL,CFBundleIdentifier=f.GPU,IORegistryEntryID=23,
+                          OrchardAperturePolicy="board-pmu-v1",OrchardDomainPolicy="direct-survey-v1",
+                          OrchardCapacityState="init-needed-and-released",OrchardBoardState="read-not-confirmed")
+        key=gpu.gtx_generation([self.port],b"0000:02:00.0")
+        self.assertTrue(key)
+        login=dict(macos_build="24G720",fusion_trial="waiting",boot_session="same",gtx_generation=key,
+                   station_video=True,fusion_board=True,fusion_pmu=True)
+        data=dict(macos_build="24G720",fusion_trial="stopped",boot_session="same",gtx_generation=key)
+        with patch.object(gpu,"run") as live,patch.object(gpu,"login_snapshot",return_value=login), \
+             patch.object(gpu,"registry",return_value=[self.port]) as snapshots:
+            for change in (dict(fusion_trial="manual"),dict(macos_build="next"),
+                           dict(boot_session="old"),dict(gtx_generation="new")):
+                self.assertIsNone(gpu.stopped_board(data|change))
+            for change in (dict(fusion_trial="manual"),dict(fusion_pmu=1),dict(fusion_audit="True"),
+                           dict(fusion_board=False),dict(station_video=None)):
+                with patch.dict(login,change):
+                    self.assertIsNone(gpu.stopped_board(data))
+            snapshots.assert_not_called()
+            text=gpu.stopped_board(data)
+            self.assertIn("final release not confirmed",text)
+            self.assertIn("Do not retry",text)
+            self.assertNotIn("deadline",text)
+            self.assertEqual([call.args for call in snapshots.call_args_list],[("-n","RP05")]*2)
+            for field in (*f.AUDIT_FAULT,*f.BOARD_FIELDS,*f.PMU_FIELDS,"OrchardVRAMMiB",
+                          "OrchardCapacityState","OrchardBoardState"):
+                with patch.dict(self.probe,{field:"not-a-status"}):
+                    self.assertIsNone(gpu.stopped_board(data))
+            different=self.dev|{"IORegistryEntryChildren":[self.probe|{"IORegistryEntryID":99}]}
+            for changed in (self.port|{"IORegistryEntryID":111},self.port|{"IORegistryEntryChildren":[different]}):
+                snapshots.side_effect=[[self.port],[changed]]
+                self.assertIsNone(gpu.stopped_board(data))
+            snapshots.side_effect=OSError
+            self.assertIsNone(gpu.stopped_board(data))
+            live.assert_not_called()
+
     def test_enumeration_continuity(self):
         key = gpu.gtx_generation([self.port],b"0000:02:00.0")
         self.assertRegex(key, "^[0-9a-f]{64}$")

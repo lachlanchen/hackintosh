@@ -3546,6 +3546,40 @@ test receiver is not Apple and the timing inputs are synthetic. No
 management filter is armed, no native peer is attached and neither
 discovery nor an iPhone transfer has been demonstrated.
 
+#### Action frame time
+
+**Isolated peer controller only.** The two Sequoia references differ.
+The [earlier implementation](https://github.com/retropineaple/ForbiddenItlwm/blob/d11dfc95d4156fa91c9eb6d5283b93d218a7bc0a/include/AWDLManagementFrame.hpp#L4-L50)
+leaves the tail empty. The [Intel handoff](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L424-L443)
+on 24H32 assigns a 32-bit receive time at byte 48.
+[Its clock convention](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L542-L590)
+requires window times in the same units and time domain. This is not
+confirmation of that field's meaning on 24G720.
+
+The [Marvell gate](../radio/peer/PeerRenew.inc) now requires both
+confirmed receipts to belong to the live peer. The first confirmation
+must precede the second interval. That interval must fit inside one
+millisecond and end no later than its own confirmation. Keep the full
+station-clock bounds and primary rate unchanged across buffer acquisition,
+copy and submission. A mismatch before submission returns the buffer;
+a change afterward prevents calibration but cannot recall a frame.
+
+For the [72-byte record](../radio/peer/PeerManagement.inc) only, use
+the midpoint of the second interval in station microseconds, reduced
+modulo 2^32 after the calculation. This bounds rounding and measurement
+error together to 500 microseconds for integer timestamps. A wrapped
+zero is possible. Never substitute a host dequeue time or either value
+from the sender. Only a verified 5 GHz legacy OFDM primary adds the
+20 MHz flag. The rate field remains unspecified. The scheduling path
+still uses full intervals, never the midpoint. Do not combine this
+timestamp with a host-clock window message. No window events, clock
+source, entitlement, or peer transport are granted by this change.
+
+The [host checks](../tests/peer_management.inc) exercise 4,004 bounded
+intervals including 32-bit rollover, 20,020 changed observations and
+six invalid bounds. The handoff test checks all 72 bytes and refuses
+substituted clocks and link generations during the buffer copy.
+
 #### Matching a 5 GHz primary
 
 The [OWL channel constants](https://github.com/seemoo-lab/owl/blob/master/src/channel.h#L48-L50)

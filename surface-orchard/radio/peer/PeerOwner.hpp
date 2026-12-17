@@ -22,7 +22,7 @@ bool changePeer(Context *,const orchard_peer_registration &,bool,uint64_t &,cons
 bool outputPeer(Context *,const orchard_peer_registration &,mbuf_t);
 bool inputPeerCurrent(Context *,const orchard_peer_registration &);
 const orchard_management *beginManagement(Context *,const orchard_peer_registration &);
-bool checkManagement(Context *,const orchard_peer_registration &);
+bool checkManagement(Context *,const orchard_peer_registration &,orchard_management_stamp &);
 void endManagement(Context *);
 bool groupsPeer(Context *,const orchard_peer_registration &,const orchard_groups *,uint64_t &);
 orchard_change_progress peerProgress(Context *,const orchard_peer_registration &,uint64_t);

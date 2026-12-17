@@ -18,6 +18,34 @@ typedef struct {
     uint8_t bytes[OrchardMgmtLimit];
 } orchard_management;
 
+/* Keep full station microseconds until the final native metadata copy.
+ * The narrowed time can wrap (even to zero); it is not a validity bit
+ * and must never authorize a window, a frame or a channel change. */
+typedef struct {
+    uint64_t prior,early,late,confirmed;
+    uint8_t rate;
+} orchard_management_stamp;
+
+static inline int orchard_management_bound(orchard_management_stamp *accepted,
+                                          const orchard_management_stamp *sample)
+{
+    if (!accepted || !sample || !sample->prior || sample->early<=sample->prior ||
+        sample->late<sample->early || sample->late-sample->early>1000 ||
+        sample->confirmed<sample->late || sample->confirmed>~(uint64_t)0-262144)
+        return 0;
+    if (accepted->early)
+        return accepted->prior==sample->prior && accepted->early==sample->early &&
+            accepted->late==sample->late && accepted->confirmed==sample->confirmed &&
+            accepted->rate==sample->rate;
+    *accepted=*sample;
+    return 1;
+}
+
+static inline uint32_t orchard_management_tsf(const orchard_management_stamp *stamp)
+{
+    return (uint32_t)(stamp->early+(stamp->late-stamp->early)/2);
+}
+
 /* RxPD reports a signed SNR and positive noise-floor magnitude. Avoid
  * narrowing the difference, especially on the invalid/sentinel path. */
 static inline int32_t orchard_management_signal(int8_t snr,int8_t noise)

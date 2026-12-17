@@ -368,9 +368,9 @@ def fusion_report(login, memory):
     return report_inventory(row["inventory_result"],row.get("engine_paths"))
 
 
-def audit_failure(first,last):
+def audit_failure(first,last,*,audit=True):
     """Display a stable, bounded failure only. Never treat cleanup as an authorization."""
-    from fusion_state import AUDIT_FAULT, GPU
+    from fusion_state import AUDIT_FAULT, BOARD_FIELDS, GPU, PMU_FIELDS
     labels=(
         ("not-entered","ownership","identity","inventory","shadow","power-controller",
          "rom-header","rom-read","rom-compare","release","power-guards","power-release",
@@ -384,23 +384,57 @@ def audit_failure(first,last):
         ("not-observed","mapping-unconfirmed","pci-unconfirmed","owner-unconfirmed","postconditions-observed"))
     records=[]
     for device in (first,last):
-        children=[] if not device else [n for n in device.get("IORegistryEntryChildren",[])
-                                       if n.get("IOObjectClass")==MANUAL]
+        rows=device.get("IORegistryEntryChildren") if isinstance(device,dict) else None
+        if not isinstance(rows,(list,tuple)) or not all(isinstance(n,dict) for n in rows):
+            return None
+        children=[n for n in rows if n.get("IOObjectClass")==MANUAL]
         if len(children)!=1:
             return None
         node=children[0]
         service=node.get("IORegistryEntryID")
-        if (not manual_policy(device,node,True,pmu=True,audit=True) or
+        if (not manual_policy(device,node,True,pmu=True,audit=audit) or
                 node.get("CFBundleIdentifier")!=GPU or type(service) is not int or not 0<service<1<<64 or
                 node.get("OrchardBoardState")!="read-not-confirmed"):
             return None
+        if not audit:
+            if (any(k in node for k in (*AUDIT_FAULT,*BOARD_FIELDS,*PMU_FIELDS)) or
+                    verified_inventory(node,board=True,pmu=True)!=("init-needed-and-released",0,0,0)):
+                return None
+            records.append((service,None))
+            continue
         values=tuple(node.get(k) for k in AUDIT_FAULT)
         if len(values)!=len(labels) or any(type(v) is not str or v not in group for v,group in zip(values,labels)):
             return None
         records.append((service,values))
     if records[0]==records[1]:
+        if not audit:
+            return ("GTX board read and final release not confirmed. This driver cannot distinguish "
+                    "access, validation and cleanup failures. Do not retry.")
         return "Board read stopped: step=%s fault=%s transaction=%s cleanup=%s. Do not retry." % records[0][1]
     return None
+
+
+def stopped_board(data):
+    """Describe an existing veto from registry properties only. Never clear it."""
+    if data.get("fusion_trial")!="stopped" or data.get("macos_build")!="24G720":
+        return None
+    login=login_snapshot()
+    if (not login or login.get("fusion_trial")!="waiting" or login.get("fusion_pmu") is not True or
+            login.get("fusion_board") is not True or login.get("station_video") is not True or
+            type(login.get("fusion_audit",False)) is not bool or
+            not login.get("gtx_generation") or login["gtx_generation"]!=data.get("gtx_generation") or
+            not login.get("boot_session") or login["boot_session"]!=data.get("boot_session")):
+        return None
+    def snapshot():
+        ports=surface_ports(registry("-n","RP05"))
+        bdf,_=surface_endpoint(ports)
+        if gtx_generation(ports,bdf)==login["gtx_generation"]:
+            return recorded_gtx(ports,bdf)
+        return None
+    try:
+        return audit_failure(snapshot(),snapshot(),audit=login.get("fusion_audit",False))
+    except (OSError,subprocess.SubprocessError,TypeError,AttributeError,ValueError,KeyError):
+        return None
 
 
 def observe():
@@ -458,8 +492,8 @@ def observe():
             else:
                 check = node.get("OrchardBAR0Check")
                 print("Physical BAR0 check:", check if check in BAR_CHECKS else "no confirmed result")
-            if audit and not changed and node.get("OrchardBoardState")=="read-not-confirmed":
-                print(audit_failure(gpu,recorded_gtx(latest,after)) or
+            if pmu and not changed and node.get("OrchardBoardState")=="read-not-confirmed":
+                print(audit_failure(gpu,recorded_gtx(latest,after),audit=audit) or
                       "Board read stopped. No stable failure details. Do not retry.")
             if gpu.get("orchard,gp106-lease-trial")==b"\1":
                 selection=node.get("OrchardMapperCheck")

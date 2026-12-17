@@ -7,6 +7,62 @@ enum ManagementFault {
     ActionGood, NoPool, EmptyPool, NoStorage, ShortStorage, ShortLength, PortChanged,
     ExpiredFrame, BackwardsClock, WrongSource, NoSignal, LinkChanged, RetireBefore, RetireAfter, ActionCount
 };
+void checkStationTime() {
+    const uint64_t bases[]={3,(uint64_t(1)<<32)-500,(uint64_t(1)<<63)-500,
+                            UINT64_MAX-262144-1000};
+    for (const auto start:bases) {
+        for (uint64_t width=0;width<=1000;++width) {
+            const orchard_management_stamp s{start-1,start,start+width,start+width,12};
+            orchard_management_stamp accepted{};
+            assert(orchard_management_bound(&accepted,&s));
+            assert(orchard_management_bound(&accepted,&s));
+            const __uint128_t average=(__uint128_t(s.early)+s.late)/2;
+            assert(orchard_management_tsf(&accepted)==uint32_t(average));
+            auto wrong=s;
+            --wrong.prior;
+            assert(!orchard_management_bound(&accepted,&wrong));
+            wrong=s;
+            ++wrong.early;
+            assert(!orchard_management_bound(&accepted,&wrong));
+            wrong=s;
+            --wrong.late;
+            assert(!orchard_management_bound(&accepted,&wrong));
+            wrong=s;
+            ++wrong.confirmed;
+            assert(!orchard_management_bound(&accepted,&wrong));
+            wrong=s;
+            --wrong.rate;
+            assert(!orchard_management_bound(&accepted,&wrong));
+            assert(orchard_management_bound(&accepted,&s));
+        }
+    }
+    const orchard_management_stamp bad[]={
+        {0,2,3,4,5},{2,2,3,4,5},{1,3,2,4,5},{1,2,1003,1004,5},
+        {1,2,3,2,5},{1,2,3,UINT64_MAX-262143,5}
+    };
+    orchard_management_stamp empty{};
+    for (const auto &s:bad) assert(!orchard_management_bound(&empty,&s) && !empty.early);
+    puts("Management TSF: 4004 bounded midpoints, 20020 changed samples, six invalid bounds.");
+}
+
+void challengeReceipt() {
+    auto &h=path->host;
+    auto &s=h.peerRenew.prediction;
+    orchard_management_stamp clock{};
+    const auto current=[&] { return Host::checkManagement(&h,h.peerProbe.result,clock); };
+    assert(current());
+    ++s.samples[1].late;
+    assert(!current());
+    --s.samples[1].late;
+    ++s.samples[0].binding.association;
+    assert(!current());
+    --s.samples[0].binding.association;
+    ++s.samples[1].binding.epoch[0];
+    assert(!current());
+    --s.samples[1].binding.epoch[0];
+    assert(current());
+}
+
 void endLink() {
     auto &phase=path->host.peerRenew.prediction.target.phase;
     assert(phase==OrchardPredictDelivering);
@@ -31,6 +87,7 @@ struct ManagementPool {
     size_t getLength() const { assert(held); return length; }
     void setLength(size_t n) {
         assert(held && n==117 && n<=getCapacity() && !length && data[n]==0);
+        if (test==ActionGood) challengeReceipt();
         length=n-(test==ShortLength);
         if (test==PortChanged) ++peerID;
         if (test==ExpiredFrame) Host::clockNs+=16384000;
@@ -59,9 +116,13 @@ void orchardManagementInput(OrchardPeerInterface *peer,ManagementPool *p,
     uint8_t expected[72]{2,8,0,0,0,2};
     expected[12]=1;
     expected[16]=44;
-    expected[20]=16;
+    expected[20]=p->test==ActionGood ? 18 : 16;
     expected[44]=205;
     expected[45]=expected[46]=expected[47]=255;
+    const auto &b=path->host.peerRenew.prediction.samples[1];
+    const auto tsf=uint32_t((__uint128_t(b.early)+b.late)/2);
+    assert(tsf && tsf!=UINT32_MAX);
+    for (unsigned i=0;i<4;++i) expected[48+i]=uint8_t(tsf>>(8*i));
     assert(!memcmp(info,expected,sizeof(expected)));
     assert(++p->submitted==1);
     p->held=false;
@@ -81,6 +142,7 @@ extern "C" void peer_handoff_management(t_u64 stamp,int mode,const t_u8 *fields)
         return;
     }
     assert(mode<ActionCount && s.target.phase==OrchardPredictMeasured);
+    if (mode==ActionGood) checkStationTime();
     assert(s.management.length==117 && !memcmp(s.management.bytes+40,fields,77));
     assert(s.management.dbm==-51);
     const auto id=peerID;

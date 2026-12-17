@@ -245,6 +245,14 @@ def main(argv=None):
     describe(data,version,"awdl0" in links,active)
     if args.check_startup:
         if "fusion_trial" in data:
+            if data["fusion_trial"]=="stopped":
+                from check_gpu import stopped_board
+                detail=stopped_board(data)
+                if detail:
+                    print(detail)
+                print("Automatic Wi-Fi and Bluetooth startup is disabled on this manual test boot.")
+                print("For daily use, shut down, power on normally on AC and sign in promptly with Camera closed.")
+                return 77
             print("Not a daily boot. Combined trials wait for attended device checks.")
             return 77
         if data.get("compute_trial") in ("retired", *COMPUTE_REVISIONS.values()):

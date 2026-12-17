@@ -181,7 +181,8 @@ const orchard_management *beginManagement(Context *host,const orchard_peer_regis
     return &s.management;
 }
 
-bool checkManagement(Context *host,const orchard_peer_registration &initial) {
+bool checkManagement(Context *host,const orchard_peer_registration &initial,
+                     orchard_management_stamp &accepted) {
     if (!samePeerPair(host,initial)) return false;
     auto &fresh=host->peerRenew;
     auto &s=fresh.prediction;
@@ -200,6 +201,12 @@ bool checkManagement(Context *host,const orchard_peer_registration &initial) {
         bootTimeCallback(nullptr,&now)!=MLAN_STATUS_SUCCESS || now<s.last_ns ||
         now<s.confirmed_ns || now-s.confirmed_ns>=16384000 ||
         now-fresh.result.requested_ns>=100000000) return false;
+    const auto &a=s.samples[0];
+    const auto &b=s.samples[1];
+    const orchard_management_stamp stamp{a.confirmed,b.early,b.late,b.confirmed,b.timing.primary_rate};
+    if (!orchard_aw_same_peer(&a.binding,&s.peer) || !orchard_aw_same_peer(&b.binding,&s.peer) ||
+        !a.early || a.late<a.early || a.late-a.early>1000 || a.confirmed<a.late ||
+        !orchard_management_bound(&accepted,&stamp)) return false;
     s.last_ns=now;
     return samePeerPair(host,initial) &&
         __atomic_load_n(&fresh.change.phase,__ATOMIC_ACQUIRE)==OrchardChangeUnbound &&

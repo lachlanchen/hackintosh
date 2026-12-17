@@ -97,6 +97,18 @@ No camera, radio, Bluetooth firmware, clock or peer action followed.
 This is why selecting **All devices** did not turn Wi-Fi on. Use ordinary
 macOS or the [automatic USB setup](FIELD-GUIDE.md#automatic-usb).
 
+On a stopped combined boot, `./orchard startup` and `./orchard gpu`
+can display the existing board failure without opening the controller.
+The startup check compares two registry snapshots against the same
+login, boot and PCI instance. The earlier PMU driver has only a combined
+failure label; it cannot identify the failed substep. Only the audit
+driver supplies the finer error and cleanup categories. Do not interpret
+a restored identity read as confirmation that a later request released.
+Both tools returned 77 on the original stopped boot, with the same
+unconfirmed board message. Do not reset Wi-Fi settings, forget a network
+or try a different password to start a missing controller. No diagnostic
+here removes the per-boot stop or makes a new hardware request.
+
 **Bluetooth on the stopped boot.** No Marvell USB controller appeared.
 The service could be running at one instant and still be restarting.
 An aggregate 25-second log sample saw two Bluetooth processes and USB
