@@ -289,6 +289,47 @@ class GpuAudit(unittest.TestCase):
             route.return_value=False
             self.assertEqual(gpu.check_compute_boot(),77)
 
+    def test_cached_gpu_csv(self):
+        import orchard_setup
+        self.dev.update(IOPCIExpressLinkStatus=0x7043, IOPCIExpressLinkCapabilities=0x454d03)
+        self.port.update(IOPCIExpressLinkStatus=0x7043, IOPCIExpressLinkCapabilities=0x5724043)
+        out = io.StringIO()
+        with patch.object(gpu, "registry", return_value=[self.port]) as registry, \
+                contextlib.redirect_stdout(out), patch.object(gpu, "run", side_effect=AssertionError):
+            self.assertEqual(orchard_setup.main(["gpu", "--help-query-gpu"]), 0)
+            self.assertIn("No NVML", out.getvalue())
+            registry.assert_not_called()
+            fields = ",".join(gpu.PCI_FIELDS)
+            self.assertEqual(orchard_setup.main(["gpu", "--query-gpu="+fields, "--format=csv"]), 0)
+            self.assertTrue(out.getvalue().endswith(
+                fields+"\nNVIDIA GeForce GTX 1060,00000000:02:00.0,0x1C2010DE,0x00241414,3,4,3,4\n"))
+            self.assertEqual(registry.call_count, 2)
+            self.dev["IOPCIExpressLinkStatus"] = self.port["IOPCIExpressLinkStatus"] = 0x22
+            self.assertEqual(gpu.query_pci("pcie.link.width.current,pcie.link.gen.max", "csv,noheader,nounits"), 0)
+            self.assertTrue(out.getvalue().endswith("\n2,3\n"))
+            for query, fmt in (("name", "xml"), ("", "csv"), ("pci.bus_id,", "csv"),
+                               ("name,name", "csv"), ("pci.bus_id", "csv,noheader,noheader"),
+                               ("temperature.gpu", "csv"), ("utilization.gpu", "csv"),
+                               ("memory.total", "csv"), ("gpu_uuid", "csv"), ("name", None)):
+                with self.assertRaises(ValueError):
+                    gpu.query_pci(query, fmt)
+            self.assertEqual(registry.call_count, 4)
+
+    def test_cached_gpu_no_partial_rows(self):
+        self.dev.update(IOPCIExpressLinkStatus=0x7043, IOPCIExpressLinkCapabilities=0x454d03)
+        self.port.update(IOPCIExpressLinkStatus=0x7043, IOPCIExpressLinkCapabilities=0x5724043)
+        for change in ({"IORegistryEntryID": 809}, {"IOPCIExpressLinkStatus": 0x42},
+                       {"IOPCIExpressLinkCapabilities": 0x454c83}, {"IOPCIExpressLinkCapabilities": 0x22},
+                       {"IOPCIExpressLinkCapabilities": False}, {"IOPCIExpressLinkStatus": 0x843},
+                       {"IOPCIExpressLinkStatus": None}, {"subsystem-id": bytes(4)},
+                       {"IORegistryEntryChildren": [{"IOObjectClass": "IOPCIDevice"}]}):
+            out = io.StringIO()
+            second = self.port | {"IORegistryEntryChildren": [self.dev | change]}
+            with patch.object(gpu, "registry", side_effect=[[self.port], [second]]), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(gpu.query_pci("name", "csv"), 77)
+                self.assertEqual(out.getvalue(), "")
+
     def test_passive_link_and_memory_windows(self):
         self.assertEqual(gpu.link_status(0x3043), "8 GT/s x4")
         self.assertEqual(gpu.link_status(0x1011), "2.5 GT/s x1")

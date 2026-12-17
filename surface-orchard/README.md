@@ -65,6 +65,10 @@ Keep the backup adapter connected for remote access. Do not switch
 routes to run a test. [Recovery and limits](docs/NATIVE-WIFI.md#normal-station-recovery).
 No GPU, AWDL or infrared experiment is enabled on normal boot.
 
+**GTX PCI status:** `./orchard gpu --query-gpu=name,pci.bus_id,pcie.link.width.current --format=csv`
+reports [cached Mac PCI fields](docs/NVIDIA-RESEARCH.md#cached-pci-queries)
+only. It does not supply `nvidia-smi`, NVML or CUDA.
+
 **Check what is installed without rebooting:** run `./orchard check-defaults`
 as the desktop user, even from a GPU test boot. It checks the recorded OS,
 normal radio dispatch, Wi-Fi menu, touch agent, camera job, viewer and active
@@ -103,6 +107,11 @@ was read back from the Kingston. It times out to the same automatic
 attended troubleshooting. This selection starts with Wi-Fi off. Choose
 the station path **before** any GPU request to skip GTX access for the
 entire boot. A failed GTX test cannot switch paths.
+
+**Direct, attended hardware test:** `configfile /max.cfg` opens the
+[manual audit entry](docs/FUSION.md#direct-test-shortcut) without a
+second keypress. The five-second OpenCore picker remains. This is not
+the automatic Wi-Fi profile.
 
 Orchard's **AirDrop in Finder** opens Apple's existing window. The
 peer status line does not enable AirDrop. Opening Finder, a Wi-Fi icon
@@ -180,6 +189,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
+| Go straight to combined tests | `configfile /max.cfg` | Same drivers as `audit.cfg` then A. No second key. Manual startup; no CUDA or AWDL transport. |
 | Automatic fallback or manual checks | `configfile /audit.cfg` | [Automatic work by default](docs/FUSION.md#station-or-board-audit). The optional manual entry allows either station-first or GTX checks. |
 | Automatic USB with typing guard | `configfile /work.cfg` | [One automatic station attempt](docs/FIELD-GUIDE.md#automatic-usb), dual RGB, Intel display and Type Cover guard. Requires the recorded USB and independent adapter. No GTX experiment. |
 | Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Automatic join and bound traffic verified. |

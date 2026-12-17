@@ -45,7 +45,12 @@ def main(argv=None):
     checks = {"doctor": [], "cameras": ["--check-cameras"], "startup": ["--check-startup"],
               "gpu": ["--check-gpu"], "airdrop": ["--check-airdrop"]}
     for action in checks:
-        commands.add_parser(action, help=f"read-only {action} checks")
+        cmd = commands.add_parser(action, allow_abbrev=False, help=f"read-only {action} checks")
+        if action == "gpu":
+            cmd.add_argument("--help-query-gpu", action="store_true", help="show supported registry fields")
+            cmd.add_argument("--query-gpu", metavar="FIELDS",
+                             help="cached PCI fields only, comma separated; no NVML or GPU commands")
+            cmd.add_argument("--format", metavar="csv[,noheader][,nounits]")
     defaults = commands.add_parser("check-defaults", allow_abbrev=False,
                                    help="verify installed daily services independently of the running profile")
     defaults.add_argument("--efi", type=Path, metavar="MOUNT",
@@ -177,6 +182,15 @@ def main(argv=None):
             cmd.add_argument("--check", action="store_true",
                              help="check the archive, idle driver and installation prerequisites without installing")
     args = p.parse_args(argv)
+    if args.action == "gpu" and (args.help_query_gpu or args.query_gpu is not None or args.format is not None):
+        from check_gpu import PCI_FIELDS, query_pci
+        if args.help_query_gpu:
+            if args.query_gpu is not None or args.format is not None:
+                p.error("Use --help-query-gpu by itself")
+            print("Orchard: cached macOS PCI fields only. No NVML or CUDA access.")
+            print("\n".join(PCI_FIELDS))
+            return 0
+        return query_pci(args.query_gpu, args.format)
     if args.action == "check-defaults":
         from check_defaults import check
         return check(args.efi)

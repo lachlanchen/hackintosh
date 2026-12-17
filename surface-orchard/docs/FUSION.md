@@ -55,6 +55,27 @@ peer. The [station role](NATIVE-WIFI.md#station-role-survey) and
 [timing](NATIVE-WIFI.md#station-receipt-survey) observations are separate
 from Wi-Fi association and real iPhone transfers.
 
+### Direct test shortcut
+
+With the [physical precautions](#startup) in place, use
+`configfile /max.cfg` from the Kingston GRUB prompt. No A key.
+This explicit choice goes straight to the loader at
+`/SB2/audit/OpenCore.efi`. The OpenCore picker still has its five-second
+timeout. The [manual checks](#test-order) report **audit.cfg**, because
+it is the same profile. No new identity, request, firmware startup or
+different order of operations is implied. The typing guard is present.
+The station, camera and GTX requests are still manual. Use `work.cfg`
+for automatic station startup, not `max.cfg`.
+
+On 2026-12-17 the [installer](../tools/stage_max.py) added only
+`max.cfg` to the already prepared Kingston. An independent
+`python3 -B tools/stage_max.py check` verified the shortcut, both existing
+menus, 391 audit files, 388 work files and 1,042 recovery files plus
+rollback helpers. This is USB readback, not a physical test. The original
+GRUB, normal boot and `audit.cfg` timeout are unchanged.
+On the recorded private setup only, `publish` in place of `check`
+requires both existing profiles and refuses to overwrite a shortcut.
+
 ### Private staging
 
 Use separate builds of `scripts/build_gp106.sh audit`,

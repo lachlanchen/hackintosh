@@ -247,6 +247,33 @@ It does not map or print addresses. A malformed length, missing BAR,
 duplicate memory window or ambiguous device is not a match. Exit 77 on
 the passive lab boot is expected even if PCI enumeration matches.
 
+### Cached PCI queries
+
+On 24G720, these commands report macOS registry observations only:
+
+```sh
+./orchard gpu --help-query-gpu
+./orchard gpu --query-gpu=name,pci.bus_id,pcie.link.gen.current,pcie.link.width.current --format=csv
+```
+
+This is a small subset of [NVIDIA's CSV query vocabulary](https://docs.nvidia.com/deploy/nvidia-smi/index.html),
+not NVIDIA's executable or [NVML](https://developer.nvidia.com/management-library-nvml).
+No driver call, PCI configuration access or power request. The unqualified
+`./orchard gpu` still reports the trial, including any stop. CSV success
+does not remove that stop or indicate that the card is initialized.
+Unknown fields such as GPU temperature and memory utilization are errors.
+The [query](../tools/check_gpu.py) requires the same Microsoft subsystem,
+silicon revision, bridge and endpoint lifetimes in two snapshots. Both
+ends must agree on negotiated speed and width. For maximums take the lower
+of the two [link capabilities](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/pci_regs.h#L499-L506).
+A missing, ambiguous or changing link returns 77 without a partial row.
+
+On the 2026-12-17 stopped test boot, both readings showed PCIe Gen 3 x4
+at 00000000:02:00.0. The endpoint advertises x16 but the bridge advertises
+x4. These are cached values, not a current bandwidth measurement. No
+NVIDIA management executable was found on the command path and the Mac
+CUDA framework and driver library were absent from the tested locations.
+
 ### Lost endpoint during a passive boot
 
 **2026-12-15.** The private login record from the binding-12 lab saw the

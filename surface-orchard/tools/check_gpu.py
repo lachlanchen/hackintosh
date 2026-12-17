@@ -1,10 +1,12 @@
 """Read-only Surface Book 2 mapper audit. No PCI reads, power requests or CUDA calls."""
+import csv
 import json
 import os
 import re
 import stat
 import struct
 import subprocess
+import sys
 from uuid import UUID
 
 from orchard_postboot import (CAPACITY_UUID, COMPUTE_REVISIONS, INVENTORY_UUID, LAB_PASSIVE, LAB_PREVIEW,
@@ -117,15 +119,82 @@ def memory_state(ports, bdf, aperture, *, board=False, pmu=False, audit=False):
     return "unconfirmed result"
 
 
+def _link_fields(value, *, capability=False):
+    """Decode the common speed and width fields on this GP106 and RP05."""
+    if type(value) is not int or not 0 <= value < (1 << (32 if capability else 16)):
+        return None
+    if not capability and value & 0x800:  # training in progress
+        return None
+    speed, width = value & 0xf, (value >> 4) & 0x3f
+    widths = (1, 2, 4, 8, 16) if capability else (1, 2, 4)
+    return (speed, width) if speed in (1, 2, 3) and width in widths else None
+
+
 def link_status(value):
-    """Decode only the GP106 link fields, not any reserved status bits."""
-    if type(value) is not int or not 0 <= value <= 0xffff or value & 0x800:
+    fields = _link_fields(value)
+    if not fields:
         return "not confirmed"
-    rate = {1: "2.5", 2: "5", 3: "8"}.get(value & 0xf)
-    width = (value >> 4) & 0x3f
-    if rate is None or width not in (1, 2, 4):
-        return "not confirmed"
+    speed, width = fields
+    rate = {1: "2.5", 2: "5", 3: "8"}[speed]
     return f"{rate} GT/s x{width}"
+
+
+PCI_FIELDS = ("name", "pci.bus_id", "pci.device_id", "pci.sub_device_id",
+              "pcie.link.gen.current", "pcie.link.width.current", "pcie.link.gen.max", "pcie.link.width.max")
+
+
+def _pci_snapshot():
+    ports = surface_ports(registry("-n", "RP05"))
+    bdf, _ = surface_endpoint(ports)
+    epoch = gtx_generation(ports, bdf)
+    if not epoch:
+        return None
+    gpu = recorded_gtx(ports, bdf)
+    pending = list(ports[0].get("IORegistryEntryChildren", ()))
+    while pending:
+        node = pending.pop()
+        if node.get("IOObjectClass") == "IOPCIDevice" and node is not gpu:
+            return None
+        pending.extend(node.get("IORegistryEntryChildren", ()))
+    # The upstream port is x4 even though the endpoint advertises x16.
+    # Never report a current width from only one end of the connection.
+    ends = (ports[0], gpu)
+    status = tuple(_link_fields(n.get("IOPCIExpressLinkStatus")) for n in ends)
+    limits = tuple(_link_fields(n.get("IOPCIExpressLinkCapabilities"), capability=True) for n in ends)
+    if not all(status) or status[0] != status[1] or not all(limits):
+        return None
+    maximum = tuple(map(min, *limits))
+    if maximum[1] > 4 or any(now > cap for now, cap in zip(status[0], maximum)):
+        return None
+
+    def combined(device, vendor):
+        value = int.from_bytes(gpu[device], "little") << 16 | int.from_bytes(gpu[vendor], "little")
+        return f"0x{value:08X}"
+
+    values = ("NVIDIA GeForce GTX 1060", bdf.decode("ascii").zfill(16),
+              combined("device-id", "vendor-id"), combined("subsystem-id", "subsystem-vendor-id"),
+              *status[0], *maximum)
+    return epoch, limits, dict(zip(PCI_FIELDS, values))
+
+
+def query_pci(query, output):
+    """CSV subset from two local IOKit snapshots. No NVML, firmware or CUDA request."""
+    names = (query or "").split(",")
+    options = (output or "").split(",")
+    if len(set(names)) != len(names) or not set(names) <= set(PCI_FIELDS):
+        raise ValueError("Select unique cached PCI fields: " + ", ".join(PCI_FIELDS))
+    if (options[0] != "csv" or len(set(options)) != len(options) or
+            not set(options[1:]) <= {"noheader", "nounits"}):
+        raise ValueError("Use --format=csv with optional noheader,nounits")
+    first = _pci_snapshot()
+    if first is None or first != _pci_snapshot():
+        print("No stable Microsoft GP106 and RP05 PCI link in macOS. No GPU command sent.", file=sys.stderr)
+        return 77
+    rows = csv.writer(sys.stdout, lineterminator="\n")
+    if "noheader" not in options:
+        rows.writerow(names)
+    rows.writerow(first[2][name] for name in names)
+    return 0
 
 
 def memory_windows(payload):
