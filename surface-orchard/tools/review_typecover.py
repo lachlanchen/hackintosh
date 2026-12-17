@@ -142,6 +142,13 @@ def signed_copy(trial, dest):
     return extra
 
 
+def compare_validation(current, cfg):
+    result = validate_pair(VALIDATOR, current, cfg)
+    report = normalized_validation(result["baseline"]["output"], current)
+    require(result["no_additional_validation_errors"] and result["baseline"]["exit_code"] == 1 and
+            sha256(report.encode()).hexdigest() == FINDINGS, "Unexpected OpenCore finding")
+
+
 def review(work):
     private = checked_workspace()
     reference = private/NAME
@@ -163,10 +170,7 @@ def review(work):
         current = source/"config.plist"
         data = variant(current.read_bytes())
         cfg.write_bytes(data)
-        result = validate_pair(VALIDATOR, current, cfg)
-        report = normalized_validation(result["baseline"]["output"], current)
-        require(result["no_additional_validation_errors"] and result["baseline"]["exit_code"] == 1 and
-                sha256(report.encode()).hexdigest() == FINDINGS, "Unexpected OpenCore finding")
+        compare_validation(current, cfg)
         additions = {"Kexts/"+BUNDLE+"/"+name:pin for name,pin in extra.items()}
         require(inventory(folder) == before | additions | {"config.plist":sha256(data).hexdigest()},
                 "Changed a pre-existing profile file")

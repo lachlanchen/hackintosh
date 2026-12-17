@@ -67,6 +67,35 @@ class AutomaticWork(unittest.TestCase):
         with patch.object(work.native,"TREE",fingerprint(altered)):
             self.assertRaises(ValueError,work.project,data,altered)
 
+    def test_normal_rehearsal_cannot_fall_through_to_usb_publication(self):
+        with (patch.object(work.cover,"checked_workspace",return_value=work.WORK.profile.parent),
+              patch.object(work.cover,"checked_source"),
+              patch.object(work.subprocess,"check_output",return_value=b"24G720"),
+              patch.object(work,"rehearse_normal") as trial,
+              patch.object(work,"prepare") as prepare,patch.object(work,"media") as media,
+              patch.object(work,"add_profile") as publish):
+            work.main("review-normal")
+            trial.assert_called_once_with()
+            prepare.assert_not_called()
+            media.assert_not_called()
+            publish.assert_not_called()
+
+    def test_internal_profile_is_not_a_usb_profile(self):
+        props=self.cfg["DeviceProperties"]["Add"][daily.WLAN]
+        props[daily.NORMAL_START]=props.pop(daily.START)
+        data=plistlib.dumps(self.cfg,sort_keys=False)
+        src=self.src|{"config.plist":sha256(data).hexdigest()}|{"more/"+str(n):"pin" for n in range(16)}
+        self.expected["DeviceProperties"]=self.cfg["DeviceProperties"]
+        expected=plistlib.dumps(self.expected,sort_keys=False)
+        new=src|{"config.plist":sha256(expected).hexdigest()}|{
+            work.HID+"/"+k:v for k,v in work.SIGNED.items()}
+        args=(401,fingerprint(src),fingerprint(new))
+        self.assertEqual(work.guarded_copy(data,src,*args),(new,expected))
+        self.assertRaises(ValueError,work.project,data,src)
+        self.assertRaises(ValueError,work.guarded_copy,self.data,self.src,*args)
+        self.assertRaises(ValueError,work.guarded_copy,data,src,401,args[1],work.TREE)
+        self.assertRaises(ValueError,work.guarded_copy,data,src|{"more/7":"changed"},*args)
+
     def test_private_copy_rejects_links_and_unapproved_input(self):
         with tempfile.TemporaryDirectory() as d:
             folder=Path(d).resolve()

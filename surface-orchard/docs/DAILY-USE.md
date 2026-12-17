@@ -6,6 +6,11 @@ verified on disk. Its first ordinary boot is pending. Keep AC connected,
 sign in promptly, leave Camera closed and wait for the Wi-Fi menu.
 Use `./orchard check-normal-boot` before changing any network selection.
 The earlier front-only camera and radio remain available for recovery.
+For the automatic USB equivalent with the typing guard use
+[`work.cfg`](FIELD-GUIDE.md#automatic-usb); leave the independent
+adapter attached. The [audit menu](FUSION.md#station-or-board-audit)
+also defaults to that loader. Pressing A selects manual diagnostics,
+**not** automatic Wi-Fi.
 
 ## What works without a restart
 
@@ -30,14 +35,13 @@ The earlier front-only camera and radio remain available for recovery.
   is optional and does not implement either Apple feature.
 - **Compute:** The [Intel Metal trainer](METAL-TRAINING.md) is already
   usable in macOS for small regression workloads. It does not use the GTX
-  1060 or support CUDA applications. The Pascal project still needs a
-  stable, verified device mapper and actual GPU execution before a native
-  compute backend can be claimed. See [the mapper qualification](NVIDIA-RESEARCH.md#manual-mapper-gate-and-boot-review-2026-12-12).
-- **Infrared:** The OV7251 identity was read in standby. The IR stream
-  and Windows Hello facial authentication are different milestones.
-  The [white indicator](CAMERA.md#white-indicator-and-passive-standby-trial)
-  was tested for standby only. There is no IR camera stream exposed to
-  macOS. Keep the emitter off.
+  1060 or support CUDA applications. The [attended GTX check](FUSION.md#extended-timed-menu)
+  confirmed the private mapper and release of 12 direct host pages.
+  The board read did not confirm completion. No workload ran on the GTX.
+- **Infrared:** The OV7251 returned its identity and a
+  [640 x 480 RAW10 pattern](CAMERA.md#ir-vertical-pattern) on a lab build.
+  This tested the receiver, not a scene, streaming or facial authentication.
+  No daily infrared stream. Keep the emitter off.
 
 ## Check startup without mounting EFI
 
@@ -114,7 +118,12 @@ or resume an interactive coding session.
 
 ## GPU trial versus normal boot
 
-The passive GPU trial intentionally omits the Marvell kext. Orchard's
+Some combined trials include the driver but still withhold camera and
+radio startup until the preceding hardware checks finish. An unconfirmed
+release on `next.cfg` stopped both on that boot. A Wi-Fi password,
+restarting the menu or toggling power cannot clear the stop.
+
+The earlier passive GPU trial intentionally omits the Marvell kext. Orchard's
 "driver not available" is expected there; entering a wireless password or
 restarting the menu cannot load that driver. On this trial the **actual
 internal EFI**, mounted read-only, was compared to the known normal
@@ -131,7 +140,17 @@ while UU Remote still worked. With privacy mode off, one app-scoped 60 Hz
 mode cycle restored the physical screen without rebooting. See the
 [tested recovery and evidence](references/DISPLAY-WAKE.md).
 
-## On the radio boot
+## Native Wi-Fi and AirDrop
+
+On the installed station build use the Apple Wi-Fi menu. Orchard's
+**Turn On Wi-Fi at Login** defaults on for supported station pairs.
+This is a one-time power preference, not a firmware retry. The manual
+diagnostic profiles do not use it. Check `./orchard wifi` before changing
+a network. **AirDrop in Finder** opens Apple's own window. A visible
+window does not establish a working link; check `./orchard airdrop` and
+test discovery and transfers separately.
+
+## On the earlier Ethernet-style radio boot
 
 - **Wi-Fi:** Click **Orchard**, then a saved WPA2 name. The scan-list trial
   also lets you click a nearby name. An unlocked network uses
@@ -144,10 +163,10 @@ mode cycle restored the physical screen without rebooting. See the
   enterprise, WPA3-only or Enhanced Open implementation. This is Orchard, not
   Apple's Wi-Fi item. A captive portal may still need browser sign-in after
   association. The helper cannot switch away from an active Wi-Fi link.
-- The observed normal driver completed a scan reporting 24 BSS entries, but
+- The earlier driver completed a scan reporting 24 BSS entries, but
   its ABI cannot return names. It does not fabricate a list from prior profiles.
   The administrative scan reader returns unsupported on that build. The menu
-  can be used for manual joins now. This normal driver does not provide
+  can be used for manual joins. This earlier driver does not provide
   native Control Center Wi-Fi or AirDrop/AWDL.
 - **AirPods:** Connect one pair in Bluetooth Settings first, then choose
   **Orchard > Remember Connected AirPods for Login and Wake**. Grant Bluetooth
@@ -397,12 +416,21 @@ for the property override. The shared SDK is unchanged.
   reported the same three inherited findings. Restoring the configuration
   and removing the temporary plugin restored the exact input tree.
 
-No USB write, keyboard access, startup command or driver load. Do not
-promote this on the basis of a build or replay. An isolated input trial
-needs independent input and recovery, followed by the physical checks above.
-The [combined private rehearsal](FUSION.md#receipt-and-typing-rehearsal)
-now carries the same guard in an offline copy of the board test profile.
-It has not replaced the running driver or an entry on the recovery USB.
+The offline review does not write to USB, read keys or load a driver.
+The later combined trial reported an enabled guard in the registry.
+The automatic USB profile also carries the reviewed plugin. This is
+not proof of correct palm rejection, clicks, drags or wake behavior.
+Keep independent input and recovery for the physical checks above.
+The internal daily driver has not been replaced.
+
+For the original private checkout with the verified `work.cfg` inputs,
+run `python3 -B tools/stage_work.py review-normal` as the desktop user.
+This does not require mounting EFI. On 2026-12-17 it added the three
+signed files to a disposable copy, checked the inactive and selected
+configurations and found no additional OpenCore diagnostics. It then
+restored the old selection before removing the inactive copy. The full
+401-file reference and both loaders matched again. This is a rollback
+rehearsal, not an installation or an input test.
 
 ## Isolated boot and rollback
 
