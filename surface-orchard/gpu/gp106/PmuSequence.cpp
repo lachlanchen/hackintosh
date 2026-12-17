@@ -4,14 +4,8 @@
 namespace orchard::pascal::pmu {
 namespace {
 namespace di=vbios::devinit;
-constexpr uint32_t halt=16,complete=2,run=2;
-// GP106 uses GK20A PMU routing, with GP10B MC set/clear aliases.
-constexpr uint32_t enabled=0xf3,destination=0xff01ff52;
-// Only HALT belongs to the ROM worker. Leave WDT, SWGEN0 and external
-// failures to the owner, even if HALT and the completion flag also arrived.
-constexpr uint32_t unexpected=((enabled&destination)&~halt)|0x20;
-constexpr uint32_t externalValid=1u<<31;
-static_assert(unexpected==0x62);
+using namespace delivery;
+constexpr uint32_t complete=2,run=2;
 constexpr uint64_t budgetUs=5000000;
 
 class Session final : public di::Recorder {

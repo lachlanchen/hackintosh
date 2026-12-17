@@ -3473,6 +3473,27 @@ delay, lock and unlock from IOKit. The largest static frame in the
 adapter unit was 312 bytes, not a total call-stack bound. No physical
 interrupt, ROM execution or GPU training result follows from this.
 
+#### Secondary interrupt handoff
+
+The [host](../gpu/gp106/PmuHost.hpp) now has a secondary action entry
+point under the controller lock. It takes no sleeping locks, performs
+no PCI queries, and writes no registers. Route unrelated work back to
+the controller. For a [pending PMU interrupt](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/include/nvgpu/hw/gp106/hw_mc_gp106.h#L79-L117),
+require the same source, live power generation, matching stall and
+nonstall routing, an enabled, stable HALT and halted processor. A
+watchdog, SWGEN0 or latched external error takes precedence. Revoke
+before the worker's next store. This also records an isolation result
+when the worker has not made its first write.
+
+The event count is not a completion count. As in the [GP106 worker](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L111-L132),
+leave HALT pending until the worker verifies the expected TOP marker
+and processor state. This is not the [general PMU interrupt service](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gk20a/pmu_gk20a.c#L682-L719).
+The 44 simulated secondary cases include both pre-write faults and
+21 alternatives immediately before each of two worker clears. The
+ASan/UBSan and thread sanitizer runs passed with the same 17 kernel
+imports. These tests do not install a source, run an actual interrupt
+handler on the Surface or authorize the board ROM.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

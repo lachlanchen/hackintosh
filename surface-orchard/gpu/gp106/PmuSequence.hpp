@@ -26,6 +26,15 @@ enum class Clock : uint8_t { unknown, leave, production };
 enum class Route : uint32_t { disableStall=0x180, disableNonstall=0x184, enableStall=0x160 };
 constexpr uint32_t pmuUnit=1u<<24;
 
+namespace delivery {
+// GP106 uses GK20A PMU routing with GP10B MC set/clear aliases.
+constexpr uint32_t halt=16, enabled=0xf3, destination=0xff01ff52, externalValid=1u<<31;
+// Only HALT belongs to the ROM worker. A concurrent watchdog, SWGEN0
+// or external error takes precedence, including a latched error.
+constexpr uint32_t unexpected=((enabled&destination)&~halt)|0x20;
+static_assert(unexpected==0x62);
+}
+
 // The board owner serializes both MC restore words and the clock policy.
 // "leave" is a known no-op, not permission to program a disable value.
 struct Controls {

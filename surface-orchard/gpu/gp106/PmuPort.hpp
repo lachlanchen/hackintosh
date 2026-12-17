@@ -42,6 +42,9 @@ protected:
 template<class Bus> class Port;
 class PhysicalWords final {
     friend class Port<PhysicalWords>;
+#ifdef ORCHARD_PMU_HOST
+    template<class> friend class Host;
+#endif
     static uint32_t read(const volatile uint32_t *p) {
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         const uint32_t value=*p;

@@ -29,6 +29,8 @@ struct Interrupts {
     IOMemoryMap &master,&power;
 };
 
+enum class Dispatch : uint8_t { other, workerHalt, isolate };
+
 template<class Bus>
 class Host final : private Authority {
     enum State : unsigned { idle, checking, active, transferred, stopped };
@@ -39,6 +41,7 @@ class Host final : private Authority {
     Controls initial{};
     uintptr_t mappings[2]{};
     unsigned phase=idle;
+    bool interruptFault=false; // irq.gate, independent of whether the worker wrote anything
 
     bool live() const {
         return __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==lease.generation &&
@@ -48,6 +51,11 @@ class Host final : private Authority {
         return a.ticket==approved.ticket && a.generation==approved.generation &&
                a.version==approved.version && a.preos==approved.preos && a.hwcfg==approved.hwcfg &&
                a.image.p==approved.image.p && a.image.size==approved.image.size;
+    }
+    bool coherentLocked() const {
+        const auto &s=irq.restore;
+        return live() && s.generation==initial.generation && (s.stall&~pmuUnit)==initial.stall &&
+               s.nonstall==initial.nonstall && s.subsystem==initial.subsystem && s.block==initial.block;
     }
     bool registered() const {
         return irq.source.getProvider()==&d.pci && irq.source.getIntIndex()==irq.index &&
@@ -114,10 +122,7 @@ class Host final : private Authority {
         IOSimpleLockLock(&irq.gate);
         // The port has no previous snapshot on its first acquisition.
         // From approval onwards only the stall route may change.
-        auto &s=irq.restore;
-        if (live() && identified(a) && s.generation==initial.generation &&
-            (s.stall&~pmuUnit)==initial.stall && s.nonstall==initial.nonstall &&
-            s.subsystem==initial.subsystem && s.block==initial.block) return &s;
+        if (coherentLocked() && identified(a)) return &irq.restore;
         IOSimpleLockUnlock(&irq.gate);
         return nullptr;
     }
@@ -143,6 +148,44 @@ public:
         revokeLocked();
         IOSimpleLockUnlock(&irq.gate);
     }
+    // The controller's secondary action holds irq.gate. Service unrelated
+    // units separately. Never consume a HALT here: the ROM worker needs
+    // both the CPU halt and the TOP marker before it can clear that bit.
+    [[nodiscard]] Dispatch interruptLocked(IOInterruptEventSource &source,int count) {
+        const auto state=__atomic_load_n(&phase,__ATOMIC_ACQUIRE);
+        if (state==stopped) return Dispatch::isolate;
+        if (state!=active) return Dispatch::other;
+        auto isolate=[&] {
+            interruptFault=true;
+            revokeLocked();
+            return Dispatch::isolate;
+        };
+        const auto &s=irq.restore;
+        if (&source!=&irq.source || count<=0 || !coherentLocked()) return isolate();
+
+        auto word=[&](unsigned slot,unsigned index) {
+            if (!live()) return UINT32_MAX;
+            return PhysicalWords::read(reinterpret_cast<volatile uint32_t *>(mappings[slot])+index/4);
+        };
+        const auto pending=word(0,0x100);
+        const auto nonstall=word(0,0x104);
+        if (pending==UINT32_MAX || nonstall==UINT32_MAX || (nonstall&pmuUnit) || !live())
+            return isolate();
+        if (!(pending&pmuUnit)) return Dispatch::other;
+        if (!(s.stall&pmuUnit) || word(0,0)!=0x136000a1 ||
+            word(0,0x140)!=s.stall || word(0,0x144)!=s.nonstall) return isolate();
+
+        auto power=[&](Input key) { return word(1,uint32_t(key)-page); };
+        const auto status=power(Input::irq);
+        const auto control=power(Input::control);
+        if (!(status&delivery::halt) || (status&delivery::unexpected) ||
+            control==UINT32_MAX || !(control&delivery::halt) ||
+            power(Input::mask)!=delivery::enabled ||
+            power(Input::destination)!=delivery::destination ||
+            (power(Input::externalStatus)&delivery::externalValid) ||
+            power(Input::irq)!=status || !live()) return isolate();
+        return Dispatch::workerHalt;
+    }
     [[nodiscard]] Receipt run() {
         unsigned before=idle;
         if (!__atomic_compare_exchange_n(&phase,&before,checking,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
@@ -151,13 +194,12 @@ public:
         auto result=port.run();
         const bool complete=result.state==Progress::completed && intact(approved);
         IOSimpleLockLock(&irq.gate);
-        auto &s=irq.restore;
-        const bool ok=complete && live() && s.generation==lease.generation &&
-            s.stall==(initial.stall|pmuUnit) && s.nonstall==initial.nonstall &&
-            s.subsystem==initial.subsystem && s.block==initial.block;
+        const bool fault=interruptFault;
+        const bool ok=complete && coherentLocked() && (irq.restore.stall&pmuUnit);
         __atomic_store_n(&phase,ok ? transferred : stopped,__ATOMIC_RELEASE);
         IOSimpleLockUnlock(&irq.gate);
-        if (result.state==Progress::completed && !ok)
+        if ((result.state==Progress::completed && !ok) ||
+            (result.state==Progress::refused && fault))
             return {Progress::isolated,vbios::devinit::Result::badReceipt};
         return result;
     }
