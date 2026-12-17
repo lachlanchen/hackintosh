@@ -4217,6 +4217,13 @@ objects matched; all 31 imports resolved to the expected providers.
 The largest of 304 static stack frames was 632 bytes, not a call-depth
 bound. No device operation was requested.
 
+**Deferred power follow-up.** The combined job rechecks the deadline
+and ownership around the last provider check. A late check, a duplicate
+notification or a new owner cannot complete the old acknowledgment.
+The updated TSan run completed four jobs and 124 interruption cases.
+The rebuilt object has 31 imports and 304 static frames, maximum 632
+bytes. This does not clear a failed PCI release on a live boot.
+
 **Detachable base.** Microsoft lists the
 [Surface Base 2 update](https://support.microsoft.com/en-us/surface/updates/surface-book-2-update-history)
 separately from display driver 27.21.14.6140. In the installed Windows

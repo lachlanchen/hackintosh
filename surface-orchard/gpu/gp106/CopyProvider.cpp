@@ -49,10 +49,17 @@ PowerDrain::Exit HostDispatch::finish(bool clean) {
         power_.retire();
         return PowerDrain::Exit::interrupted;
     }
+#ifdef ORCHARD_COLD_JOB
+    return power_.leaveChecked(nowNs,[&] {
+        return !parent_.isInactive() && !owner_.isInactive() && owner_.getProvider()==&parent_ &&
+               !parent_.isOpen() && cold_.token && cold_.token->live();
+    },[&] { return parent_.acknowledgePowerChange(&owner_)==kIOReturnSuccess; });
+#else
     return power_.leave(nowNs,[&] {
         return !parent_.isInactive() && !owner_.isInactive() && owner_.getProvider()==&parent_ &&
                !parent_.isOpen(&owner_) && parent_.acknowledgePowerChange(&owner_)==kIOReturnSuccess;
     });
+#endif
 }
 
 bool HostDispatch::fresh() {

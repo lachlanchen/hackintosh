@@ -30,7 +30,7 @@ enum class Case { separate, normal, badLength, late, noFifo, changed, revoked, i
                   wrongRoute, earlier, aliases, badEpoch, badTag, wrongLead, wrongMask,
                   changedOwner, noReply, lateReply, postAlias, auditAlias,
                   aliasControl, aliasPayload, replacePayload, willBefore, returnWill,
-                  copyWill, loseDecode, loseLead, loseReturn, loseClose, count };
+                  copyWill, slowCheck, duplicateCheck, newOwner, loseDecode, loseLead, loseReturn, loseClose, count };
 struct Input {
     Case which;
     Origin origin;

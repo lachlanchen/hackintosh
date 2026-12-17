@@ -371,7 +371,7 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
         if (which>=Case::loseDecode) {
             assert(life.closes==1 && b.transferred==(which>=Case::loseReturn));
             assert(power.writes==1+unsigned(which)-unsigned(Case::loseDecode));
-        } else if (which==Case::normal || which==Case::copyWill) {
+        } else if (which==Case::normal || (which>=Case::copyWill && which<=Case::newOwner)) {
             assert(life.closes==1 && hw.switches==2 && b.transferred && lease.commits==7 &&
                    b.release(id) && power.writes==4);
         } else {

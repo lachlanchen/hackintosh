@@ -66,5 +66,22 @@ public:
         if (end<before || end-before>=sendNs) return Exit::expired;
         return ack() ? Exit::acknowledged : Exit::ackFailed;
     }
+
+    // An IOKit ownership check can block. Keep cancellation open during
+    // that check and sample again before committing this notification.
+    // Only the acknowledgement itself belongs after the final exchange.
+    template<class Clock,class Held,class Ack>
+    Exit leaveChecked(Clock now,Held held,Ack ack) {
+        uint64_t before=busy;
+        if (replace(before,idle)) return Exit::complete;
+        if (before<=dead) return Exit::interrupted;
+        const auto start=now();
+        const bool timely=start>=before && start-before<sendNs;
+        const bool eligible=timely && __atomic_load_n(&state_,__ATOMIC_ACQUIRE)==before && held();
+        const auto end=eligible ? now() : start;
+        if (!replace(before,dead)) return Exit::interrupted;
+        if (!timely || end<start || end-before>=sendNs) return Exit::expired;
+        return eligible && ack() ? Exit::acknowledged : Exit::ackFailed;
+    }
 };
 }

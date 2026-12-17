@@ -73,7 +73,7 @@ void run(Input &x) {
     switch (x.which) {
         case Case::normal: break;
         case Case::willBefore: denied=true; break;
-        case Case::copyWill: break;
+        case Case::copyWill: case Case::slowCheck: case Case::duplicateCheck: case Case::newOwner: break;
         case Case::returnWill: table[0]=0; break;
         case Case::loseDecode: case Case::loseLead:
         case Case::loseReturn: case Case::loseClose: break;
@@ -103,14 +103,32 @@ void run(Input &x) {
     ColdJob<PowerBus> worker(g,r.p.loop,r.p.gate,r.serial,bar,x.memory,x.read);
     if (x.which==Case::revoked) worker.invalidate();
     if (x.which==Case::willBefore) assert(!worker.willChange(&pci));
-    const bool notice=x.which==Case::copyWill || x.which==Case::returnWill;
+    const bool finalCheck=x.which>=Case::slowCheck && x.which<=Case::newOwner;
+    const bool notice=finalCheck || x.which==Case::copyWill || x.which==Case::returnWill;
     static ColdJob<PowerBus> *subject;
     static decltype(pci.lifetime) lifetime;
+    static decltype(pci.event) original;
+    static IOService otherOwner;
+    static unsigned visits;
     static unsigned acks;
     if (notice) {
         subject=&worker;
         lifetime=pci.lifetime;
         acks=0;
+        original=pci.event;
+        visits=0;
+        if (finalCheck) pci.event=[](void *ctx,bool writing) -> unsigned {
+            const auto result=original ? original(ctx,writing) : 0;
+            auto &dev=active->allocation.device;
+            if (!dev.pci.client && !dev.pci.refs && !dev.owner.refs && !visits) {
+                assert(!writing && !fixture::bus.allocations && !acks);
+                ++visits;
+                if (active->which==Case::slowCheck) board_clock::origin+=orchard::PowerDrain::sendNs;
+                if (active->which==Case::duplicateCheck) assert(!subject->willChange(&dev.pci));
+                if (active->which==Case::newOwner) dev.pci.client=&otherOwner;
+            }
+            return result;
+        };
         pci.lifetime=[](void *ctx,unsigned op) {
             if (op==3) {
                 assert(!acks);
@@ -145,7 +163,7 @@ void run(Input &x) {
     }
     const bool reset=x.which>=Case::loseDecode;
     const auto expected=denied ? Custody::caller : uncertain || reset ? Custody::isolated :
-        (x.which==Case::normal || x.which==Case::wrongRoute || x.which==Case::copyWill ||
+        (x.which==Case::normal || x.which==Case::wrongRoute || x.which==Case::copyWill || finalCheck ||
          (x.which>=Case::auditAlias && x.which<=Case::replacePayload)) ?
         Custody::copyClosed : Custody::programmerClosed;
     if (expected!=result.custody || result.copied()!=(x.which==Case::normal)) {
@@ -182,9 +200,16 @@ void run(Input &x) {
             assert(inside[i]==0xff && replacement[i]==0xac);
     }
     if (notice) {
-        assert(acks==1 && !pci.client && !pci.command && r.transitions.size()==4);
-        assert(result.copy.drain==orchard::PowerDrain::Exit::acknowledged);
-        assert(result.copy.job.complete()==(x.which==Case::copyWill));
+        using End=orchard::PowerDrain::Exit;
+        const auto end=x.which==Case::slowCheck ? End::expired :
+            x.which==Case::duplicateCheck ? End::interrupted :
+            x.which==Case::newOwner ? End::ackFailed : End::acknowledged;
+        assert(acks==unsigned(!finalCheck) && visits==unsigned(finalCheck));
+        assert(!pci.command && r.transitions.size()==4 && result.copy.drain==end);
+        assert(result.copy.job.complete()==(x.which!=Case::returnWill));
+        assert(pci.client==(x.which==Case::newOwner ? &otherOwner : nullptr));
+        pci.event=original;
+        if (pci.client==&otherOwner) pci.client=nullptr;
         pci.lifetime=lifetime;
         subject=nullptr;
     } else if (reset) assert(result.copy.drain==orchard::PowerDrain::Exit::interrupted);

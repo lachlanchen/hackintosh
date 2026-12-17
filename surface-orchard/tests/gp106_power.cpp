@@ -114,6 +114,37 @@ static void timeline() {
     }
 }
 
+static void checked() {
+    enum Fault { clear, success, initialLate, atCutoff, backwards, detached, denied, duplicate,
+                 retired, duringClock, lateAckFailure, count };
+    for (int f=clear;f<count;++f) {
+        Drain d;
+        assert(d.enter());
+        if (f!=clear) assert(d.will(when)==Drain::waitUs);
+        unsigned clocks=0,checks=0,acks=0;
+        const auto end=d.leaveChecked([&]() -> uint64_t {
+            if (!clocks++) return when+(f==initialLate ? Drain::sendNs : 5);
+            if (f==duringClock) d.retire();
+            return when+(f==atCutoff ? Drain::sendNs : f==backwards ? 4 : Drain::sendNs-1);
+        },[&] {
+            assert(!checks++ && !acks && clocks==1);
+            if (f==duplicate) assert(!d.will(when+10));
+            if (f==retired || f==detached) d.retire();
+            return f!=denied && f!=detached;
+        },[&] {
+            assert(!acks++ && checks==1 && clocks==2);
+            return f!=lateAckFailure;
+        });
+        const bool sent=f==success || f==lateAckFailure;
+        assert(checks==unsigned(f!=clear && f!=initialLate) && acks==unsigned(sent));
+        const auto expected=f==clear ? Exit::complete : f==success ? Exit::acknowledged :
+            f==initialLate || f==atCutoff || f==backwards ? Exit::expired :
+            f==lateAckFailure || f==denied ? Exit::ackFailed : Exit::interrupted;
+        assert(end==expected && finish(d)==Exit::interrupted);
+        if (f!=clear) assert(!d.enter() && !d.will(when+100));
+    }
+}
+
 static void race() {
     for (unsigned i=0;i<256;++i) {
         Drain d;
@@ -166,6 +197,7 @@ int main() {
 #endif
     identity();
     timeline();
+    checked();
     race();
     puts("Power: 11 identity interruptions, four stages, invalid clock, expiry, retirement, failed ack, duplicate and 256 notification races. Host only.");
 }
