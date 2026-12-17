@@ -4,7 +4,7 @@
 #include "TrainingMemory.hpp"
 #include "ChannelControl.hpp"
 
-namespace orchard::pascal::frame::acr { class Memory; }
+namespace orchard::pascal::frame::acr { class Memory; template<class> class QueueWindow; }
 namespace orchard::pascal::channel {
 struct Binding {
     uint64_t generation, root, fifo, instance, userd;
@@ -37,6 +37,7 @@ public:
     IOReturn discard();
 private:
     friend class frame::acr::Memory;
+    template<class> friend class frame::acr::QueueWindow;
     friend class QueueControl;
     friend class UserdPort;
     friend class Runlist;
@@ -58,6 +59,14 @@ private:
     IOReturn reserve(IOMapper &,uint32_t,Mappings &,IOReturn &);
     struct Held { IOBufferMemoryDescriptor *data,*fifo; };
     bool reserved(uint32_t,const Mappings &,Held &);
+#ifdef ORCHARD_QUEUE_WINDOW
+    bool assembled(uint32_t,const Mappings &,Held &);
+    bool retired() const {
+        return serial_==1 && !claimed() && !pinned() && !poisoned_ && !prepared_ && !root_ &&
+            !command_ && !ring_ && !reference_ && !training_.prepared_ &&
+            !training_.memory_ && !training_.command_ && !training_.reference_;
+    }
+#endif
     IOReturn compose(gr::Input &,Image &,gr::Overlay &,uint8_t *,size_t,IOReturn &);
     IOReturn verifyRing();
     TrainingMemory training_;

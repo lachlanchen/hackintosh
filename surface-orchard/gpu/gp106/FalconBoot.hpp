@@ -66,6 +66,7 @@ public:
     void cancel();
 private:
     template<class> friend class GraphicsWindow;
+    template<class> friend class QueueWindow;
     Space &space_;
     BootPort &port_;
     const firmware::Bootstrap &image_;

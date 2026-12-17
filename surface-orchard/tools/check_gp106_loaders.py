@@ -79,7 +79,8 @@ def records(files):
 
 
 def check(source, firmware, *, mapped=False, dma=False, controller=False, windows=False,
-          graphics=None, bound=False):
+          graphics=None, bound=False, queue=False):
+    bound = bound or queue
     if bound and graphics is None:
         raise ValueError("The context worker needs the GP106 graphics headers")
     windows = windows or graphics is not None
@@ -140,14 +141,15 @@ def check(source, firmware, *, mapped=False, dma=False, controller=False, window
             tables = context_inputs(source, firmware)
             extra += ["-DORCHARD_BOUND_WINDOW", *(fw.ROOT/"gpu/gp106"/name for name in
                       ("GrBound.cpp", "GrProgram.cpp", "BoundWindow.cpp"))]
-        if dma:
+        if dma or queue:
             from check_gp106_context import dma_headers
             include = root/"fixture"
             include.mkdir()
             dma_headers(include)
-            extra += ["-DORCHARD_ACR_DMA", "-I", include, "-iquote", fw.ROOT/"tests",
-                      *(fw.ROOT/"gpu/gp106"/f for f in ("AcrMemory.cpp", "TrainingMemory.cpp",
-                        "QueueBacking.cpp"))]
+            extra += ["-DORCHARD_QUEUE_WINDOW" if queue else "-DORCHARD_ACR_DMA",
+                      "-I", include, "-iquote", fw.ROOT/"tests",
+                      *(fw.ROOT/"gpu/gp106"/f for f in ("QueueWindow.cpp" if queue else "AcrMemory.cpp",
+                        "TrainingMemory.cpp", "QueueBacking.cpp"))]
         if windows or dma:
             extra += [fw.ROOT/"gpu/gp106"/f for f in ("GrContext.cpp", "GrDistribution.cpp",
                       "GrWorkspace.cpp", "ChannelImage.cpp", "ChannelTrace.cpp")]
@@ -176,7 +178,9 @@ if __name__ == "__main__":
                       help="also compare FECS/GPCCS startup, size, bind and context save")
     mode.add_argument("--bound", type=Path, metavar="GP106_HEADERS",
                       help="run the complete context worker between FECS bind and save on RAM")
+    mode.add_argument("--queue", type=Path, metavar="GP106_HEADERS",
+                      help="also preserve one training DMA reservation across the controller handoff")
     args = parser.parse_args()
     check(args.nouveau, args.gp106, mapped=args.mapped, dma=args.dma,
-          controller=args.controller, windows=args.windows, graphics=args.graphics or args.bound,
-          bound=args.bound is not None)
+          controller=args.controller, windows=args.windows, graphics=args.graphics or args.bound or args.queue,
+          bound=args.bound is not None, queue=args.queue is not None)

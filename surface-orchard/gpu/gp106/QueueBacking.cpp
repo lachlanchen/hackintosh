@@ -143,6 +143,18 @@ bool QueueBacking::reserved(uint32_t tag,const Mappings &maps,Held &out) {
     return true;
 }
 
+#ifdef ORCHARD_QUEUE_WINDOW
+bool QueueBacking::assembled(uint32_t tag,const Mappings &maps,Held &out) {
+    if (!root_ || !backing() || pinned() || claimed() || !prepared_ ||
+        !command_ || !ring_ || !reference_ || identity_.tag!=tag || !matchesPages(maps) ||
+        training_.checkMapping()!=kIOReturnSuccess || verifyRing()!=kIOReturnSuccess) return false;
+    uint64_t io[1]{};
+    if (vm::walk(*command_,*ring_,io)!=kIOReturnSuccess || io[0]!=maps.fifoIOVA) return false;
+    out={training_.memory_,ring_};
+    return true;
+}
+#endif
+
 IOReturn QueueBacking::compose(gr::Input &in,Image &base,gr::Overlay &overlay,
                               uint8_t *workspace,size_t capacity,IOReturn &cleanup) {
     auto abort=[&](IOReturn error) {

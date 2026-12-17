@@ -1431,6 +1431,43 @@ There is **no hardware transport** here. Reset, real allocation and mapping,
 initial graphics state generation, synchronization, recovery and a real
 GPU launch remain unverified. No command was issued to the Surface.
 
+### Carrying the original mappings into the queue
+
+The graphics context must describe the same pages the scheduler will
+actually use. Allocating a second set after context save would invalidate
+that guarantee. [QueueWindow](../gpu/gp106/QueueWindow.hpp) reserves the
+thirteen training pages and FIFO before starting the firmware exchange.
+It keeps the original six firmware pages. At each ownership change it
+walks the DMA descriptors and checks the start and end of each translation
+against the CPU physical segments. Distinct IOVAs alone are insufficient.
+The system mapper, retained device mapper, generation and firmware mapping
+must stay the same. The board provider must hold those resources, keep the
+image immutable and serialize the callbacks. Allocate the owner off stack.
+
+An early test reproduced a PMU unload between saving the FECS context
+and retiring the compute queue. The graphics phase now passes its unload
+veto to the training phase before the next callback. Only one consumer may
+take the queue. A successful handoff does not permit unloading. The
+consumer must first finish or safely unbind its channel and release both
+buffers. The owner then rechecks the remaining six firmware pages before
+allowing the separate unload request. A failed handoff or uncertain
+quiescence requires isolation, not an automatic unload or another launch.
+
+```sh
+bash scripts/build_gp106.sh queue-window
+python3 -B tools/gp106_imports.py queue-window "$QUEUE_OBJECT"
+python3 -B tools/check_gp106_loaders.py "$LINUX/drivers/gpu/drm/nouveau" "$GP106_FIRMWARE" \
+  --queue "$NVGPU/include/nvgpu/hw/gp106"
+```
+
+Use the printed path to `QueueWindowTrace.o` for `QUEUE_OBJECT`.
+On 24G720 the object matched 15 imports, none from IOPCIFamily.
+The [host fixture](../tests/gp106_queue_window.inc) used the installed
+GP106 firmware records and simulated hardware. It passed one complete
+reservation through release and 61 negative cases, including a changed
+system mapper, DMA aliases, a nested unload and failed detach. This does
+not supply a live board provider, submit a queue or execute a CUDA kernel.
+
 ### Training queue backing
 
 [QueueBacking](../gpu/gp106/QueueBacking.cpp) connects the saved-context

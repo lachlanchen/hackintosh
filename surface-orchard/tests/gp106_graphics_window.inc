@@ -169,6 +169,11 @@ static bool runGraphics(Controller &g,GrFault fault,bool full=false) {
             for (unsigned j=0;j<orchard::pascal::vm::pages;++j) maps.training[j]=(4+j)*4096;
             if (fault==GrFault::badRoute) ++route.second.generation;
             if (fault==GrFault::badData) maps.training[1]=backing.load[1];
+#ifdef ORCHARD_QUEUE_WINDOW
+            if constexpr (std::is_same_v<Controller,QueueWindow<Bus>>) {
+                if (!g.place(backing,route)) return false;
+            } else
+#endif
             if (!g.place(backing,route,maps,fault==GrFault::badTag ? 0 : 1)) return false;
             route={};
             maps={};

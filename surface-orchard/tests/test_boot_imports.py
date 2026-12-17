@@ -11,6 +11,39 @@ import stage_battery_core as battery
 
 
 class BootImportTests(unittest.TestCase):
+    def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
+        owners = gpu.QUEUE_IMPORTS
+        self.assertEqual(15, len(owners))
+        self.assertEqual("com.apple.kpi.mach", owners["_kernel_task"])
+        self.assertEqual("com.apple.kpi.iokit", owners["__ZN8IOMapper7gSystemE"])
+        self.assertFalse(set(owners) & (gpu.CONFIG_READS | {gpu.LEAD_SYMBOL, gpu.ACK_SYMBOL}))
+
+        def report(table):
+            return "\n".join(f"{n} in {boot.KERNEL}: {owner} ({boot.VERSIONS[owner]})"
+                             for n, owner in table.items())
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(gpu, "nm") as names, \
+                patch.object(gpu, "reference_report") as probe, patch.object(gpu, "digest") as digest:
+            obj = Path(temp).resolve()/"QueueWindowTrace.o"
+            obj.touch()
+            digest.return_value = gpu.BOUND_OBJECT
+            self.assertRaisesRegex(ValueError, "reviewed", gpu.verify_queue, obj)
+            names.assert_not_called()
+            digest.return_value = gpu.QUEUE_OBJECT
+            for n in owners:
+                names.return_value = set(owners) - {n} | {gpu.LEAD_SYMBOL}
+                self.assertRaisesRegex(ValueError, "imports", gpu.verify_queue, obj)
+            probe.assert_not_called()
+            names.return_value = set(owners)
+            swapped = owners.copy()
+            swapped["_IOFree"], swapped["_memcmp"] = owners["_memcmp"], owners["_IOFree"]
+            probe.return_value = report(swapped)
+            self.assertRaisesRegex(ValueError, "providers", gpu.verify_queue, obj)
+            probe.return_value = report(owners)
+            gpu.verify_queue(obj)
+            digest.side_effect = [gpu.QUEUE_OBJECT, "0"*64]
+            self.assertRaisesRegex(ValueError, "changed", gpu.verify_queue, obj)
+
     def test_falcon_controller_requires_exact_memory_and_stack_helpers(self):
         imports = {"___bzero", "___stack_chk_guard", "___stack_chk_fail", "_memcpy", "_memcmp"}
         lib = "com.apple.kpi.libkern"

@@ -54,6 +54,24 @@ FALCON_OBJECT = "49c0ddd262a1b11509bb91132011951f5b047c1b6e8bfd59f0450624d8f9f01
 WINDOW_OBJECT = "f4b4ca04c6e5b3146ea196064896ab31d2653aaa98a01e3d5c21846c3d050f9a"
 GRAPHICS_OBJECT = "b62cce6445bfe6e8af0824cdb2eae234528daddde620b641fe2b96068c031584"
 BOUND_OBJECT = "f198df31d5ce5f293dfbe94808a01a690654c7f0b6b0f9741317967cd4ba281b"
+QUEUE_OBJECT = "ece0bbc0e30a3deee073cf95b743fa002d8d5c1f279f7e674f0a34f63a824642"
+QUEUE_IMPORTS = {
+    "_IOFree": "com.apple.kpi.iokit",
+    "_IOMalloc": "com.apple.kpi.iokit",
+    "__ZN12IODMACommand12OutputHost64EPS_NS_9Segment64EPvj": "com.apple.kpi.iokit",
+    "__ZN12IODMACommand17withSpecificationEPFbPS_NS_9Segment64EPvjEhyNS_14MappingOptionsEyjP8IOMapperS2_": "com.apple.kpi.iokit",
+    "__ZN24IOBufferMemoryDescriptor17inTaskWithOptionsEP4taskjmm": "com.apple.kpi.iokit",
+    "__ZN8IOMapper7gSystemE": "com.apple.kpi.iokit",
+    "__ZNK15OSMetaClassBase8metaCastEPKc": "com.apple.kpi.libkern",
+    "__ZNK9IOService10isInactiveEv": "com.apple.kpi.iokit",
+    "___bzero": "com.apple.kpi.libkern",
+    "___stack_chk_fail": "com.apple.kpi.libkern",
+    "___stack_chk_guard": "com.apple.kpi.libkern",
+    "_kernel_task": "com.apple.kpi.mach",
+    "_memcmp": "com.apple.kpi.libkern",
+    "_memcpy": "com.apple.kpi.libkern",
+    "_memmove": "com.apple.kpi.libkern",
+}
 CONTROLLER_OBJECTS = {
     "falcon-boot": ("FalconBootTrace.o", FALCON_OBJECT),
     "falcon-window": ("FalconWindowTrace.o", WINDOW_OBJECT),
@@ -80,6 +98,11 @@ def verify_acr(path):
     owners[ENTRY_SYMBOL] = "com.apple.kpi.iokit"
     _object(path, "ACR", "AcrPreflight.o", ACR_OBJECT, ACR_PROVIDERS, owners,
             forbidden={LEAD_SYMBOL, ACK_SYMBOL})
+
+
+def verify_queue(path):
+    _object(path, "queue", "QueueWindowTrace.o", QUEUE_OBJECT,
+            Counter(QUEUE_IMPORTS.values()), QUEUE_IMPORTS)
 
 
 def verify_falcon(path, *, mode="falcon-boot"):
@@ -165,6 +188,8 @@ if __name__ == "__main__":
         verify_copy(args.bundle)
     elif args.mode == "acr-memory":
         verify_acr(args.bundle)
+    elif args.mode == "queue-window":
+        verify_queue(args.bundle)
     elif args.mode in CONTROLLER_OBJECTS:
         verify_falcon(args.bundle, mode=args.mode)
     else:

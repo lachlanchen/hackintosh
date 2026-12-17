@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -186,6 +187,9 @@ static bool placements(const Components &c, const Plan &p, const std::vector<uin
 #ifdef ORCHARD_BOUND_WINDOW
 #include "gp106_bound_window.inc"
 #endif
+#ifdef ORCHARD_QUEUE_WINDOW
+#include "gp106_queue_window.inc"
+#endif
 
 int main(int argc, char **) {
     selftest();
@@ -254,6 +258,9 @@ int main(int argc, char **) {
 #endif
 #ifdef ORCHARD_BOUND_WINDOW
     windowtest::verifyBound(inputs(files));
+#endif
+#ifdef ORCHARD_QUEUE_WINDOW
+    windowtest::verifyQueuedWindow(inputs(files));
 #endif
     rejectBootstrap(files);
 #ifdef ORCHARD_HS_REFERENCE

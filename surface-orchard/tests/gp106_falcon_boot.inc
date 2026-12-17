@@ -11,7 +11,11 @@ using namespace map;
 using Engine=BootstrapEngine;
 using State=Engine::State;
 constexpr uint64_t high=uint64_t(1)<<32;
+#ifdef ORCHARD_QUEUE_WINDOW
+constexpr Backing backing{1,2,3,{high,high+8192,high+16384,high+24576,high+32768},high+40960};
+#else
 constexpr Backing backing{1,2,3,{high,high+4096,high+8192,high+12288,high+16384},high+20480};
+#endif
 constexpr sec2boot::Window window{0,4096};
 constexpr sec2boot::Queues queues{{512,768,0},{768,1024,0}};
 constexpr uint32_t capacity=96|(128<<9);

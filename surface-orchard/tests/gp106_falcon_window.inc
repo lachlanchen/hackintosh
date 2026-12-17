@@ -7,6 +7,9 @@
 #ifdef ORCHARD_BOUND_WINDOW
 #include "../gpu/gp106/BoundWindow.hpp"
 #endif
+#ifdef ORCHARD_QUEUE_WINDOW
+#include "../gpu/gp106/QueueWindow.hpp"
+#endif
 #include "gp106_sec2_board.inc"
 
 namespace windowtest {
@@ -34,7 +37,9 @@ enum class Bad {
     wrongFB, noFB, pmuWithFB, pmuReuse, pmuSelector, moved, deadline, rollback, refused, badFirst, badEnd
 };
 
-#ifdef ORCHARD_BOUND_WINDOW
+#ifdef ORCHARD_QUEUE_WINDOW
+using Provider=QueueOwner;
+#elif defined(ORCHARD_BOUND_WINDOW)
 using Provider=ContextOwner;
 #elif defined(ORCHARD_FECS_WINDOW)
 using Provider=GraphicsOwner;
@@ -42,6 +47,15 @@ using Provider=GraphicsOwner;
 using Provider=ControllerOwner;
 #endif
 struct Host final : Provider {
+#ifdef ORCHARD_QUEUE_WINDOW
+    BootMapping pinned{};
+    unsigned matches=0,decline=0;
+    bool mapping(const Backing &b,BootMapping &out) override {
+        assert(b.ticket==backing.ticket && b.domain==backing.domain);
+        out=pinned;
+        return ++matches!=decline;
+    }
+#endif
     alignas(4096) uint32_t sec[1024]{},power[1024]{},fb[1024]{};
     Device d;
     sec2fixture::Board ring;

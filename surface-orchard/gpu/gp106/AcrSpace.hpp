@@ -38,13 +38,19 @@ public:
     [[nodiscard]] gr::fecs::Session *handoff(const Backing &, uint32_t cleared);
     [[nodiscard]] bool place(const Backing &, const gr::Routing &,
                              const channel::Mappings &, Grant &, Placement &);
-    const Arena *channelArena() const { return phase_==Phase::placed ? &arena_ : nullptr; }
+    const Arena *channelArena() const {
+#ifdef ORCHARD_QUEUE_WINDOW
+        if (phase_==Phase::training) return &arena_;
+#endif
+        return phase_==Phase::placed ? &arena_ : nullptr;
+    }
     void cancel();
 private:
     friend class BootstrapEngine;
     template<class> friend class ControllerWindow;
     template<class> friend class GraphicsWindow;
-    enum class Phase { idle, prepared, confirmed, started, handed, placed, failed, binding, capturing };
+    template<class> friend class QueueWindow;
+    enum class Phase { idle, prepared, confirmed, started, handed, placed, failed, binding, capturing, training };
     Phase phase_=Phase::idle;
     Arena arena_;
     Grant grant_{};

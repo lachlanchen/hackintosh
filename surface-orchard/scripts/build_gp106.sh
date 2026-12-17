@@ -136,7 +136,7 @@ case ${1:-identity} in
       exit 1
     fi
     exit 0 ;;
-  acr-memory|falcon-boot|falcon-window|graphics-window|bound-window)
+  acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window)
     python3 tools/build_pascal_launch.py
     acr_objects=()
     common=(AcrSpace FirmwareBank Sec2Exchange Sec2Transport FecsExchange FrameArena
@@ -150,10 +150,15 @@ case ${1:-identity} in
         object=GraphicsWindowTrace
         units+=(GraphicsWindow FirstSpace)
       fi
-      if [[ $mode == bound-window ]]; then
+      if [[ $mode == bound-window || $mode == queue-window ]]; then
         option+=(-DORCHARD_BOUND_WINDOW)
         object=BoundWindowTrace
         units+=(BoundWindow GrProgram GrBound)
+      fi
+      if [[ $mode == queue-window ]]; then
+        option+=(-DORCHARD_QUEUE_WINDOW)
+        object=QueueWindowTrace
+        units+=(QueueWindow TrainingMemory QueueBacking)
       fi
     elif [[ $mode == falcon-boot ]]; then
       option=(-DORCHARD_FALCON_BOOT)

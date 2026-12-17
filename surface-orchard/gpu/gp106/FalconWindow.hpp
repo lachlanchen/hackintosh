@@ -54,6 +54,7 @@ class RegisterWords final {
 template<class Words>
 class ControllerWindow final : private BootPort, private firmware::sec2boot::QueuePort {
     template<class> friend class GraphicsWindow;
+    template<class> friend class QueueWindow;
     using Stamp=firmware::sec2boot::Stamp;
     using Permit=firmware::sec2boot::Permit;
     using Lease=firmware::sec2boot::Lease;
