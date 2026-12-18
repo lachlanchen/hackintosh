@@ -9,8 +9,10 @@ attachment. **Use this guide for the subsequent hardware test.**
 
 For daily use, turn on the Surface normally on AC, without Volume Down
 or a GRUB command. If the firmware picks USB first, remove the Kingston
-while powered off. Sign in within three minutes and keep Camera closed
-until the radio starts. Use [the normal checks](NATIVE-WIFI.md#normal-station-recovery)
+while powered off. [Early Wi-Fi startup](NATIVE-WIFI.md#early-normal-startup)
+on the internal profile no longer waits for sign-in unless a previous
+early attempt was interrupted. Keep Camera closed until the radio
+starts. Use [the normal checks](NATIVE-WIFI.md#normal-station-recovery)
 after sign-in. The tools below are **not** startup requirements.
 
 `./orchard startup` on a daily profile checks the current boot's

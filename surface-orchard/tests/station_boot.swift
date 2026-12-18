@@ -5,6 +5,12 @@ import Foundation
     typealias Owner = StationBoot.Owner
     static let pristine = "registered=0 initComplete=0 initStatus=0 hwSpecStatus=0 lastEvent=0x0 eventCount=0\n"
 
+    // Exercise the same Foundation number conversions as the registry parser.
+    static func plist(_ rows: [Node]) -> [Node] {
+        let p = try! PropertyListSerialization.data(fromPropertyList: rows, format: .xml, options: 0)
+        return try! PropertyListSerialization.propertyList(from: p, format: nil) as! [Node]
+    }
+
     static func fixture() {
         var gate: Node = ["IORegistryEntryID": 2, "IOObjectClass": "OrchardNativeGate",
                           "CFBundleIdentifier": StationBoot.radio, "OrchardNativeRevision": "binding-12",
@@ -20,11 +26,6 @@ import Foundation
                           "OrchardNativeController": true, "MarvellAutoStart": false,
                           "MarvellBringupStage": "unsupported", "MarvellBringupReason": "no-grounded-reset-semantic",
                           "MarvellBAR0MapStatus": "indexed-resource", "MarvellBAR2MapStatus": "indexed-resource"]
-        // Exercise the same Foundation number conversions as the registry parser.
-        func plist(_ rows: [Node]) -> [Node] {
-            let p = try! PropertyListSerialization.data(fromPropertyList: rows, format: .xml, options: 0)
-            return try! PropertyListSerialization.propertyList(from: p, format: nil) as! [Node]
-        }
         func read(_ pci: Node, _ gates: [Node], _ cards: [Node], _ attached: Bool) -> Owner? {
             StationBoot.owner(pci: plist([pci]), gates: plist(gates), controllers: plist(cards), attached: attached)
         }
@@ -126,9 +127,65 @@ import Foundation
         }
     }
 
+#if ORCHARD_EARLY
+    static func early() throws {
+        precondition(EarlyStation.allowed(0, early: true))
+        precondition(!EarlyStation.allowed(0, early: false))
+        for mode in [false, true] {
+            precondition(!EarlyStation.allowed(nil, early: mode))
+            precondition(!EarlyStation.allowed(500, early: mode))
+            precondition(EarlyStation.allowed(501, early: mode))
+        }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let pending = tmp.path
+        precondition(EarlyStation.clearToStart(pending))
+        let first = try EarlyStation.Attempt(pending)
+        precondition(!EarlyStation.clearToStart(pending))
+        precondition((try? EarlyStation.Attempt(pending)) == nil)
+        try first.finish()
+        precondition(EarlyStation.clearToStart(pending))
+
+        let port: Node = ["IOObjectClass": "OrchardPort", "IORegistryEntryID": 8,
+                          "OrchardStationReady": true, "IOInterfaceType": 6, "BSD Name": "en4"]
+        let station: Node = ["IOObjectClass": "OrchardInfra", "IORegistryEntryID": 9, "IOInterfaceName": "en4"]
+        let card: Node = ["IOObjectClass": "MarvellW8897Controller", "IORegistryEntryID": 7,
+                          "CFBundleIdentifier": StationBoot.radio, "OrchardNativeController": true,
+                          "OrchardNativePort": true, "MarvellFirmwareBands": 7,
+                          "IORegistryEntryChildren": [station, port]]
+        let ready = EarlyStation.published(plist([card]), controller: 7)
+        precondition(ready?.name == "en4" && EarlyStation.published(plist([card]), controller: 6) == nil)
+        for key in card.keys {
+            var copy = card
+            copy.removeValue(forKey: key)
+            precondition(EarlyStation.published(plist([copy]), controller: 7) == nil)
+        }
+        for key in ["OrchardStationStopped", "OrchardNoticeError"] {
+            var copy = card
+            copy[key] = 0
+            precondition(EarlyStation.published(plist([copy]), controller: 7) == nil)
+        }
+        for children in [[port], [station], [port, port, station],
+                         [port, station.merging(["IOInterfaceName": "en5"]) { _, new in new }]] {
+            var copy = card
+            copy["IORegistryEntryChildren"] = children
+            precondition(EarlyStation.published(plist([copy]), controller: 7) == nil)
+        }
+        let other = EarlyStation.Port(controller: 7, port: 10, station: 9, name: "en4")
+        for samples in [[nil, nil, ready], [nil, ready, nil], [nil, ready, other], [nil, ready, ready]] {
+            var reads = samples.makeIterator()
+            let result = try? EarlyStation.stable(limit: 3, pause: {}, read: { reads.next()! })
+            precondition((result == ready) == (samples[1] == ready && samples[2] == ready))
+        }
+        print("Pre-login eligibility, interrupted attempt, publication and identity tests passed.")
+    }
+#endif
+
     static func main() {
         fixture()
         sequence()
+#if ORCHARD_EARLY
+        try! early()
+#endif
         print("Station boot policy, simulated one-shot failures and PCI identity changes passed.")
     }
 }

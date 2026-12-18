@@ -62,8 +62,12 @@ touch and Bluetooth audio on the separate `native.cfg` boot.
 **Ordinary login verified on 2026-12-18.** With the Kingston disconnected
 at power-on, the normal station started, joined at 5 GHz and passed six
 Wi-Fi-bound HTTPS requests over two minutes. The independent adapter
-remained the default route. Connect AC, sign in within three
-minutes and leave Camera closed until the radio starts. Neither the
+remained the default route. That test used the login-timed helper.
+
+**2026-12-19, plain boot only:** the installed [early station helper](docs/NATIVE-WIFI.md#early-normal-startup)
+can start the radio before sign-in, as soon as the hardware is ready.
+First boot verification is pending. Connect AC and leave Camera closed
+until the radio starts. Neither the
 Kingston nor the independent adapter is required for daily startup.
 Use `./orchard check-normal-boot` for a local check. For the optional
 six-sample traffic test, before a manual join, use
@@ -119,7 +123,7 @@ prompt login. For standalone daily use, start internal macOS normally.
 
 **Which boot?** On this Surface, plain internal macOS (Kingston disconnected)
 is the daily choice for automatic native Wi-Fi, Bluetooth firmware, both
-color cameras and touch. Use AC and sign in within three minutes. With the
+color cameras and touch. Use AC. With the
 Kingston, `configfile /proof.cfg` and **no further key** selects the checked
 `work.cfg` after five seconds. This adds typing protection and needs the
 separate network adapter. Neither path opens a camera automatically.

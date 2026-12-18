@@ -1,0 +1,87 @@
+--- a/radio/NativeBoot.swift
++++ b/radio/NativeBoot.swift
+@@ -83,13 +83,12 @@
+     }
+-
+-    static func desktop() -> Bool {
+-        var console = stat()
+-        guard stat("/dev/console", &console) == 0, console.st_uid >= 501,
+-              let src = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+-              IOPSGetProvidingPowerSourceType(src)?.takeUnretainedValue() as String? == "AC Power" else { return false }
+-        return true
+-    }
+-
+-    static func environment() throws {
+-        guard platform(), desktop(), try nodes("-c", "IntelAccelerator").count == 1,
++
++    static func powered(_ early: Bool) -> Bool {
++        guard EarlyStation.allowed(EarlyStation.console(), early: early),
++              let src = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
++              IOPSGetProvidingPowerSourceType(src)?.takeUnretainedValue() as String? == "AC Power" else { return false }
++        return true
++    }
++
++    static func environment(_ early: Bool = false) throws {
++        guard platform(), powered(early), try nodes("-c", "IntelAccelerator").count == 1,
+               try nodes("-c", "IOMapper").isEmpty, try nodes("-k", "orchard,lab-trial").isEmpty,
+@@ -118,10 +117,32 @@
+         guard getuid() == 0, geteuid() == 0, getppid() == 1, CommandLine.arguments[0] == root+"normal-boot",
+-              platform(), ProcessInfo.processInfo.systemUptime < 900 else { throw Stop.platform }
+-        try files()
+-        try StationBoot.start(inspect: inspect, environment: environment, waitForLogin: {
+-            for _ in 0..<180 {
+-                if desktop() { break }
+-                sleep(1)
+-            }
+-        }, claim: consume, attach: {
++              sys("kern.osversion") == "24G720", ProcessInfo.processInfo.systemUptime < 900 else { throw Stop.platform }
++        try files()
++        let pending = root + ".early-station-pending"
++        let early = EarlyStation.clearToStart(pending)
++        EarlyStation.log(early ? "waiting for hardware" : "prior early attempt incomplete; waiting for login")
++        let limit = ProcessInfo.processInfo.systemUptime + 180
++        let original: StationBoot.Owner = try EarlyStation.stable(limit: 181, pause: { sleep(1) }) {
++            guard ProcessInfo.processInfo.systemUptime < limit else { throw Stop.environment }
++            guard powered(early), platform(),
++                  SCDynamicStoreCreate(nil, "OrchardNormal" as CFString, nil, nil) != nil else { return nil }
++            do { try environment(early) } catch Stop.environment { return nil }
++            return try inspect(attached: false)
++        }
++        var attempt: EarlyStation.Attempt?
++        var controller: UInt64?
++        try StationBoot.start(inspect: { attached in
++            let owner = try inspect(attached: attached)
++            if attached {
++                controller = owner.controller
++            } else if owner != original {
++                throw Stop.device
++            }
++            return owner
++        }, environment: { try environment(early) }, waitForLogin: {}, claim: {
++            try consume()
++            if early && EarlyStation.console() == 0 {
++                attempt = try EarlyStation.Attempt(pending)
++            }
++            EarlyStation.log("claim")
++        }, attach: {
+             _ = try execute(root+attach, ["--attach"])
+@@ -136,3 +157,8 @@
+         })
+-        print("Orchard: single firmware request completed. Check the native station and traffic separately.")
++        guard let id = controller else { throw Stop.device }
++        _ = try EarlyStation.stable(limit: 81, pause: { usleep(250000) }) {
++            EarlyStation.published(try nodes("-c", "MarvellW8897Controller", 2), controller: id)
++        }
++        EarlyStation.log("native port published")
++        try attempt?.finish()
+     }
+@@ -143,5 +169,6 @@
+             case ["--check"]:
+-                print("Build pair:", platform(), "AC and desktop:", desktop())
+-                print("Pinned files:", (try? files()) != nil)
+-                try environment()
++                let early = EarlyStation.clearToStart(root + ".early-station-pending")
++                print("Build pair:", platform(), "AC and eligible console:", powered(early))
++                print("Pinned files:", (try? files()) != nil)
++                try environment(early)
+                 _ = try inspect(attached: false)

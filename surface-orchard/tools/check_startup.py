@@ -18,6 +18,11 @@ NORMAL_SCRIPT = "013141c926aa566e7b3c75562b3908f5b58f4000020ef2de3ccdceb4f65bf46
 NORMAL_PINS = {
     "normal-boot": "f3d7c0c7ab94acf418c96b7aecd3f66b7d8c0d2bbf605bdf147222620decfb52",
 }
+EARLY_PINS = {
+    "normal-boot": "03fe024fc07b37f5955091976c814abb94b03d2d349037eabaa17c0810bfcda7",
+    "normal-boot-login": NORMAL_PINS["normal-boot"],
+}
+EARLY_PENDING = ".early-station-pending"
 NATIVE_PINS = {
     "native-boot": "2ff16d21eb40656f00a4fa619542854502782a9ea27c3c4804d6cb87ccbbf874",
     "attach-station-v12": "9fd2f5ff58eef6bb00a4248cf81f525ea45fec0fa63e47b7ae8a70a9ec5861d2",
@@ -68,6 +73,11 @@ def camera_job():
     return check_job(FIELD_JOB, ["/bin/sh", str(FIELD_DIR / "start-standard.sh")], oneshot=True)
 
 
+def early_installed():
+    path = RADIO / "normal-boot"
+    return not path.is_symlink() and path.is_file() and digest(path) == EARLY_PINS[path.name]
+
+
 def radio_job():
     files = {RADIO / name: sha for name, sha in RADIO_PINS.items()}
     files[RADIO_JOB] = digest(ROOT / "radio" / RADIO_JOB.name)
@@ -78,7 +88,8 @@ def radio_job():
     if files[script] in (NATIVE_SCRIPT, NORMAL_SCRIPT):
         files.update({RADIO / name: sha for name, sha in NATIVE_PINS.items()})
         if files[script] == NORMAL_SCRIPT:
-            files.update({RADIO / name: sha for name, sha in NORMAL_PINS.items()})
+            normal = EARLY_PINS if early_installed() else NORMAL_PINS
+            files.update({RADIO / name: sha for name, sha in normal.items()})
     elif files[script] != LEGACY_SCRIPT:
         return False
     for path, sha in files.items():
@@ -86,7 +97,7 @@ def radio_job():
                for p in (path, *path.parents)):
             return False
         if (not path.is_file() or digest(path) != sha or
-                (path.name in (*NATIVE_PINS, *NORMAL_PINS) and
+                (path.name in (*NATIVE_PINS, *EARLY_PINS) and
                  (not os.access(path, os.X_OK) or path.stat().st_nlink != 1))):
             return False
     return check_job(RADIO_JOB, ["/bin/sh", str(RADIO / "start-trial.sh")], oneshot=True)

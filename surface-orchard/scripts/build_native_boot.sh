@@ -1,9 +1,11 @@
 #!/bin/sh
 # Build and test one local policy. No installation or startup.
 set -eu
-case "${1:-usb}" in
+mode=${1:-usb}
+case "$mode" in
     usb) name=native-boot; set -- ;;
     normal) name=normal-boot; set -- -DORCHARD_NORMAL ;;
+    early) name=normal-boot; set -- -DORCHARD_NORMAL -DORCHARD_EARLY radio/EarlyStation.swift ;;
     *) exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
@@ -15,6 +17,9 @@ if [ "$name" = normal-boot ]; then
     mkdir "$src"
     cp radio/StationBoot.swift radio/NativeBoot.swift "$src"
     /usr/bin/patch -d "$tmp" -F 0 -p1 -i "$PWD/trials/normal-start.patch"
+    if [ "$mode" = early ]; then
+        /usr/bin/patch -d "$tmp" -F 0 -p1 -i "$PWD/trials/early-start.patch"
+    fi
 fi
 /usr/bin/xcrun swiftc "$@" -warnings-as-errors -parse-as-library \
     "$src/StationBoot.swift" tests/station_boot.swift -o "$tmp/test-boot"

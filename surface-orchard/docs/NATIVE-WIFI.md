@@ -1225,6 +1225,60 @@ existing OpenCore validator findings matched. There were no new findings.
 This is **not** a deployment tool. Do not copy the USB configuration
 onto the internal disk. The old rescue helper cannot restore this pair.
 
+### Early normal startup
+
+**2026-12-19, internal binding-12 only, 24G720.** The existing
+RunAtLoad radio daemon already ran at system startup. Its old helper
+waited for a desktop owner of `/dev/console` before attaching the
+controller. The new [normal-only build](../trials/early-start.patch)
+also accepts the system console while on AC. The unchanged USB helper
+still requires login, Kingston and en1. Safe Mode, other OS builds,
+different driver pairs and mixed boot markers are not eligible.
+
+The [readiness check](../radio/EarlyStation.swift) waits up to three
+minutes for power, the system configuration service, Intel acceleration,
+idle cameras, USB hardware and the matched driver pair. It requires
+two stable observations of the original PCI owner. The existing one-shot
+claim precedes attachment. There is no firmware retry. When starting
+with the system console, the helper creates a root-owned
+`.early-station-pending` directory in the Radio folder. It removes its
+own marker only after two matching observations of the native port and
+station on the attached controller. An interrupted attempt that leaves
+this marker makes subsequent boots wait for login again. Sign in within
+three minutes on AC in that case. Never remove the marker to retry.
+
+This moves registration earlier in **macOS**, not into OpenCore or the
+disk unlock screen. It does not unlock a Keychain, select a network or
+force Apple's menu UI. The user-session power preference still applies
+at login. A port can be published before a saved network becomes usable.
+
+For the first attended test, shut down, disconnect the Kingston, leave
+AC connected, and power on normally. Keep the fallback network available.
+After login use `./orchard check-normal-boot` and compare with the latest
+normal startup in `/var/log/surface-orchard-radio.log`:
+
+```sh
+rg '^Orchard normal:' /var/log/surface-orchard-radio.log | tail -3
+```
+
+`claim` and `native port published` include seconds since boot and
+`console=system` or `console=user`. The former indicates system ownership
+at that observation, not a sighting of the icon or proof of association.
+No network names are logged. Check the current boot independently;
+historical lines persist. The new timing still needs a physical boot.
+
+Two matching signed builds, simulated readiness and failure cases,
+the original helper backup, the normal job, and all 1,042 recovery
+files were checked on the recorded machine. No job reload, firmware
+request, EFI modification or USB profile change during installation.
+For that private checkout only, run `sh scripts/build_native_boot.sh early`
+twice. With the verified recovery volumes, en1 and AC, pass the two
+output paths to `python3 -B tools/early_station.py review "$A" "$B"`.
+Only `enable` in place of `review` installs. To restore the pinned
+login-timed helper for the following boot, use
+`python3 -B tools/early_station.py rollback` as the desktop user.
+This rollback does not touch the running controller or the boot disk's EFI.
+
 ### Normal station recovery
 
 Only for the recorded Surface on 24G720. The normal profile uses the
@@ -1233,8 +1287,10 @@ and a separate `orchard,normal-station` property. The prior files
 remain intact. The five-second picker, internal launcher, Intel graphics,
 Safe Mode exclusion and one-attempt limit are retained. The recovery
 stick and en1 are mandatory for installation, not for ordinary startup.
-**Connect AC and sign in within three minutes. Leave Camera closed
-until the radio starts.** The helper does not reset or retry the card.
+**Connect AC and leave Camera closed until the radio starts.**
+The original login-timed helper and fallback require sign-in within
+three minutes. See [early startup](#early-normal-startup) for the current
+internal helper. The helper does not reset or retry the card.
 Never start another firmware upload on a marked boot.
 
 Use `./orchard startup` for the normal jobs and `./orchard check-normal-boot`

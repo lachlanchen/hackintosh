@@ -8,7 +8,7 @@ import tempfile
 from uuid import uuid4
 
 from check_restart import route_present
-from check_startup import (LEGACY_SCRIPT, NATIVE_PINS, NATIVE_SCRIPT, NORMAL_PINS,
+from check_startup import (EARLY_PINS, LEGACY_SCRIPT, NATIVE_PINS, NATIVE_SCRIPT, NORMAL_PINS,
                            NORMAL_SCRIPT, RADIO, RADIO_JOB, ROOT, radio_job)
 from check_station import ipv4, join_generation, station
 from orchard_postboot import report
@@ -40,8 +40,10 @@ def replace(source, name, pin, old):
     """Check root-owned bytes before atomic rename. No execution or job reload."""
     target = RADIO/name
     tmp = RADIO/(".stage-" + uuid4().hex)
-    if name not in (SCRIPT, *NATIVE_PINS, *NORMAL_PINS) or source.is_symlink() or digest(source) != pin:
+    if name not in (SCRIPT, *NATIVE_PINS, *EARLY_PINS) or source.is_symlink() or digest(source) != pin:
         raise ValueError("Unexpected input")
+    if name == "normal-boot-login" and (old is not None or pin != EARLY_PINS[name]):
+        raise ValueError("The login backup can only be created once from the original helper")
     def unchanged():
         if old is None:
             return not target.is_symlink() and not target.exists()
