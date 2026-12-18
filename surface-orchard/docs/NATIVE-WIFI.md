@@ -1225,14 +1225,48 @@ existing OpenCore validator findings matched. There were no new findings.
 This is **not** a deployment tool. Do not copy the USB configuration
 onto the internal disk. The old rescue helper cannot restore this pair.
 
+### Early USB startup
+
+**2026-12-19, Work on the recorded Surface, 24G720.** The installed
+[USB helper](../trials/early-usb.patch) shares the [normal startup
+checks](#early-normal-startup) but requires the USB station marker,
+Kingston and an active independent Realtek en1 as the primary route.
+For pre-login startup it also requires Work's 400 ms typing guard.
+Without that marker (including the original `native.cfg`), or after
+an interrupted early attempt, it waits for login. Its separate
+`.early-usb-pending` marker does not change internal startup.
+
+On AC use `configfile /work.cfg` or `configfile /proof.cfg` and let
+the five-second menu expire. **Do not press A** for daily use.
+Sign in within three minutes for the fallback. Leave Camera closed
+until startup finishes. The front and rear cameras are available to
+apps on demand; no capture is needed to start Wi-Fi. Login power
+and saved network selection are separate from driver registration.
+
+Check `./orchard check-native-boot` and compare the latest
+`Orchard USB:` entries in `/var/log/surface-orchard-radio.log` with
+the current boot. Two matching signed builds, the installed helper,
+login backup, seven menus, Work and Proof payloads and recovery set
+were verified. Pre-login publication and a saved join on this path
+still need a physical boot. No change to EFI, kernel drivers or the
+manual GPU and radio profile.
+
+For the recorded private checkout only, build twice with
+`sh scripts/build_native_boot.sh early-usb`. With the same recovery
+volumes as the normal review, use the two distinct output paths in
+`python3 -B tools/early_station.py --usb review "$A" "$B"`.
+Only `enable` instead of `review` installs. To restore only the original
+USB login timing use `python3 -B tools/early_station.py --usb rollback`.
+Neither action reloads the job.
+
 ### Early normal startup
 
 **2026-12-19, internal binding-12 only, 24G720.** The existing
 RunAtLoad radio daemon already ran at system startup. Its old helper
 waited for a desktop owner of `/dev/console` before attaching the
 controller. The new [normal-only build](../trials/early-start.patch)
-also accepts the system console while on AC. The unchanged USB helper
-still requires login, Kingston and en1. Safe Mode, other OS builds,
+also accepts the system console while on AC. The [Work helper](#early-usb-startup)
+is separate. Safe Mode, other OS builds,
 different driver pairs and mixed boot markers are not eligible.
 
 The [readiness check](../radio/EarlyStation.swift) waits up to three

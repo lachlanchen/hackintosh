@@ -9,7 +9,7 @@ import subprocess
 
 from camera_runtime import verify_stream_release
 from check_native_startup import startup_profile
-from check_startup import (EARLY_PENDING, LEGACY_RADIO, NORMAL_SCRIPT, RADIO,
+from check_startup import (EARLY_PENDING, EARLY_USB_PENDING, LEGACY_RADIO, NORMAL_SCRIPT, RADIO,
                            agent, camera_job, early_installed, radio_job)
 from fusion_state import wifi_status
 from native_startup import SCRIPT, trusted
@@ -192,6 +192,11 @@ def check(esp=None, *, usb=None):
     if esp is None:
         print("EFI not checked. --efi accepts the existing read-only internal mount.")
     if passed:
+        if usb is not None:
+            if early_installed(usb=True) and not os.path.lexists(RADIO/EARLY_USB_PENDING):
+                print("USB Work: early Wi-Fi firmware startup enabled on AC with primary en1 and typing guard.")
+            else:
+                print("USB Work: sign in within three minutes for login-timed Wi-Fi startup.")
         if early_installed() and not os.path.lexists(RADIO/EARLY_PENDING):
             print("Normal macOS: early Wi-Fi firmware startup enabled on AC. Pre-login connection not tested.")
         else:

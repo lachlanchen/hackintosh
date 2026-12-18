@@ -1,0 +1,41 @@
+--- a/radio/NativeBoot.swift
++++ b/radio/NativeBoot.swift
+@@ -87,3 +87,8 @@
+               let src = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+-              IOPSGetProvidingPowerSourceType(src)?.takeUnretainedValue() as String? == "AC Power" else { return false }
++              IOPSGetProvidingPowerSourceType(src)?.takeUnretainedValue() as String? == "AC Power",
++              let store = SCDynamicStoreCreate(nil, "OrchardStation" as CFString, nil, nil),
++              EarlyStation.backup(
++                ipv4: SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? Node,
++                link: SCDynamicStoreCopyValue(store, "State:/Network/Interface/en1/Link" as CFString) as? Node)
++              else { return false }
+         return true
+@@ -92,3 +97,6 @@
+     static func environment(_ early: Bool = false) throws {
+-        guard platform(), powered(early), try nodes("-c", "IntelAccelerator").count == 1,
++        guard platform(), powered(early), try nodes("-c", "IntelAccelerator").count == 1,
++              try nodes("-k", "orchard,normal-station").isEmpty,
++              let uid = EarlyStation.console(), EarlyStation.allowed(uid, early: early),
++              try uid != 0 || EarlyStation.workCover(nodes("-c", "SurfaceTypeCoverHIDEventDriver")),
+               try nodes("-c", "IOMapper").isEmpty, try nodes("-k", "orchard,lab-trial").isEmpty,
+@@ -116,3 +124,3 @@
+     static func boot() throws {
+-        guard getuid() == 0, geteuid() == 0, getppid() == 1, CommandLine.arguments[0] == root+"normal-boot",
++        guard getuid() == 0, geteuid() == 0, getppid() == 1, CommandLine.arguments[0] == root+"native-boot",
+               sys("kern.osversion") == "24G720", ProcessInfo.processInfo.systemUptime < 900 else { throw Stop.platform }
+@@ -119,3 +127,3 @@
+         try files()
+-        let pending = root + ".early-station-pending"
++        let pending = root + ".early-usb-pending"
+         let early = EarlyStation.clearToStart(pending)
+@@ -125,4 +133,3 @@
+             guard ProcessInfo.processInfo.systemUptime < limit else { throw Stop.environment }
+-            guard powered(early), platform(),
+-                  SCDynamicStoreCreate(nil, "OrchardNormal" as CFString, nil, nil) != nil else { return nil }
++            guard powered(early), platform() else { return nil }
+             do { try environment(early) } catch Stop.environment { return nil }
+@@ -169,3 +176,3 @@
+             case ["--check"]:
+-                let early = EarlyStation.clearToStart(root + ".early-station-pending")
++                let early = EarlyStation.clearToStart(root + ".early-usb-pending")
+                 print("Build pair:", platform(), "AC and eligible console:", powered(early))

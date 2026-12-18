@@ -98,7 +98,10 @@ macOS build. Keep build and hardware gates in place across upgrades.
 For the original Surface and Kingston only: `configfile /work.cfg` goes
 straight to the five-second OpenCore picker. No second menu, GPU request
 or manual station command. Keep AC, the base, the original USB and active
-independent en1 connected. Sign in within three minutes with Camera closed.
+independent en1 connected as the primary route. On this Surface, Work
+can [start Wi-Fi before login](NATIVE-WIFI.md#early-usb-startup).
+Sign in within three minutes with Camera closed for the login fallback.
+The daily camera extension makes both color cameras available on demand.
 Use `./orchard startup`, `./orchard wifi-link` and `./orchard typing`.
 Confirm Bluetooth audio, each RGB preview, touchscreen, keyboard, dragging
 and gestures. A successful file check is not proof of a join.

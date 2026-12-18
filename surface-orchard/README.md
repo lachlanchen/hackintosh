@@ -64,7 +64,7 @@ at power-on, the normal station started, joined at 5 GHz and passed six
 Wi-Fi-bound HTTPS requests over two minutes. The independent adapter
 remained the default route. That test used the login-timed helper.
 
-**2026-12-19, plain boot only:** the installed [early station helper](docs/NATIVE-WIFI.md#early-normal-startup)
+**2026-12-19, plain boot:** the installed [early station helper](docs/NATIVE-WIFI.md#early-normal-startup)
 can start the radio before sign-in, as soon as the hardware is ready.
 First boot verification is pending. Connect AC and leave Camera closed
 until the radio starts. Neither the
@@ -117,9 +117,11 @@ against the recorded daily profiles. It never installs or selects one.
 
 **Automatic USB setup with the typing guard:** [work.cfg](docs/FIELD-GUIDE.md#automatic-usb)
 uses the native station and dual color camera drivers, with no GPU
-prerequisite. There is no second menu. On this machine the original
-station job requires AC, the Kingston, active independent en1 and
-prompt login. For standalone daily use, start internal macOS normally.
+prerequisite. There is no second menu. On this Surface the installed
+[USB helper](docs/NATIVE-WIFI.md#early-usb-startup) can start the radio
+before sign-in on AC with the Kingston, active primary en1 and the Work
+typing guard. Sign in within three minutes for fallback and Wi-Fi power.
+For standalone daily use, start internal macOS normally.
 
 **Which boot?** On this Surface, plain internal macOS (Kingston disconnected)
 is the daily choice for automatic native Wi-Fi, Bluetooth firmware, both

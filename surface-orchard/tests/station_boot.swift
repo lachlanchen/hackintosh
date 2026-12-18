@@ -129,6 +129,30 @@ import Foundation
 
 #if ORCHARD_EARLY
     static func early() throws {
+#if ORCHARD_EARLY_USB
+        let primary = ["PrimaryInterface": "en1"], active = ["Active": true]
+        precondition(EarlyStation.backup(ipv4: primary, link: active))
+        precondition(!EarlyStation.backup(ipv4: ["PrimaryInterface": "en0"], link: active))
+        precondition(!EarlyStation.backup(ipv4: primary, link: ["Active": false]))
+        precondition(!EarlyStation.backup(ipv4: nil, link: active))
+        let cover: Node = ["IOClass": "SurfaceTypeCoverHIDEventDriver",
+                           "CFBundleIdentifier": "com.xavier.BigSurfaceHIDDriver",
+                           "Transport": "USB", "VendorID": 0x045e, "ProductID": 0x0922,
+                           "QuietTimeAfterTyping": 400, "OrchardTypingGuard": true]
+        precondition(EarlyStation.workCover(plist([cover])))
+        precondition(!EarlyStation.workCover([cover, cover]))
+        precondition(!EarlyStation.workCover([]))
+        for key in cover.keys {
+            var missing = cover
+            missing.removeValue(forKey: key)
+            precondition(!EarlyStation.workCover(plist([missing])))
+        }
+        for invalid in [false, 1, "true"] as [Any] {
+            var wrong = cover
+            wrong["OrchardTypingGuard"] = invalid
+            precondition(!EarlyStation.workCover(plist([wrong])))
+        }
+#endif
         precondition(EarlyStation.allowed(0, early: true))
         precondition(!EarlyStation.allowed(0, early: false))
         for mode in [false, true] {

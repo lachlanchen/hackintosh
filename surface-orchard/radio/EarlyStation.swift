@@ -1,6 +1,6 @@
 import Foundation
 
-// Internal binding-12 only. A failed pre-login attempt must not turn
+// Daily binding-12 only. A failed pre-login attempt must not turn
 // into a pre-login crash loop on the next boot.
 enum EarlyStation {
     typealias Node = StationBoot.Node
@@ -87,9 +87,31 @@ enum EarlyStation {
         throw Failure.notReady
     }
 
+#if ORCHARD_EARLY_USB
+    static func backup(ipv4: Node?, link: Node?) -> Bool {
+        ipv4?["PrimaryInterface"] as? String == "en1" && link?["Active"] as? Bool == true
+    }
+
+    // Work and the older native fallback share the USB station marker.
+    // Only Work has the qualified standalone Type Cover driver.
+    static func workCover(_ nodes: [Node]) -> Bool {
+        guard let row = StationBoot.single(nodes),
+              let marker = row["OrchardTypingGuard"] as? NSNumber,
+              CFGetTypeID(marker) == CFBooleanGetTypeID(), marker.boolValue else { return false }
+        return row["IOClass"] as? String == "SurfaceTypeCoverHIDEventDriver" &&
+            row["CFBundleIdentifier"] as? String == "com.xavier.BigSurfaceHIDDriver" &&
+            row["Transport"] as? String == "USB" && row["VendorID"] as? Int == 0x045e &&
+            row["ProductID"] as? Int == 0x0922 && row["QuietTimeAfterTyping"] as? Int == 400
+    }
+#endif
+
     static func log(_ phase: String) {
         let session = console().map { $0 == 0 ? "system" : "user" } ?? "unknown"
+#if ORCHARD_EARLY_USB
+        print("Orchard USB: \(phase), console=\(session), uptime=\(Int(ProcessInfo.processInfo.systemUptime))s")
+#else
         print("Orchard normal: \(phase), console=\(session), uptime=\(Int(ProcessInfo.processInfo.systemUptime))s")
+#endif
         fflush(stdout)
     }
 }

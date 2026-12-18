@@ -27,6 +27,11 @@ NATIVE_PINS = {
     "native-boot": "2ff16d21eb40656f00a4fa619542854502782a9ea27c3c4804d6cb87ccbbf874",
     "attach-station-v12": "9fd2f5ff58eef6bb00a4248cf81f525ea45fec0fa63e47b7ae8a70a9ec5861d2",
 }
+EARLY_USB_PINS = {
+    "native-boot": "7af3f0b5d5a7d56fc9b8478c9843006b3e6616ffdcf9e4cfb253165287de6e16",
+    "native-boot-login": NATIVE_PINS["native-boot"],
+}
+EARLY_USB_PENDING = ".early-usb-pending"
 RADIO_PINS = {
     "marvell_fwupload": "3db123a9f6a8d32aa0554b0e7846821c58a491a227db2368fe0b4f12e70fa043",
     "orchard_scan_reader": "3b0fb204be75bc69b02dc22509659f127a565d4dcd69c5440703f664cfaa8f0d",
@@ -73,9 +78,10 @@ def camera_job():
     return check_job(FIELD_JOB, ["/bin/sh", str(FIELD_DIR / "start-standard.sh")], oneshot=True)
 
 
-def early_installed():
-    path = RADIO / "normal-boot"
-    return not path.is_symlink() and path.is_file() and digest(path) == EARLY_PINS[path.name]
+def early_installed(*, usb=False):
+    path = RADIO / ("native-boot" if usb else "normal-boot")
+    pins = EARLY_USB_PINS if usb else EARLY_PINS
+    return not path.is_symlink() and path.is_file() and digest(path) == pins[path.name]
 
 
 def radio_job():
@@ -87,6 +93,8 @@ def radio_job():
     files[script] = digest(script)
     if files[script] in (NATIVE_SCRIPT, NORMAL_SCRIPT):
         files.update({RADIO / name: sha for name, sha in NATIVE_PINS.items()})
+        if early_installed(usb=True):
+            files.update({RADIO / name: sha for name, sha in EARLY_USB_PINS.items()})
         if files[script] == NORMAL_SCRIPT:
             normal = EARLY_PINS if early_installed() else NORMAL_PINS
             files.update({RADIO / name: sha for name, sha in normal.items()})
@@ -97,7 +105,7 @@ def radio_job():
                for p in (path, *path.parents)):
             return False
         if (not path.is_file() or digest(path) != sha or
-                (path.name in (*NATIVE_PINS, *EARLY_PINS) and
+                (path.name in (*NATIVE_PINS, *EARLY_PINS, *EARLY_USB_PINS) and
                  (not os.access(path, os.X_OK) or path.stat().st_nlink != 1))):
             return False
     return check_job(RADIO_JOB, ["/bin/sh", str(RADIO / "start-trial.sh")], oneshot=True)
