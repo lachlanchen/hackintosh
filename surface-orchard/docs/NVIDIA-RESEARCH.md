@@ -3459,6 +3459,32 @@ on pass two, all 144 changed pages and 10,406 ownership checks. These
 are synthetic inputs. The actual reason for the duplicate remains
 unknown. This reader does not execute any firmware or enable CUDA.
 
+#### Shared EFI image
+
+On [Mirror](FUSION.md#span), the fully compared window reached
+`pci-identity` instead of `duplicate-image`. That single status did
+not distinguish an ID from a class mismatch or identify which image
+failed. The board was released, not initialized.
+
+[Span](../gpu/gp106/Vbios.cpp) keeps the exact 10de:1c20 display-class
+requirement for the primary and E0 images. It adds distinct refusal
+categories for primary, EFI, extension and other auxiliary records.
+For **only** a skipped type-3 EFI driver, recognize an explicit PCI 3.0
+device list containing 1c20. Require NVIDIA, PCIR, an x86-64 EFI envelope,
+bounded payload, a terminated list before the payload and exactly one
+matching ID. A wholly unspecified EFI class is permitted only with that
+envelope and a matching direct ID or valid list. Do not follow a list into
+NPDE, payload, a later image or the next bank. No EFI code is executed
+or used to resolve DEVINIT addresses.
+
+References: [EDK II PCI 3.0 structure](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/IndustryStandard/Pci30.h#L121-L138),
+[EFI ROM construction](https://github.com/tianocore/edk2/blob/master/BaseTools/Source/C/EfiRom/EfiRom.c#L626-L733)
+and [Nouveau PCIR reader](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/bios/pcir.c#L30-L65).
+The [tests](../tests/gp106_board.inc) include a shared driver, truncated,
+duplicate and absent IDs, wrong classes and foreign images. The Surface
+has not confirmed that this is its image format. Parsing metadata does
+not establish firmware trust, initialize VRAM or provide CUDA.
+
 #### Narrow PCI access for identification and inventory
 
 The installed audit driver still calls the IOPCI memory-enable helper.

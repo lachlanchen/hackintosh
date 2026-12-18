@@ -97,7 +97,10 @@ def check_management(kernel):
         require(kernel.family_names(entries[35]) == {expected}, f"Changed {name} allocation slot")
 
 
-def stage_owner(source, tmp, work, revision=12, *, handoff=False, mirror=False):
+TRANSLATED_BAR = "__ZN18IOMemoryDescriptor18getPhysicalAddressEv"
+
+
+def stage_owner(source, tmp, work, revision=12, *, handoff=False, mirror=False, span=False):
     from check_peer_build import CONTROLLERS, ROOT, WIFI, host_sources
 
     require(host_sources(source) == CONTROLLERS.get(revision), f"Invalid binding-{revision} sources")
@@ -115,12 +118,15 @@ def stage_owner(source, tmp, work, revision=12, *, handoff=False, mirror=False):
             require(read.is_file() and not read.is_symlink(), "Invalid peer build source")
             shutil.copyfile(read, work/folder/path.name)
     patches = ["peer-owner.patch", "peer-pump.patch", "peer-window-wake.patch"]
+    require(not span or mirror,"Physical BARs require the station selection")
     require(not mirror or handoff,"Mapped peer selection requires a retained handoff")
     if handoff:
         require(revision==18, "Retained handoff requires Fusion")
         patches.insert(0,"native-handoff.patch")
         if mirror:
             patches[1:1]=["native-owner.patch","native-mirror.patch"]
+            if span:
+                patches.insert(3,"native-span.patch")
     if revision == 12:
         shutil.copyfile(ROOT/"radio/personal/StationScratch.hpp", work/WIFI/"StationScratch.hpp")
         for name in ("StationSpan.hpp", "RadioTrial.hpp"):
@@ -142,14 +148,19 @@ def check_station(old, new, cls):
             require(old[index] == new[index], f"Station slot changed: {cls} {index}")
 
 
-def check_combined(tmp, station, combined, baseline, imports, provided, revision=12):
+def check_combined(tmp, station, combined, baseline, imports, provided, revision=12, *, span=False):
     from check_peer_build import IMAGE_SYMBOL, IMPORTS, PROBES
     from peer_capabilities import CACHE_LINK, check as check_cache
     # Keep the original digest. Require each new multicast, management
     # and data-link serialization dependency separately.
     additions = GROUP_LINK | MANAGEMENT_LINK | PORT_LOCK_LINK | CACHE_LINK
-    previous = imports - additions
-    require(len(baseline) == IMPORTS.get(revision) and baseline <= imports and IMAGE_SYMBOL in imports and
+    # Compare the exact new set against the original pinned set minus
+    # the sole removed translation method. Reject any other substitution.
+    removed={TRANSLATED_BAR} if span else set()
+    previous = (imports - additions) | removed
+    require(not span or (revision==18 and removed <= baseline and removed.isdisjoint(imports)),
+            "Unexpected BAR import")
+    require(len(baseline) == IMPORTS.get(revision) and baseline-removed <= imports and IMAGE_SYMBOL in imports and
             additions <= imports - baseline and
             (len(previous), sha256("\n".join(sorted(previous)).encode()).hexdigest()) == LINKS.get(revision),
             "Unexpected integrated controller imports")

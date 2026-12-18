@@ -41,6 +41,11 @@ audit=false
 pace=false
 owner=false
 mirror=false
+span=false
+if [[ $mode == span ]]; then
+  span=true
+  mode=mirror
+fi
 if [[ $mode == mirror ]]; then
   mirror=true
   mode=owner
@@ -500,6 +505,7 @@ case ${1:-identity} in
                           if [[ $pace == true ]]; then opts+=(-DORCHARD_ROM_PASSES); fi
                           if [[ $owner == true ]]; then opts+=(-DORCHARD_BOARD_OWNER); fi
                           if [[ $mirror == true ]]; then opts+=(-DORCHARD_BOARD_MIRROR); fi
+                          if [[ $span == true ]]; then opts+=(-DORCHARD_BOARD_SPAN); fi
                         fi
                       fi
                     fi
@@ -559,7 +565,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -618,6 +624,7 @@ if [[ $name = OrchardGP106Qualification ]]; then
   if [[ $pace == true ]]; then mode=pace; fi
   if [[ $owner == true ]]; then mode=owner; fi
   if [[ $mirror == true ]]; then mode=mirror; fi
+  if [[ $span == true ]]; then mode=span; fi
   python3 -B tools/gp106_imports.py "$mode" "${bundle%/Contents}"
 fi
 file "$bundle/MacOS/$name"

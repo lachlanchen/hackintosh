@@ -143,6 +143,53 @@ void checkBoard() {
     }
 #ifdef ORCHARD_BOARD_MIRROR
     assert(checks>10000);
+#ifdef ORCHARD_BOARD_SPAN
+    // UEFI driver with a PCI 3.0 device list, no NVIDIA length override.
+    Buffer shared=good;
+    image(shared,primary,3,1,false,false);
+    const unsigned d=primary+pcir, ids=d+28;
+    dword(shared,primary+npde,0);
+    word(shared,primary+2,1);
+    dword(shared,primary+4,0xef1);
+    word(shared,primary+10,0x8664);
+    word(shared,primary+22,0x100);
+    word(shared,d+6,0x1c02);
+    word(shared,d+8,28);
+    word(shared,d+10,28);
+    shared[d+12]=3;
+    word(shared,ids,0x1c02);
+    word(shared,ids+2,0x1c20);
+    word(shared,ids+4,0);
+    auto expect=[&](Buffer data, unsigned at, unsigned value, const char *reason) {
+        word(data,at,value);
+        const char *why=nullptr;
+        Layout out{};
+        const auto verdict=inspectBoard({data.data(),data.size()},out,why);
+        if (reason) {
+            if (!why || std::strcmp(why,reason))
+                std::fprintf(stderr,"image field %u: expected %s, got %s\n",at,reason,why ? why : "accepted");
+            assert(verdict==Result::wrongDevice && why && !std::strcmp(why,reason));
+            assert(!out.images && !out.version);
+        } else assert(verdict==Result::layoutOnly && out.images==3 && !why);
+    };
+    expect(shared,d+14,0,nullptr);
+    expect(shared,d+14,0x300,nullptr);
+    for (unsigned offset:{2u,26u,29u,0xffffu}) expect(shared,d+8,offset,"efi-list");
+    expect(shared,d+4,0x1234,"efi-list");
+    expect(shared,d+14,0x200,"efi-list");
+    expect(shared,d+12,2,"efi-device");
+    expect(shared,ids+2,0x1c21,"efi-list");
+    expect(shared,ids,0x1c20,"efi-list");
+    expect(shared,primary+22,pcir+32,"efi-list");
+    expect(shared,primary+22,512,"efi-list");
+    expect(shared,primary+4,1,"efi-list");
+    expect(shared,d+8,0,"efi-device");
+    expect(shared,pcir+6,0x1c02,"primary-device");
+    expect(shared,pcir+14,0,"primary-class");
+    expect(shared,d+512+6,0,"extension-device");
+    expect(shared,d+512+14,0,"extension-class");
+    BoardFixture(shared).check(BoardStatus::Layout,true);
+#endif
     // Reject a second E0 record even in an otherwise valid bank.
     Buffer extra=good;
     extra[primary+512+npde+10]=0;

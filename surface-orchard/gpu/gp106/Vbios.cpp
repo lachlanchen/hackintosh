@@ -26,6 +26,9 @@ struct Reader {
     const char *applicationStage="descriptor";
 #ifdef ORCHARD_BOARD_MIRROR
     const char *imageStage="conflicting-primary";
+#ifdef ORCHARD_BOARD_SPAN
+    const char *identity="primary-device";
+#endif
 #endif
 #endif
 
@@ -61,6 +64,35 @@ struct Reader {
     Result directory(uint32_t addr);
 };
 
+#ifdef ORCHARD_BOARD_SPAN
+// A shared EFI driver may name other boards in its PCI 3.0 list. Never
+// use a list to identify the executable primary or the E0 data bank.
+bool efiDevice(const uint8_t *head, const uint8_t *data, uint32_t bytes,
+               uint32_t end, uint32_t declared) {
+    if (le16(head)!=0xaa55 || le32(head+4)!=0xef1 || le16(head+10)!=0x8664 ||
+        le16(head+12)>1 || le32(data)!=0x52494350 || le16(data+4)!=0x10de ||
+        (data[15]!=3 && (data[13] || data[14] || data[15])) ||
+        le16(head+2)*512u!=declared || declared>bytes) return false;
+    const uint32_t payload=le16(head+22);
+    if (payload<end || payload>=declared) return false;
+    const uint32_t hdr=le16(data+10);
+    if (data[12]==0 && hdr==24) return le16(data+6)==0x1c20;
+    if (data[12]!=3 || hdr!=28) return false;
+    const uint32_t list=le16(data+8);
+    if (!list) return le16(data+6)==0x1c20;
+    const uint32_t first=uint32_t(data-head)+list;
+    if (first<end || (first&1) || first>=payload) return false;
+    bool found=false;
+    for (uint32_t pos=first; pos+2<=payload && pos-first<=512; pos+=2) {
+        const auto id=le16(head+pos);
+        if (!id) return found;
+        if (id==0xffff || (id==0x1c20 && found)) return false;
+        if (id==0x1c20) found=true;
+    }
+    return false;
+}
+#endif
+
 Result Reader::images() {
     uint32_t start = maxBytes;
     bool foreign = false;
@@ -84,7 +116,9 @@ Result Reader::images() {
             (!file.is(pcir, 0x52494350) && !file.is(pcir, 0x5344504e) &&
              !file.is(pcir, 0x53494752))) return Result::malformed;
         const uint8_t *data = file.p + pcir;
+#ifndef ORCHARD_BOARD_SPAN
         if (!file.is(pcir + 4, 0x1c2010de) || data[15] != 3) return Result::wrongDevice;
+#endif
         const uint32_t hdr = le16(data + 10);
         const uint8_t type = data[20];
         uint32_t bytes = le16(data + 16) * 512u;
@@ -101,6 +135,18 @@ Result Reader::images() {
         }
         if (end > start + bytes || !file.has(start, bytes) ||
             !claim({start, end - start})) return Result::malformed;
+#ifdef ORCHARD_BOARD_SPAN
+        const bool id=file.is(pcir+4,0x1c2010de);
+        const bool list=type==3 && data[12]==3 && le16(data+8);
+        if ((!id || data[15]!=3 || list) &&
+            !(index && type==3 && efiDevice(head,data,bytes,end-start,le16(data+16)*512u))) {
+            identity=!index ? (id ? "primary-class" : "primary-device") :
+                type==3 ? (list ? "efi-list" : id ? "efi-class" : "efi-device") :
+                type==0xe0 ? (id ? "extension-class" : "extension-device") :
+                (id ? "aux-class" : "aux-device");
+            return Result::wrongDevice;
+        }
+#endif
         if (!index) {
             if (type) return Result::malformed;
             if (!sumZero(head, bytes)) return Result::checksum;
@@ -331,7 +377,11 @@ Result inspect(Bytes file, Layout &output) {
 #ifdef ORCHARD_BOARD_OWNER
     switch (result) {
     case Result::malformed: reason="image-chain"; break;
+#ifdef ORCHARD_BOARD_SPAN
+    case Result::wrongDevice: reason=reader.identity; break;
+#else
     case Result::wrongDevice: reason="pci-identity"; break;
+#endif
 #ifdef ORCHARD_BOARD_MIRROR
     case Result::ambiguous: reason=images ? "duplicate-record" : reader.imageStage; break;
 #else

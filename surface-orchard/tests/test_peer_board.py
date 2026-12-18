@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
-from peer_board import Board, GATE, HANDOFF, MAPPER, PMU, SELECTION, WIFI
+from peer_board import BARS, Board, GATE, HANDOFF, MAPPER, PMU, SELECTION, WIFI
 
 
 class BoardTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class BoardTests(unittest.TestCase):
             (path/WIFI).mkdir(parents=True)
             (path/"orchard").mkdir()
             (path/WIFI/"MarvellW8897Controller.cpp").write_bytes(b"controller")
-        for name in MAPPER + GATE + PMU + HANDOFF + SELECTION:
+        for name in MAPPER + GATE + PMU + HANDOFF + SELECTION + BARS:
             (self.root/name).write_bytes(name.name.encode())
         self.board = Board(self.root, "lease")
 
@@ -82,7 +82,11 @@ class BoardTests(unittest.TestCase):
                 board.dependencies(self.owner,reports)
 
     def test_peer_uses_both_selection_headers_without_station_survey(self):
-        board=Board(self.root,"mirror")
+        self.selection("mirror")
+        self.selection("span")
+
+    def selection(self,kind):
+        board=Board(self.root,kind)
         board.apply(self.owner)
         gate=self.owner/"orchard/NativeGate.inc"
         gate.write_bytes(b'!setProperty("OrchardRadioHandoff","selection-v3") trial.claimMapped('
@@ -90,8 +94,18 @@ class BoardTests(unittest.TestCase):
                          b' const uint32_t zero=0,selected=0x11; data->isEqualTo(&selected,sizeof(selected))')
         source=self.owner/WIFI/"MarvellW8897Controller.cpp"
         source.write_bytes(b"!handoffRadio("*2+b"!handoffRadio(fPCIDevice,this)"*2)
+        if kind=="span":
+            gate.write_bytes(gate.read_bytes().replace(b"selection-v3",b"span-v4"))
+            bars=WIFI/"MarvellW8897PciBars.cpp"
+            sample=b"stationBars(*pciDevice,state,kIOMemoryMapperNone)"
+            (self.root/bars).write_bytes(sample)
+            (self.owner/bars).write_bytes(b"stale")
         active=[self.owner/p for p in board.policy]+[gate]
-        good=self.report("mirror",active)
+        good=self.report(kind,active)
+        if kind=="span":
+            with self.assertRaisesRegex(ValueError,"BAR mapping"):
+                board.dependencies(self.owner,[good])
+            (self.owner/bars).write_bytes(sample)
         board.dependencies(self.owner,[good])
         saved=gate.read_bytes()
         for old in (b'copyProperty("iommu-selection")',b"selected=0x11",b"sizeof(selected)"):
@@ -99,7 +113,7 @@ class BoardTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"mapper selection"):
                 board.dependencies(self.owner,[good])
         gate.write_bytes(saved)
-        for header in SELECTION:
+        for header in SELECTION+(BARS if kind=="span" else ()):
             partial=[p for p in active if p!=self.owner/header]
             with self.assertRaisesRegex(ValueError,"Incomplete"):
                 board.dependencies(self.owner,[self.report("partial",partial)])

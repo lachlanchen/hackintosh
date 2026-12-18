@@ -28,6 +28,8 @@ OWNER_GPU_UUID = "5A912466-D47C-30DE-9C6A-86C09B43E091"
 OWNER_WIFI_UUID = "688DAC97-7533-3758-B684-2A6AE8708DDB"
 MIRROR_GPU_UUID = "630E8DC1-4AE3-36D9-966B-8880CA9B91BE"
 MIRROR_WIFI_UUID = "882E3B4E-FC83-3BD0-AB18-5B63B8B44199"
+SPAN_GPU_UUID = "A0129DB0-ABF7-32D7-998E-1B5967D12AAA"
+SPAN_WIFI_UUID = "4898E418-A009-3AC9-B65E-CCD1B9CD3938"
 BOARD_CAMERA_UUID = "5450CC83-D72E-3C48-ACB8-29CC284D1DBA"
 BOARD_WIFI_UUID = "2E466262-783A-3EDA-A2F0-FE442B88B161"
 RECEIPT_UUID = "3B615436-0153-30E1-B071-C36CD7108B0D"
@@ -77,7 +79,7 @@ def marks(keys):
 
 def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False,
             receipt=False, paths=False, roles=False, drain=False, lease=False, pmu=False, audit=False,
-            handoff=False, pace=False, owner=False, mirror=False):
+            handoff=False, pace=False, owner=False, mirror=False, span=False):
     camera = STATION_VIDEO_UUID if station_video else CAMERA_UUID
     radio = BOARD_WIFI_UUID if board else WIFI_UUID
     if board:
@@ -119,6 +121,9 @@ def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False,
     if mirror:
         require(owner and mirror is True, "Mirror requires station ownership")
         gpu,radio=MIRROR_GPU_UUID,MIRROR_WIFI_UUID
+    if span:
+        require(mirror and span is True, "Physical BAR profile requires full-window checks")
+        gpu,radio=SPAN_GPU_UUID,SPAN_WIFI_UUID
     wanted = {GPU: ("0.1.0",gpu),
               WIFI: ("1.0.0",radio),
               CAMERA: ("0.1.0",camera)}
@@ -170,6 +175,8 @@ def profile_name(data):
         return UNKNOWN_PROFILE
     if "fusion_owner" in data and (data["fusion_owner"] is not True or "fusion_pace" not in data):
         return UNKNOWN_PROFILE
+    if "fusion_span" in data and (data["fusion_span"] is not True or "fusion_mirror" not in data):
+        return UNKNOWN_PROFILE
     if "fusion_mirror" in data and (data["fusion_mirror"] is not True or "fusion_owner" not in data):
         return UNKNOWN_PROFILE
     if "fusion_station_only" in data and (data["fusion_station_only"] is not True or
@@ -180,6 +187,8 @@ def profile_name(data):
         if flag and all(data.get("fusion_"+k) is True for k in ("board","receipt","paths","roles","drain","lease")):
             if data.get("fusion_audit"):
                 if data.get("fusion_owner"):
+                    if data.get("fusion_span"):
+                        return "span.cfg"
                     return "mirror.cfg" if data.get("fusion_mirror") else "owner.cfg"
                 if data.get("fusion_pace"):
                     return "pace.cfg"
@@ -198,7 +207,7 @@ def wifi_status(data):
     label=name+": "
     if name==UNKNOWN_PROFILE or not isinstance(step,str) or not step:
         return label+"device state unconfirmed. No radio request."
-    if name in ("audit.cfg","link.cfg","pace.cfg","owner.cfg","mirror.cfg") and step=="identify" and data.get("fusion_trial")=="waiting":
+    if name in ("audit.cfg","link.cfg","pace.cfg","owner.cfg","mirror.cfg","span.cfg") and step=="identify" and data.get("fusion_trial")=="waiting":
         return label+"Wi-Fi off. Choose station-only before any GTX check to skip GPU access this boot."
     if step in ("identify","map-and-release","inspect-engines","inspect-board"):
         return label+"built-in Wi-Fi waiting for GTX checks. Normal macOS starts Wi-Fi automatically."
@@ -417,13 +426,14 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
             "Unexpected station role policy")
     handoff="OrchardRadioHandoff" in gate
     owner="OrchardLayoutPolicy" in g
-    mirror=g.get("OrchardLayoutPolicy")=="mirror-v3"
+    span=g.get("OrchardLayoutPolicy")=="span-v4"
+    mirror=span or g.get("OrchardLayoutPolicy")=="mirror-v3"
     require(not owner or mirror or g["OrchardLayoutPolicy"]=="directory-v2", "Unknown layout reader")
-    policy="selection-v3" if mirror else "owner-v2" if owner else "lease-v1"
+    policy="span-v4" if span else "selection-v3" if mirror else "owner-v2" if owner else "lease-v1"
     require(not handoff or gate["OrchardRadioHandoff"]==policy, "Unknown mapper handoff")
     passive=drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video,
                     board=board, receipt=receipt, paths=paths, roles=roles, drain=drain, lease=lease,
-                    pmu=pmu,audit=audit,handoff=handoff,pace=pace,owner=owner,mirror=mirror)
+                    pmu=pmu,audit=audit,handoff=handoff,pace=pace,owner=owner,mirror=mirror,span=span)
     engine_paths=path_summary(g,paths=paths,drain=drain,pmu=pmu,audit=audit)
     require(gate.get("OrchardNativeRevision")=="binding-18" and gate.get("IOPCIUseDeviceMapper") is True and
             gate.get("OrchardNativeState")==("matching" if attached else "waiting") and
@@ -475,12 +485,18 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
         result["owner"]=True
     if mirror:
         result["mirror"]=True
+    if span:
+        result["span"]=True
     refusal=owner and g.get("OrchardBoardState")=="unrecognized-and-released"
     require(("OrchardLayoutRefusal" in g)==refusal, "Unexpected layout refusal state")
     if refusal:
         reasons=LAYOUT_REFUSALS
         if mirror:
             reasons=tuple(r for r in reasons if r!="duplicate-image")+("conflicting-primary","conflicting-extension")
+        if span:
+            reasons=tuple(r for r in reasons if r!="pci-identity")+(
+                "primary-device","primary-class","efi-list","efi-device","efi-class",
+                "extension-device","extension-class","aux-device","aux-class")
         require(g["OrchardLayoutRefusal"] in reasons, "Unknown board layout check")
         result["layout_refusal"]=g["OrchardLayoutRefusal"]
     if pmu and "mapper_check" in result:

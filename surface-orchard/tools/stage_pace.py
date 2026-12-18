@@ -37,7 +37,7 @@ def validate(folder,files):
 
 
 def source(build,*,mode="pace"):
-    require(mode in ("pace","owner","mirror"),"Unexpected timed GPU build")
+    require(mode in ("pace","owner","mirror","span"),"Unexpected timed GPU build")
     require(build.parent==lease.base.ROOT/"build" and build.is_dir() and
             build.resolve(strict=True)==build, "Expected a local GP106 build")
     helper=build/"request-qualification"

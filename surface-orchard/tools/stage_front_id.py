@@ -36,20 +36,23 @@ class Trial:
         return f"if chainloader /SB2/{self.slug}/OpenCore.efi; then\n  boot\nfi\n".encode()
 
 
+# Only the two historical menus predate the automatic typing guard.
+LEGACY_MENUS = {"go": "-2", "next": "-1"}
+WORK_MENUS = ("audit", "link", "pace", "owner", "mirror", "span")
+MENU_REVISIONS = LEGACY_MENUS | dict.fromkeys(WORK_MENUS, "-1")
+
+
 class Choice(Trial):
     """A nested GRUB menu. No saved selection or automatic experimental fallback."""
     @property
     def shortcut(self):
-        if (self.slug,self.revision) not in (("go","-2"),("next","-1"),("audit","-1"),
-                                             ("link","-1"),("pace","-1"),("owner","-1"),("mirror","-1")):
+        if self.slug not in MENU_REVISIONS or self.revision != MENU_REVISIONS[self.slug]:
             raise ValueError("Unexpected combined menu")
-        daily=b"work" if self.slug in ("audit","link","pace","owner","mirror") else b"native"
-        label=(b"Mirror - manual GTX then Wi-Fi checks" if self.slug=="mirror" else
-               b"Owner - manual GTX then Wi-Fi checks" if self.slug=="owner" else
-               b"Pace - manual GTX then Wi-Fi checks" if self.slug=="pace" else
-               b"Link - manual GTX and Wi-Fi checks" if self.slug=="link" else
-               b"Wi-Fi or GTX checks - manual startup" if self.slug=="audit"
-               else b"All devices - manual tests")
+        daily=b"native" if self.slug in LEGACY_MENUS else b"work"
+        label={"go":b"All devices - manual tests", "next":b"All devices - manual tests",
+               "audit":b"Wi-Fi or GTX checks - manual startup",
+               "link":b"Link - manual GTX and Wi-Fi checks"}.get(
+                   self.slug,self.slug.capitalize().encode("ascii")+b" - manual GTX then Wi-Fi checks")
         return (b"set default=0\nunset fallback\nset timeout_style=menu\nset timeout=5\n"
                 b"menuentry 'macOS - automatic Wi-Fi and cameras' {\n"
                 b"  if chainloader /SB2/"+daily+b"/OpenCore.efi; then\n    boot\n  fi\n}\n"

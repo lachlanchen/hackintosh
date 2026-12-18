@@ -376,15 +376,16 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
     print(f"Linked {len(sources)} C++ and {len(units)} C units. All {len(PROBES)} probe callbacks resolved. "
           f"Matched all {IMPORTS[revision]} station imports; firmware deliberately absent.", flush=True)
 
-    from peer_controller import check_combined, stage_owner
+    from peer_controller import TRANSLATED_BAR, check_combined, stage_owner
+    span=bool(board and board.kind=="span")
     overlay = tmp/"controller"
     changed = stage_owner(source, tmp, overlay, revision,
-                          handoff=bool(board and board.kind in ("handoff","mirror")),
-                          mirror=bool(board and board.kind=="mirror"))
+                          handoff=bool(board and board.kind in ("handoff","mirror","span")),
+                          mirror=bool(board and board.kind in ("mirror","span")), span=span)
     warnings.clear()
     flags = [*common, "-I", overlay/WIFI, "-I", overlay/"orchard", "-I", tmp, *cxx]
     if board:
-        require(names("-ju", reference) == names("-ju", board.reference),
+        require(names("-ju", reference) - ({TRANSLATED_BAR} if span else set()) == names("-ju", board.reference),
                 "Board and Fusion station imports differ")
         board.apply(overlay)
         flags.extend(board.flags)
@@ -428,7 +429,7 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         print(f"{symbol}: {rows[0][1]} static stack bytes.", flush=True)
     from peer_imports import compare
     imports = names("-ju", combined)
-    check_combined(tmp, obj, combined, names("-ju", reference), imports, names("-jgU", combined), revision)
+    check_combined(tmp, obj, combined, names("-ju", reference), imports, names("-jgU", combined), revision,span=span)
     count = compare(imports - {IMAGE_SYMBOL}, reference, revision)
     print(f"Resolved {count} system imports in a data-only table. No peer driver packaged.", flush=True)
 
@@ -635,7 +636,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native_source", type=Path)
     parser.add_argument("peer_reference", type=Path)
-    parser.add_argument("--board", type=Path, help="require a verified lease, PMU, audit, handoff or mirror board policy")
+    parser.add_argument("--board", type=Path, help="require a verified lease, PMU, audit, handoff, mirror or span board policy")
     parser.add_argument("--slow-host", action="store_true", help="Allow longer compiler and host fixture wall times")
     parser.add_argument("--thread-sanitizer", action="store_true", help="Run the controller host fixtures with TSan")
     args = parser.parse_args()

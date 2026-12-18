@@ -4881,6 +4881,31 @@ and touch jobs are unchanged. This build cannot exchange Apple peer
 traffic. A firmware address category and a measured clock would be
 prerequisites for the [separate controller](#private-controller-link).
 
+### Physical BAR matching
+
+On [Mirror](FUSION.md#span), attachment succeeded in the kernel, but
+both apertures reported `register-descriptor`. The two 1 MiB assignments
+matched PCI configuration and the registry memory list. Both indexed
+`getPhysicalAddress()` values differed from the bases. The register
+fallback did not establish an index. The host timed out before firmware.
+No retry, change to the idle predicate or change to daily dispatch.
+
+[Span](../radio/fusion/StationBars.hpp) follows the [GTX check](../gpu/gp106/BarState.inc):
+compare the CPU physical segment for BARs, keep the device mapper for DMA.
+See Apple's [descriptor implementation](https://github.com/apple-oss-distributions/xnu/blob/main/iokit/Kernel/IOMemoryDescriptor.cpp)
+and [PCI register selection](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1309-L1333).
+Require two distinct, aligned, prefetchable 64-bit ranges. Resolve each
+register to exactly one indexed descriptor, check its entire physical
+span with `kIOMemoryMapperNone`, then verify the map, descriptor, length
+and register readback. Unwind both maps on failure. No hard-coded BAR
+addresses and no register-only fallback on this trial.
+
+The compiled station drops only the descriptor address import. The
+[host test](../tests/station_bars.cpp) covers both index orders and 15
+refusals. The separate peer build must use identical BAR source and
+include dependencies, without the station role survey. A real station
+startup, role readback and clock check are still outstanding.
+
 ### Apple menu and peer status
 
 On the recorded macOS build the menu treats matched combined driver

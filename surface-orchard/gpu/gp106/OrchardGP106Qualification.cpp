@@ -216,7 +216,9 @@ bool OrchardGP106Qualification::start(IOService *provider) {
 #ifdef ORCHARD_BOARD_AUDIT
 #ifdef ORCHARD_ROM_PASSES
         !setProperty("OrchardBoardBudget","two-passes-v1") ||
-#ifdef ORCHARD_BOARD_MIRROR
+#ifdef ORCHARD_BOARD_SPAN
+        !setProperty("OrchardLayoutPolicy","span-v4") ||
+#elif defined(ORCHARD_BOARD_MIRROR)
         !setProperty("OrchardLayoutPolicy","mirror-v3") ||
 #elif defined(ORCHARD_BOARD_OWNER)
         !setProperty("OrchardLayoutPolicy","directory-v2") ||

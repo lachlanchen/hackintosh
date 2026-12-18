@@ -41,6 +41,7 @@ class StationChoice(unittest.TestCase):
             (state.PACE_GPU_UUID,state.AUDIT_CAMERA_UUID,state.HANDOFF_WIFI_UUID),
             (state.OWNER_GPU_UUID,state.AUDIT_CAMERA_UUID,state.OWNER_WIFI_UUID),
             (state.MIRROR_GPU_UUID,state.AUDIT_CAMERA_UUID,state.MIRROR_WIFI_UUID),
+            (state.SPAN_GPU_UUID,state.AUDIT_CAMERA_UUID,state.SPAN_WIFI_UUID),
         ]
         self.assertEqual(table,[[s.replace("-","").lower() for s in row] for row in expected])
         self.assertFalse({v for _,_,v in expected} & post.STATION_REVISIONS.keys())
@@ -142,6 +143,28 @@ class AuditMenu(unittest.TestCase):
             changed=owner.project(original)
         self.assertEqual({k for k in changed if changed[k]!=original[k]},{pace.GPU,radio})
         self.assertRaises(ValueError,owner.pair,[Path(__file__)]*2,lambda p:p)
+
+    def test_new_menus_require_work_and_an_explicit_hardware_key(self):
+        from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
+        for slug in WORK_MENUS:
+            data=Choice(slug,"","",MENU_REVISIONS[slug]).shortcut
+            daily,manual=data.split(b"--hotkey=a")
+            self.assertTrue(daily.startswith(b"set default=0\nunset fallback\n"))
+            self.assertIn(b"set timeout=5\n",daily)
+            self.assertEqual(daily.count(b"chainloader "),1)
+            self.assertIn(b"chainloader /SB2/work/OpenCore.efi;",daily)
+            self.assertIn(b"chainloader /SB2/"+slug.encode()+b"/OpenCore.efi;",manual)
+            self.assertNotIn(b"save_env",data)
+        for bad in (Choice("unreviewed","","","-1"),Choice("span","","","-2")):
+            with self.assertRaises(ValueError):
+                _=bad.shortcut
+        self.assertRaises(ValueError,owner.pair_profiles,True,True)
+        radio=owner.lease.base.WIFI_BIN
+        seed={str(i):"a"*64 for i in range(389)}|{pace.GPU:pace.gp106_imports.MIRROR[1],radio:owner.MIRROR_WIFI}
+        self.assertRaises(ValueError,owner.span_project,seed)
+        with patch.object(owner.lease.base,"fingerprint",side_effect=[owner.MIRROR_TREE,owner.SPAN_TREE]):
+            changed=owner.span_project(seed)
+        self.assertEqual({k for k in changed if changed[k]!=seed[k]},{pace.GPU,radio})
 
     def test_mirror_preserves_work_and_requires_owner_baseline(self):
         default,manual=owner.MIRROR.shortcut.split(b"--hotkey=a")

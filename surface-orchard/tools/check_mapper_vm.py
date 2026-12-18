@@ -15,6 +15,7 @@ from uuid import UUID
 import zipfile
 
 import review_gpu_mapper as mapper
+from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
 
 CODE = "33090cc07675baa5190d9f1e84bf5176b33bcbfa9bacac522961150cdb6dbb2a"
 STORE = "5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
@@ -147,9 +148,9 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
             raise ValueError("Each profile needs a distinct observer")
         files.update(grub)
         # Always keep both profiles, so an unintended fallback is observable.
-        daily = "SB2/work" if choice in ("audit","link","pace","owner","mirror") else "SB2/native"
+        daily = "SB2/work" if choice in WORK_MENUS else "SB2/native"
         install(daily if choice or work_profile else "EFI/OC", False, probe)
-        slug = ("work" if work_profile else choice if choice in ("audit","link","pace","owner","mirror","next") else "go" if choice else
+        slug = ("work" if work_profile else choice if choice in (*WORK_MENUS,"next") else "go" if choice else
                 "all" if all_devices else "fusion" if fusion else "compute")
         install("SB2/"+slug, not work_profile, trial)
         base = "SB2/"+slug if emulate else "SB2/native" if work_profile else "EFI/OC"
@@ -161,8 +162,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
             if files[shortcut] != (WORK if emulate else native.NATIVE).shortcut:
                 raise ValueError("Automatic profile shortcut mismatch")
         elif choice:
-            from stage_front_id import Choice
-            files[shortcut] = Choice(slug, "", "", "-2" if slug=="go" else "-1").shortcut
+            files[shortcut] = Choice(slug, "", "", MENU_REVISIONS[slug]).shortcut
         elif all_devices and emulate:
             from stage_all import ALL
             if files[shortcut] != ALL.shortcut:
@@ -277,7 +277,7 @@ def guest(qemu, bios, work, image, *, manual=False):
 def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False, choice=False,
         work_profile=False):
     selected=sum((fusion,all_devices,bool(choice),work_profile))
-    if choice not in (False,True,"next","audit","link","pace","owner","mirror"):
+    if choice not in (False,True,"next",*WORK_MENUS):
         raise ValueError("Unexpected timed menu")
     if selected>1 or (selected and grub_dir is None):
         raise ValueError("Choose one combined profile with the reviewed GRUB loaders")
@@ -355,6 +355,8 @@ if __name__ == "__main__":
                         help="Test owner.cfg with automatic work or manual station owner checks")
     choice.add_argument("--mirror-menu", dest="choice", action="store_const", const="mirror",
                         help="Test mirror.cfg with automatic work or manual board and station checks")
+    choice.add_argument("--span-menu", dest="choice", action="store_const", const="span",
+                        help="Test span.cfg with automatic work or manual board and station checks")
     args = parser.parse_args()
     run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
         grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices, choice=args.choice,

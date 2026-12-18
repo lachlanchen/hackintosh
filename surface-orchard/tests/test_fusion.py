@@ -209,6 +209,12 @@ class CombinedTrial(unittest.TestCase):
                 if mirror:
                     with patch.dict(self.gpu,OrchardLayoutRefusal="duplicate-image"):
                         self.assertRaises(ValueError,self.next)
+                    if self.snapshot().get("span"):
+                        with patch.dict(self.gpu,OrchardLayoutRefusal="pci-identity"):
+                            self.assertRaises(ValueError,self.next)
+                        for refusal in ("efi-list","efi-device","primary-class","extension-device","aux-class"):
+                            with patch.dict(self.gpu,OrchardLayoutRefusal=refusal):
+                                self.assertIn(refusal,request.board_note(self.snapshot()))
                     for refusal in ("conflicting-primary","conflicting-extension"):
                         with patch.dict(self.gpu,OrchardLayoutRefusal=refusal):
                             self.assertIn(refusal,request.board_note(self.snapshot()))
@@ -808,6 +814,11 @@ class CombinedTrial(unittest.TestCase):
                          audit=True,handoff=True,pace=True,owner=True)
         self.manual_chain(station=True,roles=True,owner=True)
 
+    def test_span_login(self):
+        self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,
+                         audit=True,handoff=True,pace=True,owner=True,mirror=True,span=True)
+        self.manual_chain(station=True,roles=True,owner=True,mirror=True)
+
     def test_mirror_login(self):
         self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,
                          audit=True,handoff=True,pace=True,owner=True,mirror=True)
@@ -823,7 +834,7 @@ class CombinedTrial(unittest.TestCase):
             self.assertRaises(ValueError,request.check_audit_selection,nodes,handoff=True)
 
     def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False,pmu=False,audit=False,
-                    handoff=False,pace=False,owner=False,mirror=False):
+                    handoff=False,pace=False,owner=False,mirror=False,span=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -990,6 +1001,15 @@ class CombinedTrial(unittest.TestCase):
             self.assertRaises(ValueError,self.next)
             self.loaded=self.loaded.replace(f.OWNER_WIFI_UUID,f.MIRROR_WIFI_UUID)
             self.assertEqual(self.next(),initial)
+        if span:
+            self.radio["OrchardRadioHandoff"]="span-v4"
+            self.assertRaises(ValueError,self.next)
+            self.gpu["OrchardLayoutPolicy"]="span-v4"
+            self.assertRaises(ValueError,self.next)
+            self.loaded=self.loaded.replace(f.MIRROR_GPU_UUID,f.SPAN_GPU_UUID)
+            self.assertRaises(ValueError,self.next)
+            self.loaded=self.loaded.replace(f.MIRROR_WIFI_UUID,f.SPAN_WIFI_UUID)
+            self.assertEqual(self.next(),initial)
         def registry(kind,key,*args):
             if key==typing_status.CLASS:
                 return [keyboard]
@@ -1021,7 +1041,8 @@ class CombinedTrial(unittest.TestCase):
         self.assertIs(login.get("fusion_pace",False),pace)
         self.assertIs(login.get("fusion_owner",False),owner)
         self.assertIs(login.get("fusion_mirror",False),mirror)
-        self.assertEqual(f.profile_name(login),"mirror.cfg" if mirror else "owner.cfg" if owner else "pace.cfg" if pace else
+        self.assertIs(login.get("fusion_span",False),span)
+        self.assertEqual(f.profile_name(login),"span.cfg" if span else "mirror.cfg" if mirror else "owner.cfg" if owner else "pace.cfg" if pace else
                          "link.cfg" if handoff else "audit.cfg" if audit else
                          "next.cfg" if pmu else "go.cfg" if lease else "all.cfg")
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
@@ -1038,6 +1059,8 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_owner":marker})
             for marker in (not mirror,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_mirror":marker})
+            for marker in (not span,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_span":marker})
             self.assertRaises(ValueError,request.observe,login | {"fusion_station_only":True})
             if receipt:
                 with patch.dict(keyboard,OrchardTypingGuard=False):
@@ -1148,6 +1171,12 @@ class CombinedTrial(unittest.TestCase):
         check_board_variant(owner,True,audit=True,handoff=True,owner=True)
         mirror=owner.replace(b"owner-v2",b"selection-v3")
         check_board_variant(mirror,True,audit=True,handoff=True,owner=True,mirror=True)
+        span=mirror.replace(b"selection-v3",b"span-v4")
+        selection=dict(audit=True,handoff=True,owner=True,mirror=True)
+        check_board_variant(span,True,**selection,span=True)
+        self.assertRaises(RuntimeError,check_board_variant,span,True,**selection)
+        for other in (mirror, span+b"register-descriptor\0", span+b"selection-v3\0"):
+            self.assertRaises(RuntimeError,check_board_variant,other,True,**selection,span=True)
         self.assertRaises(RuntimeError,check_board_variant,mirror,True,audit=True,handoff=True,owner=True)
         self.assertRaises(RuntimeError,check_board_variant,owner,True,audit=True,handoff=True,owner=True,mirror=True)
         self.assertRaises(RuntimeError,check_board_variant,owner,True,audit=True,handoff=True)

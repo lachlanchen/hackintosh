@@ -109,14 +109,18 @@ prerequisite. There is no second menu. On this machine the original
 station job requires AC, the Kingston, active independent en1 and
 prompt login. For standalone daily use, start internal macOS normally.
 
-**Current attended diagnostics:** [mirror.cfg](docs/FUSION.md#mirror)
-checks the live Marvell mapper selection and compares the entire GTX
-ROM window for exact repeats. At Kingston GRUB use
-`configfile /mirror.cfg`. Wait five seconds for the
-automatic **work** profile, or press `a` within five seconds for the manual
-test. The manual selection starts with Wi-Fi off. A completed GTX check
-can hand off to camera and radio tests; a failed one cannot. This is
-not a CUDA or AirDrop release. Never replace the daily EFI with it.
+**Which boot?** On this Surface, plain internal macOS (Kingston disconnected)
+is the daily choice for automatic native Wi-Fi, Bluetooth firmware, both
+color cameras and touch. Use AC and sign in within three minutes. With the
+Kingston, `configfile /span.cfg` and **no further key** selects the checked
+`work.cfg` after five seconds. This adds typing protection and needs the
+separate network adapter. Neither path opens a camera automatically.
+
+**Attended diagnostics only:** [Span](docs/FUSION.md#span) checks the
+physical Marvell BARs and shared GTX EFI image metadata. Press `a` within
+five seconds **only** for this test. It holds Wi-Fi, Bluetooth firmware and
+RGB service until the ordered manual checks. Never use this branch as a
+daily EFI. No CUDA or AirDrop release. Do not retry the old Mirror attachment.
 
 **Previous test:** `configfile /max.cfg` opens the
 [manual audit entry](docs/FUSION.md#direct-test-shortcut) without a

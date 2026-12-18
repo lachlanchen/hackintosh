@@ -1,5 +1,66 @@
 # One boot for three attended tests
 
+## Span
+
+**2026-12-18, 24G720.** For daily use, shut down and disconnect Kingston,
+start normally on AC and sign in promptly. The internal EFI was checked
+read-only, including all 401 OpenCore files, both loaders and five-second
+picker. Normal radio dispatch, menu power-on, camera jobs, viewer and
+extension 11, and touch agent passed preflight. No new daily boot or live
+connection is implied. The internal boot does not add the USB typing guard.
+
+At Kingston GRUB press `c`, enter `configfile /span.cfg` and press Return:
+
+| Selection | What starts |
+| --- | --- |
+| Wait five seconds | Existing `work.cfg`: automatic native Wi-Fi, Bluetooth provisioning, front and rear RGB support, touch and Type Cover guard. Keep AC and the independent network connected. |
+| Press `a` within five seconds | Separate manual hardware checks. Start cold with the base, Kingston, AC and independent adapter attached. Sign in promptly; leave Camera closed. Check `./orchard check-fusion-boot` for **span.cfg** before the [test order](#test-order). No automatic firmware, camera, GTX or peer operation. |
+
+**Physical Mirror, stopped.** GP106 A1 identity and PCI restoration passed.
+Twelve host pages were mapped and released. Inventory required initialization.
+The board helper returned `unrecognized-and-released` / `pci-identity`
+after 2,925 ms including startup. A separate check confirmed release. No
+firmware execution, VRAM capacity, CUDA or NVIDIA management result.
+The camera mapping passed and was sealed without opening a sensor. The
+Marvell gate released its host mapping; the controller opened, qualified
+the private mapper and mapped two register descriptors, but the completion
+check requires indexed resources. It timed out. Recorded the boot veto;
+do not retry. Firmware was not started. No native port, AWDL, clock or
+role measurement; the nearby iPad could not be tested.
+
+Only the [GTX image reader](NVIDIA-RESEARCH.md#shared-efi-image) and
+[radio BAR lookup](NATIVE-WIFI.md#physical-bar-matching) binaries change
+relative to Mirror. The paired UUIDs are required. The separate peer build
+is not installed. In the private checkout repeat each build in a fresh
+directory, then use those four paths:
+
+```sh
+bash scripts/build_gp106.sh span
+bash scripts/build_marvell.sh native-board-span
+python3 -B tools/stage_owner.py --span prepare "$GPU1" "$GPU2" "$RADIO1" "$RADIO2"
+python3 -B tools/stage_owner.py --span review
+```
+
+Only on the verified trial drive, publication is a separate one-time
+`python3 -B tools/stage_owner.py --span publish` step. For an existing entry
+use `python3 -B tools/stage_owner.py --span check`, never republish.
+Future combined menu names must be reviewed in `WORK_MENUS` and bound to an
+exact inventory. The six older menu files are byte-identical. Only the
+historical Go and Next menus still use the earlier native fallback.
+
+**Build verification, 24G720.** Independent pairs matched. The kernel
+checks resolved 326 GPU and 940 station imports and the unchanged
+camera's 386 Apple and three serial imports. The 507-test suite passed
+with local rehearsals, as did the seven GRUB VM cases. Seven Orchard
+menu checks passed before staging the exact driver tuple for next login
+with a verified previous version. The separate peer build passed its
+ThreadSanitizer checks and final link (1,082 imports, 2,361 methods).
+That temporary binary was removed. It does not publish AWDL on the Mac.
+The Kingston publish and readback passed: 391 Span files, the previous
+Mirror entry, the 388-file Work default, 1,042 recovery files and rollback
+helpers. No internal EFI write or boot-order change. Span has not yet
+booted on the Surface.
+
 ## Mirror
 
 **2026-12-18.** This is a separate attended test, not normal startup.
@@ -53,7 +114,7 @@ in the VM. The seven Orchard menu tests passed before staging the new
 menu for next login with a backup. Daily Wi-Fi power at login was on.
 The Kingston installer verified the 391-file Mirror profile, previous
 Owner and automatic entries, 1,042 recovery files and rollback helpers.
-No change to internal EFI. A physical Mirror boot is still required.
+No change to internal EFI. See [Span](#span) for the physical Mirror result.
 
 ## Station owner
 

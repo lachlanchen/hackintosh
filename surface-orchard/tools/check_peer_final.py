@@ -74,7 +74,7 @@ def reviewed(source, audit):
     station = source / BASE / "MacOS/MarvellW8897Kext"
     require(sha256(regular(station)).hexdigest() == EXTRA[WIFI_BIN], "Need recorded mapped station")
     board = Board.checked(audit, station, 18)
-    require(board.kind in ("audit","mirror"), "Need an isolated audit or mirror reference")
+    require(board.kind in ("audit","mirror","span"), "Need an isolated audit, mirror or span reference")
     return station, board
 
 
