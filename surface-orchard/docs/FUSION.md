@@ -1,8 +1,63 @@
 # One boot for three attended tests
 
+## Mirror
+
+**2026-12-18.** This is a separate attended test, not normal startup.
+Save work, shut down fully and keep the base, charger, independent
+adapter and verified Kingston connected. Power on holding Volume Down.
+At GRUB press `c`, enter `configfile /mirror.cfg`, then press Return.
+
+* Wait five seconds for automatic Wi-Fi and cameras through `work.cfg`.
+* Press `a` within five seconds for **Mirror**. Choose macOS, sign in
+  promptly and keep Camera closed. This branch has no automatic radio
+  start. Require `./orchard check-fusion-boot` to report `mirror.cfg`.
+  Follow the [test order](#test-order), checking the panel and indicators.
+
+**Physical Owner results.** The three UUIDs and login matched. An exact
+GP106 A1 read restored PCI state. The host survey released all 12 pages.
+Engines needed initialization. After 2,884 ms including helper startup,
+the board reported `unrecognized-and-released` with `duplicate-image`.
+An independent check confirmed the handoff to camera mapping. No PMU
+read, firmware execution, CUDA or VRAM capacity result.
+
+The camera host check passed and the sensor phase was sealed without
+capture. The radio host check passed. Marvell matched and entered
+controller startup, then reported `station handoff stopped: open owner`.
+No attached controller before timeout. Recorded the boot veto without
+retry. No upload, association, Bluetooth or second-role survey. No AWDL
+interface. The independent en1 route remained present.
+
+Only the [board reader](NVIDIA-RESEARCH.md#full-window-comparison)
+and [radio](NATIVE-WIFI.md#live-pci-selection) executables differ from
+Owner. Run each build twice in the private checkout. Use the resulting
+four independent directories in this order:
+
+```sh
+bash scripts/build_gp106.sh mirror
+bash scripts/build_marvell.sh native-board-mirror
+python3 -B tools/stage_owner.py --mirror prepare "$GPU1" "$GPU2" "$RADIO1" "$RADIO2"
+python3 -B tools/stage_owner.py --mirror review
+python3 -B tools/stage_owner.py --mirror check
+```
+
+`check` is read-only and requires the separate one-time `publish` step
+to have finished on the verified Kingston. Never rerun publication to
+resolve an interrupted readback. The separate peer controller is not
+installed by these commands. The station alone cannot do AirDrop.
+
+**Verification on 24G720.** Two independent builds per driver matched.
+Checked 326 GPU imports, 941 radio imports, and the unchanged camera's
+386 Apple and three serial imports. All 505 project tests passed with
+the local rehearsals enabled. Seven automatic/manual GRUB cases passed
+in the VM. The seven Orchard menu tests passed before staging the new
+menu for next login with a backup. Daily Wi-Fi power at login was on.
+The Kingston installer verified the 391-file Mirror profile, previous
+Owner and automatic entries, 1,042 recovery files and rollback helpers.
+No change to internal EFI. A physical Mirror boot is still required.
+
 ## Station owner
 
-**2026-12-18, Owner.** Use ordinary internal macOS for daily automatic
+**2026-12-18, Owner (previous).** Use ordinary internal macOS for daily automatic
 Wi-Fi. For the manual test only, with work saved, shut down fully.
 Leave the base, charger, independent network and verified Kingston
 connected. Hold Volume Down on power-up. At GRUB press `c`, enter
@@ -39,8 +94,8 @@ The trial was stopped for that boot. This happened before authentication.
 
 Owner changes only the [PCI owner check](NATIVE-WIFI.md#controller-ownership)
 and [board reader](NVIDIA-RESEARCH.md#initialization-directory) binaries
-relative to Pace. No internal EFI or loader change. Both need live
-verification. The station reads two firmware address roles and clocks;
+relative to Pace. No internal EFI or loader change. See the [live
+result](#mirror) above. The station can survey two firmware address roles and clocks;
 it still has no Apple peer data path. Do not claim AirDrop discovery
 or transfers, CUDA support or usable VRAM from this profile.
 

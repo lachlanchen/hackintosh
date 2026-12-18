@@ -97,7 +97,7 @@ def check_management(kernel):
         require(kernel.family_names(entries[35]) == {expected}, f"Changed {name} allocation slot")
 
 
-def stage_owner(source, tmp, work, revision=12, *, handoff=False):
+def stage_owner(source, tmp, work, revision=12, *, handoff=False, mirror=False):
     from check_peer_build import CONTROLLERS, ROOT, WIFI, host_sources
 
     require(host_sources(source) == CONTROLLERS.get(revision), f"Invalid binding-{revision} sources")
@@ -115,9 +115,12 @@ def stage_owner(source, tmp, work, revision=12, *, handoff=False):
             require(read.is_file() and not read.is_symlink(), "Invalid peer build source")
             shutil.copyfile(read, work/folder/path.name)
     patches = ["peer-owner.patch", "peer-pump.patch", "peer-window-wake.patch"]
+    require(not mirror or handoff,"Mapped peer selection requires a retained handoff")
     if handoff:
         require(revision==18, "Retained handoff requires Fusion")
         patches.insert(0,"native-handoff.patch")
+        if mirror:
+            patches[1:1]=["native-owner.patch","native-mirror.patch"]
     if revision == 12:
         shutil.copyfile(ROOT/"radio/personal/StationScratch.hpp", work/WIFI/"StationScratch.hpp")
         for name in ("StationSpan.hpp", "RadioTrial.hpp"):

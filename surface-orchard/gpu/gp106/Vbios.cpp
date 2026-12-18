@@ -24,6 +24,9 @@ struct Reader {
     unsigned count;
 #ifdef ORCHARD_BOARD_OWNER
     const char *applicationStage="descriptor";
+#ifdef ORCHARD_BOARD_MIRROR
+    const char *imageStage="conflicting-primary";
+#endif
 #endif
 
     bool claim(Extent region) {
@@ -103,6 +106,9 @@ Result Reader::images() {
             if (!sumZero(head, bytes)) return Result::checksum;
             layout.primary = {start, bytes};
         } else if (type == 0xe0) {
+#ifdef ORCHARD_BOARD_MIRROR
+            if (layout.extension.bytes) imageStage="conflicting-extension";
+#endif
             if (layout.extension.bytes) return Result::ambiguous;
             layout.extension = {start, bytes};
         } else if (type != 3 && type != 0x70) return Result::malformed;
@@ -289,6 +295,28 @@ Result inspect(Bytes file, Layout &output) {
 
 Result inspectBoard(Bytes file, Layout &output,const char *&reason) {
     reason="image-range";
+#ifdef ORCHARD_BOARD_MIRROR
+    // Only the complete, twice-compared EEPROM aperture can establish a
+    // repeat. A second header alone is not evidence of an alias. Parse
+    // only one bank, never resolve a pointer into a subsequent copy.
+    if (file.p && file.size==0x90000 && le16(file.p)==0xaa55) {
+        for (uint32_t bank=0x10000;bank<=0x80000;bank*=2) {
+            if (le16(file.p+bank)!=0xaa55) continue;
+            uint32_t pos=bank;
+            while (pos<file.size && file.p[pos]==file.p[pos-bank]) ++pos;
+            if (pos!=file.size) continue;
+            // No primary signature in this bank may borrow its PCIR
+            // from the next copy and disappear when the span is cut.
+            bool split=false;
+            for (uint32_t i=0;i<bank;i+=512)
+                if (le16(file.p+i)==0xaa55 && i+le16(file.p+i+0x18)+24u>bank)
+                    split=true;
+            if (split) break;
+            file.size=bank;
+            break;
+        }
+    }
+#endif
 #else
 Result inspect(Bytes file, Layout &output) {
 #endif
@@ -304,7 +332,11 @@ Result inspect(Bytes file, Layout &output) {
     switch (result) {
     case Result::malformed: reason="image-chain"; break;
     case Result::wrongDevice: reason="pci-identity"; break;
+#ifdef ORCHARD_BOARD_MIRROR
+    case Result::ambiguous: reason=images ? "duplicate-record" : reader.imageStage; break;
+#else
     case Result::ambiguous: reason=images ? "duplicate-record" : "duplicate-image"; break;
+#endif
     case Result::checksum: reason=images ? "bit-checksum" : "image-checksum"; break;
     case Result::missingBit: reason="bit-missing"; break;
     case Result::unsupportedBit: reason="bit-format"; break;

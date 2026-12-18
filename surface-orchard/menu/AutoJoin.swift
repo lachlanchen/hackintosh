@@ -47,7 +47,8 @@ enum RadioBuild {
             ["37fefc73e20431beadf5cc57c5a88e3c", "62379b92b3673952b2b87f2a79bd5a80", "1cca3f5f28f93fd4a1c03f72a1e2dc09"],
             ["37fefc73e20431beadf5cc57c5a88e3c", "62379b92b3673952b2b87f2a79bd5a80", "521a2f5762523adab92c5aa5c0985059"],
             ["0d93402b648938eabdf8e09ec9ebeb2f", "62379b92b3673952b2b87f2a79bd5a80", "521a2f5762523adab92c5aa5c0985059"],
-            ["5a912466d47c30de9c6a86c09b43e091", "62379b92b3673952b2b87f2a79bd5a80", "688dac9775333758b6842a6ae8708ddb"]
+            ["5a912466d47c30de9c6a86c09b43e091", "62379b92b3673952b2b87f2a79bd5a80", "688dac9775333758b6842a6ae8708ddb"],
+            ["630e8dc14ae336d9966b8880ca9b91be", "62379b92b3673952b2b87f2a79bd5a80", "882e3b4efc833bd0ab185b63b8b44199"]
         ]
         var ids = [String]()
         for name in [computeID, cameraID, stationID] {

@@ -41,10 +41,11 @@ class Choice(Trial):
     @property
     def shortcut(self):
         if (self.slug,self.revision) not in (("go","-2"),("next","-1"),("audit","-1"),
-                                             ("link","-1"),("pace","-1"),("owner","-1")):
+                                             ("link","-1"),("pace","-1"),("owner","-1"),("mirror","-1")):
             raise ValueError("Unexpected combined menu")
-        daily=b"work" if self.slug in ("audit","link","pace","owner") else b"native"
-        label=(b"Owner - manual GTX then Wi-Fi checks" if self.slug=="owner" else
+        daily=b"work" if self.slug in ("audit","link","pace","owner","mirror") else b"native"
+        label=(b"Mirror - manual GTX then Wi-Fi checks" if self.slug=="mirror" else
+               b"Owner - manual GTX then Wi-Fi checks" if self.slug=="owner" else
                b"Pace - manual GTX then Wi-Fi checks" if self.slug=="pace" else
                b"Link - manual GTX and Wi-Fi checks" if self.slug=="link" else
                b"Wi-Fi or GTX checks - manual startup" if self.slug=="audit"

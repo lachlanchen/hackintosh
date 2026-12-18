@@ -995,7 +995,17 @@ if CommandLine.arguments.contains("--test-refresh") {
         mixed[name] = pace[name]
         precondition(RadioBuild.profile(build: "24G720", drivers: mixed) == .init(.unknown))
     }
-    for set in [handoff, pace, owner] {
+    var mirror = owner
+    var fullReader = UUID(uuidString: "630E8DC1-4AE3-36D9-966B-8880CA9B91BE")!.uuid
+    var selection = UUID(uuidString: "882E3B4E-FC83-3BD0-AB18-5B63B8B44199")!.uuid
+    mirror[gpuKey] = ["OSBundleUUID": Data(bytes: &fullReader, count: 16)]
+    mirror[wifiKey] = ["OSBundleUUID": Data(bytes: &selection, count: 16)]
+    for name in [gpuKey, wifiKey] {
+        var mixed = mirror
+        mixed[name] = owner[name]
+        precondition(RadioBuild.profile(build: "24G720", drivers: mixed) == .init(.unknown))
+    }
+    for set in [handoff, pace, owner, mirror] {
         let manual = RadioBuild.profile(build: "24G720", drivers: set)
         precondition(manual.radio == .fusion && !manual.power && !manual.background)
         for (name, driver) in fusion {

@@ -134,7 +134,7 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
                         return readable() && audit.drop(source.unmapBoard()) && readable();
                     }
                 }
-#ifdef ORCHARD_BOARD_AUDIT
+#if defined(ORCHARD_BOARD_AUDIT) && !defined(ORCHARD_BOARD_MIRROR)
                 // After a complete PCI image chain, the layout parser can
                 // only discover another primary on a sector boundary. Compare
                 // both edges of every unused sector; never parse its contents.
@@ -148,7 +148,7 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
                     if (!(i%32) && !readable()) return false;
 #endif
                     const auto word=Probe::load(page.words+i);
-#ifdef ORCHARD_BOARD_AUDIT
+#if defined(ORCHARD_BOARD_AUDIT) && !defined(ORCHARD_BOARD_MIRROR)
                     if (tail && !(n%2) && (word&0xffff)==0xaa55)
                         return audit.fail("extra-header");
 #endif
@@ -161,7 +161,7 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
                     }
                 }
                 if (!readable() || !audit.drop(source.unmapBoard()) || !readable()) return false;
-#ifdef ORCHARD_BOARD_AUDIT
+#if defined(ORCHARD_BOARD_AUDIT) && !defined(ORCHARD_BOARD_MIRROR)
                 const uint32_t end=off+4096;
                 if (!pass && end<prefix && !(end%16384) &&
                     vbios::closedPrefix({scratch.bytes,end})) prefix=end;

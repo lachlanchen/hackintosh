@@ -1,4 +1,7 @@
 #include "StationOwnership.hpp"
+#ifdef ORCHARD_SELECTION
+#include "StationSelection.hpp"
+#endif
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -27,6 +30,13 @@ struct Client {
 };
 
 int main() {
+#ifdef ORCHARD_SELECTION
+    for (unsigned f=0; f<32; ++f) {
+        const bool mapped=f&1, held=f&2, absent=f&4, zero=f&8, selected=f&16;
+        const bool valid=f==8 || f==9 || f==11 || f==5 || f==7 || f==19;
+        assert(orchard::fusion::stationSelection(mapped,held,absent,zero,selected)==valid);
+    }
+#endif
     int yes=1,no=0;
     Endpoint pci,other;
     Client station{&pci,&yes},stranger{&pci,&yes};

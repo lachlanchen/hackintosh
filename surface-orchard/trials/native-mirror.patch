@@ -1,0 +1,36 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -9,1 +9,2 @@
+-#include "StationOwnership.hpp"
++#include "StationOwnership.hpp"
++#include "StationSelection.hpp"
+@@ -27,2 +28,5 @@
+-        !orchard::fusion::mapperOwner(*device,owner,kOSBooleanTrue) ||
+-        version_major!=24 || version_minor!=6 || version_revision!=0) return false;
++        version_major!=24 || version_minor!=6 || version_revision!=0) return false;
++    if (!orchard::fusion::mapperOwner(*device,owner,kOSBooleanTrue)) {
++        if (owner) IOLog("MarvellW8897: station PCI holder mismatch\n");
++        return false;
++    }
+@@ -40,2 +44,12 @@
+-    return path && path->isEqualTo("IOACPIPlane:/_SB/PCI0@0/RP01@1c0000/PXSX@0") &&
+-        ((mapped && !device->getProperty("iommu-selection")) || value("iommu-selection",0)) &&
++    OSObject *selection=device->copyProperty("iommu-selection");
++    auto data=OSDynamicCast(OSData,selection);
++    const uint32_t zero=0,selected=0x11;
++    const bool valid=orchard::fusion::stationSelection(mapped,owner!=nullptr,
++        !selection,data && data->isEqualTo(&zero,sizeof(zero)),
++        data && data->isEqualTo(&selected,sizeof(selected)));
++    OSSafeReleaseNULL(selection);
++    if (!valid) {
++        if (owner) IOLog("MarvellW8897: station PCI selection mismatch\n");
++        return false;
++    }
++    return path && path->isEqualTo("IOACPIPlane:/_SB/PCI0@0/RP01@1c0000/PXSX@0") &&
+@@ -96,1 +110,1 @@
+-            !setProperty("OrchardRadioHandoff","owner-v2") ||
++            !setProperty("OrchardRadioHandoff","selection-v3") ||
+@@ -149,1 +163,2 @@
+-    clients->release();
++    clients->release();
++    if (!ok && owner) IOLog("MarvellW8897: station retained domain mismatch\n");

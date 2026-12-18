@@ -125,8 +125,13 @@ void checkBoard() {
             image(conflict,page*4096+sector*512,0,1,true,false);
             assert(inspect({conflict.data(),conflict.size()},discarded)==Result::ambiguous);
             BoardFixture other(conflict);
+#ifdef ORCHARD_BOARD_MIRROR
+            other.check(BoardStatus::Unrecognized);
+            assert(!std::strcmp(other.detail.layout,"conflicting-primary"));
+#else
             other.check();
             assert(!std::strcmp(other.detail.fault,"extra-header"));
+#endif
             for (const unsigned edge:{0u,127u}) {
                 BoardFixture moved(good);
                 moved.pci.bar.change=148+page;
@@ -136,6 +141,47 @@ void checkBoard() {
             }
         }
     }
+#ifdef ORCHARD_BOARD_MIRROR
+    assert(checks>10000);
+    // Reject a second E0 record even in an otherwise valid bank.
+    Buffer extra=good;
+    extra[primary+512+npde+10]=0;
+    image(extra,primary*2+512,0xe0,8,true,true);
+    BoardFixture extension(extra);
+    extension.check(BoardStatus::Unrecognized);
+    assert(!std::strcmp(extension.detail.layout,"conflicting-extension"));
+    // A sector may point into the next copy. It must not disappear
+    // simply because its header sits before a candidate repeat.
+    Buffer crossed=good;
+    word(crossed,0x10000-512,0xaa55);
+    word(crossed,0x10000-512+24,512+pcir);
+    for (unsigned i=0x10000;i<crossed.size();++i) crossed[i]=crossed[i-0x10000];
+    BoardFixture crossing(crossed);
+    crossing.check(BoardStatus::Unrecognized);
+    assert(!std::strcmp(crossing.detail.layout,"conflicting-primary"));
+    for (const unsigned bank:{0x10000u,0x20000u,0x40000u,0x80000u}) {
+        Buffer repeated=good;
+        for (unsigned i=bank;i<repeated.size();++i) repeated[i]=repeated[i-bank];
+        BoardFixture(repeated).check(BoardStatus::Layout,true);
+        BoardFixture moved(repeated);
+        moved.pci.bar.change=291;
+        moved.pci.bar.changedWord=1;
+        moved.check();
+        assert(!std::strcmp(moved.detail.fault,"image-changed"));
+        for (unsigned offset:{bank+bit,bank+3100,0x8ffffu}) {
+            repeated[offset]^=1;
+            BoardFixture different(repeated);
+            different.check(BoardStatus::Unrecognized);
+            assert(!std::strcmp(different.detail.layout,"conflicting-primary"));
+            repeated[offset]^=1;
+        }
+        for (unsigned pos=3200;pos<repeated.size();pos+=bank) repeated[pos]^=1;
+        BoardFixture corrupt(repeated);
+        corrupt.check(BoardStatus::Unrecognized);
+        assert(!std::strcmp(corrupt.detail.layout,"image-checksum"));
+    }
+    std::puts("GP106: four complete aperture comparisons; conflicts, torn reads and bad checksums refused.");
+#else
     // Unused bytes are not evidence of a complete ROM. The second pass
     // compares the entire prefix, plus only the edges beyond that prefix.
     BoardFixture ignored(good);
@@ -145,6 +191,7 @@ void checkBoard() {
     // All 288 ROM page mappings are still guarded, with fewer groups
     // than the original full-window walk on this short three-image input.
     assert(checks>1688 && checks<2048);
+#endif
     BoardFixture dual(good);
     dual.pci.bar.change=148;
     dual.pci.bar.failedDrop=148;

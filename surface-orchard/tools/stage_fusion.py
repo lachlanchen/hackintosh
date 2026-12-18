@@ -96,7 +96,7 @@ def check(folder, files):
 
 
 def libraries(folder, *, board=False, paths=False, roles=False,drain=False,lease=False,pmu=False,
-              audit=False,pace=False,owner=False):
+              audit=False,pace=False,owner=False,mirror=False):
     require(not roles or paths,"Role survey requires the combined engine build")
     require(not drain or roles,"Power window requires the role survey")
     require(not lease or drain,"Retained mapper requires the power-aware reader")
@@ -104,10 +104,12 @@ def libraries(folder, *, board=False, paths=False, roles=False,drain=False,lease
     require(not audit or pmu,"Board audit requires the PMU reader")
     require(not pace or audit,"Timed board reads require the audit")
     require(not owner or pace,"Station owner requires the timed board")
+    require(not mirror or owner,"Mirror requires the station owner checks")
     signature(folder/APP)
     verify_gpu(folder/"Kexts"/(MANUAL+".kext"), survey=not (board or paths), board=board,
                paths=paths and not drain, drain=drain and not lease, lease=lease and not pmu,
-               pmu=pmu and not audit,audit=audit and not pace,pace=pace and not owner,owner=owner)
+               pmu=pmu and not audit,audit=audit and not pace,pace=pace and not owner,
+               owner=owner and not mirror,mirror=mirror)
     radio = verify_radio(folder/RADIO, mapped=True, clock=True, fusion=True, roles=roles)
     symbols = nm(folder/APP/"Contents/MacOS/OrchardFrontVideo","-uj")
     serial = {s for s in symbols if "Voodoo" in s}

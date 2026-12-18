@@ -73,17 +73,20 @@ def add_profile(usb, installed, trial, files, verify):
     # Opt-in, additive only. Never replace a boot entry or set a default.
     part, protected, _, _ = verify_inputs(usb, installed)
     kit, shortcut = usb/"SB2", usb/(trial.slug+".cfg")
-    if trial.slug in ("go","next","audit","link","pace","owner") and type(trial) is not Choice:
+    if trial.slug in ("go","next","audit","link","pace","owner","mirror") and type(trial) is not Choice:
         raise ValueError("The combined entry requires the timed daily menu")
     if (trial.slug, trial.revision) not in (("daily",""), ("station","-5"), ("lab","-2"),
                                             ("native","-12"), ("preview","-1"), ("compute","-1"),
                                             ("pair","-1"), ("fusion","-1"), ("all","-1"), ("go","-2"),
                                             ("next","-1"), ("work","-1"), ("audit","-1"), ("link","-1"),
-                                            ("pace","-1"), ("owner","-1")):
+                                            ("pace","-1"), ("owner","-1"), ("mirror","-1")):
         raise ValueError("Unexpected trial target")
-    if trial.slug in ("audit","link","pace","owner"):
+    if trial.slug in ("audit","link","pace","owner","mirror"):
         import stage_audit as audit
-        if trial.slug == "owner":
+        if trial.slug == "mirror":
+            import stage_owner as owner
+            profile, tree, verify = owner.MIRROR, owner.MIRROR_TREE, owner.check_mirror
+        elif trial.slug == "owner":
             import stage_owner as owner
             profile, tree, verify = owner.OWNER, owner.TREE, owner.check
         elif trial.slug == "pace":
@@ -112,7 +115,7 @@ def add_profile(usb, installed, trial, files, verify):
     if (inventory(kit) != before | {trial.slug+"/"+k: v for k, v in files.items()} or
             {p: digest(p) for p in usb.glob("*.cfg")} != shortcuts | {shortcut: sha256(trial.shortcut).hexdigest()}):
         raise ValueError("Unexpected recovery inventory change. Do not boot the entry.")
-    if trial.slug in ("audit","link","pace","owner"):
+    if trial.slug in ("audit","link","pace","owner","mirror"):
         audit.default_entry(usb)
 
 

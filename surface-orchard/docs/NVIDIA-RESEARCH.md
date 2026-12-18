@@ -3433,8 +3433,31 @@ independently checked BIT extents. Zero DMEM origin, image checksums,
 device identity, descriptor and placement checks remain in force.
 Only the Owner survey uses the extension, not the firmware execution
 path. Three synthetic layouts with different EFI gaps passed and 42
-malformed variants were rejected. The actual refusal remains unknown
-until the new reader runs.
+malformed variants were rejected. The first physical run stopped
+earlier, during the [image comparison](#full-window-comparison).
+
+#### Full window comparison
+
+The [Owner boot](FUSION.md#mirror) returned `duplicate-image` before
+BIT or DEVINIT parsing. It could be two primary candidates or a
+second E0 extension. This is not evidence that either one is usable.
+
+The opt-in Mirror reader compares every word of the fixed 576 KiB
+aperture twice, including unused sectors. It keeps the same map count,
+page protections, deadlines, release checks and scratch wipe. Only for
+that full input, try 64, 128, 256 and 512 KiB periods in ascending order.
+Require a repeated header, exact equality for **every** byte after the
+first period (including a partial final copy), and no sector signature
+whose PCIR would cross that boundary. The single retained span must pass
+the original device, length, checksum, BIT and placement checks. No
+pointer can borrow data from a repeated copy. Conflicting primary and
+extension records now have separate refusal categories.
+
+The [host tests](../tests/gp106_board.inc) covered the four periods,
+divergent copies, bad checksums in every copy, a changed interior word
+on pass two, all 144 changed pages and 10,406 ownership checks. These
+are synthetic inputs. The actual reason for the duplicate remains
+unknown. This reader does not execute any firmware or enable CUDA.
 
 #### Narrow PCI access for identification and inventory
 

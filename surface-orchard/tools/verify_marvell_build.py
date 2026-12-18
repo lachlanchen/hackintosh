@@ -34,7 +34,7 @@ def stack_frames(paths, expected):
 
 
 def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fusion=False,
-                receipt=False, roles=False, lease=False, pmu=False, handoff=False, owner=False):
+                receipt=False, roles=False, lease=False, pmu=False, handoff=False, owner=False, mirror=False):
     cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
                        {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
                         "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
@@ -46,6 +46,7 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
     check(not pmu or lease, "Board PMU survey requires the retained mapper")
     check(not handoff or pmu, "Handoff requires the retained survey build")
     check(not owner or handoff, "Station owner requires the retained handoff")
+    check(not mirror or owner, "Station selection requires the live owner")
     if owner:
         check([n for symbol,n in cpp if "11mapperOwner" in symbol]==[40],"Recheck PCI owner frame")
     check(len(cpp) == (582 if owner else 581 if handoff else 577 if lease else 576 if roles else 573 if receipt else 571 if fusion else 561 if clock else
@@ -54,8 +55,8 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
           "Recheck compiled station function coverage")
     if handoff:
         client="P9IOService" if owner else ""
-        for name,size in (("_ZL12handoffRadioP11IOPCIDevice"+client,40),
-                          ("_ZN12_GLOBAL__N_112surfaceRadioEP11IOPCIDeviceb"+client,72),
+        for name,size in (("_ZL12handoffRadioP11IOPCIDevice"+client,56 if mirror else 40),
+                          ("_ZN12_GLOBAL__N_112surfaceRadioEP11IOPCIDeviceb"+client,88 if mirror else 72),
                           ("_ZN17OrchardNativeGate8retainedER11IOPCIDeviceb",56),
                           ("_ZN7orchard6fusion10RadioPhase11claimMappedEyy",8),
                           ("_ZNK7orchard6fusion10RadioPhase6mappedEyyb",8)):
@@ -134,7 +135,8 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
             for name, rows in (("cpp", cpp), ("mlan", core))}
 
 
-def check_board_variant(binary, pmu, *, audit=False, handoff=False, owner=False):
+def check_board_variant(binary, pmu, *, audit=False, handoff=False, owner=False, mirror=False):
+    check(not mirror or owner, "Mapped selection requires station ownership")
     check(not owner or handoff, "Ownership check requires the retained handoff")
     check(not handoff or audit, "Handoff requires the audit build")
     check(not audit or pmu, "Audit requires the PMU release gate")
@@ -148,7 +150,7 @@ def check_board_variant(binary, pmu, *, audit=False, handoff=False, owner=False)
     def contains(key):
         return key+b"\x00" in binary
     check(contains(b"OrchardRadioHandoff")==handoff and contains(b"lease-v1")==(handoff and not owner)
-          and contains(b"owner-v2")==owner,
+          and contains(b"owner-v2")==(owner and not mirror) and contains(b"selection-v3")==mirror,
           "Wrong retained station handoff policy")
     check(all(contains(k)==(k in wanted) for k in shared+old+survey+audited), "Wrong combined board gate")
 
@@ -169,7 +171,9 @@ def main():
     profile.add_argument("--audit", action="store_true", help="check the unused or audited GTX companion")
     profile.add_argument("--handoff", action="store_true", help="check the mapped station handoff")
     profile.add_argument("--owner", action="store_true", help="check closed and open PCI mapper ownership")
+    profile.add_argument("--mirror", action="store_true", help="check owned PCI mapper selection")
     args = parser.parse_args()
+    args.owner = args.owner or args.mirror
     args.handoff = args.handoff or args.owner
     args.audit = args.audit or args.handoff
     args.pmu = args.pmu or args.audit
@@ -187,7 +191,8 @@ def main():
     check(personality["IOPCIPrimaryMatch"] == "0x2b3811ab", "Unexpected PCI match")
     executable = kext / "Contents/MacOS" / info["CFBundleExecutable"]
     if args.lease:
-        check_board_variant(executable.read_bytes(),args.pmu,audit=args.audit,handoff=args.handoff,owner=args.owner)
+        check_board_variant(executable.read_bytes(),args.pmu,audit=args.audit,handoff=args.handoff,owner=args.owner,
+                            mirror=args.mirror)
     objects = list((source / "build/mlan-core").glob("mlan_*.o"))
     check(len(objects) == 27, "Expected 27 compiled MLAN objects")
     for path in [*objects, executable]:
@@ -212,7 +217,7 @@ def main():
                                       mapped=args.mapped or args.clock or fusion,
                                       clock=args.clock or fusion, fusion=fusion, receipt=receipt,
                                       roles=args.roles, lease=args.lease, pmu=args.pmu, handoff=args.handoff,
-                                      owner=args.owner)
+                                      owner=args.owner,mirror=args.mirror)
     print(json.dumps(result, indent=2))
 
 

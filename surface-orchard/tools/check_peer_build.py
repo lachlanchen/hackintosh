@@ -378,7 +378,9 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
 
     from peer_controller import check_combined, stage_owner
     overlay = tmp/"controller"
-    changed = stage_owner(source, tmp, overlay, revision, handoff=bool(board and board.kind=="handoff"))
+    changed = stage_owner(source, tmp, overlay, revision,
+                          handoff=bool(board and board.kind in ("handoff","mirror")),
+                          mirror=bool(board and board.kind=="mirror"))
     warnings.clear()
     flags = [*common, "-I", overlay/WIFI, "-I", overlay/"orchard", "-I", tmp, *cxx]
     if board:
@@ -633,7 +635,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native_source", type=Path)
     parser.add_argument("peer_reference", type=Path)
-    parser.add_argument("--board", type=Path, help="require a verified lease, PMU, audit or handoff board policy")
+    parser.add_argument("--board", type=Path, help="require a verified lease, PMU, audit, handoff or mirror board policy")
     parser.add_argument("--slow-host", action="store_true", help="Allow longer compiler and host fixture wall times")
     parser.add_argument("--thread-sanitizer", action="store_true", help="Run the controller host fixtures with TSan")
     args = parser.parse_args()

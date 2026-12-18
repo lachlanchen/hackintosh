@@ -14,11 +14,13 @@ GATE = tuple(Path("orchard")/name for name in (
     "BoardGate.inc", "DomainLease.hpp", "EngineReport.h", "RadioGate.inc", "TrialPeers.hpp"))
 PMU = (Path("orchard/BootLimits.h"), Path("orchard/PmuReport.h"))
 HANDOFF = (Path("orchard/RadioPhase.hpp"),)
+SELECTION = (Path("orchard/StationOwnership.hpp"),Path("orchard/StationSelection.hpp"))
 HOSTS = {
     "8f477b49bab29e306de0830d914717b0900ab82043236354043ac91258ffcfa4": "lease",
     "14e39cba7d910add42685423b3fb39c12f82cbedf13bec5ebbafcf84f3169945": "pmu",
     "877b97c10d0912336b50222ee38d39d4618493395dbf76a4a5bc67aec8eb669a": "audit",
     "ca9a6d2faaf9598b70df5fdae49147657e85eb70b9d00d24d3352d5d9af3496c": "handoff",
+    "9ba57a562b619dc40beea08e3a4ab54a64c89129d63a0870ea6134e9c4e5dde1": "mirror",
 }
 
 
@@ -38,13 +40,15 @@ class Board:
 
     @property
     def policy(self):
-        extra = PMU if self.kind in ("pmu","audit","handoff") else ()
-        return MAPPER + GATE + extra + (HANDOFF if self.kind=="handoff" else ())
+        extra = PMU if self.kind in ("pmu","audit","handoff","mirror") else ()
+        if self.kind in ("handoff","mirror"):
+            extra += HANDOFF
+        return MAPPER + GATE + extra + (SELECTION if self.kind=="mirror" else ())
 
     @property
     def flags(self):
         extra = ["-DORCHARD_HOST_SURVEY", "-DORCHARD_BOOT_LIMITS", "-DORCHARD_PMU_WINDOW"]
-        return ["-DORCHARD_DOMAIN_LEASE"] + (extra if self.kind in ("pmu","audit","handoff") else [])
+        return ["-DORCHARD_DOMAIN_LEASE"] + (extra if self.kind in ("pmu","audit","handoff","mirror") else [])
 
     @classmethod
     def checked(cls, root, station, revision):
@@ -53,6 +57,7 @@ class Board:
         from stage_lease_all import CHANGES, PMU_CHANGES
         from stage_audit import CHANGES as AUDIT_CHANGES
         from stage_link import WIFI as HANDOFF_WIFI
+        from stage_owner import MIRROR_WIFI
         from stage_paths_all import RADIO
 
         require(revision == 18, "A board comparison requires the mapped Fusion station")
@@ -60,7 +65,7 @@ class Board:
         require(kind is not None, "Unknown board policy source set")
         board = cls(root, kind)
         pinned = {"lease": CHANGES[WIFI_BIN], "pmu": PMU_CHANGES[WIFI_BIN],
-                  "audit": AUDIT_CHANGES[WIFI_BIN], "handoff": HANDOFF_WIFI}[kind]
+                  "audit": AUDIT_CHANGES[WIFI_BIN], "handoff": HANDOFF_WIFI, "mirror": MIRROR_WIFI}[kind]
         require(sha256(regular(board.reference)).hexdigest() == pinned,
                 "Wrong board station binary")
         info = regular(root/BASE/"Info.plist")
@@ -92,15 +97,24 @@ class Board:
         # A stale sibling reached via a quoted include can compile and link
         # successfully. Require the actual header paths from every object.
         expected = {name.name: (owner/name).resolve(strict=True) for name in self.policy}
-        if self.kind=="handoff":
+        if self.kind in ("handoff","mirror"):
             gate=owner/"orchard/NativeGate.inc"
             expected[gate.name]=gate.resolve(strict=True)
             data=regular(gate)
-            require(b'!setProperty("OrchardRadioHandoff","lease-v1")' in data and
+            controller=regular(owner/WIFI/"MarvellW8897Controller.cpp")
+            marker=b"selection-v3" if self.kind=="mirror" else b"lease-v1"
+            require(b'!setProperty("OrchardRadioHandoff","'+marker+b'")' in data and
                     b'trial.claimMapped(' in data and b'OrchardStationRoles' not in data and
                     b'orchard,station-roles' not in data and
-                    regular(owner/WIFI/"MarvellW8897Controller.cpp").count(b'!handoffRadio(')==4,
+                    controller.count(b'!handoffRadio(')==4,
                     "Missing or mixed retained peer gate")
+            if self.kind=="mirror":
+                require(controller.count(b"!handoffRadio(fPCIDevice,this)")==2 and
+                        b"fusion::mapperOwner(" in data and b"fusion::stationSelection(" in data and
+                        data.count(b'copyProperty("iommu-selection")')==1 and
+                        b'const uint32_t zero=0,selected=0x11;' in data and
+                        b'data->isEqualTo(&selected,sizeof(selected))' in data and b"owner-v2" not in data and
+                        b"lease-v1" not in data, "Incomplete peer mapper selection")
         seen = set()
         for report in reports:
             target, sep, files = report.read_text().replace("\\\n", " ").partition(":")

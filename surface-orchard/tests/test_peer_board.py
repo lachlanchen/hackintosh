@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
-from peer_board import Board, GATE, HANDOFF, MAPPER, PMU, WIFI
+from peer_board import Board, GATE, HANDOFF, MAPPER, PMU, SELECTION, WIFI
 
 
 class BoardTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class BoardTests(unittest.TestCase):
             (path/WIFI).mkdir(parents=True)
             (path/"orchard").mkdir()
             (path/WIFI/"MarvellW8897Controller.cpp").write_bytes(b"controller")
-        for name in MAPPER + GATE + PMU + HANDOFF:
+        for name in MAPPER + GATE + PMU + HANDOFF + SELECTION:
             (self.root/name).write_bytes(name.name.encode())
         self.board = Board(self.root, "lease")
 
@@ -80,6 +80,34 @@ class BoardTests(unittest.TestCase):
             gate.write_bytes(invalid)
             with self.assertRaisesRegex(ValueError,"retained peer gate"):
                 board.dependencies(self.owner,reports)
+
+    def test_peer_uses_both_selection_headers_without_station_survey(self):
+        board=Board(self.root,"mirror")
+        board.apply(self.owner)
+        gate=self.owner/"orchard/NativeGate.inc"
+        gate.write_bytes(b'!setProperty("OrchardRadioHandoff","selection-v3") trial.claimMapped('
+                         b' fusion::mapperOwner( fusion::stationSelection( copyProperty("iommu-selection")'
+                         b' const uint32_t zero=0,selected=0x11; data->isEqualTo(&selected,sizeof(selected))')
+        source=self.owner/WIFI/"MarvellW8897Controller.cpp"
+        source.write_bytes(b"!handoffRadio("*2+b"!handoffRadio(fPCIDevice,this)"*2)
+        active=[self.owner/p for p in board.policy]+[gate]
+        good=self.report("mirror",active)
+        board.dependencies(self.owner,[good])
+        saved=gate.read_bytes()
+        for old in (b'copyProperty("iommu-selection")',b"selected=0x11",b"sizeof(selected)"):
+            gate.write_bytes(saved.replace(old,b"stale"))
+            with self.assertRaisesRegex(ValueError,"mapper selection"):
+                board.dependencies(self.owner,[good])
+        gate.write_bytes(saved)
+        for header in SELECTION:
+            partial=[p for p in active if p!=self.owner/header]
+            with self.assertRaisesRegex(ValueError,"Incomplete"):
+                board.dependencies(self.owner,[self.report("partial",partial)])
+        with self.assertRaisesRegex(ValueError,"cannot share"):
+            board.dependencies(self.owner,[self.report("mixed",active+[self.root/"RoleSurvey.h"])])
+        source.write_bytes(b"!handoffRadio("*4)
+        with self.assertRaisesRegex(ValueError,"mapper selection"):
+            board.dependencies(self.owner,[good])
 
     def test_no_installable_or_aliased_destination(self):
         for marker in (WIFI/"MarvellW8897EmbeddedFirmware.cpp", Path("Contents/info.plist")):

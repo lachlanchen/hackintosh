@@ -4689,7 +4689,7 @@ the combined controller is inside the temporary bundle.
 
 The [final-link check](../tools/check_peer_final.py) takes the same
 binding-18 source and reference as the [board comparison](#peer-build-with-board-checks)
-and requires the **audit** build for its third argument. Run it as the
+and requires the **audit** or **mirror** build for its third argument. Run it as the
 login user on the reviewed development Mac. It is not an installer.
 
 ```sh
@@ -4722,6 +4722,21 @@ the second firmware query. The private link retained 2,361 method
 slots and the same firmware, with 1,083 imports. The two additions
 are the family capability loader and bit reader. This does not put
 the peer build on the Kingston, turn on Wi-Fi or test a transfer.
+
+**Mirror selection.** Use the clean `native-board-mirror` build
+directory as `BOARD_SOURCE` for the updated private comparison. The
+[peer overlay](../tools/peer_controller.py) applies the same handoff,
+ownership and selection patches as the station to a separate copy of
+the original Fusion controller. The [dependency check](../tools/peer_board.py)
+pins the Mirror source tree and binary, requires both new headers and
+checks both post-open calls in the peer controller. It rejects any
+station role survey owner in the peer build. There is no peer kext on
+the recovery drive.
+
+On 24G720 the Mirror comparison with ThreadSanitizer confirmed all
+13 policy dependencies, 1,083 imports, 2,361 methods, both entry points
+and one unchanged firmware image. The disposable executable was
+removed. This did not register a peer port or transmit anything.
 
 #### Station receipt survey
 
@@ -4841,6 +4856,30 @@ stage rather than an address. The observer now checks the open device's
 mapper flag and parent as well as the controller. Only the new build
 uses this policy. The [host fixture](../tests/station_owner.cpp) checks
 wrong owners, late changes, invalid flags and inactive clients.
+
+### Live PCI selection
+
+On [Owner](FUSION.md#mirror) the failure was after a successful PCI
+open and power observer registration, before the controller bound its
+private domain. The old gate accepted only absent or zero selection
+even while open. On this build, three other live PCI endpoints with
+the device mapper flag and a parent had the four-byte little-endian
+selection 0x11. The failed endpoint had already closed when examined.
+This is a testable explanation, not a captured value from that open.
+
+The [Mirror patch](../trials/native-mirror.patch) takes one retained
+snapshot of the property. The [selection check](../radio/fusion/StationSelection.hpp)
+allows 0x11 only after a successful map and while the requesting
+controller holds the actual PCI open. The selected parent must still
+be the identical private mapper retained by the gate. Recheck after
+binding. A type, size or value mismatch cannot qualify the controller.
+Before mapping, require zero; after release but before attachment,
+require absent or zero. No system mapper fallback or automatic retry.
+
+The previous menu remains backed up; ordinary radio startup, camera
+and touch jobs are unchanged. This build cannot exchange Apple peer
+traffic. A firmware address category and a measured clock would be
+prerequisites for the [separate controller](#private-controller-link).
 
 ### Apple menu and peer status
 

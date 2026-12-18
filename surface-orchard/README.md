@@ -109,10 +109,10 @@ prerequisite. There is no second menu. On this machine the original
 station job requires AC, the Kingston, active independent en1 and
 prompt login. For standalone daily use, start internal macOS normally.
 
-**Current attended diagnostics:** [owner.cfg](docs/FUSION.md#station-owner)
-checks the Marvell mapper while the controller owns the PCI device and
-reports which GTX layout check rejected a ROM. At Kingston GRUB use
-`configfile /owner.cfg`. Wait five seconds for the
+**Current attended diagnostics:** [mirror.cfg](docs/FUSION.md#mirror)
+checks the live Marvell mapper selection and compares the entire GTX
+ROM window for exact repeats. At Kingston GRUB use
+`configfile /mirror.cfg`. Wait five seconds for the
 automatic **work** profile, or press `a` within five seconds for the manual
 test. The manual selection starts with Wi-Fi off. A completed GTX check
 can hand off to camera and radio tests; a failed one cannot. This is
@@ -200,7 +200,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
-| Current manual checks | `configfile /owner.cfg`, then A | [Station owner](docs/FUSION.md#station-owner). No key selects automatic work after five seconds. |
+| Current manual checks | `configfile /mirror.cfg`, then A | [Mirror](docs/FUSION.md#mirror). No key selects automatic work after five seconds. |
 | Previous manual checks | `configfile /pace.cfg`, then A | [Timed board comparison](docs/FUSION.md#timed-board-comparison). ROM walk completed but controller startup stopped before firmware. |
 | Previous manual checks | `configfile /link.cfg`, then A | [Retained mapper](docs/FUSION.md#retained-radio-handoff). GTX ROM comparison timed out before the radio test. |
 | Previous combined tests | `configfile /max.cfg` | Same drivers as `audit.cfg` then A. Manual startup; known radio attachment failure. |

@@ -40,6 +40,7 @@ class StationChoice(unittest.TestCase):
             (state.AUDIT_GPU_UUID,state.AUDIT_CAMERA_UUID,state.HANDOFF_WIFI_UUID),
             (state.PACE_GPU_UUID,state.AUDIT_CAMERA_UUID,state.HANDOFF_WIFI_UUID),
             (state.OWNER_GPU_UUID,state.AUDIT_CAMERA_UUID,state.OWNER_WIFI_UUID),
+            (state.MIRROR_GPU_UUID,state.AUDIT_CAMERA_UUID,state.MIRROR_WIFI_UUID),
         ]
         self.assertEqual(table,[[s.replace("-","").lower() for s in row] for row in expected])
         self.assertFalse({v for _,_,v in expected} & post.STATION_REVISIONS.keys())
@@ -141,6 +142,22 @@ class AuditMenu(unittest.TestCase):
             changed=owner.project(original)
         self.assertEqual({k for k in changed if changed[k]!=original[k]},{pace.GPU,radio})
         self.assertRaises(ValueError,owner.pair,[Path(__file__)]*2,lambda p:p)
+
+    def test_mirror_preserves_work_and_requires_owner_baseline(self):
+        default,manual=owner.MIRROR.shortcut.split(b"--hotkey=a")
+        self.assertIn(b"set timeout=5\n",default)
+        self.assertIn(b"chainloader /SB2/work/OpenCore.efi;",default)
+        self.assertIn(b"chainloader /SB2/mirror/OpenCore.efi;",manual)
+        self.assertNotIn(b"save_env",owner.MIRROR.shortcut)
+        radio=owner.lease.base.WIFI_BIN
+        original={str(i):"a"*64 for i in range(389)}|{pace.GPU:pace.gp106_imports.OWNER[1],radio:owner.WIFI}
+        self.assertRaises(ValueError,owner.mirror_project,original)
+        with patch.object(owner.lease.base,"fingerprint",side_effect=[owner.TREE,owner.MIRROR_TREE]):
+            changed=owner.mirror_project(original)
+        self.assertEqual({k for k in changed if changed[k]!=original[k]},{pace.GPU,radio})
+        for key in (radio,pace.GPU):
+            with patch.object(owner.lease.base,"fingerprint",return_value=owner.TREE):
+                self.assertRaises(ValueError,owner.mirror_project,original|{key:changed[key]})
 
     def test_pace_changes_only_gpu_and_keeps_work(self):
         default,manual=pace.PACE.shortcut.split(b"--hotkey=a")

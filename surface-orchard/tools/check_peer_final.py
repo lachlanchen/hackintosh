@@ -74,7 +74,7 @@ def reviewed(source, audit):
     station = source / BASE / "MacOS/MarvellW8897Kext"
     require(sha256(regular(station)).hexdigest() == EXTRA[WIFI_BIN], "Need recorded mapped station")
     board = Board.checked(audit, station, 18)
-    require(board.kind == "audit", "Only the isolated board audit is eligible")
+    require(board.kind in ("audit","mirror"), "Need an isolated audit or mirror reference")
     return station, board
 
 
@@ -127,7 +127,7 @@ def finish(source, board, tmp):
             check_table(executable, bindings, name, table)
         verify_layout(binary, mapped=True)
         require(regular(binary) == executable.data, "Final executable changed")
-        print(f"Audit final link: {len(required)} imports, {sum(len(t) for _, t in methods)} methods, "
+        print(f"{board.kind.title()} final link: {len(required)} imports, {sum(len(t) for _, t in methods)} methods, "
               "one identical Marvell image and both entry points.", flush=True)
         print(f"Private link SHA256: {sha256(executable.data).hexdigest()}", flush=True)
     print("Temporary executable removed. No bundle, installation, hardware access or peer activation.")
