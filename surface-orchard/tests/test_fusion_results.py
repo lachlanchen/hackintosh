@@ -3,6 +3,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 import fusion_results as results
 import orchard_setup
+import trial_fusion
 
 
 class FusionResults(unittest.TestCase):
@@ -77,3 +79,34 @@ class FusionResults(unittest.TestCase):
         self.assertIn("PMU: insufficient",results.save(dict(board="layout-checked-and-released",
                       mapper_check="registered",pmu_result="insufficient"),0))
         self.assertRaises(ValueError,results.describe,json.loads(self.path.read_bytes())|{"extra":"raw"})
+
+    def test_layout_prefix_survives_reboot_but_only_on_a_checked_board(self):
+        row = dict(board="layout-checked-and-released", mapper_check="private",
+                   pmu_result="fits", layout=(0x86066200, 3, True), proof=True)
+        results.save(row, 0)
+        saved = json.loads(self.path.read_bytes())
+        text = results.describe(saved)
+        self.assertIn("agrees with", text)
+        self.assertIn("PRE_OS present: True", text)
+        self.assertNotIn("agrees with", results.describe(saved | {"layout": [1, 1, False]}))
+        for layout in (None, {}, [0, 1, False], [True, 1, False], [3, 9, True],
+                       [1, True, False], [1, 1, 1], [1, 1, False, "not a summary"]):
+            self.assertRaises(ValueError, results.save, row | {"layout": layout}, 1)
+        self.assertRaises(ValueError, results.save, self.row | {"layout": row["layout"]}, 3)
+        self.assertEqual(saved, json.loads(self.path.read_bytes()))
+
+    def test_failed_proof_start_stops_before_registry_only_capture(self):
+        for error in (ValueError(), subprocess.TimeoutExpired("trial", 90), KeyboardInterrupt()):
+            with patch.object(trial_fusion, "_submit", side_effect=error) as submit, \
+                    patch.object(trial_fusion, "stopped", side_effect=[False, True]) as stop, \
+                    patch.object(results, "capture_stopped", side_effect=ValueError) as capture:
+                with self.assertRaises(type(error)):
+                    trial_fusion.start_proof(["never-run"], {}, self.row)
+                submit.assert_called_once_with("start", ["never-run"], {}, self.row, True)
+                self.assertEqual(stop.call_args_list[-1].kwargs, {"record": True})
+                capture.assert_called_once_with({})
+        with patch.object(trial_fusion, "_submit", side_effect=ValueError), \
+                patch.object(trial_fusion, "stopped", return_value=True), \
+                patch.object(results, "capture_stopped") as capture:
+            self.assertRaises(ValueError, trial_fusion.start_proof, [], {}, self.row)
+            capture.assert_not_called()

@@ -131,6 +131,13 @@ RGB service until the ordered manual checks. Never use this branch as a
 daily EFI. Span transferred the Marvell firmware but failed initialization;
 the GTX rejected a secondary image. No CUDA or AirDrop release.
 
+The CFG itself does not disable cameras or Wi-Fi. Work uses the daily
+drivers. The manual entry uses different drivers that check device
+memory ownership before accepting the next request. Its Wi-Fi switch
+cannot start firmware. On a successful manual Proof boot, see
+[return to Wi-Fi and cameras](docs/FUSION.md#return-to-wi-fi-and-cameras)
+for the same-session handoff. A stopped trial cannot switch drivers at login.
+
 **Previous test:** `configfile /max.cfg` opens the
 [manual audit entry](docs/FUSION.md#direct-test-shortcut) without a
 second keypress. The five-second OpenCore picker remains. This is not

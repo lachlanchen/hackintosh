@@ -57,14 +57,57 @@ Kingston publication and readback passed: 391 Proof files, unchanged
 prior profiles and shortcuts including Span and the 388-file Work
 default, plus 1,042 recovery files and the rollback helpers. No reboot.
 
+### Return to Wi-Fi and cameras
+
+Work is the automatic choice in `proof.cfg`. It does not require either
+command below. **A** selects a different set of kernel drivers. In that
+set, the Marvell driver requires the GTX released or retired and the
+camera mapping checked and sealed. Color video needs the published
+station on a separate device mapper. Changing the login preference cannot
+substitute for those steps or recover a firmware rejection.
+
+For an attended **manual Proof** session only, after a successful
+[`start`](#test-order), check the physical screen and both indicators.
+Keep en1 primary, AC connected and the viewer closed. Check
+`./orchard check-fusion-boot` before each action. Stop on a blackout,
+unexpected indicator, failed request or changed station. Never repeat
+a firmware request to reach this phase.
+
+1. Check `./orchard wifi`. If the published Apple switch is off,
+   `./orchard handoff wifi` checks for two consecutive active CoreWLAN
+   readings for the same port within an eight-second window. It checks
+   the trial and port again, then spends the one power attempt for the
+   boot before calling the setter. No scan or join command. A saved
+   network may auto-join.
+2. After a native join, check `./orchard wifi-link` and the physical
+   panel and lights. With the same local authorization as `resume-color`,
+   `./orchard handoff cameras` grants front and rear RGB access without
+   opening either sensor. IR stays sealed. Check `./orchard cameras`
+   separately. The grant is not evidence of working video.
+
+Each invocation is a separate foreground action under the existing
+trial lock. There is no login job for this path. The Proof video check
+compares the station identities and all join counters across a fresh
+trial observation. It accepts a stable clean rejoin, but not a pending
+or failed submission, address fault, disconnected link or changed
+counter. The optional clock survey and older profiles retain their
+first-join restriction. No peer or GPU operation is part of handoff.
+The command paths have been tested with fixtures, not a live Proof join.
+
 ### Local results
 
 `./orchard results` reads a small historical record, not the live
 GPU or radio. The board result survives a subsequent radio failure,
 logout or reboot. On Span and Proof the manual tool records the
 confirmed board transition, then updates it with a confirmed station
-result. On a Proof timeout it records a confirmed rejection after the
-veto and single status read. A missing later stage is not evidence that
+result. When the GPU layout was checked, the result includes only the
+reported BIOS word, image count and PRE_OS flag for that layout. The
+word comparison is historical, not approval to run firmware. Older
+reports without these fields remain readable. On a Proof publication
+timeout the tool records a confirmed rejection after the veto and single
+status read. An earlier interrupted or failed startup also stops the
+trial and checks for an already published rejection twice, without a
+second status request. A missing later stage is not evidence that
 the device succeeded or failed.
 
 If the terminal closed after a rejection was published, use

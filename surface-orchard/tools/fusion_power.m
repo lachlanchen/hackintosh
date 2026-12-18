@@ -68,6 +68,8 @@ static BOOL ready(CWWiFiClient *client, CWInterface *port, NSString *name, Ident
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
+        const BOOL probe = argc == 6 && !strcmp(argv[1], "--ready");
+        if (probe) { ++argv; --argc; }
         if (argc != 5 || !getuid() || getuid() != geteuid()) return 77;
         NSString *name = [NSString stringWithUTF8String:argv[1]];
         Identity ids = {number(argv[2]), number(argv[3]), number(argv[4]), if_nametoindex(argv[1])};
@@ -75,6 +77,21 @@ int main(int argc, const char **argv) {
             !ids.port || !ids.station || ids.controller == ids.port || ids.controller == ids.station ||
             ids.station == ids.port || !matches(name, ids)) return 77;
         CWWiFiClient *client = [CWWiFiClient sharedWiFiClient];
+        if (probe) {
+            // The BSD port can precede CoreWLAN registration. Wait only for
+            // this service, without spending the single power request.
+            for (unsigned i = 0, active = 0; i < 32; ++i) {
+                if (!matches(name, ids)) return 77;
+                NSArray *names = client.interfaceNames;
+                if (names.count && ![names isEqual:@[name]]) return 77;
+                CWInterface *candidate = names.count ? [client interfaceWithName:name] : nil;
+                if (candidate && ![candidate.interfaceName isEqual:name]) return 77;
+                active = candidate && ready(client, candidate, name, ids) ? active + 1 : 0;
+                if (active == 2) return 0;
+                usleep(250000);
+            }
+            return 77;
+        }
         CWInterface *port = [client interfaceWithName:name];
         if (!ready(client, port, name, ids)) return 77;
         BOOL initial = port.powerOn;

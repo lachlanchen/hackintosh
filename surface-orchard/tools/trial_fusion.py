@@ -253,7 +253,39 @@ def check_audit_selection(radios, *, handoff=False):
             "Do not attach or retry. Use ordinary macOS for Wi-Fi and cameras")
 
 
-def check(action=None, *, stop=False):
+def power_marker(login):
+    return markers(login)[0].with_name("fusion-power-"+UUID(login["boot_session"]).hex)
+
+
+def handoff(device):
+    """A single foreground operation on a published Proof station, never a boot sequence."""
+    action = {"wifi": "power-on", "cameras": "resume-color"}.get(device)
+    require(action and sys.stdin.isatty() and os.getuid() == os.geteuid() != 0,
+            "Choose wifi or cameras in the signed-in user's terminal")
+    return attended(action, proof_only=True)
+
+
+def attended(action, *, proof_only=False):
+    with (HELPERS/"request-trial").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
+        return check(action, proof_only=proof_only)
+
+
+def verify_video_link(login, before):
+    from fusion_power import eligible, video_link
+    row, steps = before
+    if row.get("proof"):
+        require(eligible(row, steps), "Unconfirmed station before video handoff")
+        link = video_link(row, registry("-c","MarvellW8897Controller",2))
+    else:
+        subprocess.run([clock_path(row.get("receipt",False))],check=True,timeout=10)
+    require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
+    if row.get("proof"):
+        require(video_link(row, registry("-c","MarvellW8897Controller",2)) == link,
+                "Wi-Fi changed before camera release. No request")
+
+
+def check(action=None, *, stop=False, proof_only=False):
     login = login_snapshot()
     try:
         baseline(login)
@@ -274,12 +306,16 @@ def check(action=None, *, stop=False):
     check_helpers()
     before = observe(login)
     row,steps = before
+    from fusion_power import eligible
+    if proof_only:
+        require(action in ("power-on", "resume-color") and row.get("proof") is True and
+                profile_name(login) == "proof.cfg" and eligible(row, steps),
+                "Handoff requires a published Proof station and sealed cameras. No request")
     verify_stream_release(("11",))
     require(camera_wiring(), "Camera sensor buses not confirmed")
     if action:
         allowed = action in steps
         if action=="power-on":
-            from fusion_power import eligible
             allowed = eligible(row,steps)
         require(allowed and sys.stdin.isatty(), "Wrong phase or not in a local terminal")
     helper = HELPERS/"request-trial"
@@ -325,7 +361,12 @@ def check(action=None, *, stop=False):
     if row.get("roles"):
         print(role_note(row["role_result"]) if "role_result" in row else "Firmware role survey pending.")
     print("IR:",", ".join(row["ir"]))
-    print("Next manual step:", " or ".join(steps))
+    if row.get("proof") and eligible(row, steps):
+        if not present(power_marker(login)):
+            print("If Apple Wi-Fi is off: ./orchard handoff wifi")
+        print("Once joined: ./orchard handoff cameras (no preview). Clock checks are optional.")
+    else:
+        print("Next manual step:", " or ".join(steps))
     if not action:
         print("No request. No evidence of GPU execution or AirDrop from these checks.")
         return 0
@@ -344,8 +385,7 @@ def check(action=None, *, stop=False):
     elif action=="resume-color":
         require(row.get("station_video") and color_helper()==helper, "Wrong video handoff")
     if action=="resume-color":
-        subprocess.run([clock_path(receipt)],check=True,timeout=10)
-        require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
+        verify_video_link(login, before)
     require(not stopped(login), "Fusion stopped for this boot")
     if action=="power-on":
         # This is a public CoreWLAN call from the login session, not
@@ -355,8 +395,7 @@ def check(action=None, *, stop=False):
             current = observe(login)
             require(login_snapshot()==login and not stopped(login), "Changed login or stop during power check")
             return current
-        marker = markers(login)[0].with_name("fusion-power-"+UUID(login["boot_session"]).hex)
-        return enable(before,marker,refresh,lambda:registry("-c","MarvellW8897Controller",2))
+        return enable(before,power_marker(login),refresh,lambda:registry("-c","MarvellW8897Controller",2))
     args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths,drain=drain,
                              lease=lease,pmu=pmu,audit=audit)]
     if action in GPU:
@@ -364,7 +403,25 @@ def check(action=None, *, stop=False):
             rc = _submit(action,args,login,row,audit)
         print("Verified one GTX transition. Check physical display and indicator state before continuing.")
         return rc
+    if action=="start" and row.get("proof"):
+        return start_proof(args,login,row)
     return _submit(action,args,login,row,audit)
+
+
+def start_proof(args, login, row):
+    try:
+        return _submit("start",args,login,row,True)
+    except (OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt):
+        # A nonzero exit or interruption may precede the normal poll timeout.
+        # Never run a second status command or reinterpret a late success.
+        if not stopped(login):
+            require(stopped(login,record=True), "Missing radio stop record")
+            from fusion_results import capture_stopped
+            try:
+                print(capture_stopped(login))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                print("No confirmed rejection to record. Trial stopped. Do not repeat startup.")
+        raise
 
 
 def startup_boundary(row,controllers):
@@ -452,11 +509,14 @@ def _submit(action,args,login,row,audit):
     if action=="resume-color":
         require(now["camera"]=="rgb-ready" and now.get("controller")==row["controller"] and
                 "resume-color" not in after, "No confirmed station video transition. Stop.")
+        if row.get("proof"):
+            print("Front and rear color access enabled. No camera opened. IR remains sealed.")
     if action in GPU:
         require(after==(expected[action],), "Ambiguous GTX transition. Stop; do not repeat")
     else:
         require(expected[action] in after, "No exact transition. Stop; do not repeat")
-    if now.get("span") and action in ("inspect-board","start"):
+    if now.get("span") and (action in ("inspect-board","start") or
+                           (action=="inspect-engines" and now["gpu"]=="released")):
         from fusion_results import record
         record(now,now.get("role_result",0))
     if action=="start" and now.get("roles"):
@@ -484,9 +544,7 @@ def main():
         # A manual veto can arrive during a request. It cannot interrupt
         # the helper, but it must not be lost to the request's file lock.
         return check(stop=args.stop)
-    with (HELPERS/"request-trial").open("rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
-        return check(args.action)
+    return attended(args.action)
 
 
 if __name__=="__main__":

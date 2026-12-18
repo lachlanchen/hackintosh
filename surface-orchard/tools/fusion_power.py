@@ -1,11 +1,11 @@
-"""One explicit Apple power request after the attended audit station is published."""
+"""Attended Wi-Fi power and color handoff after station publication."""
 import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
-from check_airdrop import port_identity
+from check_airdrop import join_totals, linked_port, port_identity
 from fusion_state import RELEASED, require, roles_match
 
 
@@ -32,6 +32,21 @@ def target(row, nodes):
     return name, ids
 
 
+def video_link(row, nodes):
+    """Unlike a clock survey, color streaming is not specific to the first join."""
+    require(row.get("proof") is True and row.get("camera") == "sealed",
+            "Only a sealed Proof camera can use the video link check")
+    name, ids = target(row, nodes)
+    card = nodes[0]
+    require(len(name) <= 5 and linked_port(nodes) == (name, ids, "OrchardPort"),
+            "Join Apple Wi-Fi before releasing the cameras")
+    counts = join_totals(card, revision="binding-18")
+    require(counts and counts[2] == counts[3] and not counts[4] and
+            0 < counts[6] == counts[7] < 0xffffffff and counts[8:] == ("associated", 0),
+            "No completed, clean Wi-Fi join. Cameras still held")
+    return name, ids, counts
+
+
 def enable(before, marker, refresh, controller):
     require(eligible(*before) and os.getuid() == os.geteuid() != 0,
             "Power requires the published audit station, sealed cameras and the login user")
@@ -44,12 +59,18 @@ def enable(before, marker, refresh, controller):
         subprocess.run(["/usr/bin/xcrun", "clang", "-Wall", "-Wextra", "-Werror", "-fobjc-arc",
                         Path(__file__).with_suffix(".m"), "-framework", "CoreWLAN", "-framework",
                         "Foundation", "-framework", "IOKit", "-o", helper], timeout=60, check=True)
+        name, ids = identity
+        args = [name, *map(str, ids)]
+        if before[0].get("proof") is True:
+            require(refresh() == before and target(before[0], controller()) == identity,
+                    "Changed station before CoreWLAN registration")
+            ready = subprocess.run([helper, "--ready", *args], timeout=12)
+            require(ready.returncode == 0, "Apple Wi-Fi service not ready. No power request")
         require(refresh() == before and target(before[0], controller()) == identity,
                 "Trial or native station changed. No power request")
         # A crash or ambiguous return must not queue a second power request.
         marker.mkdir(mode=0o700, exist_ok=False)
-        name, ids = identity
-        result = subprocess.run([helper, name, *map(str, ids)], timeout=15)
+        result = subprocess.run([helper, *args], timeout=15)
         require(result.returncode == 0, "Apple Wi-Fi power not confirmed. Do not repeat")
         require(refresh() == before and target(before[0], controller()) == identity,
                 "Trial or station changed during power check. Stop")

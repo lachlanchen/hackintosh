@@ -411,7 +411,7 @@ def rejected_station(loaded, ports, bdf, cameras, radios, *, legacy_absent=False
             card.get("OrchardNativeController") is True and "OrchardNativePort" not in card and
             type(card.get(ROLE_RESULT)) is int and card[ROLE_RESULT]==3,
             "No terminal station rejection")
-    report={k:row[k] for k in ("generation","controller","proof","board","layout_refusal",
+    report={k:row[k] for k in ("generation","controller","proof","board","layout","layout_refusal",
                                "extension_kind","pmu_result","mapper_check") if k in row}
     if "OrchardStartupBoundary" in card:
         require(row.get("proof"),"Unexpected startup boundary")

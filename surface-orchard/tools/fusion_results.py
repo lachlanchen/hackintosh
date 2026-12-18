@@ -21,7 +21,8 @@ NOTES=("primary-device","primary-class","efi-list","efi-device","efi-class",
 
 def describe(data):
     from trial_fusion import boundary_note
-    require(type(data) is dict and set(data)==set(FIELDS)|{"profile","role","boundary","utc"},
+    keys=set(FIELDS)|{"profile","role","boundary","utc"}
+    require(type(data) is dict and set(data) in (keys, keys|{"layout"}),
             "Unexpected trial result")
     profile,role=data["profile"],data["role"]
     require(profile in ("span.cfg","proof.cfg") and type(role) is int and 0<=role<=3,
@@ -37,6 +38,13 @@ def describe(data):
             (pmu is not None)==(board=="layout-checked-and-released") and
             pmu in (None,"fits","reset","occupied","insufficient"),"Invalid board result")
     detail={"gpu":"released","board":board,"owner":True,"layout_refusal":why}
+    if "layout" in data:
+        layout=data["layout"]
+        require(pmu and type(layout) in (tuple,list) and len(layout)==3 and
+                type(layout[0]) is int and 0<layout[0]<0xffffffff and
+                type(layout[1]) is int and 0<layout[1]<=8 and type(layout[2]) is bool,
+                "Invalid released board summary")
+        detail["layout"]=layout
     if kind is not None:
         require(profile=="proof.cfg" and why and type(kind) is int and 64<=kind<=255 and
                 kind&3!=3 and kind&63!=0x15, "Invalid extension category")
@@ -47,7 +55,12 @@ def describe(data):
         lines.append("GTX: skipped for station-only checks.")
     else:
         lines.append(f"GTX: 12 host pages released ({mapper} mapper). No GPU execution.")
-        lines.append(f"Board layout checked. PMU: {pmu}." if pmu else board_note(detail))
+        if "layout" in detail:
+            _,images,preos=detail["layout"]
+            lines.append(board_note(detail))
+            lines.append(f"Board images: {images}. PRE_OS present: {preos}. PMU: {pmu}.")
+        else:
+            lines.append(f"Board layout checked. PMU: {pmu}." if pmu else board_note(detail))
     lines.append(("Station result not recorded." if not role else
                   "Paired station startup rejected. No peer link confirmed." if role==3 else role_note(role)))
     if data["boundary"] is not None:
@@ -68,6 +81,8 @@ def location():
 
 def save(row,role,boundary=None):
     data={k:row.get(k) for k in FIELDS}
+    if "layout" in row:
+        data["layout"]=row["layout"]
     data.update(profile="proof.cfg" if row.get("proof") else "span.cfg",role=role,
                 boundary=boundary,utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     text=describe(data)
@@ -112,14 +127,17 @@ def stopped_snapshot(login):
     return row
 
 
+def capture_stopped(login):
+    require(type(login) is dict,"Need the same stopped login")
+    row=stopped_snapshot(login)
+    require(row==stopped_snapshot(login) and login==login_snapshot(),"Trial changed before save")
+    return save(row,3,row.get("boundary"))
+
+
 def show(capture=False):
     location()
     if capture:
-        login=login_snapshot()
-        require(type(login) is dict,"Need the same stopped login")
-        row=stopped_snapshot(login)
-        require(row==stopped_snapshot(login) and login==login_snapshot(),"Trial changed before save")
-        print(save(row,3,row.get("boundary")))
+        print(capture_stopped(login_snapshot()))
         return 0
     if not os.path.lexists(FILE):
         print("No saved GPU and station result.")
