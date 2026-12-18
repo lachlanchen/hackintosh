@@ -11,6 +11,12 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
     uint64_t start=0,prior=0;
     clock_get_uptime(&start);
     prior=start;
+#ifdef ORCHARD_ROM_PASSES
+#ifndef ORCHARD_BOARD_AUDIT
+#error "Pass budgets require the audited board reader"
+#endif
+    uint64_t passStart=start;
+#endif
     Source source{device};
     BoardEvidence report{};
 #ifdef ORCHARD_BOARD_AUDIT
@@ -26,6 +32,10 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
         if (now<prior) return audit.fail("clock-reversed");
         prior=now;
         absolutetime_to_nanoseconds(now-start,&elapsed);
+#ifdef ORCHARD_ROM_PASSES
+        if (elapsed>=4000000000ULL) return audit.fail("deadline");
+        absolutetime_to_nanoseconds(now-passStart,&elapsed);
+#endif
         if (elapsed>=2000000000) return audit.fail("deadline");
         if (!state.card || state.power || state.command!=lease.command)
             return audit.fail("device-state");
@@ -102,6 +112,12 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
         // gap between ownership checks, not the latency of a PCI read.
         uint32_t header=0;
         for (unsigned pass=0;pass<2;++pass) {
+#ifdef ORCHARD_ROM_PASSES
+            // Only the completed, unmapped first pass earns a new interval.
+            // Use the last checked tick: a pause here counts against pass two.
+            // The compare, parser, PMU sample and final release share it.
+            if (pass==1) passStart=prior;
+#endif
             for (uint32_t off=0;off<sizeof(scratch);off+=4096) {
                 audit.step(pass ? "rom-compare" : off ? "rom-read" : "rom-header");
                 if (!readable()) return false;

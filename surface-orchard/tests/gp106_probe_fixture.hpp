@@ -10,6 +10,9 @@
 namespace board_clock {
 inline uint64_t step=1;
 inline unsigned calls=0,back=0;
+#ifdef ORCHARD_ROM_PASSES
+inline unsigned jumpAt=0;
+#endif
 #ifdef ORCHARD_PMU_PORT
 inline uint64_t origin=0;
 #endif
@@ -21,6 +24,9 @@ inline void clock_get_uptime(uint64_t *result) {
     using namespace board_clock;
     ++calls;
     *result=(calls==back) ? 0 : calls*step;
+#ifdef ORCHARD_ROM_PASSES
+    if (jumpAt && calls>=jumpAt) *result+=2000000000ULL;
+#endif
 #ifdef ORCHARD_PMU_PORT
     if (*result) *result+=origin;
 #endif

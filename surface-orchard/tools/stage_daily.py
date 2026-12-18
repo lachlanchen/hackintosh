@@ -73,16 +73,19 @@ def add_profile(usb, installed, trial, files, verify):
     # Opt-in, additive only. Never replace a boot entry or set a default.
     part, protected, _, _ = verify_inputs(usb, installed)
     kit, shortcut = usb/"SB2", usb/(trial.slug+".cfg")
-    if trial.slug in ("go","next","audit","link") and type(trial) is not Choice:
+    if trial.slug in ("go","next","audit","link","pace") and type(trial) is not Choice:
         raise ValueError("The combined entry requires the timed daily menu")
     if (trial.slug, trial.revision) not in (("daily",""), ("station","-5"), ("lab","-2"),
                                             ("native","-12"), ("preview","-1"), ("compute","-1"),
                                             ("pair","-1"), ("fusion","-1"), ("all","-1"), ("go","-2"),
-                                            ("next","-1"), ("work","-1"), ("audit","-1"), ("link","-1")):
+                                            ("next","-1"), ("work","-1"), ("audit","-1"), ("link","-1"), ("pace","-1")):
         raise ValueError("Unexpected trial target")
-    if trial.slug in ("audit","link"):
+    if trial.slug in ("audit","link","pace"):
         import stage_audit as audit
-        if trial.slug == "link":
+        if trial.slug == "pace":
+            import stage_pace as pace
+            profile, tree, verify = pace.PACE, pace.TREE, pace.check
+        elif trial.slug == "link":
             import stage_link as link
             profile, tree, verify = link.LINK, link.TREE, link.check
         else:
@@ -105,7 +108,7 @@ def add_profile(usb, installed, trial, files, verify):
     if (inventory(kit) != before | {trial.slug+"/"+k: v for k, v in files.items()} or
             {p: digest(p) for p in usb.glob("*.cfg")} != shortcuts | {shortcut: sha256(trial.shortcut).hexdigest()}):
         raise ValueError("Unexpected recovery inventory change. Do not boot the entry.")
-    if trial.slug in ("audit","link"):
+    if trial.slug in ("audit","link","pace"):
         audit.default_entry(usb)
 
 

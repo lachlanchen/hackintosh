@@ -980,12 +980,17 @@ if CommandLine.arguments.contains("--test-refresh") {
         var id = UUID(uuidString: text)!.uuid
         return ["OSBundleUUID": Data(bytes: &id, count: 16)]
     }
-    let manual = RadioBuild.profile(build: "24G720", drivers: handoff)
-    precondition(manual.radio == .fusion && !manual.power && !manual.background)
-    for (name, driver) in fusion {
-        var mixed = handoff
-        mixed[name] = driver
-        precondition(RadioBuild.profile(build: "24G720", drivers: mixed) == .init(.unknown))
+    var pace = handoff
+    var timed = UUID(uuidString: "0D93402B-6489-38EA-BDF8-E09EC9EBEB2F")!.uuid
+    pace["art.lazying.driver.OrchardGP106Qualification"] = ["OSBundleUUID": Data(bytes: &timed, count: 16)]
+    for set in [handoff, pace] {
+        let manual = RadioBuild.profile(build: "24G720", drivers: set)
+        precondition(manual.radio == .fusion && !manual.power && !manual.background)
+        for (name, driver) in fusion {
+            var mixed = set
+            mixed[name] = driver
+            precondition(RadioBuild.profile(build: "24G720", drivers: mixed) == .init(.unknown))
+        }
     }
     func checkMetadata(_ inputs: [RadioBuild.Profile?], _ delays: [TimeInterval],
                        _ expected: RadioBuild.Profile) {

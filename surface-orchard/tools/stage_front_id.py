@@ -40,10 +40,11 @@ class Choice(Trial):
     """A nested GRUB menu. No saved selection or automatic experimental fallback."""
     @property
     def shortcut(self):
-        if (self.slug,self.revision) not in (("go","-2"),("next","-1"),("audit","-1"),("link","-1")):
+        if (self.slug,self.revision) not in (("go","-2"),("next","-1"),("audit","-1"),("link","-1"),("pace","-1")):
             raise ValueError("Unexpected combined menu")
-        daily=b"work" if self.slug in ("audit","link") else b"native"
-        label=(b"Link - manual GTX and Wi-Fi checks" if self.slug=="link" else
+        daily=b"work" if self.slug in ("audit","link","pace") else b"native"
+        label=(b"Pace - manual GTX then Wi-Fi checks" if self.slug=="pace" else
+               b"Link - manual GTX and Wi-Fi checks" if self.slug=="link" else
                b"Wi-Fi or GTX checks - manual startup" if self.slug=="audit"
                else b"All devices - manual tests")
         return (b"set default=0\nunset fallback\nset timeout_style=menu\nset timeout=5\n"

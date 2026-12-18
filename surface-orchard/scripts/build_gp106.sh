@@ -38,7 +38,12 @@ if [[ $mode == pmu-post || $mode == pmu-post-tsan ]]; then
   set -- "$mode"
 fi
 audit=false
+pace=false
 choice=()
+if [[ $mode == pace ]]; then
+  pace=true
+  mode=audit
+fi
 if [[ $mode == audit ]]; then
   audit=true
   choice=(-DORCHARD_BOARD_AUDIT)
@@ -63,14 +68,15 @@ if [[ $mode == drain || $domain == true ]]; then
   done
 fi
 case ${1:-identity} in
-  board-window|pmu-window|audit-window)
+  board-window|pmu-window|audit-window|pace-window)
     python3 tools/build_pascal_launch.py
     probe_headers
     opts=(-std=c++17 -Wall -Wextra -Werror -DORCHARD_CAPACITY_ONLY -DORCHARD_INVENTORY_ONLY
           -DORCHARD_BOARD_WINDOW -Ibuild/pascal-launch)
-    if [[ $mode == pmu-window || $mode == audit-window ]]; then
+    if [[ $mode == pmu-window || $mode == audit-window || $mode == pace-window ]]; then
       opts+=(-DORCHARD_BOOT_LIMITS -DORCHARD_PMU_WINDOW)
-      if [[ $mode == audit-window ]]; then opts+=(-DORCHARD_BOARD_AUDIT); fi
+      if [[ $mode != pmu-window ]]; then opts+=(-DORCHARD_BOARD_AUDIT); fi
+      if [[ $mode == pace-window ]]; then opts+=(-DORCHARD_ROM_PASSES); fi
     fi
     xcrun clang++ "${opts[@]}" -I"$out/probe" -O1 -fsanitize=address,undefined \
       -fno-sanitize-recover=all tests/gp106_vbios.cpp \
@@ -481,6 +487,7 @@ case ${1:-identity} in
                         if [[ $audit == true ]]; then
                           opts+=(-DORCHARD_BOARD_AUDIT)
                           objc+=(-DORCHARD_BOARD_AUDIT)
+                          if [[ $pace == true ]]; then opts+=(-DORCHARD_ROM_PASSES); fi
                         fi
                       fi
                     fi
@@ -540,7 +547,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -596,6 +603,7 @@ fi
 plutil -lint "$bundle/Info.plist"
 if [[ $name = OrchardGP106Qualification ]]; then
   if [[ $audit == true ]]; then mode=audit; fi
+  if [[ $pace == true ]]; then mode=pace; fi
   python3 -B tools/gp106_imports.py "$mode" "${bundle%/Contents}"
 fi
 file "$bundle/MacOS/$name"

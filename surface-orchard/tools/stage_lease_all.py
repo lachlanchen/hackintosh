@@ -93,7 +93,7 @@ def validate(folder,files,*,pmu=False):
     validate_bundle(folder,files,verify,uuids,pmu=pmu)
 
 
-def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False):
+def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False):
     verify(folder,files)
     require(len(uuids)==(3 if pmu else 0) and (not audit or pmu), "Missing driver identities")
     if pmu:
@@ -105,7 +105,7 @@ def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False):
     subprocess.run(["/usr/bin/codesign","--verify","--strict",folder/receipt.HID],
                    check=True,capture_output=True,timeout=30)
     base.validation(folder)
-    base.libraries(folder,paths=True,roles=True,drain=True,lease=True,pmu=pmu,audit=audit)
+    base.libraries(folder,paths=True,roles=True,drain=True,lease=True,pmu=pmu,audit=audit,pace=pace)
     verify(folder,files)
 
 

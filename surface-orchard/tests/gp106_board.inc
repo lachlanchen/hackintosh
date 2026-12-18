@@ -269,6 +269,22 @@ void checkBoard() {
     slow.check();
 #ifdef ORCHARD_BOARD_AUDIT
     assert(!std::strcmp(slow.detail.fault,"deadline"));
+#ifdef ORCHARD_ROM_PASSES
+    BoardFixture paced(good);
+    board_clock::step=3000000000ULL/steps;
+    paced.check(BoardStatus::Layout,true);
+    assert(board_clock::calls==steps && (steps-1)*board_clock::step>2000000000ULL);
+    for (unsigned i:{steps/4,steps*3/4,steps}) {
+        BoardFixture interrupted(good);
+        board_clock::jumpAt=i;
+        interrupted.check();
+        board_clock::jumpAt=0;
+        assert(!std::strcmp(interrupted.detail.fault,"deadline"));
+        const char *phase=i==steps ? "final-check" : i<steps/2 ? "rom-read" : "rom-compare";
+        assert(!std::strcmp(interrupted.detail.phase,phase));
+    }
+    std::puts("GP106 pass budgets: three seconds combined; read, compare and final stalls rejected.");
+#endif
     std::puts("GP106 audit: first fault and cleanup retained independently. No device.");
 #endif
     IOMapper::gSystem=nullptr;

@@ -3393,6 +3393,27 @@ not measured. This result is **not** a complete image comparison for
 the isolated PPWR port, a hardware timing measurement, an explanation
 for the earlier stop or permission to initialize the controller.
 
+#### Separate ROM pass limits
+
+On 24G720 the [Link](FUSION.md#retained-radio-handoff) audit reached
+`rom-compare` but expired under the shared two-second deadline. Its
+roughly 2.12 s command time includes user-space overhead; the driver
+did not measure or publish a per-pass duration.
+
+Only the opt-in [Pace](FUSION.md#timed-board-comparison) build defines
+`ORCHARD_ROM_PASSES`. The first pass has two seconds, including setup.
+After the final page is checked and unmapped, the last checked tick
+starts one more two-second interval. Comparison, parsing, conditional
+PMU sampling and final checks share this interval. Four seconds total
+is a rejection threshold at check points, not a way to interrupt a
+stuck PCI read. Neither pass can borrow unused time from the other.
+An error still ends the boot's trial, even if cleanup succeeds.
+
+`bash scripts/build_gp106.sh pace-window` exercised a three-second
+synthetic walk and rejected delays during read, comparison and final
+check. Two builds agreed on the executable, plist and request helper.
+All 326 kernel imports matched. This is not a hardware timing result.
+
 #### Narrow PCI access for identification and inventory
 
 The installed audit driver still calls the IOPCI memory-enable helper.

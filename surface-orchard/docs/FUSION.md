@@ -1,9 +1,77 @@
 # One boot for three attended tests
 
+## Timed board comparison
+
+**2026-12-18, Pace.** For daily automatic native Wi-Fi use ordinary internal
+macOS with the Kingston disconnected at power-on. For attended testing
+only, save work and fully shut down. Keep the base, charger, independent
+network adapter and verified Kingston attached. Hold Volume Down while
+powering on. At GRUB press `c`, enter `configfile /pace.cfg`, press Return:
+
+* No key for five seconds: automatic **work** station and cameras, no GTX test.
+* Press `a` within five seconds: manual **Pace** diagnostics, Wi-Fi initially off.
+  Choose macOS and sign in promptly. Keep Camera closed and both lights off.
+
+Check `./orchard check-fusion-boot` for **pace.cfg** before any device request.
+The observer requires the new GPU UUID and timing marker, the audit camera,
+and the retained station together. If the GTX is missing, login is
+unconfirmed, or a check fails, stop. Do not use a different boot's report.
+The [existing order](#station-or-board-audit) still applies. An untouched
+GPU can be retired via `station-only` **before** identification, never
+as a fallback from a failed inspection.
+
+**Physical Link result.** Identification returned GP106 A1 and restored
+PCI state. The host mapping test released twelve distinct pages. Engine
+inspection reported `init-needed-and-released`. Board inspection then
+stopped at `rom-compare` / `deadline` with `size-not-confirmed` and
+`postconditions-observed`. No retry, radio attach or GPU compute.
+On a subsequent login the Link camera and radio drivers were loaded
+but no GTX was enumerated under the base bridge. The cause is unknown.
+
+Pace changes only the [GTX reader](NVIDIA-RESEARCH.md#separate-rom-pass-limits)
+in the 391-file Link profile. It does not implement VRAM initialization,
+CUDA, AWDL or AirDrop. The new timing remains untested on the Surface.
+Two independent `bash scripts/build_gp106.sh pace` builds matched.
+The private packaging steps on the recorded host are:
+
+```sh
+python3 -B tools/stage_pace.py prepare "$FIRST" "$SECOND"
+python3 -B tools/stage_pace.py review
+python3 -B tools/stage_pace.py check
+```
+
+`check` is read-only and expects a prepared Kingston. Only the separate
+`publish` action adds an entry. It refuses replacements, validates the
+previous Link and automatic work loaders, and checks the recovery kit
+and volume identities again after publication. The seven `--pace-menu`
+virtual boots tested the timeout, manual choice, saved variable cases
+and return path, not real GPU, camera or radio operation.
+
+**Verification on 24G720.** The 500 Python tests passed with the local
+rehearsals enabled, as did all seven offline Wi-Fi menu tests. The
+updated menu is staged for the next login with a backup. The ordinary
+Wi-Fi power preference is on. A read-only AirDrop check on the
+unconfirmed boot found no unique Marvell port. No `awdl` interface
+was present. An iPhone or iPad transfer is still untested.
+
+At this login macOS mounted the two Ubuntu volumes at overlapping
+paths. Path-based checks stopped before any USB write. Both volumes
+were unmounted without force by filesystem ID after checking device
+identity and open files. The inaccessible Kingston mount had to be
+remounted too. Both Spotlight services were running again afterwards.
+The Kingston and read-only internal recovery volume then passed the
+separate device checks. Do not infer identity from a mount name or
+reuse a disk number from another boot.
+
+**Kingston readback, 2026-12-18.** The additive publication completed.
+All 391 Pace files and the shortcut matched. The earlier Link and work
+entries, the 1,042 recovery files and the rollback helpers verified
+afterward. No internal EFI change or physical Pace boot was performed.
+
 ## Retained radio handoff
 
-**2026-12-18, Link.** Use ordinary internal macOS for automatic native
-Wi-Fi. For the next attended test only, follow the [startup](#startup)
+**2026-12-18, Link (previous).** Use ordinary internal macOS for automatic native
+Wi-Fi. For the original Link test only, follow the [startup](#startup)
 precautions. With work saved, use a full shutdown, keep the base,
 charger, Kingston and independent en1 attached. Hold Volume Down when
 powering on. In GRUB press `c`, enter `configfile /link.cfg`, press
@@ -44,8 +112,8 @@ explicit `publish` action adds the profile and shortcut once. It requires
 the exact older audit and automatic loaders and the verified recovery kit.
 It refuses to replace an existing entry. This is not a general installer.
 The `--link-menu` test in `tools/check_mapper_vm.py` passed seven virtual
-boots, including automatic return. Physical Link startup and the mapped
-radio attachment still need testing.
+boots, including automatic return. Physical startup subsequently passed;
+the [board timeout](#timed-board-comparison) blocked radio attachment.
 
 **USB and login checks, 2026-12-18.** After the new entry was written,
 the 12-second volume query timed out. No second write was attempted.

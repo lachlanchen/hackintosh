@@ -14,6 +14,7 @@ import stage_audit as audit
 import stage_daily as daily
 import stage_link as link
 import trial_fusion as request
+import stage_pace as pace
 
 
 class StationChoice(unittest.TestCase):
@@ -36,6 +37,7 @@ class StationChoice(unittest.TestCase):
             (state.PMU_GPU_UUID,state.PMU_CAMERA_UUID,state.PMU_WIFI_UUID),
             (state.AUDIT_GPU_UUID,state.AUDIT_CAMERA_UUID,state.AUDIT_WIFI_UUID),
             (state.AUDIT_GPU_UUID,state.AUDIT_CAMERA_UUID,state.HANDOFF_WIFI_UUID),
+            (state.PACE_GPU_UUID,state.AUDIT_CAMERA_UUID,state.HANDOFF_WIFI_UUID),
         ]
         self.assertEqual(table,[[s.replace("-","").lower() for s in row] for row in expected])
         self.assertFalse({v for _,_,v in expected} & post.STATION_REVISIONS.keys())
@@ -123,6 +125,39 @@ class AuditMenu(unittest.TestCase):
         self.assertNotEqual(original,updated)
         with self.assertRaises(ValueError):
             link.project(updated)
+
+    def test_pace_changes_only_gpu_and_keeps_work(self):
+        default,manual=pace.PACE.shortcut.split(b"--hotkey=a")
+        self.assertIn(b"set default=0\nunset fallback\nset timeout_style=menu\nset timeout=5\n",default)
+        self.assertIn(b"chainloader /SB2/work/OpenCore.efi;",default)
+        self.assertIn(b"chainloader /SB2/pace/OpenCore.efi;",manual)
+        self.assertNotIn(b"save_env",pace.PACE.shortcut)
+        original={str(i):"a"*64 for i in range(390)}|{pace.GPU:audit.CHANGES[pace.GPU]}
+        self.assertRaises(ValueError,pace.project,original)
+        with patch.object(pace.lease.base,"fingerprint",side_effect=[link.TREE,pace.TREE]):
+            files=pace.project(original)
+        self.assertEqual(files,original|{pace.GPU:pace.gp106_imports.PACE[1]})
+        with patch.object(pace,"source",return_value=Path(__file__)):
+            self.assertRaisesRegex(ValueError,"independent",pace.prepare,[Path("."),Path(".")],{})
+
+    def test_pace_publication_checks_recovery_and_refuses_a_changed_volume(self):
+        mounted=(Path("usb"),Path("disk"))
+        lease=pace.lease
+        with (patch.object(lease.old,"detected_paths",return_value=mounted),
+              patch.object(lease.base,"mounted_identity",return_value=1) as identity,
+              patch.object(lease,"verify_inputs") as recovery,patch.object(audit,"default_entry") as work,
+              patch.object(lease,"checked_entry") as check,patch.object(audit,"checked_helpers"),
+              patch.object(pace.work,"check_jobs",return_value=0),patch.object(lease,"add_profile") as write,
+              redirect_stdout(io.StringIO())):
+            pace.media({}, {},True)
+            self.assertEqual([c.args for c in recovery.call_args_list],[mounted,mounted])
+            self.assertEqual(work.call_count,2)
+            self.assertEqual([c.args[1] for c in check.call_args_list],[link.LINK,link.LINK,pace.PACE])
+            write.assert_called_once_with(*mounted,pace.PACE,{},pace.check)
+            write.reset_mock()
+            identity.side_effect=[1,2]
+            self.assertRaises(ValueError,pace.media,{}, {},True)
+            write.assert_not_called()
 
     def test_link_publication_checks_both_prior_menus(self):
         mounted=(Path("usb"),Path("disk"))
