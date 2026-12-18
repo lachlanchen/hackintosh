@@ -398,7 +398,10 @@ def station_status(data, nodes):
         print("Retired radio. Do not attach or start firmware on this boot.")
         return False
     if build != "native-binding-trial":
-        if build in ("normal-count-only", "scan-list-trial"):
+        if build == "normal-count-only":
+            from check_startup import LEGACY_RADIO
+            print(LEGACY_RADIO)
+        elif build == "scan-list-trial":
             print("Orchard Ethernet-style driver. Apple Wi-Fi is not provided by this build.")
         return False
     print("Native gate:", data.get("native_gate"))

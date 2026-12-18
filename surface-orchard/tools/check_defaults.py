@@ -9,7 +9,7 @@ import subprocess
 
 from camera_runtime import verify_stream_release
 from check_native_startup import startup_profile
-from check_startup import NORMAL_SCRIPT, RADIO, agent, camera_job, radio_job
+from check_startup import LEGACY_RADIO, NORMAL_SCRIPT, RADIO, agent, camera_job, radio_job
 from fusion_state import wifi_status
 from native_startup import SCRIPT, trusted
 from normal_front import mounted
@@ -108,6 +108,8 @@ def check(esp=None):
         print("Running:", wifi_status(data))
     elif data.get("compute_trial"):
         print("Running: GPU test profile. It does not enable the normal radio and camera pair.")
+    elif data.get("marvell_build") == "normal-count-only":
+        print("Running:", LEGACY_RADIO)
     else:
         print("Running: direct-start marker not confirmed.")
     checks = {

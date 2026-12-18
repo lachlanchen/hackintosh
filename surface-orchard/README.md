@@ -51,6 +51,11 @@ or restart. If it fails, do not repeat it.
 Volume Down or a GRUB command. Use internal macOS at the five-second
 OpenCore picker. The USB shortcuts `normal.cfg` and `daily.cfg` are
 **older recovery and development profiles**, not the internal default.
+If Wi-Fi is disabled after an ordinary power-on, run `./orchard wifi`.
+For `normal-count-only`, shut down and physically unplug the Kingston
+before powering on. Its fallback `EFI/OC` also contains the legacy
+Ethernet-style radio. A matching driver alone cannot identify the boot
+disk. Switching Wi-Fi on at login cannot replace the loaded driver.
 The installed binding-12 station, combo Bluetooth support and dual color
 video passed readback. The owner confirmed automatic Wi-Fi, both previews,
 touch and Bluetooth audio on the separate `native.cfg` boot.

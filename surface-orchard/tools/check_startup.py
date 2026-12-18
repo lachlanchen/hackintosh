@@ -103,6 +103,12 @@ def agent(suffix, folder, executable):
     return check_job(path, [str(exe)], oneshot=False)
 
 
+LEGACY_RADIO = ("Legacy Ethernet-style Marvell driver loaded, not native Wi-Fi. "
+                "The login power setting cannot switch drivers. Shut down, unplug the Kingston, "
+                "power on directly on AC and sign in within three minutes with Camera closed. "
+                "The USB normal.cfg is a rescue profile.")
+
+
 def runtime(data, host, active, *, dual=False):
     camera = data.get("front_camera_trial") or {}
     states = ("idle", "streaming", "stream stopped", "stream stopped for power transition")
@@ -121,7 +127,7 @@ def runtime(data, host, active, *, dual=False):
         camera_label: data.get("legacy_camera_kext_loaded") is False and match
             and camera.get("front_scene") == SCENE_ATTACHED and camera.get("driver_status") in states,
         "Matching viewer and active extension": host == active and active in (DUAL_RELEASES if dual else STREAM_RELEASES),
-        "Normal Marvell driver attached": data.get("marvell_build") == "normal-count-only"
+        "Legacy Marvell driver attached (not Apple Wi-Fi)": data.get("marvell_build") == "normal-count-only"
             and data.get("marvell_controller_attached") is True,
         "Marvell firmware bands and network port published": data.get("marvell_interface_published") is True,
         "Bluetooth USB device visible": data.get("marvell_bluetooth_usb") is True,
@@ -129,6 +135,8 @@ def runtime(data, host, active, *, dual=False):
 
 
 def audit(data, host, active, *, dual=False):
+    if data.get("marvell_build") == "normal-count-only":
+        print(LEGACY_RADIO)
     checks = runtime(data, host, active, dual=dual)
     for name, check in (
         ("Standard-field startup files and last exit", camera_job),

@@ -11,6 +11,14 @@ from orchard_postboot import marvell_interface
 
 
 class StartupTests(unittest.TestCase):
+    def test_count_only_is_not_a_native_power_failure(self):
+        from check_airdrop import station_status
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertFalse(station_status({"marvell_build": "normal-count-only"}, []))
+        self.assertIn("unplug the Kingston", output.getvalue())
+        self.assertIn("not native Wi-Fi", output.getvalue())
+
     def setUp(self):
         self.path = Path("/Library/LaunchDaemons/example.plist")
         self.args = ["/bin/sh", "/Library/Test Job/start.sh"]
