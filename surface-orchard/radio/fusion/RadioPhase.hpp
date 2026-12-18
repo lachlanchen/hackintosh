@@ -6,7 +6,7 @@ namespace orchard::fusion {
 // A failed open, a lifecycle change or an incomplete close consumes the
 // test. A controller which retains its mapper must keep the same one.
 struct RadioPhase {
-    enum State : unsigned { idle, checking, committing, released, attaching, expired };
+    enum State : unsigned { idle, checking, committing, released, attaching, expired, claiming, confirmed };
     uint64_t epoch=1;
     bool live() const { return __atomic_load_n(&epoch,__ATOMIC_ACQUIRE)==1; }
     void invalidate() {
@@ -26,6 +26,22 @@ struct RadioPhase {
     }
     bool attach(uint64_t endpoint,uint64_t parent) {
         return change(released,attaching) && endpoint==pci && parent==mapper && live();
+    }
+    bool claimMapped(uint64_t endpoint,uint64_t parent) {
+        if (!change(released,claiming)) return false;
+        if (endpoint!=pci || parent!=mapper) {
+            invalidate();
+            return false;
+        }
+        return change(claiming,confirmed);
+    }
+    // A provider can replace iommu-selection with a retained mapper on
+    // first open. Only the original gate can attest to that transition.
+    bool mapped(uint64_t endpoint,uint64_t parent,bool claimed) const {
+        const unsigned expected=claimed ? confirmed : released;
+        return live() && __atomic_load_n(&state,__ATOMIC_ACQUIRE)==expected &&
+               endpoint==pci && parent==mapper && parent!=UINT64_MAX &&
+               __atomic_load_n(&state,__ATOMIC_ACQUIRE)==expected && live();
     }
 private:
     uint64_t pci=0,mapper=0;

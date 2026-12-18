@@ -220,6 +220,14 @@ def inventory_transition(action,rc,before,now):
     return "map-camera"
 
 
+def check_audit_selection(radios):
+    # The shipped audit binary still calls surfaceRadio at all three
+    # entry points. Its four-byte selector can disappear on first open.
+    require(len(radios)==1 and radios[0].get("iommu-selection")==bytes(4),
+            "Audit station requires the original iommu-selection after mapping. "
+            "Do not attach or retry. Use ordinary macOS for Wi-Fi and cameras")
+
+
 def check(action=None, *, stop=False):
     login = login_snapshot()
     try:
@@ -301,6 +309,8 @@ def check(action=None, *, stop=False):
         require(re.fullmatch(r"registered=0 initComplete=0 initStatus=\d+ hwSpecStatus=\d+ "
                              r"lastEvent=0x[0-9a-fA-F]+ eventCount=0\s*",current),
                 "Firmware already registered or state uncertain")
+    if audit and action=="attach":
+        check_audit_selection(registry("-k","orchard,fusion",2))
     check_helpers()
     if lease:
         require(mapper_helper(None,pmu,audit)==helper,"Changed mapper helpers")

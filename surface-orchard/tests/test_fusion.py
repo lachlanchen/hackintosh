@@ -27,6 +27,14 @@ def pci(number,addr,ids,keys,service):
 
 
 class CombinedTrial(unittest.TestCase):
+    def test_old_audit_selector_consumed_before_attach(self):
+        retained = {"iommu-parent": "AppleVTDDeviceMapper is not serializable"}
+        request.check_audit_selection([{"iommu-selection": bytes(4)}])
+        for nodes in ([], [retained], [retained, retained], [{"iommu-selection": bytes(3)}],
+                      [{"iommu-selection": b"\x01\0\0\0"}]):
+            with self.assertRaisesRegex(ValueError, "Do not attach"):
+                request.check_audit_selection(nodes)
+
     def setUp(self):
         self.gpu = dict(IOObjectClass=post.MANUAL,CFBundleIdentifier=f.GPU,IORegistryEntryID=103,
                         OrchardAperturePolicy="inventory-v1",OrchardApertureState=f.WAIT,

@@ -62,6 +62,24 @@ from Wi-Fi association and real iPhone transfers.
 
 ### Direct test shortcut
 
+**2026-12-18, radio attachment blocked on Max.** On the Surface the
+station-only retirement, camera map, seal and radio map all succeeded.
+Attachment returned an error before firmware upload. The provider had a
+device mapper (`iommu-parent`) but no longer had `iommu-selection`.
+The shipped audit gate requires a four-byte zero selector even after
+mapping. This condition alone prevents attachment; the exact kernel
+return code was not logged. No retry. Use ordinary macOS on AC for daily
+devices. Neither a Wi-Fi password change nor toggling AirDrop fixes this.
+
+The isolated source check is
+`bash scripts/check_radio_handoff.sh <native-board-audit-build-directory>`.
+It builds a disposable controller object. The candidate keeps the initial
+selector check, then verifies the same retained mapper and endpoint at
+handoff, probe and start. A failed claim cannot confirm the handoff.
+The object compiled and host lifecycle tests passed, but it has not been
+packaged, installed or tested on the card. The existing Kingston and
+normal boot remain unchanged. Do not synthesize the missing property.
+
 With the [physical precautions](#startup) in place, use
 `configfile /max.cfg` from the Kingston GRUB prompt. No A key.
 This explicit choice goes straight to the loader at

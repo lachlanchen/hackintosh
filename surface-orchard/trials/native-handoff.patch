@@ -1,0 +1,63 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -17,1 +17,4 @@
+-bool surfaceRadio(IOPCIDevice *device) {
++#ifndef ORCHARD_DOMAIN_LEASE
++#error "Handoff requires the retained mapper build"
++#endif
++bool surfaceRadio(IOPCIDevice *device,bool mapped=false) {
+@@ -37,1 +40,2 @@
+-        value("iommu-selection",0) && value("class-code",0x020000) && value("revision-id",0) &&
++        ((mapped && !device->getProperty("iommu-selection")) || value("iommu-selection",0)) &&
++        value("class-code",0x020000) && value("revision-id",0) &&
+@@ -69,1 +73,9 @@
+-public:
++public:
++    bool retained(IOPCIDevice &pci,bool claimed) {
++        if (isInactive() || getProvider()!=&pci || !parentLease.live() ||
++            getProperty("IOPCIUseDeviceMapper")!=kOSBooleanTrue) return false;
++        const auto id=parentID(pci);
++        return parentLease.records(id) && trial.mapped(pci.getRegistryEntryID(),id,claimed) &&
++            !isInactive() && parentLease.live();
++    }
++
+@@ -104,1 +116,2 @@
+-        if (isInactive() || !surfaceRadio(device) || device->isOpen() || differentClass() ||
++        if (isInactive() || !surfaceRadio(device,!probe) || device->isOpen() || differentClass() ||
++            (probe ? device->getProperty("iommu-parent")!=nullptr : !retained(*device,false)) ||
+@@ -109,2 +122,3 @@
+-        if (!trial.attach(device->getRegistryEntryID(),parentID(*device)) ||
++        if (!trial.claimMapped(device->getRegistryEntryID(),parentID(*device)) ||
+-            !companions() || device->isOpen() || device->isInactive()) return kIOReturnExclusiveAccess;
++            !companions() || device->isOpen() || device->isInactive() ||
++            !retained(*device,true)) return kIOReturnExclusiveAccess;
+@@ -119,1 +133,17 @@
+ OSDefineMetaClassAndStructors(OrchardNativeGate,IOService)
++
++static bool handoffRadio(IOPCIDevice *pci) {
++    if (!surfaceRadio(pci,true) || !marked(pci,"orchard,native-wifi-ready")) return false;
++    auto clients=pci->getClientIterator();
++    if (!clients) return false;
++    bool found=false,ok=true;
++    while (auto client=clients->getNextObject()) {
++        auto gate=OSDynamicCast(OrchardNativeGate,client);
++        if (!gate) continue;
++        if (found || !gate->retained(*pci,true)) { ok=false; break; }
++        found=true;
++    }
++    ok=ok && found && clients->isValid();
++    clients->release();
++    return ok;
++}
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -158,1 +158,1 @@
+-    if (!surfaceRadio(device) || !marked(device,"orchard,native-wifi-ready") || differentClass() ||
++    if (!handoffRadio(device) || differentClass() ||
+@@ -225,1 +225,1 @@
+-    if (!surfaceRadio(fPCIDevice) || fPCIDevice->isOpen() ||
++    if (!handoffRadio(fPCIDevice) || fPCIDevice->isOpen() ||
+@@ -234,1 +234,2 @@
+-    if (!fPCIDevice->registerInterestedDriver(this) || !fDomain.bind(*fPCIDevice, *this) ||
++    if (!fPCIDevice->registerInterestedDriver(this) || !handoffRadio(fPCIDevice) ||
++        !fDomain.bind(*fPCIDevice, *this) || !handoffRadio(fPCIDevice) ||

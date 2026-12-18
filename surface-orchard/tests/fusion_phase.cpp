@@ -4,9 +4,20 @@
 #include <cassert>
 #include <thread>
 #include <cstdio>
+#include <initializer_list>
 
 using orchard::fusion::RadioPhase;
 int main() {
+    for (uint64_t id : {0u, 2u}) {
+        RadioPhase p;
+        assert(!p.mapped(1,id,false) && p.begin() && p.finish(1,id));
+        assert(p.mapped(1,id,false) && !p.mapped(1,id,true));
+        assert(!p.mapped(2,id,false) && !p.mapped(1,3,false));
+        assert(p.claimMapped(1,id) && !p.mapped(1,id,false) && p.mapped(1,id,true));
+        assert(!p.mapped(2,id,true) && !p.mapped(1,3,true));
+        p.invalidate();
+        assert(!p.mapped(1,id,true));
+    }
     for (unsigned i=0;i<12;++i) {
         RadioPhase p;
         assert(!p.attach(1,2) && !p.finish(1,2));
@@ -17,7 +28,8 @@ int main() {
         assert(p.finish(i==2 ? 0 : 1,i==3 ? 1 : i==4 ? UINT64_MAX : i==5 ? 0 : 2)==ok);
         assert(!p.finish(1,2));
         if (i==6) p.invalidate();
-        assert(p.attach(i==7 ? 9 : 1,i==5 || i==8 ? 0 : i==9 ? 4 : 2)==(i==5 || i>9));
+        assert(p.claimMapped(i==7 ? 9 : 1,i==5 || i==8 ? 0 : i==9 ? 4 : 2)==(i==5 || i>9));
+        assert(p.mapped(1,i==5 ? 0 : 2,true)==(i==5 || i>9));
         assert(!p.attach(1,2));
         p.invalidate();
         assert(!p.live() && !p.begin() && !p.finish(1,2) && !p.attach(1,2));
