@@ -59,7 +59,10 @@ disk. Switching Wi-Fi on at login cannot replace the loaded driver.
 The installed binding-12 station, combo Bluetooth support and dual color
 video passed readback. The owner confirmed automatic Wi-Fi, both previews,
 touch and Bluetooth audio on the separate `native.cfg` boot.
-**First ordinary login pending.** Connect AC, sign in within three
+**Ordinary login verified on 2026-12-18.** With the Kingston disconnected
+at power-on, the normal station started, joined at 5 GHz and passed six
+Wi-Fi-bound HTTPS requests over two minutes. The independent adapter
+remained the default route. Connect AC, sign in within three
 minutes and leave Camera closed until the radio starts. Neither the
 Kingston nor the independent adapter is required for daily startup.
 Use `./orchard check-normal-boot` for a local check. For the optional
@@ -106,17 +109,19 @@ prerequisite. There is no second menu. On this machine the original
 station job requires AC, the Kingston, active independent en1 and
 prompt login. For standalone daily use, start internal macOS normally.
 
-**Station or GTX diagnostics:** [audit.cfg](docs/FUSION.md#station-or-board-audit)
-was read back from the Kingston. It times out to the same automatic
-**work** profile. Its physical login has not been tested. Press `a` only for
-attended troubleshooting. This selection starts with Wi-Fi off. Choose
-the station path **before** any GPU request to skip GTX access for the
-entire boot. A failed GTX test cannot switch paths.
+**Current attended diagnostics:** [link.cfg](docs/FUSION.md#retained-radio-handoff)
+uses the revised Marvell driver with the same GTX and camera checks.
+At Kingston GRUB use `configfile /link.cfg`. Wait five seconds for the
+automatic **work** profile, or press `a` within five seconds for the manual
+test. The manual selection starts with Wi-Fi off. A completed GTX check
+can hand off to camera and radio tests; a failed one cannot. This is
+not a CUDA or AirDrop release. Never replace the daily EFI with it.
 
-**Direct, attended hardware test:** `configfile /max.cfg` opens the
+**Previous test:** `configfile /max.cfg` opens the
 [manual audit entry](docs/FUSION.md#direct-test-shortcut) without a
 second keypress. The five-second OpenCore picker remains. This is not
-the automatic Wi-Fi profile.
+the automatic Wi-Fi profile. On the recorded Surface its station
+failed before firmware upload; do not retry it for the handoff fix.
 
 Orchard's **AirDrop in Finder** opens Apple's existing window. The
 peer status line does not enable AirDrop. Opening Finder, a Wi-Fi icon
@@ -194,7 +199,8 @@ The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
-| Go straight to combined tests | `configfile /max.cfg` | Same drivers as `audit.cfg` then A. No second key. Manual startup; no CUDA or AWDL transport. |
+| Current manual checks | `configfile /link.cfg`, then A | [Retained mapper](docs/FUSION.md#retained-radio-handoff). No key selects automatic work after five seconds. |
+| Previous combined tests | `configfile /max.cfg` | Same drivers as `audit.cfg` then A. Manual startup; known radio attachment failure. |
 | Automatic fallback or manual checks | `configfile /audit.cfg` | [Automatic work by default](docs/FUSION.md#station-or-board-audit). The optional manual entry allows either station-first or GTX checks. |
 | Automatic USB with typing guard | `configfile /work.cfg` | [One automatic station attempt](docs/FIELD-GUIDE.md#automatic-usb), dual RGB, Intel display and Type Cover guard. Requires the recorded USB and independent adapter. No GTX experiment. |
 | Test Wi-Fi on login | `configfile /native.cfg` | [One automatic startup attempt](docs/NATIVE-WIFI.md#native-startup-trial), native station, dual color cameras and normal Intel graphics. Automatic join and bound traffic verified. |

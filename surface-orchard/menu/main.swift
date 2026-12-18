@@ -974,6 +974,19 @@ if CommandLine.arguments.contains("--test-refresh") {
     precondition(RadioBuild.combined(build: "24G720", drivers: fusion))
     precondition(!RadioBuild.combined(build: "24G999", drivers: fusion))
     precondition(RadioBuild.profile(build: "24G720", drivers: fusion) == .init(.fusion))
+    let handoff = ["art.lazying.driver.OrchardGP106Qualification": "37FEFC73-E204-31BE-ADF5-CC57C5A88E3C",
+                   "art.lazying.driver.OrchardFrontVideo": "62379B92-B367-3952-B2B8-7F2A79BD5A80",
+                   "brainworks.driver.MarvellW8897": "521A2F57-6252-3ADA-B92C-5AA5C0985059"].mapValues { text in
+        var id = UUID(uuidString: text)!.uuid
+        return ["OSBundleUUID": Data(bytes: &id, count: 16)]
+    }
+    let manual = RadioBuild.profile(build: "24G720", drivers: handoff)
+    precondition(manual.radio == .fusion && !manual.power && !manual.background)
+    for (name, driver) in fusion {
+        var mixed = handoff
+        mixed[name] = driver
+        precondition(RadioBuild.profile(build: "24G720", drivers: mixed) == .init(.unknown))
+    }
     func checkMetadata(_ inputs: [RadioBuild.Profile?], _ delays: [TimeInterval],
                        _ expected: RadioBuild.Profile) {
         var pending = inputs, scheduled = [TimeInterval](), results = [RadioBuild.Profile]()

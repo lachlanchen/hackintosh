@@ -772,7 +772,20 @@ class CombinedTrial(unittest.TestCase):
         with patch.dict(self.gpu,OrchardApertureState="unused-and-retired"):
             self.assertRaises(ValueError,self.next)
 
-    def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False,pmu=False,audit=False):
+    def test_handoff_login(self):
+        self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,audit=True,handoff=True)
+
+    def test_retained_selection(self):
+        parent={"iommu-parent":"AppleVTDDeviceMapper is not serializable"}
+        request.check_audit_selection([parent],handoff=True)
+        request.check_audit_selection([parent|{"iommu-selection":bytes(4)}],handoff=True)
+        for nodes in ([], [parent,parent], [{"iommu-selection":bytes(4)}],
+                      [parent|{"iommu-selection":bytes(3)}], [parent|{"IOPCIUseDeviceMapper":True}],
+                      [parent|{"iommu-selection":b"\1\0\0\0"}]):
+            self.assertRaises(ValueError,request.check_audit_selection,nodes,handoff=True)
+
+    def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False,pmu=False,audit=False,
+                    handoff=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -896,6 +909,17 @@ class CombinedTrial(unittest.TestCase):
                 with patch.dict(self.g):
                     del self.g[key]
                     self.assertRaises(ValueError,self.next)
+        if handoff:
+            self.assertTrue(audit)
+            with patch.dict(self.radio,OrchardRadioHandoff="lease-v1"):
+                self.assertRaises(ValueError,self.next)
+            self.loaded=self.loaded.replace(f.AUDIT_WIFI_UUID,f.HANDOFF_WIFI_UUID)
+            self.assertRaises(ValueError,self.next)
+            for marker in ("", True, "lease-v2"):
+                with patch.dict(self.radio,OrchardRadioHandoff=marker):
+                    self.assertRaises(ValueError,self.next)
+            self.radio["OrchardRadioHandoff"]="lease-v1"
+            self.assertEqual(self.next(),initial)
         def registry(kind,key,*args):
             if key==typing_status.CLASS:
                 return [keyboard]
@@ -923,13 +947,17 @@ class CombinedTrial(unittest.TestCase):
         self.assertIs(login.get("fusion_lease",False),lease)
         self.assertIs(login.get("fusion_pmu",False),pmu)
         self.assertIs(login.get("fusion_audit",False),audit)
-        self.assertEqual(f.profile_name(login),"audit.cfg" if audit else "next.cfg" if pmu else "go.cfg" if lease else "all.cfg")
+        self.assertIs(login.get("fusion_handoff",False),handoff)
+        self.assertEqual(f.profile_name(login),"link.cfg" if handoff else "audit.cfg" if audit else
+                         "next.cfg" if pmu else "go.cfg" if lease else "all.cfg")
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
               patch.object(request,"camera_clients_present",return_value=False),
               patch.object(request,"route_present",return_value=True)):
             self.assertEqual(request.observe(login)[1],initial)
             for marker in (not audit,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_audit":marker})
+            for marker in (not handoff,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_handoff":marker})
             self.assertRaises(ValueError,request.observe,login | {"fusion_station_only":True})
             if receipt:
                 with patch.dict(keyboard,OrchardTypingGuard=False):
@@ -1034,6 +1062,10 @@ class CombinedTrial(unittest.TestCase):
                  b"orchard,gp106-audit-trial\0unused-and-retired\0OrchardBoardStep\0" +
                  b"OrchardBoardTransaction\0OrchardBoardFault\0OrchardBoardCleanup\0")
         check_board_variant(audit,True,audit=True)
+        handoff=audit+b"OrchardRadioHandoff\0lease-v1\0"
+        check_board_variant(handoff,True,audit=True,handoff=True)
+        self.assertRaises(RuntimeError,check_board_variant,handoff,True,audit=True)
+        self.assertRaises(RuntimeError,check_board_variant,audit,True,audit=True,handoff=True)
         self.assertRaises(RuntimeError,check_board_variant,audit,False,audit=True)
         for missing in audit.split(b"\0")[:-1]:
             self.assertRaises(RuntimeError,check_board_variant,

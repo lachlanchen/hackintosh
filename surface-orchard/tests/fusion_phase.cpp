@@ -42,11 +42,17 @@ int main() {
         check();
         first.join();
         assert(owners==1);
-        auto handoff=[&] { if (p.attach(3,4)) ++owners; };
+        auto handoff=[&] { if (i%2 ? p.claimMapped(3,4) : p.attach(3,4)) ++owners; };
         std::thread second(handoff);
         handoff();
         second.join();
         assert(owners==2);
+        assert(p.mapped(3,4,true)==bool(i%2));
+        assert(!p.claimMapped(3,4));
+        RadioPhase bad;
+        assert(bad.begin() && bad.finish(3,4));
+        assert(!bad.claimMapped(i%2 ? 5 : 3,i%2 ? 4 : 5));
+        assert(!bad.live() && !bad.claimMapped(3,4) && !bad.mapped(3,4,true));
     }
     puts("Combined radio: lifecycle, endpoint, mapper and exclusive handoff passed.");
 }

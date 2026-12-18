@@ -73,18 +73,22 @@ def add_profile(usb, installed, trial, files, verify):
     # Opt-in, additive only. Never replace a boot entry or set a default.
     part, protected, _, _ = verify_inputs(usb, installed)
     kit, shortcut = usb/"SB2", usb/(trial.slug+".cfg")
-    if trial.slug in ("go","next","audit") and type(trial) is not Choice:
+    if trial.slug in ("go","next","audit","link") and type(trial) is not Choice:
         raise ValueError("The combined entry requires the timed daily menu")
     if (trial.slug, trial.revision) not in (("daily",""), ("station","-5"), ("lab","-2"),
                                             ("native","-12"), ("preview","-1"), ("compute","-1"),
                                             ("pair","-1"), ("fusion","-1"), ("all","-1"), ("go","-2"),
-                                            ("next","-1"), ("work","-1"), ("audit","-1")):
+                                            ("next","-1"), ("work","-1"), ("audit","-1"), ("link","-1")):
         raise ValueError("Unexpected trial target")
-    if trial.slug == "audit":
+    if trial.slug in ("audit","link"):
         import stage_audit as audit
-        if trial != audit.AUDIT or fingerprint(files) != audit.TREE:
-            raise ValueError("Only the reviewed audit driver set may use audit.cfg")
-        verify = audit.check
+        if trial.slug == "link":
+            import stage_link as link
+            profile, tree, verify = link.LINK, link.TREE, link.check
+        else:
+            profile, tree, verify = audit.AUDIT, audit.TREE, audit.check
+        if trial != profile or fingerprint(files) != tree:
+            raise ValueError("Only the reviewed driver set may use this menu")
         audit.default_entry(usb)
     if trial.slug == "work":
         from stage_work import WORK, TREE
@@ -101,7 +105,7 @@ def add_profile(usb, installed, trial, files, verify):
     if (inventory(kit) != before | {trial.slug+"/"+k: v for k, v in files.items()} or
             {p: digest(p) for p in usb.glob("*.cfg")} != shortcuts | {shortcut: sha256(trial.shortcut).hexdigest()}):
         raise ValueError("Unexpected recovery inventory change. Do not boot the entry.")
-    if trial.slug == "audit":
+    if trial.slug in ("audit","link"):
         audit.default_entry(usb)
 
 

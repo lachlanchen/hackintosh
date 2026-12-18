@@ -4236,6 +4236,25 @@ component IDs. The largest contained 241,664 data bytes. None of the
 ten data streams contained a raw PCIR marker. Do not concatenate banks
 or treat this as a reference image. No updater was run.
 
+#### Rejecting a stale copy route while parked
+
+On 2026-12-18 the combined [cold job](../gpu/gp106/ColdJob.hpp) was
+changed to compare its independent grant against the two-pass TOP
+inventory before handing the open to the copy worker. A missing or
+shared engine, different engine number, runlist or reset mask, or
+disabled copy path vetoes the grant without another PCI Command change.
+The programming worker still has to close and drain. This is a rejection
+test only: the later PFIFO, channel ownership and power checks still run
+on the accepted path. No new MMIO read or reset write is needed.
+
+The wrong-engine case used to enter the copy worker and change Command
+twice. It and the new wrong-list and wrong-reset cases now make zero
+copy-side writes. ASan/UBSan and TSan each completed four whole jobs
+and 132 interrupted jobs in the host fixture. The two x86_64 objects
+matched, including 31 verified boot imports and 306 static stack frames
+(largest 632 bytes). This non-boot object cannot start the GTX, establish
+a trusted ROM, run CUDA or supply NVML. It is not in the Kingston image.
+
 ### Device and address checks (2026-12-13)
 
 On the lab boot the GP106 A1 was still present as a 3D controller.

@@ -22,6 +22,7 @@ PMU_WIFI_UUID = "1660D6A4-E3C0-305D-8FBE-8746418F7C7D"
 AUDIT_GPU_UUID = "37FEFC73-E204-31BE-ADF5-CC57C5A88E3C"
 AUDIT_CAMERA_UUID = "62379B92-B367-3952-B2B8-7F2A79BD5A80"
 AUDIT_WIFI_UUID = "1CCA3F5F-28F9-3FD4-A1C0-3F72A1E2DC09"
+HANDOFF_WIFI_UUID = "521A2F57-6252-3ADA-B92C-5AA5C0985059"
 BOARD_CAMERA_UUID = "5450CC83-D72E-3C48-ACB8-29CC284D1DBA"
 BOARD_WIFI_UUID = "2E466262-783A-3EDA-A2F0-FE442B88B161"
 RECEIPT_UUID = "3B615436-0153-30E1-B071-C36CD7108B0D"
@@ -66,7 +67,8 @@ def marks(keys):
 
 
 def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False,
-            receipt=False, paths=False, roles=False, drain=False, lease=False, pmu=False, audit=False):
+            receipt=False, paths=False, roles=False, drain=False, lease=False, pmu=False, audit=False,
+            handoff=False):
     camera = STATION_VIDEO_UUID if station_video else CAMERA_UUID
     radio = BOARD_WIFI_UUID if board else WIFI_UUID
     if board:
@@ -96,6 +98,9 @@ def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False,
     if audit:
         require(pmu and AUDIT_CAMERA_UUID and AUDIT_WIFI_UUID, "Missing audit companions")
         gpu,camera,radio=AUDIT_GPU_UUID,AUDIT_CAMERA_UUID,AUDIT_WIFI_UUID
+    if handoff:
+        require(audit and handoff is True, "Handoff requires the board audit")
+        radio=HANDOFF_WIFI_UUID
     wanted = {GPU: ("0.1.0",gpu),
               WIFI: ("1.0.0",radio),
               CAMERA: ("0.1.0",camera)}
@@ -141,6 +146,8 @@ def profile_name(data):
         return UNKNOWN_PROFILE
     if "fusion_audit" in data and (data["fusion_audit"] is not True or "fusion_pmu" not in data):
         return UNKNOWN_PROFILE
+    if "fusion_handoff" in data and (data["fusion_handoff"] is not True or "fusion_audit" not in data):
+        return UNKNOWN_PROFILE
     if "fusion_station_only" in data and (data["fusion_station_only"] is not True or
             not data.get("fusion_audit") or phase!="manual" or data.get("fusion_next") in
             ("identify","map-and-release","inspect-engines","inspect-board")):
@@ -148,7 +155,7 @@ def profile_name(data):
     if "fusion_lease" in data:
         if flag and all(data.get("fusion_"+k) is True for k in ("board","receipt","paths","roles","drain","lease")):
             if data.get("fusion_audit"):
-                return "audit.cfg"
+                return "link.cfg" if data.get("fusion_handoff") else "audit.cfg"
             return "next.cfg" if data.get("fusion_pmu") else "go.cfg"
         return UNKNOWN_PROFILE
     return "all.cfg" if flag else "fusion.cfg"
@@ -163,7 +170,7 @@ def wifi_status(data):
     label=name+": "
     if name==UNKNOWN_PROFILE or not isinstance(step,str) or not step:
         return label+"device state unconfirmed. No radio request."
-    if name=="audit.cfg" and step=="identify" and data.get("fusion_trial")=="waiting":
+    if name in ("audit.cfg","link.cfg") and step=="identify" and data.get("fusion_trial")=="waiting":
         return label+"Wi-Fi off. Choose station-only before any GTX check to skip GPU access this boot."
     if step in ("identify","map-and-release","inspect-engines","inspect-board"):
         return label+"built-in Wi-Fi waiting for GTX checks. Normal macOS starts Wi-Fi automatically."
@@ -378,9 +385,11 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     require(("OrchardStationRoles" in gate)==roles and
             (not roles or gate["OrchardStationRoles"]=="readback-v1") and ROLE_RESULT not in gate,
             "Unexpected station role policy")
+    handoff="OrchardRadioHandoff" in gate
+    require(not handoff or gate["OrchardRadioHandoff"]=="lease-v1", "Unknown mapper handoff")
     passive=drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video,
                     board=board, receipt=receipt, paths=paths, roles=roles, drain=drain, lease=lease,
-                    pmu=pmu,audit=audit)
+                    pmu=pmu,audit=audit,handoff=handoff)
     engine_paths=path_summary(g,paths=paths,drain=drain,pmu=pmu,audit=audit)
     require(gate.get("OrchardNativeRevision")=="binding-18" and gate.get("IOPCIUseDeviceMapper") is True and
             gate.get("OrchardNativeState")==("matching" if attached else "waiting") and
@@ -424,6 +433,8 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
         result["pmu"]=True
     if audit:
         result["audit"]=True
+    if handoff:
+        result["handoff"]=True
     if pmu and "mapper_check" in result:
         require(g.get("OrchardHostMapping")=="twelve-direct-and-released","Incomplete host survey")
     else:

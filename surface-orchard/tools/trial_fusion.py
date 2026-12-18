@@ -108,6 +108,8 @@ def observe(login):
             "GPU host or PMU survey changed since login")
     require(row.get("audit",False) is login.get("fusion_audit",False) and
             "fusion_station_only" not in login, "Different board choice or no fresh login")
+    require(row.get("handoff",False) is login.get("fusion_handoff",False),
+            "Station handoff policy changed since login")
     if row.get("receipt"):
         from fusion_state import receipt_cover
         receipt_cover(registry)
@@ -189,7 +191,8 @@ def inventory_transition(action,rc,before,now):
     board="board" in before
     pmu=before.get("pmu",False)
     require(("board" in now)==board and before["gpu"]==action and pmu is now.get("pmu",False) and
-            before.get("audit",False) is now.get("audit",False),
+            before.get("audit",False) is now.get("audit",False) and
+            before.get("handoff",False) is now.get("handoff",False),
             "Changed GPU trial")
     if action=="inspect-board":
         layout=now.get("board")=="layout-checked-and-released"
@@ -220,7 +223,14 @@ def inventory_transition(action,rc,before,now):
     return "map-camera"
 
 
-def check_audit_selection(radios):
+def check_audit_selection(radios, *, handoff=False):
+    if handoff:
+        # IORegistry's serialized parent is not proof of identity. The gate
+        # compares the retained IOMapper object itself before and after open.
+        require(len(radios)==1 and radios[0].get("iommu-selection",bytes(4))==bytes(4) and
+                "IOPCIUseDeviceMapper" not in radios[0] and "iommu-parent" in radios[0],
+                "Missing retained radio mapper or unexpected selector. Do not attach")
+        return
     # The shipped audit binary still calls surfaceRadio at all three
     # entry points. Its four-byte selector can disappear on first open.
     require(len(radios)==1 and radios[0].get("iommu-selection")==bytes(4),
@@ -310,7 +320,7 @@ def check(action=None, *, stop=False):
                              r"lastEvent=0x[0-9a-fA-F]+ eventCount=0\s*",current),
                 "Firmware already registered or state uncertain")
     if audit and action=="attach":
-        check_audit_selection(registry("-k","orchard,fusion",2))
+        check_audit_selection(registry("-k","orchard,fusion",2),handoff=row.get("handoff",False))
     check_helpers()
     if lease:
         require(mapper_helper(None,pmu,audit)==helper,"Changed mapper helpers")

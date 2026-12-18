@@ -1,9 +1,67 @@
 # One boot for three attended tests
 
+## Retained radio handoff
+
+**2026-12-18, Link.** Use ordinary internal macOS for automatic native
+Wi-Fi. For the next attended test only, follow the [startup](#startup)
+precautions. With work saved, use a full shutdown, keep the base,
+charger, Kingston and independent en1 attached. Hold Volume Down when
+powering on. In GRUB press `c`, enter `configfile /link.cfg`, press
+Return, then press `a` within five seconds. Choose macOS and sign in
+promptly with Camera closed. Without `a` the menu selects the existing
+`work.cfg` loader, **not** the experiment. No saved default changes.
+
+Require `./orchard check-fusion-boot` to identify **link.cfg** and the
+initial choice of `identify` or `station-only`. The manual entry deliberately
+does not start the firmware. The [audit sequence](#station-or-board-audit)
+is unchanged. Choose `identify` for an attended GTX check first, or
+`station-only` to retire the untouched GTX and prioritize Marvell. Each
+step requires the previous release. A blackout, change of power, failed
+request or incomplete release ends the experiment for this boot.
+
+Compared with `audit.cfg`, only the Marvell executable differs. The new
+[handoff](../trials/native-handoff.patch) requires a four-byte zero
+selector and no parent before the first open. After mapping it accepts
+the missing selector **only** with the original live mapper, endpoint
+and confirmed claim. It checks the provider at probe and on either side
+of the controller open and bind. Login requires both the new gate marker
+and the exact three driver identities. Old profiles keep the old checks.
+The station measures firmware address roles and timing, not AWDL discovery.
+The GTX diagnostic reads identity, memory mapping, engines and conditional
+board layout, not CUDA. The separate cold-copy worker is not installed.
+
+On the recorded private checkout, after two fresh
+`bash scripts/build_marvell.sh native-board-handoff` builds:
+
+```sh
+python3 -B tools/stage_link.py prepare "$FIRST" "$SECOND"
+python3 -B tools/stage_link.py review
+python3 -B tools/stage_link.py check
+```
+
+`check` is read-only and requires an already prepared USB. The separate
+explicit `publish` action adds the profile and shortcut once. It requires
+the exact older audit and automatic loaders and the verified recovery kit.
+It refuses to replace an existing entry. This is not a general installer.
+The `--link-menu` test in `tools/check_mapper_vm.py` passed seven virtual
+boots, including automatic return. Physical Link startup and the mapped
+radio attachment still need testing.
+
+**USB and login checks, 2026-12-18.** After the new entry was written,
+the 12-second volume query timed out. No second write was attempted.
+A separate read-only `check` confirmed the same Kingston, 1,042 recovery
+files and rollback tools, earlier entries, 388 work files and the 391
+Link files. The two station builds matched, including the UUID and
+all 941 radio imports. All 497 Python tests passed with the private
+rehearsal and kernel checks enabled. The updated menu passed its seven
+offline tests and was staged for next launch with a verified backup.
+The regular Wi-Fi power preference remained on. No internal boot change,
+GPU request, camera exposure or live peer test.
+
 ## Station or board audit
 
-**2026-12-17, prepared and verified on the Kingston. Physical login
-pending.** Two separate builds of the GPU, camera, station and request
+**2026-12-17, previous Kingston profile.** See the later
+[attachment failure](#direct-test-shortcut). Two separate builds of the GPU, camera, station and request
 helpers matched. All 428 Python tests including the local kernel and
 five private rollback exercises passed. The seven virtual GRUB boots
 checked timeout, explicit selection, retained settings and return.
@@ -76,9 +134,9 @@ The isolated source check is
 It builds a disposable controller object. The candidate keeps the initial
 selector check, then verifies the same retained mapper and endpoint at
 handoff, probe and start. A failed claim cannot confirm the handoff.
-The object compiled and host lifecycle tests passed, but it has not been
-packaged, installed or tested on the card. The existing Kingston and
-normal boot remain unchanged. Do not synthesize the missing property.
+The object compiled and host lifecycle tests passed. The full build is
+now separate in [Link](#retained-radio-handoff); the original audit,
+Max and normal drivers remain unchanged. Do not synthesize the missing property.
 
 With the [physical precautions](#startup) in place, use
 `configfile /max.cfg` from the Kingston GRUB prompt. No A key.

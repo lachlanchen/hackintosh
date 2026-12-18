@@ -376,7 +376,7 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
                    b.release(id) && power.writes==4);
         } else {
             assert(!hw.switches && !b.transferred);
-            const bool decode=which==Case::wrongRoute || (which>=Case::auditAlias && which<=Case::replacePayload);
+            const bool decode=which>=Case::auditAlias && which<=Case::replacePayload;
             assert(power.writes==(decode ? 2u : 0u));
         }
         pci.changeCommand=method;

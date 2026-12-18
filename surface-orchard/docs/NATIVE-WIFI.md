@@ -1257,6 +1257,18 @@ inconclusive without indicating a broken driver. A matching sample does
 not prove that login was unattended. Confirm that separately. A passing
 USB test does not pass this check.
 
+**2026-12-18, ordinary macOS.** After an earlier power-on with the
+Kingston present loaded the old count-only radio, the next ordinary
+boot with the stick removed matched the internal binding-12 profile.
+The owner reported working Wi-Fi. The startup claim, firmware, first
+join, 5 GHz station, IPv4, powered Bluetooth, camera policy and touch
+jobs passed the normal checks. With en1 still the default, all six
+Marvell-bound HTTPS requests to Apple returned 200 over two minutes.
+The same first join and source address remained in use at every check.
+This is sampled traffic, not proof of unattended login, uninterrupted
+service, DNS routing, sleep recovery, AWDL or new camera captures.
+Connecting the Kingston after login did not change the loaded driver.
+
 If the new profile fails, use the verified Kingston. `configfile /normal.cfg`
 at its GRUB prompt boots the previous radio without the custom cameras;
 `configfile /video.cfg` retains the dual cameras with the older radio.
@@ -3563,7 +3575,9 @@ station. Give it the source directory reported by either
 mapper policy), `bash scripts/build_marvell.sh native-board-pmu`
 (the [PMU rehearsal](FUSION.md#read-only-pmu-rehearsal)) or
 `bash scripts/build_marvell.sh native-board-audit`
-(the [station or board audit](FUSION.md#station-or-board-audit)).
+(the [station or board audit](FUSION.md#station-or-board-audit)), or
+`bash scripts/build_marvell.sh native-board-handoff`
+(the [Link controller](FUSION.md#retained-radio-handoff)).
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -3577,8 +3591,20 @@ temporary controller, not the firmware, matching personality, station
 receipt counter or read-only second-role owner. The peer experiment has
 its own second-role worker. The two must not be active together.
 Compile with the exact board flags. Check the compiler's input list for
-all eight (or ten) policy files, reject stale copies, then verify the
+all eight, ten or eleven copied policy files, reject stale copies, then verify the
 combined vtables and imports as for the separate mapped build.
+
+**2026-12-18.** Two station builds with the handoff produced the same
+executable. The separate peer build applies the same gate and controller
+patch to the Fusion sources, checks all eleven copied files including
+`RadioPhase.hpp` plus the generated gate, and refuses station-role
+headers. Its ASan/UBSan run passed with 1,458 station slots, 903 peer
+slots, the clock and receipt tests and the concurrent teardown cases.
+There is no firmware or matching personality in this peer build. The
+physical Link station deliberately has **only** the read-only role
+survey. The two configurations are not interchangeable. On ordinary
+macOS the station and Bluetooth were powered, but no Marvell AWDL
+interface could be verified. No visibility or file exchange is claimed.
 
 This does not change the profile on disk. `go.cfg` has the station
 survey, not this controller. Neither a compiler match nor a second

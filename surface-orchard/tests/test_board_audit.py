@@ -12,6 +12,7 @@ import fusion_state as state
 import orchard_postboot as post
 import stage_audit as audit
 import stage_daily as daily
+import stage_link as link
 import trial_fusion as request
 
 
@@ -34,6 +35,7 @@ class StationChoice(unittest.TestCase):
             (state.LEASE_GPU_UUID,state.LEASE_CAMERA_UUID,state.LEASE_WIFI_UUID),
             (state.PMU_GPU_UUID,state.PMU_CAMERA_UUID,state.PMU_WIFI_UUID),
             (state.AUDIT_GPU_UUID,state.AUDIT_CAMERA_UUID,state.AUDIT_WIFI_UUID),
+            (state.AUDIT_GPU_UUID,state.AUDIT_CAMERA_UUID,state.HANDOFF_WIFI_UUID),
         ]
         self.assertEqual(table,[[s.replace("-","").lower() for s in row] for row in expected])
         self.assertFalse({v for _,_,v in expected} & post.STATION_REVISIONS.keys())
@@ -101,6 +103,47 @@ class StationChoice(unittest.TestCase):
 
 
 class AuditMenu(unittest.TestCase):
+    def test_link_requires_its_own_manifest_and_work_timeout(self):
+        first,second=link.LINK.shortcut.split(b"--hotkey=a")
+        self.assertIn(b"set default=0\nunset fallback\nset timeout_style=menu\nset timeout=5\n",first)
+        self.assertIn(b"chainloader /SB2/work/OpenCore.efi;",first)
+        self.assertIn(b"chainloader /SB2/link/OpenCore.efi;",second)
+        self.assertNotIn(b"save_env",link.LINK.shortcut)
+        self.assertNotEqual(link.TREE,audit.TREE)
+        radio=link.lease.base.WIFI_BIN
+        original={str(i):"a"*64 for i in range(390)}|{radio:audit.CHANGES[radio]}
+        with patch.object(daily,"verify_inputs",return_value=(None,None,None,None)), \
+             patch.object(daily,"publish_verified") as write, patch.object(audit,"default_entry") as fallback:
+            self.assertRaises(ValueError,daily.add_profile,Path("usb"),None,link.LINK,original,link.check)
+            fallback.assert_not_called()
+            write.assert_not_called()
+        with patch.object(link.lease.base,"fingerprint",side_effect=[audit.TREE,link.TREE]):
+            updated=link.project(original)
+        self.assertEqual(updated,original|{radio:link.WIFI})
+        self.assertNotEqual(original,updated)
+        with self.assertRaises(ValueError):
+            link.project(updated)
+
+    def test_link_publication_checks_both_prior_menus(self):
+        mounted=(Path("usb"),Path("disk"))
+        lease=link.lease
+        with (patch.object(lease.old,"detected_paths",return_value=mounted),
+              patch.object(lease.base,"mounted_identity",return_value=1) as identity,
+              patch.object(link.work,"manifest",return_value=({},b"")),
+              patch.object(link.work,"media") as earlier,patch.object(link.work,"check_jobs",return_value=0),
+              patch.object(lease,"checked_entry") as check,patch.object(audit,"checked_helpers"),
+              patch.object(lease,"add_profile") as write,redirect_stdout(io.StringIO())):
+            link.media({}, {},True)
+            self.assertEqual(earlier.call_count,2)
+            self.assertEqual([c.args[1] for c in check.call_args_list],[audit.AUDIT,audit.AUDIT,link.LINK])
+            write.assert_called_once_with(*mounted,link.LINK,{},link.check)
+            write.reset_mock()
+            identity.side_effect=[1,2]
+            self.assertRaises(ValueError,link.media,{}, {},True)
+            write.assert_not_called()
+        with patch.object(link,"source",return_value=Path(__file__)):
+            self.assertRaisesRegex(ValueError,"independently",link.prepare,[Path("."),Path(".")],{})
+
     def test_timeout_uses_only_the_daily_work_loader(self):
         shortcut=audit.AUDIT.shortcut
         self.assertTrue(shortcut.startswith(b"set default=0\nunset fallback\nset timeout_style=menu\nset timeout=5\n"))

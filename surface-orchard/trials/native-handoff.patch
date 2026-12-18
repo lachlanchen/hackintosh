@@ -21,17 +21,21 @@
 +            !isInactive() && parentLease.live();
 +    }
 +
-@@ -104,1 +116,2 @@
+@@ -83,1 +95,2 @@
+-            !setProperty("OrchardRadioMapState","waiting-for-local-request") ||
++            !setProperty("OrchardRadioHandoff","lease-v1") ||
++            !setProperty("OrchardRadioMapState","waiting-for-local-request") ||
+@@ -104,1 +117,2 @@
 -        if (isInactive() || !surfaceRadio(device) || device->isOpen() || differentClass() ||
 +        if (isInactive() || !surfaceRadio(device,!probe) || device->isOpen() || differentClass() ||
 +            (probe ? device->getProperty("iommu-parent")!=nullptr : !retained(*device,false)) ||
-@@ -109,2 +122,3 @@
+@@ -109,2 +123,3 @@
 -        if (!trial.attach(device->getRegistryEntryID(),parentID(*device)) ||
 +        if (!trial.claimMapped(device->getRegistryEntryID(),parentID(*device)) ||
 -            !companions() || device->isOpen() || device->isInactive()) return kIOReturnExclusiveAccess;
 +            !companions() || device->isOpen() || device->isInactive() ||
 +            !retained(*device,true)) return kIOReturnExclusiveAccess;
-@@ -119,1 +133,17 @@
+@@ -119,1 +134,17 @@
  OSDefineMetaClassAndStructors(OrchardNativeGate,IOService)
 +
 +static bool handoffRadio(IOPCIDevice *pci) {

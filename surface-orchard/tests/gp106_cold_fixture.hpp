@@ -27,7 +27,7 @@ void coldDispatchTests();
 namespace job_fixture {
 using namespace orchard::pascal::copy;
 enum class Case { separate, normal, badLength, late, noFifo, changed, revoked, incomplete,
-                  wrongRoute, earlier, aliases, badEpoch, badTag, wrongLead, wrongMask,
+                  wrongRoute, wrongList, wrongReset, earlier, aliases, badEpoch, badTag, wrongLead, wrongMask,
                   changedOwner, noReply, lateReply, postAlias, auditAlias,
                   aliasControl, aliasPayload, replacePayload, willBefore, returnWill,
                   copyWill, slowCheck, duplicateCheck, newOwner, loseDecode, loseLead, loseReturn, loseClose, count };

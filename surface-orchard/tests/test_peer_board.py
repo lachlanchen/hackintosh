@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
-from peer_board import Board, GATE, MAPPER, PMU, WIFI
+from peer_board import Board, GATE, HANDOFF, MAPPER, PMU, WIFI
 
 
 class BoardTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class BoardTests(unittest.TestCase):
             (path/WIFI).mkdir(parents=True)
             (path/"orchard").mkdir()
             (path/WIFI/"MarvellW8897Controller.cpp").write_bytes(b"controller")
-        for name in MAPPER + GATE + PMU:
+        for name in MAPPER + GATE + PMU + HANDOFF:
             (self.root/name).write_bytes(name.name.encode())
         self.board = Board(self.root, "lease")
 
@@ -60,6 +60,26 @@ class BoardTests(unittest.TestCase):
         active[0].write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "Policy changed"):
             self.board.dependencies(self.owner, [self.report("bad", active)])
+
+    def test_retained_controller_and_gate_must_travel_together(self):
+        board=Board(self.root,"handoff")
+        self.assertIn("-DORCHARD_PMU_WINDOW",board.flags)
+        board.apply(self.owner)
+        gate=self.owner/"orchard/NativeGate.inc"
+        data=b'!setProperty("OrchardRadioHandoff","lease-v1") trial.claimMapped('
+        gate.write_bytes(data)
+        active=[self.owner/p for p in board.policy]
+        reports=[self.report("main",active+[gate])]
+        with self.assertRaisesRegex(ValueError,"retained peer gate"):
+            board.dependencies(self.owner,reports)
+        (self.owner/WIFI/"MarvellW8897Controller.cpp").write_bytes(b"!handoffRadio("*4)
+        board.dependencies(self.owner,reports)
+        with self.assertRaisesRegex(ValueError,"Incomplete"):
+            board.dependencies(self.owner,[self.report("old",active)])
+        for invalid in (b"",data+b"OrchardStationRoles",data+b"orchard,station-roles"):
+            gate.write_bytes(invalid)
+            with self.assertRaisesRegex(ValueError,"retained peer gate"):
+                board.dependencies(self.owner,reports)
 
     def test_no_installable_or_aliased_destination(self):
         for marker in (WIFI/"MarvellW8897EmbeddedFirmware.cpp", Path("Contents/info.plist")):

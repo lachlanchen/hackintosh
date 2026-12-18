@@ -84,6 +84,8 @@ void run(Input &x) {
         case Case::revoked: denied=true; break;
         case Case::incomplete: table[0]=0; break;
         case Case::wrongRoute: ++g.route.lane.engine; break;
+        case Case::wrongList: g.route.lane.list^=1; break;
+        case Case::wrongReset: g.route.domains.reset=g.route.domains.reset==1 ? 2 : 1; break;
         case Case::earlier: r.when=2; r.fault=11; uncertain=true; break;
         case Case::aliases: bar.pages[0].alias=page; break;
         case Case::badEpoch: --g.copy.generation; denied=true; break;
@@ -163,7 +165,7 @@ void run(Input &x) {
     }
     const bool reset=x.which>=Case::loseDecode;
     const auto expected=denied ? Custody::caller : uncertain || reset ? Custody::isolated :
-        (x.which==Case::normal || x.which==Case::wrongRoute || x.which==Case::copyWill || finalCheck ||
+        (x.which==Case::normal || x.which==Case::copyWill || finalCheck ||
          (x.which>=Case::auditAlias && x.which<=Case::replacePayload)) ?
         Custody::copyClosed : Custody::programmerClosed;
     if (expected!=result.custody || result.copied()!=(x.which==Case::normal)) {

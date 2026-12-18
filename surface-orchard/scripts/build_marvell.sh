@@ -16,6 +16,12 @@ roles=false
 lease=false
 pmu=false
 audit=false
+mapped_handoff=false
+if [[ ${1:-} == native-board-handoff ]]; then
+  [[ $# == 1 ]] || exit 2
+  mapped_handoff=true
+  set -- native-board-audit
+fi
 if [[ ${1:-} == native-board-audit ]]; then
   [[ $# == 1 ]] || exit 2
   audit=true
@@ -57,6 +63,7 @@ case "${1:-baseline}" in
     if [[ $lease == true ]]; then results="$root/results/native-board-lease"; fi
     if [[ $pmu == true ]]; then results="$root/results/native-board-pmu"; fi
     if [[ $audit == true ]]; then results="$root/results/native-board-audit"; fi
+    if [[ $mapped_handoff == true ]]; then results="$root/results/native-board-handoff"; fi
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
     if [[ $(git -C "$wcl" rev-parse HEAD) != "$wcl_revision" ]]; then
@@ -65,7 +72,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease|native-board-pmu|native-board-audit]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease|native-board-pmu|native-board-audit|native-board-handoff]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -322,6 +329,10 @@ if [[ ${1:-baseline} == native* ]]; then
     if [[ $audit == true ]]; then verify_flags=(--audit); fi
     mapper_flags+=(--roles)
     python3 -B "$root/tools/station_span.py" "$source" "${mapper_flags[@]}"
+    if [[ $mapped_handoff == true ]]; then
+      /usr/bin/patch -F 0 -p1 < "$root/trials/native-handoff.patch"
+      verify_flags=(--handoff)
+    fi
   fi
   args+=(-jobs 1 GCC_GENERATE_DEBUGGING_SYMBOLS=NO 'OTHER_LDFLAGS=$(inherited) -Wl,-reproducible'
         'HEADER_SEARCH_PATHS=$(inherited) "$(PROJECT_DIR)/orchard" "$(PROJECT_DIR)/wcl/include" "$(PROJECT_DIR)/wcl/include/Airport" "$(PROJECT_DIR)/wcl/AirportItlwm"'
@@ -349,6 +360,10 @@ done
 if [[ ${1:-baseline} == scan-list ]]; then
   xcrun clang++ -std=c++17 -Wall -Wextra -Werror -I Contents/MacOS \
     -framework IOKit -framework CoreFoundation "$root/menu/scan_reader.cpp" -o build/orchard_scan_reader
+fi
+if [[ $results == "$root/results/native-board-handoff" && ${verify_flags[0]:-} != --handoff ]]; then
+  echo "Missing handoff verification" >&2
+  exit 1
 fi
 python3 "$root/tools/verify_marvell_build.py" "$source" ${verify_flags[@]+"${verify_flags[@]}"} \
   > "$results/marvell-build-verification.json"

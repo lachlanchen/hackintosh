@@ -13,10 +13,12 @@ MAPPER = tuple(WIFI/name for name in ("RadioMapper.inc", "RadioTrial.hpp", "Stat
 GATE = tuple(Path("orchard")/name for name in (
     "BoardGate.inc", "DomainLease.hpp", "EngineReport.h", "RadioGate.inc", "TrialPeers.hpp"))
 PMU = (Path("orchard/BootLimits.h"), Path("orchard/PmuReport.h"))
+HANDOFF = (Path("orchard/RadioPhase.hpp"),)
 HOSTS = {
     "8f477b49bab29e306de0830d914717b0900ab82043236354043ac91258ffcfa4": "lease",
     "14e39cba7d910add42685423b3fb39c12f82cbedf13bec5ebbafcf84f3169945": "pmu",
     "877b97c10d0912336b50222ee38d39d4618493395dbf76a4a5bc67aec8eb669a": "audit",
+    "ca9a6d2faaf9598b70df5fdae49147657e85eb70b9d00d24d3352d5d9af3496c": "handoff",
 }
 
 
@@ -36,12 +38,13 @@ class Board:
 
     @property
     def policy(self):
-        return MAPPER + GATE + (PMU if self.kind in ("pmu","audit") else ())
+        extra = PMU if self.kind in ("pmu","audit","handoff") else ()
+        return MAPPER + GATE + extra + (HANDOFF if self.kind=="handoff" else ())
 
     @property
     def flags(self):
         extra = ["-DORCHARD_HOST_SURVEY", "-DORCHARD_BOOT_LIMITS", "-DORCHARD_PMU_WINDOW"]
-        return ["-DORCHARD_DOMAIN_LEASE"] + (extra if self.kind in ("pmu","audit") else [])
+        return ["-DORCHARD_DOMAIN_LEASE"] + (extra if self.kind in ("pmu","audit","handoff") else [])
 
     @classmethod
     def checked(cls, root, station, revision):
@@ -49,14 +52,16 @@ class Board:
         from stage_fusion import WIFI_BIN, WIFI_INFO
         from stage_lease_all import CHANGES, PMU_CHANGES
         from stage_audit import CHANGES as AUDIT_CHANGES
+        from stage_link import WIFI as HANDOFF_WIFI
         from stage_paths_all import RADIO
 
         require(revision == 18, "A board comparison requires the mapped Fusion station")
         kind = HOSTS.get(host_sources(root))
         require(kind is not None, "Unknown board policy source set")
         board = cls(root, kind)
-        pinned = {"lease": CHANGES, "pmu": PMU_CHANGES, "audit": AUDIT_CHANGES}[kind]
-        require(sha256(regular(board.reference)).hexdigest() == pinned[WIFI_BIN],
+        pinned = {"lease": CHANGES[WIFI_BIN], "pmu": PMU_CHANGES[WIFI_BIN],
+                  "audit": AUDIT_CHANGES[WIFI_BIN], "handoff": HANDOFF_WIFI}[kind]
+        require(sha256(regular(board.reference)).hexdigest() == pinned,
                 "Wrong board station binary")
         info = regular(root/BASE/"Info.plist")
         require(sha256(info).hexdigest() == RADIO[WIFI_INFO] and
@@ -87,6 +92,15 @@ class Board:
         # A stale sibling reached via a quoted include can compile and link
         # successfully. Require the actual header paths from every object.
         expected = {name.name: (owner/name).resolve(strict=True) for name in self.policy}
+        if self.kind=="handoff":
+            gate=owner/"orchard/NativeGate.inc"
+            expected[gate.name]=gate.resolve(strict=True)
+            data=regular(gate)
+            require(b'!setProperty("OrchardRadioHandoff","lease-v1")' in data and
+                    b'trial.claimMapped(' in data and b'OrchardStationRoles' not in data and
+                    b'orchard,station-roles' not in data and
+                    regular(owner/WIFI/"MarvellW8897Controller.cpp").count(b'!handoffRadio(')==4,
+                    "Missing or mixed retained peer gate")
         seen = set()
         for report in reports:
             target, sep, files = report.read_text().replace("\\\n", " ").partition(":")

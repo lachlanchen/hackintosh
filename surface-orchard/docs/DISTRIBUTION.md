@@ -133,6 +133,11 @@ Bluetooth, create a privileged helper or enable a driver. Local ad hoc
 signatures check integrity, not publisher identity. Use only reviewed
 source. For immediate activation or rollback, see [daily use](DAILY-USE.md#auto-join-after-login-or-wake).
 
+The [Link test profile](FUSION.md#retained-radio-handoff) is recognized
+only as a matching GPU, camera and radio set. The menu displays manual
+startup status without scanning, powering the radio or joining at login.
+This does not change the automatic policy on the normal station.
+
 On the exact [binding-12 station](NATIVE-WIFI.md#native-startup-trial),
 **Turn On Wi-Fi at Login** defaults to enabled. It requires the
 station to have been started separately. A single driver snapshot

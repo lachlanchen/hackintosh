@@ -34,7 +34,7 @@ def stack_frames(paths, expected):
 
 
 def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fusion=False,
-                receipt=False, roles=False, lease=False, pmu=False):
+                receipt=False, roles=False, lease=False, pmu=False, handoff=False):
     cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
                        {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
                         "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
@@ -44,10 +44,18 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
     check(not roles or receipt, "Role survey requires the receipt build")
     check(not lease or roles, "Direct mapper trial requires the role survey")
     check(not pmu or lease, "Board PMU survey requires the retained mapper")
-    check(len(cpp) == (577 if lease else 576 if roles else 573 if receipt else 571 if fusion else 561 if clock else
+    check(not handoff or pmu, "Handoff requires the retained survey build")
+    check(len(cpp) == (581 if handoff else 577 if lease else 576 if roles else 573 if receipt else 571 if fusion else 561 if clock else
                        554 if mapped else 532 if buffer else 528)
           and len(core) == (895 if roles else 865 if receipt else 862 if clock else 859),
           "Recheck compiled station function coverage")
+    if handoff:
+        for name,size in (("_ZL12handoffRadioP11IOPCIDevice",40),
+                          ("_ZN12_GLOBAL__N_112surfaceRadioEP11IOPCIDeviceb",72),
+                          ("_ZN17OrchardNativeGate8retainedER11IOPCIDeviceb",56),
+                          ("_ZN7orchard6fusion10RadioPhase11claimMappedEyy",8),
+                          ("_ZNK7orchard6fusion10RadioPhase6mappedEyyb",8)):
+            check([n for symbol,n in cpp if symbol==name]==[size], f"Recheck station handoff frame: {name}")
     if lease:
         # Only the retained-mapper build has this comparison and two-argument parent check.
         for name, size in (("_ZNK7orchard11DomainLeaseI8IOMapperE4sameERS1_", 24),
@@ -83,7 +91,8 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
                 check(len(sizes) == 1 and 0 < sizes[0] <= 128, f"Recheck combined gate budget: {key}")
         entries = [size for symbol, size in cpp if symbol.startswith("_ZN7orchard6fusion")
                    or symbol.startswith("_ZZN17OrchardNativeGate10companions")]
-        check(len(entries) == 3 and all(0 < size <= 128 for size in entries), "Combined handoff budget")
+        check(len(entries) == (4 if handoff else 3) and all(0 < size <= 128 for size in entries),
+              "Combined handoff budget")
     if clock:
         check(mapped, "The station clock client needs a retained device mapper")
         for key, count in (("15stationTimebase", 2), ("10clockOwner", 1), ("15clockGeneration", 1),
@@ -121,7 +130,8 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
             for name, rows in (("cpp", cpp), ("mlan", core))}
 
 
-def check_board_variant(binary, pmu, *, audit=False):
+def check_board_variant(binary, pmu, *, audit=False, handoff=False):
+    check(not handoff or audit, "Handoff requires the audit build")
     check(not audit or pmu, "Audit requires the PMU release gate")
     shared = (b"direct-survey-v1", b"twelve-direct-and-released",
               b"OrchardPmuResult", b"orchard,gp106-pmu-trial")
@@ -132,6 +142,8 @@ def check_board_variant(binary, pmu, *, audit=False):
     wanted = shared + (audited if audit else survey) if pmu else old
     def contains(key):
         return key+b"\x00" in binary
+    check(all(contains(k)==handoff for k in (b"OrchardRadioHandoff",b"lease-v1")),
+          "Wrong retained station handoff policy")
     check(all(contains(k)==(k in wanted) for k in shared+old+survey+audited), "Wrong combined board gate")
 
 
@@ -149,7 +161,9 @@ def main():
     profile.add_argument("--lease", action="store_true", help="check the retained mapper role survey")
     profile.add_argument("--pmu", action="store_true", help="check the read-only PMU companion")
     profile.add_argument("--audit", action="store_true", help="check the unused or audited GTX companion")
+    profile.add_argument("--handoff", action="store_true", help="check the mapped station handoff")
     args = parser.parse_args()
+    args.audit = args.audit or args.handoff
     args.pmu = args.pmu or args.audit
     args.lease = args.lease or args.pmu
     args.roles = args.roles or args.lease
@@ -165,7 +179,7 @@ def main():
     check(personality["IOPCIPrimaryMatch"] == "0x2b3811ab", "Unexpected PCI match")
     executable = kext / "Contents/MacOS" / info["CFBundleExecutable"]
     if args.lease:
-        check_board_variant(executable.read_bytes(),args.pmu,audit=args.audit)
+        check_board_variant(executable.read_bytes(),args.pmu,audit=args.audit,handoff=args.handoff)
     objects = list((source / "build/mlan-core").glob("mlan_*.o"))
     check(len(objects) == 27, "Expected 27 compiled MLAN objects")
     for path in [*objects, executable]:
@@ -189,7 +203,7 @@ def main():
         result["stack"] = check_stack(source, objects, buffer=args.buffer,
                                       mapped=args.mapped or args.clock or fusion,
                                       clock=args.clock or fusion, fusion=fusion, receipt=receipt,
-                                      roles=args.roles, lease=args.lease, pmu=args.pmu)
+                                      roles=args.roles, lease=args.lease, pmu=args.pmu, handoff=args.handoff)
     print(json.dumps(result, indent=2))
 
 

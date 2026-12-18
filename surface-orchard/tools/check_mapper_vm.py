@@ -147,9 +147,9 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
             raise ValueError("Each profile needs a distinct observer")
         files.update(grub)
         # Always keep both profiles, so an unintended fallback is observable.
-        daily = "SB2/work" if choice=="audit" else "SB2/native"
+        daily = "SB2/work" if choice in ("audit","link") else "SB2/native"
         install(daily if choice or work_profile else "EFI/OC", False, probe)
-        slug = ("work" if work_profile else choice if choice in ("audit","next") else "go" if choice else
+        slug = ("work" if work_profile else choice if choice in ("audit","link","next") else "go" if choice else
                 "all" if all_devices else "fusion" if fusion else "compute")
         install("SB2/"+slug, not work_profile, trial)
         base = "SB2/"+slug if emulate else "SB2/native" if work_profile else "EFI/OC"
@@ -276,7 +276,7 @@ def guest(qemu, bios, work, image, *, manual=False):
 def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False, choice=False,
         work_profile=False):
     selected=sum((fusion,all_devices,bool(choice),work_profile))
-    if choice not in (False,True,"next","audit"):
+    if choice not in (False,True,"next","audit","link"):
         raise ValueError("Unexpected timed menu")
     if selected>1 or (selected and grub_dir is None):
         raise ValueError("Choose one combined profile with the reviewed GRUB loaders")
@@ -346,6 +346,8 @@ if __name__ == "__main__":
                         help="Test both next.cfg timeout and manual A selection")
     choice.add_argument("--audit-menu", dest="choice", action="store_const", const="audit",
                         help="Test audit.cfg with automatic work or manual diagnostics")
+    choice.add_argument("--link-menu", dest="choice", action="store_const", const="link",
+                        help="Test link.cfg with automatic work or manual handoff")
     args = parser.parse_args()
     run(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), args.archive, args.llvm,
         grub_dir=args.grub_dir, fusion=args.fusion, all_devices=args.all_devices, choice=args.choice,

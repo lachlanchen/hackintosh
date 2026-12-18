@@ -103,13 +103,29 @@ class ColdJob final {
         return closed ? Custody::programmerClosed : Custody::failed;
     }
 
+    // TOP can disprove a grant while PCI is parked. It cannot establish
+    // queue ownership: the copy worker must still read PFIFO independently.
+    bool plausibleRoute() const {
+        const auto &grant=dispatch_.assignment_;
+        const auto &lane=grant.lane;
+        const auto &post=survey_.post;
+        top::Inventory inventory{};
+        if (survey_.state!=frame::Observation::Complete || lane.instance>=top::copies ||
+            !(survey_.unshared&(1u<<lane.instance)) || !top::parse(post.devices,inventory) ||
+            inventory.present!=survey_.present || !(inventory.present&(1u<<lane.instance))) return false;
+        const auto &ce=inventory.copy[lane.instance];
+        const auto mask=top::enableMask(post.devices,ce.number);
+        return ce.number==lane.engine && ce.list==lane.list && !(inventory.shared&(1u<<ce.list)) &&
+            mask==grant.domains.reset && status::Enables{post.mc,post.pb}.ready(mask,lane.pbdma);
+    }
+
     Custody transfer(JobReport &result,uint32_t tag) {
         result.power=power_.run(survey_,provider_.origin_.domain,&ticket_);
         if (result.power.state==pmu::Progress::refused && !power_.bound && !power_.attempted)
             return Custody::caller;
         if (result.power.state==pmu::Progress::isolated) return Custody::isolated;
         if (result.power.state==pmu::Progress::completed &&
-            survey_.state==frame::Observation::Complete && dispatch_.receive(ticket_)) {
+            plausibleRoute() && dispatch_.receive(ticket_)) {
             result.copy=provider_.runHost(dispatch_,target_.previous+2,tag);
             switch (result.copy.provider) {
                 case Exit::refused: break; // the copy never adopted this open
