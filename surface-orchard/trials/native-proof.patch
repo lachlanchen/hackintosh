@@ -1,0 +1,75 @@
+--- a/nxp-mwifiex/mlan/PeerStartup.h
++++ b/nxp-mwifiex/mlan/PeerStartup.h
+@@ -3,1 +3,2 @@
+-#include "PeerCommand.h"
++#include "PeerCommand.h"
++#include "StartupRegion.h"
+@@ -10,1 +11,1 @@
+-static inline int orchard_start_reply(const mlan_adapter *a)
++static inline int orchard_start_reply(mlan_adapter *a)
+@@ -12,1 +13,2 @@
+-    const cmd_ctrl_node *cmd=a->curr_cmd;
++    const cmd_ctrl_node *cmd=a->curr_cmd;
++    orchard_start_mark(a,1);
+@@ -17,1 +19,2 @@
+-    const mlan_buffer *tx=cmd->cmdbuf, *rx=cmd->respbuf;
++    orchard_start_mark(a,2);
++    const mlan_buffer *tx=cmd->cmdbuf, *rx=cmd->respbuf;
+@@ -25,7 +28,13 @@
+-    return orchard_read16(tx->pbuf)==tx->data_len && orchard_read16(tx->pbuf+2)==MLAN_TYPE_CMD &&
+-           orchard_read16(rx->pbuf)==rx->data_len+off && orchard_read16(rx->pbuf+2)==MLAN_TYPE_CMD &&
+-           orchard_read16(s)==cmd->cmd_no && orchard_read16(r)==(cmd->cmd_no|HostCmd_RET_BIT) &&
+-           orchard_read16(s+2)==tx->data_len-off && orchard_read16(r+2)==rx->data_len &&
+-           orchard_read16(r+4)==tag && !orchard_read16(r+6) &&
+-           HostCmd_GET_BSS_NO(tag)==cmd->priv->bss_num &&
+-           HostCmd_GET_BSS_TYPE(tag)==cmd->priv->bss_type;
++    if (orchard_read16(tx->pbuf)!=tx->data_len || orchard_read16(tx->pbuf+2)!=MLAN_TYPE_CMD ||
++        orchard_read16(rx->pbuf)!=rx->data_len+off || orchard_read16(rx->pbuf+2)!=MLAN_TYPE_CMD)
++        return orchard_start_mark(a,3);
++    if (orchard_read16(s)!=cmd->cmd_no || orchard_read16(r)!=(cmd->cmd_no|HostCmd_RET_BIT) ||
++        orchard_read16(s+2)!=tx->data_len-off || orchard_read16(r+2)!=rx->data_len)
++        return orchard_start_mark(a,4);
++    if (orchard_read16(r+4)!=tag || HostCmd_GET_BSS_NO(tag)!=cmd->priv->bss_num ||
++        HostCmd_GET_BSS_TYPE(tag)!=cmd->priv->bss_type) return orchard_start_mark(a,5);
++    if (!orchard_read16(r+6)) return orchard_start_mark(a,6);
++    if (orchard_region_unsupported(a,cmd,s,r,tx->data_len-off,rx->data_len))
++        return orchard_start_mark(a,7);
++    orchard_start_mark(a,orchard_read16(r+6)==HostCmd_RESULT_NOT_SUPPORT ? 9 : 8);
++    return 0;
+--- a/nxp-mwifiex/mlan/mlan_main.h
++++ b/nxp-mwifiex/mlan/mlan_main.h
+@@ -2556,1 +2556,2 @@
+-	t_void *orchard_secondary_owner;
++	t_void *orchard_secondary_owner;
++	t_u32 orchard_start_note;
+--- a/nxp-mwifiex/mlan/PeerSecondaryHost.h
++++ b/nxp-mwifiex/mlan/PeerSecondaryHost.h
+@@ -3,1 +3,3 @@
+-#include "RoleMode.h"
++#include "RoleMode.h"
++#define ORCHARD_REGION_REVIEW 1
++t_u32 orchard_start_note(void *);
+--- a/nxp-mwifiex/mlan/RoleSurvey.h
++++ b/nxp-mwifiex/mlan/RoleSurvey.h
+@@ -10,1 +10,7 @@
+-int orchard_host_secondary_start(orchard_secondary *op,void *a,void (*done)(void *,int))
++t_u32 orchard_start_note(void *adapter)
++{
++    mlan_adapter *a=(mlan_adapter *)adapter;
++    return a ? __atomic_load_n(&a->orchard_start_note,__ATOMIC_ACQUIRE) : 0;
++}
++
++int orchard_host_secondary_start(orchard_secondary *op,void *a,void (*done)(void *,int))
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -1743,1 +1743,4 @@
+-            host->controller->setProperty("OrchardStationRoleResult",ORCHARD_ROLE_REJECTED,32);
++        {
++            host->controller->setProperty("OrchardStationRoleResult",ORCHARD_ROLE_REJECTED,32);
++            host->controller->setProperty("OrchardStartupBoundary",orchard_start_note(host->adapter),32);
++        }
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -109,1 +109,1 @@
+-            !setProperty("OrchardStationRoles","readback-v1") ||
++            !setProperty("OrchardStationRoles","readback-v2") ||

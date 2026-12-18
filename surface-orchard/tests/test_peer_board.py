@@ -84,6 +84,7 @@ class BoardTests(unittest.TestCase):
     def test_peer_uses_both_selection_headers_without_station_survey(self):
         self.selection("mirror")
         self.selection("span")
+        self.selection("proof")
 
     def selection(self,kind):
         board=Board(self.root,kind)
@@ -94,7 +95,7 @@ class BoardTests(unittest.TestCase):
                          b' const uint32_t zero=0,selected=0x11; data->isEqualTo(&selected,sizeof(selected))')
         source=self.owner/WIFI/"MarvellW8897Controller.cpp"
         source.write_bytes(b"!handoffRadio("*2+b"!handoffRadio(fPCIDevice,this)"*2)
-        if kind=="span":
+        if board.mapping=="span":
             gate.write_bytes(gate.read_bytes().replace(b"selection-v3",b"span-v4"))
             bars=WIFI/"MarvellW8897PciBars.cpp"
             sample=b"stationBars(*pciDevice,state,kIOMemoryMapperNone)"
@@ -102,7 +103,7 @@ class BoardTests(unittest.TestCase):
             (self.owner/bars).write_bytes(b"stale")
         active=[self.owner/p for p in board.policy]+[gate]
         good=self.report(kind,active)
-        if kind=="span":
+        if board.mapping=="span":
             with self.assertRaisesRegex(ValueError,"BAR mapping"):
                 board.dependencies(self.owner,[good])
             (self.owner/bars).write_bytes(sample)
@@ -113,7 +114,7 @@ class BoardTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"mapper selection"):
                 board.dependencies(self.owner,[good])
         gate.write_bytes(saved)
-        for header in SELECTION+(BARS if kind=="span" else ()):
+        for header in SELECTION+(BARS if board.mapping=="span" else ()):
             partial=[p for p in active if p!=self.owner/header]
             with self.assertRaisesRegex(ValueError,"Incomplete"):
                 board.dependencies(self.owner,[self.report("partial",partial)])

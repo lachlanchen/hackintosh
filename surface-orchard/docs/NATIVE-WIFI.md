@@ -4906,6 +4906,41 @@ refusals. The separate peer build must use identical BAR source and
 include dependencies, without the station role survey. A real station
 startup, role readback and clock check are still outstanding.
 
+### Startup boundary
+
+**Physical Span, 24G720, 2026-12-18.** Both indexed BARs and the
+private station mapper passed. The firmware transfer completed:
+723,540 bytes, 2,762 blocks, zero retries, ready signature
+`0xfedcba00`. The subsequent MLAN registration and hardware-spec
+callback succeeded. The native port never appeared in 15 seconds.
+A single cached status read showed init complete with failure, eight
+events, last event `DRV_DEFER_CMDRESP`, role result 3 (rejected).
+No second attempt. The Bluetooth USB function enumerated, but macOS
+reported Bluetooth off. The independent network remained primary.
+No peer interface, Apple discovery or transfer was demonstrated.
+
+The event count is **not** a command index and rejection does not prove
+a second role was queried. One candidate is the read-only region GET.
+The [vendor error path](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_cmdresp.c#L338-L341)
+already handles lack of firmware support for this command. The previous
+early check rejected every nonzero result before that path.
+
+[Proof](FUSION.md#proof) preserves all owner, port, length, opcode and
+tag checks. Only the original station GET, on 8897 during paired init,
+can pass [NOT_SUPPORT](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_fw.h)
+through to MLAN. The response must be header-only or echo an empty GET.
+No change to country, channel, transmit limits or required commands.
+[Tests](../tests/peer_profile.c) include both address modes, three
+unsupported reply lengths and rejection of invalid echoes, wrong tags,
+extra payload and unsupported mandatory operations.
+
+On a Proof start timeout, the trial records a stop before reading cached
+status once. `OrchardStartupBoundary` reports only the last validated
+step or rejection and the locally queued opcode. A validated reply
+does not imply completion of the vendor callback. The status cannot
+authorize a retry. Keep the separate peer owner out of the station
+survey; they cannot both own the second slot.
+
 ### Apple menu and peer status
 
 On the recorded macOS build the menu treats matched combined driver

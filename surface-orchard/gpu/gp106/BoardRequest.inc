@@ -50,6 +50,10 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
         if (!audit.layout || !setProperty("OrchardLayoutRefusal",audit.layout))
             return kIOReturnIOError;
 #endif
+#ifdef ORCHARD_BOARD_PROOF
+        if (audit.evidence && !setProperty("OrchardExtensionKind",audit.evidence,32))
+            return kIOReturnIOError;
+#endif
         state="unrecognized-and-released";
         break;
     case BoardStatus::Layout: {

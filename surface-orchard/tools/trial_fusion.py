@@ -114,6 +114,8 @@ def observe(login):
             "Board timing changed since login")
     require(row.get("owner",False) is login.get("fusion_owner",False),
             "Station ownership policy changed since login")
+    require(row.get("proof",False) is login.get("fusion_proof",False),
+            "Changed startup review profile")
     require(row.get("span",False) is login.get("fusion_span",False),
             "Changed physical BAR profile")
     require(row.get("mirror",False) is login.get("fusion_mirror",False),
@@ -203,6 +205,7 @@ def inventory_transition(action,rc,before,now):
             before.get("handoff",False) is now.get("handoff",False) and
             before.get("pace",False) is now.get("pace",False) and
             before.get("owner",False) is now.get("owner",False) and
+            before.get("proof",False) is now.get("proof",False) and
             before.get("span",False) is now.get("span",False) and
             before.get("mirror",False) is now.get("mirror",False),
             "Changed GPU trial")
@@ -364,6 +367,33 @@ def check(action=None, *, stop=False):
     return _submit(action,args,login,row,audit)
 
 
+def startup_boundary(row,controllers):
+    """A failed GET may be described but never converted into permission to retry."""
+    require(len(controllers)==1 and type(controllers[0]) is dict, "Missing startup controller")
+    card=controllers[0]
+    require(row.get("proof") is True and card.get("IOObjectClass")=="MarvellW8897Controller" and
+            card.get("CFBundleIdentifier")=="brainworks.driver.MarvellW8897" and
+            type(row.get("controller")) is int and row["controller"]==card.get("IORegistryEntryID") and
+            type(card.get("OrchardStationRoleResult")) is int and card["OrchardStationRoleResult"]==3,
+            "No matching startup rejection")
+    code=card.get("OrchardStartupBoundary")
+    stages=("not observed","owner","buffer","PCI envelope","opcode or length","port or tag",
+            "validated reply","unsupported region GET","firmware error","unsupported command")
+    require(type(code) is int and 0<=code<len(stages)<<24 and not code&0xff0000 and
+            (not code or code>>24), "Invalid startup boundary")
+    return f"Last startup boundary: {stages[code>>24]}, local command {code&0xffff:#06x}."
+
+
+def failed_start(login,row):
+    # Persist the veto first. The one status read publishes cached counters
+    # only; it cannot resubmit a command or promote a late success.
+    require(stopped(login,record=True), "Missing radio stop record")
+    require(login_snapshot()==login,"Changed login after firmware request")
+    check_helpers()
+    subprocess.run([*ADMIN,TOOL,"--status"],check=True,timeout=10,stdout=subprocess.DEVNULL)
+    print(startup_boundary(row,registry("-c","MarvellW8897Controller",2)))
+
+
 def _submit(action,args,login,row,audit):
     if action in GPU:
         started = time.monotonic_ns()
@@ -382,6 +412,8 @@ def _submit(action,args,login,row,audit):
                 break
             time.sleep(0.5)
         else:
+            if action=="start" and row.get("proof"):
+                failed_start(login,row)
             raise ValueError("No radio completion. Stop; do not repeat")
     now,after = observe(login)
     if action=="seal-expired":

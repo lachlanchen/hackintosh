@@ -17,6 +17,7 @@ HANDOFF = (Path("orchard/RadioPhase.hpp"),)
 SELECTION = (Path("orchard/StationOwnership.hpp"),Path("orchard/StationSelection.hpp"))
 BARS = (Path("orchard/StationBars.hpp"),)
 HOSTS = {
+    "201b25fece67808650420d1c4d1369f3340f2174f7e32411d26a600ac1244b7e": "proof",
     "3d3e2d96624ef9cc4f2b8d02cd1f74556dd7075aff243b55a4a949d18fb094c5": "span",
     "8f477b49bab29e306de0830d914717b0900ab82043236354043ac91258ffcfa4": "lease",
     "14e39cba7d910add42685423b3fb39c12f82cbedf13bec5ebbafcf84f3169945": "pmu",
@@ -41,18 +42,22 @@ class Board:
         return self.root/BASE/"MacOS/MarvellW8897Kext"
 
     @property
+    def mapping(self):
+        return "span" if self.kind=="proof" else self.kind
+
+    @property
     def policy(self):
-        extra = PMU if self.kind in ("pmu","audit","handoff","mirror","span") else ()
-        if self.kind in ("handoff","mirror","span"):
+        extra = PMU if self.mapping in ("pmu","audit","handoff","mirror","span") else ()
+        if self.mapping in ("handoff","mirror","span"):
             extra += HANDOFF
-        if self.kind in ("mirror","span"):
+        if self.mapping in ("mirror","span"):
             extra += SELECTION
-        return MAPPER + GATE + extra + (BARS if self.kind=="span" else ())
+        return MAPPER + GATE + extra + (BARS if self.mapping=="span" else ())
 
     @property
     def flags(self):
         extra = ["-DORCHARD_HOST_SURVEY", "-DORCHARD_BOOT_LIMITS", "-DORCHARD_PMU_WINDOW"]
-        return ["-DORCHARD_DOMAIN_LEASE"] + (extra if self.kind in ("pmu","audit","handoff","mirror","span") else [])
+        return ["-DORCHARD_DOMAIN_LEASE"] + (extra if self.mapping in ("pmu","audit","handoff","mirror","span") else [])
 
     @classmethod
     def checked(cls, root, station, revision):
@@ -61,7 +66,7 @@ class Board:
         from stage_lease_all import CHANGES, PMU_CHANGES
         from stage_audit import CHANGES as AUDIT_CHANGES
         from stage_link import WIFI as HANDOFF_WIFI
-        from stage_owner import MIRROR_WIFI, SPAN_WIFI
+        from stage_owner import MIRROR_WIFI, SPAN_WIFI, PROOF_WIFI
         from stage_paths_all import RADIO
 
         require(revision == 18, "A board comparison requires the mapped Fusion station")
@@ -69,7 +74,7 @@ class Board:
         require(kind is not None, "Unknown board policy source set")
         board = cls(root, kind)
         pinned = {"lease": CHANGES[WIFI_BIN], "pmu": PMU_CHANGES[WIFI_BIN],
-                  "audit": AUDIT_CHANGES[WIFI_BIN], "handoff": HANDOFF_WIFI, "mirror": MIRROR_WIFI, "span": SPAN_WIFI}[kind]
+                  "audit": AUDIT_CHANGES[WIFI_BIN], "handoff": HANDOFF_WIFI, "mirror": MIRROR_WIFI, "span": SPAN_WIFI, "proof": PROOF_WIFI}[kind]
         require(sha256(regular(board.reference)).hexdigest() == pinned,
                 "Wrong board station binary")
         info = regular(root/BASE/"Info.plist")
@@ -78,6 +83,28 @@ class Board:
                 plistlib.loads(regular(station.parent.parent/"Info.plist"))["OSBundleLibraries"],
                 "Board station libraries changed")
         return board
+
+    def startup(self, mlan):
+        """Share the tested reply parser, never the station's slot owner or status hook."""
+        if self.kind!="proof":
+            return
+        from check_peer_build import MLAN, copy_checked
+        require(mlan.resolve(strict=True)==mlan and mlan!=self.root/MLAN,
+                "Expected a separate peer build directory")
+        for name,digest in (
+            ("PeerStartup.h","83db8f0621850ae4052ec361210726b1a6c54c052c2ef2a8d1f127229a69ddbc"),
+            ("StartupRegion.h","b8e67290c3cb9ae84d9435c27dfae01c084fa8272d41ada503ef47d8573a89a5"),
+        ):
+            require(not (mlan/name).exists() and not (mlan/name).is_symlink(),"Duplicate startup header")
+            copy_checked(self.root/MLAN/name,mlan/name,digest)
+        # The peer branch independently owns mlan_main.h. Place the local
+        # diagnostic word next to its secondary owner in every translation unit.
+        header=mlan/"mlan_main.h"
+        before=regular(header)
+        field=b"\tt_void *orchard_secondary_owner;\n"
+        require(before.count(field)==1 and b"orchard_start_note" not in before,
+                "Unexpected peer startup owner")
+        header.write_bytes(before.replace(field,field+b"\tt_u32 orchard_start_note;\n"))
 
     def apply(self, owner):
         # Only the policy goes into a fresh owner overlay. The station
@@ -101,23 +128,23 @@ class Board:
         # A stale sibling reached via a quoted include can compile and link
         # successfully. Require the actual header paths from every object.
         expected = {name.name: (owner/name).resolve(strict=True) for name in self.policy}
-        if self.kind in ("handoff","mirror","span"):
+        if self.mapping in ("handoff","mirror","span"):
             gate=owner/"orchard/NativeGate.inc"
             expected[gate.name]=gate.resolve(strict=True)
             data=regular(gate)
             controller=regular(owner/WIFI/"MarvellW8897Controller.cpp")
-            marker={"mirror":b"selection-v3","span":b"span-v4","handoff":b"lease-v1"}[self.kind]
+            marker={"mirror":b"selection-v3","span":b"span-v4","handoff":b"lease-v1"}[self.mapping]
             require(b'!setProperty("OrchardRadioHandoff","'+marker+b'")' in data and
                     b'trial.claimMapped(' in data and b'OrchardStationRoles' not in data and
                     b'orchard,station-roles' not in data and
                     controller.count(b'!handoffRadio(')==4,
                     "Missing or mixed retained peer gate")
-            if self.kind=="span":
+            if self.mapping=="span":
                 bars=regular(owner/WIFI/"MarvellW8897PciBars.cpp")
                 require(bars==regular(self.root/WIFI/"MarvellW8897PciBars.cpp") and
                         bars.count(b"stationBars(*pciDevice,state,kIOMemoryMapperNone)")==1 and
                         b"register-descriptor" not in bars, "Different station BAR mapping")
-            if self.kind in ("mirror","span"):
+            if self.mapping in ("mirror","span"):
                 require(controller.count(b"!handoffRadio(fPCIDevice,this)")==2 and
                         b"fusion::mapperOwner(" in data and b"fusion::stationSelection(" in data and
                         data.count(b'copyProperty("iommu-selection")')==1 and

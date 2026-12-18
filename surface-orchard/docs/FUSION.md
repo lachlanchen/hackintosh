@@ -1,5 +1,62 @@
 # One boot for three attended tests
 
+## Proof
+
+**2026-12-18, 24G720.** Normal internal startup remains the daily route.
+For the Kingston, use `configfile /proof.cfg` at GRUB:
+
+- **Wait five seconds** for Work: automatic native Wi-Fi, Bluetooth
+  provisioning, camera support, touch and the typing guard. Use AC, keep
+  the independent network connected and sign in promptly.
+- **Press a within five seconds** only for an attended cold hardware test.
+  Start with the base, AC, Kingston and independent adapter attached.
+  Keep Camera closed. Check `./orchard check-fusion-boot` for Proof,
+  then follow the [test order](#test-order). The manual path deliberately
+  holds station startup until after GTX release and camera closure.
+  Do not repeat a stopped request or assume a late response permits a retry.
+
+**Physical Span, stopped.** Exact GP106 A1 identity and PCI restoration,
+12 host pages mapped and released, then engine inventory requiring
+initialization. The board helper returned 77 after 2,708 ms including
+startup: `unrecognized-and-released`, reason `extension-device`.
+Separate release verification passed. No GPU firmware ran. Camera mapping
+passed and was sealed without capture. Both Marvell register resources
+mapped, firmware uploaded without retries and the hardware-spec query
+passed. Paired initialization failed before port publication. No peer
+clock test, Apple discovery, CUDA or NVIDIA management result.
+
+**Changes.** Relative to Span only the [GTX reader](NVIDIA-RESEARCH.md#untrusted-extension-evidence)
+and [Marvell startup](NATIVE-WIFI.md#startup-boundary) executables change.
+Both are pinned together. Unrecognized tuples remain manual-ineligible.
+No automatic GPU activity and no change to daily EFI or the boot order.
+The separate peer owner is not packaged. Proof needs a fresh boot for
+hardware results. In the private checkout build each driver twice:
+
+```sh
+bash scripts/build_gp106.sh proof
+bash scripts/build_marvell.sh native-board-proof
+python3 -B tools/stage_owner.py --proof prepare "$GPU1" "$GPU2" "$RADIO1" "$RADIO2"
+python3 -B tools/stage_owner.py --proof review
+```
+
+Only on verified media, use `python3 -B tools/stage_owner.py --proof publish`
+once. For an existing entry use `python3 -B tools/stage_owner.py --proof check`.
+Never republish over an existing entry.
+
+**Verification.** Each pair of independent builds matched. Import checks:
+326 GPU, 940 radio, 386 Apple plus three serial for the unchanged camera.
+Seven GRUB VM cases and all 510 regression tests passed, with local
+station rehearsals enabled. All seven Orchard menu checks passed. The
+new menu was staged for next login with the previous executable backed
+up. No service restart. The isolated Apple peer build used the same
+startup parser, passed the sanitizer fixtures and linked 1,082 imports
+and 2,361 methods. Its temporary executable was removed; this is not a
+physical connection or an installed peer interface.
+
+Kingston publication and readback passed: 391 Proof files, unchanged
+prior profiles and shortcuts including Span and the 388-file Work
+default, plus 1,042 recovery files and the rollback helpers. No reboot.
+
 ## Span
 
 **2026-12-18, 24G720.** For daily use, shut down and disconnect Kingston,
@@ -58,8 +115,8 @@ ThreadSanitizer checks and final link (1,082 imports, 2,361 methods).
 That temporary binary was removed. It does not publish AWDL on the Mac.
 The Kingston publish and readback passed: 391 Span files, the previous
 Mirror entry, the 388-file Work default, 1,042 recovery files and rollback
-helpers. No internal EFI write or boot-order change. Span has not yet
-booted on the Surface.
+helpers. No internal EFI write or boot-order change. See [Proof](#proof)
+for the physical Span result.
 
 ## Mirror
 

@@ -121,7 +121,7 @@ def main(argv=None):
     compute = commands.add_parser("check-compute-boot",allow_abbrev=False,
                                   help="check a fresh compute.cfg or pair.cfg boot without a device request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
-    commands.add_parser("check-fusion-boot", help="inspect span.cfg or an earlier combined boot without a device test")
+    commands.add_parser("check-fusion-boot", help="inspect proof.cfg or an earlier combined boot without a device test")
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
     revision = lab.add_mutually_exclusive_group()
@@ -168,6 +168,8 @@ def main(argv=None):
                               help="verify the directory-aware board reader offline only")
             mode.add_argument("--mirror", action="store_true",
                               help="verify the full-window board reader offline only")
+            mode.add_argument("--proof", action="store_true",
+                              help="verify the extension evidence reader offline only")
             mode.add_argument("--span", action="store_true",
                               help="verify the shared EFI board reader offline only")
     gpu.add_argument("bundle", type=Path)
@@ -234,7 +236,7 @@ def main(argv=None):
         verify(args.bundle.absolute(), capacity=args.capacity, survey=args.inventory,
                board=args.board, paths=args.paths, drain=args.drain, lease=args.lease,
                host_survey=args.host_survey, sizing=args.sizing, pmu=args.pmu, audit=args.audit, pace=args.pace,
-               owner=args.owner,mirror=args.mirror,span=args.span)
+               owner=args.owner,mirror=args.mirror,span=args.span,proof=args.proof)
         return 0
     if args.action == "check-station-boot":
         from stage_station import check_boot

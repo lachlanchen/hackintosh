@@ -11,6 +11,9 @@ struct BoardAudit {
 #ifdef ORCHARD_BOARD_AUDIT
 #ifdef ORCHARD_BOARD_OWNER
     const char *layout=nullptr;
+#ifdef ORCHARD_BOARD_PROOF
+    unsigned evidence=0;
+#endif
 #endif
     const char *phase="not-entered";
     const char *fault=nullptr;

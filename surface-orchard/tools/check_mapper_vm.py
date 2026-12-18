@@ -355,6 +355,8 @@ if __name__ == "__main__":
                         help="Test owner.cfg with automatic work or manual station owner checks")
     choice.add_argument("--mirror-menu", dest="choice", action="store_const", const="mirror",
                         help="Test mirror.cfg with automatic work or manual board and station checks")
+    choice.add_argument("--proof-menu", dest="choice", action="store_const", const="proof",
+                        help="Test proof.cfg with automatic work or manual board and station checks")
     choice.add_argument("--span-menu", dest="choice", action="store_const", const="span",
                         help="Test span.cfg with automatic work or manual board and station checks")
     args = parser.parse_args()

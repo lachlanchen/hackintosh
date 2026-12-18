@@ -189,6 +189,31 @@ void checkBoard() {
     expect(shared,d+512+6,0,"extension-device");
     expect(shared,d+512+14,0,"extension-class");
     BoardFixture(shared).check(BoardStatus::Layout,true);
+#ifdef ORCHARD_BOARD_PROOF
+    // A secondary mismatch may provide evidence, never a usable layout.
+    for (unsigned sig:{0x52494350u,0x5344504eu,0x53494752u}) {
+        for (unsigned id:{0u,0xffffu,0x1c02u}) {
+            Buffer variant=shared;
+            dword(variant,d+512,sig);
+            word(variant,d+512+6,id);
+            const unsigned kind=sig==0x52494350u ? 1 : sig==0x5344504eu ? 2 : 3;
+            const unsigned expected=(kind<<6)|0x11|((!id ? 0 : id==0xffff ? 2 : 3)<<2);
+            BoardFixture refused(variant);
+            refused.check(BoardStatus::Unrecognized);
+            assert(refused.detail.evidence==expected);
+            assert(!std::strcmp(refused.detail.layout,"extension-unverified"));
+            variant[bit]=0;
+            checksum(variant,0,primary);
+            BoardFixture missing(variant);
+            missing.check(BoardStatus::Unrecognized);
+            assert(missing.detail.evidence==expected && !std::strcmp(missing.detail.layout,"bit-missing"));
+            variant[pcir+6]^=1;
+            BoardFixture wrong(variant);
+            wrong.check(BoardStatus::Unrecognized);
+            assert(!wrong.detail.evidence);
+        }
+    }
+#endif
 #endif
     // Reject a second E0 record even in an otherwise valid bank.
     Buffer extra=good;

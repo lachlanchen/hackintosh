@@ -373,6 +373,19 @@ static void exchange(unsigned change,unsigned fault,int distinct)
             write16(rx,response.data_len+4);
             write16(rx+6,response.data_len);
             write16(rx+14,0xfffe);
+#ifdef ORCHARD_REGION_REVIEW
+            if (fault>=30 && fault<=38) {
+                response.data_len=fault==30 ? 8 : fault==31 ? 10 : fault==33 ? 9 : fault==34 ? 15 : 11;
+                write16(rx,response.data_len+4);
+                write16(rx+6,response.data_len);
+                write16(rx+10,HostCmd_RESULT_NOT_SUPPORT);
+                if (response.data_len==11) rx[14]=0;
+                if (fault==35) rx[12]=1;
+                if (fault==36) rx[14]=1;
+                if (fault==37) rx[8]^=1;
+                if (fault==38) a.curr_cmd->cmdbuf->pbuf[12]=1;
+            }
+#endif
         }
         if (cmd==HostCmd_CMD_802_11_MAC_ADDRESS) {
             assert(index==1 && !read16(rx+12));
@@ -396,11 +409,22 @@ static void exchange(unsigned change,unsigned fault,int distinct)
             case 27: a.curr_cmd->priv=a.priv[1-index]; break;
             case 28: assert(sending==16); rx[14]=1; break;
             case 29: assert(sending==16); rx[12]^=1; break;
+#ifdef ORCHARD_REGION_REVIEW
+            case 33: case 34: case 35: case 36: case 37: case 38: assert(sending==6); break;
+            case 39: write16(rx+10,HostCmd_RESULT_NOT_SUPPORT); break;
+#endif
             default: assert(0);
             }
         }
         a.curr_cmd->respbuf=&response;
         mlan_status status=wlan_process_cmdresp(&a);
+#ifdef ORCHARD_REGION_REVIEW
+        if (sending==6 && !change && fault>=30) assert(a.orchard_start_note==(7u<<24|cmd));
+        if (change==sending && fault>=33) {
+            unsigned stage=fault==37 ? 5 : 9;
+            assert(a.orchard_start_note==(stage<<24|cmd));
+        }
+#endif
         if (change==sending) {
             assert(status==MLAN_STATUS_FAILURE && released==sending);
             stopped();
@@ -498,6 +522,12 @@ int main(void)
     check_profile();
     const unsigned count=startup(0,0,0);
     assert(count==24 && startup(0,0,1)==count);
+#ifdef ORCHARD_REGION_REVIEW
+    for (unsigned fault=30;fault<=32;++fault)
+        for (int distinct=0;distinct<=1;++distinct) assert(startup(0,fault,distinct)==count);
+    for (unsigned fault=33;fault<=38;++fault) assert(startup(6,fault,1)==count);
+    for (unsigned cmd=1;cmd<=16;++cmd) if (cmd!=6) assert(startup(cmd,39,1)==count);
+#endif
 #ifdef ORCHARD_ROLE_SURVEY
     puts("Role survey: 18 startup commands and three GETs for distinct and shared addresses; no address write.");
 #elif defined(ORCHARD_HOST_MAILBOX)

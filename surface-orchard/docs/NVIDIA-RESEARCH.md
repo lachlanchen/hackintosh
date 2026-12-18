@@ -3485,6 +3485,32 @@ duplicate and absent IDs, wrong classes and foreign images. The Surface
 has not confirmed that this is its image format. Parsing metadata does
 not establish firmware trust, initialize VRAM or provide CUDA.
 
+#### Untrusted extension evidence
+
+On [Span](FUSION.md#proof) the physical board reader returned
+`extension-device`, not an EFI-list failure. This narrows the failure
+to the type-E0 record's vendor/device pair after primary checksum and
+identity validation. It does not tell which field differed.
+Nouveau uses [E0 to extend the primary data](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/bios/base.c#L31-L46).
+That is not authority to execute an unidentified image.
+
+Proof uses the same two hardware passes. Only after release, in the
+already compared scratch window with a primary at offset zero, the
+reader can follow the first mismatched E0 for structural diagnostics.
+It never exports a layout from this path, even if all BIT, initialization
+and Falcon records parse. `extension-unverified` means no further
+structural refusal. A different reason identifies a downstream check.
+The ordinary parser without an evidence sink still rejects the mismatch
+immediately. Neither path promotes an untrusted board to PMU sampling.
+
+`OrchardExtensionKind` contains four two-bit categories, high to low:
+signature (1 PCIR, 2 NPDS, 3 RGIS), vendor and device (0 zero, 1 expected,
+2 all ones, 3 other), class (0 zero, 1 display, 2 other). The login and
+trial checks reject unexpected evidence or evidence on an accepted board.
+No bytes, addresses or firmware image are retained. The board fixtures
+exercise all three signatures, alternate IDs, a missing BIT and a bad
+primary. These are parser tests, not NVIDIA computation.
+
 #### Narrow PCI access for identification and inventory
 
 The installed audit driver still calls the IOPCI memory-enable helper.

@@ -20,6 +20,12 @@ mapped_handoff=false
 mapped_owner=false
 mapped_mirror=false
 mapped_span=false
+mapped_proof=false
+if [[ ${1:-} == native-board-proof ]]; then
+  [[ $# == 1 ]] || exit 2
+  mapped_proof=true
+  set -- native-board-span
+fi
 if [[ ${1:-} == native-board-span ]]; then
   [[ $# == 1 ]] || exit 2
   mapped_span=true
@@ -85,6 +91,7 @@ case "${1:-baseline}" in
     if [[ $mapped_owner == true ]]; then results="$root/results/native-board-owner"; fi
     if [[ $mapped_mirror == true ]]; then results="$root/results/native-board-mirror"; fi
     if [[ $mapped_span == true ]]; then results="$root/results/native-board-span"; fi
+    if [[ $mapped_proof == true ]]; then results="$root/results/native-board-proof"; fi
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
     if [[ $(git -C "$wcl" rev-parse HEAD) != "$wcl_revision" ]]; then
@@ -93,7 +100,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease|native-board-pmu|native-board-audit|native-board-handoff|native-board-owner|native-board-mirror|native-board-span]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease|native-board-pmu|native-board-audit|native-board-handoff|native-board-owner|native-board-mirror|native-board-span|native-board-proof]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -343,6 +350,10 @@ if [[ ${1:-baseline} == native* ]]; then
   if [[ $pmu == true ]]; then cxxflags+=' -DORCHARD_HOST_SURVEY -DORCHARD_BOOT_LIMITS -DORCHARD_PMU_WINDOW'; fi
   if [[ $roles == true ]]; then
     python3 -B "$root/tools/role_survey.py" "$source"
+    if [[ $mapped_proof == true ]]; then
+      cp "$root/radio/peer/StartupRegion.h" nxp-mwifiex/mlan/
+      /usr/bin/patch -F 0 -p1 < "$root/trials/native-proof.patch"
+    fi
     cxxflags+=' -DWIFI_DIRECT_SUPPORT -DORCHARD_ROLE_SURVEY'
     verify_flags=(--roles)
     if [[ $lease == true ]]; then verify_flags=(--lease); fi
@@ -375,6 +386,7 @@ if [[ ${1:-baseline} == native* ]]; then
         verify_flags=(--owner)
         if [[ $mapped_mirror == true ]]; then verify_flags=(--mirror); fi
         if [[ $mapped_span == true ]]; then verify_flags=(--span); fi
+        if [[ $mapped_proof == true ]]; then verify_flags=(--proof); fi
       fi
     fi
   fi
@@ -405,7 +417,11 @@ if [[ ${1:-baseline} == scan-list ]]; then
   xcrun clang++ -std=c++17 -Wall -Wextra -Werror -I Contents/MacOS \
     -framework IOKit -framework CoreFoundation "$root/menu/scan_reader.cpp" -o build/orchard_scan_reader
 fi
-if [[ $mapped_span == true && ${verify_flags[0]:-} != --span ]]; then
+if [[ $mapped_proof == true && ${verify_flags[0]:-} != --proof ]]; then
+  echo "Missing startup boundary verification" >&2
+  exit 1
+fi
+if [[ $mapped_span == true && $mapped_proof == false && ${verify_flags[0]:-} != --span ]]; then
   echo "Missing BAR span verification" >&2
   exit 1
 fi

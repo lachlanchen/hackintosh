@@ -176,7 +176,11 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
     if (ok && report.state==BoardStatus::None) {
         vbios::Layout layout{};
 #ifdef ORCHARD_BOARD_OWNER
+#ifdef ORCHARD_BOARD_PROOF
+        const auto verdict=vbios::inspectBoard({scratch.bytes,prefix},layout,audit.layout,&audit.evidence);
+#else
         const auto verdict=vbios::inspectBoard({scratch.bytes,prefix},layout,audit.layout);
+#endif
         if (verdict==vbios::Result::layoutOnly)
             audit.layout=layout.primary.offset ? "primary-offset" :
                 !layout.version || layout.version==UINT32_MAX ? "version" : "placement";

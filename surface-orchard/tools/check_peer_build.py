@@ -377,11 +377,11 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
           f"Matched all {IMPORTS[revision]} station imports; firmware deliberately absent.", flush=True)
 
     from peer_controller import TRANSLATED_BAR, check_combined, stage_owner
-    span=bool(board and board.kind=="span")
+    span=bool(board and board.mapping=="span")
     overlay = tmp/"controller"
     changed = stage_owner(source, tmp, overlay, revision,
-                          handoff=bool(board and board.kind in ("handoff","mirror","span")),
-                          mirror=bool(board and board.kind in ("mirror","span")), span=span)
+                          handoff=bool(board and board.mapping in ("handoff","mirror","span")),
+                          mirror=bool(board and board.mapping in ("mirror","span")), span=span)
     warnings.clear()
     flags = [*common, "-I", overlay/WIFI, "-I", overlay/"orchard", "-I", tmp, *cxx]
     if board:
@@ -442,6 +442,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     if board_source is not None:
         from peer_board import Board, BASE
         board = Board.checked(board_source, source/BASE/"MacOS/MarvellW8897Kext", revision)
+        board.startup(tmp/MLAN)
     require(not threads or revision in CONTROLLERS, "Concurrent timing fixtures require a supported controller")
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
 
@@ -513,6 +514,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         direct.append("-DORCHARD_HOST_MAILBOX")
     if revision == 18:
         direct.append("-DORCHARD_PEER_FUSION")
+        if board and board.kind=="proof":
+            direct.append("-DORCHARD_REGION_REVIEW")
     clang(["-I", ROOT/"radio/native", *cpp, *direct, "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
            "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-DDEBUG_LEVEL1", "-isystem", tmp/MLAN,
            "-Wall", "-Wextra", "-Werror", "-include", "NativeApple.hpp", "-include", "PeerVisit.hpp",

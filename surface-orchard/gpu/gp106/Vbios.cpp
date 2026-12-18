@@ -28,6 +28,9 @@ struct Reader {
     const char *imageStage="conflicting-primary";
 #ifdef ORCHARD_BOARD_SPAN
     const char *identity="primary-device";
+#ifdef ORCHARD_BOARD_PROOF
+    uint32_t *evidence=nullptr;
+#endif
 #endif
 #endif
 #endif
@@ -144,7 +147,22 @@ Result Reader::images() {
                 type==3 ? (list ? "efi-list" : id ? "efi-class" : "efi-device") :
                 type==0xe0 ? (id ? "extension-class" : "extension-device") :
                 (id ? "aux-class" : "aux-device");
-            return Result::wrongDevice;
+#ifdef ORCHARD_BOARD_PROOF
+            // E0 supplies data for primary-image offsets. Diagnose the
+            // remaining structure in scratch, but never export this layout.
+            if (evidence && index && type==0xe0 && !layout.primary.offset &&
+                !layout.extension.bytes && !*evidence) {
+                auto field=[](uint16_t value,uint16_t expected) -> unsigned {
+                    return !value ? 0 : value==expected ? 1 : value==0xffff ? 2 : 3;
+                };
+                const unsigned signature=file.is(pcir,0x52494350) ? 1 :
+                                         file.is(pcir,0x5344504e) ? 2 : 3;
+                const unsigned kind=!data[15] ? 0 : data[15]==3 ? 1 : 2;
+                *evidence=(signature<<6)|(field(le16(data+4),0x10de)<<4)|
+                          (field(le16(data+6),0x1c20)<<2)|kind;
+            } else
+#endif
+                return Result::wrongDevice;
         }
 #endif
         if (!index) {
@@ -339,7 +357,12 @@ Result inspect(Bytes file, Layout &output) {
     return inspectBoard(file,output,reason);
 }
 
+#ifdef ORCHARD_BOARD_PROOF
+Result inspectBoard(Bytes file, Layout &output,const char *&reason,uint32_t *evidence) {
+    if (evidence) *evidence=0;
+#else
 Result inspectBoard(Bytes file, Layout &output,const char *&reason) {
+#endif
     reason="image-range";
 #ifdef ORCHARD_BOARD_MIRROR
     // Only the complete, twice-compared EEPROM aperture can establish a
@@ -369,6 +392,9 @@ Result inspect(Bytes file, Layout &output) {
     output = {};
     if (!file.p || file.size > maxBytes) return Result::malformed;
     Reader reader{file, {}, {}, 0};
+#ifdef ORCHARD_BOARD_PROOF
+    reader.evidence=evidence;
+#endif
     Result result = reader.images();
 #ifdef ORCHARD_BOARD_OWNER
     const bool images=result==Result::layoutOnly;
@@ -394,6 +420,12 @@ Result inspect(Bytes file, Layout &output) {
     case Result::falconTable: reason="falcon-table"; break;
     case Result::application: reason=reader.applicationStage; break;
     case Result::layoutOnly: reason=nullptr; break;
+    }
+#endif
+#ifdef ORCHARD_BOARD_PROOF
+    if (evidence && *evidence && result==Result::layoutOnly) {
+        reason="extension-unverified";
+        return Result::wrongDevice;
     }
 #endif
     if (result == Result::layoutOnly) output = reader.layout;

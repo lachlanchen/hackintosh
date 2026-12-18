@@ -112,15 +112,16 @@ prompt login. For standalone daily use, start internal macOS normally.
 **Which boot?** On this Surface, plain internal macOS (Kingston disconnected)
 is the daily choice for automatic native Wi-Fi, Bluetooth firmware, both
 color cameras and touch. Use AC and sign in within three minutes. With the
-Kingston, `configfile /span.cfg` and **no further key** selects the checked
+Kingston, `configfile /proof.cfg` and **no further key** selects the checked
 `work.cfg` after five seconds. This adds typing protection and needs the
 separate network adapter. Neither path opens a camera automatically.
 
-**Attended diagnostics only:** [Span](docs/FUSION.md#span) checks the
-physical Marvell BARs and shared GTX EFI image metadata. Press `a` within
+**Attended diagnostics only:** [Proof](docs/FUSION.md#proof) checks the
+GTX extension record and paired Marvell startup. Press `a` within
 five seconds **only** for this test. It holds Wi-Fi, Bluetooth firmware and
 RGB service until the ordered manual checks. Never use this branch as a
-daily EFI. No CUDA or AirDrop release. Do not retry the old Mirror attachment.
+daily EFI. Span transferred the Marvell firmware but failed initialization;
+the GTX rejected a secondary image. No CUDA or AirDrop release.
 
 **Previous test:** `configfile /max.cfg` opens the
 [manual audit entry](docs/FUSION.md#direct-test-shortcut) without a
@@ -204,7 +205,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
-| Current manual checks | `configfile /mirror.cfg`, then A | [Mirror](docs/FUSION.md#mirror). No key selects automatic work after five seconds. |
+| Current manual checks | `configfile /proof.cfg`, then A | [Proof](docs/FUSION.md#proof). No key selects automatic work after five seconds. |
 | Previous manual checks | `configfile /pace.cfg`, then A | [Timed board comparison](docs/FUSION.md#timed-board-comparison). ROM walk completed but controller startup stopped before firmware. |
 | Previous manual checks | `configfile /link.cfg`, then A | [Retained mapper](docs/FUSION.md#retained-radio-handoff). GTX ROM comparison timed out before the radio test. |
 | Previous combined tests | `configfile /max.cfg` | Same drivers as `audit.cfg` then A. Manual startup; known radio attachment failure. |

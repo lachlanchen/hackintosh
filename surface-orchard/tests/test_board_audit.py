@@ -42,6 +42,7 @@ class StationChoice(unittest.TestCase):
             (state.OWNER_GPU_UUID,state.AUDIT_CAMERA_UUID,state.OWNER_WIFI_UUID),
             (state.MIRROR_GPU_UUID,state.AUDIT_CAMERA_UUID,state.MIRROR_WIFI_UUID),
             (state.SPAN_GPU_UUID,state.AUDIT_CAMERA_UUID,state.SPAN_WIFI_UUID),
+            (state.PROOF_GPU_UUID,state.AUDIT_CAMERA_UUID,state.PROOF_WIFI_UUID),
         ]
         self.assertEqual(table,[[s.replace("-","").lower() for s in row] for row in expected])
         self.assertFalse({v for _,_,v in expected} & post.STATION_REVISIONS.keys())
@@ -143,6 +144,15 @@ class AuditMenu(unittest.TestCase):
             changed=owner.project(original)
         self.assertEqual({k for k in changed if changed[k]!=original[k]},{pace.GPU,radio})
         self.assertRaises(ValueError,owner.pair,[Path(__file__)]*2,lambda p:p)
+
+    def test_proof_requires_span_reference_and_two_changes(self):
+        radio=owner.lease.base.WIFI_BIN
+        old={str(i):"a"*64 for i in range(389)}|{pace.GPU:pace.gp106_imports.SPAN[1],radio:owner.SPAN_WIFI}
+        self.assertRaises(ValueError,owner.proof_project,old)
+        self.assertRaises(ValueError,owner.pair_profiles,False,True,True)
+        with patch.object(owner.lease.base,"fingerprint",side_effect=[owner.SPAN_TREE,owner.PROOF_TREE]):
+            new=owner.proof_project(old)
+        self.assertEqual({k for k in new if new[k]!=old[k]},{pace.GPU,radio})
 
     def test_new_menus_require_work_and_an_explicit_hardware_key(self):
         from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS

@@ -411,6 +411,13 @@ def board_note(row):
         return "Board reader: no observation."
     text="Board reader: "+row["board"]+". No firmware initialization."
     if row.get("gpu")=="released" and row["board"]=="unrecognized-and-released" and row.get("owner"):
+        if "extension_kind" in row:
+            kind=row["extension_kind"]
+            signature=("", "PCIR", "NPDS", "RGIS")[kind>>6]
+            vendor=("zero","NVIDIA","unset","other")[(kind>>4)&3]
+            device=("zero","GP106","unset","other")[(kind>>2)&3]
+            category=("zero","display","other")[kind&3]
+            text+=f" Untrusted E0: {signature}, vendor {vendor}, device {device}, class {category}."
         return text+" Layout check: "+row["layout_refusal"]+"."
     if row.get("gpu")!="released" or row["board"]!="layout-checked-and-released":
         return text
