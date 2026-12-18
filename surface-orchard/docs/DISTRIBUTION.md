@@ -148,13 +148,15 @@ wake can refresh the menu, not request power. Opening the saved list
 cannot grant eligibility. On a missing recheck it discards the list
 and keeps the last verified mode; a changed mode withdraws approval.
 
-After the Marvell port appears
-the menu checks for one matching CoreWLAN interface, at most three times
-on its existing status timer. It requests power at most once per boot
-and never selects a network, powers up after sleep, or runs a privileged
-command. A connected interface consumes the decision without requesting
-power. Even a join observed during the last readiness query or after
-all three queries cancels any pending check and records the boot.
+The menu checks for a published Marvell port at 0, 2, 5, 10, 20, 35,
+55, 80 and 110 seconds after identifying the daily driver. New checks
+expire after two minutes. They no longer wait for the 20-second icon
+refresh. A missing port before publication does not call CoreWLAN.
+After publication, disappearance or a different port cancels the attempt.
+Only one readiness check can be pending. The menu requests power at most
+once per boot and never selects a network, powers up after sleep or
+runs a privileged command. An already linked interface observed during
+the checks consumes the decision and cancels pending work.
 Manual power-off after that decision is respected across menu restarts.
 A loaded GTX qualification or radio-mapper driver blocks the power
 request. This does not start a lab driver during normal boot.

@@ -24,7 +24,7 @@ from verify_recovery import digest
 
 # Recorded internal readback, not a recipe for building a different Surface.
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
-MENU = "9d4236ae58ebfe9ceb35f729532e55ee1fe42bceb3ec4658b01aaec62beffc28"
+MENU = "c723cf46bfa34d699f437ee3ebf8a1f1410c4eed45bffd8d30af996bec3f76f7"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -95,7 +95,41 @@ def touch():
             digest(path) == TOUCH)
 
 
-def check(esp=None):
+def check_usb(usb):
+    """Check the mounted Work default and latest manual pair, never mount or publish."""
+    import stage_fusion as base
+    import stage_owner as owner
+    import stage_work as work
+    from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
+
+    original = base.volume_identity(usb, internal=False)
+    if not original[1] or owner.PROOF.slug not in WORK_MENUS:
+        raise ValueError("Missing drive identity or reviewed menu")
+    menus = [Choice(slug, "", "", MENU_REVISIONS[slug]) for slug in WORK_MENUS]
+
+    def check_menus():
+        for trial in [work.WORK, *menus]:
+            shortcut = usb / (trial.slug + ".cfg")
+            if not base.plain(shortcut) or shortcut.read_bytes() != trial.shortcut:
+                raise ValueError("Changed shortcut: " + trial.slug + ".cfg")
+
+    check_menus()
+    for entry, count, expected in ((work.WORK, 388, work.TREE), (owner.PROOF, 391, owner.PROOF_TREE)):
+        directory = usb / "SB2" / entry.slug
+        if directory.resolve(strict=True) != directory or not directory.is_dir() or directory.stat().st_dev != original[0]:
+            raise ValueError("Unexpected USB profile location")
+        files = inventory(directory)
+        if len(files) != count or fingerprint(files) != expected:
+            raise ValueError("Unconfirmed " + entry.slug + " files")
+    check_menus()
+    if base.volume_identity(usb, internal=False) != original:
+        raise ValueError("Drive changed during readback")
+    print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work and Proof payloads matched.")
+    print("Kingston: configfile /proof.cfg, then wait for automatic devices including the typing guard.")
+    print("Manual GTX and radio checks require A. This is not a recovery or hardware test.")
+
+
+def check(esp=None, *, usb=None):
     if not os.getuid() or not os.geteuid():
         raise ValueError("Check the login jobs as the desktop user, without sudo")
     data = report()
@@ -144,6 +178,16 @@ def check(esp=None):
         passed = False
     if data.get("fusion_trial") or data.get("compute_trial"):
         print("The daily power setting does not start the radio on this test boot.")
+    if usb is not None:
+        from check_restart import route_present
+        try:
+            check_usb(usb)
+            if data.get("ac_power") is not True or not route_present():
+                print("  CHECK: USB automatic startup needs AC and independent en1 as the primary route.")
+                passed = False
+        except (OSError, ValueError, KeyError, plistlib.InvalidFileException, subprocess.SubprocessError) as exc:
+            print("  CHECK: Kingston defaults:", exc)
+            passed = False
     if esp is None:
         print("EFI not checked. --efi accepts the existing read-only internal mount.")
     if passed:

@@ -10,7 +10,11 @@ final class NativePower {
     private let boot: String?
     private var pending: DispatchWorkItem?
     private var finished = false
-    private var checksLeft = 3
+    // The port and CoreWLAN's service can arrive at different times.
+    // Bound the login window; a readiness check is not a power retry.
+    static let offsets: [TimeInterval] = [0, 2, 5, 10, 20, 35, 55, 80, 110]
+    private var checksLeft = offsets.count
+    private var firstPort: Link?
 
     init(_ prefs: UserDefaults, boot: String? = NativePower.session()) {
         self.prefs = prefs
@@ -53,9 +57,20 @@ final class NativePower {
         return true
     }
 
+    var waiting: Bool {
+        guard let boot = boot else { return false }
+        return !finished && enabled && prefs.string(forKey: completed) != boot
+    }
+
     func beginCheck(_ original: Link) -> DispatchWorkItem? {
-        guard enabled, !finished, let boot = boot, prefs.string(forKey: completed) != boot,
-              original.native, original.validPort else { return nil }
+        guard waiting else { return nil }
+        if let first = firstPort, !original.native || !original.validPort ||
+            first.entry != original.entry || first.interface != original.interface {
+            cancel()
+            return nil
+        }
+        guard original.native, original.validPort else { return nil }
+        firstPort = original
         // An automatic join can win the race with the last readiness query.
         // Remember it even when no further power queries are allowed.
         if original.active {

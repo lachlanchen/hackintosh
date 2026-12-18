@@ -254,9 +254,11 @@ def nvgpu_reference(folder, tmp, flags):
     return ["-DORCHARD_VBIOS_NVGPU", obj]
 
 
-def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_rom=None, reference_sha256=None):
+def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_rom=None, reference_sha256=None, proof=False):
     sequence = sequence or port
     comparing = reference_rom is not None or reference_sha256 is not None
+    if proof and (sequence or comparing or nouveau or nvgpu):
+        raise ValueError("Proof replay is separate from reference comparison and power checks")
     if sequence and (image or comparing):
         raise ValueError("The PPWR sequence comparison accepts generated images only")
     if comparing:
@@ -268,6 +270,9 @@ def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_r
         flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
                  "-fno-sanitize-recover=all"]
         extra = reference(nouveau, work, flags) if nouveau else []
+        if proof:
+            extra.extend("-DORCHARD_BOARD_"+name for name in ("OWNER","MIRROR","SPAN","PROOF"))
+            extra.append("-DORCHARD_REPLAY")
         if nvgpu:
             extra.extend(nvgpu_reference(nvgpu, work, flags))
             if sequence:
@@ -311,11 +316,13 @@ if __name__ == "__main__":
     parser.add_argument("--image", type=Path, help="Previously saved ROM, not a live device")
     parser.add_argument("--reference-rom", type=Path, help="Independent full 576 KiB board reference")
     parser.add_argument("--reference-sha256", help="Already reviewed reference digest, not computed here")
+    parser.add_argument("--proof", action="store_true",
+                        help="compare strict Span and diagnostic Proof decisions offline; no approval")
     parser.add_argument("--sequence", action="store_true", help="Also check synthetic PPWR control transitions")
     parser.add_argument("--port", action="store_true", help="Include the PPWR adapter on synthetic PCI mappings")
     args = parser.parse_args()
     try:
         raise SystemExit(check(args.reference, args.image, args.nvgpu, args.sequence, args.port,
-                               reference_rom=args.reference_rom, reference_sha256=args.reference_sha256))
+                               reference_rom=args.reference_rom, reference_sha256=args.reference_sha256, proof=args.proof))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))

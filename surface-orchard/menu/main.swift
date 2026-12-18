@@ -253,7 +253,18 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self = self, !self.awake.isCancelled else { return }
             self.radio = profile.radio
             self.powerSupported = profile.power
-            if !wake && profile.power { self.nativePower.observe(Link.read()) }
+            if !wake && profile.power {
+                let deadline = ProcessInfo.processInfo.systemUptime + 120
+                for offset in NativePower.offsets {
+                    self.later(offset) { [weak self] in
+                        guard let self = self, self.powerSupported, self.radio == .nativeTrial,
+                              self.nativePower.waiting, ProcessInfo.processInfo.systemUptime <= deadline else { return }
+                        let link = Link.read()
+                        self.icon(link)
+                        self.nativePower.observe(link)
+                    }
+                }
+            }
             self.rebuild()
             guard profile.background else { return }
             self.pods.schedule(wake ? 8 : 12)
@@ -302,7 +313,6 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self = self else { return }
             let link = self.linkState()
             self.icon(link)
-            if self.powerSupported && self.radio == .nativeTrial { self.nativePower.observe(link) }
         }
         timer?.tolerance = 5
         if CommandLine.arguments.contains("--test-radio-menu") {
@@ -1155,14 +1165,18 @@ if CommandLine.arguments.contains("--test-airpods") {
             precondition(latePair.missingPair(otherAudio: false, ambiguous: false) == .stop)
         }
         let empty = AirPodsAttempt(manual: manual)
-        for i in 1...(manual ? 1 : 3) {
+        let waits = manual ? [] : AirPodsAttempt.delays
+        precondition(empty.nextDelay == nil)
+        for i in 0...waits.count {
             precondition(empty.check(authorized: true, powered: true) == .inspect)
-            precondition(empty.missingPair(otherAudio: false, ambiguous: false) == (manual || i == 3 ? .stop : .wait))
+            precondition(empty.missingPair(otherAudio: false, ambiguous: false) == (i == waits.count ? .stop : .wait))
+            precondition(empty.nextDelay == (i == waits.count ? nil : waits[i]))
         }
         precondition(empty.check(authorized: true, powered: true) == .stop)
         let late = AirPodsAttempt(manual: manual)
-        for i in 1...3 {
-            precondition(late.check(authorized: true, powered: false) == (manual || i == 3 ? .stop : .wait))
+        for i in 0...waits.count {
+            precondition(late.check(authorized: true, powered: false) == (i == waits.count ? .stop : .wait))
+            precondition(late.nextDelay == (i == waits.count ? nil : waits[i]))
         }
         precondition(late.check(authorized: true, powered: true) == .stop)
         for mask in 0..<16 {
@@ -1253,7 +1267,9 @@ if CommandLine.arguments.contains("--test-native-power") {
     var changed = ready
     changed.active = true
     let late = NativePower(prefs, boot: "C")
-    for _ in 0..<3 {
+    precondition(NativePower.offsets.first == 0 && NativePower.offsets.last! < 120)
+    precondition(late.beginCheck(Link()) == nil && late.waiting)
+    for _ in NativePower.offsets {
         let ticket = late.beginCheck(ready)!
         precondition(late.beginCheck(ready) == nil)
         late.notReady(ticket)
@@ -1268,9 +1284,13 @@ if CommandLine.arguments.contains("--test-native-power") {
                   Link(present: true, interface: "en6", entry: 8, native: true),
                   Link(present: true, interface: "en7", entry: 7, native: true)] {
         precondition(!NativePower.matches(wrong, ready) && !NativePower.matches(ready, wrong))
+        let changedPort = NativePower(prefs, boot: UUID().uuidString)
+        let ticket = changedPort.beginCheck(ready)!
+        precondition(changedPort.beginCheck(wrong) == nil && ticket.isCancelled && !changedPort.waiting)
+        precondition(changedPort.beginCheck(ready) == nil)
     }
     prefs.removePersistentDomain(forName: domain)
-    print("PASS: one Apple power decision per boot, cancellation, active link and port identity")
+    print("PASS: bounded delayed port checks, one Apple power decision, cancellation and port identity")
     exit(0)
 }
 

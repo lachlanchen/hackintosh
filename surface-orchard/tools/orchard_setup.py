@@ -51,8 +51,13 @@ def main(argv=None):
             cmd.add_argument("--query-gpu", metavar="FIELDS",
                              help="cached PCI fields only, comma separated; no NVML or GPU commands")
             cmd.add_argument("--format", metavar="csv[,noheader][,nounits]")
+    results = commands.add_parser("results", allow_abbrev=False, help="read the last local GPU and station result")
+    results.add_argument("--capture-stopped", action="store_true",
+                         help="save a stopped paired startup rejection from cached driver properties")
     defaults = commands.add_parser("check-defaults", allow_abbrev=False,
                                    help="verify installed daily services independently of the running profile")
+    defaults.add_argument("--usb", type=Path, metavar="MOUNT",
+                          help="also check the mounted Kingston Work defaults and Proof profile")
     defaults.add_argument("--efi", type=Path, metavar="MOUNT",
                           help="also check an already mounted, read-only internal EFI")
     base = commands.add_parser("daily-base", allow_abbrev=False,
@@ -201,9 +206,12 @@ def main(argv=None):
             print("\n".join(PCI_FIELDS))
             return 0
         return query_pci(args.query_gpu, args.format)
+    if args.action == "results":
+        from fusion_results import show
+        return show(args.capture_stopped)
     if args.action == "check-defaults":
         from check_defaults import check
-        return check(args.efi)
+        return check(args.efi, usb=args.usb)
     if args.action == "daily-base":
         if args.new is not None:
             from daily_base import working_copy

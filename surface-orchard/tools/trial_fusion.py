@@ -376,12 +376,23 @@ def startup_boundary(row,controllers):
             type(row.get("controller")) is int and row["controller"]==card.get("IORegistryEntryID") and
             type(card.get("OrchardStationRoleResult")) is int and card["OrchardStationRoleResult"]==3,
             "No matching startup rejection")
-    code=card.get("OrchardStartupBoundary")
+    return boundary_note(card.get("OrchardStartupBoundary"))
+
+
+def boundary_note(code):
     stages=("not observed","owner","buffer","PCI envelope","opcode or length","port or tag",
             "validated reply","unsupported region GET","firmware error","unsupported command")
     require(type(code) is int and 0<=code<len(stages)<<24 and not code&0xff0000 and
             (not code or code>>24), "Invalid startup boundary")
-    return f"Last startup boundary: {stages[code>>24]}, local command {code&0xffff:#06x}."
+    # mlan_hostcmd_ids.h. Several opcodes recur on both firmware ports;
+    # never infer the port or a command index from this observation.
+    names={0x16:"SNMP MIB",0x1e:"RF transmit power",0x20:"RF antenna",0x28:"MAC control",
+           0x4d:"MAC address",0x74:"firmware wake method",0x7f:"rate query",0xd6:"rate configuration",
+           0xd9:"TX buffer",0xdf:"AMSDU aggregation",0xe4:"power save",0x23a:"WMM",0x242:"channel region"}
+    opcode=code&0xffff
+    require(code>>24!=7 or opcode==0x242, "Unexpected optional GET")
+    label=names.get(opcode,"other" if opcode else "none")
+    return f"Last startup boundary: {stages[code>>24]}, local command {opcode:#06x} ({label})."
 
 
 def failed_start(login,row):
@@ -391,7 +402,10 @@ def failed_start(login,row):
     require(login_snapshot()==login,"Changed login after firmware request")
     check_helpers()
     subprocess.run([*ADMIN,TOOL,"--status"],check=True,timeout=10,stdout=subprocess.DEVNULL)
-    print(startup_boundary(row,registry("-c","MarvellW8897Controller",2)))
+    controllers=registry("-c","MarvellW8897Controller",2)
+    print(startup_boundary(row,controllers))
+    from fusion_results import record
+    record(row,3,controllers[0]["OrchardStartupBoundary"])
 
 
 def _submit(action,args,login,row,audit):
@@ -442,9 +456,13 @@ def _submit(action,args,login,row,audit):
         require(after==(expected[action],), "Ambiguous GTX transition. Stop; do not repeat")
     else:
         require(expected[action] in after, "No exact transition. Stop; do not repeat")
+    if now.get("span") and action in ("inspect-board","start"):
+        from fusion_results import record
+        record(now,now.get("role_result",0))
     if action=="start" and now.get("roles"):
         print(role_note(now["role_result"]))
         if audit:
+            print("No reboot needed for the station checks. Run ./orchard wifi before power-on.")
             print("After the physical check, power-on can turn on the published Apple Wi-Fi port once.")
     if rc:
         require(now["inventory"] in ("init-needed-and-released","unknown-table-and-released"),

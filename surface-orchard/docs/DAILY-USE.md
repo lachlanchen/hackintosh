@@ -179,8 +179,10 @@ test discovery and transfers separately.
   whose name contains AirPods. The selected address stays in the local user's
   preferences, not this repository. With prior Bluetooth authorization, the
   menu checks controller power and paired devices after 12 seconds on launch
-  or 8 on wake. A late controller or a still-missing pairing record shares
-  two more checks four seconds apart. Revoked access, ambiguous pairing
+  or 8 on wake. A late controller and a still-missing pairing record share
+  up to five additional checks after delays of 4, 4, 8, 16 and 32 seconds.
+  These are readiness checks, not repeated connection attempts.
+  Revoked access, ambiguous pairing
   records or another connected audio device stop automatic reconnect. It makes at
   most one authenticated link request, skips a different connected Bluetooth
   audio device, and never switches audio output or disconnects a peer. A

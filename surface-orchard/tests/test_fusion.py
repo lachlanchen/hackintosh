@@ -273,6 +273,19 @@ class CombinedTrial(unittest.TestCase):
         self.assertEqual(self.next(),("start",))
         with patch.dict(card,{f.ROLE_RESULT:1}):
             self.assertRaises(ValueError,self.next)
+        if self.snapshot().get("span"):
+            args=(self.loaded,[self.port],self.bdf,[self.c],[self.w])
+            self.assertRaises(ValueError,f.rejected_station,*args)
+            with patch.dict(card,{f.ROLE_RESULT:3}):
+                self.assertRaises(ValueError,self.next)
+                report=f.rejected_station(*args)
+                self.assertEqual(report["controller"],108)
+                self.assertNotIn("gpu",report)
+                self.assertNotIn("role_result",report)
+                for bad in ({"OrchardNativePort":True},{"OrchardStationMapper":"other"},
+                            {f.ROLE_RESULT:True},{f.ROLE_RESULT:1}):
+                    with patch.dict(card,bad):
+                        self.assertRaises(ValueError,f.rejected_station,*args)
         with patch.dict(self.camera,OrchardCameraMapState="rgb-ready"):
             self.assertRaises(ValueError,self.next)
         for bad in (109,True,None):

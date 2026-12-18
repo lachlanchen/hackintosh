@@ -3511,6 +3511,16 @@ No bytes, addresses or firmware image are retained. The board fixtures
 exercise all three signatures, alternate IDs, a missing BIT and a bad
 primary. These are parser tests, not NVIDIA computation.
 
+**Offline replay.** Run `python3 -B tools/check_gp106_vbios.py --proof`
+to compare strict and diagnostic decisions on 144 generated E0 cases.
+Only the three matching signature variants supplied layouts; 141 mismatches
+remained rejected. Add `--image "$SAVED_ROM"` for a previously saved
+private regular file. Both decisions use the same unmodified input.
+An unsupported layout still returns 77. Replay is separate from
+reference matching and PMU tests. No actual Surface board image was
+available on the stopped Span boot, and the saved result categories
+cannot reconstruct one.
+
 #### Narrow PCI access for identification and inventory
 
 The installed audit driver still calls the IOPCI memory-enable helper.

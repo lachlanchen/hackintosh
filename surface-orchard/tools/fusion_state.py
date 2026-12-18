@@ -394,6 +394,32 @@ def uptime_us():
 
 
 def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
+    result,card=_matched(loaded,ports,bdf,cameras,radios,legacy_absent=legacy_absent)
+    if card is not None and ROLE_RESULT in card:
+        value=card[ROLE_RESULT]
+        require(result.get("roles") and type(value) is int and value in (1,2), "Unexpected role readback")
+        result["role_result"]=value
+    return result
+
+
+def rejected_station(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
+    """Postmortem only. Never return a row usable by next_steps."""
+    row,card=_matched(loaded,ports,bdf,cameras,radios,legacy_absent=legacy_absent)
+    require(row.get("span") and row.get("roles") and row["gpu"] in ("released","retired") and
+            row["camera"]=="sealed" and row["radio"]==RELEASED and card is not None and
+            card.get("IOPCIUseDeviceMapper") is True and card.get("OrchardStationMapper")=="device-v1" and
+            card.get("OrchardNativeController") is True and "OrchardNativePort" not in card and
+            type(card.get(ROLE_RESULT)) is int and card[ROLE_RESULT]==3,
+            "No terminal station rejection")
+    report={k:row[k] for k in ("generation","controller","proof","board","layout_refusal",
+                               "extension_kind","pmu_result","mapper_check") if k in row}
+    if "OrchardStartupBoundary" in card:
+        require(row.get("proof"),"Unexpected startup boundary")
+        report["boundary"]=card["OrchardStartupBoundary"]
+    return report
+
+
+def _matched(loaded, ports, bdf, cameras, radios, *, legacy_absent):
     from orchard_postboot import INVENTORY_UUID, recorded_gtx
     from check_gpu import aperture_policy, path_summary, verified_inventory
     require(len(cameras)==len(radios)==1, "Require the combined camera and radio")
@@ -549,11 +575,8 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
         require(type(identity) is int and 0<identity<1<<64 and identity not in ids,
                 "Invalid controller lifetime")
         result["controller"]=identity
-        if ROLE_RESULT in siblings[0]:
-            value=siblings[0][ROLE_RESULT]
-            require(roles and type(value) is int and value in (1,2), "Unexpected role readback")
-            result["role_result"]=value
-    return result
+        return result,siblings[0]
+    return result,None
 
 
 def next_steps(row, controllers):

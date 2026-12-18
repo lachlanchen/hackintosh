@@ -3,6 +3,7 @@ from io import StringIO
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +13,44 @@ import orchard_setup
 
 
 class DefaultTests(unittest.TestCase):
+    def test_usb_work_default_and_manual_payload(self):
+        import stage_fusion as base
+        import stage_owner as owner
+        import stage_work as work
+        from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()) as out:
+            root = Path(tmp).resolve()
+            for slug in ("work", "proof"):
+                (root/"SB2"/slug).mkdir(parents=True)
+            for slug in WORK_MENUS:
+                (root/(slug+".cfg")).write_bytes(Choice(slug,"","",MENU_REVISIONS[slug]).shortcut)
+            (root/"work.cfg").write_bytes(work.WORK.shortcut)
+            daily = {str(i):"a"*64 for i in range(388)}
+            manual = {str(i):"b"*64 for i in range(391)}
+            identity = root.stat().st_dev, "volume"
+            with patch.object(base, "volume_identity", return_value=identity) as mounted, \
+                 patch.object(defaults,"inventory",side_effect=lambda d: daily if d.name=="work" else manual), \
+                 patch.object(work,"TREE",defaults.fingerprint(daily)), \
+                 patch.object(owner,"PROOF_TREE",defaults.fingerprint(manual)):
+                defaults.check_usb(root)
+                self.assertIn("Work and Proof payloads matched",out.getvalue())
+                for table in (daily,manual):
+                    with patch.dict(table,{"1":"changed"}):
+                        self.assertRaises(ValueError,defaults.check_usb,root)
+                menu = root/"proof.cfg"
+                original = menu.read_bytes()
+                for old,new in ((b"default=0",b"default=1"),(b"timeout=5",b"timeout=0"),
+                                (b"/SB2/work/",b"/SB2/other/")):
+                    menu.write_bytes(original.replace(old,new))
+                    self.assertRaises(ValueError,defaults.check_usb,root)
+                menu.write_bytes(original)
+                mounted.side_effect = [identity,(identity[0],"changed")]
+                self.assertRaises(ValueError,defaults.check_usb,root)
+        with patch.object(defaults,"check",return_value=0) as check:
+            self.assertEqual(orchard_setup.main(["check-defaults","--usb","/Volumes/ubuntu"]),0)
+            check.assert_called_once_with(None,usb=Path("/Volumes/ubuntu"))
+
     def test_selected_profile_is_not_evidence_for_installed_files(self):
         data = {"macos_build": "24G720", "compute_trial": "physical-v2"}
         with patch.object(defaults.os, "getuid", return_value=501), \

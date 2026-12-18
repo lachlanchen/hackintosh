@@ -325,12 +325,69 @@ void requirements(const Layout &layout, bool pre) {
                 name, need.imem, need.dmem);
 }
 
+#ifdef ORCHARD_REPLAY
+// Use the same bytes twice. An E0 diagnostic must never turn a Span
+// rejection into a usable DEVINIT plan, even on a well-formed directory.
+Result replay(const Buffer &bytes, size_t n, Layout &out, bool verbose) {
+    const orchard::firmware::Bytes input{bytes.data(), n};
+    Layout strict{};
+    const char *spanReason=nullptr, *proofReason=nullptr;
+    uint32_t evidence=0;
+    const auto first=inspectBoard(input,strict,spanReason);
+    const auto second=inspectBoard(input,out,proofReason,&evidence);
+    if (evidence) {
+        assert(first==Result::wrongDevice && spanReason && proofReason);
+        assert(!std::strcmp(spanReason,"extension-device") || !std::strcmp(spanReason,"extension-class"));
+        assert(second!=Result::layoutOnly && !out.images && !out.devinit.code.bytes && !out.version);
+    } else {
+        assert(first==second && ((!spanReason && !proofReason) ||
+               (spanReason && proofReason && !std::strcmp(spanReason,proofReason))));
+    }
+    if (verbose) {
+        std::printf("Span: %s; Proof: %s; E0 category: 0x%02x. Offline only.\n",
+                    spanReason ? spanReason : "layout",proofReason ? proofReason : "layout",evidence);
+    }
+    return second;
+}
+
+void replayChecks() {
+    auto bytes=romFixture(0,512,true,true,1);
+    const unsigned d=primary+512+pcir;
+    const unsigned vendors[]={0,0x10de,0xffff,0x1234};
+    const unsigned devices[]={0,0x1c20,0xffff,0x1c02};
+    unsigned accepted=0,rejected=0;
+    for (unsigned sig:{0x52494350u,0x5344504eu,0x53494752u}) {
+        for (unsigned vendor:vendors) for (unsigned device:devices) for (unsigned kind:{0u,3u,2u}) {
+            dword(bytes,d,sig);
+            word(bytes,d+4,vendor);
+            word(bytes,d+6,device);
+            bytes[d+15]=uint8_t(kind);
+            Layout out{};
+            auto verdict=replay(bytes,bytes.size(),out,false);
+            if (vendor==0x10de && device==0x1c20 && kind==3) {
+                assert(verdict==Result::layoutOnly);
+                ++accepted;
+            } else {
+                assert(verdict==Result::wrongDevice);
+                ++rejected;
+            }
+        }
+    }
+    assert(accepted==3 && rejected==141);
+    std::puts("Span/Proof replay: 144 synthetic E0 combinations; no new acceptance.");
+}
+#endif
+
 int saved(bool board) {
     Buffer bytes(maxBytes + 1);
     const size_t n = std::fread(bytes.data(), 1, bytes.size(), stdin);
     if (std::ferror(stdin) || n > maxBytes) return 1;
     Layout out{};
+#ifdef ORCHARD_REPLAY
+    Result why = replay(bytes,n,out,true);
+#else
     Result why = inspect({bytes.data(), n}, out);
+#endif
     if (why != Result::layoutOnly) {
         const char *reason[] = {"image structure", "device mismatch", "ambiguous record",
             "checksum", "missing BIT data", "unsupported BIT", "initialization data",
@@ -448,6 +505,9 @@ int main(int argc, char **argv) {
     if (argc == 2 && !std::strcmp(argv[1], "--saved")) return saved(false);
     if (argc == 2 && !std::strcmp(argv[1], "--saved-board")) return saved(true);
     if (argc != 1) return 1;
+#ifdef ORCHARD_REPLAY
+    replayChecks();
+#endif
 #ifdef ORCHARD_BOARD_WINDOW
     checkBoard();
 #endif

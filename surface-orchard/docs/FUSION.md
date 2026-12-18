@@ -57,6 +57,32 @@ Kingston publication and readback passed: 391 Proof files, unchanged
 prior profiles and shortcuts including Span and the 388-file Work
 default, plus 1,042 recovery files and the rollback helpers. No reboot.
 
+### Local results
+
+`./orchard results` reads a small historical record, not the live
+GPU or radio. The board result survives a subsequent radio failure,
+logout or reboot. On Span and Proof the manual tool records the
+confirmed board transition, then updates it with a confirmed station
+result. On a Proof timeout it records a confirmed rejection after the
+veto and single status read. A missing later stage is not evidence that
+the device succeeded or failed.
+
+If the terminal closed after a rejection was published, use
+`./orchard results --capture-stopped` on that same stopped login.
+This checks the matched drivers, boot and controller lifetimes,
+released GPU or station-only branch, sealed camera, released radio
+mapping and exact rejection twice. It issues no device request.
+A pending GPU operation, changed observation or missing terminal
+result prevents capture. This path recovered the physical Span
+`extension-device` and paired startup rejection from registry properties
+without another hardware request. Older Span did not record an opcode.
+
+The user-only `private/last-fusion-result.json` is replaced atomically.
+It excludes boot and registry identifiers, networks, firmware bytes and
+camera data. The saved file is never a login report, permission to
+repeat a request or a substitute for checking the physical panel.
+The normal trial path still rejects a failed role result.
+
 ## Span
 
 **2026-12-18, 24G720.** For daily use, shut down and disconnect Kingston,

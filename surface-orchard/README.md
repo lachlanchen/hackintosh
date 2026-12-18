@@ -89,6 +89,14 @@ The check distinguishes the menu's daily Wi-Fi power preference from
 the running profile. An explicit opt-out or unrecognized setting
 needs review; the check never changes it.
 
+**Before another test boot:** `./orchard check-defaults --usb /Volumes/ubuntu`
+also checks the mounted Kingston's Work and Proof files and the seven
+reviewed automatic menus. No internal Ubuntu mount is needed. This is
+not a substitute for the full recovery check before a hardware test.
+Read `./orchard results` from any boot to see the last
+[local GPU and radio result](docs/FUSION.md#local-results).
+Do not reboot or repeat firmware startup just to recover that output.
+
 **Future changes:** use the [private daily reference](docs/FIELD-GUIDE.md#daily-reference),
 not a GPU or recovery entry, as the starting point for this machine.
 `./orchard daily-base` verifies it without mounting a disk.

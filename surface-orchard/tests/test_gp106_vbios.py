@@ -76,6 +76,15 @@ class SavedRomTests(unittest.TestCase):
                     check(None, Path("b"), reference_rom=Path("ref"), reference_sha256="0"*64, **test)
             run.assert_not_called()
 
+    def test_replay_is_not_a_reference_or_power_test(self):
+        with patch("check_gp106_vbios.subprocess.run") as run:
+            for flags in ({"reference_rom":Path("ref")},{"reference_sha256":"0"*64},
+                          {"port":True},{"sequence":True},{"nvgpu":Path("reference")}):
+                with self.assertRaisesRegex(ValueError,"separate"):
+                    check(None,Path("image"),proof=True,**flags)
+            self.assertRaises(ValueError,check,Path("nouveau"),None,proof=True)
+            run.assert_not_called()
+
     def test_size_and_file_type(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

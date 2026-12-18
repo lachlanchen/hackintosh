@@ -6,6 +6,7 @@ import IOBluetooth
 // Late power and late pairing records share one budget. Never retry a request.
 final class AirPodsAttempt {
     enum Decision { case stop, wait, inspect }
+    static let delays: [TimeInterval] = [4, 4, 8, 16, 32]
     private let lock = NSLock()
     private var checks: Int
     private var cancelled = false
@@ -15,7 +16,7 @@ final class AirPodsAttempt {
 
     init(manual: Bool) {
         self.manual = manual
-        checks = manual ? 1 : 3
+        checks = manual ? 1 : Self.delays.count + 1
     }
 
     func cancel() {
@@ -36,6 +37,13 @@ final class AirPodsAttempt {
         guard powered else { return checks > 0 ? .wait : .stop }
         inspected = true
         return .inspect
+    }
+
+    var nextDelay: TimeInterval? {
+        lock.lock(); defer { lock.unlock() }
+        guard !manual, !cancelled, !inspected, !requested, checks > 0,
+              checks <= Self.delays.count else { return nil }
+        return Self.delays[Self.delays.count - checks]
     }
 
     func missingPair(otherAudio: Bool, ambiguous: Bool) -> Decision {
@@ -128,7 +136,7 @@ final class AirPods {
                 }
                 return
             case .wait:
-                self.dispatch(attempt, delay: 4)
+                if let delay = attempt.nextDelay { self.dispatch(attempt, delay: delay) }
                 return
             case .inspect: break
             }
@@ -138,7 +146,7 @@ final class AirPods {
                 $0.deviceClassMajor == kBluetoothDeviceClassMajorAudio }
             guard matches.count == 1, let chosen = matches.first else {
                 if attempt.missingPair(otherAudio: other, ambiguous: matches.count > 1) == .wait {
-                    self.dispatch(attempt, delay: 4)
+                    if let delay = attempt.nextDelay { self.dispatch(attempt, delay: delay) }
                 } else {
                     self.report("Selected pair unavailable; check Bluetooth Settings", attempt)
                 }
