@@ -9,6 +9,9 @@ namespace orchard::pascal::frame {
 // A failed unmap stays failed even if releasing the other slots succeeds.
 struct BoardAudit {
 #ifdef ORCHARD_BOARD_AUDIT
+#ifdef ORCHARD_BOARD_OWNER
+    const char *layout=nullptr;
+#endif
     const char *phase="not-entered";
     const char *fault=nullptr;
     bool drops=true;

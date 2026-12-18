@@ -1,0 +1,34 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -8,1 +8,2 @@
+-#include "RadioPhase.hpp"
++#include "RadioPhase.hpp"
++#include "StationOwnership.hpp"
+@@ -20,1 +21,1 @@
+-bool surfaceRadio(IOPCIDevice *device,bool mapped=false) {
++bool surfaceRadio(IOPCIDevice *device,bool mapped=false,IOService *owner=nullptr) {
+@@ -26,1 +27,1 @@
+-        device->getProperty("IOPCIUseDeviceMapper") ||
++        !orchard::fusion::mapperOwner(*device,owner,kOSBooleanTrue) ||
+@@ -95,1 +96,1 @@
+-            !setProperty("OrchardRadioHandoff","lease-v1") ||
++            !setProperty("OrchardRadioHandoff","owner-v2") ||
+@@ -136,2 +137,2 @@
+-static bool handoffRadio(IOPCIDevice *pci) {
+-    if (!surfaceRadio(pci,true) || !marked(pci,"orchard,native-wifi-ready")) return false;
++static bool handoffRadio(IOPCIDevice *pci,IOService *owner=nullptr) {
++    if (!surfaceRadio(pci,true,owner) || !marked(pci,"orchard,native-wifi-ready")) return false;
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -234,3 +234,8 @@
+-    if (!fPCIDevice->registerInterestedDriver(this) || !handoffRadio(fPCIDevice) ||
+-        !fDomain.bind(*fPCIDevice, *this) || !handoffRadio(fPCIDevice) ||
+-        !setProperty("OrchardStationMapper", "device-v1")) {
++    const char *fault=nullptr;
++    if (!fPCIDevice->registerInterestedDriver(this)) fault="power observer";
++    else if (!handoffRadio(fPCIDevice,this)) fault="open owner";
++    else if (!fDomain.bind(*fPCIDevice, *this)) fault="mapper qualification";
++    else if (!handoffRadio(fPCIDevice,this)) fault="bound owner";
++    else if (!setProperty("OrchardStationMapper", "device-v1")) fault="mapper report";
++    if (fault) {
++        IOLog("MarvellW8897: station handoff stopped: %s\n",fault);

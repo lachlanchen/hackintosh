@@ -22,6 +22,9 @@ struct Reader {
     Layout layout;
     Extent reserved[20];
     unsigned count;
+#ifdef ORCHARD_BOARD_OWNER
+    const char *applicationStage="descriptor";
+#endif
 
     bool claim(Extent region) {
         if (!region.bytes || !file.has(region.offset, region.bytes) || count == 20) return false;
@@ -197,16 +200,41 @@ bool Reader::devinitInterface() {
     const uint8_t *data = file.p + a.data.offset;
     const uint8_t *table = data + a.args;
     if (table[0] != 1 || table[1] != 4 || table[2] != 8 || !table[3] ||
-        4u + 8u * table[3] > a.data.bytes - a.args || le32(table + 4) != 1) return false;
+        4u + 8u * table[3] > a.data.bytes - a.args) return false;
+#ifdef ORCHARD_BOARD_OWNER
+    // Read-only survey: a single boot-status slot may precede DEVINIT.
+    // Do not guess the meaning or size of any other leading interface.
+    const bool second=le32(table+4)!=1;
+    if (second && (table[3]!=2 || le32(table+4)!=3 || le32(table+12)!=1)) return false;
+    const uint32_t offset=le32(table+(second ? 16 : 8));
+    if (!second) {
+        for (unsigned i=1;i<table[3];++i)
+            if (le32(table+4+8*i)==1) return false;
+    }
+#else
+    if (le32(table+4)!=1) return false;
     for (unsigned i = 1; i < table[3]; ++i)
         if (le32(table + 4 + 8 * i) == 1) return false;
     const uint32_t offset = le32(table + 8);
+#endif
     if ((offset & 3) || offset > a.data.bytes || a.data.bytes - offset < 56) return false;
     const uint8_t *record = data + offset;
     const uint32_t size = le16(record + 2);
     if (le16(record) != 1 || size < 56 || size > a.data.bytes - offset ||
         (offset < a.args + 4 + 8 * table[3] && a.args < offset + size) ||
         le16(record + 28) != layout.scripts.bytes) return false;
+#ifdef ORCHARD_BOARD_OWNER
+    if (second) {
+        const uint32_t status=le32(table+8);
+        if ((status&3) || status>a.data.bytes-4 ||
+            (status<a.args+20 && a.args<status+4) ||
+            (status<offset+size && offset<status+4)) return false;
+        Extent tables{},scripts{};
+        if (!resolve(le32(record+12),layout.tables.bytes,tables) || tables.offset!=layout.tables.offset ||
+            !resolve(le32(record+20),layout.scripts.bytes,scripts) || scripts.offset!=layout.scripts.offset)
+            return false;
+    }
+#endif
     const uint32_t t = le32(record + 8), s = le32(record + 16);
     if (t < a.data.bytes || s < a.data.bytes || ((t | s) & 3) ||
         t > UINT32_MAX - layout.tables.bytes || s > UINT32_MAX - layout.scripts.bytes ||
@@ -233,6 +261,10 @@ Result Reader::directory(uint32_t addr) {
         if (record.boot.bytes) return Result::ambiguous;
         if (!app(le32(row + 2), record)) return Result::application;
     }
+#ifdef ORCHARD_BOARD_OWNER
+    applicationStage=!layout.devinit.boot.bytes ? "no-devinit" :
+        layout.devinit.dmem ? "dmem-origin" : "interface";
+#endif
     return layout.devinit.boot.bytes && devinitInterface() ? Result::layoutOnly : Result::application;
 }
 }
@@ -249,12 +281,39 @@ bool closedPrefix(Bytes file) {
 }
 #endif
 
+#ifdef ORCHARD_BOARD_OWNER
 Result inspect(Bytes file, Layout &output) {
+    const char *reason=nullptr;
+    return inspectBoard(file,output,reason);
+}
+
+Result inspectBoard(Bytes file, Layout &output,const char *&reason) {
+    reason="image-range";
+#else
+Result inspect(Bytes file, Layout &output) {
+#endif
     output = {};
     if (!file.p || file.size > maxBytes) return Result::malformed;
     Reader reader{file, {}, {}, 0};
     Result result = reader.images();
+#ifdef ORCHARD_BOARD_OWNER
+    const bool images=result==Result::layoutOnly;
+#endif
     if (result == Result::layoutOnly) result = reader.records();
+#ifdef ORCHARD_BOARD_OWNER
+    switch (result) {
+    case Result::malformed: reason="image-chain"; break;
+    case Result::wrongDevice: reason="pci-identity"; break;
+    case Result::ambiguous: reason=images ? "duplicate-record" : "duplicate-image"; break;
+    case Result::checksum: reason=images ? "bit-checksum" : "image-checksum"; break;
+    case Result::missingBit: reason="bit-missing"; break;
+    case Result::unsupportedBit: reason="bit-format"; break;
+    case Result::initData: reason="init-regions"; break;
+    case Result::falconTable: reason="falcon-table"; break;
+    case Result::application: reason=reader.applicationStage; break;
+    case Result::layoutOnly: reason=nullptr; break;
+    }
+#endif
     if (result == Result::layoutOnly) output = reader.layout;
     return result;
 }

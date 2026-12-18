@@ -15,6 +15,7 @@ import stage_daily as daily
 import stage_link as link
 import trial_fusion as request
 import stage_pace as pace
+import stage_owner as owner
 
 
 class StationChoice(unittest.TestCase):
@@ -38,6 +39,7 @@ class StationChoice(unittest.TestCase):
             (state.AUDIT_GPU_UUID,state.AUDIT_CAMERA_UUID,state.AUDIT_WIFI_UUID),
             (state.AUDIT_GPU_UUID,state.AUDIT_CAMERA_UUID,state.HANDOFF_WIFI_UUID),
             (state.PACE_GPU_UUID,state.AUDIT_CAMERA_UUID,state.HANDOFF_WIFI_UUID),
+            (state.OWNER_GPU_UUID,state.AUDIT_CAMERA_UUID,state.OWNER_WIFI_UUID),
         ]
         self.assertEqual(table,[[s.replace("-","").lower() for s in row] for row in expected])
         self.assertFalse({v for _,_,v in expected} & post.STATION_REVISIONS.keys())
@@ -125,6 +127,20 @@ class AuditMenu(unittest.TestCase):
         self.assertNotEqual(original,updated)
         with self.assertRaises(ValueError):
             link.project(updated)
+
+    def test_owner_pair_requires_both_new_binaries(self):
+        default,manual=owner.OWNER.shortcut.split(b"--hotkey=a")
+        self.assertIn(b"set timeout=5\n",default)
+        self.assertIn(b"chainloader /SB2/work/OpenCore.efi;",default)
+        self.assertIn(b"chainloader /SB2/owner/OpenCore.efi;",manual)
+        self.assertNotIn(b"save_env",owner.OWNER.shortcut)
+        radio=owner.lease.base.WIFI_BIN
+        original={str(i):"a"*64 for i in range(389)}|{pace.GPU:pace.gp106_imports.PACE[1],radio:link.WIFI}
+        self.assertRaises(ValueError,owner.project,original)
+        with patch.object(owner.lease.base,"fingerprint",side_effect=[pace.TREE,owner.TREE]):
+            changed=owner.project(original)
+        self.assertEqual({k for k in changed if changed[k]!=original[k]},{pace.GPU,radio})
+        self.assertRaises(ValueError,owner.pair,[Path(__file__)]*2,lambda p:p)
 
     def test_pace_changes_only_gpu_and_keeps_work(self):
         default,manual=pace.PACE.shortcut.split(b"--hotkey=a")

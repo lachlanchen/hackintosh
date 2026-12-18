@@ -4819,6 +4819,29 @@ Apple peer interface before testing discovery and transfers in both
 directions with an iPhone. Wi-Fi association and Bluetooth audio alone
 are not that evidence.
 
+### Controller ownership
+
+The [Pace observation](FUSION.md#station-owner) narrowed the failure
+to controller startup after the matched probe and before the PCI ID log.
+Apple's [PCI open and close implementation](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1987-L2077)
+copies the client's mapper flag to the device on open and removes it
+on close. The previous driver checked for an absent flag even **after**
+opening. That rejects the expected live state. The old build did not
+distinguish the individual returns in that block, so the branch that
+actually failed is not proved by the log alone.
+
+The [Owner patch](../trials/native-owner.patch) uses the same
+[ownership predicate](../radio/fusion/StationOwnership.hpp) on both
+sides of the open. Before open it requires no holder or mapper flag.
+After open it requires this controller as the actual holder, the same
+provider and the true flag on both parties. Recheck after binding.
+The held mapper object, generation, endpoint, page and host-span checks
+still apply. No system mapper fallback. A failed start logs a fixed
+stage rather than an address. The observer now checks the open device's
+mapper flag and parent as well as the controller. Only the new build
+uses this policy. The [host fixture](../tests/station_owner.cpp) checks
+wrong owners, late changes, invalid flags and inactive clients.
+
 ### Apple menu and peer status
 
 On the recorded macOS build the menu treats matched combined driver

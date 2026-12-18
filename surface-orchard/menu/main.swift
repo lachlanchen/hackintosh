@@ -983,7 +983,19 @@ if CommandLine.arguments.contains("--test-refresh") {
     var pace = handoff
     var timed = UUID(uuidString: "0D93402B-6489-38EA-BDF8-E09EC9EBEB2F")!.uuid
     pace["art.lazying.driver.OrchardGP106Qualification"] = ["OSBundleUUID": Data(bytes: &timed, count: 16)]
-    for set in [handoff, pace] {
+    var owner = pace
+    var reader = UUID(uuidString: "5A912466-D47C-30DE-9C6A-86C09B43E091")!.uuid
+    var station = UUID(uuidString: "688DAC97-7533-3758-B684-2A6AE8708DDB")!.uuid
+    let gpuKey = "art.lazying.driver.OrchardGP106Qualification"
+    let wifiKey = "brainworks.driver.MarvellW8897"
+    owner[gpuKey] = ["OSBundleUUID": Data(bytes: &reader, count: 16)]
+    owner[wifiKey] = ["OSBundleUUID": Data(bytes: &station, count: 16)]
+    for name in [gpuKey, wifiKey] {
+        var mixed = owner
+        mixed[name] = pace[name]
+        precondition(RadioBuild.profile(build: "24G720", drivers: mixed) == .init(.unknown))
+    }
+    for set in [handoff, pace, owner] {
         let manual = RadioBuild.profile(build: "24G720", drivers: set)
         precondition(manual.radio == .fusion && !manual.power && !manual.background)
         for (name, driver) in fusion {

@@ -410,6 +410,8 @@ def board_note(row):
     if type(row.get("board")) is not str:
         return "Board reader: no observation."
     text="Board reader: "+row["board"]+". No firmware initialization."
+    if row.get("gpu")=="released" and row["board"]=="unrecognized-and-released" and row.get("owner"):
+        return text+" Layout check: "+row["layout_refusal"]+"."
     if row.get("gpu")!="released" or row["board"]!="layout-checked-and-released":
         return text
     # This Surface's Windows and Linux reports agree on the first

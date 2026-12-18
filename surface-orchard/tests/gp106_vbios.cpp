@@ -374,7 +374,45 @@ int saved(bool board) {
 #ifdef ORCHARD_TEST_EFI_CACHE
 void testCache(const uint8_t *input,size_t size);
 #endif
+#ifdef ORCHARD_BOARD_OWNER
+static void secondInterface() {
+    for (unsigned gap:{0u,512u,4096u}) {
+        const unsigned logical=gap ? primary : 0;
+        const unsigned mem=logical+gap+app+48+512;
+        auto good=romFixture(0,gap,true,true,0);
+        good[mem+7]=2;
+        dword(good,mem+8,3);
+        dword(good,mem+12,92);
+        dword(good,mem+16,1);
+        dword(good,mem+20,32);
+        dword(good,mem+44,logical+512);
+        dword(good,mem+52,640);
+        checksum(good,0,primary);
+        Layout layout{};
+        const char *reason="unset";
+        auto check=[&](const Buffer &b) { return inspectBoard({b.data(),b.size()},layout,reason); };
+        assert(check(good)==Result::layoutOnly && !reason && layout.devinit.boot.bytes);
+        auto reject=[&](unsigned field,uint32_t value) {
+            auto bad=good;
+            dword(bad,mem+field,value);
+            checksum(bad,0,primary);
+            assert(check(bad)==Result::application && reason && !std::strcmp(reason,"interface"));
+            assert(!layout.devinit.boot.bytes && !layout.version);
+        };
+        for (unsigned pos:{4u,20u,32u,84u,93u,128u,UINT32_MAX}) reject(12,pos);
+        reject(8,1); reject(8,9); reject(16,3); reject(20,12);
+        reject(44,logical+516); reject(52,644);
+        good[version]^=1;
+        assert(check(good)==Result::checksum && !std::strcmp(reason,"image-checksum"));
+    }
+    std::puts("GP106: second DEVINIT slot, three EFI layouts, 42 invalid records rejected.");
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef ORCHARD_BOARD_OWNER
+    secondInterface();
+#endif
 #ifdef ORCHARD_TEST_EFI_CACHE
     if (argc==2 && !std::strcmp(argv[1],"--efi-cache")) {
         const auto data=romFixture(0,512,true,true,1);

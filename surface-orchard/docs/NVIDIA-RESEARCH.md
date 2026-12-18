@@ -3414,6 +3414,28 @@ synthetic walk and rejected delays during read, comparison and final
 check. Two builds agreed on the executable, plist and request helper.
 All 326 kernel imports matched. This is not a hardware timing result.
 
+#### Initialization directory
+
+The physical [Pace](FUSION.md#station-owner) read completed but did not
+distinguish a malformed image chain from, for example, rejected PMU
+placement. The Owner reader reports one fixed category on **released**
+unrecognized layouts. No image bytes, offsets, or live addresses are
+exported. Failed reads still report the audit fault and cannot hand off.
+
+The Linux [nvdriver DEVINIT parser](https://github.com/nvdriver/nvdriver/blob/0ec167a0a3c1994945d9ed9160a5b19d26d23ac7/src/nvidia/src/gpu/vbios_devinit.rs#L337-L402)
+looks up the application by ID and distinguishes a boot status slot.
+This is a comparison with a GV100-oriented reader, not evidence that
+the Surface uses its layout. The independent [read-only parser](../gpu/gp106/Vbios.cpp)
+now also handles a two-entry table with status ID 3 then DEVINIT ID 1.
+The status word must be aligned, inside data and outside the directory
+and DEVINIT record. Both logical ROM pointers must resolve to the
+independently checked BIT extents. Zero DMEM origin, image checksums,
+device identity, descriptor and placement checks remain in force.
+Only the Owner survey uses the extension, not the firmware execution
+path. Three synthetic layouts with different EFI gaps passed and 42
+malformed variants were rejected. The actual refusal remains unknown
+until the new reader runs.
+
 #### Narrow PCI access for identification and inventory
 
 The installed audit driver still calls the IOPCI memory-enable helper.

@@ -112,6 +112,8 @@ def observe(login):
             "Station handoff policy changed since login")
     require(row.get("pace",False) is login.get("fusion_pace",False),
             "Board timing changed since login")
+    require(row.get("owner",False) is login.get("fusion_owner",False),
+            "Station ownership policy changed since login")
     if row.get("receipt"):
         from fusion_state import receipt_cover
         receipt_cover(registry)
@@ -195,7 +197,8 @@ def inventory_transition(action,rc,before,now):
     require(("board" in now)==board and before["gpu"]==action and pmu is now.get("pmu",False) and
             before.get("audit",False) is now.get("audit",False) and
             before.get("handoff",False) is now.get("handoff",False) and
-            before.get("pace",False) is now.get("pace",False),
+            before.get("pace",False) is now.get("pace",False) and
+            before.get("owner",False) is now.get("owner",False),
             "Changed GPU trial")
     if action=="inspect-board":
         layout=now.get("board")=="layout-checked-and-released"

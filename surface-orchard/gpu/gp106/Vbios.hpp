@@ -26,6 +26,9 @@ enum class Result : uint8_t {
 };
 
 Result inspect(firmware::Bytes input, Layout &output);
+#ifdef ORCHARD_BOARD_OWNER
+Result inspectBoard(firmware::Bytes input, Layout &output, const char *&reason);
+#endif
 #ifdef ORCHARD_BOARD_AUDIT
 // A read plan only, not layout evidence. The rest of the ROM must still
 // be scanned for additional primary signatures at every 512-byte boundary.

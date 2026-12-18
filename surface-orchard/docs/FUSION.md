@@ -1,8 +1,74 @@
 # One boot for three attended tests
 
+## Station owner
+
+**2026-12-18, Owner.** Use ordinary internal macOS for daily automatic
+Wi-Fi. For the manual test only, with work saved, shut down fully.
+Leave the base, charger, independent network and verified Kingston
+connected. Hold Volume Down on power-up. At GRUB press `c`, enter
+`configfile /owner.cfg`, press Return, then choose:
+
+* **Wait five seconds** for the existing automatic work loader.
+* **Press a** within five seconds for Owner. Sign in promptly and keep
+  Camera closed. The built-in radio is off until the manual radio phase.
+
+Require `./orchard check-fusion-boot` to report **owner.cfg**. Follow the
+[attended order](#test-order), stopping at any unexpected transition.
+The new reader, existing audit camera and new radio must match together.
+An unrecognized ROM with confirmed release is not a reason to retry or
+to execute firmware. Record the layout refusal. If the controller fails
+to attach, do not submit another request.
+
+**What happened on physical Pace.** The fresh observer took several
+seconds to replace the previous login's report. The GTX returned the
+GP106 A1 identity and released 12 direct host pages under a private
+mapper. Engine inspection found initialization necessary. For the first
+time in this comparison the second ROM pass completed: the board
+request took 3,406 ms including process startup. The result was
+`unrecognized-and-released`, not a decoded layout. PCI state was restored
+and an independent observation authorized only camera mapping. Neither
+the PMU sample nor CUDA execution happened.
+
+The camera host mapping passed and the unused sensor phase closed
+without a capture. Marvell's host mapping passed. The kernel reported a
+matched probe and entered controller startup; the controller was absent
+at the completion deadline. The gate remained in `matching` with the
+ready marker and mapper parent. No firmware upload, Wi-Fi association,
+Bluetooth or Apple peer test followed. No AWDL interface was present.
+The trial was stopped for that boot. This happened before authentication.
+
+Owner changes only the [PCI owner check](NATIVE-WIFI.md#controller-ownership)
+and [board reader](NVIDIA-RESEARCH.md#initialization-directory) binaries
+relative to Pace. No internal EFI or loader change. Both need live
+verification. The station reads two firmware address roles and clocks;
+it still has no Apple peer data path. Do not claim AirDrop discovery
+or transfers, CUDA support or usable VRAM from this profile.
+
+On the qualified private checkout produce two independent builds each
+with `bash scripts/build_gp106.sh owner` and
+`bash scripts/build_marvell.sh native-board-owner`. Then:
+
+```sh
+python3 -B tools/stage_owner.py prepare "$GPU1" "$GPU2" "$RADIO1" "$RADIO2"
+python3 -B tools/stage_owner.py review
+python3 -B tools/stage_owner.py check
+```
+
+Only the separate `publish` action adds the shortcut once. The final
+`check` above is read-only and expects the entry to exist. The automatic
+work loader, prior Pace entry and complete recovery kit must verify.
+The seven `--owner-menu` VM cases check both menu choices and saved
+variables, not the Surface's actual PCI lifecycle.
+
+**Owner verification, 2026-12-18.** Both drivers matched across two
+independent builds each. The 502-test suite and seven menu cases passed.
+After publication the Kingston check verified all 391 Owner files,
+1,042 recovery files and the rollback helpers. This verifies the USB
+contents, not an Owner boot or either new driver on hardware.
+
 ## Timed board comparison
 
-**2026-12-18, Pace.** For daily automatic native Wi-Fi use ordinary internal
+**2026-12-18, Pace (previous).** For daily automatic native Wi-Fi use ordinary internal
 macOS with the Kingston disconnected at power-on. For attended testing
 only, save work and fully shut down. Keep the base, charger, independent
 network adapter and verified Kingston attached. Hold Volume Down while
@@ -30,7 +96,7 @@ but no GTX was enumerated under the base bridge. The cause is unknown.
 
 Pace changes only the [GTX reader](NVIDIA-RESEARCH.md#separate-rom-pass-limits)
 in the 391-file Link profile. It does not implement VRAM initialization,
-CUDA, AWDL or AirDrop. The new timing remains untested on the Surface.
+CUDA, AWDL or AirDrop. See [the subsequent hardware result](#station-owner).
 Two independent `bash scripts/build_gp106.sh pace` builds matched.
 The private packaging steps on the recorded host are:
 

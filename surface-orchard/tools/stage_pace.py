@@ -36,14 +36,15 @@ def validate(folder,files):
     lease.validate_bundle(folder,files,check,ids,pmu=True,audit=True,pace=True)
 
 
-def source(build):
+def source(build,*,mode="pace"):
+    require(mode in ("pace","owner"),"Unexpected timed GPU build")
     require(build.parent==lease.base.ROOT/"build" and build.is_dir() and
             build.resolve(strict=True)==build, "Expected a local GP106 build")
     helper=build/"request-qualification"
     require(lease.base.plain(helper) and lease.base.digest(helper)==audit.TOOLS[helper.name],
             "Changed request helper")
     bundle=build/Path(lease.board.KEXT).name
-    gp106_imports.check_build("pace",bundle)
+    gp106_imports.check_build(mode,bundle)
     return bundle/"Contents/MacOS"/lease.base.MANUAL
 
 
@@ -64,6 +65,10 @@ def prepare(builds,files):
 
 
 def media(files,original,publish=False):
+    checked_media(files,original,publish,PACE,check,link.LINK,link.check)
+
+
+def checked_media(files,original,publish,trial,verify,previous,verify_previous):
     mounted=lease.old.detected_paths()
     before=lease.base.mounted_identity(mounted)
     usb=mounted[0]
@@ -71,18 +76,18 @@ def media(files,original,publish=False):
     def prior():
         lease.verify_inputs(*mounted)
         audit.default_entry(usb)
-        lease.checked_entry(usb,link.LINK,original,link.check)
+        lease.checked_entry(usb,previous,original,verify_previous)
         require(lease.base.mounted_identity(mounted)==before, "Different recovery drive")
 
     prior()
     if publish:
         require(work.check_jobs()==0, "Daily startup checks failed")
         audit.checked_helpers()
-        lease.add_profile(*mounted,PACE,files,check)
+        lease.add_profile(*mounted,trial,files,verify)
         prior()
-    lease.checked_entry(usb,PACE,files,check)
+    lease.checked_entry(usb,trial,files,verify)
     require(lease.base.mounted_identity(mounted)==before, "Drive changed during readback")
-    print("Verified pace.cfg: 391 files. Five-second default work.cfg; A for manual checks.")
+    print(f"Verified {trial.slug}.cfg: {len(files)} files. Five-second default work.cfg; A for manual checks.")
 
 
 def main():

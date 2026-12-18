@@ -39,6 +39,11 @@ if [[ $mode == pmu-post || $mode == pmu-post-tsan ]]; then
 fi
 audit=false
 pace=false
+owner=false
+if [[ $mode == owner ]]; then
+  owner=true
+  mode=pace
+fi
 choice=()
 if [[ $mode == pace ]]; then
   pace=true
@@ -488,6 +493,7 @@ case ${1:-identity} in
                           opts+=(-DORCHARD_BOARD_AUDIT)
                           objc+=(-DORCHARD_BOARD_AUDIT)
                           if [[ $pace == true ]]; then opts+=(-DORCHARD_ROM_PASSES); fi
+                          if [[ $owner == true ]]; then opts+=(-DORCHARD_BOARD_OWNER); fi
                         fi
                       fi
                     fi
@@ -547,7 +553,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -604,6 +610,7 @@ plutil -lint "$bundle/Info.plist"
 if [[ $name = OrchardGP106Qualification ]]; then
   if [[ $audit == true ]]; then mode=audit; fi
   if [[ $pace == true ]]; then mode=pace; fi
+  if [[ $owner == true ]]; then mode=owner; fi
   python3 -B tools/gp106_imports.py "$mode" "${bundle%/Contents}"
 fi
 file "$bundle/MacOS/$name"

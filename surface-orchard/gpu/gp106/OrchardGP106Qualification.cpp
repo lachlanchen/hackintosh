@@ -216,6 +216,9 @@ bool OrchardGP106Qualification::start(IOService *provider) {
 #ifdef ORCHARD_BOARD_AUDIT
 #ifdef ORCHARD_ROM_PASSES
         !setProperty("OrchardBoardBudget","two-passes-v1") ||
+#ifdef ORCHARD_BOARD_OWNER
+        !setProperty("OrchardLayoutPolicy","directory-v2") ||
+#endif
 #endif
         !setProperty("OrchardAperturePolicy","board-audit-v1") ||
 #elif defined(ORCHARD_PMU_WINDOW)

@@ -24,6 +24,8 @@ AUDIT_CAMERA_UUID = "62379B92-B367-3952-B2B8-7F2A79BD5A80"
 AUDIT_WIFI_UUID = "1CCA3F5F-28F9-3FD4-A1C0-3F72A1E2DC09"
 HANDOFF_WIFI_UUID = "521A2F57-6252-3ADA-B92C-5AA5C0985059"
 PACE_GPU_UUID = "0D93402B-6489-38EA-BDF8-E09EC9EBEB2F"
+OWNER_GPU_UUID = "5A912466-D47C-30DE-9C6A-86C09B43E091"
+OWNER_WIFI_UUID = "688DAC97-7533-3758-B684-2A6AE8708DDB"
 BOARD_CAMERA_UUID = "5450CC83-D72E-3C48-ACB8-29CC284D1DBA"
 BOARD_WIFI_UUID = "2E466262-783A-3EDA-A2F0-FE442B88B161"
 RECEIPT_UUID = "3B615436-0153-30E1-B071-C36CD7108B0D"
@@ -41,6 +43,10 @@ AUDIT_FAULT = ("OrchardBoardStep","OrchardBoardFault","OrchardBoardTransaction",
 PMU_FIELDS = ("OrchardInitBlocks","OrchardCombinedBlocks","OrchardPmuResult")
 BOARD_FIELDS = ("OrchardBoardVersion","OrchardBoardImages","OrchardBoardPreOS")
 BOARD_UNAVAILABLE = ("shadowed-and-released","no-header-and-released","unrecognized-and-released")
+LAYOUT_REFUSALS = ("image-range","image-chain","pci-identity","duplicate-record","duplicate-image",
+                   "bit-checksum","image-checksum","bit-missing","bit-format","init-regions",
+                   "falcon-table","descriptor","no-devinit","dmem-origin","interface",
+                   "primary-offset","version","placement")
 LEGACY = "art.lazying.driver.OrchardCamera"
 LEGACY_UUID = "AFCE4921-251A-3343-95FF-1F4694AFD502"
 WAIT = "waiting-for-local-request"
@@ -69,7 +75,7 @@ def marks(keys):
 
 def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False,
             receipt=False, paths=False, roles=False, drain=False, lease=False, pmu=False, audit=False,
-            handoff=False, pace=False):
+            handoff=False, pace=False, owner=False):
     camera = STATION_VIDEO_UUID if station_video else CAMERA_UUID
     radio = BOARD_WIFI_UUID if board else WIFI_UUID
     if board:
@@ -105,6 +111,9 @@ def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False,
     if pace:
         require(handoff and pace is True, "Pass timing requires the retained station")
         gpu=PACE_GPU_UUID
+    if owner:
+        require(pace and owner is True, "Station ownership requires the timed GPU")
+        gpu,radio=OWNER_GPU_UUID,OWNER_WIFI_UUID
     wanted = {GPU: ("0.1.0",gpu),
               WIFI: ("1.0.0",radio),
               CAMERA: ("0.1.0",camera)}
@@ -154,6 +163,8 @@ def profile_name(data):
         return UNKNOWN_PROFILE
     if "fusion_pace" in data and (data["fusion_pace"] is not True or "fusion_handoff" not in data):
         return UNKNOWN_PROFILE
+    if "fusion_owner" in data and (data["fusion_owner"] is not True or "fusion_pace" not in data):
+        return UNKNOWN_PROFILE
     if "fusion_station_only" in data and (data["fusion_station_only"] is not True or
             not data.get("fusion_audit") or phase!="manual" or data.get("fusion_next") in
             ("identify","map-and-release","inspect-engines","inspect-board")):
@@ -161,6 +172,8 @@ def profile_name(data):
     if "fusion_lease" in data:
         if flag and all(data.get("fusion_"+k) is True for k in ("board","receipt","paths","roles","drain","lease")):
             if data.get("fusion_audit"):
+                if data.get("fusion_owner"):
+                    return "owner.cfg"
                 if data.get("fusion_pace"):
                     return "pace.cfg"
                 return "link.cfg" if data.get("fusion_handoff") else "audit.cfg"
@@ -178,7 +191,7 @@ def wifi_status(data):
     label=name+": "
     if name==UNKNOWN_PROFILE or not isinstance(step,str) or not step:
         return label+"device state unconfirmed. No radio request."
-    if name in ("audit.cfg","link.cfg","pace.cfg") and step=="identify" and data.get("fusion_trial")=="waiting":
+    if name in ("audit.cfg","link.cfg","pace.cfg","owner.cfg") and step=="identify" and data.get("fusion_trial")=="waiting":
         return label+"Wi-Fi off. Choose station-only before any GTX check to skip GPU access this boot."
     if step in ("identify","map-and-release","inspect-engines","inspect-board"):
         return label+"built-in Wi-Fi waiting for GTX checks. Normal macOS starts Wi-Fi automatically."
@@ -396,10 +409,13 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
             (not roles or gate["OrchardStationRoles"]=="readback-v1") and ROLE_RESULT not in gate,
             "Unexpected station role policy")
     handoff="OrchardRadioHandoff" in gate
-    require(not handoff or gate["OrchardRadioHandoff"]=="lease-v1", "Unknown mapper handoff")
+    owner="OrchardLayoutPolicy" in g
+    require(not owner or g["OrchardLayoutPolicy"]=="directory-v2", "Unknown layout reader")
+    require(not handoff or gate["OrchardRadioHandoff"]==("owner-v2" if owner else "lease-v1"),
+            "Unknown mapper handoff")
     passive=drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video,
                     board=board, receipt=receipt, paths=paths, roles=roles, drain=drain, lease=lease,
-                    pmu=pmu,audit=audit,handoff=handoff,pace=pace)
+                    pmu=pmu,audit=audit,handoff=handoff,pace=pace,owner=owner)
     engine_paths=path_summary(g,paths=paths,drain=drain,pmu=pmu,audit=audit)
     require(gate.get("OrchardNativeRevision")=="binding-18" and gate.get("IOPCIUseDeviceMapper") is True and
             gate.get("OrchardNativeState")==("matching" if attached else "waiting") and
@@ -447,6 +463,13 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
         result["handoff"]=True
     if pace:
         result["pace"]=True
+    if owner:
+        result["owner"]=True
+    refusal=owner and g.get("OrchardBoardState")=="unrecognized-and-released"
+    require(("OrchardLayoutRefusal" in g)==refusal, "Unexpected layout refusal state")
+    if refusal:
+        require(g["OrchardLayoutRefusal"] in LAYOUT_REFUSALS, "Unknown board layout check")
+        result["layout_refusal"]=g["OrchardLayoutRefusal"]
     if pmu and "mapper_check" in result:
         require(g.get("OrchardHostMapping")=="twelve-direct-and-released","Incomplete host survey")
     else:
@@ -467,6 +490,9 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
     if result["gpu"] == "released":
         result["inventory_result"] = verified_inventory(g,board=board,pmu=pmu,audit=audit)
     if attached:
+        if owner:
+            require(w.get("IOPCIUseDeviceMapper") is True and "iommu-parent" in w,
+                    "Missing station owner mapper")
         siblings = [n for n in w["IORegistryEntryChildren"] if n.get("IOObjectClass")=="MarvellW8897Controller"]
         require(len(siblings)==1 and siblings[0].get("CFBundleIdentifier")==WIFI,
                 "Missing or competing controller")

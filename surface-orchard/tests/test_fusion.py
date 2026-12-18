@@ -190,7 +190,7 @@ class CombinedTrial(unittest.TestCase):
         self.board_login(True,paths=True,roles=True)
         self.manual_chain(station=True,roles=True)
 
-    def manual_chain(self,*,station,roles=False,unused=False):
+    def manual_chain(self,*,station,roles=False,unused=False,owner=False):
         tag = self.snapshot()["generation"]
         if unused:
             self.assertEqual(self.next(),("identify","station-only"))
@@ -199,7 +199,14 @@ class CombinedTrial(unittest.TestCase):
             self.assertNotIn("inventory_result",self.snapshot())
         else:
             self.inventory()
-            if roles:
+            if owner:
+                self.gpu["OrchardBoardState"]="unrecognized-and-released"
+                self.assertRaises(ValueError,self.next)
+                with patch.dict(self.gpu,OrchardLayoutRefusal="arbitrary"):
+                    self.assertRaises(ValueError,self.next)
+                self.gpu["OrchardLayoutRefusal"]="interface"
+                self.assertIn("interface",request.board_note(self.snapshot()))
+            elif roles:
                 self.gpu["OrchardBoardState"]="no-header-and-released"
             self.assertEqual(self.snapshot()["inventory_result"],("init-needed-and-released",0,0,0))
         self.assertEqual(self.next(),("map-camera",))
@@ -229,6 +236,13 @@ class CombinedTrial(unittest.TestCase):
                     MarvellBAR2MapStatus="indexed-resource")
         self.cards.append(card)
         self.w["IORegistryEntryChildren"].append(card)
+        if owner:
+            self.assertRaises(ValueError,self.next)
+            self.w["IOPCIUseDeviceMapper"]=True
+            self.assertRaises(ValueError,self.next)
+            self.w["iommu-parent"]="AppleVTDDeviceMapper is not serializable"
+            with patch.dict(self.w,IOPCIUseDeviceMapper=1):
+                self.assertRaises(ValueError,self.next)
         self.assertEqual(self.next(),("start",))
         with patch.dict(card,{f.ROLE_RESULT:1}):
             self.assertRaises(ValueError,self.next)
@@ -778,6 +792,11 @@ class CombinedTrial(unittest.TestCase):
     def test_pace_login(self):
         self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,audit=True,handoff=True,pace=True)
 
+    def test_owner_login(self):
+        self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,
+                         audit=True,handoff=True,pace=True,owner=True)
+        self.manual_chain(station=True,roles=True,owner=True)
+
     def test_retained_selection(self):
         parent={"iommu-parent":"AppleVTDDeviceMapper is not serializable"}
         request.check_audit_selection([parent],handoff=True)
@@ -788,7 +807,7 @@ class CombinedTrial(unittest.TestCase):
             self.assertRaises(ValueError,request.check_audit_selection,nodes,handoff=True)
 
     def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False,pmu=False,audit=False,
-                    handoff=False,pace=False):
+                    handoff=False,pace=False,owner=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -933,6 +952,19 @@ class CombinedTrial(unittest.TestCase):
                     self.assertRaises(ValueError,self.next)
             self.gpu["OrchardBoardBudget"]="two-passes-v1"
             self.assertEqual(self.next(),initial)
+        if owner:
+            self.radio["OrchardRadioHandoff"]="owner-v2"
+            self.assertRaises(ValueError,self.next)
+            self.gpu["OrchardLayoutPolicy"]="directory-v2"
+            self.assertRaises(ValueError,self.next)
+            self.loaded=self.loaded.replace(f.PACE_GPU_UUID,f.OWNER_GPU_UUID)
+            self.assertRaises(ValueError,self.next)
+            self.loaded=self.loaded.replace(f.HANDOFF_WIFI_UUID,f.OWNER_WIFI_UUID)
+            self.assertEqual(self.next(),initial)
+            with patch.dict(self.gpu,OrchardLayoutRefusal="interface"):
+                self.assertRaises(ValueError,self.next)
+            with patch.dict(self.radio,OrchardRadioHandoff="lease-v1"):
+                self.assertRaises(ValueError,self.next)
         def registry(kind,key,*args):
             if key==typing_status.CLASS:
                 return [keyboard]
@@ -962,7 +994,9 @@ class CombinedTrial(unittest.TestCase):
         self.assertIs(login.get("fusion_audit",False),audit)
         self.assertIs(login.get("fusion_handoff",False),handoff)
         self.assertIs(login.get("fusion_pace",False),pace)
-        self.assertEqual(f.profile_name(login),"pace.cfg" if pace else "link.cfg" if handoff else "audit.cfg" if audit else
+        self.assertIs(login.get("fusion_owner",False),owner)
+        self.assertEqual(f.profile_name(login),"owner.cfg" if owner else "pace.cfg" if pace else
+                         "link.cfg" if handoff else "audit.cfg" if audit else
                          "next.cfg" if pmu else "go.cfg" if lease else "all.cfg")
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
               patch.object(request,"camera_clients_present",return_value=False),
@@ -974,6 +1008,8 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_handoff":marker})
             for marker in (not pace,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_pace":marker})
+            for marker in (not owner,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_owner":marker})
             self.assertRaises(ValueError,request.observe,login | {"fusion_station_only":True})
             if receipt:
                 with patch.dict(keyboard,OrchardTypingGuard=False):
@@ -1080,6 +1116,11 @@ class CombinedTrial(unittest.TestCase):
         check_board_variant(audit,True,audit=True)
         handoff=audit+b"OrchardRadioHandoff\0lease-v1\0"
         check_board_variant(handoff,True,audit=True,handoff=True)
+        owner=handoff.replace(b"lease-v1",b"owner-v2")
+        check_board_variant(owner,True,audit=True,handoff=True,owner=True)
+        self.assertRaises(RuntimeError,check_board_variant,owner,True,audit=True,handoff=True)
+        self.assertRaises(RuntimeError,check_board_variant,handoff,True,audit=True,handoff=True,owner=True)
+        self.assertRaises(RuntimeError,check_board_variant,owner+handoff,True,audit=True,handoff=True,owner=True)
         self.assertRaises(RuntimeError,check_board_variant,handoff,True,audit=True)
         self.assertRaises(RuntimeError,check_board_variant,audit,True,audit=True,handoff=True)
         self.assertRaises(RuntimeError,check_board_variant,audit,False,audit=True)

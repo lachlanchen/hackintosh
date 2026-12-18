@@ -45,7 +45,13 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
     switch (report.state) {
     case BoardStatus::Shadowed: state="shadowed-and-released"; break;
     case BoardStatus::NoHeader: state="no-header-and-released"; break;
-    case BoardStatus::Unrecognized: state="unrecognized-and-released"; break;
+    case BoardStatus::Unrecognized:
+#ifdef ORCHARD_BOARD_OWNER
+        if (!audit.layout || !setProperty("OrchardLayoutRefusal",audit.layout))
+            return kIOReturnIOError;
+#endif
+        state="unrecognized-and-released";
+        break;
     case BoardStatus::Layout: {
 #ifdef ORCHARD_ENGINE_PATHS
         constexpr unsigned versionBits=ORCHARD_WORD_PROPERTY_BITS;
