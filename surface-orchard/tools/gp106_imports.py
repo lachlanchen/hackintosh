@@ -50,6 +50,7 @@ MIRROR = (AUDIT[0], "5c20eccc017a6584831252500d78f68785423199343aeba8f39422dcdfb
 SPAN = (AUDIT[0], "631af1668118d31a2d8ce5836e7563e6a8d04aa7911c10b61b8d07a1fee10a48", AUDIT[2])
 PROOF = (AUDIT[0], "ca73a04ca56d05f7f9527dae664fccd46546e1dad41504f4414a67bbfdbe0efa", AUDIT[2])
 STEP = (AUDIT[0], "f6298066f10c25694ef89e419e9e1cad52453cd6d4640eeddc5840a4f3ec835b", AUDIT[2])
+BRIDGE = (AUDIT[0], "a1236140a03b245a5e4ab28c1ae9b0c283a9787f7556962c25e907be68f0f499", AUDIT[2])
 AUDIT_IMPORTS = "1e3f0ff58c979a7c6d047edca1761d98ae128dd07bd353844313fc2e67af5696"
 WORD_OBJECT = "cc3b8b4a4d07c1d836592f5248756984d996428d57545187ad975467afd506f8"
 WORD_WRITE = "__ZN11IOPCIDevice21extendedConfigWrite16Eyt"
@@ -278,7 +279,7 @@ def _object(path, label, filename, expected, counts, owners, forbidden=frozenset
 
 
 def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False, lease=False,
-              host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False):
+              host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False):
     bundle = bundle.absolute()
     name = bundle.stem
     if bundle.name != name+".kext" or name not in BUILDS or bundle.resolve(strict=True) != bundle:
@@ -286,7 +287,7 @@ def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False,
     modes = [build for enabled, build in ((capacity, CAPACITY), (survey, INVENTORY),
                                           (board, BOARD), (paths, PATHS), (drain, DRAIN), (lease, LEASE),
                                           (host_survey, HOST_SURVEY), (sizing, SIZING), (pmu, PMU),
-                                          (audit, AUDIT), (pace, PACE), (owner, OWNER), (mirror, MIRROR), (span, SPAN), (proof, PROOF), (step, STEP))
+                                          (audit, AUDIT), (pace, PACE), (owner, OWNER), (mirror, MIRROR), (span, SPAN), (proof, PROOF), (step, STEP), (bridge, BRIDGE))
              if enabled]
     if len(modes) > 1 or (modes and name != "OrchardGP106Qualification"):
         raise ValueError("Choose one separate qualification build")
@@ -298,11 +299,11 @@ def _reviewed(bundle, *, capacity=False, survey=False, board=False, paths=False,
 
 
 def verify(bundle, *, capacity=False, survey=False, board=False, paths=False, drain=False, lease=False,
-           host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False):
+           host_survey=False, sizing=False, pmu=False, audit=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False):
     bundle = bundle.absolute()
     files,counts = _reviewed(bundle,capacity=capacity,survey=survey,board=board,paths=paths,
                              drain=drain,lease=lease,host_survey=host_survey,sizing=sizing,pmu=pmu,
-                             audit=audit,pace=pace,owner=owner,mirror=mirror,span=span,proof=proof,step=step)
+                             audit=audit,pace=pace,owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge)
     providers = resolve(bundle)
     expected = {"com.apple.kpi."+key: n for key, n in zip(("iokit", "libkern", "mach", "bsd"), counts) if n}
     expected["com.apple.iokit.IOPCIFamily"] = 4
@@ -316,12 +317,12 @@ def check_build(mode,bundle):
     """Compare bytes without requiring the build host to have the target BootKC."""
     if (bundle.name!="OrchardGP106Qualification.kext" or
             mode not in ("qualification","capacity","inventory","board","paths","drain",
-                         "lease","host-survey","sizing","pmu","audit","pace","owner","mirror","span","proof","step")):
+                         "lease","host-survey","sizing","pmu","audit","pace","owner","mirror","span","proof","step","bridge")):
         raise ValueError("Expected a named qualification build")
     _reviewed(bundle,capacity=mode=="capacity",survey=mode=="inventory",board=mode=="board",
               paths=mode=="paths",drain=mode=="drain",lease=mode=="lease",
               host_survey=mode=="host-survey",sizing=mode=="sizing",pmu=mode=="pmu",audit=mode=="audit",
-              pace=mode=="pace",owner=mode=="owner",mirror=mode=="mirror",span=mode=="span",proof=mode=="proof",step=mode=="step")
+              pace=mode=="pace",owner=mode=="owner",mirror=mode=="mirror",span=mode=="span",proof=mode=="proof",step=mode=="step",bridge=mode=="bridge")
     print(f"Matched pinned {mode} executable and plist. Boot import verification remains separate.")
 
 

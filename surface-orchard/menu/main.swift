@@ -17,6 +17,7 @@ struct Link {
     var entry: UInt64 = 0
     var native = false
     var boardReadFailed = false
+    var stationRejected = false
     static func failedBoardRead() -> Bool {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("OrchardGP106Qualification"))
         guard service != IO_OBJECT_NULL else { return false }
@@ -53,6 +54,10 @@ struct Link {
             (property(dev, key) as? NSNumber)?.intValue ?? 0
         }
         result.present = true
+        if number("OrchardStationRoleResult") == 3 {
+            result.stationRejected = true
+            return result
+        }
         guard (1...0xffff).contains(number("MarvellFirmwareBands")) else { return result }
         let status = number("IOLinkStatus")
         var stations = [String]()
@@ -1045,7 +1050,17 @@ if CommandLine.arguments.contains("--test-refresh") {
         mixed[name] = proof[name]
         precondition(RadioBuild.profile(build: "24G720", drivers: mixed) == .init(.unknown))
     }
-    for set in [handoff, pace, owner, mirror, span, proof, step] {
+    var bridge = step
+    var reviewID = UUID(uuidString: "9AE011E5-2D04-3632-9715-5851DC71BD4A")!.uuid
+    var bridgeID = UUID(uuidString: "1A697C56-D357-3B5D-A44C-56D6A5404264")!.uuid
+    bridge[gpuKey] = ["OSBundleUUID": Data(bytes: &reviewID, count: 16)]
+    bridge[wifiKey] = ["OSBundleUUID": Data(bytes: &bridgeID, count: 16)]
+    for name in [gpuKey, wifiKey] {
+        var mixed = bridge
+        mixed[name] = step[name]
+        precondition(RadioBuild.profile(build: "24G720", drivers: mixed) == .init(.unknown))
+    }
+    for set in [handoff, pace, owner, mirror, span, proof, step, bridge] {
         let manual = RadioBuild.profile(build: "24G720", drivers: set)
         precondition(manual.radio == .fusion && !manual.power && !manual.background)
         for (name, driver) in fusion {
@@ -1086,6 +1101,8 @@ if CommandLine.arguments.contains("--test-refresh") {
     }
     precondition(RadioBuild.fusion.title(Link()) == "Test boot: Wi-Fi starts manually")
     precondition(RadioBuild.fusion.title(Link(boardReadFailed: true)) == "Wi-Fi off: GTX test stopped")
+    precondition(RadioBuild.fusion.title(Link(present: true, stationRejected: true)) ==
+                 "Wi-Fi off: firmware rejected startup")
     for name in ["awdl0", "awdl1", "awdl2147483647"] { precondition(AppleSharing.peerName(name)) }
     for name in ["awdl", "awdl00", "awdl+1", "awdl2147483648", "en1", "awdl0\n"] {
         precondition(!AppleSharing.peerName(name))

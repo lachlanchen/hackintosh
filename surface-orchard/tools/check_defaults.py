@@ -25,7 +25,7 @@ from verify_recovery import digest
 
 # Recorded internal readback, not a recipe for building a different Surface.
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
-MENU = "52af5bfe792b1b1e11ce9df4dba7bcc785aaaf1c884365ec790cf58ba710bd55"
+MENU = "95af10642f4d76ca1a9ba8699ed0167c16f5ab6f475e5a7c44015490d926ad03"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -104,7 +104,7 @@ def check_usb(usb):
     from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
 
     original = base.volume_identity(usb, internal=False)
-    if not original[1] or owner.STEP.slug not in WORK_MENUS:
+    if not original[1] or owner.BRIDGE.slug not in WORK_MENUS:
         raise ValueError("Missing drive identity or reviewed menu")
     menus = [Choice(slug, "", "", MENU_REVISIONS[slug]) for slug in WORK_MENUS]
 
@@ -116,7 +116,8 @@ def check_usb(usb):
 
     check_menus()
     for entry, count, expected in ((work.WORK, 388, work.TREE), (owner.PROOF, 391, owner.PROOF_TREE),
-                                   (owner.STEP, 391, owner.STEP_TREE)):
+                                   (owner.STEP, 391, owner.STEP_TREE),
+                                   (owner.BRIDGE, 391, owner.BRIDGE_TREE)):
         directory = usb / "SB2" / entry.slug
         if directory.resolve(strict=True) != directory or not directory.is_dir() or directory.stat().st_dev != original[0]:
             raise ValueError("Unexpected USB profile location")
@@ -126,8 +127,8 @@ def check_usb(usb):
     check_menus()
     if base.volume_identity(usb, internal=False) != original:
         raise ValueError("Drive changed during readback")
-    print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work, Proof and Step payloads matched.")
-    print("Kingston: configfile /step.cfg, then wait for automatic devices including the typing guard.")
+    print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work, Proof, Step and Bridge payloads matched.")
+    print("Kingston: configfile /bridge.cfg, then wait for automatic devices including the typing guard.")
     print("Manual GTX and radio checks require A. This is not a recovery or hardware test.")
 
 

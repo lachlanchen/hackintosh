@@ -51,7 +51,13 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
             return kIOReturnIOError;
 #endif
 #ifdef ORCHARD_BOARD_PROOF
+#ifdef ORCHARD_BOARD_BRIDGE
+        if ((audit.evidence>>8) && !setProperty("OrchardExtensionReview",audit.evidence>>8,32))
+            return kIOReturnIOError;
+        if (audit.evidence && !setProperty("OrchardExtensionKind",audit.evidence&0xffu,32))
+#else
         if (audit.evidence && !setProperty("OrchardExtensionKind",audit.evidence,32))
+#endif
             return kIOReturnIOError;
 #endif
         state="unrecognized-and-released";

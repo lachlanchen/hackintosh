@@ -94,8 +94,8 @@ the running profile. An explicit opt-out or unrecognized setting
 needs review; the check never changes it.
 
 **Before another test boot:** `./orchard check-defaults --usb /Volumes/ubuntu`
-also checks the mounted Kingston's Work and Proof files and the seven
-reviewed automatic menus. No internal Ubuntu mount is needed. This is
+also checks the mounted Kingston's Work, Proof, Step and Bridge files and
+all nine menus that default to Work. No internal Ubuntu mount is needed. This is
 not a substitute for the full recovery check before a hardware test.
 Read `./orchard results` from any boot to see the last
 [local GPU and radio result](docs/FUSION.md#local-results).
@@ -126,22 +126,23 @@ For standalone daily use, start internal macOS normally.
 **Which boot?** On this Surface, plain internal macOS (Kingston disconnected)
 is the daily choice for automatic native Wi-Fi, Bluetooth firmware, both
 color cameras and touch. Use AC. With the
-Kingston, `configfile /step.cfg` and **no further key** selects the checked
+Kingston, `configfile /bridge.cfg` and **no further key** selects the checked
 `work.cfg` after five seconds. This adds typing protection and needs the
-separate network adapter. Neither path opens a camera automatically.
+separate network adapter. Sign in within three minutes. Both paths make
+the cameras available without starting a stream.
 
-**Attended diagnostics only:** [Step](docs/FUSION.md#step) checks the
-GTX extension chain and corrected Marvell startup. Press `a` within
+**Attended diagnostics only:** [Bridge](docs/FUSION.md#bridge) checks
+the GTX firmware layout and revised Marvell startup. Press `a` within
 five seconds **only** for this test. It holds Wi-Fi, Bluetooth firmware and
 RGB service until the ordered manual checks. Never use this branch as a
-daily EFI. Proof transferred the firmware but stopped at an unsupported
-reset command. The GTX reader rejected a second extension. No CUDA or
-AirDrop release.
+daily EFI. Step transferred the radio firmware but stopped at an
+unsupported antenna query. The GTX reader rejected conflicting firmware
+headers. No CUDA or AirDrop release.
 
 The CFG itself does not disable cameras or Wi-Fi. Work uses the daily
 drivers. The manual entry uses different drivers that check device
 memory ownership before accepting the next request. Its Wi-Fi switch
-cannot start firmware. On a successful manual Step or Proof boot, see
+cannot start firmware. On a successful manual Bridge, Step or Proof boot, see
 [return to Wi-Fi and cameras](docs/FUSION.md#return-to-wi-fi-and-cameras)
 for the same-session handoff. A stopped trial cannot switch drivers at login.
 
@@ -227,7 +228,7 @@ The same shortcut was used for older versions. Neither check starts the radio.
 
 | Goal | GRUB command | What to expect |
 | --- | --- | --- |
-| Current manual checks | `configfile /proof.cfg`, then A | [Proof](docs/FUSION.md#proof). No key selects automatic work after five seconds. |
+| Current manual checks | `configfile /bridge.cfg`, then A | [Bridge](docs/FUSION.md#bridge). No key selects automatic Work after five seconds. |
 | Previous manual checks | `configfile /pace.cfg`, then A | [Timed board comparison](docs/FUSION.md#timed-board-comparison). ROM walk completed but controller startup stopped before firmware. |
 | Previous manual checks | `configfile /link.cfg`, then A | [Retained mapper](docs/FUSION.md#retained-radio-handoff). GTX ROM comparison timed out before the radio test. |
 | Previous combined tests | `configfile /max.cfg` | Same drivers as `audit.cfg` then A. Manual startup; known radio attachment failure. |

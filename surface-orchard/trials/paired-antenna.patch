@@ -1,0 +1,21 @@
+--- a/nxp-mwifiex/mlan/mlan_cmdevt.c
++++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
+@@ -5983,7 +5983,11 @@
+-	/* Send request to firmware */
+-	ret = wlan_prepare_cmd(pmpriv, HostCmd_CMD_802_11_RF_ANTENNA,
+-			       HostCmd_ACT_GEN_GET, 0, MNULL, MNULL);
+-	if (ret) {
+-		ret = MLAN_STATUS_FAILURE;
+-		goto done;
+-	}
++	/* The paired Surface 8897 rejects this optional GET. Keep the
++	 * firmware antenna policy; do not synthesize a reply or mode. */
++	if (pmadapter->card_type != CARD_TYPE_PCIE8897 ||
++	    pmadapter->priv_num != 2) {
++		ret = wlan_prepare_cmd(pmpriv, HostCmd_CMD_802_11_RF_ANTENNA,
++				       HostCmd_ACT_GEN_GET, 0, MNULL, MNULL);
++		if (ret) {
++			ret = MLAN_STATUS_FAILURE;
++			goto done;
++		}
++	}

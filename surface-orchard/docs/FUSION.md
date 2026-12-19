@@ -1,5 +1,63 @@
 # One boot for three attended tests
 
+## Bridge
+
+**2026-12-19, 24G720.** For ordinary use on this Surface, boot internal
+macOS with the Kingston disconnected, or use `configfile /bridge.cfg`
+and **wait five seconds**. The latter loads Work: automatic native Wi-Fi
+and Bluetooth firmware, dual color camera support, touch and the typing
+guard. Keep AC and the independent adapter connected for Work. The
+installed firmware helpers can run before sign-in. A saved Wi-Fi join
+is separate. Neither profile starts a camera stream on its own.
+
+**Only for an attended test**, cold boot the Kingston with AC, base and
+independent adapter attached, then use `configfile /bridge.cfg` and press
+**a** within five seconds. Sign in promptly and leave Camera closed.
+Confirm Bridge with `./orchard check-fusion-boot`. Follow the
+[test order](#test-order). This uses manual drivers, not Work with an
+extra device. The Wi-Fi switch cannot upload firmware. The driver holds
+the radio until the GTX is released or retired and the camera is sealed.
+On station publication, follow the [handoff](#return-to-wi-fi-and-cameras).
+On failure, stop; do not repeat a request.
+
+**Physical Step.** GP106 identity (175 ms), 12 private host pages
+(167 ms) and engine inventory (123 ms) passed. The initialization
+marker was clear. Board inspection (2,699 ms, exit 77) returned
+`extension-chain`, first category `0x9c`. PCI state and ownership
+were restored. No firmware execution or CUDA. The camera mapper
+was checked then sealed without capture. The Marvell controller
+attached and uploaded firmware but rejected the RF antenna GET.
+There was no Apple station or AWDL interface for iPad discovery.
+The manual trial stopped with the independent adapter still primary.
+The internal EFI matched the 401-file daily reference read-only.
+
+**Changes from Step.** Only the [extension reader](NVIDIA-RESEARCH.md#bridge-extension-review)
+and [radio startup plan](NATIVE-WIFI.md#bridge-paired-startup) change in
+the test payload. The peer prototype is source only. No raw VBIOS,
+private EFI or firmware is included in the commit. Build each driver in
+two fresh trees:
+
+```sh
+bash scripts/build_gp106.sh bridge
+bash scripts/build_marvell.sh native-board-bridge
+python3 -B tools/stage_owner.py --bridge prepare "$GPU1" "$GPU2" "$RADIO1" "$RADIO2"
+python3 -B tools/stage_owner.py --bridge review
+```
+
+Use `--bridge publish` once on verified media only. Check an existing
+entry with `--bridge check` instead. Use `./orchard results` to read the
+last local receipt. This does not authorize or repeat a hardware action.
+
+**Verification before hardware.** Two independent builds per driver
+matched byte for byte. The GPU, radio and unchanged camera passed
+dependency checks, as did seven virtual boot cases and 538 host tests.
+The separate peer link resolved 1,082 imports and 2,361 methods; the
+temporary executable was removed. It is not an installed AWDL interface.
+On the Kingston, `./orchard check-defaults --usb /Volumes/ubuntu` matched
+Work (388 files), Proof, Step and Bridge (391 each), and all nine reviewed
+menus defaulted to Work. This verifies the installed files, not a physical
+Bridge boot, radio association or GPU computation.
+
 ## Step
 
 **2026-12-19, 24G720.** Keep the daily internal boot for automatic Wi-Fi,
@@ -125,14 +183,14 @@ default, plus 1,042 recovery files and the rollback helpers. No reboot.
 
 ### Return to Wi-Fi and cameras
 
-Work is the automatic choice in `step.cfg` and `proof.cfg`. It does not require either
+Work is the automatic choice in Bridge, Step and Proof. It does not require either
 command below. **A** selects a different set of kernel drivers. In that
 set, the Marvell driver requires the GTX released or retired and the
 camera mapping checked and sealed. Color video needs the published
 station on a separate device mapper. Changing the login preference cannot
 substitute for those steps or recover a firmware rejection.
 
-For an attended **manual Step or Proof** session only, after a successful
+For an attended **manual Bridge, Step or Proof** session only, after a successful
 [`start`](#test-order), check the physical screen and both indicators.
 Keep en1 primary, AC connected and the viewer closed. Check
 `./orchard check-fusion-boot` before each action. Stop on a blackout,
@@ -152,24 +210,24 @@ a firmware request to reach this phase.
    separately. The grant is not evidence of working video.
 
 Each invocation is a separate foreground action under the existing
-trial lock. There is no login job for this path. The Step and Proof video check
+trial lock. There is no login job for this path. The paired video check
 compares the station identities and all join counters across a fresh
 trial observation. It accepts a stable clean rejoin, but not a pending
 or failed submission, address fault, disconnected link or changed
 counter. The optional clock survey and older profiles retain their
 first-join restriction. No peer or GPU operation is part of handoff.
-The command paths have been tested with fixtures, not a live Step or Proof join.
+The command paths have been tested with fixtures, not a live paired join.
 
 ### Local results
 
 `./orchard results` reads a small historical record, not the live
 GPU or radio. The board result survives a subsequent radio failure,
-logout or reboot. On Span, Proof and Step the manual tool records the
+logout or reboot. From Span onward the manual tool records the
 confirmed board transition, then updates it with a confirmed station
 result. When the GPU layout was checked, the result includes only the
 reported BIOS word, image count and PRE_OS flag for that layout. The
 word comparison is historical, not approval to run firmware. Older
-reports without these fields remain readable. On a Step or Proof publication
+reports without these fields remain readable. From Proof onward, on a publication
 timeout the tool records a confirmed rejection after the veto and single
 status read. An earlier interrupted or failed startup also stops the
 trial and checks for an already published rejection twice, without a

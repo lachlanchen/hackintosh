@@ -153,8 +153,25 @@ Result Reader::images() {
             const bool trailer=type==0x70 && file.is(pcir,0x5344504e) &&
                                !le32(data+4) && !data[13] && !data[14] && !data[15];
             if (!trailer && (!npds || device!=bankDevice)) {
+#ifdef ORCHARD_BOARD_BRIDGE
+                // Classify the first disagreement but never resolve an
+                // address through it. bankDevice implies a diagnostic sink
+                // and a permanent wrongDevice verdict for this image.
+                if (!(*evidence>>8)) {
+                    const uint32_t sigClass=file.is(pcir,0x52494350) ? 1 :
+                                            file.is(pcir,0x5344504e) ? 2 : 3;
+                    const uint32_t vendor=le16(data+4);
+                    const uint32_t vendorClass=!vendor ? 0 : vendor==0x10de ? 1 : vendor==0xffff ? 2 : 3;
+                    const uint32_t deviceClass=!device ? 0 : device==0x1c20 ? 1 : device==0xffff ? 2 : 3;
+                    const uint32_t classCode=!data[15] ? 0 : data[15]==3 ? 1 : 2;
+                    *evidence|=(sigClass<<14)|(vendorClass<<12)|(deviceClass<<10)|(classCode<<8)|
+                               (uint32_t(type==0x70)<<16)|(uint32_t(device!=bankDevice)<<17)|
+                               (uint32_t(data[13] || data[14])<<18);
+                }
+#else
                 identity="extension-chain";
                 return Result::wrongDevice;
+#endif
             }
             ++layout.images;
             if (last) return Result::layoutOnly;
@@ -252,6 +269,12 @@ Result Reader::records() {
     if (!version.bytes || !init.bytes || !falcon.bytes) return Result::missingBit;
     layout.version = le32(file.p + version.offset);
     layout.oem = file.p[version.offset + 4];
+#ifdef ORCHARD_BOARD_BRIDGE
+    if (evidence && (*evidence>>8)) {
+        *evidence|=1u<<19;
+        if (layout.version==0x86066200 && layout.oem==1) *evidence|=1u<<20;
+    }
+#endif
     const uint8_t *r = file.p + init.offset;
     if (!resolve(le16(r + 20), le16(r + 22), layout.tables) ||
         !resolve(le16(r + 24), le16(r + 26), layout.scripts) ||

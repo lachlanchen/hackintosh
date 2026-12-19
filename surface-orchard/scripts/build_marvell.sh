@@ -22,6 +22,12 @@ mapped_mirror=false
 mapped_span=false
 mapped_proof=false
 mapped_step=false
+mapped_bridge=false
+if [[ ${1:-} == native-board-bridge ]]; then
+  [[ $# == 1 ]] || exit 2
+  mapped_bridge=true
+  set -- native-board-step
+fi
 if [[ ${1:-} == native-board-step ]]; then
   [[ $# == 1 ]] || exit 2
   mapped_step=true
@@ -99,6 +105,7 @@ case "${1:-baseline}" in
     if [[ $mapped_span == true ]]; then results="$root/results/native-board-span"; fi
     if [[ $mapped_proof == true ]]; then results="$root/results/native-board-proof"; fi
     if [[ $mapped_step == true ]]; then results="$root/results/native-board-step"; fi
+    if [[ $mapped_bridge == true ]]; then results="$root/results/native-board-bridge"; fi
     wcl="${ORCHARD_WCL_SRC:-$root/build/wcl-83c423ec}"
     wcl_revision=83c423ec5e9791d4f0a5a42cc97e98133642230a
     if [[ $(git -C "$wcl" rev-parse HEAD) != "$wcl_revision" ]]; then
@@ -107,7 +114,7 @@ case "${1:-baseline}" in
     fi
     wcl=$(git -C "$wcl" rev-parse --show-toplevel)
     ;;
-  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease|native-board-pmu|native-board-audit|native-board-handoff|native-board-owner|native-board-mirror|native-board-span|native-board-proof|native-board-step]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [baseline|scan-list|native|native-drain|native-join|native-personal|native-channel|native-session|native-recovery|native-toggle|native-compact|native-buffer|native-mapped|native-clock|native-fusion|native-board|native-board-rx|native-board-roles|native-board-lease|native-board-pmu|native-board-audit|native-board-handoff|native-board-owner|native-board-mirror|native-board-span|native-board-proof|native-board-step|native-board-bridge]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/build" "$results"
 if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
@@ -364,6 +371,10 @@ if [[ ${1:-baseline} == native* ]]; then
         cp "$root/radio/peer/StationDefaults.h" nxp-mwifiex/mlan/
         /usr/bin/patch -F 0 -p1 < "$root/trials/paired-defaults.patch"
         /usr/bin/patch -F 0 -p1 < "$root/trials/native-step.patch"
+        if [[ $mapped_bridge == true ]]; then
+          /usr/bin/patch -F 0 -p1 < "$root/trials/paired-antenna.patch"
+          /usr/bin/patch -F 0 -p1 < "$root/trials/native-bridge.patch"
+        fi
       fi
     fi
     cxxflags+=' -DWIFI_DIRECT_SUPPORT -DORCHARD_ROLE_SURVEY'
@@ -400,6 +411,7 @@ if [[ ${1:-baseline} == native* ]]; then
         if [[ $mapped_span == true ]]; then verify_flags=(--span); fi
         if [[ $mapped_proof == true ]]; then verify_flags=(--proof); fi
         if [[ $mapped_step == true ]]; then verify_flags=(--step); fi
+        if [[ $mapped_bridge == true ]]; then verify_flags=(--bridge); fi
       fi
     fi
   fi
@@ -430,7 +442,11 @@ if [[ ${1:-baseline} == scan-list ]]; then
   xcrun clang++ -std=c++17 -Wall -Wextra -Werror -I Contents/MacOS \
     -framework IOKit -framework CoreFoundation "$root/menu/scan_reader.cpp" -o build/orchard_scan_reader
 fi
-if [[ $mapped_step == true && ${verify_flags[0]:-} != --step ]]; then
+if [[ $mapped_bridge == true && ${verify_flags[0]:-} != --bridge ]]; then
+  echo "Missing paired command plan verification" >&2
+  exit 1
+fi
+if [[ $mapped_step == true && $mapped_bridge == false && ${verify_flags[0]:-} != --step ]]; then
   echo "Missing paired defaults verification" >&2
   exit 1
 fi

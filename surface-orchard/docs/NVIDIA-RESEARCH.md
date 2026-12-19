@@ -3485,6 +3485,24 @@ duplicate and absent IDs, wrong classes and foreign images. The Surface
 has not confirmed that this is its image format. Parsing metadata does
 not establish firmware trust, initialize VRAM or provide CUDA.
 
+#### Bridge extension review
+
+Physical Step reached `extension-chain`. This disproves the assumption
+that every later E0 or trailer satisfies the same identity rule as the
+first mismatched NPDS bank. It does not locate the conflicting field.
+
+On the Bridge diagnostic path the first E0 still supplies the only logical
+extension. Additional bounded E0 and trailer headers cannot supply data or
+authorize execution. For the first conflict, `OrchardExtensionReview`
+packs the later header category in bits 0-7, trailer flag in bit 8,
+different device number in bit 9 and nonzero low class bytes in bit 10.
+Bits 11 and 12 indicate whether the BIT version was read and whether the
+word and OEM matched the historical reference. The normal layout reason
+is retained separately, including later table or placement failures.
+The evidence only exists on a rejected layout. No firmware bytes,
+addresses or untrusted layout leave the kernel. The strict reader
+continues to reject the first mismatch.
+
 #### Step extension chain
 
 **Physical Proof, 24G720, 2026-12-19.** The GP106 returned the expected

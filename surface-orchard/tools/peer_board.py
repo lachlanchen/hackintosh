@@ -18,6 +18,7 @@ HANDOFF = (Path("orchard/RadioPhase.hpp"),)
 SELECTION = (Path("orchard/StationOwnership.hpp"),Path("orchard/StationSelection.hpp"))
 BARS = (Path("orchard/StationBars.hpp"),)
 HOSTS = {
+    "b07b0ea2d25d567ea8c12348513f38fe792ea61ca75f56862f54beda202c58ec": "bridge",
     "85465891c08839279adde8499bdb3ba674d0c9af58682a4286eb768c96e7ceb1": "step",
     "201b25fece67808650420d1c4d1369f3340f2174f7e32411d26a600ac1244b7e": "proof",
     "3d3e2d96624ef9cc4f2b8d02cd1f74556dd7075aff243b55a4a949d18fb094c5": "span",
@@ -45,7 +46,7 @@ class Board:
 
     @property
     def mapping(self):
-        return "span" if self.kind in ("proof","step") else self.kind
+        return "span" if self.kind in ("proof","step","bridge") else self.kind
 
     @property
     def policy(self):
@@ -68,7 +69,7 @@ class Board:
         from stage_lease_all import CHANGES, PMU_CHANGES
         from stage_audit import CHANGES as AUDIT_CHANGES
         from stage_link import WIFI as HANDOFF_WIFI
-        from stage_owner import MIRROR_WIFI, SPAN_WIFI, PROOF_WIFI, STEP_WIFI
+        from stage_owner import MIRROR_WIFI, SPAN_WIFI, PROOF_WIFI, STEP_WIFI, BRIDGE_WIFI
         from stage_paths_all import RADIO
 
         require(revision == 18, "A board comparison requires the mapped Fusion station")
@@ -77,7 +78,7 @@ class Board:
         board = cls(root, kind)
         pinned = {"lease": CHANGES[WIFI_BIN], "pmu": PMU_CHANGES[WIFI_BIN],
                   "audit": AUDIT_CHANGES[WIFI_BIN], "handoff": HANDOFF_WIFI, "mirror": MIRROR_WIFI, "span": SPAN_WIFI, "proof": PROOF_WIFI,
-                  "step": STEP_WIFI}[kind]
+                  "step": STEP_WIFI, "bridge": BRIDGE_WIFI}[kind]
         require(sha256(regular(board.reference)).hexdigest() == pinned,
                 "Wrong board station binary")
         info = regular(root/BASE/"Info.plist")
@@ -89,7 +90,7 @@ class Board:
 
     def startup(self, mlan):
         """Share the tested reply parser, never the station's slot owner or status hook."""
-        if self.kind not in ("proof","step"):
+        if self.kind not in ("proof","step","bridge"):
             return
         from check_peer_build import MLAN, copy_checked
         require(mlan.resolve(strict=True)==mlan and mlan!=self.root/MLAN,
@@ -100,9 +101,13 @@ class Board:
         ):
             require(not (mlan/name).exists() and not (mlan/name).is_symlink(),"Duplicate startup header")
             copy_checked(self.root/MLAN/name,mlan/name,digest)
-        if self.kind=="step":
+        if self.kind in ("step","bridge"):
             copy_checked(self.root/MLAN/"StationDefaults.h",mlan/"StationDefaults.h",
                          "7ea6402441574250f7aa356ae69026f1a3e42d21c93dd2cc9371335324c524ef")
+        if self.kind=="bridge":
+            overlay=Path(__file__).resolve().parents[1]/"trials/paired-antenna.patch"
+            subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",overlay],cwd=mlan.parents[1],check=True,
+                           stdin=subprocess.DEVNULL,timeout=10)
         # The peer branch independently owns mlan_main.h. Place the local
         # diagnostic word next to its secondary owner in every translation unit.
         header=mlan/"mlan_main.h"
@@ -119,7 +124,7 @@ class Board:
                 (owner/WIFI/"MarvellW8897Controller.cpp").is_file() and
                 not (owner/WIFI/"MarvellW8897EmbeddedFirmware.cpp").exists() and
                 not (owner/"Contents/info.plist").exists(), "Invalid peer overlay")
-        if self.kind=="step":
+        if self.kind in ("step","bridge"):
             patch=Path(__file__).resolve().parents[1]/"trials/paired-defaults.patch"
             subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",patch],cwd=owner,check=True,
                            stdin=subprocess.DEVNULL,timeout=10)
@@ -161,7 +166,7 @@ class Board:
                         b'const uint32_t zero=0,selected=0x11;' in data and
                         b'data->isEqualTo(&selected,sizeof(selected))' in data and b"owner-v2" not in data and
                         b"lease-v1" not in data, "Incomplete peer mapper selection")
-        if self.kind=="step":
+        if self.kind in ("step","bridge"):
             expected["StationDefaults.h"]=(owner.parent/"nxp-mwifiex/mlan/StationDefaults.h").resolve(strict=True)
         seen = set()
         for report in reports:

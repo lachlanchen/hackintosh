@@ -26,6 +26,9 @@ PROOF_TREE = "f9c0a27f320167efc2c7f6f9b3003d408cc1396c398dd1c2ae4b0106fba49cdd"
 STEP = lease.Choice("step",lease.base.MANUAL,"Data bank chain and station reset defaults","-1")
 STEP_WIFI = "d8b802b1beaec25c991efc69f25bae101f66ab2d04ce289f7dd25c30f287e245"
 STEP_TREE = "60514e6c0036d634e361195213e8b454f1f23e2a97ecbac1d7ea5a3e160de87f"
+BRIDGE = lease.Choice("bridge",lease.base.MANUAL,"Bank review and paired radio startup plan","-1")
+BRIDGE_WIFI = "25b4f2782026b07fa294e49c256e6194b5737540ccbe51e38571936981a9aee0"
+BRIDGE_TREE = "2422583b8808a193db84a764143d2c36737b1f20fef97bf92ed2cde879fdec48"
 
 
 def project(original):
@@ -108,8 +111,29 @@ def check_step(folder,files):
             lease.inventory(folder)==files, "Different Step profile")
 
 
-def validate(folder,files,*,mirror=False,span=False,proof=False,step=False):
-    require(sum((step,proof,span,mirror))<=1, "Choose one paired profile")
+def bridge_project(original):
+    radio=lease.base.WIFI_BIN
+    require(len(original)==391 and lease.base.fingerprint(original)==STEP_TREE and
+            original.get(pace.GPU)==gp106_imports.STEP[1] and original.get(radio)==STEP_WIFI,
+            "Wrong Step reference")
+    files=original | {pace.GPU:gp106_imports.BRIDGE[1],radio:BRIDGE_WIFI}
+    require({k for k,v in files.items() if original.get(k)!=v}=={pace.GPU,radio} and
+            lease.base.fingerprint(files)==BRIDGE_TREE, "Unexpected Bridge inventory")
+    return files
+
+
+def check_bridge(folder,files):
+    require(folder.resolve(strict=True)==folder and lease.base.fingerprint(files)==BRIDGE_TREE and
+            lease.inventory(folder)==files, "Different Bridge profile")
+
+
+def validate(folder,files,*,mirror=False,span=False,proof=False,step=False,bridge=False):
+    require(sum((bridge,step,proof,span,mirror))<=1, "Choose one paired profile")
+    if bridge:
+        ids=(state.BRIDGE_GPU_UUID,state.AUDIT_CAMERA_UUID,state.BRIDGE_WIFI_UUID)
+        lease.validate_bundle(folder,files,check_bridge,ids,pmu=True,audit=True,pace=True,
+                              owner=True,mirror=True,span=True,proof=True,step=True,bridge=True)
+        return
     if step:
         ids=(state.STEP_GPU_UUID,state.AUDIT_CAMERA_UUID,state.STEP_WIFI_UUID)
         lease.validate_bundle(folder,files,check_step,ids,pmu=True,audit=True,pace=True,
@@ -139,8 +163,10 @@ def pair(builds,source):
     return a
 
 
-def pair_profiles(mirror,span,proof=False,step=False):
-    require(sum((step,proof,span,mirror))<=1, "Choose one paired profile")
+def pair_profiles(mirror,span,proof=False,step=False,bridge=False):
+    require(sum((bridge,step,proof,span,mirror))<=1, "Choose one paired profile")
+    if bridge:
+        return BRIDGE,check_bridge,STEP,check_step,bridge_project
     if step:
         return STEP,check_step,PROOF,check_proof,step_project
     if proof:
@@ -152,8 +178,8 @@ def pair_profiles(mirror,span,proof=False,step=False):
     return OWNER,check,pace.PACE,pace.check,project
 
 
-def prepare(builds,files,*,mirror=False,span=False,proof=False,step=False):
-    trial,verify,prior,_,_=pair_profiles(mirror,span,proof,step)
+def prepare(builds,files,*,mirror=False,span=False,proof=False,step=False,bridge=False):
+    trial,verify,prior,_,_=pair_profiles(mirror,span,proof,step,bridge)
     inputs={pace.GPU:pair(builds[:2],lambda p:pace.source(p,mode=trial.slug)),
             lease.base.WIFI_BIN:pair(builds[2:],lambda p:pace.link.source(p,files))}
     target=trial.profile
@@ -163,7 +189,7 @@ def prepare(builds,files,*,mirror=False,span=False,proof=False,step=False):
             path=dest/name
             path.parent.mkdir(parents=True,exist_ok=True)
             lease.board.checked_copy(inputs.get(name,prior.profile/name),path,pin)
-        validate(dest,files,mirror=mirror,span=span,proof=proof,step=step)
+        validate(dest,files,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge)
         if not target.exists() and not target.is_symlink():
             lease.exchange(dest,target,exclusive=True)
         verify(target,files)
@@ -172,6 +198,7 @@ def prepare(builds,files,*,mirror=False,span=False,proof=False,step=False):
 def main():
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--bridge",action="store_true",help="review mixed data banks and paired radio startup")
     modes.add_argument("--step",action="store_true",help="test chained banks and paired station defaults")
     modes.add_argument("--proof",action="store_true",help="inspect extension metadata and radio startup")
     modes.add_argument("--span",action="store_true",help="use the physical BAR and shared EFI pair")
@@ -184,16 +211,16 @@ def main():
     args=parser.parse_args()
     lease.platform()
     pace.audit.checked_helpers()
-    require(STEP.profile.parent==PROOF.profile.parent==SPAN.profile.parent==MIRROR.profile.parent==OWNER.profile.parent==pace.PACE.profile.parent==lease.GO.profile.parent,
+    require(BRIDGE.profile.parent==STEP.profile.parent==PROOF.profile.parent==SPAN.profile.parent==MIRROR.profile.parent==OWNER.profile.parent==pace.PACE.profile.parent==lease.GO.profile.parent,
             "Unexpected private root")
-    trial,verify,previous,prior,change=pair_profiles(args.mirror,args.span,args.proof,args.step)
+    trial,verify,previous,prior,change=pair_profiles(args.mirror,args.span,args.proof,args.step,args.bridge)
     original=lease.inventory(previous.profile)
     prior(previous.profile,original)
     files=change(original)
     if args.action=="prepare":
-        prepare(args.builds,files,mirror=args.mirror,span=args.span,proof=args.proof,step=args.step)
+        prepare(args.builds,files,mirror=args.mirror,span=args.span,proof=args.proof,step=args.step,bridge=args.bridge)
     else:
-        validate(trial.profile,files,mirror=args.mirror,span=args.span,proof=args.proof,step=args.step)
+        validate(trial.profile,files,mirror=args.mirror,span=args.span,proof=args.proof,step=args.step,bridge=args.bridge)
     prior(previous.profile,original)
     if args.action in ("check","publish"):
         pace.checked_media(files,original,args.action=="publish",trial,verify,previous,prior)

@@ -4996,6 +4996,24 @@ refusals. The separate peer build must use identical BAR source and
 include dependencies, without the station role survey. A real station
 startup, role readback and clock check are still outstanding.
 
+### Bridge paired startup
+
+**Physical Step, 24G720, 2026-12-19.** The private station mapper and
+controller attachment passed. The radio received 723,540 bytes in 2,762
+blocks with zero retries and reported ready (`0xfedcba00`). The one
+cached status read after timeout reported unsupported command `0x0020`,
+the antenna GET after the previous reset request. No station was published.
+This stopped boot cannot be repaired by changing Wi-Fi preferences.
+
+The [paired plan](../trials/paired-antenna.patch) leaves antenna selection
+to firmware. Only the two-role PCIe 8897 startup queue omits the RF
+antenna GET. No write, response substitution, frequency, power or
+regulatory change. A failure of a required command still cancels startup.
+The one-role daily driver is unchanged. A host test uses the actual MLAN
+queue and checks 17 ordered commands followed by three address GETs for
+both shared and distinct addresses. It tests 422 malformed responses.
+This is a station and address survey, not a running Apple peer interface.
+
 ### Step registration
 
 **Physical Proof, 24G720, 2026-12-19.** The 8897 accepted 723,540 bytes

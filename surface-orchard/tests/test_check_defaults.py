@@ -21,7 +21,7 @@ class DefaultTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()) as out:
             root = Path(tmp).resolve()
-            for slug in ("work", "proof", "step"):
+            for slug in ("work", "proof", "step", "bridge"):
                 (root/"SB2"/slug).mkdir(parents=True)
             for slug in WORK_MENUS:
                 (root/(slug+".cfg")).write_bytes(Choice(slug,"","",MENU_REVISIONS[slug]).shortcut)
@@ -33,13 +33,14 @@ class DefaultTests(unittest.TestCase):
                  patch.object(defaults,"inventory",side_effect=lambda d: daily if d.name=="work" else manual), \
                  patch.object(work,"TREE",defaults.fingerprint(daily)), \
                  patch.object(owner,"PROOF_TREE",defaults.fingerprint(manual)), \
+                 patch.object(owner,"BRIDGE_TREE",defaults.fingerprint(manual)), \
                  patch.object(owner,"STEP_TREE",defaults.fingerprint(manual)):
                 defaults.check_usb(root)
-                self.assertIn("Work, Proof and Step payloads matched",out.getvalue())
+                self.assertIn("Work, Proof, Step and Bridge payloads matched",out.getvalue())
                 for table in (daily,manual):
                     with patch.dict(table,{"1":"changed"}):
                         self.assertRaises(ValueError,defaults.check_usb,root)
-                menu = root/"step.cfg"
+                menu = root/"bridge.cfg"
                 original = menu.read_bytes()
                 for old,new in ((b"default=0",b"default=1"),(b"timeout=5",b"timeout=0"),
                                 (b"/SB2/work/",b"/SB2/other/")):

@@ -418,6 +418,13 @@ def board_note(row):
             device=("zero","GP106","unset","other")[(kind>>2)&3]
             category=("zero","display","other")[kind&3]
             text+=f" Untrusted E0: {signature}, vendor {vendor}, device {device}, class {category}."
+        if "extension_review" in row:
+            review=row["extension_review"]
+            later="trailer" if review&0x100 else "E0"
+            relation="different" if review&0x200 else "same"
+            bios="matches" if review&0x1000 else "differs" if review&0x800 else "not checked"
+            text+=f" Conflicting {later}: category {review&255:#04x}, {relation} device ID."
+            text+=f" Historical BIOS comparison: {bios}."
         return text+" Layout check: "+row["layout_refusal"]+"."
     if row.get("gpu")!="released" or row["board"]!="layout-checked-and-released":
         return text

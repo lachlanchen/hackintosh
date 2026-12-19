@@ -25,7 +25,7 @@ def station_callbacks(work, output):
         out.write(source+"\n")
 
 
-def clock_queue(mlan, tmp, *, roles=False):
+def clock_queue(mlan, tmp, *, roles=False, bridge=False):
     from check_peer_build import UNITS
     # The fixture includes mlan_pcie.c so it can use the real response path.
     test = tmp/"station-clock"
@@ -48,6 +48,8 @@ def clock_queue(mlan, tmp, *, roles=False):
         subprocess.run([owner],check=True,timeout=90)
         if (mlan/"StationDefaults.h").is_file():
             flags.append("-DORCHARD_STATION_DEFAULTS")
+        if bridge:
+            flags.append("-DORCHARD_PAIRED_ANTENNA")
         profile=tmp/"role-profile"
         subprocess.run([*flags, ROOT/"tests/peer_profile.c",*units,mlan/"mlan_pcie.c","-o",profile],
                        check=True,timeout=1200)
@@ -62,7 +64,8 @@ def check(source, *, mapped=False, clock=False, fusion=False, roles=False):
     # tree. A native station must never contain the separate peer build.
     mlan = source/"nxp-mwifiex/mlan"
     gate = (source/"orchard/NativeGate.inc").read_text()
-    if '"readback-v3"' in gate:
+    bridge='"readback-v4"' in gate
+    if bridge or '"readback-v3"' in gate:
         host=(source/CONTENTS/"MarvellW8897MlanHost.cpp").read_text()
         call="orchard_station_defaults(&device);"
         require(roles and (mlan/"StationDefaults.h").read_bytes()==(ROOT/"radio/peer/StationDefaults.h").read_bytes()
@@ -111,7 +114,7 @@ def check(source, *, mapped=False, clock=False, fusion=False, roles=False):
         result = subprocess.run([ring], text=True, stdout=subprocess.PIPE, check=True, timeout=120)
         print(result.stdout.splitlines()[-1])
         if clock:
-            clock_queue(mlan, tmp,roles=roles)
+            clock_queue(mlan, tmp,roles=roles, bridge=bridge)
 
 
 if __name__ == "__main__":

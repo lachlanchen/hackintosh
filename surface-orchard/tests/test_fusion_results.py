@@ -55,6 +55,20 @@ class FusionResults(unittest.TestCase):
             self.assertRaises(ValueError,results.save,step|{"step":False},0)
             self.assertRaises(ValueError,results.save,step|{"extension_kind":0x91},0)
 
+    def test_bridge_conflict_and_antenna_boundary(self):
+        row=self.row|dict(step=True,extension_kind=0x9c,layout_refusal="extension-chain")
+        self.assertIn("RF antenna",results.save(row,3,0x09000020))
+        row.update(bridge=True,layout_refusal="extension-version-match",extension_review=0x1a94)
+        text=results.save(row,0)
+        self.assertIn("Conflicting E0: category 0x94, different device ID",text)
+        self.assertIn("BIOS comparison: matches",text)
+        for invalid in (0x94,0x1a93,0x1894,0x1ba2|0x2000,0x1b80,0x189c,True,None):
+            self.assertRaises(ValueError,results.save,row|{"extension_review":invalid},0)
+        self.assertRaises(ValueError,results.save,row|{"bridge":False},0)
+        self.assertRaises(ValueError,results.save,row|{"layout_refusal":"extension-chain"},0)
+        row.update(layout_refusal="falcon-table",extension_review=0xa94)
+        self.assertIn("BIOS comparison: differs",results.save(row,0))
+
     def test_invalid_evidence_never_replaces_previous(self):
         results.save(self.row,0)
         prior=self.path.read_bytes()

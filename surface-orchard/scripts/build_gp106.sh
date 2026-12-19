@@ -44,6 +44,11 @@ mirror=false
 span=false
 proof=false
 step=false
+bridge=false
+if [[ $mode == bridge ]]; then
+  bridge=true
+  mode=step
+fi
 if [[ $mode == step ]]; then
   step=true
   mode=proof
@@ -518,6 +523,7 @@ case ${1:-identity} in
                           if [[ $span == true ]]; then opts+=(-DORCHARD_BOARD_SPAN); fi
                           if [[ $proof == true ]]; then opts+=(-DORCHARD_BOARD_PROOF); fi
                           if [[ $step == true ]]; then opts+=(-DORCHARD_BOARD_STEP); fi
+                          if [[ $bridge == true ]]; then opts+=(-DORCHARD_BOARD_BRIDGE); fi
                         fi
                       fi
                     fi
@@ -577,7 +583,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -639,6 +645,7 @@ if [[ $name = OrchardGP106Qualification ]]; then
   if [[ $span == true ]]; then mode=span; fi
   if [[ $proof == true ]]; then mode=proof; fi
   if [[ $step == true ]]; then mode=step; fi
+  if [[ $bridge == true ]]; then mode=bridge; fi
   python3 -B tools/gp106_imports.py "$mode" "${bundle%/Contents}"
 fi
 file "$bundle/MacOS/$name"

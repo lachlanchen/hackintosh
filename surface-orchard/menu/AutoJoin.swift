@@ -51,7 +51,8 @@ enum RadioBuild {
             ["630e8dc14ae336d9966b8880ca9b91be", "62379b92b3673952b2b87f2a79bd5a80", "882e3b4efc833bd0ab185b63b8b44199"],
             ["a0129db0abf732d7998e1b5967d12aaa", "62379b92b3673952b2b87f2a79bd5a80", "4898e418a0093ac9b65eccd1b9cd3938"],
             ["75e8c558311a3c4bacf0d98bcb111483", "62379b92b3673952b2b87f2a79bd5a80", "662b6196187330b2bcff512dc8070398"],
-            ["31ee31bf9f443e0cb7f6a43e5695c16e", "62379b92b3673952b2b87f2a79bd5a80", "3006eb836b993df19980720df77b84d9"]
+            ["31ee31bf9f443e0cb7f6a43e5695c16e", "62379b92b3673952b2b87f2a79bd5a80", "3006eb836b993df19980720df77b84d9"],
+            ["9ae011e52d04363297155851dc71bd4a", "62379b92b3673952b2b87f2a79bd5a80", "1a697c56d3573b5da44c56d6a5404264"]
         ]
         var ids = [String]()
         for name in [computeID, cameraID, stationID] {
@@ -135,6 +136,7 @@ enum RadioBuild {
         case .fusion:
             guard link.native, link.validPort else {
                 if link.boardReadFailed { return "Wi-Fi off: GTX test stopped" }
+                if link.stationRejected { return "Wi-Fi off: firmware rejected startup" }
                 return link.present ? "Test boot: Wi-Fi station not ready" : "Test boot: Wi-Fi starts manually"
             }
             return link.active ? "Test boot: Apple Wi-Fi active" : "Test boot: Apple Wi-Fi not connected"

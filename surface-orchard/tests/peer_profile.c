@@ -150,6 +150,14 @@ static mlan_status finished(void *ctx,mlan_status status)
     return MLAN_STATUS_SUCCESS;
 }
 
+// The second BSS starts after the station's rate query, independently
+// of whether this board requests an antenna report.
+#ifdef ORCHARD_PAIRED_ANTENNA
+enum { Region=5, FirstEnd=10, MacReply=15 };
+#else
+enum { Region=6, FirstEnd=11, MacReply=16 };
+#endif
+
 enum { Depth=20 };
 static cmd_ctrl_node nodes[Depth];
 static mlan_buffer packets[Depth];
@@ -292,7 +300,7 @@ static void prepare_addresses(int distinct)
 #else
     const unsigned count=distinct ? 3 : 5;
 #endif
-    assert(!published && !secondary.issued && secondary.armed && sending==18);
+    assert(!published && !secondary.issued && secondary.armed && sending==MacReply+2u);
     for (unsigned i=0;i<count;++i) {
         assert(!published && !timer && !a.curr_cmd && !wlan_is_cmd_pending(&a));
         assert(orchard_secondary_worker(&a) && wlan_is_cmd_pending(&a));
@@ -319,7 +327,7 @@ static void prepare_addresses(int distinct)
         assert(!published && sending==released && !secondary.failed);
         assert(!__builtin_memcmp(station.curr_addr,a.permanent_addr,6));
     }
-    assert(!orchard_secondary_worker(&a) && published==1 && sending==18+count);
+    assert(!orchard_secondary_worker(&a) && published==1 && sending==MacReply+2u+count);
     assert(!orchard_secondary_worker(&a) && published==1);
 #ifdef ORCHARD_ROLE_SURVEY
     const unsigned result=distinct ? ORCHARD_ROLE_DISTINCT : ORCHARD_ROLE_SHARED;
@@ -352,7 +360,11 @@ static void exchange(unsigned change,unsigned fault,int distinct)
 {
     const t_u16 order[]={
         HostCmd_CMD_802_11_FW_WAKE_METHOD, HostCmd_CMD_RECONFIGURE_TX_BUFF, HostCmd_CMD_802_11_PS_MODE_ENH,
-        HostCmd_CMD_802_11_SNMP_MIB, HostCmd_CMD_802_11_RF_ANTENNA, HostCmd_CMD_CHAN_REGION_CFG,
+        HostCmd_CMD_802_11_SNMP_MIB,
+#ifndef ORCHARD_PAIRED_ANTENNA
+        HostCmd_CMD_802_11_RF_ANTENNA,
+#endif
+        HostCmd_CMD_CHAN_REGION_CFG,
         HostCmd_CMD_TX_RATE_CFG, HostCmd_CMD_802_11_RF_TX_POWER, HostCmd_CMD_AMSDU_AGGR_CTRL,
         HostCmd_CMD_MAC_CONTROL, HostCmd_CMD_802_11_TX_RATE_QUERY,
         HostCmd_CMD_TX_RATE_CFG, HostCmd_CMD_802_11_RF_TX_POWER, HostCmd_CMD_AMSDU_AGGR_CTRL,
@@ -375,11 +387,11 @@ static void exchange(unsigned change,unsigned fault,int distinct)
         const t_u16 cmd=a.curr_cmd->cmd_no;
         assert(cmd!=HostCmd_CMD_INDEPENDENT_RESET_CFG);
         assert(sending<=NELEMENTS(order) && order[sending-1]==cmd);
-        assert(index==(sending>11 && sending<=17));
+        assert(index==(sending>FirstEnd && sending<=MacReply+1));
 #ifdef PROFILE_WORKER
-        assert(a.hw_status==(sending<=16 ? WlanHardwareStatusInitializing : WlanHardwareStatusReady));
+        assert(a.hw_status==(sending<=MacReply ? WlanHardwareStatusInitializing : WlanHardwareStatusReady));
 #else
-        assert(a.hw_status==(sending<=16 ? WlanHardwareStatusInitializing : WlanHardwareStatusInitdone));
+        assert(a.hw_status==(sending<=MacReply ? WlanHardwareStatusInitializing : WlanHardwareStatusInitdone));
 #endif
         if (cmd==HostCmd_CMD_CHAN_REGION_CFG) {
             // Unknown empty TLV, no regulatory settings or real channel data.
@@ -407,7 +419,7 @@ static void exchange(unsigned change,unsigned fault,int distinct)
             rx[14]=2; rx[19]=distinct ? 2 : 1;
         }
         if (change==sending) {
-            assert(sending<=16);
+            assert(sending<=MacReply);
             if (fault<16) write16(rx+8,read16(rx+8)^(1u<<fault));
             else switch (fault) {
             case 16: rx[4]^=1; break;
@@ -422,10 +434,10 @@ static void exchange(unsigned change,unsigned fault,int distinct)
             case 25: a.curr_cmd->orchard_cmd[0]+=2; break;
             case 26: a.curr_cmd->cmd_flag|=CMD_F_CANCELED; break;
             case 27: a.curr_cmd->priv=a.priv[1-index]; break;
-            case 28: assert(sending==16); rx[14]=1; break;
-            case 29: assert(sending==16); rx[12]^=1; break;
+            case 28: assert(sending==MacReply); rx[14]=1; break;
+            case 29: assert(sending==MacReply); rx[12]^=1; break;
 #ifdef ORCHARD_REGION_REVIEW
-            case 33: case 34: case 35: case 36: case 37: case 38: assert(sending==6); break;
+            case 33: case 34: case 35: case 36: case 37: case 38: assert(sending==Region); break;
             case 39: write16(rx+10,HostCmd_RESULT_NOT_SUPPORT); break;
 #endif
             default: assert(0);
@@ -434,7 +446,7 @@ static void exchange(unsigned change,unsigned fault,int distinct)
         a.curr_cmd->respbuf=&response;
         mlan_status status=wlan_process_cmdresp(&a);
 #ifdef ORCHARD_REGION_REVIEW
-        if (sending==6 && !change && fault>=30) assert(a.orchard_start_note==(7u<<24|cmd));
+        if (sending==Region && !change && fault>=30) assert(a.orchard_start_note==(7u<<24|cmd));
         if (change==sending && fault>=33) {
             unsigned stage=fault==37 ? 5 : 9;
             assert(a.orchard_start_note==(stage<<24|cmd));
@@ -448,13 +460,13 @@ static void exchange(unsigned change,unsigned fault,int distinct)
         assert(status==MLAN_STATUS_SUCCESS || status==MLAN_STATUS_PENDING);
         assert(!a.curr_cmd && !timer && sending==released);
 #ifdef PROFILE_WORKER
-        if (sending==16) {
+        if (sending==MacReply) {
             assert(a.hw_status==WlanHardwareStatusInitdone && wlan_is_cmd_pending(&a));
             a.hw_status=WlanHardwareStatusReady;
             a.pcard_pcie->cmdrsp_buf=&response;
             assert(wlan_init_fw_complete(&a)==MLAN_STATUS_SUCCESS);
         }
-        if (sending==16 || sending==17) {
+        if (sending==MacReply || sending==MacReply+1) {
             assert(wlan_is_cmd_pending(&a));
             assert(!orchard_secondary_worker(&a) && !secondary.issued && !published);
         }
@@ -556,7 +568,7 @@ static void check_reset_delta(void)
                 ++current;
             }
         }
-        assert(count && resets==1 && (!pass || current==count));
+        assert(count==FirstEnd-1 && resets==1 && (!pass || current==count));
         wlan_cancel_all_pending_cmd(&a,MTRUE);
         cleanup();
     }
@@ -575,13 +587,13 @@ int main(void)
 #ifdef ORCHARD_REGION_REVIEW
     for (unsigned fault=30;fault<=32;++fault)
         for (int distinct=0;distinct<=1;++distinct) assert(startup(0,fault,distinct)==count);
-    for (unsigned fault=33;fault<=38;++fault) assert(startup(6,fault,1)==count);
-    for (unsigned cmd=1;cmd<=16;++cmd) if (cmd!=6) assert(startup(cmd,39,1)==count);
+    for (unsigned fault=33;fault<=38;++fault) assert(startup(Region,fault,1)==count);
+    for (unsigned cmd=1;cmd<=MacReply;++cmd) if (cmd!=Region) assert(startup(cmd,39,1)==count);
 #endif
 #ifdef ORCHARD_ROLE_SURVEY
-    puts("Role survey: 18 startup commands and three GETs for distinct and shared addresses; no address write.");
+    printf("Role survey: %u startup commands and three GETs for distinct and shared addresses; no address write.\n",MacReply+2u);
 #elif defined(ORCHARD_HOST_MAILBOX)
-    puts("Vendor startup: 18 commands including WMM, then 3 or 5 address commands before publication.");
+    printf("Vendor startup: %u commands including WMM, then 3 or 5 address commands before publication.\n",MacReply+2u);
 #endif
     for (unsigned i=1;i<=count+3;++i) {
         setup();
@@ -592,8 +604,8 @@ int main(void)
         cleanup();
     }
     unsigned rejected=0;
-    for (unsigned cmd=1;cmd<=16;++cmd) {
-        for (unsigned fault=0;fault<(cmd==16 ? 30u : 28u);++fault) {
+    for (unsigned cmd=1;cmd<=MacReply;++cmd) {
+        for (unsigned fault=0;fault<(cmd==MacReply ? 30u : 28u);++fault) {
             assert(startup(cmd,fault,1)==count);
             ++rejected;
         }

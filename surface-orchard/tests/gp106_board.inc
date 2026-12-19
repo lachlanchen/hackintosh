@@ -231,7 +231,7 @@ void checkBoard() {
         dword(banks,version,0x86066200);
         banks[version+4]=1;
         checksum(banks,0,primary);
-        auto diagnostic=[](const Buffer &sample,const char *why) {
+        auto diagnostic=[](const Buffer &sample,const char *why,uint32_t review=0) {
             Layout out{};
             const orchard::firmware::Bytes input{sample.data(),sample.size()};
             const char *reason=nullptr;
@@ -239,6 +239,8 @@ void checkBoard() {
             assert(inspect(input,out)==Result::wrongDevice);
             assert(inspectBoard(input,out,reason,&category)!=Result::layoutOnly);
             assert(!out.version && !out.images && !out.devinit.code.bytes);
+            assert((category>>8)==review);
+            category&=0xff;
             if (category!=0x9c || !reason || std::strcmp(reason,why))
                 std::fprintf(stderr,"Expected %s, observed %s (%x)\n",why,reason ? reason : "layout",category);
             assert(category==0x9c && reason && !std::strcmp(reason,why));
@@ -250,8 +252,28 @@ void checkBoard() {
         for (unsigned pos:{0u,4u,6u,13u,15u}) {
             Buffer other=banks;
             other[next+pcir+pos]^=1;
+#ifdef ORCHARD_BOARD_BRIDGE
+            const uint32_t classification=pos==4 ? 0xbc : pos==6 ? 0x29c :
+                                          pos==13 ? 0x49c : 0x9e;
+            diagnostic(other,pos ? "extension-version-match" : "image-chain",
+                       pos ? classification|0x1800u : 0);
+#else
             diagnostic(other,pos ? "extension-chain" : "image-chain");
+#endif
         }
+#ifdef ORCHARD_BOARD_BRIDGE
+        Buffer varied=banks;
+        word(varied,next+pcir+6,0x1c20);
+        diagnostic(varied,"extension-version-match",0x1a94);
+        ++varied[version+4];
+        checksum(varied,0,primary);
+        diagnostic(varied,"extension-unverified",0xa94);
+        dword(varied,falcon,primary*2+directory);
+        checksum(varied,0,primary);
+        diagnostic(varied,"falcon-table",0xa94);
+        varied.resize(next+512);
+        diagnostic(varied,"image-chain");
+#endif
         Buffer truncated=banks;
         truncated.resize(next+512);
         diagnostic(truncated,"image-chain");

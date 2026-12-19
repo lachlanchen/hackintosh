@@ -285,7 +285,7 @@ class BootImportTests(unittest.TestCase):
         modes={"qualification":gpu.BUILDS[name],"capacity":gpu.CAPACITY,
                "inventory":gpu.INVENTORY,"board":gpu.BOARD,"paths":gpu.PATHS,"drain":gpu.DRAIN,
                "lease":gpu.LEASE,"host-survey":gpu.HOST_SURVEY,"sizing":gpu.SIZING,
-               "pmu":gpu.PMU,"audit":gpu.AUDIT,"pace":gpu.PACE,"owner":gpu.OWNER,"mirror":gpu.MIRROR,"span":gpu.SPAN,"proof":gpu.PROOF,"step":gpu.STEP}
+               "pmu":gpu.PMU,"audit":gpu.AUDIT,"pace":gpu.PACE,"owner":gpu.OWNER,"mirror":gpu.MIRROR,"span":gpu.SPAN,"proof":gpu.PROOF,"step":gpu.STEP,"bridge":gpu.BRIDGE}
         with tempfile.TemporaryDirectory() as temp, patch.object(gpu,"resolve") as resolve:
             bundle=Path(temp).resolve()/(name+".kext")
             bundle.mkdir()
@@ -308,7 +308,7 @@ class BootImportTests(unittest.TestCase):
             bundle.mkdir()
             for flag,pins in (("--host-survey",gpu.HOST_SURVEY),("--sizing",gpu.SIZING),
                               ("--pmu",gpu.PMU),("--audit",gpu.AUDIT),("--pace",gpu.PACE),("--owner",gpu.OWNER),
-                              ("--mirror",gpu.MIRROR),("--span",gpu.SPAN),("--proof",gpu.PROOF),("--step",gpu.STEP)):
+                              ("--mirror",gpu.MIRROR),("--span",gpu.SPAN),("--proof",gpu.PROOF),("--step",gpu.STEP),("--bridge",gpu.BRIDGE)):
                 info,code,counts=pins
                 providers={str(i)+key:"com.apple.kpi."+key for key,n in zip(
                     ("iokit","libkern","mach","bsd"),counts) for i in range(n)}

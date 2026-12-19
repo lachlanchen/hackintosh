@@ -57,7 +57,7 @@ def main(argv=None):
     defaults = commands.add_parser("check-defaults", allow_abbrev=False,
                                    help="verify installed daily services independently of the running profile")
     defaults.add_argument("--usb", type=Path, metavar="MOUNT",
-                          help="also check the mounted Kingston Work defaults, Proof and Step profiles")
+                          help="also check the mounted Kingston Work defaults, Step and Bridge profiles")
     defaults.add_argument("--efi", type=Path, metavar="MOUNT",
                           help="also check an already mounted, read-only internal EFI")
     base = commands.add_parser("daily-base", allow_abbrev=False,
@@ -126,9 +126,9 @@ def main(argv=None):
     compute = commands.add_parser("check-compute-boot",allow_abbrev=False,
                                   help="check a fresh compute.cfg or pair.cfg boot without a device request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
-    commands.add_parser("check-fusion-boot", help="inspect step.cfg or an earlier combined boot without a device test")
+    commands.add_parser("check-fusion-boot", help="inspect bridge.cfg or an earlier combined boot without a device test")
     handoff = commands.add_parser("handoff", allow_abbrev=False,
-                                  help="attended Step or Proof: power published Wi-Fi or release the color cameras",
+                                  help="attended Bridge, Step or Proof: power published Wi-Fi or release the color cameras",
                                   description="One request after successful manual station startup. "
                                   "Use wifi only if off, cameras only after joining. Never starts firmware.")
     handoff.add_argument("device", choices=("wifi", "cameras"))
@@ -178,6 +178,7 @@ def main(argv=None):
                               help="verify the directory-aware board reader offline only")
             mode.add_argument("--mirror", action="store_true",
                               help="verify the full-window board reader offline only")
+            mode.add_argument("--bridge", action="store_true", help="check the GP106 extension review")
             mode.add_argument("--step", action="store_true", help="check the GP106 data-bank reader")
             mode.add_argument("--proof", action="store_true",
                               help="verify the extension evidence reader offline only")
@@ -250,7 +251,7 @@ def main(argv=None):
         verify(args.bundle.absolute(), capacity=args.capacity, survey=args.inventory,
                board=args.board, paths=args.paths, drain=args.drain, lease=args.lease,
                host_survey=args.host_survey, sizing=args.sizing, pmu=args.pmu, audit=args.audit, pace=args.pace,
-               owner=args.owner,mirror=args.mirror,span=args.span,proof=args.proof,step=args.step)
+               owner=args.owner,mirror=args.mirror,span=args.span,proof=args.proof,step=args.step,bridge=args.bridge)
         return 0
     if args.action == "check-station-boot":
         from stage_station import check_boot

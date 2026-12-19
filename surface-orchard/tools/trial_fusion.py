@@ -114,6 +114,7 @@ def observe(login):
             "Board timing changed since login")
     require(row.get("owner",False) is login.get("fusion_owner",False),
             "Station ownership policy changed since login")
+    require(row.get("bridge",False) is login.get("fusion_bridge",False), "Changed paired startup plan")
     require(row.get("step",False) is login.get("fusion_step",False), "Changed paired defaults")
     require(row.get("proof",False) is login.get("fusion_proof",False),
             "Changed startup review profile")
@@ -208,6 +209,7 @@ def inventory_transition(action,rc,before,now):
             before.get("owner",False) is now.get("owner",False) and
             before.get("proof",False) is now.get("proof",False) and
             before.get("step",False) is now.get("step",False) and
+            before.get("bridge",False) is now.get("bridge",False) and
             before.get("span",False) is now.get("span",False) and
             before.get("mirror",False) is now.get("mirror",False),
             "Changed GPU trial")
@@ -260,7 +262,7 @@ def power_marker(login):
 
 
 def handoff(device):
-    """A single foreground operation on a published Step or Proof station."""
+    """A single foreground operation on a published Bridge, Step or Proof station."""
     action = {"wifi": "power-on", "cameras": "resume-color"}.get(device)
     require(action and sys.stdin.isatty() and os.getuid() == os.geteuid() != 0,
             "Choose wifi or cameras in the signed-in user's terminal")
@@ -311,8 +313,8 @@ def check(action=None, *, stop=False, proof_only=False):
     from fusion_power import eligible
     if proof_only:
         require(action in ("power-on", "resume-color") and row.get("proof") is True and
-                profile_name(login) in ("proof.cfg", "step.cfg") and eligible(row, steps),
-                "Handoff requires a published Step or Proof station and sealed cameras. No request")
+                profile_name(login) in ("proof.cfg", "step.cfg", "bridge.cfg") and eligible(row, steps),
+                "Handoff requires a published Bridge, Step or Proof station and sealed cameras. No request")
     verify_stream_release(("11",))
     require(camera_wiring(), "Camera sensor buses not confirmed")
     if action:

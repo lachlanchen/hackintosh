@@ -94,6 +94,7 @@ def add_profile(usb, installed, trial, files, verify):
             "span": (owner.SPAN, owner.SPAN_TREE, owner.check_span),
             "proof": (owner.PROOF, owner.PROOF_TREE, owner.check_proof),
             "step": (owner.STEP, owner.STEP_TREE, owner.check_step),
+            "bridge": (owner.BRIDGE, owner.BRIDGE_TREE, owner.check_bridge),
         }
         if reviewed.keys() != set(WORK_MENUS):
             raise ValueError("Missing reviewed work menu")

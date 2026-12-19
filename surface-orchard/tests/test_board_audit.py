@@ -44,6 +44,7 @@ class StationChoice(unittest.TestCase):
             (state.SPAN_GPU_UUID,state.AUDIT_CAMERA_UUID,state.SPAN_WIFI_UUID),
             (state.PROOF_GPU_UUID,state.AUDIT_CAMERA_UUID,state.PROOF_WIFI_UUID),
             (state.STEP_GPU_UUID,state.AUDIT_CAMERA_UUID,state.STEP_WIFI_UUID),
+            (state.BRIDGE_GPU_UUID,state.AUDIT_CAMERA_UUID,state.BRIDGE_WIFI_UUID),
         ]
         self.assertEqual(table,[[s.replace("-","").lower() for s in row] for row in expected])
         self.assertFalse({v for _,_,v in expected} & post.STATION_REVISIONS.keys())
@@ -162,6 +163,15 @@ class AuditMenu(unittest.TestCase):
         self.assertRaises(ValueError,owner.pair_profiles,False,False,True,True)
         with patch.object(owner.lease.base,"fingerprint",side_effect=[owner.PROOF_TREE,owner.STEP_TREE]):
             new=owner.step_project(old)
+        self.assertEqual({k for k in new if new[k]!=old[k]},{pace.GPU,radio})
+
+    def test_bridge_requires_step_and_two_new_executables(self):
+        radio=owner.lease.base.WIFI_BIN
+        old={str(i):"a"*64 for i in range(389)}|{pace.GPU:pace.gp106_imports.STEP[1],radio:owner.STEP_WIFI}
+        self.assertRaises(ValueError,owner.bridge_project,old)
+        self.assertRaises(ValueError,owner.pair_profiles,False,False,False,True,True)
+        with patch.object(owner.lease.base,"fingerprint",side_effect=[owner.STEP_TREE,owner.BRIDGE_TREE]):
+            new=owner.bridge_project(old)
         self.assertEqual({k for k in new if new[k]!=old[k]},{pace.GPU,radio})
 
     def test_new_menus_require_work_and_an_explicit_hardware_key(self):
