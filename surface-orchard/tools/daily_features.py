@@ -70,6 +70,8 @@ def compare(reference,candidate,*,usb):
     touch=("BigSurface.kext",)
     if any(k.startswith("Kexts/BigSurfaceHIDDriver.kext/") for k in pins.keys() | files.keys()):
         touch+=("BigSurfaceHIDDriver.kext",)
+    if any(k.startswith("Kexts/OrchardStockHID.kext/") for k in pins.keys() | files.keys()):
+        touch+=("OrchardStockHID.kext",)
     if not usb:
         station,camera=NAMES[station],NAMES[camera]
     checks={
@@ -118,6 +120,11 @@ def audit(folder):
             files,encoded=project((root/"config.plist").read_bytes(),reference[1])
             reference=plistlib.loads(encoded),files
             title="work.cfg (automatic station and typing guard)"
+    elif any(name.startswith("Kexts/BigSurfaceHIDDriver.kext/") for name in candidate[1]):
+        from normal_typing import candidate as guarded
+        files,encoded=guarded((root/"config.plist").read_bytes(),reference[1])
+        reference=plistlib.loads(encoded),files
+        title="ordinary internal macOS with typing guard"
     print("Compared with:",title)
     checks=compare(reference,candidate,usb=usb)
     for label,ok in checks.items():

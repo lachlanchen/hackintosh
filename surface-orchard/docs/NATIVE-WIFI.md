@@ -1362,6 +1362,8 @@ Connecting the Kingston after login did not change the loaded driver.
 If the new profile fails, use the verified Kingston. `configfile /normal.cfg`
 at its GRUB prompt boots the previous radio without the custom cameras;
 `configfile /video.cfg` retains the dual cameras with the older radio.
+If the [internal typing guard](DAILY-USE.md#plain-boot-input) was installed,
+restore stock input first. The station helper refuses the guarded configuration.
 For the **exact previous internal configuration** choose Try Ubuntu in
 UEFI mode, leave the internal EFI unmounted and run:
 
@@ -1384,7 +1386,8 @@ Kingston. After repeating the six-sample first-join check, the installer
 verified all 396 existing OpenCore files, added five files, installed
 the separate dispatch and selected the new configuration. Read-only
 remount verified all 401 files and both loaders. It did not restart
-macOS. The first internal boot remains unverified. The
+macOS. The first ordinary login was verified December 18, before the
+early-start helper was installed. The
 switch and full rollback were exercised on a private copy of the actual
 EFI; the new Linux command has not run against the real ESP. The original
 Ubuntu recovery path remains available. An OS update or different driver

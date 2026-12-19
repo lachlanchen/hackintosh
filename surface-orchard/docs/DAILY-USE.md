@@ -2,7 +2,8 @@
 
 macOS 15.7.7 (24G720), Surface Book 2 15-inch. The [normal station
 pair](NATIVE-WIFI.md#normal-station-recovery) has been installed and
-verified on disk. Its first ordinary boot is pending. Keep AC connected,
+verified on disk. The login-timed profile passed on December 18; the new
+[early startup](NATIVE-WIFI.md#early-normal-startup) needs its first boot check. Keep AC connected,
 sign in promptly, leave Camera closed and wait for the Wi-Fi menu.
 Use `./orchard check-normal-boot` before changing any network selection.
 The earlier front-only camera and radio remain available for recovery.
@@ -352,7 +353,7 @@ login and wake still need verification; do not infer them from a check mark.
    The patch records only the time of ordinary key-downs. It blocks a new
    contact sequence begun in that interval until lift, forwards releases and
    lets an existing drag finish. Modifier-only shortcuts do not arm it. Host
-   tests cover these boundaries. **Not loaded.** Before promotion, test actual
+   tests cover these boundaries. **USB only on December 19.** Before promotion, test actual
    typing, tap-to-click, intentional drags, four-finger gestures, wake, an
    external mouse, and the unchanged touchscreen on a separate boot.
 3. **GPU:** The offline `gpu-visibility` profile removes the injected GPU-off
@@ -445,6 +446,52 @@ configurations and found no additional OpenCore diagnostics. It then
 restored the old selection before removing the inactive copy. The full
 401-file reference and both loaders matched again. This is a rollback
 rehearsal, not an installation or an input test.
+
+### Plain boot input
+
+**2026-12-19, this Surface only.** Internal boot on AC already has native
+Marvell startup, combo Bluetooth support, front and rear video on demand,
+Intel graphics, the touchscreen login agent and the five-second picker.
+The Type Cover still uses the original plugin. The experimental USB
+session reported the 400 ms guard but had zero sleep/wake cycles.
+Do not force sleep during a GPU or radio trial.
+
+The [internal candidate](../tools/normal_typing.py) starts with the private
+401-file daily reference. It retains every original bundle. It selects the
+signed Work guard only for Darwin 24.6.0. Older kernels select a separate
+byte-identical stock copy because OpenCore rejects duplicate paths. Newer
+kernels select the original nested plugin. This is selection policy, not
+qualification of any other OS build. Recheck before upgrading.
+
+The private checkout has a candidate at `private/everyday-plain/internal/EFI/OC`.
+All eight feature groups matched. Both signatures passed, OpenCore reported
+only the three inherited findings, and a disposable 407-file activation
+and rollback restored all 401 originals and both loaders. The Kingston
+contains the checked backup and recovery helper. No input hot swap, new
+boot menu, live sleep test or internal installation was part of preparation.
+
+For maintainers on the original machine, `python3 -B tools/normal_typing.py
+review "$ESP"` uses an existing read-only internal EFI mount and the
+two verified recovery volumes. `prepare` adds the USB recovery files only.
+After the physical checks above on the guarded USB driver, the separate
+`install "$ESP" --confirmed-input-and-wake` action requires the recorded
+writable internal EFI, AC, working USB guard and complete recovery kit.
+Afterwards, remount read-only, run `verify "$ESP"` and unmount. These are
+actions of the same script as the desktop user, not startup commands.
+No mode changes the running driver or reboots the machine.
+
+For a guarded profile only, use UEFI Try Ubuntu with the internal EFI
+unmounted. Inspect first; restore only if needed:
+
+```sh
+sudo python3 -B /cdrom/SB2/undo_typing.py
+sudo python3 -B /cdrom/SB2/undo_typing.py --restore
+```
+
+This restores only the daily configuration and leaves six inactive files.
+It refuses changed original files or an unknown configuration. Run this
+before any older station rollback. The Linux command itself has not
+been run against the real EFI. Keep all private backups out of Git.
 
 ## Isolated boot and rollback
 

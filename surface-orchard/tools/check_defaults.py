@@ -19,22 +19,41 @@ from prepare_live_check import disk
 from review_normal_video import LOADERS, checked_source
 from stage_daily import fingerprint
 from undo_station import AFTER
+from undo_typing import ACTIVE as GUARDED_CONFIG
 from update_menu import existing
 from usb_gpu_visibility import inventory
 from verify_recovery import digest
 
 # Recorded internal readback, not a recipe for building a different Surface.
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
+GUARDED_TREE = "2bbc2335147034d8817c71c27f0d4870b72eba609def2e4ee9f57b554b1c242b"
+INACTIVE_TREE = "0a9f93d1dc89bb3e1948b6c0831eda2a0f8a25360e983d6fea2b9b2cca836fab"
 MENU = "e42d6a3baca8e3e0ca3f5a8f3801c84cc13bcd1ae20440c5b736df756de11d5c"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
-def verify_payload(root):
+def payload_state(files):
+    key = len(files), files.get("config.plist"), fingerprint(files)
+    if key == (401, AFTER, NORMAL_TREE):
+        return "original"
+    if key == (407, AFTER, INACTIVE_TREE):
+        return "inactive"
+    if key == (407, GUARDED_CONFIG, GUARDED_TREE):
+        return "guarded"
+    raise ValueError("Normal OpenCore tree changed")
+
+
+def checked_payload(root):
     for name, pin in LOADERS.items():
         checked_source(root/name, pin)
     files = inventory(root/"EFI/OC")
-    if len(files) != 401 or files.get("config.plist") != AFTER or fingerprint(files) != NORMAL_TREE:
-        raise ValueError("Normal OpenCore tree changed")
+    return files, payload_state(files)
+
+
+def verify_payload(root):
+    files, state = checked_payload(root)
+    if state != "original":
+        raise ValueError("Expected the original daily reference")
     return {"EFI/OC/"+name for name in files} | set(LOADERS)
 
 
@@ -53,8 +72,13 @@ def verify_efi(esp):
             raise ValueError("Need internal disk0s1 already mounted read-only")
 
     guard()
-    verify_payload(esp)
+    _, state = checked_payload(esp)
     guard()
+    print("Internal Type Cover selection:", {
+        "original": "stock input",
+        "inactive": "stock input (typing guard not selected)",
+        "guarded": "400 ms guard on Darwin 24.6.0, stock on other kernels",
+    }[state])
     return True
 
 

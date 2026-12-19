@@ -16,6 +16,26 @@ import stage_work
 @unittest.skipUnless(os.getenv("ORCHARD_REHEARSE_DAILY")=="1",
                      "requires all three private daily references")
 class DailyWorkspaceTests(unittest.TestCase):
+    def test_guarded_workspace_includes_both_stock_fallbacks_and_preserves_usb(self):
+        from daily_features import audit
+        from check_defaults import checked_payload
+        private=daily.private_folder()
+        publish=daily.exchange
+        with tempfile.TemporaryDirectory(dir=private) as tmp, redirect_stdout(StringIO()):
+            root=Path(tmp)/"guarded"
+
+            def redirect(source,target,*,exclusive):
+                self.assertEqual(target,private/"everyday-review-guarded")
+                publish(source,root,exclusive=exclusive)
+
+            with patch.object(daily,"exchange",side_effect=redirect):
+                self.assertEqual(orchard_setup.main(["daily-base","--new-guarded","review-guarded"]),0)
+            self.assertEqual(checked_payload(root/"internal")[1],"guarded")
+            for folder in ("internal/EFI/OC","usb/SB2/native","usb/SB2/work"):
+                self.assertEqual(audit(root/folder),0)
+            self.assertEqual(len(daily.inventory(root)),407+1+385+388+2)
+            daily.verify(private/daily.NAME)
+
     def test_disposable_publication_and_comparison(self):
         from daily_features import audit
 

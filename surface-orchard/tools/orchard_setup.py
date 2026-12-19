@@ -71,6 +71,8 @@ def main(argv=None):
                         help="check a proposed OpenCore folder against the recorded automatic startup profiles")
     action.add_argument("--new",metavar="NAME",
                         help="create private internal, work.cfg and native.cfg copies; no installation")
+    action.add_argument("--new-guarded",metavar="NAME",
+                        help="include the tested USB input build in a private internal candidate; no installation")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
     bt = commands.add_parser("bluetooth", allow_abbrev=False, help="inspect Marvell USB and Bluetooth service launches")
     bt.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
@@ -220,8 +222,10 @@ def main(argv=None):
         from check_defaults import check
         return check(args.efi, usb=args.usb)
     if args.action == "daily-base":
-        if args.new is not None:
+        if args.new is not None or args.new_guarded is not None:
             from daily_base import working_copy
+            if args.new_guarded is not None:
+                return working_copy(args.new_guarded, guarded=True)
             return working_copy(args.new)
         if args.compare:
             from daily_features import audit

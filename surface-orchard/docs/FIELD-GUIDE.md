@@ -35,6 +35,7 @@ It is not a whole-disk backup, an installer or an independent boot disk.
 | `./orchard check-defaults` | Installed jobs, files and viewer. Only checks the internal disk with an explicit read-only `--efi` mount. |
 | `./orchard daily-base` | Private reference only. No mounted boot volume required. |
 | `./orchard daily-base --compare /path/to/EFI/OC` | Read a proposed OpenCore directory and identify differences from the automatic startup set. Does not edit any file in it. |
+| `./orchard daily-base --new-guarded plain` | Prepare the [internal typing candidate](DAILY-USE.md#plain-boot-input) plus Work and native USB references. No EFI write. |
 | `./orchard daily-base --prepare` | Reconstruct once from pinned local inputs if absent. Never repairs or replaces an existing copy. |
 | `./orchard daily-base --new next` | Prepare private copies of the three automatic profiles together. Does not copy the running trial, overwrite a workspace or edit boot media. |
 | `./orchard daily-base --rehearse` | With separate Kingston and internal Ubuntu mounts, read the rescue kit and exercise the actual recovery code on a temporary private copy. No writes to either volume. |

@@ -85,7 +85,7 @@ only. It does not supply `nvidia-smi`, NVML or CUDA.
 as the desktop user, even from a GPU test boot. It checks the recorded OS,
 normal radio dispatch, Wi-Fi menu, touch agent, camera job, viewer and active
 extension. Optional `--efi "/Volumes/NO NAME"` also checks the two loaders
-and all 401 OpenCore files **only if** that is the existing read-only
+and the exact 401-file original or 407-file input profile **only if** that is the existing read-only
 internal EFI mount. It does not mount anything, choose a boot device or
 power on hardware. A pass without `--efi` covers the installed services,
 not the boot disk. Repeat the live checks above after an ordinary restart.
@@ -114,6 +114,13 @@ using a proposed daily profile, run `./orchard daily-base --compare /path/to/EFI
 on the original checkout. This compares the station, camera, Bluetooth,
 touch, network fallback, memory mapping, picker and complete files
 against the recorded daily profiles. It never installs or selects one.
+
+**Plain boot and typing protection:** the [internal input candidate](docs/DAILY-USE.md#plain-boot-input)
+keeps the automatic radio and both cameras. On the original checkout,
+`./orchard daily-base --new-guarded plain` builds a separate private workspace
+once. Review it with `./orchard daily-base --compare private/everyday-plain/internal/EFI/OC`.
+This is not an install. The 2026-12-19 internal readback still selected
+stock input. Check the running driver separately with `./orchard typing`.
 
 **Automatic USB setup with the typing guard:** [work.cfg](docs/FIELD-GUIDE.md#automatic-usb)
 uses the native station and dual color camera drivers, with no GPU

@@ -100,7 +100,7 @@ def create(private, target):
         exchange(root, target, exclusive=True)
 
 
-def working_copy(name):
+def working_copy(name, *, guarded=False):
     """Keep the typing-guard USB profile and its original fallback together."""
     from stage_work import WORK, TREE as WORK_TREE
 
@@ -154,10 +154,20 @@ def working_copy(name):
             raise ValueError("Daily reference changed during preparation")
         if verify_payload(root/"internal") != set(daily) or inventory(root)!=expected:
             raise ValueError("Prepared daily profile changed before publication")
+        if guarded:
+            from normal_typing import add_guard
+            template = root/"internal"
+            projected = add_guard(template, internal)
+            expected.update({"internal/EFI/OC/"+k:v for k,v in projected.items()})
+            verify(internal)
+            if inventory(root) != expected:
+                raise ValueError("Guarded workspace changed before publication")
         if private_folder()!=private:
             raise ValueError("Workspace changed during preparation")
         exchange(root,target,exclusive=True)
     print("Prepared private/"+target.name+": internal/EFI/OC and usb/SB2/{work,native}.")
+    if guarded:
+        print("Internal candidate: 400 ms typing guard with stock input outside Darwin 24.6.0.")
     print("USB: work.cfg with typing guard, native.cfg as the original automatic fallback.")
     print("Working copies only. Check each with ./orchard daily-base --compare before review.")
     print("No boot media changed. Contains personal boot data; never publish this directory.")
