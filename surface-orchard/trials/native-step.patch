@@ -1,0 +1,5 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -109,1 +109,1 @@
+-            !setProperty("OrchardStationRoles","readback-v2") ||
++            !setProperty("OrchardStationRoles","readback-v3") ||

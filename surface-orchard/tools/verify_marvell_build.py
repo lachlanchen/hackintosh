@@ -143,7 +143,7 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
             for name, rows in (("cpp", cpp), ("mlan", core))}
 
 
-def check_board_variant(binary, pmu, *, audit=False, handoff=False, owner=False, mirror=False, span=False, proof=False):
+def check_board_variant(binary, pmu, *, audit=False, handoff=False, owner=False, mirror=False, span=False, proof=False, step=False):
     check(not span or mirror, "Physical BAR check requires mapped selection")
     check(not mirror or owner, "Mapped selection requires station ownership")
     check(not owner or handoff, "Ownership check requires the retained handoff")
@@ -159,7 +159,9 @@ def check_board_variant(binary, pmu, *, audit=False, handoff=False, owner=False,
     wanted = shared + (audited if audit else survey) if pmu else old
     def contains(key):
         return key+b"\x00" in binary
-    check(contains(b"readback-v2")==proof and contains(b"OrchardStartupBoundary")==proof
+    check(not step or proof, "Paired defaults require the startup boundary")
+    check(contains(b"readback-v3")==step and contains(b"readback-v2")==bool(proof and not step)
+          and contains(b"OrchardStartupBoundary")==proof
           and (not proof or not contains(b"readback-v1")), "Unexpected startup review")
     check(contains(b"OrchardRadioHandoff")==handoff and contains(b"lease-v1")==(handoff and not owner)
           and contains(b"owner-v2")==(owner and not mirror) and contains(b"selection-v3")==(mirror and not span)
@@ -185,9 +187,11 @@ def main():
     profile.add_argument("--handoff", action="store_true", help="check the mapped station handoff")
     profile.add_argument("--owner", action="store_true", help="check closed and open PCI mapper ownership")
     profile.add_argument("--mirror", action="store_true", help="check owned PCI mapper selection")
+    profile.add_argument("--step", action="store_true", help="check paired startup without reset configuration")
     profile.add_argument("--proof", action="store_true", help="check optional region GET and startup boundary")
     profile.add_argument("--span", action="store_true", help="check CPU physical BAR matching")
     args = parser.parse_args()
+    args.proof = args.proof or args.step
     args.span = args.span or args.proof
     args.mirror = args.mirror or args.span
     args.owner = args.owner or args.mirror
@@ -209,7 +213,7 @@ def main():
     executable = kext / "Contents/MacOS" / info["CFBundleExecutable"]
     if args.lease:
         check_board_variant(executable.read_bytes(),args.pmu,audit=args.audit,handoff=args.handoff,owner=args.owner,
-                            mirror=args.mirror,span=args.span,proof=args.proof)
+                            mirror=args.mirror,span=args.span,proof=args.proof,step=args.step)
     objects = list((source / "build/mlan-core").glob("mlan_*.o"))
     check(len(objects) == 27, "Expected 27 compiled MLAN objects")
     for path in [*objects, executable]:

@@ -35,7 +35,7 @@ def target(row, nodes):
 def video_link(row, nodes):
     """Unlike a clock survey, color streaming is not specific to the first join."""
     require(row.get("proof") is True and row.get("camera") == "sealed",
-            "Only a sealed Proof camera can use the video link check")
+            "Only a sealed Step or Proof camera can use the video link check")
     name, ids = target(row, nodes)
     card = nodes[0]
     require(len(name) <= 5 and linked_port(nodes) == (name, ids, "OrchardPort"),

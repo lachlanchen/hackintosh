@@ -1,0 +1,10 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -33,1 +33,2 @@
+-#include "PeerProfile.h"
++#include "PeerProfile.h"
++#include "StationDefaults.h"
+@@ -1568,1 +1569,2 @@
+-    device.card_type = CARD_TYPE_PCIE8897;
++    device.card_type = CARD_TYPE_PCIE8897;
++    orchard_station_defaults(&device);

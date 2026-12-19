@@ -23,6 +23,9 @@ SPAN_TREE = "d6bbb9cb8eea9c362a5ba5192a1b203283a7b87f1ed2df3c9d7197567cba7645"
 PROOF = lease.Choice("proof",lease.base.MANUAL,"Extension evidence and station startup review","-1")
 PROOF_WIFI = "9c81e63b4ab46d3c959b78b0e6bdc6ad50e61685983878708f8647c9911074b3"
 PROOF_TREE = "f9c0a27f320167efc2c7f6f9b3003d408cc1396c398dd1c2ae4b0106fba49cdd"
+STEP = lease.Choice("step",lease.base.MANUAL,"Data bank chain and station reset defaults","-1")
+STEP_WIFI = "d8b802b1beaec25c991efc69f25bae101f66ab2d04ce289f7dd25c30f287e245"
+STEP_TREE = "60514e6c0036d634e361195213e8b454f1f23e2a97ecbac1d7ea5a3e160de87f"
 
 
 def project(original):
@@ -89,8 +92,29 @@ def check_proof(folder,files):
             lease.inventory(folder)==files, "Different Proof profile")
 
 
-def validate(folder,files,*,mirror=False,span=False,proof=False):
-    require(sum((proof,span,mirror))<=1, "Choose one paired profile")
+def step_project(original):
+    radio=lease.base.WIFI_BIN
+    require(len(original)==391 and lease.base.fingerprint(original)==PROOF_TREE and
+            original.get(pace.GPU)==gp106_imports.PROOF[1] and original.get(radio)==PROOF_WIFI,
+            "Wrong Proof reference")
+    files=original | {pace.GPU:gp106_imports.STEP[1],radio:STEP_WIFI}
+    require({k for k,v in files.items() if original.get(k)!=v}=={pace.GPU,radio} and
+            lease.base.fingerprint(files)==STEP_TREE, "Unexpected Step inventory")
+    return files
+
+
+def check_step(folder,files):
+    require(folder.resolve(strict=True)==folder and lease.base.fingerprint(files)==STEP_TREE and
+            lease.inventory(folder)==files, "Different Step profile")
+
+
+def validate(folder,files,*,mirror=False,span=False,proof=False,step=False):
+    require(sum((step,proof,span,mirror))<=1, "Choose one paired profile")
+    if step:
+        ids=(state.STEP_GPU_UUID,state.AUDIT_CAMERA_UUID,state.STEP_WIFI_UUID)
+        lease.validate_bundle(folder,files,check_step,ids,pmu=True,audit=True,pace=True,
+                              owner=True,mirror=True,span=True,proof=True,step=True)
+        return
     if proof:
         ids=(state.PROOF_GPU_UUID,state.AUDIT_CAMERA_UUID,state.PROOF_WIFI_UUID)
         lease.validate_bundle(folder,files,check_proof,ids,pmu=True,audit=True,pace=True,
@@ -115,8 +139,10 @@ def pair(builds,source):
     return a
 
 
-def pair_profiles(mirror,span,proof=False):
-    require(sum((proof,span,mirror))<=1, "Choose one paired profile")
+def pair_profiles(mirror,span,proof=False,step=False):
+    require(sum((step,proof,span,mirror))<=1, "Choose one paired profile")
+    if step:
+        return STEP,check_step,PROOF,check_proof,step_project
     if proof:
         return PROOF,check_proof,SPAN,check_span,proof_project
     if span:
@@ -126,8 +152,8 @@ def pair_profiles(mirror,span,proof=False):
     return OWNER,check,pace.PACE,pace.check,project
 
 
-def prepare(builds,files,*,mirror=False,span=False,proof=False):
-    trial,verify,prior,_,_=pair_profiles(mirror,span,proof)
+def prepare(builds,files,*,mirror=False,span=False,proof=False,step=False):
+    trial,verify,prior,_,_=pair_profiles(mirror,span,proof,step)
     inputs={pace.GPU:pair(builds[:2],lambda p:pace.source(p,mode=trial.slug)),
             lease.base.WIFI_BIN:pair(builds[2:],lambda p:pace.link.source(p,files))}
     target=trial.profile
@@ -137,7 +163,7 @@ def prepare(builds,files,*,mirror=False,span=False,proof=False):
             path=dest/name
             path.parent.mkdir(parents=True,exist_ok=True)
             lease.board.checked_copy(inputs.get(name,prior.profile/name),path,pin)
-        validate(dest,files,mirror=mirror,span=span,proof=proof)
+        validate(dest,files,mirror=mirror,span=span,proof=proof,step=step)
         if not target.exists() and not target.is_symlink():
             lease.exchange(dest,target,exclusive=True)
         verify(target,files)
@@ -146,6 +172,7 @@ def prepare(builds,files,*,mirror=False,span=False,proof=False):
 def main():
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--step",action="store_true",help="test chained banks and paired station defaults")
     modes.add_argument("--proof",action="store_true",help="inspect extension metadata and radio startup")
     modes.add_argument("--span",action="store_true",help="use the physical BAR and shared EFI pair")
     modes.add_argument("--mirror",action="store_true",help="use the full-window and PCI selection pair")
@@ -157,16 +184,16 @@ def main():
     args=parser.parse_args()
     lease.platform()
     pace.audit.checked_helpers()
-    require(PROOF.profile.parent==SPAN.profile.parent==MIRROR.profile.parent==OWNER.profile.parent==pace.PACE.profile.parent==lease.GO.profile.parent,
+    require(STEP.profile.parent==PROOF.profile.parent==SPAN.profile.parent==MIRROR.profile.parent==OWNER.profile.parent==pace.PACE.profile.parent==lease.GO.profile.parent,
             "Unexpected private root")
-    trial,verify,previous,prior,change=pair_profiles(args.mirror,args.span,args.proof)
+    trial,verify,previous,prior,change=pair_profiles(args.mirror,args.span,args.proof,args.step)
     original=lease.inventory(previous.profile)
     prior(previous.profile,original)
     files=change(original)
     if args.action=="prepare":
-        prepare(args.builds,files,mirror=args.mirror,span=args.span,proof=args.proof)
+        prepare(args.builds,files,mirror=args.mirror,span=args.span,proof=args.proof,step=args.step)
     else:
-        validate(trial.profile,files,mirror=args.mirror,span=args.span,proof=args.proof)
+        validate(trial.profile,files,mirror=args.mirror,span=args.span,proof=args.proof,step=args.step)
     prior(previous.profile,original)
     if args.action in ("check","publish"):
         pace.checked_media(files,original,args.action=="publish",trial,verify,previous,prior)

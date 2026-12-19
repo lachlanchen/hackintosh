@@ -30,6 +30,9 @@ struct Reader {
     const char *identity="primary-device";
 #ifdef ORCHARD_BOARD_PROOF
     uint32_t *evidence=nullptr;
+#ifdef ORCHARD_BOARD_STEP
+    uint16_t bankDevice=0;
+#endif
 #endif
 #endif
 #endif
@@ -139,6 +142,26 @@ Result Reader::images() {
         if (end > start + bytes || !file.has(start, bytes) ||
             !claim({start, end - start})) return Result::malformed;
 #ifdef ORCHARD_BOARD_SPAN
+#ifdef ORCHARD_BOARD_STEP
+        // Proof observed a second non-primary E0. In diagnostic mode only,
+        // keep the first as the BIT address bank, like Nouveau. Never join
+        // payloads or resolve a pointer into a subsequent image.
+        const bool npds=file.is(pcir,0x5344504e) && le16(data+4)==0x10de &&
+                        !data[13] && !data[14] && !data[15];
+        if (bankDevice && (type==0xe0 || type==0x70)) {
+            const auto device=le16(data+6);
+            const bool trailer=type==0x70 && file.is(pcir,0x5344504e) &&
+                               !le32(data+4) && !data[13] && !data[14] && !data[15];
+            if (!trailer && (!npds || device!=bankDevice)) {
+                identity="extension-chain";
+                return Result::wrongDevice;
+            }
+            ++layout.images;
+            if (last) return Result::layoutOnly;
+            start+=bytes;
+            continue;
+        }
+#endif
         const bool id=file.is(pcir+4,0x1c2010de);
         const bool list=type==3 && data[12]==3 && le16(data+8);
         if ((!id || data[15]!=3 || list) &&
@@ -160,6 +183,9 @@ Result Reader::images() {
                 const unsigned kind=!data[15] ? 0 : data[15]==3 ? 1 : 2;
                 *evidence=(signature<<6)|(field(le16(data+4),0x10de)<<4)|
                           (field(le16(data+6),0x1c20)<<2)|kind;
+#ifdef ORCHARD_BOARD_STEP
+                if (npds && *evidence==0x9c) bankDevice=le16(data+6);
+#endif
             } else
 #endif
                 return Result::wrongDevice;
@@ -425,6 +451,10 @@ Result inspect(Bytes file, Layout &output) {
 #ifdef ORCHARD_BOARD_PROOF
     if (evidence && *evidence && result==Result::layoutOnly) {
         reason="extension-unverified";
+#ifdef ORCHARD_BOARD_STEP
+        if (reader.bankDevice && reader.layout.version==0x86066200 && reader.layout.oem==1)
+            reason="extension-version-match";
+#endif
         return Result::wrongDevice;
     }
 #endif

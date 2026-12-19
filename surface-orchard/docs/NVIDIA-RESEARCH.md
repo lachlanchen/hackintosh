@@ -3485,6 +3485,25 @@ duplicate and absent IDs, wrong classes and foreign images. The Surface
 has not confirmed that this is its image format. Parsing metadata does
 not establish firmware trust, initialize VRAM or provide CUDA.
 
+#### Step extension chain
+
+**Physical Proof, 24G720, 2026-12-19.** The GP106 returned the expected
+identity, but the engine initialization marker was clear. After release
+the reader reported `0x9c` (NPDS, NVIDIA, other device, zero class) and
+then `extension-device`. This indicates another E0 mismatch, not that
+the two device numbers are equal. Neither image was executed.
+
+[Step](FUSION.md#step) compares subsequent extension IDs within the
+existing bounded reader only on this diagnostic path. Following
+[Nouveau's addressing rule](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/bios/base.c#L162-L170)
+only the first E0 supplies logical data; later banks cannot extend a
+pointer's range. A conflicting record reports `extension-chain`. An
+NPDS type-70 trailer with zero IDs and class can terminate the chain.
+If the layout parses and the version and OEM match the historical
+86.06.62.00.01, the reason is `extension-version-match`. This is still
+a refusal. No layout is returned, no PMU startup is authorized, and the
+strict parser still stops at the original mismatch.
+
 #### Untrusted extension evidence
 
 On [Span](FUSION.md#proof) the physical board reader returned

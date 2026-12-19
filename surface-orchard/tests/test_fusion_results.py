@@ -45,6 +45,16 @@ class FusionResults(unittest.TestCase):
             login.assert_not_called()
             helper.assert_not_called()
 
+    def test_physical_proof_boundary_and_step_banks(self):
+        proof=self.row|dict(extension_kind=0x9c,layout_refusal="extension-device")
+        text=results.save(proof,3,0x09000243)
+        self.assertIn("independent reset configuration",text)
+        for reason in ("extension-chain","extension-version-match"):
+            step=proof|dict(step=True,layout_refusal=reason)
+            self.assertIn("step.cfg",results.save(step,0))
+            self.assertRaises(ValueError,results.save,step|{"step":False},0)
+            self.assertRaises(ValueError,results.save,step|{"extension_kind":0x91},0)
+
     def test_invalid_evidence_never_replaces_previous(self):
         results.save(self.row,0)
         prior=self.path.read_bytes()

@@ -46,6 +46,8 @@ def clock_queue(mlan, tmp, *, roles=False):
                         "-fno-sanitize-recover=all",ROOT/"tests/role_owner.cpp","-o",owner],
                        check=True,timeout=300)
         subprocess.run([owner],check=True,timeout=90)
+        if (mlan/"StationDefaults.h").is_file():
+            flags.append("-DORCHARD_STATION_DEFAULTS")
         profile=tmp/"role-profile"
         subprocess.run([*flags, ROOT/"tests/peer_profile.c",*units,mlan/"mlan_pcie.c","-o",profile],
                        check=True,timeout=1200)
@@ -60,6 +62,14 @@ def check(source, *, mapped=False, clock=False, fusion=False, roles=False):
     # tree. A native station must never contain the separate peer build.
     mlan = source/"nxp-mwifiex/mlan"
     gate = (source/"orchard/NativeGate.inc").read_text()
+    if '"readback-v3"' in gate:
+        host=(source/CONTENTS/"MarvellW8897MlanHost.cpp").read_text()
+        call="orchard_station_defaults(&device);"
+        require(roles and (mlan/"StationDefaults.h").read_bytes()==(ROOT/"radio/peer/StationDefaults.h").read_bytes()
+                and host.count(call)==1 and "indrstcfg" not in host
+                and host.index("device.card_type = CARD_TYPE_PCIE8897;")<host.index(call)<host.index("mlan_register(&device,")
+                and "pmadapter->init_para.indrstcfg = pmdevice->indrstcfg;" in (mlan/"mlan_shim.c").read_text(),
+                "Station reset defaults not applied at registration")
     require(not clock or mapped, "Clock build requires the manual mapper profile")
     require(not fusion or clock, "Combined station requires the clock build")
     require(not roles or fusion, "Role survey requires the combined station")

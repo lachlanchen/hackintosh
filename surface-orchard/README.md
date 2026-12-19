@@ -126,21 +126,22 @@ For standalone daily use, start internal macOS normally.
 **Which boot?** On this Surface, plain internal macOS (Kingston disconnected)
 is the daily choice for automatic native Wi-Fi, Bluetooth firmware, both
 color cameras and touch. Use AC. With the
-Kingston, `configfile /proof.cfg` and **no further key** selects the checked
+Kingston, `configfile /step.cfg` and **no further key** selects the checked
 `work.cfg` after five seconds. This adds typing protection and needs the
 separate network adapter. Neither path opens a camera automatically.
 
-**Attended diagnostics only:** [Proof](docs/FUSION.md#proof) checks the
-GTX extension record and paired Marvell startup. Press `a` within
+**Attended diagnostics only:** [Step](docs/FUSION.md#step) checks the
+GTX extension chain and corrected Marvell startup. Press `a` within
 five seconds **only** for this test. It holds Wi-Fi, Bluetooth firmware and
 RGB service until the ordered manual checks. Never use this branch as a
-daily EFI. Span transferred the Marvell firmware but failed initialization;
-the GTX rejected a secondary image. No CUDA or AirDrop release.
+daily EFI. Proof transferred the firmware but stopped at an unsupported
+reset command. The GTX reader rejected a second extension. No CUDA or
+AirDrop release.
 
 The CFG itself does not disable cameras or Wi-Fi. Work uses the daily
 drivers. The manual entry uses different drivers that check device
 memory ownership before accepting the next request. Its Wi-Fi switch
-cannot start firmware. On a successful manual Proof boot, see
+cannot start firmware. On a successful manual Step or Proof boot, see
 [return to Wi-Fi and cameras](docs/FUSION.md#return-to-wi-fi-and-cameras)
 for the same-session handoff. A stopped trial cannot switch drivers at login.
 

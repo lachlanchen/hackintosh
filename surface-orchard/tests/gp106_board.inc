@@ -215,6 +215,60 @@ void checkBoard() {
     }
 #endif
 #endif
+#ifdef ORCHARD_BOARD_STEP
+    // A matched pair of non-primary NPDS data images can be inspected,
+    // but even the exact historical BIOS version must not return a layout.
+    {
+        Buffer banks=good;
+        std::fill(banks.begin()+2*primary+512,banks.end(),0);
+        constexpr unsigned first=primary+512, next=first+primary;
+        banks[first+npde+10]=0;
+        image(banks,next,0xe0,8,true,true);
+        for (unsigned base:{first,next}) {
+            word(banks,base+pcir+6,0x1c00);
+            banks[base+pcir+15]=0;
+        }
+        dword(banks,version,0x86066200);
+        banks[version+4]=1;
+        checksum(banks,0,primary);
+        auto diagnostic=[](const Buffer &sample,const char *why) {
+            Layout out{};
+            const orchard::firmware::Bytes input{sample.data(),sample.size()};
+            const char *reason=nullptr;
+            uint32_t category=0;
+            assert(inspect(input,out)==Result::wrongDevice);
+            assert(inspectBoard(input,out,reason,&category)!=Result::layoutOnly);
+            assert(!out.version && !out.images && !out.devinit.code.bytes);
+            if (category!=0x9c || !reason || std::strcmp(reason,why))
+                std::fprintf(stderr,"Expected %s, observed %s (%x)\n",why,reason ? reason : "layout",category);
+            assert(category==0x9c && reason && !std::strcmp(reason,why));
+        };
+        diagnostic(banks,"extension-version-match");
+        BoardFixture observed(banks);
+        observed.check(BoardStatus::Unrecognized);
+        assert(!std::strcmp(observed.detail.layout,"extension-version-match"));
+        for (unsigned pos:{0u,4u,6u,13u,15u}) {
+            Buffer other=banks;
+            other[next+pcir+pos]^=1;
+            diagnostic(other,pos ? "extension-chain" : "image-chain");
+        }
+        Buffer truncated=banks;
+        truncated.resize(next+512);
+        diagnostic(truncated,"image-chain");
+        banks[next+npde+10]=0;
+        image(banks,next+primary,0x70,1,true,false);
+        dword(banks,next+primary+pcir,0x5344504e);
+        dword(banks,next+primary+pcir+4,0);
+        banks[next+primary+pcir+15]=0;
+        diagnostic(banks,"extension-version-match");
+        ++banks[version+4];
+        checksum(banks,0,primary);
+        diagnostic(banks,"extension-unverified");
+        dword(banks,falcon,primary*2+directory);
+        checksum(banks,0,primary);
+        diagnostic(banks,"falcon-table");
+    }
+#endif
     // Reject a second E0 record even in an otherwise valid bank.
     Buffer extra=good;
     extra[primary+512+npde+10]=0;

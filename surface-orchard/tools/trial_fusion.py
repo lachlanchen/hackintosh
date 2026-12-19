@@ -114,6 +114,7 @@ def observe(login):
             "Board timing changed since login")
     require(row.get("owner",False) is login.get("fusion_owner",False),
             "Station ownership policy changed since login")
+    require(row.get("step",False) is login.get("fusion_step",False), "Changed paired defaults")
     require(row.get("proof",False) is login.get("fusion_proof",False),
             "Changed startup review profile")
     require(row.get("span",False) is login.get("fusion_span",False),
@@ -206,6 +207,7 @@ def inventory_transition(action,rc,before,now):
             before.get("pace",False) is now.get("pace",False) and
             before.get("owner",False) is now.get("owner",False) and
             before.get("proof",False) is now.get("proof",False) and
+            before.get("step",False) is now.get("step",False) and
             before.get("span",False) is now.get("span",False) and
             before.get("mirror",False) is now.get("mirror",False),
             "Changed GPU trial")
@@ -258,7 +260,7 @@ def power_marker(login):
 
 
 def handoff(device):
-    """A single foreground operation on a published Proof station, never a boot sequence."""
+    """A single foreground operation on a published Step or Proof station."""
     action = {"wifi": "power-on", "cameras": "resume-color"}.get(device)
     require(action and sys.stdin.isatty() and os.getuid() == os.geteuid() != 0,
             "Choose wifi or cameras in the signed-in user's terminal")
@@ -309,8 +311,8 @@ def check(action=None, *, stop=False, proof_only=False):
     from fusion_power import eligible
     if proof_only:
         require(action in ("power-on", "resume-color") and row.get("proof") is True and
-                profile_name(login) == "proof.cfg" and eligible(row, steps),
-                "Handoff requires a published Proof station and sealed cameras. No request")
+                profile_name(login) in ("proof.cfg", "step.cfg") and eligible(row, steps),
+                "Handoff requires a published Step or Proof station and sealed cameras. No request")
     verify_stream_release(("11",))
     require(camera_wiring(), "Camera sensor buses not confirmed")
     if action:
@@ -425,7 +427,7 @@ def start_proof(args, login, row):
 
 
 def startup_boundary(row,controllers):
-    """A failed GET may be described but never converted into permission to retry."""
+    """A failed command may be described but never converted into permission to retry."""
     require(len(controllers)==1 and type(controllers[0]) is dict, "Missing startup controller")
     card=controllers[0]
     require(row.get("proof") is True and card.get("IOObjectClass")=="MarvellW8897Controller" and
@@ -445,7 +447,8 @@ def boundary_note(code):
     # never infer the port or a command index from this observation.
     names={0x16:"SNMP MIB",0x1e:"RF transmit power",0x20:"RF antenna",0x28:"MAC control",
            0x4d:"MAC address",0x74:"firmware wake method",0x7f:"rate query",0xd6:"rate configuration",
-           0xd9:"TX buffer",0xdf:"AMSDU aggregation",0xe4:"power save",0x23a:"WMM",0x242:"channel region"}
+           0xd9:"TX buffer",0xdf:"AMSDU aggregation",0xe4:"power save",0x23a:"WMM",0x242:"channel region",
+           0x243:"independent reset configuration"}
     opcode=code&0xffff
     require(code>>24!=7 or opcode==0x242, "Unexpected optional GET")
     label=names.get(opcode,"other" if opcode else "none")

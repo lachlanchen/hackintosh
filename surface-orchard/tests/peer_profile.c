@@ -11,6 +11,9 @@
 #include "mlan_main.h"
 #include "mlan_pcie.h"
 #include "PeerProfile.h"
+#ifdef ORCHARD_STATION_DEFAULTS
+#include "StationDefaults.h"
+#endif
 #include "PeerLifetime.h"
 #if defined(ORCHARD_HOST_MAILBOX) || defined(ORCHARD_ROLE_SURVEY)
 #define PROFILE_WORKER 1
@@ -187,7 +190,18 @@ static void setup(void)
     a.permanent_addr[5]=1;
     a.fw_cap_info=7u<<8;
     a.hw_status=WlanHardwareStatusInitializing;
+#ifdef ORCHARD_STATION_DEFAULTS
+    // Model registerCore's zeroed host and the actual mlan_register copy.
+    mlan_device device={0};
+    orchard_station_defaults(&device);
+    assert(!device.indrstcfg);
+    device.card_type=a.card_type;
+    orchard_station_defaults(&device);
+    a.init_para.indrstcfg=device.indrstcfg;
+    assert(a.init_para.indrstcfg==0xffffffffU);
+#else
     a.init_para.indrstcfg=0xffffffff;
+#endif
     a.max_tx_buf_size=2048;
     // Model the already-running main worker. Its next pass would normally
     // take commands from the queue. No transport or register callbacks exist.
@@ -359,6 +373,7 @@ static void exchange(unsigned change,unsigned fault,int distinct)
         assert(a.curr_cmd && timer && sending==released+1);
         const unsigned index=a.curr_cmd->priv->bss_index;
         const t_u16 cmd=a.curr_cmd->cmd_no;
+        assert(cmd!=HostCmd_CMD_INDEPENDENT_RESET_CFG);
         assert(sending<=NELEMENTS(order) && order[sending-1]==cmd);
         assert(index==(sending>11 && sending<=17));
 #ifdef PROFILE_WORKER
@@ -517,9 +532,44 @@ static void check_profile(void)
     printf("Paired BSS: %zu table mutations and 34 capability reports.\n",sizeof(base)*8);
 }
 
+#ifdef ORCHARD_STATION_DEFAULTS
+// Compare the vendor's initial queues before the transport sees a command.
+static void check_reset_delta(void)
+{
+    t_u32 old[Depth]={0};
+    unsigned count=0, resets=0;
+    for (unsigned pass=0;pass<2;++pass) {
+        setup();
+        if (!pass) a.init_para.indrstcfg=0;  // Proof's zeroed registration.
+        assert(wlan_get_hw_spec_complete(&a)==MLAN_STATUS_PENDING);
+        unsigned current=0;
+        for (unsigned i=0;i<Depth;++i) {
+            const t_u32 cmd=nodes[i].cmd_no;
+            if (!cmd) continue;
+            if (cmd==HostCmd_CMD_INDEPENDENT_RESET_CFG) {
+                assert(!pass && cmd==0x0243);
+                ++resets;
+            } else if (!pass) {
+                old[count++]=cmd;
+            } else {
+                assert(current<count && old[current]==cmd);
+                ++current;
+            }
+        }
+        assert(count && resets==1 && (!pass || current==count));
+        wlan_cancel_all_pending_cmd(&a,MTRUE);
+        cleanup();
+    }
+    printf("8897 startup: removed only 0x0243, %u other initial commands unchanged.\n",count);
+}
+#endif
+
 int main(void)
 {
     check_profile();
+#ifdef ORCHARD_STATION_DEFAULTS
+    check_reset_delta();
+#endif
     const unsigned count=startup(0,0,0);
     assert(count==24 && startup(0,0,1)==count);
 #ifdef ORCHARD_REGION_REVIEW

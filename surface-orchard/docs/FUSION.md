@@ -1,5 +1,71 @@
 # One boot for three attended tests
 
+## Step
+
+**2026-12-19, 24G720.** Keep the daily internal boot for automatic Wi-Fi,
+Bluetooth and color camera support. From Kingston GRUB, enter
+`configfile /step.cfg`. Waiting five seconds selects **Work** with typing
+protection. Press **a** within five seconds only to test **Step**.
+Start cold, base, AC and independent adapter attached, sign in promptly
+and leave Camera closed. Verify Step with `./orchard check-fusion-boot`
+before the [test order](#test-order). This manual path holds the radio
+until the GPU is released and the camera is sealed. A station startup
+failure ends the test for that boot. Do not repeat the upload.
+
+**Physical Proof, stopped.** GTX identity and PCI restoration passed
+(187 ms), 12 private host pages mapped and released (171 ms), and the
+engine check found initialization necessary (173 ms). Board inspection
+returned 77 after 2,746 ms, released, with `0x9c` and `extension-device`.
+No GPU workload ran. Camera mapping was sealed without capture. Both
+radio resources mapped, but initialization failed after firmware upload.
+The cached status located the first failure at `0x0243`. No station or
+peer interface was published. The independent network stayed primary.
+
+**Changes from Proof.** Only the [GPU reader](NVIDIA-RESEARCH.md#step-extension-chain)
+and [station executable](NATIVE-WIFI.md#step-registration) change. Step
+does not include the separate Apple peer prototype. Even successful
+station startup would not demonstrate iPad discovery, AirDrop or CUDA.
+After station success see [return to Wi-Fi and cameras](#return-to-wi-fi-and-cameras).
+Build each driver twice in separate trees in the private checkout:
+
+```sh
+bash scripts/build_gp106.sh step
+bash scripts/build_marvell.sh native-board-step
+python3 -B tools/stage_owner.py --step prepare "$GPU1" "$GPU2" "$RADIO1" "$RADIO2"
+python3 -B tools/stage_owner.py --step review
+```
+
+Use `python3 -B tools/stage_owner.py --step publish` once on verified
+media only. To verify an existing entry, use `--step check` instead.
+
+**Verification.** The independent builds matched for each driver.
+Import checks passed: 326 GPU, 940 station, 386 Apple plus three serial
+for the unchanged camera. All seven GRUB VM cases and seven menu checks
+passed. Orchard's menu was backed up and staged for next launch without
+restarting the service. The menu labels the five-second default
+`macOS - automatic Wi-Fi and cameras` and the **a** entry
+`Step - manual GTX then Wi-Fi checks [A]`.
+
+The intervening reboot loaded **Proof**, not Step. No second hardware
+attempt was made with those same binaries. It interrupted the isolated
+peer test. The final link was checked separately on the retained
+controller object against the pinned station and Step builds: 1,082
+imports, 2,361 methods, both entry points and one identical firmware
+image. The temporary link was removed. This does not establish a full
+peer test run or an installed driver. The Step station tests ran to
+completion after the reboot. A fresh Step boot is needed for hardware
+results.
+
+All 535 regression tests passed with local station rehearsals enabled.
+The first publication check stopped before writing because the installed
+menu digest was still pinned to Proof. After comparing the signed build,
+installed file and retained backup, the daily checker now pins the new
+menu. All 105 focused tests passed again. Kingston readback with
+`./orchard check-defaults --usb "$KINGSTON"` matched the 391 Step files,
+391 Proof files, 388 Work files and all eight Work-default menus. The
+early Wi-Fi jobs are enabled on AC; that is not a measured pre-login
+join. No automatic test path or internal EFI change.
+
 ## Proof
 
 **2026-12-18, 24G720.** Normal internal startup remains the daily route.
@@ -59,14 +125,14 @@ default, plus 1,042 recovery files and the rollback helpers. No reboot.
 
 ### Return to Wi-Fi and cameras
 
-Work is the automatic choice in `proof.cfg`. It does not require either
+Work is the automatic choice in `step.cfg` and `proof.cfg`. It does not require either
 command below. **A** selects a different set of kernel drivers. In that
 set, the Marvell driver requires the GTX released or retired and the
 camera mapping checked and sealed. Color video needs the published
 station on a separate device mapper. Changing the login preference cannot
 substitute for those steps or recover a firmware rejection.
 
-For an attended **manual Proof** session only, after a successful
+For an attended **manual Step or Proof** session only, after a successful
 [`start`](#test-order), check the physical screen and both indicators.
 Keep en1 primary, AC connected and the viewer closed. Check
 `./orchard check-fusion-boot` before each action. Stop on a blackout,
@@ -86,24 +152,24 @@ a firmware request to reach this phase.
    separately. The grant is not evidence of working video.
 
 Each invocation is a separate foreground action under the existing
-trial lock. There is no login job for this path. The Proof video check
+trial lock. There is no login job for this path. The Step and Proof video check
 compares the station identities and all join counters across a fresh
 trial observation. It accepts a stable clean rejoin, but not a pending
 or failed submission, address fault, disconnected link or changed
 counter. The optional clock survey and older profiles retain their
 first-join restriction. No peer or GPU operation is part of handoff.
-The command paths have been tested with fixtures, not a live Proof join.
+The command paths have been tested with fixtures, not a live Step or Proof join.
 
 ### Local results
 
 `./orchard results` reads a small historical record, not the live
 GPU or radio. The board result survives a subsequent radio failure,
-logout or reboot. On Span and Proof the manual tool records the
+logout or reboot. On Span, Proof and Step the manual tool records the
 confirmed board transition, then updates it with a confirmed station
 result. When the GPU layout was checked, the result includes only the
 reported BIOS word, image count and PRE_OS flag for that layout. The
 word comparison is historical, not approval to run firmware. Older
-reports without these fields remain readable. On a Proof publication
+reports without these fields remain readable. On a Step or Proof publication
 timeout the tool records a confirmed rejection after the veto and single
 status read. An earlier interrupted or failed startup also stops the
 trial and checks for an already published rejection twice, without a

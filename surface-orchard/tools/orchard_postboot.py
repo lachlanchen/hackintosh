@@ -395,6 +395,8 @@ def report(only_trial=False):
                 fusion["fusion_span"]=True
             if row.get("proof"):
                 fusion["fusion_proof"]=True
+            if row.get("step"):
+                fusion["fusion_step"]=True
             if row.get("station_video"):
                 fusion.update(station_video=True,color_ready=row["camera"]=="rgb-ready")
             if row["attached"] and steps[0]=="measure-clock":

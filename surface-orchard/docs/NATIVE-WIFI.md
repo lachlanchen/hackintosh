@@ -4996,6 +4996,30 @@ refusals. The separate peer build must use identical BAR source and
 include dependencies, without the station role survey. A real station
 startup, role readback and clock check are still outstanding.
 
+### Step registration
+
+**Physical Proof, 24G720, 2026-12-19.** The 8897 accepted 723,540 bytes
+in 2,762 blocks with zero retries and reported ready (`0xfedcba00`).
+After the station timeout the single cached result showed stage 9:
+unsupported local command `0x0243` (INDEPENDENT_RESET_CFG). It was
+not the region GET discussed below. The failure veto stayed set. No
+port, peer clock, discovery or transfer was observed.
+
+The paired host zeroed its registration structure. For this option zero
+requests a SET; the [NXP command queue](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cmdevt.c#L5597-L5609)
+skips it for all ones. The old fixture supplied that value independently
+of the host. [Step](FUSION.md#step) sets it before MLAN registration on
+PCIe 8897 only. It leaves firmware reset policy alone and does not treat
+a failed command as success. The fixture now uses the same initializer;
+the build checks the real registration and MLAN copy sites. The separate
+peer link also takes this initializer. A queue comparison using the
+vendor code reproduced one reset request with the old zero value and
+none with the initializer. The other ten initial commands kept their
+order. The full host run also covered 18 commands and three address GETs
+for shared and distinct addresses. Test station publication before
+inferring anything about the second role. There is no live AWDL interface
+in this test profile.
+
 ### Startup boundary
 
 **Physical Span, 24G720, 2026-12-18.** Both indexed BARs and the

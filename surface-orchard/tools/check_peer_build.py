@@ -514,8 +514,10 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         direct.append("-DORCHARD_HOST_MAILBOX")
     if revision == 18:
         direct.append("-DORCHARD_PEER_FUSION")
-        if board and board.kind=="proof":
+        if board and board.kind in ("proof","step"):
             direct.append("-DORCHARD_REGION_REVIEW")
+            if board.kind=="step":
+                direct.append("-DORCHARD_STATION_DEFAULTS")
     clang(["-I", ROOT/"radio/native", *cpp, *direct, "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
            "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-DDEBUG_LEVEL1", "-isystem", tmp/MLAN,
            "-Wall", "-Wextra", "-Werror", "-include", "NativeApple.hpp", "-include", "PeerVisit.hpp",

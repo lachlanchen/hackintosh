@@ -216,7 +216,9 @@ bool OrchardGP106Qualification::start(IOService *provider) {
 #ifdef ORCHARD_BOARD_AUDIT
 #ifdef ORCHARD_ROM_PASSES
         !setProperty("OrchardBoardBudget","two-passes-v1") ||
-#ifdef ORCHARD_BOARD_PROOF
+#ifdef ORCHARD_BOARD_STEP
+        !setProperty("OrchardLayoutPolicy","step-v6") ||
+#elif defined(ORCHARD_BOARD_PROOF)
         !setProperty("OrchardLayoutPolicy","proof-v5") ||
 #elif defined(ORCHARD_BOARD_SPAN)
         !setProperty("OrchardLayoutPolicy","span-v4") ||
