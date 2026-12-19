@@ -301,7 +301,13 @@ def role_note(result,initial=None):
     return "Firmware addresses: "+detail+". No AWDL or AirDrop proof."
 
 
-def roles_match(enabled, result, card):
+def roles_match(enabled, result, card, *, dock=False, initial=None):
+    if dock is True:
+        if (type(initial) is not int or initial not in (1,2) or result!=1 or
+                type(card.get("OrchardInitialRoles")) is not int or card["OrchardInitialRoles"]!=initial):
+            return False
+    elif dock is not False or initial is not None or "OrchardInitialRoles" in card:
+        return False
     if enabled is False:
         return result is None and ROLE_RESULT not in card
     return (enabled is True and type(result) is int and result in (1,2) and
@@ -311,13 +317,7 @@ def roles_match(enabled, result, card):
 def station_matches(data, nodes):
     """Only for read-only station reports; not authority for a login or firmware action."""
     ident=data.get("fusion_station")
-    if data.get("fusion_dock") is True:
-        initial=data.get("fusion_initial_roles")
-        if (type(initial) is not int or initial not in (1,2) or data.get("fusion_role_result")!=1 or
-                len(nodes)!=1 or not isinstance(nodes[0],dict) or
-                type(nodes[0].get("OrchardInitialRoles")) is not int or nodes[0]["OrchardInitialRoles"]!=initial):
-            return False
-    elif "fusion_initial_roles" in data or any(isinstance(n,dict) and "OrchardInitialRoles" in n for n in nodes):
+    if ("fusion_initial_roles" in data) != (data.get("fusion_dock") is True):
         return False
     return (data.get("fusion_trial")=="manual" and data.get("fusion_next")=="measure-clock" and
             data.get("marvell_interface_published") is True and type(ident) is int and
@@ -325,7 +325,8 @@ def station_matches(data, nodes):
             type(nodes[0].get("IORegistryEntryID")) is int and nodes[0]["IORegistryEntryID"]==ident and
             nodes[0].get("IOPCIUseDeviceMapper") is True and
             nodes[0].get("OrchardStationMapper")=="device-v1" and
-            roles_match(data.get("fusion_roles",False),data.get("fusion_role_result"),nodes[0]))
+            roles_match(data.get("fusion_roles",False),data.get("fusion_role_result"),nodes[0],
+                        dock=data.get("fusion_dock",False),initial=data.get("fusion_initial_roles")))
 
 
 def device(node, bdf, ids, keys, kind, bundle):
@@ -761,11 +762,8 @@ def next_steps(row, controllers):
                 "Station not started or unexpected role evidence")
         return ("start",)
     require(completed("start",controllers), "Radio startup not confirmed. Do not retry")
-    if row.get("dock"):
-        require(type(card.get("OrchardInitialRoles")) is int and
-                card["OrchardInitialRoles"]==row.get("initial_roles") in (1,2) and row.get("role_result")==1,
-                "Unconfirmed paired station settings. Do not retry")
-    require(roles_match(row.get("roles",False),row.get("role_result"),card),
+    require(roles_match(row.get("roles",False),row.get("role_result"),card,
+                        dock=row.get("dock",False),initial=row.get("initial_roles")),
             "Firmware role readback missing or changed. Do not retry")
     if row.get("station_video") is True and not ready:
         return "measure-clock","clock-status","resume-color"

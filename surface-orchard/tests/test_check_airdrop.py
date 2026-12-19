@@ -226,6 +226,25 @@ class StationCheck(unittest.TestCase):
                          MarvellFirmwareBands=3,OrchardNativeController=True,OrchardNativePort=True,
                          IORegistryEntryChildren=[self.en,self.infra])
 
+    def test_camera_fault_does_not_hide_link_or_allow_requests(self):
+        state = dict(macos_build="24G720", fusion_trial="unconfirmed", fusion_gpio_fault="front",
+                     marvell_interface_published=True)
+        card = dict(self.ctrl, IOPCIUseDeviceMapper=True, OrchardStationMapper="device-v1", IOLinkStatus=3)
+        with (patch.object(check, "registry", return_value=[card]), patch.object(check, "report", return_value=state),
+              patch.object(check, "powered_controller") as bluetooth, patch.object(check.subprocess, "run") as run):
+            for station in (True, False):
+                with patch("sys.stdout",new=io.StringIO()) as out:
+                    self.assertEqual(check.observe(station_only=station),77)
+                    self.assertIn("en6: Wi-Fi driver reports an active link",out.getvalue())
+                    self.assertIn("Front camera GPIO check failed",out.getvalue())
+            for diff in ({"IOPCIUseDeviceMapper":1},{"OrchardStationMapper":"other"},{"IOLinkStatus":1},
+                         {"OrchardStationStopped":True},{"OrchardNoticeError":1}):
+                with patch("sys.stdout",new=io.StringIO()) as out:
+                    self.assertFalse(check.station_status(state,[card|diff]))
+                    self.assertNotIn("active link",out.getvalue())
+            run.assert_not_called()
+            bluetooth.assert_not_called()
+
     @patch("check_airdrop.powered_controller")
     @patch("check_airdrop.registry")
     @patch("check_airdrop.subprocess.run")

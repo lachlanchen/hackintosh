@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import tempfile
 import time
@@ -29,7 +30,8 @@ def target(row, nodes):
     require(len(ids) == 3 and ids[0] == row["controller"] and
             re.fullmatch("en(?:0|[1-9][0-9]{0,3})", name) and name != "en1" and
             card.get("IOPCIUseDeviceMapper") is True and card.get("OrchardStationMapper") == "device-v1" and
-            roles_match(True, row["role_result"], card), "Unconfirmed audit station or independent adapter")
+            roles_match(True, row["role_result"], card, dock=row.get("dock",False),
+                        initial=row.get("initial_roles")), "Unconfirmed audit station or independent adapter")
     return name, ids
 
 
@@ -46,13 +48,26 @@ def video_link(row, nodes):
             0 < counts[6] == counts[7] < 0xffffffff,
             "No completed, clean Wi-Fi join. Cameras still held")
     # NativeFlow records a successful WCL latency GET over the last join
-    # step. Only this read counter can advance during a stable Bridge join.
+    # step. Keep the counter so a reset cannot look like the same join.
     if row.get("bridge") is True and counts[8:] == ("latency", 0):
         require(0 < counts[0] < 0xffffffff and 0 < counts[1] == counts[2] < 0xffffffff
                 and counts[5] == counts[6], "Unconfirmed Wi-Fi join after latency read")
-        return name, ids, counts[1:]
+        return name, ids, counts
     require(counts[8:] == ("associated", 0), "No successful Wi-Fi association")
     return name, ids, counts
+
+
+def same_video_link(row, previous, current):
+    """Compare two individually verified video_link samples, in time order."""
+    if previous == current:
+        return True
+    if row.get("bridge") is not True or previous[:2] != current[:2]:
+        return False
+    old, new = previous[2], current[2]
+    # One or more WCL latency GETs may replace 'associated', never the
+    # reverse. All address, selection, submission and join counts must match.
+    return (old[8:] in (("associated", 0), ("latency", 0)) and new[8:] == ("latency", 0)
+            and old[0] < new[0] and old[1:8] == new[1:8])
 
 
 def wait_for_join(row, identity, controller, cancelled):
@@ -69,6 +84,21 @@ def wait_for_join(row, identity, controller, cancelled):
     return None
 
 
+def wait_for_index(row, identity, controller):
+    """IORegistry may name the port before BSD registration completes."""
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        require(target(row, controller()) == identity, "Station changed during BSD registration")
+        try:
+            index = socket.if_nametoindex(identity[0])
+        except OSError:
+            time.sleep(0.25)
+            continue
+        require(0 < index < 1 << 32, "Invalid BSD interface index")
+        return index
+    raise ValueError("Wi-Fi port not registered with BSD. No power request")
+
+
 def enable(before, marker, refresh, controller):
     require(eligible(*before) and os.getuid() == os.geteuid() != 0,
             "Power requires the published audit station, sealed cameras and the login user")
@@ -83,13 +113,18 @@ def enable(before, marker, refresh, controller):
                         "Foundation", "-framework", "IOKit", "-o", helper], timeout=60, check=True)
         name, ids = identity
         args = [name, *map(str, ids)]
+        index = None
         if before[0].get("proof") is True:
+            index = wait_for_index(before[0], identity, controller)
+            args.append(str(index))
             require(refresh() == before and target(before[0], controller()) == identity,
                     "Changed station before CoreWLAN registration")
             ready = subprocess.run([helper, "--ready", *args], timeout=12)
             require(ready.returncode == 0, "Apple Wi-Fi service not ready. No power request")
         require(refresh() == before and target(before[0], controller()) == identity,
                 "Trial or native station changed. No power request")
+        require(index is None or socket.if_nametoindex(name) == index,
+                "Wi-Fi interface replaced after registration. No power request")
         # A crash or ambiguous return must not queue a second power request.
         marker.mkdir(mode=0o700, exist_ok=False)
         result = subprocess.run([helper, *args], timeout=15)

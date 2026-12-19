@@ -377,10 +377,26 @@ def corewlan_scan(mode):
         return 77 if result in (78,79,80,81) else result
 
 
+def camera_fault_link(data, nodes):
+    """Only describe the kernel link. A failed camera cannot authorize any probe."""
+    if (data.get("macos_build") != "24G720" or data.get("fusion_trial") != "unconfirmed" or
+            data.get("fusion_gpio_fault") not in ("front", "rear") or
+            data.get("marvell_interface_published") is not True):
+        return False
+    port = linked_port(nodes)
+    if (port and port[2] == "OrchardPort" and nodes[0].get("IOPCIUseDeviceMapper") is True and
+            nodes[0].get("OrchardStationMapper") == "device-v1"):
+        print(f"{port[0]}: Wi-Fi driver reports an active link. Internet access not tested.")
+    print(data["fusion_gpio_fault"].capitalize()+" camera GPIO check failed. Device tests paused.")
+    return True
+
+
 def station_status(data, nodes):
     """Report the furthest successful registration stage, not a guessed boot disk."""
     fusion = "fusion_trial" in data
     if fusion:
+        if camera_fault_link(data, nodes):
+            return False
         print(wifi_status(data))
         if not station_matches(data,nodes):
             return False
@@ -479,6 +495,9 @@ def explain_survey(nodes, original):
     # The released mapped drivers are station-only. A matching second
     # role is diagnostic information, never a virtual port or permission.
     before = report()
+    if camera_fault_link(before, nodes):
+        print("No AirDrop test. An active station alone is not peer Wi-Fi.")
+        return
     if (before.get("macos_build") != "24G720" or not before.get("boot_session") or
             not station_matches(before, nodes)):
         print("Mapped station startup not confirmed. No AirDrop check.")

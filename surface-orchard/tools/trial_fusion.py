@@ -278,17 +278,18 @@ def attended(action, *, proof_only=False):
 
 
 def verify_video_link(login, before, *, expected=None):
-    from fusion_power import eligible, video_link
+    from fusion_power import eligible, same_video_link, video_link
     row, steps = before
     if row.get("proof"):
         require(eligible(row, steps), "Unconfirmed station before video handoff")
         link = video_link(row, registry("-c","MarvellW8897Controller",2))
-        require(expected is None or expected == link, "Wi-Fi changed after automatic join")
+        require(expected is None or same_video_link(row, expected, link), "Wi-Fi changed after automatic join")
     else:
         subprocess.run([clock_path(row.get("receipt",False))],check=True,timeout=10)
     require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
     if row.get("proof"):
-        require(video_link(row, registry("-c","MarvellW8897Controller",2)) == link,
+        current = video_link(row, registry("-c","MarvellW8897Controller",2))
+        require(same_video_link(row, link, current),
                 "Wi-Fi changed before camera release. No request")
 
 

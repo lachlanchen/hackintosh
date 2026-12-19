@@ -68,11 +68,13 @@ static BOOL ready(CWWiFiClient *client, CWInterface *port, NSString *name, Ident
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        const BOOL probe = argc == 6 && !strcmp(argv[1], "--ready");
+        const BOOL probe = argc > 1 && !strcmp(argv[1], "--ready");
+        if (probe && argc != 7) return 77;
         if (probe) { ++argv; --argc; }
-        if (argc != 5 || !getuid() || getuid() != geteuid()) return 77;
+        if ((argc != 5 && argc != 6) || !getuid() || getuid() != geteuid()) return 77;
         NSString *name = [NSString stringWithUTF8String:argv[1]];
         Identity ids = {number(argv[2]), number(argv[3]), number(argv[4]), if_nametoindex(argv[1])};
+        if (argc == 6 && number(argv[5]) != ids.index) return 77;
         if (![name hasPrefix:@"en"] || [name isEqual:@"en1"] || !ids.index || !ids.controller ||
             !ids.port || !ids.station || ids.controller == ids.port || ids.controller == ids.station ||
             ids.station == ids.port || !matches(name, ids)) return 77;

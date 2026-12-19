@@ -53,6 +53,15 @@ second publish. The profile is not portable. No actual Dock camera stream,
 Bluetooth connection, native association, peer discovery, AirDrop transfer
 or NVIDIA kernel execution has been demonstrated.
 
+**Preflight and handoff fixes.** The Kingston readback matched all 391
+Dock files, the 388-file Work default and the recovery kit. The menu
+passed seven virtual boots, including fallback and return. These are not
+physical boot tests. The login-side helpers below run from the checkout;
+they do not require a replacement USB driver. A camera GPIO fault can
+leave the station linked. In that case `./orchard wifi` and
+`./orchard airdrop` report the driver link separately, return 77 and
+do not start any new device operation.
+
 ## Bridge
 
 **2026-12-19, 24G720.** For ordinary use on this Surface, boot internal
@@ -289,8 +298,10 @@ a firmware request to reach this phase.
    This change was tested offline after the live manual join. It does
    not start firmware at login or select a network.
    Check `./orchard wifi`. If the switch is off and no attempt was made,
-   `./orchard handoff wifi` checks for two consecutive active CoreWLAN
-   readings for the same port within an eight-second window. It checks
+   `./orchard handoff wifi` first allows up to eight seconds for the
+   published port to acquire its BSD interface index. It checks for
+   two consecutive active CoreWLAN readings within another eight seconds.
+   The same index must still belong to that port before power-on. It checks
    the trial and port again, then spends the one power attempt for the
    boot before calling the setter. No scan or join command. A saved
    network may auto-join.
@@ -307,9 +318,11 @@ There is no login job for this path. The paired video check
 compares the station identities and all join counters across a fresh
 trial observation. It accepts a stable clean rejoin, but not a pending
 or failed submission, address fault, disconnected link or changed
-counter. On Bridge only, a successful WCL latency read can replace
-the last association status. In that case only the read count may
-advance, and all submitted joins must be accepted and selected.
+counter. On Dock and Bridge a successful WCL latency read can replace
+the last association status between samples. Only the read count may
+advance. A backwards count, a transition back to association, or changed
+address or join counters cancels the grant. Dock also requires the same
+initial and final radio role records throughout the handoff.
 The optional clock survey and older profiles retain their
 first-join restriction. No peer or GPU operation is part of handoff.
 The live Bridge join passed both handoff checks.

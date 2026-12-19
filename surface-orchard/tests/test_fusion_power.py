@@ -104,7 +104,9 @@ class FusionPowerTests(unittest.TestCase):
                         OrchardJoinTotals=struct.pack("<11I", *words))
 
         first = power.video_link(row, [sample()])
-        self.assertEqual(first, power.video_link(row, [sample((1, 12))]))
+        later = power.video_link(row, [sample((1, 12))])
+        self.assertTrue(power.same_video_link(row, first, later))
+        self.assertFalse(power.same_video_link(row, later, first))
         self.assertNotEqual(first, power.video_link(row, [sample((9, 15))]))
         self.assertRaises(ValueError, power.video_link, dict(row, bridge=False), [sample()])
         for change in ((1, 0), (1, 0xffffffff), (2, 4), (4, 2), (5, 1), (6, 2),
@@ -112,6 +114,44 @@ class FusionPowerTests(unittest.TestCase):
             self.assertRaises(ValueError, power.video_link, row, [sample(change)])
         for changed in (dict(IOLinkStatus=1), dict(IORegistryEntryID=7), dict(OrchardStationRoleResult=1)):
             self.assertRaises(ValueError, power.video_link, row, [dict(sample(), **changed)])
+
+    def test_dock_pins_both_role_records_for_power_and_video(self):
+        row = dict(self.row, proof=True, bridge=True, dock=True, initial_roles=2)
+        port = dict(card(), OrchardInitialRoles=2, IOLinkStatus=3,
+                    OrchardJoinTotals=struct.pack("<11I",2,11,3,3,3,0,1,1,1,15,0))
+        identity = power.target(row,[port])
+        self.assertEqual(power.video_link(row,[port])[:2],identity)
+        for change in (1,True,False,2.0,None):
+            bad = dict(port, OrchardInitialRoles=change)
+            self.assertRaises(ValueError, power.target, row, [bad])
+            self.assertRaises(ValueError, power.video_link, row, [bad])
+            self.assertRaises(ValueError, power.target, dict(row,initial_roles=change), [port])
+        self.assertRaises(ValueError,power.target,row,[card()])
+        self.assertRaises(ValueError,power.target,self.row,[port])
+        self.assertRaises(ValueError,power.target,dict(row,role_result=2),
+                          [dict(port,OrchardStationRoleResult=2)])
+
+    def test_dock_automatic_camera_grant_across_latency_reads(self):
+        row = dict(self.row, proof=True, bridge=True, dock=True, initial_roles=2)
+        before = row, self.steps
+        def sample(latency, step=1, joins=1, writes=3, entry=102):
+            return [dict(card(entry=entry), OrchardInitialRoles=2, IOLinkStatus=3,
+                         OrchardJoinTotals=struct.pack("<11I",2,latency,writes,writes,writes,0,
+                                                       joins,joins,joins,step,0))]
+        expected = power.video_link(row,sample(11,15))
+        with (patch.object(trial, "registry") as registry,
+              patch.object(trial, "observe", return_value=before),
+              patch.object(trial, "login_snapshot", return_value={}),
+              patch.object(trial.subprocess, "run") as run):
+            registry.side_effect = [sample(12),sample(14)]
+            trial.verify_video_link({},before,expected=expected)
+            for bad in (sample(11),sample(13,15),sample(13,joins=2),sample(13,writes=4),
+                        sample(13,entry=150),sample(0xffffffff)):
+                registry.side_effect = [sample(12),bad]
+                self.assertRaises(ValueError,trial.verify_video_link,{},before,expected=expected)
+            registry.side_effect = [sample(11)]
+            self.assertRaises(ValueError,trial.verify_video_link,{},before,expected=expected)
+            run.assert_not_called()
 
     def test_proof_video_not_tied_to_first_join(self):
         row = dict(self.row, proof=True)
@@ -170,10 +210,28 @@ class FusionPowerTests(unittest.TestCase):
                 self.assertRaises(ValueError, trial.handoff, "cameras")
             invoke.assert_not_called()
 
+    def test_delayed_bsd_registration_never_follows_a_replacement(self):
+        row = dict(self.row, proof=True, bridge=True, dock=True, initial_roles=2)
+        port = dict(card(), OrchardInitialRoles=2)
+        identity = power.target(row,[port])
+        with patch.object(power.socket, "if_nametoindex") as index, patch.object(power.time, "sleep"):
+            index.side_effect = [OSError(), OSError(), 17]
+            self.assertEqual(power.wait_for_index(row,identity,lambda:[port]),17)
+            self.assertEqual(index.call_count,3)
+            index.side_effect = OSError()
+            ports = iter([[port],[dict(port,OrchardInitialRoles=1)]])
+            self.assertRaisesRegex(ValueError,"Unconfirmed audit station",power.wait_for_index,row,identity,lambda:next(ports))
+            ports = iter([[port],[dict(card(entry=202),OrchardInitialRoles=2)]])
+            self.assertRaisesRegex(ValueError,"Station changed",power.wait_for_index,row,identity,lambda:next(ports))
+            with patch.object(power.time,"monotonic",side_effect=[0,1,8]):
+                self.assertRaisesRegex(ValueError,"not registered",power.wait_for_index,row,identity,lambda:[port])
+
     @unittest.skipIf(os.getuid() == 0, "Power action only for the foreground user")
-    def test_proof_waits_before_claim_and_rechecks_identity(self):
+    @patch("fusion_power.socket.if_nametoindex")
+    def test_proof_waits_before_claim_and_rechecks_identity(self, index):
         before = dict(self.row, proof=True), self.steps
-        for outcome in ("ready", "missing", "moved", "veto"):
+        for outcome in ("ready", "missing", "moved", "veto", "reindexed"):
+            index.side_effect = [17, 18 if outcome=="reindexed" else 17]
             with tempfile.TemporaryDirectory() as tmp:
                 marker = Path(tmp)/"used"
                 calls = []
@@ -181,12 +239,12 @@ class FusionPowerTests(unittest.TestCase):
                 def invoke(args, **opts):
                     calls.append(args)
                     if len(calls) == 2:
-                        self.assertEqual(args[1:], ["--ready", "en4", "101", "102", "103"])
+                        self.assertEqual(args[1:], ["--ready", "en4", "101", "102", "103", "17"])
                         self.assertFalse(marker.exists())
                         return subprocess.CompletedProcess(args, 77 if outcome == "missing" else 0)
                     if len(calls) == 3:
                         self.assertTrue(marker.is_dir())
-                        self.assertEqual(args[1:], ["en4", "101", "102", "103"])
+                        self.assertEqual(args[1:], ["en4", "101", "102", "103", "17"])
                     return subprocess.CompletedProcess(args, 0)
 
                 def refresh():
