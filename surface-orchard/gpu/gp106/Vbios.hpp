@@ -27,7 +27,11 @@ enum class Result : uint8_t {
 
 Result inspect(firmware::Bytes input, Layout &output);
 #ifdef ORCHARD_BOARD_OWNER
-#ifdef ORCHARD_BOARD_PROOF
+#ifdef ORCHARD_BOARD_TRAILER
+struct TrailerSizing { uint32_t init, combined; };
+Result inspectBoard(firmware::Bytes input, Layout &output, const char *&reason,
+                    uint32_t *evidence=nullptr, TrailerSizing *sizing=nullptr);
+#elif defined(ORCHARD_BOARD_PROOF)
 Result inspectBoard(firmware::Bytes input, Layout &output, const char *&reason, uint32_t *evidence=nullptr);
 #else
 Result inspectBoard(firmware::Bytes input, Layout &output, const char *&reason);

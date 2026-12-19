@@ -33,6 +33,10 @@ static int published;
 
 static void publish(void *ctx,int ok)
 {
+#ifdef ORCHARD_LOCAL_ROLE
+    if (!ok) fprintf(stderr,"Local role refused: issued=%u completed=%u active=%u failed=%u cancelled=%u shared=%u\n",
+                     secondary.issued,secondary.completed,secondary.active,secondary.failed,secondary.cancelled,secondary.shared);
+#endif
     assert(ctx==&a && ok && !published && orchard_commands_drained(&a,MTRUE));
     ++published;
 }
@@ -293,7 +297,7 @@ static void stopped(void)
 // wlan_init_fw_complete have consumed the shared command response.
 static void prepare_addresses(int distinct)
 {
-#ifdef ORCHARD_ROLE_SURVEY
+#if defined(ORCHARD_ROLE_SURVEY) && !defined(ORCHARD_LOCAL_ROLE)
     const unsigned count=3;
     assert(!orchard_role_live(&a) && orchard_role_history(&secondary,&a)==ORCHARD_ROLE_WAIT);
     assert(!orchard_secondary_assign(&secondary));
@@ -308,7 +312,7 @@ static void prepare_addresses(int distinct)
         assert(a.curr_cmd->cmd_no==HostCmd_CMD_802_11_MAC_ADDRESS && response.data_len==16);
         unsigned peer=i && i+1<count;
         assert(a.curr_cmd->priv==a.priv[peer]);
-#ifdef ORCHARD_ROLE_SURVEY
+#if defined(ORCHARD_ROLE_SURVEY) && !defined(ORCHARD_LOCAL_ROLE)
         assert(!orchard_role_live(&a) && !orchard_secondary_assign(&secondary));
         assert(secondary.requests[i].action==MLAN_ACT_GET);
         {
@@ -317,6 +321,16 @@ static void prepare_addresses(int distinct)
             assert(peer && read16(rx+12)==HostCmd_ACT_GEN_SET);
             const t_u8 expected[]={2,0,0,0,128,1};
             assert(!__builtin_memcmp(rx+14,expected,sizeof(expected)));
+#ifdef ORCHARD_LOCAL_ROLE
+            HostCmd_DS_COMMAND scratch={0};
+            mlan_ioctl_req forged=secondary.requests[2];
+            assert(wlan_cmd_802_11_mac_address(a.priv[1],&scratch,HostCmd_ACT_GEN_SET,&forged)==MLAN_STATUS_FAILURE);
+            t_u8 *address=(t_u8 *)&secondary.bodies[2].param.mac_addr;
+            address[5]^=4;
+            assert(wlan_cmd_802_11_mac_address(a.priv[1],&scratch,HostCmd_ACT_GEN_SET,
+                                                &secondary.requests[2])==MLAN_STATUS_FAILURE);
+            address[5]^=4;
+#endif
         } else {
 #endif
             assert(read16(rx+12)==HostCmd_ACT_GEN_GET);
@@ -331,10 +345,27 @@ static void prepare_addresses(int distinct)
     assert(!orchard_secondary_worker(&a) && published==1);
 #ifdef ORCHARD_ROLE_SURVEY
     const unsigned result=distinct ? ORCHARD_ROLE_DISTINCT : ORCHARD_ROLE_SHARED;
+#ifdef ORCHARD_LOCAL_ROLE
+    assert(orchard_data_current(&a,a.priv[1],secondary.epoch) && secondary.issued==count);
+    assert(!orchard_role_live(NULL));
+    assert(!__builtin_memcmp(a.priv[1]->curr_addr,secondary.local,6));
+    assert((secondary.requests[2].action==MLAN_ACT_SET)==!distinct);
+    if (!distinct) {
+        assert(secondary.requests[3].action==MLAN_ACT_GET && secondary.requests[3].bss_index==1);
+        assert(secondary.requests[4].action==MLAN_ACT_GET && !secondary.requests[4].bss_index);
+        secondary.completed=3;
+        assert(!orchard_role_live(&a));
+        secondary.completed=count;
+        __builtin_memcpy(station.curr_addr,secondary.local,6);
+        assert(!orchard_role_live(&a));
+        __builtin_memcpy(station.curr_addr,secondary.original[0],6);
+    }
+#else
     assert(orchard_data_current(&a,a.priv[1],secondary.epoch)==distinct);
+    assert(secondary.issued==3 && !secondary.requests[3].pbuf && !secondary.requests[4].pbuf);
+#endif
     assert(orchard_role_live(&a) && orchard_role_history(&secondary,&a)==result);
     assert(orchard_role_history(&secondary,&station)==ORCHARD_ROLE_REJECTED);
-    assert(secondary.issued==3 && !secondary.requests[3].pbuf && !secondary.requests[4].pbuf);
     for (unsigned i=1;i<=MLAN_MAX_BSS_NUM;++i) {
         mlan_ioctl_req other=secondary.requests[1];
         other.bss_index=i;
@@ -590,7 +621,9 @@ int main(void)
     for (unsigned fault=33;fault<=38;++fault) assert(startup(Region,fault,1)==count);
     for (unsigned cmd=1;cmd<=MacReply;++cmd) if (cmd!=Region) assert(startup(cmd,39,1)==count);
 #endif
-#ifdef ORCHARD_ROLE_SURVEY
+#ifdef ORCHARD_LOCAL_ROLE
+    printf("Isolated local role: %u startup commands, 3 GETs or 4 GETs and 1 SET. No peer traffic.\n",MacReply+2u);
+#elif defined(ORCHARD_ROLE_SURVEY)
     printf("Role survey: %u startup commands and three GETs for distinct and shared addresses; no address write.\n",MacReply+2u);
 #elif defined(ORCHARD_HOST_MAILBOX)
     printf("Vendor startup: %u commands including WMM, then 3 or 5 address commands before publication.\n",MacReply+2u);

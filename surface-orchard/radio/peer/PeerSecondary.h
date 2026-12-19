@@ -35,7 +35,7 @@ static inline int orchard_secondary_idle(mlan_adapter *a)
 static inline void orchard_secondary_address(t_u8 *out,const t_u8 *first,const t_u8 *second)
 {
     __builtin_memcpy(out,second,6);
-#ifdef ORCHARD_ROLE_SURVEY
+#if defined(ORCHARD_ROLE_SURVEY) && !defined(ORCHARD_LOCAL_ROLE)
     (void)first;
 #else
     if (!__builtin_memcmp(first,second,6)) {
@@ -49,7 +49,7 @@ static inline void orchard_secondary_address(t_u8 *out,const t_u8 *first,const t
 
 static inline int orchard_secondary_assign(const orchard_secondary *op)
 {
-#ifdef ORCHARD_ROLE_SURVEY
+#if defined(ORCHARD_ROLE_SURVEY) && !defined(ORCHARD_LOCAL_ROLE)
     (void)op;
     return 0;
 #else
@@ -141,7 +141,7 @@ static inline enum orchard_pair_state orchard_secondary_issue(orchard_secondary 
     if (!orchard_secondary_current(op,a)) op->failed=1;
     if (op->failed || op->issued==(orchard_secondary_assign(op) ? 5u : 3u)) {
         op->finished=1;
-#ifdef ORCHARD_ROLE_SURVEY
+#if defined(ORCHARD_ROLE_SURVEY) && !defined(ORCHARD_LOCAL_ROLE)
         /* A confirmed duplicate is a survey result, never a data grant. */
         if (!op->failed && op->shared) return ORCHARD_PAIR_READY;
 #endif

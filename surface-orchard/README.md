@@ -135,9 +135,11 @@ the cameras available without starting a stream.
 the GTX firmware layout and revised Marvell startup. Press `a` within
 five seconds **only** for this test. It holds Wi-Fi, Bluetooth firmware and
 RGB service until the ordered manual checks. Never use this branch as a
-daily EFI. Step transferred the radio firmware but stopped at an
-unsupported antenna query. The GTX reader rejected conflicting firmware
-headers. No CUDA or AirDrop release.
+daily EFI. On the [physical Bridge boot](docs/FUSION.md#bridge-hardware-results),
+native Wi-Fi passed six HTTPS checks after a manual join, and both RGB
+cameras were released. Bluetooth did not power on. No Apple peer interface
+or CUDA computation. The updated helper now applies the daily Wi-Fi power
+preference after successful attended station startup, not at power-on.
 
 The CFG itself does not disable cameras or Wi-Fi. Work uses the daily
 drivers. The manual entry uses different drivers that check device

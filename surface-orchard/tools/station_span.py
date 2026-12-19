@@ -1,6 +1,7 @@
 """Host-only checks against the actual staged 8897 DMA callbacks."""
 import argparse
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -54,6 +55,21 @@ def clock_queue(mlan, tmp, *, roles=False, bridge=False):
         subprocess.run([*flags, ROOT/"tests/peer_profile.c",*units,mlan/"mlan_pcie.c","-o",profile],
                        check=True,timeout=1200)
         subprocess.run([profile],check=True,timeout=180)
+        if bridge:
+            # Rehearse the shared-address case in a disposable MLAN tree.
+            # Never modify the reviewed station inputs or Xcode settings.
+            local=tmp/"local-role"
+            shutil.copytree(mlan,local,ignore=shutil.ignore_patterns("*.o","*.a"))
+            for name in ("RoleMode.h","PeerSecondary.h","PeerSecondaryHost.h","RoleLink.h","RoleSurvey.h"):
+                shutil.copyfile(ROOT/"radio/peer"/name,local/name)
+            subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/role-local.patch"],
+                           cwd=local,stdin=subprocess.DEVNULL,check=True,timeout=10)
+            candidate=tmp/"role-local"
+            test_flags=[local if f==mlan else f for f in flags]
+            subprocess.run([*test_flags,"-DORCHARD_LOCAL_ROLE",ROOT/"tests/peer_profile.c",
+                            *(local/u.name for u in units),local/"mlan_pcie.c","-o",candidate],
+                           check=True,timeout=1200)
+            subprocess.run([candidate],check=True,timeout=180)
     subprocess.run([*flags,"-DORCHARD_STATION_TIMEBASE",
                     ROOT/"tests/peer_radio.c", *units, *ring, "-o", test], check=True, timeout=1200)
     subprocess.run([test], check=True, timeout=180)

@@ -20,7 +20,12 @@ static inline int orchard_role_live(const mlan_adapter *a)
         op->host==a->pmoal_handle && orchard_port(a,a->priv[1],1) &&
         orchard_current(a,a->priv[1],op->epoch) &&
         !a->priv[1]->port_open && !a->priv[1]->media_connected &&
+#ifdef ORCHARD_LOCAL_ROLE
+        orchard_data_current(a,a->priv[1],op->epoch) &&
+        !__builtin_memcmp(a->priv[1]->curr_addr,op->local,MLAN_MAC_ADDR_LENGTH);
+#else
         !__builtin_memcmp(a->priv[1]->curr_addr,op->original[1],MLAN_MAC_ADDR_LENGTH);
+#endif
 }
 
 /* A buffer may sit on the receive queue across role approval or teardown.

@@ -98,7 +98,8 @@ if [[ $mode == drain || $domain == true ]]; then
   done
 fi
 case ${1:-identity} in
-  board-window|pmu-window|audit-window|pace-window)
+  board-window|pmu-window|audit-window|pace-window|trailer-window)
+    if [[ $mode == trailer-window ]]; then mode=pace-window; fi
     python3 tools/build_pascal_launch.py
     probe_headers
     opts=(-std=c++17 -Wall -Wextra -Werror -DORCHARD_CAPACITY_ONLY -DORCHARD_INVENTORY_ONLY
@@ -107,6 +108,10 @@ case ${1:-identity} in
       opts+=(-DORCHARD_BOOT_LIMITS -DORCHARD_PMU_WINDOW)
       if [[ $mode != pmu-window ]]; then opts+=(-DORCHARD_BOARD_AUDIT); fi
       if [[ $mode == pace-window ]]; then opts+=(-DORCHARD_ROM_PASSES); fi
+      if [[ $1 == trailer-window ]]; then
+        opts+=(-DORCHARD_BOARD_OWNER -DORCHARD_BOARD_MIRROR -DORCHARD_BOARD_SPAN
+               -DORCHARD_BOARD_PROOF -DORCHARD_BOARD_STEP -DORCHARD_BOARD_BRIDGE -DORCHARD_BOARD_TRAILER)
+      fi
     fi
     xcrun clang++ "${opts[@]}" -I"$out/probe" -O1 -fsanitize=address,undefined \
       -fno-sanitize-recover=all tests/gp106_vbios.cpp \
@@ -583,7 +588,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

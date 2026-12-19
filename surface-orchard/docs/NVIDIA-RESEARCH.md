@@ -3487,6 +3487,22 @@ not establish firmware trust, initialize VRAM or provide CUDA.
 
 #### Bridge extension review
 
+**Physical Bridge, 24G720, 2026-12-19.** First category `0x9c`,
+`OrchardExtensionReview=0x1b90`, reason `extension-version-match`.
+The first discrepancy after the E0 bank is a terminal NVIDIA NPDS
+trailer (type `0x70`, device and class zero), not a second data bank.
+The BIT version matched `0x86066200`, OEM 1. The board was rejected
+and released; no firmware or workload was submitted.
+
+`bash scripts/build_gp106.sh trailer-window` builds a host fixture
+and kernel objects only. For that exact signature and a complete
+aperture, the new diagnostic calculates the minimum DEVINIT and optional
+PRE_OS instruction/data sizes in 256-byte blocks. The board path scrubs
+the ROM copy before comparing those sizes with the PMU limits. The
+diagnostic returns no usable layout and leaves the board unrecognized.
+It is not in the installed driver. The real PMU comparison, GPU
+initialization and command completion are still untested.
+
 Physical Step reached `extension-chain`. This disproves the assumption
 that every later E0 or trailer satisfies the same identity rule as the
 first mismatched NPDS bank. It does not locate the conflicting field.

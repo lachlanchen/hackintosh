@@ -48,7 +48,15 @@ static inline t_u32 orchard_role_history(const orchard_secondary *op,const void 
     if (!op || !adapter || __atomic_load_n(&op->cancelled,__ATOMIC_ACQUIRE))
         return ORCHARD_ROLE_REJECTED;
     if (!__atomic_load_n(&op->verified,__ATOMIC_ACQUIRE)) return ORCHARD_ROLE_WAIT;
-    if (op->owner!=adapter || !op->finished || op->failed || op->issued!=3 || op->completed!=3 ||
+#ifdef ORCHARD_LOCAL_ROLE
+    const unsigned count=op->shared ? 5u : 3u;
+    if (!__builtin_memcmp(op->original[0],op->local,6) ||
+        op->shared!=!__builtin_memcmp(op->original[0],op->original[1],6))
+        return ORCHARD_ROLE_REJECTED;
+#else
+    const unsigned count=3;
+#endif
+    if (op->owner!=adapter || !op->finished || op->failed || op->issued!=count || op->completed!=count ||
         op->shared>1 || __atomic_load_n(&op->cancelled,__ATOMIC_ACQUIRE))
         return ORCHARD_ROLE_REJECTED;
     return op->shared ? ORCHARD_ROLE_SHARED : ORCHARD_ROLE_DISTINCT;

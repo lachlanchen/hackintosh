@@ -13,6 +13,9 @@ struct BoardAudit {
     const char *layout=nullptr;
 #ifdef ORCHARD_BOARD_PROOF
     unsigned evidence=0;
+#ifdef ORCHARD_BOARD_TRAILER
+    unsigned trailerInit=0, trailerCombined=0, trailerPower=0;
+#endif
 #endif
 #endif
     const char *phase="not-entered";

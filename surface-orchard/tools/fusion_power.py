@@ -42,8 +42,15 @@ def video_link(row, nodes):
             "Join Apple Wi-Fi before releasing the cameras")
     counts = join_totals(card, revision="binding-18")
     require(counts and counts[2] == counts[3] and not counts[4] and
-            0 < counts[6] == counts[7] < 0xffffffff and counts[8:] == ("associated", 0),
+            0 < counts[6] == counts[7] < 0xffffffff,
             "No completed, clean Wi-Fi join. Cameras still held")
+    # NativeFlow records a successful WCL latency GET over the last join
+    # step. Only this read counter can advance during a stable Bridge join.
+    if row.get("bridge") is True and counts[8:] == ("latency", 0):
+        require(0 < counts[0] < 0xffffffff and 0 < counts[1] == counts[2] < 0xffffffff
+                and counts[5] == counts[6], "Unconfirmed Wi-Fi join after latency read")
+        return name, ids, counts[1:]
+    require(counts[8:] == ("associated", 0), "No successful Wi-Fi association")
     return name, ids, counts
 
 

@@ -1,4 +1,11 @@
 #include "Vbios.hpp"
+#ifdef ORCHARD_BOARD_TRAILER
+#include "DevinitLayout.hpp"
+#include "BootLimits.h"
+#ifndef ORCHARD_BOARD_BRIDGE
+#error "Sizing requires the Bridge image classifier"
+#endif
+#endif
 
 namespace orchard {
 namespace vbios {
@@ -32,6 +39,9 @@ struct Reader {
     uint32_t *evidence=nullptr;
 #ifdef ORCHARD_BOARD_STEP
     uint16_t bankDevice=0;
+#ifdef ORCHARD_BOARD_TRAILER
+    bool vendorTrailer=false;
+#endif
 #endif
 #endif
 #endif
@@ -150,6 +160,11 @@ Result Reader::images() {
                         !data[13] && !data[14] && !data[15];
         if (bankDevice && (type==0xe0 || type==0x70)) {
             const auto device=le16(data+6);
+#ifdef ORCHARD_BOARD_TRAILER
+            // A terminal NVIDIA NPDS record, never an address bank. Refuse
+            // the sizing survey if an earlier bank was already inconsistent.
+            vendorTrailer=type==0x70 && npds && !device && !(*evidence>>8);
+#endif
             const bool trailer=type==0x70 && file.is(pcir,0x5344504e) &&
                                !le32(data+4) && !data[13] && !data[14] && !data[15];
             if (!trailer && (!npds || device!=bankDevice)) {
@@ -406,7 +421,12 @@ Result inspect(Bytes file, Layout &output) {
     return inspectBoard(file,output,reason);
 }
 
-#ifdef ORCHARD_BOARD_PROOF
+#ifdef ORCHARD_BOARD_TRAILER
+Result inspectBoard(Bytes file, Layout &output,const char *&reason,uint32_t *evidence,TrailerSizing *sizing) {
+    const bool fullWindow=file.size==0x90000;
+    if (sizing) *sizing={};
+    if (evidence) *evidence=0;
+#elif defined(ORCHARD_BOARD_PROOF)
 Result inspectBoard(Bytes file, Layout &output,const char *&reason,uint32_t *evidence) {
     if (evidence) *evidence=0;
 #else
@@ -477,6 +497,20 @@ Result inspect(Bytes file, Layout &output) {
 #ifdef ORCHARD_BOARD_STEP
         if (reader.bankDevice && reader.layout.version==0x86066200 && reader.layout.oem==1)
             reason="extension-version-match";
+#ifdef ORCHARD_BOARD_TRAILER
+        // Keep the wrongDevice result and empty output. Only report
+        // placement bounds for the complete, observed Bridge signature.
+        if (sizing && fullWindow && reader.vendorTrailer && *evidence==0x1b909cu &&
+            !reader.layout.primary.offset && reader.layout.extension.bytes) {
+            const bool pre=reader.layout.preos.code.bytes!=0;
+            auto blocks=[&](bool both) {
+                const auto b=devinit::placement::minimum(reader.layout,both);
+                return (b.imem<<16)|b.dmem;
+            };
+            const TrailerSizing limits{blocks(false),pre ? blocks(true) : 0u};
+            if (orchard_boot_blocks(limits.init,limits.combined,pre)) *sizing=limits;
+        }
+#endif
 #endif
         return Result::wrongDevice;
     }

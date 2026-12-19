@@ -19,6 +19,9 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
 #endif
     Source source{device};
     BoardEvidence report{};
+#ifdef ORCHARD_BOARD_TRAILER
+    vbios::TrailerSizing sizing{};
+#endif
 #ifdef ORCHARD_BOARD_AUDIT
     uint32_t prefix=sizeof(scratch);
 #endif
@@ -60,7 +63,11 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
         };
         if (marker==UINT32_MAX || !unchanged()) return audit.fail("marker-unreadable");
 #ifdef ORCHARD_PMU_WINDOW
+#ifdef ORCHARD_BOARD_TRAILER
+        const bool compare=report.state==BoardStatus::Layout || sizing.init;
+#else
         const bool compare=report.state==BoardStatus::Layout;
+#endif
         if (!pmu::detail::readable(marker)) return audit.fail("marker-unreadable");
         if (compare && marker!=originalMarker) return audit.fail("marker-changed");
         originalMarker=marker;
@@ -176,7 +183,9 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
     if (ok && report.state==BoardStatus::None) {
         vbios::Layout layout{};
 #ifdef ORCHARD_BOARD_OWNER
-#ifdef ORCHARD_BOARD_PROOF
+#ifdef ORCHARD_BOARD_TRAILER
+        const auto verdict=vbios::inspectBoard({scratch.bytes,prefix},layout,audit.layout,&audit.evidence,&sizing);
+#elif defined(ORCHARD_BOARD_PROOF)
         const auto verdict=vbios::inspectBoard({scratch.bytes,prefix},layout,audit.layout,&audit.evidence);
 #else
         const auto verdict=vbios::inspectBoard({scratch.bytes,prefix},layout,audit.layout);
@@ -209,7 +218,17 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
 #ifdef ORCHARD_PMU_WINDOW
     // The guard mappings are reacquired; do not keep a ROM page or its
     // bytes around while sampling the power controller.
+#ifdef ORCHARD_BOARD_TRAILER
+    const bool diagnostic=report.state==BoardStatus::Unrecognized && sizing.init;
+    if (diagnostic) {
+        report.initBlocks=sizing.init;
+        report.combinedBlocks=sizing.combined;
+        report.preos=sizing.combined!=0;
+    }
+    if (ok && (report.state==BoardStatus::Layout || diagnostic)) {
+#else
     if (ok && report.state==BoardStatus::Layout) {
+#endif
         audit.step("power-guards");
         ok=inspectWindow();
         audit.step("power-release");
@@ -218,6 +237,16 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
 #endif
     audit.step("final-check");
     if (!ok || !current()) return false;
+#ifdef ORCHARD_BOARD_TRAILER
+    if (diagnostic) {
+        if (!pmu::valid(report.power,sizing.init,sizing.combined,report.preos)) return false;
+        audit.trailerInit=sizing.init;
+        audit.trailerCombined=sizing.combined;
+        audit.trailerPower=pmu::encode(report.power);
+        // An estimate cannot qualify the image for a later boot operation.
+        report={BoardStatus::Unrecognized,0,0,false};
+    }
+#endif
     audit.step(report.state==BoardStatus::Initialized ? "marker-already-set" : "observed");
     out=report;
     return true;

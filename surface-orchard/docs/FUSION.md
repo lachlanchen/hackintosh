@@ -55,8 +55,31 @@ The separate peer link resolved 1,082 imports and 2,361 methods; the
 temporary executable was removed. It is not an installed AWDL interface.
 On the Kingston, `./orchard check-defaults --usb /Volumes/ubuntu` matched
 Work (388 files), Proof, Step and Bridge (391 each), and all nine reviewed
-menus defaulted to Work. This verifies the installed files, not a physical
-Bridge boot, radio association or GPU computation.
+menus defaulted to Work.
+
+### Bridge hardware results
+
+**2026-12-19, 24G720.** All four GTX requests completed with PCI state
+restored. Identity (169 ms), mapping and release of 12 host pages (172 ms)
+and engine inspection (119 ms) passed. The initialization marker was clear.
+Board inspection (2,704 ms, exit 77) returned `unrecognized-and-released`.
+The [conflicting header](NVIDIA-RESEARCH.md#bridge-extension-review)
+is a trailer. No GPU program ran.
+
+The camera mapping was checked and sealed. The [radio published a native
+station](NATIVE-WIFI.md#bridge-paired-startup). After `./orchard handoff wifi`
+the user selected a network in Apple's menu. Three gateway probes succeeded.
+An initial HTTPS check timed out, then `./orchard wifi-link --https --sustain`
+passed six times in two minutes on en5, with en1 still primary. No automatic
+join was demonstrated. `./orchard handoff cameras` then enabled both RGB
+cameras; viewer and active extension build 11 matched. No stream opened.
+Infrared remained sealed.
+
+Bluetooth USB and the host controller appeared, but the service restarted
+twice in a 45-second sample. The USB transport logged vendor/product lookup
+failures and a timeout. Power was not confirmed. No clock request, AWDL
+interface, peer discovery or transfer. Do not repeat GTX or firmware
+requests to recover Bluetooth.
 
 ## Step
 
@@ -197,7 +220,10 @@ Keep en1 primary, AC connected and the viewer closed. Check
 unexpected indicator, failed request or changed station. Never repeat
 a firmware request to reach this phase.
 
-1. Check `./orchard wifi`. If the published Apple switch is off,
+1. The updated Bridge helper applies **Turn On Wi-Fi at Login** (default on)
+   after a successful attended `start`. This change was tested offline
+   after the live manual join. It does not start firmware at login.
+   Check `./orchard wifi`. If the switch is off and no attempt was made,
    `./orchard handoff wifi` checks for two consecutive active CoreWLAN
    readings for the same port within an eight-second window. It checks
    the trial and port again, then spends the one power attempt for the
@@ -214,9 +240,12 @@ trial lock. There is no login job for this path. The paired video check
 compares the station identities and all join counters across a fresh
 trial observation. It accepts a stable clean rejoin, but not a pending
 or failed submission, address fault, disconnected link or changed
-counter. The optional clock survey and older profiles retain their
+counter. On Bridge only, a successful WCL latency read can replace
+the last association status. In that case only the read count may
+advance, and all submitted joins must be accepted and selected.
+The optional clock survey and older profiles retain their
 first-join restriction. No peer or GPU operation is part of handoff.
-The command paths have been tested with fixtures, not a live paired join.
+The live Bridge join passed both handoff checks.
 
 ### Local results
 

@@ -179,7 +179,9 @@ def check(esp=None, *, usb=None):
     if setting is False:
         print("Check Orchard on a daily boot. No preference changed.")
         passed = False
-    if data.get("fusion_trial") or data.get("compute_trial"):
+    if data.get("fusion_bridge"):
+        print("Bridge applies the Wi-Fi power preference after attended station startup, not at boot.")
+    elif data.get("fusion_trial") or data.get("compute_trial"):
         print("The daily power setting does not start the radio on this test boot.")
     if usb is not None:
         from check_restart import route_present

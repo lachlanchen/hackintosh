@@ -392,14 +392,7 @@ def check(action=None, *, stop=False, proof_only=False):
         verify_video_link(login, before)
     require(not stopped(login), "Fusion stopped for this boot")
     if action=="power-on":
-        # This is a public CoreWLAN call from the login session, not
-        # another privileged firmware or driver request.
-        from fusion_power import enable
-        def refresh():
-            current = observe(login)
-            require(login_snapshot()==login and not stopped(login), "Changed login or stop during power check")
-            return current
-        return enable(before,power_marker(login),refresh,lambda:registry("-c","MarvellW8897Controller",2))
+        return station_power(login,before)
     args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths,drain=drain,
                              lease=lease,pmu=pmu,audit=audit)]
     if action in GPU:
@@ -408,8 +401,44 @@ def check(action=None, *, stop=False, proof_only=False):
         print("Verified one GTX transition. Check physical display and indicator state before continuing.")
         return rc
     if action=="start" and row.get("proof"):
-        return start_proof(args,login,row)
+        rc=start_proof(args,login,row)
+        if not rc and row.get("bridge") is True:
+            return power_after_start(login,row)
+        return rc
     return _submit(action,args,login,row,audit)
+
+
+def station_power(login,before):
+    # Public CoreWLAN call; the attended trial lock and one-shot marker
+    # are shared with the manual handoff. No second firmware request.
+    from fusion_power import enable
+    def refresh():
+        current = observe(login)
+        require(login_snapshot()==login and not stopped(login), "Changed login or stop during power check")
+        return current
+    return enable(before,power_marker(login),refresh,lambda:registry("-c","MarvellW8897Controller",2))
+
+
+def power_after_start(login,previous):
+    """Only called immediately after successful foreground Bridge publication."""
+    from check_defaults import login_power
+    from fusion_power import eligible
+    try:
+        require(previous.get("bridge") is True and login.get("fusion_bridge") is True
+                and login_snapshot()==login and not stopped(login), "Trial changed after startup")
+        if login_power() is False or present(power_marker(login)):
+            print("Automatic Wi-Fi power disabled or already consumed. No change.")
+            return 0
+        before=observe(login)
+        row,steps=before
+        require(row.get("bridge") is True and eligible(row,steps)
+                and row["controller"]==previous["controller"] and row["generation"]==previous["generation"],
+                "Different station after startup")
+        return station_power(login,before)
+    except (AttributeError,OSError,ValueError,subprocess.SubprocessError) as error:
+        print("Station published but Wi-Fi power not confirmed:",error)
+        print("Check ./orchard wifi. Do not repeat firmware startup.")
+        return 77
 
 
 def start_proof(args, login, row):
@@ -527,8 +556,11 @@ def _submit(action,args,login,row,audit):
     if action=="start" and now.get("roles"):
         print(role_note(now["role_result"]))
         if audit:
-            print("No reboot needed for the station checks. Run ./orchard wifi before power-on.")
-            print("After the physical check, power-on can turn on the published Apple Wi-Fi port once.")
+            if row.get("bridge"):
+                print("Checking the Apple Wi-Fi preference for the newly published station.")
+            else:
+                print("No reboot needed for the station checks. Run ./orchard wifi before power-on.")
+                print("After the physical check, power-on can turn on the published Apple Wi-Fi port once.")
     if rc:
         require(now["inventory"] in ("init-needed-and-released","unknown-table-and-released"),
                 "Unexpected GPU result")

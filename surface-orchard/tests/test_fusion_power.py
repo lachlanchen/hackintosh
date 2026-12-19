@@ -29,6 +29,56 @@ class FusionPowerTests(unittest.TestCase):
                         attached=True, station_video=True, controller=101, role_result=1)
         self.steps = ("measure-clock", "clock-status", "resume-color")
 
+    def test_bridge_applies_login_preference_after_publication_once(self):
+        login = {"fusion_bridge":True}
+        row = dict(self.row, bridge=True, proof=True, generation="same")
+        published = row, self.steps
+        with patch.object(trial, "login_snapshot", return_value=login), \
+             patch.object(trial, "stopped", return_value=False) as stopped, \
+             patch.object(trial, "power_marker", return_value=Path("unused")), \
+             patch.object(trial, "present", return_value=False) as used, \
+             patch("check_defaults.login_power", return_value=None) as preference, \
+             patch.object(trial, "observe", return_value=published) as observe, \
+             patch.object(trial, "station_power", return_value=0) as power:
+            self.assertEqual(trial.power_after_start(login,row),0)
+            power.assert_called_once_with(login,published)
+            power.reset_mock()
+            preference.return_value=False
+            self.assertEqual(trial.power_after_start(login,row),0)
+            preference.return_value=True
+            used.return_value=True
+            self.assertEqual(trial.power_after_start(login,row),0)
+            used.return_value=False
+            for changes in (dict(bridge=False), dict(generation="new"), dict(controller=102),
+                            dict(camera="rgb-ready"), dict(role_result=3)):
+                observe.return_value=dict(row,**changes),self.steps
+                self.assertEqual(trial.power_after_start(login,row),77)
+            observe.return_value=published
+            self.assertEqual(trial.power_after_start(login,dict(row,bridge=False)),77)
+            stopped.return_value=True
+            self.assertEqual(trial.power_after_start(login,row),77)
+            power.assert_not_called()
+
+    def test_bridge_latency_does_not_replace_completed_join(self):
+        row = dict(self.row, proof=True, bridge=True, role_result=2)
+
+        def sample(change=None):
+            words = [2, 11, 3, 3, 3, 0, 1, 1, 1, 1, 0]
+            if change:
+                words[change[0]] = change[1]
+            return dict(card("en5"), IOLinkStatus=3, OrchardStationRoleResult=2,
+                        OrchardJoinTotals=struct.pack("<11I", *words))
+
+        first = power.video_link(row, [sample()])
+        self.assertEqual(first, power.video_link(row, [sample((1, 12))]))
+        self.assertNotEqual(first, power.video_link(row, [sample((9, 15))]))
+        self.assertRaises(ValueError, power.video_link, dict(row, bridge=False), [sample()])
+        for change in ((1, 0), (1, 0xffffffff), (2, 4), (4, 2), (5, 1), (6, 2),
+                       (7, 2), (8, 0), (9, 14), (9, 16), (10, 1)):
+            self.assertRaises(ValueError, power.video_link, row, [sample(change)])
+        for changed in (dict(IOLinkStatus=1), dict(IORegistryEntryID=7), dict(OrchardStationRoleResult=1)):
+            self.assertRaises(ValueError, power.video_link, row, [dict(sample(), **changed)])
+
     def test_proof_video_not_tied_to_first_join(self):
         row = dict(self.row, proof=True)
 

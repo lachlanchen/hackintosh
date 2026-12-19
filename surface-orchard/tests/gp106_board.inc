@@ -60,6 +60,16 @@ struct BoardFixture {
             return;
         }
         assert(report.state==expected);
+#ifdef ORCHARD_BOARD_TRAILER
+        if (detail.trailerInit) {
+            assert(expected==BoardStatus::Unrecognized && !report.version && !report.images &&
+                   !report.preos && !report.initBlocks && !report.combinedBlocks &&
+                   report.power.state==PState::unknown && !report.power.imem && !report.power.dmem);
+            assert(maps==295 && detail.evidence==0x1b909c);
+            assert(orchard_pmu_report(detail.trailerPower,detail.trailerInit,detail.trailerCombined,true));
+            return;
+        }
+#endif
         if (expected==BoardStatus::Layout) {
             assert(report.version==0x86061234 && report.images==3 && report.preos==pre);
 #ifdef ORCHARD_BOOT_LIMITS
@@ -283,6 +293,32 @@ void checkBoard() {
         dword(banks,next+primary+pcir+4,0);
         banks[next+primary+pcir+15]=0;
         diagnostic(banks,"extension-version-match");
+#ifdef ORCHARD_BOARD_TRAILER
+        auto observedTrailer=banks;
+        constexpr auto tail=next+primary+pcir;
+        word(observedTrailer,tail+4,0x10de);
+        diagnostic(observedTrailer,"extension-version-match",0x1b90);
+        BoardFixture estimate(observedTrailer);
+        estimate.check(BoardStatus::Unrecognized);
+        assert(estimate.detail.trailerInit==0x40009 && estimate.detail.trailerCombined==0x140009);
+        auto refuseSizing=[](const Buffer &bad) {
+            Layout out{};
+            const char *why=nullptr;
+            uint32_t evidence=0;
+            TrailerSizing sizes{1,2};
+            const orchard::firmware::Bytes input{bad.data(),bad.size()};
+            assert(inspectBoard(input,out,why,&evidence,&sizes)!=Result::layoutOnly);
+            assert(!out.images && !out.version && !sizes.init && !sizes.combined);
+        };
+        for (unsigned pos:{tail+4,tail+6,tail+13,tail+15,tail+20,next+pcir+6,version,version+4}) {
+            auto bad=observedTrailer;
+            bad[pos]^=1;
+            checksum(bad,0,primary);
+            refuseSizing(bad);
+        }
+        observedTrailer.pop_back();
+        refuseSizing(observedTrailer);
+#endif
         ++banks[version+4];
         checksum(banks,0,primary);
         diagnostic(banks,"extension-unverified");

@@ -4998,6 +4998,28 @@ startup, role readback and clock check are still outstanding.
 
 ### Bridge paired startup
 
+**Physical Bridge, 24G720, 2026-12-19.** This plan passed startup on
+the 8897 (723,540 bytes, 2,762 blocks, zero retries, `0xfedcba00`).
+The native 5 GHz link passed [bound HTTPS checks](FUSION.md#bridge-hardware-results)
+after manual selection. Both roles returned the same address (result 2).
+There was no peer interface. The station test does not establish AirDrop.
+
+To reproduce the address tests on a Bridge build without changing it:
+
+```sh
+python3 -B tools/station_span.py --mapped --clock --fusion --roles "$BRIDGE_RADIO_TREE"
+```
+
+The installed code only reads addresses. A second, disposable host build
+applies [role-local.patch](../trials/role-local.patch). For distinct
+addresses it still uses three GETs. For a shared address it tries one
+internally derived, locally administered secondary address and reads
+both roles back (four GETs and one SET total). The owner and exact
+request are checked again before command construction. The host tests
+reject copied or changed requests and check the station address. No
+address was changed on the Surface. No clock synchronization or AWDL
+traffic has been demonstrated on the card.
+
 **Physical Step, 24G720, 2026-12-19.** The private station mapper and
 controller attachment passed. The radio received 723,540 bytes in 2,762
 blocks with zero retries and reported ready (`0xfedcba00`). The one
