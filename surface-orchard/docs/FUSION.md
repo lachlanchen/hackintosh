@@ -57,7 +57,11 @@ or NVIDIA kernel execution has been demonstrated.
 Dock files, the 388-file Work default and the recovery kit. The menu
 passed seven virtual boots, including fallback and return. These are not
 physical boot tests. The login-side helpers below run from the checkout;
-they do not require a replacement USB driver. A camera GPIO fault can
+the automatic [startup timing update](NATIVE-WIFI.md#early-normal-startup)
+is installed separately on macOS for Work and plain boot. It does not
+arm the manual Dock branch. The USB check now verifies both EFI loaders
+and the Ubuntu GRUB configuration before and after checking the profiles.
+No replacement USB driver is required. A camera GPIO fault can
 leave the station linked. In that case `./orchard wifi` and
 `./orchard airdrop` report the driver link separately, return 77 and
 do not start any new device operation.

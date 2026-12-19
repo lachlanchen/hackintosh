@@ -18,8 +18,12 @@ NORMAL_SCRIPT = "013141c926aa566e7b3c75562b3908f5b58f4000020ef2de3ccdceb4f65bf46
 NORMAL_PINS = {
     "normal-boot": "f3d7c0c7ab94acf418c96b7aecd3f66b7d8c0d2bbf605bdf147222620decfb52",
 }
-EARLY_PINS = {
+FIRST_EARLY = {
     "normal-boot": "03fe024fc07b37f5955091976c814abb94b03d2d349037eabaa17c0810bfcda7",
+    "native-boot": "7af3f0b5d5a7d56fc9b8478c9843006b3e6616ffdcf9e4cfb253165287de6e16",
+}
+EARLY_PINS = {
+    "normal-boot": "37974077044a5126a5ecd553ddaeecf2a21253bb058f602d6136eb0493ec9afd",
     "normal-boot-login": NORMAL_PINS["normal-boot"],
 }
 EARLY_PENDING = ".early-station-pending"
@@ -28,7 +32,7 @@ NATIVE_PINS = {
     "attach-station-v12": "9fd2f5ff58eef6bb00a4248cf81f525ea45fec0fa63e47b7ae8a70a9ec5861d2",
 }
 EARLY_USB_PINS = {
-    "native-boot": "7af3f0b5d5a7d56fc9b8478c9843006b3e6616ffdcf9e4cfb253165287de6e16",
+    "native-boot": "b1d5c0540a5e2c4c2ccc400c29419fa1d99a10829df3486c71d3ef0459c825bc",
     "native-boot-login": NATIVE_PINS["native-boot"],
 }
 EARLY_USB_PENDING = ".early-usb-pending"
@@ -78,10 +82,19 @@ def camera_job():
     return check_job(FIELD_JOB, ["/bin/sh", str(FIELD_DIR / "start-standard.sh")], oneshot=True)
 
 
-def early_installed(*, usb=False):
+def early_files(*, usb=False):
     path = RADIO / ("native-boot" if usb else "normal-boot")
     pins = EARLY_USB_PINS if usb else EARLY_PINS
-    return not path.is_symlink() and path.is_file() and digest(path) == pins[path.name]
+    if path.is_symlink() or not path.is_file():
+        return {}
+    current = digest(path)
+    if current == FIRST_EARLY[path.name]:
+        return pins | {path.name: current}
+    return pins if current == pins[path.name] else {}
+
+
+def early_installed(*, usb=False):
+    return bool(early_files(usb=usb))
 
 
 def radio_job():
@@ -93,10 +106,9 @@ def radio_job():
     files[script] = digest(script)
     if files[script] in (NATIVE_SCRIPT, NORMAL_SCRIPT):
         files.update({RADIO / name: sha for name, sha in NATIVE_PINS.items()})
-        if early_installed(usb=True):
-            files.update({RADIO / name: sha for name, sha in EARLY_USB_PINS.items()})
+        files.update({RADIO / name: sha for name, sha in early_files(usb=True).items()})
         if files[script] == NORMAL_SCRIPT:
-            normal = EARLY_PINS if early_installed() else NORMAL_PINS
+            normal = early_files() or NORMAL_PINS
             files.update({RADIO / name: sha for name, sha in normal.items()})
     elif files[script] != LEGACY_SCRIPT:
         return False

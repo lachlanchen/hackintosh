@@ -9,6 +9,7 @@ import subprocess
 
 from camera_runtime import verify_stream_release
 from check_native_startup import startup_profile
+from check_restart import BOOT_FILES
 from check_startup import (EARLY_PENDING, EARLY_USB_PENDING, LEGACY_RADIO, NORMAL_SCRIPT, RADIO,
                            agent, camera_job, early_installed, radio_job)
 from fusion_state import wifi_status
@@ -28,7 +29,7 @@ from verify_recovery import digest
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
 GUARDED_TREE = "2bbc2335147034d8817c71c27f0d4870b72eba609def2e4ee9f57b554b1c242b"
 INACTIVE_TREE = "0a9f93d1dc89bb3e1948b6c0831eda2a0f8a25360e983d6fea2b9b2cca836fab"
-MENU = "e42d6a3baca8e3e0ca3f5a8f3801c84cc13bcd1ae20440c5b736df756de11d5c"
+MENU = "cd10ec181177a046ff9c77a6e84a8debba5a84d279ec17f5572da4117cb29b86"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -134,9 +135,14 @@ def check_usb(usb):
     menus = [Choice(slug, "", "", MENU_REVISIONS[slug]) for slug in WORK_MENUS]
 
     def check_menus():
+        for name, expected in BOOT_FILES.items():
+            path = usb/name
+            if not base.plain(path) or path.stat().st_dev != original[0] or digest(path) != expected:
+                raise ValueError("Changed Kingston boot chain: " + name)
         for trial in [work.WORK, *menus]:
             shortcut = usb / (trial.slug + ".cfg")
-            if not base.plain(shortcut) or shortcut.read_bytes() != trial.shortcut:
+            if (not base.plain(shortcut) or shortcut.stat().st_dev != original[0]
+                    or shortcut.read_bytes() != trial.shortcut):
                 raise ValueError("Changed shortcut: " + trial.slug + ".cfg")
 
     check_menus()
@@ -154,7 +160,7 @@ def check_usb(usb):
     if base.volume_identity(usb, internal=False) != original:
         raise ValueError("Drive changed during readback")
     print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work, Proof, Step, Bridge and Dock payloads matched.")
-    print("Kingston: configfile /dock.cfg, then wait for automatic devices including the typing guard.")
+    print("Kingston GRUB defaults to Ubuntu. Enter configfile /dock.cfg and wait five seconds for Work.")
     print("Manual GTX and radio checks require A. This is not a recovery or hardware test.")
 
 
@@ -186,6 +192,7 @@ def check(esp=None, *, usb=None):
     if esp is not None:
         checks["Internal EFI, five-second picker, native station, Bluetooth support and dual video"] = (
             lambda: verify_efi(esp))
+        checks["AC connected for normal radio startup"] = lambda: data.get("ac_power") is True
     passed = True
     for label, probe in checks.items():
         try:
@@ -231,5 +238,7 @@ def check(esp=None, *, usb=None):
             print("Normal macOS: early Wi-Fi firmware startup enabled on AC. Pre-login connection not tested.")
         else:
             print("For normal macOS, power on directly on AC and sign in within three minutes.")
+        if esp is not None and usb is not None:
+            print("Plain boot: disconnect Kingston while powered off. No CFG command or separate adapter required.")
     print("No boot selection, firmware start, camera capture or connection test. GTX, AWDL and IR are not daily features.")
     return 0 if passed else 77

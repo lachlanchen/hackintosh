@@ -86,6 +86,9 @@ remained the default route. That test used the login-timed helper.
 
 **2026-12-19, plain boot:** the installed [early station helper](docs/NATIVE-WIFI.md#early-normal-startup)
 can start the radio before sign-in, as soon as the hardware is ready.
+Both plain boot and USB Work now wait for a delayed Marvell driver
+before consuming their single startup attempt. The [login menu](docs/DISTRIBUTION.md#orchard-menu)
+checks for a stable Apple Wi-Fi service before asking for power.
 First boot verification is pending. Connect AC and leave Camera closed
 until the radio starts. Neither the
 Kingston nor the independent adapter is required for daily startup.
@@ -114,8 +117,9 @@ the running profile. An explicit opt-out or unrecognized setting
 needs review; the check never changes it.
 
 **Before another test boot:** `./orchard check-defaults --usb /Volumes/ubuntu`
-also checks the mounted Kingston's Work, Proof, Step, Bridge and Dock files and
-all ten menus that default to Work. No internal Ubuntu mount is needed. This is
+also checks the mounted Kingston's EFI loaders, GRUB configuration, Work,
+Proof, Step, Bridge and Dock files and ten menus that default to Work.
+GRUB itself still defaults to Ubuntu. No internal Ubuntu mount is needed. This is
 not a substitute for the full recovery check before a hardware test.
 Read `./orchard results` from any boot to see the last
 [local GPU and radio result](docs/FUSION.md#local-results).

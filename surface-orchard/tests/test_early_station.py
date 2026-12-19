@@ -68,6 +68,26 @@ class EarlyStationCases:
             self.assertEqual(self.target.read_bytes(), b"old")
             self.assertEqual(self.backup.read_bytes(), b"old")
 
+    def test_early_upgrade_restores_exact_predecessor_and_keeps_login_backup(self):
+        first = sha256(b"first").hexdigest()
+        policy = early.Policy(self.policy.name, self.policy.previous, self.policy.early, self.policy.pending, first)
+        self.target.write_bytes(b"first")
+        self.backup.write_bytes(b"old")
+        saved = self.target.with_name(policy.name + "-v1")
+        with patch.dict(startup.FIRST_EARLY, {policy.name: first}):
+            self.assertRaises(ValueError, early.install, self.new, Mock(side_effect=[None,ValueError()]), policy)
+            self.assertEqual(self.target.read_bytes(), b"first")
+            self.assertEqual(saved.read_bytes(), b"first")
+            saved.write_bytes(b"wrong")
+            self.assertRaises(ValueError, early.install, self.new, lambda: None, policy)
+            self.assertEqual(self.target.read_bytes(), b"first")
+            saved.write_bytes(b"first")
+            early.install(self.new, lambda: None, policy)
+            self.assertEqual(self.target.read_bytes(), b"new")
+            self.assertEqual(self.backup.read_bytes(), b"old")
+            early.restore(policy)
+            self.assertEqual(self.target.read_bytes(), b"old")
+
     def test_backup_and_unknown_binary_are_not_overwritten(self):
         self.backup.write_bytes(b"other")
         self.assertRaises(ValueError, early.install, self.new, lambda: None, self.policy)

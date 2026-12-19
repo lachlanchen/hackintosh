@@ -93,27 +93,56 @@ final class NativePower {
         if pending === ticket { pending = nil }
     }
 
-    func observe(_ original: Link) {
+    enum Readiness { case waiting, changed, on, off }
+
+    // A missing service isn't a power decision. Observe the same off port
+    // twice before spending this boot's single request.
+    static func settled(read: () -> Readiness, pause: () -> Void) -> Readiness {
+        let first = read()
+        guard first == .off else { return first }
+        pause()
+        return read()
+    }
+
+    func authorize(_ ticket: DispatchWorkItem, _ result: Readiness, until deadline: TimeInterval) -> Bool {
+        guard pending === ticket, !ticket.isCancelled else { return false }
+        guard waiting, ProcessInfo.processInfo.systemUptime <= deadline else { cancel(); return false }
+        switch result {
+        case .waiting: notReady(ticket)
+        case .changed: cancel()
+        case .on: _ = consume()
+        case .off: return consume()
+        }
+        return false
+    }
+
+    func observe(_ original: Link, until deadline: TimeInterval) {
         guard let ticket = beginCheck(original) else { return }
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let client = CWWiFiClient.shared()
             let name = original.interface
             let port = client.interface(withName: name)
-            let ready = !ticket.isCancelled && client.interfaceNames() == [name] &&
-                port?.interfaceName == name && port?.serviceActive() == true &&
-                RadioBuild.loginPowerSupported() && NativePower.matches(Link.read(), original)
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.pending === ticket else { return }
-                guard ready, let port = port else { self.notReady(ticket); return }
-                guard self.consume() else { self.cancel(); return }
-                DispatchQueue.global(qos: .utility).async {
-                    guard !ticket.isCancelled, client.interfaceNames() == [name],
-                          port.serviceActive(), !port.powerOn(), RadioBuild.loginPowerSupported(),
-                          NativePower.matches(Link.read(), original), !ticket.isCancelled else { return }
-                    do { try port.setPower(true) }
-                    catch { NSLog("Orchard: Apple Wi-Fi power request failed. No retry.") }
-                }
+            let result = NativePower.settled(read: {
+                guard !ticket.isCancelled else { return .changed }
+                guard let profile = RadioBuild.snapshot() else { return .waiting }
+                guard profile.power else { return .changed }
+                let current = Link.read()
+                guard current.native, current.validPort, current.entry == original.entry,
+                      current.interface == name else { return .changed }
+                if current.active { return .on }
+                guard client.interfaceNames() == [name], let port = port,
+                      port.interfaceName == name, port.serviceActive() else { return .waiting }
+                return port.powerOn() ? .on : .off
+            }, pause: { Thread.sleep(forTimeInterval: 0.25) })
+            let request = DispatchQueue.main.sync {
+                self?.authorize(ticket, result, until: deadline) == true
             }
+            guard request, let port = port, !ticket.isCancelled, !port.powerOn(),
+                  client.interfaceNames() == [name], port.serviceActive(), RadioBuild.loginPowerSupported(),
+                  NativePower.matches(Link.read(), original), !ticket.isCancelled,
+                  ProcessInfo.processInfo.systemUptime <= deadline else { return }
+            do { try port.setPower(true) }
+            catch { NSLog("Orchard: Apple Wi-Fi power request failed. No retry.") }
         }
     }
 }

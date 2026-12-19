@@ -28,13 +28,13 @@
 -        let pending = root + ".early-station-pending"
 +        let pending = root + ".early-usb-pending"
          let early = EarlyStation.clearToStart(pending)
-@@ -125,4 +133,3 @@
+@@ -126,4 +134,3 @@
              guard ProcessInfo.processInfo.systemUptime < limit else { throw Stop.environment }
 -            guard powered(early), platform(),
 -                  SCDynamicStoreCreate(nil, "OrchardNormal" as CFString, nil, nil) != nil else { return nil }
 +            guard powered(early), platform() else { return nil }
              do { try environment(early) } catch Stop.environment { return nil }
-@@ -169,3 +176,3 @@
+@@ -172,3 +179,3 @@
              case ["--check"]:
 -                let early = EarlyStation.clearToStart(root + ".early-station-pending")
 +                let early = EarlyStation.clearToStart(root + ".early-usb-pending")

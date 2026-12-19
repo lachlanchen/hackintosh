@@ -1261,6 +1261,25 @@ Neither action reloads the job.
 
 ### Early normal startup
 
+**December 19 follow-up, normal and USB Work.** If the radio's PCI node
+was visible before the first driver gate, the original helper could stop
+with a device error before claiming startup. The revised helper waits
+within the same three-minute deadline for the same marked PCI device.
+It records the first gate identity even if it appears between registry
+queries. The complete device, gate and controller checks still apply.
+Two matching complete observations are required. A different owner,
+conflicting markers, an existing controller or a failed gate are not
+reasons to retry. This wait never applies after the claim or to manual
+GPU boots. It is a possible timing failure, not a diagnosis of every
+previous boot with an inactive Wi-Fi switch.
+
+The two helpers were each built twice with matching signatures and
+hashes, tested with delayed and changing registry samples, and installed
+on the recorded machine. The installer checks both the original `-login`
+backup and the previous `-v1` helper on upgrade. Failed readback restores
+the immediate predecessor. Explicit `rollback` still restores login timing.
+The first physical boot with the new helpers has not been observed.
+
 **2026-12-19, internal binding-12 only, 24G720.** The existing
 RunAtLoad radio daemon already ran at system startup. Its old helper
 waited for a desktop owner of `/dev/console` before attaching the

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 from check_restart import route_present
-from check_startup import (EARLY_PENDING, EARLY_PINS, EARLY_USB_PENDING, EARLY_USB_PINS,
+from check_startup import (EARLY_PENDING, EARLY_PINS, EARLY_USB_PENDING, EARLY_USB_PINS, FIRST_EARLY,
                            NATIVE_PINS, NORMAL_PINS, NORMAL_SCRIPT, RADIO, radio_job)
 from native_startup import ROOT, SCRIPT, replace, trusted
 from normal_station import verify_kit
@@ -22,14 +22,17 @@ class Policy:
     previous: str
     early: str
     pending: str
+    first: str = ""
 
     @property
     def backup(self):
         return self.name + "-login"
 
 
-NORMAL = Policy("normal-boot", NORMAL_PINS["normal-boot"], EARLY_PINS["normal-boot"], EARLY_PENDING)
-USB = Policy("native-boot", NATIVE_PINS["native-boot"], EARLY_USB_PINS["native-boot"], EARLY_USB_PENDING)
+NORMAL = Policy("normal-boot", NORMAL_PINS["normal-boot"], EARLY_PINS["normal-boot"], EARLY_PENDING,
+                FIRST_EARLY["normal-boot"])
+USB = Policy("native-boot", NATIVE_PINS["native-boot"], EARLY_USB_PINS["native-boot"], EARLY_USB_PENDING,
+             FIRST_EARLY["native-boot"])
 
 
 def signed(path):
@@ -49,27 +52,39 @@ def restore(policy):
         raise ValueError("Unrecognized login backup or dispatch")
     signed(RADIO/policy.backup)
     if not trusted(RADIO/policy.name, policy.previous):
-        replace(RADIO/policy.backup, policy.name, policy.previous, policy.early)
+        current = policy.first if policy.first and trusted(RADIO/policy.name, policy.first) else policy.early
+        replace(RADIO/policy.backup, policy.name, policy.previous, current)
 
 
 def install(source, recheck, policy):
-    if not trusted(RADIO/policy.name, policy.previous):
-        raise ValueError("Only the verified login-timed helper may be upgraded")
-    if not os.path.lexists(RADIO/policy.backup):
+    upgrading = bool(policy.first and trusted(RADIO/policy.name, policy.first))
+    original = policy.first if upgrading else policy.previous
+    if not trusted(RADIO/policy.name, original):
+        raise ValueError("Only the verified login or first early helper may be upgraded")
+    if not upgrading and not os.path.lexists(RADIO/policy.backup):
         replace(RADIO/policy.name, policy.backup, policy.previous, None)
     if not trusted(RADIO/policy.backup, policy.previous):
         raise ValueError("Login helper backup not verified")
     signed(RADIO/policy.backup)
+    fallback = policy.backup
+    if upgrading:
+        fallback = policy.name + "-v1"
+        if not os.path.lexists(RADIO/fallback):
+            replace(RADIO/policy.name, fallback, original, None)
+        if not trusted(RADIO/fallback, original):
+            raise ValueError("Previous early helper backup not verified")
+        signed(RADIO/fallback)
     recheck()
     try:
-        replace(source, policy.name, policy.early, policy.previous)
+        replace(source, policy.name, policy.early, original)
         signed(RADIO/policy.name)
         if not trusted(RADIO/policy.name, policy.early):
             raise ValueError("Unconfirmed installed helper")
         recheck()
     except BaseException:
         if trusted(RADIO/policy.name, policy.early):
-            restore(policy)
+            replace(RADIO/fallback, policy.name, original, policy.early)
+            signed(RADIO/policy.name)
         raise
 
 

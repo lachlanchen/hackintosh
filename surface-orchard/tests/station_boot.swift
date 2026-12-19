@@ -30,6 +30,48 @@ import Foundation
             StationBoot.owner(pci: plist([pci]), gates: plist(gates), controllers: plist(cards), attached: attached)
         }
         precondition(read(dev, [gate], [], false) == Owner(pci: 1, gate: 2, controller: nil))
+#if ORCHARD_EARLY
+        var bare = dev
+        bare.removeValue(forKey: "IORegistryEntryChildren")
+        var empty = bare
+        empty["IORegistryEntryChildren"] = [Node]()
+        for partial in [[], [gate]] {
+            var preclaim = EarlyStation.Preclaim()
+            var n = 0
+            let observed = try! EarlyStation.stable(limit: 4, pause: {}) {
+                n += 1
+                return try preclaim.observe(pci: plist([n == 1 ? bare : n == 2 ? empty : dev]),
+                                            gates: plist(n == 1 ? [] : n == 2 ? partial : [gate]), controllers: [])
+            }
+            precondition(n == 4 && observed == Owner(pci: 1, gate: 2, controller: nil))
+        }
+        func reject(_ pci: [Node], _ gates: [Node], _ controllers: [Node], seen: [Node] = []) {
+            var preclaim = EarlyStation.Preclaim()
+            _ = try! preclaim.observe(pci: plist([bare]), gates: plist(seen), controllers: [])
+            do {
+                _ = try preclaim.observe(pci: plist(pci), gates: plist(gates), controllers: plist(controllers))
+                fatalError("Unsafe pre-claim sample")
+            } catch EarlyStation.Failure.changed {} catch { fatalError("Unexpected rejection") }
+        }
+        reject([], [], [])
+        reject([bare, bare], [], [])
+        reject([bare], [], [card])
+        reject([bare], [gate, gate], [])
+        reject([bare], [], [], seen: [gate])
+        reject([dev], [], [])
+        var badGate = gate
+        badGate["OrchardClassMismatch"] = true
+        reject([bare], [badGate], [])
+        var replacement = gate
+        replacement["IORegistryEntryID"] = 9
+        reject([dev], [gate], [], seen: [replacement])
+        for key in ["IORegistryEntryID", "orchard,native-wifi-ready", "IORegistryEntryChildren",
+                    "orchard,normal-station", "orchard,station-start"] {
+            var changed = bare
+            changed[key] = 3
+            reject([changed], [], [])
+        }
+#endif
         for key in dev.keys {
             var copy = dev
             copy.removeValue(forKey: key)

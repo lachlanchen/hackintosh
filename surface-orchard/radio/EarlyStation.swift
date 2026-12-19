@@ -48,6 +48,47 @@ enum EarlyStation {
         let name: String
     }
 
+    // PCI enumeration can precede the gate's first publication. Only the
+    // pre-claim observer may wait; attachment always uses strict owner().
+    struct Preclaim {
+        private var pciID: UInt64?
+        private var gateID: UInt64?
+
+        mutating func observe(pci: [Node], gates: [Node], controllers: [Node]) throws -> StationBoot.Owner? {
+            let other = StationBoot.marker == "orchard,station-start" ? "orchard,normal-station" : "orchard,station-start"
+            guard controllers.isEmpty, let device = StationBoot.single(pci),
+                  device["IOObjectClass"] as? String == "IOPCIDevice",
+                  device[StationBoot.marker] as? Data == Data([12]), device[other] == nil,
+                  device["orchard,native-wifi-trial"] as? Data == Data([1]),
+                  device["orchard,native-wifi-ready"] == nil,
+                  let id = device["IORegistryEntryID"] as? UInt64, id != 0,
+                  pciID == nil || pciID == id else { throw Failure.changed }
+            pciID = id
+            let children = device["IORegistryEntryChildren"]
+            if children == nil || (children as? [Node])?.isEmpty == true {
+                // The independent gate query follows the PCI snapshot. A gate
+                // may have appeared in between; never trust it in isolation.
+                guard gateID == nil else { throw Failure.changed }
+                if !gates.isEmpty {
+                    guard let gate = StationBoot.single(gates),
+                          gate["IOObjectClass"] as? String == "OrchardNativeGate",
+                          gate["CFBundleIdentifier"] as? String == StationBoot.radio,
+                          gate["OrchardNativeRevision"] as? String == "binding-12",
+                          gate["OrchardNativeState"] as? String == "waiting",
+                          gate["OrchardClassMismatch"] == nil,
+                          let first = gate["IORegistryEntryID"] as? UInt64,
+                          first != 0, first != id else { throw Failure.changed }
+                    gateID = first
+                }
+                return nil
+            }
+            guard let owner = StationBoot.owner(pci: pci, gates: gates, controllers: controllers, attached: false),
+                  gateID == nil || gateID == owner.gate else { throw Failure.changed }
+            gateID = owner.gate
+            return owner
+        }
+    }
+
     static func published(_ cards: [Node], controller: UInt64) -> Port? {
         guard let card = StationBoot.single(cards),
               card["IOObjectClass"] as? String == "MarvellW8897Controller",

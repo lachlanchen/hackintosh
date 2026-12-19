@@ -154,7 +154,13 @@ the daily driver. The four-minute limit covers the 180-second startup
 wait and 20-second publication check. Checks do not wait for the icon
 refresh. A missing port before publication does not call CoreWLAN.
 After publication, disappearance or a different port cancels the attempt.
-Only one readiness check can be pending. The menu requests power at most
+Only one readiness check can be pending. The December 19 update samples
+an off interface twice, 250 ms apart, checking driver identity, the native
+port and CoreWLAN service. If the service is still starting, it defers
+the decision to the next scheduled observation. An already-on interface
+does not need a request. A stale or cancelled observation cannot authorize
+power, and the final check is still subject to the login deadline.
+The menu requests power at most
 once per boot and never selects a network, powers up after sleep or
 runs a privileged command. An already linked interface observed during
 the checks consumes the decision and cancels pending work.

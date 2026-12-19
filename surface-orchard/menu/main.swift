@@ -266,7 +266,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                               self.nativePower.waiting, ProcessInfo.processInfo.systemUptime <= deadline else { return }
                         let link = Link.read()
                         self.icon(link)
-                        self.nativePower.observe(link)
+                        self.nativePower.observe(link, until: deadline)
                     }
                 }
             }
@@ -1316,6 +1316,28 @@ if CommandLine.arguments.contains("--test-native-power") {
     precondition(!off.consume())
     precondition(NativePower(prefs, boot: "B").consume())
     let ready = Link(present: true, interface: "en6", entry: 7, native: true)
+    for last: NativePower.Readiness in [.waiting, .changed, .on, .off] {
+        let boot = UUID().uuidString
+        let probe = NativePower(prefs, boot: boot)
+        let ticket = probe.beginCheck(ready)!
+        var samples = [NativePower.Readiness.off, last]
+        let state = NativePower.settled(read: { samples.removeFirst() }, pause: {})
+        precondition(state == last && samples.isEmpty)
+        let allow = probe.authorize(ticket, state, until: .infinity)
+        precondition(allow == (last == .off))
+        precondition(!probe.authorize(ticket, .off, until: .infinity))
+        if last == .waiting {
+            precondition(probe.waiting)
+            let next = probe.beginCheck(ready)!
+            precondition(probe.authorize(next, .off, until: .infinity))
+        }
+        precondition(!probe.waiting)
+        precondition(NativePower(prefs, boot: boot).waiting == (last == .changed))
+    }
+    let expired = NativePower(prefs, boot: "expired")
+    let stale = expired.beginCheck(ready)!
+    precondition(!expired.authorize(stale, .off, until: 0) && stale.isCancelled)
+    precondition(NativePower.settled(read: { .on }, pause: { fatalError("already on") }) == .on)
     precondition(NativePower.matches(ready, ready))
     var changed = ready
     changed.active = true

@@ -22,6 +22,12 @@ class DefaultTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()) as out:
             root = Path(tmp).resolve()
+            boot = {}
+            for name in defaults.BOOT_FILES:
+                path = root/name
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes(name.encode())
+                boot[name] = defaults.digest(path)
             for slug in ("work", "proof", "step", "bridge", "dock"):
                 (root/"SB2"/slug).mkdir(parents=True)
             for slug in WORK_MENUS:
@@ -31,6 +37,7 @@ class DefaultTests(unittest.TestCase):
             manual = {str(i):"b"*64 for i in range(391)}
             identity = root.stat().st_dev, "volume"
             with patch.object(base, "volume_identity", return_value=identity) as mounted, \
+                 patch.object(defaults, "BOOT_FILES", boot), \
                  patch.object(defaults,"inventory",side_effect=lambda d: daily if d.name=="work" else manual), \
                  patch.object(work,"TREE",defaults.fingerprint(daily)), \
                  patch.object(owner,"PROOF_TREE",defaults.fingerprint(manual)), \
@@ -39,6 +46,11 @@ class DefaultTests(unittest.TestCase):
                  patch.object(owner,"STEP_TREE",defaults.fingerprint(manual)):
                 defaults.check_usb(root)
                 self.assertIn("Work, Proof, Step, Bridge and Dock payloads matched",out.getvalue())
+                for name in boot:
+                    path = root/name
+                    path.write_bytes(b"other loader")
+                    self.assertRaisesRegex(ValueError,"boot chain",defaults.check_usb,root)
+                    path.write_bytes(name.encode())
                 for table in (daily,manual):
                     with patch.dict(table,{"1":"changed"}):
                         self.assertRaises(ValueError,defaults.check_usb,root)
@@ -56,7 +68,7 @@ class DefaultTests(unittest.TestCase):
             check.assert_called_once_with(None,usb=Path("/Volumes/ubuntu"))
 
     def test_selected_profile_is_not_evidence_for_installed_files(self):
-        data = {"macos_build": "24G720", "compute_trial": "physical-v2"}
+        data = {"macos_build": "24G720", "compute_trial": "physical-v2", "ac_power": True}
         with patch.object(defaults.os, "getuid", return_value=501), \
              patch.object(defaults.os, "geteuid", return_value=501), \
              patch.object(defaults, "report", return_value=data), \
@@ -85,6 +97,9 @@ class DefaultTests(unittest.TestCase):
             active.return_value = "normal"
             self.assertEqual(orchard_setup.main(["check-defaults", "--efi", "/Volumes/ESP"]), 0)
             efi.assert_called_once_with(Path("/Volumes/ESP"))
+            with patch.dict(data, ac_power=False):
+                self.assertEqual(defaults.check(Path("/Volumes/ESP")),77)
+                self.assertIn("CHECK: AC connected for normal radio startup",out.getvalue())
             self.assertIn("direct-start station marker", out.getvalue())
             power.return_value = False
             self.assertEqual(defaults.check(), 77)
