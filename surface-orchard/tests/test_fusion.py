@@ -524,6 +524,28 @@ class CombinedTrial(unittest.TestCase):
         self.c["IORegistryEntryChildren"].append({"IOObjectClass":"OrchardCamera"})
         self.assertRaises(ValueError,checked,line)
 
+    def test_gpio_fault_is_explanatory_only(self):
+        self.c.update(f.marks(f.STATION_KEYS))
+        self.camera["FrontCaptureStatus"]="GPIO not idle"
+        self.assertIsNone(f.camera_gpio_fault([self.c]))
+        self.camera["OrchardCameraMapState"]="rgb-ready"
+        for side,reason in (("front","GPIO not idle"),("rear","rear GPIO not idle"),
+                            ("front","GPIO page mismatch"),("rear","rear indicator not idle")):
+            self.camera.update(FrontCaptureStatus="idle",RearCaptureStatus="idle")
+            key=side.capitalize()+"CaptureStatus"
+            self.camera[key]=reason
+            fault=f.camera_gpio_fault([self.c])
+            self.assertEqual(fault,side)
+            self.assertRaises(ValueError,f.check_camera,self.camera)
+            data=dict(fusion_trial="unconfirmed",fusion_gpio_fault=fault,marvell_interface_published=True)
+            self.assertIn(side.capitalize(),f.camera_status(data))
+            self.assertIn("port published",f.wifi_status(data))
+            self.assertNotIn("published",f.wifi_status(dict(data,marvell_interface_published=False)))
+            self.assertNotIn("published",f.wifi_status(dict(data,fusion_trial="stopped")))
+            self.assertIsNone(f.camera_gpio_fault([self.c,self.c]))
+            self.camera[key]="other"
+            self.assertIsNone(f.camera_gpio_fault([self.c]))
+
     def test_wifi_status_is_not_an_automatic_station(self):
         self.assertNotIn(f.WIFI_UUID,post.STATION_REVISIONS)
         self.assertNotIn("binding-18",post.STATION_REVISIONS.values())

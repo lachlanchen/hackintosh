@@ -7,6 +7,7 @@ import IOBluetooth
 final class AirPodsAttempt {
     enum Decision { case stop, wait, inspect }
     static let delays: [TimeInterval] = [4, 4, 8, 16, 32]
+    private let delays: [TimeInterval]
     private let lock = NSLock()
     private var checks: Int
     private var cancelled = false
@@ -14,9 +15,12 @@ final class AirPodsAttempt {
     private var requested = false
     let manual: Bool
 
-    init(manual: Bool) {
+    init(manual: Bool, nativeLogin: Bool = false) {
         self.manual = manual
-        checks = manual ? 1 : Self.delays.count + 1
+        // Only daily combo firmware may publish Bluetooth late. Keep
+        // wake and manual checks short and never renew the request budget.
+        delays = manual ? [] : Self.delays + (nativeLogin ? [36, 36, 36, 36] : [])
+        checks = delays.count + 1
     }
 
     func cancel() {
@@ -42,8 +46,8 @@ final class AirPodsAttempt {
     var nextDelay: TimeInterval? {
         lock.lock(); defer { lock.unlock() }
         guard !manual, !cancelled, !inspected, !requested, checks > 0,
-              checks <= Self.delays.count else { return nil }
-        return Self.delays[Self.delays.count - checks]
+              checks <= delays.count else { return nil }
+        return delays[delays.count - checks]
     }
 
     func missingPair(otherAudio: Bool, ambiguous: Bool) -> Decision {
@@ -108,10 +112,10 @@ final class AirPods {
         notify("AirPods reconnect off; macOS pairing unchanged")
     }
     func cancelTimer() { pending?.cancel(); pending = nil }
-    func schedule(_ delay: TimeInterval) {
+    func schedule(_ delay: TimeInterval, nativeLogin: Bool) {
         cancelTimer()
         guard enabled else { return }
-        let attempt = AirPodsAttempt(manual: false)
+        let attempt = AirPodsAttempt(manual: false, nativeLogin: nativeLogin)
         pending = attempt
         dispatch(attempt, delay: delay)
     }

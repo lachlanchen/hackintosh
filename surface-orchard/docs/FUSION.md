@@ -75,6 +75,14 @@ join was demonstrated. `./orchard handoff cameras` then enabled both RGB
 cameras; viewer and active extension build 11 matched. No stream opened.
 Infrared remained sealed.
 
+**Later on this boot:** the user confirmed the physical panel recovered
+after one `./orchard panel --restore` refresh. The front driver later
+recorded `GPIO not idle` despite the earlier RGB grant. No successful
+front stream was established, the rear status was idle, and the native
+station stayed linked. The [GPIO review](CAMERA.md#bridge-gpio-check)
+is a separate build, not a live fix. The observer reports this failure
+without authorizing another hardware request.
+
 Bluetooth USB and the host controller appeared, but the service restarted
 twice in a 45-second sample. The USB transport logged vendor/product lookup
 failures and a timeout. Power was not confirmed. No clock request, AWDL
@@ -221,22 +229,28 @@ unexpected indicator, failed request or changed station. Never repeat
 a firmware request to reach this phase.
 
 1. The updated Bridge helper applies **Turn On Wi-Fi at Login** (default on)
-   after a successful attended `start`. This change was tested offline
-   after the live manual join. It does not start firmware at login.
+   after a successful attended `start`. With confirmed power it watches
+   the same station for up to 35 seconds. A clean join during this
+   window leads to a single color grant under the same lock and terminal,
+   repeating all normal checks. Keep Camera closed and lights off.
+   This change was tested offline after the live manual join. It does
+   not start firmware at login or select a network.
    Check `./orchard wifi`. If the switch is off and no attempt was made,
    `./orchard handoff wifi` checks for two consecutive active CoreWLAN
    readings for the same port within an eight-second window. It checks
    the trial and port again, then spends the one power attempt for the
    boot before calling the setter. No scan or join command. A saved
    network may auto-join.
-2. After a native join, check `./orchard wifi-link` and the physical
+2. If no join occurred in the window, join from the Apple menu. Check
+   `./orchard wifi-link`, `./orchard cameras` and the physical
    panel and lights. With the same local authorization as `resume-color`,
    `./orchard handoff cameras` grants front and rear RGB access without
-   opening either sensor. IR stays sealed. Check `./orchard cameras`
+   opening either sensor. Only use it if no grant was attempted and the
+   camera is still sealed. IR stays sealed. Check `./orchard cameras`
    separately. The grant is not evidence of working video.
 
-Each invocation is a separate foreground action under the existing
-trial lock. There is no login job for this path. The paired video check
+Each handoff runs in the foreground under the existing trial lock.
+There is no login job for this path. The paired video check
 compares the station identities and all join counters across a fresh
 trial observation. It accepts a stable clean rejoin, but not a pending
 or failed submission, address fault, disconnected link or changed

@@ -12,7 +12,11 @@ final class NativePower {
     private var finished = false
     // The port and CoreWLAN's service can arrive at different times.
     // Bound the login window; a readiness check is not a power retry.
-    static let offsets: [TimeInterval] = [0, 2, 5, 10, 20, 35, 55, 80, 110]
+    // EarlyStation can spend 180s waiting for hardware and another 20s
+    // confirming publication. Stop as soon as the first decision is made.
+    static let loginWindow: TimeInterval = 240
+    static let offsets: [TimeInterval] = [0, 2, 5, 10] +
+        stride(from: 20.0, to: loginWindow, by: 15.0).map { $0 }
     private var checksLeft = offsets.count
     private var firstPort: Link?
 

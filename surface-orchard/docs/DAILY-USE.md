@@ -144,8 +144,11 @@ mode cycle restored the physical screen without rebooting. See the
 
 On the installed station build use the Apple Wi-Fi menu. Orchard's
 **Turn On Wi-Fi at Login** defaults on for supported station pairs.
-This is a one-time power preference, not a firmware retry. The manual
-diagnostic profiles do not use it. Run `./orchard check-defaults` as the
+This is a one-time power preference, not a firmware retry. The daily
+menu now waits for a late port for up to four minutes. On the manual
+[Bridge profile](FUSION.md#return-to-wi-fi-and-cameras), the foreground
+station helper applies this preference after startup, not at login.
+Run `./orchard check-defaults` as the
 desktop user to distinguish an absent key (on by default) from a saved
 choice. Off or an unexpected value returns 77. Use the menu on a daily
 boot to change it. The check reads only that preference, not saved
@@ -181,6 +184,9 @@ test discovery and transfers separately.
   menu checks controller power and paired devices after 12 seconds on launch
   or 8 on wake. A late controller and a still-missing pairing record share
   up to five additional checks after delays of 4, 4, 8, 16 and 32 seconds.
+  Only at daily native login, four more 36-second waits cover late
+  combo firmware. This does not turn on a disabled controller or fix
+  an unavailable USB transport.
   These are readiness checks, not repeated connection attempts.
   Revoked access, ambiguous pairing
   records or another connected audio device stop automatic reconnect. It makes at

@@ -225,6 +225,9 @@ def wifi_status(data):
     """Explain the manual handoff without implying a connection or requesting one."""
     if data.get("fusion_trial")=="stopped":
         return "Stopped for this boot. No radio or GPU requests."
+    if (data.get("fusion_trial")=="unconfirmed" and data.get("fusion_gpio_fault") in ("front","rear")
+            and data.get("marvell_interface_published") is True):
+        return "Marvell port published; camera GPIO check failed. No radio request or traffic test."
     step=data.get("fusion_next")
     name=profile_name(data)
     label=name+": "
@@ -248,6 +251,9 @@ def camera_status(data):
     step = data.get("fusion_next")
     if data.get("fusion_trial")=="stopped":
         return "Camera testing stopped for this boot."
+    fault=data.get("fusion_gpio_fault")
+    if data.get("fusion_trial")=="unconfirmed" and fault in ("front","rear"):
+        return fault.capitalize()+" camera GPIO check failed before streaming. Device tests paused."
     name=profile_name(data)
     label=name+": "
     if data.get("macos_build") == "24G720" and name!=UNKNOWN_PROFILE:
@@ -400,6 +406,26 @@ def stage_gpu(ports, bdf, node, *, board=False, pmu=False, audit=False):
         return "inspect-engines"
     require(verified_inventory(node,board=board,pmu=pmu,audit=audit), "GTX inventory not released")
     return "released"
+
+
+def camera_gpio_fault(nodes):
+    """Bounded explanation only; never make a failed trial eligible for requests."""
+    if len(nodes)!=1:
+        return None
+    try:
+        cam=device(nodes[0],"0:20:3",(0x8086,0x9d32,0x8086,0x7270,1,0x048000),
+                   CAMERA_KEYS+STATION_KEYS,"OrchardFrontVideo",CAMERA)
+        if cam.get("OrchardCameraMapState")!="rgb-ready":
+            return None
+        common=("GPIO provider unavailable","GPIO resource mismatch","GPIO page unavailable",
+                "GPIO page protection","GPIO page mismatch","GPIO resource changed","GPIO provider changed")
+        for side,legacy in (("front","GPIO not idle"),("rear","rear GPIO not idle")):
+            pins=tuple(side+" "+pin+" not idle" for pin in ("reset","clock","indicator"))
+            if cam.get(side.capitalize()+"CaptureStatus") in (legacy,*common,*pins):
+                return side
+    except (KeyError,ValueError,TypeError,AttributeError):
+        pass
+    return None
 
 
 def check_camera(cam, *, audit=False):

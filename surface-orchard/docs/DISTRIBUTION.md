@@ -148,9 +148,10 @@ wake can refresh the menu, not request power. Opening the saved list
 cannot grant eligibility. On a missing recheck it discards the list
 and keeps the last verified mode; a changed mode withdraws approval.
 
-The menu checks for a published Marvell port at 0, 2, 5, 10, 20, 35,
-55, 80 and 110 seconds after identifying the daily driver. New checks
-expire after two minutes. They no longer wait for the 20-second icon
+The menu checks for a published Marvell port at 0, 2, 5 and 10 seconds,
+then every 15 seconds from 20 through 230 seconds after identifying
+the daily driver. The four-minute limit covers the 180-second startup
+wait and 20-second publication check. Checks do not wait for the icon
 refresh. A missing port before publication does not call CoreWLAN.
 After publication, disappearance or a different port cancels the attempt.
 Only one readiness check can be pending. The menu requests power at most

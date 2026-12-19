@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 
 from check_airdrop import join_totals, linked_port, port_identity
 from fusion_state import RELEASED, require, roles_match
@@ -52,6 +53,20 @@ def video_link(row, nodes):
         return name, ids, counts[1:]
     require(counts[8:] == ("associated", 0), "No successful Wi-Fi association")
     return name, ids, counts
+
+
+def wait_for_join(row, identity, controller, cancelled):
+    """Watch the published station only. Do not scan, join or retry a request."""
+    require(row.get("bridge") is True, "Only Bridge can watch for an automatic join")
+    deadline = time.monotonic() + 35
+    while time.monotonic() < deadline:
+        require(not cancelled(), "Stopped while waiting for Wi-Fi")
+        nodes = controller()
+        require(target(row, nodes) == identity, "Station changed while waiting for Wi-Fi")
+        if linked_port(nodes):
+            return video_link(row, nodes)
+        time.sleep(1)
+    return None
 
 
 def enable(before, marker, refresh, controller):

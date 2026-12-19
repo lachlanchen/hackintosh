@@ -2032,6 +2032,32 @@ It establishes neither live FPS nor an effect on the already installed app.
 Use a separately signed and tested extension update, not a binary change
 inside the installed bundle.
 
+## Bridge GPIO check
+
+**2026-12-19, 24G720.** On [Bridge](FUSION.md#bridge-hardware-results)
+the station was linked, `OrchardCameraMapState` was `rgb-ready`, and
+the front status changed to `GPIO not idle`. That error occurs before
+the live path enables the indicator, clock, reset or frame DMA. It can
+mean failure to map a GPIO bank **or** a failed pad check. The provider
+was present with the expected INT344B name and three 64 KiB ACPI
+resources. That does not establish mapped addresses or pad levels.
+Rear was idle. The Wi-Fi link stayed active. Do not treat a color
+grant or matching extension as evidence of video.
+
+With the same signed extension, pinned sensor inputs and 15.2 SDK as
+the mapped audit build, use `bash scripts/build_camera.sh mapped-gpio`.
+This separate build checks each ACPI descriptor and its first uncached
+kernel page using [CPU physical segments](../camera/mapper/GpioPage.hpp).
+It never substitutes a hardcoded address for a failed lookup. The
+existing pin ownership, direction, lock, idle, indicator and frame
+mapper checks still apply. Front and rear failures distinguish resource,
+mapping, reset, clock and indicator checks.
+
+The host test passed three banks and 54 rejections; the built kext
+resolved 385 Apple and three serial imports. No new imports. It has
+not been installed or tested with a live sensor. The installed Bridge
+and daily drivers are unchanged.
+
 ## Camera maps on a future compute boot
 
 **2026-12-16, offline only.** On this Surface the running compute boot

@@ -51,8 +51,16 @@ struct LiveDevice {
     const char *setupRear() {
         using orchard::rear::Pin;
         rear.nub=sensor;
+#ifdef ORCHARD_PHYSICAL_GPIO
+        if (!rearMatches(sensor)) return "rear sensor mismatch";
+        if (!rear.pads.map()) return rear.pads.failure;
+        if (!rear.idle(Pin::led)) return "rear indicator not idle";
+        if (!rear.idle(Pin::clock)) return "rear clock not idle";
+        if (!rear.idle(Pin::reset)) return "rear reset not idle";
+#else
         if (!rearMatches(sensor) || !rear.pads.map() || !rear.idle(Pin::led) ||
             !rear.idle(Pin::clock) || !rear.idle(Pin::reset)) return "rear GPIO not idle";
+#endif
         if (oc_cio2_setup(&ring,&dev,0,4,360000000,OCRearVideoWidth,OCRearVideoHeight,8))
             return "rear buffer allocation failed";
         rear.deadline=oc_now_us()+2000000;
@@ -165,8 +173,15 @@ struct LiveDevice {
         } else
 #endif
         {
+#ifdef ORCHARD_PHYSICAL_GPIO
+            if (!pads.map()) return pads.failure;
+            if (!pads.idle(Pads::rst)) return "front reset not idle";
+            if (!pads.idle(Pads::clk)) return "front clock not idle";
+            if (!pads.idle(Pads::led)) return "front indicator not idle";
+#else
             if (!pads.map() || !pads.idle(Pads::rst) || !pads.idle(Pads::clk) || !pads.idle(Pads::led))
                 return "GPIO not idle";
+#endif
             auto f=orchard::window(field);
             if (oc_cio2_setup(&ring,&dev,1,2,419200000,f.width(),f.height(),8)) return "buffer allocation failed";
             pins=true;

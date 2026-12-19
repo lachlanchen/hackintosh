@@ -259,7 +259,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.radio = profile.radio
             self.powerSupported = profile.power
             if !wake && profile.power {
-                let deadline = ProcessInfo.processInfo.systemUptime + 120
+                let deadline = ProcessInfo.processInfo.systemUptime + NativePower.loginWindow
                 for offset in NativePower.offsets {
                     self.later(offset) { [weak self] in
                         guard let self = self, self.powerSupported, self.radio == .nativeTrial,
@@ -272,7 +272,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             self.rebuild()
             guard profile.background else { return }
-            self.pods.schedule(wake ? 8 : 12)
+            self.pods.schedule(wake ? 8 : 12, nativeLogin: !wake && profile.power)
             self.scheduleAutoJoin(wake ? 8 : 10)
             // Apple owns network selection. Old Orchard entries are
             // only needed when the user opens the Forget menu.
@@ -1169,6 +1169,19 @@ if CommandLine.arguments.contains("--test-keychain-queue") {
 }
 
 if CommandLine.arguments.contains("--test-airpods") {
+    let delayed = AirPodsAttempt(manual: false, nativeLogin: true)
+    var elapsed: TimeInterval = 12
+    for _ in 0..<9 {
+        precondition(delayed.check(authorized: true, powered: false) == .wait)
+        elapsed += delayed.nextDelay!
+    }
+    precondition(elapsed > 200 && elapsed < NativePower.loginWindow)
+    precondition(delayed.check(authorized: true, powered: true) == .inspect)
+    precondition(delayed.takeRequest(samePair: true, connected: false, otherAudio: false))
+    precondition(!delayed.takeRequest(samePair: true, connected: false, otherAudio: false))
+    precondition(delayed.nextDelay == nil)
+    let manualLate = AirPodsAttempt(manual: true, nativeLogin: true)
+    precondition(manualLate.check(authorized: true, powered: false) == .stop)
     let blocked = AirPodsAttempt(manual: false)
     precondition(blocked.check(authorized: false, powered: true) == .stop)
     precondition(blocked.check(authorized: true, powered: true) == .stop)
@@ -1294,7 +1307,13 @@ if CommandLine.arguments.contains("--test-native-power") {
     var changed = ready
     changed.active = true
     let late = NativePower(prefs, boot: "C")
-    precondition(NativePower.offsets.first == 0 && NativePower.offsets.last! < 120)
+    precondition(NativePower.offsets.first == 0 && NativePower.offsets.last! < NativePower.loginWindow)
+    let slow = NativePower(prefs, boot: "slow")
+    for offset in NativePower.offsets where offset <= 200 {
+        precondition(slow.beginCheck(Link()) == nil && slow.waiting)
+    }
+    precondition(NativePower.offsets.contains { $0 > 200 })
+    precondition(slow.beginCheck(ready) != nil && slow.consume() && !slow.consume())
     precondition(late.beginCheck(Link()) == nil && late.waiting)
     for _ in NativePower.offsets {
         let ticket = late.beginCheck(ready)!

@@ -33,16 +33,28 @@ class FusionPowerTests(unittest.TestCase):
         login = {"fusion_bridge":True}
         row = dict(self.row, bridge=True, proof=True, generation="same")
         published = row, self.steps
+        joined = dict(card(), IOLinkStatus=3,
+                      OrchardJoinTotals=struct.pack("<11I", 2, 11, 3, 3, 3, 0, 1, 1, 1, 1, 0))
         with patch.object(trial, "login_snapshot", return_value=login), \
              patch.object(trial, "stopped", return_value=False) as stopped, \
              patch.object(trial, "power_marker", return_value=Path("unused")), \
              patch.object(trial, "present", return_value=False) as used, \
              patch("check_defaults.login_power", return_value=None) as preference, \
              patch.object(trial, "observe", return_value=published) as observe, \
-             patch.object(trial, "station_power", return_value=0) as power:
+             patch.object(trial, "registry", return_value=[joined]), \
+             patch.object(trial, "check", return_value=0) as grant, \
+             patch.object(trial, "station_power", return_value=0) as switch:
             self.assertEqual(trial.power_after_start(login,row),0)
-            power.assert_called_once_with(login,published)
-            power.reset_mock()
+            switch.assert_called_once_with(login,published)
+            grant.assert_called_once_with("resume-color", proof_only=True,
+                                        color_from=(login,published,power.video_link(row,[joined])))
+            grant.reset_mock()
+            switch.return_value=77
+            self.assertEqual(trial.power_after_start(login,row),77)
+            switch.return_value=0
+            with patch.object(power, "wait_for_join", return_value=None):
+                self.assertEqual(trial.power_after_start(login,row),0)
+            switch.reset_mock()
             preference.return_value=False
             self.assertEqual(trial.power_after_start(login,row),0)
             preference.return_value=True
@@ -57,7 +69,29 @@ class FusionPowerTests(unittest.TestCase):
             self.assertEqual(trial.power_after_start(login,dict(row,bridge=False)),77)
             stopped.return_value=True
             self.assertEqual(trial.power_after_start(login,row),77)
-            power.assert_not_called()
+            switch.assert_not_called()
+            grant.assert_not_called()
+
+    def test_wait_only_for_original_bridge_station(self):
+        row = dict(self.row, bridge=True, proof=True)
+        idle = dict(card(), IOLinkStatus=1)
+        identity = power.target(row,[idle])
+        joined = dict(idle, IOLinkStatus=3,
+                      OrchardJoinTotals=struct.pack("<11I", 2, 11, 3, 3, 3, 0, 1, 1, 1, 1, 0))
+        def wait(samples, cancelled=False):
+            it = iter(samples)
+            return power.wait_for_join(row,identity,lambda: next(it),lambda: cancelled)
+        with patch.object(power.time, "sleep") as sleep:
+            self.assertEqual(wait([[idle],[joined]]),power.video_link(row,[joined]))
+            sleep.assert_called_once_with(1)
+            self.assertRaises(ValueError,wait,[],True)
+            for changed in (dict(joined, OrchardNoticeError=True), dict(joined, IORegistryEntryID=999),
+                            dict(joined, OrchardJoinTotals=b""), card("en9"), card(entry=105)):
+                self.assertRaises(ValueError,wait,[[idle],[changed]])
+            with patch.object(power.time,"monotonic",side_effect=[0,1,36]):
+                self.assertIsNone(wait([[idle]]))
+            row["bridge"]=False
+            self.assertRaises(ValueError,wait,[[joined]])
 
     def test_bridge_latency_does_not_replace_completed_join(self):
         row = dict(self.row, proof=True, bridge=True, role_result=2)
@@ -112,6 +146,8 @@ class FusionPowerTests(unittest.TestCase):
               patch.object(trial, "clock_path", return_value="pinned-clock"),
               patch.object(trial.subprocess, "run") as run):
             trial.verify_video_link({}, before)
+            self.assertRaises(ValueError,trial.verify_video_link,{},before,
+                              expected=power.video_link(before[0],[changed]))
             registry.side_effect = [[joined], [changed]]
             self.assertRaises(ValueError, trial.verify_video_link, {}, before)
             run.assert_not_called()

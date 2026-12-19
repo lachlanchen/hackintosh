@@ -275,12 +275,13 @@ def attended(action, *, proof_only=False):
         return check(action, proof_only=proof_only)
 
 
-def verify_video_link(login, before):
+def verify_video_link(login, before, *, expected=None):
     from fusion_power import eligible, video_link
     row, steps = before
     if row.get("proof"):
         require(eligible(row, steps), "Unconfirmed station before video handoff")
         link = video_link(row, registry("-c","MarvellW8897Controller",2))
+        require(expected is None or expected == link, "Wi-Fi changed after automatic join")
     else:
         subprocess.run([clock_path(row.get("receipt",False))],check=True,timeout=10)
     require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
@@ -289,7 +290,7 @@ def verify_video_link(login, before):
                 "Wi-Fi changed before camera release. No request")
 
 
-def check(action=None, *, stop=False, proof_only=False):
+def check(action=None, *, stop=False, proof_only=False, color_from=None):
     login = login_snapshot()
     try:
         baseline(login)
@@ -310,6 +311,9 @@ def check(action=None, *, stop=False, proof_only=False):
     check_helpers()
     before = observe(login)
     row,steps = before
+    if color_from is not None:
+        require(action=="resume-color" and proof_only and row.get("bridge") is True and
+                color_from[:2]==(login,before), "Changed Bridge session before automatic camera handoff")
     from fusion_power import eligible
     if proof_only:
         require(action in ("power-on", "resume-color") and row.get("proof") is True and
@@ -389,7 +393,7 @@ def check(action=None, *, stop=False, proof_only=False):
     elif action=="resume-color":
         require(row.get("station_video") and color_helper()==helper, "Wrong video handoff")
     if action=="resume-color":
-        verify_video_link(login, before)
+        verify_video_link(login, before, expected=color_from[2] if color_from else None)
     require(not stopped(login), "Fusion stopped for this boot")
     if action=="power-on":
         return station_power(login,before)
@@ -422,7 +426,10 @@ def station_power(login,before):
 def power_after_start(login,previous):
     """Only called immediately after successful foreground Bridge publication."""
     from check_defaults import login_power
-    from fusion_power import eligible
+    from fusion_power import eligible, target, wait_for_join
+    def controller():
+        return registry("-c","MarvellW8897Controller",2)
+
     try:
         require(previous.get("bridge") is True and login.get("fusion_bridge") is True
                 and login_snapshot()==login and not stopped(login), "Trial changed after startup")
@@ -434,10 +441,27 @@ def power_after_start(login,previous):
         require(row.get("bridge") is True and eligible(row,steps)
                 and row["controller"]==previous["controller"] and row["generation"]==previous["generation"],
                 "Different station after startup")
-        return station_power(login,before)
+        identity=target(row,controller())
+        rc=station_power(login,before)
+        if rc:
+            return rc
     except (AttributeError,OSError,ValueError,subprocess.SubprocessError) as error:
         print("Station published but Wi-Fi power not confirmed:",error)
         print("Check ./orchard wifi. Do not repeat firmware startup.")
+        return 77
+
+    # Keep the original terminal and exclusive lock. The grant goes through
+    # all the manual checks again, including authorization and idle sensors.
+    print("Waiting up to 35 seconds for Apple Wi-Fi. Keep Camera closed.",flush=True)
+    try:
+        link=wait_for_join(row,identity,controller,lambda: stopped(login) or login_snapshot()!=login)
+        if link is None:
+            print("No join observed. After joining, use ./orchard handoff cameras. Do not repeat start.")
+            return 0
+        return check("resume-color",proof_only=True,color_from=(login,before,link))
+    except (OSError,ValueError,subprocess.SubprocessError) as error:
+        print("Wi-Fi power confirmed but camera handoff not confirmed:",error)
+        print("Check ./orchard cameras. Do not repeat startup or an uncertain camera request.")
         return 77
 
 

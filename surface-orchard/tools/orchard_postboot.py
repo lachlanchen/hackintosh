@@ -413,6 +413,10 @@ def report(only_trial=False):
                               fusion_passive_legacy=row["passive_legacy"])
         except (KeyError, ValueError, TypeError, AttributeError):
             fusion={"fusion_trial":"unconfirmed"}
+            from fusion_state import camera_gpio_fault
+            fault=camera_gpio_fault(nodes)
+            if fault:
+                fusion["fusion_gpio_fault"]=fault
         if not only_trial:
             from trial_fusion import stopped
             try:

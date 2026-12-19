@@ -14,6 +14,8 @@ board=0
 lease=0
 pmu=0
 audit=0
+physical_gpio=0
+if [[ $what == mapped-gpio ]]; then physical_gpio=1; what=mapped-audit; fi
 if [[ $what == mapped-audit ]]; then audit=1; what=mapped-pmu; fi
 if [[ $what == mapped-pmu ]]; then pmu=1; what=mapped-lease; fi
 if [[ $what == mapped-lease ]]; then lease=1; what=mapped-board; fi
@@ -167,6 +169,7 @@ build_kext() {
         fi
       fi
       kflags+=(-DORCHARD_MAPPED_VIDEO -Icamera/mapper -Ifusion)
+      if [[ $physical_gpio == 1 ]]; then kflags+=(-DORCHARD_PHYSICAL_GPIO); fi
       if [[ $expire_seal == 1 ]]; then kflags+=(-DORCHARD_IR_EXPIRED_SEAL); fi
       if [[ $station_video == 1 ]]; then kflags+=(-DORCHARD_STATION_VIDEO); fi
       xcrun clang++ "${kflags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
@@ -266,6 +269,10 @@ case $what in
     xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_ir_preview.cpp -o "$pattern/preview"
     "$pattern/preview"
     if [[ $mapped == 1 ]]; then
+      if [[ $physical_gpio == 1 ]]; then
+        xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_gpio_page.cpp -o "$pattern/gpio"
+        "$pattern/gpio"
+      fi
       xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_expired_seal.cpp -o "$pattern/seal"
       "$pattern/seal"
       xcrun clang++ -std=c++17 "${flags[@]}" -DORCHARD_IR_EXPIRED_SEAL tests/camera_expired_seal.cpp -o "$pattern/expiry"
@@ -415,5 +422,5 @@ case $what in
   kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|ir-guard) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|mapped-board|mapped-lease|mapped-pmu|mapped-audit|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|mapped-board|mapped-lease|mapped-pmu|mapped-audit|mapped-gpio|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac
