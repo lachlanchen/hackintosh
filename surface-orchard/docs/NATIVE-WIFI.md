@@ -4996,6 +4996,24 @@ refusals. The separate peer build must use identical BAR source and
 include dependencies, without the station role survey. A real station
 startup, role readback and clock check are still outstanding.
 
+### Dock radio addresses
+
+The [Dock](FUSION.md#dock) branch adds the local-role build to a
+manual station, not the daily driver. Both host and firmware-command
+code use the same request layout. When the two startup addresses
+match, the only permitted secondary SET comes from the registered
+startup owner after two GETs. It targets a locally derived address;
+both roles must read back correctly, with no change to the primary.
+Distinct addresses use three GETs and no SET. No peer data is submitted.
+Missing confirmation blocks publication; do not retry on this boot.
+
+The gate advertises `local-v1`. The controller must report initial
+addresses as distinct (1) or shared (2) and final addresses as distinct
+(1). The private receipt records categories, never the addresses.
+This is a prerequisite for further testing, not an Apple peer transport.
+Observe `./orchard airdrop` independently; a Wi-Fi join alone cannot
+establish iPad visibility or a transfer.
+
 ### Bridge paired startup
 
 **Physical Bridge, 24G720, 2026-12-19.** This plan passed startup on

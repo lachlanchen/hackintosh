@@ -94,8 +94,8 @@ the running profile. An explicit opt-out or unrecognized setting
 needs review; the check never changes it.
 
 **Before another test boot:** `./orchard check-defaults --usb /Volumes/ubuntu`
-also checks the mounted Kingston's Work, Proof, Step and Bridge files and
-all nine menus that default to Work. No internal Ubuntu mount is needed. This is
+also checks the mounted Kingston's Work, Proof, Step, Bridge and Dock files and
+all ten menus that default to Work. No internal Ubuntu mount is needed. This is
 not a substitute for the full recovery check before a hardware test.
 Read `./orchard results` from any boot to see the last
 [local GPU and radio result](docs/FUSION.md#local-results).
@@ -126,12 +126,21 @@ For standalone daily use, start internal macOS normally.
 **Which boot?** On this Surface, plain internal macOS (Kingston disconnected)
 is the daily choice for automatic native Wi-Fi, Bluetooth firmware, both
 color cameras and touch. Use AC. With the
-Kingston, `configfile /bridge.cfg` and **no further key** selects the checked
+Kingston, `configfile /dock.cfg` and **no further key** selects the checked
 `work.cfg` after five seconds. This adds typing protection and needs the
 separate network adapter. Sign in within three minutes. Both paths make
 the cameras available without starting a stream.
 
-**Attended diagnostics only:** [Bridge](docs/FUSION.md#bridge) checks
+**For the next attended test:** use [Dock](docs/FUSION.md#dock). Cold
+boot with the base, AC, Kingston and separate adapter connected. In GRUB
+press `c`, enter `configfile /dock.cfg`, then press **a** within five
+seconds. Select macOS, sign in and leave Camera closed. This entry
+tests GTX memory requirements, separate radio addresses and camera GPIO.
+It deliberately waits for the hardware checks before starting Wi-Fi.
+It does **not** provide CUDA, AirDrop or automatic devices at power-on.
+Wait instead of pressing **a** for Work.
+
+**Previous diagnostics:** [Bridge](docs/FUSION.md#bridge) checks
 the GTX firmware layout and revised Marvell startup. Press `a` within
 five seconds **only** for this test. It holds Wi-Fi, Bluetooth firmware and
 RGB service until the ordered manual checks. Never use this branch as a
@@ -147,7 +156,7 @@ the Work default for automatic daily devices.
 The CFG itself does not disable cameras or Wi-Fi. Work uses the daily
 drivers. The manual entry uses different drivers that check device
 memory ownership before accepting the next request. Its Wi-Fi switch
-cannot start firmware. On a successful manual Bridge, Step or Proof boot, see
+cannot start firmware. On a successful manual Dock, Bridge, Step or Proof boot, see
 [return to Wi-Fi and cameras](docs/FUSION.md#return-to-wi-fi-and-cameras)
 for the same-session handoff. A stopped trial cannot switch drivers at login.
 

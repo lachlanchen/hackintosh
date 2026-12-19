@@ -32,7 +32,16 @@ int orchard_host_secondary_return(orchard_secondary *op,void *a,const mlan_ioctl
 static inline int orchard_role_request(const mlan_adapter *a,const mlan_ioctl_req *r)
 {
     if (!a || !r || a->priv_num!=2 || !orchard_port(a,a->priv[0],0)) return 0;
-    if (!r->bss_index) return 1;
+    if (!r->bss_index) {
+#ifdef ORCHARD_LOCAL_ROLE
+        if (orchard_address_request(a->priv[0],r,HostCmd_ACT_GEN_SET)) {
+            const orchard_secondary *owner=orchard_role_owner(a);
+            const mlan_ds_bss *body=(const mlan_ds_bss *)r->pbuf;
+            return owner && orchard_role_live(a) && __builtin_memcmp(&body->param.mac_addr,owner->local,6);
+        }
+#endif
+        return 1;
+    }
     const orchard_secondary *op=orchard_role_owner(a);
 #ifdef ORCHARD_LOCAL_ROLE
     if (!op || r->bss_index!=1 || a->mlan_processing!=MTRUE ||

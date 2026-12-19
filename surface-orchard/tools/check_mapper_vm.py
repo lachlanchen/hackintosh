@@ -355,6 +355,8 @@ if __name__ == "__main__":
                         help="Test owner.cfg with automatic work or manual station owner checks")
     choice.add_argument("--mirror-menu", dest="choice", action="store_const", const="mirror",
                         help="Test mirror.cfg with automatic work or manual board and station checks")
+    choice.add_argument("--dock-menu", dest="choice", action="store_const", const="dock",
+                        help="Test dock.cfg with automatic Work or manual paired hardware checks")
     choice.add_argument("--bridge-menu", dest="choice", action="store_const", const="bridge",
                         help="Test bridge.cfg with automatic Work or manual paired hardware checks")
     choice.add_argument("--step-menu", dest="choice", action="store_const", const="step",

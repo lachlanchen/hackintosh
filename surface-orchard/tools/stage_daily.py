@@ -85,6 +85,7 @@ def add_profile(usb, installed, trial, files, verify):
         import stage_link as link
         import stage_pace as pace
         import stage_owner as owner
+        import stage_dock as dock
         reviewed = {
             "audit": (audit.AUDIT, audit.TREE, audit.check),
             "link": (link.LINK, link.TREE, link.check),
@@ -95,6 +96,7 @@ def add_profile(usb, installed, trial, files, verify):
             "proof": (owner.PROOF, owner.PROOF_TREE, owner.check_proof),
             "step": (owner.STEP, owner.STEP_TREE, owner.check_step),
             "bridge": (owner.BRIDGE, owner.BRIDGE_TREE, owner.check_bridge),
+            "dock": (dock.DOCK, dock.TREE, dock.check),
         }
         if reviewed.keys() != set(WORK_MENUS):
             raise ValueError("Missing reviewed work menu")

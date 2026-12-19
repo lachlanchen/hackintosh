@@ -350,6 +350,12 @@ static void prepare_addresses(int distinct)
     assert(!orchard_role_live(NULL));
     assert(!__builtin_memcmp(a.priv[1]->curr_addr,secondary.local,6));
     assert((secondary.requests[2].action==MLAN_ACT_SET)==!distinct);
+    mlan_ds_bss collision={.sub_command=MLAN_OID_BSS_MAC_ADDR};
+    __builtin_memcpy(&collision.param.mac_addr,secondary.local,6);
+    mlan_ioctl_req primary=secondary.requests[0];
+    primary.action=MLAN_ACT_SET;
+    primary.pbuf=(t_u8 *)&collision;
+    assert(mlan_ioctl(&a,&primary)==MLAN_STATUS_FAILURE && !a.curr_cmd);
     if (!distinct) {
         assert(secondary.requests[3].action==MLAN_ACT_GET && secondary.requests[3].bss_index==1);
         assert(secondary.requests[4].action==MLAN_ACT_GET && !secondary.requests[4].bss_index);

@@ -25,7 +25,7 @@ from verify_recovery import digest
 
 # Recorded internal readback, not a recipe for building a different Surface.
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
-MENU = "e7557ee2cadab2b2e3c754a662aad465dbe4933a27cc6f98b70a201a6b130b37"
+MENU = "e42d6a3baca8e3e0ca3f5a8f3801c84cc13bcd1ae20440c5b736df756de11d5c"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -100,11 +100,12 @@ def check_usb(usb):
     """Check the mounted Work default and latest manual pair, never mount or publish."""
     import stage_fusion as base
     import stage_owner as owner
+    import stage_dock as dock
     import stage_work as work
     from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
 
     original = base.volume_identity(usb, internal=False)
-    if not original[1] or owner.BRIDGE.slug not in WORK_MENUS:
+    if not original[1] or dock.DOCK.slug not in WORK_MENUS:
         raise ValueError("Missing drive identity or reviewed menu")
     menus = [Choice(slug, "", "", MENU_REVISIONS[slug]) for slug in WORK_MENUS]
 
@@ -117,7 +118,8 @@ def check_usb(usb):
     check_menus()
     for entry, count, expected in ((work.WORK, 388, work.TREE), (owner.PROOF, 391, owner.PROOF_TREE),
                                    (owner.STEP, 391, owner.STEP_TREE),
-                                   (owner.BRIDGE, 391, owner.BRIDGE_TREE)):
+                                   (owner.BRIDGE, 391, owner.BRIDGE_TREE),
+                                   (dock.DOCK, 391, dock.TREE)):
         directory = usb / "SB2" / entry.slug
         if directory.resolve(strict=True) != directory or not directory.is_dir() or directory.stat().st_dev != original[0]:
             raise ValueError("Unexpected USB profile location")
@@ -127,8 +129,8 @@ def check_usb(usb):
     check_menus()
     if base.volume_identity(usb, internal=False) != original:
         raise ValueError("Drive changed during readback")
-    print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work, Proof, Step and Bridge payloads matched.")
-    print("Kingston: configfile /bridge.cfg, then wait for automatic devices including the typing guard.")
+    print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work, Proof, Step, Bridge and Dock payloads matched.")
+    print("Kingston: configfile /dock.cfg, then wait for automatic devices including the typing guard.")
     print("Manual GTX and radio checks require A. This is not a recovery or hardware test.")
 
 
@@ -180,7 +182,7 @@ def check(esp=None, *, usb=None):
         print("Check Orchard on a daily boot. No preference changed.")
         passed = False
     if data.get("fusion_bridge"):
-        print("Bridge applies the Wi-Fi power preference after attended station startup, not at boot.")
+        print("This manual profile applies the Wi-Fi power preference after attended station startup, not at boot.")
     elif data.get("fusion_trial") or data.get("compute_trial"):
         print("The daily power setting does not start the radio on this test boot.")
     if usb is not None:

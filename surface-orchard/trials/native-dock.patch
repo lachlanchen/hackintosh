@@ -1,0 +1,19 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -109,1 +109,1 @@
+-            !setProperty("OrchardStationRoles","readback-v4") ||
++            !setProperty("OrchardStationRoles","local-v1") ||
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -888,2 +888,4 @@
+-        if (!roleConfirmed(host) || !host->controller->setProperty("OrchardStationRoleResult",
+-                orchard_role_history(&host->secondary,host->adapter),32)) {
++        if (!roleConfirmed(host) ||
++            !host->controller->setProperty("OrchardInitialRoles",
++                orchard_role_history(&host->secondary,host->adapter),32) ||
++            !host->controller->setProperty("OrchardStationRoleResult",ORCHARD_ROLE_DISTINCT,32)) {
+--- a/scripts/build_mlan_core.sh
++++ b/scripts/build_mlan_core.sh
+@@ -37 +37 @@
+-    -DORCHARD_ROLE_SURVEY -DWIFI_DIRECT_SUPPORT -DKERNEL -DMLAN_64BIT -DPCIE -DPCIE8897 -DSTA_SUPPORT -DUAP_SUPPORT \
++    -DORCHARD_DOCK_ROLE -DORCHARD_LOCAL_ROLE -DORCHARD_ROLE_SURVEY -DWIFI_DIRECT_SUPPORT -DKERNEL -DMLAN_64BIT -DPCIE -DPCIE8897 -DSTA_SUPPORT -DUAP_SUPPORT \

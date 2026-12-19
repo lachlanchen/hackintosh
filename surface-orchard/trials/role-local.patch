@@ -3,7 +3,7 @@
 @@ -10700,1 +10700,7 @@
 -	if (!pmpriv || (pmpriv->bss_index && cmd_action != HostCmd_ACT_GEN_GET))
 +#ifndef ORCHARD_LOCAL_ROLE
-+#error "Expected the isolated local role fixture"
++#error "Expected the isolated local role build"
 +#endif
 +	extern int orchard_local_role_set(const mlan_private *,const mlan_ioctl_req *);
 +	if (!pmpriv || (pmpriv->bss_index && cmd_action != HostCmd_ACT_GEN_GET &&

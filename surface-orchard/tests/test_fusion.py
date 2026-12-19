@@ -212,7 +212,7 @@ class CombinedTrial(unittest.TestCase):
                     with patch.dict(self.gpu,OrchardLayoutRefusal="extension-unverified"):
                         self.assertRaises(ValueError,self.next)
                         with patch.dict(self.gpu,OrchardExtensionKind=0x91):
-                            if self.radio.get("OrchardStationRoles") in ("readback-v2","readback-v3","readback-v4"):
+                            if self.radio.get("OrchardStationRoles") in ("readback-v2","readback-v3","readback-v4","local-v1"):
                                 self.assertIn("NPDS, vendor NVIDIA, device zero",request.board_note(self.snapshot()))
                             else:
                                 self.assertRaises(ValueError,self.next)
@@ -220,13 +220,26 @@ class CombinedTrial(unittest.TestCase):
                             with patch.dict(self.gpu,OrchardExtensionKind=invalid):
                                 self.assertRaises(ValueError,self.next)
                     with patch.dict(self.gpu,OrchardExtensionKind=0x9c,OrchardLayoutRefusal="extension-version-match"):
-                        if self.radio.get("OrchardStationRoles") in ("readback-v3","readback-v4"):
+                        if self.radio.get("OrchardStationRoles") in ("readback-v3","readback-v4","local-v1"):
                             self.assertIn("extension-version-match",request.board_note(self.snapshot()))
                             with patch.dict(self.gpu,OrchardExtensionReview=0x1a94):
-                                if self.radio.get("OrchardStationRoles")=="readback-v4":
+                                # Only complete paired builds may report the bank comparison.
+                                if self.radio.get("OrchardStationRoles") in ("readback-v4","local-v1"):
                                     row=self.snapshot()
                                     self.assertEqual(row["extension_review"],0x1a94)
                                     self.assertEqual(row["board"],"unrecognized-and-released")
+                                else:
+                                    self.assertRaises(ValueError,self.next)
+                            with patch.dict(self.gpu,OrchardExtensionReview=0x1b90,OrchardTrailerInit=0x30002,
+                                            OrchardTrailerCombined=0,OrchardTrailerPower=0x40040004):
+                                if self.radio.get("OrchardStationRoles")=="local-v1":
+                                    row=self.snapshot()
+                                    self.assertEqual(row["trailer_status"],"fits")
+                                    self.assertNotIn("layout",row)
+                                    self.assertNotIn("pmu_result",row)
+                                    for key in f.TRAILER_FIELDS:
+                                        with patch.dict(self.gpu,{key:True}):
+                                            self.assertRaises(ValueError,self.next)
                                 else:
                                     self.assertRaises(ValueError,self.next)
                             with patch.dict(self.gpu,OrchardExtensionReview=0xa94):
@@ -318,7 +331,20 @@ class CombinedTrial(unittest.TestCase):
                 with patch.dict(card,{f.ROLE_RESULT:invalid}):
                     self.assertRaises(ValueError,self.next)
                 self.assertRaises(ValueError,f.role_note,invalid)
-            for result,label in ((1,"distinct"),(2,"shared")):
+            outcomes=((1,"distinct"),(2,"shared"))
+            if self.radio.get("OrchardStationRoles")=="local-v1":
+                card[f.ROLE_RESULT]=1
+                self.assertRaises(ValueError,self.next)
+                for initial in (True,0,3,1.0,None):
+                    with patch.dict(card,OrchardInitialRoles=initial):
+                        self.assertRaises(ValueError,self.next)
+                for initial in (1,2):
+                    card["OrchardInitialRoles"]=initial
+                    self.assertEqual(self.snapshot()["initial_roles"],initial)
+                    with patch.dict(card,{f.ROLE_RESULT:2}):
+                        self.assertRaises(ValueError,self.next)
+                outcomes=outcomes[:1]
+            for result,label in outcomes:
                 card[f.ROLE_RESULT]=result
                 row=self.snapshot()
                 self.assertEqual(self.next(),clock+("resume-color",))
@@ -332,6 +358,11 @@ class CombinedTrial(unittest.TestCase):
                 self.assertIn("No AWDL",f.role_note(row["role_result"]))
                 data=dict(fusion_trial="manual",fusion_next="measure-clock",fusion_station=108,
                           marvell_interface_published=True,fusion_roles=True,fusion_role_result=result)
+                if row.get("dock"):
+                    self.assertFalse(f.station_matches(data,[card]))
+                    data.update(fusion_dock=True,fusion_initial_roles=row["initial_roles"])
+                    for old in (True,0,3-row["initial_roles"],None):
+                        self.assertFalse(f.station_matches(data,[card|{"OrchardInitialRoles":old}]))
                 self.assertTrue(f.station_matches(data,[card]))
                 for bad in (None,True,3-result):
                     other=card|{f.ROLE_RESULT:bad}
@@ -885,6 +916,12 @@ class CombinedTrial(unittest.TestCase):
                          audit=True,handoff=True,pace=True,owner=True,mirror=True,span=True,proof=True,step=True)
         self.manual_chain(station=True,roles=True,owner=True,mirror=True)
 
+    def test_dock_login(self):
+        self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,
+                         audit=True,handoff=True,pace=True,owner=True,mirror=True,span=True,
+                         proof=True,step=True,bridge=True,dock=True)
+        self.manual_chain(station=True,roles=True,owner=True,mirror=True)
+
     def test_bridge_login(self):
         self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,
                          audit=True,handoff=True,pace=True,owner=True,mirror=True,span=True,
@@ -933,7 +970,7 @@ class CombinedTrial(unittest.TestCase):
             self.assertRaises(ValueError,request.check_audit_selection,nodes,handoff=True)
 
     def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False,pmu=False,audit=False,
-                    handoff=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False):
+                    handoff=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -1138,6 +1175,14 @@ class CombinedTrial(unittest.TestCase):
             self.assertEqual(self.next(),initial)
             with patch.dict(self.gpu,OrchardExtensionReview=0x1a94):
                 self.assertRaises(ValueError,self.next)
+        if dock:
+            self.radio["OrchardStationRoles"]="local-v1"
+            self.gpu["OrchardLayoutPolicy"]="dock-v8"
+            for a,b in ((f.BRIDGE_GPU_UUID,f.DOCK_GPU_UUID),(f.BRIDGE_WIFI_UUID,f.DOCK_WIFI_UUID),
+                        (f.AUDIT_CAMERA_UUID,f.DOCK_CAMERA_UUID)):
+                self.assertRaises(ValueError,self.next)
+                self.loaded=self.loaded.replace(a,b)
+            self.assertEqual(self.next(),initial)
         def registry(kind,key,*args):
             if key==typing_status.CLASS:
                 return [keyboard]
@@ -1173,7 +1218,8 @@ class CombinedTrial(unittest.TestCase):
         self.assertIs(login.get("fusion_proof",False),proof)
         self.assertIs(login.get("fusion_step",False),step)
         self.assertIs(login.get("fusion_bridge",False),bridge)
-        self.assertEqual(f.profile_name(login),"bridge.cfg" if bridge else "step.cfg" if step else "proof.cfg" if proof else "span.cfg" if span else "mirror.cfg" if mirror else "owner.cfg" if owner else "pace.cfg" if pace else
+        self.assertIs(login.get("fusion_dock",False),dock)
+        self.assertEqual(f.profile_name(login),"dock.cfg" if dock else "bridge.cfg" if bridge else "step.cfg" if step else "proof.cfg" if proof else "span.cfg" if span else "mirror.cfg" if mirror else "owner.cfg" if owner else "pace.cfg" if pace else
                          "link.cfg" if handoff else "audit.cfg" if audit else
                          "next.cfg" if pmu else "go.cfg" if lease else "all.cfg")
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
@@ -1190,6 +1236,8 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_owner":marker})
             for marker in (not mirror,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_mirror":marker})
+            for marker in (not dock,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_dock":marker})
             for marker in (not bridge,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_bridge":marker})
             for marker in (not step,1,None):

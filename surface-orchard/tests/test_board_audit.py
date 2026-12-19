@@ -45,6 +45,7 @@ class StationChoice(unittest.TestCase):
             (state.PROOF_GPU_UUID,state.AUDIT_CAMERA_UUID,state.PROOF_WIFI_UUID),
             (state.STEP_GPU_UUID,state.AUDIT_CAMERA_UUID,state.STEP_WIFI_UUID),
             (state.BRIDGE_GPU_UUID,state.AUDIT_CAMERA_UUID,state.BRIDGE_WIFI_UUID),
+            (state.DOCK_GPU_UUID,state.DOCK_CAMERA_UUID,state.DOCK_WIFI_UUID),
         ]
         self.assertEqual(table,[[s.replace("-","").lower() for s in row] for row in expected])
         self.assertFalse({v for _,_,v in expected} & post.STATION_REVISIONS.keys())
@@ -173,6 +174,19 @@ class AuditMenu(unittest.TestCase):
         with patch.object(owner.lease.base,"fingerprint",side_effect=[owner.STEP_TREE,owner.BRIDGE_TREE]):
             new=owner.bridge_project(old)
         self.assertEqual({k for k in new if new[k]!=old[k]},{pace.GPU,radio})
+
+    def test_dock_requires_all_three_builds(self):
+        import stage_dock as dock
+        radio,camera=owner.lease.base.WIFI_BIN,owner.lease.CAMERA_BIN
+        old={str(i):"a"*64 for i in range(388)}|{pace.GPU:pace.gp106_imports.BRIDGE[1],
+                                                radio:owner.BRIDGE_WIFI,camera:"b"*64}
+        self.assertRaises(ValueError,dock.project,old)
+        with patch.object(owner.lease.base,"fingerprint",side_effect=[owner.BRIDGE_TREE,dock.TREE]):
+            new=dock.project(old)
+        self.assertEqual({k for k in new if new[k]!=old[k]},{pace.GPU,radio,camera})
+        for key in (pace.GPU,radio,camera):
+            with patch.object(owner.lease.base,"fingerprint",return_value=owner.BRIDGE_TREE):
+                self.assertRaises(ValueError,dock.project,old|{key:new[key]})
 
     def test_new_menus_require_work_and_an_explicit_hardware_key(self):
         from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS

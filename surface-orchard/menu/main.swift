@@ -1060,7 +1060,20 @@ if CommandLine.arguments.contains("--test-refresh") {
         mixed[name] = step[name]
         precondition(RadioBuild.profile(build: "24G720", drivers: mixed) == .init(.unknown))
     }
-    for set in [handoff, pace, owner, mirror, span, proof, step, bridge] {
+    var dock = bridge
+    let cameraKey = "art.lazying.driver.OrchardFrontVideo"
+    for (key, id) in [(gpuKey, "01C594DF-438D-3FD0-9759-78DC979387DD"),
+                      (cameraKey, "17FF7587-FECA-3FDB-8079-425DA75D4FB5"),
+                      (wifiKey, "A4CA2075-A7C1-3F6E-8911-278FCAA4F81F")] {
+        var uuid = UUID(uuidString: id)!.uuid
+        dock[key] = ["OSBundleUUID": Data(bytes: &uuid, count: 16)]
+    }
+    for name in [gpuKey, cameraKey, wifiKey] {
+        var mixed = dock
+        mixed[name] = bridge[name]
+        precondition(RadioBuild.profile(build: "24G720", drivers: mixed) == .init(.unknown))
+    }
+    for set in [handoff, pace, owner, mirror, span, proof, step, bridge, dock] {
         let manual = RadioBuild.profile(build: "24G720", drivers: set)
         precondition(manual.radio == .fusion && !manual.power && !manual.background)
         for (name, driver) in fusion {

@@ -36,7 +36,7 @@ def target(row, nodes):
 def video_link(row, nodes):
     """Unlike a clock survey, color streaming is not specific to the first join."""
     require(row.get("proof") is True and row.get("camera") == "sealed",
-            "Only a sealed Bridge, Step or Proof camera can use the video link check")
+            "Only a sealed Dock, Bridge, Step or Proof camera can use the video link check")
     name, ids = target(row, nodes)
     card = nodes[0]
     require(len(name) <= 5 and linked_port(nodes) == (name, ids, "OrchardPort"),
@@ -57,7 +57,7 @@ def video_link(row, nodes):
 
 def wait_for_join(row, identity, controller, cancelled):
     """Watch the published station only. Do not scan, join or retry a request."""
-    require(row.get("bridge") is True, "Only Bridge can watch for an automatic join")
+    require(row.get("bridge") is True, "Only Dock or Bridge can watch for an automatic join")
     deadline = time.monotonic() + 35
     while time.monotonic() < deadline:
         require(not cancelled(), "Stopped while waiting for Wi-Fi")

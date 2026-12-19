@@ -115,6 +115,7 @@ def observe(login):
     require(row.get("owner",False) is login.get("fusion_owner",False),
             "Station ownership policy changed since login")
     require(row.get("bridge",False) is login.get("fusion_bridge",False), "Changed paired startup plan")
+    require(row.get("dock",False) is login.get("fusion_dock",False), "Changed Dock plan")
     require(row.get("step",False) is login.get("fusion_step",False), "Changed paired defaults")
     require(row.get("proof",False) is login.get("fusion_proof",False),
             "Changed startup review profile")
@@ -210,6 +211,7 @@ def inventory_transition(action,rc,before,now):
             before.get("proof",False) is now.get("proof",False) and
             before.get("step",False) is now.get("step",False) and
             before.get("bridge",False) is now.get("bridge",False) and
+            before.get("dock",False) is now.get("dock",False) and
             before.get("span",False) is now.get("span",False) and
             before.get("mirror",False) is now.get("mirror",False),
             "Changed GPU trial")
@@ -262,7 +264,7 @@ def power_marker(login):
 
 
 def handoff(device):
-    """A single foreground operation on a published Bridge, Step or Proof station."""
+    """A single foreground operation on a published Dock, Bridge, Step or Proof station."""
     action = {"wifi": "power-on", "cameras": "resume-color"}.get(device)
     require(action and sys.stdin.isatty() and os.getuid() == os.geteuid() != 0,
             "Choose wifi or cameras in the signed-in user's terminal")
@@ -313,12 +315,12 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None):
     row,steps = before
     if color_from is not None:
         require(action=="resume-color" and proof_only and row.get("bridge") is True and
-                color_from[:2]==(login,before), "Changed Bridge session before automatic camera handoff")
+                color_from[:2]==(login,before), "Changed paired session before automatic camera handoff")
     from fusion_power import eligible
     if proof_only:
         require(action in ("power-on", "resume-color") and row.get("proof") is True and
-                profile_name(login) in ("proof.cfg", "step.cfg", "bridge.cfg") and eligible(row, steps),
-                "Handoff requires a published Bridge, Step or Proof station and sealed cameras. No request")
+                profile_name(login) in ("proof.cfg", "step.cfg", "bridge.cfg", "dock.cfg") and eligible(row, steps),
+                "Handoff requires a published Dock, Bridge, Step or Proof station and sealed cameras. No request")
     verify_stream_release(("11",))
     require(camera_wiring(), "Camera sensor buses not confirmed")
     if action:
@@ -363,11 +365,11 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None):
         print("Device mapper:",row.get("mapper_check","not yet selected"))
     if pmu and row["gpu"]!="retired":
         print("Host survey:", "12 pages released" if "mapper_check" in row else "pending")
-        print("PMU:",row.get("pmu_result","not observed"),"(no initialization or execution)")
+        print("PMU:",row.get("pmu_result","estimate only" if "trailer" in row else "not observed"),"(no initialization or execution)")
     if receipt:
         print("Typing guard confirmed. Clock report includes bounded station receipt counts.")
     if row.get("roles"):
-        print(role_note(row["role_result"]) if "role_result" in row else "Firmware role survey pending.")
+        print(role_note(row["role_result"],row.get("initial_roles")) if "role_result" in row else "Firmware role survey pending.")
     print("IR:",", ".join(row["ir"]))
     if row.get("proof") and eligible(row, steps):
         if not present(power_marker(login)):
@@ -424,7 +426,7 @@ def station_power(login,before):
 
 
 def power_after_start(login,previous):
-    """Only called immediately after successful foreground Bridge publication."""
+    """Only called immediately after successful foreground Dock or Bridge publication."""
     from check_defaults import login_power
     from fusion_power import eligible, target, wait_for_join
     def controller():
@@ -578,7 +580,7 @@ def _submit(action,args,login,row,audit):
         from fusion_results import record
         record(now,now.get("role_result",0))
     if action=="start" and now.get("roles"):
-        print(role_note(now["role_result"]))
+        print(role_note(now["role_result"],now.get("initial_roles")))
         if audit:
             if row.get("bridge"):
                 print("Checking the Apple Wi-Fi preference for the newly published station.")

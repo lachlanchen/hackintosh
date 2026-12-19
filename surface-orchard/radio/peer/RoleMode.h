@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-/* Neither target can exchange peer data or publish a peer interface.
- * Only the separate local-address fixture may issue a secondary SET. */
-#if defined(ORCHARD_LOCAL_ROLE) && (!defined(ORCHARD_ROLE_SURVEY) || defined(KERNEL))
-#error "Local role assignment is restricted to the isolated host test"
+/* Neither survey target can exchange peer data or publish a peer interface.
+ * Require an explicit paired build on both sides of the MLAN boundary. */
+#if defined(ORCHARD_LOCAL_ROLE) && (!defined(ORCHARD_ROLE_SURVEY) || (defined(KERNEL) && !defined(ORCHARD_DOCK_ROLE)))
+#error "A kernel local role needs the dedicated Dock build"
+#endif
+#if defined(ORCHARD_DOCK_ROLE) && !defined(ORCHARD_LOCAL_ROLE)
+#error "Incomplete local role target"
 #endif
 #if defined(ORCHARD_ROLE_SURVEY)
 #if !defined(WIFI_DIRECT_SUPPORT) || defined(ORCHARD_PEER_FIXTURE) || \

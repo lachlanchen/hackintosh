@@ -385,7 +385,7 @@ def station_status(data, nodes):
         if not station_matches(data,nodes):
             return False
         if data.get("fusion_roles"):
-            print(role_note(data["fusion_role_result"]))
+            print(role_note(data["fusion_role_result"],data.get("fusion_initial_roles")))
         data = dict(data,marvell_build="native-binding-trial",native_gate="matching",native_revision="binding-18")
     elif data.get("native_revision")=="binding-18":
         return False
@@ -491,7 +491,7 @@ def explain_survey(nodes, original):
         print("Mapped station or firmware role changed. No AirDrop result.")
         return
     if before.get("fusion_roles"):
-        print(role_note(before["fusion_role_result"]))
+        print(role_note(before["fusion_role_result"],before.get("fusion_initial_roles")))
         print("After joining Wi-Fi, ./orchard wifi-link checks the current channel without scanning.")
     else:
         print("No second firmware address survey in this build.")

@@ -16,6 +16,9 @@ static void role_snapshot(void)
     orchard_stamp(&adapter,survey.epoch);
     __builtin_memcpy(survey.original[0],station.curr_addr,6);
     __builtin_memcpy(survey.original[1],second.curr_addr,6);
+#ifdef ORCHARD_LOCAL_ROLE
+    __builtin_memcpy(survey.local,second.curr_addr,6);
+#endif
     adapter.orchard_secondary_owner=&survey;
     assert(orchard_role_live(&adapter));
 }

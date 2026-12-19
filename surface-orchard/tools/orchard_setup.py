@@ -126,7 +126,7 @@ def main(argv=None):
     compute = commands.add_parser("check-compute-boot",allow_abbrev=False,
                                   help="check a fresh compute.cfg or pair.cfg boot without a device request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
-    commands.add_parser("check-fusion-boot", help="inspect bridge.cfg or an earlier combined boot without a device test")
+    commands.add_parser("check-fusion-boot", help="inspect dock.cfg or an earlier combined boot without a device test")
     handoff = commands.add_parser("handoff", allow_abbrev=False,
                                   help="attended Bridge, Step or Proof: power published Wi-Fi or release the color cameras",
                                   description="One request after successful manual station startup. "

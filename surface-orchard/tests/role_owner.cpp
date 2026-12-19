@@ -57,6 +57,12 @@ int main()
         op.verified=op.finished=1;
         op.shared=shared;
         memcpy(op.original[0],address,6);
+#ifdef ORCHARD_LOCAL_ROLE
+        memcpy(op.local,address,6);
+        op.local[5]^=1;
+        memcpy(op.original[1],shared ? address : op.local,6);
+        if (shared) op.issued=op.completed=5;
+#endif
         switch (fault) {
         case 6: op.owner=nullptr; break;
         case 7: op.verified=0; break;

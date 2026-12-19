@@ -34,7 +34,7 @@ def stack_frames(paths, expected):
 
 
 def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fusion=False,
-                receipt=False, roles=False, lease=False, pmu=False, handoff=False, owner=False, mirror=False, span=False, proof=False):
+                receipt=False, roles=False, lease=False, pmu=False, handoff=False, owner=False, mirror=False, span=False, proof=False, dock=False):
     cpp = stack_frames(list((source/"build/xcode/Build/Intermediates.noindex").rglob("*.su")),
                        {"MarvellW8897"+name for name in ("Controller", "FirmwareProtocol", "Bringup",
                         "MlanHost", "Debug", "Transport", "UserClient", "PciBars")})
@@ -59,8 +59,13 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
         check([n for symbol,n in cpp if "11mapperOwner" in symbol]==[40],"Recheck PCI owner frame")
     check(len(cpp) == (582 if owner else 581 if handoff else 577 if lease else 576 if roles else 573 if receipt else 571 if fusion else 561 if clock else
                        554 if mapped else 532 if buffer else 528)
-          and len(core) == (897 if proof else 895 if roles else 865 if receipt else 862 if clock else 859),
+          and len(core) == (903 if dock else 897 if proof else 895 if roles else 865 if receipt else 862 if clock else 859),
           "Recheck compiled station function coverage")
+    if dock:
+        for worker,expected in (("local_role_set",[8]),("role_request",[40]),("secondary_address",[24]),
+                                ("data_current",[56]*3),("current",[8]*4)):
+            frames=[size for name,size in core if name=="orchard_"+worker]
+            check(proof and frames==expected,"Review local role worker: "+worker)
     if handoff:
         client="P9IOService" if owner else ""
         for name,size in (("_ZL12handoffRadioP11IOPCIDevice"+client,56 if mirror else 40),
@@ -143,7 +148,7 @@ def check_stack(source, objects, *, buffer=False, mapped=False, clock=False, fus
             for name, rows in (("cpp", cpp), ("mlan", core))}
 
 
-def check_board_variant(binary, pmu, *, audit=False, handoff=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False):
+def check_board_variant(binary, pmu, *, audit=False, handoff=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False, dock=False):
     check(not span or mirror, "Physical BAR check requires mapped selection")
     check(not mirror or owner, "Mapped selection requires station ownership")
     check(not owner or handoff, "Ownership check requires the retained handoff")
@@ -161,7 +166,9 @@ def check_board_variant(binary, pmu, *, audit=False, handoff=False, owner=False,
         return key+b"\x00" in binary
     check(not step or proof, "Paired defaults require the startup boundary")
     check(not bridge or step, "Antenna plan requires station defaults")
-    check(contains(b"readback-v4")==bridge and contains(b"readback-v3")==bool(step and not bridge)
+    check(not dock or bridge, "Local readback requires paired startup")
+    check(contains(b"local-v1")==dock and contains(b"OrchardInitialRoles")==dock and
+          contains(b"readback-v4")==bool(bridge and not dock) and contains(b"readback-v3")==bool(step and not bridge)
           and contains(b"readback-v2")==bool(proof and not step)
           and contains(b"OrchardStartupBoundary")==proof
           and (not proof or not contains(b"readback-v1")), "Unexpected startup review")
@@ -190,10 +197,12 @@ def main():
     profile.add_argument("--owner", action="store_true", help="check closed and open PCI mapper ownership")
     profile.add_argument("--mirror", action="store_true", help="check owned PCI mapper selection")
     profile.add_argument("--bridge", action="store_true", help="check paired 8897 startup plan")
+    profile.add_argument("--dock", action="store_true", help="check isolated secondary role assignment")
     profile.add_argument("--step", action="store_true", help="check paired startup without reset configuration")
     profile.add_argument("--proof", action="store_true", help="check optional region GET and startup boundary")
     profile.add_argument("--span", action="store_true", help="check CPU physical BAR matching")
     args = parser.parse_args()
+    args.bridge = args.bridge or args.dock
     args.step = args.step or args.bridge
     args.proof = args.proof or args.step
     args.span = args.span or args.proof
@@ -217,7 +226,7 @@ def main():
     executable = kext / "Contents/MacOS" / info["CFBundleExecutable"]
     if args.lease:
         check_board_variant(executable.read_bytes(),args.pmu,audit=args.audit,handoff=args.handoff,owner=args.owner,
-                            mirror=args.mirror,span=args.span,proof=args.proof,step=args.step,bridge=args.bridge)
+                            mirror=args.mirror,span=args.span,proof=args.proof,step=args.step,bridge=args.bridge,dock=args.dock)
     objects = list((source / "build/mlan-core").glob("mlan_*.o"))
     check(len(objects) == 27, "Expected 27 compiled MLAN objects")
     for path in [*objects, executable]:
@@ -242,7 +251,7 @@ def main():
                                       mapped=args.mapped or args.clock or fusion,
                                       clock=args.clock or fusion, fusion=fusion, receipt=receipt,
                                       roles=args.roles, lease=args.lease, pmu=args.pmu, handoff=args.handoff,
-                                      owner=args.owner,mirror=args.mirror,span=args.span,proof=args.proof)
+                                      owner=args.owner,mirror=args.mirror,span=args.span,proof=args.proof,dock=args.dock)
     print(json.dumps(result, indent=2))
 
 

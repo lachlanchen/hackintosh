@@ -3500,7 +3500,12 @@ aperture, the new diagnostic calculates the minimum DEVINIT and optional
 PRE_OS instruction/data sizes in 256-byte blocks. The board path scrubs
 the ROM copy before comparing those sizes with the PMU limits. The
 diagnostic returns no usable layout and leaves the board unrecognized.
-It is not in the installed driver. The real PMU comparison, GPU
+The [Dock profile](FUSION.md#dock) includes this diagnostic in the
+optional driver. Only the observed `0x1b909c` signature qualifies for
+the three separate trailer fields. A zero combined value means no
+PRE_OS estimate. The [observer](../tools/fusion_state.py) checks the
+block counts and power word without assigning an accepted layout or
+normal PMU result. The real PMU comparison, GPU
 initialization and command completion are still untested.
 
 Physical Step reached `extension-chain`. This disproves the assumption

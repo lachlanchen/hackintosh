@@ -38,7 +38,7 @@ class Trial:
 
 # Only the two historical menus predate the automatic typing guard.
 LEGACY_MENUS = {"go": "-2", "next": "-1"}
-WORK_MENUS = ("audit", "link", "pace", "owner", "mirror", "span", "proof", "step", "bridge")
+WORK_MENUS = ("audit", "link", "pace", "owner", "mirror", "span", "proof", "step", "bridge", "dock")
 MENU_REVISIONS = LEGACY_MENUS | dict.fromkeys(WORK_MENUS, "-1")
 
 

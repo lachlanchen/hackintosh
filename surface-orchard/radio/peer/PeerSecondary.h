@@ -11,7 +11,7 @@
 
 /* Pre-association only. The serialized owner holds this allocation until
  * both callback and transport drain. No caller-supplied address or slot.
- * GET station, GET secondary, [offline fixture only: SET and GET], GET station.
+ * GET station, GET secondary, [local role only: SET and GET], GET station.
  * An uncertain SET ends the attempt; never try another write as recovery. */
 static inline int orchard_secondary_idle(mlan_adapter *a)
 {

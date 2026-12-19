@@ -26,13 +26,15 @@ def station_callbacks(work, output):
         out.write(source+"\n")
 
 
-def clock_queue(mlan, tmp, *, roles=False, bridge=False):
+def clock_queue(mlan, tmp, *, roles=False, bridge=False, dock=False):
     from check_peer_build import UNITS
     # The fixture includes mlan_pcie.c so it can use the real response path.
     test = tmp/"station-clock"
     ring = ["-DORCHARD_STATION_RING", tmp/"span.o", "-lc++"] if (mlan/"StationObserve.h").is_file() else []
     units = [mlan/f"mlan_{u}.c" for u in UNITS if u != "pcie"]
     layout=(["-DWIFI_DIRECT_SUPPORT","-DORCHARD_ROLE_SURVEY"] if roles else ["-DORCHARD_SINGLE_STATION"])
+    if dock:
+        layout.extend(["-DORCHARD_LOCAL_ROLE","-DORCHARD_DOCK_ROLE"])
     flags=["xcrun", "clang", "-std=gnu99", "-fgnu89-inline", "-Wno-pointer-sign",
                     "-Wno-address-of-packed-member", "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
                     "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-Dfallthrough=__attribute__((fallthrough))",
@@ -55,7 +57,7 @@ def clock_queue(mlan, tmp, *, roles=False, bridge=False):
         subprocess.run([*flags, ROOT/"tests/peer_profile.c",*units,mlan/"mlan_pcie.c","-o",profile],
                        check=True,timeout=1200)
         subprocess.run([profile],check=True,timeout=180)
-        if bridge:
+        if bridge and not dock:
             # Rehearse the shared-address case in a disposable MLAN tree.
             # Never modify the reviewed station inputs or Xcode settings.
             local=tmp/"local-role"
@@ -80,7 +82,8 @@ def check(source, *, mapped=False, clock=False, fusion=False, roles=False):
     # tree. A native station must never contain the separate peer build.
     mlan = source/"nxp-mwifiex/mlan"
     gate = (source/"orchard/NativeGate.inc").read_text()
-    bridge='"readback-v4"' in gate
+    dock='"local-v1"' in gate
+    bridge=dock or '"readback-v4"' in gate
     if bridge or '"readback-v3"' in gate:
         host=(source/CONTENTS/"MarvellW8897MlanHost.cpp").read_text()
         call="orchard_station_defaults(&device);"
@@ -130,7 +133,7 @@ def check(source, *, mapped=False, clock=False, fusion=False, roles=False):
         result = subprocess.run([ring], text=True, stdout=subprocess.PIPE, check=True, timeout=120)
         print(result.stdout.splitlines()[-1])
         if clock:
-            clock_queue(mlan, tmp,roles=roles, bridge=bridge)
+            clock_queue(mlan, tmp,roles=roles, bridge=bridge,dock=dock)
 
 
 if __name__ == "__main__":

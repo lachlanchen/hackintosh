@@ -52,6 +52,15 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
 #endif
 #ifdef ORCHARD_BOARD_PROOF
 #ifdef ORCHARD_BOARD_BRIDGE
+#ifdef ORCHARD_BOARD_TRAILER
+        // Keep estimates separate from any accepted layout or engine state.
+        if (audit.trailerInit &&
+            (audit.evidence!=0x1b909cu || !audit.trailerPower ||
+             !setProperty("OrchardTrailerInit",audit.trailerInit,32) ||
+             !setProperty("OrchardTrailerCombined",audit.trailerCombined,32) ||
+             !setProperty("OrchardTrailerPower",audit.trailerPower,32)))
+            return kIOReturnIOError;
+#endif
         if ((audit.evidence>>8) && !setProperty("OrchardExtensionReview",audit.evidence>>8,32))
             return kIOReturnIOError;
         if (audit.evidence && !setProperty("OrchardExtensionKind",audit.evidence&0xffu,32))

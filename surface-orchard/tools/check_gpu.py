@@ -425,6 +425,12 @@ def board_note(row):
             bios="matches" if review&0x1000 else "differs" if review&0x800 else "not checked"
             text+=f" Conflicting {later}: category {review&255:#04x}, {relation} device ID."
             text+=f" Historical BIOS comparison: {bios}."
+        if "trailer" in row:
+            init,both,word=row["trailer"]
+            need=both or init
+            text+=f" Estimate only: {need>>16}/{need&65535} IMEM/DMEM blocks; PMU {row['trailer_status']}."
+            if word>>28 in (3,4):
+                text+=f" Observed {(word>>16)&511}/{word&511} blocks."
         return text+" Layout check: "+row["layout_refusal"]+"."
     if row.get("gpu")!="released" or row["board"]!="layout-checked-and-released":
         return text

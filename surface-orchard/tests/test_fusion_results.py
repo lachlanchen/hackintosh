@@ -69,6 +69,22 @@ class FusionResults(unittest.TestCase):
         row.update(layout_refusal="falcon-table",extension_review=0xa94)
         self.assertIn("BIOS comparison: differs",results.save(row,0))
 
+    def test_dock_sizes_do_not_promote_unrecognized_image(self):
+        row=self.row|dict(step=True,bridge=True,dock=True,initial_roles=2,layout_refusal="extension-version-match",
+                          extension_kind=0x9c,extension_review=0x1b90,trailer=(0x30002,0,0x40040004))
+        text=results.save(row,1)
+        self.assertIn("dock.cfg",text)
+        self.assertIn("shared at startup, distinct after readback",text)
+        self.assertIn("Estimate only: 3/2",text)
+        self.assertIn("No firmware initialization",text)
+        self.assertIn("PMU insufficient",results.save(row|{"trailer":(0x30002,0x50004,0x30040004)},1))
+        self.assertRaises(ValueError,results.save,row,2)
+        for fault in (dict(dock=False),dict(extension_review=0x1a94),dict(pmu_result="fits"),
+                      dict(initial_roles=None),dict(initial_roles=True),dict(initial_roles=0),
+                      dict(trailer=(0x30002,False,0x40040004)),dict(trailer=(0x30002,0,0x30040004)),
+                      dict(trailer=(0x30002,0x20002,0x40040004)),dict(trailer=(0x30002,0))):
+            self.assertRaises(ValueError,results.save,row|fault,1)
+
     def test_invalid_evidence_never_replaces_previous(self):
         results.save(self.row,0)
         prior=self.path.read_bytes()

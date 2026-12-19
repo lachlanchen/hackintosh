@@ -399,6 +399,8 @@ def report(only_trial=False):
                 fusion["fusion_step"]=True
             if row.get("bridge"):
                 fusion["fusion_bridge"]=True
+            if row.get("dock"):
+                fusion["fusion_dock"]=True
             if row.get("station_video"):
                 fusion.update(station_video=True,color_ready=row["camera"]=="rgb-ready")
             if row["attached"] and steps[0]=="measure-clock":
@@ -406,6 +408,8 @@ def report(only_trial=False):
                 fusion["fusion_station"]=row["controller"]
                 if row.get("roles"):
                     fusion["fusion_role_result"]=row["role_result"]
+                    if row.get("dock"):
+                        fusion["fusion_initial_roles"]=row["initial_roles"]
             initial=("identify","station-only") if row.get("audit") else ("identify",)
             if (steps == initial and no_legacy_service(registry) and not camera_clients_present() and
                     not any(n.get("idVendor")==0x1286 and n.get("idProduct")==0x204c for n in usb)):

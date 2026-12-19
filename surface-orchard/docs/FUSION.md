@@ -1,5 +1,58 @@
 # One boot for three attended tests
 
+## Dock
+
+**2026-12-19, 24G720.** The running Bridge has already used its board
+and station requests. Do not repeat them. Dock is an optional Kingston
+entry for new drivers. It does not replace the internal boot, Work,
+Bridge, recovery files or the firmware boot order.
+
+* **Daily use:** plain internal boot without Kingston, or let
+  `configfile /dock.cfg` time out for five seconds. That USB default
+  is Work. Keep AC and the separate primary adapter connected for Work.
+  Wi-Fi firmware can start before login; the Apple switch and a saved
+  network join are separate. Camera availability never starts capture.
+* **Attended hardware check:** save work and shut down. Leave the base,
+  AC, separate adapter and Kingston attached. Hold Volume Down while
+  powering on. In GRUB press `c`, enter `configfile /dock.cfg`, then
+  press **a** within five seconds. Choose macOS and sign in promptly.
+  Leave Camera closed. Confirm `dock.cfg` with `./orchard check-fusion-boot`
+  before the [ordered checks](#test-order). Stop on a blackout, unexpected
+  camera light, lost network, thermal limit or failed release. Do not
+  retry a one-shot operation. Return to Work for automatic devices.
+
+Only three executables differ from Bridge. The login observer, menu and
+staging verifier require all three new identities together:
+
+* [GP106](NVIDIA-RESEARCH.md#bridge-extension-review): after releasing
+  the ROM copy, compare memory requirements with the PMU only for the
+  observed trailer signature. No image is authorized by that comparison.
+* [Marvell](NATIVE-WIFI.md#dock-radio-addresses): verify separate station
+  and secondary addresses before publishing the station. After successful
+  attended startup the [handoff](#return-to-wi-fi-and-cameras) can apply
+  the Wi-Fi preference and grant RGB access after association.
+* [Camera](CAMERA.md#bridge-gpio-check): check CPU physical GPIO pages
+  and distinguish mapping failures from pad state. No automatic camera
+  activation, infrared exposure or change to the signed extension.
+
+Build each of the first three commands twice in independent trees. The
+camera build needs the same pinned inputs and signed extension as Bridge.
+Use the six printed build directories in the order below:
+
+```sh
+bash scripts/build_gp106.sh dock
+bash scripts/build_marvell.sh native-board-dock
+bash scripts/build_camera.sh mapped-gpio
+python3 -B tools/stage_dock.py prepare "$GPU1" "$GPU2" "$RADIO1" "$RADIO2" "$CAM1" "$CAM2"
+python3 -B tools/stage_dock.py review
+```
+
+On this machine only, explicit `publish` adds the entry to the verified
+Kingston. Use `python3 -B tools/stage_dock.py check` for readback, not a
+second publish. The profile is not portable. No actual Dock camera stream,
+Bluetooth connection, native association, peer discovery, AirDrop transfer
+or NVIDIA kernel execution has been demonstrated.
+
 ## Bridge
 
 **2026-12-19, 24G720.** For ordinary use on this Surface, boot internal
@@ -214,21 +267,21 @@ default, plus 1,042 recovery files and the rollback helpers. No reboot.
 
 ### Return to Wi-Fi and cameras
 
-Work is the automatic choice in Bridge, Step and Proof. It does not require either
+Work is the automatic choice in Dock, Bridge, Step and Proof. It does not require either
 command below. **A** selects a different set of kernel drivers. In that
 set, the Marvell driver requires the GTX released or retired and the
 camera mapping checked and sealed. Color video needs the published
 station on a separate device mapper. Changing the login preference cannot
 substitute for those steps or recover a firmware rejection.
 
-For an attended **manual Bridge, Step or Proof** session only, after a successful
+For an attended **manual Dock, Bridge, Step or Proof** session only, after a successful
 [`start`](#test-order), check the physical screen and both indicators.
 Keep en1 primary, AC connected and the viewer closed. Check
 `./orchard check-fusion-boot` before each action. Stop on a blackout,
 unexpected indicator, failed request or changed station. Never repeat
 a firmware request to reach this phase.
 
-1. The updated Bridge helper applies **Turn On Wi-Fi at Login** (default on)
+1. The Dock and Bridge helper applies **Turn On Wi-Fi at Login** (default on)
    after a successful attended `start`. With confirmed power it watches
    the same station for up to 35 seconds. A clean join during this
    window leads to a single color grant under the same lock and terminal,
