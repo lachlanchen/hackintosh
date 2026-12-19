@@ -4,17 +4,37 @@
 
 # Surface Orchard
 
-An independent driver lab for running macOS on the detachable Surface Book 2.
-The question behind each patch: what changed on the actual device, and how do we know?
+## Surface Book 2 drivers now available
 
-Target: this Surface Book 2 running macOS 15.7.7 (24G720).
+**December 19, 2026.** The [driver source, patches and build scripts](https://github.com/lachlanchen/hackintosh/tree/surface-book2-drivers/surface-orchard)
+are now available for macOS Sequoia. We verified the following on one 15-inch Surface Book 2 running
+macOS 15.7.7 (`24G720`):
 
-Start with the [hardware results, setup and rollback guide](docs/FIELD-GUIDE.md).
-For the current full trial, see the [hardware acceptance record](docs/ACCEPTANCE.md).
+- **[Marvell 88W8897 Wi-Fi](docs/NATIVE-WIFI.md#normal-station-recovery):** Apple's Wi-Fi menu listed networks. WPA2 join, automatic reconnect and internet traffic worked.
+- **[Bluetooth and touch](docs/FIELD-GUIDE.md):** AirPods reconnected automatically, audio played and the touchscreen responded to finger input.
+- **[Front and rear cameras](docs/CAMERA.md):** both streamed color video in Orchard Camera, one at a time, with a wider front view and Enhanced processing.
+
+This is a **source release**, not a universal installer. The checkout does not
+include a ready-to-boot EFI, proprietary firmware or the [signed camera app](docs/DISTRIBUTION.md).
+The [typing guard](docs/DAILY-USE.md#plain-boot-input) is a USB trial.
+AirDrop, Universal Clipboard, infrared video and GTX 1060 CUDA are not working yet.
+
+Read the [setup and rollback guide](docs/FIELD-GUIDE.md) and
+[hardware results](#current-checkpoint) before changing a boot configuration.
 
 ## Quick start
 
-From this directory run `./orchard` for a read-only hardware check.
+Clone the driver branch and run the read-only hardware check:
+
+```sh
+git clone --branch surface-book2-drivers --single-branch --recurse-submodules https://github.com/lachlanchen/hackintosh.git
+cd hackintosh/surface-orchard
+./orchard
+```
+
+See the [build instructions](#reproduce) and [hardware acceptance record](docs/ACCEPTANCE.md)
+for driver development.
+
 For a Surface with the qualified Orchard camera driver already active,
 place the verified `OrchardCamera-11.zip` in Downloads, then run:
 
@@ -450,7 +470,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | Area | Verified | Not yet achieved |
 | --- | --- | --- |
 | Intel GPU | 4,096 compute outputs checked; 200-step MPSGraph training converges | General-purpose framework compatibility or large-model performance |
-| Built-in Wi-Fi | Apple menu list, WPA2, DHCP, rejoin, automatic startup on native.cfg and repeated Marvell HTTPS. [Normal pair installed](docs/NATIVE-WIFI.md#normal-station-recovery). | First internal boot, Off readback, live open-AP transfer and wake |
+| Built-in Wi-Fi | Apple menu list, WPA2, DHCP, rejoin, automatic startup on native.cfg and [six HTTPS checks on internal boot](docs/NATIVE-WIFI.md#normal-station-recovery). | Pre-login startup, Off readback, live open-AP transfer and wake |
 | Bluetooth | Owner observed automatic AirPods reconnect; macOS reported the Bluetooth audio output selected | Repeated cold-boot and sleep/wake cycles |
 | [Battery](docs/BATTERY.md) | One pack published on macOS; optional read-only historical Windows two-pack comparison | Live base-pack telemetry and accurate whole-device percentage |
 | Touchscreen | Physical finger report accepted; owner confirmed on-screen response; login service installed | Pen and palm behavior across sleep/wake |

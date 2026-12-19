@@ -4,6 +4,13 @@
 
 # Hackintosh Sequoia Recovery Lab
 
+> [!NOTE]
+> **Surface Book 2 macOS driver source is now available.** [Get Surface Orchard](https://github.com/lachlanchen/hackintosh/tree/surface-book2-drivers/surface-orchard)
+> for the driver patches, build scripts and [setup and recovery guide](https://github.com/lachlanchen/hackintosh/blob/surface-book2-drivers/surface-orchard/docs/FIELD-GUIDE.md).
+> On a 15-inch Surface Book 2 running macOS Sequoia 15.7.7 (`24G720`), we verified
+> native Marvell Wi-Fi, Bluetooth audio, front and rear color video, and touchscreen input.
+> This is a source release, not a universal installer or a bootable EFI.
+
 Operator reference for a Dell OptiPlex 7050 dual-boot development workstation
 upgraded from macOS Monterey to macOS Sequoia. After Sequoia proved stable, the
 old Monterey volume group was retired with guarded identity checks and an
@@ -14,29 +21,12 @@ off-machine EFI backup.
 > recovery work on an owned machine; it does not include Apple software,
 > proprietary firmware, or a ready-to-use EFI.
 
+For the Surface Book 2, start with the read-only check `./surface-orchard/orchard`.
+See the [driver status](surface-orchard/README.md#current-checkpoint) and
+[camera fixes](surface-orchard/README.md#surface-book-2-camera-fix) for the
+wider front view, rear camera and black preview troubleshooting.
+
 ## Verified Result
-
-The [Surface Orchard driver project](surface-orchard/README.md) on this branch
-targets a **Surface Book 2**, not the OptiPlex described below. Its
-[camera test results](surface-orchard/docs/CAMERA.md) and
-[GTX 1060 investigation](surface-orchard/docs/NVIDIA-RESEARCH.md) distinguish
-hardware observations from work that has only been tested in software.
-
-**[Surface Book 2 camera fix and setup](surface-orchard/README.md#surface-book-2-camera-fix)**
-for a black preview with the front LED on. Start with the read-only check:
-
-```sh
-python3 surface-orchard/tools/surface_orchard.py
-```
-
-Orchard Camera build 4 delivered continuous 640 x 480 video at about
-24 fps using the centre crop on USB. Both wider binned modes failed.
-The [unbinned field trial](surface-orchard/docs/CAMERA.md#unbinned-field-trial)
-is staged on the Kingston and still needs testing with the physical camera.
-[Normal boot](surface-orchard/docs/CAMERA.md#normal-continuous-startup)
-now carries the tested 24 fps executable and selects standard framing.
-Readback passed, pending a normal restart. Rear and infrared video are
-not available yet.
 
 | Area | Verified state on 2026-08-01 |
 | --- | --- |
