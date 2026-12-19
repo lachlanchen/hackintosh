@@ -4,6 +4,13 @@
 
 # Hackintosh Sequoia Recovery Lab
 
+> [!NOTE]
+> **Surface Book 2 macOS driver source is now available.** [Get Surface Orchard](https://github.com/lachlanchen/hackintosh/tree/surface-book2-drivers/surface-orchard)
+> for the driver patches, build scripts and [setup and recovery guide](https://github.com/lachlanchen/hackintosh/blob/surface-book2-drivers/surface-orchard/docs/FIELD-GUIDE.md).
+> On a 15-inch Surface Book 2 running macOS Sequoia 15.7.7 (`24G720`), we verified
+> native Marvell Wi-Fi, Bluetooth audio, front and rear color video, and touchscreen input.
+> This is a source release, not a universal installer or a bootable EFI.
+
 Operator reference for a Dell OptiPlex 7050 dual-boot development workstation
 upgraded from macOS Monterey to macOS Sequoia. After Sequoia proved stable, the
 old Monterey volume group was retired with guarded identity checks and an
