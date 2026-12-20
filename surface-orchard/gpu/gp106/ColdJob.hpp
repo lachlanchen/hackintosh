@@ -3,6 +3,9 @@
 #if !defined(ORCHARD_COLD_JOB)
 #error "Private, non-boot combined worker only"
 #endif
+#if defined(ORCHARD_COLD_WATCH) && !defined(ORCHARD_COLD_OPEN)
+#error "Power registration requires the separate PCI ownership build"
+#endif
 #include "CopyProvider.hpp"
 #include "PmuDecode.hpp"
 #include "FifoRegisters.hpp"
@@ -72,6 +75,9 @@ class ColdJob final {
 #ifdef ORCHARD_COLD_OPEN
     bool opening_=false;
     bool admit(uint32_t tag,bool unopened=false) {
+#ifdef ORCHARD_COLD_WATCH
+        if (!consumeWake()) return false;
+#endif
 #else
     bool admit(uint32_t tag) {
 #endif
@@ -162,12 +168,22 @@ public:
          target_(g.target),image_(g.firmware),memory_(memory),gate_(gate),commands_(commands) {}
     ColdJob(const ColdJob &)=delete;
     ColdJob &operator=(const ColdJob &)=delete;
+#ifdef ORCHARD_COLD_WATCH
+private:
+#endif
     [[nodiscard]] unsigned willChange(const IOService *provider) {
         const auto wait=ticket_.willChange(provider);
         if (!wait) ticket_.revoke();
         return wait;
     }
+#ifdef ORCHARD_COLD_WATCH
+public:
+#endif
     void invalidate() { ticket_.revoke(); }
+
+#ifdef ORCHARD_COLD_WATCH
+#include "ColdWatch.inc"
+#endif
 
     [[nodiscard]] JobReport run(uint32_t tag) {
         if (!claim(fresh)) return {};
@@ -179,6 +195,9 @@ public:
             // return unused Memory to the caller beyond this job's life.
             memory_.unprotect();
         }
+#ifdef ORCHARD_COLD_WATCH
+        finishWake(result);
+#endif
         ticket_.revoke();
         const bool needsReset=result.custody==Custody::isolated && result.copy.provider==Exit::isolated;
         __atomic_store_n(&state_,needsReset ? pinned : spent,__ATOMIC_RELEASE);
@@ -196,6 +215,9 @@ public:
         const auto rc=provider_.releaseAfterReset();
 #ifdef ORCHARD_COLD_OPEN
         if (opening_ && rc==Exit::retired) provider_.drop();
+#endif
+#ifdef ORCHARD_COLD_WATCH
+        if (rc==Exit::retired) uncertain_=false;
 #endif
         const auto next=rc==Exit::isolated ? pinned : spent;
         __atomic_store_n(&state_,next,__ATOMIC_RELEASE);

@@ -6,9 +6,21 @@ using orchard::pascal::copy::ColdJob;
 using orchard::pascal::copy::Custody;
 using orchard::pascal::copy::JobGrant;
 using orchard::pascal::copy::JobReport;
+#ifdef ORCHARD_COLD_WATCH
+#include "gp106_cold_watch.inc"
+#endif
 #ifdef ORCHARD_COLD_OPEN
 #include "gp106_cold_open.inc"
 #endif
+
+static unsigned notifyLoss(ColdJob<PowerBus> &worker,Input &x) {
+    auto &d=x.allocation.device;
+#ifdef ORCHARD_COLD_WATCH
+    return worker.watchWill(&d.owner,0,0,&d.pci);
+#else
+    return worker.willChange(&d.pci);
+#endif
+}
 
 static void checkRanges() {
     orchard::pascal::ColdRanges ranges;
@@ -120,8 +132,12 @@ void run(Input &x) {
     }
 #endif
     ColdJob<PowerBus> worker(g,r.p.loop,r.p.gate,r.serial,bar,x.memory,x.read);
+#ifdef ORCHARD_COLD_WATCH
+    if (x.opening==Opening::success && x.which==Case::normal) watchRefusals(x,r,g);
+    powerUp(worker,x,r);
+#endif
     if (x.which==Case::revoked) worker.invalidate();
-    if (x.which==Case::willBefore) assert(!worker.willChange(&pci));
+    if (x.which==Case::willBefore) assert(!notifyLoss(worker,x));
     const bool finalCheck=x.which>=Case::slowCheck && x.which<=Case::newOwner;
     const bool notice=finalCheck || x.which==Case::copyWill || x.which==Case::returnWill;
     static ColdJob<PowerBus> *subject;
@@ -143,7 +159,7 @@ void run(Input &x) {
                 assert(!writing && !fixture::bus.allocations && !acks);
                 ++visits;
                 if (active->which==Case::slowCheck) board_clock::origin+=orchard::PowerDrain::sendNs;
-                if (active->which==Case::duplicateCheck) assert(!subject->willChange(&dev.pci));
+                if (active->which==Case::duplicateCheck) assert(!notifyLoss(*subject,*active));
                 if (active->which==Case::newOwner) dev.pci.client=&otherOwner;
             }
             return result;
@@ -151,7 +167,7 @@ void run(Input &x) {
         pci.lifetime=[](void *ctx,unsigned op) {
             if (op==3) {
                 assert(!acks);
-                assert(subject->willChange(&active->allocation.device.pci)==orchard::PowerDrain::waitUs);
+                assert(notifyLoss(*subject,*active)==orchard::PowerDrain::waitUs);
             }
             return lifetime(ctx,op);
         };
@@ -201,6 +217,9 @@ void run(Input &x) {
     }
     assert(worker.run(x.tag).custody==Custody::busy);
     if (reset) {
+#ifdef ORCHARD_COLD_WATCH
+        assert(!worker.removeWatch(&d.owner));
+#endif
         assert(result.copy.provider==Exit::isolated && pci.client==&d.owner && !x.lead);
         assert(bool(dma.bytes)==(x.which==Case::loseLead || x.which==Case::loseReturn));
         assert(worker.releaseAfterReset()==Custody::isolated);
@@ -215,7 +234,7 @@ void run(Input &x) {
         assert(pci.command==0x400 && !pci.client && !dma.bytes && !dma.controls.bytes);
     }
     assert(worker.releaseAfterReset()==Custody::busy);
-    assert(!worker.willChange(&pci));
+    assert(!notifyLoss(worker,x));
     if (denied) assert(r.transitions.empty() && !r.p.ops && !bar.calls && !pci.command);
     if (x.which>=Case::aliasControl && x.which<=Case::replacePayload) {
         assert(dma.controls.views || dma.views>dma.after);
@@ -240,6 +259,10 @@ void run(Input &x) {
     else if (denied || uncertain) assert(pci.client==&d.owner);
     else assert(!pci.client && !pci.command && r.transitions.size()==4 &&
                 result.copy.drain==orchard::PowerDrain::Exit::complete);
+#ifdef ORCHARD_COLD_WATCH
+    assert(worker.removeWatch(&d.owner)==!uncertain);
+    assert(!worker.removeWatch(&d.owner));
+#endif
     active=nullptr;
     bar.rom=nullptr;
     bar.postOwner=pci.decodeOwner=nullptr;

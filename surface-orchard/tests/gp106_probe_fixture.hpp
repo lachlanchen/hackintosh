@@ -64,6 +64,11 @@ struct IOWorkLoop {
     bool onThread() const { return on; }
 };
 #endif
+#ifdef ORCHARD_COLD_WATCH
+using IOPMPowerFlags=unsigned long;
+constexpr IOPMPowerFlags kIOPMPowerOn=2,kIOPMInitialDeviceState=256,kIOPMDeviceUsable=0x8000;
+constexpr unsigned kIOPCIDeviceOnState=2;
+#endif
 class IOService {
 public:
 #ifdef ORCHARD_PMU_POLL
@@ -321,6 +326,24 @@ public:
 };
 class IOPCIDevice : public IOService {
 public:
+#ifdef ORCHARD_COLD_WATCH
+    IOService *subscriber=nullptr;
+    IOPMPowerFlags interestResult=kIOPMDeviceUsable;
+    int removeResult=kIOReturnSuccess;
+    void *watch=nullptr;
+    void (*duringInterest)(void *,IOService *,IOPCIDevice *)=nullptr;
+    IOPMPowerFlags registerInterestedDriver(IOService *owner) {
+        assert(!subscriber && owner && owner->getProvider()==this);
+        if (interestResult) subscriber=owner;
+        if (duringInterest) duringInterest(watch,owner,this);
+        return interestResult;
+    }
+    int deRegisterInterestedDriver(IOService *owner) {
+        assert(subscriber==owner && owner);
+        if (removeResult==kIOReturnSuccess) subscriber=nullptr;
+        return removeResult;
+    }
+#endif
     IOService *client=nullptr;
     IOMapper *parent=nullptr;
     IODeviceMemory bar;

@@ -21,6 +21,9 @@ static void checkOpen(Input &x,ColdRig &r,JobGrant &g) {
     if (cut==O::missingMapper) pci.parent=nullptr;
     if (cut==O::badBar) pci.bar.shift=4096;
     ColdJob<PowerBus> worker(g,r.p.loop,r.p.gate,r.serial,pci.bar,x.memory,x.read);
+#ifdef ORCHARD_COLD_WATCH
+    powerUp(worker,x,r);
+#endif
     subject=&worker;
     input=&x;
     acks=0;
@@ -41,7 +44,14 @@ static void checkOpen(Input &x,ColdRig &r,JobGrant &g) {
         assert(subject->run(input->tag).custody==Custody::busy);
         switch (input->opening) {
             case O::rejected: return false;
-            case O::willOpen: assert(subject->willChange(&card)==orchard::PowerDrain::waitUs); break;
+            case O::willOpen:
+#ifdef ORCHARD_COLD_WATCH
+                assert(!subject->removeWatch(&dev.owner));
+                assert(subject->watchWill(&dev.owner,0,0,&card)==orchard::PowerDrain::waitUs);
+#else
+                assert(subject->willChange(&card)==orchard::PowerDrain::waitUs);
+#endif
+                break;
             case O::dropGrant: input->ready=0; break;
             case O::replaceMapper: card.parent=nullptr; break;
             case O::lostPower: card.power=3; break;
@@ -71,6 +81,10 @@ static void checkOpen(Input &x,ColdRig &r,JobGrant &g) {
     assert(worker.releaseAfterReset()==Custody::busy && worker.openAndRun(x.tag).custody==Custody::busy);
     assert(acks==unsigned(cut==O::willOpen));
     if (cut==O::willOpen) assert(result.copy.drain==End::acknowledged);
+#ifdef ORCHARD_COLD_WATCH
+    assert(worker.removeWatch(&d.owner)==!isolated);
+    assert(!worker.removeWatch(&d.owner));
+#endif
     if (isolated) {
         assert(pci.client==&d.owner && pci.refs==1 && d.owner.refs==1 &&
                d.mapper.refs==2 && pci.bar.refs==1);

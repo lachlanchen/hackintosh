@@ -128,6 +128,17 @@ class BootImportTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.check_exact_providers(name, pin, verify, expected, gpu.ACK_SYMBOL)
 
+    def test_cold_watch_only_adds_interest_registration_and_removal(self):
+        register = "__ZN9IOService24registerInterestedDriverEPS_"
+        remove = "__ZN9IOService26deRegisterInterestedDriverEPS_"
+        owners = gpu.COLD_WATCH_IMPORTS
+        self.assertNotEqual(gpu.COLD_OPEN_OBJECT, gpu.COLD_WATCH_OBJECT)
+        self.assertEqual(36, len(owners))
+        self.assertEqual({**gpu.COLD_BANK_IMPORTS, register: "com.apple.kpi.iokit",
+                          remove: "com.apple.kpi.iokit"}, owners)
+        self.check_exact_providers("ColdWatch.o", gpu.COLD_WATCH_OBJECT,
+                                   gpu.verify_cold_watch, owners, register)
+
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),
                                     ("Training", gpu.TRAINING_OBJECT, gpu.verify_training),

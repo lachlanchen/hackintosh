@@ -27,7 +27,7 @@ probe_headers() {
 }
 mode=${1:-identity}
 if [[ $mode == one || $mode == shape-window || $mode == cold-bank || $mode == cold-bank-tsan ||
-      $mode == cold-open || $mode == cold-open-tsan ]]; then
+      $mode == cold-open || $mode == cold-open-tsan || $mode == cold-watch || $mode == cold-watch-tsan ]]; then
   # The public 15.2 Kernel.framework omits the libkern digest declarations.
   crypto_sdk=external/MarvellW8897/MacKernelSDK
   [[ $(git -C "$crypto_sdk" rev-parse HEAD) == 3f750085caa17ec3a7880f11c11bf4f48cd6a164 ]]
@@ -259,7 +259,7 @@ case ${1:-identity} in
     python3 -B tools/gp106_imports.py audit-word-build "$trace"
     file "$trace"
     exit 0 ;;
-  cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan)
+  cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan)
     python3 tools/build_pascal_launch.py
     probe_headers
     dma_headers
@@ -276,23 +276,27 @@ case ${1:-identity} in
     sanitizer=address,undefined
     if [[ $mode == *-tsan ]]; then sanitizer=thread; fi
     trace="$out/ColdCopy.o"
-    if [[ $mode == cold-job* || $mode == cold-data* || $mode == cold-bank* || $mode == cold-open* ]]; then
+    if [[ $mode != cold-copy* ]]; then
       opts+=(-DORCHARD_COLD_JOB)
       trace="$out/ColdJob.o"
     fi
-    if [[ $mode == cold-data* || $mode == cold-bank* || $mode == cold-open* ]]; then
+    if [[ $mode == cold-data* || $mode == cold-bank* || $mode == cold-open* || $mode == cold-watch* ]]; then
       opts+=(-DORCHARD_DMEM_WORDS)
       trace="$out/ColdData.o"
     fi
-    if [[ $mode == cold-bank* || $mode == cold-open* ]]; then
+    if [[ $mode == cold-bank* || $mode == cold-open* || $mode == cold-watch* ]]; then
       opts+=(-DORCHARD_COLD_BANK)
       # The generated host ROM is never used by the kernel object.
       units+=(BankCatalog)
       trace="$out/ColdBank.o"
     fi
-    if [[ $mode == cold-open* ]]; then
+    if [[ $mode == cold-open* || $mode == cold-watch* ]]; then
       opts+=(-DORCHARD_COLD_OPEN)
       trace="$out/ColdOpen.o"
+    fi
+    if [[ $mode == cold-watch* ]]; then
+      opts+=(-DORCHARD_COLD_WATCH)
+      trace="$out/ColdWatch.o"
     fi
     xcrun clang++ "${opts[@]}" -O1 -fsanitize="$sanitizer" -fno-sanitize-recover=all \
       -I"$out/probe" -I"$out/fixture" -iquote tests -Wl,-dead_strip \
@@ -625,7 +629,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan|cold-data|cold-data-tsan|cold-bank|cold-bank-tsan|cold-open|cold-open-tsan|cold-watch|cold-watch-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"

@@ -4866,6 +4866,50 @@ sole engine ownership or a verified board power/reset service. The
 boot drivers do **not** run it. No physical programming, device copy
 or GPU computation follows from the host results.
 
+#### Waiting for PCI power
+
+`cold-watch` adds [power interest](../gpu/gp106/ColdWatch.inc) to
+the non-boot PCI owner above. The return from
+[registration in XNU](https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/iokit/Kernel/IOServicePM.cpp#L1275-L1308)
+can be `kIOPMDeviceUsable` even when the request has not reached
+the power work loop. Do not treat it as permission to read registers.
+
+1. Give a retained service with no existing interest one wired job.
+   Start with a zero power epoch. Serialize registration, claiming
+   and removal outside the work loop and all notification gates.
+2. Forward the original
+   [will and did callbacks](https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/iokit/Kernel/IOServicePM.cpp#L3977-L3998)
+   to `watchWill` and `watchDid`; return the requested wait from the
+   former. Require a matching on transition from the same PCI
+   endpoint, ordinal and flags. The
+   [PCI table](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIBridge.cpp#L1138-L1176)
+   distinguishes **index 2** from the higher numbered paused state.
+   A quiet endpoint stays closed. Never force a power cycle.
+3. The owner must `claimWake` exactly once while the grant is still
+   zero. Publish the independent matching board epoch only after the
+   claim. A change before execution invalidates the job. During
+   execution the first will-change goes to the existing bounded drain,
+   not a second acknowledgement path. Invalidate on detach.
+4. Never unregister a running or isolated job. Even a successful
+   [removal request](https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.81.4/iokit/Kernel/IOServicePM.cpp#L1314-L1357)
+   is not a callback barrier. Keep the storage and all referenced
+   objects wired through service teardown.
+
+```sh
+bash scripts/build_gp106.sh cold-watch
+bash scripts/build_gp106.sh cold-watch-tsan
+python3 -B tools/gp106_imports.py cold-watch "$BUILD/ColdWatch.o"
+```
+
+The [fixture](../tests/gp106_cold_watch.inc) adds 31 refusals per
+mapper and buffer combination, including simultaneous duplicate
+notifications, a removal race and callbacks after removal. None
+reached PCI open. The object matches 36 imports on 24G720; the two
+new ones are interest registration and removal. Its largest single
+static frame is 840 bytes. These are host tests, not a loaded power
+service, a measured transition, or a successful device operation.
+The empty board firmware catalog and all other prerequisites remain.
+
 #### Losing power during the command change (2026-12-18)
 
 The combined object originally checked that the owner and epoch still

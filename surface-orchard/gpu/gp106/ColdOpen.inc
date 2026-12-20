@@ -85,6 +85,9 @@ public:
             if (result.custody==Custody::programmerClosed || result.custody==Custody::copyClosed ||
                 result.custody==Custody::unopened) provider_.drop();
         }
+#ifdef ORCHARD_COLD_WATCH
+        finishWake(result);
+#endif
         ticket_.revoke();
         const bool needsReset=result.custody==Custody::isolated && result.copy.provider==Exit::isolated;
         __atomic_store_n(&state_,needsReset ? pinned : spent,__ATOMIC_RELEASE);
