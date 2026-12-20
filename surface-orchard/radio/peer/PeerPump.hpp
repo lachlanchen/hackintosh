@@ -19,6 +19,9 @@ class OrchardPeerPump final : public IOService {
 public:
     static OrchardPeerPump *install(MarvellW8897Controller *);
     bool arm(MarvellW8897Controller *,Host *,uint64_t);
+#ifdef ORCHARD_PEER_STANDBY
+    bool prime(MarvellW8897Controller *,Host *);
+#endif
     bool measured(MarvellW8897Controller *,Host *,uint64_t);
 #ifdef ORCHARD_PEER_TURNS
     bool pulse(MarvellW8897Controller *,Host *,uint64_t,unsigned);
@@ -50,6 +53,10 @@ private:
     MarvellW8897Controller *controller=nullptr;
     Host *context=nullptr;
     uint64_t token=0;
+#ifdef ORCHARD_PEER_STANDBY
+    uint64_t pendingJoin=0;
+    bool schedule(MarvellW8897Controller *,Host *,uint64_t);
+#endif
     unsigned interval=0;
 #ifdef ORCHARD_PEER_TURNS
     unsigned collisions=0;

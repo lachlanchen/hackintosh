@@ -4,7 +4,26 @@
 // asynchronous interval between BSD registration and final detachment.
 OrchardPeerOwner::Advance OrchardPeerOwner::service(MarvellW8897Controller *c,
         MarvellW8897MlanHost::Context *ctx,uint64_t token,bool shutdown) {
-    if (!c || &c->peerOwner!=this || !ctx || !token || token>UINT32_MAX ||
+#ifdef ORCHARD_PEER_STANDBY
+    if (!token) return Advance::rejected;
+    return servicePort(c,ctx,token,shutdown,false);
+}
+
+OrchardPeerOwner::Advance OrchardPeerOwner::standbyService(MarvellW8897Controller *c,
+        MarvellW8897MlanHost::Context *ctx,bool shutdown) {
+    return servicePort(c,ctx,0,shutdown,true);
+}
+
+OrchardPeerOwner::Advance OrchardPeerOwner::servicePort(MarvellW8897Controller *c,
+        MarvellW8897MlanHost::Context *ctx,uint64_t token,bool shutdown,bool standby) {
+#endif
+    if (!c || &c->peerOwner!=this || !ctx ||
+#ifdef ORCHARD_PEER_STANDBY
+        (standby!=!token) ||
+#else
+        !token ||
+#endif
+        token>UINT32_MAX ||
         !current_thread() || c->fMlanContext!=ctx) return Advance::rejected;
 #ifdef ORCHARD_PEER_TURNS
     Guard pinned(task.serial);
@@ -13,6 +32,18 @@ OrchardPeerOwner::Advance OrchardPeerOwner::service(MarvellW8897Controller *c,
         endAdmission();
         return Advance::draining;
     }
+#ifdef ORCHARD_PEER_STANDBY
+    // An idle check pins the task but changes no pins or link. Only
+    // take busy on the gate; an earlier family CREATE must get its turn.
+    if (standby && !shutdown && !stopping() && task.last==Advance::parked) {
+        if (task.controller!=c || task.context!=ctx || task.token || task.infra!=c->wifi ||
+            task.wifi!=c->getWorkQueue() || task.net!=c->getWorkLoop() || task.irq!=c->fMlanWorkLoop)
+            return Advance::rejected;
+        if (advance(c,nullptr)==Advance::parked && !stopping()) return Advance::parked;
+        endAdmission();
+        return Advance::draining;
+    }
+#endif
 #endif
     Guard running(task.worker);
     if (!running) {
@@ -54,9 +85,21 @@ OrchardPeerOwner::Advance OrchardPeerOwner::service(MarvellW8897Controller *c,
         task.irq=irq;
         task.context=ctx;
         task.token=token;
-    } else if (task.controller!=c || task.token!=token || task.context!=ctx ||
+    } else if (task.controller!=c ||
+#ifndef ORCHARD_PEER_STANDBY
+               task.token!=token ||
+#endif
+               task.context!=ctx ||
                task.wifi!=wifi || task.net!=net || task.irq!=irq) {
         return Advance::rejected;
+#ifdef ORCHARD_PEER_STANDBY
+    } else if (task.token!=token) {
+        if (task.token || !token || task.last!=Advance::parked) return Advance::rejected;
+        // A card capability getter holds busy, but not task.worker.
+        Guard guard(busy);
+        if (!guard) return Advance::occupied;
+        task.token=token;
+#endif
     }
     bool drain=shutdown || stopping() || task.last==Advance::draining ||
         c->wifi!=task.infra || task.infra->isInactive() || c->isInactive() ||
@@ -75,7 +118,11 @@ OrchardPeerOwner::Advance OrchardPeerOwner::service(MarvellW8897Controller *c,
         drain=true;
     }
     const Start start{token,&task.call,ownsCreation};
-    const auto result=advance(c,first && !drain ? &start : nullptr,drain);
+    const auto result=advance(c,first &&
+#ifdef ORCHARD_PEER_STANDBY
+        !standby &&
+#endif
+        !drain ? &start : nullptr,drain);
     if (result==Advance::done && drain) {
         task.call.cancel();
         task.last=Advance::done;
@@ -88,7 +135,11 @@ OrchardPeerOwner::Advance OrchardPeerOwner::service(MarvellW8897Controller *c,
         OSSafeReleaseNULL(task.controller);
         return Advance::done;
     }
-    if (drain || stopping() || (result!=Advance::waiting && result!=Advance::renewing)) {
+    if (drain || stopping() || (result!=Advance::waiting && result!=Advance::renewing
+#ifdef ORCHARD_PEER_STANDBY
+        && result!=Advance::parked
+#endif
+    )) {
         __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
         return task.last=Advance::draining;
     }
@@ -194,6 +245,9 @@ IOReturn OrchardPeerOwner::typedCreation(IO80211SkywalkInterface *sender,
     orchard_peer_registration fresh{};
     {
         Guard guard(busy);
+#ifdef ORCHARD_PEER_STANDBY
+        if (guard && task.namedByFamily && !claimed) return refuse(CreationBit::notReady);
+#endif
 #ifdef ORCHARD_PEER_STATION
         // A repeat of a committed family CREATE is a name lookup only.
         // Do not renew the lease, change either MAC or open output again.
@@ -234,6 +288,9 @@ IOReturn OrchardPeerOwner::finishCreation(IO80211SkywalkInterface *sender,Creati
                                          apple80211_virt_if_create_data *original) {
     auto *c=task.controller;
     if (!c || __atomic_load_n(&c->radioState,__ATOMIC_ACQUIRE)!=1) return kIOReturnNotReady;
+#ifdef ORCHARD_PEER_STANDBY
+    if (task.namedByFamily && !claimed) return kIOReturnNotReady;
+#endif
     // On the station gate, pin the actual permission bytes for the duration
     // of this operation, not the earlier capability query.
     uint8_t country[2],channels[166];

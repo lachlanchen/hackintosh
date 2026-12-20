@@ -2979,6 +2979,59 @@ lost, refused, deferred and replaced references. These checks neither
 cause Apple to ask for a peer nor verify timing, reverse discovery,
 AirDrop delivery or a Universal Clipboard paste on a second device.
 
+#### A peer request before joining Wi-Fi
+
+**2026-12-21. Uninstalled build; not in `wifi.cfg` or the internal EFI.**
+The Auto boot accepted the station and the peer service ignored it
+587 ms later. The station joined much later. The log demonstrates a
+timing gap, not its cause or a successful Apple CREATE. Compare the
+[early capability in the Intel implementation](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmV2.cpp#L1228-L1238).
+This build keeps the wireless medium experiment separate. Add
+`--standby` to the isolated `--controller-peer` build, not a boot argument.
+
+1. After publishing the station with confirmed radio power, or after
+   a later successful power readback, [queue one worker](../trials/peer-standby.patch).
+   It cannot block station startup. Do not start another address
+   change or probe. The [startup reader](../radio/peer/PeerStandbyRead.inc)
+   checks both original firmware slots, their owner and their lifetimes.
+2. Attach a **down** port. Verify both BSD identities and addresses.
+   Only a permitted 2.4 GHz social channel allows the early capability.
+   There is no assigned channel, 5 GHz bit, synchronization, traffic
+   or invented registration while waiting. The name is returned only
+   for an actual typed role-6 request with the firmware address. Keep
+   the controller reference pinned; do not create or replay a request.
+3. To [activate the same port](../radio/peer/PeerStandby.inc), require
+   the original adapter, both slot generations, verified station and peer addresses,
+   interface indices, registry identities, name, allowed real home channel
+   and two fresh address proofs. Recheck the full capability cache and
+   the controller's own reference. A join can wake the worker immediately;
+   waiting 88 seconds before joining cannot extend the 100 ms renewal.
+   A 5 GHz offer is possible only after the station has actually joined.
+4. The ordinary joined-first path remains available. The existing claim
+   history counts an early name only **after** verified activation. A
+   request or a cached capability alone is not a working AWDL interface.
+
+The active station on Auto used a locally administered address. Comparing
+only with the boot address would retire the port during a private-address
+join. Read the [station's own verified address](../radio/peer/PeerStationMatch.inc)
+on its gate. Accept a change only after a completed station write and
+readback, no outstanding write or fault, the same factory address, a
+distinct local unicast address and a matching BSD observation. Verify
+the same address in the first and renewed firmware probes. Never change
+the startup record or the secondary address. The original code failed
+the private-address test before the first join. No change to macOS
+Private Wi-Fi Address, the saved network, or the station's MAC policy.
+
+[Host tests](../tests/peer_standby.inc) cover 32 port lifetimes and,
+across channels 6, 36, 44 and 149, eight promotions, 48 interruptions and
+3,584 changed requests. A queued family request reproduced a missed turn
+before moving the idle health check behind the gate. A foreign 5 GHz
+change during standby stops acceptance without erasing the foreign bit.
+The [radio integration](../tests/peer_handoff.inc) uses the actual
+startup owner with generated firmware responses, including two private
+station joins after an early claim and before the first probe. No live CREATE,
+airtime, iPad visibility or file receipt follows from these tests.
+
 #### Distinguishing rejected discovery frames
 
 For a separate, uninstalled build only, add `--rx-evidence` after

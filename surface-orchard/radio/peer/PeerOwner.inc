@@ -3,6 +3,16 @@
 // Also usable by the network worker while it owns busy. Do not touch
 // Skywalk or follow mutable MLAN fields outside their respective gates.
 bool OrchardPeerOwner::connected() const {
+#ifdef ORCHARD_PEER_STANDBY
+    if (inactivePort()) {
+        orchard_peer_standby live{};
+        return !stopping() && card && host && !initial.adapter &&
+            __atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)==1 &&
+            MarvellW8897MlanHost::readStandby(host,live) &&
+            orchard_standby_same(&park.seed,&live) && !stopping() &&
+            __atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)==1;
+    }
+#endif
     return !stopping() && card && host && initial.probe==generation &&
         __atomic_load_n(&card->radioState,__ATOMIC_ACQUIRE)==1 &&
         MarvellW8897MlanHost::stationPeerCurrent(host,initial) && !stopping() &&
@@ -17,7 +27,12 @@ bool OrchardPeerOwner::valid() const {
 #ifdef ORCHARD_CONTROLLER_PEER
         (!task.namedByFamily || controllerCurrent()) &&
 #endif
+#ifdef ORCHARD_PEER_STANDBY
+        (inactivePort() ? orchard::wifi::peerBandAllowed(card->countryPlan.country,card->countryPlan.channels) :
+            orchard::wifi::eligiblePeer(initial.channel,card->countryPlan.country,card->countryPlan.channels)) &&
+#else
         orchard::wifi::eligiblePeer(initial.channel,card->countryPlan.country,card->countryPlan.channels) &&
+#endif
         connected();
 }
 
@@ -37,7 +52,12 @@ bool OrchardPeerOwner::startSkywalk() {
     static_assert(sizeof(Net)==sizeof(Ether) && sizeof(Net)==0x130);
     if (!valid()) return false;
     peer=new OrchardPeerInterface;
+#ifdef ORCHARD_PEER_STANDBY
+    if (!peer || !(inactivePort() ? peer->configureStandby(card,park.seed,callbacks) :
+                    peer->configure(card,initial,callbacks)) || !valid()) return false;
+#else
     if (!peer || !peer->configure(card,initial,callbacks) || !valid()) return false;
+#endif
     attached=peer->attach(card);
     if (!attached || !valid()) return false;
     Ether info{};
@@ -76,18 +96,42 @@ void OrchardPeerOwner::releaseSkywalk() {
     accepts=nullptr;
     initial={};
     assigned={};
+#ifdef ORCHARD_PEER_STANDBY
+    park={};
+#endif
     stage=Stage::retired;
 }
 
 bool OrchardPeerOwner::prepare(MarvellW8897Controller *controller,uint64_t token,
                                OrchardPeerCall *call,Admission check) {
+#ifdef ORCHARD_PEER_STANDBY
+    return attachPeer(controller,token,call,check,false);
+}
+
+bool OrchardPeerOwner::attachPeer(MarvellW8897Controller *controller,uint64_t token,
+                                  OrchardPeerCall *call,Admission check,bool standby) {
+#endif
     Guard guard(busy);
     if (!guard || stopping() || stage!=Stage::idle || !controller || &controller->peerOwner!=this ||
-        !token || token>UINT32_MAX || !call || !check ||
+#ifndef ORCHARD_PEER_STANDBY
+        !token ||
+#endif
+        token>UINT32_MAX || !call || !check ||
         !controller->getWorkQueue() || !controller->getWorkQueue()->inGate() ||
-        !controller->wifi || !controller->fMlanContext ||
-        !MarvellW8897MlanHost::readPeer(controller->fMlanContext,token,false,initial) ||
-        !orchard_registration_valid(&initial) || initial.probe!=token) return false;
+        !controller->wifi || !controller->fMlanContext) return false;
+#ifdef ORCHARD_PEER_STANDBY
+    if (standby) {
+        if (token || task.controller!=controller || task.context!=controller->fMlanContext ||
+            call!=&task.call || check!=ownsCreation ||
+            !MarvellW8897MlanHost::readStandby(task.context,park.seed) ||
+            !orchard_standby_valid(&park.seed) || !(park.created=timeNS())) return false;
+    } else if (!token) return false;
+    if (!standby &&
+#else
+    if (
+#endif
+        (!MarvellW8897MlanHost::readPeer(controller->fMlanContext,token,false,initial) ||
+         !orchard_registration_valid(&initial) || initial.probe!=token)) return false;
     card=controller;
     queue=card->getWorkQueue();
     station=card->wifi;
@@ -100,6 +144,9 @@ bool OrchardPeerOwner::prepare(MarvellW8897Controller *controller,uint64_t token
     callbacks.output=MarvellW8897MlanHost::outputPeer;
     callbacks.paired=MarvellW8897MlanHost::inputPeerCurrent;
     callbacks.groups=MarvellW8897MlanHost::groupsPeer;
+#ifdef ORCHARD_PEER_STANDBY
+    callbacks.standby=currentStandby;
+#endif
     generation=token;
     accepts=check;
     if (!startSkywalk()) {
@@ -155,8 +202,18 @@ uint64_t OrchardPeerOwner::timeNS() {
 bool OrchardPeerOwner::witness() {
     Guard guard(busy);
     if (!guard || stage!=Stage::waiting || !valid() || !port->published() ||
-        port->getProvider()!=peer || !peer->inspect(station,assigned) || !assigned.matches(initial))
+        port->getProvider()!=peer || !peer->inspect(station,assigned))
         return false;
+#ifdef ORCHARD_PEER_STANDBY
+    if (inactivePort()) {
+        orchard_peer_standby live{};
+        if (!currentStandby(card,park.seed,&live) || !assigned.matchesAddress(live.local) ||
+            !publishing(timeNS()) || !valid()) return false;
+        stage=Stage::parked;
+        return true;
+    }
+#endif
+    if (!assigned.matches(initial)) return false;
     bound=timeNS();
     if (!publishing(bound) || !valid()) return false;
     stage=Stage::observed;
@@ -176,6 +233,9 @@ bool OrchardPeerOwner::refresh() {
 
 #ifdef ORCHARD_CONTROLLER_PEER
 #include "PeerControllerReference.inc"
+#endif
+#ifdef ORCHARD_PEER_STANDBY
+#include "PeerStandby.inc"
 #endif
 
 bool OrchardPeerOwner::matches(orchard::wifi::PeerPortReport &r) {
@@ -466,7 +526,11 @@ bool OrchardPeerInterface::withdraw() {
     closed=true;
     clearTemplates();
     if (ops.call) ops.call->cancel();
-    if (ops.change && ops.host) {
+    if (ops.change && ops.host
+#ifdef ORCHARD_PEER_STANDBY
+        && binding.adapter
+#endif
+    ) {
         uint64_t none=0;
         ops.change(ops.host,binding,false,none,nullptr);
     }

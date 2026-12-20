@@ -4,6 +4,10 @@
 #include "PeerPrediction.h"
 
 extern void peer_handoff_begin(orchard_probe *,orchard_probe *,t_u64);
+#ifdef ORCHARD_PEER_STANDBY
+extern void peer_handoff_park(orchard_probe *,orchard_probe *,const orchard_secondary *,void *,t_u64);
+extern void peer_handoff_private(const t_u8 *);
+#endif
 extern void peer_handoff_create(t_u64);
 extern void peer_handoff_observe(t_u64,const orchard_peer_binding *,int,const t_u64 *,int);
 extern void peer_handoff_clock_checks(void);
@@ -41,17 +45,39 @@ static void prediction_commands(void)
     adapter.priv[1]->ops=station.ops;
 }
 
-static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned index,int handoff)
+static void predict_join(orchard_probe *first,orchard_probe *second,unsigned index,int handoff,int changed)
 {
     prediction_commands();
-    startup_for_join(index&1);
     __builtin_memset(first,0,sizeof(*first));
     __builtin_memset(second,0,sizeof(*second));
+#ifdef ORCHARD_PEER_STANDBY
+    assert(!changed || (handoff && (index&2)));
+    if (handoff && (index&2)) {
+        startup_before_join(index&1);
+        assert(!station.media_connected && !station.port_open && !startup.cancelled);
+        peer_handoff_park(first,second,&startup,&adapter,now);
+        assert(!writes && !probe && !readback && !station.media_connected);
+        if (changed) {
+            station.curr_addr[0]=2;
+            station.curr_addr[3]^=0x40;
+            assert(__builtin_memcmp(station.curr_addr,startup.local,6));
+            peer_handoff_private(station.curr_addr);
+        }
+        startup_confirm_join();
+    } else
+#else
+    assert(!changed);
+#endif
+    startup_for_join(index&1);
     adapter.data_sent=MTRUE;
     for (unsigned i=0;i<2;++i) {
         probe=i ? second : first;
         assert(orchard_host_probe_bind(probe));
         const t_ptr token=30000+14*index;
+#ifdef ORCHARD_PEER_STATION
+        if (!i && changed) assert(orchard_host_probe_after_set(first,&adapter,token,station.curr_addr));
+        else
+#endif
         if (!i) assert(orchard_host_probe_arm(first,&adapter,token));
         else if (handoff) peer_handoff_begin(first,second,now);
         else assert(orchard_host_probe_renew(second,first,&adapter,token,now));
@@ -68,10 +94,20 @@ static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned
         now+=100000;
     }
     assert(orchard_worker_pair(second,&adapter));
+    if (changed) {
+        assert(__builtin_memcmp(first->result.local[0],startup.original[0],6));
+        assert(!__builtin_memcmp(second->result.local[0],station.curr_addr,6));
+        assert(!__builtin_memcmp(second->result.local[1],startup.local,6));
+    }
     if (handoff) peer_handoff_create(now);
     probe=NULL;
     readback=NULL;
     adapter.data_sent=MFALSE;
+}
+
+static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned index,int handoff)
+{
+    predict_join(first,second,index,handoff,0);
 }
 
 enum { CorruptAction=1, ShortBuffer, FilterBusy, WrongWindow, WrongProbe, MissingFCS, BrokenFCS };
@@ -1042,7 +1078,11 @@ static void prediction_cases(t_u8 fields[77])
         const int replace=turn>=PredictEnd;
         const unsigned i=replace ? turn-PredictEnd : turn;
         adapter.orchard_aw=(orchard_aw_state){0};
-        predict_identity(&first,&second,turn,i<LastInstant || i>=EndDuringAction);
+        int changed=0;
+#ifdef ORCHARD_PEER_STANDBY
+        changed=!replace && (i==WrappedNS || i==WrappedUS);
+#endif
+        predict_join(&first,&second,turn,i<LastInstant || i>=EndDuringAction,changed);
         if (i==InsideClock && !replace) {
             // Exercise both rate endpoints through clock projection and
             // the successful management handoff, without changing the plan.
@@ -1069,6 +1109,7 @@ static void prediction_cases(t_u8 fields[77])
         if (i!=BadBudget) assert(second.prediction.target.phase==OrchardPredictRetired);
         adapter.orchard_probe_slot=NULL;
         adapter.orchard_secondary_owner=NULL;
+        if (changed) __builtin_memcpy(station.curr_addr,startup.original[0],6);
     }
     const unsigned projected_frames=ingress.progressed;
     for (unsigned i=1;i<=28;++i) {

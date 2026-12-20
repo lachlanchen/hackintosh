@@ -175,6 +175,28 @@ static void secondary_worker_cases(orchard_secondary *op,mlan_private *peer)
             assert(orchard_peer_startup(op,&adapter,station.curr_addr)==(fault ? 0u : shared+1u));
             assert(!orchard_peer_startup(op,&adapter,op->local));
             assert(!orchard_peer_startup(op,peer,NULL));
+#ifdef ORCHARD_PEER_STANDBY
+            orchard_peer_standby seed={0};
+            assert(!orchard_read_standby(op,&adapter,peer,&seed));
+            assert(!orchard_read_standby(op,peer,&adapter,&seed));
+            assert(!orchard_read_standby(op,&adapter,&adapter,NULL));
+            assert(orchard_read_standby(op,&adapter,&adapter,&seed)==!fault);
+            if (!fault) {
+                assert(orchard_standby_valid(&seed) && seed.adapter==(uintptr_t)&adapter);
+                assert(!__builtin_memcmp(seed.local[0],station.curr_addr,6));
+                assert(!__builtin_memcmp(seed.local[1],op->local,6));
+                orchard_peer_standby reject={0};
+                for (unsigned slot=0;slot<2;++slot) {
+                    adapter.orchard_epoch[slot]+=2;
+                    assert(!orchard_read_standby(op,&adapter,&adapter,&reject));
+                    adapter.orchard_epoch[slot]-=2;
+                    assert(!reject.adapter);
+                }
+                adapter.orchard_secondary_owner=NULL;
+                assert(!orchard_read_standby(op,&adapter,&adapter,&reject) && !reject.adapter);
+                adapter.orchard_secondary_owner=op;
+            } else assert(!seed.adapter);
+#endif
             if (!fault) {
                 mlan_ds_bss body={0};
                 body.sub_command=MLAN_OID_BSS_MAC_ADDR;
@@ -194,6 +216,9 @@ static void secondary_worker_cases(orchard_secondary *op,mlan_private *peer)
             orchard_secondary_cancel(op);
             assert(!orchard_channel_hint(op,&adapter));
             assert(!orchard_peer_startup(op,&adapter,NULL));
+#ifdef ORCHARD_PEER_STANDBY
+            assert(!orchard_read_standby(op,&adapter,&adapter,&seed));
+#endif
             assert(orchard_clock_idle(&adapter) && !op->active);
             adapter.data_sent=MTRUE;
             assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && writes==8);
@@ -213,7 +238,7 @@ static void secondary_worker_cases(orchard_secondary *op,mlan_private *peer)
 /* Keep the actual startup owner alive across the simulated join. Stop
  * using the fixture's secondary callback route only after it drains. */
 static orchard_secondary startup;
-static void startup_for_join(unsigned shared)
+static void startup_before_join(unsigned shared)
 {
     assert(!adapter.orchard_probe_slot && !adapter.orchard_secondary_owner);
     assert(!secondary && !mapped && !timer && orchard_clock_idle(&adapter));
@@ -233,9 +258,19 @@ static void startup_for_join(unsigned shared)
     assert(secondary_notice==1 && startup.verified && !startup.active && !adapter.data_sent);
     secondary=NULL;
     writes=dispatch=0;
+}
+
+static void startup_confirm_join(void)
+{
     now+=500000000; // Join need not complete inside the address command timeout.
     orchard_association_changed(&station);
     station.media_connected=station.port_open=MTRUE;
+}
+
+static void startup_for_join(unsigned shared)
+{
+    startup_before_join(shared);
+    startup_confirm_join();
 }
 #endif
 

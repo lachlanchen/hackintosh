@@ -7,6 +7,14 @@
 #endif
 
 namespace orchard::wifi {
+#ifdef ORCHARD_PEER_STANDBY
+// The radio must be allowed on the 2.4 GHz social channel. No tuned
+// channel is implied and no slot or 5 GHz capability is granted here.
+inline bool peerBandAllowed(const uint8_t (&country)[2],const uint8_t (&channels)[166]) {
+    return country[0]>='A' && country[0]<='Z' && country[1]>='A' && country[1]<='Z' &&
+        channels[6]==1;
+}
+#endif
 // Capability 32 invites a virtual-interface request. Capability 29
 // permits 5 GHz slots. This experiment only offers home-channel overlap,
 // never an off-channel visit. Do not relax a passive/DFS restriction.

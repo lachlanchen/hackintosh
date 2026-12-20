@@ -9,9 +9,15 @@
 #include "PeerManagement.h"
 #include "PeerObservation.h"
 #include "PeerTemplate.hpp"
+#ifdef ORCHARD_PEER_STANDBY
+#include "PeerStandby.h"
+#endif
 
 namespace MarvellW8897MlanHost {
 struct Context;
+#ifdef ORCHARD_PEER_STANDBY
+bool readStandby(Context *,orchard_peer_standby &);
+#endif
 bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
 bool stationPeerCurrent(Context *,const orchard_peer_registration &);
 bool renewPeer(Context *,uint64_t,uint64_t);
@@ -64,7 +70,11 @@ public:
     // Only in the isolated controller. Does not create an interface,
     // authorize a request, start a dwell or change station capabilities.
     unsigned peerChannel(IO80211SkywalkInterface *);
+#ifdef ORCHARD_PEER_STANDBY
+    unsigned advertisedChannel(IO80211SkywalkInterface *,bool *standby=nullptr);
+#else
     unsigned advertisedChannel(IO80211SkywalkInterface *);
+#endif
     IOReturn create(IO80211SkywalkInterface *,apple80211_virt_if_create_data *);
     bool queueChange(orchard_sync_key,const void *,unsigned,uint64_t &);
     orchard_change_progress progress(uint64_t);
@@ -99,12 +109,16 @@ public:
         OrchardPeerCall *call;
         Admission check;
     };
-    enum class Advance { rejected, waiting, renewing, draining, done, occupied };
+    enum class Advance { rejected, waiting, renewing, draining, done, occupied, parked };
     Advance advance(MarvellW8897Controller *,const Start *,bool shutdown=false);
     // One serialized network worker. The host owner must hold the original
     // Context and controller through a final done, including on errors.
     Advance service(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,
                     uint64_t token,bool shutdown=false);
+#ifdef ORCHARD_PEER_STANDBY
+    Advance standbyService(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,bool);
+    IOReturn typedStandby(IO80211SkywalkInterface *,apple80211_virt_if_create_data &);
+#endif
     void endAdmission() { __atomic_store_n(&closing,true,__ATOMIC_RELEASE); }
     // A trusted dispatcher supplies a normalized, kernel-owned operation.
     // No apple80211req, user pointer, arbitrary size or address is accepted.
@@ -156,13 +170,34 @@ private:
         Cache phase=Cache::idle;
         thread_t caller=nullptr;
         bool answered=false,duplicate=false;
+#ifdef ORCHARD_PEER_STANDBY
+        bool standby=false;
+#endif
     } cache;
     unsigned checkedChannel(IO80211SkywalkInterface *);
+#ifdef ORCHARD_PEER_STANDBY
+    bool cacheMatches(unsigned,bool retiring=false,bool standby=false);
+#else
     bool cacheMatches(unsigned,bool retiring=false);
+#endif
     bool publishCapabilities(bool &waiting);
     bool withdrawCapabilities();
     bool dispatch(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t,bool *);
-    enum class Stage { idle, staged, failed, waiting, observed, checking, stopped, detached, retired };
+    enum class Stage { idle, staged, failed, waiting, observed, checking, stopped, detached, retired, parked };
+#ifdef ORCHARD_PEER_STANDBY
+    struct {
+        orchard_peer_standby seed{};
+        orchard_peer_standby associated{};
+        uint64_t created=0;
+    } park;
+    bool inactivePort() const { return park.created && !generation; }
+    static bool currentStandby(IO80211Controller *,const orchard_peer_standby &,orchard_peer_standby *);
+    bool attachPeer(MarvellW8897Controller *,uint64_t,OrchardPeerCall *,Admission,bool);
+    bool checkStandby(uint64_t);
+    bool standbyAvailable(IO80211SkywalkInterface *);
+    bool activateStandby(unsigned,bool &);
+    Advance servicePort(MarvellW8897Controller *,MarvellW8897MlanHost::Context *,uint64_t,bool,bool);
+#endif
     // IOKit can reenter while preparing or terminating an interface.
     // An interrupting stop latches closing; the original worker drains.
     class Guard {
@@ -178,6 +213,9 @@ private:
     void note(CreationBit bit) { __atomic_fetch_or(&history,uint32_t(bit),__ATOMIC_RELAXED); }
     static uint64_t timeNS();
     bool publishing(uint64_t now) const {
+#ifdef ORCHARD_PEER_STANDBY
+        if (inactivePort()) return now>=park.created && now-park.created<5000000000ULL;
+#endif
         return initial.sampled_ns && now>=initial.sampled_ns && now-initial.sampled_ns<5000000000ULL;
     }
     bool creating(uint64_t now) const { return bound && now>=bound && now-bound<100000000; }

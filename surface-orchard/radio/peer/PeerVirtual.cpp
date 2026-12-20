@@ -32,18 +32,45 @@ bool OrchardPeerInterface::configure(IO80211Controller *owner,const orchard_peer
     auto work=owner->getWorkQueue();
     if (!work || !work->inGate() || owner->isInactive() || owner->isCommandProhibited(0) ||
         !callbacks.current(owner,r)) return false;
+#ifdef ORCHARD_PEER_STANDBY
+    binding=r;
+    return initializePort(owner,work,callbacks);
+}
+
+bool OrchardPeerInterface::configureStandby(IO80211Controller *owner,const orchard_peer_standby &s,
+                                           OrchardPeerCallbacks callbacks) {
+    if (!owner || card || closed || !orchard_standby_valid(&s) || !callbacks.standby ||
+        !callbacks.current || !callbacks.call || !callbacks.host || !callbacks.paired ||
+        !callbacks.reply || !callbacks.change || !callbacks.output) return false;
+    auto work=owner->getWorkQueue();
+    if (!work || !work->inGate() || owner->isInactive() || owner->isCommandProhibited(0) ||
+        !callbacks.standby(owner,s,nullptr)) return false;
+    standby=s;
+    return initializePort(owner,work,callbacks);
+}
+
+bool OrchardPeerInterface::initializePort(IO80211Controller *owner,IO80211WorkQueue *work,
+                                          OrchardPeerCallbacks callbacks) {
+#endif
     owner->retain();
     work->retain();
     queue=work;
     card=owner;
+#ifndef ORCHARD_PEER_STANDBY
     binding=r;
+#endif
     ops=callbacks;
     ether_addr address{};
     static_assert(sizeof(address)==6);
-    __builtin_memcpy(&address,r.local[1],6);
+#ifdef ORCHARD_PEER_STANDBY
+    const auto *local=portAddress(1);
+#else
+    const auto *local=r.local[1];
+#endif
+    __builtin_memcpy(&address,local,6);
     if (!IO80211AWDLProtocol::init(card,&address,APPLE80211_VIF_AWDL,"awdl") ||
-        !current() || getController()!=card || getInterfaceRole()!=APPLE80211_VIF_AWDL ||
-        __builtin_memcmp(&address,r.local[1],6)) {
+        !attachmentCurrent() || getController()!=card || getInterfaceRole()!=APPLE80211_VIF_AWDL ||
+        __builtin_memcmp(&address,local,6)) {
         closed=true;
         return false;
     }
@@ -53,8 +80,17 @@ bool OrchardPeerInterface::configure(IO80211Controller *owner,const orchard_peer
 bool OrchardPeerInterface::inspect(IO80211SkywalkInterface *station,
                                    orchard::wifi::PeerPortReport &out) {
     orchard::wifi::PeerPortReport result{};
-    if (!current() || !orchard::wifi::inspectPeer(card,station,this,result) ||
-        !result.matches(binding) || !current()) return false;
+#ifdef ORCHARD_PEER_STANDBY
+    orchard_peer_standby live{};
+#endif
+    if (!attachmentCurrent() || !orchard::wifi::inspectPeer(card,station,this,result) ||
+#ifdef ORCHARD_PEER_STANDBY
+        !(standby.adapter && !binding.adapter ?
+          ops.standby(card,standby,&live) && result.matchesAddress(live.local) : result.matches(binding)) ||
+#else
+        !result.matches(binding) ||
+#endif
+        !attachmentCurrent()) return false;
     out=result;
     return true;
 }
@@ -70,8 +106,8 @@ void OrchardPeerInterface::free() {
 IOReturn OrchardPeerInterface::setMacAddress(ether_addr &address) {
     // Only acknowledge the address separately read back from firmware.
     // Changing an address would invalidate the identity and open queues.
-    if (!current()) return kIOReturnNotReady;
-    return __builtin_memcmp(&address,binding.local[1],6) ? kIOReturnUnsupported : kIOReturnSuccess;
+    if (!attachmentCurrent()) return kIOReturnNotReady;
+    return __builtin_memcmp(&address,portAddress(1),6) ? kIOReturnUnsupported : kIOReturnSuccess;
 }
 
 IOReturn OrchardPeerInterface::invokeTiming(orchard_sync_request &record,bool write) {

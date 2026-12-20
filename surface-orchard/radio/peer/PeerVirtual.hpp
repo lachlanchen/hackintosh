@@ -10,6 +10,9 @@
 #include "PeerBSD.hpp"
 #include "PeerGroups.h"
 #include "PeerTemplate.hpp"
+#ifdef ORCHARD_PEER_STANDBY
+#include "PeerStandby.h"
+#endif
 
 namespace MarvellW8897MlanHost { struct Context; }
 
@@ -30,6 +33,9 @@ struct OrchardPeerCallbacks {
     bool (*paired)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &)=nullptr;
     bool (*groups)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
                    const orchard_groups *,uint64_t &)=nullptr;
+#ifdef ORCHARD_PEER_STANDBY
+    bool (*standby)(IO80211Controller *,const orchard_peer_standby &,orchard_peer_standby *)=nullptr;
+#endif
 };
 
 class OrchardPeerInterface;
@@ -44,6 +50,26 @@ class OrchardPeerInterface final : public OrchardPeerBase {
     IO80211Controller *card=nullptr;
     IO80211WorkQueue *queue=nullptr;
     orchard_peer_registration binding{};
+#ifdef ORCHARD_PEER_STANDBY
+    // Immutable for the BSD lifetime, including an off-gate address check.
+    orchard_peer_standby standby{};
+    bool initializePort(IO80211Controller *,IO80211WorkQueue *,OrchardPeerCallbacks);
+    bool configureStandby(IO80211Controller *,const orchard_peer_standby &,OrchardPeerCallbacks);
+#endif
+    bool attachmentCurrent() const {
+#ifdef ORCHARD_PEER_STANDBY
+        if (standby.adapter && !binding.adapter)
+            return queue && queue->inGate() && !closed && card && !isInactive() &&
+                ops.standby && ops.standby(card,standby,nullptr);
+#endif
+        return current();
+    }
+    const uint8_t *portAddress(unsigned slot) const {
+#ifdef ORCHARD_PEER_STANDBY
+        if (standby.adapter) return standby.local[slot];
+#endif
+        return binding.local[slot];
+    }
     OrchardPeerCallbacks ops{};
     OrchardPeerTemplate syncTemplate;
     OrchardPeerIndication indication;

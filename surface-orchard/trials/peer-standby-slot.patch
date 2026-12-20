@@ -1,0 +1,6 @@
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -68,1 +68,2 @@
+-#include "PeerSecondary.h"
++#include "PeerSecondary.h"
++#include "PeerStandbyRead.inc"

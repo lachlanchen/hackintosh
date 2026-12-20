@@ -17,9 +17,18 @@ struct PeerPortReport {
     char name[16];
 
     bool matches(const orchard_peer_registration &r) const {
+#ifdef ORCHARD_PEER_STANDBY
+        return matchesAddress(r.local);
+    }
+    bool matchesAddress(const uint8_t (&local)[2][6]) const {
+        if (!station || !peer || station==peer || !stationIndex || !peerIndex ||
+            stationIndex==peerIndex || __builtin_memcmp(stationMac,local[0],6) ||
+            __builtin_memcmp(peerMac,local[1],6) ||
+#else
         if (!station || !peer || station==peer || !stationIndex || !peerIndex ||
             stationIndex==peerIndex || __builtin_memcmp(stationMac,r.local[0],6) ||
             __builtin_memcmp(peerMac,r.local[1],6) ||
+#endif
             __builtin_memcmp(name,"awdl",4) || !name[4] || (name[4]=='0' && name[5])) return false;
         uint64_t number=0;
         unsigned i=4;

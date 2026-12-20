@@ -11,6 +11,9 @@
 #include <initializer_list>
 #include <new>
 #include "PeerRegistration.h"
+#ifdef ORCHARD_PEER_STANDBY
+#include "PeerStandby.h"
+#endif
 #include "PeerCapability.hpp"
 #include "PeerGroups.h"
 #include "PeerCall.hpp"
@@ -179,6 +182,18 @@ struct IO80211Controller: IONetworkController {
 };
 struct IO80211SkywalkInterface: TestService {
     IO80211Controller *controller=nullptr;
+#ifdef ORCHARD_PEER_STANDBY
+    uint8_t mac[6]{},activeMac[6]{},bsdMac[6]{};
+    struct { uint32_t writes=0,verified=0,faults=0; } joins;
+    bool stopped=false,published=true;
+#include "PeerStationMatch.inc"
+    void stationAddress(const uint8_t *address,bool original) {
+        if (original) memcpy(mac,address,6);
+        else { ++joins.writes; ++joins.verified; }
+        memcpy(activeMac,address,6);
+        memcpy(bsdMac,address,6);
+    }
+#endif
     bool bsd=true;
     unsigned role=1;
     auto getController() const { return controller; }
@@ -208,6 +223,9 @@ struct OrchardPeerCallbacks {
     bool (*paired)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &)=nullptr;
     bool (*groups)(MarvellW8897MlanHost::Context *,const orchard_peer_registration &,
                    const orchard_groups *,uint64_t &)=nullptr;
+#ifdef ORCHARD_PEER_STANDBY
+    bool (*standby)(IO80211Controller *,const orchard_peer_standby &,orchard_peer_standby *)=nullptr;
+#endif
 };
 class OrchardPeerInterface: public IO80211SkywalkInterface,
                             public OrchardPeerTiming<IO80211AWDLProtocol,OrchardPeerInterface> {
@@ -320,6 +338,14 @@ public:
     bool attached=false,defer=false,started=false,closed=false;
     unsigned unit=8;
     orchard_peer_registration binding{};
+#ifdef ORCHARD_PEER_STANDBY
+    orchard_peer_standby standby{};
+    bool configureStandby(IO80211Controller *c,const orchard_peer_standby &s,OrchardPeerCallbacks callbacks) {
+        assert(!binding.adapter && callbacks.standby && callbacks.standby(c,s,nullptr));
+        standby=s;
+        return configure(c,{},callbacks);
+    }
+#endif
     bool configure(IO80211Controller *c,const orchard_peer_registration &r,OrchardPeerCallbacks callbacks) {
         assert(c->work.gate && !controller && callbacks.host && callbacks.reply && callbacks.change);
         calls=callbacks.call;
@@ -347,8 +373,19 @@ public:
         assert(controller->work.gate && started && attached && !closed);
         if (!bsd || station->controller!=controller) return false;
         r.station=stationID; r.peer=peerID; r.stationIndex=9; r.peerIndex=10; r.unit=unit;
-        memcpy(r.stationMac,binding.local[0],6);
-        memcpy(r.peerMac,binding.local[1],6);
+#ifdef ORCHARD_PEER_STANDBY
+        if (standby.adapter && !binding.adapter) {
+            orchard_peer_standby live{};
+            if (!ops.standby(controller,standby,&live)) return false;
+            memcpy(r.stationMac,station->bsdMac,6);
+            memcpy(r.peerMac,standby.local[1],6);
+            if (memcmp(r.stationMac,live.local[0],6) || memcmp(r.peerMac,live.local[1],6)) return false;
+        } else
+#endif
+        {
+            memcpy(r.stationMac,binding.local[0],6);
+            memcpy(r.peerMac,binding.local[1],6);
+        }
         snprintf(r.name,sizeof(r.name),"awdl%u",unit);
         return true;
     }
@@ -492,14 +529,21 @@ static void orchardLoadCard(IO80211Controller *owner,IO80211SkywalkInterface *se
     auto &r=c.cache;
     using Card=MarvellW8897Controller::Card;
     assert(c.work.inGate() && !c.work.onThread() && sender==c.wifi && !sender->isInactive());
+#ifdef ORCHARD_PEER_STANDBY
+    assert(++r.loads<=3); // idle, confirmed 5 GHz, withdrawal
+#else
     assert(++r.loads<=2);
+#endif
     if (r.error==Card::noGetter || (r.loads==2 && r.error==Card::retainBits)) return;
-    const unsigned home=c.owner.advertisedChannel(r.error==Card::wrongSender ? nullptr : sender);
-    if (r.loads>1) assert(!home);
+    apple80211_capability_data data{};
+    assert(c.getCARD_CAPABILITIES(r.error==Card::wrongSender ? nullptr : sender,&data)==kIOReturnSuccess);
+    assert(data.version==APPLE80211_VERSION);
+#ifndef ORCHARD_PEER_STANDBY
+    if (r.loads>1) assert(!(data.capabilities[4]&1));
+#endif
     if (r.error==Card::duplicate) assert(!c.owner.advertisedChannel(sender));
     if (r.error==Card::discardWrite) return;
-    orchard::wifi::stationCapabilities(r.bits);
-    if (home) orchard::wifi::addPeerCapability(home,c.countryPlan.country,c.countryPlan.channels,r.bits);
+    memcpy(r.bits,data.capabilities,sizeof(r.bits));
     if (r.loads==1) {
         if (r.error==Card::lostFlag) r.bits[5]=0;
         if (r.error==Card::unexpected) r.bits[18]=1;

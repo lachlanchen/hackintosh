@@ -90,6 +90,9 @@ static void edge() {
 
 #include "peer_cache.inc"
 #include "peer_turns.inc"
+#ifdef ORCHARD_PEER_STANDBY
+#include "peer_standby.inc"
+#endif
 
 static void pump() {
 #ifdef ORCHARD_PEER_POLICY
@@ -97,6 +100,10 @@ static void pump() {
 #endif
     capabilityCache();
     competingCreation();
+#ifdef ORCHARD_PEER_STANDBY
+    standbyTurns();
+    standbyClaims();
+#endif
     edge();
     for (pumpFault=1;pumpFault<=5;++pumpFault) {
         Scenario s;

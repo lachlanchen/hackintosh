@@ -9,7 +9,10 @@ namespace {
 namespace Host=MarvellW8897MlanHost;
 using Result=OrchardPeerOwner::Result;
 struct Handoff {
-    const uint64_t token;
+    uint64_t token;
+#ifdef ORCHARD_PEER_STANDBY
+    bool primed=false;
+#endif
     MarvellW8897Controller card;
     IO80211SkywalkInterface station;
     Host::Context host;
@@ -43,7 +46,60 @@ static Handoff *path;
 
 #include "peer_management.inc"
 
+#ifdef ORCHARD_PEER_STANDBY
+extern "C" void peer_handoff_park(orchard_probe *first,orchard_probe *second,
+        const orchard_secondary *startup,void *adapter,t_u64 stamp) {
+    assert(!path && !objects && !blocks && first && second && !first->token && !second->token);
+    path=new Handoff(*first,*second);
+    path->enter(stamp);
+    path->primed=true;
+    auto &h=path->host;
+    h.adapter=adapter;
+    h.secondary=startup;
+    path->station.stationAddress(startup->original[0],true);
+    h.associated=h.published=0;
+    auto &c=path->card;
+    c.work.gate=false;
+    using A=OrchardPeerOwner::Advance;
+    auto prime=[&] { return c.owner.standbyService(&c,&h,false); };
+    assert(prime()==A::waiting);
+    auto &p=path->port();
+    p.open=p.base=p.peer->bsd=true;
+    assert(prime()==A::parked && c.cache.loads==1 && c.cache.bits[4]==1 && !c.cache.bits[3]);
+    c.work.gate=c.work.thread=true;
+    apple80211_virt_if_create_data req{1,{},0,6,{}};
+    memcpy(req.mac,startup->local,6);
+    assert(c.owner.typedStandby(&path->station,req)==kIOReturnSuccess);
+    assert(!strcmp(req.bsd_name,"awdl8") && !p.accepted && !c.owner.peerChannel(&path->station));
+    c.work.thread=false;
+    path->leave(0);
+}
+
+extern "C" void peer_handoff_private(const t_u8 *local) {
+    assert(path && path->primed && !path->host.associated && !path->host.published);
+    assert(path->card.work.gate && !path->port().accepted && !path->host.peerProbe.token);
+    path->station.stationAddress(local,false);
+}
+#endif
+
 extern "C" void peer_handoff_begin(orchard_probe *first,orchard_probe *second,t_u64 stamp) {
+#ifdef ORCHARD_PEER_STANDBY
+    if (path) {
+        auto &h=path->host;
+        auto &c=path->card;
+        assert(path->primed && &h.peerProbe==first && &h.peerRenew==second &&
+            h.adapter==first->reads.owner && first->token && !path->token && !h.linkGeneration);
+        path->enter(stamp);
+        path->token=h.linkGeneration=t_u32(first->token);
+        h.associated=h.published=1;
+        c.work.gate=false;
+        assert(c.owner.service(&c,&h,path->token)==OrchardPeerOwner::Advance::renewing);
+        assert(!path->port().accepted && c.work.calls==3);
+        c.work.gate=true;
+        path->leave(1);
+        return;
+    }
+#endif
     assert(!path && !objects && !blocks && first && second);
     path=new Handoff(*first,*second);
     path->enter(stamp);
@@ -75,7 +131,15 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
     auto refresh=[&] { return owner.refreshCapabilities(&path->card,&path->host,path->token); };
     assert(!owner.advertisedChannel(&path->station) && refresh()==R::refused);
     path->card.work.gate=false;
-    assert(refresh()==R::waiting && path->card.cache.loads==1);
+    unsigned loads=1;
+    auto expected=R::waiting;
+#ifdef ORCHARD_PEER_STANDBY
+    if (path->primed) {
+        expected=R::claimed;
+        loads+=unsigned(home!=6);
+    }
+#endif
+    assert(refresh()==expected && path->card.cache.loads==loads);
     path->card.work.gate=true;
     assert(owner.advertisedChannel(&path->station)==home);
     OrchardPeerOwner::Creation op(path->host.peerRenew.result,req);
@@ -87,7 +151,7 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
     assert(!strcmp(reinterpret_cast<const char *>(req.bsd_name),"awdl8"));
     assert(owner.submit(&path->station,op)==kIOReturnNotReady && !op.name());
     path->card.work.gate=false;
-    assert(refresh()==R::claimed && path->card.cache.loads==1);
+    assert(refresh()==R::claimed && path->card.cache.loads==loads);
     path->card.work.gate=true;
     assert(owner.peerChannel(&path->station)==home);
     assert(owner.create(&path->station,&req)!=kIOReturnSuccess);
@@ -598,7 +662,11 @@ extern "C" void peer_handoff_stop(t_u64 stamp,unsigned committed,unsigned read) 
     c.work.gate=false;
     auto stop=[&] { return c.owner.service(&c,&path->host,path->token,true); };
     assert(stop()==A::draining && c.terminations==1);
-    assert(c.cache.loads==2 && !c.cache.bits[4] && !c.cache.bits[3]);
+    unsigned loads=2;
+#ifdef ORCHARD_PEER_STANDBY
+    if (path->primed) loads+=unsigned(path->host.peerProbe.result.channel!=6);
+#endif
+    assert(c.cache.loads==loads && !c.cache.bits[4] && !c.cache.bits[3]);
     assert(stop()==A::draining && c.terminations==1);
     auto &p=path->port();
     p.inactive=true;

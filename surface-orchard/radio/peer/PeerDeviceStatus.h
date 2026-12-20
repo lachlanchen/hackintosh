@@ -2,6 +2,10 @@
 #pragma once
 #include "PeerTarget.h"
 #include "PeerSecondaryHost.h"
+#ifdef ORCHARD_PEER_STANDBY
+#include "PeerStandby.h"
+int orchard_read_standby(const orchard_secondary *,const void *,const void *,orchard_peer_standby *);
+#endif
 #if !defined(ORCHARD_PEER_CORE) || !defined(ORCHARD_HOST_MAILBOX)
 #error "Missing paired role owner"
 #endif

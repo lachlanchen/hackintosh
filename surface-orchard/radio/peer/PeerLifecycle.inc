@@ -20,7 +20,11 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
     if (!worker) return shutdown ? Advance::draining : Advance::rejected;
     if (!shutdown && stopping()) return Advance::rejected;
 
-    enum class Step { reject, wait, publish, renew, detach, drain, done };
+    enum class Step { reject, wait, publish, renew, detach, drain, done
+#ifdef ORCHARD_PEER_STANDBY
+        , parked
+#endif
+    };
     struct Turn {
         MarvellW8897Controller *controller;
         IO80211WorkQueue *wifi;
@@ -50,6 +54,12 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
             } else if (currentStage==Stage::waiting && !t.start) {
                 if (!o.valid() || o.port->isInactive() || !o.publishing(timeNS())) return kIOReturnNotReady;
                 if (!o.port->published()) t.next=Step::wait;
+#ifdef ORCHARD_PEER_STANDBY
+            } else if (currentStage==Stage::parked && !t.start) {
+                if (o.cache.phase!=Cache::current || !o.cache.standby || !o.cacheMatches(0,false,true) ||
+                    !o.checkStandby(o.task.token)) return kIOReturnNotReady;
+                t.next=o.task.token ? Step::renew : Step::parked;
+#endif
             }
         }
         if (t.next!=Step::reject) return kIOReturnSuccess;
@@ -58,7 +68,24 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
             else t.next=o.stop() ? Step::detach : Step::drain;
         } else if (currentStage==Stage::idle && t.start) {
             if (o.prepare(c,t.start->token,t.start->call,t.start->check)) t.next=Step::publish;
-        } else if (currentStage==Stage::waiting && !t.start && o.witness()) t.next=Step::renew;
+#ifdef ORCHARD_PEER_STANDBY
+        } else if (currentStage==Stage::idle && !t.start && o.task.controller==c &&
+                   o.task.context==c->fMlanContext && !o.task.token && o.task.last==Advance::rejected) {
+            if (o.attachPeer(c,0,&o.task.call,ownsCreation,true)) t.next=Step::publish;
+#endif
+        } else if (currentStage==Stage::waiting && !t.start && o.witness()) {
+#ifdef ORCHARD_PEER_STANDBY
+            if (o.inactivePort()) t.next=Step::parked;
+            else
+#endif
+            t.next=Step::renew;
+        }
+#ifdef ORCHARD_PEER_STANDBY
+        if (t.next==Step::parked) {
+            bool waiting=false;
+            if (!o.publishCapabilities(waiting) || !waiting) return kIOReturnNotReady;
+        }
+#endif
         return kIOReturnSuccess;
     };
     if (wifi->runAction(gated,controller,&turn,nullptr,nullptr,nullptr)!=kIOReturnSuccess ||
@@ -70,6 +97,9 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
     if (!shutdown && stopping()) return Advance::draining;
     switch (turn.next) {
     case Step::wait: return Advance::waiting;
+#ifdef ORCHARD_PEER_STANDBY
+    case Step::parked: return Advance::parked;
+#endif
     case Step::publish:
         if (publish()) return Advance::waiting;
         break;

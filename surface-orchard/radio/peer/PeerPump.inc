@@ -20,9 +20,32 @@ OrchardPeerPump *OrchardPeerPump::install(MarvellW8897Controller *c) {
 }
 
 bool OrchardPeerPump::arm(MarvellW8897Controller *c,Host *h,uint64_t generation) {
+#ifdef ORCHARD_PEER_STANDBY
+    return generation && schedule(c,h,generation);
+}
+
+bool OrchardPeerPump::prime(MarvellW8897Controller *c,Host *h) {
+    return schedule(c,h,0);
+}
+
+bool OrchardPeerPump::schedule(MarvellW8897Controller *c,Host *h,uint64_t generation) {
+    if (!c || !h || generation>UINT32_MAX || isInactive() ||
+#else
     if (!c || !h || !generation || generation>UINT32_MAX || isInactive() ||
+#endif
         c->isInactive() || c!=getProvider() || c->isCommandProhibited(0)) return false;
     IOLockLock(lock);
+#ifdef ORCHARD_PEER_STANDBY
+    if (!closing && generation && phase==Phase::active && !token && !pendingJoin &&
+        controller==c && context==h) {
+        // Do not replace the token being used by an outstanding call.
+        pendingJoin=generation;
+        sooner=true;
+        if (thread_call_cancel(call)) thread_call_enter(call);
+        IOLockUnlock(lock);
+        return true;
+    }
+#endif
     const bool startNow=!closing && phase==Phase::fresh;
     if (startNow) {
         phase=Phase::active;
@@ -38,6 +61,9 @@ bool OrchardPeerPump::arm(MarvellW8897Controller *c,Host *h,uint64_t generation)
 }
 
 bool OrchardPeerPump::measured(MarvellW8897Controller *c,Host *h,uint64_t generation) {
+#ifdef ORCHARD_PEER_STANDBY
+    if (!generation) return false;
+#endif
     IOLockLock(lock);
     const bool accepted=phase==Phase::active && !closing && !issued &&
         controller==c && context==h && token==generation;
@@ -55,6 +81,9 @@ bool OrchardPeerPump::measured(MarvellW8897Controller *c,Host *h,uint64_t genera
 // Host worker only. The edge has no authority: the next normal turn
 // still checks station identity, ports, ownership and the original timer.
 bool OrchardPeerPump::pulse(MarvellW8897Controller *c,Host *h,uint64_t generation,unsigned edge) {
+#ifdef ORCHARD_PEER_STANDBY
+    if (!generation) return false;
+#endif
     if (edge!=1 && edge!=2) return false;
     IOLockLock(lock);
     const bool accepted=phase==Phase::active && !closing && edge>notified &&
@@ -130,12 +159,22 @@ void OrchardPeerPump::turn() {
     IOLockLock(lock);
     const bool drain=closing || last==Advance::draining;
     const bool measured=urgent && !drain;
+#ifdef ORCHARD_PEER_STANDBY
+    if (!drain && !token && pendingJoin && last==Advance::parked) {
+        token=pendingJoin;
+        pendingJoin=0;
+    }
+#endif
     urgent=false;
 #ifdef ORCHARD_PEER_TURNS
     sooner=false;
 #endif
     IOLockUnlock(lock);
-    const auto next=controller->peerOwner.service(controller,context,token,drain);
+    const auto next=
+#ifdef ORCHARD_PEER_STANDBY
+        !token ? controller->peerOwner.standbyService(controller,context,drain) :
+#endif
+        controller->peerOwner.service(controller,context,token,drain);
 #ifdef ORCHARD_PEER_TURNS
     if (next==Advance::occupied) {
         // No callback ran. Leave the original request, pins and deadlines
@@ -190,6 +229,12 @@ void OrchardPeerPump::turn() {
     const auto state=stopping ? Advance::draining : next;
     if (state!=last) interval=0;
     last=state;
+#ifdef ORCHARD_PEER_STANDBY
+    if (state==Advance::parked) {
+        interval=250;
+        if (pendingJoin) sooner=true;
+    } else
+#endif
     if (state==Advance::renewing && listening) interval=8;
     else if (state==Advance::renewing && !waiting) interval=250;
     else {

@@ -116,6 +116,8 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
     UInt32 appleMask=0x3e0000;
 #endif
     bool current() const { return queue->gated && valid && !inactive; }
+    bool attachmentCurrent() const { return current(); }
+    const uint8_t *portAddress(unsigned slot) const { return binding.local[slot]; }
     bool inspect(IO80211SkywalkInterface *station,orchard::wifi::PeerPortReport &) {
         assert(current() && network && station->network!=network);
         return !stale && !memcmp(network->addr,binding.local[1],6);

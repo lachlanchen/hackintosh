@@ -1,0 +1,52 @@
+--- a/Contents/MacOS/MarvellW8897Controller.hpp
++++ b/Contents/MacOS/MarvellW8897Controller.hpp
+@@ -131,1 +131,2 @@
+-    void peerPulse(MarvellW8897MlanHost::Context *,uint64_t,unsigned);
++    void peerPulse(MarvellW8897MlanHost::Context *,uint64_t,unsigned);
++    void primePeer(OrchardInfra *);
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -899,1 +899,9 @@
+-#include "PeerPump.inc"
++#include "PeerPump.inc"
++
++void MarvellW8897Controller::primePeer(OrchardInfra *source) {
++    auto q=getWorkQueue();
++    if (q && q->inGate() && source && source==wifi && source->getBSDInterface() &&
++        !__atomic_load_n(&fStopping,__ATOMIC_ACQUIRE) && !isInactive() &&
++        __atomic_load_n(&radioState,__ATOMIC_ACQUIRE)==1 && fMlanContext && peerPump)
++        (void)peerPump->prime(this,fMlanContext);
++}
+@@ -954,2 +962,10 @@
+-    if (!queue || !queue->inGate() || !card || stopped || !up || !published ||
+-        phase!=Phase::idle || card->isCommandProhibited(0) || card->wifi!=this ||
++    if (queue && queue->inGate() && card && !stopped && !up && published &&
++        !noticeFailed && !offAfterScan && !offAfterLeave && !announcing &&
++        (phase==Phase::idle || phase==Phase::scanning) &&
++        !card->isCommandProhibited(0) && card->wifi==this &&
++        !isCommandProhibited(APPLE80211_IOC_VIRTUAL_IF_CREATE)) {
++        if (!data) return kIOReturnBadArgument;
++        return card->peerOwner.typedStandby(this,*data);
++    }
++    if (!queue || !queue->inGate() || !card || stopped || !up || !published ||
++        phase!=Phase::idle || card->isCommandProhibited(0) || card->wifi!=this ||
+--- a/orchard/NativeFlow.inc
++++ b/orchard/NativeFlow.inc
+@@ -34,3 +34,4 @@
+-        return kIOReturnSuccess;
+-    }
+-    case Request::linkUpdate:
++        card->primePeer(this);
++        return kIOReturnSuccess;
++    }
++    case Request::linkUpdate:
+@@ -377,1 +378,2 @@
+-            availability(value==1);
++            availability(value==1);
++            if (value && published && !noticeFailed && !stopped && card) card->primePeer(this);
+--- a/orchard/NativeApple.hpp
++++ b/orchard/NativeApple.hpp
+@@ -28,1 +28,2 @@
+-    bool configure(MarvellW8897Controller *);
++#include "PeerStationMatch.inc"
++    bool configure(MarvellW8897Controller *);

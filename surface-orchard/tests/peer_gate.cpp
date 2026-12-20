@@ -7,6 +7,9 @@
 extern "C" {
 #include "mlan.h"
 #include "PeerMailbox.h"
+#ifdef ORCHARD_PEER_STANDBY
+#include "PeerDeviceStatus.h"
+#endif
 }
 
 struct TestMbuf {
@@ -28,6 +31,9 @@ struct Context {
     t_u64 windowOpening=0,windowLatest=0,windowNext=0;
     orchard_local_schedule windowClock{};
     t_u64 windowSample=0;
+#ifdef ORCHARD_PEER_STANDBY
+    const orchard_secondary *secondary=nullptr;
+#endif
 #ifdef ORCHARD_PEER_TURNS
     t_u32 peerSignal=0;
 #endif
@@ -37,6 +43,14 @@ static t_u64 clockNs;
 static const t_u64 *workerNow;
 static unsigned fault,scheduled;
 static bool isShuttingDown(Context *host) { return host->closing; }
+#ifdef ORCHARD_PEER_STANDBY
+bool readStandby(Context *host,orchard_peer_standby &out) {
+    // The C radio harness sets pmoal_handle to its adapter, not the
+    // C++ Context used to dispatch the host controller callbacks.
+    return host && !isShuttingDown(host) &&
+        orchard_read_standby(host->secondary,host->adapter,host->adapter,&out);
+}
+#endif
 static bool locked;
 static size_t mbuf_pkthdr_len(mbuf_t b) { return b->n; }
 static int mbuf_copydata(mbuf_t b,size_t offset,size_t n,void *dst) {

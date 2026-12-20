@@ -205,6 +205,16 @@ service reported five successful starts, five successful stops and no
 failed starts. These counts do not identify a specific advertisement.
 No recipient names or payloads in Git.
 
+In a later five-minute window on Auto, the owner reported an iPad
+cancellation after dragging an item. The Mac had no AWDL interface or
+confirmed claim. The Wi-Fi service logged 151 AWDL interface failures
+(including periodic retries, **not** 151 transfers). Peer service
+resolution failures and timeouts preceded cancellation messages.
+The local logs do not establish an intentional decline on the iPad.
+The [private-address change](NATIVE-WIFI.md#a-peer-request-before-joining-wi-fi)
+is a separate regression fix in an uninstalled build, not a demonstrated
+explanation of this particular cancellation.
+
 ### Check receipt on an iPad or iPhone
 
 These manual tests run as the signed-in user in Terminal. They are

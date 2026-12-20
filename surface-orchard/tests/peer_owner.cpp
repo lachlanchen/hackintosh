@@ -33,6 +33,9 @@ bool replyPeer(Context *,const orchard_peer_registration &,orchard_sync_key,
                uint64_t &,orchard_sync_request *) { return false; }
 struct Context {
     orchard_peer_registration first{},second{};
+#ifdef ORCHARD_PEER_STANDBY
+    orchard_peer_standby start{};
+#endif
     unsigned reviews=0,disconnectAt=0;
     bool ready=false,accept=true,paired=false;
     unsigned pairChecks=0,losePair=0;
@@ -93,6 +96,13 @@ orchard_change_progress peerProgress(Context *ctx,const orchard_peer_registratio
     if (ctx->wait && ctx->queued==ticket) return OrchardChangePending;
     return ctx->queued==ticket && !ctx->cancelled ? OrchardChangeCanConfirm : OrchardChangeInvalid;
 }
+#ifdef ORCHARD_PEER_STANDBY
+bool readStandby(Context *ctx,orchard_peer_standby &out) {
+    if (!ctx || !orchard_standby_valid(&ctx->start)) return false;
+    out=ctx->start;
+    return true;
+}
+#endif
 bool stationPeerCurrent(Context *ctx,const orchard_peer_registration &r) {
     if (!ctx) return false;
     ++ctx->reviews;
@@ -142,6 +152,11 @@ struct Scenario {
         station.controller=&c;
         host.first={{1,3},5,21,now-1000,now,0x102,{{2,0,0,0,0,1},{2,0,0,0,0,2}},{2,0,0,0,0,3},6};
         assert(orchard_registration_valid(&host.first));
+#ifdef ORCHARD_PEER_STANDBY
+        host.start={host.first.adapter,{host.first.epoch[0],host.first.epoch[1]},{}};
+        memcpy(host.start.local,host.first.local,sizeof(host.start.local));
+        station.stationAddress(host.start.local[0],true);
+#endif
     }
     bool begin() {
         IONetworkInterface *out=nullptr;

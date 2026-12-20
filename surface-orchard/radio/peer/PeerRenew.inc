@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Callers pin Context until after return. No connect-lock acquisition
 // on the IO80211 work queue and no callback into the controller here.
+#if defined(ORCHARD_PEER_STANDBY) && defined(ORCHARD_PEER_DEVICE)
+bool readStandby(Context *host,orchard_peer_standby &out) {
+    orchard_peer_standby value{};
+    if (!host || isShuttingDown(host) ||
+        !__atomic_load_n(&host->initComplete,__ATOMIC_ACQUIRE) ||
+        !orchard_read_standby(&host->secondary,host->adapter,host,&value) ||
+        !__atomic_load_n(&host->initComplete,__ATOMIC_ACQUIRE) || isShuttingDown(host))
+        return false;
+    out=value;
+    return true;
+}
+#endif
+
 static bool samePeerHost(Context *host,t_ptr generation) {
     return generation && generation<=UINT32_MAX && !isShuttingDown(host) &&
         __atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE)==generation &&

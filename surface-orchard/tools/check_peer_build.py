@@ -371,6 +371,9 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         common.extend(["-include",ROOT/"radio/peer/PeerTarget.h"])
         subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-device-slot.patch"],
                        cwd=tmp,stdin=subprocess.DEVNULL,check=True,timeout=10)
+        if "-DORCHARD_PEER_STANDBY" in common:
+            subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-standby-slot.patch"],
+                           cwd=tmp,stdin=subprocess.DEVNULL,check=True,timeout=10)
         if policy:
             require(independent, "Policy read requires independent startup")
             subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-policy.patch"],
@@ -425,6 +428,9 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
                 "Wireless medium requires the mapped Home candidate")
         if "-DORCHARD_PEER_TURNS" in flags:
             subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-claim-turns.patch"],
+                           cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
+        if "-DORCHARD_PEER_STANDBY" in flags:
+            subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-standby.patch"],
                            cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
         controller = overlay/WIFI/"MarvellW8897Controller.cpp"
         before = controller.read_bytes()
@@ -485,7 +491,7 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
 def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False,
           private_station=False, independent=False, policy=False, channel_map=False, home36=False,
           wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False,
-          peer_subtype=False, controller_peer=False):
+          peer_subtype=False, controller_peer=False, standby=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -499,6 +505,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not defer_home or claim_turns, "Deferred home requires the paired turn worker")
     require(not peer_subtype or wireless_medium, "Peer subtype requires the isolated wireless station")
     require(not controller_peer or (peer_subtype and claim_turns), "Controller peer needs subtype and claim turns")
+    require(not standby or controller_peer, "Standby requires the isolated controller peer")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -546,12 +553,13 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
 
     peer_object, port_object = tmp/"peer-if.o", tmp/"peer-port.o"
     port_flags = ["-DORCHARD_PEER_SUBTYPE"] if peer_subtype else []
+    standby_flags = ["-DORCHARD_PEER_STANDBY"] if standby else []
     for name, obj in (("PeerVirtual", peer_object), ("PeerPort", port_object)):
         clang([*(a for a in cpp if a != "-fsyntax-only"), "-I", tmp,
                "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-fno-builtin", "-fno-common",
                "-Os", "-DDRIVER_PRIVATE", "-DAPPLE", "-DNeXT", "-fapple-kext", "-fasm-blocks",
                "-Werror", "-Wframe-larger-than=2048", "-DORCHARD_PEER_FIXTURE", "-c",
-               *(port_flags if name=="PeerPort" else []), ROOT/f"radio/peer/{name}.cpp", "-o", obj], cxx=True)
+               *standby_flags, *(port_flags if name=="PeerPort" else []), ROOT/f"radio/peer/{name}.cpp", "-o", obj], cxx=True)
     verify_object(kernel, peer_object, peer_symbols("-ju", peer_object))
     check_port(kernel, entries(Image(port_object, 1), PORT, 340), peer_symbols("-ju", port_object),
                peer_symbols("-jgU", peer_object), peer_subtype=peer_subtype)
@@ -581,7 +589,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         return warnings
 
     # stage_owner recompiles PeerPort.cpp for the final network controller.
-    direct = ["-DWIFI_DIRECT_SUPPORT", "-DORCHARD_PEER_FIXTURE", *port_flags]
+    direct = ["-DWIFI_DIRECT_SUPPORT", "-DORCHARD_PEER_FIXTURE", *port_flags, *standby_flags]
     if home36:
         direct.append("-DORCHARD_HOME_36")
     if rx_evidence:
@@ -676,6 +684,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     for name in ("port", "owner"):
         test = tmp/f"peer-{name}-test"
         station_flags = ["-DORCHARD_PEER_STATION"] if private_station else []
+        station_flags.extend(standby_flags)
         if name=="port":
             station_flags.extend(port_flags)
         if name=="owner" and controller_peer:

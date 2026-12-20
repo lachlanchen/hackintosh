@@ -32,7 +32,7 @@ def personality(original, *, independent=False):
 
 def build(source,reference,audit,threads,*,private_station=False,independent=False,policy=False,channel_map=False,
           home36=False,wireless_medium=False,rx_evidence=False,rx_erp=False,claim_turns=False,defer_home=False,
-          peer_subtype=False,controller_peer=False):
+          peer_subtype=False,controller_peer=False,standby=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -49,6 +49,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not peer_subtype or wireless_medium,"Use --wireless-medium for --peer-subtype")
     require(not controller_peer or (peer_subtype and claim_turns),
             "Use --peer-subtype and --claim-turns for --controller-peer")
+    require(not standby or controller_peer,"Use --controller-peer for --standby")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
@@ -56,7 +57,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
               private_station=private_station,independent=independent,policy=policy,channel_map=channel_map,
               home36=home36,wireless_medium=wireless_medium,rx_evidence=rx_evidence,rx_erp=rx_erp,
               claim_turns=claim_turns,defer_home=defer_home,peer_subtype=peer_subtype,
-              controller_peer=controller_peer)
+              controller_peer=controller_peer,standby=standby)
         binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map,
                       controller_peer=controller_peer)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
@@ -93,6 +94,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-subtype."
         if controller_peer:
             prefix="station-controller."
+        if standby:
+            prefix="station-standby."
         out=Path(tempfile.mkdtemp(dir=parent,prefix=prefix))
         bundle.rename(out/bundle.name)
         print("Private candidate:",out.name,"No driver loaded or boot change.")
@@ -116,9 +119,10 @@ if __name__=="__main__":
     parser.add_argument("--defer-home",action="store_true",help="Skip an unsupported first primary until one clean rejoin")
     parser.add_argument("--peer-subtype",action="store_true",help="Request the Wi-Fi subtype before peer attachment")
     parser.add_argument("--controller-peer",action="store_true",help="Bind a confirmed Apple claim to its controller")
+    parser.add_argument("--standby",action="store_true",help="Prepare an inactive firmware-verified peer before station join")
     opts=parser.parse_args()
     build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer,
           private_station=opts.private_station,independent=opts.independent,policy=opts.observe_policy,
           channel_map=opts.observe_map,home36=opts.home_36,wireless_medium=opts.wireless_medium,
           rx_evidence=opts.rx_evidence,rx_erp=opts.rx_erp,claim_turns=opts.claim_turns,defer_home=opts.defer_home,
-          peer_subtype=opts.peer_subtype,controller_peer=opts.controller_peer)
+          peer_subtype=opts.peer_subtype,controller_peer=opts.controller_peer,standby=opts.standby)

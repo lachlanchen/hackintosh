@@ -20,8 +20,14 @@ bool OrchardPeerOwner::controllerCurrent() const {
 
 bool OrchardPeerOwner::associateController() {
     using Ref=Task::Reference;
-    if (task.reference!=Ref::none || task.namedByFamily || !claimed ||
-        stage!=Stage::checking || !valid() || !peer || !port || !port->published() ||
+    if (task.reference!=Ref::none || task.namedByFamily ||
+#ifdef ORCHARD_PEER_STANDBY
+        (!(claimed && stage==Stage::checking) &&
+            !(!claimed && stage==Stage::parked && cache.phase==Cache::current && standbyAvailable(station))) ||
+#else
+        !claimed || stage!=Stage::checking ||
+#endif
+        !valid() || !peer || !port || !port->published() ||
         peer->getController()!=card || peer->getInterfaceRole()!=APPLE80211_VIF_AWDL) return false;
     auto existing=orchardGetAwdl(card);
     if (existing && existing!=peer) return false;

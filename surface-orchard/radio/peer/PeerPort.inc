@@ -14,7 +14,7 @@ OrchardPeerPort::Turn::~Turn() {
 }
 
 bool OrchardPeerPort::configure(OrchardPeerInterface *p,IO80211SkywalkInterface *sta) {
-    if (peer || !p || !sta || sta==p || !p->current() || sta->isInactive() ||
+    if (peer || !p || !sta || sta==p || !p->attachmentCurrent() || sta->isInactive() ||
         sta->getController()!=p->card || sta->getInterfaceRole()!=1 || !sta->getBSDInterface() ||
         !IOEthernetInterface::init(p->card)) return false;
     turnLock=IORecursiveLockAlloc();
@@ -23,11 +23,11 @@ bool OrchardPeerPort::configure(OrchardPeerInterface *p,IO80211SkywalkInterface 
     sta->retain();
     peer=p;
     station=sta;
-    memcpy(address,p->binding.local[1],sizeof(address));
+    memcpy(address,p->portAddress(1),sizeof(address));
     // 1498 bytes including the Ethernet header; the peer SNAP adds 16.
     return setMaxTransferUnit(1484) && getMaxTransferUnit()==1484 &&
            setProperty("HiddenInterface",kOSBooleanTrue) &&
-           setProperty(kIOMACAddress,address,sizeof(address)) && p->current();
+           setProperty(kIOMACAddress,address,sizeof(address)) && p->attachmentCurrent();
 }
 
 // IOEthernetInterface::init AND configureInterface can both install the
@@ -141,7 +141,7 @@ static bool orchardPeerDown(ifnet_t fn) {
 #include "PeerGroupPort.inc"
 
 bool OrchardPeerPort::eligible(ifnet_t fn) const {
-    if (!fn || !peer || !station || !peer->current() || !peer->queue->inGate() ||
+    if (!fn || !peer || !station || !peer->attachmentCurrent() || !peer->queue->inGate() ||
         isInactive() || station->isInactive() || peer->getBSDInterface() || published() ||
         __atomic_load_n(&closed,__ATOMIC_ACQUIRE) ||
         getController()!=peer->card || station->getController()!=peer->card ||
@@ -152,8 +152,8 @@ bool OrchardPeerPort::eligible(ifnet_t fn) const {
     return main && main!=fn && name && !strcmp(name,"awdl") && ifnet_addrlen(fn)==6 &&
         orchardPeerDown(fn) && ifnet_index(fn) && ifnet_index(main) &&
         ifnet_index(fn)!=ifnet_index(main) && ifnet_addrlen(main)==6 &&
-        !ifnet_lladdr_copy_bytes(main,hardware,6) && !memcmp(hardware,peer->binding.local[0],6) &&
-        peer->current() && station->getBSDInterface()==main;
+        !ifnet_lladdr_copy_bytes(main,hardware,6) && !memcmp(hardware,peer->portAddress(0),6) &&
+        peer->attachmentCurrent() && station->getBSDInterface()==main;
 }
 
 IOReturn OrchardPeerPort::gated(Step step) {
@@ -230,7 +230,7 @@ IOReturn OrchardPeerPort::attachToDataLinkLayer(IOOptionBits opts,void *arg) {
     if (fn && !gated(Step::inspect) && fn==getIfnet() && !ifnet_lladdr_copy_bytes(fn,original,6) &&
         !__atomic_load_n(&closed,__ATOMIC_ACQUIRE) && orchardPeerDown(fn) &&
         (!memcmp(original,address,6) ||
-         (!memcmp(original,peer->binding.local[0],6) && !ifnet_set_lladdr(fn,address,6))) &&
+         (!memcmp(original,peer->portAddress(0),6) && !ifnet_set_lladdr(fn,address,6))) &&
         !gated(Step::publish) && published()) return kIOReturnSuccess;
     __atomic_store_n(&closed,true,__ATOMIC_RELEASE);
     if (!prepared || !gated(Step::withdraw)) {
