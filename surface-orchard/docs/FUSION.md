@@ -21,6 +21,19 @@ For the separate local IR test follow [passive still](CAMERA.md#independent-pass
 Rollback: `configfile /auto.cfg` for the owner-tested USB station
 and color cameras, or shut down and remove the Kingston for daily macOS.
 
+**Optional GTX check during that same boot.** On the prepared Kingston
+only, type **`configfile /gpu/check`** instead of `configfile /clock.cfg`.
+This is not the old `gpu.cfg`. It reports whether UEFI has an existing
+RAM copy of the ROM, waits five seconds and continues into the **same**
+Clock loader. No second boot or hotkey. A missing copy, short copy or
+unvalidated match can display `Application failed, r = 14` and
+`image not loaded` before **Continuing to Clock**. Note just the
+`Orchard PCI` status and size if visible. Keep any fingerprint private.
+If control returns to the GRUB prompt, use `configfile /clock.cfg`
+directly. The [preflight](NVIDIA-RESEARCH.md#optional-clock-preflight)
+is verified on disk and in a VM, not on Surface firmware. It does not
+access the GPU registers, initialize the GPU or enable CUDA.
+
 **Optional clock sample, not a login job.** Only after confirming
 recovery, visible screen, stable AC and independent network, saved work,
 Camera closed and lights off, someone present and a joined station

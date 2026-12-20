@@ -4305,7 +4305,8 @@ SHA-256 implementation in the same EDK II tree's Mbed TLS 3.3.0.
 The default, metadata-only build still has the hash above. The separate
 20,992-byte diagnostic built twice with SHA-256
 `384f408aab251388f600b7d5c0a501e3035bb1fbec24d58ae614e115d328bbe1`.
-It is not installed and is not run by any boot profile.
+It is never run by the regular boot profiles. See the optional,
+separately invoked [Clock preflight](#optional-clock-preflight) below.
 
 The extra line is for a **private byte comparison**. A full 512 KiB or
 576 KiB RAM copy must match the specific Surface structure and remain
@@ -4328,6 +4329,50 @@ This explains why a short cache can be inconclusive. Do not read past it.
 The host tests checked both full-size results against CommonCrypto and
 withheld the digest in 22 other size/stability cases. This is not a
 measurement of the Surface firmware or the GTX.
+
+#### Optional Clock preflight
+
+**2026-12-21.** The two new files on the original Kingston are
+`/gpu/cache.efi` and `/gpu/check`. The [separate publisher](../tools/stage_gp106_cache.py)
+pins both files and compares two independent builds. It creates an
+exclusive directory on the identified removable FAT volume, writes the
+command last and never replaces a file. It checks Clock, the other
+automatic profiles, loaders and recovery files before and after.
+No Boot#### entry, modified GRUB menu, internal EFI change, scheduled
+GPU operation or new profile. Ordinary Clock bypasses the reader.
+
+For an attended report and Clock in **one** trip through the USB boot
+menu, follow [Clock](FUSION.md#clock) but enter `configfile /gpu/check`
+at GRUB. The check is not `gpu.cfg`. The reader reports to the screen
+only. Keep private any digest that it displays. It retains the original
+EFI_NOT_FOUND status unless the strict reader accepted a layout.
+Thus the tested Ubuntu loader can print error 14 even after a valid
+diagnostic report. The script prints **Continuing to Clock**, waits
+five seconds and calls the unchanged `clock.cfg`. A load error with
+no `Orchard PCI` line is not a cache observation. No change in Secure
+Boot policy is required or intended; skip the reader if not permitted.
+
+The [VM test](../tools/check_gp106_cache.py) used the pinned Ubuntu
+loader pair, synthetic OpenCore settings, a stale variable file and a
+different exit marker for the control and trial loaders. With the
+[virtual boot inputs](#virtual-boot-regression) and EFI build inputs
+above, run as an ordinary user:
+
+```sh
+python3 -B tools/check_gp106_cache.py "$LLVM" "$EDK" --fingerprint \
+  --qemu "$QEMU" --bios "$BIOS" --clock-boot "$MOD_ARCHIVE" "$UBUNTU_BOOT" --keep
+```
+
+Direct Clock, missing application, absent test device, 512-byte cache,
+512 KiB generated Surface cache and return to direct Clock all reached
+the trial marker with the expected in-memory boot arguments. The four
+optional runs logged the GRUB continuation after the expected report
+or missing helper. Neither direct run reported a cache. The full
+generated digest matched the reference, and the disk and persistent
+test argument were unchanged. The seven original GRUB regression
+boots passed separately. These tests did not use the physical GPU.
+On the recorded machine `python3 -B tools/stage_gp106_cache.py check`
+verifies the two files without publication. No Surface result yet.
 
 #### Compare a saved Surface extension
 

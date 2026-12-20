@@ -2,8 +2,11 @@ import struct
 import sys
 from pathlib import Path
 import unittest
+from hashlib import sha256
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import check_gp106_cache as cache
 from check_gp106_cache import verify
 
 
@@ -39,6 +42,52 @@ class FirmwareApplicationTests(unittest.TestCase):
         for slot in (0, 1, 9, 11, 12, 13, 14):
             self.refuse(self.optional + 112 + 8*slot, 0x1000)
             self.refuse(self.optional + 116 + 8*slot, 1)
+
+    def test_cache_invocation_is_separate_from_direct_clock(self):
+        app = bytes(self.app)
+        with self.assertRaises(ValueError):
+            cache.clock_files("empty", app)
+        with patch.object(cache, "APP_HASH", sha256(app).hexdigest()):
+            regular = cache.clock_files("direct", app)
+            self.assertEqual(regular, {"gpu/check": cache.CLOCK_CHECK, "gpu/cache.efi": app})
+            self.assertEqual(regular, cache.clock_files("return", app))
+            for label in ("empty", "short", "fixture", "absent"):
+                files = cache.clock_files(label, app)
+                self.assertEqual(files.pop("boot/grub/grub.cfg"), b"configfile /gpu/check\n")
+                self.assertEqual(files, regular if label != "absent" else {"gpu/check": cache.CLOCK_CHECK})
+            with self.assertRaises(ValueError):
+                cache.clock_files("other", app)
+        self.assertEqual(cache.CLOCK_CHECK.splitlines()[-1], b"configfile /clock.cfg")
+        self.assertEqual(cache.CLOCK_CHECK.count(b"chainloader "), 1)
+        for label in ("empty", "../fixture", "short,invalid"):
+            with self.assertRaises(ValueError):
+                cache.virtual_card(label)
+
+    def test_grub_must_return_with_only_the_expected_report(self):
+        stamp = b"0" * 64
+        digest = b"Cache SHA256: " + stamp + b"\r\n"
+        for label in ("direct", "return", "absent", *cache.EXPECTED):
+            expected = cache.EXPECTED.get(label)
+            serial = cache.REPORT + expected + b"\r\n" if expected else b""
+            if label == "fixture":
+                serial += digest
+            if label not in ("direct", "return"):
+                with self.assertRaises(ValueError):
+                    cache.check_return(label, serial, stamp)
+                if expected:
+                    with self.assertRaises(ValueError):
+                        cache.check_return(label, cache.RESUME + b"\n" + serial, stamp)
+                serial += cache.RESUME + b"\n"
+            cache.check_return(label, serial, stamp)
+            for extra in (cache.REPORT, digest, cache.RESUME, b"x" * (1024*1024+1)):
+                with self.assertRaises(ValueError):
+                    cache.check_return(label, serial + extra, stamp)
+            if expected:
+                with self.assertRaises(ValueError):
+                    cache.check_return(label, b"", stamp)
+        with self.assertRaises(ValueError):
+            result = cache.REPORT + cache.EXPECTED["fixture"] + b"\r\n" + digest + cache.RESUME
+            cache.check_return("fixture", result, b"1" * 64)
 
     def test_single_file_backed_entry(self):
         self.refuse(self.section + 36, 0xe0000020)

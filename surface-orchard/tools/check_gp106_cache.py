@@ -14,6 +14,18 @@ GPU = ROOT / "gpu/gp106"
 FLAGS = ("-std=c++17", "-Wall", "-Wextra", "-Werror", "-fshort-wchar", "-mno-red-zone",
          "-fno-exceptions", "-fno-rtti", "-fno-stack-protector", "-ffreestanding", "-Os")
 TARGET = "--target=x86_64-pc-windows-msvc"
+APP_HASH = "384f408aab251388f600b7d5c0a501e3035bb1fbec24d58ae614e115d328bbe1"
+CLOCK_CHECK = b"""if chainloader /gpu/cache.efi; then
+  boot
+fi
+echo 'Optional ROM report ended. An unavailable cache is OK. Continuing to Clock.'
+sleep --interruptible 5
+configfile /clock.cfg
+"""
+REPORT = b"Orchard PCI 02:00.0 ROM cache: "
+RESUME = b"Continuing to Clock."
+EXPECTED = {"empty": b"no matching location", "fixture": b"Surface metadata only, NOT validated",
+            "short": b"no validated GP106 layout, bytes 0x00000200"}
 
 
 def run(args, work):
@@ -116,6 +128,73 @@ def test_host(edk, work, *, fingerprint=False):
     run(["./host", "--efi-cache"], work)
 
 
+def virtual_card(label):
+    # Two virtual bridges place the test function at segment 0, bus 2.
+    if label not in ("short", "fixture"):
+        raise ValueError("Unexpected generated card")
+    return ["-device", "pci-bridge,id=upstream,chassis_nr=1,addr=4",
+            "-device", "pci-bridge,bus=upstream,id=secondary,chassis_nr=2,addr=0",
+            "-device", "pci-testdev,bus=secondary,addr=0,romfile=" + label + ".rom,rombar=1"]
+
+
+def clock_files(label, app):
+    if label not in (*EXPECTED, "absent", "direct", "return"):
+        raise ValueError("Unexpected Clock test")
+    verify(app)
+    if sha256(app).hexdigest() != APP_HASH:
+        raise ValueError("Cache application does not match the reviewed build")
+    files = {"gpu/check": CLOCK_CHECK}
+    if label != "absent":
+        files["gpu/cache.efi"] = app
+    if label not in ("direct", "return"):
+        files["boot/grub/grub.cfg"] = b"configfile /gpu/check\n"
+    return files
+
+
+def check_return(label, serial, stamp):
+    expected = EXPECTED.get(label)
+    ran_check = label not in ("direct", "return")
+    if label not in (*EXPECTED, "absent", "direct", "return") or len(serial) > 1024*1024:
+        raise ValueError("Unknown Clock test or oversized console")
+    marker = serial.find(RESUME)
+    lines = serial[:marker].splitlines() if marker >= 0 else []
+    if (serial.count(RESUME) != int(ran_check) or serial.count(REPORT) != int(expected is not None)
+            or (expected and not any(line.endswith(REPORT + expected) for line in lines))
+            or serial.count(b"Cache SHA256: ") != int(label == "fixture")
+            or (label == "fixture" and not any(line.endswith(b"Cache SHA256: " + stamp) for line in lines))):
+        raise ValueError("Unexpected cache report in GRUB test: " + label)
+
+
+def clock_handoff(qemu, bios, work, app, llvm, archive, grub_dir):
+    from io import BytesIO
+    import zipfile
+    import check_mapper_vm as vm
+
+    data = vm.archive_data(archive)
+    grub = vm.grub_files(grub_dir)
+    blank = vm.firmware(bios, "edk2-i386-vars.fd.bz2", vm.STORE)
+    (work / "vars.fd").write_bytes(vm.seeded(blank))
+    trial = vm.observer(work, llvm, alternate=True)
+    control = vm.observer(work, llvm)
+    stamp = sha256((work / "fixture.rom").read_bytes()).hexdigest().encode("ascii")
+    with zipfile.ZipFile(BytesIO(data)) as z:
+        for label in ("direct", "absent", "empty", "short", "fixture", "return"):
+            card = None if label == "empty" else "short" if label == "short" else "fixture"
+            disk = vm.media(work, z, control, True, "nvram.plist", False, grub=grub, trial=trial,
+                            clock=(label, app))
+            before = sha256(disk.read_bytes()).digest()
+            console = work / "serial.log"
+            console.unlink(missing_ok=True)
+            result = vm.guest(qemu, bios, work, disk, cache_fixture=card)
+            if (result != b"trial:new:ram\n" or sha256(disk.read_bytes()).digest() != before
+                    or not vm.retained((work / "vars.fd").read_bytes(), len(blank))):
+                raise ValueError("Unexpected loader, media or variable result: " + label)
+            check_return(label, console.read_bytes(), stamp)
+            disk.unlink()
+            print(f"Clock VM {label}: expected report and trial loader. Media and boot arguments unchanged.",
+                  flush=True)
+
+
 def guest(qemu, bios, work, app, *, fingerprint=False):
     from check_mapper_vm import firmware, CODE, STORE
     from pyfatfs.PyFat import PyFat
@@ -140,14 +219,10 @@ def guest(qemu, bios, work, app, *, fingerprint=False):
             "-drive", "if=pflash,unit=0,format=raw,readonly=on,file=code.fd",
             "-drive", "if=pflash,unit=1,format=raw,file=vars.fd",
             "-drive", "if=ide,index=0,format=raw,snapshot=on,file=cache.img"]
-    emulate(args, work, "empty", b"no matching location")
+    emulate(args, work, "empty", EXPECTED["empty"])
     if not fingerprint:
         return
-    # Two virtual bridges place the test function at segment 0, bus 2.
-    devices = ["-device", "pci-bridge,id=upstream,chassis_nr=1,addr=4",
-               "-device", "pci-bridge,bus=upstream,id=secondary,chassis_nr=2,addr=0"]
-    for label, expected in (("fixture", b"Surface metadata only, NOT validated"),
-                            ("short", b"no validated GP106 layout, bytes 0x00000200")):
+    for label in ("fixture", "short"):
         fixture = subprocess.check_output(["./host", "--efi-" + label], cwd=work, timeout=60)
         if len(fixture) != 0x80000 or fixture[:2] != b"\x55\xaa":
             raise ValueError("Expected a generated 512 KiB test image")
@@ -156,8 +231,7 @@ def guest(qemu, bios, work, app, *, fingerprint=False):
             output.write(fixture)
         (work / "vars.fd").write_bytes(blank)
         stamp = b"Cache SHA256: " + sha256(fixture).hexdigest().encode("ascii") if label == "fixture" else None
-        target = "pci-testdev,bus=secondary,addr=0,romfile=" + filename + ",rombar=1"
-        emulate([*args, *devices, "-device", target], work, label, expected, stamp)
+        emulate([*args, *virtual_card(label)], work, label, EXPECTED[label], stamp)
 
 
 def emulate(args, work, label, expected, stamp=None):
@@ -171,7 +245,7 @@ def emulate(args, work, label, expected, stamp=None):
                     raise ValueError("Unexpected virtual console size")
                 if log.is_file():
                     serial = log.read_bytes()
-                    prefix = b"Orchard PCI 02:00.0 ROM cache: "
+                    prefix = REPORT
                     if prefix + expected in serial and (not stamp or stamp in serial):
                         print(f"OVMF {label}: expected cache result. No real hardware.")
                         return
@@ -196,12 +270,16 @@ def main():
     parser.add_argument("edk", type=Path)
     parser.add_argument("--qemu", type=Path)
     parser.add_argument("--bios", type=Path)
+    parser.add_argument("--clock-boot", nargs=2, type=Path, metavar=("OC_ARCHIVE","GRUB_DIR"),
+                        help="Test return through GRUB to Clock in the virtual machine")
     parser.add_argument("--fingerprint", action="store_true",
                         help="Report the SHA-256 of a matching full-size Surface RAM cache only")
     parser.add_argument("--keep", action="store_true", help="Retain the test application under build only")
     args = parser.parse_args()
     if os.getuid() == 0 or os.geteuid() == 0 or bool(args.qemu) != bool(args.bios):
         parser.error("Run unprivileged. Provide both --qemu and --bios or neither")
+    if args.clock_boot and not (args.qemu and args.fingerprint):
+        parser.error("--clock-boot requires --qemu, --bios and --fingerprint")
     llvm, edk = args.llvm.resolve(strict=True), args.edk.resolve(strict=True)
     folder = ROOT / "build"
     folder.mkdir(exist_ok=True)
@@ -214,6 +292,9 @@ def main():
         if args.qemu:
             guest(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), work, app,
                   fingerprint=args.fingerprint)
+            if args.clock_boot:
+                clock_handoff(args.qemu.resolve(strict=True), args.bios.resolve(strict=True),
+                              work, app, llvm, *args.clock_boot)
         if args.keep:
             out = Path(tempfile.mkdtemp(dir=folder, prefix="gp106-app.")) / "Cache.efi"
             with out.open("xb") as handle:

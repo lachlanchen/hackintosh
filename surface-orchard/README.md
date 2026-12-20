@@ -30,6 +30,8 @@ For the latest attended USB test use [`configfile /clock.cfg`](docs/FUSION.md#cl
 on the prepared Kingston. **No A or T key.** This entry keeps automatic
 device startup while adding a manual [policy and station clock check](docs/NATIVE-WIFI.md#channel-assignment-and-receive-time)
 and the [passive IR still](docs/CAMERA.md#independent-passive-infrared).
+For the optional [GTX firmware cache report](docs/NVIDIA-RESEARCH.md#optional-clock-preflight)
+on the same trip, enter `configfile /gpu/check` instead. It continues to Clock.
 The profile is verified on disk, not yet boot-tested. It does not enable
 CUDA or complete AirDrop. The older [One T](docs/FUSION.md#one) manual
 profile intentionally holds the radio during GPU tests.

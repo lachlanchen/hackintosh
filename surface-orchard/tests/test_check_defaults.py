@@ -59,6 +59,10 @@ class DefaultTests(unittest.TestCase):
                 with patch.object(sync, "TREE", defaults.fingerprint(manual)):
                     defaults.check_usb(root)
                     self.assertIn("configfile /sync.cfg with no second hotkey", out.getvalue())
+                    reader = root / "gpu"
+                    reader.mkdir()
+                    self.assertRaisesRegex(ValueError, "needs Clock", defaults.check_usb, root)
+                    reader.rmdir()
                     newer, other = root / "clock.cfg", root / "SB2/clock"
                     newer.write_bytes(sync.CLOCK.shortcut)
                     self.assertRaises(ValueError, defaults.check_usb, root)
@@ -67,6 +71,14 @@ class DefaultTests(unittest.TestCase):
                     with patch.object(sync, "CLOCK_TREE", defaults.fingerprint(manual)):
                         defaults.check_usb(root)
                         self.assertIn("configfile /clock.cfg with no second hotkey", out.getvalue())
+                        reader.mkdir()
+                        self.assertRaisesRegex(ValueError, "incomplete GPU", defaults.check_usb, root)
+                        with patch("stage_gp106_cache.inspect") as verified:
+                            defaults.check_usb(root)
+                            self.assertEqual(verified.call_count, 2)
+                            verified.assert_called_with(root, identity[0])
+                            self.assertIn("not part of default boot", out.getvalue())
+                        reader.rmdir()
                         newer.write_bytes(sync.SYNC.shortcut)
                         self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root)
                     newer.unlink()

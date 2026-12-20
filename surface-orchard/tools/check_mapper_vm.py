@@ -120,10 +120,12 @@ def observer(work, llvm, *, alternate=False):
 
 
 def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False,
-          all_devices=False, choice=False, work_profile=False):
+          all_devices=False, choice=False, work_profile=False, clock=None):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
+    if clock is not None and (grub is None or not emulate or fusion or all_devices or choice or work_profile):
+        raise ValueError("Clock requires the isolated GRUB trial")
     files = {}
 
     def install(base, variables, marker):
@@ -150,14 +152,21 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         # Always keep both profiles, so an unintended fallback is observable.
         daily = "SB2/work" if choice in WORK_MENUS else "SB2/native"
         install(daily if choice or work_profile else "EFI/OC", False, probe)
-        slug = ("work" if work_profile else choice if choice in (*WORK_MENUS,"next") else "go" if choice else
+        slug = ("clock" if clock is not None else "work" if work_profile else
+                choice if choice in (*WORK_MENUS,"next") else "go" if choice else
                 "all" if all_devices else "fusion" if fusion else "compute")
         install("SB2/"+slug, not work_profile, trial)
         base = "SB2/"+slug if emulate else "SB2/native" if work_profile else "EFI/OC"
         shortcut = slug+".cfg" if emulate or choice else "native.cfg" if work_profile else "control.cfg"
         files["boot/grub/grub.cfg"] = f"configfile /{shortcut}\n".encode("ascii")
         files[shortcut] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
-        if work_profile:
+        if clock is not None:
+            from stage_sync import CLOCK
+            from check_gp106_cache import clock_files
+            if files[shortcut] != CLOCK.shortcut:
+                raise ValueError("Clock shortcut does not match the reviewed entry")
+            files.update(clock_files(*clock))
+        elif work_profile:
             from stage_work import WORK, native
             if files[shortcut] != (WORK if emulate else native.NATIVE).shortcut:
                 raise ValueError("Automatic profile shortcut mismatch")
@@ -187,6 +196,8 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         if grub is not None:
             disk.makedirs("boot/grub")
             disk.makedirs("SB2/"+slug+"/Drivers")
+            if clock is not None:
+                disk.makedirs("gpu")
             if choice or work_profile:
                 disk.makedirs(daily+"/Drivers")
         # The driver creates this directory if missing. Pre-create it so any
@@ -247,7 +258,7 @@ def choose_test(cmd, work, hotkey):
         return proc.returncode
 
 
-def guest(qemu, bios, work, image, *, manual=False):
+def guest(qemu, bios, work, image, *, manual=False, cache_fixture=None):
     # QEMU sees temporary raw files, not physical media, host mounts, USB, network
     # or a forwarded GPU. Use relative fixed paths to disallow option injection.
     if image.is_symlink() or image not in (work / "control.img", work / "emulated.img"):
@@ -262,6 +273,9 @@ def guest(qemu, bios, work, image, *, manual=False):
            "-chardev", "file,id=probe,path=result.txt",
            "-device", "isa-debugcon,chardev=probe,iobase=0x504,readback=0xa9",
            "-device", "isa-debug-exit,iobase=0xf4,iosize=4"]
+    if cache_fixture is not None:
+        from check_gp106_cache import virtual_card
+        cmd.extend(virtual_card(cache_fixture))
     out = work / "result.txt"
     out.unlink(missing_ok=True)
     try:
@@ -274,6 +288,16 @@ def guest(qemu, bios, work, image, *, manual=False):
     return out.read_bytes()
 
 
+def archive_data(archive):
+    if (archive.is_symlink() or not archive.is_file() or archive.stat().st_size != mapper.ARCHIVE_SIZE or
+            sha256(mapper.VALIDATOR.read_bytes()).hexdigest() != VALIDATOR):
+        raise ValueError("Expected the reviewed OpenCore-Mod archive and stock ocvalidate")
+    data = archive.read_bytes()
+    if sha256(data).hexdigest() != mapper.ARCHIVE_HASH:
+        raise ValueError("OpenCore-Mod archive hash mismatch")
+    return data
+
+
 def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=False, choice=False,
         work_profile=False):
     selected=sum((fusion,all_devices,bool(choice),work_profile))
@@ -283,12 +307,7 @@ def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=F
         raise ValueError("Choose one combined profile with the reviewed GRUB loaders")
     if os.getuid() == 0:
         raise ValueError("Do not use root")
-    if (archive.is_symlink() or not archive.is_file() or archive.stat().st_size != mapper.ARCHIVE_SIZE or
-            sha256(mapper.VALIDATOR.read_bytes()).hexdigest() != VALIDATOR):
-        raise ValueError("Expected the reviewed OpenCore-Mod archive and stock ocvalidate")
-    data = archive.read_bytes()
-    if sha256(data).hexdigest() != mapper.ARCHIVE_HASH:
-        raise ValueError("OpenCore-Mod archive hash mismatch")
+    data = archive_data(archive)
     code = firmware(bios, "edk2-x86_64-code.fd.bz2", CODE)
     blank = firmware(bios, "edk2-i386-vars.fd.bz2", STORE)
     grub = grub_files(grub_dir) if grub_dir is not None else None

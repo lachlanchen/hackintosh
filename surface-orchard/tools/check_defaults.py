@@ -130,6 +130,7 @@ def check_usb(usb):
         raise ValueError("Missing drive identity or reviewed menu")
     menus = [Choice(slug, "", "", MENU_REVISIONS[slug]) for slug in WORK_MENUS]
     direct = direct_entries(usb)
+    has_cache_check = os.path.lexists(usb / "gpu")
 
     def check_menus():
         for name, expected in BOOT_FILES.items():
@@ -138,6 +139,13 @@ def check_usb(usb):
                 raise ValueError("Changed Kingston boot chain: " + name)
         if direct_entries(usb) != direct:
             raise ValueError("Direct profile list changed")
+        if has_cache_check != os.path.lexists(usb / "gpu"):
+            raise ValueError("GPU preflight directory changed")
+        if has_cache_check:
+            from stage_gp106_cache import inspect
+            if not any(entry.slug == "clock" for entry, _, _ in direct):
+                raise ValueError("Optional GPU preflight needs Clock")
+            inspect(usb, original[0])
         for trial in [work.WORK, *menus, *(entry[0] for entry in direct)]:
             shortcut = usb / (trial.slug + ".cfg")
             if (not shortcut.is_file() or not base.plain(shortcut) or shortcut.stat().st_dev != original[0]
@@ -162,6 +170,8 @@ def check_usb(usb):
     print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work, Proof, Step, Bridge, Dock and One payloads matched.")
     if direct:
         print("  OK: direct automatic profiles:", ", ".join(t.slug + ".cfg" for t, _, _ in direct))
+        if has_cache_check:
+            print("  OK: optional GPU cache reader present, not part of default boot.")
         print(f"Kingston GRUB defaults to Ubuntu. Use configfile /{direct[-1][0].slug}.cfg with no second hotkey.")
     else:
         print("Kingston GRUB defaults to Ubuntu. In configfile /one.cfg wait five seconds or press A for Work.")
