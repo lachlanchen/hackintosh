@@ -131,6 +131,15 @@ def main(argv=None):
                                   help="check a fresh compute.cfg or pair.cfg boot without a device request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
     commands.add_parser("check-fusion-boot", help="inspect one.cfg or an earlier combined boot without a device test")
+    devices = commands.add_parser("devices", allow_abbrev=False, help="One or Dock foreground handoff (read only by default)",
+                                  description="Only at the Surface with work saved, Camera closed, lights off, AC, "
+                                  "recovery USB and independent adapter attached. Watch for a display failure. "
+                                  "Both actions give up remaining GPU and IR checks for this boot.")
+    handoff_mode = devices.add_mutually_exclusive_group()
+    handoff_mode.add_argument("--skip-gtx", dest="choice", action="store_const", const="skip",
+                         help="retire unused GTX, seal unused IR, start station firmware and check camera handoff")
+    handoff_mode.add_argument("--finish", dest="choice", action="store_const", const="finish",
+                         help="after verified GTX release, seal unused IR and start the remaining station steps")
     handoff = commands.add_parser("handoff", allow_abbrev=False,
                                   help="attended One, Dock, Bridge, Step or Proof: power published Wi-Fi or release color cameras",
                                   description="One request after successful manual station startup. "
@@ -275,6 +284,9 @@ def main(argv=None):
     if args.action == "check-fusion-boot":
         from trial_fusion import check
         return check()
+    if args.action == "devices":
+        from fusion_daily import run
+        return run(args.choice)
     if args.action == "handoff":
         from trial_fusion import handoff
         return handoff(args.device)

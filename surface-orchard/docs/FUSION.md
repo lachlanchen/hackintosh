@@ -30,6 +30,43 @@ See [board comparison](NVIDIA-RESEARCH.md#one-board-comparison) and
 used without a peer. Neither the menu nor a successful test boot is CUDA
 execution or a working AirDrop transfer.
 
+### Foreground device handoff
+
+On One **T** or the manual Dock entry, `./orchard devices` alone is
+read-only. Use the command from the checkout as the signed-in user.
+The two explicit actions below can start firmware and briefly stall the
+machine. Use only at the Surface, with work saved, physical panel visible,
+Camera closed, both lights off, base and AC attached, independent en1
+primary and both recovery volumes mounted separately. The hardware
+helpers require a current local administrator authorization. No password
+is stored. Keep watching the screen and lights.
+
+* **No GPU checks started:** `./orchard devices --skip-gtx` retires
+  the unused GTX for the rest of this boot. It does not identify or
+  start it. Choose this before any GTX test to prioritize the radio.
+* **GTX already released:** `./orchard devices --finish` requires a
+  verified release with no fault. If doing the separate IR trial,
+  complete and seal it **before** using this command. Do not use this
+  command to try to complete a pending sensor, radio or GPU request.
+
+Both actions give up unused IR. Under one exclusive foreground lock,
+the program verifies recovery, checks and closes unused camera mappings,
+verifies the radio mapping, attaches the controller, requests the
+station once and uses the existing power preference and color handoff.
+It never opens a sensor, sends Wi-Fi credentials, requests a GPU test or
+reboots. Each request must match the previous state and a fresh login
+and device observation. A changed recovery mount, missing receipt or
+unexpected transition stops the sequence. While a hardware request is
+in flight the existing boot veto applies; an interruption can leave it
+in place. Never remove a veto or repeat a failed operation.
+
+If the display or indicators change unexpectedly, interrupt the
+foreground command and [stop the trial](#startup). Do not rely on a
+software display query. Check `./orchard wifi-link`, `./orchard bluetooth --controller`
+and `./orchard cameras` separately. Physical Dock: the read-only command
+recognized the published station and color access. Only the individual
+transitions have run on hardware; both combined actions have host tests.
+
 ### Reproduce the One checks
 
 Use the pinned Fusion and Dock source builds (`native-fusion`,

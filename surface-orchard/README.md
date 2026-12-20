@@ -179,6 +179,13 @@ It deliberately waits for the hardware checks before starting Wi-Fi.
 It does **not** provide CUDA, AirDrop or automatic devices at power-on.
 Use **A** or wait for Work. Older menus used **A** for tests.
 
+**Stay on the same test boot:** at the Surface, `./orchard devices`
+checks the [One or Dock handoff](docs/FUSION.md#foreground-device-handoff)
+without starting hardware. After a clean GTX release use `./orchard devices --finish`;
+to give up an untouched GTX instead use `./orchard devices --skip-gtx`.
+Both close unused IR for this boot. Do not use either after a blackout
+or failed request. Plain and Work boots do not need this command.
+
 **[Physical Dock result](docs/FUSION.md#dock-hardware-results):** macOS powered the
 native station. Both color cameras became available after successful Wi-Fi
 scanning **without requiring a network join**. The Bluetooth USB device

@@ -1,6 +1,6 @@
 """Read-only fusion inventory by default. One local, attended request at a time."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import os
 import plistlib
@@ -54,7 +54,7 @@ def stopped(login, *, record=False):
 
 
 @contextmanager
-def gpu_pending(login):
+def gpu_pending(login, *, label="GTX"):
     """The request lock is held. A crash must leave a veto, not an invitation to retry."""
     stop, pending = markers(login)
     parent = pending.parent.stat()
@@ -62,12 +62,12 @@ def gpu_pending(login):
             "Unsafe records directory or trial stopped")
     pending.mkdir(mode=0o700, exist_ok=False)
     claim = pending.lstat()
-    require(not present(stop) and login_snapshot()==login, "Login changed before GTX request")
+    require(not present(stop) and login_snapshot()==login, f"Login changed before {label} request")
     yield
     # Deliberately not in a finally: only an exact, verified transition
     # may remove our own empty directory. Never remove the manual veto.
     require(login_snapshot()==login and not present(stop) and os.path.samestat(claim,pending.lstat()),
-            "GTX request owner changed. Stop; do not retry")
+            f"{label} request owner changed. Stop; do not retry")
     pending.rmdir()
 
 
@@ -312,7 +312,7 @@ def verify_video_link(login, before, *, expected=None):
                 "Wi-Fi changed before camera release. No request")
 
 
-def check(action=None, *, stop=False, proof_only=False, color_from=None):
+def check(action=None, *, stop=False, proof_only=False, color_from=None, handoff_from=None):
     login = login_snapshot()
     try:
         baseline(login)
@@ -333,6 +333,10 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None):
     check_helpers()
     before = observe(login)
     row,steps = before
+    if handoff_from is not None:
+        require(not stop and not proof_only and color_from is None and row.get("dock") is True and
+                action in ("station-only","map-camera","seal-camera","map-radio","attach","start") and
+                handoff_from==(login,before), "Changed foreground device handoff. No request")
     if color_from is not None:
         require(action=="resume-color" and proof_only and row.get("bridge") is True and
                 color_from[:2]==(login,before), "Changed paired session before automatic camera handoff")
@@ -340,7 +344,7 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None):
     if proof_only:
         require(action in ("power-on", "resume-color") and row.get("proof") is True and
                 profile_name(login) in ("proof.cfg", "step.cfg", "bridge.cfg", "dock.cfg", "one.cfg") and eligible(row, steps),
-                "Handoff requires a published Dock, Bridge, Step or Proof station and sealed cameras. No request")
+                "Handoff requires a published One, Dock, Bridge, Step or Proof station and sealed cameras. No request")
     verify_stream_release(("11",))
     require(camera_wiring(), "Camera sensor buses not confirmed")
     if action:
@@ -429,12 +433,15 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None):
             rc = _submit(action,args,login,row,audit)
         print("Verified one GTX transition. Check physical display and indicator state before continuing.")
         return rc
-    if action=="start" and row.get("proof"):
+    # Reuse the same boot veto across all processes. End it before the
+    # normal station power and camera checks, which also honor that veto.
+    with (gpu_pending(login,label=action) if handoff_from is not None else nullcontext()):
+        if action!="start" or not row.get("proof"):
+            return _submit(action,args,login,row,audit)
         rc=start_proof(args,login,row)
-        if not rc and row.get("bridge") is True:
-            return power_after_start(login,row)
-        return rc
-    return _submit(action,args,login,row,audit)
+    if not rc and row.get("bridge") is True:
+        return power_after_start(login,row)
+    return rc
 
 
 def station_power(login,before):
