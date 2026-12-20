@@ -2921,6 +2921,36 @@ Verify reverse visibility from an iPad and an actual file on the device.
 Test Universal Clipboard separately. Do not change the saved service
 or turn off the independent adapter to force a result.
 
+#### Wi-Fi subfamily on the peer
+
+The private `--peer-subtype` option for `tools/build_peer_device.py`
+requires `--wireless-medium`. This is a separate candidate, not a
+change to the USB Wi-Fi trial. The [station](../radio/native/NativeBinding.inc)
+requests the Wi-Fi subtype before attaching to BSD. The
+[peer](../radio/peer/PeerPort.inc) previously did not. The
+[networking family](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkInterface.cpp#L1579-L1587)
+cannot change the subtype after attachment. It
+[copies the subtype](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkInterface.cpp#L1976)
+into the interface's subfamily. This is different from the selected
+link medium and from the virtual interface's role.
+
+Request that same subtype separately on the peer. The 24G720
+IO80211 virtual interface's preparation dispatches to its role-specific
+configuration, including the system call to set the AWDL flag. Never
+set that flag from Orchard. Require the
+[full AWDL mask](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/net/if_private.h#L160-L166)
+after Apple preparation and when using the pair. A name, MAC address
+and role number cannot substitute for it. A failure stops the peer,
+not the station.
+
+The [build check](../tools/peer_layout.py) covers the Apple methods,
+the inherited slots and both subtype calls in the linked driver. The
+first build changed only the standalone object, because the integrated
+controller recompiles the port. The final check rejected that binary.
+The [host fixture](../tests/peer_port.cpp) stopped before allocation on
+refusal and cancellation, refused 16 invalid masks and blocked output
+on loss of each required flag. No live AWDL verification or transfer.
+
 #### Distinguishing rejected discovery frames
 
 For a separate, uninstalled build only, add `--rx-evidence` after

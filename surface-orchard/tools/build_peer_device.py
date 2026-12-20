@@ -9,6 +9,7 @@ from uuid import UUID
 
 from check_peer_final import BASE, ROOT, check, finish, regular, require, reviewed, uuid
 from native_layout import Image
+from peer_layout import check_linked_subtypes
 from verify_native_imports import check_personalities, verify
 
 SOURCE_INFO = "f2bd080413936c2798f4c7751071829dc0b2157a78b94a0249c5ba426103ac45"
@@ -30,7 +31,8 @@ def personality(original, *, independent=False):
 
 
 def build(source,reference,audit,threads,*,private_station=False,independent=False,policy=False,channel_map=False,
-          home36=False,wireless_medium=False,rx_evidence=False,rx_erp=False,claim_turns=False,defer_home=False):
+          home36=False,wireless_medium=False,rx_evidence=False,rx_erp=False,claim_turns=False,defer_home=False,
+          peer_subtype=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -44,13 +46,14 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not rx_erp or rx_evidence,"Use --rx-evidence for --rx-erp")
     require(not claim_turns or wireless_medium,"Use --wireless-medium for --claim-turns")
     require(not defer_home or claim_turns,"Use --claim-turns for --defer-home")
+    require(not peer_subtype or wireless_medium,"Use --wireless-medium for --peer-subtype")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
         check(source,reference,path,threads=threads,slow_host=True,board_source=audit,device=True,
               private_station=private_station,independent=independent,policy=policy,channel_map=channel_map,
               home36=home36,wireless_medium=wireless_medium,rx_evidence=rx_evidence,rx_erp=rx_erp,
-              claim_turns=claim_turns,defer_home=defer_home)
+              claim_turns=claim_turns,defer_home=defer_home,peer_subtype=peer_subtype)
         binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
         require(all((marker in binary)==independent for marker in markers), "Mismatched startup code")
@@ -68,8 +71,10 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
         count=verify(bundle,peer=True,independent=independent,**POLICY)
         require(count==(1081 if independent and not policy else 1082) and regular(dest)==binary
                 and regular(bundle/"Contents/Info.plist")==info, "Changed bundle or unresolved dependencies")
+        final = Image(dest,11)
+        check_linked_subtypes(final,peer_subtype=peer_subtype)
         print("Peer marker plist:",sha256(info).hexdigest())
-        print("Peer build UUID:",str(UUID(bytes=uuid(Image(dest,11)))).upper())
+        print("Peer build UUID:",str(UUID(bytes=uuid(final))).upper())
         prefix="station-map." if channel_map else "station-policy." if policy else "station-ac." if independent else "peer-device."
         if home36:
             prefix="station-wireless." if wireless_medium else "station-home36."
@@ -79,6 +84,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-turns."
         if defer_home:
             prefix="station-defer."
+        if peer_subtype:
+            prefix="station-subtype."
         out=Path(tempfile.mkdtemp(dir=parent,prefix=prefix))
         bundle.rename(out/bundle.name)
         print("Private candidate:",out.name,"No driver loaded or boot change.")
@@ -100,8 +107,10 @@ if __name__=="__main__":
     parser.add_argument("--rx-erp",action="store_true",help="Bound explicit 2.4 GHz ERP-OFDM RX sampling on primary 6")
     parser.add_argument("--claim-turns",action="store_true",help="Separate peer worker lifetime from a family CREATE")
     parser.add_argument("--defer-home",action="store_true",help="Skip an unsupported first primary until one clean rejoin")
+    parser.add_argument("--peer-subtype",action="store_true",help="Request the Wi-Fi subtype before peer attachment")
     opts=parser.parse_args()
     build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer,
           private_station=opts.private_station,independent=opts.independent,policy=opts.observe_policy,
           channel_map=opts.observe_map,home36=opts.home_36,wireless_medium=opts.wireless_medium,
-          rx_evidence=opts.rx_evidence,rx_erp=opts.rx_erp,claim_turns=opts.claim_turns,defer_home=opts.defer_home)
+          rx_evidence=opts.rx_evidence,rx_erp=opts.rx_erp,claim_turns=opts.claim_turns,defer_home=opts.defer_home,
+          peer_subtype=opts.peer_subtype)

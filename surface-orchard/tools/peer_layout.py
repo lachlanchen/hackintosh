@@ -1,5 +1,6 @@
 """Check an unlinked x86_64 peer object against the recorded Wi-Fi family."""
 from collections import Counter
+from hashlib import sha256
 import struct
 
 from native_layout import Image, load_commands, require, signature
@@ -106,7 +107,60 @@ PORT_LOCK_LINK = frozenset("_IORecursiveLock" + name for name in
 PORT_GROUP_LINK = GROUP_LINK | PORT_LOCK_LINK | {"___bzero", "_memcpy"}
 
 
-def check_port(kernel, table, imports, peer_symbols):
+SUBTYPE = "__ZN18IONetworkInterface19setInterfaceSubTypeEj"
+
+
+def check_peer_role(kernel):
+    # IO80211AWDLProtocol inherits the virtual interface's preparation and
+    # configuration. Role 6 takes the peer path, not the station's setup.
+    prepare = "__ZN23IO80211VirtualInterface19prepareBSDInterfaceEP7__ifnetj"
+    config = "__ZN23IO80211VirtualInterface14configureIfnetEv"
+    peer = "__ZN23IO80211VirtualInterface24peerToPeerConfigureIfnetEv"
+    extra = "__ZNK18IONetworkInterface13getExtraFlagsEv"
+    try:
+        family = kernel.table("IO80211AWDLProtocol", COUNT)[1]
+        port = kernel.table("IOEthernetInterface", 340)[1]
+        require(kernel.family_names(family[285]) == {prepare} and
+                kernel.family_names(family[476]) == {config} and
+                kernel.family_names(port[280]) == {extra}, "Unexpected AWDL preparation slots")
+        for name, size, digest in (
+            (prepare, 92, "085f162cade63333f91c4c92654eb63320d2401927839582e88e70a5cf424124"),
+            (config, 158, "c3584b10778be5350bb43300dc10e1fc7429dae36e6773760079e4bad985504a"),
+            (peer, 252, "0b93893e8b06b482956e6a087bfa7752ee71eef3df5e610fa1d60792a6581457"),
+            (extra, 38, "90870d3d1953d4431494010889c6cc27a8814e53ca0805e5ba868b03c7db1713"),
+            (SUBTYPE, 38, "1a37e12268fa2f311eb9e1ddc0edaf96a7b23f09acaf3796a6a9548b66172737"),
+        ):
+            require(sha256(kernel.read(kernel.symbols[name], size)).hexdigest() == digest,
+                    "Review Wi-Fi subtype and AWDL setup on this build")
+        for name, pos, op, target in ((config, 145, 0xe9, peer),
+                                      (peer, 116, 0xe8, "_ifnet_set_eflags"),
+                                      (extra, 20, 0xe9, "_ifnet_eflags")):
+            src = kernel.symbols[name] + pos
+            actual, delta = struct.unpack("<Bi", kernel.read(src, 5))
+            require(actual == op and src + 5 + delta == kernel.symbols[target], "AWDL role call changed")
+    except (IndexError, KeyError, struct.error) as exc:
+        raise ValueError("Incomplete AWDL role path") from exc
+
+
+def check_linked_subtypes(driver, *, peer_subtype):
+    # The isolated MH_OBJECT and the combined controller compile the port
+    # separately. An import count cannot distinguish one call from two.
+    calls = {p for p, name in driver.bindings(branches=True).items() if name == SUBTYPE}
+    ports = ("11OrchardPort", "15OrchardPeerPort") if peer_subtype else ("11OrchardPort",)
+    for cls in ports:
+        start = driver.symbols.get("__ZN" + cls + "21attachToDataLinkLayerEjPv")
+        require(start is not None, "Missing Wi-Fi attachment for " + cls)
+        stop = min((addr for addr in driver.names if addr > start), default=start)
+        found = {p for p in calls if start + 6 <= p <= stop - 4}
+        require(len(found) == 1, "Missing or repeated Wi-Fi subtype request for " + cls)
+        address, = found
+        require(driver.read(address - 6, 6) == b"\xbe\x03\x00\x00\x00\xe8",
+                "Review Wi-Fi subtype argument at attachment")
+        calls.remove(address)
+    require(not calls, "Unexpected additional Wi-Fi subtype setter")
+
+
+def check_port(kernel, table, imports, peer_symbols, *, peer_subtype=False):
     require(set(table) == set(range(340)), "Missing peer port method")
     for i, entry in enumerate(kernel.table("IOEthernetInterface", 340)[1]):
         tag, name = table[i]
@@ -117,7 +171,10 @@ def check_port(kernel, table, imports, peer_symbols):
         else:
             require(tag == (14 if i == 276 else 15) and name.startswith(("__ZN15"+PORT, "__ZNK15"+PORT))
                     and signature(name) in {signature(n) for n in family}, f"Bad port override at slot {i}")
-    require(PORT_GROUP_LINK <= imports and len(imports - PORT_GROUP_LINK) == 374 and
+    if peer_subtype:
+        check_peer_role(kernel)
+    require((SUBTYPE in imports) == peer_subtype and PORT_GROUP_LINK <= imports and
+            len(imports - PORT_GROUP_LINK - {SUBTYPE}) == 374 and
             imports - kernel.symbols.keys() == PORT_LINK and PORT_LINK <= peer_symbols,
             "Unreviewed port dependencies")
     print("Peer BSD port: 340 slots, 11 local, 329 inherited. Two peer imports. Not load-tested.", flush=True)

@@ -39,6 +39,34 @@ def complete():
 
 
 class PeerLayoutTests(unittest.TestCase):
+    def test_subtype_must_reach_each_linked_attachment_once(self):
+        class Link:
+            symbols = {"__ZN11OrchardPort21attachToDataLinkLayerEjPv": 16,
+                       "__ZN15OrchardPeerPort21attachToDataLinkLayerEjPv": 64}
+            names = {16, 64, 128}
+            request = b"\xbe\x03\x00\x00\x00\xe8"
+            def bindings(self, *, branches=False):
+                assert branches
+                return dict.fromkeys(self.at, layout.SUBTYPE)
+
+            def read(self, pos, size):
+                assert pos+size in self.at
+                return self.request
+
+        d = Link()
+        d.at = (36,)
+        layout.check_linked_subtypes(d, peer_subtype=False)
+        for d.at in ((), (36,), (84,), (36, 40), (36, 68), (36, 84, 96), (36, 84, 140)):
+            with self.assertRaises(ValueError):
+                layout.check_linked_subtypes(d, peer_subtype=True)
+        d.at = (36, 84)
+        layout.check_linked_subtypes(d, peer_subtype=True)
+        with self.assertRaises(ValueError):
+            layout.check_linked_subtypes(d, peer_subtype=False)
+        d.request = b"\xbe\x02\x00\x00\x00\xe8"
+        with self.assertRaises(ValueError):
+            layout.check_linked_subtypes(d, peer_subtype=True)
+
     def test_action_consumer_requires_peer_overload_and_reviewed_time(self):
         kernel = Family()
         with self.assertRaisesRegex(ValueError, "peer input slot"):

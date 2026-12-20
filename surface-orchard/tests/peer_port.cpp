@@ -26,6 +26,9 @@ constexpr uint8_t mainMac[]={2,0,0,0,0,1},otherMac[]={2,0,0,0,0,2};
 static void mbuf_freem(mbuf_t m) { assert(m && !*m); ++*m; }
 
 struct Ifnet {
+#ifdef ORCHARD_PEER_SUBTYPE
+    UInt32 extra=0;
+#endif
     const char *prefix="awdl";
     unsigned index=2,unit=7,flags=0,length=6;
     uint8_t addr[6]{};
@@ -109,6 +112,9 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
     orchard_peer_registration binding{};
     bool valid=true,failed=false,partial=false,stale=false,up=false,hold=false,loseGroup=false;
     unsigned prepares=0,finalizes=0;
+#ifdef ORCHARD_PEER_SUBTYPE
+    UInt32 appleMask=0x3e0000;
+#endif
     bool current() const { return queue->gated && valid && !inactive; }
     bool inspect(IO80211SkywalkInterface *station,orchard::wifi::PeerPortReport &) {
         assert(current() && network && station->network!=network);
@@ -118,6 +124,9 @@ struct OrchardPeerInterface: IO80211SkywalkInterface {
         assert(current() && !network);
         ++prepares;
         if (!failed || partial) network=n;
+#ifdef ORCHARD_PEER_SUBTYPE
+        if (!failed) n->extra=appleMask;
+#endif
         if (up) n->flags|=IFF_UP;
         if (loseGroup) n->flags&=~IFF_MULTICAST;
         return failed;
@@ -156,7 +165,25 @@ struct IOEthernetInterface: IOService {
     virtual IOService *getProvider() const { return driver; }
     virtual SInt32 performCommand(IONetworkController *,unsigned long,void *,void *) { assert(false); }
     virtual bool initIfnetParams(ifnet_init_params *) { return !baseParams; }
-    virtual IOReturn attachToDataLinkLayer(IOOptionBits,void *) { ++joins; return baseFailure; }
+#ifdef ORCHARD_PEER_SUBTYPE
+    unsigned selections=0;
+    UInt32 getExtraFlags() const { assert(joins && fn && !leaves); return fn->extra; }
+    bool rejectType=false;
+    void (*duringType)(IOEthernetInterface *)=nullptr;
+    bool setInterfaceSubType(UInt32 sub) {
+        assert(sub==3 && !joins && !leaves && !selections);
+        ++selections;
+        if (duringType) duringType(this);
+        return !rejectType;
+    }
+#endif
+    virtual IOReturn attachToDataLinkLayer(IOOptionBits,void *) {
+#ifdef ORCHARD_PEER_SUBTYPE
+        assert(selections==1);
+#endif
+        ++joins;
+        return baseFailure;
+    }
     virtual void detachFromDataLinkLayer(IOOptionBits,void *) { assert(joins && !leaves); ++leaves; }
 };
 static std::atomic<bool> stackWaiting;
@@ -418,6 +445,14 @@ int main() {
         h.blocked();
         assert(!h.port.performCommand(&h.card,SIOCSIFFLAGS,&h.child,nullptr));
         assert(h.child.flags==(IFF_UP|IFF_RUNNING|IFF_MULTICAST));
+#ifdef ORCHARD_PEER_SUBTYPE
+        for (unsigned bit=17;bit<=20;++bit) {
+            h.child.extra=h.peer.appleMask&~(1u<<bit);
+            h.blocked();
+            assert(!sent);
+        }
+        h.child.extra=h.peer.appleMask;
+#endif
         h.child.flags&=~IFF_MULTICAST;
         h.blocked();
         assert(!sent);
@@ -467,6 +502,33 @@ int main() {
         }
         assert(!h.configure());
     }
+#ifdef ORCHARD_PEER_SUBTYPE
+    for (bool close:{false,true}) {
+        Harness h;
+        h.bind();
+        if (close) h.port.duringType=[](IOEthernetInterface *p) {
+            assert(!static_cast<OrchardPeerPort *>(p)->quiesce());
+        };
+        else h.port.rejectType=true;
+        for (unsigned i=0;i<2;++i)
+            assert(h.port.attachToDataLinkLayer(0,nullptr)==kIOReturnNotReady);
+        assert(h.port.selections==1 && !h.port.joins && !h.port.leaves && !h.port.published());
+        assert(!h.peer.network && !h.peer.finalizes && !h.child.changes);
+        assert(h.port.quiesce() && h.port.drained());
+        h.blocked();
+    }
+    for (unsigned i=0;i<16;++i) {
+        Harness h;
+        h.bind();
+        h.peer.appleMask=i==15 ? ~UInt32(0) : (i<<17)|0x200000;
+        assert(h.port.attachToDataLinkLayer(0,nullptr)==kIOReturnNotReady);
+        assert(h.peer.prepares==1 && h.peer.finalizes==1 && !h.peer.network);
+        assert(!h.sta.extra && h.child.extra==h.peer.appleMask);
+        assert(!h.port.published() && h.port.drained() && h.port.leaves==1);
+        h.blocked();
+    }
+    puts("Peer subtype: Wi-Fi before attach, 2 early stops, 16 invalid role masks, 4 live flag losses.");
+#endif
     for (unsigned i=0;i<38;++i) {
         Harness h;
         h.bind();

@@ -54,10 +54,23 @@ UInt32 OrchardPeerPort::enqueue(mbuf_t packet,void *) {
     return queued ? kIOReturnOutputSuccess : kIOReturnOutputDropped;
 }
 
+#ifdef ORCHARD_PEER_SUBTYPE
+// XNU 24.6: IFEF_AWDL_MASK includes local-private, alternative ND6
+// and restricted receive. Only observe the system's settings.
+static bool orchardPeerRole(const OrchardPeerPort &port) {
+    constexpr UInt32 mask=0x001e0000;
+    const auto flags=port.getExtraFlags();
+    return flags!=~UInt32(0) && (flags&mask)==mask;
+}
+#endif
+
 bool OrchardPeerPort::paired(ifnet_t fn) const {
     if (!fn || fn!=assigned || !peer || !station || !published() ||
         !__atomic_load_n(&accepted,__ATOMIC_ACQUIRE) || isInactive() || peer->isInactive() ||
         station->isInactive() || getIfnet()!=fn || getController()!=peer->card ||
+#ifdef ORCHARD_PEER_SUBTYPE
+        !orchardPeerRole(*this) ||
+#endif
         ifnet_index(fn)!=index || ifnet_unit(fn)!=unit || ifnet_addrlen(fn)!=6) return false;
     const auto &ops=peer->ops;
     uint8_t mac[6]{};
@@ -178,6 +191,9 @@ IOReturn OrchardPeerPort::gated(Step step) {
         self->prepared=p->getBSDInterface()==fn;
         orchard::wifi::PeerPortReport report{};
         if (result || !self->prepared || !p->inspect(self->station,report) ||
+#ifdef ORCHARD_PEER_SUBTYPE
+            self->getIfnet()!=fn || !orchardPeerRole(*self) ||
+#endif
             !orchardPeerDown(fn) || __atomic_load_n(&self->closed,__ATOMIC_ACQUIRE))
             return kIOReturnNotReady;
         self->assigned=fn;
@@ -197,6 +213,12 @@ IOReturn OrchardPeerPort::attachToDataLinkLayer(IOOptionBits opts,void *arg) {
         claimed || __atomic_load_n(&closed,__ATOMIC_ACQUIRE))
         return kIOReturnNotReady;
     claimed=true;
+#ifdef ORCHARD_PEER_SUBTYPE
+    // Match the station's Wi-Fi subfamily before IONetworkInterface
+    // allocates its ifnet. The AWDL role is a separate observation.
+    if (!setInterfaceSubType(3) || __atomic_load_n(&closed,__ATOMIC_ACQUIRE))
+        return kIOReturnNotReady;
+#endif
     auto status=IOEthernetInterface::attachToDataLinkLayer(opts,arg);
     if (status) return status;
     __atomic_store_n(&baseAttached,true,__ATOMIC_RELEASE);
