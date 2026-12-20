@@ -3545,6 +3545,46 @@ Host verification included 144 changed pages, 576 synthetic layouts,
 byte and release failures. The duplicate build kept all 326 previous
 imports and added only the three libkern SHA-256 functions.
 
+#### Reviewed expansion banks
+
+The separate [cold-bank reader](../gpu/gp106/BankAgreement.inc) compares
+two address conventions. [Nouveau](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/bios/base.c#L159-L170)
+uses the first E0 after the primary. [NVIDIA's reader](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/vbios/bios.c#L579-L665)
+tries a direct directory or descriptor before applying the public EFI
+image length. Reject an ambiguous first attempt. Require both readers
+to agree on the data locations, the primary PCIR to identify 10de:1c20
+and the E0 chain and zero-product trailer to match the independent review.
+The two upstream readers run on generated inputs only.
+
+To check a **separately reviewed** file without starting a GPU or
+querying a live boot, supply its digest, E0 product and count of E0
+images. Use `--reference-rom` for 576 KiB or `--reference-bank` for
+512 KiB. In the latter case only, the host layout test models the extra
+64 KiB in process memory. It writes no firmware file.
+
+```sh
+python3 -B tools/compare_board.py --reference-bank "$BANK_ROM" --reference-sha256 "$INDEPENDENT_BANK_SHA256" --offline-layout "$E0_PRODUCT" "$E0_COUNT"
+python3 -B tools/check_gp106_vbios.py --reference "$NOUVEAU" --nvgpu "$NVGPU" --port --dmem-words
+bash scripts/build_gp106.sh cold-bank
+bash scripts/build_gp106.sh cold-bank-tsan
+python3 -B tools/gp106_imports.py cold-bank "$BUILD/ColdBank.o"
+```
+
+On 24G720, both reviewed sizes produced the same placement for the
+generated case. The full directory walks agreed on 384 fixtures; 1,152
+address conflicts, 28 bad structures and five aperture lengths were
+refused. The synthetic host catalog accepted one fixture. Corrupting
+any of its 144 pages stopped replay before reset. ASan/UBSan and TSan
+each ran four combined host jobs and 132 interruptions. Both resulting
+kernel objects were identical and the 34 boot imports matched.
+
+The [linked kernel catalog](../gpu/gp106/BankCatalog.cpp) is deliberately
+empty. A separate check linked that exact catalog and rejected the same
+fixture. No user input or hardware reading enrolls a board. An approved
+independent image and hardware validation are still needed. No PMU
+program ran on the Surface. The One boot driver rebuilt byte-for-byte
+against the Kingston and retains its read-only verdict.
+
 #### Partial PMU data words
 
 `cold-data` is an uninstalled variant of [the combined job](#one-build-for-initialization-and-copy).

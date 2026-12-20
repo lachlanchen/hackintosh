@@ -192,3 +192,15 @@ the original at 10:06:58. Physical recovery on this occurrence was not
 independently confirmed before shutdown. No new GTX operation occurred
 in this interval. The next boot had a visible display. Keep panel wake
 separate from any claim of GPU acceleration or a permanent display fix.
+
+### Dock, 2026-12-20
+
+On AC, system idle sleep was 0 and display idle sleep was 15 minutes.
+Power history recorded display off at 17:47:55 and on at 18:46:16
+(UTC+8), without a full system sleep. The owner reported a black panel
+at 18:46. The GTX requests had already finished; only host-side code
+tests were running. The combined hardware trial was stopped for this boot.
+At 18:47 one `./orchard panel --restore` observed the alternate mode
+and restored the original Retina mode. The owner confirmed the picture
+returned. This is recovery after idle, not proof of a GPU cause or a
+permanent fix. No display timer, boot configuration or login hook changed.

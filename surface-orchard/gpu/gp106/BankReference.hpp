@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "Vbios.hpp"
+
+#if defined(ORCHARD_BOARD_OWNER) || defined(ORCHARD_BOARD_WINDOW) || defined(ORCHARD_BOARD_AUDIT)
+#error "The read-only survey must never return a programming layout"
+#endif
+#if defined(ORCHARD_COLD_BANK) == defined(ORCHARD_BANK_REPLAY)
+#error "Choose exactly one bank consumer"
+#endif
+#if defined(ORCHARD_COLD_BANK) && !defined(ORCHARD_COLD_JOB)
+#error "Separate, non-boot cold worker only"
+#endif
+#if defined(ORCHARD_BANK_REPLAY) && defined(KERNEL)
+#error "Caller-provided reference pins are for host replay only"
+#endif
+
+namespace orchard::vbios {
+// Digest covers the whole independent reference, including all unused
+// bytes. For a 512 KiB reference the remaining aperture must mirror it.
+struct BankReference {
+    uint32_t span;
+    uint16_t extension, banks;
+    uint8_t digest[32];
+};
+#ifdef ORCHARD_COLD_BANK
+extern const BankReference catalog;
+#else
+Result reviewBank(firmware::Bytes, const BankReference &, Layout &);
+#endif
+}

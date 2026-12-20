@@ -4,6 +4,10 @@
 #include <cstring>
 #include <vector>
 #include "gp106_pmu.inc"
+#if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
+#include "../gpu/gp106/BankReference.hpp"
+#include <CommonCrypto/CommonDigest.h>
+#endif
 #ifdef ORCHARD_PMU_SEQUENCE
 #include "../gpu/gp106/PmuSequence.hpp"
 #endif
@@ -15,6 +19,7 @@ extern "C" void vbios_reference(const uint8_t *, uint32_t, uint32_t *);
 #endif
 #ifdef ORCHARD_VBIOS_NVGPU
 extern "C" void nvgpu_reference(const uint8_t *, uint32_t, uint32_t, uint32_t *);
+extern "C" void nvgpu_directory(const uint8_t *, uint32_t, uint32_t *);
 #endif
 
 namespace {
@@ -132,6 +137,9 @@ Buffer romFixture(unsigned prefix, unsigned gap, bool extend, bool both, unsigne
 }
 
 #include "gp106_devinit.inc"
+#if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
+#include "gp106_directory.inc"
+#endif
 #ifdef ORCHARD_DMEM_WORDS
 #include "gp106_dmem.inc"
 #endif
@@ -429,6 +437,46 @@ int saved(bool board) {
 #endif
 
 #ifdef ORCHARD_COLD_COPY
+static Buffer coldFirmware() {
+#ifdef ORCHARD_COLD_BANK
+    constexpr unsigned gap=8192, bank=primary+gap;
+    auto image=directoryFixture(gap,true,1,true);
+    // Preserve the four short DMEM tails exercised by cold-data.
+    const auto data=bank+app+48+520;
+    dword(image,bank+app+44,127);
+    word(image,init+22,63);
+    word(image,init+26,74);
+    word(image,data+60,74);
+    dword(image,bank+preos+44,125);
+    // A status word precedes DEVINIT; both addresses are verified.
+    image.at(data+7)=2;
+    dword(image,data+8,3);
+    dword(image,data+12,92);
+    dword(image,data+16,1);
+    dword(image,data+20,32);
+    dword(image,data+44,512);
+    dword(image,data+52,640);
+    checksum(image,0,primary);
+    image.resize(0x90000,0xff);
+    return image;
+#else
+    return romFixture(0,512,true,true,1);
+#endif
+}
+#ifdef ORCHARD_COLD_BANK
+const orchard::vbios::BankReference orchard::vbios::catalog=fixturePin(coldFirmware(),0x90000,true);
+static void checkColdCatalog() {
+    auto image=coldFirmware();
+    for (size_t off=0;off<image.size();off+=4096) {
+        image.at(off+4095)^=1;
+        Trace trace;
+        assert(di::replay({image.data(),image.size()},true,first,trace)==di::Result::invalidImage);
+        assert(!trace.count);
+        image.at(off+4095)^=1;
+    }
+    std::puts("Cold bank: changes in all 144 aperture pages refused before reset.");
+}
+#endif
 #include "gp106_cold_start.inc"
 #endif
 #ifdef ORCHARD_TEST_EFI_CACHE
@@ -470,8 +518,15 @@ static void secondInterface() {
 #endif
 
 int main(int argc, char **argv) {
+#ifdef ORCHARD_BANK_REPLAY
+    checkDirectory();
+#endif
 #ifdef ORCHARD_DMEM_WORDS
+#ifdef ORCHARD_COLD_BANK
+    if (argc!=2 || std::strcmp(argv[1],"--cold-copy")) dataWords();
+#else
     dataWords();
+#endif
 #endif
 #ifdef ORCHARD_BOARD_OWNER
     secondInterface();
@@ -487,6 +542,9 @@ int main(int argc, char **argv) {
     if (argc==2 && !std::strcmp(argv[1],"--cold-copy")) {
         IOMapper system;
         IOMapper::gSystem=&system;
+#ifdef ORCHARD_COLD_BANK
+        checkColdCatalog();
+#endif
         checkColdAliases();
         checkColdCancellation();
         coldDispatchTests();

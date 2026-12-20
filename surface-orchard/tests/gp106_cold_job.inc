@@ -28,10 +28,10 @@ void run(Input &x) {
     for (auto &page:bar.pages) page={};
     bar.calls=0;
     bar.surveying=bar.routing=false;
-#ifdef ORCHARD_DMEM_WORDS
+#if defined(ORCHARD_DMEM_WORDS) && !defined(ORCHARD_COLD_BANK)
     Buffer image=tailImage(512,0xe5);
 #else
-    Buffer image=romFixture(0,512,true,true,1);
+    Buffer image=coldFirmware();
 #endif
     image.resize(0x90000,0xff);
     const PowerHardware shared{pci,d.owner,d.mapper,x.epoch};

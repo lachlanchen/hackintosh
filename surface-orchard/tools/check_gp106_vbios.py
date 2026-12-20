@@ -244,10 +244,17 @@ def nvgpu_reference(folder, tmp, flags):
     devinit_reference(folder, tmp)
     src = pinned(folder/"common"/"vbios"/"bios.c",
                  "bc1fc018fb16bacd11212e416e04efe0eee032141bee8b4857b850b8f56f82fb").decode()
-    types = src[src.index("struct falcon_ucode_table_hdr_v1 {"):src.index("struct pci_exp_rom {")]
-    readers = src[src.index("static void nvgpu_bios_parse_devinit_appinfo("):
-                  src.index("static int nvgpu_bios_parse_falcon_ucode_table(")]
-    (tmp/"nvgpu.h").write_text(types + readers)
+    header = pinned(folder/"include"/"nvgpu"/"bios.h",
+                    "1836e360ec4bc37c13558c74d0d9950386f933d48ddc85504c2fd6a5e800ec4f").decode()
+    # Exercise the full PCI -> BIT -> directory walk, not just a descriptor
+    # at a fixture-provided offset. No platform I/O or performance tables.
+    start = header.index("struct bit_token {")
+    token = header[start:header.index("\n", header.index("} __packed;", start)) + 1]
+    bit = src.index("static void nvgpu_bios_parse_bit(", src.index("void *nvgpu_bios_get_perf_table_ptrs("))
+    (tmp/"nvgpu.h").write_text(
+        token + src[src.index("#define BIT_HEADER_ID"):src.index("u32 nvgpu_bios_get_nvlink_config_data(")] +
+        src[src.index("static void nvgpu_bios_parse_memory_ptrs("):src.index("void *nvgpu_bios_get_perf_table_ptrs(")] +
+        src[bit:src.index("static u32 __nvgpu_bios_readbyte(", bit)])
     obj = tmp/"nvgpu.o"
     subprocess.run(["/usr/bin/clang", "-std=c11", *flags, "-I", tmp, "-c",
                     ROOT/"tests/gp106_vbios_nvgpu.c", "-o", obj], timeout=600, check=True)
@@ -273,6 +280,8 @@ def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_r
         flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
                  "-fno-sanitize-recover=all"]
         extra = reference(nouveau, work, flags) if nouveau else []
+        if nouveau and nvgpu:
+            extra.append("-DORCHARD_BANK_REPLAY")
         if dmem_words:
             extra.append("-DORCHARD_DMEM_WORDS")
         if proof:

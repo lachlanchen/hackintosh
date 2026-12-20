@@ -1,5 +1,7 @@
 from hashlib import sha256
 import os
+import struct
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -14,6 +16,34 @@ from fusion_state import GPU
 
 
 class SavedRomTests(unittest.TestCase):
+    def test_offline_layout_has_no_live_or_transfer_path(self):
+        data=bytes(BOARD_BYTES)
+        pin=sha256(data).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(local,"login_snapshot") as live, \
+                patch.object(local.subprocess,"run") as run:
+            reference=Path(tmp)/"board"
+            reference.write_bytes(data)
+            for product,count in ((0,1),(0xffff,2),(0x1c20,3),(0x1c01,0),(0x1c01,6),(True,1)):
+                self.assertRaises(ValueError,local.offline_layout,reference,pin,product,count)
+            self.assertRaises(ValueError,local.offline_layout,reference,"e"*64,0x1c01,1)
+            run.assert_not_called()
+            run.return_value.stdout=struct.pack("<III",12,15,1)
+            text=local.offline_layout(reference,pin,0x1c01,2)
+            build,check=run.call_args_list
+            sources={Path(p).name for p in build.args[0] if str(p).endswith(".cpp")}
+            self.assertEqual(sources,{"gp106_review_bank.cpp","Vbios.cpp"})
+            self.assertNotIn(pin,str(build.args))
+            self.assertEqual(check.kwargs["input"],struct.pack("<IHH32s",len(data),0x1c01,2,
+                                                               bytes.fromhex(pin))+data)
+            self.assertNotIn(pin,text)
+            self.assertIn("12 IMEM and 15 DMEM",text)
+            for bad in ((0,1,1),(1,257,0),(1,10,2)):
+                run.return_value.stdout=struct.pack("<III",*bad)
+                self.assertRaises(ValueError,local.offline_layout,reference,pin,0x1c01,2)
+            run.side_effect=subprocess.CalledProcessError(77,"check-bank")
+            self.assertRaises(subprocess.CalledProcessError,local.offline_layout,reference,pin,0x1c01,2)
+            live.assert_not_called()
+
     def test_bank_interpretation_does_not_accept_a_partial_match(self):
         data=bytearray(512*1024)
         data[:2]=b"\x55\xaa"

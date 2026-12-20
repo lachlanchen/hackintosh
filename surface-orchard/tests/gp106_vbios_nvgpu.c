@@ -11,6 +11,7 @@ typedef uint32_t u32;
 #define __packed __attribute__((packed))
 #define nvgpu_log_fn(...) ((void)0)
 #define nvgpu_log_info(...) ((void)0)
+#define nvgpu_err(...) ((void)0)
 
 struct gk20a;
 struct nvgpu_falcon { struct gk20a *g; u32 flcn_base; };
@@ -25,6 +26,9 @@ struct gk20a {
         struct nvgpu_bios_ucode devinit, preos;
         u32 devinit_tables_phys_base, devinit_script_phys_base;
         u32 devinit_tables_size, bootscripts_size;
+        u32 size, expansion_rom_offset, vbios_version, vbios_oem_version;
+        u32 condition_table_ptr, nvlink_config_data_offset, mem_strap_data_count, mem_strap_xlat_tbl_ptr;
+        struct bit_token *perf_token, *clock_token, *virt_token;
     } bios;
     struct { struct nvgpu_falcon *flcn; } pmu;
     struct {
@@ -38,6 +42,7 @@ struct gk20a {
 };
 #include "nvgpu.h"
 _Static_assert(sizeof(struct falcon_ucode_desc_v1) == 48, "descriptor v1");
+_Static_assert(sizeof(struct bit_token) == 6, "BIT token");
 _Static_assert(sizeof(struct devinit_engine_interface) == 56, "DEVINIT interface");
 
 static void describe(const u8 *p, const struct nvgpu_bios_ucode *a, u32 *out) {
@@ -60,6 +65,23 @@ void nvgpu_reference(const u8 *data, u32 devinit, u32 preos, u32 out[20]) {
     }
     out[18] = g.bios.devinit_tables_phys_base;
     out[19] = g.bios.devinit_script_phys_base;
+}
+
+// Never pass untrusted or saved images to this reference. The upstream
+// walk assumes accessible bytes at every pointer in the image.
+void nvgpu_directory(const u8 *data, u32 size, u32 out[25]) {
+    struct gk20a g = { .bios.data = (u8 *)data, .bios.size = size };
+    assert(!nvgpu_bios_parse_rom(&g));
+    if (g.bios.devinit.bootloader) describe(data, &g.bios.devinit, out);
+    if (g.bios.preos.bootloader) describe(data, &g.bios.preos, out + 9);
+    out[18] = g.bios.devinit_tables_phys_base;
+    out[19] = g.bios.devinit_script_phys_base;
+    out[20] = g.bios.expansion_rom_offset;
+    assert(g.bios.devinit_tables && g.bios.bootscripts);
+    out[21] = (u32)(g.bios.devinit_tables - data);
+    out[22] = g.bios.devinit_tables_size;
+    out[23] = (u32)(g.bios.bootscripts - data);
+    out[24] = g.bios.bootscripts_size;
 }
 
 // Device operations terminate in a synthetic recorder, never a PCI client.
@@ -109,7 +131,6 @@ static void nvgpu_flcn_clear_halt_intr_status(struct nvgpu_falcon *f, u32 ms) {
 struct nvgpu_timeout { u32 count; };
 #define nvgpu_mutex_acquire(lock) ((void)0)
 #define nvgpu_mutex_release(lock) ((void)0)
-#define nvgpu_err(...) ((void)0)
 #define nvgpu_udelay(delay) assert((delay) == 100)
 #define gk20a_get_gr_idle_timeout(g) 2000
 #define nvgpu_timeout_init(g, timer, n, type) ((timer)->count = (n))

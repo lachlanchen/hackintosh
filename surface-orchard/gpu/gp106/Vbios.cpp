@@ -1,4 +1,12 @@
 #include "Vbios.hpp"
+#if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
+#include "BankReference.hpp"
+#ifdef KERNEL
+#include <libkern/crypto/sha2.h>
+#else
+#include <CommonCrypto/CommonDigest.h>
+#endif
+#endif
 #ifdef ORCHARD_BOARD_TRAILER
 #include "DevinitLayout.hpp"
 #include "BootLimits.h"
@@ -32,6 +40,9 @@ struct Reader {
     Layout layout;
     Extent reserved[20];
     unsigned count;
+#if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
+    bool reviewed=false;
+#endif
 #ifdef ORCHARD_BOARD_OWNER
     const char *applicationStage="descriptor";
 #ifdef ORCHARD_BOARD_MIRROR
@@ -86,7 +97,7 @@ struct Reader {
     Result directory(uint32_t addr);
 };
 
-#ifdef ORCHARD_BOARD_SPAN
+#if defined(ORCHARD_BOARD_SPAN) || defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
 // A shared EFI driver may name other boards in its PCI 3.0 list. Never
 // use a list to identify the executable primary or the E0 data bank.
 bool efiDevice(const uint8_t *head, const uint8_t *data, uint32_t bytes,
@@ -353,10 +364,13 @@ bool Reader::devinitInterface() {
     const uint8_t *table = data + a.args;
     if (table[0] != 1 || table[1] != 4 || table[2] != 8 || !table[3] ||
         4u + 8u * table[3] > a.data.bytes - a.args) return false;
-#ifdef ORCHARD_BOARD_OWNER
-    // Read-only survey: a single boot-status slot may precede DEVINIT.
+#if defined(ORCHARD_BOARD_OWNER) || defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
+    // A single boot-status slot may precede DEVINIT.
     // Do not guess the meaning or size of any other leading interface.
     const bool second=le32(table+4)!=1;
+#ifndef ORCHARD_BOARD_OWNER
+    if (second && !reviewed) return false;
+#endif
     if (second && (table[3]!=2 || le32(table+4)!=3 || le32(table+12)!=1)) return false;
     const uint32_t offset=le32(table+(second ? 16 : 8));
     if (!second) {
@@ -375,7 +389,7 @@ bool Reader::devinitInterface() {
     if (le16(record) != 1 || size < 56 || size > a.data.bytes - offset ||
         (offset < a.args + 4 + 8 * table[3] && a.args < offset + size) ||
         le16(record + 28) != layout.scripts.bytes) return false;
-#ifdef ORCHARD_BOARD_OWNER
+#if defined(ORCHARD_BOARD_OWNER) || defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
     if (second) {
         const uint32_t status=le32(table+8);
         if ((status&3) || status>a.data.bytes-4 ||
@@ -420,6 +434,10 @@ Result Reader::directory(uint32_t addr) {
     return layout.devinit.boot.bytes && devinitInterface() ? Result::layoutOnly : Result::application;
 }
 }
+
+#if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
+#include "BankAgreement.inc"
+#endif
 
 #ifdef ORCHARD_BOARD_AUDIT
 bool closedPrefix(Bytes file) {
@@ -473,6 +491,13 @@ Result inspectBoard(Bytes file, Layout &output,const char *&reason) {
         }
     }
 #endif
+#elif defined(ORCHARD_COLD_BANK)
+Result inspect(Bytes file, Layout &output) {
+    return reviewBank(file,catalog,output);
+}
+// Keep the original reader available for checking that a reviewed
+// extension is still rejected by an ordinary transfer build.
+static Result inspectStandard(Bytes file, Layout &output) {
 #else
 Result inspect(Bytes file, Layout &output) {
 #endif

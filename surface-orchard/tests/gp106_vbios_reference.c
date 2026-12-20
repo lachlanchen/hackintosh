@@ -68,12 +68,15 @@ void vbios_reference(const u8 *data, u32 size, u32 out[34]) {
         if (!count) {
             assert(!nvbios_checksum(data, im.size));
             out[0] = bios.image0_size = im.size;
-        } else if (im.type == 0xe0) {
-            out[1] = bios.imaged_addr = im.base;
+        } else if (im.type == 0xe0 && !out[1]) {
+            out[1] = im.base;
             out[2] = im.size;
         }
         ++count;
     }
+    // Linux chooses the first E0. Finish enumerating with physical
+    // addresses, before enabling logical address translation for BIT.
+    bios.imaged_addr = out[1];
     out[3] = count;
     out[4] = bios.bit_offset = nvbios_findstr(data, size, "\xff\xb8" "BIT", 5);
     struct bit_entry token;

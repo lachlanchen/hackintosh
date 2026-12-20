@@ -4,7 +4,9 @@ from hashlib import sha256
 from hmac import compare_digest
 from pathlib import Path
 import re
+import struct
 import subprocess
+import tempfile
 
 from check_gp106_vbios import BOARD_BYTES, read_saved
 from trial_fusion import baseline, login_snapshot, observe, profile_name, stopped
@@ -13,7 +15,7 @@ from trial_fusion import baseline, login_snapshot, observe, profile_name, stoppe
 EXPANSION_BYTES = 0x80000
 
 
-def reviewed(reference, pin, *, bank=False):
+def _reference(reference, pin, bank):
     if type(pin) is not str or not re.fullmatch("[a-fA-F0-9]{64}",pin):
         raise ValueError("Supply the independently reviewed SHA-256")
     data = read_saved(reference)
@@ -35,7 +37,37 @@ def reviewed(reference, pin, *, bank=False):
                 data[pcir+15]!=3 or data[pcir+20]):
             raise ValueError("Not the primary GP106 display image")
         digest.update(view[:BOARD_BYTES-required])
-    return digest.digest()
+    return data, digest.digest()
+
+
+def reviewed(reference, pin, *, bank=False):
+    return _reference(reference, pin, bank)[1]
+
+
+def offline_layout(reference, pin, product, count, *, bank=False):
+    if (type(product) is not int or not 0<product<0xffff or product==0x1c20 or
+            type(count) is not int or not 1<=count<=5):
+        raise ValueError("Invalid extension product or E0 bank count")
+    data, _ = _reference(reference, pin, bank)
+    header = struct.pack("<IHH32s",len(data),product,count,bytes.fromhex(pin))
+    # Build only the bounded reader. Neither upstream driver code nor
+    # Orchard's PMU recorder is linked into the private-image process.
+    root = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = Path(tmp)/"check-bank"
+        subprocess.run(["/usr/bin/clang++","-std=c++17","-Wall","-Wextra","-Werror",
+                        "-O1","-fsanitize=address,undefined","-fno-sanitize-recover=all",
+                        "-DORCHARD_BANK_REPLAY","-DORCHARD_DMEM_WORDS",
+                        root/"tools/gp106_review_bank.cpp",root/"gpu/gp106/Vbios.cpp",
+                        "-o",binary], check=True,timeout=180)
+        out = subprocess.run([binary],input=header+data,stdout=subprocess.PIPE,
+                             check=True,timeout=30).stdout
+    imem,dmem,preos = struct.unpack("<III",out)
+    if not (1<=imem<=256 and 1<=dmem<=256 and preos in (0,1)):
+        raise ValueError("Invalid layout report")
+    return (f"Reference layout only: PRE_OS {'present' if preos else 'absent'}, "
+            f"minimum {imem} IMEM and {dmem} DMEM blocks of 256 bytes. "
+            "No live comparison, capacity check, enrollment or firmware execution.")
 
 
 def check(reference, pin, *, bank=False):
@@ -59,8 +91,17 @@ if __name__=="__main__":
     source.add_argument("--reference-rom",type=Path,help="Independent full 576 KiB reference")
     source.add_argument("--reference-bank",type=Path,help="Test a repeating 512 KiB expansion ROM against all 576 KiB")
     parser.add_argument("--reference-sha256",required=True)
+    parser.add_argument("--offline-layout",nargs=2,type=lambda s:int(s,0),metavar=("PRODUCT","COUNT"),
+                        help="Only check a saved reference using the reviewed E0 product and bank count")
     args = parser.parse_args()
     try:
-        print(check(args.reference_rom or args.reference_bank,args.reference_sha256,bank=args.reference_bank is not None))
-    except (ValueError,KeyError,TypeError,RuntimeError,OSError,subprocess.SubprocessError):
+        ref = args.reference_rom or args.reference_bank
+        bank = args.reference_bank is not None
+        if args.offline_layout:
+            print(offline_layout(ref,args.reference_sha256,*args.offline_layout,bank=bank))
+        else:
+            print(check(ref,args.reference_sha256,bank=bank))
+    except (ValueError,KeyError,TypeError,RuntimeError,OSError,subprocess.SubprocessError,struct.error):
+        if args.offline_layout:
+            parser.exit(1,"No verified reference layout. Check build tools, complete reference and review inputs.\n")
         parser.exit(1,"No confirmed reference match. Check reference, pin and current One result.\n")
