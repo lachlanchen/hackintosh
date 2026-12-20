@@ -6,9 +6,21 @@ OrchardPeerOwner::Advance OrchardPeerOwner::service(MarvellW8897Controller *c,
         MarvellW8897MlanHost::Context *ctx,uint64_t token,bool shutdown) {
     if (!c || &c->peerOwner!=this || !ctx || !token || token>UINT32_MAX ||
         !current_thread() || c->fMlanContext!=ctx) return Advance::rejected;
+#ifdef ORCHARD_PEER_TURNS
+    Guard pinned(task.serial);
+    if (!pinned) {
+        if (!shutdown && !stopping()) return Advance::occupied;
+        endAdmission();
+        return Advance::draining;
+    }
+#endif
     Guard running(task.worker);
     if (!running) {
+#ifdef ORCHARD_PEER_TURNS
+        if (!shutdown && !stopping()) return Advance::occupied;
+#else
         if (!shutdown) return Advance::rejected;
+#endif
         __atomic_store_n(&closing,true,__ATOMIC_RELEASE);
         return Advance::draining;
     }
@@ -97,7 +109,13 @@ OrchardPeerOwner::Refresh OrchardPeerOwner::refreshCapabilities(MarvellW8897Cont
 
 bool OrchardPeerOwner::dispatch(MarvellW8897Controller *c,
         MarvellW8897MlanHost::Context *ctx,uint64_t token,bool *waiting) {
+#ifdef ORCHARD_PEER_TURNS
+    // Only service() changes the pins. The family can finish its own
+    // typed request under the gate before our callback gets that gate.
+    Guard worker(task.serial);
+#else
     Guard worker(task.worker);
+#endif
     if (!worker || !c || !ctx || !token || !current_thread() || stopping() ||
         &c->peerOwner!=this || task.controller!=c || task.context!=ctx ||
         task.token!=token || task.last!=Advance::renewing) return false;
@@ -122,6 +140,10 @@ bool OrchardPeerOwner::dispatch(MarvellW8897Controller *c,
         if (t.entered || t.caller!=current_thread() || target!=t.card || !t.ok()) return kIOReturnNotReady;
         auto &o=t.card->peerOwner;
         if (!o.task.wifi->inGate()) return kIOReturnNotReady;
+#ifdef ORCHARD_PEER_TURNS
+        Guard receipt(o.task.worker);
+        if (!receipt) return kIOReturnNotReady;
+#endif
         t.entered=true;
         t.delivered=t.waiting ? o.publishCapabilities(*t.waiting) : o.management();
         return t.delivered ? kIOReturnSuccess : kIOReturnNotReady;

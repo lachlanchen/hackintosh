@@ -95,7 +95,7 @@ public:
         OrchardPeerCall *call;
         Admission check;
     };
-    enum class Advance { rejected, waiting, renewing, draining, done };
+    enum class Advance { rejected, waiting, renewing, draining, done, occupied };
     Advance advance(MarvellW8897Controller *,const Start *,bool shutdown=false);
     // One serialized network worker. The host owner must hold the original
     // Context and controller through a final done, including on errors.
@@ -204,6 +204,11 @@ private:
         OrchardPeerCall call;
         Advance last=Advance::rejected;
         bool worker=false;
+#ifdef ORCHARD_PEER_TURNS
+        // Pin the task across runAction without occupying the family
+        // request turn while waiting to enter the Wi-Fi gate.
+        bool serial=false;
+#endif
 #ifdef ORCHARD_PEER_STATION
         bool namedByFamily=false;
 #endif

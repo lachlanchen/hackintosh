@@ -4860,6 +4860,34 @@ accept the correct request before expiry. The TSan build linked with
 1,083 imports and 2,361 methods. The Kingston survey does not include
 this experimental peer controller.
 
+#### Overlapping Apple requests
+
+`--claim-turns` is a separate build option after `--wireless-medium`
+in `tools/build_peer_device.py`. Neither the internal daily driver
+nor the verified `wifi.cfg` image includes it. The
+[queue fixture](../tests/peer_turns.inc) reproduces two lost requests
+in the original implementation, **after** the cache offer succeeds:
+
+* During a family CREATE, the network worker found its guard busy.
+  It treated the rejection as a reason to close admission, causing
+  the original request to fail. Now an occupied turn reschedules
+  without changing the registration, issuing another CREATE, or
+  losing a pending management signal. Delays are 1, 2, 4, 8, 16, 32,
+  and 64 ms. An eighth consecutive collision closes admission.
+* A family request already ahead of the worker in the Wi-Fi queue
+  could fail because the worker held the request guard across the
+  wait for that queue. The [worker](../radio/peer/PeerService.inc)
+  now pins the task separately and acquires the request guard only
+  inside the synchronous callback. Shutdown still latches immediately.
+
+The original 100 ms expiry applies throughout, even if the last
+delay exceeds the remaining time. No stale operation gets a fresh
+clock. Both orders now commit once in the fixture. It also checks
+the seven backoffs, shutdown, lost registration, expiry at both
+boundaries, collision exhaustion, one measured delivery and final
+detach. This is not an explanation for a **missing** offer, a test
+of Apple's actual queue timing, or evidence of a received file.
+
 #### One off-gate network worker
 
 The [experimental overlay](../trials/peer-pump.patch) adds one passive

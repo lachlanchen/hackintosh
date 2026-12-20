@@ -30,7 +30,7 @@ def personality(original, *, independent=False):
 
 
 def build(source,reference,audit,threads,*,private_station=False,independent=False,policy=False,channel_map=False,
-          home36=False,wireless_medium=False,rx_evidence=False,rx_erp=False):
+          home36=False,wireless_medium=False,rx_evidence=False,rx_erp=False,claim_turns=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -42,12 +42,14 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not wireless_medium or home36,"Use --home-36 for --wireless-medium")
     require(not rx_evidence or wireless_medium,"Use --wireless-medium for --rx-evidence")
     require(not rx_erp or rx_evidence,"Use --rx-evidence for --rx-erp")
+    require(not claim_turns or wireless_medium,"Use --wireless-medium for --claim-turns")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
         check(source,reference,path,threads=threads,slow_host=True,board_source=audit,device=True,
               private_station=private_station,independent=independent,policy=policy,channel_map=channel_map,
-              home36=home36,wireless_medium=wireless_medium,rx_evidence=rx_evidence,rx_erp=rx_erp)
+              home36=home36,wireless_medium=wireless_medium,rx_evidence=rx_evidence,rx_erp=rx_erp,
+              claim_turns=claim_turns)
         binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
         require(all((marker in binary)==independent for marker in markers), "Mismatched startup code")
@@ -72,6 +74,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-wireless." if wireless_medium else "station-home36."
         if rx_evidence:
             prefix="station-erp." if rx_erp else "station-evidence."
+        if claim_turns:
+            prefix="station-turns."
         out=Path(tempfile.mkdtemp(dir=parent,prefix=prefix))
         bundle.rename(out/bundle.name)
         print("Private candidate:",out.name,"No driver loaded or boot change.")
@@ -91,8 +95,9 @@ if __name__=="__main__":
     parser.add_argument("--wireless-medium",action="store_true",help="Publish IEEE 802.11 media on the Home station")
     parser.add_argument("--rx-evidence",action="store_true",help="Include aggregate discovery rejection reasons")
     parser.add_argument("--rx-erp",action="store_true",help="Bound explicit 2.4 GHz ERP-OFDM RX sampling on primary 6")
+    parser.add_argument("--claim-turns",action="store_true",help="Separate peer worker lifetime from a family CREATE")
     opts=parser.parse_args()
     build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer,
           private_station=opts.private_station,independent=opts.independent,policy=opts.observe_policy,
           channel_map=opts.observe_map,home36=opts.home_36,wireless_medium=opts.wireless_medium,
-          rx_evidence=opts.rx_evidence,rx_erp=opts.rx_erp)
+          rx_evidence=opts.rx_evidence,rx_erp=opts.rx_erp,claim_turns=opts.claim_turns)

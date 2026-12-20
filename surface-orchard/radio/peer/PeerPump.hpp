@@ -48,6 +48,9 @@ private:
     Host *context=nullptr;
     uint64_t token=0;
     unsigned interval=0;
+#ifdef ORCHARD_PEER_TURNS
+    unsigned collisions=0;
+#endif
     uint32_t reported=UINT32_MAX;
 #ifdef ORCHARD_PEER_POLICY
     uint64_t policyStamp=0;

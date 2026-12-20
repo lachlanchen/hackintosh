@@ -95,6 +95,10 @@ struct TestService {
 using OSObject=TestService;
 struct IO80211WorkQueue {
     bool gate=true,thread=false;
+#ifdef ORCHARD_PUMP_TEST
+    void *gateContext=nullptr;
+    void (*beforeEntry)(void *)=nullptr;
+#endif
     unsigned calls=0,interrupt=0;
     unsigned refs=1;
     void retain() { assert(refs); ++refs; }
@@ -108,6 +112,12 @@ struct IO80211WorkQueue {
         if (interrupt==1) return kIOReturnNotReady;
         if (interrupt==2) return kIOReturnSuccess;
         gate=interrupt!=3;
+#ifdef ORCHARD_PUMP_TEST
+        if (auto event=beforeEntry) {
+            beforeEntry=nullptr;
+            event(gateContext);
+        }
+#endif
         auto rc=fn(interrupt==4 ? nullptr : obj,a,b,c,d);
         if (interrupt==5) assert(fn(obj,a,b,c,d)!=kIOReturnSuccess);
         gate=false;

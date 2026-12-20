@@ -89,12 +89,14 @@ static void edge() {
 }
 
 #include "peer_cache.inc"
+#include "peer_turns.inc"
 
 static void pump() {
 #ifdef ORCHARD_PEER_POLICY
     policyGate();
 #endif
     capabilityCache();
+    competingCreation();
     edge();
     for (pumpFault=1;pumpFault<=5;++pumpFault) {
         Scenario s;

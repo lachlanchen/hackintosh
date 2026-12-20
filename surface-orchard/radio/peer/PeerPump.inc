@@ -115,6 +115,22 @@ void OrchardPeerPump::turn() {
     urgent=false;
     IOLockUnlock(lock);
     const auto next=controller->peerOwner.service(controller,context,token,drain);
+#ifdef ORCHARD_PEER_TURNS
+    if (next==Advance::occupied) {
+        // No callback ran. Leave the original request, pins and deadlines
+        // alone. A measured frame keeps its one signal, never a second one.
+        IOLockLock(lock);
+        if (drain || closing || ++collisions>7) closeLocked();
+        else if (measured) urgent=true;
+        const unsigned delay=closing ? 1 : 1u<<(collisions-1);
+        uint64_t retry=0;
+        clock_interval_to_deadline(delay,kMillisecondScale,&retry);
+        thread_call_enter_delayed(call,retry);
+        IOLockUnlock(lock);
+        return;
+    }
+    collisions=0;
+#endif
     if (next==Advance::done || next==Advance::draining) reportCreation();
     // A first rejection precedes the worker pin. Once engaged, only
     // done permits dropping the pins; a refused callback is not a stop.
