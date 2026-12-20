@@ -330,6 +330,27 @@ class GpuAudit(unittest.TestCase):
                 self.assertEqual(gpu.query_pci("name", "csv"), 77)
                 self.assertEqual(out.getvalue(), "")
 
+    def test_cuda_excludes_marker_or_service_without_hiding_cached_identity(self):
+        import cuda_pascal as cuda
+        self.dev.update(IOPCIExpressLinkStatus=0x7043, IOPCIExpressLinkCapabilities=0x454d03)
+        self.port.update(IOPCIExpressLinkStatus=0x7043, IOPCIExpressLinkCapabilities=0x5724043)
+        with patch.object(gpu, "registry", return_value=[self.port]), \
+                patch.object(cuda.C, "CDLL", side_effect=AssertionError), \
+                patch.object(cuda, "LIBRARIES", ()), patch.object(sys, "platform", "darwin"), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cuda.main(["--preflight", "--cubin"]), 77)
+            self.assertIn("Microsoft GP106 at 0000:02:00.0", out.getvalue())
+            self.assertIn("no macOS CUDA driver", out.getvalue())
+            self.assertIn("Orchard GPU trial", out.getvalue())
+            self.dev["IORegistryEntryChildren"] = []
+            self.assertIsNone(gpu.pci_snapshot(exclude_trials=True))
+            del self.dev["orchard,gp106-aperture-trial"], self.dev["orchard,gp106-memory-trial"]
+            self.assertEqual(cuda.cuda_target(gpu.pci_snapshot)[2], b"0000:02:00.0")
+            for service in [self.probe, {"CFBundleIdentifier": "art.lazying.driver.OrchardGP106"}]:
+                self.dev["IORegistryEntryChildren"] = [service]
+                self.assertIsNotNone(gpu.pci_snapshot())
+                self.assertIsNone(gpu.pci_snapshot(exclude_trials=True))
+
     def test_passive_link_and_memory_windows(self):
         self.assertEqual(gpu.link_status(0x3043), "8 GT/s x4")
         self.assertEqual(gpu.link_status(0x1011), "2.5 GT/s x1")

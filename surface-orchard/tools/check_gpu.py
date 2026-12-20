@@ -143,17 +143,22 @@ PCI_FIELDS = ("name", "pci.bus_id", "pci.device_id", "pci.sub_device_id",
               "pcie.link.gen.current", "pcie.link.width.current", "pcie.link.gen.max", "pcie.link.width.max")
 
 
-def _pci_snapshot():
+def pci_snapshot(*, exclude_trials=False):
+    """One cached identity/link reading. Never share an Orchard trial with CUDA."""
     ports = surface_ports(registry("-n", "RP05"))
     bdf, _ = surface_endpoint(ports)
     epoch = gtx_generation(ports, bdf)
     if not epoch:
         return None
     gpu = recorded_gtx(ports, bdf)
-    pending = list(ports[0].get("IORegistryEntryChildren", ()))
+    pending = list(ports)
     while pending:
         node = pending.pop()
-        if node.get("IOObjectClass") == "IOPCIDevice" and node is not gpu:
+        if node.get("IOObjectClass") == "IOPCIDevice" and node is not gpu and node is not ports[0]:
+            return None
+        if exclude_trials and (any(k.startswith("orchard,gp106-") for k in node)
+                               or str(node.get("IOObjectClass")).startswith("OrchardGP106")
+                               or node.get("CFBundleIdentifier") == "art.lazying.driver.OrchardGP106"):
             return None
         pending.extend(node.get("IORegistryEntryChildren", ()))
     # The upstream port is x4 even though the endpoint advertises x16.
@@ -186,8 +191,8 @@ def query_pci(query, output):
     if (options[0] != "csv" or len(set(options)) != len(options) or
             not set(options[1:]) <= {"noheader", "nounits"}):
         raise ValueError("Use --format=csv with optional noheader,nounits")
-    first = _pci_snapshot()
-    if first is None or first != _pci_snapshot():
+    first = pci_snapshot()
+    if first is None or first != pci_snapshot():
         print("No stable Microsoft GP106 and RP05 PCI link in macOS. No GPU command sent.", file=sys.stderr)
         return 77
     rows = csv.writer(sys.stdout, lineterminator="\n")

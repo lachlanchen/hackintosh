@@ -4,7 +4,6 @@ import ctypes as C
 from contextlib import ExitStack
 import hashlib
 from pathlib import Path
-import plistlib
 import re
 import subprocess
 import sys
@@ -69,59 +68,150 @@ def training_image(cubin):
     return data, "sm_61 cubin"
 
 
-def train(lib, bdf, image, image_kind):
-    block = extract(image).threads if image_kind == "sm_61 cubin" else (32,1,1)
-    v, i, u, z, p = C.c_void_p, C.c_int, C.c_uint, C.c_size_t, C.c_uint64
-    def api(name, *types):
+# Bind every entry point, including cleanup, before the first driver call.
+V, I, U, Z, D = C.c_void_p, C.c_int, C.c_uint, C.c_size_t, C.c_uint64
+PI, PV = C.POINTER(I), C.POINTER(V)
+CUDA_API = {
+    "cuInit": (U,),
+    "cuDeviceGetByPCIBusId": (PI, C.c_char_p),
+    "cuDeviceGetPCIBusId": (C.POINTER(C.c_char), I, I),
+    "cuDeviceComputeCapability": (PI, PI, I),
+    "cuCtxCreate_v2": (PV, U, I),
+    "cuCtxGetDevice": (PI,),
+    "cuCtxDestroy_v2": (V,),
+    "cuModuleLoadData": (PV, V),
+    "cuModuleUnload": (V,),
+    "cuModuleGetFunction": (PV, V, C.c_char_p),
+    "cuMemAlloc_v2": (C.POINTER(D), Z),
+    "cuMemFree_v2": (D,),
+    "cuMemcpyHtoD_v2": (D, V, Z),
+    "cuMemcpyDtoH_v2": (V, D, Z),
+    "cuLaunchKernel": (V, U, U, U, U, U, U, U, V, PV, PV),
+    "cuCtxSynchronize": (),
+}
+LIBRARIES = (Path("/Library/Frameworks/CUDA.framework/CUDA"),
+             Path("/usr/local/cuda/lib/libcuda.dylib"))
+
+
+def missing_exports(path):
+    """Inspect a Mach-O file without executing its initializers."""
+    output = subprocess.check_output(["/usr/bin/xcrun", "nm", "-arch", "x86_64", "-gUj", str(path)],
+                                     text=True, timeout=15)
+    exports = {line[1:] for line in output.splitlines() if line.startswith("_")}
+    return sorted(CUDA_API.keys() - exports)
+
+
+def check_result(err, fn, args):
+    if err:
+        raise RuntimeError(f"{fn.__name__}: CUDA error {err}")
+
+
+def cuda_target(snapshot, *, exclude_trials=True):
+    first = snapshot(exclude_trials=exclude_trials)
+    if not first or first != snapshot(exclude_trials=exclude_trials):
+        raise RuntimeError("no stable Microsoft GP106 available for CUDA under RP05")
+    # Do not compare current link speed between idle and active samples.
+    epoch, limits, info = first
+    return epoch, limits, info["pci.bus_id"][-12:].encode("ascii")
+
+
+def preflight(snapshot, image_kind, path):
+    target = cuda_target(snapshot, exclude_trials=False)
+    print(f"Microsoft GP106 at {target[2].decode()}; verified {image_kind}. No CUDA calls.")
+    issues = []
+    if path is None:
+        issues.append("no macOS CUDA driver library installed")
+    else:
+        missing = missing_exports(path)
+        if missing:
+            issues.append("missing x86_64 exports: " + ", ".join(missing))
+        else:
+            print(f"Found {len(CUDA_API)} required exports. Context creation and execution untested.")
+    try:
+        if target != cuda_target(snapshot):
+            issues.append("Surface base or GPU changed")
+    except RuntimeError:
+        issues.append("Orchard GPU trial present or PCI state changed")
+    if issues:
+        raise RuntimeError("; ".join(issues))
+    return 0
+
+
+def train(lib, target, image, image_kind, snapshot):
+    block = extract(image).threads if image_kind == "sm_61 cubin" else (32, 1, 1)
+    for name, args in CUDA_API.items():
         fn = getattr(lib, name)
-        fn.argtypes, fn.restype = types, i
-        def call(*args):
-            err = fn(*args)
-            if err:
-                raise RuntimeError(f"{name}: CUDA error {err}")
-        return call
-    api("cuInit", u)(0)
-    dev = i()
-    api("cuDeviceGetByPCIBusId", C.POINTER(i), C.c_char_p)(C.byref(dev), bdf)
-    major, minor = i(), i()
-    api("cuDeviceComputeCapability", C.POINTER(i), C.POINTER(i), i)(C.byref(major), C.byref(minor), dev)
+        fn.argtypes, fn.restype, fn.errcheck = args, I, check_result
+
+    def recheck():
+        if target != cuda_target(snapshot):
+            raise RuntimeError("Surface base or GPU changed during the test")
+
+    bdf = target[2]
+    recheck()
+    lib.cuInit(0)
+    dev, major, minor = I(-1), I(), I()
+    lib.cuDeviceGetByPCIBusId(C.byref(dev), bdf)
+    address = C.create_string_buffer(32)
+    lib.cuDeviceGetPCIBusId(address, len(address), dev)
+    if dev.value < 0 or address.value not in (bdf, b"0000" + bdf):
+        raise RuntimeError("CUDA returned a different PCI function")
+    lib.cuDeviceComputeCapability(C.byref(major), C.byref(minor), dev)
     if (major.value, minor.value) != (6, 1):
         raise RuntimeError("PCI location did not resolve to a Pascal 6.1 device")
-    ctx, mod, kernel = v(), v(), v()
+
+    def verify_context():
+        selected = I(-1)
+        lib.cuCtxGetDevice(C.byref(selected))
+        if selected.value != dev.value:
+            raise RuntimeError("unexpected CUDA context device")
+        recheck()
+
+    ctx, mod, kernel = V(), V(), V()
     targets = (C.c_float * 32)(*TARGETS)
+    original = bytes(targets)
     weights = (C.c_float * 32)()
     size = C.sizeof(weights)
     with ExitStack() as cleanup:
-        api("cuCtxCreate_v2", C.POINTER(v), u, i)(C.byref(ctx), 0, dev)
-        cleanup.callback(api("cuCtxDestroy_v2", v), ctx)
+        recheck()
+        lib.cuCtxCreate_v2(C.byref(ctx), 0, dev)
+        cleanup.callback(lib.cuCtxDestroy_v2, ctx)
+        verify_context()
         # Both PTX (NUL-terminated) and ELF (embedded NULs) use const void*.
         storage = C.create_string_buffer(image)
-        api("cuModuleLoadData", C.POINTER(v), v)(C.byref(mod), C.cast(storage, v))
-        cleanup.callback(api("cuModuleUnload", v), mod)
-        api("cuModuleGetFunction", C.POINTER(v), v, C.c_char_p)(C.byref(kernel), mod, b"step")
+        lib.cuModuleLoadData(C.byref(mod), C.cast(storage, V))
+        cleanup.callback(lib.cuModuleUnload, mod)
+        lib.cuModuleGetFunction(C.byref(kernel), mod, b"step")
         buffers = []
         for host in (weights, targets):
-            device = p()
-            api("cuMemAlloc_v2", C.POINTER(p), z)(C.byref(device), size)
-            cleanup.callback(api("cuMemFree_v2", p), device)
-            api("cuMemcpyHtoD_v2", p, v, z)(device, host, size)
+            device = D()
+            lib.cuMemAlloc_v2(C.byref(device), size)
+            cleanup.callback(lib.cuMemFree_v2, device)
+            lib.cuMemcpyHtoD_v2(device, host, size)
             buffers.append(device)
-        params = (v * 2)(*(C.addressof(x) for x in buffers))
-        launch = api("cuLaunchKernel", v, u, u, u, u, u, u, u, v, C.POINTER(v), C.POINTER(v))
+        params = (V * 2)(*(C.addressof(x) for x in buffers))
+        verify_context()
         for step, expected in enumerate(step_results(), 1):
-            launch(kernel, 1, 1, 1, *block, 0, None, params, None)
-            api("cuCtxSynchronize")()
-            api("cuMemcpyDtoH_v2", v, p, z)(weights, buffers[0], size)
+            lib.cuLaunchKernel(kernel, 1, 1, 1, *block, 0, None, params, None)
+            lib.cuCtxSynchronize()
+            lib.cuMemcpyDtoH_v2(weights, buffers[0], size)
             if bytes(weights) != expected:
                 raise RuntimeError(f"numerical mismatch at step {step}")
+        lib.cuMemcpyDtoH_v2(targets, buffers[1], size)
+        if bytes(targets) != original:
+            raise RuntimeError("device targets were modified")
+        verify_context()
+    recheck()
     print(f"PASS: GTX 1060 CUDA {image_kind}, 32 coefficients verified at each of 24 updates")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cubin", type=Path, nargs="?", const=Path(__file__).with_name("step.sm61.cubin"),
                         help="use the checked-in sm_61 kernel or verify an explicit rebuild")
-    args = parser.parse_args()
+    parser.add_argument("--preflight", action="store_true",
+                        help="check cached PCI identity, kernel and driver exports without loading CUDA")
+    args = parser.parse_args(argv)
     try:
         image, image_kind = training_image(args.cubin)
     except (OSError, ValueError) as exc:
@@ -129,19 +219,25 @@ def main():
     if sys.platform != "darwin":
         print("UNAVAILABLE: this acceptance test requires macOS")
         return 77
-    # Without -l ioreg includes descendant names but omits their PCI IDs.
-    raw = subprocess.check_output(["/usr/sbin/ioreg","-a","-l","-r","-p","IOService","-n","RP05"], timeout=10)
-    bdf, state = surface_endpoint(plistlib.loads(raw) if raw.strip() else [])
-    if bdf is None:
-        print(f"UNAVAILABLE: {state}; no GPU commands issued")
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    from check_gpu import pci_snapshot
+    try:
+        path = next((path for path in LIBRARIES if path.is_file()), None)
+        if args.preflight:
+            return preflight(pci_snapshot, image_kind, path)
+        target = cuda_target(pci_snapshot)
+        if path is None:
+            raise RuntimeError("no macOS CUDA driver library installed")
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f"UNAVAILABLE: {exc}; no GPU commands issued")
         return 77
-    for path in ("/Library/Frameworks/CUDA.framework/CUDA",
-                 "/usr/local/cuda/lib/libcuda.dylib"):
-        if Path(path).is_file():
-            train(C.CDLL(path), bdf, image, image_kind)
-            return 0
-    print(f"UNAVAILABLE: GTX 1060 at {bdf.decode()}, no macOS CUDA driver library installed")
-    return 77
+    try:
+        train(C.CDLL(str(path)), target, image, image_kind, pci_snapshot)
+    except (OSError, RuntimeError, AttributeError, subprocess.SubprocessError) as exc:
+        print(f"FAILED: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

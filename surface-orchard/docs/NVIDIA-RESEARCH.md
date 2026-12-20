@@ -329,6 +329,24 @@ Even a correct GP106 read is not a memory transfer, kernel launch or CUDA.
 
 ### Compiled training kernel for the physical acceptance test
 
+Run `python3 -B gpu/cuda_pascal.py --cubin --preflight` for a read-only
+check. It compares two IOKit snapshots of the Surface base bridge,
+Microsoft subsystem and PCI link, checks the program, and inspects
+x86-64 exports of an installed system CUDA library without loading it.
+Exit 77 means unavailable. Exit zero on **preflight** is not a GPU result.
+On Auto (2026-12-21), the endpoint and cubin matched but the trial owner
+was present and no system CUDA library was installed. A separate offline
+symbol check found all 16 names in the archived library. It was neither
+installed nor executed. Symbols do not supply a compatible kernel driver.
+
+The actual test excludes a trial service or marker even if it is idle.
+It binds cleanup functions before initialization, requires a matching
+[reverse PCI lookup](https://docs.nvidia.com/cuda/archive/10.2/cuda-driver-api/group__CUDA__MEM.html),
+checks the [current context device](https://docs.nvidia.com/cuda/archive/10.2/cuda-driver-api/group__CUDA__CTX.html)
+and rechecks the base and GPU lifetimes around context creation, launch
+and release. A replacement at the same address is not the same device.
+After the last update it also reads back the unchanged target vector.
+
 `python3 gpu/cuda_pascal.py --cubin` now uses the checked-in
 [training cubin](../gpu/step.sm61.cubin) built from [our PTX](../gpu/step.ptx).
 This **does not need a PTX JIT**, but still requires a CUDA driver capable

@@ -3,7 +3,7 @@ import struct
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 GPU = Path(__file__).resolve().parents[1] / "gpu"
 sys.path.insert(0, str(GPU.parent / "tools"))
@@ -14,6 +14,52 @@ from pascal_step_image import attributes, block_dimensions, compare_archive, dri
 
 
 class PascalKernelTests(unittest.TestCase):
+    def test_preflight_checks_x86_exports_without_loading(self):
+        path = GPU / "unused.dylib"
+        cached = ("lifetime", (3, 4), {"pci.bus_id": "00000000:02:00.0"})
+        listing = "\n".join("_" + name for name in cuda.CUDA_API if name != "cuMemFree_v2")
+        with patch.object(cuda.C, "CDLL", side_effect=AssertionError), \
+                patch.object(cuda.subprocess, "check_output", return_value=listing) as nm:
+            self.assertEqual(cuda.missing_exports(path), ["cuMemFree_v2"])
+            self.assertEqual(nm.call_args.args[0][2:4], ["-arch", "x86_64"])
+            nm.return_value += "\n_cuMemFree_v2\n"
+            self.assertEqual(cuda.missing_exports(path), [])
+        changed = ("new",) + cached[1:]
+        with self.assertRaises(RuntimeError):
+            cuda.cuda_target(Mock(side_effect=[cached, changed]))
+
+    def test_no_init_with_incomplete_driver_or_changed_base(self):
+        cached = ("lifetime", (3, 4), {"pci.bus_id": "00000000:02:00.0"})
+        snapshot = Mock(return_value=cached)
+        target = cuda.cuda_target(snapshot)
+        broken = Mock(spec=list(cuda.CUDA_API.keys() - {"cuMemFree_v2"}))
+        with self.assertRaises(AttributeError):
+            cuda.train(broken, target, *cuda.training_image(None), snapshot)
+        broken.cuInit.assert_not_called()
+        snapshot.return_value = ("replugged",) + cached[1:]
+        complete = Mock(spec=list(cuda.CUDA_API))
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            cuda.train(complete, target, *cuda.training_image(None), snapshot)
+        complete.cuInit.assert_not_called()
+
+    def test_wrong_device_or_changed_context_stops_before_module_load(self):
+        cached = ("lifetime", (3, 4), {"pci.bus_id": "00000000:02:00.0"})
+        snapshot = Mock(return_value=cached)
+        target = cuda.cuda_target(snapshot)
+        lib = Mock(spec=list(cuda.CUDA_API))
+        lib.cuDeviceGetByPCIBusId.side_effect = lambda p, _: setattr(p._obj, "value", 3)
+        def capability(a, b, device):
+            a._obj.value, b._obj.value = 6, 1
+        lib.cuDeviceComputeCapability.side_effect = capability
+        with self.assertRaisesRegex(RuntimeError, "PCI function"):
+            cuda.train(lib, target, *cuda.training_image(None), snapshot)
+        lib.cuCtxCreate_v2.assert_not_called()
+        lib.cuDeviceGetPCIBusId.side_effect = lambda p, *_: setattr(p, "value", target[2])
+        with self.assertRaisesRegex(RuntimeError, "context device"):
+            cuda.train(lib, target, *cuda.training_image(None), snapshot)
+        lib.cuCtxDestroy_v2.assert_called_once()
+        lib.cuModuleLoadData.assert_not_called()
+
     def test_compile_controls_do_not_change_loader_inputs(self):
         original = cuda.PTX
         variants = list(controls())
