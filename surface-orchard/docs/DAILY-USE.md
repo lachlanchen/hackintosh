@@ -156,7 +156,16 @@ not restart Bluetooth during a call or with Bluetooth-only input.
 
 The working station was on channel 36. That is outside the current
 [same-channel peer policy](../radio/peer/PeerCapability.hpp) (6, 44, 149).
-No paired AWDL interface was published. Don't change security settings
+No paired AWDL interface was published. On an outside channel,
+`./orchard wifi-link` compares the existing [Wi-Fi cache](https://developer.apple.com/documentation/corewlan/cwinterface/cachedscanresults%28%29)
+with Apple's supported 20 MHz channels twice. On Auto it found entries
+on 44 and 149. These can be stale or belong to someone else. The check
+does not request a scan, show network names or change connections.
+For an attended comparison only, on a network you control, try primary
+channel 6 at 20 MHz if allowed locally. Keep the separate connection,
+verify the actual channel with `./orchard wifi-link`, then compare
+`./orchard airdrop` with Finder open. No new driver boot is needed for
+that comparison on Auto. Don't change security settings
 or infer that using one of those channels is sufficient. For acceptance,
 use a small non-sensitive file in each direction in Apple's AirDrop
 and verify its contents. Test [Universal Clipboard](https://support.apple.com/en-ie/102430)

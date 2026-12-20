@@ -51,6 +51,35 @@ static unsigned peerBands(CWInterface *station) {
     return mask;
 }
 
+static unsigned cachedHomes(CWInterface *station) {
+    NSSet<CWNetwork *> *cache = station.cachedScanResults;
+    if (!cache.count) return 0;
+    unsigned mask = HasList;
+    for (CWNetwork *entry in cache) {
+        CWChannel *c = entry.wlanChannel;
+        if (c && c.channelWidth == kCWChannelWidth20MHz)
+            mask |= homeBit((StationChannel){c.channelBand, c.channelNumber, c.channelWidth});
+    }
+    return mask;
+}
+
+// Reduce each reading to three bits. A repeated channel is not necessarily
+// the same network or an indication that the owner can use it.
+static unsigned cachedMatches(unsigned bands, unsigned latest, unsigned first, unsigned last) {
+    if (!(bands & HasList) || !(bands & Home6) || bands != latest ||
+        !(first & HasList) || first != last) return 0;
+    return bands & first & (Home6 | Home44 | Home149);
+}
+
+static void printCachedMatches(unsigned matches) {
+    if (!matches) {
+        puts("Wi-Fi cache: no stable 20 MHz candidate confirmed. No scan requested.");
+        return;
+    }
+    printf("Wi-Fi cache: 20 MHz entries on%s%s%s. Not evidence of access or an Apple peer. No scan requested.\n",
+           matches & Home6 ? " 6" : "", matches & Home44 ? " 44" : "", matches & Home149 ? " 149" : "");
+}
+
 // The 5 GHz experiment also needs 2.4 GHz channel 6. Apple's list is
 // not evidence of permission to transmit or to leave the home channel.
 static const char *peerHint(StationChannel c, unsigned before, unsigned after) {
@@ -241,7 +270,9 @@ int main(int argc, const char **argv) {
         BOOL active = registered && [station serviceActive];
         BOOL inspectHome = (link || !stationOnly) && wifi && powered && active && [names isEqual:@[target]];
         StationChannel initial = inspectHome ? stationChannel(station) : (StationChannel){0};
-        unsigned bands = inspectHome && homeBit(initial) ? peerBands(station) : 0;
+        BOOL alternatives = link && inspectHome && stableChannel(initial, initial) && !homeBit(initial);
+        unsigned bands = inspectHome && (homeBit(initial) || alternatives) ? peerBands(station) : 0;
+        unsigned cache = alternatives ? cachedHomes(station) : 0;
         printf("SystemConfiguration type: %s\n", matches > 1 ? "ambiguous" :
                type ? type.UTF8String : "not published");
         NSDictionary *saved = describeSavedService(target);
@@ -255,7 +286,8 @@ int main(int argc, const char **argv) {
             printf("CoreWLAN radio power: %s; network service: %s\n",
                    powered ? "on" : "not confirmed", active ? "active" : "not confirmed");
         if (link) {
-            unsigned latest = inspectHome && homeBit(initial) ? peerBands(station) : 0;
+            unsigned last = alternatives ? cachedHomes(station) : 0;
+            unsigned latest = inspectHome && (homeBit(initial) || alternatives) ? peerBands(station) : 0;
             if (!inspectHome || if_nametoindex(argv[1]) != index ||
                 ![client.interfaceNames isEqual:names] || !station.serviceActive || !station.powerOn ||
                 !stableChannel(initial, stationChannel(station))) {
@@ -265,6 +297,7 @@ int main(int argc, const char **argv) {
             printf("CoreWLAN station mode: yes; current channel: %ld (%s)\n",
                    (long)initial.number, initial.band == kCWChannelBand2GHz ? "2.4 GHz" : "5 GHz");
             printf("Same-channel peer experiment: %s\n", peerHint(initial, bands, latest));
+            if (alternatives) printCachedMatches(cachedMatches(bands, latest, cache, last));
             return 0;
         }
         if (stationOnly) return wifi && powered && active ? 0 : 77;

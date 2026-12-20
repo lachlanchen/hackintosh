@@ -35,6 +35,7 @@ class AirDropTests(unittest.TestCase):
             result = subprocess.check_output([exe], text=True, timeout=10)
             self.assertIn("1290 combinations, 3 possible homes", result)
             self.assertIn("1536 width and list pairs", result)
+            self.assertIn("65536 support and cache pairs", result)
 
     def test_join_totals_use_only_the_fixed_version_and_valid_phases(self):
         sample=(1,2,1,1,1,0,1,0,0,11,0xe00002c7)

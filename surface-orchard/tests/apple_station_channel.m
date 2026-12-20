@@ -38,6 +38,19 @@ int main(void) {
         }
     }
     assert(count == 3);
+    assert(!cachedHomes(nil));
+    for (unsigned i = 0; i < 65536; ++i) {
+        unsigned bands = i & 15, latest = (i >> 4) & 15;
+        unsigned first = (i >> 8) & 15, last = i >> 12;
+        unsigned result = cachedMatches(bands, latest, first, last);
+        for (unsigned bit = 1; bit <= 4; bit <<= 1) {
+            BOOL present = bands == latest && first == last &&
+                bands >= 8 && first >= 8 && (bands & 1) && (bands & bit) && (first & bit);
+            assert(!!(result & bit) == present);
+        }
+        assert(result < 8);
+    }
+    puts("Cached 20 MHz candidates: 65536 support and cache pairs.");
     puts("Stable channel checks: 1290 combinations, 3 possible homes, 1536 width and list pairs. No Wi-Fi I/O.");
     return 0;
 }
