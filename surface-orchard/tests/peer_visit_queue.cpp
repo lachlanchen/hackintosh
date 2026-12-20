@@ -12,6 +12,8 @@ void visit_time(unsigned,unsigned);
 void visit_step(unsigned,unsigned);
 void visit_check(unsigned,unsigned);
 void visit_expire(unsigned);
+orchard_visit_evidence *visit_sample(unsigned,unsigned);
+void visit_sample_done(void);
 void visit_answer(unsigned,unsigned,unsigned,unsigned,unsigned);
 void visit_end(unsigned);
 }
@@ -21,7 +23,9 @@ struct Run {
     ChannelPlan plan{};
     uint8_t channel;
     unsigned ms;
-    enum Task { Start, Advance, Stop, Peer, Home, Future, OldPeer } next=Start;
+    enum Task { Start, Advance, Stop, Peer, Home, Future, OldPeer, Capture, Confirm } next=Start;
+    orchard_visit_evidence *sample=nullptr;
+    unsigned kind=0,damage=0;
 
     Run(uint8_t ch,unsigned duration,bool shared,bool enabled=true) : channel(ch), ms(duration) {
         plan.country[0]='U'; plan.country[1]='S';
@@ -53,6 +57,16 @@ struct Run {
             assert(!queue.receipt(channel,{at-1,at,at+3}));
         if (task==OldPeer)
             assert(!queue.receipt(channel,{at-30,at-1,at}));
+        if (task==Capture) {
+            assert(!queue.advertisedHome());
+            sample=visit_sample(kind,damage);
+            assert(!!sample==(!damage || damage>=20));
+        }
+        if (task==Confirm && sample) {
+            assert(queue.observe(sample)==!damage);
+            assert(!queue.observe(sample));
+            visit_sample_done();
+        }
         return queue.poll(a,at,task==Stop);
     }
 };
@@ -184,6 +198,38 @@ extern "C" void visit_queues() {
             visit_end(0);
         }
     std::puts("Firmware expiry: 24 PCIe events, 72 notifications. No late revival.");
+    unsigned measured=0,ignored=0,returns=0;
+    for (unsigned shared=0;shared<2;++shared) for (uint8_t ch:{6,44,149})
+        for (unsigned test=0;test<4+32+36;++test) {
+            Run r(ch,8,shared);
+            r.kind=test%4;
+            r.damage=test<4 || test>=36 ? 0 : test-3;
+            r.step(Run::Start);
+            r.answer(false);
+            r.step(Run::Capture,0,30);
+            r.step(Run::Confirm,0,30);
+            if (r.damage) ++ignored; else if (test<4) ++measured;
+            assert(r.queue.phase()==(r.damage ? Queue::Waiting : Queue::Listening));
+            assert(!r.queue.advertisedHome());
+            r.step(Run::Stop);
+            r.answer(true);
+            assert(!r.queue.advertisedHome());
+            if (!r.damage) {
+                r.damage=test>=36 ? test-35 : 0;
+                r.step(Run::Capture,0,30);
+                r.step(Run::Confirm,0,30);
+                if (r.damage) {
+                    ++returns;
+                    assert(r.queue.phase()==Queue::CheckingHome && !r.queue.advertisedHome());
+                    r.step(Run::Home,0,1);
+                }
+            } else r.step(Run::Home);
+            assert(r.queue.phase()==Queue::Returned);
+            assert(r.queue.advertisedHome()==(!r.damage && r.kind<2 ? 0xc0c0 : 0));
+            visit_end(0);
+        }
+    assert(measured==24 && ignored==192 && returns==216);
+    std::puts("Visit receipts: 24 measured round trips, 192 action and 216 return refusals. No transmit grants.");
     unsigned rejected=0,damaged=0;
     for (unsigned shared=0;shared<2;++shared) {
         for (unsigned fault=0;fault<=11;++fault) {

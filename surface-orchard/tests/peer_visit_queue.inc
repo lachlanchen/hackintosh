@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Execute the transport at the actual MLAN drain point. Only the register
  * sink, clock, plan, bounded receipts and firmware replies are synthetic. */
+#include "peer_visit_measure.inc"
 static void *visitor;
 static unsigned busy;
 extern int visit_turn(void *,void *,t_u64);

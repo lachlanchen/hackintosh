@@ -8,6 +8,7 @@
 #include "PeerVisitWire.h"
 #include "PeerPolicyWorker.h"
 #include "PeerDwell.h"
+#include "PeerVisitEvidence.h"
 
 /* Execute only on the serialized MLAN worker, except for the completion
  * latch. SET and REMOVE have separate mailbox addresses and one origin.
@@ -238,6 +239,56 @@ int orchard_visit_expired(t_void *adapter)
 {
     const mlan_adapter *a=adapter;
     return !a || a->mlan_processing!=MTRUE || a->orchard_policy.visit.expired;
+}
+
+/* Convert each independent latch outwards, using the inside edge of
+ * its device interval. orchard_rx_bounds combines both projections. */
+static int visit_latch(orchard_rx_latch *out,const orchard_cross_event *e,int right,t_u32 ppm)
+{
+    const t_u64 period=e->stamp.period_ns, lo=e->stamp.early_ns, hi=e->stamp.late_ns;
+    const t_u64 wrap=(t_u64)1<<32;
+    if (!lo || hi<=lo || hi-lo>1000000 || e->era_ns>~(t_u64)0-hi ||
+        (period ? ((period!=wrap && period!=wrap*1000) || lo>period || e->era_ns%period) : e->era_ns) ||
+        !e->before_ns || e->after_ns<=e->before_ns || e->after_ns-e->before_ns>1000000) return 0;
+    const t_u64 margin=orchard_rx_upper(hi-lo,ppm);
+    t_u64 early=e->before_ns/1000,late=e->after_ns/1000+(e->after_ns%1000!=0);
+    if (right) {
+        if (early<=margin) return 0;
+        early-=margin;
+    } else late+=margin;
+    if (late-early>1000) return 0;
+    *out=(orchard_rx_latch){e->binding,e->era_ns+(right ? lo : hi),early,late,period,e->generation};
+    return 1;
+}
+
+int orchard_visit_observe(t_void *adapter,t_ptr token,orchard_visit_evidence *s,orchard_visit_notice *out)
+{
+    mlan_adapter *a=adapter;
+    if (!out) return 0;
+    *out=(orchard_visit_notice){0};
+    if (!a || !s || s->owner!=a || a->mlan_processing!=MTRUE) return 0;
+    const orchard_visit_evidence v=*s;
+    *s=(orchard_visit_evidence){0};
+    const orchard_cross_event *x=&v.first,*y=&v.last;
+    const orchard_visit_wire *w=&a->orchard_policy.visit;
+    t_u64 now=0,early=0,late=0;
+    orchard_rx_latch first,last;
+    if (v.token!=token || !v.ppm || v.ppm>1000 || !x->serial || !x->generation ||
+        y->serial<=x->serial || y->generation!=x->generation ||
+        !orchard_visit_listening(a,&x->binding,token,v.returning) ||
+        __builtin_memcmp(v.country,a->country_code,sizeof(v.country)) ||
+        x->before_ns<=w->dispatched[v.returning] || x->after_ns>=v.copied_ns || v.copied_ns>=y->before_ns ||
+        !visit_latch(&first,x,0,v.ppm) || !visit_latch(&last,y,1,v.ppm) ||
+        !orchard_rx_bounds(v.received,&first,&last,&x->binding,v.ppm,&early,&late) ||
+        !orchard_clock_now(a,&now) || y->after_ns>now ||
+        (!v.returning && now-w->dispatched[0]>=(t_u64)w->period*1000000) ||
+        early<=x->after_ns/1000 || late>v.copied_ns/1000) return 0;
+    const orchard_cross_event *e=v.returning ? x : y;
+    *out=(orchard_visit_notice){.early_us=early,.late_us=late,.consumed_us=now/1000,
+        .edge={e->generation,e->serial,e->stamp.period_ns,e->era_ns+e->stamp.early_ns,
+               e->era_ns+e->stamp.late_ns,e->before_ns,e->after_ns,v.ppm},.advertised_home=v.announced,
+        .channel=v.returning ? (t_u8)w->home : x->binding.channel,.returning=v.returning};
+    return 1;
 }
 
 int orchard_visit_now(t_void *adapter,t_u64 *at)

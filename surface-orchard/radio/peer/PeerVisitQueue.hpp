@@ -72,9 +72,37 @@ public:
         return true;
     }
 
+    // A sequence advertises possible overlap. Only expose the hint after
+    // independent return evidence; never use it to authorize a transmission.
+    bool observe(orchard_visit_evidence *evidence) {
+        const bool returning=state==CheckingHome && lastEdge.generation;
+        orchard_visit_notice n{};
+        if ((!returning && state!=Waiting) || !orchard_visit_observe(owner,op.token,evidence,&n) ||
+            n.returning!=returning || (returning && !consistent(n.edge)) ||
+            !receipt(n.channel,{n.early_us,n.late_us,n.consumed_us})) return false;
+        if (returning) measuredReturn=true;
+        else {
+            lastEdge=n.edge;
+            advertised=n.advertised_home;
+        }
+        return true;
+    }
+    uint16_t advertisedHome() const { return state==Returned && measuredReturn ? advertised : 0; }
+
     Phase phase() const { return state; }
     bool pending() const { return visit.waiting(); }
 private:
+    // Even two internally plausible pairs can straddle a clock reset.
+    // Compare elapsed intervals between the two innermost latches.
+    bool consistent(const orchard_visit_edge &b) const {
+        const auto &a=lastEdge;
+        if (b.generation!=a.generation || b.serial<=a.serial || b.period_ns!=a.period_ns || a.ppm!=b.ppm ||
+            a.high_ns>=b.low_ns || a.after_ns>=b.before_ns || b.high_ns-a.low_ns>131072000) return false;
+        const uint64_t least=(b.low_ns-a.high_ns)*(1000000-a.ppm)/1000000;
+        const uint64_t most=((b.high_ns-a.low_ns)*(1000000+a.ppm)+999999)/1000000;
+        return least<=b.after_ns-a.before_ns && most>=b.before_ns-a.after_ns;
+    }
+
     bool submit(uint64_t at) {
         if (!orchard_visit_submit(owner,op.request,home,at,visit.dispatchLimit(op))) {
             visit.complete(op,MLAN_STATUS_FAILURE,at);
@@ -90,6 +118,8 @@ private:
     void *owner=nullptr;
     Phase state=Idle;
     uint8_t home=0;
-    bool heardPeer=false;
+    orchard_visit_edge lastEdge{};
+    uint16_t advertised=0;
+    bool heardPeer=false,measuredReturn=false;
 };
 }

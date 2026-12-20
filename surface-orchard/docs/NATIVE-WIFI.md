@@ -2822,6 +2822,26 @@ events and 72 upper-layer notifications. The 40 unrelated channel-map
 events did not set the latch. This is a host-only test, not a change to
 the installed radio.
 
+**Receive evidence, 2026-12-21 (host only).** A command reply does not
+tell us when a radio arrived. The [worker](../radio/peer/PeerVisitQueue.hpp)
+can now check a separate [receive record](../radio/peer/PeerVisitEvidence.h)
+on each leg. After SET, require a direct sync action from the already
+selected peer. After REMOVE, require an ordinary unicast addressed to
+the station on its original channel. Neither record can be reused for
+the other leg. Bound each descriptor timestamp between two independent
+device clock observations in the same generation, using the worker's
+continuous clock. A station TSF reading is not such an observation.
+
+The [queue test](../tests/peer_visit_queue.cpp) includes the 16-slot
+sequence in a [published capture on another radio](https://github.com/jedbillyb/airdrop-mt7921/blob/main/docs/FINDINGS.md#5-sync-result).
+With explicit 20 MHz operating classes, slots 6, 7, 14 and 15 mention
+primary 36. That produces a passive hint of `0xc0c0` only after the
+return is confirmed. A wide channel, adjacent primary or unverified
+reply cannot establish those slots. This is not a measurement of the
+nearby iPad. The 24 synthetic round trips, 192 refused action records
+and 216 refused returns grant no transmit permission. The shipping
+Clock radio still has no channel switch or peer transmission.
+
 ### Apple peer IPv6 frames
 
 The [peer codec](../radio/peer/PeerIPv6.h) handles one unaggregated

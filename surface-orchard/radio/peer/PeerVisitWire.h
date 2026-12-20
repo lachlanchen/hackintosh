@@ -27,6 +27,19 @@ typedef struct {
 } orchard_visit_wire;
 
 enum { ORCHARD_VISIT_REJECTED, ORCHARD_VISIT_PENDING, ORCHARD_VISIT_CONFIRMED };
+struct orchard_visit_evidence;
+typedef struct {
+    t_u64 generation, serial, period_ns;
+    t_u64 low_ns, high_ns, before_ns, after_ns;
+    t_u32 ppm;
+} orchard_visit_edge;
+typedef struct {
+    t_u64 early_us, late_us, consumed_us;
+    orchard_visit_edge edge;
+    t_u16 advertised_home;
+    t_u8 channel, returning;
+} orchard_visit_notice;
+int orchard_visit_observe(t_void *,t_ptr,struct orchard_visit_evidence *,orchard_visit_notice *);
 int orchard_visit_submit(t_void *, const mlan_ioctl_req *, t_u32, t_u64, t_u64);
 int orchard_visit_dispatch(t_void *, const mlan_buffer *);
 int orchard_visit_return(t_void *, const mlan_ioctl_req *, mlan_status);
