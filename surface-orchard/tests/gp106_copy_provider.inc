@@ -19,7 +19,9 @@ struct Authority final : Scheduler {
     orchard::DomainLease<IOMapper> *domain=nullptr;
     Authority(Fixture &f,Model &m,DriverFault fault):f(f),model(m),fault(fault) {}
 
+    bool openingPin=false;
     bool pinned(unsigned n) const {
+        n+=openingPin;
         const unsigned extra=domain && domain->live() && fault!=DriverFault::otherDomain;
         return f.owner.refs==n && f.pci.refs==n && f.mapper.refs==n+extra && f.pci.bar.refs==n;
     }

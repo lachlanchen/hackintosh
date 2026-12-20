@@ -6,6 +6,9 @@ using orchard::pascal::copy::ColdJob;
 using orchard::pascal::copy::Custody;
 using orchard::pascal::copy::JobGrant;
 using orchard::pascal::copy::JobReport;
+#ifdef ORCHARD_COLD_OPEN
+#include "gp106_cold_open.inc"
+#endif
 
 static void checkRanges() {
     orchard::pascal::ColdRanges ranges;
@@ -34,7 +37,7 @@ void run(Input &x) {
     Buffer image=coldFirmware();
 #endif
     image.resize(0x90000,0xff);
-    const PowerHardware shared{pci,d.owner,d.mapper,x.epoch};
+    const PowerHardware shared{pci,d.owner,d.mapper,x.epoch,x.opening!=Opening::prior};
     ColdRig r(image,&shared);
     r.domain.retire(); // only the caller's original mapper lease
     r.p.lease.previous=51;
@@ -106,6 +109,16 @@ void run(Input &x) {
         case Case::replacePayload: dma.redirect=replacement; dma.after=1; break;
         default: std::abort();
     }
+#ifdef ORCHARD_COLD_OPEN
+    if (x.opening>Opening::success) {
+        checkOpen(x,r,g);
+        active=nullptr;
+        bar.rom=nullptr;
+        bar.postOwner=pci.decodeOwner=nullptr;
+        bar.postEvent=nullptr;
+        return;
+    }
+#endif
     ColdJob<PowerBus> worker(g,r.p.loop,r.p.gate,r.serial,bar,x.memory,x.read);
     if (x.which==Case::revoked) worker.invalidate();
     if (x.which==Case::willBefore) assert(!worker.willChange(&pci));
@@ -162,7 +175,12 @@ void run(Input &x) {
             pauseHandshake.store(3);
         });
     }
+#ifdef ORCHARD_COLD_OPEN
+    const auto result=x.opening==Opening::success ? worker.openAndRun(x.tag) : worker.run(x.tag);
+    assert(worker.openAndRun(x.tag).custody==Custody::busy);
+#else
     const auto result=worker.run(x.tag);
+#endif
     if (contender.joinable()) {
         assert(pauseHandshake.exchange(4)==3);
         contender.join();

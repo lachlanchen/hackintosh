@@ -104,8 +104,10 @@ struct DispatchPower {
 
 #ifdef ORCHARD_COLD_JOB
 void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered,
-                   job_fixture::Case which=job_fixture::Case::separate) {
+                   job_fixture::Case which=job_fixture::Case::separate,
+                   job_fixture::Opening opening=job_fixture::Opening::prior) {
     using Case=job_fixture::Case;
+    using Opening=job_fixture::Opening;
 #else
 void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
 #endif
@@ -350,7 +352,8 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
 #ifdef ORCHARD_COLD_JOB
     if (which!=Case::separate) {
         assert(fault==F::none && !pci.command && !life.opens && !life.closes);
-        assert(pci.open(&f.owner));
+        if (opening==Opening::prior) assert(pci.open(&f.owner));
+        else life.openingPin=true;
         auto *const method=pci.changeCommand;
         if (which>=Case::loseDecode)
             power.fault=F(unsigned(F::ignoreDecode)+unsigned(which)-unsigned(Case::loseDecode));
@@ -364,7 +367,18 @@ void checkDispatch(DispatchFault fault,bool privateMapper,bool buffered) {
             for (unsigned i:{1,4}) device.bar.pages[i].words[0x40c/4]=0x102;
             device.changeCommand=DispatchPower::command;
         }};
+        request.opening=opening;
         job_fixture::run(request);
+        life.openingPin=false;
+        if (opening>Opening::success) {
+            assert(life.opens==unsigned(opening>=Opening::rejected));
+            assert(life.closes==unsigned(opening==Opening::willOpen || opening==Opening::dropGrant));
+            assert(!lead && !hw.switches && !b.transferred && !power.writes && !bus.allocations &&
+                   !bus.commands && !bus.controls.commands && life.pinned(0));
+            domain.retire();
+            assert(!f.mapper.refs);
+            return;
+        }
         assert(life.opens==1 && life.closes<=1 && !lead && life.pinned(0));
         assert(!bus.bytes && !bus.controls.bytes && !bus.allocations &&
                !bus.commands && !bus.controls.commands);
@@ -590,6 +604,17 @@ static void checkCommandWord() {
 void dispatchTests() {
 #ifdef ORCHARD_COLD_JOB
     using Case=job_fixture::Case;
+#ifdef ORCHARD_COLD_OPEN
+    using Opening=job_fixture::Opening;
+    for (bool direct:{true,false}) for (bool buffered:{true,false}) {
+        for (unsigned i=1;i<unsigned(Opening::count);++i)
+            checkDispatch(DispatchFault::none,direct,buffered,Case::normal,Opening(i));
+        for (Case cut:{Case::loseDecode,Case::loseLead,Case::loseReturn,Case::loseClose})
+            checkDispatch(DispatchFault::none,direct,buffered,cut,Opening::success);
+    }
+    std::printf("GP106 owner: four fresh opens through copy, %u refusals, 16 resets. Host only.\n",
+                4*(unsigned(Opening::count)-2));
+#endif
     for (bool direct:{true,false}) for (bool buffered:{true,false})
         for (unsigned i=1;i<unsigned(Case::count);++i)
             checkDispatch(DispatchFault::none,direct,buffered,Case(i));

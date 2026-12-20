@@ -26,6 +26,10 @@ void coldDispatchTests();
 #include "../gpu/gp106/CopyProvider.hpp"
 namespace job_fixture {
 using namespace orchard::pascal::copy;
+enum class Opening { prior, success, badTag, badClock, foreign, already, missingMapper, badBar,
+                     rejected, willOpen, dropGrant, replaceMapper, lostPower, resetEpoch, changeMsi,
+                     busyDma, invalidated, changeBar, staleDomain, noisy, firstLoss, secondLoss,
+                     lateBar, count };
 enum class Case { separate, normal, badLength, late, noFifo, changed, revoked, incomplete,
                   wrongRoute, wrongList, wrongReset, earlier, aliases, badEpoch, badTag, wrongLead, wrongMask,
                   changedOwner, noReply, lateReply, postAlias, auditAlias,
@@ -45,6 +49,7 @@ struct Input {
     void *context;
     void (*next)(Input &);
     void (*initial)(IOPCIDevice &,uint16_t)=nullptr;
+    Opening opening=Opening::prior;
 };
 void run(Input &);
 }

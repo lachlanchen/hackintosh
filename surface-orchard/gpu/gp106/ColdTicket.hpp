@@ -91,7 +91,11 @@ private:
         const uint64_t *epoch;
         pmu::Isolation isolation;
     };
-    enum Phase : unsigned { fresh, filling, sealed, spent };
+    enum Phase : unsigned { fresh, filling, sealed, spent
+#ifdef ORCHARD_COLD_OPEN
+                            , opening
+#endif
+    };
     IOPCIDevice &parent_;
     IOService &owner_;
     PowerDrain power_;
@@ -104,6 +108,12 @@ private:
         return __atomic_compare_exchange_n(&phase,&from,to,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
     }
     bool reserve(const frame::Device &d) {
+#ifdef ORCHARD_COLD_OPEN
+        // Keep the pre-open power interval. A notification cannot be
+        // forgotten by entering a second interval after open().
+        if (move(opening,filling))
+            return &d.pci==&parent_ && &d.owner==&owner_ && active();
+#endif
         return &d.pci==&parent_ && &d.owner==&owner_ && live() &&
                move(fresh,filling) && power_.enter() && active();
     }

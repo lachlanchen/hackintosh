@@ -117,6 +117,17 @@ class BootImportTests(unittest.TestCase):
         self.check_exact_providers("ColdJob.o", gpu.COLD_JOB_OBJECT, gpu.verify_cold_job,
                                    gpu.COLD_COPY_IMPORTS, gpu.ACK_SYMBOL)
 
+    def test_cold_owner_keeps_exact_bank_imports_and_a_distinct_pin(self):
+        expected = gpu.COLD_COPY_IMPORTS | {
+            "_SHA256_"+op: "com.apple.kpi.libkern" for op in ("Init", "Update", "Final")
+        }
+        self.assertEqual(expected, gpu.COLD_BANK_IMPORTS)
+        self.assertNotIn(gpu.COLD_OPEN_OBJECT, (gpu.COLD_BANK_OBJECT, gpu.COLD_JOB_OBJECT))
+        for name, pin, verify in (("ColdBank.o", gpu.COLD_BANK_OBJECT, gpu.verify_cold_bank),
+                                  ("ColdOpen.o", gpu.COLD_OPEN_OBJECT, gpu.verify_cold_open)):
+            with self.subTest(name=name):
+                self.check_exact_providers(name, pin, verify, expected, gpu.ACK_SYMBOL)
+
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),
                                     ("Training", gpu.TRAINING_OBJECT, gpu.verify_training),

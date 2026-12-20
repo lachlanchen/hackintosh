@@ -21,6 +21,18 @@ class Decode final {
     ColdTicket *bound=nullptr;
 #endif
     bool used=false,retired=false,attempted=false;
+#ifdef ORCHARD_COLD_OPEN
+    bool capturedBeforeOpen=false;
+    bool captureClosed(Isolation &snapshot,IODeviceMemory &aperture) {
+        if (used || bar || capturedBeforeOpen || !live()) return false;
+        work.pci.expected=0;
+        if (!work.pci.capture(work.d.pci) || !live()) return false;
+        snapshot=work.pci;
+        bar=&aperture;
+        capturedBeforeOpen=true;
+        return true;
+    }
+#endif
 #ifdef ORCHARD_COLD_JOB
     template<class> friend class orchard::pascal::copy::ColdJob;
     // The worker has returned. An initial refusal is not evidence
@@ -90,7 +102,12 @@ class Decode final {
                       p.configRead32(kIOPCIConfigRevisionID),p.getBusNumber(),p.getDeviceNumber(),
                       p.getFunctionNumber()) || !live()) return false;
         work.pci.expected=0;
-        if (!work.pci.capture(p) || !change<0,masked>() || !change<masked,enabled>()) return false;
+#ifdef ORCHARD_COLD_OPEN
+        if (!(capturedBeforeOpen ? work.pci.matches(p,true) : work.pci.capture(p))) return false;
+#else
+        if (!work.pci.capture(p)) return false;
+#endif
+        if (!change<0,masked>() || !change<masked,enabled>()) return false;
         // Keep the same capability snapshot during the entire poll.
         work.seeded=true;
         work.enclosingBytes=sizeof(*this);

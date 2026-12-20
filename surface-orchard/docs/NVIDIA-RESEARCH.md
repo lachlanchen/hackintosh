@@ -4769,6 +4769,59 @@ their exact libraries in the installed boot collection. Rebuilding the
 two separate objects above preserved their original hashes and import
 counts (23 and 27 respectively). No extension was installed or loaded.
 
+#### Taking the first PCI open
+
+The previous combined worker starts with an *already open* provider.
+The separate `cold-open` object adds
+[`ColdJob::openAndRun`](../gpu/gp106/ColdOpen.inc) for a closed
+provider. [Apple's PCI open](https://github.com/apple-oss-distributions/IOPCIFamily/blob/main/IOPCIDevice.cpp#L1987-L2028)
+can change mapper selection. Do not treat configuration before that
+call as evidence of the mapping after it.
+
+* Require the original retained objects, independently held mapper
+  lease, device and scheduler grants, immutable approved image, and a
+  serialized off-gate worker. Check the original job's full admission
+  rules, except require **no client** including the same service.
+  This check cannot create exclusive rights to the device.
+* Hold additional references to the owner, PCI endpoint, mapper and
+  BAR. Enter the single power interval **before** asking for an open.
+  Validate the closed provider, mapper object, CPU physical BAR
+  segment, configuration and disabled interrupt controls. Open once,
+  recheck object identities and the original controls, and consume
+  the same power interval at programming. Never repeat an unsuccessful
+  mapper check to justify continuing.
+* If the request failed, never close an unrelated client. A deferred
+  power change or withdrawn scheduler grant during a successful open
+  permits closing only the same, strictly unchanged PCI state. A
+  change of mapper, aperture, command, power epoch, or interrupts
+  leaves an uncertain open isolated. An ordinary rejection returns
+  no open to the caller. Keep the grants, objects and storage wired
+  on isolation or failed closure. Only a copy-side isolation can use
+  the existing, separately confirmed reset release path.
+
+```sh
+bash scripts/build_gp106.sh cold-open
+bash scripts/build_gp106.sh cold-open-tsan
+python3 -B tools/gp106_imports.py cold-open "$BUILD/ColdOpen.o"
+```
+
+The [opening tests](../tests/gp106_cold_open.inc) include a changed
+disabled MSI configuration, missing mapper on the first or second
+read and a replacement BAR with the same geometry. Four combinations
+of private/registered mapper and direct/buffered memory completed
+through the copy model. There were 84 refusal cases before any
+command write, and 16 copy-side reset exercises. The temporary test
+objects used to model irrecoverable opens are not a reset API.
+Both sanitizer builds produced the same x86-64 kernel object. All 34
+imports matched the 24G720 boot collection. The maximum individual
+static frame was 840 bytes, not a bound on total stack usage.
+
+This object has no kext personality, launch service or user-client
+entry. It does not supply an approved Surface ROM, PMU capacity,
+sole engine ownership or a verified board power/reset service. The
+boot drivers do **not** run it. No physical programming, device copy
+or GPU computation follows from the host results.
+
 #### Losing power during the command change (2026-12-18)
 
 The combined object originally checked that the owner and epoch still

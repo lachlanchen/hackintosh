@@ -17,6 +17,7 @@ struct PowerHardware {
     IOService &owner;
     IOMapper &mapper;
     uint64_t &epoch;
+    bool closed=false;
 };
 struct PowerRig : pp::Authority {
     IOPCIDevice localPci;
@@ -52,7 +53,7 @@ struct PowerRig : pp::Authority {
         board_clock::step=1;
         board_clock::origin=first.us*1000;
         owner.provider=&pci;
-        if (shared) assert(pci.client==&owner);
+        if (shared) assert(pci.client==(shared->closed ? nullptr : &owner));
         else pci.client=&owner;
         pci.parent=&mapper;
         bar.rom=image.data();

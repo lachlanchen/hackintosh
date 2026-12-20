@@ -11,7 +11,7 @@ namespace orchard::pascal::copy {
 // A rejection leaves the original open with the caller. Once admitted,
 // only one side may close. Never expose the ticket, the survey, or the
 // two workers independently. Even a verified transfer is only a copy.
-enum class Custody { busy, caller, programmerClosed, copyClosed, isolated, reset, failed };
+enum class Custody { busy, caller, programmerClosed, copyClosed, isolated, reset, failed, unopened };
 struct JobReport {
     Custody custody=Custody::busy;
     pmu::Receipt power{pmu::Progress::refused,vbios::devinit::Result::stale};
@@ -69,7 +69,12 @@ class ColdJob final {
         return true;
     }
 
+#ifdef ORCHARD_COLD_OPEN
+    bool opening_=false;
+    bool admit(uint32_t tag,bool unopened=false) {
+#else
     bool admit(uint32_t tag) {
+#endif
         auto &r=provider_.reservation_;
         r.dispatch_=&dispatch_;
         const auto &a=r.allocation_;
@@ -87,7 +92,12 @@ class ColdJob final {
             lane.list<channel::fifo::lists && lane.pbdma<status::queues &&
             channels && channels<=channel::fifo::channels && !(channels&(channels-1)) &&
             dispatch_.assignment_.domains.valid() && ticket_.live() && protect() &&
-            r.admissible() && r.contract(0) && provider_.attached() && d.pci.isOpen(&d.owner) &&
+            r.admissible() && r.contract(0) && provider_.attached() &&
+#ifdef ORCHARD_COLD_OPEN
+            (unopened ? !d.pci.isOpen() : d.pci.isOpen(&d.owner)) &&
+#else
+            d.pci.isOpen(&d.owner) &&
+#endif
             d.owner.getWorkLoop()==&loop && !loop.onThread() && !loop.inGate() &&
             power_.candidate() && r.contract(0) && memory_.protect(ranges_);
     }
@@ -121,6 +131,12 @@ class ColdJob final {
 
     Custody transfer(JobReport &result,uint32_t tag) {
         result.power=power_.run(survey_,provider_.origin_.domain,&ticket_);
+#ifdef ORCHARD_COLD_OPEN
+        if (opening_ && !power_.attempted) {
+            if (power_.bound && ticket_.active()) return Custody::isolated;
+            return closeUnchanged(result);
+        }
+#endif
         if (result.power.state==pmu::Progress::refused && !power_.bound && !power_.attempted)
             return Custody::caller;
         if (result.power.state==pmu::Progress::isolated) return Custody::isolated;
@@ -169,11 +185,18 @@ public:
         return result;
     }
 
+#ifdef ORCHARD_COLD_OPEN
+#include "ColdOpen.inc"
+#endif
+
     // Copy isolation only. A failed programming step has no proved
     // handoff or safe local recovery. Never reissue a command on either.
     [[nodiscard]] Custody releaseAfterReset() {
         if (!claim(pinned)) return Custody::busy;
         const auto rc=provider_.releaseAfterReset();
+#ifdef ORCHARD_COLD_OPEN
+        if (opening_ && rc==Exit::retired) provider_.drop();
+#endif
         const auto next=rc==Exit::isolated ? pinned : spent;
         __atomic_store_n(&state_,next,__ATOMIC_RELEASE);
         return rc==Exit::retired ? Custody::reset :

@@ -81,6 +81,7 @@ COLD_COPY_OBJECT = "2a282a6bb57f85e2f26735515ef3062832fd9dcf07890b469526802de3b7
 COLD_JOB_OBJECT = "a1d6dbc30e4b0149d685e7ac90b06638e185a1e1c11fa21bbdc971754f4c4757"
 COLD_DATA_OBJECT = "29963f7f6559c6f0649b836b886b16edb80be3b8feff4a254f55805b78755443"
 COLD_BANK_OBJECT = "22ba8f4dc83ac0684a32178c46d39b1d479ecd937b147ebc9a87b4f946136f4c"
+COLD_OPEN_OBJECT = "2360bf8ee949d75a03da4933a1d35361598b725c246fa176206b231a91cd66ce"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
     "__ZN11IOPCIDevice20extendedConfigRead16Ey": "com.apple.iokit.IOPCIFamily",
@@ -147,6 +148,9 @@ COLD_COPY_IMPORTS = {
     **PMU_POST_IMPORTS,
     **QUEUE_IMPORTS,
     ACK_SYMBOL: "com.apple.kpi.iokit",
+}
+COLD_BANK_IMPORTS = COLD_COPY_IMPORTS | {
+    "_SHA256_"+op: "com.apple.kpi.libkern" for op in ("Init", "Update", "Final")
 }
 CONFIG_READS = {"__ZN11IOPCIDevice19extendedConfigRead8Ey",
                 "__ZN11IOPCIDevice20extendedConfigRead16Ey",
@@ -219,11 +223,13 @@ def verify_cold_data(path):
 
 
 def verify_cold_bank(path):
-    imports = COLD_COPY_IMPORTS | {
-        "_SHA256_"+op: "com.apple.kpi.libkern" for op in ("Init", "Update", "Final")
-    }
     _object(path, "reviewed-bank cold job", "ColdBank.o", COLD_BANK_OBJECT,
-            Counter(imports.values()), imports)
+            Counter(COLD_BANK_IMPORTS.values()), COLD_BANK_IMPORTS)
+
+
+def verify_cold_open(path):
+    _object(path, "cold PCI owner", "ColdOpen.o", COLD_OPEN_OBJECT,
+            Counter(COLD_BANK_IMPORTS.values()), COLD_BANK_IMPORTS)
 
 
 def verify_queue(path):
@@ -385,6 +391,8 @@ if __name__ == "__main__":
         verify_cold_data(args.bundle)
     elif args.mode == "cold-bank":
         verify_cold_bank(args.bundle)
+    elif args.mode == "cold-open":
+        verify_cold_open(args.bundle)
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

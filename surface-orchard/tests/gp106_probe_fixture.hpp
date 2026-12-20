@@ -351,6 +351,10 @@ public:
 #ifdef ORCHARD_COPY_CARD
     void *model=nullptr;
     IODeviceMemory *alternate=nullptr;
+#ifdef ORCHARD_COLD_OPEN
+    IODeviceMemory *lateBar=nullptr;
+    unsigned replaceAt=0;
+#endif
     unsigned (*event)(void *,bool)=nullptr;
     bool (*leadEvent)(void *,bool)=nullptr;
     void *driver=nullptr;
@@ -442,6 +446,9 @@ public:
     }
     IODeviceMemory *getDeviceMemoryWithRegister(unsigned reg) {
         assert(reg==16);
+#ifdef ORCHARD_COLD_OPEN
+        if (lateBar && checks==replaceAt) return lateBar;
+#endif
 #ifdef ORCHARD_COPY_CARD
         if (alternate) return alternate;
 #endif
