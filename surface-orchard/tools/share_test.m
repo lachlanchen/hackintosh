@@ -1,0 +1,71 @@
+// Send only a fresh text fixture through Apple's own recipient chooser.
+#import <AppKit/AppKit.h>
+#import <unistd.h>
+
+@interface OrchardShare : NSObject<NSApplicationDelegate, NSSharingServiceDelegate>
+@property(strong) NSWindow *window;
+@property(strong) NSSharingService *service;
+@property(strong) NSURL *file;
+@property int status;
+@end
+
+@implementation OrchardShare
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 540, 360)
+                                             styleMask:NSWindowStyleMaskTitled
+                                               backing:NSBackingStoreBuffered defer:NO];
+    self.window.title = @"Orchard AirDrop Test";
+    [self.window center];
+    [self.window makeKeyAndOrderFront:nil];
+    [NSApp activate];
+    self.service.delegate = self;
+    [self.service performWithItems:@[self.file]];
+    [NSTimer scheduledTimerWithTimeInterval:180 repeats:NO block:^(__unused NSTimer *timer) {
+        [NSApp stop:nil];
+    }];
+}
+
+- (NSWindow *)sharingService:(NSSharingService *)service sourceWindowForShareItems:(NSArray *)items
+         sharingContentScope:(NSSharingContentScope *)scope {
+    return self.window;
+}
+
+- (void)sharingService:(NSSharingService *)service didShareItems:(NSArray *)items {
+    // Even dismissing a failed send can result in this callback.
+    self.status = 0;
+    [NSApp stop:nil];
+}
+
+- (void)sharingService:(NSSharingService *)service didFailToShareItems:(NSArray *)items error:(NSError *)error {
+    [NSApp stop:nil];
+}
+@end
+
+int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        if (argc != 2 || getuid() == 0 || getuid() != geteuid()) return 77;
+        BOOL check = strcmp(argv[1], "--available") == 0;
+        if (!check && strcmp(argv[1], "--panel")) return 77;
+        char label[10] = {};
+        if (fread(label, 1, sizeof(label), stdin) != 9 || !feof(stdin)) return 77;
+        for (int i = 0; i < 9; ++i)
+            if (i == 4 ? label[i] != '-' : label[i] < 'A' || label[i] > 'Z') return 77;
+
+        NSURL *dir = NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent;
+        OrchardShare *probe = [OrchardShare new];
+        probe.status = 77;
+        probe.file = [dir URLByAppendingPathComponent:@"Orchard-AirDrop-Test.txt"];
+        NSString *line = [NSString stringWithFormat:@"Orchard AirDrop check: %s\n", label];
+        NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
+        if (![data writeToURL:probe.file options:NSDataWritingWithoutOverwriting error:nil]) return 77;
+
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        probe.service = [NSSharingService sharingServiceNamed:NSSharingServiceNameSendViaAirDrop];
+        if (![probe.service canPerformWithItems:@[probe.file]]) return 77;
+        if (check) return 0;
+        NSApp.delegate = probe;
+        [NSApp run];
+        return probe.status;
+    }
+}

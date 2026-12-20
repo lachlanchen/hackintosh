@@ -187,6 +187,27 @@ count that callback, a nearby-device tile or a Handoff listener as
 delivery. There was no confirmed receipt on the iPad, reverse visibility check
 or clipboard test in this run. No recipient names or payloads in Git.
 
+### Check receipt on an iPad or iPhone
+
+These manual tests run as the signed-in user in Terminal. They are
+separate from the read-only checks and never run at startup.
+
+* `./orchard share-test airdrop` creates a disposable text file and opens
+  [Apple's AirDrop chooser](https://developer.apple.com/documentation/appkit/nssharingservice/name/sendviaairdrop).
+  Select your own device. Open the text file **on that device**. No
+  personal files, recipient list or network names are read by the helper.
+* `./orchard share-test clipboard` requires typing `COPY` before it
+  **replaces** the Mac clipboard with a fresh label. It does not read,
+  save or restore previous clipboard contents. Paste immediately into
+  a new note on the other device.
+
+Type only the resulting eight-letter Orchard label back into Terminal.
+Press Return if it never arrived. The label stays out of the command
+arguments and program output. A match is operator-reported receipt,
+not a programmatic assertion about the transport. Check the reverse
+direction separately. The Apple service accepting the file type on
+Auto was not a transfer test.
+
 ## Check startup without mounting EFI
 
 On the recorded installation, log in and run

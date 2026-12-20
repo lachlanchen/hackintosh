@@ -1,0 +1,90 @@
+import contextlib
+import io
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import orchard_setup
+import share_test as share
+
+
+@unittest.skipUnless(sys.platform == "darwin", "requires AppKit")
+class FixtureTests(unittest.TestCase):
+    def test_no_file_or_panel_on_bad_input(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = Path(folder) / "Orchard-AirDrop-Test.txt"
+            exe = Path(folder) / "OrchardShare"
+            subprocess.run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+                            Path(share.__file__).with_name("share_test.m"), "-framework", "AppKit", "-o", exe],
+                           check=True, timeout=60)
+            for value in (b"", b"ABCD-EFG", b"ABCD EFGH", b"abcd-EFGH", b"ABCD-X\x00XX", b"ABCD-EFGHX"):
+                result = subprocess.run([exe, "--available"], input=value, timeout=5)
+                self.assertEqual(result.returncode, 77)
+                self.assertFalse(fixture.exists())
+            fixture.write_bytes(b"Existing file")
+            result = subprocess.run([exe, "--available"], input=b"ABCD-EFGH", timeout=5)
+            self.assertEqual(result.returncode, 77)
+            self.assertEqual(fixture.read_bytes(), b"Existing file")
+
+
+class ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.os = stack.enter_context(patch.object(share, "os"))
+        self.os.getuid.return_value = self.os.geteuid.return_value = self.os.stat.return_value.st_uid = 501
+        self.sys = stack.enter_context(patch.object(share, "sys"))
+        self.sys.stdin.isatty.return_value = self.sys.stdout.isatty.return_value = True
+        self.panel = stack.enter_context(patch.object(share, "panel", return_value=0))
+        self.send = stack.enter_context(patch.object(share.subprocess, "run"))
+        self.input = stack.enter_context(patch("builtins.input"))
+        self.code = "KDMG-TTNA"
+        self.real_ticket = share.ticket
+        stack.enter_context(patch.object(share, "ticket", return_value=self.code))
+        self.output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+
+    def test_requires_console_and_interactive_user(self):
+        for check in (self.os.geteuid, self.os.getuid, self.sys.stdin.isatty, self.sys.stdout.isatty):
+            with patch.object(check, "return_value", 0):
+                self.assertRaises(ValueError, share.run, "airdrop")
+        self.os.stat.return_value.st_uid = 502
+        self.assertRaises(ValueError, share.run, "clipboard")
+        self.input.assert_not_called()
+        self.send.assert_not_called()
+        self.panel.assert_not_called()
+
+    def test_panel_completion_is_not_delivery(self):
+        for answer in ("", "ABCD-EFGH", EOFError, KeyboardInterrupt):
+            self.input.side_effect = [answer]
+            self.assertEqual(share.run("airdrop"), 77)
+        self.input.side_effect = [self.code.lower()]
+        self.assertEqual(orchard_setup.main(["share-test", "airdrop"]), 0)
+        self.panel.assert_called_with(self.code)
+        self.assertNotIn(self.code, self.output.getvalue())
+        self.send.assert_not_called()
+
+    def test_failed_panel_skips_question(self):
+        self.panel.return_value = 77
+        self.assertEqual(share.run("airdrop"), 77)
+        self.input.assert_not_called()
+        self.send.assert_not_called()
+
+    def test_clipboard_only_after_explicit_response(self):
+        self.input.side_effect = ["", "copy", "COPY", "missing", "COPY", self.code]
+        for _ in range(2):
+            self.assertEqual(share.run("clipboard"), 77)
+        self.send.assert_not_called()
+        self.assertEqual(share.run("clipboard"), 77)
+        self.assertEqual(orchard_setup.main(["share-test", "clipboard"]), 0)
+        self.assertEqual(self.send.call_count, 2)
+        self.send.assert_called_with(["/usr/bin/pbcopy"], input=b"Orchard Clipboard check: KDMG-TTNA",
+                                     check=True, timeout=10)
+        self.panel.assert_not_called()
+        self.assertNotIn(self.code, self.output.getvalue())
+
+    def test_label_format(self):
+        for _ in range(32):
+            self.assertRegex(self.real_ticket(), r"^[A-HJ-NP-Z]{4}-[A-HJ-NP-Z]{4}$")
