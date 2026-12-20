@@ -4377,7 +4377,8 @@ been established by this calculation.
 | End of PPDU or MPDU | Also cover all preceding DATA symbols and 1 us margin. Require a validated retained FCS. Include the tail and padding even when sampling at MPDU end. |
 
 Never shift the measurement out of its original bounds to fit the
-bracket. Nonzero positions additionally require channels 44 or 149,
+bracket. Nonzero positions normally require channels 44 or 149
+(also 36 in the Home and wireless builds),
 explicit [5 GHz OFDM flags](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_main.h#L2368-L2378),
 legacy 20 MHz format, no MCS or wider-format metadata and a known rate.
 Use the [OFDM symbol count](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/util.c#L124-L144)
@@ -4393,6 +4394,36 @@ fit and 23,496 were too wide. It also checks strict bracket edges,
 all channel flag values, rate/format pairs, unit/position/flag bytes,
 conflicting metadata and the 64-bit bounds. No peer is selected by
 this code and no clock observation is fabricated when metadata is absent.
+
+#### Channel 6 receive timing
+
+The separate `--rx-erp` build of `tools/build_peer_device.py` requires
+`--rx-evidence` and its prerequisites. Neither option is in the
+verified USB image. This changes only the nonzero sampling-position
+calculation on a station **already on channel 6**. It does not tune
+the radio or permit a new operating class. No change to the station
+clock, receive filter or permission to transmit.
+
+The [receiver](../radio/peer/PeerArrival.h) requires unambiguous
+[2.4 GHz OFDM flags](https://www.radiotap.org/fields/Channel.html)
+(`0x00c0`) and one of the eight legacy
+[NXP rates](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cfp.c#L1179-L1182)
+(raw codes 5 to 12). No CCK, mixed modulation, half rate or MCS.
+For both end positions, include the entire
+[six microsecond signal extension](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/util.c#L124-L144)
+in the earlier bound. Do not include SIFS. A PLCP-start sample still
+includes only the original 25 us preamble and first-symbol bound.
+End positions still require the retained FCS and an independently
+verified checksum. Nothing synthesizes a missing timestamp.
+
+The [symbol tests](../tests/peer_symbol.inc) cover 196,608 cases per
+band. On channel 6, 173,000 fit and 23,608 exceeded the uncertainty
+limit, 112 more refusals than on 5 GHz. The
+[frame tests](../tests/peer_arrival.inc) pass 32 complete channel 6
+observations and reject 208 negative cases. The baseline without
+the option continues to refuse all 65,536 channel flags at each
+nonzero position on 6. This is host evidence only. No conclusion
+about the metadata the Surface's physical 8897 supplies.
 
 #### Action filter
 

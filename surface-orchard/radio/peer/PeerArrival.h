@@ -64,11 +64,19 @@ static inline int orchard_aw_stamp(const RxPD *r,const t_u8 *extra,unsigned chan
     const unsigned position=wire[10]>>4;
     if (!position) return orchard_rx_timestamp(wire,12,out);
 
-    /* Require explicit full-rate 5 GHz OFDM without competing MCS,
+    /* Require explicit full-rate OFDM without competing MCS,
      * VHT or HE metadata. The channel and FCS were checked on entry. */
-    if (position>3 || (!orchard_home_lower(channel) && channel!=149) || r->rate_info ||
+#ifdef ORCHARD_RX_ERP
+#if !defined(ORCHARD_RX_EVIDENCE) || !defined(ORCHARD_HOME_36)
+#error "ERP reception requires the isolated discovery build"
+#endif
+    const int erp=channel==6;
+#else
+    const int erp=0;
+#endif
+    if (position>3 || (!erp && !orchard_home_lower(channel) && channel!=149) || r->rate_info ||
         r->rx_rate<5 || r->rx_rate>12 ||
-        orchard_aw16(extra+__builtin_offsetof(rxpd_extra_info,channel_flags))!=0x0140) return 0;
+        orchard_aw16(extra+__builtin_offsetof(rxpd_extra_info,channel_flags))!=(erp ? 0x00c0 : 0x0140)) return 0;
     for (unsigned i=__builtin_offsetof(rxpd_extra_info,mcs_known);
          i<__builtin_offsetof(rxpd_extra_info,timestamp);++i) if (extra[i]) return 0;
     t_u8 value[12];
@@ -88,7 +96,9 @@ static inline int orchard_aw_stamp(const RxPD *r,const t_u8 *extra,unsigned chan
         static const t_u8 mbps[]={6,9,12,18,24,36,48,54};
         const unsigned dbps=4*mbps[r->rx_rate-5];
         const unsigned bits=16+8*(OrchardMgmtHeader+body+4)+6;
-        const unsigned margin=4000*((bits+dbps-1)/dbps)+1000;
+        /* A 2.4 GHz ERP-OFDM PPDU can include a six us signal
+         * extension. Enclose it even for an MPDU-end sample. No SIFS. */
+        const unsigned margin=4000*((bits+dbps-1)/dbps)+1000+(erp ? 6000 : 0);
         if (s.early_ns<=margin) {
             if (!s.period_ns) return 0;
             s.early_ns+=s.period_ns;

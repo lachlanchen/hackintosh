@@ -220,6 +220,48 @@ static void primary_receipts(orchard_peer_binding link,const t_u8 fields[77])
         }
     }
     assert(accepted==count*8 && flipped==count*968);
+#ifdef ORCHARD_RX_ERP
+    link.channel=6;
+    station.curr_bss_params.bss_descriptor.channel=6;
+    unsigned matched=0,invalid=0;
+    for (unsigned retained=0;retained<2;++retained) {
+        __builtin_memset(bytes,0,sizeof(bytes));
+        p.data_len=action_frame(raw,sizeof(bytes)-p.data_offset,&link,fields,6000000000,1);
+        RxPD *r=(RxPD *)raw;
+        t_u8 *ies=raw+p.data_len-77;
+        ies[3]=ies[6]=6;
+        for (unsigned j=0;j<16;++j) {
+            ies[45+2*j]=6;
+            ies[46+2*j]=81;
+        }
+        if (retained) p.data_len=keep_fcs(raw,sizeof(bytes)-p.data_offset,p.data_len);
+        t_u8 *extra=raw+Rx_PD_SIZEOF((&adapter));
+        t_u8 *fault=retained ? raw+p.data_len-1 : extra+__builtin_offsetof(rxpd_extra_info,plcp_crc_failed);
+        store16(extra+__builtin_offsetof(rxpd_extra_info,channel_flags),0xc0);
+        for (unsigned pos=1;pos<=3;++pos) for (unsigned rate=5;rate<=12;++rate) {
+            r->rx_rate=rate;
+            extra[__builtin_offsetof(rxpd_extra_info,timestamp)+10]=(pos<<4)|2;
+            for (unsigned change=0;change<5;++change) {
+                orchard_aw_pending slot={0};
+                r->rx_info=(change==1 ? 11u<<5 : 6u<<5)|(change==2 ? BAND_5GHZ : BAND_2GHZ);
+                if (change==3) *fault^=1;
+                if (change==4) extra[__builtin_offsetof(rxpd_extra_info,channel_flags)]^=0x20;
+                const unsigned result=orchard_aw_take(&slot,&adapter,&p,sizeof(bytes),&link);
+                if (change==3) *fault^=1;
+                if (change==4) extra[__builtin_offsetof(rxpd_extra_info,channel_flags)]^=0x20;
+                if (!change && (retained || pos==1)) {
+                    assert(result==93 && slot.stamp.early_ns && slot.timing.home==65535);
+                    ++matched;
+                } else {
+                    assert(!result && !slot.stamp.early_ns && !slot.timing.home);
+                    ++invalid;
+                }
+            }
+        }
+    }
+    assert(matched==32 && invalid==208);
+    puts("ERP-OFDM: 32 accepted channel 6 observations and 208 refusals. Synthetic only.");
+#endif
     station.curr_bss_params.bss_descriptor.channel=original;
     adapter.rx_buf_size=saved;
     printf("AWDL primary channel: %u rate pairs, %u legacy OFDM matches. Synthetic only.\n",65536*count,accepted);
