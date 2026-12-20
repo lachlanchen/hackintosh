@@ -307,6 +307,8 @@ class StationCheck(unittest.TestCase):
         replaced=dict(full,IORegistryEntryChildren=[self.en,self.infra,port,dict(sky,IORegistryEntryID=42)])
         run.return_value.returncode=0
         for last,card,bt,rc in ((state,full,9,0),(state,replaced,9,77),(state,full,None,77),
+                 (state,dict(full, OrchardPeerCreateHistory=3),9,77),
+                 (state,dict(full, OrchardPeerCreateHistory=263),9,77),
                  (dict(state,fusion_receipt=True),full,9,77),
                  (dict(state,boot_session="changed"),full,9,77),(dict(state,fusion_peer=False),full,9,77),
                  (state,dict(full,OrchardPeerFirmwareBit15=True),9,77),
@@ -322,6 +324,30 @@ class StationCheck(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][1:],["en6","--awdl","awdl2"])
         for malformed in (None,0,-1,True,512,"personal"):
             self.assertIn("No confirmed",check.peer_progress(dict(OrchardPeerCreateHistory=malformed)))
+
+    def test_provisional_port_and_changing_history_do_not_prove_creation(self):
+        def node(history, **extra):
+            return dict(OrchardPeerCreateHistory=history, **extra)
+
+        for value in range(512):
+            with self.subTest(value=value), patch("sys.stdout", new=io.StringIO()):
+                current = node(value)
+                valid = value < 2 or bool(value & 2)
+                claim = all(value & bit for bit in (1, 2, 256))
+                self.assertEqual(check.creation_history(current), value if valid else None)
+                self.assertEqual(check.claimed_history(current), value if claim else None)
+                self.assertEqual(check.explain_creation(current, current), claim)
+                self.assertFalse(check.explain_creation(current, node(value ^ 4)))
+        for value, label in ((0, "No peer capability offer recorded"), (1, "no Apple creation request"),
+                             (131, "creation refused"), (35, "window expired"), (258, "No verified capability"),
+                             (False, "No stable"), (True, "No stable"), (None, "No stable"), (256, "No stable")):
+            with patch("sys.stdout", new=io.StringIO()) as out:
+                self.assertFalse(check.explain_creation(node(value), node(value)))
+                self.assertIn(label, out.getvalue())
+        with patch("sys.stdout", new=io.StringIO()) as out:
+            self.assertTrue(check.explain_creation(node(259), node(259, OrchardPeerDiscovery=0x1080061f)))
+            self.assertIn("changed", out.getvalue())
+            self.assertNotIn("timed Apple candidate", out.getvalue())
 
     def test_firmware_flag_is_not_a_policy_or_link(self):
         def record(bit=2, **extra):

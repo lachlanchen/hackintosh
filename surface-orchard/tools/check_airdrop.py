@@ -580,9 +580,27 @@ def channel_observations(before, current, *, observer=False):
         f"{name}={n}" for name, n in zip(names, counts)) + ". No clock, airtime or transfer proof.")
 
 
+def creation_history(node):
+    """Return a valid cumulative bitset, including a recorded zero."""
+    history = node.get("OrchardPeerCreateHistory")
+    if type(history) is not int or not 0 <= history < 512:
+        return None
+    # Only the typed Apple request can record a disposition.
+    if history & ~3 and not history & 2:
+        return None
+    return history
+
+
+def claimed_history(node):
+    # The port pair exists before the Apple request. A returned name
+    # alone does not show the daemon received it or that traffic worked.
+    history = creation_history(node)
+    return history if history is not None and history & 0x103 == 0x103 else None
+
+
 def peer_progress(node):
-    history=node.get("OrchardPeerCreateHistory")
-    if type(history) is not int or not 0<history<512:
+    history=creation_history(node)
+    if not history:
         return "No confirmed peer creation history."
     names=("capability offered","Apple request received","station not ready","other role",
            "registration not current","window expired","address mismatch","creation refused","name returned")
@@ -607,9 +625,7 @@ def peer_discovery(node):
     if sample is None:
         return "No on-channel discovery report."
     invalid="Unconfirmed on-channel discovery report."
-    history=node.get("OrchardPeerCreateHistory")
-    if (type(sample) is not int or sample>>24!=0x10 or
-            type(history) is not int or not 0<history<512 or history&259!=259):
+    if type(sample) is not int or sample>>24!=0x10 or claimed_history(node) is None:
         return invalid
     flags,action,step,phase=sample&255,(sample>>8)&255,(sample>>16)&15,(sample>>20)&15
     transfer=1<=action<=4
@@ -629,6 +645,32 @@ def peer_discovery(node):
         state=("sent","response","complete","failed")[action-1]
         worker+=f"; filter {FILTER_STEPS[step]} {state}"
     return f"On-channel discovery: {status}; {worker}; {close}. No timing or transfer proof."
+
+
+def explain_creation(before, current):
+    history = creation_history(before)
+    if history is None or history != creation_history(current):
+        print("No stable peer creation history.")
+        return False
+    if not history:
+        print("No peer capability offer recorded. Bluetooth discovery can still work without a peer link.")
+        return False
+    print(peer_progress(current))
+    if history == 1:
+        print("Capability offered, but no Apple creation request recorded.")
+    elif not history & 256:
+        print("Apple request recorded, but no interface name returned.")
+    elif not history & 1:
+        print("No verified capability offer for the returned name.")
+    if claimed_history(current) is None:
+        return False
+    key = "OrchardPeerDiscovery"
+    if ((key in before or key in current) and
+            _repeatable_uint(before, current, key, 0, 0xffffffff) is None):
+        print("On-channel discovery changed or was not confirmed.")
+    else:
+        print(peer_discovery(current))
+    return True
 
 
 def explain_survey(nodes, original):
@@ -656,6 +698,7 @@ def explain_survey(nodes, original):
     if before.get("fusion_peer") is True:
         boot=peer_boot(before,nodes)
         pair=peer_identity(current)
+        claimed = False
         if boot and boot==peer_boot(after,current):
             print(dual_channel(nodes[0],current[0],
                                observer=before.get("auto_policy") is True and after.get("auto_policy") is True))
@@ -666,11 +709,8 @@ def explain_survey(nodes, original):
             timing = station_timing(nodes[0], current[0], observer=observer)
             if timing:
                 print(timing)
-        print(peer_progress(current[0]))
-        if boot and current[0].get("OrchardPeerCreateHistory") == 0:
-            print("No peer capability offer recorded. Bluetooth discovery can still work without a peer link.")
-        print(peer_discovery(current[0]))
-        if (boot and boot==peer_boot(after,current) and pair and pair[1]=="OrchardPeerPort" and
+            claimed = explain_creation(nodes[0], current[0])
+        if (claimed and pair and pair[1]=="OrchardPeerPort" and
                 peer_identity(nodes)==pair and linked_port(nodes)==linked_port(current)==original):
             return boot
         print("No stable paired Marvell BSD and Skywalk peer on the active station.")
@@ -680,12 +720,13 @@ def explain_survey(nodes, original):
     print("This station-only driver does not implement Apple's peer Wi-Fi transport.")
 
 
-def unchanged_peer(nodes, peer, boot):
+def unchanged_peer(nodes, peer, boot, claim):
     if peer_identity(nodes)!=peer:
         return False
     if boot is None:
         return not mapped_station(nodes)
-    return bool(peer and peer[1]=="OrchardPeerPort" and linked_port(nodes) and peer_boot(report(),nodes)==boot)
+    return bool(peer and peer[1]=="OrchardPeerPort" and linked_port(nodes) and
+                claim is not None and claimed_history(nodes[0])==claim and peer_boot(report(),nodes)==boot)
 
 
 def observe(*, station_only=False, expected_link=None, review_service=False):
@@ -725,6 +766,7 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             if not boot:
                 return 77
         peer = peer_identity(nodes)
+        claim = claimed_history(nodes[0]) if boot else None
         bt = powered_controller()
         print("Built-in Bluetooth transport connected and powered:", "yes" if bt else "not confirmed")
         print("Peer under the Marvell controller:", peer[0] if peer else "not confirmed", flush=True)
@@ -739,7 +781,7 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
         if identity(current) != original:
             print("Port changed while preparing the check.")
             return 77
-        if not station_only and not unchanged_peer(current,peer,boot):
+        if not station_only and not unchanged_peer(current,peer,boot,claim):
             print("Peer interface changed while preparing the check.")
             return 77
         flag = "--review-service" if review_service else "--link" if expected_link is not None else "--station-only"
@@ -768,7 +810,7 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             else:
                 print("Native service and radio power confirmed. No join, traffic or AirDrop test.")
             return 0
-        if not peer or not bt or not unchanged_peer(current,peer,boot) or powered_controller() != bt:
+        if not peer or not bt or not unchanged_peer(current,peer,boot,claim) or powered_controller() != bt:
             print("Stable Marvell peer and powered Bluetooth not confirmed.")
             return 77
         print("Local prerequisites stayed present. An iPhone transfer is still required.")

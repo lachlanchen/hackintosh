@@ -164,7 +164,9 @@ def observe(*, events=False, handoff_only=False):
         raise ValueError("Run this read-only check as the signed-in user")
     def station():
         nodes = peer.registry("-c", "MarvellW8897Controller", 6)
-        return peer.linked_port(nodes), peer.peer_identity(nodes)
+        link, pair = peer.linked_port(nodes), peer.peer_identity(nodes)
+        claim = peer.claimed_history(nodes[0]) if link and pair and pair[1] == "OrchardPeerPort" else None
+        return link, pair, claim
 
     def usb():
         return selection(peer.registry("-c", "AppleUSBHostPort", 2))
@@ -193,11 +195,11 @@ def observe(*, events=False, handoff_only=False):
                   "; ".join(f"{key}: {history[key]}" for key in TOKENS))
         else:
             print("No matching events confirmed. Silence is not failure.")
-    link, paired = original
-    last_link, last_pair = station()
+    link, paired, claim = original
+    last_link, last_pair, last_claim = station()
     same = bool(boot and boot == later and link and link == last_link)
-    awdl = bool(same and paired and paired == last_pair and paired[1] == "OrchardPeerPort")
-    print("Marvell link present:", same, "paired AWDL interface present:", awdl)
+    awdl = bool(same and paired and paired == last_pair and claim is not None and claim == last_claim)
+    print("Marvell link present:", same, "paired AWDL interface and Apple claim recorded:", awdl)
     print("No clipboard access or transfer. Test Universal Clipboard separately on both devices.")
     relevant = slice(None,-1) if handoff_only else slice(None)
     if settings[relevant] != preferences()[relevant]:

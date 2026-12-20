@@ -95,7 +95,7 @@ class Continuity(unittest.TestCase):
         log = mock(c, "startup", return_value={"successful starts": 5})
         mock(c.peer, "powered_controller", return_value=99)
         mock(c.peer, "bluetooth_identity", return_value=99)
-        mock(c.peer, "registry", return_value=["private"])
+        registry = mock(c.peer, "registry", return_value=[{}])
         link = mock(c.peer, "linked_port", return_value=("en5", (1, 2), "OrchardPort"))
         ready = ((10,(True,True,False)), (11,()), (12,(True,)))
         listeners = mock(c, "listeners", return_value=ready)
@@ -127,7 +127,14 @@ class Continuity(unittest.TestCase):
             self.assertEqual(c.observe(handoff_only=True), 77)
             log.assert_not_called()
             pair.return_value = ("awdl0", "OrchardPeerPort", 5, 6)
+            self.assertEqual(c.observe(), 77)
+            for bits in (0, 1, 3, 258, True, 512, "private"):
+                registry.return_value = [dict(OrchardPeerCreateHistory=bits)]
+                self.assertEqual(c.observe(), 77)
+            registry.return_value = [dict(OrchardPeerCreateHistory=259)]
             self.assertEqual(c.observe(), 0)
+            with patch.object(c.peer, "claimed_history", side_effect=[259, 263]):
+                self.assertEqual(c.observe(), 77)
             with patch.object(c, "preferences", return_value=on[:4]+("disabled",)):
                 self.assertEqual(c.observe(), 77)
             svc.side_effect = [sample, ("other", *sample[1:])]

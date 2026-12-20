@@ -4715,6 +4715,17 @@ included. Internal submissions do not count as inbound requests.
 | 128 | Final creation refused |
 | 256 | Name returned to the typed caller, not proof of delivery |
 
+**Check the Apple claim separately from the port.** The matching BSD
+and Skywalk services can appear before Apple requests the interface.
+On this driver, `./orchard airdrop` and `./orchard continuity` require
+both services, the same active station and a stable history containing
+bits 1, 2 and 256. A different sample is inconclusive. The read-only
+Handoff check does not require an AirDrop claim. A recorded zero on
+Auto means no offer was observed. A 1 alone means the offer was made
+without a recorded request. A request with no returned name is not a
+pair. Even a 259 is not proof of radio synchronization or file receipt.
+See [the receiving-device checks](DAILY-USE.md#check-receipt-on-an-ipad-or-iphone).
+
 Host tests reject a mismatched address without opening output, then
 accept the correct request before expiry. The TSan build linked with
 1,083 imports and 2,361 methods. The Kingston survey does not include
@@ -4728,8 +4739,9 @@ publication. It has no personality, user client or service announcement.
 It does not open its provider. Only the main MLAN callback after a
 completed first address observation may arm it. The worker checks the
 session again. An expired observation or changed radio cannot authorize
-registration. Only channels 6, 44 and 149 are candidates and the
-active country plan must allow them. There is no automatic retune.
+registration. Only channels 6, 44 and 149 (also 36 in
+[Home](#home-channel-36)) are candidates and the active country
+plan must allow them. There is no automatic retune.
 
 The [worker](../radio/peer/PeerPump.inc) uses a
 [non-overlapping thread call](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/thread_call.h#L68-L91).
@@ -5306,7 +5318,8 @@ an arbitrary BSD interface or a substitute LAN sharing application.
 After the first confirmed Apple claim and renewed role check, the
 [worker](../radio/peer/PeerRenew.inc) can request one bounded
 management-action subscription on the current station channel (6, 44
-or 149). This is not off-channel hopping. It checks request ownership,
+or 149, also 36 in [Home](#home-channel-36)). This is not off-channel
+hopping. It checks request ownership,
 timing, BSS and generation, then closes and verifies the filter. The
 worker cannot infer clock calibration from a host queue timestamp.
 Do not treat a management frame, an Apple header or a candidate
