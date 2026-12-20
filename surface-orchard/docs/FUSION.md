@@ -1,5 +1,48 @@
 # One boot for three attended tests
 
+## Auto
+
+**2026-12-20, original Surface Book 2, 24G720, USB only.** This is a new
+hardware trial, not a promotion to the internal EFI. Save work, close Camera
+and shut down fully. Keep the base, charger, Kingston and separate network
+adapter attached. Hold Volume Down while powering on. At GRUB press `c`,
+enter `configfile /auto.cfg` and press Return. Select macOS and sign in.
+There is **no second shortcut**. Stay at the computer for the first startup:
+early PCI initialization can stall the machine. To roll back, shut down and
+remove the Kingston before powering on. No internal loader is replaced.
+
+- The mapped Marvell gate waits 4.5 seconds and allows up to five more
+  seconds for AC enumeration. A single worker checks the PCI lifetime and
+  device mapper, then dispatches firmware and station initialization once.
+  There is no GPU request, camera release, login script or Wi-Fi button
+  prerequisite. No retry after a partial start. On battery this trial can
+  remain off until a fresh boot on AC.
+- Apple Wi-Fi power still uses the user's login preference. If unjoined
+  with no scan yet, the updated menu can request one undirected scan.
+  This does not force a network choice or promise Instant Hotspot.
+- Auto retains Work's USBPorts and BlueToolFixup, without One's extra
+  codeless HCI personality. On One T, USB enumeration succeeded but HCI
+  initialization repeatedly failed. A single re-enumeration did not fix
+  it. The combo device still needs firmware; verify power and audio
+  independently of the Wi-Fi icon.
+- Only an authorized color stream opens the camera mapping. Neither
+  radio association nor a GTX report is required. No photo, preview or
+  infrared exposure is requested at login. Touch and the typing guard
+  retain their existing startup paths.
+- GP106 is the One **qualification** driver, idle at boot. The station
+  includes peer research code. Neither device identity nor a peer port
+  proves a GPU dispatch, Apple peer transport, AirDrop or clipboard sync.
+
+Check `./orchard check-defaults` and `./orchard airdrop` after login.
+Do not run the manual One T sequence on Auto. The login observer records
+the independent driver states, not a manual GPU or DMA authorization.
+For this machine only, `python3 -B tools/stage_auto.py prepare CAM1 CAM2 WIFI1 WIFI2`
+checks two separate matching builds of each new driver, the original One
+tree, driver identities, kernel imports and picker. `review` checks the
+private profile; `publish` is additive and `check` reads the prepared USB.
+The 391-file tree and the rollback inputs are pinned. No firmware, personal
+configuration or user credentials are published.
+
 ## One
 
 **2026-12-20, 24G720, original Surface only.** The Kingston has one new

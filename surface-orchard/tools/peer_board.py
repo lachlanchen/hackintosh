@@ -162,10 +162,15 @@ class Board:
             with dest.open("xb") as f:
                 f.write(data)
 
-    def dependencies(self, owner, reports, *, device=False):
+    def dependencies(self, owner, reports, *, device=False, independent=False):
         # A stale sibling reached via a quoted include can compile and link
         # successfully. Require the actual header paths from every object.
         expected = {name.name: (owner/name).resolve(strict=True) for name in self.policy}
+        if independent:
+            require(device and self.kind=="dock","Automatic station must be a separate peer device build")
+            source=Path(__file__).resolve().parents[1]/"radio/fusion"
+            for name in ("IndependentBoot.hpp", "IndependentGate.inc"):
+                expected[name]=(source/name).resolve(strict=True)
         if self.mapping in ("handoff","mirror","span"):
             gate=owner/"orchard/NativeGate.inc"
             expected[gate.name]=gate.resolve(strict=True)
@@ -180,8 +185,14 @@ class Board:
             else:
                 require(b'OrchardStationRoles' not in data and b'orchard,station-roles' not in data and
                         b'orchard,peer-home' not in data,"Unexpected activation marker in retained peer gate")
+            if independent:
+                require(b'!marked(device,"orchard,independent-station")' in data and
+                        b'AttachStationV18' not in data and b'Check8897HostMapping' not in data and
+                        b'#include "IndependentGate.inc"' in data and
+                        b'!scheduleBoot(*device)' in data, "Unexpected automatic startup path")
+            claim=regular(expected["IndependentGate.inc"]) if independent else data
             require(b'!setProperty("OrchardRadioHandoff","'+marker+b'")' in data and
-                    b'trial.claimMapped(' in data and
+                    claim.count(b'trial.claimMapped(')==1 and
                     controller.count(b'!handoffRadio(')==4,
                     "Missing or mixed retained peer gate")
             if self.mapping=="span":
@@ -220,5 +231,10 @@ class Board:
                 require(path.name not in {"RoleOwner.inc", "RoleLink.h", "RoleSurvey.h"},
                         "Station and peer owners cannot share the second role")
         require(seen == set(expected), "Incomplete controller policy: " + str(sorted(set(expected)-seen)))
-        require(all(regular(self.root/p) == (owner/p).read_bytes() for p in self.policy),
-                "Policy changed during compilation")
+        for path in self.policy:
+            staged=regular(owner/path)
+            if independent and path == Path("orchard/RadioGate.inc"):
+                require(sha256(staged).hexdigest()=="3a7f7cca473e0220b091df1969d3f54c3ae5c23f88f85c28d232844d173db100",
+                        "Unexpected independent gate")
+            else:
+                require(regular(self.root/path)==staged,"Policy changed during compilation")

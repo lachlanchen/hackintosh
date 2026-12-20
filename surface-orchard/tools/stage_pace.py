@@ -87,6 +87,9 @@ def checked_media(files,original,publish,trial,verify,previous,verify_previous):
         prior()
     lease.checked_entry(usb,trial,files,verify)
     require(lease.base.mounted_identity(mounted)==before, "Drive changed during readback")
+    if trial.slug=="auto":
+        print(f"Verified auto.cfg: {len(files)} files. Direct entry, no hotkey.")
+        return
     hotkey = "T" if trial.slug=="one" else "A"
     print(f"Verified {trial.slug}.cfg: {len(files)} files. Five-second default work.cfg; {hotkey} for manual checks.")
 

@@ -15,6 +15,8 @@ lease=0
 pmu=0
 audit=0
 physical_gpio=0
+independent=0
+if [[ $what == mapped-independent ]]; then independent=1; what=mapped-gpio; fi
 if [[ $what == mapped-gpio ]]; then physical_gpio=1; what=mapped-audit; fi
 if [[ $what == mapped-audit ]]; then audit=1; what=mapped-pmu; fi
 if [[ $what == mapped-pmu ]]; then pmu=1; what=mapped-lease; fi
@@ -172,6 +174,7 @@ build_kext() {
       if [[ $physical_gpio == 1 ]]; then kflags+=(-DORCHARD_PHYSICAL_GPIO); fi
       if [[ $expire_seal == 1 ]]; then kflags+=(-DORCHARD_IR_EXPIRED_SEAL); fi
       if [[ $station_video == 1 ]]; then kflags+=(-DORCHARD_STATION_VIDEO); fi
+      if [[ $independent == 1 ]]; then kflags+=(-DORCHARD_INDEPENDENT_VIDEO); fi
       xcrun clang++ "${kflags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
         -Wall -Wextra -Werror -Wno-deprecated-declarations -c camera/mapper/CameraMapper.cpp -o "$obj/domain.o"
       extra+=("$obj/domain.o")
@@ -197,7 +200,9 @@ build_kext() {
     if [[ $expire_seal == 1 ]]; then
       plutil -insert "$prefix.IOPropertyMatch.orchard,cio2-expired-seal" -data AQ== "$b/Info.plist"
     fi
-    if [[ $station_video == 1 ]]; then
+    if [[ $independent == 1 ]]; then
+      plutil -insert "$prefix.IOPropertyMatch.orchard,independent-video" -data AQ== "$b/Info.plist"
+    elif [[ $station_video == 1 ]]; then
       plutil -insert "$prefix.IOPropertyMatch.orchard,station-video" -data AQ== "$b/Info.plist"
     fi
   fi
@@ -269,6 +274,10 @@ case $what in
     xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_ir_preview.cpp -o "$pattern/preview"
     "$pattern/preview"
     if [[ $mapped == 1 ]]; then
+      if [[ $independent == 1 ]]; then
+        xcrun clang++ -std=c++17 "${flags[@]}" tests/independent_devices.cpp -o "$pattern/devices"
+        "$pattern/devices"
+      fi
       if [[ $physical_gpio == 1 ]]; then
         xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_gpio_page.cpp -o "$pattern/gpio"
         "$pattern/gpio"

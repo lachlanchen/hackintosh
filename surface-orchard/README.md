@@ -28,6 +28,12 @@ are separate from the daily driver. iPhone and iPad discovery is still unverifie
 These choices are specific to the original computer, not installation commands
 for another Surface. For a read-only check, run `./orchard check-defaults`.
 
+**New AC boot trial:** [`configfile /auto.cfg`](docs/FUSION.md#auto)
+on the prepared Kingston goes directly to OpenCore. No A or T key. The
+new Wi-Fi driver starts independently of the GPU. Color cameras initialize
+on demand, without waiting for a network. This is separate from the tested
+internal boot and does not enable CUDA, AirDrop or automatic camera capture.
+
 Read the [setup and rollback guide](docs/FIELD-GUIDE.md) and
 [hardware results](#current-checkpoint) before changing a boot configuration.
 

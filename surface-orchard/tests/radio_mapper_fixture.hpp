@@ -74,6 +74,9 @@ public:
         if (!stuck) command=on ? command|4u : command&~4u;
     }
     bool isOpen(IOService *c=nullptr) { return c ? client==c : client!=nullptr; }
+    bool getProperty(const char *key) {
+        return !std::strcmp(key,"iommu-parent") ? parent!=nullptr : IOService::getProperty(key);
+    }
     bool open(IOService *c) {
         assert(c && c->provider==this && !client && !parent && !opens++);
         if (onOpen==1) return false;

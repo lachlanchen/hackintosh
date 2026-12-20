@@ -1,0 +1,76 @@
+"""Observe independent devices. No requests, power changes or manual trial authorization."""
+import re
+
+from fusion_state import (CAMERA, CAMERA_KEYS, GPU, ONE_GPU_UUID, RADIO_KEYS, ROLE_KEYS, ROLE_RESULT,
+                          WIFI, device, roles_match)
+
+CAMERA_UUID = "9912CF41-9952-3E56-B63D-DF6343D80F50"
+WIFI_UUID = "5C1D314C-276B-3A89-A113-8C0ED5FB4C48"
+
+
+def loaded_once(loaded, name, version, uuid):
+    rows = [line for line in loaded.splitlines() if name in line]
+    return len(rows) == 1 and re.search(r"\b" + re.escape(name) + r"\s+\(" + re.escape(version) +
+                                        r"\)\s+" + uuid + r"\b", rows[0], re.I) is not None
+
+
+def color(nodes):
+    parent, = nodes
+    cam = device(parent, "0:20:3", (0x8086, 0x9d32, 0x8086, 0x7270, 1, 0x048000),
+                 CAMERA_KEYS + ("cio2-expired-seal", "independent-video"), "OrchardFrontVideo", CAMERA)
+    value = cam.get("OrchardCameraMapState")
+    if (len(parent["IORegistryEntryChildren"]) == 1 and cam.get("IOPCIUseDeviceMapper") is True and
+            cam.get("OrchardBootPolicy") == "independent-video-v1" and
+            value in ("rgb-on-demand", "rgb-ready", "blocked", "expired")):
+        return value
+    return "unconfirmed"
+
+
+def station(radios, controllers):
+    parent, = radios
+    attached = "orchard,native-wifi-ready" in parent
+    keys = RADIO_KEYS + ROLE_KEYS + ("peer-home", "independent-station")
+    if attached:
+        keys += ("native-wifi-ready",)
+    gate = device(parent, "1:0:0", (0x11ab, 0x2b38, 7, 0x045e, 0, 0x020000), keys, "OrchardNativeGate", WIFI)
+    if (gate.get("OrchardBootPolicy") != "independent-ac-v1" or
+            gate.get("OrchardNativeRevision") != "binding-18" or "OrchardClassMismatch" in gate or
+            gate.get("OrchardStationRoles") != "peer-home-v1" or gate.get("IOPCIUseDeviceMapper") is not True):
+        return {}
+    status = gate.get("OrchardNativeState")
+    if not attached or status != "matching":
+        return {"auto_radio": status} if status in ("waiting", "startup-blocked") else {}
+    children = parent["IORegistryEntryChildren"]
+    card, = controllers
+    ident = card.get("IORegistryEntryID")
+    if (len(children) != 2 or not any(child.get("IORegistryEntryID") == ident and
+            child.get("IOObjectClass") == "MarvellW8897Controller" for child in children) or
+            type(ident) is not int or not 0 < ident < 1 << 64 or
+            card.get("OrchardBootPolicy") != "independent-ac-v1"):
+        return {}
+    phase = card.get("OrchardBootStage")
+    if phase not in ("waiting", "firmware", "register", "initializing", "blocked"):
+        return {}
+    data = {"auto_radio": phase}
+    if phase == "initializing" and roles_match(True, card.get(ROLE_RESULT), card, dock=True,
+                                               initial=card.get("OrchardInitialRoles")):
+        data.update(fusion_station=ident, fusion_roles=True, fusion_role_result=1, fusion_dock=True,
+                    fusion_initial_roles=card["OrchardInitialRoles"])
+    return data
+
+
+def observe(loaded, cameras, radios, controllers):
+    # Never issue manual map / start tokens. A missing sibling is diagnostic only.
+    data = {"fusion_trial": "auto", "auto_video": "unconfirmed", "auto_radio": "unconfirmed",
+            "auto_gtx_loaded": loaded_once(loaded, GPU, "0.1.0", ONE_GPU_UUID)}
+    if loaded_once(loaded, CAMERA, "0.1.0", CAMERA_UUID):
+        try:
+            data["auto_video"] = color(cameras)
+        except (TypeError, ValueError, KeyError, AttributeError):
+            pass
+    if loaded_once(loaded, WIFI, "1.0.0", WIFI_UUID):
+        try:
+            data.update(station(radios, controllers))
+        except (TypeError, ValueError, KeyError, AttributeError):
+            pass
+    return data

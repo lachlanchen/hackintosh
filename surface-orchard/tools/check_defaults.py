@@ -29,7 +29,7 @@ from verify_recovery import digest
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
 GUARDED_TREE = "2bbc2335147034d8817c71c27f0d4870b72eba609def2e4ee9f57b554b1c242b"
 INACTIVE_TREE = "0a9f93d1dc89bb3e1948b6c0831eda2a0f8a25360e983d6fea2b9b2cca836fab"
-MENU = "44672f54cc3596087d75f61dd5b8de237a41a473bd3139f1c75045fbf6354699"
+MENU = "8780baae049461164bc44c41e2d71e330b32ac372864df0104378a4d89f14128"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -214,7 +214,9 @@ def check(esp=None, *, usb=None):
     if setting is False:
         print("Check Orchard on a daily boot. No preference changed.")
         passed = False
-    if data.get("fusion_bridge"):
+    if data.get("fusion_trial") == "auto":
+        print("Auto: native startup on AC. Color:", data["auto_video"], "GTX driver loaded:", data["auto_gtx_loaded"])
+    elif data.get("fusion_bridge"):
         print("This manual profile applies the Wi-Fi power preference after attended station startup, not at boot.")
     elif data.get("fusion_trial") or data.get("compute_trial"):
         print("The daily power setting does not start the radio on this test boot.")

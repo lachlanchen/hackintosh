@@ -52,6 +52,10 @@ final class NativePower {
             original.validPort && link.interface == original.interface && !link.active && !original.active
     }
 
+    static func needsScan(_ link: Link, _ original: Link) -> Bool {
+        link.firstScanPending && original.firstScanPending && matches(link, original)
+    }
+
     // Consume before asking CoreWLAN, even on an already-on port or a
     // rejected request. Menu restarts must not undo a manual power-off.
     func consume() -> Bool {
@@ -137,12 +141,26 @@ final class NativePower {
             let request = DispatchQueue.main.sync {
                 self?.authorize(ticket, result, until: deadline) == true
             }
-            guard request, let port = port, !ticket.isCancelled, !port.powerOn(),
-                  client.interfaceNames() == [name], port.serviceActive(), RadioBuild.loginPowerSupported(),
-                  NativePower.matches(Link.read(), original), !ticket.isCancelled,
-                  ProcessInfo.processInfo.systemUptime <= deadline else { return }
-            do { try port.setPower(true) }
-            catch { NSLog("Orchard: Apple Wi-Fi power request failed. No retry.") }
+            guard let port = port, !ticket.isCancelled else { return }
+            if request {
+                guard !port.powerOn(), client.interfaceNames() == [name], port.serviceActive(),
+                      RadioBuild.loginPowerSupported(), NativePower.matches(Link.read(), original),
+                      !ticket.isCancelled, ProcessInfo.processInfo.systemUptime <= deadline else { return }
+                do { try port.setPower(true) }
+                catch { NSLog("Orchard: Apple Wi-Fi power request failed. No retry."); return }
+            } else if result != .on {
+                return
+            }
+            // One undirected CoreWLAN scan only on an otherwise idle automatic
+            // mapped station. Never inspect names, choose a network, or retry.
+            guard original.firstScanPending else { return }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8) {
+                guard !ticket.isCancelled, ProcessInfo.processInfo.systemUptime <= deadline,
+                      RadioBuild.loginPowerSupported(), client.interfaceNames() == [name],
+                      port.interfaceName == name, port.serviceActive(), port.powerOn(),
+                      NativePower.needsScan(Link.read(), original), !ticket.isCancelled else { return }
+                _ = try? port.scanForNetworks(withName: nil)
+            }
         }
     }
 }

@@ -324,6 +324,7 @@ def lab_state(nodes, loaded, ports, bdf, camera, uuid):
 
 def report(only_trial=False):
     from cuda_pascal import surface_endpoint, surface_ports
+    import independent_devices as auto
     loaded = run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
     radio = re.findall(r"\bbrainworks\.driver\.MarvellW8897\s+\([^)]*\)\s+([0-9A-Fa-f-]{36})\b", loaded)
     uuid = radio[0].upper() if len(radio)==1 else ""
@@ -332,7 +333,7 @@ def report(only_trial=False):
     if "test_frame" in camera: camera["matching_test_build"] = frame_build(loaded)
     nodes = registry("-k","orchard,front-scene-trial",2)
     camera.update(scene_status(nodes, loaded))
-    if (only_trial and uuid not in (SCAN_UUID,NATIVE_UUID,THREADED_UUID,BINDING_2_UUID,BINDING_3_UUID,
+    if (only_trial and uuid not in (auto.WIFI_UUID,SCAN_UUID,NATIVE_UUID,THREADED_UUID,BINDING_2_UUID,BINDING_3_UUID,
                                     BINDING_4_UUID,BINDING_5_UUID,*STATION_REVISIONS)
             and not identity and not camera and
             not any("art.lazying.driver.OrchardGP106"+name in loaded
@@ -352,7 +353,9 @@ def report(only_trial=False):
         radio_state, radio_generation = radio_map_snapshot(registry("-k", "orchard,8897-map-trial", 2), loaded)
     session = run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip()
     fusion = {}
-    if any("orchard,cio2-mapped" in device for device in nodes):
+    if uuid == auto.WIFI_UUID or any("orchard,independent-video" in device for device in nodes):
+        fusion = auto.observe(loaded, nodes, registry("-k", "orchard,fusion", 2), controllers)
+    elif any("orchard,cio2-mapped" in device for device in nodes):
         # Keep the old, mutually exclusive lab and compute checks intact.
         # The combined profile needs all newer UUIDs and a fresh idle snapshot.
         from fusion_state import trial, next_steps, no_legacy_service, require

@@ -1,0 +1,197 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -2,2 +2,2 @@
+-// Only this plain IOService matches the trial by default. Do not even allocate
+-// a Wi-Fi family subclass before the size checks and explicit local request.
++// The automatic image admits only the exact mapped, AC-only PCI personality.
++// Neither the GPU nor the camera owns this radio's mapper.
+@@ -10,1 +10,5 @@
+-#include "StationSelection.hpp"
++#include "StationSelection.hpp"
++#include "IndependentBoot.hpp"
++#if !defined(ORCHARD_PEER_DEVICE) || defined(ORCHARD_PEER_FIXTURE) || !defined(ORCHARD_INDEPENDENT_STATION)
++#error "Independent station requires the mapped private device build"
++#endif
+@@ -19,1 +23,13 @@
+-#ifndef ORCHARD_DOMAIN_LEASE
++bool stationAC() {
++    OSDictionary *match=IOService::serviceMatching("AppleSmartBattery");
++    OSIterator *it=match ? IOService::getMatchingServices(match) : nullptr;
++    OSSafeReleaseNULL(match);
++    if (!it) return false;
++    auto supply=OSDynamicCast(IOService,it->getNextObject());
++    const bool ready=supply && !supply->isInactive() && !it->getNextObject() &&
++        supply->getProperty("ExternalConnected")==kOSBooleanTrue && it->isValid();
++    it->release();
++    return ready;
++}
++
++#ifndef ORCHARD_DOMAIN_LEASE
+@@ -25,1 +41,1 @@
+-        !marked(device,"orchard,peer-home") ||
++        !marked(device,"orchard,peer-home") || !marked(device,"orchard,independent-station") ||
+@@ -88,1 +104,2 @@
+-#include "RadioGate.inc"
++#include "RadioGate.inc"
++#include "IndependentGate.inc"
+@@ -111,1 +128,1 @@
+-            !setProperty("OrchardRadioMapState","waiting-for-local-request") ||
++            !setProperty("OrchardRadioMapState","automatic-pending") ||
+@@ -116,32 +133,7 @@
+-        registerService();
+-        return true;
+-    }
+-    IOReturn setProperties(OSObject *value) override {
+-#ifdef ORCHARD_DRAIN_ONLY
+-        (void)value;
+-        return kIOReturnUnsupported;
+-#else
+-        if (kauth_getuid()!=0 ||
+-            IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)!=kIOReturnSuccess)
+-            return kIOReturnNotPrivileged;
+-        auto d=OSDynamicCast(OSDictionary,value);
+-        const bool probe=d && d->getObject("Check8897HostMapping")==kOSBooleanTrue;
+-        if (!d || d->getCount()!=1 || (!probe && d->getObject("AttachStationV18")!=kOSBooleanTrue))
+-            return kIOReturnBadArgument;
+-        auto device=OSDynamicCast(IOPCIDevice,getProvider());
+-        if (isInactive() || !surfaceRadio(device,!probe) || device->isOpen() || differentClass() ||
+-            (probe ? device->getProperty("iommu-parent")!=nullptr : !retained(*device,false)) ||
+-            device->getProperty("orchard,native-wifi-ready") || getProperty("OrchardClassMismatch"))
+-            return kIOReturnNotReady;
+-        if (!companions()) return kIOReturnNotReady;
+-        if (probe) return checkMap(*device);
+-        if (!trial.claimMapped(device->getRegistryEntryID(),parentID(*device)) ||
+-            !companions() || device->isOpen() || device->isInactive() ||
+-            !retained(*device,true)) return kIOReturnExclusiveAccess;
+-        UInt8 one=1;
+-        if (!device->setProperty("orchard,native-wifi-ready",&one,1)) return kIOReturnNoMemory;
+-        setProperty("OrchardNativeState","matching");
+-        device->registerService(kIOServiceAsynchronous);
+-        return kIOReturnSuccess;
+-#endif
+-    }
++        if (!mismatch && !scheduleBoot(*device)) setProperty("OrchardNativeState","startup-blocked");
++        registerService();
++        return true;
++    }
++    IOReturn setProperties(OSObject *) override {
++        return kIOReturnUnsupported;
++    }
+--- a/orchard/RadioGate.inc
++++ b/orchard/RadioGate.inc
+@@ -41,8 +40,0 @@
+-bool companions() {
+-    using namespace orchard::fusion;
+-    return trial.live() && gpuReleased() &&
+-        released("OrchardFrontVideo","orchard,cio2-mapped",[](IOService &c) {
+-            return c.getProperty("IOPCIUseDeviceMapper")==kOSBooleanTrue &&
+-                same(c,"OrchardCameraMapState","sealed") && !c.isOpen();
+-        }) && trial.live();
+-}
+@@ -55,1 +47,2 @@
+-        !companions() || pci.isOpen() || id!=pci.getRegistryEntryID() ||
++        !trial.live() || isInactive() || getProvider()!=&pci || pci.isInactive() ||
++        !stationAC() || pci.isOpen() || id!=pci.getRegistryEntryID() ||
+@@ -83,1 +76,2 @@
+-    invalidateTrial();
++    invalidateTrial();
++    drainBoot();
+--- a/Contents/MacOS/MarvellW8897UserClient.cpp
++++ b/Contents/MacOS/MarvellW8897UserClient.cpp
+@@ -199,1 +199,4 @@
+-    if (selector == kMarvellMethodRequestMlanScan ||
++    if (selector == kMarvellMethodUploadFirmware ||
++        selector == kMarvellMethodRegisterMlanCore ||
++        selector == kMarvellMethodStartMlanFirmware ||
++        selector == kMarvellMethodRequestMlanScan ||
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -30,2 +29,0 @@
+-constexpr UInt32 kMaxAutoStartAttempts = 3;
+-constexpr UInt32 kAutoRetryDelayMs = 10000;
+@@ -361,3 +359,12 @@
+-    registerService();
+-    // Firmware upload enables DMA. Require explicit opt-in on a test boot.
+-    setProperty("OrchardNativeController",kOSBooleanTrue);
++    if (!setProperty("OrchardNativeController",kOSBooleanTrue) ||
++        !setProperty("OrchardBootPolicy","independent-ac-v1") ||
++        !setProperty("OrchardBootStage","waiting") ||
++        !(fAutoStartCall=thread_call_allocate(sAutoStart,this))) {
++        setProperty("OrchardBootStage","blocked");
++    }
++    registerService();
++    if (fAutoStartCall) {
++        uint64_t deadline=0;
++        clock_interval_to_deadline(350,kMillisecondScale,&deadline);
++        thread_call_enter_delayed(fAutoStartCall,deadline);
++    }
+@@ -369,1 +376,7 @@
+-    fDomain.invalidate();
++    __atomic_store_n(&fStopping,true,__ATOMIC_RELEASE);
++    fDomain.invalidate();
++    if (fAutoStartCall) {
++        thread_call_cancel_wait(fAutoStartCall);
++        thread_call_free(fAutoStartCall);
++        fAutoStartCall=nullptr;
++    }
+@@ -392,5 +404,0 @@
+-    if (fAutoStartCall) {
+-        thread_call_cancel_wait(fAutoStartCall);
+-        thread_call_free(fAutoStartCall);
+-        fAutoStartCall = nullptr;
+-    }
+@@ -630,34 +638,20 @@
+-    if (!controller || __atomic_load_n(&controller->fStopping, __ATOMIC_ACQUIRE)) return;
+-
+-    ++controller->fAutoStartAttempts;
+-    logPciPowerState(controller->fPCIDevice, "auto-start");
+-
+-    MarvellW8897FirmwareProtocol::Result result {};
+-    IOReturn status = controller->uploadFirmware(
+-        MarvellW8897FirmwareImage::kEmbedded,
+-        MarvellW8897FirmwareImage::kSize, result);
+-    if (status != kIOReturnSuccess ||
+-        (result.status != MarvellW8897FirmwareProtocol::Status::Complete &&
+-         result.status != MarvellW8897FirmwareProtocol::Status::AlreadyReady)) {
+-        IOLog("MarvellW8897: automatic firmware upload failed, IOReturn=0x%x status=%s\n",
+-              status, MarvellW8897FirmwareProtocol::statusName(result.status));
+-        const bool retryableNoTransfer = status == kIOReturnSuccess &&
+-            result.blockCount == 0 &&
+-            (result.status == MarvellW8897FirmwareProtocol::Status::NotDownloadOwner ||
+-             result.status == MarvellW8897FirmwareProtocol::Status::HelperTimeout);
+-        if (retryableNoTransfer &&
+-            controller->fAutoStartAttempts < kMaxAutoStartAttempts &&
+-            !__atomic_load_n(&controller->fStopping, __ATOMIC_ACQUIRE) &&
+-            controller->fAutoStartCall) {
+-            uint64_t deadline = 0;
+-            clock_interval_to_deadline(kAutoRetryDelayMs, kMillisecondScale, &deadline);
+-            thread_call_enter_delayed(controller->fAutoStartCall, deadline);
+-            IOLog("MarvellW8897: automatic retry scheduled, attempt=%u/%u\n",
+-                  controller->fAutoStartAttempts + 1, kMaxAutoStartAttempts);
+-        }
+-        return;
+-    }
+-
+-    status = controller->registerMlanCore();
+-    if (status == kIOReturnSuccess) status = controller->startMlanFirmware();
+-    IOLog("MarvellW8897: automatic MLAN startup result=0x%x\n", status);
++    if (!controller || __atomic_exchange_n(&controller->fAutoStartAttempts,1U,__ATOMIC_ACQ_REL)) return;
++    auto current=[&] {
++        return !__atomic_load_n(&controller->fStopping,__ATOMIC_ACQUIRE) &&
++            !controller->isInactive() && controller->fDomain.current() && stationAC();
++    };
++    auto launch=[&] {
++        if (!current() || !controller->fDomain.decoded(false) ||
++            !controller->setProperty("OrchardBootStage","firmware")) return false;
++        MarvellW8897FirmwareProtocol::Result result {};
++        if (controller->uploadFirmware(MarvellW8897FirmwareImage::kEmbedded,
++                MarvellW8897FirmwareImage::kSize,result)!=kIOReturnSuccess ||
++            result.status!=MarvellW8897FirmwareProtocol::Status::Complete ||
++            !result.blockCount || result.bytesTransferred!=MarvellW8897FirmwareImage::kSize ||
++            !current() || !controller->fDomain.decoded(true)) return false;
++        if (!controller->setProperty("OrchardBootStage","register") ||
++            controller->registerMlanCore()!=kIOReturnSuccess || !current()) return false;
++        return controller->setProperty("OrchardBootStage","initializing") &&
++            controller->startMlanFirmware()==kIOReturnSuccess;
++    };
++    if (!launch()) controller->setProperty("OrchardBootStage","blocked");

@@ -15,27 +15,37 @@ SOURCE_INFO = "f2bd080413936c2798f4c7751071829dc0b2157a78b94a0249c5ba426103ac45"
 POLICY = dict(mapped=True,clock=True,fusion=True,roles=True)
 
 
-def personality(original):
+def personality(original, *, independent=False):
     require(sha256(original).hexdigest()==SOURCE_INFO, "Unconfirmed Dock personality")
     info=plistlib.loads(original)
     check_personalities(info,**POLICY)
     for p in info["IOKitPersonalities"].values():
         p["IOPropertyMatch"]["orchard,peer-home"]=b"\x01"
-    check_personalities(info,peer=True,**POLICY)
+        if independent:
+            p["IOPropertyMatch"]["orchard,independent-station"]=b"\x01"
+    if independent:
+        info["IOKitPersonalities"]["MarvellW8897-PCIe"]["MarvellAutoStart"]=True
+    check_personalities(info,peer=True,independent=independent,**POLICY)
     return plistlib.dumps(info)
 
 
-def build(source,reference,audit,threads,*,private_station=False):
+def build(source,reference,audit,threads,*,private_station=False,independent=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
             os.getuid()==os.geteuid()!=0, "Use the local, unprivileged Dock checkout")
-    info=personality(regular(board.root/BASE/"Info.plist"))
+    require(not independent or private_station, "Use --private-station for independent startup")
+    info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
         check(source,reference,path,threads=threads,slow_host=True,board_source=audit,device=True,
-              private_station=private_station)
-        binary=finish(source,board,path,device=True)
+              private_station=private_station,independent=independent)
+        binary=finish(source,board,path,device=True,independent=independent)
+        markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
+        require(all((marker in binary)==independent for marker in markers), "Mismatched startup code")
+        if independent:
+            require(not any(marker in binary for marker in (b"AttachStationV18\0",b"Check8897HostMapping\0",
+                    b"OrchardGP106Qualification\0",b"OrchardCameraMapState\0")), "Manual startup dependency")
         bundle=path/"MarvellW8897Kext.kext"
         dest=bundle/"Contents/MacOS/MarvellW8897Kext"
         dest.parent.mkdir(parents=True)
@@ -44,11 +54,12 @@ def build(source,reference,audit,threads,*,private_station=False):
         with dest.open("xb") as output:
             output.write(binary)
         dest.chmod(0o700)
-        require(verify(bundle,peer=True,**POLICY)==1082 and regular(dest)==binary
+        count=verify(bundle,peer=True,independent=independent,**POLICY)
+        require(count==(1081 if independent else 1082) and regular(dest)==binary
                 and regular(bundle/"Contents/Info.plist")==info, "Changed bundle or unresolved dependencies")
         print("Peer marker plist:",sha256(info).hexdigest())
         print("Peer build UUID:",str(UUID(bytes=uuid(Image(dest,11)))).upper())
-        out=Path(tempfile.mkdtemp(dir=parent,prefix="peer-device."))
+        out=Path(tempfile.mkdtemp(dir=parent,prefix="station-ac." if independent else "peer-device."))
         bundle.rename(out/bundle.name)
         print("Private candidate:",out.name,"No driver loaded or boot change.")
 
@@ -60,6 +71,7 @@ if __name__=="__main__":
     parser.add_argument("--thread-sanitizer",action="store_true")
     parser.add_argument("--private-station",action="store_true",
                         help="Use paired station SET/GET evidence for the first peer address observation")
+    parser.add_argument("--independent",action="store_true",help="Build AC startup, never install or activate")
     opts=parser.parse_args()
     build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer,
-          private_station=opts.private_station)
+          private_station=opts.private_station,independent=opts.independent)

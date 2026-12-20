@@ -18,6 +18,7 @@ struct Link {
     var native = false
     var boardReadFailed = false
     var stationRejected = false
+    var firstScanPending = false
     static func failedBoardRead() -> Bool {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("OrchardGP106Qualification"))
         guard service != IO_OBJECT_NULL else { return false }
@@ -70,6 +71,9 @@ struct Link {
                 defer { IOObjectRelease(child) }
                 if IOObjectConformsTo(child, "OrchardInfra") != 0 {
                     stations.append(property(child, "IOInterfaceName") as? String ?? "")
+                } else if IOObjectConformsTo(child, "OrchardPeerPort") != 0 {
+                    // The separate BSD peer must never become the Wi-Fi power target.
+                    continue
                 } else if IOObjectConformsTo(child, "IONetworkInterface") != 0 {
                     count += 1
                     let kind = property(child, "IOInterfaceType") as? NSNumber
@@ -95,6 +99,10 @@ struct Link {
                   status & 1 == 1 else { return Link(present: true) }
         }
         result.active = status & 2 != 0
+        result.firstScanPending = result.native && !result.active &&
+            property(dev, "OrchardBootPolicy") as? String == "independent-ac-v1" &&
+            property(dev, "IOPCIUseDeviceMapper") as? Bool == true &&
+            number("OrchardStationRoleResult") == 1 && property(dev, "OrchardScanTotals") == nil
         result.channel = number("MarvellAssociatedChannel")
         return result
     }
@@ -1110,6 +1118,16 @@ if CommandLine.arguments.contains("--test-refresh") {
         precondition(inputs.count - pending.count == delays.count + 1)
     }
     let daily = RadioBuild.Profile(.nativeTrial, power: true)
+    var independent = revised
+    var automatic = UUID(uuidString: "5C1D314C-276B-3A89-A113-8C0ED5FB4C48")!.uuid
+    independent[wifiKey] = ["OSBundleUUID": Data(bytes: &automatic, count: 16)]
+    precondition(RadioBuild.profile(build: "24G720", drivers: independent) == daily)
+    precondition(RadioBuild.profile(build: "24G999", drivers: independent) == .init(.unknown))
+    independent.removeValue(forKey: gpuKey)
+    independent.removeValue(forKey: cameraKey)
+    precondition(RadioBuild.profile(build: "24G720", drivers: independent) == daily)
+    independent["art.lazying.driver.OrchardRadioQualification"] = [:]
+    precondition(RadioBuild.profile(build: "24G720", drivers: independent) == .init(.unknown))
     precondition(daily.refreshed(with: nil) == daily)
     precondition(daily.refreshed(with: daily) == daily)
     checkMetadata([daily], [], daily)
@@ -1356,6 +1374,16 @@ if CommandLine.arguments.contains("--test-native-power") {
     precondition(!expired.authorize(stale, .off, until: 0) && stale.isCancelled)
     precondition(NativePower.settled(read: { .on }, pause: { fatalError("already on") }) == .on)
     precondition(NativePower.matches(ready, ready))
+    var idlePort = ready
+    idlePort.firstScanPending = true
+    precondition(NativePower.needsScan(idlePort, idlePort))
+    precondition(!NativePower.needsScan(ready, idlePort) && !NativePower.needsScan(idlePort, ready))
+    var joined = idlePort
+    joined.active = true
+    precondition(!NativePower.needsScan(joined, idlePort))
+    var renamed = idlePort
+    renamed.entry += 1
+    precondition(!NativePower.needsScan(renamed, idlePort))
     var changed = ready
     changed.active = true
     let late = NativePower(prefs, boot: "C")

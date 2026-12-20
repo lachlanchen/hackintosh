@@ -249,6 +249,12 @@ public:
         if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
         IOReturn rc=kIOReturnNotReady;
 #ifdef ORCHARD_STATION_VIDEO
+#ifdef ORCHARD_INDEPENDENT_VIDEO
+        if (!streamOwner && isOpen(client) && !prepareColor()) {
+            IOLockUnlock(lock);
+            return kIOReturnNotReady;
+        }
+#endif
         if (!videoPermitted() && streamOwner==client && live.pci) finish("station mapping changed");
         if (videoPermitted() && !sleeping && !isInactive() && isOpen(client) && sequence<UINT64_MAX &&
 #else
@@ -299,7 +305,10 @@ public:
         if (!root || version_major!=24 || version_minor!=6 || version_revision!=0 ||
             !orchard::fusion::same(*root,"OS Build Version","24G720") || !pci ||
             !orchard::fusion::mark(*pci,"orchard,cio2-mapped") ||
-#ifdef ORCHARD_STATION_VIDEO
+#ifdef ORCHARD_INDEPENDENT_VIDEO
+            !orchard::fusion::mark(*pci,"orchard,independent-video") ||
+            pci->getProperty("orchard,station-video") ||
+#elif defined(ORCHARD_STATION_VIDEO)
             !orchard::fusion::mark(*pci,"orchard,station-video") ||
 #endif
 #ifdef ORCHARD_IR_EXPIRED_SEAL
@@ -307,7 +316,12 @@ public:
 #endif
             pci->getProperty("orchard,lab-trial") ||
             getProperty("IOPCIUseDeviceMapper")!=kOSBooleanTrue ||
+#ifdef ORCHARD_INDEPENDENT_VIDEO
+            !setProperty("OrchardBootPolicy","independent-video-v1") ||
+            !setProperty("OrchardCameraMapState","rgb-on-demand")) return false;
+#else
             !setProperty("OrchardCameraMapState","waiting-for-local-request")) return false;
+#endif
         offline=true;
         live.generation=&mapEpoch;
 #endif
@@ -415,7 +429,7 @@ public:
         if (kauth_getuid()!=0 || IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)
                 !=kIOReturnSuccess) return kIOReturnNotPrivileged;
         auto d=OSDynamicCast(OSDictionary,request);
-#ifdef ORCHARD_MAPPED_VIDEO
+#if defined(ORCHARD_MAPPED_VIDEO) && !defined(ORCHARD_INDEPENDENT_VIDEO)
         if (d && d->getCount()==1) {
             if (d->getObject("CheckCIO2HostMapping")==kOSBooleanTrue) return mapRequest(false);
             if (d->getObject("SealCIO2Trial")==kOSBooleanTrue) return mapRequest(true);
@@ -601,7 +615,7 @@ public:
             removeProperty("InfraredPreviewABI");
 #endif
             if (live.pci) finish("service stopped");
-#ifdef ORCHARD_STATION_VIDEO
+#if defined(ORCHARD_STATION_VIDEO) && !defined(ORCHARD_INDEPENDENT_VIDEO)
             live.station=nullptr;
             stationVideo.drop();
 #endif

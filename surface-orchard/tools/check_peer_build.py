@@ -318,7 +318,8 @@ def warnings_from(log):
     return warnings
 
 
-def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=False, board=None, device=False):
+def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=False, board=None, device=False,
+              independent=False):
     """An MH_OBJECT, never a kext. No firmware, entry point, bundle or loader."""
     from stage_station import RADIO_12
     from stage_fusion import EXTRA, WIFI_BIN
@@ -400,6 +401,10 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         if device:
             subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-device-controller.patch"],
                            cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
+            if independent:
+                subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/independent-station.patch"],
+                               cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
+                flags.extend(["-DORCHARD_INDEPENDENT_STATION", "-I", ROOT/"radio/fusion"])
     outputs = []
     for path in changed:
         output = "owner-"+path.stem+".o"
@@ -408,7 +413,7 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         outputs.append(output)
     if board:
         from peer_board import Board
-        board.dependencies(overlay, [work/(o+".d") for o in outputs], device=device)
+        board.dependencies(overlay, [work/(o+".d") for o in outputs], device=device, independent=independent)
         require(Board.checked(board.root, reference, revision) == board, "Board changed during link")
         print(f"Verified {board.kind} policy, {len(board.policy)} active dependencies. No role survey linked.",
               flush=True)
@@ -440,15 +445,17 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         print(f"{symbol}: {rows[0][1]} static stack bytes.", flush=True)
     from peer_imports import compare
     imports = names("-ju", combined)
-    check_combined(tmp, obj, combined, names("-ju", reference), imports, names("-jgU", combined), revision,span=span)
+    check_combined(tmp, obj, combined, names("-ju", reference), imports, names("-jgU", combined),
+                   revision,span=span,independent=independent)
     count = compare(imports - {IMAGE_SYMBOL}, reference, revision)
     print(f"Resolved {count} system imports in a data-only table. No peer driver packaged.", flush=True)
 
 
 def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False,
-          private_station=False):
+          private_station=False, independent=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
+    require(not independent or (device and private_station), "Automatic station requires private peer build")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -554,7 +561,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     print(f"Syntax checked {len(UNITS)} MLAN units + C++ host. Warnings: {sum(baseline.values())} normal,"
           f" {sum(trial.values())} experimental.", flush=True)
     if revision in CONTROLLERS:
-        link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host, board=board, device=device)
+        link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host, board=board, device=device,
+                  independent=independent)
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",

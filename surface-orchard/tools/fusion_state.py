@@ -253,7 +253,11 @@ def profile_name(data):
 
 
 def wifi_status(data):
-    """Explain the manual handoff without implying a connection or requesting one."""
+    """Distinguish independent startup from a manual handoff. Neither proves connectivity."""
+    if data.get("fusion_trial") == "auto":
+        if data.get("marvell_interface_published") is True and data.get("fusion_station"):
+            return "auto.cfg: native station published. Link and traffic need separate checks."
+        return "auto.cfg: AC station startup: " + str(data.get("auto_radio", "unconfirmed"))
     if data.get("fusion_trial")=="stopped":
         return "Stopped for this boot. No radio or GPU requests."
     if (data.get("fusion_trial")=="unconfirmed" and data.get("fusion_gpio_fault") in ("front","rear")
@@ -340,7 +344,13 @@ def station_matches(data, nodes):
     ident=data.get("fusion_station")
     if ("fusion_initial_roles" in data) != (data.get("fusion_dock") is True):
         return False
-    return (data.get("fusion_trial")=="manual" and data.get("fusion_next")=="measure-clock" and
+    automatic = (data.get("fusion_trial")=="auto" and data.get("macos_build")=="24G720" and
+                 "fusion_next" not in data and data.get("auto_radio")=="initializing" and
+                 data.get("fusion_roles") is True and data.get("fusion_dock") is True and
+                 len(nodes)==1 and isinstance(nodes[0],dict) and
+                 nodes[0].get("OrchardBootPolicy")=="independent-ac-v1" and
+                 nodes[0].get("OrchardBootStage")=="initializing")
+    return ((automatic or (data.get("fusion_trial")=="manual" and data.get("fusion_next")=="measure-clock")) and
             data.get("marvell_interface_published") is True and type(ident) is int and
             0<ident<1<<64 and len(nodes)==1 and isinstance(nodes[0],dict) and
             type(nodes[0].get("IORegistryEntryID")) is int and nodes[0]["IORegistryEntryID"]==ident and

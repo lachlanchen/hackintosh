@@ -76,6 +76,11 @@ def add_profile(usb, installed, trial, files, verify):
     if trial.slug in MENU_REVISIONS:
         if type(trial) is not Choice or MENU_REVISIONS[trial.slug] != trial.revision:
             raise ValueError("The combined entry requires the timed daily menu")
+    elif trial.slug == "auto":
+        import stage_auto as auto
+        if type(trial) is not Trial or trial != auto.AUTO or fingerprint(files) != auto.TREE:
+            raise ValueError("Expected the reviewed independent station and video trial")
+        verify = auto.check
     elif type(trial) is not Trial or (trial.slug, trial.revision) not in (
             ("daily",""), ("station","-5"), ("lab","-2"), ("native","-12"), ("preview","-1"),
             ("compute","-1"), ("pair","-1"), ("fusion","-1"), ("all","-1"), ("work","-1")):

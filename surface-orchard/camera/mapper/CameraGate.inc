@@ -3,7 +3,29 @@
 // stream owner, the IR ticket, and the transition to a sealed camera.
 uint64_t mapEpoch=1;
 bool checked=false;
-#ifdef ORCHARD_STATION_VIDEO
+#ifdef ORCHARD_INDEPENDENT_VIDEO
+// Only called under the stream lock by readLive for the signed color client.
+// Keep offline true: still capture, sensor probes and IR remain unavailable.
+bool videoPermitted() const {
+    return checked && offline && mapCurrent() && !sleeping && !isInactive();
+}
+bool prepareColor() {
+    if (checked) return videoPermitted();
+    if (!mapCurrent() || !offline || sleeping || isInactive() || streamOwner || live.pci ||
+        live.dev.master || live.dev.mapping || live.dev.quarantine || live.station ||
+        patternReady || previewPending || preview.deadline() || getProperty("InfraredPreviewDeadlineUS"))
+        return false;
+    auto pci=OSDynamicCast(IOPCIDevice,getProvider());
+    if (!pci || !mapHost(*pci) || !mapCurrent() || isInactive() || getProvider()!=pci ||
+        !setProperty("OrchardCameraMapState","rgb-ready")) {
+        expireMaps();
+        setProperty("OrchardCameraMapState","blocked");
+        return false;
+    }
+    checked=true;
+    return videoPermitted();
+}
+#elif defined(ORCHARD_STATION_VIDEO)
 bool sealedForStation=false;
 orchard::fusion::StationVideo stationVideo;
 
@@ -58,6 +80,7 @@ bool mapHost(IOPCIDevice &pci) {
         pci.getRegistryEntryID()==id && pci.configRead16(kIOPCIConfigCommand)==command;
 }
 
+#ifndef ORCHARD_INDEPENDENT_VIDEO
 bool completeIR() {
     using namespace orchard::fusion;
 #ifdef ORCHARD_IR_EXPIRED_SEAL
@@ -126,3 +149,4 @@ IOReturn mapRequest(bool seal) {
     IOLockUnlock(lock);
     return result;
 }
+#endif

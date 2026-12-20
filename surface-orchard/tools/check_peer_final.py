@@ -91,7 +91,8 @@ def check_endpoints(driver, station):
             driver.data.count(firmware) == 1, "Unexpected embedded firmware")
 
 
-def finish(source, board, tmp, *, device=False):
+def finish(source, board, tmp, *, device=False, independent=False):
+    require(not independent or device, "Automatic startup cannot be linked into a fixture")
     kernel = Image(KERNEL, 12)
     check_events(kernel)
     peer_capabilities.check(kernel)
@@ -136,7 +137,7 @@ def finish(source, board, tmp, *, device=False):
         if device:
             require(board.kind=="dock" and functions <= executable.symbols.keys() and
                     all(marker in executable.data for marker in markers) and
-                    len(required)==1082, "Missing paired device verification")
+                    len(required)==(1081 if independent else 1082), "Missing paired device verification")
             return executable.data
         require(not functions.intersection(executable.symbols) and not any(m in executable.data for m in markers),
                 "Device markers found in fixture")

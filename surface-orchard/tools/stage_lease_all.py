@@ -93,7 +93,8 @@ def validate(folder,files,*,pmu=False):
     validate_bundle(folder,files,verify,uuids,pmu=pmu)
 
 
-def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False):
+def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False,
+                    independent=False):
     verify(folder,files)
     require(len(uuids)==(3 if pmu else 0) and (not audit or pmu), "Missing driver identities")
     if pmu:
@@ -106,7 +107,8 @@ def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner
                    check=True,capture_output=True,timeout=30)
     base.validation(folder)
     base.libraries(folder,paths=True,roles=True,drain=True,lease=True,pmu=pmu,audit=audit,pace=pace,
-                   owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge,dock=dock,one=one)
+                   owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge,dock=dock,one=one,
+                   independent=independent)
     verify(folder,files)
 
 

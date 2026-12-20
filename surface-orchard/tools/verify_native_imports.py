@@ -36,7 +36,9 @@ def check_symbols(required, report, libraries):
     return len(found)
 
 
-def check_personalities(info, *, mapped=False, clock=False, fusion=False, roles=False, peer=False):
+def check_personalities(info, *, mapped=False, clock=False, fusion=False, roles=False, peer=False, independent=False):
+    if independent and not peer:
+        raise ValueError("Automatic mapped startup requires the independent peer build")
     if peer and not roles:
         raise ValueError("A peer requires the reviewed secondary owner")
     if roles and not fusion:
@@ -59,6 +61,8 @@ def check_personalities(info, *, mapped=False, clock=False, fusion=False, roles=
         marker["orchard,station-roles"]=b"\x01"
     if peer:
         marker["orchard,peer-home"]=b"\x01"
+    if independent:
+        marker["orchard,independent-station"]=b"\x01"
     # IOPCIFamily looks up the property by presence; false isn't absence.
     if ((fusion and gate.get("IOPCIUseDeviceMapper") is not True) or
             (not fusion and "IOPCIUseDeviceMapper" in gate) or
@@ -67,20 +71,21 @@ def check_personalities(info, *, mapped=False, clock=False, fusion=False, roles=
         raise ValueError("Unexpected PCI mapper selection")
     if (len(drivers)!=2 or info["CFBundleIdentifier"]!="brainworks.driver.MarvellW8897" or
             station["IOPropertyMatch"]!={**marker,"orchard,native-wifi-ready":b"\x01"} or
-            station["IOClass"]!="MarvellW8897Controller" or station["MarvellAutoStart"] is not False or
+            station["IOClass"]!="MarvellW8897Controller" or station["MarvellAutoStart"] is not independent or
             gate["IOPropertyMatch"]!=marker or gate["IOClass"]!="OrchardNativeGate" or
             any(d["IOPCIPrimaryMatch"]!="0x2b3811ab" or d["IOProviderClass"]!="IOPCIDevice"
                 for d in drivers.values())):
-        raise ValueError("Not the gated, manual Wi-Fi trial")
+        raise ValueError("Wrong Wi-Fi gate, startup mode or PCI match")
 
 
-def verify(bundle, *, archived=False, mapped=False, clock=False, fusion=False, roles=False, peer=False):
+def verify(bundle, *, archived=False, mapped=False, clock=False, fusion=False, roles=False, peer=False, independent=False):
     if subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip()!="24G720":
         raise ValueError("Can qualify only on the recorded macOS build")
     if archived and mapped:
         raise ValueError("There is no archived mapped station")
     info=plistlib.loads((bundle/"Contents/Info.plist").read_bytes())
-    check_personalities(info, mapped=mapped, clock=clock, fusion=fusion, roles=roles, peer=peer)
+    check_personalities(info, mapped=mapped, clock=clock, fusion=fusion, roles=roles, peer=peer,
+                        independent=independent)
     binary=bundle/"Contents/MacOS/MarvellW8897Kext"
     required=set(subprocess.check_output(["/usr/bin/xcrun","nm","-ju",binary],text=True).splitlines())
     raw=subprocess.check_output(["/usr/bin/kmutil","libraries","-a","x86_64","-p",bundle],

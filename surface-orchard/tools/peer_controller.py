@@ -148,15 +148,20 @@ def check_station(old, new, cls):
             require(old[index] == new[index], f"Station slot changed: {cls} {index}")
 
 
-def check_combined(tmp, station, combined, baseline, imports, provided, revision=12, *, span=False):
+def check_combined(tmp, station, combined, baseline, imports, provided, revision=12, *, span=False,
+                   independent=False):
     from check_peer_build import IMAGE_SYMBOL, IMPORTS, PROBES
     from peer_capabilities import CACHE_LINK, check as check_cache
     # Keep the original digest. Require each new multicast, management
     # and data-link serialization dependency separately.
     additions = GROUP_LINK | MANAGEMENT_LINK | PORT_LOCK_LINK | CACHE_LINK
-    # Compare the exact new set against the original pinned set minus
-    # the sole removed translation method. Reject any other substitution.
+    # The automatic gate schedules its own work and no longer decodes the
+    # manual command dictionary or a numeric report from a sibling.
     removed={TRANSLATED_BAR} if span else set()
+    if independent:
+        require(span and revision==18, "Automatic startup requires the mapped span build")
+        removed.update(("__ZN12OSDictionary9metaClassE","__ZN8OSNumber9metaClassE"))
+        additions=additions | {"_thread_call_allocate"}
     previous = (imports - additions) | removed
     require(not span or (revision==18 and removed <= baseline and removed.isdisjoint(imports)),
             "Unexpected BAR import")
