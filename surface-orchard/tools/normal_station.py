@@ -14,8 +14,8 @@ from camera_runtime import verify_stream_release
 from check_native_startup import first_join, startup
 from check_station import connection
 from front_frame_on_mount import volumes
-from native_startup import (NATIVE_SCRIPT, NORMAL_PINS, NORMAL_SCRIPT, RADIO, ROOT, SCRIPT,
-                            compose, radio_job, replace, trusted)
+from native_startup import (COMBO_SCRIPT, NATIVE_SCRIPT, NORMAL_PINS, NORMAL_SCRIPT, RADIO, ROOT, SCRIPT,
+                            compose, normal_dispatch, radio_job, replace, trusted)
 from normal_front import mounted, new_file
 from prepare_live_check import disk
 from review_normal_native import NAMES, projected
@@ -125,6 +125,9 @@ def startup_inputs(folder, binary):
     normal = (radio/"start-normal.sh").read_bytes() + original
     if sha256(normal).hexdigest() != NORMAL_SCRIPT:
         raise ValueError("Unrecognized normal dispatch")
+    normal = (radio/"start-bluetooth.sh").read_bytes() + normal
+    if sha256(normal).hexdigest() != COMBO_SCRIPT:
+        raise ValueError("Unrecognized Bluetooth dispatch")
     checked_source(binary, NORMAL_PINS["normal-boot"])
     subprocess.run(["/usr/bin/codesign", "--verify", "--strict", binary], check=True, timeout=10)
     prior, dispatch = folder/"usb.sh", folder/"normal.sh"
@@ -142,9 +145,9 @@ def install_startup(binary, dispatch, guard):
     if not trusted(RADIO/name, pin):
         raise ValueError("Unrecognized helper at destination")
     guard()
-    if not trusted(RADIO/SCRIPT, NORMAL_SCRIPT):
-        replace(dispatch, SCRIPT, NORMAL_SCRIPT, NATIVE_SCRIPT)
-    if not radio_job() or not trusted(RADIO/SCRIPT, NORMAL_SCRIPT):
+    if not normal_dispatch():
+        replace(dispatch, SCRIPT, COMBO_SCRIPT, NATIVE_SCRIPT)
+    if not radio_job() or not normal_dispatch():
         raise ValueError("Startup dispatch check failed")
 
 
@@ -250,7 +253,7 @@ def run(mode, esp, binary, *, confirmed=False):
         if undo.state(esp, local) != ("station" if active else "previous"):
             raise ValueError("Unexpected current configuration")
         if active:
-            if not radio_job() or not trusted(RADIO/SCRIPT, NORMAL_SCRIPT):
+            if not radio_job() or not normal_dispatch():
                 raise ValueError("Unverified normal dispatch")
             guard()
             print("Readback: normal station and dual video; exact fallback intact. No boot test.")
@@ -277,7 +280,7 @@ def run(mode, esp, binary, *, confirmed=False):
         if connection(https=True, sustain=True, expected=before[1]):
             raise ValueError("Station did not sustain the original join")
         guard()
-        had_dispatch = trusted(RADIO/SCRIPT, NORMAL_SCRIPT)
+        had_dispatch = normal_dispatch()
         try:
             stage(esp, front, aliases, guard)
             install_startup(binary, dispatch, guard)
@@ -285,10 +288,10 @@ def run(mode, esp, binary, *, confirmed=False):
         except BaseException:
             # A marked config must never lose its dispatcher, even if a
             # failing disk prevented automatic config restoration.
-            if not had_dispatch and trusted(RADIO/SCRIPT, NORMAL_SCRIPT):
+            if not had_dispatch and trusted(RADIO/SCRIPT, COMBO_SCRIPT):
                 identity()
                 if undo.state(esp, local) == "previous":
-                    replace(prior, SCRIPT, NATIVE_SCRIPT, NORMAL_SCRIPT)
+                    replace(prior, SCRIPT, NATIVE_SCRIPT, COMBO_SCRIPT)
             raise
         print("Normal pair installed; no changes to this session's hardware, boot order or picker.")
 

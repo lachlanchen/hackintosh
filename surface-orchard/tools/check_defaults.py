@@ -10,7 +10,7 @@ import subprocess
 from camera_runtime import verify_stream_release
 from check_native_startup import startup_profile
 from check_restart import BOOT_FILES
-from check_startup import (EARLY_PENDING, EARLY_USB_PENDING, LEGACY_RADIO, NORMAL_SCRIPT, RADIO,
+from check_startup import (COMBO_SCRIPT, EARLY_PENDING, EARLY_USB_PENDING, LEGACY_RADIO, NORMAL_SCRIPT, RADIO,
                            agent, camera_job, early_installed, radio_job)
 from fusion_state import wifi_status
 from native_startup import SCRIPT, trusted
@@ -80,6 +80,15 @@ def verify_efi(esp):
         "inactive": "stock input (typing guard not selected)",
         "guarded": "400 ms guard on Darwin 24.6.0, stock on other kernels",
     }[state])
+    return True
+
+
+def dispatch():
+    combo = trusted(RADIO/SCRIPT, COMBO_SCRIPT)
+    if not (combo or trusted(RADIO/SCRIPT, NORMAL_SCRIPT)) or not radio_job():
+        return False
+    if combo:
+        print("Shared startup: seed absent Bluetooth controller defaults on this Surface.")
     return True
 
 
@@ -185,7 +194,7 @@ def check(esp=None, *, usb=None):
         print("Running: direct-start marker not confirmed.")
     checks = {
         "Recorded macOS 24G720": lambda: data.get("macos_build") == "24G720",
-        "Normal radio dispatch, helper files and job": lambda: trusted(RADIO/SCRIPT, NORMAL_SCRIPT) and radio_job(),
+        "Normal radio dispatch, helper files and job": dispatch,
         "Native Wi-Fi menu for next login": menu,
         "Camera startup files and job": camera_job,
         "Camera viewer and active extension 11": lambda: bool(verify_stream_release(("11",))),

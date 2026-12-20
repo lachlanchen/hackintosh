@@ -44,6 +44,52 @@ also defaults to that loader. Pressing A selects manual diagnostics,
   This tested the receiver, not a scene, streaming or facial authentication.
   No daily infrared stream. Keep the emitter off.
 
+## Bluetooth at boot
+
+**Surface Book 2, 24G720, 2026-12-20.** On Auto, macOS saw the original
+internal USB device `1286:204c`, but kept looking for a different internal
+controller. The Bluetooth service timed out after 15 seconds (reason 114).
+Both controller-selection settings were absent. Supplying the missing data
+on this boot led to the next service instance selecting the actual Marvell
+USB controller. macOS calls this an external transport even though HS06
+is physically internal. It powered on and stayed up. The owner heard
+AirPods, saw the iPhone hotspot and saw both nearby devices in Finder.
+This was not a service reset, Wi-Fi reload, unpair or product rename.
+The [similar Sequoia report](https://github.com/OpenIntelWireless/IntelBluetoothFirmware/issues/513)
+concerns different hardware; the Surface result is from this machine.
+
+The [startup prefix](../radio/start-bluetooth.sh) is installed ahead of
+the existing radio dispatch, not as another service. It requires the
+recorded model and OS plus exactly one marked Surface PCI card, including
+its subsystem IDs. Only if **both** variables are missing does it supply
+`bluetoothExternalDongleFailed` (one zero byte) and
+`bluetoothInternalControllerInfo` (14 zero bytes). Unknown, partial or
+existing controller settings are preserved. No NVRAM reset or key deletion.
+This applies to marked native Wi-Fi boots, including internal, Work and Auto,
+not to recovery systems or profiles with the Marvell driver omitted. Boot
+firmware still determines whether these variables are volatile. The script
+does not start the driver twice or depend on a successful network join.
+Normal boot retains the original input driver. Auto includes the typing guard.
+
+For this installation with its existing, verified daily radio job:
+
+```sh
+python3 -B tools/bluetooth_startup.py check
+./orchard bluetooth --controller
+./orchard bluetooth --seconds 45
+./orchard audio
+```
+
+The installed dispatch passed readback; verify again after the next cold
+boot. Only after verifying the live fix can the owner install with
+`python3 -B tools/bluetooth_startup.py enable`. The commands that replace
+the dispatch use an existing local sudo authorization. Run
+`python3 -B tools/bluetooth_startup.py rollback` to restore the exact
+previous script. This never deletes variables or changes current pairings.
+The [USB log notes](references/STALLS.md#auto) distinguish this result from
+One T's later HCI failure. AirDrop **receiving** and Universal Clipboard
+are separate tests.
+
 ## Check startup without mounting EFI
 
 On the recorded installation, log in and run

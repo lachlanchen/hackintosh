@@ -8,7 +8,7 @@ import tempfile
 from uuid import uuid4
 
 from check_restart import route_present
-from check_startup import (EARLY_PINS, EARLY_USB_PINS, FIRST_EARLY, LEGACY_SCRIPT, NATIVE_PINS, NATIVE_SCRIPT,
+from check_startup import (COMBO_SCRIPT, EARLY_PINS, EARLY_USB_PINS, FIRST_EARLY, LEGACY_SCRIPT, NATIVE_PINS, NATIVE_SCRIPT,
                            NORMAL_PINS, NORMAL_SCRIPT, RADIO, RADIO_JOB, ROOT, radio_job)
 from check_station import ipv4, join_generation, station
 from orchard_postboot import report
@@ -30,6 +30,10 @@ def trusted(path, expected):
                     for p in (path, *path.parents)) and
             path.is_file() and path.stat().st_nlink == 1 and path.stat().st_gid == 0 and
             path.stat().st_mode & 0o777 == 0o755 and digest(path) == expected)
+
+
+def normal_dispatch():
+    return trusted(RADIO/SCRIPT, COMBO_SCRIPT) or trusted(RADIO/SCRIPT, NORMAL_SCRIPT)
 
 
 def admin(*args):
@@ -107,7 +111,7 @@ def run(mode):
     if not radio_job():
         raise ValueError("Radio job, its files or previous exit were not verified")
     if mode == "check":
-        if not (trusted(target, NATIVE_SCRIPT) or trusted(target, NORMAL_SCRIPT)):
+        if not (trusted(target, NATIVE_SCRIPT) or normal_dispatch()):
             raise ValueError("No native dispatch installed")
         print("Pinned native startup dispatch and original fallback present. No firmware test.")
         return

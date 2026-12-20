@@ -8,7 +8,7 @@ from check_airdrop import bluetooth_ready, linked_port
 from check_restart import route_present
 from check_startup import agent, camera_job, radio_job
 from check_station import connection, default_port, ipv4, join_generation
-from native_startup import NATIVE_SCRIPT, NORMAL_SCRIPT, RADIO, SCRIPT, trusted
+from native_startup import COMBO_SCRIPT, NATIVE_SCRIPT, NORMAL_SCRIPT, RADIO, SCRIPT, trusted
 from orchard_postboot import DUAL_VIDEO, SCENE_ATTACHED, registry, report
 from stage_native import NORMAL_START, START
 from trial_devices import station_phase
@@ -59,7 +59,8 @@ def startup(*, normal=False):
         print("Marvell reports an active Wi-Fi link. IPv4 and traffic not tested." if linked_port(controllers)
               else "Marvell station registered. No active Wi-Fi link observed.")
     claimed = token(data["boot_session"])
-    dispatch = trusted(RADIO/SCRIPT, NORMAL_SCRIPT) or (not normal and trusted(RADIO/SCRIPT, NATIVE_SCRIPT))
+    dispatch = (trusted(RADIO/SCRIPT, COMBO_SCRIPT) or trusted(RADIO/SCRIPT, NORMAL_SCRIPT) or
+                (not normal and trusted(RADIO/SCRIPT, NATIVE_SCRIPT)))
     checks = {
         "Native startup dispatch and successful job exit": dispatch and radio_job(),
         "This boot's one-shot claim recorded": claimed,

@@ -255,6 +255,18 @@ lifetime. Confirm audio separately. An original label can work on
 plain macOS; an altered label does not imply a running stack. For
 rollback, boot Work or internal macOS. Neither loads this trial.
 
+### Auto
+
+With Auto's original USB naming the service restarted twice in 35 seconds,
+reason 114. HCI selection failed before open. After the missing
+[selection values](../DAILY-USE.md#bluetooth-at-boot) were supplied, the
+next instance matched both interfaces of the Surface's USB device and opened
+them immediately. The controller reported USB, powered on and LMP 8.
+No further launches over 65 seconds. The old nonzero last-exit field is
+historical, not proof that the new instance failed. One AirPods connection
+and the default Bluetooth audio route were observed, and playback confirmed.
+The internal EFI was verified read-only. No firmware re-upload or USB reset.
+
 ## Background CPU load
 
 On the same compute boot, processor limits were still reported while

@@ -8,7 +8,7 @@ import subprocess
 from check_restart import route_present
 from check_startup import (EARLY_PENDING, EARLY_PINS, EARLY_USB_PENDING, EARLY_USB_PINS, FIRST_EARLY,
                            NATIVE_PINS, NORMAL_PINS, NORMAL_SCRIPT, RADIO, radio_job)
-from native_startup import ROOT, SCRIPT, replace, trusted
+from native_startup import COMBO_SCRIPT, ROOT, SCRIPT, replace, trusted
 from normal_station import verify_kit
 from stage_all import detected_paths
 from stage_fusion import mounted_identity
@@ -40,7 +40,7 @@ def signed(path):
 
 
 def guard(policy):
-    if (not trusted(RADIO/SCRIPT, NORMAL_SCRIPT) or not radio_job() or
+    if (not (trusted(RADIO/SCRIPT, NORMAL_SCRIPT) or trusted(RADIO/SCRIPT, COMBO_SCRIPT)) or not radio_job() or
             os.path.lexists(RADIO/policy.pending) or not route_present() or
             subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"], timeout=5).strip() != b"24G720" or
             b"AC Power" not in subprocess.check_output(["/usr/bin/pmset", "-g", "ps"], timeout=5)):
@@ -48,7 +48,8 @@ def guard(policy):
 
 
 def restore(policy):
-    if not trusted(RADIO/policy.backup, policy.previous) or not trusted(RADIO/SCRIPT, NORMAL_SCRIPT):
+    if (not trusted(RADIO/policy.backup, policy.previous) or
+            not (trusted(RADIO/SCRIPT, NORMAL_SCRIPT) or trusted(RADIO/SCRIPT, COMBO_SCRIPT))):
         raise ValueError("Unrecognized login backup or dispatch")
     signed(RADIO/policy.backup)
     if not trusted(RADIO/policy.name, policy.previous):

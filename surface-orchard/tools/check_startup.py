@@ -15,6 +15,7 @@ RADIO_JOB = FIELD_JOB.with_name(PREFIX + "radio.plist")
 LEGACY_SCRIPT = "f90027b27e9424a5de20d93cc2a3e0fa25f3a3b7a59d19442d10d2aa1f418f1d"
 NATIVE_SCRIPT = "a5a75e604d298b584badadd8f29c06479cbfc84bad633a151e6620108906600a"
 NORMAL_SCRIPT = "013141c926aa566e7b3c75562b3908f5b58f4000020ef2de3ccdceb4f65bf46f"
+COMBO_SCRIPT = "9397d6cf2fe256206aa59c12a1dcb953cf5193a716c4ac8bb1429b348b3dafa9"
 NORMAL_PINS = {
     "normal-boot": "f3d7c0c7ab94acf418c96b7aecd3f66b7d8c0d2bbf605bdf147222620decfb52",
 }
@@ -104,10 +105,10 @@ def radio_job():
     if script.is_symlink() or not script.is_file():
         return False
     files[script] = digest(script)
-    if files[script] in (NATIVE_SCRIPT, NORMAL_SCRIPT):
+    if files[script] in (NATIVE_SCRIPT, NORMAL_SCRIPT, COMBO_SCRIPT):
         files.update({RADIO / name: sha for name, sha in NATIVE_PINS.items()})
         files.update({RADIO / name: sha for name, sha in early_files(usb=True).items()})
-        if files[script] == NORMAL_SCRIPT:
+        if files[script] in (NORMAL_SCRIPT, COMBO_SCRIPT):
             normal = early_files() or NORMAL_PINS
             files.update({RADIO / name: sha for name, sha in normal.items()})
     elif files[script] != LEGACY_SCRIPT:

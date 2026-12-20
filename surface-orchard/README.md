@@ -17,7 +17,10 @@ macOS 15.7.7 (`24G720`):
 This is a **source release**, not a universal installer. The checkout does not
 include a ready-to-boot EFI, proprietary firmware or the [signed camera app](docs/DISTRIBUTION.md).
 The [typing guard](docs/DAILY-USE.md#plain-boot-input) is a USB trial.
-AirDrop, Universal Clipboard, infrared video and GTX 1060 CUDA are not working yet.
+On [Auto](docs/FUSION.md#auto), the Mac discovered an iPad and an iPhone
+in Finder after the [Bluetooth startup fix](docs/DAILY-USE.md#bluetooth-at-boot).
+The devices did not discover the Mac. No AirDrop transfer, Universal Clipboard,
+infrared video or GTX 1060 CUDA workload is confirmed.
 
 **On the original Surface:** use plain internal macOS for daily work. On the
 prepared Kingston, use `configfile /one.cfg` and **wait five seconds or press A**
@@ -28,11 +31,13 @@ are separate from the daily driver. iPhone and iPad discovery is still unverifie
 These choices are specific to the original computer, not installation commands
 for another Surface. For a read-only check, run `./orchard check-defaults`.
 
-**New AC boot trial:** [`configfile /auto.cfg`](docs/FUSION.md#auto)
+**Tested AC boot:** [`configfile /auto.cfg`](docs/FUSION.md#auto)
 on the prepared Kingston goes directly to OpenCore. No A or T key. The
-new Wi-Fi driver starts independently of the GPU. Color cameras initialize
-on demand, without waiting for a network. This is separate from the tested
-internal boot and does not enable CUDA, AirDrop or automatic camera capture.
+Wi-Fi powered on automatically and cameras opened independently of the
+GPU. Bluetooth audio and iPhone hotspot discovery worked after controller
+selection. The controller fix is now staged in the shared macOS startup
+script; a fresh boot is still needed to test that part. Sensors stay off
+until requested by an authorized app.
 
 Read the [setup and rollback guide](docs/FIELD-GUIDE.md) and
 [hardware results](#current-checkpoint) before changing a boot configuration.

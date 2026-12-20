@@ -2,6 +2,15 @@
 
 ## Auto
 
+**First physical Auto boot.** The owner confirmed automatic native Wi-Fi
+and usable color video. The live 5 GHz station had IPv4, one completed
+join and no failed scan batches in the first sample. The 400 ms USB typing
+guard and touch agent were active. HCI was present but not powered until
+[controller selection](DAILY-USE.md#bluetooth-at-boot) was corrected.
+AirPods audio and Instant Hotspot discovery then worked. Do not equate
+the two devices seen in Finder with bidirectional AirDrop or a transfer.
+Auto has a loaded GPU qualification driver, not working compute.
+
 **2026-12-20, original Surface Book 2, 24G720, USB only.** This is a new
 hardware trial, not a promotion to the internal EFI. Save work, close Camera
 and shut down fully. Keep the base, charger, Kingston and separate network
