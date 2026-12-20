@@ -83,6 +83,8 @@ COLD_DATA_OBJECT = "29963f7f6559c6f0649b836b886b16edb80be3b8feff4a254f55805b7875
 COLD_BANK_OBJECT = "22ba8f4dc83ac0684a32178c46d39b1d479ecd937b147ebc9a87b4f946136f4c"
 COLD_OPEN_OBJECT = "2360bf8ee949d75a03da4933a1d35361598b725c246fa176206b231a91cd66ce"
 COLD_WATCH_OBJECT = "687198d82dc63f828d0dd999f8f05152fe70bb11b1b485df9f9149fce1721fe4"
+COLD_SERVICE_OBJECT = "af809d842c2ea7ba81afac9f6eaad4f1bea9955a10893bf3f41663396ff91bcc"
+COLD_SERVICE_ADDITIONS = "92e91b03df9b1e8e5c4fc6b32bff2cb3175c89bfb54da8b105a86be210b0a326"
 PMU_PORT_IMPORTS = {
     "__ZN11IOPCIDevice19extendedConfigRead8Ey": "com.apple.iokit.IOPCIFamily",
     "__ZN11IOPCIDevice20extendedConfigRead16Ey": "com.apple.iokit.IOPCIFamily",
@@ -240,6 +242,27 @@ def verify_cold_open(path):
 def verify_cold_watch(path):
     _object(path, "cold power interest", "ColdWatch.o", COLD_WATCH_OBJECT,
             Counter(COLD_WATCH_IMPORTS.values()), COLD_WATCH_IMPORTS)
+
+
+def verify_cold_service(path, *, build=False):
+    owners = COLD_WATCH_IMPORTS.copy()
+    counts = Counter(owners.values())
+    counts.update({"com.apple.kpi.iokit": 232, "com.apple.kpi.libkern": 54})
+
+    def service_table(required):
+        extra = required - COLD_WATCH_IMPORTS.keys()
+        if sha256("\n".join(sorted(extra)).encode("ascii")).hexdigest() != COLD_SERVICE_ADDITIONS:
+            raise ValueError("Unexpected GP106 callback service imports")
+        # Only classify the pinned set. Dispatch resolves in libkern on
+        # this kernel collection despite its IOService name.
+        libkern = ("__ZN8OSObject", "__ZNK8OSObject", "__ZN11OSMetaClass",
+                   "__ZNK11OSMetaClass", "__ZN15OSMetaClassBase", "__ZNK15OSMetaClassBase")
+        for name in extra:
+            kernel = name.startswith(libkern) or name == "__ZN9IOService8DispatchE5IORPC"
+            owners[name] = "com.apple.kpi.libkern" if kernel else "com.apple.kpi.iokit"
+
+    _object(path, "callback service", "ColdServiceDriver.o", COLD_SERVICE_OBJECT,
+            counts, owners, table=service_table, build=build)
 
 
 def verify_queue(path):
@@ -405,6 +428,8 @@ if __name__ == "__main__":
         verify_cold_open(args.bundle)
     elif args.mode == "cold-watch":
         verify_cold_watch(args.bundle)
+    elif args.mode in ("cold-service", "cold-service-build"):
+        verify_cold_service(args.bundle, build=args.mode=="cold-service-build")
     elif args.mode == "queue-window":
         verify_queue(args.bundle)
     elif args.mode == "training-window":

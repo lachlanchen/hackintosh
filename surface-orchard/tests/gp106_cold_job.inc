@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "../gpu/gp106/ColdJob.hpp"
+#ifdef ORCHARD_COLD_SERVICE
+#include "../gpu/gp106/ColdService.hpp"
+#endif
 
 namespace job_fixture {
 using orchard::pascal::copy::ColdJob;
@@ -9,6 +12,9 @@ using orchard::pascal::copy::JobReport;
 #ifdef ORCHARD_COLD_WATCH
 #include "gp106_cold_watch.inc"
 #endif
+#ifdef ORCHARD_COLD_SERVICE
+#include "gp106_cold_service.inc"
+#endif
 #ifdef ORCHARD_COLD_OPEN
 #include "gp106_cold_open.inc"
 #endif
@@ -16,7 +22,7 @@ using orchard::pascal::copy::JobReport;
 static unsigned notifyLoss(ColdJob<PowerBus> &worker,Input &x) {
     auto &d=x.allocation.device;
 #ifdef ORCHARD_COLD_WATCH
-    return worker.watchWill(&d.owner,0,0,&d.pci);
+    return requestLoss(worker,d.owner,d.pci);
 #else
     return worker.willChange(&d.pci);
 #endif
@@ -133,7 +139,12 @@ void run(Input &x) {
 #endif
     ColdJob<PowerBus> worker(g,r.p.loop,r.p.gate,r.serial,bar,x.memory,x.read);
 #ifdef ORCHARD_COLD_WATCH
-    if (x.opening==Opening::success && x.which==Case::normal) watchRefusals(x,r,g);
+    if (x.opening==Opening::success && x.which==Case::normal) {
+        watchRefusals(x,r,g);
+#ifdef ORCHARD_COLD_SERVICE
+        serviceRefusals(x,r,g);
+#endif
+    }
     powerUp(worker,x,r);
 #endif
     if (x.which==Case::revoked) worker.invalidate();
@@ -218,7 +229,7 @@ void run(Input &x) {
     assert(worker.run(x.tag).custody==Custody::busy);
     if (reset) {
 #ifdef ORCHARD_COLD_WATCH
-        assert(!worker.removeWatch(&d.owner));
+        assert(!retireWatch(worker,d.owner));
 #endif
         assert(result.copy.provider==Exit::isolated && pci.client==&d.owner && !x.lead);
         assert(bool(dma.bytes)==(x.which==Case::loseLead || x.which==Case::loseReturn));
@@ -260,8 +271,8 @@ void run(Input &x) {
     else assert(!pci.client && !pci.command && r.transitions.size()==4 &&
                 result.copy.drain==orchard::PowerDrain::Exit::complete);
 #ifdef ORCHARD_COLD_WATCH
-    assert(worker.removeWatch(&d.owner)==!uncertain);
-    assert(!worker.removeWatch(&d.owner));
+    assert(retireWatch(worker,d.owner)==!uncertain);
+    assert(!retireWatch(worker,d.owner));
 #endif
     active=nullptr;
     bar.rom=nullptr;

@@ -71,6 +71,13 @@ constexpr unsigned kIOPCIDeviceOnState=2;
 #endif
 class IOService {
 public:
+#ifdef ORCHARD_COLD_SERVICE
+    unsigned terminations=0,stops=0;
+    virtual int powerStateWillChangeTo(IOPMPowerFlags,unsigned long,IOService *) { return -1; }
+    virtual int powerStateDidChangeTo(IOPMPowerFlags,unsigned long,IOService *) { return -1; }
+    virtual bool willTerminate(IOService *,IOOptionBits) { ++terminations; return true; }
+    virtual void stop(IOService *) { ++stops; }
+#endif
 #ifdef ORCHARD_PMU_POLL
     IOWorkLoop *loop=nullptr;
     IOWorkLoop *getWorkLoop() const { return loop; }
@@ -85,6 +92,15 @@ public:
     bool isInactive() const { return !active; }
     IOService *getProvider() { return provider; }
 };
+#ifdef ORCHARD_COLD_SERVICE
+struct IOLock;
+struct IOSimpleLock;
+void IOLockLock(IOLock *);
+void IOLockUnlock(IOLock *);
+void IOSimpleLockLock(IOSimpleLock *);
+void IOSimpleLockUnlock(IOSimpleLock *);
+constexpr int kIOPMAckImplied=0;
+#endif
 class IOMapper : public IOService {
 public:
     static inline IOMapper *gSystem;

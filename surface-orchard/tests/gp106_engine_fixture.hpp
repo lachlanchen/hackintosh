@@ -2,12 +2,19 @@
 #pragma once
 #include "gp106_probe_fixture.hpp"
 #include "../gpu/gp106/FrameProbe.hpp"
+#ifdef ORCHARD_COLD_SERVICE
+#include "../gpu/gp106/ColdService.hpp"
+#endif
 #include <initializer_list>
 
 namespace orchard::pascal::frame {
 struct EngineFixture {
     IOPCIDevice pci;
+#ifdef ORCHARD_COLD_SERVICE
+    OrchardGP106ColdService owner;
+#else
     IOService owner;
+#endif
     IOMapper mapper;
     uint64_t epoch,ready;
     Lease lease;

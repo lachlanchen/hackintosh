@@ -139,6 +139,19 @@ class BootImportTests(unittest.TestCase):
         self.check_exact_providers("ColdWatch.o", gpu.COLD_WATCH_OBJECT,
                                    gpu.verify_cold_watch, owners, register)
 
+    def test_service_pins_inherited_names_and_dispatch_provider(self):
+        dispatch = "__ZN9IOService8DispatchE5IORPC"
+        additions = {f"__ZN9IOService{i}": "com.apple.kpi.iokit" for i in range(232)}
+        additions.update({f"__ZN8OSObject{i}": "com.apple.kpi.libkern" for i in range(53)})
+        additions[dispatch] = "com.apple.kpi.libkern"
+        fingerprint = gpu.sha256("\n".join(sorted(additions)).encode("ascii")).hexdigest()
+        owners = gpu.COLD_WATCH_IMPORTS | additions
+        self.assertEqual(322, len(owners))
+        self.assertNotEqual(gpu.COLD_WATCH_OBJECT, gpu.COLD_SERVICE_OBJECT)
+        with patch.object(gpu, "COLD_SERVICE_ADDITIONS", fingerprint):
+            self.check_exact_providers("ColdServiceDriver.o", gpu.COLD_SERVICE_OBJECT,
+                                       gpu.verify_cold_service, owners, "__ZN9IOService0", dispatch)
+
     def test_queue_controller_requires_both_mappers_and_exact_dma_providers(self):
         for name,expected,check in (("Queue", gpu.QUEUE_OBJECT, gpu.verify_queue),
                                     ("Training", gpu.TRAINING_OBJECT, gpu.verify_training),
@@ -154,7 +167,7 @@ class BootImportTests(unittest.TestCase):
         self.assertFalse(set(owners) & (gpu.CONFIG_READS | {gpu.LEAD_SYMBOL, gpu.ACK_SYMBOL}))
         self.check_exact_providers(f"{name}WindowTrace.o", expected, check, owners, "_IOFree")
 
-    def check_exact_providers(self, filename, expected, check, owners, first):
+    def check_exact_providers(self, filename, expected, check, owners, first, second="_memcpy"):
         def report(table):
             return "\n".join(f"{n} in {boot.KERNEL}: {owner} ({boot.VERSIONS[owner]})"
                              for n, owner in table.items())
@@ -178,8 +191,8 @@ class BootImportTests(unittest.TestCase):
             probe.assert_not_called()
             names.return_value = set(owners)
             swapped = owners.copy()
-            self.assertNotEqual(owners[first], owners["_memcpy"])
-            swapped[first], swapped["_memcpy"] = owners["_memcpy"], owners[first]
+            self.assertNotEqual(owners[first], owners[second])
+            swapped[first], swapped[second] = owners[second], owners[first]
             probe.return_value = report(swapped)
             self.assertRaisesRegex(ValueError, "providers", check, obj)
             probe.return_value = report(owners)

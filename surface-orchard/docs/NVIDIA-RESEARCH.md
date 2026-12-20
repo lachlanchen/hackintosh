@@ -4910,6 +4910,41 @@ static frame is 840 bytes. These are host tests, not a loaded power
 service, a measured transition, or a successful device operation.
 The empty board firmware catalog and all other prerequisites remain.
 
+#### Power callback service
+
+`cold-service` builds an actual x86-64 [IOService subclass](../gpu/gp106/ColdService.hpp)
+with the cold job and no matching personality, start action, power
+request or user client. It is a relocatable object, not a boot driver.
+Use the build directory printed by the script as `$BUILD`.
+
+```sh
+bash scripts/build_gp106.sh cold-service
+bash scripts/build_gp106.sh cold-service-tsan
+python3 -B tools/gp106_imports.py cold-service "$BUILD/ColdServiceDriver.o"
+```
+
+The board owner must retain the attached service, original job and
+all backing storage until the last callback and service teardown.
+It serializes enrollment, execution and withdrawal outside the work
+loop. [Enrollment](../gpu/gp106/ColdService.cpp) publishes one job
+before registering interest. It cannot replace that job, even on
+failure. Termination and stop revoke the ticket before calling the
+superclass. If termination wins before publication, enrollment itself
+revokes the ticket. Withdrawal cannot release a running, isolated or
+uncertain job. No callback is a license to program the GPU.
+
+The [lifecycle tests](../tests/gp106_cold_service.inc) add 14 refusals
+per combination, including an inline notification, registration racing
+termination, a late callback, removal failure and a different sender.
+None issued a command. Four host copies exercise the virtual callbacks
+through the full worker. The service translation unit's largest static
+stack frame was 24 bytes, the combined maximum still 840. The object
+resolved all 322 imports on macOS 24G720. The [import check](../tools/gp106_imports.py)
+pins the 36 existing names and the 286 additional names with their
+providers, including the libkern implementation of `IOService::Dispatch`.
+The firmware and physical board prerequisites have **not** been met.
+No actual PCI power transition, VRAM copy or CUDA dispatch was tested here.
+
 #### Losing power during the command change (2026-12-18)
 
 The combined object originally checked that the owner and epoch still

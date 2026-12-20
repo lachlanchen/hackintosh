@@ -3,15 +3,15 @@
 #include "gp106_probe_fixture.hpp"
 #include "../gpu/gp106/PmuPort.hpp"
 
-namespace {
-namespace fp=orchard::pascal::frame;
-struct PowerRig;
-static PowerRig *rig;
 struct PowerBus {
     static unsigned offset(const volatile uint32_t *);
     static uint32_t read(const volatile uint32_t *);
     static void write(volatile uint32_t *,uint32_t);
 };
+namespace {
+namespace fp=orchard::pascal::frame;
+struct PowerRig;
+static PowerRig *rig;
 struct PowerHardware {
     IOPCIDevice &pci;
     IOService &owner;
@@ -130,6 +130,8 @@ struct PowerRig : pp::Authority {
     }
 };
 
+}
+
 unsigned PowerBus::offset(const volatile uint32_t *p) {
     assert(rig && rig->epoch==first.generation);
     for (auto &m:rig->bar.pages) {
@@ -197,6 +199,7 @@ void PowerBus::write(volatile uint32_t *p,uint32_t value) {
     if (r.fault==10 && r.ops==10) r.bar.pages[2].words[0x50/4]=1;
 }
 
+namespace {
 #ifndef ORCHARD_PMU_POLL
 static void checkPowerPort() {
     IOMapper system;

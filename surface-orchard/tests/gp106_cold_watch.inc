@@ -4,6 +4,23 @@
 using WatchJob=ColdJob<PowerBus>;
 constexpr IOPMPowerFlags fullOn=kIOPMPowerOn|kIOPMInitialDeviceState;
 
+static bool retireWatch(WatchJob &job,IOService &owner) {
+#ifdef ORCHARD_COLD_SERVICE
+    return static_cast<OrchardGP106ColdService &>(owner).withdraw(job);
+#else
+    return job.removeWatch(&owner);
+#endif
+}
+
+static unsigned requestLoss(WatchJob &job,IOService &owner,IOPCIDevice &pci) {
+#ifdef ORCHARD_COLD_SERVICE
+    (void)job;
+    return owner.powerStateWillChangeTo(0,0,&pci);
+#else
+    return job.watchWill(&owner,0,0,&pci);
+#endif
+}
+
 static void powerUp(WatchJob &job,Input &x,ColdRig &r) {
     auto &d=x.allocation.device;
     const auto epoch=x.epoch;
@@ -11,12 +28,22 @@ static void powerUp(WatchJob &job,Input &x,ColdRig &r) {
     assert(!job.observedWake() && !job.registerWatch(nullptr));
     r.p.loop.own=true;
     assert(!job.registerWatch(&d.owner));
+#ifdef ORCHARD_COLD_SERVICE
+    auto &service=static_cast<OrchardGP106ColdService &>(d.owner);
+    assert(!service.enroll(job));
+    r.p.loop.own=false;
+    assert(service.enroll(job) && d.pci.subscriber==&service && !service.enroll(job));
+    const auto flags=x.opening==Opening::prior ? kIOPMPowerOn : fullOn;
+    assert(d.owner.powerStateWillChangeTo(flags,2,&d.pci)==kIOPMAckImplied && !job.observedWake());
+    assert(d.owner.powerStateDidChangeTo(flags,2,&d.pci)==kIOPMAckImplied);
+#else
     r.p.loop.own=false;
     assert(job.registerWatch(&d.owner) && d.pci.subscriber==&d.owner && !job.observedWake());
     assert(!job.registerWatch(&d.owner));
     const auto flags=x.opening==Opening::prior ? kIOPMPowerOn : fullOn;
     assert(!job.watchWill(&d.owner,flags,2,&d.pci) && !job.observedWake());
     job.watchDid(&d.owner,flags,2,&d.pci);
+#endif
     assert(job.observedWake() && !job.claimWake(nullptr));
     r.p.loop.own=true;
     assert(!job.claimWake(&d.owner));

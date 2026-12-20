@@ -9,6 +9,9 @@
 #include "CopyProvider.hpp"
 #include "PmuDecode.hpp"
 #include "FifoRegisters.hpp"
+#ifdef ORCHARD_COLD_SERVICE
+class OrchardGP106ColdService;
+#endif
 
 namespace orchard::pascal::copy {
 // A rejection leaves the original open with the caller. Once admitted,
@@ -41,6 +44,9 @@ struct JobGrant {
 // No waiting or releasing resources from a power notification.
 template<class Bus>
 class ColdJob final {
+#ifdef ORCHARD_COLD_SERVICE
+    friend class ::OrchardGP106ColdService;
+#endif
     enum State : unsigned { fresh, running, pinned, spent };
     unsigned state_=fresh;
     ColdRanges ranges_;

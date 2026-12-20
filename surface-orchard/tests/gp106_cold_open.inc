@@ -46,8 +46,8 @@ static void checkOpen(Input &x,ColdRig &r,JobGrant &g) {
             case O::rejected: return false;
             case O::willOpen:
 #ifdef ORCHARD_COLD_WATCH
-                assert(!subject->removeWatch(&dev.owner));
-                assert(subject->watchWill(&dev.owner,0,0,&card)==orchard::PowerDrain::waitUs);
+                assert(!retireWatch(*subject,dev.owner));
+                assert(requestLoss(*subject,dev.owner,card)==orchard::PowerDrain::waitUs);
 #else
                 assert(subject->willChange(&card)==orchard::PowerDrain::waitUs);
 #endif
@@ -82,8 +82,8 @@ static void checkOpen(Input &x,ColdRig &r,JobGrant &g) {
     assert(acks==unsigned(cut==O::willOpen));
     if (cut==O::willOpen) assert(result.copy.drain==End::acknowledged);
 #ifdef ORCHARD_COLD_WATCH
-    assert(worker.removeWatch(&d.owner)==!isolated);
-    assert(!worker.removeWatch(&d.owner));
+    assert(retireWatch(worker,d.owner)==!isolated);
+    assert(!retireWatch(worker,d.owner));
 #endif
     if (isolated) {
         assert(pci.client==&d.owner && pci.refs==1 && d.owner.refs==1 &&

@@ -11,11 +11,11 @@ struct IOLock {
     std::mutex mutex;
     std::thread::id holder{};
 };
-static void IOLockLock(IOLock *l) {
+void IOLockLock(IOLock *l) {
     l->mutex.lock();
     l->holder=std::this_thread::get_id();
 }
-static void IOLockUnlock(IOLock *l) {
+void IOLockUnlock(IOLock *l) {
     assert(l->holder==std::this_thread::get_id());
     l->holder={};
     l->mutex.unlock();
@@ -29,7 +29,7 @@ struct IOSimpleLock {
     void (*callback)(void *)=nullptr;
     void *owner=nullptr;
 };
-static void IOSimpleLockLock(IOSimpleLock *l) {
+void IOSimpleLockLock(IOSimpleLock *l) {
     l->mutex.lock();
     if (l->worker!=std::this_thread::get_id()) return;
     assert(!rig->locked);
@@ -39,7 +39,7 @@ static void IOSimpleLockLock(IOSimpleLock *l) {
         l->callback(l->owner);
     }
 }
-static void IOSimpleLockUnlock(IOSimpleLock *l) {
+void IOSimpleLockUnlock(IOSimpleLock *l) {
     if (l->worker==std::this_thread::get_id()) {
         assert(rig->locked);
         rig->locked=false;
