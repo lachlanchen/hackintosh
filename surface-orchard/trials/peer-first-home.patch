@@ -1,0 +1,26 @@
+--- a/nxp-mwifiex/mlan/mlan_main.h
++++ b/nxp-mwifiex/mlan/mlan_main.h
+@@ -2558 +2558,5 @@
+-	t_void *orchard_probe_slot;
++	t_void *orchard_probe_slot;
++	struct {
++		t_u64 outside, down, ready;
++		t_ptr publication;
++	} orchard_first;
+--- a/nxp-mwifiex/mlan/mlan_join.c
++++ b/nxp-mwifiex/mlan/mlan_join.c
+@@ -2059 +2059,2 @@
+-	orchard_association_changed(pmpriv);
++	const int orchard_new_join = !pmpriv->media_connected;
++	orchard_association_changed(pmpriv);
+@@ -2082 +2083,3 @@
+-	pmpriv->curr_bss_params.band = pbss_desc->bss_band;
++	pmpriv->curr_bss_params.band = pbss_desc->bss_band;
++	if (orchard_new_join)
++		orchard_home_joined(pmpriv);
+--- a/nxp-mwifiex/mlan/mlan_sta_event.c
++++ b/nxp-mwifiex/mlan/mlan_sta_event.c
+@@ -449 +449,2 @@
+-		orchard_association_changed(priv);
++		orchard_association_changed(priv);
++		orchard_home_down(priv);

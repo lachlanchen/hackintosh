@@ -4914,6 +4914,31 @@ and 14 missing or expired observations. The [worker tests](../tests/peer_turns.i
 cover duplicate delivery, simultaneous requests, a running callback,
 and shutdown. These are host tests, not hardware latency measurements.
 
+#### Keep the first compatible join available
+
+The optional `--defer-home` build of `tools/build_peer_device.py`
+requires `--claim-turns`. It is not in the deployed station. A first
+join on a known but unsupported primary (for example 48) used to spend
+the only chance to start a peer observation. Now the
+[MLAN event hooks](../trials/peer-first-home.patch) record that join,
+and station publication under the connection lock records the host
+token. Neither arms a mailbox nor sends a firmware command.
+
+Only an immediate station disconnect followed by a new join on a
+supported primary can qualify. The [event check](../radio/peer/PeerFirstHome.h)
+requires the three exact successive association numbers from startup,
+the host token advanced by two and unchanged port generations. It never
+requests a scan, channel change or disconnection. It cannot rearm a
+used probe. Sleep, a roam, a gap or a missing publication invalidates
+the path. The original time limits, fresh station / peer / station
+address reads and channel checks still apply.
+
+The [fixture](../tests/peer_first_home.inc) refused 18 broken event
+sequences before issuing a command. Both the direct and deferred paths
+passed the same revalidation cases under the address/undefined behavior
+and thread sanitizers. This does not establish iPad visibility, a working
+Apple peer interface or a file transfer.
+
 #### One off-gate network worker
 
 The [experimental overlay](../trials/peer-pump.patch) adds one passive

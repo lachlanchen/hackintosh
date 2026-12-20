@@ -192,8 +192,13 @@ static void station_refusals(void)
 }
 #endif
 
-static void renewal_returns(void)
+#ifdef ORCHARD_DEFER_HOME
+#include "peer_first_home.inc"
+#endif
+
+static void renewal_returns(int deferred)
 {
+    (void)deferred;
     static orchard_probe first,renewal,extra;
     static mlan_adapter wrong;
     unsigned issued=0,late=0,ok=0;
@@ -204,6 +209,9 @@ static void renewal_returns(void)
         __builtin_memset(&extra,0,sizeof(extra));
         assert(orchard_host_probe_bind(&first) && orchard_host_probe_bind(&renewal) &&
                orchard_host_probe_bind(&extra));
+#ifdef ORCHARD_DEFER_HOME
+        if (deferred) outside_and_back(&first,home_ok);
+#endif
 #ifdef ORCHARD_PEER_STATION
         t_u8 saved[6];
         __builtin_memcpy(saved,station.curr_addr,6);
@@ -456,7 +464,12 @@ static void addresses(void)
 #ifdef ORCHARD_PEER_STATION
     station_refusals();
 #endif
-    renewal_returns();
+    renewal_returns(0);
+#ifdef ORCHARD_DEFER_HOME
+    first_home_refusals();
+    renewal_returns(1);
+    reset_home_fixture();
+#endif
 #endif
     readback=NULL;
     orchard_retire(&peer);

@@ -2,7 +2,8 @@
 #pragma once
 #include "PeerIdentity.h"
 
-/* First association only. Do not read the mutable station cache on the
+/* First association only unless the isolated build witnessed a skipped
+ * home, a full disconnect and a new join. Do not read station fields on the
  * host thread. The two port epochs and the association are atomic, and
  * the startup record is immutable after its release publication. */
 static inline int orchard_worker_origin(const orchard_probe *p,const mlan_adapter *a)
@@ -19,7 +20,12 @@ static inline int orchard_worker_origin(const orchard_probe *p,const mlan_adapte
         s->host==a->pmoal_handle && s->finished && !s->failed && s->notified &&
         s->issued==(s->shared ? 5u : 3u) && s->completed==s->issued &&
         s->epoch[0]==p->generation[0] && s->epoch[1]==p->generation[1] &&
-        s->association<~(t_u64)0-1 && s->association+1==p->link &&
+        s->association<~(t_u64)0-1 &&
+        (s->association+1==p->link
+#ifdef ORCHARD_DEFER_HOME
+         || orchard_home_resumed(a,s->association,p->link,before ? before->token : p->token)
+#endif
+        ) &&
         !__atomic_load_n(&s->cancelled,__ATOMIC_ACQUIRE);
 }
 
@@ -64,6 +70,10 @@ static inline int orchard_worker_arm(orchard_probe *p,mlan_adapter *a,t_ptr toke
     t_u32 unused=0;
     if (!p || p->box.owner!=&p->reads || !a || !token || token>(t_ptr)-3 ||
         __atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE) ||
+#ifdef ORCHARD_DEFER_HOME
+        __atomic_load_n(&p->armed,__ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE) || orchard_home_defer(a,token) ||
+#endif
         !__atomic_compare_exchange_n(&p->armed,&unused,1,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
         return 0;
     orchard_stamp(a,p->generation);

@@ -79,6 +79,10 @@ static inline void orchard_association_changed(const mlan_private *sta)
         __atomic_store_n(&a->orchard_association, before + 1, __ATOMIC_RELEASE);
 }
 
+#ifdef ORCHARD_DEFER_HOME
+#include "PeerFirstHome.h"
+#endif
+
 /* Permit address discovery during initialization. Do not pass peer traffic
  * while firmware still reports the station's address for both ports. */
 static inline int orchard_data_current(const mlan_adapter *a, const mlan_private *p,

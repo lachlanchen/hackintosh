@@ -483,7 +483,7 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
 
 def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False,
           private_station=False, independent=False, policy=False, channel_map=False, home36=False,
-          wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False):
+          wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -494,6 +494,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not rx_evidence or wireless_medium, "Discovery reasons require wireless media")
     require(not rx_erp or rx_evidence, "ERP reception needs discovery reasons")
     require(not claim_turns or wireless_medium, "Peer turns require the isolated wireless station")
+    require(not defer_home or claim_turns, "Deferred home requires the paired turn worker")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -504,6 +505,9 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     if private_station:
         require(device,"Address continuity requires the Dock device overlay")
         subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-station.patch"],
+                       cwd=tmp,check=True,stdin=subprocess.DEVNULL,timeout=10)
+    if defer_home:
+        subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-first-home.patch"],
                        cwd=tmp,check=True,stdin=subprocess.DEVNULL,timeout=10)
     require(not threads or revision in CONTROLLERS, "Concurrent timing fixtures require a supported controller")
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
@@ -580,6 +584,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         direct.append("-DORCHARD_RX_ERP")
     if claim_turns:
         direct.append("-DORCHARD_PEER_TURNS")
+    if defer_home:
+        direct.append("-DORCHARD_DEFER_HOME")
     if private_station:
         direct.append("-DORCHARD_PEER_STATION")
     if revision in CONTROLLERS:
