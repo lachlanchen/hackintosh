@@ -1,12 +1,11 @@
 """Read installed daily startup inputs, even from a different running profile."""
-from contextlib import ExitStack
-import ctypes
 from hashlib import sha256
 import os
 from pathlib import Path
 import plistlib
 import subprocess
 
+from apple_preference import boolean
 from camera_runtime import verify_stream_release
 from check_native_startup import startup_profile
 from check_restart import BOOT_FILES
@@ -98,30 +97,7 @@ def menu():
 
 def login_power():
     """Read only NativePower.enabled. An absent key is not an explicit opt-out."""
-    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-    ref = ctypes.c_void_p
-    string = cf.CFStringCreateWithCString
-    string.argtypes, string.restype = (ref, ctypes.c_char_p, ctypes.c_uint32), ref
-    read = cf.CFPreferencesCopyAppValue
-    read.argtypes, read.restype = (ref, ref), ref
-    release = cf.CFRelease
-    release.argtypes, release.restype = (ref,), None
-    with ExitStack() as stack:
-        args = []
-        for field in (b"powerOnAppleWiFiAtLogin", b"art.lazying.surface-orchard.wifi"):
-            arg = string(None, field, 0x0600)  # kCFStringEncodingASCII
-            if not arg:
-                raise ValueError("Cannot create preference key")
-            stack.callback(release, arg)
-            args.append(arg)
-        value = read(*args)
-        if not value:
-            return None
-        stack.callback(release, value)
-        for flag, name in ((True, "kCFBooleanTrue"), (False, "kCFBooleanFalse")):
-            if value == ref.in_dll(cf, name).value:
-                return flag
-        raise ValueError("Not an Orchard Boolean")
+    return boolean("art.lazying.surface-orchard.wifi", "powerOnAppleWiFiAtLogin")
 
 
 def touch():

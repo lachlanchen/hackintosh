@@ -9,6 +9,26 @@ import check_continuity as c
 
 
 class Continuity(unittest.TestCase):
+    def test_effective_and_host_settings(self):
+        for values, expected in (
+                ((None,None,None), "no explicit value observed"),
+                ((True,None,None), "enabled"), ((True,True,True), "enabled"),
+                ((False,None,False), "disabled"), ((True,False,True), "unknown"),
+                ((None,True,True), "unknown"), (ValueError(), "unknown"), (OSError(), "unknown")):
+            with patch.object(c, "boolean", side_effect=values) as read:
+                self.assertEqual(c.handoff("ClipboardSharingEnabled"), expected)
+                if isinstance(values, tuple):
+                    self.assertEqual([call.kwargs["scope"] for call in read.call_args_list],
+                                     [None,"current","any"])
+        with patch.object(c, "boolean", return_value=None) as read:
+            c.preferences()
+            self.assertEqual({call.args for call in read.call_args_list},
+                             {(c.AGENTS[-1], "ActivityAdvertisingAllowed"),
+                              (c.AGENTS[-1], "ActivityReceivingAllowed"),
+                              (c.AGENTS[-1], "ClipboardSharingEnabled"),
+                              ("com.apple.applicationaccess", "allowActivityContinuation"),
+                              ("com.apple.applicationaccess", "allowAirDrop")})
+
     def test_job_listener_blocks_are_scoped_and_unique(self):
         target="gui/501/com.apple.sharingd"
         header=(target+" = {\n\tstate = running\n\tpid = 17\n\tendpoints = {\n").encode()
@@ -86,6 +106,13 @@ class Continuity(unittest.TestCase):
             listeners.assert_not_called()
             self.assertEqual(c.observe(handoff_only=True), 0)
             self.assertIn("paste not checked",output.getvalue())
+            on = ("enabled",)*5
+            for i in range(5):
+                off = on[:i]+("disabled",)+on[i+1:]
+                with patch.object(c, "preferences", return_value=off):
+                    self.assertEqual(c.observe(handoff_only=True), 0 if i==4 else 77)
+                with patch.object(c, "preferences", side_effect=[on,off]):
+                    self.assertEqual(c.observe(handoff_only=True), 0 if i==4 else 77)
             preference.return_value="disabled"
             self.assertEqual(c.observe(handoff_only=True), 77)
             preference.return_value="enabled"
@@ -101,6 +128,8 @@ class Continuity(unittest.TestCase):
             log.assert_not_called()
             pair.return_value = ("awdl0", "OrchardPeerPort", 5, 6)
             self.assertEqual(c.observe(), 0)
+            with patch.object(c, "preferences", return_value=on[:4]+("disabled",)):
+                self.assertEqual(c.observe(), 77)
             svc.side_effect = [sample, ("other", *sample[1:])]
             self.assertEqual(c.observe(events=True), 77)
         self.assertNotIn("private", output.getvalue())

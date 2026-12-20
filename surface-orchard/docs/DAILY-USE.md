@@ -121,6 +121,15 @@ was absent. An active listener is not a radio transmission. The check
 does not inspect accounts, passwords, nearby devices or clipboard data.
 It cannot tell whether the other device received anything.
 
+The check also reads the effective Boolean and both signed-in user host
+scopes for Handoff, the [clipboard-sharing preference](https://sindresorhus.com/guides/turn-off-universal-clipboard-mac)
+and Apple's [restriction keys](https://developer.apple.com/documentation/devicemanagement/restrictions)
+`allowActivityContinuation` and `allowAirDrop`. An explicit off switch,
+unexpected value, conflicting scopes or a change during the check stops
+that result. The separate AirDrop restriction does not block `--handoff`.
+Absent keys are not proof that a feature is enabled. This is not a
+management profile audit. No preference is written.
+
 **Auto, 24G720, December 20.** A powered controller could receive
 advertisements, play audio and find nearby devices, but multiple LE
 advertising initialization returned status 152. The previous process

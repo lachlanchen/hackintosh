@@ -10,6 +10,7 @@ import subprocess
 
 import check_airdrop as peer
 import check_bluetooth as bt
+from apple_preference import boolean
 from surface_bluetooth import selection
 
 PREF = Path("/Library/Preferences/com.apple.MobileBluetooth.debug.plist")
@@ -136,15 +137,26 @@ def listeners():
     return tuple(result)
 
 
-def handoff(key):
-    values = [read("/usr/bin/defaults", *options, "read", AGENTS[-1], key)
-              for options in ([], ["-currentHost"])]
-    known = {v.strip() for v in values if v is not None}
+def handoff(key, domain=AGENTS[-1]):
+    try:
+        values = [boolean(domain, key, scope=s) for s in (None, "current", "any")]
+    except (OSError, ValueError, AttributeError):
+        return "unknown"
+    known = {v for v in values if v is not None}
     if not known:
         return "no explicit value observed"
-    if known == {b"0"}:
-        return "disabled"
-    return "enabled" if known == {b"1"} else "unknown"
+    if len(known)!=1 or values[0] is None:
+        return "unknown"
+    return "enabled" if values[0] else "disabled"
+
+
+def preferences():
+    # A local clipboard opt-out can coexist with working Handoff. Restriction
+    # keys are observations, not an inventory of installed profiles.
+    return (handoff("ActivityAdvertisingAllowed"), handoff("ActivityReceivingAllowed"),
+            handoff("ClipboardSharingEnabled"),
+            handoff("allowActivityContinuation", "com.apple.applicationaccess"),
+            handoff("allowAirDrop", "com.apple.applicationaccess"))
 
 
 def observe(*, events=False, handoff_only=False):
@@ -163,8 +175,10 @@ def observe(*, events=False, handoff_only=False):
     powered = peer.powered_controller() if visible and port in ("original", "selected") else None
     first = listeners() if handoff_only else None
     processes = agents()
-    settings = [handoff("Activity" + key + "Allowed") for key in ("Advertising", "Receiving")]
+    settings = preferences()
     print("Handoff advertising:", settings[0], "receiving:", settings[1])
+    print("Clipboard sharing preference:", settings[2])
+    print("Restriction preferences: allow Handoff:", settings[3], "allow AirDrop:", settings[4])
     print("Sharing, Rapport, user activity services running:", *processes)
     print("System Bluetooth preference:", single_instance())
     history = startup(service.pid) if events and service.running else None
@@ -185,7 +199,11 @@ def observe(*, events=False, handoff_only=False):
     awdl = bool(same and paired and paired == last_pair and paired[1] == "OrchardPeerPort")
     print("Marvell link present:", same, "paired AWDL interface present:", awdl)
     print("No clipboard access or transfer. Test Universal Clipboard separately on both devices.")
-    enabled = not {"disabled","unknown"}.intersection(settings)
+    relevant = slice(None,-1) if handoff_only else slice(None)
+    if settings[relevant] != preferences()[relevant]:
+        print("Sharing settings changed during this check.")
+        return 77
+    enabled = not {"disabled","unknown"}.intersection(settings[relevant])
     if handoff_only:
         latest = listeners()
         if not first or first!=latest:
