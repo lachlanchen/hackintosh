@@ -227,7 +227,9 @@ def check(esp=None, *, usb=None):
         print("Check Orchard on a daily boot. No preference changed.")
         passed = False
     if data.get("fusion_trial") == "auto":
-        print("Auto: native startup on AC. Color:", data["auto_video"], "GTX driver loaded:", data["auto_gtx_loaded"])
+        print("Auto: native startup on AC. Color:", data.get("auto_video", "unconfirmed"))
+        print("GTX qualification driver loaded:", data.get("auto_gtx_loaded") is True,
+              "No GPU command at startup. CUDA not verified.")
     elif data.get("fusion_bridge"):
         print("This manual profile applies the Wi-Fi power preference after attended station startup, not at boot.")
     elif data.get("fusion_trial") or data.get("compute_trial"):

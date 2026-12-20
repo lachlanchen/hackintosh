@@ -167,6 +167,10 @@ class DefaultTests(unittest.TestCase):
             with patch.dict(data, fusion_trial="stopped"):
                 self.assertEqual(defaults.check(), 0)
                 self.assertIn("Stopped for this boot", out.getvalue())
+            with patch.dict(data, fusion_trial="auto", auto_gtx_loaded=True, auto_video="rgb-ready"):
+                self.assertEqual(defaults.check(), 0)
+                self.assertIn("GTX qualification driver loaded: True", out.getvalue())
+                self.assertIn("No GPU command at startup. CUDA not verified.", out.getvalue())
             efi.assert_not_called()
             active.return_value = "normal"
             self.assertEqual(orchard_setup.main(["check-defaults", "--efi", "/Volumes/ESP"]), 0)
