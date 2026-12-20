@@ -4395,7 +4395,9 @@ verifies the two files without publication. No Surface result yet.
 #### Home cache geometry
 
 The [Home entry](FUSION.md#home) embeds a different reader at
-`SB2/home/Cache.efi`. It requests **no fingerprint**. It uses only
+`SB2/home/Cache.efi`. [The wireless trial](FUSION.md#wireless-medium)
+uses the same verified bytes in its own `SB2/wifi/Cache.efi` and
+does not chain through Home. It requests **no fingerprint**. It uses only
 the existing PCI I/O protocol ROM cache, not a GPU register, and
 does not save an image, set a boot variable or initialize the board.
 The desktop driver stays idle. Clock and its separate fingerprint

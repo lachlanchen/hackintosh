@@ -2871,6 +2871,42 @@ matched byte-for-byte after descriptor construction or at the simulated
 PCIe mapping. Neither direction proves that the 8897 firmware accepts
 these frames or preserves their headers over the air.
 
+### Wireless medium
+
+On the real Auto boot, `airportd` reported a Marvell Wi-Fi interface
+about 21.2 seconds after startup. About 0.6 seconds later `wifip2pd`
+ignored that same port as non-Wi-Fi. This was before the first join.
+Much later, on an active CoreWLAN station on 36, both the compatible
+and extended BSD media queries returned selected and active type
+`0x20`, link status 3 and just one medium. That type means Ethernet.
+The menu icon, the SystemConfiguration hardware label and a working
+station are not tests of this particular interface.
+
+The [patch](../trials/peer-ieee80211.patch) changes the medium the
+controller selects before publishing the port, and the lookup it uses
+on every link update. It does **not** change Ethernet framing, the
+BSD interface type, an existing service, the preferred network list
+or any Apple program. See Apple's
+[automatic wireless medium](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkMedium.h#L120),
+[selected and active media](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkInterface.cpp#L1202-L1231)
+and [type definitions](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/net/if_media.h).
+
+On [the Wi-Fi trial](FUSION.md#wireless-medium), use `./orchard airdrop`
+before a join if possible and again after joining. No need to delay
+or disconnect an automatic connection. Look for **selected IEEE 802.11**
+even without an active link. Once joined, `./orchard wifi-link` should
+report both selected and active IEEE 802.11, and the real primary
+channel. The read-only query uses the Marvell BSD port, not the default
+route. The preflight checks its ABI against the installed SDK. No
+scan, peer creation, join, media change or file send is requested.
+
+The new driver is a test of **one early rejection**. The peer service
+may have additional requirements. Check a separate, stable Apple claim
+and both peer services. A claim is still not synchronized radio traffic.
+Verify reverse visibility from an iPad and an actual file on the device.
+Test Universal Clipboard separately. Do not change the saved service
+or turn off the independent adapter to force a result.
+
 ### Home channel 36
 
 On Auto, the actual station joined a 5 GHz network on channel 36.
@@ -2899,8 +2935,8 @@ numbers were refused. Across 36, 44 and 149 the receiver also checked
 196,608 rate pairs, 196,608 integrity pairs and 2,904 bit flips.
 Address and thread sanitizer runs produced identical driver bytes.
 
-`./orchard wifi-link` picks the extended hint only with the Home
-driver identity, matched controller and policy/map markers. The Apple
+`./orchard wifi-link` picks the extended hint only with the Home or
+Wi-Fi driver identity, matched controller and policy/map markers. The Apple
 channel list is not a country authorization. With no station on one
 of the selected channels, the check can report channel numbers from
 the existing cache. It never chooses a different network.

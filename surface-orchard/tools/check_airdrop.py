@@ -1,10 +1,13 @@
 """Check local Wi-Fi and AirDrop prerequisites without scans, peers or transfers."""
+import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import socket
 import struct
 import subprocess
+import sys
 import tempfile
 
 from orchard_postboot import COMPUTE_REVISIONS, STATION_REVISIONS, marvell_interface, registry, report
@@ -71,6 +74,41 @@ def linked_port(nodes):
     # IONetworkMedium: valid (IFM_AVALID) and active (IFM_ACTIVE).
     status = nodes[0].get("IOLinkStatus")
     return identity if type(status) is int and 0 <= status <= 0xffffffff and status & 3 == 3 else None
+
+
+# Darwin LP64 ifmediareq is packed at four bytes, including its final pointer.
+# Ask only for the summary; never provide an address for the media list.
+MEDIA_REQ = struct.Struct("=16sIIIIiQ")
+GET_MEDIA = 0xc02c6938  # SIOCGIFMEDIA
+WIFI_TYPE = 0x80
+
+
+def bsd_medium(name):
+    if (sys.platform != "darwin" or struct.calcsize("P") != 8 or
+            not isinstance(name, str) or not re.fullmatch(r"en[0-9]{1,13}", name)):
+        return None
+    request = MEDIA_REQ.pack(name.encode("ascii"), 0, 0, 0, 0, 0, 0)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            answer = fcntl.ioctl(sock.fileno(), GET_MEDIA, request)
+        port, selected, _, status, active, count, address = MEDIA_REQ.unpack(answer)
+    except (OSError, struct.error, TypeError):
+        return None
+    if port != request[:16] or count <= 0 or address:
+        return None
+    return selected & 0xe0, active & 0xe0, status & 3
+
+
+def medium_note(sample):
+    if sample is None:
+        return "BSD medium unavailable. Peer Wi-Fi classification not confirmed."
+    selected, active, status = sample
+    names = {0x20: "Ethernet", WIFI_TYPE: "IEEE 802.11"}
+    live = names.get(active, "other") if status == 3 else "no active link"
+    line = f"BSD medium: selected {names.get(selected, 'other')}, active {live}."
+    if selected != WIFI_TYPE:
+        return line + " Peer Wi-Fi requires a selected wireless medium even before join."
+    return line + " This alone does not establish a peer."
 
 
 def peer_identity(nodes):
@@ -756,6 +794,10 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
         return 77
     name = original[0]
     print("Surface Marvell port:", name, flush=True)
+    medium = None
+    if original[2] == "OrchardPort" and (not station_only or expected_link is not None):
+        medium = bsd_medium(name)
+        print(medium_note(medium))
     boot = None
     if station_only:
         if data.get("auto_home36") is True:
@@ -812,6 +854,9 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             return 0
         if not peer or not bt or not unchanged_peer(current,peer,boot,claim) or powered_controller() != bt:
             print("Stable Marvell peer and powered Bluetooth not confirmed.")
+            return 77
+        if medium != (WIFI_TYPE, WIFI_TYPE, 3) or bsd_medium(name) != medium:
+            print("Stable IEEE 802.11 media not confirmed on the Marvell port.")
             return 77
         print("Local prerequisites stayed present. An iPhone transfer is still required.")
         return 0

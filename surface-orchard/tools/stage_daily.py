@@ -75,12 +75,14 @@ def direct_profiles():
     import stage_plus as plus
     import stage_sync as sync
     import stage_home as home
+    import stage_wireless as wireless
     return {trial.slug: (trial, tree, verify) for trial, tree, verify in (
         (auto.AUTO, auto.TREE, auto.check),
         (plus.PLUS, plus.TREE, plus.check),
         (sync.SYNC, sync.TREE, sync.check),
         (sync.CLOCK, sync.CLOCK_TREE, sync.check_clock),
         (home.HOME, home.TREE, home.check),
+        (wireless.WIRELESS, wireless.TREE, wireless.check),
     )}
 
 

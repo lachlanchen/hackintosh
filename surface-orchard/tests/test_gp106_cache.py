@@ -105,6 +105,31 @@ class FirmwareApplicationTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         cache.check_return(label, wrong, b"", home=True)
 
+    def test_wifi_uses_only_its_own_cache_and_loader(self):
+        import stage_home as home
+        import stage_wireless as wifi
+        from stage_daily import direct_profiles
+        trial, pin, _ = direct_profiles()["wifi"]
+        self.assertEqual((trial, pin), (wifi.WIRELESS, wifi.TREE))
+        app = bytes(self.app)
+        with patch.object(home, "CACHE", (len(app), sha256(app).hexdigest())):
+            for label in ("absent", *cache.EXPECTED):
+                files = cache.home_files(label, app, wireless=True)
+                cfg = files.pop("wifi.cfg")
+                self.assertEqual(files, {} if label == "absent" else {"SB2/wifi/Cache.efi": app})
+                self.assertEqual(cfg, trial.shortcut)
+                self.assertEqual(cfg, home.HOME.shortcut.replace(b"/home/", b"/wifi/").replace(
+                    cache.HOME_RESUME, cache.WIFI_RESUME))
+                expected = cache.EXPECTED.get(label)
+                serial = cache.REPORT + expected + b"\n" if expected else b""
+                if label == "fixture":
+                    serial += cache.GEOMETRY + b"\n"
+                cache.check_return(label, serial + cache.WIFI_RESUME, b"", home=True, wireless=True)
+                for marker in (b"", cache.HOME_RESUME, cache.WIFI_RESUME*2, cache.RESUME,
+                               cache.WIFI_RESUME + cache.HOME_RESUME):
+                    with self.assertRaises(ValueError):
+                        cache.check_return(label, serial + marker, b"", home=True, wireless=True)
+
     def test_grub_must_return_with_only_the_expected_report(self):
         stamp = b"0" * 64
         digest = b"Cache SHA256: " + stamp + b"\r\n"

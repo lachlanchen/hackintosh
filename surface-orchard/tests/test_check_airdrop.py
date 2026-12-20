@@ -15,6 +15,29 @@ import trial_devices as trial
 
 
 class AirDropTests(unittest.TestCase):
+    @patch("check_airdrop.sys.platform", "darwin")
+    @patch("check_airdrop.socket.socket")
+    @patch("check_airdrop.fcntl.ioctl")
+    def test_medium_is_a_summary_only_read_of_one_exact_port(self, ioctl, sock):
+        sock.return_value.__enter__.return_value.fileno.return_value = 42
+        for bad in (None, 1, "", "en", "en0\x00", "en-1", "awdl0", "en" + "1"*14):
+            self.assertIsNone(check.bsd_medium(bad))
+        sock.assert_not_called()
+        wire = struct.Struct("<16sIIIIiQ")
+        def response(port=b"en6", count=1, pointer=0):
+            return wire.pack(port, 0x180, 0x20, 7, 0x85, count, pointer)
+        ioctl.return_value = response()
+        self.assertEqual(check.bsd_medium("en6"), (0x80, 0x80, 3))
+        ioctl.assert_called_once_with(42, 0xc02c6938, wire.pack(b"en6", 0, 0, 0, 0, 0, 0))
+        for invalid in (None, b"", response()[1:], response()+b"x", response(b"en7"),
+                        response(count=-1), response(count=0), response(pointer=1)):
+            ioctl.return_value = invalid
+            self.assertIsNone(check.bsd_medium("en6"))
+        ioctl.side_effect = OSError()
+        self.assertIsNone(check.bsd_medium("en6"))
+        self.assertIn("Ethernet", check.medium_note((32, 32, 3)))
+        self.assertIn("no active link", check.medium_note((128, 32, 1)))
+
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS SystemConfiguration headers")
     def test_reversible_service_transform(self):
         with tempfile.TemporaryDirectory() as work:
@@ -228,6 +251,9 @@ class AirDropTests(unittest.TestCase):
 
 class StationCheck(unittest.TestCase):
     def setUp(self):
+        medium = patch.object(check, "bsd_medium", return_value=(128, 128, 3))
+        self.medium = medium.start()
+        self.addCleanup(medium.stop)
         self.data = dict(marvell_build="native-binding-trial",native_gate="matching")
         self.en = {"IOObjectClass":"OrchardPort","IORegistryEntryID":20,"BSD Name":"en6",
                    "OrchardStationReady":True,"IOInterfaceType":6}
@@ -284,6 +310,12 @@ class StationCheck(unittest.TestCase):
                     self.assertEqual(run.call_args.args[0][1:], ["en6","--awdl","awdl8"])
                 if before == middle == self.ctrl:
                     self.assertEqual(run.call_args.args[0][1:], ["en6"])
+            for bad in (None, (32, 32, 3), (128, 32, 3), (128, 128, 1)):
+                for samples in ([bad], [(128, 128, 3), bad]):
+                    registry.side_effect = [[full]] * 3
+                    bluetooth.side_effect = [50, 50]
+                    self.medium.side_effect = samples
+                    self.assertEqual(check.observe(), 77)
 
     @patch("check_airdrop.powered_controller")
     @patch("check_airdrop.report")

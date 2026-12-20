@@ -25,6 +25,7 @@ configfile /clock.cfg
 REPORT = b"Orchard PCI 02:00.0 ROM cache: "
 RESUME = b"Continuing to Clock."
 HOME_RESUME = b"Continuing to Home."
+WIFI_RESUME = b"Continuing to Wi-Fi."
 GEOMETRY = b"E0 count 1, estimated IMEM/DMEM 2/9, combined 20/9 blocks"
 EXPECTED = {"empty": b"no matching location", "fixture": b"Surface metadata only, NOT validated",
             "short": b"no validated GP106 layout, bytes 0x00000200"}
@@ -156,29 +157,34 @@ def clock_files(label, app):
     return files
 
 
-def home_files(label, app):
+def home_files(label, app, *, wireless=False):
     from stage_home import HOME, CACHE
     verify(app)
     if label not in (*EXPECTED, "absent") or (len(app), sha256(app).hexdigest()) != CACHE:
         raise ValueError("Unexpected Home case or cache application")
-    files = {"home.cfg": HOME.shortcut}
+    profile = HOME
+    if wireless:
+        from stage_wireless import WIRELESS
+        profile = WIRELESS
+    files = {profile.slug + ".cfg": profile.shortcut}
     if label != "absent":
-        files["SB2/home/Cache.efi"] = app
+        files[f"SB2/{profile.slug}/Cache.efi"] = app
     return files
 
 
-def check_return(label, serial, stamp, *, home=False):
+def check_return(label, serial, stamp, *, home=False, wireless=False):
     expected = EXPECTED.get(label)
     ran_check = label not in ("direct", "return")
     if (label not in (*EXPECTED, "absent", "direct", "return") or len(serial) > 1024*1024 or
-            (home and not ran_check)):
+            (home and not ran_check) or (wireless and not home)):
         raise ValueError("Unknown cache test or oversized console")
-    resume = HOME_RESUME if home else RESUME
+    resume = WIFI_RESUME if wireless else HOME_RESUME if home else RESUME
     marker = serial.find(resume)
     lines = serial[:marker].splitlines() if marker >= 0 else []
     show_hash = not home and label == "fixture"
     show_size = home and label == "fixture"
-    if (serial.count(resume) != int(ran_check) or (RESUME if home else HOME_RESUME) in serial
+    if (serial.count(resume) != int(ran_check)
+            or any(other in serial for other in (RESUME, HOME_RESUME, WIFI_RESUME) if other != resume)
             or serial.count(REPORT) != int(expected is not None)
             or (expected and not any(line.endswith(REPORT + expected) for line in lines))
             or serial.count(b"E0 count ") != int(show_size)
@@ -188,7 +194,7 @@ def check_return(label, serial, stamp, *, home=False):
         raise ValueError("Unexpected cache report in GRUB test: " + label)
 
 
-def clock_handoff(qemu, bios, work, app, llvm, archive, grub_dir, *, home=False):
+def clock_handoff(qemu, bios, work, app, llvm, archive, grub_dir, *, home=False, wireless=False):
     from io import BytesIO
     import zipfile
     import check_mapper_vm as vm
@@ -206,7 +212,7 @@ def clock_handoff(qemu, bios, work, app, llvm, archive, grub_dir, *, home=False)
         for label in cases if home else ("direct", *cases, "return"):
             card = None if label == "empty" else "short" if label == "short" else "fixture"
             disk = vm.media(work, z, control, True, "nvram.plist", False, grub=grub, trial=trial,
-                            **{name: (label, app)})
+                            wireless=wireless, **{name: (label, app)})
             before = sha256(disk.read_bytes()).digest()
             console = work / "serial.log"
             console.unlink(missing_ok=True)
@@ -214,9 +220,10 @@ def clock_handoff(qemu, bios, work, app, llvm, archive, grub_dir, *, home=False)
             if (result != b"trial:new:ram\n" or sha256(disk.read_bytes()).digest() != before
                     or not vm.retained((work / "vars.fd").read_bytes(), len(blank))):
                 raise ValueError("Unexpected loader, media or variable result: " + label)
-            check_return(label, console.read_bytes(), stamp, home=home)
+            check_return(label, console.read_bytes(), stamp, home=home, wireless=wireless)
             disk.unlink()
-            print(f"{name.title()} VM {label}: expected report and trial loader. Media and boot arguments unchanged.",
+            title = "Wi-Fi" if wireless else name.title()
+            print(f"{title} VM {label}: expected report and trial loader. Media and boot arguments unchanged.",
                   flush=True)
 
 
@@ -307,14 +314,19 @@ def main():
                         help="Require ordered banks and report count and placement estimates")
     parser.add_argument("--home-boot", nargs=2, type=Path, metavar=("OC_ZIP", "GRUB_DIR"),
                         help="Test the Home selector and geometry report in an isolated virtual boot")
+    parser.add_argument("--wifi-boot", nargs=2, type=Path, metavar=("OC_ZIP", "GRUB_DIR"),
+                        help="Test the Wi-Fi selector and geometry report in an isolated virtual boot")
     parser.add_argument("--keep", action="store_true", help="Retain the test application under build only")
     args = parser.parse_args()
     if os.getuid() == 0 or os.geteuid() == 0 or bool(args.qemu) != bool(args.bios):
         parser.error("Run unprivileged. Provide both --qemu and --bios or neither")
+    if args.wifi_boot and (args.home_boot or args.clock_boot):
+        parser.error("Use one isolated boot selector")
     if args.clock_boot and (not args.qemu or not args.fingerprint or args.geometry or args.home_boot):
         parser.error("--clock-boot requires --qemu, --bios and only --fingerprint")
-    if args.home_boot and (not args.qemu or not args.geometry or args.fingerprint):
-        parser.error("--home-boot requires --qemu, --bios and only --geometry")
+    primary_boot = args.wifi_boot or args.home_boot
+    if primary_boot and (not args.qemu or not args.geometry or args.fingerprint):
+        parser.error("--home-boot and --wifi-boot require --qemu, --bios and only --geometry")
     llvm, edk = args.llvm.resolve(strict=True), args.edk.resolve(strict=True)
     folder = ROOT / "build"
     folder.mkdir(exist_ok=True)
@@ -327,9 +339,10 @@ def main():
         if args.qemu:
             guest(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), work, app,
                   fingerprint=args.fingerprint, geometry=args.geometry)
-            if args.clock_boot or args.home_boot:
+            if args.clock_boot or primary_boot:
                 clock_handoff(args.qemu.resolve(strict=True), args.bios.resolve(strict=True),
-                              work, app, llvm, *(args.home_boot or args.clock_boot), home=bool(args.home_boot))
+                              work, app, llvm, *(primary_boot or args.clock_boot),
+                              home=bool(primary_boot), wireless=bool(args.wifi_boot))
         if args.keep:
             out = Path(tempfile.mkdtemp(dir=folder, prefix="gp106-app.")) / "Cache.efi"
             with out.open("xb") as handle:

@@ -4,10 +4,24 @@
 #import <SystemConfiguration/SystemConfiguration.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <net/if_media.h>
 #include <netinet/in.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/sockio.h>
 #include <unistd.h>
+
+// Keep the read-only BSD probe in check_airdrop.py in sync with this SDK.
+_Static_assert(sizeof(struct ifmediareq) == 44 && IFNAMSIZ == 16 &&
+               offsetof(struct ifmediareq, ifm_current) == 16 &&
+               offsetof(struct ifmediareq, ifm_status) == 24 &&
+               offsetof(struct ifmediareq, ifm_active) == 28 &&
+               offsetof(struct ifmediareq, ifm_count) == 32 &&
+               offsetof(struct ifmediareq, ifm_ulist) == 36 &&
+               SIOCGIFMEDIA == 0xc02c6938UL, "verify ifmediareq ABI");
+_Static_assert(IFM_NMASK == 0xe0 && IFM_IEEE80211 == 0x80 && IFM_ETHER == 0x20 &&
+               (IFM_AVALID | IFM_ACTIVE) == 3, "verify IFM masks");
 
 // A CoreWLAN channel is a local observation, not a regulatory grant
 // or proof of an Apple peer. Do not use a cached association request.

@@ -95,6 +95,20 @@ class Automatic(unittest.TestCase):
         self.loaded += original
         self.assertNotIn("auto_home36", self.observation())
 
+    def test_wireless_medium_keeps_independent_radio_and_distinct_identity(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.WIRELESS_UUID)
+        data = self.observation()
+        self.assertTrue(state.station_matches(data, [self.card]))
+        self.assertFalse(data["auto_gtx_loaded"])
+        self.assertEqual(state.automatic_profile(data), "private channel observer")
+        full = dict(data, auto_passive=True)
+        self.assertEqual(state.automatic_profile(full), "wifi.cfg")
+        for key in ("auto_policy", "auto_map", "auto_home36", "auto_passive", "auto_wireless"):
+            self.assertEqual(state.automatic_profile(full | {key: 1}), "private channel observer")
+        self.assertNotIn("auto_wireless", auto.observe(self.loaded, [], [self.radio], []))
+        self.loaded += self.loaded.replace(auto.WIRELESS_UUID, auto.HOME_UUID)
+        self.assertNotIn("auto_wireless", self.observation())
+
     def test_peer_observation_requires_same_auto_station(self):
         self.card["OrchardPeerFirmwareBit15"] = 2
         data = dict(self.observation(), boot_session="unit", marvell_build="native-independent")

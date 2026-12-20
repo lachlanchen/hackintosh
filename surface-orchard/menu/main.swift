@@ -1127,11 +1127,14 @@ if CommandLine.arguments.contains("--test-refresh") {
     independent.removeValue(forKey: cameraKey)
     precondition(RadioBuild.profile(build: "24G720", drivers: independent) == daily)
     for id in ["405B7F38-073C-362A-ADEC-1C4A0C2BFF0D", "0648BD42-5E21-32AA-9163-AEA7BF60B2A6",
-               "42AC5022-7A81-3486-9DA9-3F556B4505A1"] {
+               "42AC5022-7A81-3486-9DA9-3F556B4505A1", "94ACD24E-B1CE-348A-9BF6-EF09F62DE9F8"] {
         var observer = UUID(uuidString: id)!.uuid
         var policyID = Data(bytes: &observer, count: 16)
         independent[wifiKey] = ["OSBundleUUID": policyID]
         precondition(RadioBuild.profile(build: "24G720", drivers: independent) == daily)
+        var complete = revised
+        complete[wifiKey] = independent[wifiKey]
+        precondition(RadioBuild.profile(build: "24G720", drivers: complete) == daily)
         precondition(RadioBuild.profile(build: "24G999", drivers: independent) == .init(.unknown))
         var conflicted = independent
         conflicted["art.lazying.driver.OrchardRadioQualification"] = [:]

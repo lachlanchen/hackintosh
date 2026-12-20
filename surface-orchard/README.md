@@ -26,15 +26,18 @@ No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
 **On the original Surface:** use plain internal macOS for daily work.
-For the next attended USB test use [`configfile /home.cfg`](docs/FUSION.md#home)
-on the prepared Kingston. **No A or T key.** This keeps automatic AC
-startup, adds [primary channel 36](docs/NATIVE-WIFI.md#home-channel-36)
-to the peer Wi-Fi experiment and allows a locally approved
+For the next attended USB test use [`configfile /wifi.cfg`](docs/FUSION.md#wireless-medium)
+on the prepared Kingston. **No A or T key.** The Apple peer service
+ignored the Marvell port on Auto even while ordinary Wi-Fi worked.
+The new driver publishes a [wireless medium](docs/NATIVE-WIFI.md#wireless-medium)
+before join. It retains automatic AC startup,
+[primary channel 36](docs/NATIVE-WIFI.md#home-channel-36) in the
+peer experiment and the option of a locally approved
 [passive IR still](docs/CAMERA.md#independent-passive-infrared). An optional
 [GTX cache check](docs/NVIDIA-RESEARCH.md#home-cache-geometry) runs first,
 then continues to OpenCore. All 392 files were verified on the drive.
-Home has not been boot-tested on the Surface. It does not enable CUDA
-or complete AirDrop. The older [One T](docs/FUSION.md#one) manual
+The new build has not been boot-tested on the Surface. It does not
+enable CUDA or establish AirDrop. The older [One T](docs/FUSION.md#one) manual
 profile intentionally holds the radio during GPU tests.
 These entries are machine specific, not installers. To check the mounted
 USB without changing it, use `./orchard check-defaults --usb "$KINGSTON"`.

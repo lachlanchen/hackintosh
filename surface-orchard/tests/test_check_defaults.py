@@ -37,10 +37,12 @@ class DefaultTests(unittest.TestCase):
             daily = {str(i):"a"*64 for i in range(388)}
             manual = {str(i):"b"*64 for i in range(391)}
             proposed = manual | {"extra":"c"*64}
+            wireless = proposed | {"0": "d"*64}
             identity = root.stat().st_dev, "volume"
             with patch.object(base, "volume_identity", return_value=identity) as mounted, \
                  patch.object(defaults, "BOOT_FILES", boot), \
-                 patch.object(defaults,"inventory",side_effect=lambda d: {"work":daily,"one":proposed,"home":proposed}.get(d.name,manual)), \
+                 patch.object(defaults,"inventory",side_effect=lambda d: {"work":daily,"one":proposed,
+                              "home":proposed,"wifi":wireless}.get(d.name,manual)), \
                  patch.object(one,"TREE",defaults.fingerprint(proposed)), \
                  patch.object(work,"TREE",defaults.fingerprint(daily)), \
                  patch.object(owner,"PROOF_TREE",defaults.fingerprint(manual)), \
@@ -80,6 +82,19 @@ class DefaultTests(unittest.TestCase):
                         with patch.object(home, "TREE", defaults.fingerprint(proposed)):
                             defaults.check_usb(root)
                             self.assertIn("configfile /home.cfg with no second hotkey", out.getvalue())
+                            import stage_wireless as wifi
+                            newest_wifi = root / "wifi.cfg"
+                            newest_wifi.write_bytes(wifi.WIRELESS.shortcut)
+                            self.assertRaises(ValueError, defaults.check_usb, root)
+                            (root / "SB2/wifi").mkdir()
+                            self.assertRaises(ValueError, defaults.check_usb, root)
+                            with patch.object(wifi, "TREE", defaults.fingerprint(wireless)):
+                                defaults.check_usb(root)
+                                self.assertIn("configfile /wifi.cfg with no second hotkey", out.getvalue())
+                                newest_wifi.write_bytes(home.HOME.shortcut)
+                                self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root)
+                            newest_wifi.unlink()
+                            (root / "SB2/wifi").rmdir()
                             newest.write_bytes(sync.CLOCK.shortcut)
                             self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root)
                         newest.unlink()

@@ -1,0 +1,15 @@
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -863,3 +863,6 @@
++        // The BSD port carries Ethernet frames, but its medium is Wi-Fi.
++        // SIOCGIFMEDIA must already report IFM_IEEE80211 before a join.
++        static_assert(kIOMediumIEEE80211Auto == 0x80, "Unexpected auto medium");
+         IONetworkMedium* automatic = IONetworkMedium::medium(
+-            kIOMediumEthernetAuto, 100000000ULL);
++            kIOMediumIEEE80211Auto, 100000000ULL);
+         IONetworkInterface* attached = nullptr;
+@@ -890,3 +893,3 @@
+         const IONetworkMedium* automatic = IONetworkMedium::getMediumWithType(
+-            getMediumDictionary(), kIOMediumEthernetAuto);
++            getMediumDictionary(), kIOMediumIEEE80211Auto);
+         setLinkStatus(kIONetworkLinkValid |

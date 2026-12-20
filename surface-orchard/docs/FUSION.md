@@ -1,5 +1,50 @@
 # One boot for three attended tests
 
+## Wireless medium
+
+**Original 15-inch Surface Book 2, macOS 24G720, prepared Kingston only.**
+For an attended boot, save work and shut down with Camera closed.
+Leave the base, charger, Kingston and separate adapter attached. Hold
+Volume Down during power-on, press `c` in GRUB, enter
+**`configfile /wifi.cfg`** and press Return. No further hotkey.
+The optional passive [cache reader](NVIDIA-RESEARCH.md#home-cache-geometry)
+returns to GRUB, pauses for five seconds, and continues to OpenCore.
+Choose macOS and sign in. A missing cache is not a GPU failure.
+
+This retains the [Home](#home) configuration. The only changed file
+among the 392 is the Wi-Fi executable. The driver now identifies its
+[medium as wireless](NATIVE-WIFI.md#wireless-medium) before association.
+AC station startup does not wait on the camera, GPU, or a peer.
+Bluetooth uses the shared startup service, color cameras stay available
+on demand, the touchscreen agent runs at login and the USB typing
+guard is selected. No GPU requests, infrared capture or file sends at
+login. Use `./orchard startup`, `./orchard wifi-link`, `./orchard airdrop`
+and `./orchard continuity --handoff` before an attended transfer.
+The tested USB fallback remains `configfile /auto.cfg`. For ordinary
+internal macOS, disconnect the Kingston while powered off.
+
+### Reproducing the wireless trial
+
+Build the private Home radio twice as below, adding `--wireless-medium`
+to both builds and `--thread-sanitizer` only to the second. Both
+executables matched `bf8ef332524e7cb9fe7569cb5b97701becda67f3eb4ece2c4c5199df2129683a`.
+The new [staging check](../tools/stage_wireless.py) compares them with
+the approved source profile, allowing only the new Mach-O UUID and the
+two medium arguments. It does not modify binary instructions.
+
+```sh
+python3 -B tools/stage_wireless.py prepare "$RADIO1" "$RADIO2"
+python3 -B tools/stage_wireless.py review
+```
+
+The optional, separate `publish` action requires the verified Home
+entry and recovery drive. `python3 -B tools/stage_wireless.py check`
+validates an existing trial. The isolated boot test uses `--wifi-boot`
+in place of `--home-boot` with the same inputs. Missing application,
+empty cache, short image and complete test fixture all continued to
+the Wi-Fi trial loader with unchanged media and boot arguments. These
+are virtual boots, not a Surface result.
+
 ## Home
 
 **One command on the prepared Kingston, original 15-inch Surface Book 2

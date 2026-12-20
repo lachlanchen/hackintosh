@@ -39,12 +39,13 @@ class Trial:
 class PrimaryTrial(Trial):
     @property
     def shortcut(self):
-        if (self.slug, self.revision) != ("home", "-1"):
+        if self.slug not in ("home", "wifi") or self.revision != "-1":
             raise ValueError("Unexpected primary channel profile")
         # Read only the optional PCI RAM cache. Continue even if absent.
-        return (b"if chainloader /SB2/home/Cache.efi; then\n  boot\nfi\n"
-                b"echo 'Optional cache check ended. Continuing to Home.'\n"
-                b"sleep --interruptible 5\n" + super().shortcut)
+        title = "Home" if self.slug == "home" else "Wi-Fi"
+        return (f"if chainloader /SB2/{self.slug}/Cache.efi; then\n  boot\nfi\n"
+                f"echo 'Optional cache check ended. Continuing to {title}.'\n"
+                "sleep --interruptible 5\n").encode("ascii") + super().shortcut
 
 
 # Only the two historical menus predate the automatic typing guard.

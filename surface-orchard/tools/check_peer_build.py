@@ -319,7 +319,7 @@ def warnings_from(log):
 
 
 def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=False, board=None, device=False,
-              independent=False, policy=False, channel_map=False):
+              independent=False, policy=False, channel_map=False, wireless_medium=False):
     """An MH_OBJECT, never a kext. No firmware, entry point, bundle or loader."""
     from stage_station import RADIO_12
     from stage_fusion import EXTRA, WIFI_BIN
@@ -420,6 +420,17 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
                     if channel_map:
                         subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-channel-map-controller.patch"],
                                        cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
+    if wireless_medium:
+        require(device and channel_map and "-DORCHARD_HOME_36" in flags,
+                "Wireless medium requires the mapped Home candidate")
+        controller = overlay/WIFI/"MarvellW8897Controller.cpp"
+        before = controller.read_bytes()
+        subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-ieee80211.patch"],
+                       cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
+        body = controller.read_bytes()
+        require(controller in changed and before.count(b"kIOMediumEthernetAuto")==2 and
+                b"kIOMediumEthernetAuto" not in body and body.count(b"kIOMediumIEEE80211Auto")==3,
+                "Expected one wireless auto medium at publication and link update")
     outputs = []
     for path in changed:
         output = "owner-"+path.stem+".o"
@@ -468,13 +479,15 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
 
 
 def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False,
-          private_station=False, independent=False, policy=False, channel_map=False, home36=False):
+          private_station=False, independent=False, policy=False, channel_map=False, home36=False,
+          wireless_medium=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
     require(not policy or independent, "Policy observer requires automatic peer build")
     require(not channel_map or policy, "Channel mapping requires the policy overlay")
     require(not home36 or channel_map, "Primary 36 requires the isolated mapped station")
+    require(not wireless_medium or home36, "Wireless medium requires the Home overlay")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -583,7 +596,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           f" {sum(trial.values())} experimental.", flush=True)
     if revision in CONTROLLERS:
         link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host, board=board, device=device,
-                  independent=independent,policy=policy,channel_map=channel_map)
+                  independent=independent,policy=policy,channel_map=channel_map,wireless_medium=wireless_medium)
     if policy:
         direct.append("-DORCHARD_PEER_POLICY")
         if channel_map:

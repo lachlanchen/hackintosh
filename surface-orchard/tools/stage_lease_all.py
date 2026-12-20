@@ -94,15 +94,16 @@ def validate(folder,files,*,pmu=False):
 
 
 def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False,
-                    independent=False,policy=False,clock=False,home36=False):
+                    independent=False,policy=False,clock=False,home36=False,wireless=False):
     verify(folder,files)
     require(len(uuids)==(3 if pmu else 0) and (not audit or pmu), "Missing driver identities")
     require(not clock or policy,"Station timing requires the paired policy observer")
     require(not home36 or clock,"Primary 36 requires the clock build")
+    require(not wireless or home36,"IEEE 802.11 medium requires the Home build")
     if policy:
-        from independent_devices import HOME_UUID, MAP_UUID, PASSIVE_UUID, POLICY_UUID
+        from independent_devices import HOME_UUID, MAP_UUID, PASSIVE_UUID, POLICY_UUID, WIRELESS_UUID
         from fusion_state import ONE_GPU_UUID
-        station=HOME_UUID if home36 else MAP_UUID if clock else POLICY_UUID
+        station=WIRELESS_UUID if wireless else HOME_UUID if home36 else MAP_UUID if clock else POLICY_UUID
         require(independent and uuids==(ONE_GPU_UUID,PASSIVE_UUID,station),
                 "Unrecognized policy profile")
     if pmu:

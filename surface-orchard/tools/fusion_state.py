@@ -253,8 +253,10 @@ def profile_name(data):
 
 
 def automatic_profile(data):
-    if "auto_home36" in data:
+    if "auto_home36" in data or "auto_wireless" in data:
         if all(data.get(k) is True for k in ("auto_home36", "auto_map", "auto_policy", "auto_passive")):
+            if "auto_wireless" in data:
+                return "wifi.cfg" if data["auto_wireless"] is True else "private channel observer"
             return "home.cfg"
         return "private channel observer"
     if data.get("auto_map") is True:
