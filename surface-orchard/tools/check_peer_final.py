@@ -138,11 +138,15 @@ def finish(source, board, tmp, *, device=False, independent=False, policy=False,
         require((not channel_map or policy) and
                 (b"OrchardPeerMapHistory\0" in executable.data)==channel_map and
                 (b"OrchardPeerReceiptHistory\0" in executable.data)==channel_map and
+                (b"OrchardPeerStationTiming\0" in executable.data)==channel_map and
+                (b"ReadPolicyAndStationTimeOnce\0" in executable.data)==channel_map and
+                ("_orchard_host_sample_result" in executable.symbols)==channel_map and
+                ("_orchard_host_sample_arm" in executable.symbols)==channel_map and
                 ("_orchard_host_map_receipts" in executable.symbols)==channel_map and
                 ("_orchard_host_map_history" in executable.symbols)==channel_map,
                 "Mismatched channel observer")
-        require(all((item in executable.data)==policy for item in
-                    (b"ReadDualChannelPolicyOnce\0",b"OrchardPeerPolicyHistory\0")),
+        require((b"ReadDualChannelPolicyOnce\0" in executable.data)==(policy and not channel_map)
+                and (b"OrchardPeerPolicyHistory\0" in executable.data)==policy,
                 "Mismatched command or policy history")
         if device:
             require(board.kind=="dock" and functions <= executable.symbols.keys() and

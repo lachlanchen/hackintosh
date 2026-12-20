@@ -636,6 +636,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         station_flags = ["-DORCHARD_PEER_STATION"] if private_station else []
         if policy and name=="owner":
             station_flags.append("-DORCHARD_PEER_POLICY")
+            if channel_map:
+                station_flags.append("-DORCHARD_CHANNEL_MAP")
         clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
                "-DORCHARD_PEER_FIXTURE", "-I", ROOT/"radio/peer", *station_flags, *sanitize, ROOT/f"tests/peer_{name}.cpp",
                "-o", test], cxx=True)

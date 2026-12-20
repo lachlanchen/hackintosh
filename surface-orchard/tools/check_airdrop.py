@@ -523,14 +523,40 @@ def dual_channel(before, current, *, observer=False):
     return f"Last Marvell dual-channel policy read: {last}. No peer timing or transfer proof."
 
 
+def _repeatable_uint(before, current, key, low, high):
+    x, y = before.get(key), current.get(key)
+    return x if type(x) is int and type(y) is int and low <= x <= high and x == y else None
+
+
+def station_timing(before, current, *, observer=False):
+    """Only the paired observer's historical result, never an AWDL RX timestamp."""
+    if observer is not True:
+        return None
+    unknown = "No confirmed station clock pair."
+    report = _repeatable_uint(before, current, "OrchardPeerStationTiming", 0, (1 << 64) - 1)
+    if (_repeatable_uint(before, current, "OrchardPeerFirmwareBit15", 2, 2) is None or
+            _repeatable_uint(before, current, "OrchardPeerPolicyHistory", 5, 6) is None or
+            report is None):
+        return unknown
+    reason = {2 << 56: "failed", 3 << 56: "too slow", 4 << 56: "inconsistent"}.get(report)
+    if reason:
+        return f"Last station clock pair: {reason}."
+    delta, second, first = (report >> 40) & 65535, (report >> 20) & 0xfffff, report & 0xfffff
+    # StationClock.h bounds the whole pair to 65 ms with 1 us quantization.
+    if (report >> 56 != 5 or not 0 < first <= 1000000 or not 0 < second <= 1000000 or
+            not delta or (delta - 1) * 999 > 65000000):
+        return unknown
+    return (f"Last station clock pair: {first} and {second} ns round trips, "
+            f"{delta} us station delta. Not a peer receive timestamp or transfer.")
+
+
 def channel_observations(before, current, *, observer=False):
     """Only completed, repeatable observations from the map build. Never a grant."""
     if observer is not True:
         return ()
 
     def matching(key, low, high):
-        x, y = before.get(key), current.get(key)
-        return x if type(x) is int and type(y) is int and low <= x <= high and x == y else None
+        return _repeatable_uint(before, current, key, low, high)
 
     if matching("OrchardPeerFirmwareBit15", 2, 2) is None:
         return ("Channel observations unconfirmed.",)
@@ -632,10 +658,13 @@ def explain_survey(nodes, original):
         if boot and boot==peer_boot(after,current):
             print(dual_channel(nodes[0],current[0],
                                observer=before.get("auto_policy") is True and after.get("auto_policy") is True))
-            for line in channel_observations(nodes[0], current[0],
-                    observer=all(snap.get("auto_map") is True and snap.get("auto_policy") is True
-                                 for snap in (before, after))):
+            observer = all(snap.get("auto_map") is True and snap.get("auto_policy") is True
+                           for snap in (before, after))
+            for line in channel_observations(nodes[0], current[0], observer=observer):
                 print(line)
+            timing = station_timing(nodes[0], current[0], observer=observer)
+            if timing:
+                print(timing)
         print(peer_progress(current[0]))
         if boot and current[0].get("OrchardPeerCreateHistory") == 0:
             print("No peer capability offer recorded. Bluetooth discovery can still work without a peer link.")

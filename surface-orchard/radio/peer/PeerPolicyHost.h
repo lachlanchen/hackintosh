@@ -3,6 +3,9 @@
 #ifdef ORCHARD_VISIT_REHEARSAL
 #include "PeerVisitWire.h"
 #endif
+#ifdef ORCHARD_CHANNEL_MAP
+#include "StationClock.h"
+#endif
 
 /* Lifetime of the adapter, through final drain. Each device instance can
  * request one observation. No channel or policy value comes from userland. */
@@ -20,6 +23,8 @@ t_u32 orchard_host_policy_phase(const void *);
 #ifdef ORCHARD_CHANNEL_MAP
 t_u32 orchard_host_map_history(const void *);
 t_u64 orchard_host_map_receipts(const void *);
+int orchard_host_sample_arm(void *,t_u64);
+t_u64 orchard_host_sample_result(const void *);
 #endif
 #endif
 
@@ -34,6 +39,9 @@ typedef struct {
 #ifdef ORCHARD_CHANNEL_MAP
     t_u32 map_history;
     t_u64 sample_start,receipts;
+    t_u32 measure;
+    orchard_tsf_trial sample;
+    t_u64 witnessed[2], clock_report;
 #endif
     t_u8 ap[MLAN_MAC_ADDR_LENGTH], ports[2][MLAN_MAC_ADDR_LENGTH];
     mlan_ioctl_req request;
@@ -45,14 +53,24 @@ static inline t_u32 orchard_policy_phase(const orchard_policy_query *q)
     return __atomic_load_n(&q->phase,__ATOMIC_ACQUIRE);
 }
 
-static inline int orchard_policy_arm(orchard_policy_query *q,t_u64 stamp)
+static inline int orchard_policy_request_once(orchard_policy_query *q,t_u64 stamp,unsigned measure)
 {
     t_u64 idle=0;
     if (!q || !stamp || !__atomic_compare_exchange_n(&q->requested_at,&idle,stamp,0,
                                                       __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
         return 0;
+#ifdef ORCHARD_CHANNEL_MAP
+    q->measure=measure;
+#else
+    (void)measure;
+#endif
     __atomic_store_n(&q->phase,ORCHARD_POLICY_REQUESTED,__ATOMIC_RELEASE);
     return 1;
+}
+
+static inline int orchard_policy_arm(orchard_policy_query *q,t_u64 stamp)
+{
+    return orchard_policy_request_once(q,stamp,0);
 }
 
 /* The completion path can run under the command lock. Never inspect

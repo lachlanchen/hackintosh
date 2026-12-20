@@ -6,7 +6,11 @@ IOReturn OrchardPeerPump::setProperties(OSObject *value) {
         IOUserClient::clientHasPrivilege(current_task(),kIOClientPrivilegeAdministrator)!=kIOReturnSuccess)
         return kIOReturnNotPrivileged;
     auto *d=OSDynamicCast(OSDictionary,value);
+#ifdef ORCHARD_CHANNEL_MAP
+    if (!d || d->getCount()!=1 || d->getObject("ReadPolicyAndStationTimeOnce")!=kOSBooleanTrue)
+#else
     if (!d || d->getCount()!=1 || d->getObject("ReadDualChannelPolicyOnce")!=kOSBooleanTrue)
+#endif
         return kIOReturnUnsupported;
     if (!lock || isInactive() || !stationAC()) return kIOReturnNotReady;
     uint64_t now=0,empty=0;

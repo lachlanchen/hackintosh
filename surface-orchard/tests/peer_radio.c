@@ -31,6 +31,9 @@ static mlan_buffer tx, rx;
 static t_u8 out[WLAN_UPLD_SIZE], in[WLAN_UPLD_SIZE];
 static t_u64 now;
 static int locked, mapped, timer, writes, completions;
+#if defined(ORCHARD_POLICY_QUEUE) && defined(ORCHARD_CHANNEL_MAP)
+static int sample_clock_moves;
+#endif
 #ifdef ORCHARD_STATION_TIMEBASE
 static orchard_tsf_trial clock_trial;
 static t_u32 clock_generation;
@@ -78,6 +81,8 @@ static mlan_status continuous(t_void *c,t_u64 *stamp)
     assert(c==&adapter);
 #ifdef ORCHARD_STATION_TIMEBASE
     *stamp=++now;
+#elif defined(ORCHARD_POLICY_QUEUE) && defined(ORCHARD_CHANNEL_MAP)
+    *stamp=sample_clock_moves ? ++now : now;
 #elif defined(ORCHARD_STATION_RING)
     *stamp=advance_clock ? ++now : now;
 #else
@@ -154,6 +159,16 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
         writes=0;
     }
 #endif
+#if defined(ORCHARD_POLICY_QUEUE) && defined(ORCHARD_CHANNEL_MAP)
+    if (writes==8 && sample_clock_moves && adapter.orchard_policy.measure) {
+        const orchard_tsf_trial *sample=&adapter.orchard_policy.sample;
+        unsigned index=orchard_tsf_phase(sample)==ORCHARD_TSF_SECOND;
+        assert(mapped && adapter.mlan_processing && card.cmdrsp_buf==&rx && !secondary);
+        assert(adapter.curr_cmd==&node && node.pioctl_buf==&sample->io[index].request);
+        assert(!locked && load16(out+4)==HostCmd_CMD_GET_TSF);
+        writes=0;
+    }
+#endif
     if (writes==8 && adapter.orchard_secondary_owner && !adapter.orchard_probe_slot) {
         assert(mapped && adapter.mlan_processing && card.cmdrsp_buf==&rx);
         assert(secondary && adapter.orchard_secondary_owner==secondary && secondary->completed);
@@ -212,6 +227,18 @@ static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
     }
 #endif
 #ifdef ORCHARD_POLICY_QUEUE
+#ifdef ORCHARD_CHANNEL_MAP
+    orchard_tsf_trial *measurement=&adapter.orchard_policy.sample;
+    if (r==&measurement->io[0].request || r==&measurement->io[1].request) {
+        assert(orchard_host_policy_return(c,r,status));
+        const unsigned phase=orchard_tsf_phase(measurement);
+        assert(phase==ORCHARD_TSF_DONE1 || phase==ORCHARD_TSF_DONE2 || phase==ORCHARD_TSF_FAILED);
+        assert(orchard_host_policy_return(c,r,MLAN_STATUS_FAILURE));
+        assert(phase==orchard_tsf_phase(measurement));
+        ++completions;
+        return MLAN_STATUS_SUCCESS;
+    }
+#endif
     if (orchard_host_policy_return(c,r,status)) {
         assert(r==&adapter.orchard_policy.request);
         unsigned phase=orchard_host_policy_phase(c);

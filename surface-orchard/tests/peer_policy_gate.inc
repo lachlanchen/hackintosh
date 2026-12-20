@@ -19,7 +19,11 @@ struct OSDictionary : OSObject {
     const bool *value=kOSBooleanTrue;
     unsigned getCount() const { return count; }
     const bool *getObject(const char *key) const {
+#ifdef ORCHARD_CHANNEL_MAP
+        assert(!std::strcmp(key,"ReadPolicyAndStationTimeOnce"));
+#else
         assert(!std::strcmp(key,"ReadDualChannelPolicyOnce"));
+#endif
         return value;
     }
 };

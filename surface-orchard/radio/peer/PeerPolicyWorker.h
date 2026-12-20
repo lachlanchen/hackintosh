@@ -7,6 +7,7 @@
 #include "PeerWorker.h"
 #ifdef ORCHARD_CHANNEL_MAP
 #include "PeerMapReceipts.h"
+#include "PeerStationSample.h"
 #endif
 
 static inline int orchard_policy_owner(mlan_adapter *a,const orchard_secondary *s,t_u64 *now)
@@ -55,7 +56,10 @@ static inline int orchard_policy_worker(mlan_adapter *a)
     orchard_policy_query *q=&a->orchard_policy;
     const unsigned phase=orchard_policy_phase(q);
 #ifdef ORCHARD_CHANNEL_MAP
-    if (phase==ORCHARD_POLICY_ENABLED || phase==ORCHARD_POLICY_DISABLED) orchard_map_turn(a);
+    if (phase==ORCHARD_POLICY_ENABLED || phase==ORCHARD_POLICY_DISABLED) {
+        orchard_map_turn(a);
+        if (q->measure) return orchard_sample_worker(a);
+    }
 #endif
 #ifdef ORCHARD_VISIT_REHEARSAL
     if (phase==ORCHARD_POLICY_ENABLED || phase==ORCHARD_POLICY_DISABLED) return orchard_visit_poll(a);
@@ -81,8 +85,15 @@ static inline int orchard_policy_worker(mlan_adapter *a)
     if (next==ORCHARD_POLICY_ENABLED || next==ORCHARD_POLICY_DISABLED) {
         q->sample_start=now;
         __atomic_store_n(&q->receipts,ORCHARD_MAP_ARMED,__ATOMIC_RELEASE);
+        orchard_sample_begin(a,now);
     }
 #endif
     __atomic_store_n(&q->phase,next,__ATOMIC_RELEASE);
+#ifdef ORCHARD_CHANNEL_MAP
+    // The policy response may be the last interrupt on a quiet station.
+    // Dispatch only from the drained worker, never from the completion.
+    if (q->measure && (next==ORCHARD_POLICY_ENABLED || next==ORCHARD_POLICY_DISABLED))
+        return orchard_sample_worker(a);
+#endif
     return 0;
 }

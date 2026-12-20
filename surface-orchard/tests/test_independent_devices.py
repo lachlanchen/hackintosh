@@ -70,7 +70,12 @@ class Automatic(unittest.TestCase):
         self.assertTrue(data["auto_policy"])
         self.assertTrue(state.station_matches(data, [self.card]))
         self.assertNotIn("fusion_next", data)
-        self.assertEqual(state.automatic_profile(dict(data, auto_passive=True)), "private channel observer")
+        self.assertEqual(state.automatic_profile(dict(data, auto_passive=True)), "clock.cfg")
+        self.assertEqual(state.automatic_profile(data), "private channel observer")
+        for flag in ("auto_passive", "auto_policy"):
+            partial = dict(data, auto_passive=True)
+            partial[flag] = 1
+            self.assertEqual(state.automatic_profile(partial), "private channel observer")
         self.assertNotIn("auto_map", auto.observe(self.loaded, [], [self.radio], []))
         self.loaded += original
         self.assertNotIn("auto_map", self.observation())
@@ -128,19 +133,23 @@ class Automatic(unittest.TestCase):
         self.assertEqual(stage_sync.SYNC.shortcut, b"if chainloader /SB2/sync/OpenCore.efi; then\n  boot\nfi\n")
         with self.assertRaises(ValueError):
             stage_sync.project({}, b"")
+        self.assertEqual(stage_sync.CLOCK.shortcut, b"if chainloader /SB2/clock/OpenCore.efi; then\n  boot\nfi\n")
+        with self.assertRaises(ValueError):
+            stage_sync.project({}, b"", clock=True)
 
-    def test_only_exact_sync_profile_can_reach_publication(self):
+    def test_only_exact_radio_profiles_can_reach_publication(self):
         import stage_daily as daily
         import stage_sync as sync
-        with patch.object(daily, "verify_inputs", return_value=(1, {}, None, None)), \
-                patch.object(daily, "publish_verified") as write, \
-                patch.object(sync, "check", side_effect=ValueError("private check")) as verify:
-            files = {"config.plist": "a" * 64}
-            with self.assertRaisesRegex(ValueError, "independent policy profile"):
-                daily.add_profile(Path("missing-usb"), None, sync.SYNC, files, lambda *_: None)
-            verify.assert_not_called()
-            with patch.object(sync, "TREE", daily.fingerprint(files)):
-                with self.assertRaisesRegex(ValueError, "private check"):
-                    daily.add_profile(Path("missing-usb"), None, sync.SYNC, files, lambda *_: None)
-            verify.assert_called_once_with(sync.SYNC.profile, files)
-            write.assert_not_called()
+        for trial, tree, method in ((sync.SYNC, "TREE", "check"), (sync.CLOCK, "CLOCK_TREE", "check_clock")):
+            with patch.object(daily, "verify_inputs", return_value=(1, {}, None, None)), \
+                    patch.object(daily, "publish_verified") as write, \
+                    patch.object(sync, method, side_effect=ValueError("private check")) as verify:
+                files = {"config.plist": "a" * 64}
+                with self.assertRaisesRegex(ValueError, "independent policy profile"):
+                    daily.add_profile(Path("missing-usb"), None, trial, files, lambda *_: None)
+                verify.assert_not_called()
+                with patch.object(sync, tree, daily.fingerprint(files)):
+                    with self.assertRaisesRegex(ValueError, "private check"):
+                        daily.add_profile(Path("missing-usb"), None, trial, files, lambda *_: None)
+                verify.assert_called_once_with(trial.profile, files)
+                write.assert_not_called()

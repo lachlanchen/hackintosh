@@ -3,8 +3,11 @@
 @@ -102,1 +102,2 @@
 -    t_u32 policyReported;
 +    t_u32 policyReported;
-+    t_u32 mapReported, receiptsReported;
-@@ -1372,2 +1373,13 @@
++    t_u32 mapReported, receiptsReported, sampleReported;
+@@ -1365,1 +1366,1 @@
+-        if (stamp) orchard_host_policy_arm(host->adapter,stamp);
++        if (stamp) orchard_host_sample_arm(host->adapter,stamp);
+@@ -1372,2 +1373,16 @@
 -            host->controller->setProperty("OrchardPeerPolicyHistory",phase,32);
 -    }
 +            host->controller->setProperty("OrchardPeerPolicyHistory",phase,32);
@@ -19,4 +22,7 @@
 +        const auto bins=orchard_host_map_receipts(host->adapter);
 +        if (bins && !__atomic_exchange_n(&host->receiptsReported,1U,__ATOMIC_ACQ_REL))
 +            host->controller->setProperty("OrchardPeerReceiptHistory",bins,64);
++        const auto result=orchard_host_sample_result(host->adapter);
++        if (result && !__atomic_exchange_n(&host->sampleReported,1U,__ATOMIC_ACQ_REL))
++            host->controller->setProperty("OrchardPeerStationTiming",result,64);
 +    }

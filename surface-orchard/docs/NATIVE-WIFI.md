@@ -2559,10 +2559,10 @@ has yet been made on Sync.
 #### Channel assignment and receive time
 
 **Private build only.** Adding `--observe-map` to the independent
-`--observe-policy` build enables two observations. This is not in Auto,
+`--observe-policy` build enables three observations. This is not in Auto,
 Plus or Sync. There is no radio command at boot. The Sync helper does
 not admit this binary. `./orchard airdrop` requires the exact observer,
-one matched station and two consistent reads. Neither observation is an
+one matched station and two consistent reads. No observation is an
 input to the peer scheduler.
 
 1. The [channel map reader](../radio/peer/PeerChannelMap.h) observes
@@ -2585,11 +2585,32 @@ input to the peer scheduler.
    contents or addresses are published. A nonzero pair does not identify
    a local RX clock. Even a full extension still needs independent clock
    and station correlation before it can inform a discovery window.
+3. An explicit [paired sample](../radio/peer/PeerStationSample.h) uses
+   the existing GET policy admission on an associated non-peer channel.
+   After a valid policy reply (on **or** off), the drained MLAN worker can
+   enqueue two station GET_TSF requests, never a channel or policy SET.
+   The first can start on the policy response turn; the second can start
+   on the first clock response. Neither requires unrelated data traffic.
+   Separate request cells survive late callbacks. A response needs the
+   same station, association, country, two live ports and command bytes.
+   A concurrent clock owner, stale port or changed result cancels the
+   measurement, without rewriting the policy result.
+
+`OrchardPeerStationTiming` has a status in bits 56-63: 2 failed,
+3 too slow, 4 inconsistent, or 5 matched. Only a match contains payload:
+two 20-bit round trips in ns, first in bits 0-19, then second in 20-39,
+and the 16-bit TSF difference in microseconds in 40-55. The common
+[station bounds](../radio/clock/StationClock.h) are 1 ms per read,
+65 ms total, 1 us quantization and 1000 ppm. No absolute TSF is
+published. This is history, not a current clock, calibration of RX
+timestamps, channel permission or a peer link.
 
 Two private links (ASan/UBSan and TSan host fixtures) matched, including
 1,082 resolved imports. The queue tests covered 65,536 outer lengths,
 40 dispatched and released PCIe event fixtures, all 1,024 station
 packets delivered with 512 counted descriptors, and five one-way closes.
+The [paired station fixture](../tests/peer_station_sample.inc) adds
+eight accepted pairs, four idle-station sequences and 168 rejections.
 No physical event, clock, second channel or AirDrop transfer was tested
 by those fixtures.
 

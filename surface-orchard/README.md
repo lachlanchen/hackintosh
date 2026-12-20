@@ -21,13 +21,14 @@ On [Auto](docs/FUSION.md#auto), the Mac discovered an iPad and an iPhone
 in Finder after the [Bluetooth startup fix](docs/DAILY-USE.md#bluetooth-at-boot).
 The devices did not discover the Mac in the initial test. [Bluetooth advertising](docs/DAILY-USE.md#continuity)
 subsequently started, but the Apple peer Wi-Fi interface is still absent.
+A native send to the iPad reached Waiting, then Failed.
 No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
 **On the original Surface:** use plain internal macOS for daily work.
-For the latest attended USB test use [`configfile /sync.cfg`](docs/FUSION.md#sync)
+For the latest attended USB test use [`configfile /clock.cfg`](docs/FUSION.md#clock)
 on the prepared Kingston. **No A or T key.** This entry keeps automatic
-device startup while adding a manual [dual-channel Wi-Fi policy read](docs/NATIVE-WIFI.md#dual-channel-policy)
+device startup while adding a manual [policy and station clock check](docs/NATIVE-WIFI.md#channel-assignment-and-receive-time)
 and the [passive IR still](docs/CAMERA.md#independent-passive-infrared).
 The profile is verified on disk, not yet boot-tested. It does not enable
 CUDA or complete AirDrop. The older [One T](docs/FUSION.md#one) manual

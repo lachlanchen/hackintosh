@@ -254,6 +254,8 @@ def profile_name(data):
 
 def automatic_profile(data):
     if data.get("auto_map") is True:
+        if data.get("auto_policy") is True and data.get("auto_passive") is True:
+            return "clock.cfg"
         return "private channel observer"
     if data.get("auto_policy") is True and data.get("auto_passive") is True:
         return "sync.cfg"

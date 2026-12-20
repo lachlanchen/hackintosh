@@ -59,6 +59,18 @@ class DefaultTests(unittest.TestCase):
                 with patch.object(sync, "TREE", defaults.fingerprint(manual)):
                     defaults.check_usb(root)
                     self.assertIn("configfile /sync.cfg with no second hotkey", out.getvalue())
+                    newer, other = root / "clock.cfg", root / "SB2/clock"
+                    newer.write_bytes(sync.CLOCK.shortcut)
+                    self.assertRaises(ValueError, defaults.check_usb, root)
+                    other.mkdir()
+                    self.assertRaises(ValueError, defaults.check_usb, root)
+                    with patch.object(sync, "CLOCK_TREE", defaults.fingerprint(manual)):
+                        defaults.check_usb(root)
+                        self.assertIn("configfile /clock.cfg with no second hotkey", out.getvalue())
+                        newer.write_bytes(sync.SYNC.shortcut)
+                        self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root)
+                    newer.unlink()
+                    other.rmdir()
                     cfg.write_bytes(b"wrong")
                     self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root)
                     cfg.unlink()

@@ -5,7 +5,7 @@
 #error "Require both device slot checks and the private policy worker"
 #endif
 
-static void policy_start(unsigned shared)
+static void policy_start_mode(unsigned shared,unsigned measure)
 {
     static mlan_private peer;
     assert(!locked && !timer && !mapped);
@@ -31,11 +31,25 @@ static void policy_start(unsigned shared)
     assert(!adapter.curr_cmd && !writes && !locked && !mapped && !timer);
     assert(!orchard_host_policy_arm(&adapter,0));
     assert(!orchard_host_policy_arm(NULL,now));
-    assert(orchard_host_policy_arm(&adapter,now));
+#ifdef ORCHARD_CHANNEL_MAP
+    if (measure)
+        assert(orchard_host_sample_arm(&adapter,now));
+    else
+#else
+    assert(!measure);
+#endif
+        assert(orchard_host_policy_arm(&adapter,now));
+#ifdef ORCHARD_CHANNEL_MAP
+    assert(adapter.orchard_policy.measure==measure);
+    assert(!orchard_host_sample_arm(&adapter,now+1));
+    assert(adapter.orchard_policy.measure==measure);
+#endif
     assert(!orchard_host_policy_arm(&adapter,now+1));
     assert(!orchard_host_policy_return(&adapter,&overlap.request,MLAN_STATUS_SUCCESS));
     assert(orchard_host_policy_phase(&adapter)==ORCHARD_POLICY_REQUESTED);
 }
+
+static void policy_start(unsigned shared) { policy_start_mode(shared,0); }
 
 static void policy_queue(unsigned fault)
 {
@@ -79,6 +93,14 @@ static void policy_queue(unsigned fault)
     adapter.cmd_sent=MFALSE;
     mlan_process_pcie_interrupt_cb(&adapter,RX_CMD_RESP);
     assert(!adapter.mlan_processing && !adapter.cmd_resp_received && adapter.data_sent);
+#ifdef ORCHARD_CHANNEL_MAP
+    if (sample_clock_moves) {
+        assert(adapter.orchard_policy.measure && fault<2 && completions==before+1 && !locked);
+        assert(adapter.mc_policy==!value && adapter.curr_cmd==&node && writes==6 && mapped && timer);
+        assert(orchard_host_policy_phase(&adapter)==(value ? ORCHARD_POLICY_ENABLED : ORCHARD_POLICY_DISABLED));
+        return;
+    }
+#endif
     assert(!locked && !timer && !mapped && completions==before+1 && writes==8);
     assert(!adapter.curr_cmd && card.cmdrsp_buf==&rx && !node.pioctl_buf && !node.respbuf);
     const unsigned expected=fault>1 ? ORCHARD_POLICY_REFUSED :
@@ -95,6 +117,7 @@ static void policy_queue(unsigned fault)
 
 #ifdef ORCHARD_CHANNEL_MAP
 #include "peer_channel_map.inc"
+#include "peer_station_sample.inc"
 #endif
 #ifdef ORCHARD_VISIT_REHEARSAL
 #include "peer_visit_queue.inc"
@@ -133,6 +156,7 @@ int main(void)
 #endif
 #ifdef ORCHARD_CHANNEL_MAP
     map_queues();
+    sample_station_clock();
 #endif
     puts("DRCS queues: both startup paths, 20 preflight stops, 4 valid GETs, 32 failures, no policy writes.");
     return 0;

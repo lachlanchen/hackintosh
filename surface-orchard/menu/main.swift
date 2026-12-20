@@ -1126,14 +1126,19 @@ if CommandLine.arguments.contains("--test-refresh") {
     independent.removeValue(forKey: gpuKey)
     independent.removeValue(forKey: cameraKey)
     precondition(RadioBuild.profile(build: "24G720", drivers: independent) == daily)
-    var observer = UUID(uuidString: "405B7F38-073C-362A-ADEC-1C4A0C2BFF0D")!.uuid
-    var policyID = Data(bytes: &observer, count: 16)
-    independent[wifiKey] = ["OSBundleUUID": policyID]
-    precondition(RadioBuild.profile(build: "24G720", drivers: independent) == daily)
-    precondition(RadioBuild.profile(build: "24G999", drivers: independent) == .init(.unknown))
-    policyID[0] ^= 1
-    independent[wifiKey] = ["OSBundleUUID": policyID]
-    precondition(RadioBuild.profile(build: "24G720", drivers: independent) == .init(.unknown))
+    for id in ["405B7F38-073C-362A-ADEC-1C4A0C2BFF0D", "0648BD42-5E21-32AA-9163-AEA7BF60B2A6"] {
+        var observer = UUID(uuidString: id)!.uuid
+        var policyID = Data(bytes: &observer, count: 16)
+        independent[wifiKey] = ["OSBundleUUID": policyID]
+        precondition(RadioBuild.profile(build: "24G720", drivers: independent) == daily)
+        precondition(RadioBuild.profile(build: "24G999", drivers: independent) == .init(.unknown))
+        var conflicted = independent
+        conflicted["art.lazying.driver.OrchardRadioQualification"] = [:]
+        precondition(RadioBuild.profile(build: "24G720", drivers: conflicted) == .init(.unknown))
+        policyID[0] ^= 1
+        independent[wifiKey] = ["OSBundleUUID": policyID]
+        precondition(RadioBuild.profile(build: "24G720", drivers: independent) == .init(.unknown))
+    }
     independent[wifiKey] = ["OSBundleUUID": Data(bytes: &automatic, count: 16)]
     independent["art.lazying.driver.OrchardRadioQualification"] = [:]
     precondition(RadioBuild.profile(build: "24G720", drivers: independent) == .init(.unknown))

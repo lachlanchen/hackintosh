@@ -14,7 +14,11 @@ static bool observer(void) {
     NSData *uuid=radio[@"OSBundleUUID"];
     if (![uuid isKindOfClass:NSData.class] || uuid.length!=16) return false;
     NSUUID *idNumber=[[NSUUID alloc] initWithUUIDBytes:uuid.bytes];
+#ifdef ORCHARD_STATION_SAMPLE
+    return [idNumber.UUIDString isEqualToString:@"0648BD42-5E21-32AA-9163-AEA7BF60B2A6"];
+#else
     return [idNumber.UUIDString isEqualToString:@"405B7F38-073C-362A-ADEC-1C4A0C2BFF0D"];
+#endif
 }
 
 // The worker is an unpublished direct child. Reject a replacement or a
@@ -59,6 +63,10 @@ static bool ready(io_service_t card,io_service_t pump) {
         property(card,CFSTR("OrchardNativePort"))==(__bridge id)kCFBooleanTrue &&
         !property(card,CFSTR("OrchardStationStopped")) && !property(card,CFSTR("OrchardNoticeError")) &&
         !property(card,CFSTR("OrchardPeerPolicyHistory")) &&
+#ifdef ORCHARD_STATION_SAMPLE
+        !property(card,CFSTR("OrchardPeerStationTiming")) &&
+        !property(card,CFSTR("OrchardPeerReceiptHistory")) &&
+#endif
         number(card,CFSTR("IOLinkStatus"),3) && number(card,CFSTR("OrchardStationRoleResult"),1) &&
         number(card,CFSTR("OrchardPeerFirmwareBit15"),2) && number(card,CFSTR("OrchardPeerCreateHistory"),0);
 }
@@ -76,10 +84,17 @@ static int run(io_service_t card,io_service_t pump,bool request) {
     }
     if (getuid() || geteuid() || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return 77;
     char answer[16]={0};
+#ifdef ORCHARD_STATION_SAMPLE
+    puts("Only on the paired observer, on a non-peer channel, with work saved, screen visible and cameras off.");
+    puts("Type SAMPLE for one policy GET and up to two station clock GETs. No channel changes.");
+    if (!fgets(answer,sizeof(answer),stdin) || strcmp(answer,"SAMPLE\n") || !ready(card,pump)) return 77;
+    kern_return_t result=IORegistryEntrySetCFProperty(pump,CFSTR("ReadPolicyAndStationTimeOnce"),kCFBooleanTrue);
+#else
     puts("Only on Sync, with a non-peer channel, work saved, screen visible and camera lights off.");
     puts("Type READ for one policy GET. No channel changes.");
     if (!fgets(answer,sizeof(answer),stdin) || strcmp(answer,"READ\n") || !ready(card,pump)) return 77;
     kern_return_t result=IORegistryEntrySetCFProperty(pump,CFSTR("ReadDualChannelPolicyOnce"),kCFBooleanTrue);
+#endif
     if (result!=KERN_SUCCESS) {
         puts("Request not accepted. Do not retry.");
         return 77;
@@ -89,7 +104,12 @@ static int run(io_service_t card,io_service_t pump,bool request) {
         if (!property(card,CFSTR("OrchardPeerPolicyHistory"))) continue;
         const bool on=number(card,CFSTR("OrchardPeerPolicyHistory"),6);
         if (!on && !number(card,CFSTR("OrchardPeerPolicyHistory"),5)) break;
+#ifdef ORCHARD_STATION_SAMPLE
+        if (!property(card,CFSTR("OrchardPeerStationTiming"))) continue;
+        printf("Firmware reported policy %s. For the timing result run ./orchard airdrop.\n",on ? "on":"off");
+#else
         printf("Firmware reported policy %s. Not an AirDrop or timing result.\n",on ? "on":"off");
+#endif
         return 0;
     }
     puts("No confirmed result. Do not retry. Check ./orchard airdrop.");
@@ -98,7 +118,11 @@ static int run(io_service_t card,io_service_t pump,bool request) {
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
+#ifdef ORCHARD_STATION_SAMPLE
+        if (argc>2 || (argc==2 && strcmp(argv[1],"--sample-once"))) return 2;
+#else
         if (argc>2 || (argc==2 && strcmp(argv[1],"--read-once"))) return 2;
+#endif
         io_service_t card=uniqueService("MarvellW8897Controller"), pump=worker(card);
         int status=run(card,pump,argc==2);
         if (pump) IOObjectRelease(pump);

@@ -1,5 +1,58 @@
 # One boot for three attended tests
 
+## Clock
+
+**Original Surface, macOS 24G720 only.** This direct entry retains
+[Sync](#sync)'s AC Wi-Fi startup, Bluetooth support, on-demand color
+cameras, passive IR safety checks, touchscreen, USB typing guard and
+idle GTX qualification driver. Wi-Fi does not wait for a GTX test.
+Neither a clock request nor an IR exposure starts at login. It is not
+a CUDA driver, an AirDrop fix or an installer for another machine.
+
+For a **future attended boot**, save work and close Camera. With
+the base, charger, Kingston and separate network adapter attached,
+power off normally. Hold Volume Down at power-on. At GRUB press `c`,
+enter **`configfile /clock.cfg`**, press Return and choose macOS.
+No extra hotkey. After login check `./orchard startup`,
+`./orchard wifi-link`, `./orchard continuity --handoff`,
+`./orchard airdrop`, `./orchard infrared` and `./orchard gpu`.
+These checks do not start the camera or issue a GPU command.
+For the separate local IR test follow [passive still](CAMERA.md#independent-passive-infrared).
+Rollback: `configfile /auto.cfg` for the owner-tested USB station
+and color cameras, or shut down and remove the Kingston for daily macOS.
+
+**Optional clock sample, not a login job.** Only after confirming
+recovery, visible screen, stable AC and independent network, saved work,
+Camera closed and lights off, someone present and a joined station
+outside channels 6, 44 and 149. Run
+`bash scripts/build_policy_helper.sh --sample` unprivileged, then run
+the printed `request-station-time` path without arguments for preflight.
+Only after reviewing the helper and passing preflight, locally run that
+same binary with `sudo` and `--sample-once` and confirm `SAMPLE`.
+One GET checks firmware policy. On success up to two GET requests
+check the station clock. No channel changes. After the two-second
+descriptor window use `./orchard airdrop` for [the results](NATIVE-WIFI.md#channel-assignment-and-receive-time).
+Do not retry an inconclusive request. The Sync helper and Clock helper
+accept different driver identities and different keys.
+
+To reproduce privately, use Sync's build inputs with the additional
+`--observe-map` option for both builds. Use
+`python3 -B tools/stage_sync.py --clock prepare BUILD1 BUILD2`.
+The separate `--clock review`, `--clock publish` and `--clock check`
+actions target Clock only. Publication requires the reviewed login
+menu and the original Sync profile. Only the independent Wi-Fi
+executable may differ from Sync's 391 files.
+
+**2026-12-21:** Both private builds produced
+`2290d66c1d090a677c23986c51fd32a3fef62b93f7b68f1be3bc9a87739c9ef5`.
+The two menu builds agreed, all seven menu tests passed and the pinned
+menu was staged for next login with a verified rollback. On the live
+Auto boot both helpers found one controller and one worker, then
+refused that driver with exit 77 without sending a request. The
+Kingston writer verified all 391 files and the 1,042 recovery files
+with their rollback helpers. **Not boot-tested.** The next cold boot
+still needs confirmation of Wi-Fi join, Bluetooth and color capture.
+
 ## Sync
 
 **Original Surface Book 2, macOS 24G720, USB only.** This is the

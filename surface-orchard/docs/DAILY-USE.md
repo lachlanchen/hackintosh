@@ -155,6 +155,20 @@ separately, with Handoff, Wi-Fi and Bluetooth on and both devices signed
 into the same Apple Account. Copy a new harmless phrase and paste it
 promptly on the other device; reverse with a different phrase.
 
+**Auto, 24G720, December 20, second send.** With receiving set to
+Everyone, Finder and the native AirDrop share panel each showed the
+same owner iPad. Sending a new disposable three-line text file changed
+from Waiting to **Failed** on the recipient button. While it waited, the
+controller reported no peer capability offer or paired Skywalk port.
+No AWDL interface appeared in 66 seconds of interface samples. The
+system Wi-Fi service reported AWDL interface failures and Rapport
+reported discovery timeouts. Wi-Fi stayed joined on channel 36 and
+Bluetooth stayed powered. The share panel's application delegate got
+`didShareItems` after Done, **despite** the visible failure. Do not
+count that callback, a nearby-device tile or a Handoff listener as
+delivery. There was no confirmed receipt on the iPad, reverse visibility check
+or clipboard test in this run. No recipient names or payloads in Git.
+
 ## Check startup without mounting EFI
 
 On the recorded installation, log in and run

@@ -39,3 +39,25 @@
 -	/* Get BSS number and corresponding priv */
 +	orchard_map_history(pmadapter,pmbuf,eventcause);
 +	/* Get BSS number and corresponding priv */
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -48,4 +48,15 @@
+-int orchard_host_policy_return(void *adapter,const mlan_ioctl_req *r,mlan_status status)
+-{
+-	mlan_adapter *a=adapter;
+-	return a && orchard_policy_complete(&a->orchard_policy,r,status);
++int orchard_host_sample_arm(void *adapter,t_u64 stamp)
++{
++	mlan_adapter *a=adapter;
++	return a && orchard_policy_request_once(&a->orchard_policy,stamp,1);
++}
++t_u64 orchard_host_sample_result(const void *adapter)
++{
++	const mlan_adapter *a=adapter;
++	return a ? __atomic_load_n(&a->orchard_policy.clock_report,__ATOMIC_ACQUIRE) : 0;
++}
++int orchard_host_policy_return(void *adapter,const mlan_ioctl_req *r,mlan_status status)
++{
++	mlan_adapter *a=adapter;
++	if (a && orchard_sample_return(a,r,status)) return 1;
++	return a && orchard_policy_complete(&a->orchard_policy,r,status);

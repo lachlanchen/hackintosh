@@ -69,6 +69,19 @@ def prepare(video, names, target, files):
     validate(target, files)
 
 
+def direct_profiles():
+    """Oldest first. The writer and read-only recommendation use the same pins."""
+    import stage_auto as auto
+    import stage_plus as plus
+    import stage_sync as sync
+    return {trial.slug: (trial, tree, verify) for trial, tree, verify in (
+        (auto.AUTO, auto.TREE, auto.check),
+        (plus.PLUS, plus.TREE, plus.check),
+        (sync.SYNC, sync.TREE, sync.check),
+        (sync.CLOCK, sync.CLOCK_TREE, sync.check_clock),
+    )}
+
+
 def add_profile(usb, installed, trial, files, verify):
     # Opt-in, additive only. Never replace a boot entry or set a default.
     part, protected, _, _ = verify_inputs(usb, installed)
@@ -76,21 +89,10 @@ def add_profile(usb, installed, trial, files, verify):
     if trial.slug in MENU_REVISIONS:
         if type(trial) is not Choice or MENU_REVISIONS[trial.slug] != trial.revision:
             raise ValueError("The combined entry requires the timed daily menu")
-    elif trial.slug == "auto":
-        import stage_auto as auto
-        if type(trial) is not Trial or trial != auto.AUTO or fingerprint(files) != auto.TREE:
-            raise ValueError("Expected the reviewed independent station and video trial")
-        verify = auto.check
-    elif trial.slug == "plus":
-        import stage_plus as plus
-        if type(trial) is not Trial or trial != plus.PLUS or fingerprint(files) != plus.TREE:
-            raise ValueError("Expected the reviewed independent passive camera profile")
-        verify = plus.check
-    elif trial.slug == "sync":
-        import stage_sync as sync
-        if type(trial) is not Trial or trial != sync.SYNC or fingerprint(files) != sync.TREE:
-            raise ValueError("Expected the reviewed independent policy profile")
-        verify = sync.check
+    elif entry := direct_profiles().get(trial.slug):
+        reviewed, expected, verify = entry
+        if type(trial) is not Trial or trial != reviewed or fingerprint(files) != expected:
+            raise ValueError("Expected the reviewed independent policy profile: " + reviewed.slug)
     elif type(trial) is not Trial or (trial.slug, trial.revision) not in (
             ("daily",""), ("station","-5"), ("lab","-2"), ("native","-12"), ("preview","-1"),
             ("compute","-1"), ("pair","-1"), ("fusion","-1"), ("all","-1"), ("work","-1")):

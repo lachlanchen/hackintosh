@@ -388,6 +388,39 @@ class StationCheck(unittest.TestCase):
                 self.assertNotIn("descriptors", result)
                 self.assertNotIn("private", result)
 
+    def test_station_clock_pair_needs_both_confirmed_snapshots(self):
+        def packed(d, a, b):
+            return (5 << 56) | (d << 40) | (b << 20) | a
+
+        def row(value, bit=2, policy=6):
+            return dict(OrchardPeerStationTiming=value, OrchardPeerFirmwareBit15=bit,
+                        OrchardPeerPolicyHistory=policy)
+
+        sample = packed(300, 100000, 120000)
+        for observer in (1, None, False):
+            self.assertIsNone(check.station_timing(row(sample), row(sample), observer=observer))
+        for policy in (5, 6):
+            record = row(sample, policy=policy)
+            result = check.station_timing(record, record, observer=True)
+            self.assertIn("100000 and 120000 ns", result)
+            self.assertIn("300 us station delta", result)
+            self.assertIn("Not a peer receive timestamp", result)
+        for value, reason in ((2, "failed"), (3, "too slow"), (4, "inconsistent")):
+            record = row(value << 56)
+            self.assertIn(reason, check.station_timing(record, record, observer=True))
+        for change in (row(sample + 1), row(float(sample)), row(sample, policy=5),
+                       row(sample, policy=6.0), row(sample, bit=2.0), {}, row("private")):
+            for a, b in ((row(sample), change), (change, row(sample))):
+                self.assertEqual(check.station_timing(a, b, observer=True),
+                                 "No confirmed station clock pair.")
+        bound = row(packed(65066, 1000000, 1000000))
+        self.assertIn("65066 us", check.station_timing(bound, bound, observer=True))
+        for bad in (0, -1, 1 << 64, float(sample), True, None, "private", (3 << 56) | 1,
+                    6 << 56, packed(0, 1, 1), packed(1, 0, 1), packed(1, 1, 0),
+                    packed(1, 1000001, 1), packed(1, 1, 1000001), packed(65067, 1, 1)):
+            self.assertEqual(check.station_timing(row(bad), row(bad), observer=True),
+                             "No confirmed station clock pair.")
+
     def test_discovery_evidence_separates_packet_from_validated_message(self):
         def report(word,history=259):
             return check.peer_discovery(dict(OrchardPeerDiscovery=word,OrchardPeerCreateHistory=history))
