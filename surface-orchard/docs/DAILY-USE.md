@@ -141,9 +141,12 @@ domain was absent. The only preference added was the boolean
 `LE.SupportsMultipleAdvertising = false`, in that system domain alone.
 With no Bluetooth clients connected and a separate network, a single
 service restart applied it. In its first minute the service logged
-one single-instance selection, 23 advertising successes, two failed
-starts and no more stack-not-started messages. Those are event counts,
-not packets, distinct peers or proof of remote reception.
+one single-instance selection, **12 successful starts and 11 successful
+stops**, two failed starts and no more stack-not-started messages.
+The previous count of 23 combined both directions. On this build even
+a stop with a nonzero status can say "successfully". The check now
+requires the named operation and status zero. These are Bluetooth
+service events, not packets, distinct peers or proof of remote reception.
 
 This is an OS-specific workaround, not part of any kext or a generic
 installation step. Neither startup nor these checks change it. To undo
@@ -154,8 +157,10 @@ removes exactly the added key; let it take effect at the next ordinary boot.
 If there are other settings, preserve them and review individually. Do
 not restart Bluetooth during a call or with Bluetooth-only input.
 
-The working station was on channel 36. That is outside the current
+The working Auto station was on channel 36. That is outside Auto's
 [same-channel peer policy](../radio/peer/PeerCapability.hpp) (6, 44, 149).
+The [wireless trial](FUSION.md#wireless-medium) also admits a primary
+of 36, subject to the active channel list, and uses wireless media.
 No paired AWDL interface was published. On an outside channel,
 `./orchard wifi-link` compares the existing [Wi-Fi cache](https://developer.apple.com/documentation/corewlan/cwinterface/cachedscanresults%28%29)
 with Apple's supported 20 MHz channels twice. On Auto it found entries
@@ -185,7 +190,10 @@ Bluetooth stayed powered. The share panel's application delegate got
 `didShareItems` after Done, **despite** the visible failure. Do not
 count that callback, a nearby-device tile or a Handoff listener as
 delivery. There was no confirmed receipt on the iPad, reverse visibility check
-or clipboard test in this run. No recipient names or payloads in Git.
+or clipboard test in this run. Across the send window the Bluetooth
+service reported five successful starts, five successful stops and no
+failed starts. These counts do not identify a specific advertisement.
+No recipient names or payloads in Git.
 
 ### Check receipt on an iPad or iPhone
 

@@ -22,9 +22,11 @@ TOKENS = {
     "single instance": "using a single advertising instance",
     "multi init attempts": "le_initmultipleadvertising",
     "stack not started": "stack is not started",
-    "successful starts": "advertising success",
+    "successful starts": "started advertising successfully",
+    "successful stops": "stopped advertising successfully",
     "failed starts": "failed to start advertising",
 }
+SUCCESS = re.compile(r"(started|stopped) advertising successfully[ ,:.]*(?:with )?status\s*=\s*0")
 
 
 def single_instance(path=PREF):
@@ -44,13 +46,16 @@ def counts(raw, pid):
             row = json.loads(line)
         except ValueError:
             continue
-        if (not isinstance(row, dict) or row.get("processID") != pid or
+        if (not isinstance(row, dict) or type(row.get("processID")) is not int or row["processID"] != pid or
                 row.get("processImagePath") != "/usr/sbin/bluetoothd" or
                 row.get("subsystem") != "com.apple.bluetooth" or
                 not isinstance(row.get("eventMessage"), str)):
             continue
         message = row["eventMessage"].lower()
-        result.update(key for key, phrase in TOKENS.items() if phrase in message)
+        # On 24G720 even a stop with nonzero status can say "successfully".
+        for key, phrase in TOKENS.items():
+            if phrase in message and (not key.startswith("successful ") or SUCCESS.fullmatch(message)):
+                result[key] += 1
     return result
 
 

@@ -480,7 +480,7 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
 
 def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False,
           private_station=False, independent=False, policy=False, channel_map=False, home36=False,
-          wireless_medium=False):
+          wireless_medium=False, rx_evidence=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -488,6 +488,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not channel_map or policy, "Channel mapping requires the policy overlay")
     require(not home36 or channel_map, "Primary 36 requires the isolated mapped station")
     require(not wireless_medium or home36, "Wireless medium requires the Home overlay")
+    require(not rx_evidence or wireless_medium, "Discovery reasons require wireless media")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -568,6 +569,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     direct = ["-DWIFI_DIRECT_SUPPORT", "-DORCHARD_PEER_FIXTURE"]
     if home36:
         direct.append("-DORCHARD_HOME_36")
+    if rx_evidence:
+        direct.append("-DORCHARD_RX_EVIDENCE")
     if private_station:
         direct.append("-DORCHARD_PEER_STATION")
     if revision in CONTROLLERS:
@@ -652,6 +655,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         station_flags = ["-DORCHARD_PEER_STATION"] if private_station else []
         if home36:
             station_flags.append("-DORCHARD_HOME_36")
+        if rx_evidence:
+            station_flags.append("-DORCHARD_RX_EVIDENCE")
         if policy and name=="owner":
             station_flags.append("-DORCHARD_PEER_POLICY")
             if channel_map:

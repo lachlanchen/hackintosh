@@ -121,7 +121,11 @@ uint32_t homeTurn(Context *host,uint64_t token,bool first,bool &pending) {
     pending=filter!=OrchardActionReleased && filter!=OrchardActionUncertain &&
             !(phase==OrchardPredictRetired && filter==OrchardActionIdle);
     if (pending && !first) thread_call_enter(host->mainCall);
+#ifdef ORCHARD_RX_EVIDENCE
+    return 0x11000000u|(phase<<20)|(filter<<8)|flags;
+#else
     return 0x10000000u|(phase<<20)|(filter<<8)|flags;
+#endif
 }
 
 #include "PeerTurn.hpp"

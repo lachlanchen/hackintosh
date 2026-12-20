@@ -50,13 +50,20 @@ class Continuity(unittest.TestCase):
 
     def test_count_only_matching_bluetooth_process_and_explicit_outcomes(self):
         item = {"processID": 779, "processImagePath": "/usr/sbin/bluetoothd",
-                "subsystem": "com.apple.bluetooth", "eventMessage": "Advertising successful (private)"}
+                "subsystem": "com.apple.bluetooth", "eventMessage": "Started advertising successfully status = 0"}
         rows = [item, dict(item, processID=800), dict(item, processImagePath="arbitrary"),
                 dict(item, subsystem="foreign"), dict(item, eventMessage="start advertising error: (null)"),
                 dict(item, eventMessage="Failed to start advertising"), dict(item, eventMessage=None),
-                {"count": 5}, False]
+                dict(item, processID=779.0), {"count": 5}, False]
+        rows.extend(dict(item, eventMessage=text) for text in (
+            "Stopped advertising successfully, status = 0", "Advertising successful (private)",
+            "Started advertising successfully", "Started advertising successfully, status = 0x01",
+            "Started advertising successfully status = 0 then failed",
+            "Stopped advertising successfully status = 4073",
+            "Not started advertising successfully status = 0",
+            "Stopped advertising successfully with status = 1 status = 0"))
         report = c.counts(b"bad\n" + b"\n".join(json.dumps(r).encode() for r in rows), 779)
-        self.assertEqual(report, {"successful starts": 1, "failed starts": 1})
+        self.assertEqual(report, {"successful starts": 1, "successful stops": 1, "failed starts": 1})
 
     def test_uses_current_bluetooth_start_not_earlier_pid(self):
         with patch.object(c, "read", side_effect=[b"Sun Dec 20 20:38:31 2020", None]) as read:

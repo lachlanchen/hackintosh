@@ -663,9 +663,12 @@ def peer_discovery(node):
     if sample is None:
         return "No on-channel discovery report."
     invalid="Unconfirmed on-channel discovery report."
-    if type(sample) is not int or sample>>24!=0x10 or claimed_history(node) is None:
+    if type(sample) is not int or sample>>24 not in (0x10,0x11) or claimed_history(node) is None:
         return invalid
-    flags,action,step,phase=sample&255,(sample>>8)&255,(sample>>16)&15,(sample>>20)&15
+    flags,action,step,phase=sample&31,(sample>>8)&255,(sample>>16)&15,(sample>>20)&15
+    reasons=sample&0xe0
+    if (reasons and (sample>>24!=0x11 or not flags&4)) or (reasons&128 and not flags&8):
+        return invalid
     transfer=1<=action<=4
     if not phase or action>7 or step>=len(FILTER_STEPS) or (step and not transfer):
         return invalid
@@ -682,7 +685,12 @@ def peer_discovery(node):
     if transfer:
         state=("sent","response","complete","failed")[action-1]
         worker+=f"; filter {FILTER_STEPS[step]} {state}"
-    return f"On-channel discovery: {status}; {worker}; {close}. No timing or transfer proof."
+    notes=""
+    if reasons:
+        labels=((32,"missing or unsupported radio header"),(64,"integrity not confirmed"),
+                (128,"unusable RX timestamp"))
+        notes=" Rejections across this window: "+", ".join(note for bit,note in labels if reasons&bit)+"."
+    return f"On-channel discovery: {status}; {worker}; {close}.{notes} No timing or transfer proof."
 
 
 def explain_creation(before, current):

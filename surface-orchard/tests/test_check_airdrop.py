@@ -506,6 +506,26 @@ class StationCheck(unittest.TestCase):
         for bits in (None,True,1,3,258,512):
             self.assertIn("Unconfirmed",report(0x1080061f,bits))
 
+    def test_discovery_reasons_require_version_and_corresponding_progress(self):
+        for version in (0x10,0x11,0x12):
+            for byte in range(256):
+                word=(version<<24)|0x800600|byte
+                node=dict(OrchardPeerDiscovery=word,OrchardPeerCreateHistory=259)
+                outcome=check.peer_discovery(node)
+                flags=byte&31
+                accepted=(version in (0x10,0x11) and flags in (1,3,7,15,31) and
+                          (byte<32 or (version==0x11 and flags>=7 and (byte<128 or flags>=15))))
+                self.assertEqual(outcome.startswith("On-channel"),accepted,hex(word))
+                self.assertEqual("Rejections across" in outcome,accepted and byte>=32)
+                for bit,note in ((32,"radio header"),(64,"integrity"),(128,"RX timestamp")):
+                    self.assertEqual(note in outcome,accepted and bool(byte&bit))
+                if accepted:
+                    self.assertIn("No timing or transfer proof",outcome)
+                node["OrchardPeerCreateHistory"]=3
+                self.assertIn("Unconfirmed",check.peer_discovery(node))
+        self.assertIn("Unconfirmed",check.peer_discovery(
+            dict(OrchardPeerDiscovery=0x113005ef,OrchardPeerCreateHistory=259)))
+
     @patch("check_airdrop.powered_controller")
     @patch("check_airdrop.report")
     @patch("check_airdrop.registry")

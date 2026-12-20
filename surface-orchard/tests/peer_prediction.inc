@@ -75,6 +75,12 @@ static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned
 }
 
 enum { CorruptAction=1, ShortBuffer, FilterBusy, WrongWindow, WrongProbe, MissingFCS, BrokenFCS };
+#ifdef ORCHARD_RX_EVIDENCE
+enum { HomeUnrelated=BrokenFCS+1, HomeMissingInfo, HomeNoFlags, HomeBadTime, HomeLast=HomeBadTime,
+       HomeReceipt=255 };
+#else
+enum { HomeLast=BrokenFCS, HomeReceipt=31 };
+#endif
 
 static int binding_clock;
 
@@ -128,6 +134,22 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
         bytes=keep_fcs(raw,RxBytes-PCIE_INTF_HEADER_LEN,bytes);
     if (fault==BrokenFCS) raw[bytes-1]^=1;
     if (fault==MissingFCS) raw[Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,flags)]=0;
+#ifdef ORCHARD_RX_EVIDENCE
+    if (fault==HomeUnrelated || fault==HomeNoFlags)
+        ((RxPD *)raw)->flags=RXPD_FLAG_EXTRA_HEADER;
+    if (fault==HomeUnrelated) raw[bytes-77-16]^=1;
+    if (fault==HomeMissingInfo) {
+        RxPD *r=(RxPD *)raw;
+        const unsigned offset=Rx_PD_SIZEOF((&adapter));
+        assert(r->rx_pkt_offset==offset+sizeof(rxpd_extra_info));
+        __builtin_memmove(raw+offset,raw+r->rx_pkt_offset,r->rx_pkt_length);
+        r->rx_pkt_offset=offset;
+        r->flags=0;
+        bytes-=sizeof(rxpd_extra_info);
+    }
+    if (fault==HomeBadTime)
+        raw[Rx_PD_SIZEOF((&adapter))+__builtin_offsetof(rxpd_extra_info,timestamp)+10]=0xff;
+#endif
     store16(hdr,bytes+PCIE_INTF_HEADER_LEN);
     store16(hdr+2,MLAN_TYPE_DATA);
     orchard_probe *owner=adapter.orchard_probe_slot;
@@ -658,13 +680,20 @@ static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
             const t_u8 addr[6]={2,8,0,0,0,2};
             __builtin_memcpy(candidate.remote,addr,6);
             store16(fields+32,65535);
-            for (unsigned bad=CorruptAction;bad<=BrokenFCS;++bad) {
+            for (unsigned bad=CorruptAction;bad<=HomeLast;++bad) {
                 predict_packet(&candidate,fields,tsf*1000,1,0,bad);
-                assert(s->target.phase==OrchardPredictListening && !orchard_neighbor(&adapter,&s->peer));
+                assert(s->target.phase==OrchardPredictListening && !orchard_neighbor(&adapter,&s->peer) &&
+                       !s->pending.stamp.early_ns && !s->management.length && !s->count);
+#ifdef ORCHARD_RX_EVIDENCE
+                const unsigned high=(bad>=MissingFCS ? OrchardHomeIntegrity : 0) |
+                                    (bad>=HomeMissingInfo ? OrchardHomeNoRadio : 0) |
+                                    (bad==HomeBadTime ? OrchardHomeNoStamp : 0);
+                assert(s->home==(high|(bad==HomeBadTime ? 15u : 7u)));
+#endif
             }
             predict_packet(&candidate,fields,tsf*1000,1,0,0);
             assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns &&
-                   orchard_aw_same_peer(&s->peer,&candidate) && s->home==31);
+                   orchard_aw_same_peer(&s->peer,&candidate) && s->home==HomeReceipt);
         }
         now=p->result.requested_ns+100000000;
         peer_handoff_home(now,0,0);
@@ -1083,7 +1112,7 @@ static void prediction_cases(t_u8 fields[77])
     watch_round=0;
     const unsigned before_home=ingress.progressed;
     home_listen(&first,&second,fields);
-    assert(ingress.progressed==before_home+BrokenFCS+1);
+    assert(ingress.progressed==before_home+HomeLast+1);
     adapter.region_channel[0]=(region_chan_t){0};
     for (unsigned i=0;i<RingSize;++i) {
         const mlan_buffer *p=card.rx_buf_list[i];

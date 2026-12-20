@@ -95,6 +95,11 @@ extern "C" void peer_handoff_home(t_u64 stamp,bool start,bool finished) {
     assert(!Host::homeTurn(&host,token+1,start,pending) && !pending);
     const auto receipt=Host::homeTurn(&host,token,start,pending);
     assert(receipt && (receipt&255)==host.peerRenew.prediction.home && pending!=finished);
+#ifdef ORCHARD_RX_EVIDENCE
+    assert((receipt>>24)==0x11);
+#else
+    assert((receipt>>24)==0x10);
+#endif
     assert(!Host::homeTurn(&host,token,true,pending) && !pending);
     path->leave(finished ? 0 : 1);
 }

@@ -23,6 +23,12 @@ enum {
     OrchardHomeQueued=1u, OrchardHomeOpened=2u, OrchardHomePacket=4u,
     OrchardHomeApple=8u, OrchardHomeTimed=16u
 };
+#ifdef ORCHARD_RX_EVIDENCE
+// Aggregate rejection reasons, never a source of authority for a frame.
+enum {
+    OrchardHomeNoRadio=32u, OrchardHomeIntegrity=64u, OrchardHomeNoStamp=128u
+};
+#endif
 
 /* Mutable only by the phase owner. Single attempt per registration. */
 typedef struct {

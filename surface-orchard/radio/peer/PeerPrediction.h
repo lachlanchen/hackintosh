@@ -94,6 +94,32 @@ static inline void orchard_predict_copy(orchard_management *m,const mlan_buffer 
     m->length=OrchardMgmtHeader+body;
 }
 
+#ifdef ORCHARD_RX_EVIDENCE
+/* Rejected frames only. The worker has already bounded the descriptor,
+ * matched its band/channel and verified the current association. Only a
+ * recognizable prefix counts. Do not infer a trailer or trust this body. */
+static inline void orchard_home_rejection(orchard_prediction *s,mlan_adapter *a,
+        const wlan_mgmt_pkt *f,unsigned len,t_u32 reason)
+{
+    static const t_u8 broadcast[]={255,255,255,255,255,255};
+    static const t_u8 cluster[]={0,0x25,0,0xff,0x94,0x73};
+    static const t_u8 action[]={0x7f,0,0x17,0xf2,8,0x10};
+    if (len<=sizeof(*f)+OrchardMgmtAction ||
+        len>sizeof(*f)+OrchardMgmtAction+OrchardMgmtFields+4 ||
+        wlan_le16_to_cpu(f->frm_len)!=len-sizeof(*f) ||
+        wlan_le16_to_cpu(f->wlan_header.frm_ctl)!=0xd0 ||
+        (wlan_le16_to_cpu(f->wlan_header.seq_ctl)&15) ||
+        __builtin_memcmp(f->wlan_header.addr1,broadcast,6) ||
+        __builtin_memcmp(f->wlan_header.addr3,cluster,6)) return;
+    const t_u8 *body=(const t_u8 *)f+sizeof(*f);
+    if (__builtin_memcmp(body,action,sizeof(action)) || (body[6]!=0 && body[6]!=3) || body[7]) return;
+    orchard_peer_binding peer=s->peer;
+    __builtin_memcpy(peer.remote,f->wlan_header.addr2,6);
+    if (orchard_neighbor(a,&peer) && __builtin_memcmp(peer.remote,s->registration.bssid,6))
+        __atomic_fetch_or(&s->home,reason,__ATOMIC_RELEASE);
+}
+#endif
+
 /* Resolve one sender only for the Apple-created port. Read an address
  * into a temporary candidate after checking the complete ring span.
  * Only the original strict action + timestamp reader can bind it. */
@@ -115,7 +141,13 @@ static inline unsigned orchard_home_arrival(orchard_prediction *s,mlan_adapter *
         (chan&15)!=(s->peer.channel==6 ? BAND_2GHZ : BAND_5GHZ)) return 0;
     __atomic_fetch_or(&s->home,OrchardHomePacket,__ATOMIC_RELEASE);
     if (off<base+sizeof(rxpd_extra_info) ||
-        r->flags!=(RXPD_FLAG_EXTRA_HEADER|RXPD_FLAG_RADIOTAP_HEADER_EXTRA)) return 0;
+        r->flags!=(RXPD_FLAG_EXTRA_HEADER|RXPD_FLAG_RADIOTAP_HEADER_EXTRA)) {
+#ifdef ORCHARD_RX_EVIDENCE
+        orchard_home_rejection(s,a,(const wlan_mgmt_pkt *)(p->pbuf+p->data_offset+off),len,
+                               OrchardHomeNoRadio);
+#endif
+        return 0;
+    }
     const t_u8 *raw=p->pbuf+p->data_offset;
     const wlan_mgmt_pkt *f=(const wlan_mgmt_pkt *)(raw+off);
     orchard_peer_binding candidate=s->peer;
@@ -123,13 +155,26 @@ static inline unsigned orchard_home_arrival(orchard_prediction *s,mlan_adapter *
     if (!orchard_neighbor(a,&candidate) ||
         !__builtin_memcmp(candidate.remote,s->registration.bssid,6) ||
         raw[base+__builtin_offsetof(rxpd_extra_info,plcp_crc_failed)] ||
-        !orchard_aw_action(f,len,&candidate,raw[base+__builtin_offsetof(rxpd_extra_info,flags)])) return 0;
+        !orchard_aw_action(f,len,&candidate,raw[base+__builtin_offsetof(rxpd_extra_info,flags)])) {
+#ifdef ORCHARD_RX_EVIDENCE
+        orchard_home_rejection(s,a,f,len,OrchardHomeIntegrity);
+#endif
+        return 0;
+    }
     __atomic_fetch_or(&s->home,OrchardHomeApple,__ATOMIC_RELEASE);
     const unsigned body=orchard_aw_take(&s->pending,a,p,capacity,&candidate);
     if (body) {
         s->peer=candidate;
         __atomic_fetch_or(&s->home,OrchardHomeTimed,__ATOMIC_RELEASE);
     }
+#ifdef ORCHARD_RX_EVIDENCE
+    else {
+        orchard_rx_stamp stamp={0};
+        const unsigned tail=raw[base+__builtin_offsetof(rxpd_extra_info,flags)]==0x50 ? 4 : 0;
+        if (!orchard_aw_stamp(r,raw+base,candidate.channel,len-sizeof(*f)-tail,&stamp))
+            __atomic_fetch_or(&s->home,OrchardHomeNoStamp,__ATOMIC_RELEASE);
+    }
+#endif
     return body;
 }
 

@@ -2907,6 +2907,43 @@ Verify reverse visibility from an iPad and an actual file on the device.
 Test Universal Clipboard separately. Do not change the saved service
 or turn off the independent adapter to force a result.
 
+#### Distinguishing rejected discovery frames
+
+For a separate, uninstalled build only, add `--rx-evidence` after
+`--wireless-medium` when using `tools/build_peer_device.py`. This is
+not in the verified wireless USB image. There is no registration
+request, additional receiver, monitor mode, radio command, channel
+change or data send in this option. It preserves the same independent
+AC startup and requires all of the wireless build prerequisites.
+
+After a confirmed Apple claim, `./orchard airdrop` checks two copies
+of the report. The original version (0x10) and the new version
+(0x11) have identical progress flags in bits 0-4. The new version can
+report why **some** frames failed across that observation window:
+
+| Bit | Evidence on a rejected frame |
+| --- | --- |
+| 5 | Matching broadcast discovery prefix, missing or unsupported radio header. |
+| 6 | Matching prefix but no confirmed integrity, including PLCP or FCS problems. |
+| 7 | Integrity check passed but the RX timestamp could not be used. |
+
+A prefix does not authenticate the sender. The receiver checks the
+current association, authorized port, filter epoch, receive bounds,
+channel, fragment, address classes and prefix before recording a
+reason. It never records an address, payload, timestamp or frame count.
+The bits are cumulative, not necessarily from the same packet.
+Missing flags do not prove success. Reasons cannot create a
+registration, bind the sender, extend a window, or authorize a send.
+Even a timed candidate needs independent clock measurements.
+
+The [queue fixture](../tests/peer_prediction.inc) exercises missing
+metadata both with the bytes absent and with a missing header flag.
+It checks unrelated traffic, damaged and missing FCS, a bad timestamp,
+and recovery with a valid packet without retaining earlier frame data.
+The [report tests](../tests/test_check_airdrop.py) check all 256 low
+bytes for both versions, an unknown version and incomplete claims.
+These are host tests, not a physical iPad observation.
+
 ### Home channel 36
 
 On Auto, the actual station joined a 5 GHz network on channel 36.
