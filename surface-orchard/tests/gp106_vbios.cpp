@@ -140,6 +140,9 @@ Buffer romFixture(unsigned prefix, unsigned gap, bool extend, bool both, unsigne
 #if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
 #include "gp106_directory.inc"
 #endif
+#ifdef ORCHARD_NVDRIVER_REFERENCE
+#include "gp106_nvdriver.inc"
+#endif
 #ifdef ORCHARD_DMEM_WORDS
 #include "gp106_dmem.inc"
 #endif
@@ -559,6 +562,10 @@ static void secondInterface() {
 #endif
 
 int main(int argc, char **argv) {
+#ifdef ORCHARD_NVDRIVER_REFERENCE
+    if (argc!=1) return 77;
+    comparePacks();
+#endif
 #ifdef ORCHARD_BANK_REPLAY
     checkDirectory();
 #endif

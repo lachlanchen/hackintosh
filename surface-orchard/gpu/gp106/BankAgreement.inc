@@ -130,6 +130,55 @@ bool samePointers(const Reader &r) {
 }
 
 #if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
+// Only called after samePointers(), a complete DEVINIT interface parse and
+// bounded placement. Neither upstream driver is linked into this reader.
+static uint32_t packingConflicts(const Reader &r) {
+    const auto &l=r.layout;
+    const auto &a=l.devinit;
+    const auto *data=r.file.p+a.data.offset;
+    const auto *apps=data+a.args;
+    uint32_t flags=0;
+    // GP106's word port rounds up. Check adjacent bytes only in the same
+    // verified primary; the Orchard recorder never uploads these bytes.
+    auto cleanTail=[&](Extent e) {
+        const uint32_t end=e.offset+e.bytes, rounded=(end+3u)&~3u;
+        if ((e.offset&3u) || rounded>l.primary.bytes) return false;
+        for (uint32_t j=end;j<rounded;++j) if (r.file.p[j]) return false;
+        return true;
+    };
+    if (!cleanTail(l.tables)) flags|=tableTail;
+    if (!cleanTail(l.scripts)) flags|=scriptTail;
+    if ((a.data.offset|a.data.bytes)&3u) flags|=dataOrigin;
+    bool status=false;
+    for (unsigned i=0;i<apps[3];++i) {
+        const uint32_t id=le32(apps+4+8*i), offset=le32(apps+8+8*i);
+        if (id==1) {
+            if (le32(data+offset+12)!=l.tables.offset || le32(data+offset+20)!=l.scripts.offset)
+                flags|=sourcePointers;
+        } else if (id==3) {
+            // The comparison packer clears a word at status + 8, not
+            // status itself. Never follow a short, repeated or aliased slot.
+            const uint32_t info=le32(apps+(le32(apps+4)==1 ? 8 : 16));
+            if (status || (offset&3) || offset>a.data.bytes || a.data.bytes-offset<12 ||
+                (offset<a.args+4+8u*apps[3] && a.args<offset+12) ||
+                (offset<info+le16(data+info+2) && info<offset+12) ||
+                le32(data+offset+8)) flags|=bootStatus;
+            status=true;
+        }
+    }
+    // nvdriver e4159100 transfers a rounded sum of lengths, not the full
+    // scratch allocation. Check the last addressed byte independently.
+    auto up=[](uint32_t n) { return (n+255u)&~255u; };
+    const uint32_t code=up(a.boot.bytes+a.code.bytes);
+    if (a.imem || code>=65536u) flags|=codeTransfer;
+    if (l.scriptBase<l.tableBase) return flags|tableSpan|dataTransfer;
+    const uint32_t span=l.scriptBase-l.tableBase;
+    if (span!=((l.tables.bytes+3u)&~3u)) flags|=tableSpan;
+    const uint32_t bytes=up(a.data.bytes+span+l.scripts.bytes);
+    if (bytes>=65536u || l.scriptBase+l.scripts.bytes>bytes) flags|=dataTransfer;
+    return flags;
+}
+
 static Result readBank(Bytes input,const BankReference &pin,Layout &out,SurfaceMinimum *summary) {
 #else
 #ifdef ORCHARD_COLD_BANK
@@ -169,7 +218,7 @@ Result reviewBank(Bytes input,const BankReference &pin,Layout &out) {
             const bool preos=l.preos.boot.bytes!=0;
             const auto blocks=devinit::placement::minimum(l,preos);
             if (blocks.imem && blocks.dmem)
-                *summary={blocks.imem,blocks.dmem,uint32_t(preos)};
+                *summary={blocks.imem,blocks.dmem,uint32_t(preos),packingConflicts(r)};
         }
         return Result::ambiguous;
     }

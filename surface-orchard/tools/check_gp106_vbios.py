@@ -261,10 +261,32 @@ def nvgpu_reference(folder, tmp, flags):
     return ["-DORCHARD_VBIOS_NVGPU", obj]
 
 
+def nvdriver_reference(folder, work):
+    # e4159100: only the slice readers, DEVINIT parser and buffer packer.
+    # Don't build the kernel crate or any code that touches a device.
+    src = folder/"src/nvidia/src"
+    readers = pinned(src/"le.rs", "915d5e41be5d7d8367180d385314b83ff2e45dad581fb10664900628b319154f")
+    code = pinned(src/"gpu/vbios_devinit.rs",
+                  "96abb7958cb963912a28f7f4945ef740dc75217a09dec97aa1762a466a1bd4a4")
+    types = code[code.index(b"pub const MAX_DEVINIT_DMA_BYTES"):code.index(b"/// Decodes `REG_DEVINIT")]
+    pack = code[code.index(b"fn rd16("):code.index(b"/// Exact `_nv000286rm`")]
+    (work/"le.rs").write_bytes(readers)
+    wrapper = (ROOT/"tests/gp106_nvdriver.rs").read_bytes()
+    source = work/"compare.rs"
+    source.write_bytes(wrapper+b"\n"+types+pack)
+    lib = work/"libcompare.a"
+    subprocess.run(["rustc", "--edition=2021", "--crate-type=staticlib", "-Dwarnings",
+                    "-Copt-level=1", "-Coverflow-checks=yes", "-Cpanic=abort",
+                    source, "-o", lib], cwd=work, timeout=120, check=True)
+    return ["-DORCHARD_NVDRIVER_REFERENCE",lib]
+
+
 def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_rom=None,
-          reference_sha256=None, proof=False, dmem_words=False):
+          reference_sha256=None, proof=False, dmem_words=False, nvdriver=None):
     sequence = sequence or port
     comparing = reference_rom is not None or reference_sha256 is not None
+    if nvdriver is not None and not (nouveau and nvgpu and dmem_words):
+        raise ValueError("The Rust comparison needs --reference, --nvgpu and --dmem-words")
     if dmem_words and (image is not None or comparing or proof):
         raise ValueError("DMEM comparison accepts generated images only")
     if proof and (sequence or comparing or nouveau or nvgpu):
@@ -291,6 +313,8 @@ def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_r
             extra.extend(nvgpu_reference(nvgpu, work, flags))
             if sequence:
                 extra.extend(power_reference(nvgpu, work, flags))
+        if nvdriver is not None:
+            extra.extend(nvdriver_reference(nvdriver, work))
         if sequence:
             extra.extend(["-DORCHARD_PMU_SEQUENCE", ROOT/"gpu/gp106/PmuSequence.cpp"])
         if port:
@@ -327,6 +351,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--reference", type=Path, help="Linux v6.12 drivers/gpu/drm/nouveau")
     parser.add_argument("--nvgpu", type=Path, help="linux-nvgpu 25bddffb drivers/gpu/nvgpu")
+    parser.add_argument("--nvdriver", type=Path, help="nvdriver e4159100 source root; generated inputs only")
     parser.add_argument("--image", type=Path, help="Previously saved ROM, not a live device")
     parser.add_argument("--reference-rom", type=Path, help="Independent full 576 KiB board reference")
     parser.add_argument("--reference-sha256", help="Already reviewed reference digest, not computed here")
@@ -339,6 +364,6 @@ if __name__ == "__main__":
     try:
         raise SystemExit(check(args.reference, args.image, args.nvgpu, args.sequence, args.port,
                                reference_rom=args.reference_rom, reference_sha256=args.reference_sha256,
-                               proof=args.proof, dmem_words=args.dmem_words))
+                               proof=args.proof, dmem_words=args.dmem_words, nvdriver=args.nvdriver))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))

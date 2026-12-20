@@ -4363,6 +4363,48 @@ record. The cold job object retained its original hash and 34 imports.
 There is still no independent physical reference or demonstrated GPU
 execution.
 
+#### Comparing DEVINIT transfers
+
+**Host only, 2026-12-21.** `--offline-surface` now also reports categories
+of possible disagreement: word tails in the primary, data alignment,
+status word, source pointers, table span and short instruction or data
+transfers. This uses the bounded Orchard reader alone. A missing concern
+is **not** evidence of board identity, free PMU resources or a safe load.
+An unexpected image still produces no report. The ordinary check is
+unchanged. No independent image was available on this Surface.
+
+The distinction matters for the two- and one-byte final words observed
+on One. [NVIDIA's GP106 path](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L52-L71)
+reads whole source words. Orchard zero-fills the unused bytes.
+[nvdriver's packer](https://github.com/nvdriver/nvdriver/blob/e4159100d7148f62c53b6d48fc6e8174446b7f57/src/nvidia/src/gpu/vbios_devinit.rs#L443-L596)
+uses the distance between table and script destinations, separate
+source pointers and a clear at boot status + 8. Its
+[GP104 caller](https://github.com/nvdriver/nvdriver/blob/e4159100d7148f62c53b6d48fc6e8174446b7f57/src/nvidia/kernel/devinit_bringup.rs#L770-L799)
+stages the reported sizes, not all scratch space. Do not transpose a
+GP104 result to this mobile GP106. Confirm the end of every transfer,
+not just a total byte count or allocation size.
+
+To compare these behaviors, use the pinned Nouveau and linux-nvgpu
+sources as above plus nvdriver at `e4159100d7148f62c53b6d48fc6e8174446b7f57`
+and a local Rust compiler (tested with 1.77.2). From that checkout only
+`src/nvidia/src/le.rs` and `src/nvidia/src/gpu/vbios_devinit.rs` are
+needed. This [test](../tests/gp106_nvdriver.inc) accepts generated inputs
+only. It checks both source digests and builds just a parser and packer
+with a [temporary Rust adapter](../tests/gp106_nvdriver.rs). It does not
+build or load a Linux driver.
+
+```sh
+python3 -B tools/check_gp106_vbios.py --reference "$NOUVEAU" --nvgpu "$NVGPU" --dmem-words --nvdriver "$NVDRIVER"
+```
+
+The three paths agreed over the directly written bytes in 12 control
+cases. All 180 deliberate differences were detected. The separate
+Surface reader classified 128 combinations, including transfers shorter
+than their addressed data. Four generated full/bank command-line reports
+passed and twelve mismatched combinations returned 77. The reviewed-bank
+kernel object and all 34 imports were unchanged. No PMU, VRAM, CUDA
+or NVML execution follows from these comparisons.
+
 #### Readback after controller completion
 
 `pmu-post` is a separate **host experiment and relocatable object**.

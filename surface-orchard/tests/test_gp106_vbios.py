@@ -27,7 +27,7 @@ class SavedRomTests(unittest.TestCase):
                 self.assertRaises(ValueError,local.offline_layout,reference,pin,product,count,surface=True)
             self.assertRaises(ValueError,local.offline_layout,reference,"0"*64,0x1c00,2,surface=True)
             run.assert_not_called()
-            run.return_value.stdout=struct.pack("<III",63,89,1)
+            run.return_value.stdout=struct.pack("<IIII",63,89,1,73)
             text=local.offline_layout(reference,pin,0x1c00,2,surface=True)
             build,check=run.call_args_list
             self.assertIn("-DORCHARD_SURFACE_REPORT",build.args[0])
@@ -35,6 +35,9 @@ class SavedRomTests(unittest.TestCase):
             self.assertEqual(check.kwargs["input"],struct.pack("<IHH32s",len(data),0x1c00,2,bytes.fromhex(pin))+data)
             self.assertIn("strict layout rejected",text)
             self.assertIn("63 IMEM and 89 DMEM",text)
+            self.assertIn("table tail, source pointers, data transfer.", text)
+            run.return_value.stdout=struct.pack("<IIII",63,89,1,256)
+            self.assertRaises(ValueError,local.offline_layout,reference,pin,0x1c00,2,surface=True)
             run.side_effect=subprocess.CalledProcessError(77,"check-bank")
             self.assertRaises(subprocess.CalledProcessError,local.offline_layout,reference,pin,0x1c00,2,surface=True)
             live.assert_not_called()
@@ -111,6 +114,15 @@ class SavedRomTests(unittest.TestCase):
             ref.write_bytes(data)
             os.link(ref,Path(tmp)/"alias.rom")
             self.assertRaises(ValueError,local.reviewed,ref,pin,bank=True)
+
+    def test_rust_comparison_only_on_generated_triple_reference_inputs(self):
+        p=Path("unopened")
+        with patch("check_gp106_vbios.read_saved") as read, patch("check_gp106_vbios.subprocess.run") as run:
+            for args in ((None,None,p,True),(p,None,None,True),(p,None,p,False),(p,p,p,True)):
+                nouveau,image,nvgpu,words=args
+                self.assertRaises(ValueError,check,nouveau,image,nvgpu,dmem_words=words,nvdriver=p)
+            read.assert_not_called()
+            run.assert_not_called()
 
     def test_dmem_comparison_does_not_take_saved_images(self):
         for args in ({"image":Path("unopened")}, {"image":None,"proof":True},

@@ -149,15 +149,17 @@ static void checkSurfaceBanks() {
         assert(reviewBank({b.data(),b.size()},pin,empty)==Result::ambiguous);
         assert(!empty.primary.bytes && !empty.devinit.boot.bytes);
         assert(compareSurfaceBank({b.data(),b.size()},pin,m));
+        assert(m.conflicts==(tableTail|scriptTail|sourcePointers|tableSpan|dataTransfer|
+                             (n ? uint32_t(codeTransfer) : 0u)));
         auto instructions=[](const uint32_t *a) { return (a[7]+a[1]+a[3]+255)/256; };
         const unsigned first=instructions(nv),second=instructions(nv+9);
         assert(m.imem==(first>second ? first : second) && m.dmem==(nv[19]+nv[24]+255)/256);
         assert(m.preos==unsigned(both) && (n!=60 || (m.imem==63 && m.dmem==89)));
         ++tested;
         auto no=[&](const Buffer &bad,const BankReference &other) {
-            m={1,1,1};
+            m={1,1,1,UINT32_MAX};
             assert(!compareSurfaceBank({bad.data(),bad.size()},other,m));
-            assert(!m.imem && !m.dmem && !m.preos);
+            assert(!m.imem && !m.dmem && !m.preos && !m.conflicts);
             ++refused;
         };
         auto mismatch=pin;
@@ -203,6 +205,61 @@ static void checkSurfaceBanks() {
     }
     std::printf("Surface structures: %u dual-reader comparisons, %u refusals. No layouts returned.\n",
                 tested,refused);
+
+    // Isolate boot status, alignment and reversed placement without
+    // exposing any untrusted offsets to either upstream reference.
+    auto b=directoryFixture(primary,false,0,false);
+    constexpr unsigned desc=primary*2+app,mem=desc+48+512;
+    token(b,0,0,'i',2,25,version);
+    word(b,version+23,0);
+    word(b,init+22,62);
+    word(b,init+26,73);
+    word(b,512+62,0);
+    for (unsigned i=73;i<76;++i) b.at(640+i)=0;
+    dword(b,mem+40,128); dword(b,mem+44,512);
+    dword(b,mem+48,192); dword(b,mem+52,640);
+    word(b,mem+60,73);
+    checksum(b,0,primary);
+    fullWindow(b,0x90000);
+    auto expect=[](const Buffer &image,uint32_t faults) {
+        const auto pin=fixturePin(image,0x90000,false);
+        SurfaceMinimum m{};
+        assert(compareSurfaceBank({image.data(),image.size()},pin,m));
+        assert(m.conflicts==faults);
+    };
+    expect(b,0);
+    for (unsigned slot:{0u,1u}) {
+        auto reverse=b;
+        reverse.at(mem+7)=2;
+        dword(reverse,mem+8+8*(1-slot),1);
+        dword(reverse,mem+12+8*(1-slot),32);
+        dword(reverse,mem+8+8*slot,3);
+        dword(reverse,mem+12+8*slot,96);
+        dword(reverse,mem+104,0);
+        expect(reverse,0);
+        dword(reverse,mem+104,1);
+        expect(reverse,bootStatus);
+        dword(reverse,mem+104,0);
+        for (unsigned offset:{120u,124u}) {
+            dword(reverse,mem+12+8*slot,offset);
+            expect(reverse,bootStatus);
+        }
+        if (!slot) continue;
+        for (unsigned offset:{4u,24u,40u,95u,128u,UINT32_MAX}) {
+            dword(reverse,mem+20,offset);
+            expect(reverse,bootStatus);
+        }
+        reverse.at(mem+7)=3;
+        dword(reverse,mem+20,96); dword(reverse,mem+24,3); dword(reverse,mem+28,96);
+        expect(reverse,bootStatus);
+    }
+    auto bad=b;
+    dword(bad,desc+44,127);
+    expect(bad,dataOrigin);
+    bad=b;
+    dword(bad,mem+40,208); dword(bad,mem+48,128);
+    expect(bad,tableSpan|dataTransfer);
+    std::puts("Surface packing boundaries: 18 status, alignment and ordering cases.");
 }
 #endif
 

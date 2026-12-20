@@ -28,9 +28,13 @@ extern const BankReference catalog;
 #else
 Result reviewBank(firmware::Bytes, const BankReference &, Layout &);
 #ifdef ORCHARD_DMEM_WORDS
-// The Surface has an explicit zero BIT product. This comparison reports
-// only minimum memory requirements, never a programmable layout.
-struct SurfaceMinimum { uint32_t imem, dmem, preos; };
+// The Surface has an explicit zero BIT product. Report only sizes and
+// categorical disagreement, never a programmable layout or ROM bytes.
+enum PackingConflict : uint32_t {
+    tableTail=1, scriptTail=2, bootStatus=4, sourcePointers=8,
+    tableSpan=16, codeTransfer=32, dataTransfer=64, dataOrigin=128
+};
+struct SurfaceMinimum { uint32_t imem, dmem, preos, conflicts; };
 bool compareSurfaceBank(firmware::Bytes, const BankReference &, SurfaceMinimum &);
 #endif
 #endif

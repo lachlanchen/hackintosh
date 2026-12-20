@@ -13,6 +13,8 @@ from trial_fusion import baseline, login_snapshot, observe, profile_name, stoppe
 
 
 EXPANSION_BYTES = 0x80000
+PACKING = ("table tail", "script tail", "boot status", "source pointers",
+           "table span", "instruction transfer", "data transfer", "data alignment")
 
 
 def _reference(reference, pin, bank):
@@ -64,14 +66,22 @@ def offline_layout(reference, pin, product, count, *, bank=False, surface=False)
                         "-o",binary], check=True,timeout=180)
         out = subprocess.run([binary],input=header+data,stdout=subprocess.PIPE,
                              check=True,timeout=30).stdout
-    imem,dmem,preos = struct.unpack("<III",out)
+    notes = ""
+    if surface:
+        imem,dmem,preos,flags = struct.unpack("<IIII",out)
+        if flags >= 1<<len(PACKING):
+            raise ValueError("Unknown packing result")
+        found = [label for bit,label in enumerate(PACKING) if flags&(1<<bit)]
+        notes = "DEVINIT packing concerns: " + (", ".join(found) or "none of the checked cases") + ". "
+    else:
+        imem,dmem,preos = struct.unpack("<III",out)
     if not (1<=imem<=256 and 1<=dmem<=256 and preos in (0,1)):
         raise ValueError("Invalid layout report")
     result = ("Surface structure only; strict layout rejected (zero BIT product)"
               if surface else "Reference layout only")
     return (f"{result}: PRE_OS {'present' if preos else 'absent'}, "
             f"minimum {imem} IMEM and {dmem} DMEM blocks of 256 bytes. "
-            "No live comparison, capacity check, enrollment or firmware execution.")
+            f"{notes}No live comparison, capacity check, enrollment or firmware execution.")
 
 
 def check(reference, pin, *, bank=False):
