@@ -2,6 +2,9 @@
 #ifdef ORCHARD_BOARD_TRAILER
 #include "DevinitLayout.hpp"
 #include "BootLimits.h"
+#ifdef ORCHARD_BOARD_SHAPE
+#include "BoardFootprint.hpp"
+#endif
 #ifndef ORCHARD_BOARD_BRIDGE
 #error "Sizing requires the Bridge image classifier"
 #endif
@@ -41,6 +44,9 @@ struct Reader {
     uint16_t bankDevice=0;
 #ifdef ORCHARD_BOARD_TRAILER
     bool vendorTrailer=false;
+#ifdef ORCHARD_BOARD_SHAPE
+    uint32_t infoDevice=0;
+#endif
 #endif
 #endif
 #endif
@@ -258,6 +264,9 @@ Result Reader::records() {
     if (!sumZero(p, 12)) return Result::checksum;
 
     Extent version{}, init{}, falcon{};
+#ifdef ORCHARD_BOARD_SHAPE
+    bool infoV2=false;
+#endif
     for (unsigned i = 0; i < p[10]; ++i) {
         const uint8_t *t = p + 12 + i * 6;
         Extent *record;
@@ -265,6 +274,9 @@ Result Reader::records() {
         case 'i':
             if ((t[1] != 1 && t[1] != 2) || le16(t + 2) < 5) return Result::unsupportedBit;
             record = &version;
+#ifdef ORCHARD_BOARD_SHAPE
+            infoV2=t[1]==2;
+#endif
             break;
         case 'I':
             if (t[1] != 1 || le16(t + 2) < 28) return Result::initData;
@@ -284,6 +296,12 @@ Result Reader::records() {
     if (!version.bytes || !init.bytes || !falcon.bytes) return Result::missingBit;
     layout.version = le32(file.p + version.offset);
     layout.oem = file.p[version.offset + 4];
+#ifdef ORCHARD_BOARD_SHAPE
+    // envytools nvbios/info.c: BIT 'i' v2 reports the PCI product at
+    // 0x17. Not the deprecated BIT 'B' board number. Never an authority.
+    if (infoV2 && version.bytes>=0x19)
+        infoDevice=0x10000u|le16(file.p+version.offset+0x17);
+#endif
 #ifdef ORCHARD_BOARD_BRIDGE
     if (evidence && (*evidence>>8)) {
         *evidence|=1u<<19;
@@ -502,6 +520,10 @@ Result inspect(Bytes file, Layout &output) {
         // placement bounds for the complete, observed Bridge signature.
         if (sizing && fullWindow && reader.vendorTrailer && *evidence==0x1b909cu &&
             !reader.layout.primary.offset && reader.layout.extension.bytes) {
+#ifdef ORCHARD_BOARD_SHAPE
+            *sizing=survey::measure(reader.layout,reader.bankDevice);
+            sizing->infoDevice=reader.infoDevice;
+#else
             const bool pre=reader.layout.preos.code.bytes!=0;
             auto blocks=[&](bool both) {
                 const auto b=devinit::placement::minimum(reader.layout,both);
@@ -509,6 +531,7 @@ Result inspect(Bytes file, Layout &output) {
             };
             const TrailerSizing limits{blocks(false),pre ? blocks(true) : 0u};
             if (orchard_boot_blocks(limits.init,limits.combined,pre)) *sizing=limits;
+#endif
         }
 #endif
 #endif

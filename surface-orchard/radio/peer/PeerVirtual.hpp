@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#if !defined(ORCHARD_PEER_FIXTURE) || !defined(KERNEL)
+#include "PeerTarget.h"
+#if !defined(ORCHARD_PEER_CORE) || !defined(KERNEL)
 #error "Isolated interface object only"
 #endif
 #include "NativeApple.hpp"

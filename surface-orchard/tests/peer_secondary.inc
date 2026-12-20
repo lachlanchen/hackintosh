@@ -69,6 +69,8 @@ static void secondary_reply(unsigned index,unsigned fault)
 }
 
 #ifdef ORCHARD_HOST_MAILBOX
+#include "PeerSlot.h"
+#include "PeerDeviceStatus.h"
 static int secondary_notice;
 static void secondary_ready(void *cookie,int ok)
 {
@@ -146,16 +148,52 @@ static void secondary_worker_cases(orchard_secondary *op,mlan_private *peer)
             assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
             for (unsigned i=0;i<length;++i) {
                 assert(!secondary_notice && !op->notified && op->issued==i+1);
+                if (op->requests[i].bss_index==1) {
+                    mlan_ioctl_req *r=&op->requests[i],copy=*r;
+                    assert(!orchard_slot_request(&adapter,r));
+                    adapter.mlan_processing=MTRUE;
+                    assert(orchard_slot_request(&adapter,r));
+                    assert(!orchard_slot_request(&adapter,&copy));
+                    copy.bss_index=2;
+                    assert(!orchard_slot_request(&adapter,&copy));
+                    r->reserved_1^=1;
+                    assert(!orchard_slot_request(&adapter,r));
+                    r->reserved_1^=1;
+                    if (i==2) {
+                        assert(r->action==MLAN_ACT_SET);
+                        ((t_u8 *)&op->bodies[i].param.mac_addr)[5]^=1;
+                        assert(!orchard_slot_request(&adapter,r));
+                        ((t_u8 *)&op->bodies[i].param.mac_addr)[5]^=1;
+                    }
+                    adapter.mlan_processing=MFALSE;
+                }
                 secondary_reply(i,stage==i ? fault : 0);
                 ++requests;
                 if (fault && stage==i) break;
             }
             assert(secondary_notice==(fault ? -1 : 1));
+            assert(orchard_peer_startup(op,&adapter,station.curr_addr)==(fault ? 0u : shared+1u));
+            assert(!orchard_peer_startup(op,&adapter,op->local));
+            assert(!orchard_peer_startup(op,peer,NULL));
+            if (!fault) {
+                mlan_ds_bss body={0};
+                body.sub_command=MLAN_OID_BSS_MAC_ADDR;
+                mlan_ioctl_req primary={0};
+                primary.req_id=MLAN_IOCTL_BSS;
+                primary.action=MLAN_ACT_SET;
+                primary.pbuf=(t_u8 *)&body;
+                primary.buf_len=sizeof(body);
+                __builtin_memcpy(&body.param.mac_addr,op->local,6);
+                assert(!orchard_slot_request(&adapter,&primary));
+                __builtin_memcpy(&body.param.mac_addr,op->original[0],6);
+                assert(orchard_slot_request(&adapter,&primary));
+            }
             assert(!orchard_channel_hint(op,NULL) && !orchard_channel_hint(op,peer));
             assert(orchard_channel_hint(op,&adapter)==(fault ? ORCHARD_BIT_UNKNOWN :
                    shared ? ORCHARD_BIT_SET : ORCHARD_BIT_CLEAR));
             orchard_secondary_cancel(op);
             assert(!orchard_channel_hint(op,&adapter));
+            assert(!orchard_peer_startup(op,&adapter,NULL));
             assert(orchard_clock_idle(&adapter) && !op->active);
             adapter.data_sent=MTRUE;
             assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS && writes==8);

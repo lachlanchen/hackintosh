@@ -82,7 +82,7 @@ def baseline(login):
             "No complete idle combined-profile report from this login")
 
 
-def observe(login):
+def observe(login, *, board_reference=None):
     loaded = run("/usr/bin/kmutil","showloaded","--list-only").decode()
     roots = registry("-n","RP05")
     bdf,_ = surface_endpoint(roots)
@@ -116,6 +116,8 @@ def observe(login):
             "Station ownership policy changed since login")
     require(row.get("bridge",False) is login.get("fusion_bridge",False), "Changed paired startup plan")
     require(row.get("dock",False) is login.get("fusion_dock",False), "Changed Dock plan")
+    require(row.get("one",False) is login.get("fusion_one",False), "Changed One plan")
+    require(row.get("one",False) is login.get("fusion_peer",False), "Changed peer plan")
     require(row.get("step",False) is login.get("fusion_step",False), "Changed paired defaults")
     require(row.get("proof",False) is login.get("fusion_proof",False),
             "Changed startup review profile")
@@ -130,6 +132,11 @@ def observe(login):
             "Auxiliary camera module changed since login")
     require(gtx_generation(ports,bdf)==login["gtx_generation"] and row["generation"]==login["fusion_generation"],
             "Different PCI or driver lifetime than login")
+    if board_reference is not None:
+        from orchard_postboot import recorded_gtx
+        from board_footprint import compare
+        # Use the very same endpoint snapshot validated by trial(), not a second registry match.
+        compare(row, recorded_gtx(ports,bdf), board_reference)
     cards = registry("-c","MarvellW8897Controller",2)
     steps = next_steps(row,cards)
     if steps[0]!="measure-clock":
@@ -212,6 +219,7 @@ def inventory_transition(action,rc,before,now):
             before.get("step",False) is now.get("step",False) and
             before.get("bridge",False) is now.get("bridge",False) and
             before.get("dock",False) is now.get("dock",False) and
+            before.get("one",False) is now.get("one",False) and
             before.get("span",False) is now.get("span",False) and
             before.get("mirror",False) is now.get("mirror",False),
             "Changed GPU trial")
@@ -278,17 +286,28 @@ def attended(action, *, proof_only=False):
 
 
 def verify_video_link(login, before, *, expected=None):
-    from fusion_power import eligible, same_video_link, video_link
+    from fusion_power import (StationProgress, disconnected_station, eligible, linked_port,
+                              same_video_link, target, video_link, wait_for_join)
     row, steps = before
+    def controller():
+        return registry("-c","MarvellW8897Controller",2)
     if row.get("proof"):
         require(eligible(row, steps), "Unconfirmed station before video handoff")
-        link = video_link(row, registry("-c","MarvellW8897Controller",2))
-        require(expected is None or same_video_link(row, expected, link), "Wi-Fi changed after automatic join")
+        nodes = controller()
+        if row.get("dock") is True and expected is None and not linked_port(nodes):
+            print("Watching for a completed macOS scan or join. No network request.",flush=True)
+            expected = wait_for_join(row, target(row, nodes), controller,
+                                     lambda: stopped(login) or login_snapshot()!=login)
+            require(expected is not None, "No fresh station completion. No camera request")
+            nodes = controller()
+        sample = disconnected_station if isinstance(expected, StationProgress) else video_link
+        link = sample(row, nodes)
+        require(expected is None or same_video_link(row, expected, link), "Station changed before handoff")
     else:
         subprocess.run([clock_path(row.get("receipt",False))],check=True,timeout=10)
     require(before==observe(login) and login_snapshot()==login,"Changed station before video handoff")
     if row.get("proof"):
-        current = video_link(row, registry("-c","MarvellW8897Controller",2))
+        current = sample(row, controller())
         require(same_video_link(row, link, current),
                 "Wi-Fi changed before camera release. No request")
 
@@ -320,7 +339,7 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None):
     from fusion_power import eligible
     if proof_only:
         require(action in ("power-on", "resume-color") and row.get("proof") is True and
-                profile_name(login) in ("proof.cfg", "step.cfg", "bridge.cfg", "dock.cfg") and eligible(row, steps),
+                profile_name(login) in ("proof.cfg", "step.cfg", "bridge.cfg", "dock.cfg", "one.cfg") and eligible(row, steps),
                 "Handoff requires a published Dock, Bridge, Step or Proof station and sealed cameras. No request")
     verify_stream_release(("11",))
     require(camera_wiring(), "Camera sensor buses not confirmed")
@@ -375,7 +394,10 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None):
     if row.get("proof") and eligible(row, steps):
         if not present(power_marker(login)):
             print("If Apple Wi-Fi is off: ./orchard handoff wifi")
-        print("Once joined: ./orchard handoff cameras (no preview). Clock checks are optional.")
+        if row.get("dock"):
+            print("./orchard handoff cameras checks station progress without needing a network or opening video.")
+        else:
+            print("Once joined: ./orchard handoff cameras (no preview). Clock checks are optional.")
     else:
         print("Next manual step:", " or ".join(steps))
     if not action:
@@ -455,11 +477,11 @@ def power_after_start(login,previous):
 
     # Keep the original terminal and exclusive lock. The grant goes through
     # all the manual checks again, including authorization and idle sensors.
-    print("Waiting up to 35 seconds for Apple Wi-Fi. Keep Camera closed.",flush=True)
+    print("Watching Apple Wi-Fi for up to 35 seconds. Keep Camera closed.",flush=True)
     try:
         link=wait_for_join(row,identity,controller,lambda: stopped(login) or login_snapshot()!=login)
         if link is None:
-            print("No join observed. After joining, use ./orchard handoff cameras. Do not repeat start.")
+            print("No station completion observed. Use ./orchard handoff cameras. Do not repeat start.")
             return 0
         return check("resume-color",proof_only=True,color_from=(login,before,link))
     except (OSError,ValueError,subprocess.SubprocessError) as error:

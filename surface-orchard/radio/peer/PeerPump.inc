@@ -118,14 +118,31 @@ void OrchardPeerPump::turn() {
     if (next==Advance::done || (last==Advance::rejected && next==Advance::rejected))
         return finish();
     using Refresh=OrchardPeerOwner::Refresh;
-    bool waiting=false,failed=false;
+    bool waiting=false,failed=false,listening=false;
     if (measured) {
         failed=next!=Advance::renewing || !controller->peerOwner.dispatchManagement(controller,context,token);
     } else if (next==Advance::renewing) {
         const auto caps=controller->peerOwner.refreshCapabilities(controller,context,token);
         waiting=caps==Refresh::waiting;
         failed=caps==Refresh::refused;
-        if (caps==Refresh::claimed) reportCreation();
+        if (caps==Refresh::claimed) {
+            reportCreation();
+#ifdef ORCHARD_PEER_DEVICE
+            // One arm, then bounded worker wakeups for evidence and removal.
+            // No polling on the MLAN thread or indefinite high-rate timer.
+            if (homeTurns<20 && !controller->isInactive() && !controller->peerOwner.stopping()) {
+                const auto status=MarvellW8897MlanHost::homeTurn(context,token,!homeTurns,listening);
+                if (status && homeStatus!=status) {
+                    homeStatus=status;
+                    (void)controller->setProperty("OrchardPeerDiscovery",status,32);
+                }
+                if (!listening || ++homeTurns==20) {
+                    homeTurns=20;
+                    listening=false;
+                }
+            }
+#endif
+        }
     }
     IOLockLock(lock);
     const bool stopping=drain || closing || failed || next==Advance::draining || next==Advance::rejected;
@@ -133,7 +150,8 @@ void OrchardPeerPump::turn() {
     const auto state=stopping ? Advance::draining : next;
     if (state!=last) interval=0;
     last=state;
-    if (state==Advance::renewing && !waiting) interval=250;
+    if (state==Advance::renewing && listening) interval=8;
+    else if (state==Advance::renewing && !waiting) interval=250;
     else {
         // Firmware evidence expires at 100 ms. Do not wait a full
         // period between the first request and reading its response.

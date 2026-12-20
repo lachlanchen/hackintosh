@@ -4,8 +4,9 @@
 #include "PeerCalibration.h"
 #include "PeerMailbox.h"
 
-#ifndef ORCHARD_PEER_FIXTURE
-#error "Paired readback is restricted to the host fixture"
+#include "PeerTarget.h"
+#ifndef ORCHARD_PEER_CORE
+#error "Paired readback requires the isolated peer target"
 #endif
 
 /* One nonmoving, zeroed allocation per attempt, owned by the MLAN worker.

@@ -29,7 +29,7 @@ from verify_recovery import digest
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
 GUARDED_TREE = "2bbc2335147034d8817c71c27f0d4870b72eba609def2e4ee9f57b554b1c242b"
 INACTIVE_TREE = "0a9f93d1dc89bb3e1948b6c0831eda2a0f8a25360e983d6fea2b9b2cca836fab"
-MENU = "cd10ec181177a046ff9c77a6e84a8debba5a84d279ec17f5572da4117cb29b86"
+MENU = "46a9ce13bfb0556f2c3a6c770017cc6c5d2d04c081c5af12f86a65b6f9873faa"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -126,11 +126,12 @@ def check_usb(usb):
     import stage_fusion as base
     import stage_owner as owner
     import stage_dock as dock
+    import stage_one as one
     import stage_work as work
     from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
 
     original = base.volume_identity(usb, internal=False)
-    if not original[1] or dock.DOCK.slug not in WORK_MENUS:
+    if not original[1] or one.ONE.slug not in WORK_MENUS:
         raise ValueError("Missing drive identity or reviewed menu")
     menus = [Choice(slug, "", "", MENU_REVISIONS[slug]) for slug in WORK_MENUS]
 
@@ -149,7 +150,7 @@ def check_usb(usb):
     for entry, count, expected in ((work.WORK, 388, work.TREE), (owner.PROOF, 391, owner.PROOF_TREE),
                                    (owner.STEP, 391, owner.STEP_TREE),
                                    (owner.BRIDGE, 391, owner.BRIDGE_TREE),
-                                   (dock.DOCK, 391, dock.TREE)):
+                                   (dock.DOCK, 391, dock.TREE), (one.ONE, 392, one.TREE)):
         directory = usb / "SB2" / entry.slug
         if directory.resolve(strict=True) != directory or not directory.is_dir() or directory.stat().st_dev != original[0]:
             raise ValueError("Unexpected USB profile location")
@@ -159,9 +160,9 @@ def check_usb(usb):
     check_menus()
     if base.volume_identity(usb, internal=False) != original:
         raise ValueError("Drive changed during readback")
-    print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work, Proof, Step, Bridge and Dock payloads matched.")
-    print("Kingston GRUB defaults to Ubuntu. Enter configfile /dock.cfg and wait five seconds for Work.")
-    print("Manual GTX and radio checks require A. This is not a recovery or hardware test.")
+    print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work, Proof, Step, Bridge, Dock and One payloads matched.")
+    print("Kingston GRUB defaults to Ubuntu. In configfile /one.cfg wait five seconds or press A for Work.")
+    print("Only T in one.cfg selects manual GTX and radio checks. This is not a hardware test.")
 
 
 def check(esp=None, *, usb=None):

@@ -37,7 +37,7 @@ def validate(folder,files):
 
 
 def source(build,*,mode="pace"):
-    require(mode in ("pace","owner","mirror","span","proof","step","bridge","dock"),"Unexpected timed GPU build")
+    require(mode in ("pace","owner","mirror","span","proof","step","bridge","dock","one"),"Unexpected timed GPU build")
     require(build.parent==lease.base.ROOT/"build" and build.is_dir() and
             build.resolve(strict=True)==build, "Expected a local GP106 build")
     helper=build/"request-qualification"
@@ -87,7 +87,8 @@ def checked_media(files,original,publish,trial,verify,previous,verify_previous):
         prior()
     lease.checked_entry(usb,trial,files,verify)
     require(lease.base.mounted_identity(mounted)==before, "Drive changed during readback")
-    print(f"Verified {trial.slug}.cfg: {len(files)} files. Five-second default work.cfg; A for manual checks.")
+    hotkey = "T" if trial.slug=="one" else "A"
+    print(f"Verified {trial.slug}.cfg: {len(files)} files. Five-second default work.cfg; {hotkey} for manual checks.")
 
 
 def main():

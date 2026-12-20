@@ -65,6 +65,23 @@ def sample():
             parse(run("/bin/launchctl","print","system/com.apple.bluetoothd").decode()))
 
 
+def controller():
+    """Explicit power check. Never start firmware or toggle a Bluetooth device."""
+    from check_airdrop import powered_controller, registry
+    from surface_bluetooth import selection
+    ports=lambda: registry("-c","AppleUSBHostPort",2)
+    before=selection(ports())
+    print("Surface USB HCI match:",before)
+    if before not in ("original","selected"):
+        return 77
+    power=powered_controller()
+    if selection(ports())!=before:
+        print("USB match changed during the power check.")
+        return 77
+    print("Built-in Bluetooth USB powered:", "yes" if power else "not confirmed")
+    return 0 if power else 77
+
+
 def observe(seconds):
     if type(seconds) is not int or not 0<=seconds<=120:
         raise ValueError("Use a Bluetooth sample window from 0 to 120 seconds")

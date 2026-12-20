@@ -219,7 +219,7 @@ def firmware(bios, name, expected):
     return data
 
 
-def choose_test(cmd, work):
+def choose_test(cmd, work, hotkey):
     # QMP is private to this synthetic guest's pipes. Send only the menu
     # hotkey, not a timer-dependent sequence of arrow and Return presses.
     # A final key can race guest exit. Do not retry a failed flush on close.
@@ -228,7 +228,7 @@ def choose_test(cmd, work):
         try:
             proc.stdin.write(b'{"execute":"qmp_capabilities"}\r\n')
             proc.stdin.flush()
-            key = {"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"a"}]}}
+            key = {"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":hotkey}]}}
             end = time.monotonic()+90
             while proc.poll() is None:
                 if time.monotonic()>end:
@@ -265,7 +265,7 @@ def guest(qemu, bios, work, image, *, manual=False):
     out = work / "result.txt"
     out.unlink(missing_ok=True)
     try:
-        rc = choose_test(cmd,work) if manual else subprocess.run(
+        rc = choose_test(cmd,work,manual) if manual else subprocess.run(
             cmd, check=False, cwd=work, timeout=90, stdin=subprocess.DEVNULL).returncode
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Observer timed out in the virtual firmware") from exc
@@ -318,7 +318,12 @@ def run(qemu, bios, archive, llvm, *, grub_dir=None, fusion=False, all_devices=F
                 if grub and emulate:
                     expected = expected.replace(b"after:", b"trial:")
                 before = sha256(disk.read_bytes()).digest()
-                result = guest(qemu, bios, work, disk, manual=choice and emulate)
+                hotkey = None
+                if choice and emulate:
+                    hotkey = "t" if choice=="one" else "a"
+                elif choice=="one" and label=="return":
+                    hotkey = "a"
+                result = guest(qemu, bios, work, disk, manual=hotkey)
                 if result != expected:
                     raise ValueError(f"{label}: unexpected virtual variable result {result[:32]!r}")
                 if sha256(disk.read_bytes()).digest() != before:
@@ -357,6 +362,8 @@ if __name__ == "__main__":
                         help="Test mirror.cfg with automatic work or manual board and station checks")
     choice.add_argument("--dock-menu", dest="choice", action="store_const", const="dock",
                         help="Test dock.cfg with automatic Work or manual paired hardware checks")
+    choice.add_argument("--one-menu", dest="choice", action="store_const", const="one",
+                        help="Test one.cfg timeout, T for hardware and A for automatic devices")
     choice.add_argument("--bridge-menu", dest="choice", action="store_const", const="bridge",
                         help="Test bridge.cfg with automatic Work or manual paired hardware checks")
     choice.add_argument("--step-menu", dest="choice", action="store_const", const="step",

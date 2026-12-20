@@ -18,6 +18,7 @@ HANDOFF = (Path("orchard/RadioPhase.hpp"),)
 SELECTION = (Path("orchard/StationOwnership.hpp"),Path("orchard/StationSelection.hpp"))
 BARS = (Path("orchard/StationBars.hpp"),)
 HOSTS = {
+    "76dde57a7df7b1dc9af34baf98b379cd525d3dcdb1fa64cd164d0ad501af2ccc": "dock",
     "b07b0ea2d25d567ea8c12348513f38fe792ea61ca75f56862f54beda202c58ec": "bridge",
     "85465891c08839279adde8499bdb3ba674d0c9af58682a4286eb768c96e7ceb1": "step",
     "201b25fece67808650420d1c4d1369f3340f2174f7e32411d26a600ac1244b7e": "proof",
@@ -46,7 +47,7 @@ class Board:
 
     @property
     def mapping(self):
-        return "span" if self.kind in ("proof","step","bridge") else self.kind
+        return "span" if self.kind in ("proof","step","bridge","dock") else self.kind
 
     @property
     def policy(self):
@@ -70,6 +71,7 @@ class Board:
         from stage_audit import CHANGES as AUDIT_CHANGES
         from stage_link import WIFI as HANDOFF_WIFI
         from stage_owner import MIRROR_WIFI, SPAN_WIFI, PROOF_WIFI, STEP_WIFI, BRIDGE_WIFI
+        from stage_dock import WIFI as DOCK_WIFI
         from stage_paths_all import RADIO
 
         require(revision == 18, "A board comparison requires the mapped Fusion station")
@@ -78,7 +80,7 @@ class Board:
         board = cls(root, kind)
         pinned = {"lease": CHANGES[WIFI_BIN], "pmu": PMU_CHANGES[WIFI_BIN],
                   "audit": AUDIT_CHANGES[WIFI_BIN], "handoff": HANDOFF_WIFI, "mirror": MIRROR_WIFI, "span": SPAN_WIFI, "proof": PROOF_WIFI,
-                  "step": STEP_WIFI, "bridge": BRIDGE_WIFI}[kind]
+                  "step": STEP_WIFI, "bridge": BRIDGE_WIFI, "dock": DOCK_WIFI}[kind]
         require(sha256(regular(board.reference)).hexdigest() == pinned,
                 "Wrong board station binary")
         info = regular(root/BASE/"Info.plist")
@@ -90,7 +92,7 @@ class Board:
 
     def startup(self, mlan):
         """Share the tested reply parser, never the station's slot owner or status hook."""
-        if self.kind not in ("proof","step","bridge"):
+        if self.kind not in ("proof","step","bridge","dock"):
             return
         from check_peer_build import MLAN, copy_checked
         require(mlan.resolve(strict=True)==mlan and mlan!=self.root/MLAN,
@@ -101,10 +103,12 @@ class Board:
         ):
             require(not (mlan/name).exists() and not (mlan/name).is_symlink(),"Duplicate startup header")
             copy_checked(self.root/MLAN/name,mlan/name,digest)
-        if self.kind in ("step","bridge"):
+        if self.kind in ("step","bridge","dock"):
             copy_checked(self.root/MLAN/"StationDefaults.h",mlan/"StationDefaults.h",
                          "7ea6402441574250f7aa356ae69026f1a3e42d21c93dd2cc9371335324c524ef")
-        if self.kind=="bridge":
+        if self.kind=="dock":
+            self.check_secondary()
+        if self.kind in ("bridge","dock"):
             overlay=Path(__file__).resolve().parents[1]/"trials/paired-antenna.patch"
             subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",overlay],cwd=mlan.parents[1],check=True,
                            stdin=subprocess.DEVNULL,timeout=10)
@@ -117,6 +121,25 @@ class Board:
                 "Unexpected peer startup owner")
         header.write_bytes(before.replace(field,field+b"\tt_u32 orchard_start_note;\n"))
 
+    def check_secondary(self):
+        from check_peer_build import MLAN, ROOT
+        for name in ("PeerCommand.h","PeerAddress.h","PeerSecondary.h","PeerSecondaryHost.h","RoleMode.h"):
+            expected=regular(ROOT/"radio/peer"/name)
+            if name=="RoleMode.h":
+                # Remove exactly the new, inactive device branch when checking
+                # the already built, station-only Dock source.
+                branch=b'#elif defined(ORCHARD_PEER_DEVICE)\n#include "PeerTarget.h"\n'
+                require(expected.count(branch)==1,"Missing peer device build guard")
+                expected=expected.replace(branch,b"")
+            if name=="PeerSecondaryHost.h":
+                # The station patch declares its separate startup diagnostic.
+                # Neither its observer nor the role-survey owner goes into the peer.
+                anchor=b'#include "RoleMode.h"\n'
+                require(expected.count(anchor)==1, "Missing secondary mode selection")
+                expected=expected.replace(anchor,anchor+b"#define ORCHARD_REGION_REVIEW 1\nt_u32 orchard_start_note(void *);\n")
+            require(regular(self.root/MLAN/name)==expected,
+                    "Dock and peer secondary policies differ: "+name)
+
     def apply(self, owner):
         # Only the policy goes into a fresh owner overlay. The station
         # survey and the peer controller must never share the second slot.
@@ -124,7 +147,7 @@ class Board:
                 (owner/WIFI/"MarvellW8897Controller.cpp").is_file() and
                 not (owner/WIFI/"MarvellW8897EmbeddedFirmware.cpp").exists() and
                 not (owner/"Contents/info.plist").exists(), "Invalid peer overlay")
-        if self.kind in ("step","bridge"):
+        if self.kind in ("step","bridge","dock"):
             patch=Path(__file__).resolve().parents[1]/"trials/paired-defaults.patch"
             subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",patch],cwd=owner,check=True,
                            stdin=subprocess.DEVNULL,timeout=10)
@@ -139,7 +162,7 @@ class Board:
             with dest.open("xb") as f:
                 f.write(data)
 
-    def dependencies(self, owner, reports):
+    def dependencies(self, owner, reports, *, device=False):
         # A stale sibling reached via a quoted include can compile and link
         # successfully. Require the actual header paths from every object.
         expected = {name.name: (owner/name).resolve(strict=True) for name in self.policy}
@@ -149,9 +172,16 @@ class Board:
             data=regular(gate)
             controller=regular(owner/WIFI/"MarvellW8897Controller.cpp")
             marker={"mirror":b"selection-v3","span":b"span-v4","handoff":b"lease-v1"}[self.mapping]
+            if device:
+                require(self.kind=="dock" and data.count(b'!setProperty("OrchardStationRoles","peer-home-v1")')==1
+                        and data.count(b'!marked(device,"orchard,station-roles")')==1
+                        and data.count(b'!marked(device,"orchard,peer-home")')==1,
+                        "Missing private peer admission policy")
+            else:
+                require(b'OrchardStationRoles' not in data and b'orchard,station-roles' not in data and
+                        b'orchard,peer-home' not in data,"Unexpected activation marker in retained peer gate")
             require(b'!setProperty("OrchardRadioHandoff","'+marker+b'")' in data and
-                    b'trial.claimMapped(' in data and b'OrchardStationRoles' not in data and
-                    b'orchard,station-roles' not in data and
+                    b'trial.claimMapped(' in data and
                     controller.count(b'!handoffRadio(')==4,
                     "Missing or mixed retained peer gate")
             if self.mapping=="span":
@@ -166,8 +196,16 @@ class Board:
                         b'const uint32_t zero=0,selected=0x11;' in data and
                         b'data->isEqualTo(&selected,sizeof(selected))' in data and b"owner-v2" not in data and
                         b"lease-v1" not in data, "Incomplete peer mapper selection")
-        if self.kind in ("step","bridge"):
+        if self.kind in ("step","bridge","dock"):
             expected["StationDefaults.h"]=(owner.parent/"nxp-mwifiex/mlan/StationDefaults.h").resolve(strict=True)
+        if self.kind=="dock":
+            self.check_secondary()
+            peer=Path(__file__).resolve().parents[1]/"radio/peer"
+            for name in ("PeerSecondaryHost.h","RoleMode.h"):
+                expected[name]=(peer/name).resolve(strict=True)
+            if device:
+                for name in ("PeerDeviceStatus.h","PeerTarget.h"):
+                    expected[name]=(peer/name).resolve(strict=True)
         seen = set()
         for report in reports:
             target, sep, files = report.read_text().replace("\\\n", " ").partition(":")

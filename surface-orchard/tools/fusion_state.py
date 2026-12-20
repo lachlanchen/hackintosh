@@ -39,6 +39,8 @@ BRIDGE_WIFI_UUID = "1A697C56-D357-3B5D-A44C-56D6A5404264"
 DOCK_GPU_UUID = "01C594DF-438D-3FD0-9759-78DC979387DD"
 DOCK_CAMERA_UUID = "17FF7587-FECA-3FDB-8079-425DA75D4FB5"
 DOCK_WIFI_UUID = "A4CA2075-A7C1-3F6E-8911-278FCAA4F81F"
+ONE_GPU_UUID = "C1FD74E3-B093-3F68-B647-226A8006B44A"
+ONE_WIFI_UUID = "E129C607-3299-3954-BD60-E6752FE76A9D"
 BOARD_CAMERA_UUID = "5450CC83-D72E-3C48-ACB8-29CC284D1DBA"
 BOARD_WIFI_UUID = "2E466262-783A-3EDA-A2F0-FE442B88B161"
 RECEIPT_UUID = "3B615436-0153-30E1-B071-C36CD7108B0D"
@@ -88,7 +90,7 @@ def marks(keys):
 
 def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False,
             receipt=False, paths=False, roles=False, drain=False, lease=False, pmu=False, audit=False,
-            handoff=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False, dock=False):
+            handoff=False, pace=False, owner=False, mirror=False, span=False, proof=False, step=False, bridge=False, dock=False, one=False):
     camera = STATION_VIDEO_UUID if station_video else CAMERA_UUID
     radio = BOARD_WIFI_UUID if board else WIFI_UUID
     if board:
@@ -145,6 +147,9 @@ def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False,
     if dock:
         require(bridge and dock is True, "Dock requires paired radio and board review")
         gpu,camera,radio=DOCK_GPU_UUID,DOCK_CAMERA_UUID,DOCK_WIFI_UUID
+    if one:
+        require(dock and one is True, "One requires paired roles and the reviewed cameras")
+        gpu,radio=ONE_GPU_UUID,ONE_WIFI_UUID
     wanted = {GPU: ("0.1.0",gpu),
               WIFI: ("1.0.0",radio),
               CAMERA: ("0.1.0",camera)}
@@ -196,6 +201,10 @@ def profile_name(data):
         return UNKNOWN_PROFILE
     if "fusion_owner" in data and (data["fusion_owner"] is not True or "fusion_pace" not in data):
         return UNKNOWN_PROFILE
+    if ("fusion_one" in data or "fusion_peer" in data) and (
+            data.get("fusion_one") is not True or data.get("fusion_peer") is not True or
+            "fusion_dock" not in data):
+        return UNKNOWN_PROFILE
     if "fusion_dock" in data and (data["fusion_dock"] is not True or "fusion_bridge" not in data):
         return UNKNOWN_PROFILE
     if "fusion_bridge" in data and (data["fusion_bridge"] is not True or "fusion_step" not in data):
@@ -219,7 +228,7 @@ def profile_name(data):
                     if data.get("fusion_span"):
                         if data.get("fusion_step"):
                             if data.get("fusion_dock"):
-                                return "dock.cfg"
+                                return "one.cfg" if data.get("fusion_one") else "dock.cfg"
                             return "bridge.cfg" if data.get("fusion_bridge") else "step.cfg"
                         return "proof.cfg" if data.get("fusion_proof") else "span.cfg"
                     return "mirror.cfg" if data.get("fusion_mirror") else "owner.cfg"
@@ -243,7 +252,7 @@ def wifi_status(data):
     label=name+": "
     if name==UNKNOWN_PROFILE or not isinstance(step,str) or not step:
         return label+"device state unconfirmed. No radio request."
-    if name in ("audit.cfg","link.cfg","pace.cfg","owner.cfg","mirror.cfg","span.cfg","proof.cfg","step.cfg","bridge.cfg","dock.cfg") and step=="identify" and data.get("fusion_trial")=="waiting":
+    if name in ("audit.cfg","link.cfg","pace.cfg","owner.cfg","mirror.cfg","span.cfg","proof.cfg","step.cfg","bridge.cfg","dock.cfg","one.cfg") and step=="identify" and data.get("fusion_trial")=="waiting":
         return label+"Wi-Fi off. Choose station-only before any GTX check to skip GPU access this boot."
     if step in ("identify","map-and-release","inspect-engines","inspect-board"):
         return label+"built-in Wi-Fi waiting for GTX checks. Normal macOS starts Wi-Fi automatically."
@@ -505,6 +514,14 @@ def trial(loaded, ports, bdf, cameras, radios, *, legacy_absent=False):
             result["initial_roles"]=initial
     if card is not None and "OrchardInitialRoles" in card:
         require("initial_roles" in result,"Unexpected initial station address report")
+    if card is not None:
+        key="OrchardPeerFirmwareBit15"
+        if result.get("one") and "role_result" in result:
+            hint=card.get(key)
+            require(type(hint) is int and hint in (0,1,2),"Missing peer capability report")
+            result["peer_hint"]=hint
+        else:
+            require(key not in card,"Unexpected peer capability report")
     return result
 
 
@@ -517,7 +534,7 @@ def rejected_station(loaded, ports, bdf, cameras, radios, *, legacy_absent=False
             card.get("OrchardNativeController") is True and "OrchardNativePort" not in card and
             type(card.get(ROLE_RESULT)) is int and card[ROLE_RESULT]==3,
             "No terminal station rejection")
-    report={k:row[k] for k in ("generation","controller","dock","trailer","bridge","step","proof","board","layout","layout_refusal",
+    report={k:row[k] for k in ("generation","controller","one","footprint","dock","trailer","bridge","step","proof","board","layout","layout_refusal",
                                "extension_kind","extension_review","pmu_result","mapper_check") if k in row}
     if "OrchardStartupBoundary" in card:
         require(row.get("proof"),"Unexpected startup boundary")
@@ -556,15 +573,20 @@ def _matched(loaded, ports, bdf, cameras, radios, *, legacy_absent):
                CAMERA_KEYS+(STATION_KEYS if station_video else ()),"OrchardFrontVideo",CAMERA)
     attached = "orchard,native-wifi-ready" in w
     roles = "orchard,station-roles" in w
-    keys = RADIO_KEYS+(ROLE_KEYS if roles else ())+(("native-wifi-ready",) if attached else ())
+    one=g.get("OrchardLayoutPolicy")=="one-v9"
+    keys = RADIO_KEYS+(ROLE_KEYS if roles else ())+(("peer-home",) if one else ())
+    if attached:
+        keys+=("native-wifi-ready",)
     gate = device(w,"1:0:0",(0x11ab,0x2b38,7,0x045e,0,0x020000),keys,"OrchardNativeGate",WIFI)
     receipt="OrchardStationReceipt" in gate
     require(not receipt or gate["OrchardStationReceipt"]=="rx-v1", "Unexpected receipt format")
-    dock=g.get("OrchardLayoutPolicy")=="dock-v8"
+    dock=one or g.get("OrchardLayoutPolicy")=="dock-v8"
     bridge=dock or g.get("OrchardLayoutPolicy")=="bridge-v7"
     step=bridge or g.get("OrchardLayoutPolicy")=="step-v6"
     proof=step or g.get("OrchardLayoutPolicy")=="proof-v5"
     role_version="local-v1" if dock else "readback-v4" if bridge else "readback-v3" if step else "readback-v2" if proof else "readback-v1"
+    if one:
+        role_version="peer-home-v1"
     require(("OrchardStationRoles" in gate)==roles and
             (not roles or gate["OrchardStationRoles"]==role_version) and ROLE_RESULT not in gate,
             "Unexpected station role policy")
@@ -577,7 +599,7 @@ def _matched(loaded, ports, bdf, cameras, radios, *, legacy_absent):
     require(not handoff or gate["OrchardRadioHandoff"]==policy, "Unknown mapper handoff")
     passive=drivers(loaded, INVENTORY_UUID, legacy_absent=legacy_absent, station_video=station_video,
                     board=board, receipt=receipt, paths=paths, roles=roles, drain=drain, lease=lease,
-                    pmu=pmu,audit=audit,handoff=handoff,pace=pace,owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge,dock=dock)
+                    pmu=pmu,audit=audit,handoff=handoff,pace=pace,owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge,dock=dock,one=one)
     engine_paths=path_summary(g,paths=paths,drain=drain,pmu=pmu,audit=audit)
     require(gate.get("OrchardNativeRevision")=="binding-18" and gate.get("IOPCIUseDeviceMapper") is True and
             gate.get("OrchardNativeState")==("matching" if attached else "waiting") and
@@ -639,6 +661,8 @@ def _matched(loaded, ports, bdf, cameras, radios, *, legacy_absent):
         result["bridge"]=True
     if dock:
         result["dock"]=True
+    if one:
+        result["one"]=True
     refusal=owner and g.get("OrchardBoardState")=="unrecognized-and-released"
     require(("OrchardLayoutRefusal" in g)==refusal, "Unexpected layout refusal state")
     if "OrchardExtensionKind" in g:
@@ -678,6 +702,14 @@ def _matched(loaded, ports, bdf, cameras, radios, *, legacy_absent):
     if any(k in g for k in TRAILER_FIELDS):
         result["trailer"]=tuple(g.get(k) for k in TRAILER_FIELDS)
         result["trailer_status"]=trailer_report(result,result["trailer"])
+    import board_footprint
+    if any(k in g for k in board_footprint.FIELDS+(board_footprint.FINGERPRINT,)):
+        board_footprint.fingerprint(g)
+        require("OrchardPmuGeometry" not in g or type(g["OrchardPmuGeometry"]) is int,
+                "Invalid raw PMU reading")
+        result["footprint"]=board_footprint.validate(result,tuple(g.get(k) for k in board_footprint.FIELDS))
+    elif result.get("one") and result.get("extension_review")==0x1b90 and result.get("layout_refusal")=="extension-version-match":
+        raise ValueError("Missing independent footprint")
     if pmu and "layout" in result:
         result["pmu_result"]=pmu_report(g)
     else:
@@ -762,6 +794,9 @@ def next_steps(row, controllers):
                 "Station not started or unexpected role evidence")
         return ("start",)
     require(completed("start",controllers), "Radio startup not confirmed. Do not retry")
+    if row.get("one"):
+        hint=card.get("OrchardPeerFirmwareBit15")
+        require(type(hint) is int and hint==row.get("peer_hint"), "Peer capability report changed")
     require(roles_match(row.get("roles",False),row.get("role_result"),card,
                         dock=row.get("dock",False),initial=row.get("initial_roles")),
             "Firmware role readback missing or changed. Do not retry")

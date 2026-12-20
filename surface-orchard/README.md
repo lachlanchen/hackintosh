@@ -6,7 +6,7 @@
 
 ## Surface Book 2 drivers now available
 
-**December 19, 2026.** The [driver source, patches and build scripts](https://github.com/lachlanchen/hackintosh/tree/surface-book2-drivers/surface-orchard)
+**December 20, 2026.** The [driver source, patches and build scripts](https://github.com/lachlanchen/hackintosh/tree/surface-book2-drivers/surface-orchard)
 are now available for macOS Sequoia. We verified the following on one 15-inch Surface Book 2 running
 macOS 15.7.7 (`24G720`):
 
@@ -18,6 +18,12 @@ This is a **source release**, not a universal installer. The checkout does not
 include a ready-to-boot EFI, proprietary firmware or the [signed camera app](docs/DISTRIBUTION.md).
 The [typing guard](docs/DAILY-USE.md#plain-boot-input) is a USB trial.
 AirDrop, Universal Clipboard, infrared video and GTX 1060 CUDA are not working yet.
+
+**On the original Surface:** use plain internal macOS for daily work. On the
+prepared Kingston, use `configfile /one.cfg` and **wait five seconds or press A**
+for the automatic Work profile. Only **T** selects the [attended test](docs/FUSION.md#one).
+These choices are specific to the original computer, not installation commands
+for another Surface. For a read-only check, run `./orchard check-defaults`.
 
 Read the [setup and rollback guide](docs/FIELD-GUIDE.md) and
 [hardware results](#current-checkpoint) before changing a boot configuration.
@@ -118,7 +124,7 @@ needs review; the check never changes it.
 
 **Before another test boot:** `./orchard check-defaults --usb /Volumes/ubuntu`
 also checks the mounted Kingston's EFI loaders, GRUB configuration, Work,
-Proof, Step, Bridge and Dock files and ten menus that default to Work.
+Proof, Step, Bridge, Dock and One files and eleven menus that default to Work.
 GRUB itself still defaults to Ubuntu. No internal Ubuntu mount is needed. This is
 not a substitute for the full recovery check before a hardware test.
 Read `./orchard results` from any boot to see the last
@@ -143,7 +149,7 @@ against the recorded daily profiles. It never installs or selects one.
 keeps the automatic radio and both cameras. On the original checkout,
 `./orchard daily-base --new-guarded plain` builds a separate private workspace
 once. Review it with `./orchard daily-base --compare private/everyday-plain/internal/EFI/OC`.
-This is not an install. The 2026-12-19 internal readback still selected
+This is not an install. The 2026-12-20 internal readback still selected
 stock input. Check the running driver separately with `./orchard typing`.
 
 **Automatic USB setup with the typing guard:** [work.cfg](docs/FIELD-GUIDE.md#automatic-usb)
@@ -157,19 +163,26 @@ For standalone daily use, start internal macOS normally.
 **Which boot?** On this Surface, plain internal macOS (Kingston disconnected)
 is the daily choice for automatic native Wi-Fi, Bluetooth firmware, both
 color cameras and touch. Use AC. With the
-Kingston, `configfile /dock.cfg` and **no further key** selects the checked
+Kingston, `configfile /one.cfg` and **no further key** selects the checked
 `work.cfg` after five seconds. This adds typing protection and needs the
 separate network adapter. Sign in within three minutes. Both paths make
 the cameras available without starting a stream.
 
-**For the next attended test:** use [Dock](docs/FUSION.md#dock). Cold
+**For the next attended test:** use [One](docs/FUSION.md#one). Cold
 boot with the base, AC, Kingston and separate adapter connected. In GRUB
-press `c`, enter `configfile /dock.cfg`, then press **a** within five
+press `c`, enter `configfile /one.cfg`, then press **T** within five
 seconds. Select macOS, sign in and leave Camera closed. This entry
-tests GTX memory requirements, separate radio addresses and camera GPIO.
+adds a [GTX board comparison](docs/NVIDIA-RESEARCH.md#one-board-comparison),
+[Marvell peer discovery](docs/NATIVE-WIFI.md#one-peer-driver) and a
+[Bluetooth USB match](docs/references/STALLS.md#dock-and-one) to the mapped camera tests.
 It deliberately waits for the hardware checks before starting Wi-Fi.
 It does **not** provide CUDA, AirDrop or automatic devices at power-on.
-Wait instead of pressing **a** for Work.
+Use **A** or wait for Work. Older menus used **A** for tests.
+
+**[Physical Dock result](docs/FUSION.md#dock-hardware-results):** macOS powered the
+native station. Both color cameras became available after successful Wi-Fi
+scanning **without requiring a network join**. The Bluetooth USB device
+appeared, but the system service kept restarting. No AirDrop transfer.
 
 **Previous diagnostics:** [Bridge](docs/FUSION.md#bridge) checks
 the GTX firmware layout and revised Marvell startup. Press `a` within
@@ -187,7 +200,7 @@ the Work default for automatic daily devices.
 The CFG itself does not disable cameras or Wi-Fi. Work uses the daily
 drivers. The manual entry uses different drivers that check device
 memory ownership before accepting the next request. Its Wi-Fi switch
-cannot start firmware. On a successful manual Dock, Bridge, Step or Proof boot, see
+cannot start firmware. On a successful manual One, Dock, Bridge, Step or Proof boot, see
 [return to Wi-Fi and cameras](docs/FUSION.md#return-to-wi-fi-and-cameras)
 for the same-session handoff. A stopped trial cannot switch drivers at login.
 
@@ -482,7 +495,7 @@ These are constraints to investigate, not evidence of a completed GPU driver.
 | AirDrop and Universal Clipboard | Bluetooth and Wi-Fi work independently; no AWDL interface observed. LocalSend is offered in Share for files and text | Native peer transfer, end-to-end LAN sharing and cross-device paste |
 | Internal display | Intel drives the panel. An app-scoped mode switch recovered a black screen after display wake on the GPU trial. | Reliable display and system wake across boots |
 | [Internal cameras](docs/CAMERA.md) | Owner saw both live colour cameras, wider front view and Enhanced processing. Notarized build 11 installed and activated, both formats verified | Build 11 live calls, front full-window rate, daily boot qualification and IR scene |
-| NVIDIA/CUDA | [GP106 identified](docs/NVIDIA-RESEARCH.md#cached-pci-queries) at PCIe Gen 3 x4. The [combined test](docs/FUSION.md#extended-timed-menu) released 12 host pages. GPU initialization was needed and the board read was not confirmed. Normal boot keeps the GTX off. | Board firmware verification, physical VRAM measurement, GPU command completion and CUDA training on macOS 15 |
+| NVIDIA/CUDA | [GP106 identified](docs/NVIDIA-RESEARCH.md#cached-pci-queries) at PCIe Gen 3 x4. [Dock](docs/FUSION.md#dock-hardware-results) released 12 host pages and read the ROM twice. A different device ID blocked initialization. Normal boot keeps the GTX off. | Verified board firmware, physical VRAM measurement, GPU command completion and CUDA training on macOS 15 |
 
 The Intel test is a small linear-regression model, not an LLM benchmark or a CUDA
 implementation. Metal reports the spoofed device name `Intel(R) UHD Graphics 617`;

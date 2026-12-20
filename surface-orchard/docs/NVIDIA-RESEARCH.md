@@ -3485,6 +3485,51 @@ duplicate and absent IDs, wrong classes and foreign images. The Surface
 has not confirmed that this is its image format. Parsing metadata does
 not establish firmware trust, initialize VRAM or provide CUDA.
 
+#### One board comparison
+
+**Physical Dock, 2026-12-20.** Identification, host memory, engine
+inventory and the two board passes took 122, 183, 185 and 2,789 ms
+respectively on this boot. PCI state restored. The A1 identification
+and 12 released **host** pages do not measure VRAM. The cold marker
+was clear. Like Bridge, the primary version matched the historical
+label but the E0 and terminal trailer had different product IDs.
+The reader returned 77, `unrecognized-and-released`, not a layout.
+No PMU capacity estimate was returned. Do not repeat these requests.
+
+**One, diagnostic build only.** For this exact 0x1b909c signature
+the [reader](../gpu/gp106/BoardFootprint.hpp) distinguishes layout,
+entry-point, dword-alignment, overlap and capacity problems. It models
+rounding of data, tables and scripts separately from instruction
+alignment. Compare NVIDIA's [GP106 upload loop](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L49-L70).
+This never adds padding to a physical image or copies code to the PMU.
+If no layout can be compared, the sizing result may supply reset,
+busy or independent IMEM/DMEM geometry instead. Do not add a memory
+estimate to such a result. The optional BIT i v2 product word at
+offset 0x17 is [an independent comparison](https://github.com/envytools/envytools/blob/master/nvbios/info.c#L46-L57),
+not a PCI substitute or a board authorization.
+
+After a matching pair of full reads and BAR release the reader can
+fingerprint all 576 KiB locally. It does not export the ROM. A fresh
+login and the exact released One driver set are mandatory. If a
+separate full reference with an independently reviewed digest exists:
+
+```sh
+python3 -B tools/compare_board.py --reference-rom "$KNOWN_BOARD_ROM" --reference-sha256 "$APPROVED_SHA256"
+```
+
+This compares the reference to the same registry snapshot used for
+the live driver checks. It neither requests another read nor prints
+the fingerprint. The saved `./orchard results` report contains only
+the categorical comparison, geometry and placement metadata. No
+approved physical reference was available for this Surface. A digest
+match is not approval for initialization. No DEVINIT, engine start,
+CUDA workload or NVML implementation is installed.
+
+Host verification included 144 changed pages, 576 synthetic layouts,
+10,321 refusals, 262,144 PMU size pairs, partial words, changed last
+byte and release failures. The duplicate build kept all 326 previous
+imports and added only the three libkern SHA-256 functions.
+
 #### Bridge extension review
 
 **Physical Bridge, 24G720, 2026-12-19.** First category `0x9c`,

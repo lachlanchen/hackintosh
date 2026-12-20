@@ -92,6 +92,9 @@ struct BoardFixture {
         const unsigned needed=expected==BoardStatus::Initialized ? 2 :
 #ifdef ORCHARD_PMU_WINDOW
                               expected==BoardStatus::Layout ? 295 :
+#ifdef ORCHARD_BOARD_SHAPE
+                              detail.geometry ? 295 :
+#endif
 #endif
                               expected==BoardStatus::Shadowed ? 3 :
                               expected==BoardStatus::NoHeader ? 4 : 291;
@@ -301,6 +304,80 @@ void checkBoard() {
         BoardFixture estimate(observedTrailer);
         estimate.check(BoardStatus::Unrecognized);
         assert(estimate.detail.trailerInit==0x40009 && estimate.detail.trailerCombined==0x140009);
+#ifdef ORCHARD_BOARD_SHAPE
+        constexpr unsigned normal=0x12000000;
+        assert(estimate.detail.shape==normal && estimate.detail.bankProduct==0x1c00 &&
+               !estimate.detail.geometry && !estimate.detail.infoDevice);
+        const unsigned char none[32]{};
+        assert(__builtin_memcmp(estimate.detail.fingerprint,none,32));
+        for (unsigned v:{1u,2u}) for (unsigned bytes:{24u,25u}) {
+            auto info=observedTrailer;
+            token(info,0,0,'i',v,bytes,version);
+            word(info,version+23,0x1c20);
+            checksum(info,0,primary);
+            BoardFixture taggedInfo(info);
+            taggedInfo.check(BoardStatus::Unrecognized);
+            assert(taggedInfo.detail.infoDevice==(v==2 && bytes==25 ? 0x11c20u : 0u));
+            assert(__builtin_memcmp(estimate.detail.fingerprint,taggedInfo.detail.fingerprint,32));
+        }
+        auto altered=observedTrailer;
+        altered.back()^=1u;
+        BoardFixture padding(altered);
+        padding.check(BoardStatus::Unrecognized);
+        assert(padding.detail.shape==estimate.detail.shape &&
+               __builtin_memcmp(estimate.detail.fingerprint,padding.detail.fingerprint,32));
+        BoardFixture identical(observedTrailer);
+        identical.check(BoardStatus::Unrecognized);
+        assert(!__builtin_memcmp(estimate.detail.fingerprint,identical.detail.fingerprint,32));
+        for (unsigned bytes=1;bytes<=3;++bytes) {
+            auto partial=observedTrailer;
+            word(partial,init+22,60+bytes);
+            word(partial,init+26,72+bytes);
+            word(partial,first+app+48+520+60,72+bytes);
+            dword(partial,first+app+44,124+bytes);
+            dword(partial,first+preos+44,124+bytes);
+            checksum(partial,0,primary);
+            BoardFixture cut(partial);
+            cut.check(BoardStatus::Unrecognized);
+            assert(cut.detail.shape==(normal|(bytes*85u)) && !cut.detail.geometry &&
+                   cut.detail.trailerInit==0x40009 && cut.detail.trailerCombined==0x140009);
+            // Neither the reference bytes nor any address may escape.
+            diagnostic(partial,"extension-version-match",0x1b90);
+        }
+        auto tagged=observedTrailer;
+        dword(tagged,first+app+8,4);
+        BoardFixture relative(tagged);
+        relative.check(BoardStatus::Unrecognized);
+        assert(relative.detail.shape==(normal|(1u<<16)) &&
+               !relative.detail.trailerInit && !relative.detail.trailerPower &&
+               (relative.detail.geometry>>28)==5 && (relative.detail.geometry&511));
+        assert(!orchard_pmu_report(relative.detail.geometry,0x40009,0x140009,true));
+        for (unsigned field=0;field<5;++field) {
+            BoardFixture rejected(tagged);
+            rejected.pci.bar.pmu[field]=0xbadf5040;
+            rejected.check();
+            assert(!rejected.detail.geometry && !rejected.detail.shape);
+            BoardFixture stopped(tagged);
+            stopped.pci.bar.pmu[field]=field==1 ? 2 : 1;
+            if (field<4) {
+                stopped.check(BoardStatus::Unrecognized);
+                assert(stopped.detail.geometry==(field ? 0x20000000u : 0x10000000u));
+            } else stopped.check();
+        }
+        auto overrun=observedTrailer;
+        dword(overrun,first+app+48+520+48,65532);
+        BoardFixture tooBig(overrun);
+        tooBig.check(BoardStatus::Unrecognized);
+        assert(tooBig.detail.shape==(normal|(1u<<22)) && !tooBig.detail.trailerInit &&
+               tooBig.detail.geometry==relative.detail.geometry);
+        for (unsigned i=292;i<=295;++i) {
+            BoardFixture unmap(overrun);
+            unmap.pci.bar.failedDrop=i;
+            unmap.check();
+            assert(!unmap.detail.shape && !unmap.detail.bankProduct);
+        }
+        std::puts("GP106: word tails, virtual tags, DMEM overflow, PMU faults and release failures isolated.");
+#endif
         auto refuseSizing=[](const Buffer &bad) {
             Layout out{};
             const char *why=nullptr;
@@ -309,6 +386,9 @@ void checkBoard() {
             const orchard::firmware::Bytes input{bad.data(),bad.size()};
             assert(inspectBoard(input,out,why,&evidence,&sizes)!=Result::layoutOnly);
             assert(!out.images && !out.version && !sizes.init && !sizes.combined);
+#ifdef ORCHARD_BOARD_SHAPE
+            assert(!sizes.shape && !sizes.product);
+#endif
         };
         for (unsigned pos:{tail+4,tail+6,tail+13,tail+15,tail+20,next+pcir+6,version,version+4}) {
             auto bad=observedTrailer;

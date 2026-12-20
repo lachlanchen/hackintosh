@@ -197,6 +197,23 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gen.native_plist(legacy)
 
+    def test_peer_needs_both_private_markers_and_all_existing_guards(self):
+        mode=dict(mapped=True,clock=True,fusion=True)
+        trial=gen.native_plist(self.station_source(),**mode)
+        mode.update(roles=True,peer=True)
+        for item in trial["IOKitPersonalities"].values():
+            item["IOPropertyMatch"]["orchard,station-roles"]=b"\1"
+            self.assertRaises(ValueError,check_personalities,trial,**mode)
+            item["IOPropertyMatch"]["orchard,peer-home"]=b"\1"
+        check_personalities(trial,**mode)
+        for key in mode:
+            self.assertRaises(ValueError,check_personalities,trial,**(mode|{key:False}))
+        for item in trial["IOKitPersonalities"].values():
+            for bad in (True,1,b"\0",None,b"\1\0"):
+                item["IOPropertyMatch"]["orchard,peer-home"]=bad
+                self.assertRaises(ValueError,check_personalities,trial,**mode)
+            item["IOPropertyMatch"]["orchard,peer-home"]=b"\1"
+
     def test_role_survey_needs_matching_manual_gate_and_station(self):
         mode=dict(mapped=True,clock=True,fusion=True)
         trial=gen.native_plist(self.station_source(),**mode)

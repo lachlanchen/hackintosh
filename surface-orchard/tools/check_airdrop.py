@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from orchard_postboot import COMPUTE_REVISIONS, STATION_REVISIONS, marvell_interface, registry, report
-from fusion_state import ROLE_RESULT, role_note, station_matches, wifi_status
+from fusion_state import ROLE_RESULT, profile_name, role_note, station_matches, wifi_status
 
 PEER_CLASSES = ("IO80211Interface", "IO80211VirtualInterface", "IO80211AWDLInterface")
 
@@ -491,9 +491,50 @@ def mapped_station(nodes):
     return any("OrchardStationMapper" in node or ROLE_RESULT in node for node in nodes)
 
 
+def peer_boot(data, nodes):
+    """Read-only identity of the private device build, never a grant."""
+    if (data.get("macos_build")!="24G720" or not data.get("boot_session") or
+            data.get("fusion_peer") is not True or profile_name(data)!="one.cfg" or
+            not station_matches(data,nodes) or data.get("fusion_role_result")!=1):
+        return None
+    bit=nodes[0].get("OrchardPeerFirmwareBit15")
+    if type(bit) is not int or bit not in (0,1,2):
+        return None
+    return (data["boot_session"], data["fusion_station"], data["fusion_initial_roles"], bit)
+
+
+def peer_progress(node):
+    history=node.get("OrchardPeerCreateHistory")
+    if type(history) is not int or not 0<history<512:
+        return "No confirmed peer creation history."
+    names=("capability offered","Apple request received","station not ready","other role",
+           "registration not current","window expired","address mismatch","creation refused","name returned")
+    return "Peer creation history only: "+", ".join(name for i,name in enumerate(names) if history&(1<<i))+"."
+
+
+def peer_discovery(node):
+    """No address or payload. A filter receipt never proves an AirDrop."""
+    sample=node.get("OrchardPeerDiscovery")
+    if sample is None:
+        return "No on-channel discovery report."
+    invalid="Unconfirmed on-channel discovery report."
+    history=node.get("OrchardPeerCreateHistory")
+    if (type(sample) is not int or sample>>24!=0x10 or
+            type(history) is not int or not 0<history<512 or history&259!=259):
+        return invalid
+    flags,action,step=sample&255,(sample>>8)&255,(sample>>16)&15
+    if action>7 or step>5 or (step and not 1<=action<=4):
+        return invalid
+    status={1:"request queued",3:"action filter opened",7:"management frame received",
+            15:"Apple discovery header received",31:"timed Apple candidate received"}.get(flags)
+    if not status or (action==5 and not flags&2):
+        return invalid
+    close={6:"filter removed",7:"filter state uncertain"}.get(action,"removal not confirmed")
+    return f"On-channel discovery: {status}; {close}. No timing or transfer proof."
+
+
 def explain_survey(nodes, original):
-    # The released mapped drivers are station-only. A matching second
-    # role is diagnostic information, never a virtual port or permission.
+    # A matching second address is never a virtual port or permission.
     before = report()
     if camera_fault_link(before, nodes):
         print("No AirDrop test. An active station alone is not peer Wi-Fi.")
@@ -514,7 +555,25 @@ def explain_survey(nodes, original):
         print("After joining Wi-Fi, ./orchard wifi-link checks the current channel without scanning.")
     else:
         print("No second firmware address survey in this build.")
+    if before.get("fusion_peer") is True:
+        boot=peer_boot(before,nodes)
+        pair=peer_identity(current)
+        print(peer_progress(current[0]))
+        print(peer_discovery(current[0]))
+        if (boot and boot==peer_boot(after,current) and pair and pair[1]=="OrchardPeerPort" and
+                peer_identity(nodes)==pair and linked_port(nodes)==linked_port(current)==original):
+            return boot
+        print("No stable paired Marvell BSD and Skywalk peer on the active station.")
+        return None
     print("This station-only driver does not implement Apple's peer Wi-Fi transport.")
+
+
+def unchanged_peer(nodes, peer, boot):
+    if peer_identity(nodes)!=peer:
+        return False
+    if boot is None:
+        return not mapped_station(nodes)
+    return bool(peer and peer[1]=="OrchardPeerPort" and linked_port(nodes) and peer_boot(report(),nodes)==boot)
 
 
 def observe(*, station_only=False, expected_link=None, review_service=False):
@@ -545,9 +604,11 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
     name = original[0]
     print("Surface Marvell port:", name, flush=True)
     if not station_only:
+        boot = None
         if mapped_station(nodes):
-            explain_survey(nodes, original)
-            return 77
+            boot=explain_survey(nodes, original)
+            if not boot:
+                return 77
         peer = peer_identity(nodes)
         bt = powered_controller()
         print("Built-in Bluetooth transport connected and powered:", "yes" if bt else "not confirmed")
@@ -562,7 +623,7 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
         if identity(current) != original:
             print("Port changed while preparing the check.")
             return 77
-        if not station_only and (mapped_station(current) or peer_identity(current) != peer):
+        if not station_only and not unchanged_peer(current,peer,boot):
             print("Peer interface changed while preparing the check.")
             return 77
         flag = "--review-service" if review_service else "--link" if expected_link is not None else "--station-only"
@@ -589,7 +650,7 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             else:
                 print("Native service and radio power confirmed. No join, traffic or AirDrop test.")
             return 0
-        if not peer or not bt or mapped_station(current) or peer_identity(current) != peer or powered_controller() != bt:
+        if not peer or not bt or not unchanged_peer(current,peer,boot) or powered_controller() != bt:
             print("Stable Marvell peer and powered Bluetooth not confirmed.")
             return 77
         print("Local prerequisites stayed present. An iPhone transfer is still required.")

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#if !defined(ORCHARD_HOST_MAILBOX) || !defined(ORCHARD_PEER_FIXTURE)
+#include "PeerTarget.h"
+#if !defined(ORCHARD_HOST_MAILBOX) || !defined(ORCHARD_PEER_CORE)
 #error "Serialized station experiment only"
 #endif
 #include "PeerApply.h"
 #include "PeerArrival.h"
 #include "PeerCrossTime.h"
 
-/* One nonmoving renewal, one prediction, no discovery or retuning.
+/* One nonmoving renewal, one prediction, no retuning.
  * The RX and main workers never wait for each other. The station owner
  * serializes policy changes, confirmations and clock IOCTL dispatch. */
 static inline int orchard_predict_move(orchard_prediction *s,t_u32 from,t_u32 to)
@@ -21,14 +22,19 @@ static inline int orchard_predict_publish(orchard_prediction *s,t_u32 next)
     return moved && next!=OrchardPredictRetired;
 }
 
-static inline int orchard_predict_mark(mlan_adapter *a,orchard_probe *p)
+static inline int orchard_predict_time(mlan_adapter *a,orchard_probe *p,int listening)
 {
     orchard_prediction *s=&p->prediction;
     t_u64 now=0;
-    if (!orchard_predict_current(a,p) || !orchard_clock_now(a,&now) || now<s->last_ns ||
-        now-s->registration.requested_ns>=100000000 || !orchard_predict_current(a,p)) return 0;
+    if (!orchard_predict_route(a,p,listening) || !orchard_clock_now(a,&now) || now<s->last_ns ||
+        now-s->registration.requested_ns>=100000000 || !orchard_predict_route(a,p,listening)) return 0;
     s->last_ns=now;
     return 1;
+}
+
+static inline int orchard_predict_mark(mlan_adapter *a,orchard_probe *p)
+{
+    return orchard_predict_time(a,p,0);
 }
 
 /* Both the queued and between-dispatch callers already own the phase.
@@ -46,7 +52,7 @@ static inline int orchard_predict_bind_owned(mlan_adapter *a,orchard_probe *p)
     s->latest=a->orchard_aw.latest;
     s->policy=a->orchard_aw.policy;
     __builtin_memcpy(s->country,a->country_code,sizeof(s->country));
-    return orchard_predict_publish(s,orchard_predict_mark(a,p) ?
+    return orchard_predict_publish(s,orchard_predict_time(a,p,1) ?
         OrchardPredictOpening : OrchardPredictRetired);
 }
 
@@ -88,6 +94,45 @@ static inline void orchard_predict_copy(orchard_management *m,const mlan_buffer 
     m->length=OrchardMgmtHeader+body;
 }
 
+/* Resolve one sender only for the Apple-created port. Read an address
+ * into a temporary candidate after checking the complete ring span.
+ * Only the original strict action + timestamp reader can bind it. */
+static inline unsigned orchard_home_arrival(orchard_prediction *s,mlan_adapter *a,
+                                            const mlan_buffer *p)
+{
+    const unsigned capacity=p->total_pcie_buf_len;
+    if (p->data_offset>capacity || p->data_len>capacity-p->data_offset ||
+        p->status_code || p->orchard_rx_seen || p->orchard_rx_revision ||
+        !orchard_current(a,a->priv[1],p->orchard_rx) || p->orchard_association!=s->peer.association)
+        return 0;
+    const RxPD *r=orchard_ring_descriptor(a,p);
+    if (!r || r->bss_type!=MLAN_BSS_TYPE_WIFIDIRECT || r->bss_num ||
+        wlan_le16_to_cpu(r->rx_pkt_type)!=PKT_TYPE_MGMT_FRAME) return 0;
+    const unsigned off=wlan_le16_to_cpu(r->rx_pkt_offset),len=wlan_le16_to_cpu(r->rx_pkt_length);
+    const unsigned base=Rx_PD_SIZEOF(a),chan=wlan_le32_to_cpu(r->rx_info);
+    if (off<base || off+len!=p->data_len || len<=sizeof(wlan_mgmt_pkt) ||
+        ((chan&RXPD_CHAN_MASK)>>5)!=s->peer.channel ||
+        (chan&15)!=(s->peer.channel==6 ? BAND_2GHZ : BAND_5GHZ)) return 0;
+    __atomic_fetch_or(&s->home,OrchardHomePacket,__ATOMIC_RELEASE);
+    if (off<base+sizeof(rxpd_extra_info) ||
+        r->flags!=(RXPD_FLAG_EXTRA_HEADER|RXPD_FLAG_RADIOTAP_HEADER_EXTRA)) return 0;
+    const t_u8 *raw=p->pbuf+p->data_offset;
+    const wlan_mgmt_pkt *f=(const wlan_mgmt_pkt *)(raw+off);
+    orchard_peer_binding candidate=s->peer;
+    __builtin_memcpy(candidate.remote,f->wlan_header.addr2,6);
+    if (!orchard_neighbor(a,&candidate) ||
+        !__builtin_memcmp(candidate.remote,s->registration.bssid,6) ||
+        raw[base+__builtin_offsetof(rxpd_extra_info,plcp_crc_failed)] ||
+        !orchard_aw_action(f,len,&candidate,raw[base+__builtin_offsetof(rxpd_extra_info,flags)])) return 0;
+    __atomic_fetch_or(&s->home,OrchardHomeApple,__ATOMIC_RELEASE);
+    const unsigned body=orchard_aw_take(&s->pending,a,p,capacity,&candidate);
+    if (body) {
+        s->peer=candidate;
+        __atomic_fetch_or(&s->home,OrchardHomeTimed,__ATOMIC_RELEASE);
+    }
+    return body;
+}
+
 /* Before MLAN strips the RX descriptor. No clock reads, allocations,
  * waiting, IOCTLs, data delivery, or references to a returned buffer. */
 static inline void orchard_predict_receive(mlan_adapter *a,const mlan_buffer *packet)
@@ -100,14 +145,15 @@ static inline void orchard_predict_receive(mlan_adapter *a,const mlan_buffer *pa
                                      OrchardPredictOwned)) return;
     orchard_prediction *s=&p->prediction;
     t_u32 state=OrchardPredictRetired;
-    if (s->count<2 && orchard_predict_current(a,p) &&
+    if (s->count<2 && orchard_predict_route(a,p,1) &&
         __atomic_load_n(&s->filter.phase,__ATOMIC_ACQUIRE)==OrchardActionOpen &&
         s->filter.probe==p->token && !a->priv[1]->mgmt_frame_passthru_mask) {
         unsigned body=0;
         if (packet->orchard_action_probe==s->filter.probe && packet->orchard_action_window==s->count+1)
-            body=orchard_aw_take(&s->pending,a,packet,packet->total_pcie_buf_len,&s->peer);
+            body=orchard_home_unbound(a,p) ? orchard_home_arrival(s,a,packet) :
+                orchard_aw_take(&s->pending,a,packet,packet->total_pcie_buf_len,&s->peer);
         if (body && s->count==1) orchard_predict_copy(&s->management,packet,body);
-        if (orchard_predict_current(a,p))
+        if (orchard_predict_route(a,p,!body))
             state=body ? OrchardPredictReceived : OrchardPredictListening;
     }
     orchard_predict_publish(s,state);

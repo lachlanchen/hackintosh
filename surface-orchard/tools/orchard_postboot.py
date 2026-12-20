@@ -401,6 +401,9 @@ def report(only_trial=False):
                 fusion["fusion_bridge"]=True
             if row.get("dock"):
                 fusion["fusion_dock"]=True
+            if row.get("one"):
+                fusion["fusion_one"]=True
+                fusion["fusion_peer"]=True
             if row.get("station_video"):
                 fusion.update(station_video=True,color_ready=row["camera"]=="rgb-ready")
             if row["attached"] and steps[0]=="measure-clock":

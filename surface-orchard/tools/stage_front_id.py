@@ -38,8 +38,8 @@ class Trial:
 
 # Only the two historical menus predate the automatic typing guard.
 LEGACY_MENUS = {"go": "-2", "next": "-1"}
-WORK_MENUS = ("audit", "link", "pace", "owner", "mirror", "span", "proof", "step", "bridge", "dock")
-MENU_REVISIONS = LEGACY_MENUS | dict.fromkeys(WORK_MENUS, "-1")
+WORK_MENUS = ("audit", "link", "pace", "owner", "mirror", "span", "proof", "step", "bridge", "dock", "one")
+MENU_REVISIONS = LEGACY_MENUS | dict.fromkeys(WORK_MENUS, "-1") | {"one": "-3"}
 
 
 class Choice(Trial):
@@ -49,6 +49,12 @@ class Choice(Trial):
         if self.slug not in MENU_REVISIONS or self.revision != MENU_REVISIONS[self.slug]:
             raise ValueError("Unexpected combined menu")
         daily=b"native" if self.slug in LEGACY_MENUS else b"work"
+        if self.slug=="one":
+            return (b"set default=0\nunset fallback\nset timeout_style=menu\nset timeout=5\n"
+                    b"menuentry 'Automatic - Wi-Fi, Bluetooth, cameras and touch [A]' --hotkey=a {\n"
+                    b"  if chainloader /SB2/work/OpenCore.efi; then\n    boot\n  fi\n}\n"
+                    b"menuentry 'Test - GTX first, cameras and Wi-Fi held [T]' --hotkey=t {\n"
+                    b"  if chainloader /SB2/one/OpenCore.efi; then\n    boot\n  fi\n}\n")
         label={"go":b"All devices - manual tests", "next":b"All devices - manual tests",
                "audit":b"Wi-Fi or GTX checks - manual startup",
                "link":b"Link - manual GTX and Wi-Fi checks"}.get(

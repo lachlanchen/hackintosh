@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#ifndef ORCHARD_PEER_FIXTURE
-#error "Peer receive fixture only"
+#include "PeerTarget.h"
+#ifndef ORCHARD_PEER_CORE
+#error "No peer receive path on a station-only build"
 #endif
 #include <stdint.h>
 

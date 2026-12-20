@@ -15,6 +15,11 @@ struct BoardAudit {
     unsigned evidence=0;
 #ifdef ORCHARD_BOARD_TRAILER
     unsigned trailerInit=0, trailerCombined=0, trailerPower=0;
+#ifdef ORCHARD_BOARD_SHAPE
+    unsigned shape=0, bankProduct=0, geometry=0;
+    unsigned infoDevice=0;
+    unsigned char fingerprint[32]{};
+#endif
 #endif
 #endif
 #endif

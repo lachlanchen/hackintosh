@@ -69,6 +69,31 @@ class FusionResults(unittest.TestCase):
         row.update(layout_refusal="falcon-table",extension_review=0xa94)
         self.assertIn("BIOS comparison: differs",results.save(row,0))
 
+    def test_one_reports_partial_words_and_rejects_mixed_evidence(self):
+        row=dict(self.row,step=True,bridge=True,dock=True,one=True,initial_roles=2,
+                 layout_refusal="extension-version-match",extension_kind=0x9c,extension_review=0x1b90)
+        self.assertRaises(ValueError,results.save,row,1)
+        good=dict(row,footprint=(0x10000003,0x1c60,None,0x11c20),trailer=(0x30002,0,0x40040004))
+        text=results.save(good,1)
+        for note in ("one.cfg","tables tail 3 B","Observed 4/4 blocks","Estimate only","BIT i product 1c20 (primary)"):
+            self.assertIn(note,text)
+        for info,match in ((0,"unavailable"),(0x11c60,"(E0)"),(0x12345,"(neither)")):
+            self.assertIn(match,results.save(dict(good,footprint=good["footprint"][:3]+(info,)),1))
+        for info in (True,None,0x1c20,-1,0x20000):
+            self.assertRaises(ValueError,results.save,dict(good,footprint=good["footprint"][:3]+(info,)),1)
+        for flags,product,geometry in ((0x10000001,0x1c20,None),(0x10000001,True,None),
+                (0x10000001,0,None),(0x20000000,1,None),(0x11000000,1,None),
+                (0x10000040,1,None),(0x12000000,1,None),(0x10000000,1,0x50040004)):
+            self.assertRaises(ValueError,results.save,dict(good,footprint=(flags,product,geometry,0)),1)
+        for value in (0x10000000,0x20000000,0x50040004):
+            blocked=dict(row,footprint=(0x12800100,0x1c60,value,0))
+            message=results.save(blocked,1)
+            self.assertIn("destination alignment rejected",message)
+            self.assertNotIn("Estimate only",message)
+            self.assertRaises(ValueError,results.save,dict(blocked,one=False),1)
+        for invalid in (0,None,True,-1,0x50040000,0x50040004|512,0x40040004):
+            self.assertRaises(ValueError,results.save,dict(row,footprint=(0x12800100,0x1c60,invalid,0)),1)
+
     def test_dock_sizes_do_not_promote_unrecognized_image(self):
         row=self.row|dict(step=True,bridge=True,dock=True,initial_roles=2,layout_refusal="extension-version-match",
                           extension_kind=0x9c,extension_review=0x1b90,trailer=(0x30002,0,0x40040004))

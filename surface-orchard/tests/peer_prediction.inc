@@ -635,6 +635,50 @@ static void predict_cross(const orchard_peer_binding *link,unsigned window,t_u64
     assert(left->last_us<tsf && right->first_us>tsf);
 }
 
+extern void peer_handoff_home(t_u64,_Bool,_Bool);
+
+/* No sender supplied by the controller. A claimed interface can wait
+ * for one valid sync, not use a reply as a clock or an egress grant. */
+static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
+{
+    binding_clock=0;
+    for (unsigned attempt=0;attempt<2;++attempt) {
+        adapter.orchard_aw=(orchard_aw_state){0};
+        predict_identity(first,p,400+attempt,1);
+        orchard_prediction *s=&p->prediction;
+        peer_handoff_home(now,1,0);
+        assert(s->home==OrchardHomeQueued && s->target.phase==OrchardPredictQueued);
+        action_filter(p,1);
+        assert(s->home==(OrchardHomeQueued|OrchardHomeOpened));
+        const t_u64 tsf=now/1000+1000;
+        predict_anchor(p,0,0,tsf-800,Valid,SplitCommand);
+        now=tsf*1000+150000;
+        if (attempt) {
+            orchard_peer_binding candidate=s->peer;
+            const t_u8 addr[6]={2,8,0,0,0,2};
+            __builtin_memcpy(candidate.remote,addr,6);
+            store16(fields+32,65535);
+            for (unsigned bad=CorruptAction;bad<=BrokenFCS;++bad) {
+                predict_packet(&candidate,fields,tsf*1000,1,0,bad);
+                assert(s->target.phase==OrchardPredictListening && !orchard_neighbor(&adapter,&s->peer));
+            }
+            predict_packet(&candidate,fields,tsf*1000,1,0,0);
+            assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns &&
+                   orchard_aw_same_peer(&s->peer,&candidate) && s->home==31);
+        }
+        now=p->result.requested_ns+100000000;
+        peer_handoff_home(now,0,0);
+        action_filter(p,-1);
+        peer_handoff_home(now,0,1);
+        assert(!s->count && !s->confirmed_ns && !p->publication.state && !adapter.orchard_aw.local.revision);
+        peer_handoff_stop(now,0,0);
+        orchard_aw_disconnected(&adapter.orchard_aw);
+        adapter.orchard_probe_slot=NULL;
+        adapter.orchard_secondary_owner=NULL;
+    }
+    puts("Claimed Apple port: quiet and received timeouts removed the filter. No egress or timing grant.");
+}
+
 static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
 {
     orchard_prediction *s=&p->prediction;
@@ -1037,6 +1081,9 @@ static void prediction_cases(t_u8 fields[77])
         adapter.orchard_secondary_owner=NULL;
     }
     watch_round=0;
+    const unsigned before_home=ingress.progressed;
+    home_listen(&first,&second,fields);
+    assert(ingress.progressed==before_home+BrokenFCS+1);
     adapter.region_channel[0]=(region_chan_t){0};
     for (unsigned i=0;i<RingSize;++i) {
         const mlan_buffer *p=card.rx_buf_list[i];
@@ -1055,7 +1102,7 @@ static void prediction_cases(t_u8 fields[77])
     // These trials take the automatic path, including a frame while
     // each lead and trail clock request is in progress.
     assert(original_frames==measured_frames+20*(packets+2));
-    assert(ingress.progressed==original_frames+2*(WatchRounds+EndRounds)*(packets+2));
+    assert(before_home==original_frames+2*(WatchRounds+EndRounds)*(packets+2));
     assert(ingress.released==ingress.progressed);
     printf("Peer prediction: %u frames, %d refusals, last ns, no hardware TX.\n",
            projected_frames,PredictEnd-LastInstant-1);

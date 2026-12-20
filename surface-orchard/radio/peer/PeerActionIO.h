@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#if !defined(ORCHARD_PEER_FIXTURE) || !defined(ORCHARD_HOST_MAILBOX)
+#include "PeerTarget.h"
+#if !defined(ORCHARD_PEER_CORE) || !defined(ORCHARD_HOST_MAILBOX)
 #error "Only for the paired station experiment"
 #endif
 

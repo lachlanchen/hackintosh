@@ -1,0 +1,61 @@
+--- a/orchard/NativeGate.inc
++++ b/orchard/NativeGate.inc
+@@ -24,1 +24,2 @@
+-        !marked(device,"orchard,fusion") ||
++        !marked(device,"orchard,fusion") || !marked(device,"orchard,station-roles") ||
++        !marked(device,"orchard,peer-home") ||
+@@ -108,1 +109,2 @@
+-            !setProperty("OrchardRadioHandoff","span-v4") ||
++            !setProperty("OrchardRadioHandoff","span-v4") ||
++            !setProperty("OrchardStationRoles","peer-home-v1") ||
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -34,1 +34,6 @@
+-#include "PeerSecondaryHost.h"
++#include "PeerSecondaryHost.h"
++#if !defined(ORCHARD_PEER_DEVICE) || defined(ORCHARD_PEER_FIXTURE)
++#error "Require the private device-only board build"
++#endif
++t_u32 orchard_device_boundary(void *);
++#include "PeerDeviceStatus.h"
+@@ -822,1 +827,7 @@
+-void secondaryFinished(void* value,int matched)
++static unsigned initialRoles(const Context *host,const t_u8 *station=nullptr)
++{
++    if (!host || isShuttingDown(host)) return 0;
++    return orchard_peer_startup(&host->secondary,host->adapter,station);
++}
++
++void secondaryFinished(void* value,int matched)
+@@ -826,1 +837,1 @@
+-    auto status = matched && !__atomic_load_n(&host->secondary.cancelled,__ATOMIC_ACQUIRE)
++    auto status = matched && initialRoles(host)
+@@ -837,1 +848,1 @@
+-    if (status != MLAN_STATUS_SUCCESS || !host->mainCall ||
++    if (status != MLAN_STATUS_SUCCESS || !host->mainCall || !host->networkCall ||
+@@ -926,1 +937,1 @@
+-        if (allZero || (mac[0] & 1U) != 0) {
++        if (allZero || (mac[0] & 1U) != 0 || !initialRoles(host,mac)) {
+@@ -939,4 +950,11 @@
+-        host->controller->setProperty("OrchardPeerFirmwareBit15",
+-            orchard_channel_hint(&host->secondary,host->adapter),32);
+-    }
+-    host->controller->mlanCoreReady(
++        const unsigned roles=initialRoles(host,mac);
++        if (!roles || !host->controller->setProperty("OrchardInitialRoles",roles,32) ||
++            !host->controller->setProperty("OrchardPeerFirmwareBit15",
++                orchard_channel_hint(&host->secondary,host->adapter),32) ||
++            !host->controller->setProperty("OrchardStationRoleResult",1U,32)) {
++            orchard_secondary_cancel(&host->secondary);
++            return;
++        }
++    }
++    if (!initialRoles(host)) return;
++    host->controller->mlanCoreReady(
+@@ -1842,1 +1860,5 @@
+-        t_u32 snapshot[StationMetrics::count+1];
++        if (__atomic_load_n(&host->initComplete,__ATOMIC_ACQUIRE) && !initialRoles(host)) {
++            host->controller->setProperty("OrchardStationRoleResult",3U,32);
++            host->controller->setProperty("OrchardStartupBoundary",orchard_device_boundary(host->adapter),32);
++        }
++        t_u32 snapshot[StationMetrics::count+1];

@@ -38,10 +38,32 @@ def describe_fusion_camera(data, version, active):
         print("Use ordinary macOS for front and rear video.")
 
 
+def color_release(data):
+    from fusion_state import profile_name
+    name = profile_name(data)
+    station = data.get("fusion_station")
+    if (name in ("dock.cfg","one.cfg") and data.get("macos_build")=="24G720"
+            and data.get("fusion_trial")=="manual" and data.get("fusion_next")=="measure-clock"
+            and data.get("station_video") is True and data.get("color_ready") is True
+            and data.get("boot_session") and type(station) is int and station>0
+            and data.get("marvell_interface_published") is True
+            and data.get("marvell_controller_attached") is True and "fusion_gpio_fault" not in data):
+        return data["boot_session"],name,station
+    return None
+
+
 def check_cameras(data, version, active):
     if "fusion_trial" in data:
         describe_fusion_camera(data, version, active)
-        return 77
+        release = color_release(data)
+        if version!=active or version!="11" or not release:
+            return 77
+        # Only inspect published formats and controls, never request a stream.
+        status = formats(version, "sealed")
+        if color_release(report())!=release:
+            print("Color release changed during format check.")
+            return 77
+        return status
     camera = data.get("front_camera_trial") or {}
     scene = camera.get("scene_build")
     still = "infrared_preview" in camera
@@ -54,6 +76,10 @@ def check_cameras(data, version, active):
                              "packed video and rear bars trial", DUAL_VIDEO)):
         print("No qualified continuous driver and matching camera extension on this boot.")
         return 77
+    return formats(version, "infrared" if still else ("dual" if scene == DUAL_VIDEO else "front"))
+
+
+def formats(version, mode):
     camera_dir = Path(__file__).resolve().parents[1]/"camera"
     with tempfile.TemporaryDirectory() as tmp:
         program = Path(tmp)/"camera-formats"
@@ -67,7 +93,6 @@ def check_cameras(data, version, active):
                         *controls,
                         camera_dir/"viewer/FirstVideoFrame.swift", camera_dir/"tools/PublishedVideo.swift",
                         "-o", program], check=True, timeout=90)
-        mode = "infrared" if still else ("dual" if scene == DUAL_VIDEO else "front")
         return subprocess.run([program, mode], timeout=20).returncode
 
 

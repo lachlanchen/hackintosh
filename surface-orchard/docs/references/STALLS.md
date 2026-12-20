@@ -215,6 +215,31 @@ do not retry firmware, unpair headphones or restart system services.
 At the next ordinary startup, verify that USB is present and the
 service is stable **before** investigating audio or AirDrop.
 
+### Dock and One
+
+The 2026-12-20 Dock test is different from a missing radio. Marvell
+firmware finished and the internal 1286:204c HCI appeared on HS06,
+but there were three additional Bluetooth service launches in 45
+seconds. A separate short system diagnostic sample still reported
+USB controller lookup failures. There was no stable powered controller
+or playback confirmation. Do not infer the cause of a display failure
+or a thermal stall from this.
+
+The [One](../FUSION.md#one) manual branch tests a codeless
+[USB property match](../../tools/surface_bluetooth.py). On this
+internal port, exact device revision, class and original Marvell
+product it adds a local marker and the Bluetooth HCI product label
+only. No USB descriptor, ID, controller firmware, security setting or
+pairing database changes. The product name is a hypothesis, not a
+confirmed fix. See the [BlueToolFixup discussion](https://github.com/acidanthera/BrcmPatchRAM/pull/39).
+
+After the station firmware starts, run `./orchard bluetooth --controller`
+to distinguish original/selected USB properties from macOS power.
+Then run `./orchard bluetooth --seconds 45` to check the same service
+lifetime. Confirm audio separately. An original label can work on
+plain macOS; an altered label does not imply a running stack. For
+rollback, boot Work or internal macOS. Neither loads this trial.
+
 ## Background CPU load
 
 On the same compute boot, processor limits were still reported while

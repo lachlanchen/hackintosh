@@ -53,6 +53,16 @@ IOReturn OrchardGP106Qualification::boardOnce(IOPCIDevice *pci) {
 #ifdef ORCHARD_BOARD_PROOF
 #ifdef ORCHARD_BOARD_BRIDGE
 #ifdef ORCHARD_BOARD_TRAILER
+#ifdef ORCHARD_BOARD_SHAPE
+        if (audit.shape &&
+            (audit.evidence!=0x1b909cu || !audit.bankProduct ||
+             !setProperty("OrchardBoardFootprint",audit.shape,32) ||
+             !setProperty("OrchardBankProduct",audit.bankProduct,32) ||
+             !setProperty("OrchardInfoDevice",audit.infoDevice,32) ||
+             !setProperty("OrchardBoardFingerprint",audit.fingerprint,sizeof(audit.fingerprint)) ||
+             (audit.geometry && !setProperty("OrchardPmuGeometry",audit.geometry,32))))
+            return kIOReturnIOError;
+#endif
         // Keep estimates separate from any accepted layout or engine state.
         if (audit.trailerInit &&
             (audit.evidence!=0x1b909cu || !audit.trailerPower ||

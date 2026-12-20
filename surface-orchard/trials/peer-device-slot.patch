@@ -1,0 +1,36 @@
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -68,1 +68,15 @@
+-#include "PeerSecondary.h"
++#include "PeerSecondary.h"
++#if defined(ORCHARD_PEER_DEVICE) || defined(ORCHARD_SLOT_REHEARSAL)
++#include "PeerSlot.h"
++int orchard_device_slot(const mlan_private *p,const mlan_ioctl_req *r)
++{
++    if (!p || !r || !p->adapter || p->bss_index>1 || p->adapter->priv[p->bss_index]!=p ||
++        p->bss_index!=r->bss_index) return 0;
++    return orchard_slot_request(p->adapter,r);
++}
++t_u32 orchard_device_boundary(void *adapter)
++{
++    const mlan_adapter *a=(const mlan_adapter *)adapter;
++    return a ? __atomic_load_n(&a->orchard_start_note,__ATOMIC_ACQUIRE) : 0;
++}
++#endif
+@@ -2102,1 +2116,5 @@
+-	pmpriv = pmadapter->priv[pioctl_req->bss_index];
++#if defined(ORCHARD_PEER_DEVICE) || defined(ORCHARD_SLOT_REHEARSAL)
++	if (!orchard_slot_request(pmadapter,pioctl_req))
++		return MLAN_STATUS_FAILURE;
++#endif
++	pmpriv = pmadapter->priv[pioctl_req->bss_index];
+--- a/nxp-mwifiex/mlan/mlan_cmdevt.c
++++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
+@@ -10716,1 +10716,6 @@
+-	if (request ? !orchard_address_request(pmpriv, request, cmd_action) :
++#if defined(ORCHARD_PEER_DEVICE) || defined(ORCHARD_SLOT_REHEARSAL)
++	extern int orchard_device_slot(const mlan_private *,const mlan_ioctl_req *);
++	if (request && !orchard_device_slot(pmpriv,request))
++		return MLAN_STATUS_FAILURE;
++#endif
++	if (request ? !orchard_address_request(pmpriv, request, cmd_action) :

@@ -87,6 +87,18 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
     path->leave(0);
 }
 
+extern "C" void peer_handoff_home(t_u64 stamp,bool start,bool finished) {
+    path->enter(stamp);
+    auto &host=path->host;
+    auto token=path->token;
+    bool pending=true;
+    assert(!Host::homeTurn(&host,token+1,start,pending) && !pending);
+    const auto receipt=Host::homeTurn(&host,token,start,pending);
+    assert(receipt && (receipt&255)==host.peerRenew.prediction.home && pending!=finished);
+    assert(!Host::homeTurn(&host,token,true,pending) && !pending);
+    path->leave(finished ? 0 : 1);
+}
+
 extern "C" void peer_handoff_observe(t_u64 stamp,const orchard_peer_binding *link,int bracketed,
                                       const t_u64 *workerNow,int watch) {
     path->enter(stamp);

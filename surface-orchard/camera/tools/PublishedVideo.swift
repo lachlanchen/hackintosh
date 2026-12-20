@@ -34,7 +34,9 @@ extension PublishedVideo {
             subtype == kCVPixelFormatType_32BGRA && minimum == rate && maximum == rate
     }
 
-    static func check(_ devices: [PublishedVideo], _ kind: SurfaceVideo, required: Bool) -> Bool {
+    static func check(_ devices: [PublishedVideo], _ kind: SurfaceVideo, required: Bool,
+                      sealed: Bool = false) -> Bool {
+        guard !sealed || (required && kind == .infrared) else { return false }
         let matches = devices.filter { $0.sensor == kind }
         let title = kind == .infrared ? "Infrared" : (kind == .rear ? "Rear" : "Front")
         guard required else {
@@ -49,8 +51,9 @@ extension PublishedVideo {
             print(title, "device disconnected or format/name mismatch")
             return false
         }
+        let infrared = sealed ? "BGRA, advertised only; capture locked" : "BGRA, single preview format"
         print(title, kind == .rear ? "800 x 600" : "640 x 480",
-              kind == .infrared ? "BGRA, single preview" : "BGRA, 24 fps advertised")
+              kind == .infrared ? infrared : "BGRA, 24 fps advertised")
         return true
     }
 }
@@ -91,13 +94,14 @@ struct CameraDiscovery {
 
     static func main() {
         let args = CommandLine.arguments.dropFirst()
-        guard args.count == 1, let mode = args.first, ["front", "dual", "infrared"].contains(mode) else { exit(2) }
+        guard args.count == 1, let mode = args.first, ["front", "dual", "infrared", "sealed"].contains(mode) else { exit(2) }
         let inventory = AVCaptureDevice.DiscoverySession(deviceTypes: [.external],
                                                          mediaType: .video, position: .unspecified)
         let devices = inventory.devices.compactMap(PublishedVideo.init)
         let front = PublishedVideo.check(devices, .front, required: true)
         let rear = PublishedVideo.check(devices, .rear, required: mode != "front")
-        let ir = PublishedVideo.check(devices, .infrared, required: mode == "infrared")
+        let ir = PublishedVideo.check(devices, .infrared, required: mode == "infrared" || mode == "sealed",
+                                      sealed: mode == "sealed")
         print("No preview, frame, light or actual frame rate tested.")
 #if ORCHARD_CONTROL_TEST
         guard front && rear && controls(inventory.devices) else { exit(77) }

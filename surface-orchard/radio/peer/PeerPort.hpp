@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#ifndef ORCHARD_PEER_FIXTURE
+#include "PeerTarget.h"
+#ifndef ORCHARD_PEER_CORE
 #error "No peer port in the station target"
 #endif
 #ifdef KERNEL

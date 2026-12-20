@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#ifndef ORCHARD_PEER_FIXTURE
+#include "PeerTarget.h"
+#ifndef ORCHARD_PEER_CORE
 #error "No template handling in the normal station"
 #endif
 #include "PeerPayload.hpp"

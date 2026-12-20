@@ -25,7 +25,7 @@ static inline int orchard_action_issue(mlan_adapter *a,orchard_probe *p,unsigned
     r->buf_len=sizeof(*body);
     r->reserved_1=io->probe;
     if (!orchard_action_request(io,step,r) || !orchard_worker_pair(p,a) ||
-        (step<=OrchardActionInspect && !orchard_predict_current(a,p))) return 0;
+        (step<=OrchardActionInspect && !orchard_predict_route(a,p,1))) return 0;
     io->step=step;
     __atomic_store_n(&io->phase,orchard_action_state(step,OrchardActionSent),__ATOMIC_RELEASE);
     return wlan_prepare_cmd(a->priv[1],HostCmd_CMD_RX_MGMT_IND,action,0,r,&body->mask)==MLAN_STATUS_SUCCESS;
@@ -84,7 +84,7 @@ static inline int orchard_action_worker(mlan_adapter *a)
     }
     if (!orchard_group_idle(a,p)) return 0;
     if (prior!=OrchardPredictRetired && !orchard_predict_move(s,prior,OrchardPredictOwned)) return 0;
-    const int valid=prior!=OrchardPredictRetired && orchard_predict_mark(a,p);
+    const int valid=prior!=OrchardPredictRetired && orchard_predict_time(a,p,1);
     const unsigned target=valid ? prior : OrchardPredictRetired;
     unsigned next=OrchardActionSteps;
     if (phase==OrchardActionIdle) {
@@ -113,6 +113,8 @@ static inline int orchard_action_worker(mlan_adapter *a)
             break;
         case OrchardActionInspect:
             if (opening) {
+                if (__atomic_load_n(&s->home,__ATOMIC_ACQUIRE)==OrchardHomeQueued)
+                    __atomic_fetch_or(&s->home,OrchardHomeOpened,__ATOMIC_RELEASE);
                 orchard_action_end(s,OrchardActionOpen,
                                    s->bracketed ? OrchardPredictLead : OrchardPredictListening);
                 return 0;

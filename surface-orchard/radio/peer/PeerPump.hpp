@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#ifndef ORCHARD_PEER_FIXTURE
+#include "PeerTarget.h"
+#ifndef ORCHARD_PEER_CORE
 #error "Not part of the daily station"
 #endif
 #ifdef KERNEL
@@ -44,5 +45,8 @@ private:
     uint64_t token=0;
     unsigned interval=0;
     uint32_t reported=UINT32_MAX;
+#ifdef ORCHARD_PEER_DEVICE
+    uint32_t homeStatus=0,homeTurns=0;
+#endif
     Advance last=Advance::rejected;
 };

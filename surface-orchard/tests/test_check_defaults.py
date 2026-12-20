@@ -17,6 +17,7 @@ class DefaultTests(unittest.TestCase):
         import stage_fusion as base
         import stage_owner as owner
         import stage_dock as dock
+        import stage_one as one
         import stage_work as work
         from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
 
@@ -28,36 +29,38 @@ class DefaultTests(unittest.TestCase):
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.write_bytes(name.encode())
                 boot[name] = defaults.digest(path)
-            for slug in ("work", "proof", "step", "bridge", "dock"):
+            for slug in ("work", "proof", "step", "bridge", "dock", "one"):
                 (root/"SB2"/slug).mkdir(parents=True)
             for slug in WORK_MENUS:
                 (root/(slug+".cfg")).write_bytes(Choice(slug,"","",MENU_REVISIONS[slug]).shortcut)
             (root/"work.cfg").write_bytes(work.WORK.shortcut)
             daily = {str(i):"a"*64 for i in range(388)}
             manual = {str(i):"b"*64 for i in range(391)}
+            proposed = manual | {"extra":"c"*64}
             identity = root.stat().st_dev, "volume"
             with patch.object(base, "volume_identity", return_value=identity) as mounted, \
                  patch.object(defaults, "BOOT_FILES", boot), \
-                 patch.object(defaults,"inventory",side_effect=lambda d: daily if d.name=="work" else manual), \
+                 patch.object(defaults,"inventory",side_effect=lambda d: {"work":daily,"one":proposed}.get(d.name,manual)), \
+                 patch.object(one,"TREE",defaults.fingerprint(proposed)), \
                  patch.object(work,"TREE",defaults.fingerprint(daily)), \
                  patch.object(owner,"PROOF_TREE",defaults.fingerprint(manual)), \
                  patch.object(owner,"BRIDGE_TREE",defaults.fingerprint(manual)), \
                  patch.object(dock,"TREE",defaults.fingerprint(manual)), \
                  patch.object(owner,"STEP_TREE",defaults.fingerprint(manual)):
                 defaults.check_usb(root)
-                self.assertIn("Work, Proof, Step, Bridge and Dock payloads matched",out.getvalue())
+                self.assertIn("Work, Proof, Step, Bridge, Dock and One payloads matched",out.getvalue())
                 for name in boot:
                     path = root/name
                     path.write_bytes(b"other loader")
                     self.assertRaisesRegex(ValueError,"boot chain",defaults.check_usb,root)
                     path.write_bytes(name.encode())
-                for table in (daily,manual):
+                for table in (daily,manual,proposed):
                     with patch.dict(table,{"1":"changed"}):
                         self.assertRaises(ValueError,defaults.check_usb,root)
-                menu = root/"dock.cfg"
+                menu = root/"one.cfg"
                 original = menu.read_bytes()
                 for old,new in ((b"default=0",b"default=1"),(b"timeout=5",b"timeout=0"),
-                                (b"/SB2/work/",b"/SB2/other/")):
+                                (b"/SB2/work/",b"/SB2/other/"),(b"--hotkey=t",b"--hotkey=a")):
                     menu.write_bytes(original.replace(old,new))
                     self.assertRaises(ValueError,defaults.check_usb,root)
                 menu.write_bytes(original)

@@ -6,8 +6,9 @@ import socket
 import subprocess
 import tempfile
 import time
+from typing import NamedTuple
 
-from check_airdrop import join_totals, linked_port, port_identity
+from check_airdrop import join_totals, linked_port, port_identity, power_totals, scan_totals, valid_counts
 from fusion_state import RELEASED, require, roles_match
 
 
@@ -32,6 +33,10 @@ def target(row, nodes):
             card.get("IOPCIUseDeviceMapper") is True and card.get("OrchardStationMapper") == "device-v1" and
             roles_match(True, row["role_result"], card, dock=row.get("dock",False),
                         initial=row.get("initial_roles")), "Unconfirmed audit station or independent adapter")
+    if row.get("one"):
+        hint=card.get("OrchardPeerFirmwareBit15")
+        require(type(hint) is int and hint in (0,1,2) and hint==row.get("peer_hint"),
+                "Changed peer capability report during handoff")
     return name, ids
 
 
@@ -44,21 +49,77 @@ def video_link(row, nodes):
     require(len(name) <= 5 and linked_port(nodes) == (name, ids, "OrchardPort"),
             "Join Apple Wi-Fi before releasing the cameras")
     counts = join_totals(card, revision="binding-18")
+    # On Dock the firmware role readbacks and live link identify the current
+    # association. Earlier rejected attempts remain in the lifetime counters.
+    recovered = (row.get("dock") is True and row.get("bridge") is True and counts
+                 and counts[8:] in (("associated", 0), ("latency", 0))
+                 and 0 < counts[7] <= counts[6] <= counts[5] < 0xffffffff
+                 and 0 < counts[2] <= counts[1] < 0xffffffff and max(counts[:8]) < 0xffffffff)
     require(counts and counts[2] == counts[3] and not counts[4] and
-            0 < counts[6] == counts[7] < 0xffffffff,
+            (recovered or 0 < counts[6] == counts[7] < 0xffffffff),
             "No completed, clean Wi-Fi join. Cameras still held")
     # NativeFlow records a successful WCL latency GET over the last join
     # step. Keep the counter so a reset cannot look like the same join.
     if row.get("bridge") is True and counts[8:] == ("latency", 0):
         require(0 < counts[0] < 0xffffffff and 0 < counts[1] == counts[2] < 0xffffffff
-                and counts[5] == counts[6], "Unconfirmed Wi-Fi join after latency read")
+                and (recovered or counts[5] == counts[6]), "Unconfirmed Wi-Fi join after latency read")
         return name, ids, counts
     require(counts[8:] == ("associated", 0), "No successful Wi-Fi association")
     return name, ids, counts
 
 
+class StationProgress(NamedTuple):
+    identity: tuple
+    power: tuple
+    joins: tuple
+    scans: tuple
+
+
+def disconnected_station(row, nodes, *, waiting=False):
+    """A published Dock station is sufficient for video; no AP or IP route is required."""
+    require(row.get("dock") is True and row.get("bridge") is True and row.get("proof") is True
+            and row.get("camera") == "sealed", "Wrong station for independent color access")
+    identity = target(row, nodes)
+    card = nodes[0]
+    require(len(identity[0]) <= 5 and type(card.get("IOLinkStatus")) is int and card["IOLinkStatus"] == 1
+            and type(card.get("MarvellFirmwareBands")) is int and card["MarvellFirmwareBands"] > 0,
+            "No confirmed disconnected station")
+    power = power_totals(card, revision="binding-18")
+    require(power and power[7] > 0 and not any(power[8:]) and power[5] == power[6]+power[7]
+            and max(power) < 0xffffffff, "Unsettled radio power")
+    joins = ()
+    if "OrchardJoinTotals" in card:
+        joins = join_totals(card, revision="binding-18")
+        require(joins and not joins[4] and joins[2] == joins[3] and max(joins[:8]) < 0xffffffff,
+                "Invalid station transition")
+        if waiting and joins[8:] == ("pending", 0) and joins[6] > joins[7]:
+            # A pending join is not proof of progress. Drop the scan baseline
+            # and wait for association or two new disconnected samples.
+            return None
+        require(joins[8:] in (("latency", 0), ("readback", 0), ("linkUpdate", 0), ("linkUpdate", 1)),
+                "Unconfirmed station transition")
+    # NativeFlow publishes this property only after the first ScanDone.
+    # The absent sample is an observation baseline, never a release receipt.
+    if waiting and "OrchardScanTotals" not in card:
+        return StationProgress(identity, power, joins, (0,)*8)
+    scans = scan_totals(card)
+    require(scans and scans[0] == scans[7] and max(scans) < 0xffffffff,
+            "No complete station scan record")
+    return StationProgress(identity, power, joins, scans)
+
+
+def same_station(old, new, *, progress=False):
+    if not isinstance(old, StationProgress) or not isinstance(new, StationProgress) or old[:3] != new[:3]:
+        return False
+    a, b = old.scans, new.scans
+    return (a[1] == b[1] and valid_counts(tuple(y-x for x,y in zip(a,b)))
+            and (b[0] > a[0] or (not progress and a == b)))
+
+
 def same_video_link(row, previous, current):
     """Compare two individually verified video_link samples, in time order."""
+    if isinstance(previous, StationProgress) or isinstance(current, StationProgress):
+        return row.get("dock") is True and same_station(previous, current)
     if previous == current:
         return True
     if row.get("bridge") is not True or previous[:2] != current[:2]:
@@ -74,12 +135,23 @@ def wait_for_join(row, identity, controller, cancelled):
     """Watch the published station only. Do not scan, join or retry a request."""
     require(row.get("bridge") is True, "Only Dock or Bridge can watch for an automatic join")
     deadline = time.monotonic() + 35
+    prior = None
     while time.monotonic() < deadline:
         require(not cancelled(), "Stopped while waiting for Wi-Fi")
         nodes = controller()
         require(target(row, nodes) == identity, "Station changed while waiting for Wi-Fi")
         if linked_port(nodes):
             return video_link(row, nodes)
+        # Scan completion runs on the serialized station queue after the
+        # scanning phase returns to idle. Observe macOS's own scans only.
+        if row.get("dock") is True and ("OrchardScanTotals" in nodes[0] or prior is not None or
+                ("OrchardPowerTotals" in nodes[0] and nodes[0].get("IOLinkStatus")==1)):
+            current = disconnected_station(row, nodes, waiting=True)
+            if prior is not None and current is not None:
+                require(same_station(prior, current), "Station changed during idle check")
+                if same_station(prior, current, progress=True):
+                    return current
+            prior = current
         time.sleep(1)
     return None
 

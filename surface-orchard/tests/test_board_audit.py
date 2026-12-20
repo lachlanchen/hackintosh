@@ -46,6 +46,7 @@ class StationChoice(unittest.TestCase):
             (state.STEP_GPU_UUID,state.AUDIT_CAMERA_UUID,state.STEP_WIFI_UUID),
             (state.BRIDGE_GPU_UUID,state.AUDIT_CAMERA_UUID,state.BRIDGE_WIFI_UUID),
             (state.DOCK_GPU_UUID,state.DOCK_CAMERA_UUID,state.DOCK_WIFI_UUID),
+            (state.ONE_GPU_UUID,state.DOCK_CAMERA_UUID,state.ONE_WIFI_UUID),
         ]
         self.assertEqual(table,[[s.replace("-","").lower() for s in row] for row in expected])
         self.assertFalse({v for _,_,v in expected} & post.STATION_REVISIONS.keys())
@@ -192,7 +193,10 @@ class AuditMenu(unittest.TestCase):
         from stage_front_id import Choice, MENU_REVISIONS, WORK_MENUS
         for slug in WORK_MENUS:
             data=Choice(slug,"","",MENU_REVISIONS[slug]).shortcut
-            daily,manual=data.split(b"--hotkey=a")
+            daily,manual=data.split(b"--hotkey=t" if slug=="one" else b"--hotkey=a")
+            if slug=="one":
+                self.assertIn(b"--hotkey=a",daily)
+                self.assertEqual(data.count(b"--hotkey="),2)
             self.assertTrue(daily.startswith(b"set default=0\nunset fallback\n"))
             self.assertIn(b"set timeout=5\n",daily)
             self.assertEqual(daily.count(b"chainloader "),1)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#ifndef ORCHARD_PEER_FIXTURE
+#include "PeerTarget.h"
+#ifndef ORCHARD_PEER_CORE
 #error "Do not publish a peer from the normal station"
 #endif
 
@@ -15,6 +16,7 @@ bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
 bool stationPeerCurrent(Context *,const orchard_peer_registration &);
 bool renewPeer(Context *,uint64_t,uint64_t);
 bool armPeerClock(Context *,const orchard_peer_registration &);
+uint32_t homeTurn(Context *,uint64_t,bool,bool &);
 bool queueObservation(Context *,const orchard_peer_registration &,const orchard_observation &,bool,
                       const orchard_local_schedule *);
 bool queueConfirmation(Context *,const orchard_peer_registration &,const orchard_confirmation &);
@@ -143,6 +145,7 @@ public:
     bool review(Hold &,const orchard_peer_registration &);
     bool commit(Hold &);
     void cancel(Hold &hold) { hold.valid=false; }
+    bool stopping() const { return __atomic_load_n(&closing,__ATOMIC_ACQUIRE); }
 private:
     enum class Cache { idle, offering, current, withdrawing, unconfirmed };
     struct {
@@ -167,7 +170,6 @@ private:
         Guard &operator=(const Guard &)=delete;
         explicit operator bool() const { return flag!=nullptr; }
     };
-    bool stopping() const { return __atomic_load_n(&closing,__ATOMIC_ACQUIRE); }
     uint32_t history=0;
     void note(CreationBit bit) { __atomic_fetch_or(&history,uint32_t(bit),__ATOMIC_RELAXED); }
     static uint64_t timeNS();

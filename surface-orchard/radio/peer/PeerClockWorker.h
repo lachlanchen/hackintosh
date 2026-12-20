@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#if !defined(ORCHARD_HOST_MAILBOX) || !defined(ORCHARD_PEER_FIXTURE)
+#include "PeerTarget.h"
+#if !defined(ORCHARD_HOST_MAILBOX) || !defined(ORCHARD_PEER_CORE)
 #error "Isolated peer controller only"
 #endif
 #include "PeerPrediction.h"
@@ -87,7 +88,7 @@ static inline int orchard_worker_clock(mlan_adapter *a)
         __atomic_load_n(&s->clock_active,__ATOMIC_ACQUIRE) ||
         !orchard_predict_move(s,phase,OrchardPredictOwned)) return 0;
     if (!p->token || p->token>(t_ptr)-5 || ((!projection || s->cross_serial) && p->token>(t_ptr)-9) ||
-        !orchard_predict_mark(a,p)) return orchard_predict_publish(s,OrchardPredictRetired);
+        !orchard_predict_time(a,p,lead)) return orchard_predict_publish(s,OrchardPredictRetired);
     if (projection) {
         if (s->count!=2 || !s->confirmed_ns || (s->bracketed && !s->cross_serial))
             return orchard_predict_publish(s,OrchardPredictRetired);
@@ -130,7 +131,7 @@ static inline int orchard_worker_clock(mlan_adapter *a)
     orchard_clock_io *io=&pair->io[i];
     if (!orchard_clock_prepare(sta,io,sequence+i,MTRUE) || io->sample.before_ns<s->last_ns ||
         !orchard_predict_clock_owner_free(a,pair) || !orchard_predict_clock_drained(a) ||
-        !orchard_predict_mark(a,p) || s->last_ns<io->sample.before_ns ||
+        !orchard_predict_time(a,p,lead) || s->last_ns<io->sample.before_ns ||
         s->last_ns-io->sample.before_ns>1000000)
         return orchard_predict_publish(s,OrchardPredictRetired);
     pair->issued=i+1;

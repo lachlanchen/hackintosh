@@ -318,7 +318,7 @@ def warnings_from(log):
     return warnings
 
 
-def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=False, board=None):
+def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=False, board=None, device=False):
     """An MH_OBJECT, never a kext. No firmware, entry point, bundle or loader."""
     from stage_station import RADIO_12
     from stage_fusion import EXTRA, WIFI_BIN
@@ -363,8 +363,16 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
     for warning in frames:
         print(f"Reference kernel stack: {warning}", flush=True)
     warnings.subtract(frames)
+    if device:
+        require(revision==18 and board and board.kind=="dock" and common.count("-DORCHARD_PEER_FIXTURE")==1,
+                "Device build requires the reviewed SB2 Dock source")
+        common[common.index("-DORCHARD_PEER_FIXTURE")]="-DORCHARD_PEER_DEVICE"
+        common.extend(["-include",ROOT/"radio/peer/PeerTarget.h"])
+        subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-device-slot.patch"],
+                       cwd=tmp,stdin=subprocess.DEVNULL,check=True,timeout=10)
     units = [tmp/MLAN/f"mlan_{u}.c" for u in UNITS]
-    run("clang", *common, *core, "-target", "x86_64-apple-macos15.4", "-mkernel", "-DKERNEL",
+    device_flags=["-DORCHARD_DOMAIN_LEASE"] if device else []
+    run("clang", *common, *device_flags, *core, "-target", "x86_64-apple-macos15.4", "-mkernel", "-DKERNEL",
         "-DDEBUG_LEVEL1", "-O2", "-fno-stack-protector", "-c", *units)
     obj = work/"peer.o"
     run("ld", "-r", "-arch", "x86_64", "-o", obj, *(p.stem+".o" for p in sources + units))
@@ -389,6 +397,9 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
                 "Board and Fusion station imports differ")
         board.apply(overlay)
         flags.extend(board.flags)
+        if device:
+            subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-device-controller.patch"],
+                           cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
     outputs = []
     for path in changed:
         output = "owner-"+path.stem+".o"
@@ -397,7 +408,7 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         outputs.append(output)
     if board:
         from peer_board import Board
-        board.dependencies(overlay, [work/(o+".d") for o in outputs])
+        board.dependencies(overlay, [work/(o+".d") for o in outputs], device=device)
         require(Board.checked(board.root, reference, revision) == board, "Board changed during link")
         print(f"Verified {board.kind} policy, {len(board.policy)} active dependencies. No role survey linked.",
               flush=True)
@@ -434,7 +445,7 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
     print(f"Resolved {count} system imports in a data-only table. No peer driver packaged.", flush=True)
 
 
-def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None):
+def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     revision = stage(source, reference, tmp)
@@ -443,6 +454,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         from peer_board import Board, BASE
         board = Board.checked(board_source, source/BASE/"MacOS/MarvellW8897Kext", revision)
         board.startup(tmp/MLAN)
+    require(not device or board and board.kind=="dock" and revision==18,"Missing device board reference")
     require(not threads or revision in CONTROLLERS, "Concurrent timing fixtures require a supported controller")
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
 
@@ -514,11 +526,11 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         direct.append("-DORCHARD_HOST_MAILBOX")
     if revision == 18:
         direct.append("-DORCHARD_PEER_FUSION")
-        if board and board.kind in ("proof","step","bridge"):
+        if board and board.kind in ("proof","step","bridge","dock"):
             direct.append("-DORCHARD_REGION_REVIEW")
-            if board.kind=="bridge":
+            if board.kind in ("bridge","dock"):
                 direct.append("-DORCHARD_PAIRED_ANTENNA")
-            if board.kind in ("step","bridge"):
+            if board.kind in ("step","bridge","dock"):
                 direct.append("-DORCHARD_STATION_DEFAULTS")
     clang(["-I", ROOT/"radio/native", *cpp, *direct, "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897",
            "-DSTA_SUPPORT", "-DUAP_SUPPORT", "-DDEBUG_LEVEL1", "-isystem", tmp/MLAN,
@@ -535,7 +547,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     print(f"Syntax checked {len(UNITS)} MLAN units + C++ host. Warnings: {sum(baseline.values())} normal,"
           f" {sum(trial.values())} experimental.", flush=True)
     if revision in CONTROLLERS:
-        link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host, board=board)
+        link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host, board=board, device=device)
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
@@ -628,6 +640,17 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         clang([*flags, "-c", tmp / MLAN / f"mlan_{unit}.c"])
         if index % 9 == 0 or index == len(UNITS):
             print(f"Sanitized MLAN objects: {index}/{len(UNITS)}", flush=True)
+    if device:
+        # Run the same slot checks at both IOCTL and command construction.
+        # Leave the broad synthetic tests free to supply negative inputs.
+        special = [*flags, "-DORCHARD_SLOT_REHEARSAL"]
+        units = {"cmdevt","shim"}
+        for unit in sorted(units):
+            clang([*special, "-c", tmp/MLAN/f"mlan_{unit}.c","-o", tmp/f"slot-{unit}.o"])
+        objects = [tmp/(f"slot-{u}.o" if u in units else f"mlan_{u}.o") for u in UNITS]
+        test = tmp/"slot-check"
+        clang([*special,ROOT/"tests/peer_profile.c",*objects,"-o",test],timeout=1800)
+        subprocess.run([test],cwd=tmp,timeout=run_limit,check=True)
     for name in ("profile", "radio"):
         objects = [tmp/f"mlan_{u}.o" for u in UNITS if u != "pcie" or name == "profile"]
         if name == "radio":

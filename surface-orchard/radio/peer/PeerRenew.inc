@@ -84,6 +84,46 @@ static bool postObservation(Context *host,const orchard_peer_registration &initi
     return false;
 }
 
+// Called only by the retained network worker after a successful Apple
+// CREATE. No user-supplied address or frame can initiate the subscription.
+// The original 100 ms deadline also applies when the channel stays quiet.
+uint32_t homeTurn(Context *host,uint64_t token,bool first,bool &pending) {
+    pending=false;
+    if (!host || !samePeerHost(host,token) ||
+        orchard_host_probe_history(&host->peerProbe,host->adapter,token)!=ORCHARD_MATCHED) return 0;
+    const auto &initial=host->peerProbe.result;
+    if (initial.probe!=token || !samePeerPair(host,initial)) return 0;
+    const auto &r=host->peerRenew.result;
+    auto &s=host->peerRenew.prediction;
+    if (first) {
+        t_u64 now=0;
+        t_u32 off=OrchardPredictOff;
+        if ((r.channel!=6 && r.channel!=44 && r.channel!=149) ||
+            !observationTime(host,initial,r.probe,now) ||
+            !__atomic_compare_exchange_n(&s.target.phase,&off,OrchardPredictOwned,false,
+                                         __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return 0;
+        s.peer={};
+        __builtin_memcpy(s.peer.epoch,r.epoch,sizeof(r.epoch));
+        s.peer.association=r.association;
+        s.peer.channel=r.channel;
+        __builtin_memcpy(s.peer.local,r.local[1],6);
+        s.ppm=1000;
+        s.worst_ns=1000000;
+        s.bracketed=MTRUE;
+        s.last_ns=now;
+        __atomic_store_n(&s.home,OrchardHomeQueued,__ATOMIC_RELEASE);
+        if (!postObservation(host,initial,OrchardPredictQueued)) return 0;
+    }
+    const auto flags=__atomic_load_n(&s.home,__ATOMIC_ACQUIRE);
+    const auto phase=__atomic_load_n(&s.target.phase,__ATOMIC_ACQUIRE);
+    const auto filter=__atomic_load_n(&s.filter.phase,__ATOMIC_ACQUIRE);
+    if (!flags || !host->mainCall || !samePeerPair(host,initial)) return 0;
+    pending=filter!=OrchardActionReleased && filter!=OrchardActionUncertain &&
+            !(phase==OrchardPredictRetired && filter==OrchardActionIdle);
+    if (pending && !first) thread_call_enter(host->mainCall);
+    return 0x10000000u|(phase<<20)|(filter<<8)|flags;
+}
+
 #include "PeerTurn.hpp"
 
 static bool localScheduleValid(const orchard_local_schedule &clock,const orchard_observation &request,

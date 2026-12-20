@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#ifndef ORCHARD_PEER_FIXTURE
-#error "Not a live peer activation path"
+#include "PeerTarget.h"
+#ifndef ORCHARD_PEER_CORE
+#error "No peer mailbox on a station-only build"
 #endif
 #ifdef ORCHARD_HOST_MAILBOX
 #include "PeerSecondaryHost.h"
@@ -16,9 +17,16 @@
 #include "PeerManagement.h"
 #include "PeerActionIO.h"
 
+// Readable from the off-gate pump. No address, frame or timestamps.
+enum {
+    OrchardHomeQueued=1u, OrchardHomeOpened=2u, OrchardHomePacket=4u,
+    OrchardHomeApple=8u, OrchardHomeTimed=16u
+};
+
 /* Mutable only by the phase owner. Single attempt per registration. */
 typedef struct {
     orchard_prediction_slot target;
+    t_u32 home;
     t_u32 ppm;
     t_u64 worst_ns,last_ns,confirmed_ns,policy,latest,device_ns,device_period,clock_generation;
     t_u64 cross_serial,cross_after;

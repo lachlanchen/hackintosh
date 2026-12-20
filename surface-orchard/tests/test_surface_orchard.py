@@ -53,6 +53,27 @@ class DiagnosticsTests(unittest.TestCase):
                     self.assertIn("extension not confirmed", out.getvalue())
             runner.assert_not_called()
 
+    def test_published_color_is_not_blocked_by_no_association(self):
+        flags="board receipt paths roles drain lease pmu audit handoff pace owner mirror span proof step bridge dock"
+        data=dict(macos_build="24G720",boot_session="a",station_video=True,color_ready=True,
+                  fusion_trial="manual",fusion_next="measure-clock",fusion_station=42,
+                  marvell_interface_published=True,marvell_controller_attached=True,
+                  **{"fusion_"+flag:True for flag in flags.split()})
+        with patch.object(app,"formats",return_value=0) as probe, patch.object(app,"report") as live, \
+                contextlib.redirect_stdout(io.StringIO()):
+            for field,value in (("fusion_next","attach"),("fusion_gpio_fault","front"),("color_ready",False),
+                                ("fusion_trial","stopped"),("fusion_station",True),("fusion_one",True),
+                                ("fusion_dock",False),("macos_build","next")):
+                self.assertEqual(app.check_cameras(data | {field:value},"11","11"),77)
+            self.assertEqual(app.check_cameras(data,"11","10"),77)
+            probe.assert_not_called()
+            for row in (data,data|dict(fusion_one=True,fusion_peer=True)):
+                live.return_value=row
+                self.assertEqual(app.check_cameras(row,"11","11"),0)
+                probe.assert_called_with("11","sealed")
+                live.return_value=dict(row,fusion_station=43)
+                self.assertEqual(app.check_cameras(row,"11","11"),77)
+
     def test_format_probe_matches_release_and_detected_boot(self):
         camera = {"front_scene": app.SCENE_ATTACHED, "scene_build": app.DUAL_VIDEO}
         data = {"front_camera_trial": camera, "macos_build": "24G720", "legacy_camera_kext_loaded": False}

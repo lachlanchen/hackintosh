@@ -14,6 +14,8 @@
     !defined(PCIE8897) || !defined(PCIE) || !defined(MLAN_64BIT)
 #error "Role survey requires the isolated 8897 dual-role target"
 #endif
+#elif defined(ORCHARD_PEER_DEVICE)
+#include "PeerTarget.h"
 #elif !defined(ORCHARD_PEER_FIXTURE)
 #error "Not a dual-role target"
 #endif

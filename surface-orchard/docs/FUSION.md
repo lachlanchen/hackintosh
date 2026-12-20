@@ -1,5 +1,86 @@
 # One boot for three attended tests
 
+## One
+
+**2026-12-20, 24G720, original Surface only.** The Kingston has one new
+menu, `configfile /one.cfg`. The keys below apply to **One**, not Dock.
+
+| Choice | What starts |
+|---|---|
+| Wait five seconds or press **A** | Work. Daily native Wi-Fi, combo Bluetooth firmware, RGB cameras on demand, touch and 400 ms typing guard. Use AC and the independent en1 adapter. No GTX request. |
+| Press **T** within five seconds | Attended tests. The GTX, camera and radio drivers start idle. No automatic firmware load or capture. Use the [test order](#test-order) once. |
+| Plain internal boot | Shut down and unplug Kingston before power-on. Native Wi-Fi, Bluetooth support, dual color video and touch, stock Type Cover. AC for early startup; no external adapter required. |
+
+For **T**, save work, shut down fully, keep AC, base, backup adapter and
+Kingston attached. Hold Volume Down while powering on; at GRUB press
+`c`, enter the command above, press Return, then **T**. Select macOS,
+sign in promptly and leave Camera closed. Use `./orchard check-fusion-boot`
+to verify the driver identities. Never infer the running choice from
+the mounted disk, a Wi-Fi icon, or the CFG filename. If the panel goes
+black, stop requests; see [display recovery](references/DISPLAY-WAKE.md).
+Do not rerun a one-shot operation. To roll back, use plain boot or Work.
+The system firmware boot order, GRUB's Ubuntu default and internal EFI
+were not modified.
+
+The test branch inherits Dock's mapped color camera and passive IR trial.
+It changes only the config, GP106 executable, Marvell executable and
+personality, and adds a [codeless HCI match](references/STALLS.md#dock-and-one).
+See [board comparison](NVIDIA-RESEARCH.md#one-board-comparison) and
+[peer startup](NATIVE-WIFI.md#one-peer-driver). A normal station can be
+used without a peer. Neither the menu nor a successful test boot is CUDA
+execution or a working AirDrop transfer.
+
+### Reproduce the One checks
+
+Use the pinned Fusion and Dock source builds (`native-fusion`,
+`native-board-dock`), [reference headers](NATIVE-WIFI.md#peer-interface-isolation-experiment)
+and private verified Dock tree. The GPU builds use the same clean
+MacKernelSDK submodule as Marvell. Keep both sets of output directories.
+
+```sh
+bash scripts/build_gp106.sh shape-window
+bash scripts/build_gp106.sh one
+bash scripts/build_gp106.sh one
+python3 -B tools/build_peer_device.py "$FUSION" "$REFERENCE" "$DOCK"
+python3 -B tools/build_peer_device.py "$FUSION" "$REFERENCE" "$DOCK" --thread-sanitizer
+python3 -B tools/stage_one.py prepare "$GPU1" "$GPU2" "$RADIO1" "$RADIO2"
+python3 -B tools/stage_one.py review
+```
+
+The first two pairs matched byte-for-byte. The boot kernel supplied 329
+GPU imports, 385 Apple and three serial camera imports and 1,082 Marvell
+imports. Seven virtual boots checked the menu. A separate explicit
+`publish` added the new entry once, and `python3 -B tools/stage_one.py check`
+verified all 392 files and the 1,042-file recovery kit. The existing
+388-file Work profile, 401-file plain tree and eleven five-second Work
+defaults passed `./orchard check-defaults` with read-only internal EFI
+and mounted Kingston. This is disk verification, not a physical One boot.
+
+### Dock hardware results
+
+**2026-12-20, 24G720.** This boot is the preceding manual Dock branch.
+The GP106 reported A1, released 12 host pages on its private mapper, and
+completed the engine and board reads with PCI state restored. The two
+board passes returned `unrecognized-and-released`: firmware initialization
+was needed and the extension failed the device check. No GPU workload.
+
+After the camera mapping check and IR seal, the Marvell radio consumed
+723,540 firmware bytes in 2,762 blocks with no retries. The initial
+addresses were shared and read back distinct. macOS registered the
+station as IEEE80211, powered it, and the driver counted one link-up
+in three association submissions. Later the station was disconnected.
+Ninety-nine scan batches completed without driver errors. A successful
+status check did not establish internet access. See [service repair](NATIVE-WIFI.md#saved-service-repair).
+The USB Bluetooth device appeared but service launches continued.
+
+With the station powered but disconnected, a fresh 12-result Apple
+scan completed in five batches and the camera handoff succeeded.
+`./orchard cameras` read the signed build 11 controls: front 640 x 480
+normal, rear 800 x 600 mirrored, both Enhanced at an advertised 24 fps.
+The IR still format is listed **but locked**. No capture, infrared
+emission or measured frame rate. The touchscreen agent was running
+and the typing guard reported 400 ms. These are not physical input tests.
+
 ## Dock
 
 **2026-12-19, 24G720.** The running Bridge has already used its board
@@ -280,21 +361,21 @@ default, plus 1,042 recovery files and the rollback helpers. No reboot.
 
 ### Return to Wi-Fi and cameras
 
-Work is the automatic choice in Dock, Bridge, Step and Proof. It does not require either
-command below. **A** selects a different set of kernel drivers. In that
+Work is the automatic choice in One, Dock, Bridge, Step and Proof. It does not require either
+command below. **T** in One (**A** in the older menus) selects test drivers. In that
 set, the Marvell driver requires the GTX released or retired and the
 camera mapping checked and sealed. Color video needs the published
 station on a separate device mapper. Changing the login preference cannot
 substitute for those steps or recover a firmware rejection.
 
-For an attended **manual Dock, Bridge, Step or Proof** session only, after a successful
+For an attended **manual One, Dock, Bridge, Step or Proof** session only, after a successful
 [`start`](#test-order), check the physical screen and both indicators.
 Keep en1 primary, AC connected and the viewer closed. Check
 `./orchard check-fusion-boot` before each action. Stop on a blackout,
 unexpected indicator, failed request or changed station. Never repeat
 a firmware request to reach this phase.
 
-1. The Dock and Bridge helper applies **Turn On Wi-Fi at Login** (default on)
+1. The One, Dock and Bridge helper applies **Turn On Wi-Fi at Login** (default on)
    after a successful attended `start`. With confirmed power it watches
    the same station for up to 35 seconds. A clean join during this
    window leads to a single color grant under the same lock and terminal,
@@ -309,7 +390,12 @@ a firmware request to reach this phase.
    the trial and port again, then spends the one power attempt for the
    boot before calling the setter. No scan or join command. A saved
    network may auto-join.
-2. If no join occurred in the window, join from the Apple menu. Check
+2. On One or Dock, color access can also follow a completed fresh scan
+   from the same stable, powered station, **without joining**. If no
+   completion was observed, keep Camera closed and use the Apple Wi-Fi
+   menu during the manual camera check. A station disappearing, busy
+   association, failed scan or unsettled power is not a release.
+   Older profiles still require a clean join. Check
    `./orchard wifi-link`, `./orchard cameras` and the physical
    panel and lights. With the same local authorization as `resume-color`,
    `./orchard handoff cameras` grants front and rear RGB access without
@@ -321,7 +407,7 @@ Each handoff runs in the foreground under the existing trial lock.
 There is no login job for this path. The paired video check
 compares the station identities and all join counters across a fresh
 trial observation. It accepts a stable clean rejoin, but not a pending
-or failed submission, address fault, disconnected link or changed
+or failed submission, address fault, lost link or changed
 counter. On Dock and Bridge a successful WCL latency read can replace
 the last association status between samples. Only the read count may
 advance. A backwards count, a transition back to association, or changed
@@ -1389,8 +1475,10 @@ or uncertain release blocks the other devices.
 separately from the isolated compute profile. Until inventory finishes it
 reports the pending GTX phase, not a missing driver. `./orchard cameras`
 and `./orchard doctor` report the combined camera phase and the viewer
-and extension versions. The camera command intentionally returns 77 on
-this profile and never starts the daily AVFoundation probe. These are
+and extension versions. On a released, idle Dock or One camera with
+build 11, the command also reads AVFoundation format and processing
+controls and checks release again. On other combined paths it returns
+77 without probing formats. It never requests a frame. These are
 status reports only; use `./orchard check-fusion-boot` for the manual gate.
 
 The RGB paths use the installed signed build 11 extension. Test only

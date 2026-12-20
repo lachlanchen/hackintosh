@@ -10,6 +10,13 @@
 #endif
 #ifdef ORCHARD_BOARD_WINDOW
 #include "Vbios.hpp"
+#ifdef ORCHARD_BOARD_SHAPE
+#ifdef KERNEL
+#include <libkern/crypto/sha2.h>
+#else
+#include <CommonCrypto/CommonDigest.h>
+#endif
+#endif
 #ifdef ORCHARD_BOOT_LIMITS
 #include "BootLimits.h"
 #include "DevinitLayout.hpp"

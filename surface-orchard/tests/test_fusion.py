@@ -212,7 +212,7 @@ class CombinedTrial(unittest.TestCase):
                     with patch.dict(self.gpu,OrchardLayoutRefusal="extension-unverified"):
                         self.assertRaises(ValueError,self.next)
                         with patch.dict(self.gpu,OrchardExtensionKind=0x91):
-                            if self.radio.get("OrchardStationRoles") in ("readback-v2","readback-v3","readback-v4","local-v1"):
+                            if self.radio.get("OrchardStationRoles") in ("readback-v2","readback-v3","readback-v4","local-v1","peer-home-v1"):
                                 self.assertIn("NPDS, vendor NVIDIA, device zero",request.board_note(self.snapshot()))
                             else:
                                 self.assertRaises(ValueError,self.next)
@@ -220,19 +220,33 @@ class CombinedTrial(unittest.TestCase):
                             with patch.dict(self.gpu,OrchardExtensionKind=invalid):
                                 self.assertRaises(ValueError,self.next)
                     with patch.dict(self.gpu,OrchardExtensionKind=0x9c,OrchardLayoutRefusal="extension-version-match"):
-                        if self.radio.get("OrchardStationRoles") in ("readback-v3","readback-v4","local-v1"):
+                        if self.radio.get("OrchardStationRoles") in ("readback-v3","readback-v4","local-v1","peer-home-v1"):
                             self.assertIn("extension-version-match",request.board_note(self.snapshot()))
                             with patch.dict(self.gpu,OrchardExtensionReview=0x1a94):
                                 # Only complete paired builds may report the bank comparison.
-                                if self.radio.get("OrchardStationRoles") in ("readback-v4","local-v1"):
+                                if self.radio.get("OrchardStationRoles") in ("readback-v4","local-v1","peer-home-v1"):
                                     row=self.snapshot()
                                     self.assertEqual(row["extension_review"],0x1a94)
                                     self.assertEqual(row["board"],"unrecognized-and-released")
                                 else:
                                     self.assertRaises(ValueError,self.next)
+                            if self.gpu.get("OrchardLayoutPolicy")=="one-v9":
+                                with patch.dict(self.gpu,OrchardExtensionReview=0x1b90):
+                                    self.assertRaises(ValueError,self.next)
+                                self.gpu.update(OrchardBoardFootprint=0x10000002,OrchardBankProduct=0x1c60,
+                                                OrchardInfoDevice=0x11c20,OrchardBoardFingerprint=bytes(range(32)))
+                                for invalid in (None, True, bytes(32), bytes(range(31)), "f"*32):
+                                    with patch.dict(self.gpu,OrchardExtensionReview=0x1b90,OrchardPmuGeometry=0x50040004,
+                                                    OrchardBoardFingerprint=invalid):
+                                        self.assertRaises(ValueError,self.next)
+                                with patch.dict(self.gpu,OrchardExtensionReview=0x1b90,
+                                                OrchardBoardFootprint=0x11000002,OrchardPmuGeometry=0x50040004):
+                                    note=request.board_note(self.snapshot())
+                                    self.assertIn("rounded overlap rejected",note)
+                                    self.assertIn("no comparison",note)
                             with patch.dict(self.gpu,OrchardExtensionReview=0x1b90,OrchardTrailerInit=0x30002,
                                             OrchardTrailerCombined=0,OrchardTrailerPower=0x40040004):
-                                if self.radio.get("OrchardStationRoles")=="local-v1":
+                                if self.radio.get("OrchardStationRoles") in ("local-v1","peer-home-v1"):
                                     row=self.snapshot()
                                     self.assertEqual(row["trailer_status"],"fits")
                                     self.assertNotIn("layout",row)
@@ -332,9 +346,16 @@ class CombinedTrial(unittest.TestCase):
                     self.assertRaises(ValueError,self.next)
                 self.assertRaises(ValueError,f.role_note,invalid)
             outcomes=((1,"distinct"),(2,"shared"))
-            if self.radio.get("OrchardStationRoles")=="local-v1":
+            if self.radio.get("OrchardStationRoles") in ("local-v1","peer-home-v1"):
                 card[f.ROLE_RESULT]=1
                 self.assertRaises(ValueError,self.next)
+                if self.radio["OrchardStationRoles"]=="peer-home-v1":
+                    with patch.dict(card,OrchardInitialRoles=2):
+                        self.assertRaises(ValueError,self.next)
+                        for invalid in (True,None,-1,3,1.0):
+                            with patch.dict(card,OrchardPeerFirmwareBit15=invalid):
+                                self.assertRaises(ValueError,self.next)
+                    card["OrchardPeerFirmwareBit15"]=1
                 for initial in (True,0,3,1.0,None):
                     with patch.dict(card,OrchardInitialRoles=initial):
                         self.assertRaises(ValueError,self.next)
@@ -916,6 +937,12 @@ class CombinedTrial(unittest.TestCase):
                          audit=True,handoff=True,pace=True,owner=True,mirror=True,span=True,proof=True,step=True)
         self.manual_chain(station=True,roles=True,owner=True,mirror=True)
 
+    def test_one_login(self):
+        self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,
+                         audit=True,handoff=True,pace=True,owner=True,mirror=True,span=True,
+                         proof=True,step=True,bridge=True,dock=True,one=True)
+        self.manual_chain(station=True,roles=True,owner=True,mirror=True)
+
     def test_dock_login(self):
         self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,
                          audit=True,handoff=True,pace=True,owner=True,mirror=True,span=True,
@@ -970,7 +997,7 @@ class CombinedTrial(unittest.TestCase):
             self.assertRaises(ValueError,request.check_audit_selection,nodes,handoff=True)
 
     def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False,pmu=False,audit=False,
-                    handoff=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False):
+                    handoff=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -1183,6 +1210,19 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,self.next)
                 self.loaded=self.loaded.replace(a,b)
             self.assertEqual(self.next(),initial)
+        if one:
+            self.gpu["OrchardLayoutPolicy"]="one-v9"
+            self.assertRaises(ValueError,self.next)
+            self.loaded=self.loaded.replace(f.DOCK_GPU_UUID,f.ONE_GPU_UUID)
+            self.assertRaises(ValueError,self.next)
+            self.loaded=self.loaded.replace(f.DOCK_WIFI_UUID,f.ONE_WIFI_UUID)
+            self.assertRaises(ValueError,self.next)
+            self.w.update(f.marks(("peer-home",)))
+            self.assertRaises(ValueError,self.next)
+            self.radio["OrchardStationRoles"]="peer-home-v1"
+            self.assertEqual(self.next(),initial)
+            with patch.dict(self.gpu,OrchardBoardFootprint=0x10000001):
+                self.assertRaises(ValueError,self.next)
         def registry(kind,key,*args):
             if key==typing_status.CLASS:
                 return [keyboard]
@@ -1219,7 +1259,10 @@ class CombinedTrial(unittest.TestCase):
         self.assertIs(login.get("fusion_step",False),step)
         self.assertIs(login.get("fusion_bridge",False),bridge)
         self.assertIs(login.get("fusion_dock",False),dock)
-        self.assertEqual(f.profile_name(login),"dock.cfg" if dock else "bridge.cfg" if bridge else "step.cfg" if step else "proof.cfg" if proof else "span.cfg" if span else "mirror.cfg" if mirror else "owner.cfg" if owner else "pace.cfg" if pace else
+        self.assertIs(login.get("fusion_one",False),one)
+        self.assertIs(login.get("fusion_peer",False),one)
+        self.assertEqual(f.profile_name(dict(login,fusion_peer=not one)),f.UNKNOWN_PROFILE)
+        self.assertEqual(f.profile_name(login),"one.cfg" if one else "dock.cfg" if dock else "bridge.cfg" if bridge else "step.cfg" if step else "proof.cfg" if proof else "span.cfg" if span else "mirror.cfg" if mirror else "owner.cfg" if owner else "pace.cfg" if pace else
                          "link.cfg" if handoff else "audit.cfg" if audit else
                          "next.cfg" if pmu else "go.cfg" if lease else "all.cfg")
         with (patch.object(request,"registry",side_effect=registry),patch.object(request,"run",side_effect=read),
@@ -1236,6 +1279,8 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_owner":marker})
             for marker in (not mirror,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_mirror":marker})
+            for marker in (not one,1,None):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_one":marker})
             for marker in (not dock,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_dock":marker})
             for marker in (not bridge,1,None):

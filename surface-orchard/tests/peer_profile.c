@@ -321,7 +321,7 @@ static void prepare_addresses(int distinct)
             assert(peer && read16(rx+12)==HostCmd_ACT_GEN_SET);
             const t_u8 expected[]={2,0,0,0,128,1};
             assert(!__builtin_memcmp(rx+14,expected,sizeof(expected)));
-#ifdef ORCHARD_LOCAL_ROLE
+#if defined(ORCHARD_LOCAL_ROLE) || defined(ORCHARD_SLOT_REHEARSAL)
             HostCmd_DS_COMMAND scratch={0};
             mlan_ioctl_req forged=secondary.requests[2];
             assert(wlan_cmd_802_11_mac_address(a.priv[1],&scratch,HostCmd_ACT_GEN_SET,&forged)==MLAN_STATUS_FAILURE);
@@ -343,6 +343,18 @@ static void prepare_addresses(int distinct)
     }
     assert(!orchard_secondary_worker(&a) && published==1 && sending==MacReply+2u+count);
     assert(!orchard_secondary_worker(&a) && published==1);
+#ifdef ORCHARD_SLOT_REHEARSAL
+    mlan_ioctl_req other=secondary.requests[1];
+    assert(mlan_ioctl(&a,&other)==MLAN_STATUS_FAILURE && !a.curr_cmd);
+    other.bss_index=255;
+    assert(mlan_ioctl(&a,&other)==MLAN_STATUS_FAILURE && !a.curr_cmd);
+    mlan_ds_bss same={.sub_command=MLAN_OID_BSS_MAC_ADDR};
+    __builtin_memcpy(&same.param.mac_addr,secondary.local,6);
+    other=secondary.requests[0];
+    other.action=MLAN_ACT_SET;
+    other.pbuf=(t_u8 *)&same;
+    assert(mlan_ioctl(&a,&other)==MLAN_STATUS_FAILURE && !a.curr_cmd);
+#endif
 #ifdef ORCHARD_ROLE_SURVEY
     const unsigned result=distinct ? ORCHARD_ROLE_DISTINCT : ORCHARD_ROLE_SHARED;
 #ifdef ORCHARD_LOCAL_ROLE

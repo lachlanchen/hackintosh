@@ -169,6 +169,11 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
         precondition(!PublishedVideo.check([frontDevice], .rear, required: true))
         precondition(!PublishedVideo.check([rearDevice, rearDevice], .rear, required: true))
         precondition(!PublishedVideo.check([rearDevice], .rear, required: false))
+        let irDevice = PublishedVideo(sensor: .infrared, connected: true, expectedName: true, format: true)
+        precondition(PublishedVideo.check([irDevice], .infrared, required: true, sealed: true))
+        precondition(!PublishedVideo.check([irDevice], .infrared, required: false))
+        precondition(!PublishedVideo.check([irDevice, irDevice], .infrared, required: true, sealed: true))
+        precondition(!PublishedVideo.check([rearDevice], .rear, required: true, sealed: true))
         let disconnected = PublishedVideo(sensor: .front, connected: false, expectedName: true, format: true)
         precondition(!PublishedVideo.check([disconnected], .front, required: true))
 #endif

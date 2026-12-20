@@ -26,6 +26,14 @@ probe_headers() {
   done
 }
 mode=${1:-identity}
+if [[ $mode == one || $mode == shape-window ]]; then
+  # The public 15.2 Kernel.framework omits the libkern digest declarations.
+  crypto_sdk=external/MarvellW8897/MacKernelSDK
+  [[ $(git -C "$crypto_sdk" rev-parse HEAD) == 3f750085caa17ec3a7880f11c11bf4f48cd6a164 ]]
+  changes=$(git -C "$crypto_sdk" status --porcelain -- Headers)
+  [[ -z $changes ]]
+  flags+=(-idirafter "$PWD/$crypto_sdk/Headers")
+fi
 routes=false
 if [[ $mode == pmu-routes || $mode == pmu-routes-tsan ]]; then
   routes=true
@@ -46,10 +54,15 @@ proof=false
 step=false
 bridge=false
 dock=false
+one=false
+if [[ $mode == one ]]; then
+  one=true
+  mode=dock
+fi
 if [[ $mode == dock ]]; then
   dock=true
   mode=bridge
-  echo "Dock GP106 build: $out"
+  echo "GP106 board build: $out"
 fi
 if [[ $mode == bridge ]]; then
   bridge=true
@@ -104,8 +117,8 @@ if [[ $mode == drain || $domain == true ]]; then
   done
 fi
 case ${1:-identity} in
-  board-window|pmu-window|audit-window|pace-window|trailer-window)
-    if [[ $mode == trailer-window ]]; then mode=pace-window; fi
+  board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window)
+    if [[ $mode == trailer-window || $mode == shape-window ]]; then mode=pace-window; fi
     python3 tools/build_pascal_launch.py
     probe_headers
     opts=(-std=c++17 -Wall -Wextra -Werror -DORCHARD_CAPACITY_ONLY -DORCHARD_INVENTORY_ONLY
@@ -114,9 +127,10 @@ case ${1:-identity} in
       opts+=(-DORCHARD_BOOT_LIMITS -DORCHARD_PMU_WINDOW)
       if [[ $mode != pmu-window ]]; then opts+=(-DORCHARD_BOARD_AUDIT); fi
       if [[ $mode == pace-window ]]; then opts+=(-DORCHARD_ROM_PASSES); fi
-      if [[ $1 == trailer-window ]]; then
+      if [[ $1 == trailer-window || $1 == shape-window ]]; then
         opts+=(-DORCHARD_BOARD_OWNER -DORCHARD_BOARD_MIRROR -DORCHARD_BOARD_SPAN
                -DORCHARD_BOARD_PROOF -DORCHARD_BOARD_STEP -DORCHARD_BOARD_BRIDGE -DORCHARD_BOARD_TRAILER)
+        if [[ $1 == shape-window ]]; then opts+=(-DORCHARD_BOARD_SHAPE); fi
       fi
     fi
     xcrun clang++ "${opts[@]}" -I"$out/probe" -O1 -fsanitize=address,undefined \
@@ -536,6 +550,7 @@ case ${1:-identity} in
                           if [[ $step == true ]]; then opts+=(-DORCHARD_BOARD_STEP); fi
                           if [[ $bridge == true ]]; then opts+=(-DORCHARD_BOARD_BRIDGE); fi
                           if [[ $dock == true ]]; then opts+=(-DORCHARD_BOARD_TRAILER); fi
+                          if [[ $one == true ]]; then opts+=(-DORCHARD_BOARD_SHAPE); fi
                         fi
                       fi
                     fi
@@ -595,7 +610,7 @@ case ${1:-identity} in
       name=OrchardGP106MemoryTrial; source=gpu/gp106/OrchardGP106MemoryTrial.cpp
       test=tests/gp106_mapper_trial.cpp; define=(-DORCHARD_MEMORY_TRIAL)
     fi ;;
-*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
+*) echo "Usage: $0 [identity|aperture|firmware|acr-memory|falcon-boot|falcon-window|graphics-window|bound-window|queue-window|training-window|upload-window|memory|mapper|qualification|capacity|inventory|board|paths|drain|lease|host-survey|sizing|pmu|audit|pace|owner|mirror|span|proof|step|bridge|dock|one|audit-word|copy|copy-tsan|route|vbios|board-window|pmu-window|audit-window|pace-window|trailer-window|shape-window|pmu-sequence|pmu-port|pmu-host|pmu-host-tsan|pmu-poll|pmu-poll-tsan|pmu-decode|pmu-decode-tsan|pmu-post|pmu-post-tsan|pmu-routes|pmu-routes-tsan|cold-copy|cold-copy-tsan|cold-job|cold-job-tsan]" >&2; exit 2 ;;
 esac
 bundle="$out/$name.kext/Contents"
 mkdir -p "$bundle/MacOS"
@@ -659,6 +674,7 @@ if [[ $name = OrchardGP106Qualification ]]; then
   if [[ $step == true ]]; then mode=step; fi
   if [[ $bridge == true ]]; then mode=bridge; fi
   if [[ $dock == true ]]; then mode=dock; fi
+  if [[ $one == true ]]; then mode=one; fi
   python3 -B tools/gp106_imports.py "$mode" "${bundle%/Contents}"
 fi
 file "$bundle/MacOS/$name"

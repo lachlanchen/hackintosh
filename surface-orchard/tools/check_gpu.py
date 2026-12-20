@@ -431,6 +431,9 @@ def board_note(row):
             text+=f" Estimate only: {need>>16}/{need&65535} IMEM/DMEM blocks; PMU {row['trailer_status']}."
             if word>>28 in (3,4):
                 text+=f" Observed {(word>>16)&511}/{word&511} blocks."
+        if "footprint" in row:
+            from board_footprint import describe
+            text+=" "+describe(row)
         return text+" Layout check: "+row["layout_refusal"]+"."
     if row.get("gpu")!="released" or row["board"]!="layout-checked-and-released":
         return text

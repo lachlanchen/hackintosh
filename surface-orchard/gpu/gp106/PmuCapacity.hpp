@@ -69,6 +69,18 @@ template<class Read> bool confirm(Read &read,const Sample &s) {
 }
 }
 
+#ifdef ORCHARD_BOARD_SHAPE
+// A raw capacity has no "fits" interpretation. Keep it outside Evidence
+// and use a distinct tag that orchard_pmu_report cannot accept as a fit.
+template<class Read> bool geometry(Read &read,uint32_t &word) {
+    detail::Sample s{};
+    if (!detail::observe(read,s) || !detail::confirm(read,s)) return false;
+    word=s.engine ? 0x10000000u : !s.size ? 0x20000000u :
+         0x50000000u|((s.size&511u)<<16)|((s.size>>9)&511u);
+    return true;
+}
+#endif
+
 template<class Read> bool compare(Read &read,uint32_t init,uint32_t combined,
                                   bool preos,Evidence &out) {
     detail::Sample s{};

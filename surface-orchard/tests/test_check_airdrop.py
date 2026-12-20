@@ -15,6 +15,15 @@ import trial_devices as trial
 
 
 class AirDropTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS SystemConfiguration headers")
+    def test_reversible_service_transform(self):
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work)/"check-service"
+            subprocess.run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+                            Path(__file__).with_name("apple_wifi_service.m"), "-framework", "Foundation",
+                            "-framework", "IOKit", "-framework", "SystemConfiguration", "-o", exe], check=True)
+            subprocess.run([exe], check=True)
+
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS CoreWLAN headers")
     def test_stable_channel_hints_do_not_contact_wifi(self):
         with tempfile.TemporaryDirectory() as work:
@@ -273,6 +282,59 @@ class StationCheck(unittest.TestCase):
                     self.assertEqual(run.call_args.args[0][1:], ["en6","--awdl","awdl8"])
                 if before == middle == self.ctrl:
                     self.assertEqual(run.call_args.args[0][1:], ["en6"])
+
+    @patch("check_airdrop.powered_controller")
+    @patch("check_airdrop.report")
+    @patch("check_airdrop.registry")
+    @patch("check_airdrop.subprocess.run")
+    def test_device_peer_requires_stable_boot_port_pair_and_power(self, run, registry, report, bluetooth):
+        state=dict(macos_build="24G720",boot_session="private",station_video=True,
+                   fusion_trial="manual",fusion_next="measure-clock",fusion_station=10,
+                   fusion_role_result=1,fusion_initial_roles=2,marvell_interface_published=True)
+        state.update({"fusion_"+k:True for k in ("board","receipt","paths","roles","drain","lease",
+                      "pmu","audit","handoff","pace","owner","mirror","span","proof","step","bridge",
+                      "dock","one","peer")})
+        port={"IOObjectClass":"OrchardPeerPort","BSD Name":"awdl2","IORegistryEntryID":40,
+              "HiddenInterface":True}
+        sky=dict(IOObjectClass="OrchardPeerInterface",IOInterfaceName="awdl2",IOInterfaceNamePrefix="awdl",
+                 IOInterfaceUnit=2,IORegistryEntryID=41)
+        full=dict(self.ctrl,IOPCIUseDeviceMapper=True,OrchardStationMapper="device-v1",
+                  OrchardStationRoleResult=1,OrchardInitialRoles=2,OrchardPeerFirmwareBit15=1,
+                  OrchardPeerCreateHistory=259,IOLinkStatus=3,
+                  IORegistryEntryChildren=[self.en,self.infra,port,sky])
+        replaced=dict(full,IORegistryEntryChildren=[self.en,self.infra,port,dict(sky,IORegistryEntryID=42)])
+        run.return_value.returncode=0
+        for last,card,bt,rc in ((state,full,9,0),(state,replaced,9,77),(state,full,None,77),
+                 (dict(state,boot_session="changed"),full,9,77),(dict(state,fusion_peer=False),full,9,77),
+                 (state,dict(full,OrchardPeerFirmwareBit15=True),9,77),
+                 (state,dict(full,IOLinkStatus=1),9,77)):
+            report.side_effect=[state,state,state,last]
+            registry.side_effect=[[full],[full],[full],[card]]
+            bluetooth.side_effect=[9,bt]
+            with patch("sys.stdout",new=io.StringIO()) as out:
+                self.assertEqual(check.observe(),rc)
+                self.assertNotIn("private",out.getvalue())
+                self.assertIn("name returned",out.getvalue())
+                self.assertEqual("transfer is still required" in out.getvalue(),not rc)
+            self.assertEqual(run.call_args.args[0][1:],["en6","--awdl","awdl2"])
+        for malformed in (None,0,-1,True,512,"personal"):
+            self.assertIn("No confirmed",check.peer_progress(dict(OrchardPeerCreateHistory=malformed)))
+
+    def test_discovery_evidence_separates_packet_from_validated_message(self):
+        def report(word,history=259):
+            return check.peer_discovery(dict(OrchardPeerDiscovery=word,OrchardPeerCreateHistory=history))
+        self.assertIn("No on-channel",report(None))
+        for flags,phrase in ((1,"queued"),(3,"opened"),(7,"management"),(15,"header"),(31,"timed")):
+            detail=report(0x10800600|flags)
+            self.assertIn(phrase,detail)
+            self.assertIn("removed",detail)
+            self.assertIn("No timing or transfer proof",detail)
+        self.assertIn("uncertain",report(0x10800703))
+        self.assertIn("not confirmed",report(0x10200503))
+        for value in (True,"private",-1,0,1<<33,0x10800605,0x10860603,0x10000501,0x10f0081f):
+            self.assertIn("Unconfirmed",report(value))
+        for bits in (None,True,1,3,258,512):
+            self.assertIn("Unconfirmed",report(0x1080061f,bits))
 
     @patch("check_airdrop.powered_controller")
     @patch("check_airdrop.report")

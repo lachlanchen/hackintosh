@@ -8,9 +8,39 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from check_gp106_vbios import BOARD_BYTES, check, compare_saved, read_saved
+import board_footprint as footprint
+import compare_board as local
+from fusion_state import GPU
 
 
 class SavedRomTests(unittest.TestCase):
+    def test_one_local_comparison_only_for_complete_result(self):
+        data = bytes(range(256)) * (BOARD_BYTES // 256)
+        digest = sha256(data).digest()
+        with tempfile.TemporaryDirectory() as tmp:
+            ref=Path(tmp)/"reviewed"
+            ref.write_bytes(data)
+            self.assertEqual(local.reviewed(ref,digest.hex()),digest)
+            for pin in (None,True,"","0"*64,digest.hex()+"\n"):
+                self.assertRaises(ValueError,local.reviewed,ref,pin)
+            for other in (data[:-1],data+b"\0"):
+                ref.write_bytes(other)
+                self.assertRaises(ValueError,local.reviewed,ref,sha256(other).hexdigest())
+        row = dict(one=True,dock=True,gpu="released",board="unrecognized-and-released",
+                   layout_refusal="extension-version-match",extension_kind=0x9c,extension_review=0x1b90,
+                   footprint=(0x12800100,0x1c60,0x50040004,0x11c20))
+        record=dict(zip(footprint.FIELDS,row["footprint"]),OrchardBoardFingerprint=digest,
+                    IOObjectClass="OrchardGP106Qualification",CFBundleIdentifier=GPU)
+        endpoint={"IORegistryEntryChildren":[record]}
+        footprint.compare(row,endpoint,digest)
+        self.assertNotIn(footprint.FINGERPRINT,row)
+        for changed in (dict(row,one=False),dict(row,gpu="retired"),dict(row,extension_kind=0)):
+            self.assertRaises(ValueError,footprint.compare,changed,endpoint,digest)
+        for nodes in ([],[record,record],[dict(record,OrchardBankProduct=0x1c20)],
+                      [dict(record,CFBundleIdentifier="other")],[dict(record,OrchardBoardFingerprint=b"")]):
+            self.assertRaises(ValueError,footprint.compare,row,{"IORegistryEntryChildren":nodes},digest)
+        self.assertRaisesRegex(ValueError,"differ",footprint.compare,row,endpoint,sha256(data[:-1]).digest())
+
     def test_full_board_comparison(self):
         self.assertEqual(BOARD_BYTES, 576 * 1024)
         with tempfile.TemporaryDirectory() as tmp:

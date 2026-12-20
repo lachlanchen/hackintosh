@@ -1,4 +1,4 @@
-"""Rehearse the last binding-18 link privately. No bundle, personality, loader or retained executable."""
+"""Verify the last binding-18 link. The standalone fixture retains no executable."""
 import argparse
 from hashlib import sha256
 import os
@@ -91,7 +91,7 @@ def check_endpoints(driver, station):
             driver.data.count(firmware) == 1, "Unexpected embedded firmware")
 
 
-def finish(source, board, tmp):
+def finish(source, board, tmp, *, device=False):
     kernel = Image(KERNEL, 12)
     check_events(kernel)
     peer_capabilities.check(kernel)
@@ -130,6 +130,16 @@ def finish(source, board, tmp):
         print(f"{board.kind.title()} final link: {len(required)} imports, {sum(len(t) for _, t in methods)} methods, "
               "one identical Marvell image and both entry points.", flush=True)
         print(f"Private link SHA256: {sha256(executable.data).hexdigest()}", flush=True)
+        markers=(b"orchard,peer-home\0",b"peer-home-v1\0",b"OrchardInitialRoles\0",
+                 b"OrchardPeerDiscovery\0")
+        functions={"_orchard_device_slot","_orchard_device_boundary"}
+        if device:
+            require(board.kind=="dock" and functions <= executable.symbols.keys() and
+                    all(marker in executable.data for marker in markers) and
+                    len(required)==1082, "Missing paired device verification")
+            return executable.data
+        require(not functions.intersection(executable.symbols) and not any(m in executable.data for m in markers),
+                "Device markers found in fixture")
     print("Temporary executable removed. No bundle, installation, hardware access or peer activation.")
 
 

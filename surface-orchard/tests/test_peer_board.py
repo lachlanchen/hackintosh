@@ -76,10 +76,30 @@ class BoardTests(unittest.TestCase):
         board.dependencies(self.owner,reports)
         with self.assertRaisesRegex(ValueError,"Incomplete"):
             board.dependencies(self.owner,[self.report("old",active)])
-        for invalid in (b"",data+b"OrchardStationRoles",data+b"orchard,station-roles"):
+        for invalid in (b"",data+b"OrchardStationRoles",data+b"orchard,station-roles",data+b"orchard,peer-home"):
             gate.write_bytes(invalid)
             with self.assertRaisesRegex(ValueError,"retained peer gate"):
                 board.dependencies(self.owner,reports)
+
+    def test_only_the_reviewed_dock_headers_are_shared(self):
+        from check_peer_build import MLAN,ROOT
+        board=Board(self.root,"dock")
+        folder=self.root/MLAN
+        folder.mkdir(parents=True)
+        for name in ("RoleMode.h","PeerSecondaryHost.h","PeerCommand.h","PeerAddress.h","PeerSecondary.h"):
+            data=(ROOT/"radio/peer"/name).read_bytes()
+            if name=="PeerSecondaryHost.h":
+                data=data.replace(b'#include "RoleMode.h"\n', b'#include "RoleMode.h"\n'
+                                  b'#define ORCHARD_REGION_REVIEW 1\nt_u32 orchard_start_note(void *);\n')
+            if name=="RoleMode.h":
+                data=data.replace(b'#elif defined(ORCHARD_PEER_DEVICE)\n#include "PeerTarget.h"\n',b'')
+            (folder/name).write_bytes(data)
+        board.check_secondary()
+        for path in folder.iterdir():
+            data=path.read_bytes()
+            path.write_bytes(data+b"\n")
+            self.assertRaises(ValueError,board.check_secondary)
+            path.write_bytes(data)
 
     def test_peer_uses_both_selection_headers_without_station_survey(self):
         self.selection("mirror")

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+// Host-only tests and the private 24G720 adapter share a protocol core,
+// never their admission rules. A plain station has neither target.
+#ifdef ORCHARD_PEER_CORE
+#error "Select a peer target, not the core directly"
+#endif
+#if defined(ORCHARD_PEER_DEVICE)
+#if defined(ORCHARD_PEER_FIXTURE) || defined(ORCHARD_SINGLE_STATION) || \
+    defined(ORCHARD_ROLE_SURVEY) || defined(ORCHARD_LOCAL_ROLE) || \
+    defined(ORCHARD_DOCK_ROLE) || defined(ORCHARD_SCRATCH_TEST) || defined(ORCHARD_SLOT_REHEARSAL) || \
+    !defined(KERNEL) || !defined(__x86_64__) || !defined(ORCHARD_PEER_FUSION) || \
+    !defined(ORCHARD_HOST_MAILBOX) || !defined(WIFI_DIRECT_SUPPORT) || \
+    !defined(ORCHARD_PAIRED_ANTENNA) || !defined(ORCHARD_REGION_REVIEW) || \
+    !defined(ORCHARD_STATION_DEFAULTS) || !defined(ORCHARD_DOMAIN_LEASE)
+#error "A device peer needs the reviewed paired, mapped x86 kernel build"
+#endif
+#define ORCHARD_PEER_CORE 1
+#elif defined(ORCHARD_PEER_FIXTURE)
+#define ORCHARD_PEER_CORE 1
+#endif

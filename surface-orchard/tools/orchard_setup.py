@@ -75,7 +75,9 @@ def main(argv=None):
                         help="include the tested USB input build in a private internal candidate; no installation")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
     bt = commands.add_parser("bluetooth", allow_abbrev=False, help="inspect Marvell USB and Bluetooth service launches")
-    bt.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
+    mode=bt.add_mutually_exclusive_group()
+    mode.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
+    mode.add_argument("--controller",action="store_true",help="check the internal USB match and Bluetooth power")
     display = commands.add_parser("panel", allow_abbrev=False, help="check internal panel recovery modes")
     display.add_argument("--restore", action="store_true", help="briefly refresh a black panel once after wake")
     wifi = commands.add_parser("wifi", help="check native Marvell registration and Apple Wi-Fi without scanning or joining")
@@ -128,11 +130,11 @@ def main(argv=None):
     compute = commands.add_parser("check-compute-boot",allow_abbrev=False,
                                   help="check a fresh compute.cfg or pair.cfg boot without a device request")
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
-    commands.add_parser("check-fusion-boot", help="inspect dock.cfg or an earlier combined boot without a device test")
+    commands.add_parser("check-fusion-boot", help="inspect one.cfg or an earlier combined boot without a device test")
     handoff = commands.add_parser("handoff", allow_abbrev=False,
                                   help="attended Bridge, Step or Proof: power published Wi-Fi or release the color cameras",
                                   description="One request after successful manual station startup. "
-                                  "Use wifi only if off, cameras only after joining. Never starts firmware.")
+                                  "Use wifi only if off. Dock can release cameras offline. Never starts firmware.")
     handoff.add_argument("device", choices=("wifi", "cameras"))
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")
@@ -294,8 +296,8 @@ def main(argv=None):
         audio_status.observe()
         return 0
     if args.action == "bluetooth":
-        from check_bluetooth import observe
-        return observe(args.seconds)
+        from check_bluetooth import controller, observe
+        return controller() if args.controller else observe(args.seconds)
     if args.action == "panel":
         return panel(args.restore)
     if args.action == "battery":

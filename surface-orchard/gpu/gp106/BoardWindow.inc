@@ -63,7 +63,9 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
         };
         if (marker==UINT32_MAX || !unchanged()) return audit.fail("marker-unreadable");
 #ifdef ORCHARD_PMU_WINDOW
-#ifdef ORCHARD_BOARD_TRAILER
+#ifdef ORCHARD_BOARD_SHAPE
+        const bool compare=report.state==BoardStatus::Layout || sizing.shape;
+#elif defined(ORCHARD_BOARD_TRAILER)
         const bool compare=report.state==BoardStatus::Layout || sizing.init;
 #else
         const bool compare=report.state==BoardStatus::Layout;
@@ -105,6 +107,10 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
                 word=Probe::load(power.words+uint32_t(field)/4);
                 return readable();
             };
+#ifdef ORCHARD_BOARD_SHAPE
+            if (sizing.shape && !sizing.init)
+                return pmu::geometry(read,audit.geometry) || audit.fail("power-sample");
+#endif
             return pmu::compare(read,report.initBlocks,report.combinedBlocks,report.preos,report.power) ||
                    audit.fail("power-sample");
         }
@@ -185,6 +191,22 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
 #ifdef ORCHARD_BOARD_OWNER
 #ifdef ORCHARD_BOARD_TRAILER
         const auto verdict=vbios::inspectBoard({scratch.bytes,prefix},layout,audit.layout,&audit.evidence,&sizing);
+#ifdef ORCHARD_BOARD_SHAPE
+        // Only the complete, twice-observed window, after the BAR release.
+        // A local comparison does not approve, retain, or expose the image.
+        if (sizing.shape && prefix==sizeof(scratch)) {
+#ifdef KERNEL
+            SHA256_CTX ctx;
+            static_assert(SHA256_DIGEST_LENGTH==sizeof(audit.fingerprint));
+            SHA256_Init(&ctx);
+            SHA256_Update(&ctx,scratch.bytes,sizeof(scratch));
+            SHA256_Final(audit.fingerprint,&ctx);
+#else
+            static_assert(CC_SHA256_DIGEST_LENGTH==sizeof(audit.fingerprint));
+            CC_SHA256(scratch.bytes,sizeof(scratch),audit.fingerprint);
+#endif
+        }
+#endif
 #elif defined(ORCHARD_BOARD_PROOF)
         const auto verdict=vbios::inspectBoard({scratch.bytes,prefix},layout,audit.layout,&audit.evidence);
 #else
@@ -225,7 +247,12 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
         report.combinedBlocks=sizing.combined;
         report.preos=sizing.combined!=0;
     }
+#ifdef ORCHARD_BOARD_SHAPE
+    const bool measure=report.state==BoardStatus::Unrecognized && sizing.shape;
+    if (ok && (report.state==BoardStatus::Layout || measure)) {
+#else
     if (ok && (report.state==BoardStatus::Layout || diagnostic)) {
+#endif
 #else
     if (ok && report.state==BoardStatus::Layout) {
 #endif
@@ -238,6 +265,14 @@ bool BoardWindow::take(Device device,Lease lease,BoardScratch &scratch,BoardEvid
     audit.step("final-check");
     if (!ok || !current()) return false;
 #ifdef ORCHARD_BOARD_TRAILER
+#ifdef ORCHARD_BOARD_SHAPE
+    if (measure) {
+        if (audit.evidence!=0x1b909cu || !sizing.product || bool(audit.geometry)==diagnostic) return false;
+        audit.shape=sizing.shape;
+        audit.bankProduct=sizing.product;
+        audit.infoDevice=sizing.infoDevice;
+    }
+#endif
     if (diagnostic) {
         if (!pmu::valid(report.power,sizing.init,sizing.combined,report.preos)) return false;
         audit.trailerInit=sizing.init;

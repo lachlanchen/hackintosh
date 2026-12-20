@@ -14,6 +14,7 @@ from orchard_postboot import ROOT, gtx_generation, registry, run
 
 FILE=ROOT/"private/last-fusion-result.json"
 FIELDS=("board","layout_refusal","extension_kind","pmu_result","mapper_check")
+PAIRED=("dock.cfg","one.cfg")
 NOTES=("primary-device","primary-class","efi-list","efi-device","efi-class",
        "extension-device","extension-class","aux-device","aux-class",
        "conflicting-primary","conflicting-extension","extension-unverified")
@@ -22,20 +23,22 @@ NOTES=("primary-device","primary-class","efi-list","efi-device","efi-class",
 def describe(data):
     from trial_fusion import boundary_note
     keys=set(FIELDS)|{"profile","role","boundary","utc"}
+    if type(data) is dict and "footprint" in data:
+        keys.add("footprint")
     if type(data) is dict and "initial_roles" in data:
         keys.add("initial_roles")
     require(type(data) is dict and set(data) in (keys, keys|{"layout"}, keys|{"extension_review"},
                                                        keys|{"extension_review","trailer"}),
             "Unexpected trial result")
     profile,role=data["profile"],data["role"]
-    require(profile in ("span.cfg","proof.cfg","step.cfg","bridge.cfg","dock.cfg") and type(role) is int and 0<=role<=3,
+    require(profile in ("span.cfg","proof.cfg","step.cfg","bridge.cfg",*PAIRED) and type(role) is int and 0<=role<=3,
             "Unknown trial result")
     require(type(data["utc"]) is str,"Missing result time")
     instant=datetime.strptime(data["utc"],"%Y-%m-%dT%H:%M:%SZ")
     board,why,kind,pmu,mapper=(data[k] for k in FIELDS)
     banks=()
-    if kind==0x9c and profile in ("bridge.cfg","step.cfg","dock.cfg"):
-        banks=("extension-version-match",) if profile in ("bridge.cfg","dock.cfg") else ("extension-chain","extension-version-match")
+    if kind==0x9c and profile in ("bridge.cfg","step.cfg",*PAIRED):
+        banks=("extension-version-match",) if profile in ("bridge.cfg",*PAIRED) else ("extension-chain","extension-version-match")
     require(board in (*BOARD_UNAVAILABLE,"layout-checked-and-released","awaiting-inventory","not-applicable")
             and mapper in (None,"private","registered") and
             (mapper is None)==(board=="awaiting-inventory") and
@@ -52,19 +55,25 @@ def describe(data):
                 "Invalid released board summary")
         detail["layout"]=layout
     if kind is not None:
-        require(profile in ("proof.cfg","step.cfg","bridge.cfg","dock.cfg") and why and type(kind) is int and 64<=kind<=255 and
+        require(profile in ("proof.cfg","step.cfg","bridge.cfg",*PAIRED) and why and type(kind) is int and 64<=kind<=255 and
                 kind&3!=3 and kind&63!=0x15, "Invalid extension category")
         detail["extension_kind"]=kind
     require(why!="extension-unverified" or kind is not None,"Missing extension evidence")
     if "extension_review" in data:
-        detail["bridge"]=profile in ("bridge.cfg","dock.cfg")
+        detail["bridge"]=profile in ("bridge.cfg",*PAIRED)
         detail["extension_review"]=extension_review(detail,data["extension_review"])
     if "trailer" in data:
-        detail["dock"]=profile=="dock.cfg"
+        detail["dock"]=profile in PAIRED
         detail["trailer"]=data["trailer"]
         detail["trailer_status"]=trailer_report(detail,data["trailer"])
-    require(profile!="dock.cfg" or role!=2, "Dock cannot publish a shared address")
-    require(("initial_roles" in data)==(profile=="dock.cfg" and role==1) and
+    specific=(profile=="one.cfg" and why=="extension-version-match" and data.get("extension_review")==0x1b90)
+    require(("footprint" in data)==specific, "Missing or unexpected board footprint")
+    if specific:
+        from board_footprint import validate
+        detail.update(one=True,dock=True)
+        detail["footprint"]=validate(detail,data["footprint"])
+    require(profile not in PAIRED or role!=2, "Paired station cannot publish a shared address")
+    require(("initial_roles" in data)==(profile in PAIRED and role==1) and
             ("initial_roles" not in data or type(data["initial_roles"]) is int),
             "Missing or unexpected initial role history")
     lines=[f"Recorded {instant} UTC on {profile}. Historical only; not current device state."]
@@ -81,7 +90,7 @@ def describe(data):
     lines.append(("Station result not recorded." if not role else
                   "Paired station startup rejected. No peer link confirmed." if role==3 else role_note(role,data.get("initial_roles"))))
     if data["boundary"] is not None:
-        require(role==3 and profile in ("proof.cfg","step.cfg","bridge.cfg","dock.cfg"),"Unexpected station boundary")
+        require(role==3 and profile in ("proof.cfg","step.cfg","bridge.cfg",*PAIRED),"Unexpected station boundary")
         lines.append(boundary_note(data["boundary"]))
     lines.append("This report cannot start or authorize a device. No CUDA or AirDrop verification.")
     return "\n".join(lines)
@@ -106,7 +115,9 @@ def save(row,role,boundary=None):
         data["initial_roles"]=row["initial_roles"]
     if "trailer" in row:
         data["trailer"]=row["trailer"]
-    profile="dock.cfg" if row.get("dock") else "bridge.cfg" if row.get("bridge") else "step.cfg" if row.get("step") else "proof.cfg" if row.get("proof") else "span.cfg"
+    if "footprint" in row:
+        data["footprint"]=row["footprint"]
+    profile="one.cfg" if row.get("one") else "dock.cfg" if row.get("dock") else "bridge.cfg" if row.get("bridge") else "step.cfg" if row.get("step") else "proof.cfg" if row.get("proof") else "span.cfg"
     data.update(profile=profile,role=role,
                 boundary=boundary,utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     text=describe(data)
@@ -137,7 +148,7 @@ def stopped_snapshot(login):
     from trial_fusion import baseline, markers, present
     baseline(login)
     stop,pending=markers(login)
-    require(present(stop) and not present(pending) and profile_name(login) in ("span.cfg","proof.cfg","step.cfg","bridge.cfg","dock.cfg"),
+    require(present(stop) and not present(pending) and profile_name(login) in ("span.cfg","proof.cfg","step.cfg","bridge.cfg",*PAIRED),
             "Need a stopped station trial without a pending GTX operation")
     loaded=run("/usr/bin/kmutil","showloaded","--list-only").decode()
     roots=registry("-n","RP05")
@@ -148,6 +159,7 @@ def stopped_snapshot(login):
     require(row["generation"]==login["fusion_generation"] and gtx_generation(ports,bdf)==login["gtx_generation"]
             and row.get("bridge",False) is login.get("fusion_bridge",False)
             and row.get("dock",False) is login.get("fusion_dock",False)
+            and row.get("one",False) is login.get("fusion_one",False)
             and row.get("step",False) is login.get("fusion_step",False)
             and row.get("proof",False) is login.get("fusion_proof",False),
             "Different driver lifetime or profile")

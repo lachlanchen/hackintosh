@@ -1,5 +1,6 @@
 import contextlib
 import io
+import plistlib
 from pathlib import Path
 import sys
 import unittest
@@ -7,9 +8,49 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 import check_bluetooth as bt
+import surface_bluetooth as hci
 
 
 class BluetoothServiceTests(unittest.TestCase):
+    def test_only_observed_internal_port_can_be_labeled(self):
+        match=plistlib.loads(hci.payload())
+        self.assertNotIn("CFBundleExecutable",match)
+        identity,=match["IOKitPersonalities"].values()
+        self.assertEqual(identity["IOProviderClass"],"IOUSBHostDevice")
+        self.assertEqual(identity["IOProviderMergeProperties"],
+                         {"USB Product Name":hci.HCI,hci.MARKER:"hs06-v1"})
+        before={"IOObjectClass":"IOUSBHostDevice",**hci.MATCH,**identity["IOPropertyMatch"]}
+        after=before | identity["IOProviderMergeProperties"]
+        port=dict(IOObjectClass="AppleUSB20XHCIPort",IORegistryEntryName="HS06",
+                  UsbConnector=255,locationID=hci.PORT,IORegistryEntryChildren=[before])
+        self.assertEqual(hci.selection([port]),"original")
+        self.assertEqual(hci.selection([port,port]),"ambiguous")
+        for key in before:
+            wrong=dict(port,IORegistryEntryChildren=[before | {key:None}])
+            self.assertNotIn(hci.selection([wrong]),("original","selected"))
+        changed=dict(port,IORegistryEntryChildren=[after])
+        self.assertEqual(hci.selection([changed]),"selected")
+        self.assertEqual(hci.selection([dict(changed,UsbConnector=0)]),"unconfirmed")
+        for a,b,power,rc in ((changed,changed,None,77),(changed,changed,32,0),(port,changed,32,77)):
+            with patch("check_airdrop.registry",side_effect=[[a],[b]]), \
+                 patch("check_airdrop.powered_controller",return_value=power), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(bt.controller(),rc)
+
+    def test_no_other_efi_configuration_change(self):
+        old={"Kernel":{"Add":[{"BundlePath":name,"Enabled":True}
+                              for name in ("USBPorts.kext","BlueToolFixup.kext")]}}
+        proposed=hci.extend(plistlib.dumps(old))
+        self.assertRaises(ValueError,hci.extend,proposed)
+        cfg=plistlib.loads(proposed)
+        rule=cfg["Kernel"]["Add"].pop()
+        self.assertEqual(cfg,old)
+        self.assertEqual(rule["ExecutablePath"],"")
+        self.assertEqual(rule["MinKernel"],"24.6.0")
+        self.assertEqual(rule["MaxKernel"],"24.6.0")
+        old["Kernel"]["Add"][1]["Enabled"]=False
+        self.assertRaises(ValueError,hci.extend,plistlib.dumps(old))
+
     def test_service_fields_are_scoped(self):
         raw=("system/com.apple.bluetoothd = {\n\tstate = running\n\truns = 12\n"
              "\tpid = 9123\n\tlast exit code = 1\n\tchild = {\n\t\truns = 58\n\t}\n}")

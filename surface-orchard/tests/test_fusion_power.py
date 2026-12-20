@@ -153,6 +153,90 @@ class FusionPowerTests(unittest.TestCase):
             self.assertRaises(ValueError,trial.verify_video_link,{},before,expected=expected)
             run.assert_not_called()
 
+    @staticmethod
+    def idle_dock(n=69, **changes):
+        sample = dict(card("en5"), OrchardInitialRoles=2, IOLinkStatus=1, MarvellFirmwareBands=127,
+                      OrchardJoinTotals=struct.pack("<11I",2,25,6,6,6,0,5,3,1,18,1),
+                      OrchardPowerTotals=struct.pack("<12I",1,1,2,0,0,0,2,1,1,0,0,0),
+                      OrchardScanTotals=struct.pack("<9I",1,n,0,53,885,885,221,221,n))
+        return [dict(sample, **changes)]
+
+    def test_disconnected_dock_requires_fresh_serialized_progress(self):
+        row = dict(self.row, proof=True, bridge=True, dock=True, initial_roles=2)
+        identity = power.target(row,self.idle_dock())
+        first = power.disconnected_station(row,self.idle_dock())
+        other = power.disconnected_station(row,self.idle_dock(70))
+        self.assertTrue(power.same_station(first,other,progress=True))
+        self.assertFalse(power.same_station(other,first))
+        self.assertFalse(power.same_station(first,first,progress=True))
+        self.assertFalse(power.same_video_link(row,first,("en5",identity[1],())))
+        def wait(*samples):
+            i = iter(samples)
+            return power.wait_for_join(row,identity,lambda: next(i),lambda: False)
+        with patch.object(power.time,"sleep"):
+            self.assertEqual(wait(self.idle_dock(),self.idle_dock(),self.idle_dock(70)),other)
+            pending = self.idle_dock(70,OrchardJoinTotals=struct.pack("<11I",2,25,6,6,6,0,5,3,1,14,0))
+            self.assertRaises(ValueError,power.disconnected_station,row,pending)
+            joined = self.idle_dock(70,IOLinkStatus=3,
+                                    OrchardJoinTotals=struct.pack("<11I",2,25,6,6,6,0,5,3,2,15,0))
+            self.assertEqual(wait(self.idle_dock(),pending,joined),power.video_link(row,joined))
+            with patch.object(power.time,"monotonic",side_effect=[0,1,2,3,36]):
+                self.assertIsNone(wait(self.idle_dock(),pending,self.idle_dock(70)))
+            for changes in (dict(OrchardInitialRoles=True),dict(IORegistryEntryID=999),
+                            dict(IOLinkStatus=True),dict(IOLinkStatus=0),dict(OrchardNoticeError=False),
+                            dict(OrchardStationStopped=False),dict(OrchardPowerTotals=None),
+                            dict(OrchardPowerTotals=struct.pack("<12I",1,1,2,0,0,0,2,1,1,0,0,1)),
+                            dict(OrchardScanTotals=struct.pack("<9I",1,70,1,53,885,885,221,221,70)),
+                            dict(OrchardJoinTotals=struct.pack("<11I",2,25,6,6,5,1,5,3,1,18,1)),
+                            dict(OrchardPowerTotals=struct.pack("<12I",1,1,0,0,0,0,1,1,0,0,0,0)),
+                            dict(OrchardJoinTotals=struct.pack("<11I",2,25,6,6,6,0,5,3,3,14,0)),
+                            dict(OrchardJoinTotals=struct.pack("<11I",2,25,6,6,6,0,6,3,1,18,1))):
+                self.assertRaises(ValueError,wait,self.idle_dock(),self.idle_dock(70,**changes))
+            with patch.object(power.time,"monotonic",side_effect=[0,1,36]):
+                self.assertIsNone(wait(self.idle_dock()))
+        with (patch.object(trial,"registry",return_value=self.idle_dock(70)) as service,
+              patch.object(trial,"observe",return_value=(row,self.steps)),
+              patch.object(trial,"login_snapshot",return_value={}),
+              patch.object(trial.subprocess,"run") as command):
+            trial.verify_video_link({},(row,self.steps),expected=other)
+            service.side_effect = [self.idle_dock(70),self.idle_dock(69)]
+            self.assertRaises(ValueError,trial.verify_video_link,{},(row,self.steps),expected=other)
+            command.assert_not_called()
+
+    def test_first_finished_scan_suffices_even_if_no_network_is_present(self):
+        row = dict(self.row, proof=True, bridge=True, dock=True, initial_roles=2, one=True, peer_hint=1)
+        first=self.idle_dock(OrchardPeerFirmwareBit15=1)
+        del first[0]["OrchardJoinTotals"],first[0]["OrchardScanTotals"]
+        identity=power.target(row,first)
+        last=[dict(first[0],OrchardScanTotals=struct.pack("<9I",1,1,0,0,0,0,0,0,1))]
+        self.assertRaises(ValueError,power.disconnected_station,row,first)
+        def wait(*samples):
+            it=iter(samples)
+            return power.wait_for_join(row,identity,lambda:next(it),lambda:False)
+        with patch.object(power.time,"sleep"):
+            self.assertEqual(wait(first,first,last),power.disconnected_station(row,last))
+            for update in (dict(OrchardPeerFirmwareBit15=True),dict(OrchardPeerFirmwareBit15=0),
+                           dict(OrchardScanTotals=None),dict(OrchardScanTotals=struct.pack("<9I",1,1,1,0,0,0,0,0,1)),
+                           dict(IORegistryEntryID=1234)):
+                self.assertRaises(ValueError,wait,first,[dict(last[0],**update)])
+            # Individually valid snapshots must still yield a valid interval.
+            excessive=[dict(last[0],OrchardScanTotals=struct.pack("<9I",1,2,0,0,201,0,0,0,2))]
+            self.assertRaises(ValueError,wait,last,excessive)
+            self.assertRaises(ValueError,wait,last,first)
+
+    def test_prior_failed_joins_do_not_disable_dock_cameras(self):
+        row = dict(self.row, proof=True, bridge=True, dock=True, initial_roles=2)
+        for step in (1,15):
+            sample = self.idle_dock(IOLinkStatus=3,
+                       OrchardJoinTotals=struct.pack("<11I",2,25,6,6,6,0,6,4,2,step,0))
+            self.assertEqual(power.video_link(row,sample)[2][6:8],(4,2))
+            self.assertRaises(ValueError,power.disconnected_station,row,sample)
+        for step in (14,16,18):
+            sample = self.idle_dock(IOLinkStatus=3,
+                       OrchardJoinTotals=struct.pack("<11I",2,25,6,6,6,0,6,4,2,step,0))
+            self.assertRaises(ValueError,power.video_link,row,sample)
+
+
     def test_proof_video_not_tied_to_first_join(self):
         row = dict(self.row, proof=True)
 

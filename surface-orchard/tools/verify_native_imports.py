@@ -36,7 +36,9 @@ def check_symbols(required, report, libraries):
     return len(found)
 
 
-def check_personalities(info, *, mapped=False, clock=False, fusion=False, roles=False):
+def check_personalities(info, *, mapped=False, clock=False, fusion=False, roles=False, peer=False):
+    if peer and not roles:
+        raise ValueError("A peer requires the reviewed secondary owner")
     if roles and not fusion:
         raise ValueError("Role survey requires the combined station")
     if fusion and not clock:
@@ -55,6 +57,8 @@ def check_personalities(info, *, mapped=False, clock=False, fusion=False, roles=
         marker["orchard,fusion"]=b"\x01"
     if roles:
         marker["orchard,station-roles"]=b"\x01"
+    if peer:
+        marker["orchard,peer-home"]=b"\x01"
     # IOPCIFamily looks up the property by presence; false isn't absence.
     if ((fusion and gate.get("IOPCIUseDeviceMapper") is not True) or
             (not fusion and "IOPCIUseDeviceMapper" in gate) or
@@ -70,13 +74,13 @@ def check_personalities(info, *, mapped=False, clock=False, fusion=False, roles=
         raise ValueError("Not the gated, manual Wi-Fi trial")
 
 
-def verify(bundle, *, archived=False, mapped=False, clock=False, fusion=False, roles=False):
+def verify(bundle, *, archived=False, mapped=False, clock=False, fusion=False, roles=False, peer=False):
     if subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True).strip()!="24G720":
         raise ValueError("Can qualify only on the recorded macOS build")
     if archived and mapped:
         raise ValueError("There is no archived mapped station")
     info=plistlib.loads((bundle/"Contents/Info.plist").read_bytes())
-    check_personalities(info, mapped=mapped, clock=clock, fusion=fusion, roles=roles)
+    check_personalities(info, mapped=mapped, clock=clock, fusion=fusion, roles=roles, peer=peer)
     binary=bundle/"Contents/MacOS/MarvellW8897Kext"
     required=set(subprocess.check_output(["/usr/bin/xcrun","nm","-ju",binary],text=True).splitlines())
     raw=subprocess.check_output(["/usr/bin/kmutil","libraries","-a","x86_64","-p",bundle],
