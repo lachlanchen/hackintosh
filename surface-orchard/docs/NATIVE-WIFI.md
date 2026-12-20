@@ -4888,6 +4888,32 @@ boundaries, collision exhaustion, one measured delivery and final
 detach. This is not an explanation for a **missing** offer, a test
 of Apple's actual queue timing, or evidence of a received file.
 
+#### Prompt follow-up after a claim
+
+The same opt-in build can shorten two waits inside that 100 ms.
+Polling alone could leave up to 16 ms before checking the confirmed
+address pair and another wait after returning a name. The
+[station worker](../radio/peer/PeerSignal.inc) now signals once for
+the matching pair and once for the first successful name return.
+If the claim arrives first, one notification covers both. Expired
+observations are consumed without retry. The family callback only
+sets a bit and schedules the existing MLAN worker. It never takes
+the network worker's lock or calls into the firmware.
+
+After MLAN returns, the worker checks both observations, the station
+and the original clock. Under its lock the peer pump accepts only
+increasing notifications from the same active controller, context
+and generation. It can [cancel a pending wait](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/thread_call.c#L1256-L1298)
+and request an immediate turn. A running callback checks for new
+work before scheduling its next wait. Neither notification permits
+a transmission, reopens admission, extends the observation or skips
+the worker's normal checks.
+
+The [signal tests](../tests/peer_signal.inc) exercise both orders
+and 14 missing or expired observations. The [worker tests](../tests/peer_turns.inc)
+cover duplicate delivery, simultaneous requests, a running callback,
+and shutdown. These are host tests, not hardware latency measurements.
+
 #### One off-gate network worker
 
 The [experimental overlay](../trials/peer-pump.patch) adds one passive
@@ -4902,7 +4928,7 @@ plan must allow them. There is no automatic retune.
 
 The [worker](../radio/peer/PeerPump.inc) uses a
 [non-overlapping thread call](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/thread_call.h#L68-L91).
-Only its own callback may add a turn. Short delays allow BSD
+Only its own callback adds a periodic turn. Short delays allow BSD
 publication to complete; a pending detach backs off to 250 ms. A callback
 cannot renew the original 100 ms firmware deadline. On removal, close
 admission first, then use the

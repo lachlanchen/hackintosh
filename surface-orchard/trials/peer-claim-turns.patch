@@ -1,0 +1,34 @@
+--- a/Contents/MacOS/MarvellW8897Controller.hpp
++++ b/Contents/MacOS/MarvellW8897Controller.hpp
+@@ -130,2 +130,3 @@
+     void peerMeasured(MarvellW8897MlanHost::Context *,uint64_t);
++    void peerPulse(MarvellW8897MlanHost::Context *,uint64_t,unsigned);
+     uint64_t takePeerPolicy();
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -899,1 +899,6 @@
+-#include "PeerPump.inc"
++#include "PeerPump.inc"
++
++void MarvellW8897Controller::peerPulse(MarvellW8897MlanHost::Context *ctx,uint64_t token,unsigned edge) {
++    if (!__atomic_load_n(&fStopping,__ATOMIC_ACQUIRE) && peerPump && !isInactive())
++        peerPump->pulse(this,ctx,token,edge);
++}
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -60,2 +60,3 @@
+     bool peerNotified,peerMeasured;
++    t_u32 peerSignal;
+     orchard_probe peerRenew;
+@@ -1396,2 +1397,7 @@
++    if (!isShuttingDown(host) && host->adapter && host->controller) {
++        const auto token=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
++        const unsigned edge=takePeerSignal(host,token);
++        if (edge) host->controller->peerPulse(host,token,edge);
++    }
+     if (!isShuttingDown(host) && host->controller &&
+         __atomic_load_n(&host->peerRenew.prediction.target.phase,__ATOMIC_ACQUIRE)==OrchardPredictMeasured &&
+@@ -2164,2 +2170,3 @@
+ #include "PeerRenew.inc"
++#include "PeerSignal.inc"
+ #include "StationHost.inc"

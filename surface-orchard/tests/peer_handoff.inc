@@ -66,6 +66,10 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
     memcpy(req.mac,path->host.peerRenew.result.local[1],sizeof(req.mac));
     auto &owner=path->card.owner;
     const unsigned home=path->host.peerRenew.result.channel;
+#ifdef ORCHARD_PEER_TURNS
+    auto pulse=[] { return Host::takePeerSignal(&path->host,path->token); };
+    assert(pulse()==1 && !pulse() && !Host::scheduled);
+#endif
     assert(owner.peerChannel(&path->station)==home);
     using R=OrchardPeerOwner::Refresh;
     auto refresh=[&] { return owner.refreshCapabilities(&path->card,&path->host,path->token); };
@@ -77,6 +81,9 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
     OrchardPeerOwner::Creation op(path->host.peerRenew.result,req);
     assert(owner.create(&path->station,&req)!=kIOReturnSuccess && !op.name());
     assert(path->station.setVIRTUAL_IF_CREATE(&req)==kIOReturnSuccess);
+#ifdef ORCHARD_PEER_TURNS
+    assert(Host::scheduled==1 && pulse()==2 && !pulse());
+#endif
     assert(!strcmp(reinterpret_cast<const char *>(req.bsd_name),"awdl8"));
     assert(owner.submit(&path->station,op)==kIOReturnNotReady && !op.name());
     path->card.work.gate=false;
@@ -84,7 +91,12 @@ extern "C" void peer_handoff_create(t_u64 stamp) {
     path->card.work.gate=true;
     assert(owner.peerChannel(&path->station)==home);
     assert(owner.create(&path->station,&req)!=kIOReturnSuccess);
+#ifdef ORCHARD_PEER_TURNS
+    assert(!pulse());
+    path->leave(1);
+#else
     path->leave(0);
+#endif
 }
 
 extern "C" void peer_handoff_home(t_u64 stamp,bool start,bool finished) {

@@ -36,6 +36,9 @@ struct Context {
     unsigned reviews=0,disconnectAt=0;
     bool ready=false,accept=true,paired=false;
     unsigned pairChecks=0,losePair=0;
+#ifdef ORCHARD_PEER_TURNS
+    unsigned accepted=0;
+#endif
     uint8_t *lateByte=nullptr;
     unsigned reads=0,changeAt=0;
     unsigned queued=0,cancelled=0;
@@ -47,6 +50,11 @@ struct Context {
     void (*wake)(void *)=nullptr;
     void *arg=nullptr;
 };
+#ifdef ORCHARD_PEER_TURNS
+void acceptedPeer(Context *host,const orchard_peer_registration &initial) {
+    assert(host && !host->accepted++ && orchard_registration_same(&host->first,&initial));
+}
+#endif
 bool inputPeerCurrent(Context *host,const orchard_peer_registration &initial) {
     assert(host && orchard_registration_same(&host->first,&initial));
     if (auto wake=host->wake) {

@@ -423,6 +423,9 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
     if wireless_medium:
         require(device and channel_map and "-DORCHARD_HOME_36" in flags,
                 "Wireless medium requires the mapped Home candidate")
+        if "-DORCHARD_PEER_TURNS" in flags:
+            subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-claim-turns.patch"],
+                           cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
         controller = overlay/WIFI/"MarvellW8897Controller.cpp"
         before = controller.read_bytes()
         subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-ieee80211.patch"],

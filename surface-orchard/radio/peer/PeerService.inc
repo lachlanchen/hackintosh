@@ -224,6 +224,9 @@ IOReturn OrchardPeerOwner::typedCreation(IO80211SkywalkInterface *sender,
     op.used=true;
     const auto rc=finishCreation(sender,op,&request);
     note(rc==kIOReturnSuccess ? CreationBit::nameReturned : CreationBit::denied);
+#ifdef ORCHARD_PEER_TURNS
+    if (rc==kIOReturnSuccess) MarvellW8897MlanHost::acceptedPeer(task.context,initial);
+#endif
     return rc;
 }
 

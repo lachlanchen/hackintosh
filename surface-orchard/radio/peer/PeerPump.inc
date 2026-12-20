@@ -51,6 +51,24 @@ bool OrchardPeerPump::measured(MarvellW8897Controller *c,Host *h,uint64_t genera
     return accepted;
 }
 
+#ifdef ORCHARD_PEER_TURNS
+// Host worker only. The edge has no authority: the next normal turn
+// still checks station identity, ports, ownership and the original timer.
+bool OrchardPeerPump::pulse(MarvellW8897Controller *c,Host *h,uint64_t generation,unsigned edge) {
+    if (edge!=1 && edge!=2) return false;
+    IOLockLock(lock);
+    const bool accepted=phase==Phase::active && !closing && edge>notified &&
+        controller==c && context==h && token==generation;
+    if (accepted) {
+        notified=edge;
+        sooner=true;
+        if (thread_call_cancel(call)) thread_call_enter(call);
+    }
+    IOLockUnlock(lock);
+    return accepted;
+}
+#endif
+
 void OrchardPeerPump::closeLocked() {
     closing=true;
     if (controller) controller->peerOwner.endAdmission();
@@ -113,6 +131,9 @@ void OrchardPeerPump::turn() {
     const bool drain=closing || last==Advance::draining;
     const bool measured=urgent && !drain;
     urgent=false;
+#ifdef ORCHARD_PEER_TURNS
+    sooner=false;
+#endif
     IOLockUnlock(lock);
     const auto next=controller->peerOwner.service(controller,context,token,drain);
 #ifdef ORCHARD_PEER_TURNS
@@ -179,7 +200,11 @@ void OrchardPeerPump::turn() {
     }
     uint64_t deadline=0;
     clock_interval_to_deadline(interval,kMillisecondScale,&deadline);
+#ifdef ORCHARD_PEER_TURNS
+    if ((urgent || sooner) && !stopping) thread_call_enter(call);
+#else
     if (urgent && !stopping) thread_call_enter(call);
+#endif
     else thread_call_enter_delayed(call,deadline);
     IOLockUnlock(lock);
 }

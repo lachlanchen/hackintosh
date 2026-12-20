@@ -16,6 +16,10 @@ bool readPeer(Context *,uint64_t,bool,orchard_peer_registration &);
 bool stationPeerCurrent(Context *,const orchard_peer_registration &);
 bool renewPeer(Context *,uint64_t,uint64_t);
 bool armPeerClock(Context *,const orchard_peer_registration &);
+#ifdef ORCHARD_PEER_TURNS
+void acceptedPeer(Context *,const orchard_peer_registration &);
+unsigned takePeerSignal(Context *,uint64_t);
+#endif
 uint32_t homeTurn(Context *,uint64_t,bool,bool &);
 bool queueObservation(Context *,const orchard_peer_registration &,const orchard_observation &,bool,
                       const orchard_local_schedule *);

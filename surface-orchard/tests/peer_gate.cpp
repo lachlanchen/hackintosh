@@ -28,6 +28,9 @@ struct Context {
     t_u64 windowOpening=0,windowLatest=0,windowNext=0;
     orchard_local_schedule windowClock{};
     t_u64 windowSample=0;
+#ifdef ORCHARD_PEER_TURNS
+    t_u32 peerSignal=0;
+#endif
 };
 static Context *active;
 static t_u64 clockNs;
@@ -89,12 +92,19 @@ static mlan_status bootTimeCallback(t_void *,t_u64 *now) {
 }
 #include "PeerWindowWake.inc"
 #include "PeerRenew.inc"
+#ifdef ORCHARD_PEER_TURNS
+#include "PeerSignal.inc"
+#include "peer_signal.inc"
+#endif
 #include "peer_wake.inc"
 }
 
 extern "C" void peer_gate(orchard_probe *first,orchard_probe *second,t_u64 sampled) {
     using namespace MarvellW8897MlanHost;
     assert(first && second && first->token && first->token<=UINT32_MAX);
+#ifdef ORCHARD_PEER_TURNS
+    checkSignals(*first,*second);
+#endif
     clockNs=sampled;
     for (unsigned n=0;n<24;++n) {
         Context host{*first,*second,first->reads.owner,t_u32(first->token)};
