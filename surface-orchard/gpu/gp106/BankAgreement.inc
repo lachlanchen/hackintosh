@@ -172,6 +172,9 @@ static uint32_t packingConflicts(const Reader &r) {
     const uint32_t code=up(a.boot.bytes+a.code.bytes);
     if (a.imem || code>=65536u) flags|=codeTransfer;
     if (l.scriptBase<l.tableBase) return flags|tableSpan|dataTransfer;
+    // A staged transfer also clears the gap before the first table.
+    // Direct writes stop at the last word, even when both spans fit.
+    if (((a.data.bytes+3u)&~3u)<l.tableBase) flags|=dataGap;
     const uint32_t span=l.scriptBase-l.tableBase;
     if (span!=((l.tables.bytes+3u)&~3u)) flags|=tableSpan;
     const uint32_t bytes=up(a.data.bytes+span+l.scripts.bytes);

@@ -149,7 +149,7 @@ static void checkSurfaceBanks() {
         assert(reviewBank({b.data(),b.size()},pin,empty)==Result::ambiguous);
         assert(!empty.primary.bytes && !empty.devinit.boot.bytes);
         assert(compareSurfaceBank({b.data(),b.size()},pin,m));
-        assert(m.conflicts==(tableTail|scriptTail|sourcePointers|tableSpan|dataTransfer|
+        assert(m.conflicts==(tableTail|scriptTail|sourcePointers|tableSpan|dataTransfer|dataGap|
                              (n ? uint32_t(codeTransfer) : 0u)));
         auto instructions=[](const uint32_t *a) { return (a[7]+a[1]+a[3]+255)/256; };
         const unsigned first=instructions(nv),second=instructions(nv+9);
@@ -256,10 +256,12 @@ static void checkSurfaceBanks() {
     auto bad=b;
     dword(bad,desc+44,127);
     expect(bad,dataOrigin);
+    dword(bad,desc+44,124);
+    expect(bad,dataGap);
     bad=b;
     dword(bad,mem+40,208); dword(bad,mem+48,128);
     expect(bad,tableSpan|dataTransfer);
-    std::puts("Surface packing boundaries: 18 status, alignment and ordering cases.");
+    std::puts("Surface packing boundaries: 19 status, alignment and ordering cases.");
 }
 #endif
 

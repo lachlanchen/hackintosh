@@ -14,7 +14,7 @@ from trial_fusion import baseline, login_snapshot, observe, profile_name, stoppe
 
 EXPANSION_BYTES = 0x80000
 PACKING = ("table tail", "script tail", "boot status", "source pointers",
-           "table span", "instruction transfer", "data transfer", "data alignment")
+           "table span", "instruction transfer", "data transfer", "data alignment", "gap before tables")
 
 
 def _reference(reference, pin, bank):

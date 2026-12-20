@@ -15,11 +15,11 @@ extern "C" uint32_t nvdriver_pack(const uint8_t *,size_t,Packed *);
 // Reconstruct the words accessed by the register transcript. A DMA hole
 // is not an implicit zero on the direct path: track every emitted byte.
 struct Writes {
-    uint8_t code[1024]{}, data[512]{};
-    bool codeWritten[1024]{}, dataWritten[512]{};
+    Buffer code, data, codeWritten, dataWritten;
     unsigned codeEnd=0, dataEnd=0;
 
-    Writes(const uint32_t *steps,size_t n) {
+    Writes(const uint32_t *steps,size_t n,unsigned imem=1024,unsigned dmem=512)
+        : code(imem),data(dmem),codeWritten(imem),dataWritten(dmem) {
         unsigned addr=UINT32_MAX;
         di::Step mode=di::Step::reset;
         assert(!(n%2));
@@ -32,9 +32,9 @@ struct Writes {
             } else if (op==di::Step::instruction || op==di::Step::data) {
                 const bool program=op==di::Step::instruction;
                 assert(mode==(program ? di::Step::instructionMode : di::Step::dataMode));
-                assert(!(addr&3) && addr<=(program ? sizeof(code) : sizeof(data))-4);
+                assert(!(addr&3) && addr+4<=(program ? code.size() : data.size()));
                 for (unsigned byte=0;byte<4;++byte,++addr) {
-                    bool &written=(program ? codeWritten : dataWritten)[addr];
+                    auto &written=(program ? codeWritten : dataWritten)[addr];
                     assert(!written);
                     written=true;
                     (program ? code : data)[addr]=uint8_t(value>>(8*byte));
@@ -45,9 +45,114 @@ struct Writes {
         }
     }
 };
+
+// Preserve the measured *bounds*, not any device firmware. Vary holes
+// while keeping both the rounded high water marks and tail counts fixed.
+constexpr unsigned imemEnd=63*256, dmemEnd=89*256;
+static void wideImage(Buffer &b,unsigned base,unsigned origin,unsigned shortCode,unsigned hole) {
+    const unsigned code=imemEnd-origin-shortCode;
+    const unsigned table=dmemEnd-64-76, data=table-hole;
+    const unsigned mem=base+48+code;
+    assert(base+48+code+data<=b.size() && data>=128 && code>512);
+    std::memmove(b.data()+mem,b.data()+base+48+512,128);
+    for (unsigned i=512;i<code;++i) b.at(base+48+i)=uint8_t(i*23+(i>>4));
+    for (unsigned i=128;i<data;++i) b.at(mem+i)=uint8_t(i*31+(i>>5));
+    dword(b,base,code+data);
+    dword(b,base+4,code+data);
+    dword(b,base+8,origin+4);
+    dword(b,base+16,origin);
+    dword(b,base+20,code);
+    dword(b,base+32,code-256);
+    dword(b,base+36,code);
+    dword(b,base+44,data);
+    dword(b,mem+40,table);
+    dword(b,mem+44,512);
+    dword(b,mem+48,table+64);
+    dword(b,mem+52,640);
+    word(b,mem+60,73);
+    word(b,init+22,62);
+    word(b,init+26,73);
+    word(b,512+62,0);
+    for (unsigned j=73;j<76;++j) b.at(640+j)=0;
+}
+}
+
+static void compareSurfaceSpans() {
+    constexpr unsigned bytes=40960;
+    unsigned tested=0, covered=0, contiguous=0;
+    for (unsigned origin:{0u,256u,60u*256}) for (unsigned shortCode:{0u,4u,252u})
+    for (unsigned hole:{0u,4u,248u,252u,256u,260u,4096u}) {
+        // Run the ordinary three readers on the same, unambiguous primary.
+        auto b=romFixture(0,0,false,false,0);
+        b.resize(bytes);
+        word(b,pcir+16,bytes/512);
+        wideImage(b,app,origin,shortCode,hole);
+        checksum(b,0,bytes);
+        const orchard::firmware::Bytes rom{b.data(),b.size()};
+        Trace local;
+        for (auto hw:{config(62,89),config(63,88)}) {
+            local.sample.hwcfg=hw;
+            assert(di::replay(rom,false,local.sample,local)==di::Result::badPlacement);
+            assert(!local.count);
+        }
+        local.sample.hwcfg=config(63,89);
+        assert(di::replay(rom,false,local.sample,local)==di::Result::traceComplete);
+        std::vector<uint32_t> direct(local.words.size());
+        assert(nvgpu_trace(b.data(),app,0,512,640,62,73,0,direct.data(),direct.size())==direct.size());
+        assert(direct==local.words);
+        const Writes own(direct.data(),direct.size(),imemEnd,dmemEnd);
+        assert(own.codeEnd==imemEnd && own.dataEnd==dmemEnd);
+        Packed dma{};
+        assert(nvdriver_pack(b.data(),b.size(),&dma)==1);
+        assert(dma.codeSize==imemEnd-origin && dma.dataSize==dmemEnd-(hole/256)*256);
+        const unsigned table=dmemEnd-64-76;
+        for (unsigned i=0;i<imemEnd;++i) {
+            assert(bool(own.codeWritten[i])==(i>=origin));
+            if (i>=origin) assert(own.code[i]==dma.code[i]);
+        }
+        for (unsigned i=0;i<dmemEnd;++i) {
+            const bool written=i<table-hole || i>=table;
+            assert(bool(own.dataWritten[i])==written);
+            if (written) assert(own.data[i]==dma.data[i]);
+        }
+        // Accessibility is a separate question from scratch content.
+        const uint32_t conflicts=(own.codeEnd>dma.codeSize ? uint32_t(codeTransfer) : 0u) |
+                                 (own.dataEnd>dma.dataSize ? uint32_t(dataTransfer) : 0u);
+        covered+=!conflicts;
+        unsigned extra=0;
+        for (unsigned i=0;i<table && i<dma.dataSize;++i) {
+            if (own.dataWritten[i]) continue;
+            assert(!dma.data[i]);
+            ++extra;
+        }
+        const uint32_t flags=conflicts | (extra ? uint32_t(dataGap) : 0u);
+        contiguous+=!flags;
+
+        // Compare a Surface-shaped extension, never pass its pointers
+        // to a command recorder or return a programming layout.
+        auto ext=directoryFixture(primary,false,0,false);
+        ext.insert(ext.end()-512,bytes-primary,0);
+        word(ext,primary*2+pcir+16,bytes/512);
+        wideImage(ext,primary*2+app,origin,shortCode,hole);
+        token(ext,0,0,'i',2,25,version);
+        checksum(ext,0,primary);
+        fullWindow(ext,0x80000);
+        const auto pin=fixturePin(ext,0x80000,false);
+        const orchard::firmware::Bytes bank{ext.data(),ext.size()};
+        SurfaceMinimum m{};
+        Layout empty{};
+        assert(compareSurfaceBank(bank,pin,m) && m.imem==63 && m.dmem==89 && !m.preos);
+        assert(m.conflicts==flags && reviewBank(bank,pin,empty)==Result::ambiguous);
+        assert(!empty.primary.bytes && !empty.devinit.boot.bytes);
+        ++tested;
+    }
+    assert(tested==63 && covered==12 && contiguous==3);
+    std::printf("63/89 blocks: %u matching direct traces, %u complete staged spans, %u contiguous. Generated only.\n",
+                tested,covered,contiguous);
 }
 
 static void comparePacks() {
+    compareSurfaceSpans();
     unsigned total=0,same=0;
     for (unsigned gap:{0u,4096u,8192u}) for (unsigned n:{0u,1u,31u,60u})
     for (unsigned changes=0;changes<16;++changes) {
@@ -148,7 +253,8 @@ static void comparePacks() {
         const orchard::firmware::Bytes rom{b.data(),b.size()};
         SurfaceMinimum m{};
         Layout empty{};
-        assert(compareSurfaceBank(rom,pin,m) && m.conflicts==flags);
+        const auto expected=flags | (table>128 ? uint32_t(dataGap) : 0u);
+        assert(compareSurfaceBank(rom,pin,m) && m.conflicts==expected);
         assert(reviewBank(rom,pin,empty)==Result::ambiguous && !empty.primary.bytes);
     }
     std::puts("Surface pack: 128 concern combinations, including short transfer spans. No layouts.");

@@ -4502,6 +4502,34 @@ passed and twelve mismatched combinations returned 77. The reviewed-bank
 kernel object and all 34 imports were unchanged. No PMU, VRAM, CUDA
 or NVML execution follows from these comparisons.
 
+#### Transfer coverage at the Surface bounds
+
+The physical One result estimated **63 instruction and 89 data
+blocks**, not the origins or lengths of individual sections. To
+exercise this distinction, the same `--nvdriver` comparison now
+constructs 63 layouts with those high-water marks and the observed
+two- and one-byte tails. It varies instruction origin, padding and
+the gap between DMEM data and the first table. The contents, including
+all table locations, are generated. These counts are not probabilities
+or a measurement of what the Surface stores.
+
+Orchard's direct write sequence matched NVIDIA's GP106 port transcript
+in all 63 cases. One block less in either array was refused before
+the first operation. The Rust packer's scratch bytes agreed where
+direct writes occurred, but its reported sizes reached the final word
+of both regions in only 12 cases. In nine of those, the contiguous
+transfer also covered an interior region the direct sequence left
+untouched. Only three covered both ends without that difference.
+Zero-filled scratch space is not evidence of a prior DMEM value.
+
+The offline comparison now flags **gap before tables** independently
+of **data transfer**. It rounds up the last direct word before deciding
+whether a hole remains. A four-byte hole counts even if the whole
+image fits the rounded transfer size. The matching Surface-shaped
+variants of these cases returned no programming layout. The comparison
+does not register a firmware image, change the kernel acceptance rules
+or access a PCI device.
+
 #### Readback after controller completion
 
 `pmu-post` is a separate **host experiment and relocatable object**.
