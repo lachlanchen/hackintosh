@@ -20,6 +20,7 @@ extern "C" void vbios_reference(const uint8_t *, uint32_t, uint32_t *);
 #ifdef ORCHARD_VBIOS_NVGPU
 extern "C" void nvgpu_reference(const uint8_t *, uint32_t, uint32_t, uint32_t *);
 extern "C" void nvgpu_directory(const uint8_t *, uint32_t, uint32_t *);
+extern "C" uint64_t nvgpu_version(const uint8_t *, uint32_t);
 #endif
 
 namespace {

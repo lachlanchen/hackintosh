@@ -4460,6 +4460,36 @@ record. The cold job object retained its original hash and 34 imports.
 There is still no independent physical reference or demonstrated GPU
 execution.
 
+#### Checking both BIOS version records
+
+**2026-12-21, offline and non-boot cold worker only.** The two cached
+macOS PCI snapshots had no ROM property or large data block at the
+GTX or RP05 service. The corresponding device-tree branch had no large
+property either. These are observations about this boot, not the
+contents of the card or the preboot cache.
+
+Orchard reads the lowercase `i` information token.
+[NVIDIA's BIT specification](https://download.nvidia.com/open-gpu-doc/BIOS-Information-Table/1/BIOS-Information-Table.html)
+also describes a separate uppercase `B` record, BIOSDATA.
+[nvgpu](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/vbios/bios.c#L361-L371)
+uses a fixed 22-byte read for that record. The
+[bank reader](../gpu/gp106/BankAgreement.inc) now checks both version
+and OEM bytes when `B` is present. It requires a single version 1 or 2
+record covering the entire read, in the primary image, disjoint from
+the other parsed regions. Neither record can substitute for the other
+or establish board identity. Missing `B` supplies no corroboration.
+
+The [generated comparison](../tests/gp106_directory.inc) checked two
+record revisions and both aperture sizes. Four matches passed. Flipping
+each bit of the five BIOSDATA version bytes in turn gave 160 mismatches
+between nvgpu and the unchanged information record. The reader also
+refused 128 malformed or ambiguous records.
+The same checks with the Surface's zero product and partial words never
+yielded a programming layout. Only well-formed generated images entered
+the unbounded upstream parser. Both cold-bank sanitizer builds produced
+the same non-boot object. Only the VBIOS unit changed; all 34 imports
+matched the installed kernel libraries. No firmware was obtained or run.
+
 #### Comparing DEVINIT transfers
 
 **Host only, 2026-12-21.** `--offline-surface` now also reports categories

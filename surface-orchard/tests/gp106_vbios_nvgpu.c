@@ -69,6 +69,13 @@ void nvgpu_reference(const u8 *data, u32 devinit, u32 preos, u32 out[20]) {
 
 // Never pass untrusted or saved images to this reference. The upstream
 // walk assumes accessible bytes at every pointer in the image.
+uint64_t nvgpu_version(const u8 *data, u32 size) {
+    _Static_assert(sizeof(struct biosdata)==22, "Unexpected NVIDIA BIOSDATA read size");
+    struct gk20a g = { .bios.data = (u8 *)data, .bios.size = size };
+    assert(!nvgpu_bios_parse_rom(&g));
+    return ((uint64_t)g.bios.vbios_version << 8) | g.bios.vbios_oem_version;
+}
+
 void nvgpu_directory(const u8 *data, u32 size, u32 out[25]) {
     struct gk20a g = { .bios.data = (u8 *)data, .bios.size = size };
     assert(!nvgpu_bios_parse_rom(&g));

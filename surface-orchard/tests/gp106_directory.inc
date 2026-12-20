@@ -51,6 +51,86 @@ static BankReference fixturePin(const Buffer &b,unsigned span,bool repeat) {
 }
 
 #ifdef ORCHARD_BANK_REPLAY
+static void checkBiosData() {
+    constexpr unsigned bios=400;
+    constexpr uint64_t label=0x8606620001ULL;
+    unsigned passed=0,refused=0;
+    for (unsigned rev:{1u,2u}) for (unsigned span:{0x80000u,0x90000u}) {
+        auto b=directoryFixture(primary,true,0,false);
+        // No 'B' at all: an 'i' version alone is not an nvgpu reading.
+        assert(!nvgpu_version(b.data(),unsigned(b.size())));
+        b.at(bit+10)=4;
+        token(b,0,3,'B',rev,rev==1 ? 22 : 33,bios);
+        std::memcpy(b.data()+bios,b.data()+version,5);
+        checksum(b,bit,12);
+        checksum(b,0,primary);
+        assert(nvgpu_version(b.data(),unsigned(b.size()))==label);
+        auto check=[&](Buffer image,bool ok) {
+            checksum(image,bit,12);
+            checksum(image,0,primary);
+            fullWindow(image,span);
+            const auto pin=fixturePin(image,span,false);
+            Layout l{};
+            const auto verdict=reviewBank({image.data(),image.size()},pin,l);
+            if (ok) {
+                assert(verdict==Result::layoutOnly && (uint64_t(l.version)<<8 | l.oem)==label);
+                ++passed;
+            } else {
+                assert(verdict==Result::ambiguous && !l.primary.bytes && !l.devinit.boot.bytes);
+                ++refused;
+            }
+#ifdef ORCHARD_DMEM_WORDS
+            // Repeat with the zero product and 2/1-byte tails seen on
+            // One. Even a match here must never supply a programming layout.
+            token(image,0,0,'i',2,25,version);
+            word(image,version+23,0);
+            word(image,init+22,62);
+            word(image,init+26,73);
+            word(image,2*primary+app+48+512+60,73);
+            checksum(image,0,primary);
+            image.resize(span);
+            fullWindow(image,span);
+            const auto surface=fixturePin(image,span,false);
+            const orchard::firmware::Bytes bytes{image.data(),image.size()};
+            SurfaceMinimum m{};
+            assert(reviewBank(bytes,surface,l)==Result::ambiguous && !l.devinit.boot.bytes);
+            assert(compareSurfaceBank(bytes,surface,m)==ok);
+            assert(bool(m.imem && m.dmem)==ok);
+#endif
+        };
+        check(b,true);
+        for (unsigned i=0;i<40;++i) {
+            auto bad=b;
+            bad.at(bios+i/8)^=uint8_t(1u<<(i%8));
+            checksum(bad,0,primary);
+            assert(nvgpu_version(bad.data(),unsigned(bad.size()))!=label);
+            check(bad,false);
+        }
+        // Do not call the unbounded reference on malformed input.
+        for (unsigned size=0;size<22;++size) {
+            auto bad=b;
+            token(bad,0,3,'B',rev,size,bios);
+            check(bad,false);
+        }
+        for (unsigned other:{0u,3u,255u}) {
+            auto bad=b;
+            token(bad,0,3,'B',other,33,bios);
+            check(bad,false);
+        }
+        for (unsigned ptr:{0u,version,primary-21,primary,primary+512,65535u}) {
+            auto bad=b;
+            token(bad,0,3,'B',rev,22,ptr);
+            check(bad,false);
+        }
+        auto duplicate=b;
+        duplicate.at(bit+10)=5;
+        std::memcpy(duplicate.data()+bios+48,b.data()+bios,33);
+        token(duplicate,0,4,'B',rev,33,bios+48);
+        check(duplicate,false);
+    }
+    std::printf("NVIDIA BIOSDATA: %u agreements, %u changed or ambiguous records refused.\n",passed,refused);
+}
+
 static void checkBankBoundaries() {
     constexpr unsigned gap=8192,bank=primary+gap,next=bank+primary,trailer=next+512;
     auto b=directoryFixture(gap,true,1,true);
@@ -266,6 +346,7 @@ static void checkSurfaceBanks() {
 #endif
 
 static void checkDirectory() {
+    checkBiosData();
     checkBankBoundaries();
 #ifdef ORCHARD_DMEM_WORDS
     checkSurfaceBanks();

@@ -84,6 +84,27 @@ bool fallsBack(const uint8_t *direct) {
     return version!=1 && version!=2;
 }
 
+// nvgpu reads a fixed 22-byte BIOSDATA ('B') record directly, whereas
+// Nouveau and this reader use the information ('i') token. Do not count
+// a second version unless the whole direct record is distinct and local.
+bool sameBiosData(Reader &r) {
+    const auto &l=r.layout;
+    const auto *bit=r.file.p+l.bit.offset;
+    bool found=false;
+    for (unsigned i=0;i<bit[10];++i) {
+        const auto *token=bit+12+6*i;
+        if (token[0]!='B') continue;
+        const Extent e{le16(token+4),le16(token+2)};
+        if (found || (token[1]!=1 && token[1]!=2) || e.bytes<22 ||
+            e.offset>=l.primary.bytes || e.bytes>l.primary.bytes-e.offset || !r.claim(e))
+            return false;
+        const auto *record=r.file.p+e.offset;
+        if (le32(record)!=l.version || record[4]!=l.oem) return false;
+        found=true;
+    }
+    return true;
+}
+
 #if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
 bool samePointers(const Reader &r,uint32_t *infoProduct=nullptr) {
 #else
@@ -209,6 +230,7 @@ Result reviewBank(Bytes input,const BankReference &pin,Layout &out) {
     const auto records=r.records();
     if (records!=Result::layoutOnly) return records;
     if (r.layout.version!=0x86066200 || r.layout.oem!=1) return Result::wrongDevice;
+    if (!sameBiosData(r)) return Result::ambiguous;
     // A successful comparison still yields a refusal and no layout.
 #if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
     if (summary) {
