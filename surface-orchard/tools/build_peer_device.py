@@ -25,7 +25,7 @@ def personality(original):
     return plistlib.dumps(info)
 
 
-def build(source,reference,audit,threads):
+def build(source,reference,audit,threads,*,private_station=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -33,7 +33,8 @@ def build(source,reference,audit,threads):
     info=personality(regular(board.root/BASE/"Info.plist"))
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
-        check(source,reference,path,threads=threads,slow_host=True,board_source=audit,device=True)
+        check(source,reference,path,threads=threads,slow_host=True,board_source=audit,device=True,
+              private_station=private_station)
         binary=finish(source,board,path,device=True)
         bundle=path/"MarvellW8897Kext.kext"
         dest=bundle/"Contents/MacOS/MarvellW8897Kext"
@@ -57,5 +58,8 @@ if __name__=="__main__":
     for name in ("fusion","reference","dock"):
         parser.add_argument(name,type=Path)
     parser.add_argument("--thread-sanitizer",action="store_true")
+    parser.add_argument("--private-station",action="store_true",
+                        help="Use paired station SET/GET evidence for the first peer address observation")
     opts=parser.parse_args()
-    build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer)
+    build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer,
+          private_station=opts.private_station)

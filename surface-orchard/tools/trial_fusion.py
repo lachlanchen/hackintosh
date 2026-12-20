@@ -129,6 +129,7 @@ def observe(login, *, board_reference=None):
     require(row.get("dock",False) is login.get("fusion_dock",False), "Changed Dock plan")
     require(row.get("one",False) is login.get("fusion_one",False), "Changed One plan")
     require(row.get("one",False) is login.get("fusion_peer",False), "Changed peer plan")
+    require(row.get("private_station") is login.get("fusion_private_station"), "Changed station address policy")
     require(row.get("step",False) is login.get("fusion_step",False), "Changed paired defaults")
     require(row.get("proof",False) is login.get("fusion_proof",False),
             "Changed startup review profile")
@@ -415,6 +416,8 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None, handoff
             print("Once joined: ./orchard handoff cameras (no preview). Clock checks are optional.")
     else:
         print("Next manual step:", " or ".join(steps))
+    if row.get("private_station"):
+        print("One radio: private address checks loaded. No peer connection inferred.")
     if not action:
         print("No request. No evidence of GPU execution or AirDrop from these checks.")
         return 0

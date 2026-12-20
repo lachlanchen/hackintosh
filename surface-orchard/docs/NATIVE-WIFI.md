@@ -5090,6 +5090,40 @@ address/undefined behavior sanitizers. Actual peer registration,
 hardware timing evidence, a usable schedule and a completed Apple
 transfer remain unverified. See [Apple's transport description](https://support.apple.com/guide/security/airdrop-security-sec2261183f4/web).
 
+#### Private station addresses
+
+The first peer build checked the station against its original firmware
+address even after Apple Wi-Fi had successfully requested another one.
+On physical Dock there were six station address writes and six successful
+readbacks. That is evidence of address transactions, **not** evidence
+of a particular address or a peer failure. Do not turn off private
+addressing to test for this.
+
+The separate [station overlay](../trials/peer-station.patch) snapshots
+the completed SET and GET only under the station firmware and connection
+locks. [Both requests](../radio/peer/PeerStation.hpp) must still own
+their storage, contain the same target, be complete and have no outstanding
+length or error. An untouched station stays on the boot identity. The
+[serialized worker](../radio/peer/PeerWorker.h) accepts the original or
+a local unicast address distinct from the confirmed secondary. It copies
+six bytes, not a pointer. Both three-GET rounds retain that exact pin and
+still check current firmware and link epochs. Failed evidence suppresses
+only the peer probe. No extra address SET or exposed address property.
+
+The revised [CREATE handler](../radio/peer/PeerService.inc) can return
+an existing BSD name to a repeated role-6 request from the same station.
+The family must have already received the first successful name. Recheck
+both ports, identity and request before copying only the name. Never
+claim again, grant more time or substitute a different peer MAC. Compare
+the [Intel driver's existing-interface case](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L2789-L2804).
+
+ASan/UBSan and TSan builds matched byte for byte. The tests include
+14 bad station handoffs, seven pre-command refusals, the first and
+renewed address reads, and 64 altered CREATE lookups. These are host
+tests. They do not prove a real Apple request, compatible channel,
+RX clock, peer visibility or transfer. Rebuild and rollback instructions
+are in [One](FUSION.md#revising-only-the-test-radio).
+
 ### Dock radio addresses
 
 The [Dock](FUSION.md#dock) branch adds the local-role build to a

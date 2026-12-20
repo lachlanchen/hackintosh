@@ -158,6 +158,40 @@ static void history_result(orchard_probe *p,int matched)
     assert(orchard_host_probe_history(p,&adapter,33)==ORCHARD_REJECTED);
 }
 
+#ifdef ORCHARD_PEER_STATION
+static void station_refusals(void)
+{
+    static orchard_probe slot;
+    for (unsigned fault=0;fault<7;fault++) {
+        startup_for_join(fault&1);
+        __builtin_memset(&slot,0,sizeof(slot));
+        assert(orchard_host_probe_bind(&slot));
+        t_u8 pin[6]={2,7,6,5,4,3};
+        switch (fault) {
+        case 0: __builtin_memset(pin,0,6); break;
+        case 1: pin[0]=3; break;
+        case 2: pin[0]=4; break;
+        case 3: __builtin_memcpy(pin,startup.local,6); break;
+        case 4: orchard_association_changed(&station); break;
+        case 5: orchard_secondary_cancel(&startup); break;
+        case 6: break; /* valid pin, but live firmware cache still on old address */
+        }
+        assert(!orchard_host_probe_after_set(&slot,&adapter,71,MNULL));
+        assert(orchard_host_probe_after_set(&slot,&adapter,71,pin)==(fault==6));
+        if (fault==6) {
+            adapter.data_sent=MTRUE; /* command-only fixture, no station TX queue */
+            assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
+            adapter.data_sent=MFALSE;
+            assert(slot.retired && slot.observation==ORCHARD_REJECTED);
+        } else assert(!adapter.orchard_probe_slot);
+        assert(!slot.reads.issued && !writes && !mapped && !timer && !locked);
+        adapter.orchard_probe_slot=MNULL;
+        adapter.orchard_secondary_owner=MNULL;
+    }
+    puts("Peer station: 7 invalid or stale station pins refused before the first GET.");
+}
+#endif
+
 static void renewal_returns(void)
 {
     static orchard_probe first,renewal,extra;
@@ -170,6 +204,17 @@ static void renewal_returns(void)
         __builtin_memset(&extra,0,sizeof(extra));
         assert(orchard_host_probe_bind(&first) && orchard_host_probe_bind(&renewal) &&
                orchard_host_probe_bind(&extra));
+#ifdef ORCHARD_PEER_STATION
+        t_u8 saved[6];
+        __builtin_memcpy(saved,station.curr_addr,6);
+        if (stage<2) {
+            t_u8 evidence[6]={2,7,6,5,4,3};
+            if (stage==1) __builtin_memcpy(evidence,saved,6); /* original restored */
+            __builtin_memcpy(station.curr_addr,evidence,6);
+            assert(orchard_host_probe_after_set(&first,&adapter,71,evidence));
+            __builtin_memset(evidence,0,6);
+        } else
+#endif
         assert(orchard_host_probe_arm(&first,&adapter,71));
         assert(!orchard_host_probe_renew(&renewal,&first,&adapter,71,now));
         adapter.data_sent=MTRUE;
@@ -183,6 +228,7 @@ static void renewal_returns(void)
         }
         orchard_peer_registration original={0},fresh={0};
         assert(orchard_host_probe_read(&first,&adapter,71,now,&original));
+        assert(!__builtin_memcmp(original.local[0],station.curr_addr,6));
         assert(!orchard_host_probe_read(&first,&adapter,71,now-1,&fresh));
         assert(!orchard_host_probe_read(&first,&adapter,71,now,&first.result));
         now+=500000000; /* The BSD port arrived after the original observation expired. */
@@ -194,6 +240,9 @@ static void renewal_returns(void)
         assert(!orchard_host_probe_renew(&renewal,&first,&wrong,71,bound));
         assert(!renewal.armed && adapter.orchard_probe_slot==&first);
         assert(orchard_host_probe_renew(&renewal,&first,&adapter,71,bound));
+#ifdef ORCHARD_PEER_STATION
+        assert(!__builtin_memcmp(renewal.station,station.curr_addr,6));
+#endif
         assert(renewal.token==74 && renewal.original==&first && adapter.orchard_probe_slot==&renewal);
         assert(!orchard_host_probe_renew(&extra,&first,&adapter,71,bound));
         writes=0;
@@ -241,6 +290,9 @@ static void renewal_returns(void)
             orchard_host_probe_abort(&first);
             assert(!orchard_host_probe_read(probe,&adapter,74,now,&fresh));
         }
+#ifdef ORCHARD_PEER_STATION
+        __builtin_memcpy(station.curr_addr,saved,6);
+#endif
         adapter.data_sent=MFALSE;
         adapter.orchard_probe_slot=MNULL;
         adapter.orchard_secondary_owner=MNULL;
@@ -401,6 +453,9 @@ static void addresses(void)
     mailbox_returns();
 #ifdef ORCHARD_HOST_MAILBOX
     worker_returns();
+#ifdef ORCHARD_PEER_STATION
+    station_refusals();
+#endif
     renewal_returns();
 #endif
     readback=NULL;

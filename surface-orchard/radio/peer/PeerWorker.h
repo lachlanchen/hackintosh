@@ -11,6 +11,9 @@ static inline int orchard_worker_origin(const orchard_probe *p,const mlan_adapte
     const orchard_probe *before=p->original;
     if (before && (before->original || before->startup!=s || before->link!=p->link ||
         __atomic_load_n(&before->box.cancelled,__ATOMIC_ACQUIRE))) return 0;
+#ifdef ORCHARD_PEER_STATION
+    if (before && __builtin_memcmp(before->station,p->station,6)) return 0;
+#endif
     return s && __atomic_load_n(&a->orchard_secondary_owner,__ATOMIC_ACQUIRE)==s &&
         __atomic_load_n(&s->verified,__ATOMIC_ACQUIRE)==1 && s->owner==a &&
         s->host==a->pmoal_handle && s->finished && !s->failed && s->notified &&
@@ -28,14 +31,35 @@ static inline int orchard_worker_continuity(const orchard_probe *p,const mlan_ad
         !orchard_same_association(a,p->link) || !orchard_data_current(a,a->priv[1],p->generation))
         return 0;
     const orchard_secondary *s=p->startup;
-    return !__builtin_memcmp(s->original[0],a->priv[0]->curr_addr,6) &&
+#ifdef ORCHARD_PEER_STATION
+    const t_u8 *station=p->station;
+#else
+    const t_u8 *station=s->original[0];
+#endif
+    return !__builtin_memcmp(station,a->priv[0]->curr_addr,6) &&
            !__builtin_memcmp(s->local,a->priv[1]->curr_addr,6);
 }
 
 /* The host publishes one nonmoving probe under the station connection
  * lock. Readers acquire it only on the serialized MLAN main path. The
  * pointer stays installed until that adapter and all workers are gone. */
+#ifdef ORCHARD_PEER_STATION
+static inline int orchard_worker_pin(orchard_probe *p,const t_u8 *confirmed)
+{
+    const t_u8 *factory=p->startup->original[0];
+    const t_u8 *address=confirmed ? confirmed : factory;
+    // Same policy as the station: restore the original, or use a local
+    // unicast address. A firmware-confirmed peer must still be distinct.
+    if (!orchard_valid_address(address) || (!(address[0]&2) && __builtin_memcmp(address,factory,6)) ||
+        !__builtin_memcmp(address,p->startup->local,6)) return 0;
+    __builtin_memcpy(p->station,address,6);
+    return 1;
+}
+
+static inline int orchard_worker_arm_station(orchard_probe *p,mlan_adapter *a,t_ptr token,const t_u8 *confirmed)
+#else
 static inline int orchard_worker_arm(orchard_probe *p,mlan_adapter *a,t_ptr token)
+#endif
 {
     t_u32 unused=0;
     if (!p || p->box.owner!=&p->reads || !a || !token || token>(t_ptr)-3 ||
@@ -49,6 +73,9 @@ static inline int orchard_worker_arm(orchard_probe *p,mlan_adapter *a,t_ptr toke
     void *empty=MNULL;
     if (!(p->generation[0]&1) || !(p->generation[1]&1) || !orchard_same_association(a,p->link) ||
         !orchard_worker_origin(p,a) ||
+#ifdef ORCHARD_PEER_STATION
+        !orchard_worker_pin(p,confirmed) ||
+#endif
         !orchard_clock_now(a,&p->requested_ns) ||
         __atomic_load_n(&p->box.cancelled,__ATOMIC_ACQUIRE) ||
         !__atomic_compare_exchange_n(&a->orchard_probe_slot,&empty,p,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED)) {
@@ -57,6 +84,13 @@ static inline int orchard_worker_arm(orchard_probe *p,mlan_adapter *a,t_ptr toke
     }
     return 1;
 }
+
+#ifdef ORCHARD_PEER_STATION
+static inline int orchard_worker_arm(orchard_probe *p,mlan_adapter *a,t_ptr token)
+{
+    return orchard_worker_arm_station(p,a,token,MNULL);
+}
+#endif
 
 /* A queued request can be older than the first GET. Bound the entire
  * observation and recheck ownership after draining the final command. */
@@ -134,6 +168,9 @@ static inline int orchard_worker_renew(orchard_probe *p,const orchard_probe *fir
         !__atomic_compare_exchange_n(&p->armed,&unused,1,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return 0;
     p->original=first;
     p->startup=first->startup;
+#ifdef ORCHARD_PEER_STATION
+    __builtin_memcpy(p->station,first->station,sizeof(p->station));
+#endif
     p->bound_ns=bound_ns;
     p->link=first->link;
     p->token=token+3;

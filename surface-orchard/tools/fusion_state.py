@@ -41,6 +41,7 @@ DOCK_CAMERA_UUID = "17FF7587-FECA-3FDB-8079-425DA75D4FB5"
 DOCK_WIFI_UUID = "A4CA2075-A7C1-3F6E-8911-278FCAA4F81F"
 ONE_GPU_UUID = "C1FD74E3-B093-3F68-B647-226A8006B44A"
 ONE_WIFI_UUID = "E129C607-3299-3954-BD60-E6752FE76A9D"
+ONE_STATION_UUID = "6BD453B5-FFDF-38BE-BC05-3A0B828A97C7"
 BOARD_CAMERA_UUID = "5450CC83-D72E-3C48-ACB8-29CC284D1DBA"
 BOARD_WIFI_UUID = "2E466262-783A-3EDA-A2F0-FE442B88B161"
 RECEIPT_UUID = "3B615436-0153-30E1-B071-C36CD7108B0D"
@@ -86,6 +87,11 @@ def require(ok, message):
 
 def marks(keys):
     return {"orchard,"+k: b"\1" for k in keys}
+
+
+def private_station(loaded):
+    # Selector only. drivers() must still verify every module in the triple.
+    return any(WIFI in line and ONE_STATION_UUID in line.upper() for line in loaded.splitlines())
 
 
 def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False, board=False,
@@ -149,7 +155,7 @@ def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False,
         gpu,camera,radio=DOCK_GPU_UUID,DOCK_CAMERA_UUID,DOCK_WIFI_UUID
     if one:
         require(dock and one is True, "One requires paired roles and the reviewed cameras")
-        gpu,radio=ONE_GPU_UUID,ONE_WIFI_UUID
+        gpu,radio=ONE_GPU_UUID,ONE_STATION_UUID if private_station(loaded) else ONE_WIFI_UUID
     wanted = {GPU: ("0.1.0",gpu),
               WIFI: ("1.0.0",radio),
               CAMERA: ("0.1.0",camera)}
@@ -200,6 +206,9 @@ def profile_name(data):
     if "fusion_pace" in data and (data["fusion_pace"] is not True or "fusion_handoff" not in data):
         return UNKNOWN_PROFILE
     if "fusion_owner" in data and (data["fusion_owner"] is not True or "fusion_pace" not in data):
+        return UNKNOWN_PROFILE
+    if "fusion_private_station" in data and (data["fusion_private_station"] is not True or
+                                             data.get("fusion_one") is not True):
         return UNKNOWN_PROFILE
     if ("fusion_one" in data or "fusion_peer" in data) and (
             data.get("fusion_one") is not True or data.get("fusion_peer") is not True or
@@ -663,6 +672,8 @@ def _matched(loaded, ports, bdf, cameras, radios, *, legacy_absent):
         result["dock"]=True
     if one:
         result["one"]=True
+        if private_station(loaded):
+            result["private_station"]=True
     refusal=owner and g.get("OrchardBoardState")=="unrecognized-and-released"
     require(("OrchardLayoutRefusal" in g)==refusal, "Unexpected layout refusal state")
     if "OrchardExtensionKind" in g:

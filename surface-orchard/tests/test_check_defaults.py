@@ -49,6 +49,10 @@ class DefaultTests(unittest.TestCase):
                  patch.object(owner,"STEP_TREE",defaults.fingerprint(manual)):
                 defaults.check_usb(root)
                 self.assertIn("Work, Proof, Step, Bridge, Dock and One payloads matched",out.getvalue())
+                with patch.dict(proposed,{"extra":"d"*64}), patch.object(one,"STATION_TREE",defaults.fingerprint(proposed)):
+                    defaults.check_usb(root)
+                    with patch.dict(proposed,{"wrong":"unexpected"}):
+                        self.assertRaises(ValueError,defaults.check_usb,root)
                 for name in boot:
                     path = root/name
                     path.write_bytes(b"other loader")

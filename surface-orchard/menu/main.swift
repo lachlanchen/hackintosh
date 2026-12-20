@@ -1084,7 +1084,13 @@ if CommandLine.arguments.contains("--test-refresh") {
         mixed[name] = dock[name]
         precondition(RadioBuild.profile(build: "24G720", drivers: mixed) == .init(.unknown))
     }
-    for set in [handoff, pace, owner, mirror, span, proof, step, bridge, dock, one] {
+    var revised = one
+    var revisedID = UUID(uuidString: "6BD453B5-FFDF-38BE-BC05-3A0B828A97C7")!.uuid
+    revised[wifiKey] = ["OSBundleUUID": Data(bytes: &revisedID, count: 16)]
+    var otherGPU = revised
+    otherGPU[gpuKey] = dock[gpuKey]
+    precondition(RadioBuild.profile(build: "24G720", drivers: otherGPU) == .init(.unknown))
+    for set in [handoff, pace, owner, mirror, span, proof, step, bridge, dock, one, revised] {
         let manual = RadioBuild.profile(build: "24G720", drivers: set)
         precondition(manual.radio == .fusion && !manual.power && !manual.background)
         for (name, driver) in fusion {

@@ -763,7 +763,36 @@ static void typedCreation() {
             reinterpret_cast<uint8_t *>(&expected)[i-refusal]^=1;
         }
         assert(!memcmp(&expected,&v,sizeof(v)));
+#ifdef ORCHARD_PEER_STATION
+        if (i==0) {
+            auto retry=before;
+            now+=500000000; // Original proof expired. Only the live ports can answer.
+            assert(o.typedCreation(&s.station,retry)==kIOReturnSuccess && !memcmp(&retry,&v,sizeof(v)));
+            assert(o.typedCreation(&s.station,retry)==kIOReturnSuccess && !memcmp(&retry,&v,sizeof(v)));
+            for (unsigned j=0;j<sizeof(retry);j++) {
+                auto wrong=before;
+                reinterpret_cast<uint8_t *>(&wrong)[j]^=1;
+                const auto keep=wrong;
+                assert(o.typedCreation(&s.station,wrong)!=kIOReturnSuccess && !memcmp(&wrong,&keep,sizeof(wrong)));
+                auto changing=before;
+                s.host.pairChecks=0;
+                s.host.lateByte=reinterpret_cast<uint8_t *>(&changing)+j;
+                assert(o.typedCreation(&s.station,changing)!=kIOReturnSuccess &&
+                       !memcmp(&changing,&keep,sizeof(changing)));
+                s.host.lateByte=nullptr;
+            }
+            retry=before;
+            s.host.paired=false;
+            assert(o.typedCreation(&s.station,retry)!=kIOReturnSuccess && !memcmp(&retry,&before,sizeof(retry)));
+            s.host.paired=true;
+            ++p->peer->unit;
+            assert(o.typedCreation(&s.station,retry)!=kIOReturnSuccess && !memcmp(&retry,&before,sizeof(retry)));
+            --p->peer->unit;
+            assert(p->accepted && o.typedCreation(&s.station,retry)==kIOReturnSuccess);
+        } else if (i>=refusal) {
+#else
         if (i==0 || i>=refusal) {
+#endif
             auto retry=before;
             assert(o.typedCreation(&s.station,retry)!=kIOReturnSuccess && !retry.bsd_name[0]);
         }
@@ -775,6 +804,9 @@ static void typedCreation() {
     }
     assert(!objects);
     puts("Typed CREATE: assigned name only, 22 refusals and all 32 late byte changes.");
+#ifdef ORCHARD_PEER_STATION
+    puts("Typed CREATE lookup: one live name, 64 request mutations, lost pair and port changes refused.");
+#endif
 }
 
 static void linkLoss() {

@@ -1,0 +1,35 @@
+--- a/Contents/MacOS/NativeHost.inc
++++ b/Contents/MacOS/NativeHost.inc
+@@ -63,2 +63,4 @@
+-bool publishLink(Context *host, const unsigned char* bssid)
+-{
++#include "PeerStation.hpp"
++
++bool publishLink(Context *host, const unsigned char* bssid)
++{
+@@ -71,4 +73,10 @@
+     __atomic_store_n(&host->published,ok ? 1U : 0U,__ATOMIC_RELEASE);
+-    const bool armed=ok && !isShuttingDown(host) && orchard_host_probe_arm(&host->peerProbe,
+-        host->adapter,__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE));
++    bool armed=false;
++    if (ok && !isShuttingDown(host)) {
++        t_u8 address[6]={};
++        const auto proof=orchard_station_snapshot(host->address,address);
++        const auto token=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
++        if (proof==OrchardStationProof::unchanged) armed=orchard_host_probe_arm(&host->peerProbe,host->adapter,token);
++        if (proof==OrchardStationProof::confirmed) armed=orchard_host_probe_after_set(&host->peerProbe,host->adapter,token,address);
++    }
+     IOLockUnlock(host->connectLock);
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -90,4 +90,9 @@
+ int orchard_host_probe_arm(orchard_probe *p,void *adapter,t_ptr token)
+ {
+-	return orchard_worker_arm(p,(mlan_adapter *)adapter,token);
++	return orchard_worker_arm(p,(mlan_adapter *)adapter,token);
++}
++
++int orchard_host_probe_after_set(orchard_probe *p,void *adapter,t_ptr token,const t_u8 station[6])
++{
++	return station && orchard_worker_arm_station(p,(mlan_adapter *)adapter,token,station);
+ }

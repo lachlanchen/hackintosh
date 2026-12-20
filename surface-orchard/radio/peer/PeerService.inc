@@ -172,6 +172,23 @@ IOReturn OrchardPeerOwner::typedCreation(IO80211SkywalkInterface *sender,
     orchard_peer_registration fresh{};
     {
         Guard guard(busy);
+#ifdef ORCHARD_PEER_STATION
+        // A repeat of a committed family CREATE is a name lookup only.
+        // Do not renew the lease, change either MAC or open output again.
+        if (guard && claimed && task.namedByFamily && !task.writer && stage==Stage::checking && valid()) {
+            const uint8_t empty[16]={};
+            if (original.version!=1 || original.unk1 ||
+                (__builtin_memcmp(original.bsd_name,empty,sizeof(empty)) &&
+                 __builtin_memcmp(original.bsd_name,assigned.name,sizeof(empty))))
+                return refuse(CreationBit::denied);
+            if (__builtin_memcmp(original.mac,initial.local[1],6))
+                return refuse(CreationBit::differentAddress);
+            if (!checkedChannel(sender) || stopping() || __builtin_memcmp(&request,&original,sizeof(request)))
+                return refuse(CreationBit::notReady);
+            __builtin_memcpy(request.bsd_name,assigned.name,sizeof(assigned.name));
+            return kIOReturnSuccess;
+        }
+#endif
         if (!guard || claimed || task.writer || stage!=Stage::checking || !valid())
             return refuse(CreationBit::notReady);
         if (!creating(timeNS())) return refuse(CreationBit::tooLate);
@@ -237,6 +254,9 @@ IOReturn OrchardPeerOwner::finishCreation(IO80211SkywalkInterface *sender,Creati
         port->allowOutput();
         __builtin_memcpy(destination.bsd_name,task.command.bsd_name,sizeof(destination.bsd_name));
         op.returned=true;
+#ifdef ORCHARD_PEER_STATION
+        task.namedByFamily=original!=nullptr;
+#endif
     } else if (!guard || result==kIOReturnSuccess || claimed) {
         // An ambiguous commit cannot be repeated or used for another operation.
         __atomic_store_n(&closing,true,__ATOMIC_RELEASE);

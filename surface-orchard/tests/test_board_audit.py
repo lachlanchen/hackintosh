@@ -47,6 +47,7 @@ class StationChoice(unittest.TestCase):
             (state.BRIDGE_GPU_UUID,state.AUDIT_CAMERA_UUID,state.BRIDGE_WIFI_UUID),
             (state.DOCK_GPU_UUID,state.DOCK_CAMERA_UUID,state.DOCK_WIFI_UUID),
             (state.ONE_GPU_UUID,state.DOCK_CAMERA_UUID,state.ONE_WIFI_UUID),
+            (state.ONE_GPU_UUID,state.DOCK_CAMERA_UUID,state.ONE_STATION_UUID),
         ]
         self.assertEqual(table,[[s.replace("-","").lower() for s in row] for row in expected])
         self.assertFalse({v for _,_,v in expected} & post.STATION_REVISIONS.keys())

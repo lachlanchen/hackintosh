@@ -404,6 +404,8 @@ def report(only_trial=False):
             if row.get("one"):
                 fusion["fusion_one"]=True
                 fusion["fusion_peer"]=True
+                if row.get("private_station"):
+                    fusion["fusion_private_station"]=True
             if row.get("station_video"):
                 fusion.update(station_video=True,color_ready=row["camera"]=="rgb-ready")
             if row["attached"] and steps[0]=="measure-clock":

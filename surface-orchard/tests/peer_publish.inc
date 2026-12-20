@@ -44,6 +44,9 @@ static void check_publication(const orchard_aw_grant *g,const orchard_local_aw *
     for (unsigned i=0;i<2;++i) {
         orchard_probe *p=i ? &second : &first;
         p->startup=&startup;
+#ifdef ORCHARD_PEER_STATION
+        assert(orchard_worker_pin(p,MNULL));
+#endif
         p->observation=ORCHARD_MATCHED;
         p->box.owner=&p->reads;
         p->reads.owner=&adapter;

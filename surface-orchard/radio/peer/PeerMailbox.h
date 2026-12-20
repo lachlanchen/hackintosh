@@ -117,6 +117,9 @@ typedef struct orchard_probe {
 #ifdef ORCHARD_HOST_MAILBOX
     const orchard_secondary *startup;
     const struct orchard_probe *original;
+#ifdef ORCHARD_PEER_STATION
+    t_u8 station[6]; /* copied once, before release publication */
+#endif
     orchard_peer_registration result;
     orchard_publication publication;
     orchard_outbox outbox;
@@ -137,6 +140,9 @@ typedef struct orchard_probe {
 
 int orchard_host_probe_bind(orchard_probe *probe);
 int orchard_host_probe_arm(orchard_probe *probe,void *adapter,t_ptr token);
+#ifdef ORCHARD_PEER_STATION
+int orchard_host_probe_after_set(orchard_probe *,void *,t_ptr,const t_u8 station[6]);
+#endif
 unsigned orchard_host_probe_history(const orchard_probe *probe,const void *adapter,t_ptr token);
 #ifdef ORCHARD_HOST_MAILBOX
 int orchard_host_probe_renew(orchard_probe *fresh,const orchard_probe *initial,

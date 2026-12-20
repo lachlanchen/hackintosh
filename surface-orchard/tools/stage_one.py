@@ -17,6 +17,8 @@ import surface_bluetooth as bt
 
 ONE = lease.Choice("one",lease.base.MANUAL,"Automatic devices or attended GTX and radio checks","-3")
 TREE = "1daf3049d34a3e4ffffad862d5a520077e1f7af788004e851c08d69d837b8912"
+STATION_TREE = "ab9090bb32466d8a2e6151a7c09c5ccada1d2432227593664ed86428781a0b47"
+STATION_BINARY = "96c6f11e2fb01d844d534b9dc1ea4c70777a3c556d4848625808817e36b6720c"
 WIFI = {
     lease.base.WIFI_BIN: "a27ca4309db3ac649e54cb0b3e1748f01affc6735c4e632b918b1b21b9e84074",
     lease.base.WIFI_INFO: "35d4a0a1ad5a8228ed1f09adb5c65ef89442a5c51bfcce60c651acf043aa99f9",
@@ -43,19 +45,41 @@ def project(original,config):
     return files,data
 
 
+def station_files(original):
+    require(lease.base.fingerprint(original)==TREE and original.get(lease.base.WIFI_BIN)==WIFI[lease.base.WIFI_BIN],
+            "Need the original One rollback profile")
+    updated=original | {lease.base.WIFI_BIN:STATION_BINARY}
+    require(lease.base.fingerprint(updated)==STATION_TREE,"Unexpected station revision")
+    return updated
+
+
 def check(folder,files):
-    require(folder.resolve(strict=True)==folder and lease.base.fingerprint(files)==TREE and
+    require(folder.resolve(strict=True)==folder and lease.base.fingerprint(files) in (TREE,STATION_TREE) and
             lease.inventory(folder)==files,"Different One profile")
 
 
 def validate(folder,files):
-    ids=(state.ONE_GPU_UUID,state.DOCK_CAMERA_UUID,state.ONE_WIFI_UUID)
+    station=files.get(lease.base.WIFI_BIN)==STATION_BINARY
+    ids=(state.ONE_GPU_UUID,state.DOCK_CAMERA_UUID,state.ONE_STATION_UUID if station else state.ONE_WIFI_UUID)
     lease.validate_bundle(folder,files,check,ids,pmu=True,audit=True,pace=True,owner=True,
                           mirror=True,span=True,proof=True,step=True,bridge=True,dock=True,one=True)
 
 
-def radio_pair(builds):
-    expected={str(Path(k).relative_to("Kexts")):v for k,v in WIFI.items()}
+def check_installed(folder,original):
+    # Called only after checked_media verifies both volumes and the One menu.
+    revised=station_files(original)
+    require(folder.resolve(strict=True)==folder,"Unexpected One folder")
+    current=lease.inventory(folder)
+    if current==original:
+        return
+    require(current==revised,"Different One profile")
+    validate(folder,revised)
+    print("One: private station address checks selected.")
+
+
+def radio_pair(builds,*,station=False):
+    pins=WIFI | {lease.base.WIFI_BIN:STATION_BINARY} if station else WIFI
+    expected={str(Path(k).relative_to("Kexts")):v for k,v in pins.items()}
     for path in builds:
         require(path.parent==lease.base.ROOT/"build" and path.resolve(strict=True)==path and
                 path.name.startswith("peer-device.") and lease.inventory(path)==expected,
@@ -107,7 +131,8 @@ def main():
         validate(ONE.profile,files)
     dock.check(prior.profile,original)
     if args.action in ("check","publish"):
-        pace.checked_media(files,original,args.action=="publish",ONE,check,prior,dock.check)
+        publish=args.action=="publish"
+        pace.checked_media(files,original,publish,ONE,check if publish else check_installed,prior,dock.check)
     else:
         print("Verified private One inputs. No USB, EFI or live device change.")
 

@@ -445,7 +445,8 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
     print(f"Resolved {count} system imports in a data-only table. No peer driver packaged.", flush=True)
 
 
-def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False):
+def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False,
+          private_station=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     revision = stage(source, reference, tmp)
@@ -455,6 +456,10 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         board = Board.checked(board_source, source/BASE/"MacOS/MarvellW8897Kext", revision)
         board.startup(tmp/MLAN)
     require(not device or board and board.kind=="dock" and revision==18,"Missing device board reference")
+    if private_station:
+        require(device,"Address continuity requires the Dock device overlay")
+        subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-station.patch"],
+                       cwd=tmp,check=True,stdin=subprocess.DEVNULL,timeout=10)
     require(not threads or revision in CONTROLLERS, "Concurrent timing fixtures require a supported controller")
     print(f"Verified binding-{revision} inputs for the isolated peer experiment.", flush=True)
 
@@ -522,6 +527,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         return warnings
 
     direct = ["-DWIFI_DIRECT_SUPPORT", "-DORCHARD_PEER_FIXTURE"]
+    if private_station:
+        direct.append("-DORCHARD_PEER_STATION")
     if revision in CONTROLLERS:
         direct.append("-DORCHARD_HOST_MAILBOX")
     if revision == 18:
@@ -558,6 +565,12 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     ring = []
     if revision in CONTROLLERS:
         test_flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", ROOT/"radio/peer", *sanitize]
+        if private_station:
+            test = tmp/"peer-station"
+            clang([*test_flags, *direct, "-DMLAN_64BIT", "-DPCIE", "-DPCIE8897", "-DSTA_SUPPORT",
+                   "-DUAP_SUPPORT", "-isystem", tmp/MLAN, "-I", source/"orchard",
+                   "-Wno-gnu-variable-sized-type-not-at-end", ROOT/"tests/peer_station.cpp", "-o", test], cxx=True)
+            subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
         test = tmp/"peer-outbox"
         clang([*test_flags, *direct, ROOT/"tests/peer_outbox.cpp", "-o", test], cxx=True)
         subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
@@ -590,8 +603,9 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         ring = ["-DORCHARD_STATION_RING", tmp/"station-ring.o", "-lc++"]
     for name in ("port", "owner"):
         test = tmp/f"peer-{name}-test"
+        policy = ["-DORCHARD_PEER_STATION"] if private_station else []
         clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
-               "-DORCHARD_PEER_FIXTURE", "-I", ROOT/"radio/peer", *sanitize, ROOT/f"tests/peer_{name}.cpp",
+               "-DORCHARD_PEER_FIXTURE", "-I", ROOT/"radio/peer", *policy, *sanitize, ROOT/f"tests/peer_{name}.cpp",
                "-o", test], cxx=True)
         subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
     visit = tmp/"visit.o"

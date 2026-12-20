@@ -977,6 +977,12 @@ class CombinedTrial(unittest.TestCase):
                          proof=True,step=True,bridge=True,dock=True,one=True)
         self.manual_chain(station=True,roles=True,owner=True,mirror=True)
 
+    def test_one_station_login(self):
+        self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,
+                         audit=True,handoff=True,pace=True,owner=True,mirror=True,span=True,
+                         proof=True,step=True,bridge=True,dock=True,one=True,private_station=True)
+        self.manual_chain(station=True,roles=True,owner=True,mirror=True)
+
     def test_dock_login(self):
         self.board_login(True,paths=True,roles=True,drain=True,lease=True,pmu=True,
                          audit=True,handoff=True,pace=True,owner=True,mirror=True,span=True,
@@ -1031,7 +1037,8 @@ class CombinedTrial(unittest.TestCase):
             self.assertRaises(ValueError,request.check_audit_selection,nodes,handoff=True)
 
     def board_login(self, receipt, *, paths=False,roles=False,drain=False,lease=False,pmu=False,audit=False,
-                    handoff=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False):
+                    handoff=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,
+                    dock=False,one=False,private_station=False):
         import typing_status
         from test_typing_status import surface
         self.board()
@@ -1249,7 +1256,7 @@ class CombinedTrial(unittest.TestCase):
             self.assertRaises(ValueError,self.next)
             self.loaded=self.loaded.replace(f.DOCK_GPU_UUID,f.ONE_GPU_UUID)
             self.assertRaises(ValueError,self.next)
-            self.loaded=self.loaded.replace(f.DOCK_WIFI_UUID,f.ONE_WIFI_UUID)
+            self.loaded=self.loaded.replace(f.DOCK_WIFI_UUID,f.ONE_STATION_UUID if private_station else f.ONE_WIFI_UUID)
             self.assertRaises(ValueError,self.next)
             self.w.update(f.marks(("peer-home",)))
             self.assertRaises(ValueError,self.next)
@@ -1294,6 +1301,8 @@ class CombinedTrial(unittest.TestCase):
         self.assertIs(login.get("fusion_bridge",False),bridge)
         self.assertIs(login.get("fusion_dock",False),dock)
         self.assertIs(login.get("fusion_one",False),one)
+        self.assertIs(login.get("fusion_private_station",False),private_station)
+        self.assertEqual(f.profile_name(dict(login,fusion_private_station=1)),f.UNKNOWN_PROFILE)
         self.assertIs(login.get("fusion_peer",False),one)
         self.assertEqual(f.profile_name(dict(login,fusion_peer=not one)),f.UNKNOWN_PROFILE)
         self.assertEqual(f.profile_name(login),"one.cfg" if one else "dock.cfg" if dock else "bridge.cfg" if bridge else "step.cfg" if step else "proof.cfg" if proof else "span.cfg" if span else "mirror.cfg" if mirror else "owner.cfg" if owner else "pace.cfg" if pace else
@@ -1315,6 +1324,8 @@ class CombinedTrial(unittest.TestCase):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_mirror":marker})
             for marker in (not one,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_one":marker})
+            for marker in (not private_station,1):
+                self.assertRaises(ValueError,request.observe,login | {"fusion_private_station":marker})
             for marker in (not dock,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_dock":marker})
             for marker in (not bridge,1,None):

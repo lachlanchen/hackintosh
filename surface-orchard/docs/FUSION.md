@@ -97,6 +97,41 @@ verified all 392 files and the 1,042-file recovery kit. The existing
 defaults passed `./orchard check-defaults` with read-only internal EFI
 and mounted Kingston. This is disk verification, not a physical One boot.
 
+### Revising only the test radio
+
+On the original machine, after preparing the initial One profile as
+above, keep its private copy for rollback. Build with the same sources:
+
+```sh
+python3 -B tools/build_peer_device.py "$FUSION" "$REFERENCE" "$DOCK" --private-station
+python3 -B tools/build_peer_device.py "$FUSION" "$REFERENCE" "$DOCK" --private-station --thread-sanitizer
+python3 -B tools/update_one_radio.py prepare "$REVISED1" "$REVISED2"
+python3 -B tools/update_one_radio.py review
+```
+
+Use the two separate output directories, not copies of one file.
+Preparation rehearses an update and rollback on a private One replica.
+The original and revised trees differ only in the Marvell executable.
+The revised Wi-Fi module UUID is `6BD453B5-FFDF-38BE-BC05-3A0B828A97C7`.
+Both versions require the exact One camera and GPU modules. The menu
+recognizes them as manual trials only; an older menu can show unknown.
+
+Only `python3 -B tools/update_one_radio.py update` replaces the original
+test radio on the mounted Kingston. Use `rollback` in place of `update`
+to restore it. Require separate recovery volumes, AC and the independent
+network. Verify either result with `python3 -B tools/stage_one.py check`
+and `./orchard check-defaults --usb /Volumes/ubuntu`. Do not use a
+partially verified drive. The revision changes no CFG command, timer,
+OpenCore configuration, default selection, internal EFI or running
+driver. A current login report is distinct from either on-disk version.
+
+On December 20 the two sanitizer builds matched. The update and rollback
+rehearsal passed on the private copy, then the test radio alone was
+replaced on the Kingston. One's 392 files, 1,042 recovery files, Work
+and the read-only internal EFI passed readback. The login menu was
+updated on disk for the next login, with the previous copy retained.
+This did not reload the running Dock driver or prove Apple peer discovery.
+
 ### Dock hardware results
 
 **2026-12-20, 24G720.** This boot is the preceding manual Dock branch.

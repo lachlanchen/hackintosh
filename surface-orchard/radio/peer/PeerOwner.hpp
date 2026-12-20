@@ -204,6 +204,9 @@ private:
         OrchardPeerCall call;
         Advance last=Advance::rejected;
         bool worker=false;
+#ifdef ORCHARD_PEER_STATION
+        bool namedByFamily=false;
+#endif
         thread_t writer=nullptr;
         apple80211_virt_if_create_data command{};
     } task;
