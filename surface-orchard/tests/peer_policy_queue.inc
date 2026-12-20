@@ -84,11 +84,18 @@ static void policy_queue(unsigned fault)
     const unsigned expected=fault>1 ? ORCHARD_POLICY_REFUSED :
         value ? ORCHARD_POLICY_ENABLED : ORCHARD_POLICY_DISABLED;
     assert(orchard_host_policy_phase(&adapter)==expected);
+#ifdef ORCHARD_CHANNEL_MAP
+    assert((adapter.orchard_policy.receipts!=0)==(fault<=1));
+#endif
     assert(!orchard_host_policy_arm(&adapter,now));
     assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
     assert(adapter.mc_policy==!value && writes==8 && completions==before+1 && !mapped);
     assert(orchard_host_policy_phase(&adapter)==expected);
 }
+
+#ifdef ORCHARD_CHANNEL_MAP
+#include "peer_channel_map.inc"
+#endif
 
 int main(void)
 {
@@ -118,6 +125,9 @@ int main(void)
         }
     }
     assert(completions==36);
+#ifdef ORCHARD_CHANNEL_MAP
+    map_queues();
+#endif
     puts("DRCS queues: both startup paths, 20 preflight stops, 4 valid GETs, 32 failures, no policy writes.");
     return 0;
 }

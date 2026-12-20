@@ -1,0 +1,41 @@
+--- a/nxp-mwifiex/mlan/mlan_pcie.c
++++ b/nxp-mwifiex/mlan/mlan_pcie.c
+@@ -44,1 +44,2 @@
+-#include "mlan_pcie.h"
++#include "mlan_pcie.h"
++#include "PeerMapReceipts.h"
+@@ -3393,1 +3394,2 @@
+-			pmbuf->orchard_association = orchard_association(pmadapter);
++			pmbuf->orchard_association = orchard_association(pmadapter);
++			orchard_map_receive(pmadapter,pmbuf,rx_type);
+@@ -3973,1 +3975,5 @@
+-		pmbuf_evt->data_offset += PCIE_INTF_HEADER_LEN;
++		if ((wlan_le32_to_cpu(event) & EVENT_ID_MASK) == EVENT_MULTI_CHAN_INFO) {
++			orchard_stamp(pmadapter, pmbuf_evt->orchard_rx);
++			pmbuf_evt->orchard_association = orchard_association(pmadapter);
++		}
++		pmbuf_evt->data_offset += PCIE_INTF_HEADER_LEN;
+--- a/nxp-mwifiex/mlan/mlan_cmdevt.c
++++ b/nxp-mwifiex/mlan/mlan_cmdevt.c
+@@ -54,1 +54,16 @@
+-#include "PeerClockMux.h"
++#include "PeerClockMux.h"
++#include "PeerChannelMap.h"
++#include "PeerMapReceipts.h"
++
++t_u32 orchard_host_map_history(const void *adapter)
++{
++	const mlan_adapter *a=adapter;
++	return a ? __atomic_load_n(&a->orchard_policy.map_history,__ATOMIC_ACQUIRE) : 0;
++}
++
++t_u64 orchard_host_map_receipts(const void *adapter)
++{
++	const mlan_adapter *a=adapter;
++	const t_u64 bins=a ? __atomic_load_n(&a->orchard_policy.receipts,__ATOMIC_ACQUIRE) : 0;
++	return (bins & ORCHARD_MAP_DONE) ? bins : 0;
++}
+@@ -2081,1 +2096,2 @@
+-	/* Get BSS number and corresponding priv */
++	orchard_map_history(pmadapter,pmbuf,eventcause);
++	/* Get BSS number and corresponding priv */

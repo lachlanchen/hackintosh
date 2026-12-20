@@ -61,6 +61,21 @@ class Automatic(unittest.TestCase):
         self.assertNotIn("auto_policy", self.observation())
         self.assertFalse(state.station_matches(self.observation(), [self.card]))
 
+    def test_private_map_is_neither_sync_nor_a_manual_grant(self):
+        original = self.loaded
+        self.assertNotIn("auto_map", self.observation())
+        self.loaded = original.replace(auto.WIFI_UUID, auto.MAP_UUID)
+        data = self.observation()
+        self.assertTrue(data["auto_map"])
+        self.assertTrue(data["auto_policy"])
+        self.assertTrue(state.station_matches(data, [self.card]))
+        self.assertNotIn("fusion_next", data)
+        self.assertEqual(state.automatic_profile(dict(data, auto_passive=True)), "private channel observer")
+        self.assertNotIn("auto_map", auto.observe(self.loaded, [], [self.radio], []))
+        self.loaded += original
+        self.assertNotIn("auto_map", self.observation())
+        self.assertNotIn("auto_policy", self.observation())
+
     def test_peer_observation_requires_same_auto_station(self):
         self.card["OrchardPeerFirmwareBit15"] = 2
         data = dict(self.observation(), boot_session="unit", marvell_build="native-independent")

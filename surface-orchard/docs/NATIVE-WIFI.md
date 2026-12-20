@@ -2556,6 +2556,43 @@ preflight on Auto saw one controller and one pump and returned 77
 without an IORegistry write. No live command or radio timing measurement
 has yet been made on Sync.
 
+#### Channel assignment and receive time
+
+**Private build only.** Adding `--observe-map` to the independent
+`--observe-policy` build enables two observations. This is not in Auto,
+Plus or Sync. There is no radio command at boot. The Sync helper does
+not admit this binary. `./orchard airdrop` requires the exact observer,
+one matched station and two consistent reads. Neither observation is an
+input to the peer scheduler.
+
+1. The [channel map reader](../radio/peer/PeerChannelMap.h) observes
+   [NXP's multi-channel event](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_cmdevt.c#L6348-L6450)
+   on the ordinary PCIe event path before dispatch strips the BSS fields.
+   It requires the declared extent, a matching association and both port
+   generations, two different groups and a unique station and peer.
+   `OrchardPeerMapHistory` accumulates observations, not the current
+   assignment: stopped (1), split (2), split with the peer on 6, 44 or
+   149 at 20 MHz (4), unrecognized (8), or stale (16). No event does not
+   mean single-channel operation. Group times do not establish a visit.
+2. After a confirmed policy GET, the [receipt reader](../radio/peer/PeerMapReceipts.h)
+   counts at most 128 original station data descriptors for two seconds.
+   A worker turn also closes an empty sample. The seven low bytes of
+   `OrchardPeerReceiptHistory`, least significant first, count plain,
+   nonempty base pair, partial metadata, invalid extension, plausible
+   32-bit and 64-bit radiotap timestamp layouts, and other descriptors.
+   The high byte must be 3 (armed and complete); 7 denotes an interrupted
+   sample. Zero observations are inconclusive. No timestamps, frame
+   contents or addresses are published. A nonzero pair does not identify
+   a local RX clock. Even a full extension still needs independent clock
+   and station correlation before it can inform a discovery window.
+
+Two private links (ASan/UBSan and TSan host fixtures) matched, including
+1,082 resolved imports. The queue tests covered 65,536 outer lengths,
+40 dispatched and released PCIe event fixtures, all 1,024 station
+packets delivered with 512 counted descriptors, and five one-way closes.
+No physical event, clock, second channel or AirDrop transfer was tested
+by those fixtures.
+
 ### Peer transmit ownership
 
 The [second test-only patch](../trials/peer-tx.patch) keeps the

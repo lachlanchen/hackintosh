@@ -91,7 +91,7 @@ def check_endpoints(driver, station):
             driver.data.count(firmware) == 1, "Unexpected embedded firmware")
 
 
-def finish(source, board, tmp, *, device=False, independent=False, policy=False):
+def finish(source, board, tmp, *, device=False, independent=False, policy=False,channel_map=False):
     require(not independent or device, "Automatic startup cannot be linked into a fixture")
     kernel = Image(KERNEL, 12)
     check_events(kernel)
@@ -135,6 +135,12 @@ def finish(source, board, tmp, *, device=False, independent=False, policy=False)
                  b"OrchardPeerDiscovery\0")
         functions={"_orchard_device_slot","_orchard_device_boundary"}
         require(not policy or (device and independent),"Unexpected policy target")
+        require((not channel_map or policy) and
+                (b"OrchardPeerMapHistory\0" in executable.data)==channel_map and
+                (b"OrchardPeerReceiptHistory\0" in executable.data)==channel_map and
+                ("_orchard_host_map_receipts" in executable.symbols)==channel_map and
+                ("_orchard_host_map_history" in executable.symbols)==channel_map,
+                "Mismatched channel observer")
         require(all((item in executable.data)==policy for item in
                     (b"ReadDualChannelPolicyOnce\0",b"OrchardPeerPolicyHistory\0")),
                 "Mismatched command or policy history")

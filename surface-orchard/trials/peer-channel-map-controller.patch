@@ -1,0 +1,22 @@
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -102,1 +102,2 @@
+-    t_u32 policyReported;
++    t_u32 policyReported;
++    t_u32 mapReported, receiptsReported;
+@@ -1372,2 +1373,13 @@
+-            host->controller->setProperty("OrchardPeerPolicyHistory",phase,32);
+-    }
++            host->controller->setProperty("OrchardPeerPolicyHistory",phase,32);
++    }
++    if (!isShuttingDown(host) && host->adapter && host->controller) {
++        const auto bits=orchard_host_map_history(host->adapter);
++        if (bits && !(bits&~31u)) {
++            const auto old=__atomic_fetch_or(&host->mapReported,bits,__ATOMIC_ACQ_REL);
++            if ((old|bits)!=old)
++                host->controller->setProperty("OrchardPeerMapHistory",old|bits,32);
++        }
++        const auto bins=orchard_host_map_receipts(host->adapter);
++        if (bins && !__atomic_exchange_n(&host->receiptsReported,1U,__ATOMIC_ACQ_REL))
++            host->controller->setProperty("OrchardPeerReceiptHistory",bins,64);
++    }

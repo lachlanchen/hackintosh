@@ -319,7 +319,7 @@ def warnings_from(log):
 
 
 def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=False, board=None, device=False,
-              independent=False, policy=False):
+              independent=False, policy=False, channel_map=False):
     """An MH_OBJECT, never a kext. No firmware, entry point, bundle or loader."""
     from stage_station import RADIO_12
     from stage_fusion import EXTRA, WIFI_BIN
@@ -376,6 +376,10 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
             subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-policy.patch"],
                            cwd=tmp,stdin=subprocess.DEVNULL,check=True,timeout=10)
             common.append("-DORCHARD_PEER_POLICY")
+            if channel_map:
+                subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-channel-map.patch"],
+                               cwd=tmp,stdin=subprocess.DEVNULL,check=True,timeout=10)
+                common.append("-DORCHARD_CHANNEL_MAP")
     units = [tmp/MLAN/f"mlan_{u}.c" for u in UNITS]
     device_flags=["-DORCHARD_DOMAIN_LEASE"] if device else []
     run("clang", *common, *device_flags, *core, "-target", "x86_64-apple-macos15.4", "-mkernel", "-DKERNEL",
@@ -413,6 +417,9 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
                 if policy:
                     subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-policy-controller.patch"],
                                    cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
+                    if channel_map:
+                        subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-channel-map-controller.patch"],
+                                       cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
     outputs = []
     for path in changed:
         output = "owner-"+path.stem+".o"
@@ -461,11 +468,12 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
 
 
 def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False,
-          private_station=False, independent=False, policy=False):
+          private_station=False, independent=False, policy=False, channel_map=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
     require(not policy or independent, "Policy observer requires automatic peer build")
+    require(not channel_map or policy, "Channel mapping requires the policy overlay")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -572,9 +580,11 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           f" {sum(trial.values())} experimental.", flush=True)
     if revision in CONTROLLERS:
         link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host, board=board, device=device,
-                  independent=independent,policy=policy)
+                  independent=independent,policy=policy,channel_map=channel_map)
     if policy:
         direct.append("-DORCHARD_PEER_POLICY")
+        if channel_map:
+            direct.append("-DORCHARD_CHANNEL_MAP")
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",

@@ -344,6 +344,50 @@ class StationCheck(unittest.TestCase):
                 self.assertIn("record not confirmed", result)
                 self.assertNotIn("private", result)
 
+    def test_channel_history_is_not_a_live_map(self):
+        def read(value):
+            return dict(OrchardPeerFirmwareBit15=2, OrchardPeerMapHistory=value)
+
+        for value in range(1, 32):
+            record = read(value)
+            for observer in (None, 1, False):
+                self.assertFalse(check.channel_observations(record, record, observer=observer))
+            events, sample = check.channel_observations(record, record, observer=True)
+            self.assertIn("history only", events)
+            self.assertEqual("20 MHz" in events, bool(value & 4))
+            self.assertEqual("unknown layout" in events, bool(value & 8))
+            self.assertEqual("stale" in events, bool(value & 16))
+            self.assertIn("No confirmed", sample)
+            for other in (True, float(value), 0, -1, 32, "private", None, value + 1):
+                events, _ = check.channel_observations(read(other), record, observer=True)
+                self.assertIn("No confirmed", events)
+                self.assertNotIn("private", events)
+
+    def test_station_descriptor_counts_need_confirmed_complete_sample(self):
+        sample = 0x0307060504030201
+
+        def row(n=sample, policy=5, bit=2):
+            return dict(OrchardPeerFirmwareBit15=bit, OrchardPeerPolicyHistory=policy,
+                        OrchardPeerReceiptHistory=n)
+
+        for policy in (5, 6):
+            record = row(policy=policy)
+            _, text = check.channel_observations(record, record, observer=True)
+            self.assertIn("plain=1, base pair=2, partial=3, invalid=4, 32-bit=5, 64-bit=6, other=7", text)
+            self.assertIn("No clock", text)
+        for index in range(7):
+            at_limit = row((3 << 56) | (128 << (8 * index)))
+            self.assertIn("=128", check.channel_observations(at_limit, at_limit, observer=True)[1])
+        for n in (0, -1, None, float(sample), True, 3 << 56, 1 << 64, (3 << 56) | 0x8001,
+                  (3 << 56) | 129, "private", sample | (4 << 56), sample ^ (2 << 56)):
+            self.assertNotIn("descriptors", check.channel_observations(row(n), row(n), observer=True)[1])
+        for changed in (row(sample + 1), row(policy=6), row(policy=4), row(policy=5.0),
+                        row(bit=2.0), row(bit=1), row(bit=0), {}, row("private")):
+            for a, b in ((row(), changed), (changed, row())):
+                result = " ".join(check.channel_observations(a, b, observer=True))
+                self.assertNotIn("descriptors", result)
+                self.assertNotIn("private", result)
+
     def test_discovery_evidence_separates_packet_from_validated_message(self):
         def report(word,history=259):
             return check.peer_discovery(dict(OrchardPeerDiscovery=word,OrchardPeerCreateHistory=history))

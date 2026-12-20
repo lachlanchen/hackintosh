@@ -523,6 +523,36 @@ def dual_channel(before, current, *, observer=False):
     return f"Last Marvell dual-channel policy read: {last}. No peer timing or transfer proof."
 
 
+def channel_observations(before, current, *, observer=False):
+    """Only completed, repeatable observations from the map build. Never a grant."""
+    if observer is not True:
+        return ()
+
+    def matching(key, low, high):
+        x, y = before.get(key), current.get(key)
+        return x if type(x) is int and type(y) is int and low <= x <= high and x == y else None
+
+    if matching("OrchardPeerFirmwareBit15", 2, 2) is None:
+        return ("Channel observations unconfirmed.",)
+    bits = matching("OrchardPeerMapHistory", 1, 31)
+    names = ("stopped", "split", "split with peer on 6, 44 or 149 at 20 MHz",
+             "unknown layout", "stale or changing")
+    if bits is None:
+        events = "No confirmed firmware channel map history."
+    else:
+        events = "Firmware channel map history only: " + ", ".join(
+            name for i, name in enumerate(names) if bits & (1 << i)) + "."
+    bins = matching("OrchardPeerReceiptHistory", 0, (1 << 64) - 1)
+    if (matching("OrchardPeerPolicyHistory", 5, 6) is None or bins is None or bins >> 56 != 3):
+        return events, "No confirmed complete station receipt sample."
+    counts = [(bins >> (8 * i)) & 255 for i in range(7)]
+    if not 0 < sum(counts) <= 128:
+        return events, "No usable station receipt sample."
+    names = ("plain", "base pair", "partial", "invalid", "32-bit", "64-bit", "other")
+    return events, ("Station RX descriptors: " + ", ".join(
+        f"{name}={n}" for name, n in zip(names, counts)) + ". No clock, airtime or transfer proof.")
+
+
 def peer_progress(node):
     history=node.get("OrchardPeerCreateHistory")
     if type(history) is not int or not 0<history<512:
@@ -602,6 +632,10 @@ def explain_survey(nodes, original):
         if boot and boot==peer_boot(after,current):
             print(dual_channel(nodes[0],current[0],
                                observer=before.get("auto_policy") is True and after.get("auto_policy") is True))
+            for line in channel_observations(nodes[0], current[0],
+                    observer=all(snap.get("auto_map") is True and snap.get("auto_policy") is True
+                                 for snap in (before, after))):
+                print(line)
         print(peer_progress(current[0]))
         if boot and current[0].get("OrchardPeerCreateHistory") == 0:
             print("No peer capability offer recorded. Bluetooth discovery can still work without a peer link.")

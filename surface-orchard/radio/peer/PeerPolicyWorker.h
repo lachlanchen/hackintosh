@@ -5,6 +5,9 @@
 #endif
 #include "PeerPolicy.h"
 #include "PeerWorker.h"
+#ifdef ORCHARD_CHANNEL_MAP
+#include "PeerMapReceipts.h"
+#endif
 
 static inline int orchard_policy_owner(mlan_adapter *a,const orchard_secondary *s,t_u64 *now)
 {
@@ -51,6 +54,9 @@ static inline int orchard_policy_worker(mlan_adapter *a)
     orchard_secondary *s=__atomic_load_n(&a->orchard_secondary_owner,__ATOMIC_ACQUIRE);
     orchard_policy_query *q=&a->orchard_policy;
     const unsigned phase=orchard_policy_phase(q);
+#ifdef ORCHARD_CHANNEL_MAP
+    if (phase==ORCHARD_POLICY_ENABLED || phase==ORCHARD_POLICY_DISABLED) orchard_map_turn(a);
+#endif
     if (phase!=ORCHARD_POLICY_REQUESTED && phase!=ORCHARD_POLICY_RETURNED) return 0;
     t_u64 now=0;
     unsigned next=ORCHARD_POLICY_REFUSED;
@@ -68,6 +74,12 @@ static inline int orchard_policy_worker(mlan_adapter *a)
             if (result==ORCHARD_POLICY_OFF) next=ORCHARD_POLICY_DISABLED;
         }
     }
+#ifdef ORCHARD_CHANNEL_MAP
+    if (next==ORCHARD_POLICY_ENABLED || next==ORCHARD_POLICY_DISABLED) {
+        q->sample_start=now;
+        __atomic_store_n(&q->receipts,ORCHARD_MAP_ARMED,__ATOMIC_RELEASE);
+    }
+#endif
     __atomic_store_n(&q->phase,next,__ATOMIC_RELEASE);
     return 0;
 }

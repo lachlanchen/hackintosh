@@ -14,6 +14,10 @@ enum {
 int orchard_host_policy_arm(void *,t_u64);
 int orchard_host_policy_return(void *,const mlan_ioctl_req *,mlan_status);
 t_u32 orchard_host_policy_phase(const void *);
+#ifdef ORCHARD_CHANNEL_MAP
+t_u32 orchard_host_map_history(const void *);
+t_u64 orchard_host_map_receipts(const void *);
+#endif
 #endif
 
 typedef struct {
@@ -21,6 +25,10 @@ typedef struct {
     t_u64 epoch[2], association, requested_at;
     t_ptr token;
     t_u32 phase, witness, channel;
+#ifdef ORCHARD_CHANNEL_MAP
+    t_u32 map_history;
+    t_u64 sample_start,receipts;
+#endif
     t_u8 ap[MLAN_MAC_ADDR_LENGTH], ports[2][MLAN_MAC_ADDR_LENGTH];
     mlan_ioctl_req request;
     mlan_ds_misc_cfg data;

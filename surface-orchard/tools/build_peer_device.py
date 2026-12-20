@@ -29,19 +29,20 @@ def personality(original, *, independent=False):
     return plistlib.dumps(info)
 
 
-def build(source,reference,audit,threads,*,private_station=False,independent=False,policy=False):
+def build(source,reference,audit,threads,*,private_station=False,independent=False,policy=False,channel_map=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
             os.getuid()==os.geteuid()!=0, "Use the local, unprivileged Dock checkout")
     require(not independent or private_station, "Use --private-station for independent startup")
     require(not policy or independent,"Use --independent for --observe-policy")
+    require(not channel_map or policy,"Use --observe-policy for --observe-map")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
         check(source,reference,path,threads=threads,slow_host=True,board_source=audit,device=True,
-              private_station=private_station,independent=independent,policy=policy)
-        binary=finish(source,board,path,device=True,independent=independent,policy=policy)
+              private_station=private_station,independent=independent,policy=policy,channel_map=channel_map)
+        binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
         require(all((marker in binary)==independent for marker in markers), "Mismatched startup code")
         if independent:
@@ -60,7 +61,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
                 and regular(bundle/"Contents/Info.plist")==info, "Changed bundle or unresolved dependencies")
         print("Peer marker plist:",sha256(info).hexdigest())
         print("Peer build UUID:",str(UUID(bytes=uuid(Image(dest,11)))).upper())
-        prefix="station-policy." if policy else "station-ac." if independent else "peer-device."
+        prefix="station-map." if channel_map else "station-policy." if policy else "station-ac." if independent else "peer-device."
         out=Path(tempfile.mkdtemp(dir=parent,prefix=prefix))
         bundle.rename(out/bundle.name)
         print("Private candidate:",out.name,"No driver loaded or boot change.")
@@ -75,6 +76,8 @@ if __name__=="__main__":
                         help="Use paired station SET/GET evidence for the first peer address observation")
     parser.add_argument("--independent",action="store_true",help="Build AC startup, never install or activate")
     parser.add_argument("--observe-policy",action="store_true",help="Include a manual, one-shot DRCS policy GET")
+    parser.add_argument("--observe-map",action="store_true",help="Also classify firmware channel assignment events")
     opts=parser.parse_args()
     build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer,
-          private_station=opts.private_station,independent=opts.independent,policy=opts.observe_policy)
+          private_station=opts.private_station,independent=opts.independent,policy=opts.observe_policy,
+          channel_map=opts.observe_map)
