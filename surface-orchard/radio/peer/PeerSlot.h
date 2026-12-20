@@ -2,6 +2,9 @@
 #pragma once
 #include "PeerIdentity.h"
 #include "PeerSecondary.h"
+#ifdef ORCHARD_VISIT_REHEARSAL
+int orchard_visit_admit(mlan_adapter *,const mlan_ioctl_req *);
+#endif
 
 #ifndef ORCHARD_HOST_MAILBOX
 #error "Only the paired host has a second address owner"
@@ -13,6 +16,10 @@ static inline int orchard_slot_request(mlan_adapter *a,const mlan_ioctl_req *r)
 {
     if (!a || !r || a->priv_num!=2 || !orchard_port(a,a->priv[0],0)) return 0;
     const orchard_secondary *op=__atomic_load_n(&a->orchard_secondary_owner,__ATOMIC_ACQUIRE);
+#ifdef ORCHARD_VISIT_REHEARSAL
+    if (r->req_id==MLAN_IOCTL_RADIO_CFG && r->bss_index==1)
+        return orchard_visit_admit(a,r);
+#endif
     if (!r->bss_index) {
         if (!orchard_address_request(a->priv[0],r,HostCmd_ACT_GEN_SET)) return 1;
         const mlan_ds_bss *body=(const mlan_ds_bss *)r->pbuf;

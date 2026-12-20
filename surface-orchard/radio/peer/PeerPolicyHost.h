@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+#ifdef ORCHARD_VISIT_REHEARSAL
+#include "PeerVisitWire.h"
+#endif
 
 /* Lifetime of the adapter, through final drain. Each device instance can
  * request one observation. No channel or policy value comes from userland. */
@@ -25,6 +28,9 @@ typedef struct {
     t_u64 epoch[2], association, requested_at;
     t_ptr token;
     t_u32 phase, witness, channel;
+#ifdef ORCHARD_VISIT_REHEARSAL
+    orchard_visit_wire visit;
+#endif
 #ifdef ORCHARD_CHANNEL_MAP
     t_u32 map_history;
     t_u64 sample_start,receipts;

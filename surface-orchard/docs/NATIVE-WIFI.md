@@ -2738,6 +2738,39 @@ and both orders, 13 failed or modified completions, and a silent arrival
 timeout. The same header also passed the native kernel syntax check.
 No new entry points were added to the running or staged station driver.
 
+#### Sending a visit through the worker
+
+The second interface's [slot check](../radio/peer/PeerSlot.h) admits
+address operations, **not** arbitrary radio requests. The private
+`--observe-policy --observe-map` build now separately exercises
+[one receive-only visit](../radio/peer/PeerVisitQueue.hpp) at the
+MLAN drain point. `ORCHARD_VISIT_REHEARSAL` requires the host fixture and
+[excludes device builds](../radio/peer/PeerVisitWire.h). The existing
+driver, Sync and the separate channel observer cannot change channels
+through this path.
+
+The [transport](../radio/peer/PeerVisitTransport.c) uses two single-use
+request cells per adapter so a delayed SET callback cannot complete
+REMOVE. Before leaving home it requires the same station, ports and
+address pair, a confirmed policy-on GET within 250 ms and a schedule
+on the worker clock. PCIe TX/RX, the adapter transmit flag, bypass and
+both WMM queues must be idle. A new busy observation cancels the visit.
+The queue rechecks the owner and shape on admission, serialization and
+reply. Completion under the command lock only latches a result. The
+worker must see all commands drained before releasing the request.
+A lost association permits cleanup of the original live ports, never a
+claim of successful return without a fresh home receipt.
+
+The mixed [C](../tests/peer_visit_queue.inc) and
+[C++](../tests/peer_visit_queue.cpp) fixtures use the full IOCTL,
+command queue, PCIe send path, response interrupt and worker callbacks.
+The register sink, firmware, allowed plan and time observations are
+synthetic. Both startup address paths and all 48 channel/period pairs
+were covered in both arrival orders (192 returns), plus 24 preflight
+stops, 50 damaged responses, 14 deadline/cleanup cases and 18 traffic
+priority cases. A real visit still needs measured local RX timing,
+retune bounds and an AP deadline. There is no live retune or peer TX.
+
 ### Apple peer IPv6 frames
 
 The [peer codec](../radio/peer/PeerIPv6.h) handles one unaggregated

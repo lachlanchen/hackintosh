@@ -707,6 +707,25 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
             queues = [obj for obj in objects if obj.name!="mlan_pcie.o"]
             clang([*special,"-DORCHARD_POLICY_QUEUE",ROOT/"tests/peer_radio.c",*queues,"-o",test],timeout=1800)
             subprocess.run([test],cwd=tmp,timeout=run_limit,check=True)
+            if channel_map:
+                # The test transport adds two adapter-owned command cells.
+                # Recompile every MLAN user of this private layout together.
+                visit_flags = [*special, "-DORCHARD_VISIT_REHEARSAL"]
+                visits = []
+                for unit in UNITS:
+                    if unit == "pcie":
+                        continue
+                    obj = tmp/f"visit-{unit}.o"
+                    clang([*visit_flags, "-c", tmp/MLAN/f"mlan_{unit}.c", "-o", obj])
+                    visits.append(obj)
+                worker = tmp/"visit-worker.o"
+                clang([*host_flags, "-DORCHARD_SLOT_REHEARSAL", "-DORCHARD_VISIT_REHEARSAL",
+                       ROOT/"tests/peer_visit_queue.cpp", "-o", worker], cxx=True)
+                test = tmp/"visit-queue"
+                clang([*visit_flags, "-DORCHARD_POLICY_QUEUE", ROOT/"tests/peer_radio.c",
+                       ROOT/"radio/peer/PeerVisitTransport.c", *visits, worker, "-lc++", "-o", test],
+                      timeout=1800)
+                subprocess.run([test],cwd=tmp,timeout=run_limit,check=True)
     for name in ("profile", "radio"):
         objects = [tmp/f"mlan_{u}.o" for u in UNITS if u != "pcie" or name == "profile"]
         if name == "radio":

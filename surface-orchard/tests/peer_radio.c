@@ -143,6 +143,17 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
     }
 #endif
 #ifdef ORCHARD_HOST_MAILBOX
+#ifdef ORCHARD_VISIT_REHEARSAL
+    if (writes==8 && adapter.curr_cmd && adapter.orchard_policy.visit.origin) {
+        const orchard_visit_wire *w=&adapter.orchard_policy.visit;
+        const orchard_visit_cell *cell=&w->cell[adapter.remain_on_channel!=0];
+        assert(adapter.mlan_processing && mapped && card.cmdrsp_buf==&rx);
+        assert(adapter.curr_cmd->pioctl_buf==&cell->request && cell->phase==ORCHARD_VISIT_SENT);
+        const orchard_secondary *owner=adapter.orchard_secondary_owner;
+        assert(owner && owner->owner==&adapter && owner->completed && owner->finished);
+        writes=0;
+    }
+#endif
     if (writes==8 && adapter.orchard_secondary_owner && !adapter.orchard_probe_slot) {
         assert(mapped && adapter.mlan_processing && card.cmdrsp_buf==&rx);
         assert(secondary && adapter.orchard_secondary_owner==secondary && secondary->completed);
@@ -188,6 +199,18 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
 static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
 {
     assert(c==&adapter && locked && !mapped && !timer && !card.cmdrsp_buf);
+#ifdef ORCHARD_VISIT_REHEARSAL
+    if (orchard_visit_return(c,r,status)) {
+        const unsigned step=r==&adapter.orchard_policy.visit.cell[1].request;
+        assert(r==&adapter.orchard_policy.visit.cell[step].request);
+        const unsigned phase=adapter.orchard_policy.visit.cell[step].phase;
+        assert(phase==ORCHARD_VISIT_RETURNED || phase==ORCHARD_VISIT_FAILED);
+        assert(orchard_visit_return(c,r,MLAN_STATUS_FAILURE));
+        assert(adapter.orchard_policy.visit.cell[step].phase==phase);
+        ++completions;
+        return MLAN_STATUS_SUCCESS;
+    }
+#endif
 #ifdef ORCHARD_POLICY_QUEUE
     if (orchard_host_policy_return(c,r,status)) {
         assert(r==&adapter.orchard_policy.request);

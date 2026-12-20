@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerCommand.h"
+#ifdef ORCHARD_VISIT_REHEARSAL
+int orchard_visit_build(const mlan_private *,const mlan_ds_remain_chan *);
+int orchard_visit_reply(const mlan_private *,const mlan_ioctl_req *);
+#endif
 
 // Offline subset only: one owner, one outstanding request, 20 MHz. The
 // scheduler must separately check the country/channel plan and the deadline.
@@ -10,6 +14,9 @@ static inline int orchard_dwell_allowed(const mlan_private *peer,
     const mlan_adapter *a = peer ? peer->adapter : MNULL;
     if (!cfg || !orchard_port(a, peer, 1) || a->hw_status != WlanHardwareStatusReady)
         return 0;
+#ifdef ORCHARD_VISIT_REHEARSAL
+    if (!orchard_visit_build(peer,cfg)) return 0;
+#endif
     t_u64 stamp[2];
     orchard_stamp(a, stamp);
     if (!orchard_current(a, peer, stamp))
@@ -49,5 +56,9 @@ static inline int orchard_dwell_reply(const mlan_private *peer,
     for (unsigned i = 0; i < sizeof(*r); ++i)
         if (sent[i] != ((const t_u8 *)r)[i])
             return 0;
+#ifdef ORCHARD_VISIT_REHEARSAL
+    return orchard_visit_reply(peer,req);
+#else
     return 1;
+#endif
 }

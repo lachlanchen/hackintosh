@@ -96,6 +96,9 @@ static void policy_queue(unsigned fault)
 #ifdef ORCHARD_CHANNEL_MAP
 #include "peer_channel_map.inc"
 #endif
+#ifdef ORCHARD_VISIT_REHEARSAL
+#include "peer_visit_queue.inc"
+#endif
 
 int main(void)
 {
@@ -125,6 +128,9 @@ int main(void)
         }
     }
     assert(completions==36);
+#ifdef ORCHARD_VISIT_REHEARSAL
+    visit_queues();
+#endif
 #ifdef ORCHARD_CHANNEL_MAP
     map_queues();
 #endif

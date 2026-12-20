@@ -57,6 +57,9 @@ static inline int orchard_policy_worker(mlan_adapter *a)
 #ifdef ORCHARD_CHANNEL_MAP
     if (phase==ORCHARD_POLICY_ENABLED || phase==ORCHARD_POLICY_DISABLED) orchard_map_turn(a);
 #endif
+#ifdef ORCHARD_VISIT_REHEARSAL
+    if (phase==ORCHARD_POLICY_ENABLED || phase==ORCHARD_POLICY_DISABLED) return orchard_visit_poll(a);
+#endif
     if (phase!=ORCHARD_POLICY_REQUESTED && phase!=ORCHARD_POLICY_RETURNED) return 0;
     t_u64 now=0;
     unsigned next=ORCHARD_POLICY_REFUSED;
