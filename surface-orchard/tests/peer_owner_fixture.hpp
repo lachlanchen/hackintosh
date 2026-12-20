@@ -157,6 +157,13 @@ struct IONetworkController: TestService {
     }
 };
 struct IO80211Controller: IONetworkController {
+#ifdef ORCHARD_CONTROLLER_PEER
+    struct {
+        TestService *current=nullptr;
+        bool reject=false,hold=false;
+        unsigned sets=0,clears=0;
+    } reference;
+#endif
     IO80211WorkQueue work;
     IOWorkLoop network{false,false},irq{false,false};
     IOWorkLoop *fMlanWorkLoop=&irq;
@@ -493,4 +500,21 @@ static void orchardLoadCard(IO80211Controller *owner,IO80211SkywalkInterface *se
         if (r.error==Card::terminate) c.owner.endAdmission();
     }
 }
+#ifdef ORCHARD_CONTROLLER_PEER
+static TestService *orchardGetAwdl(IO80211Controller *c) {
+    assert(c && c->work.inGate());
+    return c->reference.current;
+}
+static void orchardSetAwdl(IO80211Controller *c,OrchardPeerInterface *p) {
+    assert(c && c->work.inGate());
+    auto &slot=c->reference;
+    if (p) {
+        assert(!slot.current && p->getController()==c && !slot.sets++);
+        if (!slot.reject) slot.current=p;
+    } else {
+        assert(slot.sets==1 && slot.current && !slot.clears++);
+        if (!slot.hold) slot.current=nullptr;
+    }
+}
+#endif
 #include "PeerOwner.inc"

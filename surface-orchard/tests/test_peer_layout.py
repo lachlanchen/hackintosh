@@ -1,14 +1,18 @@
 import sys
 import unittest
 from contextlib import redirect_stdout
+from hashlib import sha256
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
 from native_wifi_abi import peer_unsupported
 from peer_controller import CREATE, MANAGEMENT_LINK, check_management, check_station
 from peer_controller import ACTION_EVENT, ACTION_INPUT, verify_action_call, verify_action_layout
 from peer_controller import PEER_INPUT, verify_action_consumer
+from peer_controller import REFERENCE_LINK, check_reference
+from peer_controller import GET_REFERENCE, SET_REFERENCE, check_reference_calls
 from boot_imports import check_table, references
 import peer_layout as layout
 import peer_dispatch as dispatch
@@ -39,6 +43,78 @@ def complete():
 
 
 class PeerLayoutTests(unittest.TestCase):
+    def test_controller_reference_requires_subtype_and_serialized_claims(self):
+        from check_peer_build import check
+        for subtype, turns in ((False, False), (True, False), (False, True)):
+            with self.assertRaisesRegex(ValueError, "Controller peer needs subtype and claim turns"):
+                check(None, None, None, device=True, private_station=True, independent=True, policy=True,
+                      channel_map=True, home36=True, wireless_medium=True, controller_peer=True,
+                      peer_subtype=subtype, claim_turns=turns)
+
+    def test_controller_reference_requires_both_apple_methods_and_the_consumer(self):
+        class Kernel:
+            def read(self, offset, size):
+                return bytes([offset])*size
+
+        k = Kernel()
+        names = list(REFERENCE_LINK)
+        self.assertEqual(len(names), 2)
+        slots = {name: pos for pos, name in enumerate(names, 1)}
+        pins = {name: sha256(k.read(pos, 20)).hexdigest() for name, pos in slots.items()}
+        with patch.dict(REFERENCE_LINK, pins):
+            for name in names:
+                k.symbols = slots.copy()
+                del k.symbols[name]
+                with self.assertRaisesRegex(ValueError, "reference lifetime"):
+                    check_reference(k)
+                k.symbols[name] = 3
+                with self.assertRaisesRegex(ValueError, "reference lifetime"):
+                    check_reference(k)
+            k.symbols = slots.copy()
+            with self.assertRaisesRegex(ValueError, "assisted discovery"):
+                check_reference(k)
+            k.symbols["__ZN17IO80211Controller30isAwdlAssistedDiscoveryEnabledEv"] = 4
+            with self.assertRaisesRegex(ValueError, "assisted discovery"):
+                check_reference(k)
+
+    def test_linked_controller_assignment_and_release(self):
+        class Link:
+            symbols = {"__ZNK16OrchardPeerOwner17controllerCurrentEv": 16,
+                       "__ZN16OrchardPeerOwner19associateControllerEv": 32,
+                       "__ZN16OrchardPeerOwner19unpublishControllerEv": 64,
+                       "__ZN16OrchardPeerOwner6retireEv": 96}
+            names = {16, 32, 64, 96, 112}
+            clear = 80
+
+            def bindings(self, *, branches=False):
+                assert branches
+                return self.at
+
+            def read(self, pos, size):
+                return b"\xe8" if size == 1 else b"\x31\xf6" if pos == self.clear-3 else b"\x00\x00"
+
+        d = Link()
+        d.at = {}
+        check_reference_calls(d, False)
+        d.at = dict.fromkeys((24, 40, 72, 88, 104), GET_REFERENCE)
+        d.at.update({56: SET_REFERENCE, 80: SET_REFERENCE})
+        check_reference_calls(d, True)
+        with self.assertRaises(ValueError):
+            check_reference_calls(d, False)
+        for addr in list(d.at):
+            call = d.at.pop(addr)
+            with self.assertRaises(ValueError):
+                check_reference_calls(d, True)
+            d.at[addr] = call
+        for addr in (48, 120):
+            d.at[addr] = SET_REFERENCE
+            with self.assertRaises(ValueError):
+                check_reference_calls(d, True)
+            del d.at[addr]
+        for d.clear in (0, 56):
+            with self.assertRaisesRegex(ValueError, "setter argument"):
+                check_reference_calls(d, True)
+
     def test_subtype_must_reach_each_linked_attachment_once(self):
         class Link:
             symbols = {"__ZN11OrchardPort21attachToDataLinkLayerEjPv": 16,

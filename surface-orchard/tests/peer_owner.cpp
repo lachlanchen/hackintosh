@@ -829,6 +829,79 @@ static void typedCreation() {
 #endif
 }
 
+#ifdef ORCHARD_CONTROLLER_PEER
+static void controllerPeer() {
+    using A=OrchardPeerOwner::Advance;
+    enum Mode { own, prior, foreign, refused, replaced, lost, delayed, republished, unclaimed };
+    for (Mode mode:{own,prior,foreign,refused,replaced,lost,delayed,republished,unclaimed}) {
+        Scenario s;
+        auto &c=s.c;
+        auto &r=c.reference;
+        auto turn=[&](bool close=false) { return s.owner.service(&c,&s.host,21,close); };
+        c.work.gate=false;
+        assert(turn()==A::waiting);
+        auto p=s.client();
+        p->open=p->base=p->peer->bsd=true;
+        now+=500000000;
+        assert(turn()==A::renewing);
+        assert(!r.sets && !r.clears && !r.current);
+        if (mode==unclaimed) {
+            r.current=p->peer;
+            assert(turn(true)==A::draining && c.terminations==1);
+            p->inactive=true;
+            p->parent=p->open=p->base=false;
+            assert(turn(true)==A::draining && r.current==p->peer);
+            r.current=nullptr;
+            assert(turn(true)==A::done && !r.sets && !r.clears);
+            continue;
+        }
+        s.host.ready=s.host.paired=true;
+        c.work.gate=true;
+        if (mode==prior) r.current=p->peer;
+        if (mode==foreign) r.current=&s.station;
+        r.reject=mode==refused;
+        const bool success=mode!=foreign && mode!=refused;
+        auto first=s.request;
+        assert((s.station.setVIRTUAL_IF_CREATE(&first)==kIOReturnSuccess)==success);
+        assert(p->accepted==success && bool(first.bsd_name[0])==success);
+        assert(r.sets==unsigned(mode!=foreign && mode!=prior) && !r.clears);
+        if (success) assert(r.current==p->peer);
+        if (mode==replaced) r.current=&s.station;
+        if (mode==lost) r.current=nullptr;
+        if (success) assert(p->peer->templateAllowed()==(mode!=replaced && mode!=lost));
+        auto again=s.request;
+        assert((s.owner.typedCreation(&s.station,again)==kIOReturnSuccess)==
+               (success && mode!=replaced && mode!=lost));
+        c.work.gate=false;
+        if (mode==replaced || mode==lost) {
+            assert(s.owner.refreshCapabilities(&c,&s.host,21)==OrchardPeerOwner::Refresh::refused);
+            assert(!c.cache.reads && !r.clears && r.sets==1);
+        }
+        if (mode==delayed) {
+            r.hold=true;
+            for (unsigned i=0;i<3;++i) {
+                assert(turn(true)==A::draining && !c.terminations);
+                assert(r.current==p->peer && r.clears==1);
+            }
+            r.current=nullptr;
+        }
+        assert(turn(true)==A::draining && c.terminations==1);
+        p->inactive=true;
+        p->parent=p->open=p->base=false;
+        if (mode==republished) r.current=p->peer;
+        if (mode==prior || mode==republished) {
+            assert(r.current==p->peer && turn(true)==A::draining);
+            r.current=nullptr;
+        }
+        assert(turn(true)==A::done);
+        assert(r.current==((mode==foreign || mode==replaced) ? &s.station : nullptr));
+        assert(r.clears==unsigned(mode==own || mode==delayed || mode==republished));
+    }
+    assert(!objects);
+    puts("Controller peer: 9 lifetimes, no foreign replacement, no repeated assignment or clear.");
+}
+#endif
+
 static void linkLoss() {
     using A=OrchardPeerOwner::Advance;
     for (unsigned trial=0;trial<10;++trial) {
@@ -938,6 +1011,9 @@ int main() {
     indicationOwnership();
     pump();
     typedCreation();
+#ifdef ORCHARD_CONTROLLER_PEER
+    controllerPeer();
+#endif
     registrationTimes();
     service();
     linkLoss();

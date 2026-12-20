@@ -32,7 +32,7 @@ def personality(original, *, independent=False):
 
 def build(source,reference,audit,threads,*,private_station=False,independent=False,policy=False,channel_map=False,
           home36=False,wireless_medium=False,rx_evidence=False,rx_erp=False,claim_turns=False,defer_home=False,
-          peer_subtype=False):
+          peer_subtype=False,controller_peer=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -47,14 +47,18 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not claim_turns or wireless_medium,"Use --wireless-medium for --claim-turns")
     require(not defer_home or claim_turns,"Use --claim-turns for --defer-home")
     require(not peer_subtype or wireless_medium,"Use --wireless-medium for --peer-subtype")
+    require(not controller_peer or (peer_subtype and claim_turns),
+            "Use --peer-subtype and --claim-turns for --controller-peer")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
         check(source,reference,path,threads=threads,slow_host=True,board_source=audit,device=True,
               private_station=private_station,independent=independent,policy=policy,channel_map=channel_map,
               home36=home36,wireless_medium=wireless_medium,rx_evidence=rx_evidence,rx_erp=rx_erp,
-              claim_turns=claim_turns,defer_home=defer_home,peer_subtype=peer_subtype)
-        binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map)
+              claim_turns=claim_turns,defer_home=defer_home,peer_subtype=peer_subtype,
+              controller_peer=controller_peer)
+        binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map,
+                      controller_peer=controller_peer)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
         require(all((marker in binary)==independent for marker in markers), "Mismatched startup code")
         if independent:
@@ -69,7 +73,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             output.write(binary)
         dest.chmod(0o700)
         count=verify(bundle,peer=True,independent=independent,**POLICY)
-        require(count==(1081 if independent and not policy else 1082) and regular(dest)==binary
+        expected=1084 if controller_peer else 1081 if independent and not policy else 1082
+        require(count==expected and regular(dest)==binary
                 and regular(bundle/"Contents/Info.plist")==info, "Changed bundle or unresolved dependencies")
         final = Image(dest,11)
         check_linked_subtypes(final,peer_subtype=peer_subtype)
@@ -86,6 +91,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-defer."
         if peer_subtype:
             prefix="station-subtype."
+        if controller_peer:
+            prefix="station-controller."
         out=Path(tempfile.mkdtemp(dir=parent,prefix=prefix))
         bundle.rename(out/bundle.name)
         print("Private candidate:",out.name,"No driver loaded or boot change.")
@@ -108,9 +115,10 @@ if __name__=="__main__":
     parser.add_argument("--claim-turns",action="store_true",help="Separate peer worker lifetime from a family CREATE")
     parser.add_argument("--defer-home",action="store_true",help="Skip an unsupported first primary until one clean rejoin")
     parser.add_argument("--peer-subtype",action="store_true",help="Request the Wi-Fi subtype before peer attachment")
+    parser.add_argument("--controller-peer",action="store_true",help="Bind a confirmed Apple claim to its controller")
     opts=parser.parse_args()
     build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer,
           private_station=opts.private_station,independent=opts.independent,policy=opts.observe_policy,
           channel_map=opts.observe_map,home36=opts.home_36,wireless_medium=opts.wireless_medium,
           rx_evidence=opts.rx_evidence,rx_erp=opts.rx_erp,claim_turns=opts.claim_turns,defer_home=opts.defer_home,
-          peer_subtype=opts.peer_subtype)
+          peer_subtype=opts.peer_subtype,controller_peer=opts.controller_peer)

@@ -2951,6 +2951,34 @@ The [host fixture](../tests/peer_port.cpp) stopped before allocation on
 refusal and cancellation, refused 16 invalid masks and blocked output
 on loss of each required flag. No live AWDL verification or transfer.
 
+#### The controller's peer reference
+
+`--controller-peer` is an opt-in build on top of `--peer-subtype` and
+`--claim-turns`. It does not modify the running station, the Wi-Fi USB
+entry or daily boot. BSD attachment and a returned interface name do
+not establish which interface the controller itself will look up.
+An [Intel implementation](https://github.com/kevineduardo/ax210-airdrop-awdl-hackintosh/blob/35299f918fd70b8e95880bdcf2995dc48642a38e/driver/AirportItlwm/AirportItlwm/AirportItlwmAWDLInterface.cpp#L2717-L2724)
+has a separate optional step for that on another macOS build. It does
+not establish that this is needed or sufficient on the Marvell.
+
+The [peer owner](../radio/peer/PeerControllerReference.inc) works on
+the Wi-Fi gate. Only a typed Apple CREATE for the checked AWDL role,
+address and live pair can publish a reference. Read the controller
+first. Observe an existing match without taking ownership; refuse a
+different peer. For an empty slot, install the pinned peer and verify
+it before returning a name. Recheck it on use. Stop if it disappears
+or changes. Clear only an assignment made here, at most once. Even for
+an unclaimed port, do not release the last pin while the controller
+still points to it. No direct writes to Apple fields or synthetic CREATE.
+
+The [ABI check](../tools/peer_controller.py) pins both 24G720 methods
+and the assisted-discovery consumer. The final link must include both
+the install and the clear in their reviewed callers. The [owner
+fixture](../tests/peer_owner.cpp) exercises nine lifetimes including
+lost, refused, deferred and replaced references. These checks neither
+cause Apple to ask for a peer nor verify timing, reverse discovery,
+AirDrop delivery or a Universal Clipboard paste on a second device.
+
 #### Distinguishing rejected discovery frames
 
 For a separate, uninstalled build only, add `--rx-evidence` after

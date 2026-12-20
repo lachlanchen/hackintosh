@@ -186,6 +186,11 @@ private:
     bool valid() const;
     bool startSkywalk();
     void releaseSkywalk();
+#ifdef ORCHARD_CONTROLLER_PEER
+    bool associateController();
+    bool unpublishController();
+    bool controllerCurrent() const;
+#endif
     bool matches(orchard::wifi::PeerPortReport &);
     bool enqueueTiming(orchard_sync_key,const void *,unsigned,uint64_t &);
     orchard_change_progress poll(uint64_t);
@@ -215,6 +220,10 @@ private:
 #endif
 #ifdef ORCHARD_PEER_STATION
         bool namedByFamily=false;
+#endif
+#ifdef ORCHARD_CONTROLLER_PEER
+        enum class Reference { none, observed, installed, clearing, released };
+        Reference reference=Reference::none;
 #endif
         thread_t writer=nullptr;
         apple80211_virt_if_create_data command{};

@@ -14,6 +14,9 @@ bool OrchardPeerOwner::valid() const {
         card->getWorkQueue()==queue && !card->isCommandProhibited(0) && host && card->fMlanContext==host &&
         station && card->wifi==station && !station->isInactive() && station->getController()==card &&
         station->getInterfaceRole()==1 && station->getBSDInterface() &&
+#ifdef ORCHARD_CONTROLLER_PEER
+        (!task.namedByFamily || controllerCurrent()) &&
+#endif
         orchard::wifi::eligiblePeer(initial.channel,card->countryPlan.country,card->countryPlan.channels) &&
         connected();
 }
@@ -170,6 +173,10 @@ bool OrchardPeerOwner::refresh() {
     stage=Stage::checking;
     return true;
 }
+
+#ifdef ORCHARD_CONTROLLER_PEER
+#include "PeerControllerReference.inc"
+#endif
 
 bool OrchardPeerOwner::matches(orchard::wifi::PeerPortReport &r) {
     return valid() && port->published() && port->getProvider()==peer &&
@@ -472,6 +479,9 @@ bool OrchardPeerOwner::stop() {
     if (!guard) return false;
     if (stage==Stage::idle || stage==Stage::retired) return true;
     if (stage==Stage::stopped || stage==Stage::detached || !queue->inGate()) return false;
+#ifdef ORCHARD_CONTROLLER_PEER
+    if (!unpublishController()) return false;
+#endif
     if (!withdrawCapabilities()) return false;
     // Withdraw the protocol once, even if BSD finalization must retry.
     // The interface cancels the worker; the owner only retires its record.
@@ -495,6 +505,10 @@ bool OrchardPeerOwner::disconnect() {
 bool OrchardPeerOwner::retire() {
     Guard guard(busy);
     if (!guard || stage!=Stage::detached || !queue->inGate() ||
+#ifdef ORCHARD_CONTROLLER_PEER
+        // The family may have recorded the port even without a typed CREATE.
+        !card || card->getWorkQueue()!=queue || orchardGetAwdl(card)==peer ||
+#endif
         !peer->isInactive() || peer->getParentEntry(gIOServicePlane) || peer->isOpen() ||
         (port && !port->drained()) ||
         (network && (!port->isInactive() || port->isOpen() || port->getParentEntry(gIOServicePlane))))

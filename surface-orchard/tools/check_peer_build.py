@@ -476,7 +476,8 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
     from peer_imports import compare
     imports = names("-ju", combined)
     check_combined(tmp, obj, combined, names("-ju", reference), imports, names("-jgU", combined),
-                   revision,span=span,independent=independent,policy=policy)
+                   revision,span=span,independent=independent,policy=policy,
+                   controller_peer="-DORCHARD_CONTROLLER_PEER" in flags)
     count = compare(imports - {IMAGE_SYMBOL}, reference, revision)
     print(f"Resolved {count} system imports in a data-only table. No peer driver packaged.", flush=True)
 
@@ -484,7 +485,7 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
 def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False,
           private_station=False, independent=False, policy=False, channel_map=False, home36=False,
           wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False,
-          peer_subtype=False):
+          peer_subtype=False, controller_peer=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -497,6 +498,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not claim_turns or wireless_medium, "Peer turns require the isolated wireless station")
     require(not defer_home or claim_turns, "Deferred home requires the paired turn worker")
     require(not peer_subtype or wireless_medium, "Peer subtype requires the isolated wireless station")
+    require(not controller_peer or (peer_subtype and claim_turns), "Controller peer needs subtype and claim turns")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -590,6 +592,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         direct.append("-DORCHARD_PEER_TURNS")
     if defer_home:
         direct.append("-DORCHARD_DEFER_HOME")
+    if controller_peer:
+        direct.append("-DORCHARD_CONTROLLER_PEER")
     if private_station:
         direct.append("-DORCHARD_PEER_STATION")
     if revision in CONTROLLERS:
@@ -674,6 +678,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         station_flags = ["-DORCHARD_PEER_STATION"] if private_station else []
         if name=="port":
             station_flags.extend(port_flags)
+        if name=="owner" and controller_peer:
+            station_flags.append("-DORCHARD_CONTROLLER_PEER")
         if home36:
             station_flags.append("-DORCHARD_HOME_36")
         if rx_evidence:

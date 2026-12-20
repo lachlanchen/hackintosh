@@ -13,7 +13,7 @@ from native_layout import Image, KERNEL, TABLES, load_commands, require, verify_
 from peer_board import BASE, Board, regular
 import peer_capabilities
 import peer_create
-from peer_controller import CREATE, OWNER_SERVICE
+from peer_controller import CREATE, OWNER_SERVICE, REFERENCE_LINK, check_reference_calls
 from peer_events import check as check_events
 from peer_layout import CLASS, COUNT, PORT, entries
 from stage_fusion import EXTRA, WIFI_BIN
@@ -91,7 +91,8 @@ def check_endpoints(driver, station):
             driver.data.count(firmware) == 1, "Unexpected embedded firmware")
 
 
-def finish(source, board, tmp, *, device=False, independent=False, policy=False,channel_map=False):
+def finish(source, board, tmp, *, device=False, independent=False, policy=False,channel_map=False,
+           controller_peer=False):
     require(not independent or device, "Automatic startup cannot be linked into a fixture")
     kernel = Image(KERNEL, 12)
     check_events(kernel)
@@ -151,9 +152,13 @@ def finish(source, board, tmp, *, device=False, independent=False, policy=False,
                 and (b"OrchardPeerPolicyHistory\0" in executable.data)==policy,
                 "Mismatched command or policy history")
         if device:
+            extra = set(REFERENCE_LINK) if controller_peer else set()
+            require(not controller_peer or channel_map, "Controller peer without the channel observer")
+            check_reference_calls(executable, controller_peer)
             require(board.kind=="dock" and functions <= executable.symbols.keys() and
                     all(marker in executable.data for marker in markers) and
-                    len(required)==(1081 if independent and not policy else 1082), "Missing paired device verification")
+                    len(required)==(1081 if independent and not policy else 1082)+len(extra),
+                    "Missing paired device verification")
             return executable.data
         require(not functions.intersection(executable.symbols) and not any(m in executable.data for m in markers),
                 "Device markers found in fixture")

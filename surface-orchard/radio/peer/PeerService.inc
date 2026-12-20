@@ -272,7 +272,12 @@ IOReturn OrchardPeerOwner::finishCreation(IO80211SkywalkInterface *sender,Creati
         !__builtin_memcmp(assigned.name,task.command.bsd_name,sizeof(assigned.name)) &&
         matches(observed) && callbacks.paired && callbacks.paired(host,initial) && valid() &&
         creating(timeNS()) && stillAllowed() &&
-        (!original || !__builtin_memcmp(original,&op.body,sizeof(*original)))) {
+        (!original || !__builtin_memcmp(original,&op.body,sizeof(*original)))
+#ifdef ORCHARD_CONTROLLER_PEER
+        && (!original || (associateController() && valid() && creating(timeNS()) && stillAllowed() &&
+                           !__builtin_memcmp(original,&op.body,sizeof(*original))))
+#endif
+        ) {
         // No callback after this comparison. Only the name leaves our
         // private buffer, never the caller's version, address or role.
         auto &destination=original ? *original : op.body;

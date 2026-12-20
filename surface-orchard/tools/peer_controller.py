@@ -148,13 +148,58 @@ def check_station(old, new, cls):
             require(old[index] == new[index], f"Station slot changed: {cls} {index}")
 
 
+GET_REFERENCE = "__ZN17IO80211Controller16getAwdlInterfaceEv"
+SET_REFERENCE = "__ZN17IO80211Controller16setAwdlInterfaceEP23IO80211VirtualInterface"
+REFERENCE_LINK = {
+    GET_REFERENCE: "20d141d2c9e2828a3e2e7d2d91e6ab9d35945e7f3bc40a2f64761e00f3709977",
+    SET_REFERENCE: "d975211838de2fc3856b8cbbfdafd3d6f605ff1a98e7cd3197d9d400717d7d90",
+}
+
+
+def check_reference(kernel):
+    for name, digest in REFERENCE_LINK.items():
+        require(name in kernel.symbols and sha256(kernel.read(kernel.symbols[name], 20)).hexdigest() == digest,
+                "Review the AWDL controller reference lifetime")
+    assisted = "__ZN17IO80211Controller30isAwdlAssistedDiscoveryEnabledEv"
+    require(assisted in kernel.symbols and sha256(kernel.read(kernel.symbols[assisted], 54)).hexdigest() ==
+            "eba0eb23b00cfb48401d492431ec3096b81a79d3b837c02c9485cae99f029fac",
+            "Review the controller's assisted discovery consumer")
+
+
+def check_reference_calls(driver, enabled):
+    calls = {p: name for p, name in driver.bindings(branches=True).items() if name in REFERENCE_LINK}
+    if enabled:
+        # An import alone cannot prove both installation and cleanup survived the final link.
+        for method, expected in (
+            ("__ZNK16OrchardPeerOwner17controllerCurrentEv", [GET_REFERENCE]),
+            ("__ZN16OrchardPeerOwner19associateControllerEv", [GET_REFERENCE, SET_REFERENCE]),
+            ("__ZN16OrchardPeerOwner19unpublishControllerEv", [GET_REFERENCE, SET_REFERENCE, GET_REFERENCE]),
+            ("__ZN16OrchardPeerOwner6retireEv", [GET_REFERENCE]),
+        ):
+            start = driver.symbols.get(method)
+            require(start is not None, "Missing controller reference owner: " + method)
+            end = min((p for p in driver.names if p > start), default=start)
+            sites = sorted(p for p in calls if start < p <= end-4)
+            require([calls.pop(p) for p in sites] == expected, "Review controller calls in " + method)
+            if SET_REFERENCE in expected:
+                site = sites[expected.index(SET_REFERENCE)]
+                clearing = "unpublishController" in method
+                require(site >= start+3 and driver.read(site-1, 1) == b"\xe8" and
+                        (driver.read(site-3, 2) == b"\x31\xf6") == clearing,
+                        "Review controller reference setter argument")
+    require(not calls, "Unexpected AWDL controller references")
+
+
 def check_combined(tmp, station, combined, baseline, imports, provided, revision=12, *, span=False,
-                   independent=False, policy=False):
+                   independent=False, policy=False, controller_peer=False):
     from check_peer_build import IMAGE_SYMBOL, IMPORTS, PROBES
     from peer_capabilities import CACHE_LINK, check as check_cache
     # Keep the original digest. Require each new multicast, management
     # and data-link serialization dependency separately.
     additions = GROUP_LINK | MANAGEMENT_LINK | PORT_LOCK_LINK | CACHE_LINK
+    if controller_peer:
+        require(independent and policy, "Controller reference requires the isolated station")
+        additions = additions | set(REFERENCE_LINK)
     # The automatic gate schedules its own work and no longer decodes the
     # manual command dictionary or a numeric report from a sibling.
     removed={TRANSLATED_BAR} if span else set()
@@ -182,6 +227,8 @@ def check_combined(tmp, station, combined, baseline, imports, provided, revision
     kernel = Image(KERNEL, 12)
     check_management(kernel)
     check_cache(kernel)
+    if controller_peer:
+        check_reference(kernel)
     require(imports - baseline - {IMAGE_SYMBOL} <= kernel.symbols.keys(),
             "Missing new dependency in recorded family")
     a,b = Image(station, 1),Image(combined, 1)
