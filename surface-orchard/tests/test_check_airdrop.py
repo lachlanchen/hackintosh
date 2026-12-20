@@ -18,6 +18,26 @@ class AirDropTests(unittest.TestCase):
     @patch("check_airdrop.sys.platform", "darwin")
     @patch("check_airdrop.socket.socket")
     @patch("check_airdrop.fcntl.ioctl")
+    def test_functional_type_uses_the_exact_station_or_peer_name(self, ioctl, sock):
+        sock.return_value.__enter__.return_value.fileno.return_value = 42
+        for bad in (None, 1, "en", "en-1", "en0\0", "en"+"1"*14, "awdl00", "awdl2147483648"):
+            self.assertIsNone(check.bsd_role(bad))
+        sock.assert_not_called()
+        wire = struct.Struct("<16sI12x")
+        for port, role in (("en6", 2), ("en6", 3), ("awdl8", 4), ("en6", 0)):
+            ioctl.return_value = wire.pack(port.encode(), role)
+            self.assertEqual(check.bsd_role(port), role)
+            ioctl.assert_called_with(42, 0xc02069ad, wire.pack(port.encode(), 0))
+        for invalid in (None, b"", wire.pack(b"en7", 3), wire.pack(b"en6", 3)[1:],
+                        wire.pack(b"en6", 3)+b"x"):
+            ioctl.return_value = invalid
+            self.assertIsNone(check.bsd_role("en6"))
+        ioctl.side_effect = OSError()
+        self.assertIsNone(check.bsd_role("en6"))
+
+    @patch("check_airdrop.sys.platform", "darwin")
+    @patch("check_airdrop.socket.socket")
+    @patch("check_airdrop.fcntl.ioctl")
     def test_medium_is_a_summary_only_read_of_one_exact_port(self, ioctl, sock):
         sock.return_value.__enter__.return_value.fileno.return_value = 42
         for bad in (None, 1, "", "en", "en0\x00", "en-1", "awdl0", "en" + "1"*14):
@@ -251,6 +271,10 @@ class AirDropTests(unittest.TestCase):
 
 class StationCheck(unittest.TestCase):
     def setUp(self):
+        role = patch.object(check, "bsd_role",
+                            side_effect=lambda name: 4 if check.peer_name(name) else 3)
+        self.role = role.start()
+        self.addCleanup(role.stop)
         medium = patch.object(check, "bsd_medium", return_value=(128, 128, 3))
         self.medium = medium.start()
         self.addCleanup(medium.stop)
@@ -316,6 +340,13 @@ class StationCheck(unittest.TestCase):
                     bluetooth.side_effect = [50, 50]
                     self.medium.side_effect = samples
                     self.assertEqual(check.observe(), 77)
+            self.medium.side_effect = None
+            for roles in ([4, 3], [3, 3], [3, None], [None, 4], [2, 4],
+                          [3, 4, 2], [3, 4, None], [3, 4, 3, 3], [3, 4, 3, None]):
+                registry.side_effect = [[full]] * 3
+                bluetooth.side_effect = [50, 50]
+                self.role.side_effect = roles
+                self.assertEqual(check.observe(), 77)
 
     @patch("check_airdrop.powered_controller")
     @patch("check_airdrop.report")

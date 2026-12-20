@@ -13,6 +13,10 @@
 #include <unistd.h>
 
 // Keep the read-only BSD probe in check_airdrop.py in sync with this SDK.
+_Static_assert(sizeof(struct ifreq) == 32 && SIOCGIFFUNCTIONALTYPE == 0xc02069adUL &&
+               offsetof(struct ifreq, ifr_ifru.ifru_functional_type) == 16 &&
+               IFRTYPE_FUNCTIONAL_WIRED == 2 && IFRTYPE_FUNCTIONAL_WIFI_INFRA == 3 &&
+               IFRTYPE_FUNCTIONAL_WIFI_AWDL == 4, "verify functional type ABI");
 _Static_assert(sizeof(struct ifmediareq) == 44 && IFNAMSIZ == 16 &&
                offsetof(struct ifmediareq, ifm_current) == 16 &&
                offsetof(struct ifmediareq, ifm_status) == 24 &&

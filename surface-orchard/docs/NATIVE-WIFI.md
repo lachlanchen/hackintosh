@@ -2882,6 +2882,15 @@ and extended BSD media queries returned selected and active type
 The menu icon, the SystemConfiguration hardware label and a working
 station are not tests of this particular interface.
 
+There is a second, independent BSD observation. On the same Auto
+boot the Marvell port returned **Wi-Fi station** (3) for
+[`SIOCGIFFUNCTIONALTYPE`](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/net/if.c#L3991-L3993)
+even with Ethernet selected and active. The separate USB network
+adapter returned wired (2). XNU
+[distinguishes a station from AWDL](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/net/if.c#L832-L868)
+using Wi-Fi classification and the AWDL flag. The role does not prove
+which condition led to the early service rejection.
+
 The [patch](../trials/peer-ieee80211.patch) changes the medium the
 controller selects before publishing the port, and the lookup it uses
 on every link update. It does **not** change Ethernet framing, the
@@ -2899,6 +2908,11 @@ report both selected and active IEEE 802.11, and the real primary
 channel. The read-only query uses the Marvell BSD port, not the default
 route. The preflight checks its ABI against the installed SDK. No
 scan, peer creation, join, media change or file send is requested.
+
+For the sharing check only, require stable station (3) and AWDL (4)
+roles on the identified pair as well as matching media, controller and
+port identities. A peer name alone is insufficient. A link-only check
+can still succeed without AWDL.
 
 The new driver is a test of **one early rejection**. The peer service
 may have additional requirements. Check a separate, stable Apple claim

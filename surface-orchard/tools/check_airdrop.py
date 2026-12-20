@@ -81,6 +81,30 @@ def linked_port(nodes):
 MEDIA_REQ = struct.Struct("=16sIIIIiQ")
 GET_MEDIA = 0xc02c6938  # SIOCGIFMEDIA
 WIFI_TYPE = 0x80
+ROLE_REQ = struct.Struct("=16sI12x")
+GET_ROLE = 0xc02069ad  # SIOCGIFFUNCTIONALTYPE
+INFRA_ROLE, AWDL_ROLE = 3, 4
+
+
+def bsd_role(name):
+    """Darwin's functional type is independent of the active medium."""
+    if (sys.platform != "darwin" or struct.calcsize("P") != 8 or
+            not isinstance(name, str) or
+            not (re.fullmatch(r"en[0-9]{1,13}", name) or peer_name(name))):
+        return None
+    request = ROLE_REQ.pack(name.encode("ascii"), 0)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            answer = fcntl.ioctl(sock.fileno(), GET_ROLE, request)
+        port, role = ROLE_REQ.unpack(answer)
+    except (OSError, struct.error, TypeError):
+        return None
+    return role if port == request[:16] else None
+
+
+def bsd_role_note(role):
+    return {None: "unavailable", 0: "unknown", 2: "wired",
+            INFRA_ROLE: "Wi-Fi station", AWDL_ROLE: "Wi-Fi AWDL"}.get(role, "other")
 
 
 def bsd_medium(name):
@@ -107,7 +131,7 @@ def medium_note(sample):
     live = names.get(active, "other") if status == 3 else "no active link"
     line = f"BSD medium: selected {names.get(selected, 'other')}, active {live}."
     if selected != WIFI_TYPE:
-        return line + " Peer Wi-Fi requires a selected wireless medium even before join."
+        return line + " The wireless trial expects IEEE 802.11 even before join."
     return line + " This alone does not establish a peer."
 
 
@@ -802,8 +826,10 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
         return 77
     name = original[0]
     print("Surface Marvell port:", name, flush=True)
-    medium = None
+    medium = station_role = None
     if original[2] == "OrchardPort" and (not station_only or expected_link is not None):
+        station_role = bsd_role(name)
+        print("BSD station role:", bsd_role_note(station_role))
         medium = bsd_medium(name)
         print(medium_note(medium))
     boot = None
@@ -816,6 +842,9 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             if not boot:
                 return 77
         peer = peer_identity(nodes)
+        peer_role = bsd_role(peer[0]) if peer else None
+        if peer:
+            print("BSD peer role:", bsd_role_note(peer_role))
         claim = claimed_history(nodes[0]) if boot else None
         bt = powered_controller()
         print("Built-in Bluetooth transport connected and powered:", "yes" if bt else "not confirmed")
@@ -865,6 +894,10 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             return 77
         if medium != (WIFI_TYPE, WIFI_TYPE, 3) or bsd_medium(name) != medium:
             print("Stable IEEE 802.11 media not confirmed on the Marvell port.")
+            return 77
+        if ((station_role, peer_role) != (INFRA_ROLE, AWDL_ROLE) or
+                bsd_role(name) != station_role or bsd_role(peer[0]) != peer_role):
+            print("Stable Wi-Fi station and AWDL roles not confirmed on the Marvell ports.")
             return 77
         print("Local prerequisites stayed present. An iPhone transfer is still required.")
         return 0
