@@ -84,7 +84,11 @@ bool fallsBack(const uint8_t *direct) {
     return version!=1 && version!=2;
 }
 
+#if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
+bool samePointers(const Reader &r,uint32_t *infoProduct=nullptr) {
+#else
 bool samePointers(const Reader &r) {
+#endif
     const auto &l=r.layout;
     const auto *data=r.file.p;
     const uint32_t limit=l.primary.bytes, bias=l.extension.offset-limit;
@@ -94,6 +98,13 @@ bool samePointers(const Reader &r) {
         if (t[0]!='I' && t[0]!='p' && t[0]!='i') continue;
         const uint32_t off=le16(t+4);
         if (off>=limit) return false;
+#if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
+        if (infoProduct && t[0]=='i') {
+            if (t[1]!=2 || le16(t+2)<0x19) return false;
+            *infoProduct=le16(data+off+0x17);
+            continue;
+        }
+#endif
         if (t[0]=='i' && t[1]==2 && le16(t+2)>=0x19 && le16(data+off+0x17)!=0x1c20)
             return false;
     }
@@ -118,10 +129,14 @@ bool samePointers(const Reader &r) {
 }
 }
 
+#if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
+static Result readBank(Bytes input,const BankReference &pin,Layout &out,SurfaceMinimum *summary) {
+#else
 #ifdef ORCHARD_COLD_BANK
 static
 #endif
 Result reviewBank(Bytes input,const BankReference &pin,Layout &out) {
+#endif
     out={};
     if (!matchesReference(input,pin)) return Result::wrongDevice;
     const Bytes bank{input.p,pin.span};
@@ -142,6 +157,23 @@ Result reviewBank(Bytes input,const BankReference &pin,Layout &out) {
     const auto records=r.records();
     if (records!=Result::layoutOnly) return records;
     if (r.layout.version!=0x86066200 || r.layout.oem!=1) return Result::wrongDevice;
+    // A successful comparison still yields a refusal and no layout.
+#if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
+    if (summary) {
+        uint32_t product=UINT32_MAX;
+        const auto &l=r.layout;
+        Layout ordinary{};
+        if (pin.extension==0x1c00 && samePointers(r,&product) && !product &&
+            l.tables.bytes%4==2 && l.scripts.bytes%4==1 &&
+            inspect(bank,ordinary)==Result::wrongDevice) {
+            const bool preos=l.preos.boot.bytes!=0;
+            const auto blocks=devinit::placement::minimum(l,preos);
+            if (blocks.imem && blocks.dmem)
+                *summary={blocks.imem,blocks.dmem,uint32_t(preos)};
+        }
+        return Result::ambiguous;
+    }
+#endif
     if (!samePointers(r)) return Result::ambiguous;
 #ifdef ORCHARD_COLD_BANK
     Layout ordinary{};
@@ -150,3 +182,15 @@ Result reviewBank(Bytes input,const BankReference &pin,Layout &out) {
     out=r.layout;
     return Result::layoutOnly;
 }
+
+#if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
+Result reviewBank(Bytes input,const BankReference &pin,Layout &out) {
+    return readBank(input,pin,out,nullptr);
+}
+
+bool compareSurfaceBank(Bytes input,const BankReference &pin,SurfaceMinimum &out) {
+    out={};
+    Layout empty{};
+    return readBank(input,pin,empty,&out)==Result::ambiguous && out.imem && out.dmem;
+}
+#endif

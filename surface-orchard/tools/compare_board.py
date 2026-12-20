@@ -44,8 +44,9 @@ def reviewed(reference, pin, *, bank=False):
     return _reference(reference, pin, bank)[1]
 
 
-def offline_layout(reference, pin, product, count, *, bank=False):
+def offline_layout(reference, pin, product, count, *, bank=False, surface=False):
     if (type(product) is not int or not 0<product<0xffff or product==0x1c20 or
+            type(surface) is not bool or (surface and product!=0x1c00) or
             type(count) is not int or not 1<=count<=5):
         raise ValueError("Invalid extension product or E0 bank count")
     data, _ = _reference(reference, pin, bank)
@@ -55,7 +56,8 @@ def offline_layout(reference, pin, product, count, *, bank=False):
     root = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         binary = Path(tmp)/"check-bank"
-        subprocess.run(["/usr/bin/clang++","-std=c++17","-Wall","-Wextra","-Werror",
+        mode = ["-DORCHARD_SURFACE_REPORT"] if surface else []
+        subprocess.run(["/usr/bin/clang++","-std=c++17","-Wall","-Wextra","-Werror",*mode,
                         "-O1","-fsanitize=address,undefined","-fno-sanitize-recover=all",
                         "-DORCHARD_BANK_REPLAY","-DORCHARD_DMEM_WORDS",
                         root/"tools/gp106_review_bank.cpp",root/"gpu/gp106/Vbios.cpp",
@@ -65,7 +67,9 @@ def offline_layout(reference, pin, product, count, *, bank=False):
     imem,dmem,preos = struct.unpack("<III",out)
     if not (1<=imem<=256 and 1<=dmem<=256 and preos in (0,1)):
         raise ValueError("Invalid layout report")
-    return (f"Reference layout only: PRE_OS {'present' if preos else 'absent'}, "
+    result = ("Surface structure only; strict layout rejected (zero BIT product)"
+              if surface else "Reference layout only")
+    return (f"{result}: PRE_OS {'present' if preos else 'absent'}, "
             f"minimum {imem} IMEM and {dmem} DMEM blocks of 256 bytes. "
             "No live comparison, capacity check, enrollment or firmware execution.")
 
@@ -91,17 +95,24 @@ if __name__=="__main__":
     source.add_argument("--reference-rom",type=Path,help="Independent full 576 KiB reference")
     source.add_argument("--reference-bank",type=Path,help="Test a repeating 512 KiB expansion ROM against all 576 KiB")
     parser.add_argument("--reference-sha256",required=True)
-    parser.add_argument("--offline-layout",nargs=2,type=lambda s:int(s,0),metavar=("PRODUCT","COUNT"),
-                        help="Only check a saved reference using the reviewed E0 product and bank count")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--offline-layout",nargs=2,type=lambda s:int(s,0),metavar=("PRODUCT","COUNT"),
+                      help="Only check a saved reference using the reviewed E0 product and bank count")
+    mode.add_argument("--offline-surface",type=int,choices=range(1,6),metavar="COUNT",
+                      help="Compare the observed Surface structure only; specify the independent E0 bank count")
     args = parser.parse_args()
     try:
         ref = args.reference_rom or args.reference_bank
         bank = args.reference_bank is not None
-        if args.offline_layout:
+        if args.offline_surface is not None:
+            print(offline_layout(ref,args.reference_sha256,0x1c00,args.offline_surface,bank=bank,surface=True))
+        elif args.offline_layout:
             print(offline_layout(ref,args.reference_sha256,*args.offline_layout,bank=bank))
         else:
             print(check(ref,args.reference_sha256,bank=bank))
     except (ValueError,KeyError,TypeError,RuntimeError,OSError,subprocess.SubprocessError,struct.error):
+        if args.offline_surface is not None:
+            parser.exit(1,"No Surface structure match. No driver request or approval.\n")
         if args.offline_layout:
             parser.exit(1,"No verified reference layout. Check build tools, complete reference and review inputs.\n")
         parser.exit(1,"No confirmed reference match. Check reference, pin and current One result.\n")

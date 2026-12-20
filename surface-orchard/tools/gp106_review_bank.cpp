@@ -19,13 +19,23 @@ int main() {
                         std::fgetc(stdin)==EOF && !std::ferror(stdin);
     if (ref.span<sizeof(aperture))
         std::memcpy(aperture+ref.span,aperture,sizeof(aperture)-ref.span);
+    const orchard::firmware::Bytes bytes{aperture,sizeof(aperture)};
+    SurfaceMinimum report{};
+    static_assert(sizeof(report)==3*sizeof(uint32_t));
     Layout l{};
-    const auto verdict=complete ? reviewBank({aperture,sizeof(aperture)},ref,l) : Result::malformed;
+    const auto verdict=complete ? reviewBank(bytes,ref,l) : Result::malformed;
+#ifdef ORCHARD_SURFACE_REPORT
+    // Only report this specific disagreement. Do not use this mode as
+    // a fallback for the normal checker or accept its positive verdict.
+    if (verdict==Result::ambiguous) compareSurfaceBank(bytes,ref,report);
+#else
+    if (verdict==Result::layoutOnly) {
+        const bool preos=l.preos.boot.bytes!=0;
+        const auto blocks=devinit::placement::minimum(l,preos);
+        report={blocks.imem,blocks.dmem,uint32_t(preos)};
+    }
+#endif
     std::fill_n(static_cast<volatile uint8_t *>(aperture),sizeof(aperture),uint8_t(0));
-    if (verdict!=Result::layoutOnly) return 77;
-    const bool preos=l.preos.boot.bytes!=0;
-    const auto blocks=devinit::placement::minimum(l,preos);
-    if (!blocks.imem || !blocks.dmem) return 77;
-    uint32_t report[]={blocks.imem,blocks.dmem,uint32_t(preos)};
-    return std::fwrite(report,1,sizeof(report),stdout)==sizeof(report) ? 0 : 1;
+    if (!report.imem || !report.dmem) return 77;
+    return std::fwrite(&report,1,sizeof(report),stdout)==sizeof(report) ? 0 : 1;
 }

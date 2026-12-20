@@ -15,6 +15,9 @@
 #include "Vbios.hpp"
 #if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
 #include "BankReference.hpp"
+#if defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS)
+#include "DevinitLayout.hpp"
+#endif
 #ifdef KERNEL
 #include <libkern/crypto/sha2.h>
 #else

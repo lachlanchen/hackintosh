@@ -111,8 +111,106 @@ static void checkBankBoundaries() {
     std::printf("Bank review: %u invalid structures, five aperture lengths refused.\n",refused);
 }
 
+#ifdef ORCHARD_DMEM_WORDS
+static void checkSurfaceBanks() {
+    unsigned tested=0,refused=0;
+    for (unsigned gap:{primary,primary*2,primary*3}) for (bool both:{false,true})
+    for (unsigned count=1;count<=5;++count) for (unsigned n:{0u,1u,15u,31u,60u}) {
+        auto b=directoryFixture(gap,both,n,count>1);
+        const unsigned bank=primary+gap;
+        if (count>2) {
+            Buffer extra(b.end()-1024,b.end()-512);
+            for (unsigned i=2;i<count;++i) b.insert(b.end()-512,extra.begin(),extra.end());
+        }
+        token(b,0,0,'i',2,25,version);
+        word(b,version+23,0);
+        word(b,init+22,62);
+        word(b,init+26,73);
+        const auto mem=bank+app+48+512+4*(n+n%7);
+        word(b,mem+60,73);
+        if (n==60) dword(b,mem+48,88*256);
+        checksum(b,0,primary);
+
+        uint32_t nv[25]{},ref[34]{};
+        nvgpu_directory(b.data(),unsigned(b.size()),nv);
+        vbios_reference(b.data(),unsigned(b.size()),ref);
+        assert(nv[20]==gap && ref[1]==bank && ref[3]==3+count && ref[11]==bank+directory);
+        assert(!std::memcmp(nv+21,ref+7,4*sizeof(uint32_t)) && nv[22]==62 && nv[24]==73);
+        for (unsigned i:{0u,1u}) {
+            const auto *a=nv+9*i,*p=ref+14+10*i;
+            assert(!std::memcmp(a,p,7*sizeof(uint32_t)) && a[7]==p[8] && a[8]==p[9]);
+        }
+        const unsigned span=n%2 ? 0x80000 : 0x90000;
+        fullWindow(b,span);
+        auto pin=fixturePin(b,span,false);
+        pin.banks=uint16_t(count);
+        SurfaceMinimum m{};
+        Layout empty{};
+        assert(reviewBank({b.data(),b.size()},pin,empty)==Result::ambiguous);
+        assert(!empty.primary.bytes && !empty.devinit.boot.bytes);
+        assert(compareSurfaceBank({b.data(),b.size()},pin,m));
+        auto instructions=[](const uint32_t *a) { return (a[7]+a[1]+a[3]+255)/256; };
+        const unsigned first=instructions(nv),second=instructions(nv+9);
+        assert(m.imem==(first>second ? first : second) && m.dmem==(nv[19]+nv[24]+255)/256);
+        assert(m.preos==unsigned(both) && (n!=60 || (m.imem==63 && m.dmem==89)));
+        ++tested;
+        auto no=[&](const Buffer &bad,const BankReference &other) {
+            m={1,1,1};
+            assert(!compareSurfaceBank({bad.data(),bad.size()},other,m));
+            assert(!m.imem && !m.dmem && !m.preos);
+            ++refused;
+        };
+        auto mismatch=pin;
+        mismatch.banks=count==1 ? 2 : 1;
+        no(b,mismatch);
+        b.back()^=1;
+        no(b,pin);
+        b.back()^=1;
+        if (span!=b.size()) continue;
+        // Re-pin each deliberate structural conflict. These must fail on
+        // the shape or address check, not because an old digest is stale.
+        auto fail=[&](Buffer &bad) {
+            checksum(bad,0,primary);
+            auto changed=fixturePin(bad,span,false);
+            changed.banks=pin.banks;
+            no(bad,changed);
+        };
+        for (unsigned off:{version,version+4,version+23,init+22,bank+pcir+6,
+                           bank+primary+(count-1)*512+pcir+6}) {
+            auto bad=b;
+            bad.at(off)^=1;
+            fail(bad);
+        }
+        auto bad=b;
+        token(bad,0,0,'i',2,24,version);
+        fail(bad);
+        bad=b;
+        word(bad,version+23,0x1c20);
+        fail(bad);
+        bad=b;
+        word(bad,init+26,74);
+        word(bad,mem+60,74);
+        fail(bad);
+        bad=b;
+        descriptor(bad,primary+app,n,true);
+        fail(bad);
+        bad=b;
+        dword(bad,mem+48,65536-72);
+        fail(bad);
+        bad=b;
+        std::memcpy(bad.data()+0x80000,bad.data()+bit,6);
+        fail(bad);
+    }
+    std::printf("Surface structures: %u dual-reader comparisons, %u refusals. No layouts returned.\n",
+                tested,refused);
+}
+#endif
+
 static void checkDirectory() {
     checkBankBoundaries();
+#ifdef ORCHARD_DMEM_WORDS
+    checkSurfaceBanks();
+#endif
     unsigned tested=0;
     for (unsigned gap:{primary,primary*2,primary*3}) for (bool both:{false,true})
     for (bool repeat:{false,true}) for (unsigned n=0;n<32;++n) {

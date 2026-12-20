@@ -27,5 +27,11 @@ struct BankReference {
 extern const BankReference catalog;
 #else
 Result reviewBank(firmware::Bytes, const BankReference &, Layout &);
+#ifdef ORCHARD_DMEM_WORDS
+// The Surface has an explicit zero BIT product. This comparison reports
+// only minimum memory requirements, never a programmable layout.
+struct SurfaceMinimum { uint32_t imem, dmem, preos; };
+bool compareSurfaceBank(firmware::Bytes, const BankReference &, SurfaceMinimum &);
+#endif
 #endif
 }

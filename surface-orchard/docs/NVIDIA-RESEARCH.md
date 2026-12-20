@@ -4297,6 +4297,40 @@ UEFI packages nor the base firmware updater supplied a verified
 independent board ROM. Do not use a historical BIOS string or the
 cache comparison to substitute for that reference.
 
+#### Compare a saved Surface extension
+
+The strict expansion reader rejects a present BIT i v2 product of zero.
+An absent or short field is not the same observation. The numeric word
+is interpreted as in [envytools](https://github.com/envytools/envytools/blob/master/nvbios/info.c#L46-L57);
+do not substitute the old [BIT B](https://nvidia.github.io/open-gpu-doc/BIOS-Information-Table/BIOS-Information-Table.html)
+board ID for it. The old One signature does not determine the number of
+homogeneous E0 records. Count them in a separate reviewed source first.
+
+If you have an independent local reference and its trusted digest, run
+the offline comparison with the reviewed E0 count (1 to 5). Choose
+`--reference-bank` instead for a 512 KiB bank with a hypothesized 64 KiB
+repeated tail. Do not upload the file or its digest.
+
+```sh
+python3 -B tools/compare_board.py --offline-surface "$E0_COUNT" --reference-rom "$KNOWN_BOARD_ROM" --reference-sha256 "$APPROVED_SHA256"
+```
+
+The [comparison](../gpu/gp106/BankAgreement.inc) requires the 1C20
+primary, EFI span, 1C00 extension chain, terminal NVIDIA image, version
+and OEM, an explicit zero, two- and one-byte table and script tails,
+and unambiguous addresses. Both ordinary readers must still refuse.
+Success means only the host computed lower bounds on memory requirements;
+no programming layout, byte offsets or firmware payload leave the reader.
+This command does not contact the GPU. It is not a way to enroll a ROM.
+
+On 24G720, two reference parsers agreed on 150 **generated** structures,
+including examples reproducing the 63/89-block estimate, with 1,020
+negative checks. The command accepted full and repeated-bank fixtures
+and refused the wrong count; strict mode rejected the same long zero
+record. The cold job object retained its original hash and 34 imports.
+There is still no independent physical reference or demonstrated GPU
+execution.
+
 #### Readback after controller completion
 
 `pmu-post` is a separate **host experiment and relocatable object**.
