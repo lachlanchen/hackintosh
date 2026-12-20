@@ -365,9 +365,10 @@ def report(only_trial=False):
             fusion.update(fusion_trial="manual",fusion_next=steps[0])
             if "board" in row:
                 fusion["fusion_board"]=True
-            if row.get("receipt"):
+            if row.get("receipt") or row.get("one"):
                 from fusion_state import receipt_cover
                 receipt_cover(registry)
+            if row.get("receipt"):
                 fusion["fusion_receipt"]=True
             if row.get("paths"):
                 fusion["fusion_paths"]=True
@@ -540,20 +541,27 @@ def login_check(request):
     try:
         failure["boot_session"] = str(UUID(run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip())).upper()
         armed = request.exists()
-        if armed:
-            save_report(request.parent, failure)
+        save_report(request.parent, failure)
         for attempt in (1,2):
             try:
                 result = report(only_trial=not armed)
-                break
+                if result is not None or attempt==2:
+                    break
             except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
                 if attempt == 2: raise
-                time.sleep(3)
+            # Early login can precede driver enumeration. Retry an empty
+            # inventory, never a failed hardware action or an invalid triple.
+            time.sleep(3)
         if result is not None:
+            if not isinstance(result, dict) or UUID(str(result.get("boot_session")))!=UUID(failure["boot_session"]):
+                raise ValueError("Boot changed during login observation")
             result["observation_status"] = "complete"
             result["observation_attempts"] = attempt
             open_when_ready(request,result)
             save_report(request.parent,result)
+        else:
+            save_report(request.parent, dict(failure, observation_status="no-trial",
+                                             observation_attempts=attempt))
         return 0
     except (OSError,ValueError,plistlib.InvalidFileException,subprocess.SubprocessError) as e:
         failure["observation_error"] = type(e).__name__

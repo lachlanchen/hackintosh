@@ -18,6 +18,7 @@ def sequence(one=True, *, skip=True, ready=True):
     login = {"fusion_"+k:True for k in flags}
     login.update(fusion_trial="waiting", fusion_next="identify", station_video=True)
     if one:
+        del login["fusion_receipt"]
         login.update(fusion_one=True, fusion_peer=True)
     row = dict(generation="a"*64, gpu="identify", inventory="awaiting-memory", board="awaiting-inventory",
                camera=state.WAIT, ir=state.IDLE, radio=state.WAIT, attached=False, station_video=True,
@@ -56,6 +57,23 @@ def sequence(one=True, *, skip=True, ready=True):
 
 
 class ForegroundTests(unittest.TestCase):
+    def test_peer_does_not_use_the_legacy_clock(self):
+        login, samples = sequence()
+        self.assertEqual(state.profile_name(login), "one.cfg")
+        for unexpected in (True, False, 1, None):
+            bad = dict(login, fusion_receipt=unexpected)
+            self.assertRaises(ValueError, daily.plan, bad, samples[0], "skip")
+        opts = dict(board=True, paths=True, drain=True, lease=True, pmu=True, audit=True, one=True)
+        for action in ("measure-clock", "clock-status"):
+            self.assertRaises(ValueError, trial.arguments, action, **opts)
+        self.assertRaises(ValueError, trial.arguments, "map-radio", receipt=True, **opts)
+        self.assertEqual(trial.arguments("start", **opts)[1], "--start-core")
+        self.assertEqual(trial.manual_actions(*samples[-1]), ())
+        self.assertEqual(trial.manual_actions(*sequence(ready=False)[1][-1]), ("resume-color",))
+        self.assertEqual(trial.manual_actions(*sequence(False)[1][-1]), ("measure-clock", "clock-status"))
+        for row, steps in samples[:-1]:
+            self.assertEqual(trial.manual_actions(row, steps), steps)
+
     def test_exact_orders_and_no_hidden_driver_operations(self):
         for one in (False, True):
             for skip in (False, True):

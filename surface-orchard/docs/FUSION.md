@@ -30,6 +30,37 @@ See [board comparison](NVIDIA-RESEARCH.md#one-board-comparison) and
 used without a peer. Neither the menu nor a successful test boot is CUDA
 execution or a working AirDrop transfer.
 
+### Physical One T, 2026-12-20
+
+One T actually reports `peer-home-v1` **without** Dock's standalone
+`OrchardStationReceipt=rx-v1`. The previous login check required both.
+The observer now accepts only the pinned peer triple, checks the typing
+guard independently, and does not send or suggest the old clock commands
+on One. A login probe replaces the previous record before enumeration,
+rechecks one empty inventory after three seconds, and rejects a changed
+boot. These checks do not start a device.
+
+On the private-station revision, all four [GTX checks](NVIDIA-RESEARCH.md#one-board-comparison)
+ended with released hardware. The foreground `./orchard devices --finish`
+then checked and closed CIO2, qualified the radio domain and published
+the station. The 723,540-byte firmware upload completed in 2,762 blocks
+without a retry. The initial shared firmware addresses read back distinct.
+The first power handoff turned on Apple Wi-Fi but did **not** see a scan
+completion during its wait. It correctly left the cameras sealed. A
+separate `./orchard handoff cameras` observed fresh scan completions
+while disconnected and released both color streams without a reboot.
+Do not repeat firmware startup to resume this step.
+
+The owner selected a network in Apple's menu. CoreWLAN reported 5 GHz
+station mode and IPv4, and an interface-bound Apple HTTPS request
+returned 200 with the existing primary adapter unchanged. This was
+**not** automatic association. Camera build 11 advertised front and
+rear video, enhanced on both and rear mirrored. No frames, audio,
+IR exposure, AirDrop transfer, GPU kernel or automatic T startup were
+tested successfully. The [Bluetooth service](references/STALLS.md#dock-and-one)
+could not initialize the controller. The current channel was outside
+the three home channels and no Apple peer was observed.
+
 ### Foreground device handoff
 
 On One **T** or the manual Dock entry, `./orchard devices` alone is
@@ -68,8 +99,8 @@ If the display or indicators change unexpectedly, interrupt the
 foreground command and [stop the trial](#startup). Do not rely on a
 software display query. Check `./orchard wifi-link`, `./orchard bluetooth --controller`
 and `./orchard cameras` separately. Physical Dock: the read-only command
-recognized the published station and color access. Only the individual
-transitions have run on hardware; both combined actions have host tests.
+recognized the published station and color access. On One, the combined
+finish ran with the follow-up above. The combined skip is host-tested.
 
 ### Reproduce the One checks
 

@@ -18,6 +18,24 @@ import undo_front as undo
 
 
 class NormalFrontTests(unittest.TestCase):
+    def test_unarmed_login_replaces_stale_success_even_if_enumeration_is_empty(self):
+        current="20260000-0000-4000-8000-000000000002"
+        other="20260000-0000-4000-8000-000000000001"
+        for last,status,rc in ((None,"no-trial",0),({"boot_session":current},"complete",0),
+                               ({"boot_session":other},"incomplete",1), ({}, "incomplete", 1),
+                               ({"boot_session":None}, "incomplete", 1)):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(observer,"run",return_value=current.encode()), \
+                 patch.object(observer,"report",side_effect=[None,last]) as probe, \
+                 patch.object(observer.time,"sleep") as pause,patch.object(observer,"open_when_ready") as viewer:
+                folder=Path(tmp)
+                observer.save_report(folder,dict(boot_session=other,observation_status="complete"))
+                self.assertEqual(observer.login_check(folder/"unused"),rc)
+                data=json.loads((folder/"last-trial-login.json").read_bytes())
+                self.assertEqual((data["boot_session"],data["observation_status"]),(current,status))
+                self.assertEqual(probe.call_count,2)
+                pause.assert_called_once_with(3)
+                if status!="complete": viewer.assert_not_called()
+
     def test_login_timeout_does_not_leave_a_stale_success_or_open_camera(self):
         current="20260000-0000-4000-8000-000000000002"
         with tempfile.TemporaryDirectory() as d, patch.object(observer,"run",return_value=current.encode()), \

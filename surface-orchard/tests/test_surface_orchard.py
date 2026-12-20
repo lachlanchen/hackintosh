@@ -67,7 +67,9 @@ class DiagnosticsTests(unittest.TestCase):
                 self.assertEqual(app.check_cameras(data | {field:value},"11","11"),77)
             self.assertEqual(app.check_cameras(data,"11","10"),77)
             probe.assert_not_called()
-            for row in (data,data|dict(fusion_one=True,fusion_peer=True)):
+            one=data|dict(fusion_one=True,fusion_peer=True)
+            del one["fusion_receipt"]
+            for row in (data,one):
                 live.return_value=row
                 self.assertEqual(app.check_cameras(row,"11","11"),0)
                 probe.assert_called_with("11","sealed")

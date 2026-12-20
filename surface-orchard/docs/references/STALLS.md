@@ -217,6 +217,16 @@ service is stable **before** investigating audio or AirDrop.
 
 ### Dock and One
 
+Physical One T on 2026-12-20: the HCI personality matched and macOS
+selected the internal Marvell USB transport. The USB device had the
+new label, but both USB interfaces retained the original product name.
+The Bluetooth log reached device open and configuration, then reported
+HCI initialization failure (restart reason 108). Three additional service
+launches in 30 seconds, last exit nonzero. USB matching alone did not
+restore power. This is a different boundary from a missing device and
+does not establish that the interface names are causal. Wi-Fi traffic
+and camera access were independently confirmed. No pairing was removed.
+
 The 2026-12-20 Dock test is different from a missing radio. Marvell
 firmware finished and the internal 1286:204c HCI appeared on HS06,
 but there were three additional Bluetooth service launches in 45

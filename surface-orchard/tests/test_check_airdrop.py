@@ -291,7 +291,7 @@ class StationCheck(unittest.TestCase):
         state=dict(macos_build="24G720",boot_session="private",station_video=True,
                    fusion_trial="manual",fusion_next="measure-clock",fusion_station=10,
                    fusion_role_result=1,fusion_initial_roles=2,marvell_interface_published=True)
-        state.update({"fusion_"+k:True for k in ("board","receipt","paths","roles","drain","lease",
+        state.update({"fusion_"+k:True for k in ("board","paths","roles","drain","lease",
                       "pmu","audit","handoff","pace","owner","mirror","span","proof","step","bridge",
                       "dock","one","peer")})
         port={"IOObjectClass":"OrchardPeerPort","BSD Name":"awdl2","IORegistryEntryID":40,
@@ -305,6 +305,7 @@ class StationCheck(unittest.TestCase):
         replaced=dict(full,IORegistryEntryChildren=[self.en,self.infra,port,dict(sky,IORegistryEntryID=42)])
         run.return_value.returncode=0
         for last,card,bt,rc in ((state,full,9,0),(state,replaced,9,77),(state,full,None,77),
+                 (dict(state,fusion_receipt=True),full,9,77),
                  (dict(state,boot_session="changed"),full,9,77),(dict(state,fusion_peer=False),full,9,77),
                  (state,dict(full,OrchardPeerFirmwareBit15=True),9,77),
                  (state,dict(full,IOLinkStatus=1),9,77)):

@@ -137,7 +137,7 @@ def observe(login, *, board_reference=None):
             "Changed physical BAR profile")
     require(row.get("mirror",False) is login.get("fusion_mirror",False),
             "ROM or mapper selection policy changed since login")
-    if row.get("receipt"):
+    if row.get("receipt") or row.get("one"):
         from fusion_state import receipt_cover
         receipt_cover(registry)
     require(row["passive_legacy"] is login.get("fusion_passive_legacy",False),
@@ -180,9 +180,13 @@ def mapper_helper(action,pmu,audit=False):
 
 
 def arguments(action, *, board=False, receipt=False, paths=False, drain=False, lease=False, pmu=False,
-              audit=False):
+              audit=False, one=False):
     require(not receipt or board, "Receipt helper requires the board trial")
-    require(not paths or receipt, "Engine helper requires the combined receipt trial")
+    require(not one or (one is True and not receipt and audit and board and paths),
+            "Wrong peer helper plan")
+    require(not one or action not in ("measure-clock","clock-status"),
+            "One has no standalone station clock. Use ./orchard airdrop for peer status")
+    require(not paths or receipt or one, "Engine helper requires the combined receipt or peer trial")
     require(not drain or paths, "Power helper requires the engine reader")
     require(not lease or drain, "Domain helper requires the power window")
     require(not pmu or lease, "Host survey requires the direct mapper")
@@ -324,6 +328,14 @@ def verify_video_link(login, before, *, expected=None):
                 "Wi-Fi changed before camera release. No request")
 
 
+def manual_actions(row, steps):
+    # The stored observation uses measure-clock to denote a published station.
+    # One owns its clock in the peer worker; these are not user commands on One.
+    if row.get("one") is True:
+        return tuple(s for s in steps if s not in ("measure-clock", "clock-status"))
+    return steps
+
+
 def check(action=None, *, stop=False, proof_only=False, color_from=None, handoff_from=None):
     login = login_snapshot()
     try:
@@ -360,7 +372,7 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None, handoff
     verify_stream_release(("11",))
     require(camera_wiring(), "Camera sensor buses not confirmed")
     if action:
-        allowed = action in steps
+        allowed = action in manual_actions(row, steps)
         if action=="power-on":
             allowed = eligible(row,steps)
         require(allowed and sys.stdin.isatty(), "Wrong phase or not in a local terminal")
@@ -404,6 +416,8 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None, handoff
         print("PMU:",row.get("pmu_result","estimate only" if "trailer" in row else "not observed"),"(no initialization or execution)")
     if receipt:
         print("Typing guard confirmed. Clock report includes bounded station receipt counts.")
+    elif row.get("one"):
+        print("Typing guard confirmed. One uses the peer worker, not the standalone clock survey.")
     if row.get("roles"):
         print(role_note(row["role_result"],row.get("initial_roles")) if "role_result" in row else "Firmware role survey pending.")
     print("IR:",", ".join(row["ir"]))
@@ -414,8 +428,10 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None, handoff
             print("./orchard handoff cameras checks station progress without needing a network or opening video.")
         else:
             print("Once joined: ./orchard handoff cameras (no preview). Clock checks are optional.")
+    elif not manual_actions(row, steps):
+        print("For peer status: ./orchard airdrop (read only).")
     else:
-        print("Next manual step:", " or ".join(steps))
+        print("Next manual step:", " or ".join(manual_actions(row, steps)))
     if row.get("private_station"):
         print("One radio: private address checks loaded. No peer connection inferred.")
     if not action:
@@ -441,7 +457,7 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None, handoff
     if action=="power-on":
         return station_power(login,before)
     args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths,drain=drain,
-                             lease=lease,pmu=pmu,audit=audit)]
+                             lease=lease,pmu=pmu,audit=audit,one=row.get("one",False))]
     if action in GPU or handoff_from is not None:
         authorized_before_submit(login, before)
     if action in GPU:

@@ -1261,6 +1261,8 @@ class CombinedTrial(unittest.TestCase):
             self.w.update(f.marks(("peer-home",)))
             self.assertRaises(ValueError,self.next)
             self.radio["OrchardStationRoles"]="peer-home-v1"
+            self.assertRaises(ValueError,self.next)
+            del self.radio["OrchardStationReceipt"]
             self.assertEqual(self.next(),initial)
             with patch.dict(self.gpu,OrchardBoardFootprint=0x10000001):
                 self.assertRaises(ValueError,self.next)
@@ -1277,7 +1279,7 @@ class CombinedTrial(unittest.TestCase):
             runner.return_value.returncode=1
             login=post.report(only_trial=True)
             if receipt:
-                self.assertIs(login["fusion_receipt"],True)
+                self.assertIs(login.get("fusion_receipt",False),not one)
                 with patch.dict(keyboard,OrchardTypingGuard=False):
                     denied=post.report(only_trial=True)
                     self.assertEqual(denied["fusion_trial"],"unconfirmed")
@@ -1340,7 +1342,7 @@ class CombinedTrial(unittest.TestCase):
             if receipt:
                 with patch.dict(keyboard,OrchardTypingGuard=False):
                     self.assertRaises(ValueError,request.observe,login)
-            for marker in (not receipt,1,None):
+            for marker in (not (receipt and not one),1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_receipt":marker})
             for marker in (not paths,1,None):
                 self.assertRaises(ValueError,request.observe,login | {"fusion_paths":marker})

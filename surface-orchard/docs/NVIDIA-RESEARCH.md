@@ -3487,6 +3487,19 @@ not establish firmware trust, initialize VRAM or provide CUDA.
 
 #### One board comparison
 
+**Physical One T, 2026-12-20.** The four one-shot helper round trips
+were 176, 185, 185 and 2,845 ms including process startup. GP106 A1
+matched, the private mapper released 12 host pages, the firmware marker
+was clear, and the board reader restored PCI state. The actual NVIDIA
+NPDS E0 record reports product `1c00`, not the PCI endpoint's `1c20`.
+BIT i's product word was zero. The historical BIOS version matched,
+but the trailer also differed. The table and script tails were two and
+one bytes respectively. The diagnostic estimate was 63 instruction
+blocks and 89 data blocks with the PMU occupied. This is not a grant
+to run devinit. Result 77, `unrecognized-and-released`. Do not repeat
+or treat a matching product family as an approved image. No GPU
+execution, CUDA or NVML.
+
 **Physical Dock, 2026-12-20.** Identification, host memory, engine
 inventory and the two board passes took 122, 183, 185 and 2,789 ms
 respectively on this boot. PCI state restored. The A1 identification

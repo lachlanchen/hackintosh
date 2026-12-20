@@ -101,13 +101,15 @@ def drivers(loaded, inventory_uuid, *, legacy_absent=False, station_video=False,
     radio = BOARD_WIFI_UUID if board else WIFI_UUID
     if board:
         require(station_video, "Board reader requires the station video release")
-    if receipt:
+    # One uses its own firmware clock, not the station rx-v1 survey.
+    require(not one or not receipt, "Unexpected standalone clock on peer build")
+    if receipt or one:
         require(board, "Receipt survey requires the board build")
         rows=[line for line in loaded.splitlines() if "com.xavier.BigSurfaceHIDDriver" in line]
         require(len(rows)==1 and re.search(r"\bcom\.xavier\.BigSurfaceHIDDriver\s+\(1\.0\.0\)\s+"+
                 TYPING_UUID+r"\b",rows[0],re.I), "Missing or ambiguous typing trial")
         radio=RECEIPT_UUID
-    require(not paths or receipt, "Engine report requires the combined receipt build")
+    require(not paths or receipt or one, "Engine report requires the combined receipt or peer build")
     if roles:
         require(paths, "Role survey requires the combined engine reader")
         radio=ROLE_UUID
@@ -231,7 +233,8 @@ def profile_name(data):
             ("identify","map-and-release","inspect-engines","inspect-board")):
         return UNKNOWN_PROFILE
     if "fusion_lease" in data:
-        if flag and all(data.get("fusion_"+k) is True for k in ("board","receipt","paths","roles","drain","lease")):
+        clock_ok=("fusion_receipt" not in data if data.get("fusion_one") else data.get("fusion_receipt") is True)
+        if flag and clock_ok and all(data.get("fusion_"+k) is True for k in ("board","paths","roles","drain","lease")):
             if data.get("fusion_audit"):
                 if data.get("fusion_owner"):
                     if data.get("fusion_span"):
