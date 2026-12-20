@@ -4604,6 +4604,26 @@ passed and twelve mismatched combinations returned 77. The reviewed-bank
 kernel object and all 34 imports were unchanged. No PMU, VRAM, CUDA
 or NVML execution follows from these comparisons.
 
+#### Comparing sources before the transfer
+
+The same `--nvdriver` command compares the **addresses** of code, data,
+tables and scripts. A staged payload can match byte for byte even when
+its source differs. [nvdriver's image map](https://github.com/nvdriver/nvdriver/blob/e4159100d7148f62c53b6d48fc6e8174446b7f57/src/nvidia/src/gpu/vbios_devinit.rs#L261-L307)
+can locate the first extension from the primary and EFI lengths without
+validating the subsequent NVIDIA NPDS chain. Its [DEVINIT interface](https://github.com/nvdriver/nvdriver/blob/e4159100d7148f62c53b6d48fc6e8174446b7f57/src/nvidia/src/gpu/vbios_devinit.rs#L440-L456)
+supplies table and script pointers. The direct path takes them from the
+BIOS initialization token. Neither correct bytes nor a matching offset
+confirms the product ID.
+
+On 240 generated Surface-shaped images, the Rust reader agreed with
+Nouveau and nvgpu on code and data across three EFI lengths, both
+public last-image values, one through five E0 records and both PRE_OS
+variants. The tables and scripts matched by content in all 240. Only
+60 also matched by address. All 180 redirects to identical copies in
+the extension raised the separate `sourcePointers` concern. No case
+produced a programming layout. This does not resolve the Surface's
+physical ROM identity or change any firmware used by the machine.
+
 #### Transfer coverage at the Surface bounds
 
 The physical One result estimated **63 instruction and 89 data

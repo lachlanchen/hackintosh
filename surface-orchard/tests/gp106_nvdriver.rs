@@ -22,6 +22,10 @@ pub struct Output {
     pub data_size: u32,
     pub table_span: u32,
     pub script_span: u32,
+    pub code_source: u32,
+    pub data_source: u32,
+    pub table_source: u32,
+    pub script_source: u32,
 }
 
 /// # Safety
@@ -42,5 +46,9 @@ pub unsafe extern "C" fn nvdriver_pack(ptr: *const u8, n: usize, out: *mut Outpu
     out.data_size = packed.data_buf_size;
     out.table_span = img.tables_size;
     out.script_span = img.scripts_size;
+    out.code_source = img.ucode_rom_offset as u32;
+    out.data_source = out.code_source + img.dmem_offset;
+    out.table_source = img.tables_rom_off as u32;
+    out.script_source = img.scripts_rom_off as u32;
     1
 }

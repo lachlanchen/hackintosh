@@ -8,8 +8,9 @@ namespace {
 struct Packed {
     uint8_t code[65536], data[65536];
     uint32_t codeSize, dataSize, tableSpan, scriptSpan;
+    uint32_t codeSource, dataSource, tableSource, scriptSource;
 };
-static_assert(sizeof(Packed)==2*65536+16);
+static_assert(sizeof(Packed)==2*65536+32);
 extern "C" uint32_t nvdriver_pack(const uint8_t *,size_t,Packed *);
 
 // Reconstruct the words accessed by the register transcript. A DMA hole
@@ -151,7 +152,67 @@ static void compareSurfaceSpans() {
                 tested,covered,contiguous);
 }
 
+static void compareSources() {
+    // Equal bytes from a second bank are not evidence of address agreement.
+    unsigned matches=0,aliases=0;
+    for (unsigned gap:{primary,2*primary,3*primary}) for (bool both:{false,true})
+    for (unsigned count=1;count<=5;++count) for (bool publicLast:{false,true})
+    for (unsigned mirror=0;mirror<4;++mirror) {
+        auto b=directoryFixture(gap,both,0,count>1);
+        if (count>2) {
+            Buffer extra(b.end()-1024,b.end()-512);
+            for (unsigned i=2;i<count;++i) b.insert(b.end()-512,extra.begin(),extra.end());
+        }
+        const unsigned bank=primary+gap, mem=bank+app+48+512;
+        b.at(primary+pcir+21)=publicLast ? 128 : 0;
+        token(b,0,0,'i',2,25,version);
+        word(b,version+23,0);
+        word(b,init+22,62);
+        word(b,init+26,73);
+        word(b,512+62,0);
+        for (unsigned j=73;j<76;++j) b.at(640+j)=0;
+        std::memcpy(b.data()+bank+512,b.data()+512,64);
+        std::memcpy(b.data()+bank+640,b.data()+640,76);
+        dword(b,mem+40,128);
+        dword(b,mem+44,512+(mirror&1 ? primary : 0));
+        dword(b,mem+48,192);
+        dword(b,mem+52,640+(mirror&2 ? primary : 0));
+        word(b,mem+60,73);
+        checksum(b,0,primary);
+
+        uint32_t nv[25]{},ref[34]{};
+        nvgpu_directory(b.data(),unsigned(b.size()),nv);
+        vbios_reference(b.data(),unsigned(b.size()),ref);
+        Packed other{};
+        assert(nvdriver_pack(b.data(),b.size(),&other)==1);
+        assert(ref[1]==bank && ref[3]==count+3 && nv[20]==gap);
+        assert(nv[0]==ref[14] && nv[0]==other.codeSource && nv[4]==ref[18] && nv[4]==other.dataSource);
+        assert(!std::memcmp(nv+21,ref+7,4*sizeof(uint32_t)));
+        assert(other.tableSpan==64 && other.scriptSpan==73);
+        assert(other.tableSource==512+(mirror&1 ? bank : 0));
+        assert(other.scriptSource==640+(mirror&2 ? bank : 0));
+        assert(!std::memcmp(other.data+128,b.data()+nv[21],64));
+        assert(!std::memcmp(other.data+192,b.data()+nv[23],73));
+        const bool different=other.tableSource!=nv[21] || other.scriptSource!=nv[23];
+        assert(different==bool(mirror));
+
+        fullWindow(b,0x80000);
+        auto pin=fixturePin(b,0x80000,false);
+        pin.banks=uint16_t(count);
+        const orchard::firmware::Bytes bytes{b.data(),b.size()};
+        SurfaceMinimum m{};
+        Layout empty{};
+        assert(compareSurfaceBank(bytes,pin,m) && m.conflicts==(different ? uint32_t(sourcePointers) : 0u));
+        assert(reviewBank(bytes,pin,empty)==Result::ambiguous && !empty.primary.bytes);
+        if (different) ++aliases; else ++matches;
+    }
+    assert(matches==60 && aliases==180);
+    std::printf("DEVINIT sources: %u agreements and %u identical-byte aliases detected. Generated only.\n",
+                matches,aliases);
+}
+
 static void comparePacks() {
+    compareSources();
     compareSurfaceSpans();
     unsigned total=0,same=0;
     for (unsigned gap:{0u,4096u,8192u}) for (unsigned n:{0u,1u,31u,60u})
