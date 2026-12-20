@@ -8,13 +8,52 @@ Status: **bring-up in progress**. Milestones are reported separately:
 | `OrchardCamera.kext` builds, links against 24G720 | done |
 | Legacy auxiliary kext | attached on the recovery boot, absent on the measured front-scene boot |
 | Front sensor identity probe | passed on physical CAMF on 24G720: OV5693 chip ID 0x5690, shutdown readback succeeded |
-| Orchard Camera viewer | build 8 activated on devices.cfg; notarized build 10 available for verified upgrades |
+| Orchard Camera viewer | build 11 installed; front and rear video formats verified on Auto |
 | Sensor power-up and OV5693 chip id over I2C | confirmed; the owner observed the white indicator during the frame test |
 | CSI-2 frames received by CIO2 DMA | unbinned crop returned one complete 640 x 480 sensor-generated test frame; the binned trial did not |
 | Image processing to a usable picture | visible OV5693 scene at 2 fps on warmup; continuous USB trial delivered 640 x 480 at 24 fps with standard framing |
 | macOS camera (CMIO extension) usable by FaceTime/Zoom/Chrome | [enhancement and rear mirror](#camera-processing) confirmed by property readback; other apps unverified |
 | Rear OV8865 | physical ID, RAW10 bars and shutdown passed; owner confirmed live scene on devices.cfg |
-| Infrared OV7251 | [White indicator and guarded standby ID 0x7750](#white-indicator-and-passive-standby-trial) and [physical vertical bars](#ir-vertical-pattern) passed. No scene preview yet. |
+| Infrared OV7251 | [White indicator and guarded standby ID 0x7750](#white-indicator-and-passive-standby-trial) and [physical vertical bars](#ir-vertical-pattern) passed. [Independent passive still](#independent-passive-infrared) prepared, not yet demonstrated. |
+
+## Independent passive infrared
+
+The [Plus profile](FUSION.md#plus) separates the infrared check from
+the GTX and Marvell sequences. Auto and the internal loader do **not**
+gain this operation. No boot captures an infrared scene. The IR emitter
+is not used. A passive monochrome still needs ambient light and is not
+a video stream, depth map or authentication service.
+
+At the Surface, with work saved, AC connected, screen visible and both
+lights off, close all camera clients. As the signed-in user in Terminal:
+
+```sh
+./orchard infrared
+sudo -v
+./orchard infrared --prepare-still
+```
+
+1. Proceed only if status is **idle**. Confirm `READY` for the white
+   indicator check. If the light does not come on by itself and go off,
+   cancel. Only after seeing that cycle, confirm `WHITE` within 60 seconds.
+2. The helper checks standby and the sensor's internal vertical bars.
+   Do not continue if either light remains on. Confirm `STILL` only to
+   allow one passive 640 x 480 exposure.
+3. Within the displayed deadline (at most 30 seconds), open Orchard
+   Camera, select **Surface Infrared Camera** and click **Still**.
+   Starting a color stream instead cancels the pending preview. Check
+   that the white light goes out. The helper never reads an image.
+
+Do not repeat an interrupted test. An expired ticket, a different
+controller, power transition or unconfirmed shutdown is a stop, not
+permission to start over. The [local helper](../tools/independent_infrared.py)
+checks the build, camera wiring, matching helpers, closed clients and
+boot identity. The [driver](../camera/mapper/CameraGate.inc) checks the
+mapping lifetime under the same lock as RGB. It keeps the legacy probe
+and still controls closed. A shutdown failure invalidates both paths.
+The new build passed host-side lock, mapping, lifetime and interlock
+tests. The physical bars above are from the earlier attended driver,
+not a scene captured with this build.
 
 ## Hardware (from this machine's DSDT, `private/trial-acpi/0002-DSDT.dsl`)
 

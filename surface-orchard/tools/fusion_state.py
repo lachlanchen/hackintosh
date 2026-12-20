@@ -252,12 +252,16 @@ def profile_name(data):
     return "all.cfg" if flag else "fusion.cfg"
 
 
+def automatic_profile(data):
+    return "plus.cfg" if data.get("auto_passive") is True else "auto.cfg"
+
+
 def wifi_status(data):
     """Distinguish independent startup from a manual handoff. Neither proves connectivity."""
     if data.get("fusion_trial") == "auto":
         if data.get("marvell_interface_published") is True and data.get("fusion_station"):
-            return "auto.cfg: native station published. Link and traffic need separate checks."
-        return "auto.cfg: AC station startup: " + str(data.get("auto_radio", "unconfirmed"))
+            return automatic_profile(data) + ": native station published. Link and traffic need separate checks."
+        return automatic_profile(data) + ": AC station startup: " + str(data.get("auto_radio", "unconfirmed"))
     if data.get("fusion_trial")=="stopped":
         return "Stopped for this boot. No radio or GPU requests."
     if (data.get("fusion_trial")=="unconfirmed" and data.get("fusion_gpio_fault") in ("front","rear")
@@ -286,7 +290,8 @@ def camera_status(data):
     if data.get("fusion_trial") == "auto":
         if (data.get("macos_build") == "24G720" and data.get("auto_video") in ("rgb-ready", "rgb-on-demand")
                 and type(data.get("auto_camera")) is int and 0 < data["auto_camera"] < 1 << 64):
-            return "Auto: front and rear color video on demand, independent of Wi-Fi. IR locked."
+            policy = "Passive IR requires local approval." if data.get("auto_passive") is True else "IR locked."
+            return "Auto: front and rear color video on demand, independent of Wi-Fi. " + policy
         return "Auto: independent camera driver not confirmed."
     step = data.get("fusion_next")
     if data.get("fusion_trial")=="stopped":
@@ -506,7 +511,7 @@ def camera_gpio_fault(nodes):
     return None
 
 
-def check_camera(cam, *, audit=False):
+def check_camera(cam, *, audit=False, passive=False):
     numbers = {"FrontSceneABI":1,"RearSceneABI":1,"InfraredPreviewABI":1,
                "RearContinuousRate":24,"FrontContinuousRate":24,"FrontSceneWarmup":3,"FrontBurstCount":4}
     require(all(type(cam.get(k)) is int and cam[k]==v for k,v in numbers.items()) and
@@ -517,7 +522,9 @@ def check_camera(cam, *, audit=False):
     ir = tuple(cam["Infrared"+key+"Status"] for key in ("Light","ID","Pattern","Preview"))
     if "InfraredPreviewDeadlineUS" in cam or ir[-1]=="armed":
         until=cam.get("InfraredPreviewDeadlineUS")
-        require(audit and ir==ARMED and cam["OrchardCameraMapState"]==MAPPED and
+        allowed = (passive and not audit and cam.get("OrchardInfraredPolicy")=="passive-once-v1" and
+                   cam.get("OrchardBootPolicy")=="independent-video-v1" and cam["OrchardCameraMapState"]=="rgb-ready")
+        require((allowed or (not passive and audit and cam["OrchardCameraMapState"]==MAPPED)) and ir==ARMED and
                 type(until) is int and 0<until<1<<64, "Unconfirmed IR approval")
     return ir
 

@@ -5,6 +5,7 @@ from fusion_state import (CAMERA, CAMERA_KEYS, GPU, ONE_GPU_UUID, RADIO_KEYS, RO
                           WIFI, device, roles_match)
 
 CAMERA_UUID = "9912CF41-9952-3E56-B63D-DF6343D80F50"
+PASSIVE_UUID = "CCF81528-14DC-3657-B1F9-1347E265E1AF"
 WIFI_UUID = "5C1D314C-276B-3A89-A113-8C0ED5FB4C48"
 
 
@@ -14,13 +15,17 @@ def loaded_once(loaded, name, version, uuid):
                                         r"\)\s+" + uuid + r"\b", rows[0], re.I) is not None
 
 
-def color(nodes):
+def color(nodes, *, passive=False):
     parent, = nodes
+    tags = CAMERA_KEYS + ("cio2-expired-seal", "independent-video")
+    if passive:
+        tags += ("independent-passive",)
     cam = device(parent, "0:20:3", (0x8086, 0x9d32, 0x8086, 0x7270, 1, 0x048000),
-                 CAMERA_KEYS + ("cio2-expired-seal", "independent-video"), "OrchardFrontVideo", CAMERA)
+                 tags, "OrchardFrontVideo", CAMERA)
     value = cam.get("OrchardCameraMapState")
     if (len(parent["IORegistryEntryChildren"]) == 1 and cam.get("IOPCIUseDeviceMapper") is True and
             cam.get("OrchardBootPolicy") == "independent-video-v1" and
+            (cam.get("OrchardInfraredPolicy") == "passive-once-v1" if passive else "OrchardInfraredPolicy" not in cam) and
             value in ("rgb-on-demand", "rgb-ready", "blocked", "expired")):
         return value, cam.get("IORegistryEntryID")
     return "unconfirmed", None
@@ -66,11 +71,14 @@ def observe(loaded, cameras, radios, controllers):
     # Never issue manual map / start tokens. A missing sibling is diagnostic only.
     data = {"fusion_trial": "auto", "auto_video": "unconfirmed", "auto_radio": "unconfirmed",
             "auto_gtx_loaded": loaded_once(loaded, GPU, "0.1.0", ONE_GPU_UUID)}
-    if loaded_once(loaded, CAMERA, "0.1.0", CAMERA_UUID):
+    passive = loaded_once(loaded, CAMERA, "0.1.0", PASSIVE_UUID)
+    if passive or loaded_once(loaded, CAMERA, "0.1.0", CAMERA_UUID):
         try:
-            data["auto_video"], identity = color(cameras)
+            data["auto_video"], identity = color(cameras, passive=passive)
             if type(identity) is int and 0 < identity < 1 << 64:
                 data["auto_camera"] = identity
+                if passive:
+                    data["auto_passive"] = True
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
     if loaded_once(loaded, WIFI, "1.0.0", WIFI_UUID):

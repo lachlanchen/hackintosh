@@ -4,8 +4,8 @@
 uint64_t mapEpoch=1;
 bool checked=false;
 #ifdef ORCHARD_INDEPENDENT_VIDEO
-// Only called under the stream lock by readLive for the signed color client.
-// Keep offline true: still capture, sensor probes and IR remain unavailable.
+// Keep offline true: the legacy still, probe and map controls stay closed.
+// Only the signed RGB read or an opt-in white-indicator request can check the map.
 bool videoPermitted() const {
     return checked && offline && mapCurrent() && !sleeping && !isInactive();
 }
@@ -25,6 +25,35 @@ bool prepareColor() {
     checked=true;
     return videoPermitted();
 }
+#ifdef ORCHARD_INDEPENDENT_IR
+// The root indicator test and one-use CMIO ticket share the RGB lock,
+// but not its stream or its shutdown flag. A failed shutdown revokes both.
+bool passiveFault=false;
+uint64_t pulseAt=0;
+bool &infraredInterlock() { return passiveFault; }
+bool recentIndicator(uint64_t now) const {
+    return indicatorUsed && indicatorCycled && pulseAt && now>=pulseAt &&
+        now!=UINT64_MAX && now-pulseAt<60000000;
+}
+bool infraredReady() {
+    auto pci=OSDynamicCast(IOPCIDevice,getProvider());
+    return videoPermitted() && !passiveFault && !streamOwner && !live.pci &&
+        !live.dev.master && !live.dev.mapping && !live.dev.quarantine && !live.station &&
+        pci && !pci->isInactive() && !pci->isOpen() && !(pci->configRead16(kIOPCIConfigCommand)&~0x402u);
+}
+bool preparePassive() {
+    return !isOpen() && !passiveFault && !indicatorUsed && !infraredUsed && !indicatorCycled && !pulseAt &&
+        !patternReady && !previewPending && !preview.deadline() && !getProperty("InfraredPreviewDeadlineUS") &&
+        prepareColor() && infraredReady();
+}
+IOReturn endInfrared(IOReturn result) {
+    if (infraredReady()) return result;
+    expireMaps();
+    cancelPattern();
+    setProperty("OrchardCameraMapState","blocked");
+    return kIOReturnNotReady;
+}
+#endif
 #elif defined(ORCHARD_STATION_VIDEO)
 bool sealedForStation=false;
 orchard::fusion::StationVideo stationVideo;

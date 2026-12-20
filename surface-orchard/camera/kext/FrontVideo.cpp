@@ -1,6 +1,11 @@
 // One synchronous front-sensor exposure for the provisioned CMIO extension only.
 #include "FrontExposure.hpp"
 #include "FrontScenePacket.hpp"
+#ifdef ORCHARD_INDEPENDENT_IR
+#if !defined(ORCHARD_INDEPENDENT_VIDEO) || !defined(ORCHARD_MAPPED_VIDEO) || !defined(ORCHARD_IR_GUARD) || !defined(ORCHARD_IR_PREVIEW) || !defined(ORCHARD_PHYSICAL_GPIO)
+#error Passive access requires independent mapped video and the physical white indicator
+#endif
+#endif
 #ifdef ORCHARD_MAPPED_VIDEO
 #ifndef ORCHARD_IR_PREVIEW
 #error The mapped video experiment requires the passive IR preview build
@@ -150,6 +155,11 @@ class OrchardFrontVideo : public IOService {
 #ifdef ORCHARD_MAPPED_VIDEO
 #include "CameraGate.inc"
 #endif
+#if defined(ORCHARD_IR_GUARD) && !defined(ORCHARD_INDEPENDENT_IR)
+    bool infraredReady() const { return !offline; }
+    bool &infraredInterlock() { return offline; }
+    IOReturn endInfrared(IOReturn result) { return result; }
+#endif
 
     const char *captureKey() const {
 #ifdef ORCHARD_REAR_LIVE
@@ -217,17 +227,25 @@ public:
     IOReturn readInfrared(IOUserClient *client,OCInfraredPacket &packet) {
         if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
         IOReturn rc=kIOReturnNotReady;
-        if (!offline && !sleeping && !isInactive() && isOpen(client) && !streamOwner && !live.pci &&
+#ifdef ORCHARD_INDEPENDENT_IR
+        // No PCI access, or ticket consumption, for an unapproved read.
+        if (!previewPending || !preview.deadline() || !isOpen(client)) {
+            IOLockUnlock(lock);
+            return rc;
+        }
+#endif
+        if (infraredReady() && !sleeping && !isInactive() && isOpen(client) && !streamOwner && !live.pci &&
             sequence<UINT64_MAX && previewPending) {
             previewPending=false;
             removeProperty("InfraredPreviewDeadlineUS");
             const char *state="expired";
             if (preview.take(oc_now_us()) && setProperty("InfraredPreviewStatus","consumed")) {
-                rc=testIRPattern(this,OSDynamicCast(IOPCIDevice,getProvider()),state,offline,
+                rc=testIRPattern(this,OSDynamicCast(IOPCIDevice,getProvider()),state,infraredInterlock(),
 #ifdef ORCHARD_MAPPED_VIDEO
                                  mapEpoch,
 #endif
                                  &packet,++sequence);
+                rc=endInfrared(rc);
                 if (!rc && !oc_ir_preview_valid(&packet,sizeof(packet),oc_now_us()*1000))
                     rc=kIOReturnBadMessageID;
             }
@@ -307,6 +325,10 @@ public:
             !orchard::fusion::mark(*pci,"orchard,cio2-mapped") ||
 #ifdef ORCHARD_INDEPENDENT_VIDEO
             !orchard::fusion::mark(*pci,"orchard,independent-video") ||
+#ifdef ORCHARD_INDEPENDENT_IR
+            !orchard::fusion::mark(*pci,"orchard,independent-passive") ||
+            !setProperty("OrchardInfraredPolicy","passive-once-v1") ||
+#endif
             pci->getProperty("orchard,station-video") ||
 #elif defined(ORCHARD_STATION_VIDEO)
             !orchard::fusion::mark(*pci,"orchard,station-video") ||
@@ -444,17 +466,32 @@ public:
         if (pulse || (d && d->getCount()==1 && d->getObject("CheckStandbyAfterWhiteLight")==kOSBooleanTrue)) {
             if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
             IOReturn rc=kIOReturnNotReady;
-            if (!offline && !sleeping && !isInactive() && !infraredUsed &&
+#ifdef ORCHARD_INDEPENDENT_IR
+            if (!pulse && !recentIndicator(oc_now_us())) {
+                indicatorCycled=false;
+                IOLockUnlock(lock);
+                return kIOReturnNotReady;
+            }
+            if (pulse && !indicatorUsed && !infraredUsed && !isOpen() && !streamOwner &&
+                !live.pci && !preparePassive()) {
+                IOLockUnlock(lock);
+                return kIOReturnNotReady;
+            }
+#endif
+            if (infraredReady() && !sleeping && !isInactive() && !infraredUsed &&
                 (pulse ? !indicatorUsed : indicatorCycled)) {
                 if (isOpen() || streamOwner || live.pci) rc=kIOReturnBusy;
                 else {
                     if (pulse) indicatorUsed=true;
                     else infraredUsed=true;
                     const char *state="IR unavailable";
-                    rc=checkInfrared(this,state,offline,pulse);
+                    rc=endInfrared(checkInfrared(this,state,infraredInterlock(),pulse));
                     if (!setProperty(pulse ? "InfraredLightStatus" : "InfraredIDStatus",state))
                         rc=kIOReturnNoMemory;
                     indicatorCycled=pulse && rc==kIOReturnSuccess;
+#ifdef ORCHARD_INDEPENDENT_IR
+                    if (indicatorCycled) pulseAt=oc_now_us();
+#endif
 #ifdef ORCHARD_IR_PATTERN
                     if (!pulse && rc==kIOReturnSuccess) {
                         standbyTime=oc_now_us();
@@ -471,21 +508,22 @@ public:
         if (d && d->getCount()==1 && d->getObject("TestIRVerticalPattern")==kOSBooleanTrue) {
             if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
             IOReturn rc=kIOReturnNotReady;
-            if (!offline && !sleeping && !isInactive() && indicatorUsed && infraredUsed && patternReady) {
+            if (infraredReady() && !sleeping && !isInactive() && indicatorUsed && infraredUsed && patternReady) {
                 const auto now=oc_now_us();
                 if (!standbyTime || now<standbyTime || now-standbyTime>=60000000) cancelPattern();
                 else if (isOpen() || streamOwner || live.pci) rc=kIOReturnBusy;
                 else {
                     patternReady=false;
                     const char *state="IR test unavailable";
-                    rc=testIRPattern(this,OSDynamicCast(IOPCIDevice,getProvider()),state,offline
+                    rc=testIRPattern(this,OSDynamicCast(IOPCIDevice,getProvider()),state,infraredInterlock()
 #ifdef ORCHARD_MAPPED_VIDEO
                                      ,mapEpoch
 #endif
                                      );
+                    rc=endInfrared(rc);
                     if (!setProperty("InfraredPatternStatus",state)) rc=kIOReturnNoMemory;
 #ifdef ORCHARD_IR_PREVIEW
-                    if (!rc && !offline) {
+                    if (!rc && infraredReady()) {
                         previewPending=preview.pattern(oc_now_us()) && setProperty("InfraredPreviewStatus","tested");
                         if (!previewPending) { preview.cancel(); rc=kIOReturnNoMemory; }
                     }
@@ -500,7 +538,7 @@ public:
         if (d && d->getCount()==1 && d->getObject("PermitOnePassivePreview")==kOSBooleanTrue) {
             if (!lock || !IOLockTryLock(lock)) return kIOReturnBusy;
             IOReturn rc=kIOReturnNotReady;
-            if (!offline && !sleeping && !isInactive() && !isOpen() && !streamOwner && !live.pci &&
+            if (infraredReady() && !sleeping && !isInactive() && !isOpen() && !streamOwner && !live.pci &&
                 previewPending && preview.arm(oc_now_us())) {
                 if (setProperty("InfraredPreviewDeadlineUS",preview.deadline(),64) &&
                     setProperty("InfraredPreviewStatus","armed")) rc=kIOReturnSuccess;

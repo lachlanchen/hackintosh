@@ -77,7 +77,14 @@ def paired(builds, bundle, files):
 
 def prepare(builds, files, data):
     inputs = paired(builds[:2], lease.base.APP, files) | paired(builds[2:], lease.base.RADIO, files)
-    target = AUTO.profile
+    assemble(one.ONE.profile, AUTO.profile, inputs, files, data, validate, check)
+
+
+def assemble(source, target, inputs, files, data, review, verify):
+    require(source != target and source.parent == target.parent == AUTO.profile.parent and
+            sha256(data).hexdigest() == files.get("config.plist") and
+            all(n and not Path(n).is_absolute() and ".." not in Path(n).parts and str(Path(n)) == n
+                for n in files), "Invalid independent profile")
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         dest = Path(tmp) / "OC"
         for name, pin in files.items():
@@ -87,11 +94,11 @@ def prepare(builds, files, data):
                 with path.open("xb") as out:
                     out.write(data)
             else:
-                lease.board.checked_copy(inputs.get(name, one.ONE.profile / name), path, pin)
-        validate(dest, files)
+                lease.board.checked_copy(inputs.get(name, source / name), path, pin)
+        review(dest, files)
         if not target.exists() and not target.is_symlink():
             lease.exchange(dest, target, exclusive=True)
-        check(target, files)
+        verify(target, files)
 
 
 def main():

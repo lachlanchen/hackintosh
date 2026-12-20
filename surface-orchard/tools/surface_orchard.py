@@ -39,13 +39,13 @@ def describe_fusion_camera(data, version, active):
 
 
 def color_release(data):
-    from fusion_state import profile_name
+    from fusion_state import automatic_profile, profile_name
     if data.get("fusion_trial") == "auto":
         identity = data.get("auto_camera")
         if (data.get("macos_build") == "24G720" and data.get("boot_session") and
                 data.get("auto_video") in ("rgb-on-demand", "rgb-ready") and
                 type(identity) is int and 0 < identity < 1 << 64 and "fusion_next" not in data):
-            return data["boot_session"], "auto.cfg", identity
+            return data["boot_session"], automatic_profile(data), identity
         return None
     name = profile_name(data)
     station = data.get("fusion_station")
@@ -108,8 +108,8 @@ def describe(data, version, awdl, active=None):
     scene = camera.get("scene_build")
     print("macOS build:", data.get("macos_build","unknown"))
     if "fusion_trial" in data:
-        from fusion_state import UNKNOWN_PROFILE, profile_name, wifi_status
-        label="auto.cfg" if data["fusion_trial"] == "auto" else profile_name(data)
+        from fusion_state import UNKNOWN_PROFILE, automatic_profile, profile_name, wifi_status
+        label=automatic_profile(data) if data["fusion_trial"] == "auto" else profile_name(data)
         if data["fusion_trial"] == "auto":
             print("Automatic boot:", label)
         else:

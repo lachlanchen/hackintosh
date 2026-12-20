@@ -358,6 +358,7 @@ def report(only_trial=False):
         fusion = auto.observe(loaded, nodes, registry("-k", "orchard,fusion", 2), controllers)
         if not no_legacy_service(registry):
             fusion.pop("auto_camera", None)
+            fusion.pop("auto_passive", None)
             fusion["auto_video"] = "conflict"
     elif any("orchard,cio2-mapped" in device for device in nodes):
         # Keep the old, mutually exclusive lab and compute checks intact.

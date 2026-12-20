@@ -86,6 +86,13 @@ struct Color : IOService {
     } live;
     struct { uint64_t deadline() const { return 0; } } preview;
     bool published=false,blocked=false;
+#ifdef ORCHARD_INDEPENDENT_IR
+    using IOReturn=int;
+    enum { kIOReturnNotReady=78 };
+    bool opened=false,indicatorUsed=false,indicatorCycled=false,infraredUsed=false,cancelled=false;
+    bool isOpen() const { return opened; }
+    void cancelPattern() { cancelled=true; previewPending=patternReady=indicatorCycled=false; }
+#endif
     Color() { provider=&device; device.requested=false; }
     bool getProperty(const char *key) {
         assert(!std::strcmp(key,"InfraredPreviewDeadlineUS"));
@@ -101,8 +108,62 @@ struct Color : IOService {
     #include "../camera/mapper/CameraGate.inc"
 };
 
+#ifdef ORCHARD_INDEPENDENT_IR
+static void passive() {
+    using namespace orchard::cio2;
+    fault=0;
+    for (unsigned i=0;i<14;++i) {
+        requests=0;
+        Color c;
+        assert(!c.infraredReady() && !requests);
+        if (i==1) c.opened=true;
+        if (i==2) c.indicatorUsed=true;
+        if (i==3) c.infraredUsed=true;
+        if (i==4) c.previewPending=true;
+        if (i==5) c.infraredInterlock()=true;
+        if (i && i<=5) {
+            assert(!c.preparePassive() && !requests && !c.infraredReady());
+            continue;
+        }
+        if (i==6) assert(c.prepareColor());
+        assert(c.preparePassive() && c.infraredReady() && c.offline);
+        c.indicatorUsed=true;
+        assert(!c.preparePassive() && requests==1);
+        assert(!c.recentIndicator(100));
+        c.pulseAt=100;
+        assert(!c.recentIndicator(100));
+        c.indicatorCycled=true;
+        assert(!c.recentIndicator(99) && c.recentIndicator(100) && c.recentIndicator(60000099));
+        assert(!c.recentIndicator(60000100) && !c.recentIndicator(UINT64_MAX));
+        c.indicatorCycled=false;
+        c.previewPending=true;
+        if (i==7) c.infraredInterlock()=true;
+        if (i==8) c.expireMaps();
+        if (i==9) c.sleeping=true;
+        if (i==10) c.live.dev.master=true;
+        if (i==11) c.device.command=4;
+        if (i==12) c.device.active=false;
+        if (i==13) c.live.dev.quarantine=true;
+        if (i>=7) {
+            assert(c.endInfrared(0)==Color::kIOReturnNotReady);
+            assert(c.blocked && c.cancelled && !c.previewPending && !c.videoPermitted());
+            assert(!c.prepareColor() && !c.infraredReady());
+        } else {
+            assert(c.endInfrared(42)==42 && !c.blocked && !c.cancelled);
+            assert(c.endInfrared(0)==0 && c.offline && c.videoPermitted());
+            c.previewPending=false;
+            assert(c.prepareColor() && requests==1);
+        }
+    }
+    puts("Passive IR: 14 first-open, RGB handoff, ownership and shutdown cases passed.");
+}
+#endif
+
 int main() {
     startup();
+#ifdef ORCHARD_INDEPENDENT_IR
+    passive();
+#endif
     using namespace orchard::cio2;
     for (fault=0; fault<18; ++fault) {
         requests=0;

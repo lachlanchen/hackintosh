@@ -41,6 +41,11 @@ selection. The controller fix is now staged in the shared macOS startup
 script; a fresh boot is still needed to test that part. Sensors stay off
 until requested by an authorized app.
 
+**Next camera trial:** [Plus](docs/FUSION.md#plus) keeps Auto's startup
+and adds a [locally approved passive infrared still](docs/CAMERA.md#independent-passive-infrared).
+The earlier sensor test pattern passed; a scene is not yet confirmed.
+Use `./orchard infrared` for status without activating any camera.
+
 Read the [setup and rollback guide](docs/FIELD-GUIDE.md) and
 [hardware results](#current-checkpoint) before changing a boot configuration.
 

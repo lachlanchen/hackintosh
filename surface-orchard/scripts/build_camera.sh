@@ -16,6 +16,8 @@ pmu=0
 audit=0
 physical_gpio=0
 independent=0
+passive=0
+if [[ $what == mapped-passive ]]; then passive=1; what=mapped-independent; fi
 if [[ $what == mapped-independent ]]; then independent=1; what=mapped-gpio; fi
 if [[ $what == mapped-gpio ]]; then physical_gpio=1; what=mapped-audit; fi
 if [[ $what == mapped-audit ]]; then audit=1; what=mapped-pmu; fi
@@ -175,6 +177,7 @@ build_kext() {
       if [[ $expire_seal == 1 ]]; then kflags+=(-DORCHARD_IR_EXPIRED_SEAL); fi
       if [[ $station_video == 1 ]]; then kflags+=(-DORCHARD_STATION_VIDEO); fi
       if [[ $independent == 1 ]]; then kflags+=(-DORCHARD_INDEPENDENT_VIDEO); fi
+      if [[ $passive == 1 ]]; then kflags+=(-DORCHARD_INDEPENDENT_IR); fi
       xcrun clang++ "${kflags[@]}" -std=c++17 -fno-rtti -fno-exceptions -fapple-kext \
         -Wall -Wextra -Werror -Wno-deprecated-declarations -c camera/mapper/CameraMapper.cpp -o "$obj/domain.o"
       extra+=("$obj/domain.o")
@@ -202,6 +205,9 @@ build_kext() {
     fi
     if [[ $independent == 1 ]]; then
       plutil -insert "$prefix.IOPropertyMatch.orchard,independent-video" -data AQ== "$b/Info.plist"
+      if [[ $passive == 1 ]]; then
+        plutil -insert "$prefix.IOPropertyMatch.orchard,independent-passive" -data AQ== "$b/Info.plist"
+      fi
     elif [[ $station_video == 1 ]]; then
       plutil -insert "$prefix.IOPropertyMatch.orchard,station-video" -data AQ== "$b/Info.plist"
     fi
@@ -277,6 +283,10 @@ case $what in
       if [[ $independent == 1 ]]; then
         xcrun clang++ -std=c++17 "${flags[@]}" tests/independent_devices.cpp -o "$pattern/devices"
         "$pattern/devices"
+        if [[ $passive == 1 ]]; then
+          xcrun clang++ -std=c++17 "${flags[@]}" -DORCHARD_INDEPENDENT_IR tests/independent_devices.cpp -o "$pattern/passive"
+          "$pattern/passive"
+        fi
       fi
       if [[ $physical_gpio == 1 ]]; then
         xcrun clang++ -std=c++17 "${flags[@]}" tests/camera_gpio_page.cpp -o "$pattern/gpio"
@@ -431,5 +441,5 @@ case $what in
   kext|sensor-id|front-frame|front-video|rear-bars|dual-video|device-video|ir-guard) build_kext ;;
   tools) build_tools ;;
   all) build_kext; build_tools ;;
-  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|mapped-board|mapped-lease|mapped-pmu|mapped-audit|mapped-gpio|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [kext|sensor-id|front-frame|front-video|rear-bars|rear-meter|dual-video|device-video|ir-guard|ir-pattern|ir-trial|ir-preview|mapped-video|mapped-expiry|mapped-station|mapped-board|mapped-lease|mapped-pmu|mapped-audit|mapped-gpio|mapped-independent|mapped-passive|normal-field|tools|viewer|cmio|test|all]" >&2; exit 2 ;;
 esac

@@ -80,6 +80,29 @@ class DailyTests(unittest.TestCase):
                 daily.run(self.usb, self.installed, publish=True)
             publish.assert_not_called()
 
+    def test_plus_requires_its_own_review_and_unused_destination(self):
+        from dataclasses import replace
+        import stage_plus as plus
+        self.assertEqual(plus.PLUS.shortcut, b"if chainloader /SB2/plus/OpenCore.efi; then\n  boot\nfi\n")
+        self.assertNotEqual(plus.PLUS.profile, plus.AUTO.profile)
+        with patch.object(daily, "verify_inputs", return_value=(None, {}, None, None)), \
+             patch.object(daily, "publish_verified") as publish, patch.object(plus, "check") as check:
+            def attempt(trial):
+                daily.add_profile(self.usb, self.installed, trial, self.files, lambda *_: None)
+            with self.assertRaises(ValueError):
+                attempt(plus.PLUS)
+            with patch.object(plus, "TREE", daily.fingerprint(self.files)):
+                with self.assertRaises(ValueError):
+                    attempt(replace(plus.PLUS, revision="-0"))
+                check.side_effect = ValueError("changed private file")
+                with self.assertRaisesRegex(ValueError, "changed private file"):
+                    attempt(plus.PLUS)
+                check.assert_called_once_with(plus.PLUS.profile, self.files)
+                (self.usb / "plus.cfg").touch()
+                with self.assertRaises(FileExistsError):
+                    attempt(plus.PLUS)
+                publish.assert_not_called()
+
     def test_station_is_additive_and_versioned(self):
         trial = station.STATION
         self.assertEqual(trial.profile.name, "camera-station-5")

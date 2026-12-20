@@ -1,5 +1,34 @@
 # One boot for three attended tests
 
+## Plus
+
+**Original Surface Book 2, 24G720 only.** The [Plus builder](../tools/stage_plus.py)
+starts with the verified Auto tree and changes three files: the camera
+executable, its personality and `config.plist`. It adds a local, one-use
+[passive infrared test](CAMERA.md#independent-passive-infrared). It does
+not take a picture or request sensor power at boot. Front and rear color
+video remain available on demand, with no requirement to use infrared.
+
+With a verified Kingston and when physically at the Surface, follow the
+[Auto](#auto) startup steps but enter **`configfile /plus.cfg`**. No
+second hotkey. Keep AC connected. Use `./orchard startup` and
+`./orchard infrared` after login. The latter only reads status without
+`--prepare-still`. Use `configfile /auto.cfg` to return to the earlier
+USB camera, or shut down and remove the Kingston for the internal loader.
+
+The Marvell station, HCI support, touch, typing guard and idle GP106
+qualification driver are identical to Auto. This is not an off-channel
+AirDrop or a compute build. No manual GPU sequence belongs on Plus.
+Older diagnostic profiles still have their own hardware order; recovery
+entries intentionally do not run new experiments.
+
+The two independent `mapped-passive` builds matched. For this machine,
+`python3 -B tools/stage_plus.py prepare BUILD1 BUILD2` constructs a new
+private tree. `review` verifies the private input, `publish` adds a
+separate entry with both recovery mounts checked, and `check` verifies
+the Kingston without issuing a device request. Never use the private
+tree or a recovery disk from another computer.
+
 ## Auto
 
 **First physical Auto boot.** The owner confirmed automatic native Wi-Fi

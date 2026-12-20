@@ -1,0 +1,105 @@
+"""One locally approved passive still. Never open the sensor, viewer or a stream here."""
+import fcntl
+import os
+import subprocess
+import sys
+
+import camera_runtime as camera
+import fusion_state as state
+import independent_devices as auto
+from fusion_state import require
+from orchard_postboot import camera_clients_present
+from trial_devices import PATTERN_ARMED, PINS, camera_wiring
+from trial_fusion import ADMIN, HELPERS, INFRARED, stopped
+from verify_recovery import digest
+
+LIGHT = (state.WHITE, "idle", "locked", "locked")
+STANDBY = (state.WHITE, state.STANDBY, PATTERN_ARMED, "locked")
+TESTED = (state.WHITE, state.STANDBY, state.BARS, "tested")
+DONE = (*TESTED[:3], state.EXPOSED)
+STEPS = (("ir-pulse", state.IDLE, LIGHT), ("ir-standby", LIGHT, STANDBY),
+         ("ir-pattern", STANDBY, TESTED), ("ir-still", TESTED, state.ARMED))
+
+
+def phase(nodes, now):
+    value, ident = auto.color(nodes, passive=True)
+    require(type(ident) is int and 0 < ident < 1 << 64 and value in ("rgb-on-demand", "rgb-ready"),
+            "No independent passive camera with valid mapping")
+    cam, = nodes[0]["IORegistryEntryChildren"]
+    status = state.check_camera(cam, passive=True)
+    require(status in (state.IDLE, LIGHT, STANDBY, TESTED, state.ARMED, DONE) and
+            (value == "rgb-ready" or status == state.IDLE), "Interrupted or expired IR check. Do not retry.")
+    if status == state.ARMED:
+        require(0 < cam["InfraredPreviewDeadlineUS"] - now <= 30_000_000, "Expired IR ticket")
+    return ident, status
+
+
+def snapshot():
+    require(camera.run("/usr/bin/sw_vers", "-buildVersion").strip() == b"24G720", "Unqualified macOS build")
+    session = camera.run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip()
+    loaded = camera.run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
+    if not auto.loaded_once(loaded, state.CAMERA, "0.1.0", auto.PASSIVE_UUID):
+        return None
+    require(session and not stopped({"boot_session": session}) and
+            state.no_legacy_service(camera.registry) and not camera_clients_present(),
+            "Trial stopped, other camera service or open camera client")
+    nodes = camera.registry("-k", "orchard,front-scene-trial", 2)
+    return session, *phase(nodes, state.uptime_us())
+
+
+def helpers():
+    for helper, _ in INFRARED.values():
+        require(helper.resolve(strict=True) == helper and helper.is_file() and digest(helper) == PINS[helper],
+                "Unconfirmed IR helper")
+
+
+def attend():
+    require(os.getuid() == os.geteuid() != 0 and sys.stdin.isatty() and sys.stdout.isatty() and
+            os.tcgetpgrp(sys.stdin.fileno()) == os.getpgrp() and os.stat("/dev/console").st_uid == os.getuid() and
+            not any(key in os.environ for key in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT")),
+            "Use a foreground Terminal at the Surface")
+    require(b"AC Power" in camera.run("/usr/bin/pmset", "-g", "ps") and camera.registry("-c", "IntelAccelerator", 1),
+            "Require AC power and the Intel display")
+
+
+def prepare_still(first):
+    session, identity, status = first
+    require(status == state.IDLE, "Not a new check. Do not repeat the request.")
+    attend()
+    helpers()
+    require(camera_wiring(), "Surface camera wiring not confirmed")
+    camera.verify_stream_release(("11",))
+    require(subprocess.run(["/usr/bin/sudo", "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
+            "Use sudo -v in the local terminal before this test")
+    print("Close all camera apps. The first check pulses only the front white indicator.")
+    print("Confirm WHITE only if it lights alone and goes off. Standby and test bars then run once.")
+    print("Only the signed viewer can request the still after your separate STILL approval.")
+    require(input("At the Surface, work saved, screen visible, both lights off? Type READY: ") == "READY",
+            "Cancelled before indicator test")
+    for action, before, after in STEPS:
+        attend()
+        helpers()
+        require(snapshot() == (session, identity, before), "Camera or boot changed. No further request.")
+        # Existing helpers read WHITE and STILL directly from the terminal.
+        subprocess.run([*ADMIN, *INFRARED[action]], check=True, timeout=60)
+        require(snapshot() == (session, identity, after), "Unconfirmed IR transition. Do not retry.")
+    print("Select Surface Infrared Camera > Still in Orchard Camera now. Verify the light goes off.")
+    return 0
+
+
+def run(*, prepare=False):
+    current = snapshot()
+    if not current:
+        print("Passive IR not available on this driver. No camera access requested.")
+        return 77
+    if not prepare:
+        label = {state.IDLE: "idle", LIGHT: "indicator cycled", STANDBY: "standby",
+                 TESTED: "bars verified", state.ARMED: "armed", DONE: "exposure stopped"}
+        print("Independent passive IR:", label[current[2]], "No sensor request or image check.")
+        return 0
+    with (HELPERS / "request-trial").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            return prepare_still(current)
+        except EOFError:
+            raise ValueError("No local confirmation") from None

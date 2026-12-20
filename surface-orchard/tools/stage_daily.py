@@ -81,6 +81,11 @@ def add_profile(usb, installed, trial, files, verify):
         if type(trial) is not Trial or trial != auto.AUTO or fingerprint(files) != auto.TREE:
             raise ValueError("Expected the reviewed independent station and video trial")
         verify = auto.check
+    elif trial.slug == "plus":
+        import stage_plus as plus
+        if type(trial) is not Trial or trial != plus.PLUS or fingerprint(files) != plus.TREE:
+            raise ValueError("Expected the reviewed independent passive camera profile")
+        verify = plus.check
     elif type(trial) is not Trial or (trial.slug, trial.revision) not in (
             ("daily",""), ("station","-5"), ("lab","-2"), ("native","-12"), ("preview","-1"),
             ("compute","-1"), ("pair","-1"), ("fusion","-1"), ("all","-1"), ("work","-1")):

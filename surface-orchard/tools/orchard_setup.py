@@ -74,6 +74,10 @@ def main(argv=None):
     action.add_argument("--new-guarded",metavar="NAME",
                         help="include the tested USB input build in a private internal candidate; no installation")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
+    infrared = commands.add_parser("infrared", allow_abbrev=False,
+                                   help="check independent passive camera access without taking an image")
+    infrared.add_argument("--prepare-still", action="store_true",
+                          help="attended indicator, standby and test bars, then local one-still approval")
     continuity = commands.add_parser("continuity", allow_abbrev=False,
                                      help="check local Handoff, Bluetooth and peer Wi-Fi without sharing")
     continuity.add_argument("--events", action="store_true",
@@ -311,6 +315,9 @@ def main(argv=None):
     if args.action == "audio":
         audio_status.observe()
         return 0
+    if args.action == "infrared":
+        from independent_infrared import run
+        return run(prepare=args.prepare_still)
     if args.action == "continuity":
         from check_continuity import observe
         return observe(events=args.events)
