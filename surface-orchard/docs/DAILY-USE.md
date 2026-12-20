@@ -90,6 +90,60 @@ The [USB log notes](references/STALLS.md#auto) distinguish this result from
 One T's later HCI failure. AirDrop **receiving** and Universal Clipboard
 are separate tests.
 
+## Continuity
+
+On this Surface, use these read-only checks as the desktop user:
+
+```sh
+./orchard continuity --events
+./orchard wifi-link
+./orchard airdrop
+```
+
+The [Continuity check](../tools/check_continuity.py) compares the Marvell
+USB controller and service before and after observing Handoff settings,
+sharing services and the station's own Apple peer interface. With
+`--events` it also counts fixed Bluetooth log phrases for the first minute
+of the current process. It never prints the log, reads the clipboard,
+picks a recipient, or changes visibility. Missing preferences or events
+are inconclusive. Exit 77 means a local prerequisite wasn't confirmed;
+it does **not** rule out other Continuity features. Even exit 0 is not a
+transfer or a paste. The three commands are independent.
+
+**Auto, 24G720, December 20.** A powered controller could receive
+advertisements, play audio and find nearby devices, but multiple LE
+advertising initialization returned status 152. The previous process
+reported that its advertising stack had not started. The same symptom
+and the single-advertiser setting were described for a different
+[Bluetooth controller](https://github.com/hamedafra/WiFiTahoeBridge).
+This Mac's system-wide `/Library/Preferences/com.apple.MobileBluetooth.debug`
+domain was absent. The only preference added was the boolean
+`LE.SupportsMultipleAdvertising = false`, in that system domain alone.
+With no Bluetooth clients connected and a separate network, a single
+service restart applied it. In its first minute the service logged
+one single-instance selection, 23 advertising successes, two failed
+starts and no more stack-not-started messages. Those are event counts,
+not packets, distinct peers or proof of remote reception.
+
+This is an OS-specific workaround, not part of any kext or a generic
+installation step. Neither startup nor these checks change it. To undo
+on this machine, first check that the system domain still contains
+**only** the LE dictionary with that one false boolean. Only in that
+case, `sudo defaults delete /Library/Preferences/com.apple.MobileBluetooth.debug LE`
+removes exactly the added key; let it take effect at the next ordinary boot.
+If there are other settings, preserve them and review individually. Do
+not restart Bluetooth during a call or with Bluetooth-only input.
+
+The working station was on channel 36. That is outside the current
+[same-channel peer policy](../radio/peer/PeerCapability.hpp) (6, 44, 149).
+No paired AWDL interface was published. Don't change security settings
+or infer that using one of those channels is sufficient. For acceptance,
+use a small non-sensitive file in each direction in Apple's AirDrop
+and verify its contents. Test [Universal Clipboard](https://support.apple.com/en-ie/102430)
+separately, with Handoff, Wi-Fi and Bluetooth on and both devices signed
+into the same Apple Account. Copy a new harmless phrase and paste it
+promptly on the other device; reverse with a different phrase.
+
 ## Check startup without mounting EFI
 
 On the recorded installation, log in and run

@@ -283,6 +283,11 @@ def wifi_status(data):
 
 def camera_status(data):
     """Describe the gated transport, never offer it as a normal video source."""
+    if data.get("fusion_trial") == "auto":
+        if (data.get("macos_build") == "24G720" and data.get("auto_video") in ("rgb-ready", "rgb-on-demand")
+                and type(data.get("auto_camera")) is int and 0 < data["auto_camera"] < 1 << 64):
+            return "Auto: front and rear color video on demand, independent of Wi-Fi. IR locked."
+        return "Auto: independent camera driver not confirmed."
     step = data.get("fusion_next")
     if data.get("fusion_trial")=="stopped":
         return "Camera testing stopped for this boot."
@@ -348,6 +353,8 @@ def station_matches(data, nodes):
                  "fusion_next" not in data and data.get("auto_radio")=="initializing" and
                  data.get("fusion_roles") is True and data.get("fusion_dock") is True and
                  len(nodes)==1 and isinstance(nodes[0],dict) and
+                 nodes[0].get("CFBundleIdentifier")==WIFI and
+                 "OrchardNoticeError" not in nodes[0] and "OrchardStationStopped" not in nodes[0] and
                  nodes[0].get("OrchardBootPolicy")=="independent-ac-v1" and
                  nodes[0].get("OrchardBootStage")=="initializing")
     return ((automatic or (data.get("fusion_trial")=="manual" and data.get("fusion_next")=="measure-clock")) and

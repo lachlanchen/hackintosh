@@ -262,8 +262,8 @@ int main(int argc, const char **argv) {
                 puts("CoreWLAN station mode and stable channel not confirmed.");
                 return 77;
             }
-            printf("CoreWLAN station mode: yes; current channel: %s\n",
-                   initial.band == kCWChannelBand2GHz ? "2.4 GHz" : "5 GHz");
+            printf("CoreWLAN station mode: yes; current channel: %ld (%s)\n",
+                   (long)initial.number, initial.band == kCWChannelBand2GHz ? "2.4 GHz" : "5 GHz");
             printf("Same-channel peer experiment: %s\n", peerHint(initial, bands, latest));
             return 0;
         }

@@ -34,12 +34,19 @@ def describe_fusion_camera(data, version, active):
         print("Viewer and active camera extension: build 11. No stream tested.")
     else:
         print("Matching build 11 viewer and active extension not confirmed.")
-    if not data.get("station_video"):
+    if not data.get("station_video") and data.get("fusion_trial") != "auto":
         print("Use ordinary macOS for front and rear video.")
 
 
 def color_release(data):
     from fusion_state import profile_name
+    if data.get("fusion_trial") == "auto":
+        identity = data.get("auto_camera")
+        if (data.get("macos_build") == "24G720" and data.get("boot_session") and
+                data.get("auto_video") in ("rgb-on-demand", "rgb-ready") and
+                type(identity) is int and 0 < identity < 1 << 64 and "fusion_next" not in data):
+            return data["boot_session"], "auto.cfg", identity
+        return None
     name = profile_name(data)
     station = data.get("fusion_station")
     if (name in ("dock.cfg","one.cfg") and data.get("macos_build")=="24G720"
@@ -102,11 +109,17 @@ def describe(data, version, awdl, active=None):
     print("macOS build:", data.get("macos_build","unknown"))
     if "fusion_trial" in data:
         from fusion_state import UNKNOWN_PROFILE, profile_name, wifi_status
-        label=profile_name(data)
-        print("Combined boot:",label,data["fusion_trial"])
+        label="auto.cfg" if data["fusion_trial"] == "auto" else profile_name(data)
+        if data["fusion_trial"] == "auto":
+            print("Automatic boot:", label)
+        else:
+            print("Combined boot:",label,data["fusion_trial"])
         print(wifi_status(data))
         describe_fusion_camera(data, version, active)
-        if label!=UNKNOWN_PROFILE:
+        if data["fusion_trial"] == "auto":
+            print("GTX qualification driver loaded:", data.get("auto_gtx_loaded") is True,
+                  "No GPU command at startup.")
+        elif label!=UNKNOWN_PROFILE:
             print("Manual GPU inventory, gated video and mapped station. Run ./orchard check-fusion-boot.")
         print("Station port:",data.get("marvell_interface_published"),"Bluetooth USB:",data.get("marvell_bluetooth_usb"))
         print("awdl0 present:",awdl,"No AirDrop or CUDA completion inferred.")
@@ -270,6 +283,18 @@ def main(argv=None):
     describe(data,version,"awdl0" in links,active)
     if args.check_startup:
         if "fusion_trial" in data:
+            if data["fusion_trial"] == "auto":
+                from check_defaults import check
+                from check_airdrop import powered_controller, station_status
+                from camera_runtime import registry as query
+                from typing_status import check as typing
+                inputs = check() == 0
+                station = station_status(data, query("-c", "MarvellW8897Controller", 6))
+                bt = bool(powered_controller())
+                video = bool(color_release(data) and version == active == "11")
+                print("Bluetooth powered:", bt, "Color driver and extension present:", video)
+                guard = typing() == 0
+                return 0 if inputs and station and bt and video and guard else 77
             if data["fusion_trial"]=="stopped":
                 from check_gpu import stopped_board
                 detail=stopped_board(data)

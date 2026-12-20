@@ -43,6 +43,8 @@ class Combined:
     step: str
 
     def note(self):
+        if self.phase=="auto":
+            return "Automatic station boot: check AC and native station status. Do not repeat firmware startup."
         if self.phase=="stopped":
             return "Combined trial stopped for this boot. Do not start the radio. Use normal macOS for Bluetooth."
         if self.profile==UNKNOWN_PROFILE or self.phase not in ("waiting","manual"):

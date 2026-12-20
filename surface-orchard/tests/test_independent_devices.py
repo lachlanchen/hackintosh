@@ -1,8 +1,11 @@
 """Independent device reporting must never authorize the One T command chain."""
 import unittest
+from unittest.mock import patch
 
+import check_airdrop as peer
 import fusion_state as state
 import independent_devices as auto
+import surface_orchard as app
 import stage_auto
 
 
@@ -14,7 +17,7 @@ def endpoint(address, ids, tags, *children):
 
 class Automatic(unittest.TestCase):
     def setUp(self):
-        self.card = dict(IORegistryEntryID=12, IOObjectClass="MarvellW8897Controller",
+        self.card = dict(IORegistryEntryID=12, IOObjectClass="MarvellW8897Controller", CFBundleIdentifier=state.WIFI,
                          OrchardBootPolicy="independent-ac-v1", OrchardBootStage="initializing",
                          IOPCIUseDeviceMapper=True, OrchardStationMapper="device-v1",
                          OrchardInitialRoles=2, OrchardStationRoleResult=1)
@@ -42,6 +45,17 @@ class Automatic(unittest.TestCase):
         self.assertFalse(state.station_matches(data, [dict(self.card, OrchardBootStage="blocked")]))
         self.assertFalse(state.station_matches(dict(data, macos_build="new"), [self.card]))
 
+    def test_peer_observation_requires_same_auto_station(self):
+        self.card["OrchardPeerFirmwareBit15"] = 2
+        data = dict(self.observation(), boot_session="unit", marvell_build="native-independent")
+        self.assertEqual(peer.peer_boot(data, [self.card]), ("unit", 12, 2, 2, True))
+        for change in (dict(boot_session=""), dict(marvell_build="other"), dict(fusion_peer=False),
+                       dict(fusion_next="measure-clock"), dict(fusion_trial="manual")):
+            self.assertIsNone(peer.peer_boot(dict(data, **change), [self.card]))
+        for change in (dict(OrchardPeerFirmwareBit15=True), dict(OrchardStationStopped=False),
+                       dict(OrchardNoticeError=0), dict(CFBundleIdentifier="other"), dict(IORegistryEntryID=13)):
+            self.assertIsNone(peer.peer_boot(data, [dict(self.card, **change)]))
+
     def test_incomplete_station_is_not_ready(self):
         for obj, field in ((self.gate, "OrchardNativeState"), (self.radio, "orchard,independent-station"),
                            (self.card, "OrchardStationRoleResult"), (self.card, "OrchardBootPolicy")):
@@ -52,13 +66,26 @@ class Automatic(unittest.TestCase):
         self.assertFalse(state.station_matches(self.observation(), [self.card]))
 
     def test_camera_without_radio(self):
-        video = dict(IOObjectClass="OrchardFrontVideo", CFBundleIdentifier=state.CAMERA,
+        video = dict(IOObjectClass="OrchardFrontVideo", CFBundleIdentifier=state.CAMERA, IORegistryEntryID=7,
                      IOPCIUseDeviceMapper=True, OrchardBootPolicy="independent-video-v1",
                      OrchardCameraMapState="rgb-on-demand")
         parent = endpoint("0:20:3", (0x8086, 0x9d32, 0x8086, 0x7270, 1, 0x048000),
                           state.CAMERA_KEYS + ("cio2-expired-seal", "independent-video"), video)
         loaded = f"{state.CAMERA} (0.1.0) {auto.CAMERA_UUID}"
-        self.assertEqual(auto.observe(loaded, [parent], [], [])["auto_video"], "rgb-on-demand")
+        data = dict(auto.observe(loaded, [parent], [], []), boot_session="unit", macos_build="24G720")
+        self.assertEqual(data["auto_video"], "rgb-on-demand")
+        self.assertEqual(app.color_release(data), ("unit", "auto.cfg", 7))
+        for change in (dict(auto_video="conflict"), dict(auto_camera=False), dict(auto_camera=1 << 64),
+                       dict(boot_session=""), dict(fusion_next="measure-clock"), dict(macos_build="other")):
+            self.assertIsNone(app.color_release(dict(data, **change)))
+        with patch.object(app, "formats", return_value=0) as formats, patch.object(app, "report") as report:
+            report.return_value = dict(data, auto_video="rgb-ready")
+            self.assertEqual(app.check_cameras(data, "11", "11"), 0)
+            formats.assert_called_once_with("11", "sealed")
+            report.return_value = dict(data, auto_camera=8)
+            self.assertEqual(app.check_cameras(data, "11", "11"), 77)
+            report.return_value = dict(data, boot_session="other")
+            self.assertEqual(app.check_cameras(data, "11", "11"), 77)
         parent["orchard,station-video"] = b"\1"
         self.assertEqual(auto.observe(loaded, [parent], [], [])["auto_video"], "unconfirmed")
 

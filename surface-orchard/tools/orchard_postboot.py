@@ -354,7 +354,11 @@ def report(only_trial=False):
     session = run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip()
     fusion = {}
     if uuid == auto.WIFI_UUID or any("orchard,independent-video" in device for device in nodes):
+        from fusion_state import no_legacy_service
         fusion = auto.observe(loaded, nodes, registry("-k", "orchard,fusion", 2), controllers)
+        if not no_legacy_service(registry):
+            fusion.pop("auto_camera", None)
+            fusion["auto_video"] = "conflict"
     elif any("orchard,cio2-mapped" in device for device in nodes):
         # Keep the old, mutually exclusive lab and compute checks intact.
         # The combined profile needs all newer UUIDs and a fresh idle snapshot.
@@ -453,7 +457,7 @@ def report(only_trial=False):
         "lab_trial":lab_state(nodes, loaded, surface_ports(roots), bdf, camera, uuid),
         "front_camera_trial":camera,
         "legacy_camera_kext_loaded":legacy_loaded(loaded),
-        "marvell_build": {NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial",
+        "marvell_build": {auto.WIFI_UUID:"native-independent",NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial",
                           NATIVE_UUID:"native-attach-blocked",
                           THREADED_UUID:"native-threaded-superseded",
                           BINDING_2_UUID:"native-binding-superseded",

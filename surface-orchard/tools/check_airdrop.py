@@ -493,14 +493,16 @@ def mapped_station(nodes):
 
 def peer_boot(data, nodes):
     """Read-only identity of the private device build, never a grant."""
+    automatic = data.get("fusion_trial") == "auto"
     if (data.get("macos_build")!="24G720" or not data.get("boot_session") or
-            data.get("fusion_peer") is not True or profile_name(data)!="one.cfg" or
+            data.get("fusion_peer") is not True or
+            (data.get("marvell_build") != "native-independent" if automatic else profile_name(data)!="one.cfg") or
             not station_matches(data,nodes) or data.get("fusion_role_result")!=1):
         return None
     bit=nodes[0].get("OrchardPeerFirmwareBit15")
     if type(bit) is not int or bit not in (0,1,2):
         return None
-    return (data["boot_session"], data["fusion_station"], data["fusion_initial_roles"], bit)
+    return (data["boot_session"], data["fusion_station"], data["fusion_initial_roles"], bit, automatic)
 
 
 def peer_progress(node):
@@ -580,11 +582,15 @@ def explain_survey(nodes, original):
         boot=peer_boot(before,nodes)
         pair=peer_identity(current)
         print(peer_progress(current[0]))
+        if boot and current[0].get("OrchardPeerCreateHistory") == 0:
+            print("No peer capability offer recorded. Bluetooth discovery can still work without a peer link.")
         print(peer_discovery(current[0]))
         if (boot and boot==peer_boot(after,current) and pair and pair[1]=="OrchardPeerPort" and
                 peer_identity(nodes)==pair and linked_port(nodes)==linked_port(current)==original):
             return boot
         print("No stable paired Marvell BSD and Skywalk peer on the active station.")
+        if boot:
+            print("Marvell Bluetooth USB powered:", "yes" if powered_controller() else "not confirmed")
         return None
     print("This station-only driver does not implement Apple's peer Wi-Fi transport.")
 

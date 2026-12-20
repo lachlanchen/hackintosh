@@ -74,6 +74,10 @@ def main(argv=None):
     action.add_argument("--new-guarded",metavar="NAME",
                         help="include the tested USB input build in a private internal candidate; no installation")
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
+    continuity = commands.add_parser("continuity", allow_abbrev=False,
+                                     help="check local Handoff, Bluetooth and peer Wi-Fi without sharing")
+    continuity.add_argument("--events", action="store_true",
+                            help="count first-minute advertising outcomes from the current Bluetooth service")
     bt = commands.add_parser("bluetooth", allow_abbrev=False, help="inspect Marvell USB and Bluetooth service launches")
     mode=bt.add_mutually_exclusive_group()
     mode.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
@@ -307,6 +311,9 @@ def main(argv=None):
     if args.action == "audio":
         audio_status.observe()
         return 0
+    if args.action == "continuity":
+        from check_continuity import observe
+        return observe(events=args.events)
     if args.action == "bluetooth":
         from check_bluetooth import controller, observe
         return controller() if args.controller else observe(args.seconds)

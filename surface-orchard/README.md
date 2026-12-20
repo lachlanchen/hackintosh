@@ -19,7 +19,9 @@ include a ready-to-boot EFI, proprietary firmware or the [signed camera app](doc
 The [typing guard](docs/DAILY-USE.md#plain-boot-input) is a USB trial.
 On [Auto](docs/FUSION.md#auto), the Mac discovered an iPad and an iPhone
 in Finder after the [Bluetooth startup fix](docs/DAILY-USE.md#bluetooth-at-boot).
-The devices did not discover the Mac. No AirDrop transfer, Universal Clipboard,
+The devices did not discover the Mac in the initial test. [Bluetooth advertising](docs/DAILY-USE.md#continuity)
+subsequently started, but the Apple peer Wi-Fi interface is still absent.
+No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
 **On the original Surface:** use plain internal macOS for daily work. On the
@@ -27,7 +29,7 @@ prepared Kingston, use `configfile /one.cfg` and **wait five seconds or press A*
 for the automatic Work profile. Only **T** selects the [attended test](docs/FUSION.md#one).
 The revised test driver can check the station's current private Wi-Fi address
 without changing it. [The update and rollback](docs/FUSION.md#revising-only-the-test-radio)
-are separate from the daily driver. iPhone and iPad discovery is still unverified.
+are separate from the daily driver. One T requires manual device startup.
 These choices are specific to the original computer, not installation commands
 for another Surface. For a read-only check, run `./orchard check-defaults`.
 

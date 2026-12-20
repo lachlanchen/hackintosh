@@ -22,8 +22,8 @@ def color(nodes):
     if (len(parent["IORegistryEntryChildren"]) == 1 and cam.get("IOPCIUseDeviceMapper") is True and
             cam.get("OrchardBootPolicy") == "independent-video-v1" and
             value in ("rgb-on-demand", "rgb-ready", "blocked", "expired")):
-        return value
-    return "unconfirmed"
+        return value, cam.get("IORegistryEntryID")
+    return "unconfirmed", None
 
 
 def station(radios, controllers):
@@ -46,7 +46,9 @@ def station(radios, controllers):
     if (len(children) != 2 or not any(child.get("IORegistryEntryID") == ident and
             child.get("IOObjectClass") == "MarvellW8897Controller" for child in children) or
             type(ident) is not int or not 0 < ident < 1 << 64 or
-            card.get("OrchardBootPolicy") != "independent-ac-v1"):
+            card.get("OrchardBootPolicy") != "independent-ac-v1" or
+            card.get("CFBundleIdentifier") != WIFI or "OrchardNoticeError" in card or
+            "OrchardStationStopped" in card):
         return {}
     phase = card.get("OrchardBootStage")
     if phase not in ("waiting", "firmware", "register", "initializing", "blocked"):
@@ -55,6 +57,7 @@ def station(radios, controllers):
     if phase == "initializing" and roles_match(True, card.get(ROLE_RESULT), card, dock=True,
                                                initial=card.get("OrchardInitialRoles")):
         data.update(fusion_station=ident, fusion_roles=True, fusion_role_result=1, fusion_dock=True,
+                    fusion_peer=True,
                     fusion_initial_roles=card["OrchardInitialRoles"])
     return data
 
@@ -65,7 +68,9 @@ def observe(loaded, cameras, radios, controllers):
             "auto_gtx_loaded": loaded_once(loaded, GPU, "0.1.0", ONE_GPU_UUID)}
     if loaded_once(loaded, CAMERA, "0.1.0", CAMERA_UUID):
         try:
-            data["auto_video"] = color(cameras)
+            data["auto_video"], identity = color(cameras)
+            if type(identity) is int and 0 < identity < 1 << 64:
+                data["auto_camera"] = identity
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
     if loaded_once(loaded, WIFI, "1.0.0", WIFI_UUID):

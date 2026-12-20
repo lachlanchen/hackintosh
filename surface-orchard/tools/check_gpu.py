@@ -551,10 +551,12 @@ def observe():
     bdf, note = surface_endpoint(ports)
     aperture = aperture_state(ports, bdf)
     login = login_snapshot()
-    board = bool(login and login.get("fusion_trial")=="waiting" and
+    auto = bool(login and login.get("fusion_trial")=="auto" and login.get("auto_gtx_loaded") is True and
+                login.get("macos_build")=="24G720")
+    board = auto or bool(login and login.get("fusion_trial")=="waiting" and
                  login.get("station_video") is True and login.get("fusion_board") is True)
-    pmu = board and login.get("fusion_pmu") is True
-    audit = pmu and login.get("fusion_audit") is True
+    pmu = auto or (board and login.get("fusion_pmu") is True)
+    audit = auto or (pmu and login.get("fusion_audit") is True)
     memory = memory_state(ports, bdf, aperture,board=board,pmu=pmu,audit=audit)
     args = run("/usr/sbin/sysctl", "-n", "kern.bootargs").split()
     disabled = any(arg.startswith(b"dart=") for arg in args)
@@ -616,6 +618,9 @@ def observe():
     if gpu is not None and (disabled or not mappers):
         print("GTX visible on PCI only. Device mapping is not established; CUDA is not ready.")
     print("No GPU commands issued. This does not test CUDA or video acceleration.")
+    if auto:
+        print("Auto: no manual startup sequence. GPU execution is not confirmed.")
+        return 77
     if login and "fusion_trial" in login:
         if changed or not epoch or disabled or not dmar or not mappers or gpu is None:
             print("Fusion hardware not confirmed. Do not issue a request.")
