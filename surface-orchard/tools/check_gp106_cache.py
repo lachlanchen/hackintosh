@@ -20,12 +20,35 @@ def run(args, work):
     subprocess.run(args, cwd=work, timeout=150, check=True)
 
 
-def build(llvm, edk, work):
+def digest_objects(clang, edk, work, *, hosted):
+    crypto = edk / "CryptoPkg/Library"
+    tls = crypto / "MbedTlsLib/mbedtls"
+    headers = ["-I", tls / "include", "-I", ROOT / "tools",
+               '-DMBEDTLS_CONFIG_FILE="gp106_cache_config.h"']
+    flags = ["-std=c11", "-Wall", "-Wextra", "-Werror"]
+    if hosted:
+        flags.extend(["-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"])
+    else:
+        # COFF/EFI ABI without the Windows SDK or a C runtime.
+        inc = edk / "MdePkg/Include"
+        headers.extend(["-U_WIN32", "-U_WIN64", "-U_MSC_VER"])
+        flags.extend([TARGET, "-Dstatic_assert=_Static_assert",
+                      "-fshort-wchar", "-mno-red-zone", "-fno-stack-protector", "-ffreestanding", "-Os",
+                      "-I", inc, "-I", inc / "X64", "-I", crypto / "Include", "-include", "Uefi.h"])
+    objs = []
+    for name in ("sha256", "platform_util"):
+        obj = name + (".o" if hosted else ".obj")
+        run([*clang, *flags, *headers, "-c", tls / "library" / (name + ".c"), "-o", obj], work)
+        objs.append(obj)
+    return ["-DORCHARD_EFI_FINGERPRINT", *headers], objs
+
+
+def build(llvm, edk, work, *, fingerprint=False):
     clang = llvm / "clang++"
     inc = edk / "MdePkg/Include"
     headers = ("-I", inc, "-I", inc / "X64")
-    objs = []
-    for unit, obj, policy in ((EFI, "cache.obj", ["-DORCHARD_EFI_CACHE"]),
+    extra, objs = digest_objects([llvm / "clang"], edk, work, hosted=False) if fingerprint else ([], [])
+    for unit, obj, policy in ((EFI, "cache.obj", ["-DORCHARD_EFI_CACHE", *extra]),
                               (GPU / "Vbios.cpp", "strict.obj", []),
                               (GPU / "Vbios.cpp", "survey.obj", ["-DORCHARD_EFI_CACHE_SURVEY"])):
         run([clang, TARGET, *FLAGS, *headers, *policy, "-c", unit, "-o", obj], work)
@@ -80,19 +103,20 @@ def verify(data):
         raise ValueError("No unique executable entry")
 
 
-def test_host(edk, work):
+def test_host(edk, work, *, fingerprint=False):
     inc = edk / "MdePkg/Include"
     flags = ["/usr/bin/xcrun", "clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
              "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-O1", "-fshort-wchar",
              "-I", inc, "-I", inc / "X64"]
     run([*flags, "-DORCHARD_EFI_CACHE_SURVEY", "-c", GPU / "Vbios.cpp", "-o", "survey.o"], work)
-    run([*flags, "-DORCHARD_TEST_EFI_CACHE", "-DORCHARD_EFI_CACHE", "survey.o",
+    extra, objs = digest_objects(["/usr/bin/xcrun", "clang"], edk, work, hosted=True) if fingerprint else ([], [])
+    run([*flags, "-DORCHARD_TEST_EFI_CACHE", "-DORCHARD_EFI_CACHE", "survey.o", *extra, *objs,
          ROOT / "tests/gp106_efi_cache.cpp", ROOT / "tests/gp106_vbios.cpp",
          GPU / "Vbios.cpp", GPU / "Devinit.cpp", "-o", "host"], work)
     run(["./host", "--efi-cache"], work)
 
 
-def guest(qemu, bios, work, app):
+def guest(qemu, bios, work, app, *, fingerprint=False):
     from check_mapper_vm import firmware, CODE, STORE
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
@@ -113,20 +137,47 @@ def guest(qemu, bios, work, app):
     args = [qemu, "-no-user-config", "-nodefaults", "-machine", "pc,accel=tcg",
             "-cpu", "qemu64,tcg-cpuid=on", "-m", "384", "-smp", "1", "-L", bios,
             "-display", "none", "-monitor", "none", "-nic", "none", "-no-reboot",
-            "-serial", "file:serial.log",
             "-drive", "if=pflash,unit=0,format=raw,readonly=on,file=code.fd",
             "-drive", "if=pflash,unit=1,format=raw,file=vars.fd",
             "-drive", "if=ide,index=0,format=raw,snapshot=on,file=cache.img"]
-    log = work / "serial.log"
+    emulate(args, work, "empty", b"no matching location")
+    if not fingerprint:
+        return
+    # Two virtual bridges place the test function at segment 0, bus 2.
+    devices = ["-device", "pci-bridge,id=upstream,chassis_nr=1,addr=4",
+               "-device", "pci-bridge,bus=upstream,id=secondary,chassis_nr=2,addr=0"]
+    for label, expected in (("fixture", b"Surface metadata only, NOT validated"),
+                            ("short", b"no validated GP106 layout, bytes 0x00000200")):
+        fixture = subprocess.check_output(["./host", "--efi-" + label], cwd=work, timeout=60)
+        if len(fixture) != 0x80000 or fixture[:2] != b"\x55\xaa":
+            raise ValueError("Expected a generated 512 KiB test image")
+        filename = label + ".rom"
+        with (work / filename).open("xb") as output:
+            output.write(fixture)
+        (work / "vars.fd").write_bytes(blank)
+        stamp = b"Cache SHA256: " + sha256(fixture).hexdigest().encode("ascii") if label == "fixture" else None
+        target = "pci-testdev,bus=secondary,addr=0,romfile=" + filename + ",rombar=1"
+        emulate([*args, *devices, "-device", target], work, label, expected, stamp)
+
+
+def emulate(args, work, label, expected, stamp=None):
+    log = work / (label + ".log")
+    args = [*args, "-serial", "file:" + log.name]
     with subprocess.Popen(args, cwd=work, stdin=subprocess.DEVNULL) as vm:
         try:
             deadline = time.monotonic() + 150
             while vm.poll() is None and time.monotonic() < deadline:
                 if log.is_file() and log.stat().st_size > 1024*1024:
                     raise ValueError("Unexpected virtual console size")
-                if log.is_file() and b"Orchard PCI 02:00.0 ROM cache: no matching location" in log.read_bytes():
-                    print("OVMF: no GP106 location, as expected. No real hardware.")
-                    return
+                if log.is_file():
+                    serial = log.read_bytes()
+                    prefix = b"Orchard PCI 02:00.0 ROM cache: "
+                    if prefix + expected in serial and (not stamp or stamp in serial):
+                        print(f"OVMF {label}: expected cache result. No real hardware.")
+                        return
+                    if prefix in serial and b"\n" in serial.split(prefix, 1)[1] and prefix + expected not in serial:
+                        raise ValueError("Unexpected virtual cache result: " +
+                                         repr(serial.split(prefix, 1)[1].split(b"\n", 1)[0][:80]))
                 time.sleep(.3)
             raise ValueError("UEFI diagnostic not observed on the emulated console")
         finally:
@@ -145,6 +196,8 @@ def main():
     parser.add_argument("edk", type=Path)
     parser.add_argument("--qemu", type=Path)
     parser.add_argument("--bios", type=Path)
+    parser.add_argument("--fingerprint", action="store_true",
+                        help="Report the SHA-256 of a matching full-size Surface RAM cache only")
     parser.add_argument("--keep", action="store_true", help="Retain the test application under build only")
     args = parser.parse_args()
     if os.getuid() == 0 or os.geteuid() == 0 or bool(args.qemu) != bool(args.bios):
@@ -156,10 +209,11 @@ def main():
         raise ValueError("Expected a local build directory")
     with tempfile.TemporaryDirectory(dir=folder, prefix="gp106-cache.") as temp:
         work = Path(temp)
-        app = build(llvm, edk, work)
-        test_host(edk, work)
+        app = build(llvm, edk, work, fingerprint=args.fingerprint)
+        test_host(edk, work, fingerprint=args.fingerprint)
         if args.qemu:
-            guest(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), work, app)
+            guest(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), work, app,
+                  fingerprint=args.fingerprint)
         if args.keep:
             out = Path(tempfile.mkdtemp(dir=folder, prefix="gp106-app.")) / "Cache.efi"
             with out.open("xb") as handle:

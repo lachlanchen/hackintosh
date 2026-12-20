@@ -573,6 +573,16 @@ int main(int argc, char **argv) {
     secondInterface();
 #endif
 #ifdef ORCHARD_TEST_EFI_CACHE
+    if (argc==2 && (!std::strcmp(argv[1],"--efi-fixture") || !std::strcmp(argv[1],"--efi-short"))) {
+        // Same generated body. Only the public PCIR length and legacy
+        // checksum differ; NPDE still identifies the short primary.
+        auto b=cacheRecord();
+        b.resize(0x80000,0xff);
+        if (!std::strcmp(argv[1],"--efi-fixture")) word(b,pcir+16,unsigned(b.size()/512));
+        checksum(b,0,primary);
+        assert(surfaceCacheRecord({b.data(),b.size()}));
+        return std::fwrite(b.data(),1,b.size(),stdout)==b.size() ? 0 : 1;
+    }
     if (argc==2 && !std::strcmp(argv[1],"--efi-cache")) {
         const auto data=romFixture(0,512,true,true,1);
         const auto observed=cacheRecord();

@@ -4,6 +4,9 @@
 #include <Uefi.h>
 #include <Protocol/PciIo.h>
 #include "../gpu/gp106/Vbios.hpp"
+#ifdef ORCHARD_EFI_FINGERPRINT
+#include <mbedtls/sha256.h>
+#endif
 
 #if !__STDC_HOSTED__
 // The metadata reader copies and clears aggregate values. A freestanding
@@ -19,6 +22,20 @@ extern "C" void *memcpy(void *dst,const void *src,size_t n) {
     for (size_t i=0;i<n;++i) p[i]=q[i];
     return dst;
 }
+#ifdef ORCHARD_EFI_FINGERPRINT
+// CryptoPkg's freestanding C headers use the EDK II memory routines.
+extern "C" VOID *EFIAPI SetMem(VOID *dst,UINTN n,UINT8 value) {
+    return memset(dst,value,n);
+}
+extern "C" VOID *EFIAPI CopyMem(VOID *dst,const VOID *src,UINTN n) {
+    auto *p=static_cast<volatile UINT8 *>(dst);
+    const auto *q=static_cast<const volatile UINT8 *>(src);
+    if (reinterpret_cast<UINTN>(dst)>reinterpret_cast<UINTN>(src))
+        while (n) { --n; p[n]=q[n]; }
+    else for (UINTN i=0;i<n;++i) p[i]=q[i];
+    return dst;
+}
+#endif
 #endif
 
 namespace {
@@ -35,6 +52,10 @@ struct Report {
     State state;
     UINT32 bytes=0,version=0,images=0;
     bool preos=false;
+#ifdef ORCHARD_EFI_FINGERPRINT
+    bool fingerprinted=false;
+    UINT8 digest[32]{};
+#endif
 };
 
 bool extent(UINTN start,UINTN size) {
@@ -107,13 +128,27 @@ Report inspectCache(Boot &boot,PCI &device) {
         Layout info{};
         const auto verdict=inspect({data,size},info);
         const bool surface=verdict==Result::wrongDevice && surfaceCacheRecord({data,size});
+#ifdef ORCHARD_EFI_FINGERPRINT
+        Report match{State::surface,UINT32(size)};
+        if (surface && (size==0x80000 || size==0x90000))
+            match.fingerprinted=mbedtls_sha256(data,size,match.digest,0)==0;
+#endif
         bool same=current();
         for (UINTN i=0;i<size && same;++i) same=data[i]==source[i];
         for (UINTN i=0;i<size;++i) static_cast<volatile UINT8 *>(snapshot)[i]=0;
         if (!same || !current()) result={State::changed};
+#ifdef ORCHARD_EFI_FINGERPRINT
+        else if (surface) result=match;
+#else
         else if (surface) result={State::surface,UINT32(size)};
+#endif
         else if (verdict!=Result::layoutOnly || info.primary.offset || !info.version ||
-                 info.version==MAX_UINT32) result={State::unrecognized};
+                 info.version==MAX_UINT32) {
+            result={State::unrecognized};
+#ifdef ORCHARD_EFI_FINGERPRINT
+            result.bytes=UINT32(size);
+#endif
+        }
         else result={State::layout,UINT32(size),info.version,info.images,bool(info.preos.code.bytes)};
     }
     if (boot.FreePool(snapshot)!=EFI_SUCCESS) return {State::unreadable};
@@ -175,7 +210,12 @@ EFI_STATUS display(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL &console,const Report &r) {
     case State::invalid: line.put("invalid size or location"); break;
     case State::changed: line.put("unstable"); break;
     case State::unreadable: line.put("not verified in RAM"); break;
-    case State::unrecognized: line.put("no validated GP106 layout"); break;
+    case State::unrecognized:
+        line.put("no validated GP106 layout");
+#ifdef ORCHARD_EFI_FINGERPRINT
+        line.put(", bytes "); line.hex(r.bytes);
+#endif
+        break;
     case State::surface:
         line.put("Surface metadata only, NOT validated\r\nbytes "); line.hex(r.bytes);
         line.put(" PCI 1C20 E0 1C00 BIT i 0000 BIOS 86.06.62.00.01");
@@ -188,6 +228,19 @@ EFI_STATUS display(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL &console,const Report &r) {
         break;
     }
     line.put("\r\n");
+#ifdef ORCHARD_EFI_FINGERPRINT
+    if (r.state==State::surface && r.fingerprinted) {
+        if (console.OutputString(&console,line.data)!=EFI_SUCCESS) return EFI_DEVICE_ERROR;
+        line=Line{};
+        line.put("Cache SHA256: ");
+        constexpr char hex[]="0123456789abcdef";
+        for (UINT8 b:r.digest) {
+            line.data[line.n++]=hex[b>>4];
+            line.data[line.n++]=hex[b&15];
+        }
+        line.put("\r\n");
+    }
+#endif
     return console.OutputString(&console,line.data);
 }
 }

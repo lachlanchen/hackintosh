@@ -4297,6 +4297,38 @@ UEFI packages nor the base firmware updater supplied a verified
 independent board ROM. Do not use a historical BIOS string or the
 cache comparison to substitute for that reference.
 
+#### Exact cache fingerprint
+
+An optional `--fingerprint` argument to the
+[EFI application builder](../tools/check_gp106_cache.py) links the
+SHA-256 implementation in the same EDK II tree's Mbed TLS 3.3.0.
+The default, metadata-only build still has the hash above. The separate
+20,992-byte diagnostic built twice with SHA-256
+`384f408aab251388f600b7d5c0a501e3035bb1fbec24d58ae614e115d328bbe1`.
+It is not installed and is not run by any boot profile.
+
+The extra line is for a **private byte comparison**. A full 512 KiB or
+576 KiB RAM copy must match the specific Surface structure and remain
+stable across both reads. Only the size reported by the firmware is
+hashed. Compare against the digest of a separate file of that **same**
+length. No reconstructed suffix, file export, variable, device access
+beyond the original protocol calls, or upload. Do not publish a device
+fingerprint. The metadata match still returns `EFI_NOT_FOUND` and the
+result cannot approve a bank or populate the driver's empty catalog.
+
+With `--fingerprint --qemu "$QEMU" --bios "$BIOS"`, in addition to
+the empty guest, the test supplies two **generated**, non-boot PCI test
+fixtures behind two virtual bridges at 02:00.0. The only differences are
+the PCIR length and the primary checksum. In the first case OVMF supplied
+the entire 512 KiB and the diagnostic's fingerprint matched Python's
+`hashlib`. In the second it supplied just the first 512 bytes, despite
+the longer NVIDIA-specific description. See
+[EDK II's public image walk](https://github.com/tianocore/edk2/blob/master/MdeModulePkg/Bus/Pci/PciBusDxe/PciOptionRomSupport.c#L449-L535).
+This explains why a short cache can be inconclusive. Do not read past it.
+The host tests checked both full-size results against CommonCrypto and
+withheld the digest in 22 other size/stability cases. This is not a
+measurement of the Surface firmware or the GTX.
+
 #### Compare a saved Surface extension
 
 The strict expansion reader rejects a present BIT i v2 product of zero.
