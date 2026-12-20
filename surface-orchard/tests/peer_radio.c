@@ -638,6 +638,9 @@ static void direct_claim(const t_u8 fields[77],orchard_peer_binding link)
     puts("Election: direct root, 40 field mutations, 41 lengths, duplicate, relay, tree and legacy conflicts.");
 }
 
+#ifdef ORCHARD_HOME_36
+#include "peer_single_visit.inc"
+#endif
 static void schedules(void)
 {
     narrow_stamps();
@@ -655,12 +658,6 @@ static void schedules(void)
     orchard_stamp(&adapter,link.epoch);
     __builtin_memcpy(link.local,peer.curr_addr,6);
     cross_cases(&link);
-    pair=&storage;
-    now+=1000000;
-    exchange(&pair->io[0],9001,now/1000,Valid);
-    now+=900000;
-    const t_u64 anchor=now/1000;
-    exchange(&pair->io[1],9001,anchor,Valid);
     // Synthetic sync and operating-class sequence; arrived() supplies the action header.
     t_u8 fields[77]={4,33,0};
     t_u8 *s=fields+3,*seq=fields+39;
@@ -672,6 +669,15 @@ static void schedules(void)
     fields[36]=18; fields[37]=38;
     seq[0]=15; seq[1]=3; seq[3]=3; seq[4]=seq[5]=255;
     for (unsigned i=0;i<16;++i) { seq[6+i*2]=44; seq[7+i*2]=115; }
+#ifdef ORCHARD_HOME_36
+    single_visit(link,fields);
+#endif
+    pair=&storage;
+    now+=1000000;
+    exchange(&pair->io[0],9001,now/1000,Valid);
+    now+=900000;
+    const t_u64 anchor=now/1000;
+    exchange(&pair->io[1],9001,anchor,Valid);
     primary_receipts(link,fields);
     direct_claim(fields,link);
     orchard_aw_timing t={0};

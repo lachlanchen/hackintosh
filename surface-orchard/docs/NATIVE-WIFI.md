@@ -2905,6 +2905,31 @@ channel list is not a country authorization. With no station on one
 of the selected channels, the check can report channel numbers from
 the existing cache. It never chooses a different network.
 
+#### Short visits on a single primary
+
+The [timing check](../radio/peer/PeerSchedule.h) also has a **host-only**
+alternative for sparse channel lists. In the
+[four-window model](https://github.com/seemoo-lab/owl/blob/master/src/sync.c#L20-L51)
+the counter advances every 16 TU but the countdown covers 64 TU. Within
+one extended window, measure the difference of the two countdowns
+without adding an extra 64 TU. Require two independently bracketed
+receipts, both claiming the same direct election-v2 root. Accept only
+positions 0 and 1 predicting 2, or 1 and 2 predicting 3. The entire
+target stays inside that same channel visit. Keep the original checks
+on observation age, matching schedules, drift, guard and station time.
+
+The Home build runs the ordinary radio fixture, then compiles a second
+fixture with `ORCHARD_INTRA_EAW` for the projector alone. Neither the
+MLAN objects nor the device kernel use that switch. The
+[extra cases](../tests/peer_single_visit.inc) supply two synthetic
+RxPDs and a new station clock pair per case. With masks `0001`, `5555`,
+`c0c0` and `8a83` on channel 36, the ordinary rule accepted zero of
+12 attempts. The alternate rule found eight candidate intervals and
+refused all four boundary crossings. Both refused 144 inconsistent
+samples. The host check also enumerates 65,536 counter starts. A
+prediction does not supply a hardware timestamp, an Apple interface,
+a local transmit window or proof of AirDrop delivery.
+
 ### Same-channel peer experiment
 
 The offline TX fixture now requires an intersection of local and remote

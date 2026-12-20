@@ -158,6 +158,21 @@ static inline int orchard_aw_home_next(t_u16 mask, unsigned last)
     return past && (!last || !(orchard_aw_next(past) & ~mask));
 }
 
+#ifdef ORCHARD_INTRA_EAW
+#if !defined(ORCHARD_HOME_36) || !defined(ORCHARD_PEER_FIXTURE) || defined(ORCHARD_PEER_DEVICE)
+#error Single-visit prediction is confined to the isolated Home host fixture
+#endif
+/* Only 0 -> 1 -> 2 or 1 -> 2 -> 3. Two direct observations and the
+ * entire target AW must fit in this very same extended window. Do not
+ * extrapolate an isolated home entry across a channel boundary. */
+static inline int orchard_aw_same_visit(const orchard_aw_timing *a,const orchard_aw_timing *b,
+                                        const orchard_peer_binding *link)
+{
+    return (a->counter&3)<2 && b->counter==a->counter+1 && a->remaining>b->remaining &&
+        orchard_aw_direct_source(a,link) && orchard_aw_direct_source(b,link);
+}
+#endif
+
 /* Two adjacent extended windows, in order, on the same station channel.
  * The observed channel constrains possible sequence offsets. Only use the
  * next AW if *all* remaining offsets predict that channel. This is a
@@ -167,6 +182,11 @@ static inline int orchard_aw_project_on(orchard_clock_pair *pair, const mlan_pri
                                      const orchard_aw_observation *a, const orchard_aw_observation *b,
                                      t_u32 ppm, t_u64 worst_ns, orchard_aw_grant *out,t_u32 inside_main)
 {
+#ifdef ORCHARD_INTRA_EAW
+    const int single=a && b && orchard_aw_same_visit(&a->timing,&b->timing,link);
+#else
+    enum { single=0 };
+#endif
     if (!pair || !sta || !a || !b || !out || !ppm || ppm>1000 || !worst_ns ||
         !orchard_neighbor(sta->adapter,link) || !orchard_clock_connected(sta) ||
         sta->curr_bss_params.bss_descriptor.channel!=link->channel ||
@@ -183,11 +203,11 @@ static inline int orchard_aw_project_on(orchard_clock_pair *pair, const mlan_pri
         pair->io[1].sample.tsf_us < b->confirmed ||
         __builtin_memcmp(a->timing.master,b->timing.master,6) ||
         __builtin_memcmp(a->timing.sequence,b->timing.sequence,sizeof(a->timing.sequence)) ||
-        ((a->timing.counter/4+1)&0x3fff)!=b->timing.counter/4 ||
-        !orchard_aw_home_next(b->timing.home,(b->timing.counter&3)==3)) return 0;
+        (!single && (((a->timing.counter/4+1)&0x3fff)!=b->timing.counter/4 ||
+                     !orchard_aw_home_next(b->timing.home,(b->timing.counter&3)==3)))) return 0;
     // The down counter is in TU. Allow a full tick of error on each
     // observation plus drift, with separate, inward-rounded guard bands.
-    const unsigned elapsed=(64u+a->timing.remaining-b->timing.remaining)*1024;
+    const unsigned elapsed=((single ? 0u : 64u)+a->timing.remaining-b->timing.remaining)*1024;
     const unsigned slack=2048+(elapsed*ppm+999999)/1000000;
     if (b->early-a->late>elapsed+slack || b->late-a->early+slack<elapsed) return 0;
     const unsigned next=((b->timing.remaining-1)%16+1)*1024;

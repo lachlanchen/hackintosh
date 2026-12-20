@@ -746,6 +746,13 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         # Whole-driver sanitizer LTO can take over two minutes at low priority.
         clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test], timeout=1800 if slow_host else 900)
         subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
+        if name == "radio" and home36:
+            # Exercise a second, fixture-only projector. The device and the
+            # ordinary full radio test above retain the two-EAW rule.
+            visit = tmp/"peer-radio-intra"
+            clang([*flags, "-DORCHARD_INTRA_EAW", ROOT/"tests/peer_radio.c", *objects, "-o", visit],
+                  timeout=1800 if slow_host else 900)
+            subprocess.run([visit], cwd=tmp, timeout=run_limit, check=True)
     print("No device access, peer registration, physical address assignment or AWDL transport.")
 
 
