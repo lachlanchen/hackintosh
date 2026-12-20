@@ -54,7 +54,7 @@ static inline int orchard_home_unbound(const mlan_adapter *a,const orchard_probe
         (history&OrchardHomeQueued) && !(history&OrchardHomeTimed) &&
         !__builtin_memcmp(link->remote,empty,6) && orchard_port(a,a->priv[1],1) &&
         orchard_same_association(a,link->association) && orchard_data_current(a,a->priv[1],link->epoch) &&
-        (link->channel==6 || link->channel==44 || link->channel==149) &&
+        orchard_home_primary(link->channel) &&
         !__builtin_memcmp(link->local,a->priv[1]->curr_addr,6);
 }
 

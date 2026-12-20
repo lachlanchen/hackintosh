@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include "PeerHome.h"
 // Included in the isolated controller only. Sequoia 24G720 uses an
 // IO80211Buffer here, not the mbuf overload or the station data path.
 #ifdef KERNEL
@@ -91,7 +92,7 @@ bool OrchardPeerOwner::management() {
         return canDispatch() && matches(ports) && Host::checkManagement(host,initial,stamp) && !stopping();
     };
     if (!current() || frame->dbm>=0 || frame->dbm<-127 ||
-        (initial.channel!=6 && initial.channel!=44 && initial.channel!=149)) return false;
+        !orchard_home_primary(initial.channel)) return false;
     OrchardActionInfo info{};
     __builtin_memcpy(info.sender,frame->bytes+10,sizeof(info.sender));
     info.version=1;

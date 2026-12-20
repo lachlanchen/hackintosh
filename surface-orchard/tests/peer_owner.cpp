@@ -526,6 +526,14 @@ static void capabilities() {
     const uint8_t country[]={'U','S'};
     uint8_t channels[166]{};
     channels[6]=channels[44]=channels[149]=1;
+    channels[36]=1;
+#ifdef ORCHARD_HOME_36
+    const unsigned homes[]={6,36,44,149};
+    const bool allow36=true;
+#else
+    const unsigned homes[]={6,44,149};
+    const bool allow36=false;
+#endif
     auto check=[&](unsigned home,const uint8_t (&cc)[2],bool peer) {
         uint8_t bits[19],expected[19];
         memset(bits,0x88,sizeof(bits));
@@ -537,8 +545,8 @@ static void capabilities() {
         assert(!memcmp(expected,bits,sizeof(bits)));
     };
     for (unsigned n=0;n<256;++n) {
-        check(n,country,n==6 || n==44 || n==149);
-        for (unsigned home : {6u,44u,149u}) {
+        check(n,country,n==6 || n==44 || n==149 || (n==36 && allow36));
+        for (unsigned home : homes) {
             channels[home]=uint8_t(n);
             check(home,country,n==1);
             channels[home]=1;
@@ -549,14 +557,17 @@ static void capabilities() {
         const uint8_t a[]={'U',uint8_t(n)},b[]={uint8_t(n),'S'};
         check(6,a,n>='A' && n<='Z');
         check(44,b,n>='A' && n<='Z');
+        check(36,a,allow36 && n>='A' && n<='Z');
+        check(36,b,allow36 && n>='A' && n<='Z');
     }
     check(UINT32_MAX,country,false);
     for (unsigned home : {6u,11u,36u,44u,149u}) {
         Scenario s;
         s.host.first.channel=home;
+        s.c.countryPlan.channels[36]=1;
         auto read=[&]() { return s.owner.peerChannel(&s.station); };
         assert(!read());
-        if (home==11 || home==36) {
+        if (home==11 || (home==36 && !allow36)) {
             assert(!s.begin() && !s.c.client && !read());
             continue;
         }
@@ -589,7 +600,8 @@ static void capabilities() {
         s.close();
         assert(!read());
     }
-    puts("Peer capabilities: 2305 channel, country and plan cases, expiry, lost pair and withdrawal.");
+    printf("Peer capabilities: %u channel, country and plan cases, expiry, lost pair and withdrawal.\n",
+           allow36 ? 3329u : 2817u);
 }
 
 static void service() {

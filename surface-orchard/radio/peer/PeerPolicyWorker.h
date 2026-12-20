@@ -4,6 +4,7 @@
 #error "DRCS observation is limited to the paired, mapped worker"
 #endif
 #include "PeerPolicy.h"
+#include "PeerHome.h"
 #include "PeerWorker.h"
 #ifdef ORCHARD_CHANNEL_MAP
 #include "PeerMapReceipts.h"
@@ -27,7 +28,7 @@ static inline int orchard_policy_owner(mlan_adapter *a,const orchard_secondary *
      * A retired first address survey is not an active command owner. */
     const t_u32 home=a->priv[0]->curr_bss_params.bss_descriptor.channel;
     const orchard_probe *p=__atomic_load_n(&a->orchard_probe_slot,__ATOMIC_ACQUIRE);
-    return home!=6 && home!=44 && home!=149 && (!p ||
+    return !orchard_home_primary(home) && (!p ||
         (!p->original && p->startup==s && p->retired &&
          !__atomic_load_n(&p->box.active,__ATOMIC_ACQUIRE)));
 }

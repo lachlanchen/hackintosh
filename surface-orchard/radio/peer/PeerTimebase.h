@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerClock.h"
+#include "PeerHome.h"
 #include "PeerPacket.h"
 #include "PeerClockStorage.h"
 #include "PeerQueue.h"
@@ -103,7 +104,7 @@ static inline int orchard_clock_slot(const mlan_private *sta, const orchard_cloc
         !orchard_clock_current(sta, a) || !orchard_clock_current(sta, b) ||
         !a->token || !b->token || a->token == b->token || a->request || b->request ||
         a->result || b->result || a->after_ns >= b->before_ns ||
-        (a->channel != 6 && a->channel != 44 && a->channel != 149) ||
+        !orchard_home_primary(a->channel) ||
         b->tsf_us == ~(t_u64)0 ||
         !orchard_clock_bounds(a, b->tsf_us, ppm, &earliest, &unused) ||
         !orchard_clock_bounds(a, b->tsf_us + 1, ppm, &unused, &latest) ||

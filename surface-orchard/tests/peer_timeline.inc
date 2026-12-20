@@ -30,7 +30,7 @@ static void timeline(const orchard_aw_grant *remote,const t_u8 fields[77])
     }
     assert(orchard_local_mask(r,400,44,&mask) && mask==65535);
 
-    // Only a matching social entry may contribute to the home mask.
+    // Only a matching eligible primary may contribute to the home mask.
     static const t_u8 group[]={36,40,44,48,149,153,157,161};
     unsigned mixed=0;
     for (unsigned ch=0;ch<=255;++ch) for (unsigned flag=0;flag<=255;++flag) {
@@ -41,6 +41,11 @@ static void timeline(const orchard_aw_grant *remote,const t_u8 fields[77])
         assert(orchard_local_mask(r,400,44,&mask)==valid);
         if (valid) {
             assert(mask==(ch==44 ? 65535 : 65534));
+#ifdef ORCHARD_HOME_36
+            if (ch==36) {
+                assert(orchard_local_mask(r,400,36,&mask) && mask==1);
+            } else
+#endif
             if (ch!=6 && ch!=44 && ch!=149) assert(!orchard_local_mask(r,400,(t_u8)ch,&mask));
             ++mixed;
         }

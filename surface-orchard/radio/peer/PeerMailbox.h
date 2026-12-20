@@ -5,6 +5,7 @@
 #error "No peer mailbox on a station-only build"
 #endif
 #ifdef ORCHARD_HOST_MAILBOX
+#include "PeerHome.h"
 #include "PeerSecondaryHost.h"
 #include "PeerRegistration.h"
 #include "PeerPublication.h"

@@ -62,7 +62,7 @@ static inline int orchard_announce_fields(const orchard_aw_state *s,t_u16 countd
     seq[4]=seq[5]=255;
     for (unsigned i=0;i<16;++i) {
         seq[6+i*2]=(t_u8)ch;
-        seq[7+i*2]=ch==6 ? 81 : ch==44 ? 115 : 124;
+        seq[7+i*2]=ch==6 ? 81 : orchard_home_lower(ch) ? 115 : 124;
     }
     orchard_aw_timing t={0};
     if (!orchard_aw_decode(data.bytes,sizeof(data.bytes),ch,&t) ||

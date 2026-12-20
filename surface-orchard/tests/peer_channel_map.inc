@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "PeerChannelMap.h"
 
-static t_u32 map_wire(t_u8 *p,t_u8 sender,t_u8 channel,int reverse)
+static t_u32 map_wire(t_u8 *p,t_u8 sender,t_u8 channel,int reverse,t_u8 station_ch)
 {
     const t_u8 header[]={52,0,3,0,0x6a,0,0,sender,0xb7,1,40,0,1,0};
-    const t_u8 home[]={0xb8,1,15,0,8,50,1,36,0x78,0x56,0x34,0x12,0,0,0,0,0,1,0};
+    const t_u8 home[]={0xb8,1,15,0,8,50,1,station_ch,0x78,0x56,0x34,0x12,0,0,0,0,0,1,0};
     const t_u8 peer[]={0xb8,1,15,0,3,50,channel>14,channel,0x80,0x3e,0,0,0,0,0,0,0,1,0x20};
     __builtin_memcpy(p,header,14);
     __builtin_memcpy(p+14,reverse ? peer : home,19);
@@ -19,7 +19,7 @@ static void map_grammar(void)
     for (unsigned i=0;i<2;++i) for (unsigned j=0;j<2;++j) {
         const t_u8 peer[]={6,44,149,48};
         for (unsigned k=0;k<4;++k) {
-            t_u32 cause=map_wire(p,2*i,peer[k],j);
+            t_u32 cause=map_wire(p,2*i,peer[k],j,36);
             assert(orchard_map_decode(p,52,cause,36,&m)==(k==3 ? ORCHARD_MAP_SPLIT : ORCHARD_MAP_DISCOVERY));
             assert(m.station==36 && m.peer==peer[k] && m.station_us==0x12345678 && m.peer_us==16000);
             assert(orchard_map_decode(p,52,cause,44,&m)==ORCHARD_MAP_STALE);
@@ -28,14 +28,14 @@ static void map_grammar(void)
                 assert(orchard_map_decode(p,size,cause,36,&m)==ORCHARD_MAP_UNKNOWN);
         }
     }
-    const t_u32 cause=map_wire(p,0,6,0);
+    const t_u32 cause=map_wire(p,0,6,0,36);
     for (unsigned i=0;i<65536;++i) {
         p[10]=(t_u8)i;
         p[11]=(t_u8)(i>>8);
         assert(orchard_map_decode(p,52,cause,36,&m)==(i==40 ? ORCHARD_MAP_DISCOVERY : ORCHARD_MAP_UNKNOWN));
     }
     for (unsigned off=0;off<52;++off) {
-        map_wire(p,0,6,0);
+        map_wire(p,0,6,0,36);
         if (off==18 || off==19 || off==30 || off==37 || off==38 || off==49 ||
             (off>=22 && off<26) || (off>=41 && off<45)) continue;
         p[off]^=1;
@@ -46,7 +46,7 @@ static void map_grammar(void)
         assert(orchard_map_decode(p,52,cause,36,&m)!=ORCHARD_MAP_DISCOVERY);
         assert(!m.peer && !m.station);
     }
-    map_wire(p,0,6,0);
+    map_wire(p,0,6,0,36);
     p[37]=p[18];
     assert(orchard_map_decode(p,52,cause,36,&m)==ORCHARD_MAP_UNKNOWN);
     p[37]=3;
@@ -122,7 +122,7 @@ static void map_receipt_ring(unsigned shared,unsigned enabled)
         RxPD *pd=(RxPD *)(header+PCIE_INTF_HEADER_LEN);
         pd->rx_pkt_length=70;
         pd->rx_pkt_offset=offset;
-        pd->rx_info=((kind==ORCHARD_MAP_OTHER ? 40 : 36)<<5)|BAND_5GHZ;
+        pd->rx_info=((kind==ORCHARD_MAP_OTHER ? 40 : TestStationHome)<<5)|BAND_5GHZ;
         pd->flags=RXPD_FLAG_UCAST_PKT;
         if (kind==ORCHARD_MAP_BASE_PAIR) pd->toa_tod_tstamps=7;
         if (kind==ORCHARD_MAP_PARTIAL) pd->flags|=RXPD_FLAG_EXTRA_HEADER;
@@ -196,7 +196,7 @@ static void map_queues(void)
         adapter.pmlan_event_lock=&locked;
         adapter.ops.event_complete=map_release;
         adapter.priv[0]->ops.process_event=adapter.priv[1]->ops.process_event=map_dispatch;
-        const t_u32 cause=map_wire(event_memory+1,sender*2,test==1 ? 48 : 6,shared);
+        const t_u32 cause=map_wire(event_memory+1,sender*2,test==1 ? 40 : 6,shared,TestStationHome);
         adapter.mlan_processing=MTRUE;
         assert(wlan_pcie_process_event_ready(&adapter)==MLAN_STATUS_SUCCESS);
         assert(!card.evt_buf_list[0] && adapter.event_received && adapter.event_cause==cause &&

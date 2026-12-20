@@ -9,7 +9,7 @@ orchard_visit_evidence *visit_sample(unsigned kind,unsigned fault)
     orchard_visit_evidence *s=&visit_observation;
     const orchard_visit_wire *w=&adapter.orchard_policy.visit;
     const int home=!!w->submitted[1];
-    assert(!s->owner && adapter.mlan_processing && w->home==36 && now>w->dispatched[home]+26000);
+    assert(!s->owner && adapter.mlan_processing && w->home==TestStationHome && now>w->dispatched[home]+26000);
     const t_u8 channel=w->channel;
     orchard_peer_binding link={.remote={2,7,6,5,4,3},.channel=channel,
                                 .association=orchard_association(&adapter)};
@@ -40,7 +40,7 @@ orchard_visit_evidence *visit_sample(unsigned kind,unsigned fault)
     seq[0]=15; seq[1]=3; seq[3]=3; seq[4]=seq[5]=255;
     for (unsigned i=0;i<16;++i) {
         const int station_slot=(i%8)>=6;
-        const t_u8 chosen=station_slot ? (kind==3 ? 40 : 36) : (i==8 ? 6 : channel);
+        const t_u8 chosen=station_slot ? (kind==3 ? 40 : TestStationHome) : (i==8 ? 6 : channel);
         seq[6+i*2]=chosen;
         seq[7+i*2]=chosen==6 ? 81 : chosen==149 ? 124 : station_slot && kind==2 ? 128 : 115;
     }

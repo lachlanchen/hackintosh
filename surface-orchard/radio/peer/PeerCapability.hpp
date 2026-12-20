@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerTarget.h"
+#include "PeerHome.h"
 #ifndef ORCHARD_PEER_CORE
 #error "The station-only controller has no peer feature"
 #endif
@@ -11,7 +12,7 @@ namespace orchard::wifi {
 // never an off-channel visit. Do not relax a passive/DFS restriction.
 inline bool eligiblePeer(unsigned home,const uint8_t (&country)[2],
                          const uint8_t (&channels)[166]) {
-    return (home==6 || home==44 || home==149) &&
+    return orchard_home_primary(home) &&
         country[0]>='A' && country[0]<='Z' && country[1]>='A' && country[1]<='Z' &&
         channels[6]==1 && channels[home]==1;
 }

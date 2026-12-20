@@ -2,6 +2,7 @@
 #pragma once
 #include "PeerLifetime.h"
 #include "PeerPacket.h"
+#include "PeerHome.h"
 
 /* Experimental PCIe data path. The owner binds one synchronized
  * neighbor and its epochs; receiving a data packet cannot create a binding.
@@ -12,7 +13,11 @@ static inline int orchard_neighbor(const mlan_adapter *a, const orchard_peer_bin
     return a && link && orchard_port(a, a->priv[1], 1) &&
            orchard_same_association(a, link->association) &&
            orchard_data_current(a, a->priv[1], link->epoch) &&
-           (link->channel == 6 || link->channel == 44 || link->channel == 149) &&
+           orchard_home_primary(link->channel) &&
+#ifdef ORCHARD_HOME_36
+           (link->channel!=36 || (a->priv[0] &&
+            a->priv[0]->curr_bss_params.bss_descriptor.channel==36)) &&
+#endif
            !__builtin_memcmp(link->local, a->priv[1]->curr_addr, 6) &&
            __builtin_memcmp(link->remote, zero, 6) && !(link->remote[0] & 1) &&
            __builtin_memcmp(link->remote, link->local, 6) &&
@@ -56,7 +61,13 @@ static inline int orchard_peer_descriptor(const mlan_adapter *a, const mlan_buff
            !rx->rx_pkt_type && !(rx->flags & ~RXPD_FLAG_UCAST_PKT) &&
            rx->rx_pkt_offset >= Rx_PD_SIZEOF(a) && rx->rx_pkt_length >= 70 &&
            rx->rx_pkt_length <= 1514 && rx->rx_pkt_offset + rx->rx_pkt_length == (int)p->data_len &&
+#ifdef ORCHARD_HOME_36
+           orchard_home_primary(channel) &&
+           (channel!=36 || (a->priv[0] && a->priv[0]->curr_bss_params.bss_descriptor.channel==36)) &&
+#else
+           // Keep the original expression for the pinned Clock kext.
            (channel == 6 || channel == 44 || channel == 149) &&
+#endif
            (rx->rx_info & 0xf) == (channel == 6 ? BAND_2GHZ : BAND_5GHZ);
 }
 

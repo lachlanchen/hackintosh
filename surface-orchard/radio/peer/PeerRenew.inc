@@ -98,7 +98,7 @@ uint32_t homeTurn(Context *host,uint64_t token,bool first,bool &pending) {
     if (first) {
         t_u64 now=0;
         t_u32 off=OrchardPredictOff;
-        if ((r.channel!=6 && r.channel!=44 && r.channel!=149) ||
+        if (!orchard_home_primary(r.channel) ||
             !observationTime(host,initial,r.probe,now) ||
             !__atomic_compare_exchange_n(&s.target.phase,&off,OrchardPredictOwned,false,
                                          __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return 0;
@@ -188,7 +188,7 @@ bool queueObservation(Context *host,const orchard_peer_registration &initial,
         !request.ppm || request.ppm>1000 || !request.worst_ns || request.worst_ns>=16384000 ||
         link.association!=initial.association || link.epoch[0]!=initial.epoch[0] ||
         link.epoch[1]!=initial.epoch[1] || link.channel!=initial.channel ||
-        (link.channel!=6 && link.channel!=44 && link.channel!=149) ||
+        !orchard_home_primary(link.channel) ||
         __builtin_memcmp(link.local,initial.local[1],6) || (link.remote[0]&1) ||
         !__builtin_memcmp(link.remote,zero,6) || !__builtin_memcmp(link.remote,link.local,6) ||
         !__builtin_memcmp(link.remote,initial.local[0],6) || !__builtin_memcmp(link.remote,initial.bssid,6) ||

@@ -61,8 +61,12 @@ static void announcement_channels(const orchard_aw_state *s,t_u16 countdown)
 {
     orchard_aw_state test=*s;
     orchard_announcement out;
+#ifdef ORCHARD_HOME_36
+    const t_u8 channel[]={6,44,149,36},op[]={81,115,124,115};
+#else
     const t_u8 channel[]={6,44,149},op[]={81,115,124};
-    for (unsigned i=0;i<3;++i) {
+#endif
+    for (unsigned i=0;i<sizeof(channel);++i) {
         test.control.binding.channel=test.remote.peer.channel=test.control.channel=channel[i];
         for (unsigned j=0;j<16;++j) {
             test.request[j*12+16]=channel[i];

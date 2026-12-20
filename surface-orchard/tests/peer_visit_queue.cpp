@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "PeerVisitQueue.hpp"
+#include "peer_station_primary.h"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -29,7 +30,7 @@ struct Run {
 
     Run(uint8_t ch,unsigned duration,bool shared,bool enabled=true) : channel(ch), ms(duration) {
         plan.country[0]='U'; plan.country[1]='S';
-        plan.channels[6]=plan.channels[36]=plan.channels[ch]=1;
+        plan.channels[6]=plan.channels[TestStationHome]=plan.channels[ch]=1;
         visit_start(this,shared,enabled);
     }
 
@@ -48,11 +49,11 @@ struct Run {
         const auto task=next;
         next=Advance;
         if (task==Start) {
-            const PeerWindow::Budget b{at,at+200+1000*ms,100,100,36,channel,true,true,true};
+            const PeerWindow::Budget b{at,at+200+1000*ms,100,100,TestStationHome,channel,true,true,true};
             return queue.begin(a,plan,b,at);
         }
         if (task==Home || task==Peer)
-            queue.receipt(task==Home ? 36 : channel,{at-3,at-1,at});
+            queue.receipt(task==Home ? TestStationHome : channel,{at-3,at-1,at});
         if (task==Future)
             assert(!queue.receipt(channel,{at-1,at,at+3}));
         if (task==OldPeer)

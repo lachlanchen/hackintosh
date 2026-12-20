@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "PeerSampler.h"
+#include "PeerHome.h"
 
 /* Offline, serialized by the MLAN owner. One nonmoving allocation for the
  * whole pair. A late/cancelled IOCTL still owns its request until completion
@@ -38,7 +39,7 @@ static inline enum orchard_pair_state orchard_pair_review(orchard_clock_pair *pa
             !orchard_clock_connected(sta))
             return ORCHARD_PAIR_RETIRED;
         const t_u32 channel = sta->curr_bss_params.bss_descriptor.channel;
-        if (channel != 6 && channel != 44 && channel != 149)
+        if (!orchard_home_primary(channel))
             return ORCHARD_PAIR_RETIRED;
         if (!orchard_commands_drained(sta->adapter,inside_main))
             return ORCHARD_PAIR_WAIT;

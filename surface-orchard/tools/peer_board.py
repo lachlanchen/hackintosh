@@ -215,7 +215,7 @@ class Board:
             for name in ("PeerSecondaryHost.h","RoleMode.h"):
                 expected[name]=(peer/name).resolve(strict=True)
             if device:
-                for name in ("PeerDeviceStatus.h","PeerTarget.h"):
+                for name in ("PeerDeviceStatus.h","PeerTarget.h","PeerHome.h"):
                     expected[name]=(peer/name).resolve(strict=True)
                 if policy:
                     require(independent,"Policy observer requires independent startup")

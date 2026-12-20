@@ -2871,6 +2871,40 @@ matched byte-for-byte after descriptor construction or at the simulated
 PCIe mapping. Neither direction proves that the 8897 firmware accepts
 these frames or preserves their headers over the air.
 
+### Home channel 36
+
+On Auto, the actual station joined a 5 GHz network on channel 36.
+Finder saw the iPad and iPhone but the reverse direction was not
+confirmed. A small text file sent through Apple's AirDrop share panel
+went from Waiting to Failed. No peer Wi-Fi interface appeared during
+the attempt. Dismissing this panel can complete the sharing API call
+even after a failure. Require a file on the destination as proof.
+
+The [Home USB trial](FUSION.md#home) changes one specific precondition:
+the station may already be on **36**. This is not a fourth channel to
+visit. [PeerHome.h](../radio/peer/PeerHome.h) admits it only with
+`ORCHARD_HOME_36` in the isolated mapped build or its fixtures. Country,
+active channels 6 and 36, association, width, local schedule, peer
+epoch and remaining time still matter. Firmware map classification
+and the separate off-channel dwell set are unchanged. No frequency
+change, firmware policy write or scan is requested by this feature.
+It does not establish that Apple will offer a port on that channel.
+
+The [host fixture](../tests/peer_arrival.inc) reconstructs two channel
+sequences [reported on another chipset](https://github.com/jedbillyb/airdrop-mt7921/blob/main/docs/FINDINGS.md#5-sync-result).
+It generates the rest of the frames and descriptors locally; they
+are not captures from this Surface. The expected 16-position masks
+on 36 were `0xc0c0` and `0x8a83`. All 328 changes to other primary
+numbers were refused. Across 36, 44 and 149 the receiver also checked
+196,608 rate pairs, 196,608 integrity pairs and 2,904 bit flips.
+Address and thread sanitizer runs produced identical driver bytes.
+
+`./orchard wifi-link` picks the extended hint only with the Home
+driver identity, matched controller and policy/map markers. The Apple
+channel list is not a country authorization. With no station on one
+of the selected channels, the check can report channel numbers from
+the existing cache. It never chooses a different network.
+
 ### Same-channel peer experiment
 
 The offline TX fixture now requires an intersection of local and remote
@@ -3127,10 +3161,11 @@ with the existing 5 GHz flags. See the
 for the 20 MHz channel sets. The native control record has Apple
 flags, not an on-air operating class field.
 
-Only a matching entry for **6, 44 or 149** can contribute to this
-experiment's home mask. A schedule alternating 36 and 44 can have
-usable positions on 44; an association on 36 still cannot request
-peer capability. There is no channel switch, permission to transmit
+In builds through Clock only a matching entry for **6, 44 or 149**
+can contribute to the home mask. A schedule alternating 36 and 44 can
+have usable positions on 44. Only [Home](#home-channel-36) can also
+use positions on 36 when already associated on 36.
+There is no channel switch, permission to transmit
 on a new frequency, change to the Wi-Fi join list or proof of an
 iPhone presence. Active-channel and country checks still apply.
 

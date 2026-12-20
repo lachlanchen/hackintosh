@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include "peer_station_primary.h"
 /* Shared PCIe register sink, MLAN callbacks and genuine startup sequence
  * from peer_radio.c. Only the physical bus and firmware are stand-ins. */
 #if !defined(ORCHARD_SLOT_REHEARSAL) || !defined(ORCHARD_PEER_POLICY)
@@ -22,7 +23,7 @@ static void policy_start_mode(unsigned shared,unsigned measure)
     adapter.priv[1]=&peer;
     adapter.init_para.dev_cap_mask=adapter.fw_cap_info=1u<<15;
     assert(orchard_publish(&peer));
-    station.curr_bss_params.bss_descriptor.channel=36;
+    station.curr_bss_params.bss_descriptor.channel=TestStationHome;
     startup_for_join(shared);
     assert(orchard_channel_hint(&startup,&adapter)==ORCHARD_BIT_SET);
     assert(orchard_host_policy_phase(&adapter)==ORCHARD_POLICY_IDLE);
@@ -127,7 +128,7 @@ int main(void)
 {
     now=1000000;
     for (unsigned shared=0;shared<2;++shared) {
-        for (unsigned stop=0;stop<10;++stop) {
+        for (unsigned stop=0;stop<7+TestBusyHomes;++stop) {
             policy_start(shared);
             switch (stop) {
                 case 0: orchard_secondary_cancel(&startup); break;
@@ -140,6 +141,7 @@ int main(void)
                 case 7: station.curr_bss_params.bss_descriptor.channel=6; break;
                 case 8: station.curr_bss_params.bss_descriptor.channel=44; break;
                 case 9: station.curr_bss_params.bss_descriptor.channel=149; break;
+                case 10: station.curr_bss_params.bss_descriptor.channel=36; break;
             }
             assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
             assert(orchard_host_policy_phase(&adapter)==ORCHARD_POLICY_REFUSED);
@@ -158,6 +160,7 @@ int main(void)
     map_queues();
     sample_station_clock();
 #endif
-    puts("DRCS queues: both startup paths, 20 preflight stops, 4 valid GETs, 32 failures, no policy writes.");
+    printf("DRCS queues: both startup paths, %u preflight stops, 4 valid GETs, 32 failures, no policy writes.\n",
+           2u*(7+TestBusyHomes));
     return 0;
 }

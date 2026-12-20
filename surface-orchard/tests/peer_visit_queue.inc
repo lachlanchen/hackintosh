@@ -170,7 +170,7 @@ void visit_answer(unsigned remove,unsigned ch,unsigned ms,unsigned us,unsigned f
     assert(node.priv==adapter.priv[1] && node.pioctl_buf==r && w->origin!=r);
     assert(w->submitted[remove] && w->submitted[remove]<=w->dispatched[remove]);
     assert(w->dispatched[remove]<=now && w->dispatched[remove]/1000<w->limit_us[remove]);
-    assert(w->channel==ch && w->home==36 && w->period==ms && r->reserved_1==w->token);
+    assert(w->channel==ch && w->home==TestStationHome && w->period==ms && r->reserved_1==w->token);
     assert(!orchard_visit_return(&adapter,w->origin,MLAN_STATUS_SUCCESS));
     mlan_ioctl_req copy=*r;
     assert(!orchard_visit_return(&adapter,&copy,MLAN_STATUS_SUCCESS));

@@ -506,7 +506,11 @@ static void pairs(void)
     orchard_home_slot slot;
     assert(orchard_pair_step(pair,&station,0)==ORCHARD_PAIR_RETIRED);
     assert(orchard_pair_step(pair,&station,(t_ptr)-1)==ORCHARD_PAIR_RETIRED);
+#ifdef ORCHARD_HOME_36
+    station.curr_bss_params.bss_descriptor.channel=48;
+#else
     station.curr_bss_params.bss_descriptor.channel=36;
+#endif
     assert(orchard_pair_step(pair,&station,5555)==ORCHARD_PAIR_RETIRED);
     station.curr_bss_params.bss_descriptor.channel=44;
     adapter.mlan_processing=MTRUE;

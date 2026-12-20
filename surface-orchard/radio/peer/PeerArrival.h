@@ -66,7 +66,7 @@ static inline int orchard_aw_stamp(const RxPD *r,const t_u8 *extra,unsigned chan
 
     /* Require explicit full-rate 5 GHz OFDM without competing MCS,
      * VHT or HE metadata. The channel and FCS were checked on entry. */
-    if (position>3 || (channel!=44 && channel!=149) || r->rate_info ||
+    if (position>3 || (!orchard_home_lower(channel) && channel!=149) || r->rate_info ||
         r->rx_rate<5 || r->rx_rate>12 ||
         orchard_aw16(extra+__builtin_offsetof(rxpd_extra_info,channel_flags))!=0x0140) return 0;
     for (unsigned i=__builtin_offsetof(rxpd_extra_info,mcs_known);

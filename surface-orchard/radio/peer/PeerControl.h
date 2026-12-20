@@ -15,7 +15,7 @@ static inline t_u32 orchard_local_word(const t_u8 *p)
  * as permission to leave the station channel. */
 static inline int orchard_local_mask(const t_u8 *request,unsigned size,t_u8 home,t_u16 *out)
 {
-    if (!request || size!=OrchardSequenceBytes || !out || (home!=6 && home!=44 && home!=149) ||
+    if (!request || size!=OrchardSequenceBytes || !out || !orchard_home_primary(home) ||
         orchard_local_word(request)!=1 ||
         request[4] || request[5]!=16 || request[6]!=3 || request[7]!=3 ||
         request[8] || request[9]!=255 || request[10] || request[11]) return 0;

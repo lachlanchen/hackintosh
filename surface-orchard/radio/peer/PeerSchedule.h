@@ -23,10 +23,10 @@ static inline t_u16 orchard_aw_channels(const t_u8 *sequence, t_u8 home, t_u8 pr
     for (unsigned i=0;i<16;++i) {
         const unsigned ch=sequence[2*i], op=sequence[2*i+1];
         if (ch!=home) continue;
-        if ((ch==44 || ch==149) && op==128) {
+        if ((orchard_home_lower(ch) || ch==149) && op==128) {
             if (primary_rate<5 || primary_rate>12) return 0;
             mask|=(t_u16)(1u<<i);
-        } else if ((ch==6 && op==81) || (ch==44 && op==115) ||
+        } else if ((ch==6 && op==81) || (orchard_home_lower(ch) && op==115) ||
                    (ch==149 && (op==124 || op==125)))
             mask |= (t_u16)(1u<<i);
     }
@@ -68,7 +68,7 @@ static inline int orchard_aw_direct_source(const orchard_aw_timing *t,const orch
 static inline int orchard_aw_decode_rate(const t_u8 *data, unsigned bytes, t_u8 home,
                                         t_u8 primary_rate, orchard_aw_timing *out)
 {
-    if (!data || !out || bytes > 2048 || (home != 6 && home != 44 && home != 149))
+    if (!data || !out || bytes > 2048 || !orchard_home_primary(home))
         return 0;
     const t_u8 *sync = MNULL, *seq = MNULL;
     const t_u8 *election=MNULL,*legacy=MNULL,*tree=MNULL;

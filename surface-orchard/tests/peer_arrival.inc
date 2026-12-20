@@ -132,9 +132,14 @@ static void primary_receipts(orchard_peer_binding link,const t_u8 fields[77])
     orchard_stamp(&adapter,p.orchard_rx);
     adapter.rx_buf_size=sizeof(bytes);
     t_u8 *raw=bytes+p.data_offset;
+#ifdef ORCHARD_HOME_36
+    const t_u8 channels[]={44,149,36};
+#else
     const t_u8 channels[]={44,149};
+#endif
+    const unsigned count=sizeof(channels);
     unsigned accepted=0,flipped=0;
-    for (unsigned i=0;i<2;++i) {
+    for (unsigned i=0;i<count;++i) {
         link.channel=channels[i];
         station.curr_bss_params.bss_descriptor.channel=link.channel;
         p.data_len=action_frame(raw,sizeof(bytes)-p.data_offset,&link,fields,6000000000,1);
@@ -179,23 +184,47 @@ static void primary_receipts(orchard_peer_binding link,const t_u8 fields[77])
         orchard_aw_pending rejected={0};
         r->rx_info=(link.channel<<5)|BAND_2GHZ;
         assert(!orchard_aw_take(&rejected,&adapter,&p,sizeof(bytes),&link));
-        r->rx_info=((i ? 155 : 42)<<5)|BAND_5GHZ;
+        r->rx_info=((link.channel==149 ? 155 : 42)<<5)|BAND_5GHZ;
         assert(!orchard_aw_take(&rejected,&adapter,&p,sizeof(bytes),&link));
         // Only a matching primary counts, never another channel in the group.
-        sequence[0]=i ? 153 : 48;
+        sequence[0]=link.channel==149 ? 153 : 48;
         sequence[3]=131;
-        sequence[5]=i ? 125 : 115;
+        sequence[5]=link.channel==149 ? 125 : 115;
         r->rx_info=(link.channel<<5)|BAND_5GHZ;
         assert(orchard_aw_take(&rejected,&adapter,&p,sizeof(bytes),&link));
         assert(rejected.timing.home==0xfffc);
         assert(!orchard_aw_decode(ies,77,link.channel,&bare));
+        if (link.channel==36) {
+            const t_u8 sequences[][16]={
+                {149,149,149,149,149,149,36,36,6,149,149,149,149,149,36,36},
+                {36,36,149,0,0,0,0,36,6,36,149,36,0,0,0,36},
+            };
+            for (unsigned row=0;row<2;++row) {
+                for (unsigned j=0;j<16;++j) {
+                    const t_u8 ch=sequences[row][j];
+                    sequence[2*j]=ch;
+                    sequence[2*j+1]=!ch ? 0 : ch==6 ? 81 : ch==149 ? 124 : 115;
+                }
+                orchard_aw_pending sample={0};
+                assert(orchard_aw_take(&sample,&adapter,&p,sizeof(bytes),&link)==93);
+                assert(sample.timing.home==(row ? 0x8a83 : 0xc0c0));
+                assert(!sample.timing.root_claim && !orchard_aw_home_next(sample.timing.home,1));
+                for (unsigned primary=1;primary<=165;++primary) {
+                    if (primary==36) continue;
+                    station.curr_bss_params.bss_descriptor.channel=primary;
+                    orchard_aw_pending wrong={0};
+                    assert(!orchard_aw_take(&wrong,&adapter,&p,sizeof(bytes),&link));
+                }
+                station.curr_bss_params.bss_descriptor.channel=36;
+            }
+        }
     }
-    assert(accepted==16 && flipped==1936);
+    assert(accepted==count*8 && flipped==count*968);
     station.curr_bss_params.bss_descriptor.channel=original;
     adapter.rx_buf_size=saved;
-    puts("AWDL primary channel: 131072 rate pairs, 16 legacy OFDM matches. Synthetic only.");
-    puts("AWDL receive integrity: 131072 FCS/PLCP pairs, two clean frames. Synthetic only.");
-    puts("Retained FCS: independent zlib, 1936 bit flips, 131072 flag/PLCP pairs. Synthetic only.");
+    printf("AWDL primary channel: %u rate pairs, %u legacy OFDM matches. Synthetic only.\n",65536*count,accepted);
+    printf("AWDL receive integrity: %u FCS/PLCP pairs, %u clean frames. Synthetic only.\n",65536*count,count);
+    printf("Retained FCS: independent zlib, %u bit flips, %u flag/PLCP pairs. Synthetic only.\n",flipped,65536*count);
 }
 
 static void narrow_stamps(void)
