@@ -82,6 +82,8 @@ def main(argv=None):
                                      help="check local Handoff, Bluetooth and peer Wi-Fi without sharing")
     continuity.add_argument("--events", action="store_true",
                             help="count first-minute advertising outcomes from the current Bluetooth service")
+    continuity.add_argument("--handoff", action="store_true",
+                            help="check local Handoff listeners independently of the AirDrop interface")
     bt = commands.add_parser("bluetooth", allow_abbrev=False, help="inspect Marvell USB and Bluetooth service launches")
     mode=bt.add_mutually_exclusive_group()
     mode.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
@@ -320,7 +322,7 @@ def main(argv=None):
         return run(prepare=args.prepare_still)
     if args.action == "continuity":
         from check_continuity import observe
-        return observe(events=args.events)
+        return observe(events=args.events,handoff_only=args.handoff)
     if args.action == "bluetooth":
         from check_bluetooth import controller, observe
         return controller() if args.controller else observe(args.seconds)

@@ -9,6 +9,25 @@ import check_continuity as c
 
 
 class Continuity(unittest.TestCase):
+    def test_job_listener_blocks_are_scoped_and_unique(self):
+        target="gui/501/com.apple.sharingd"
+        header=(target+" = {\n\tstate = running\n\tpid = 17\n\tendpoints = {\n").encode()
+        names=c.LISTENERS[0]
+        def group(name, value=b"1"):
+            return b'\t\t"'+name.encode()+b'" = {\n\t\t\tactive = '+value+b'\n\t\t}\n'
+        end=b"\t}\n}\n"
+        parts=[group(name) for name in names]
+        job=header+b"".join(parts)+end
+        self.assertEqual(c._listeners(target,job,names),(17,(True,True,True)))
+        self.assertIsNone(c._listeners(target.replace("501","502"),job,names))
+        for bad in (b"",job[:-3],job.replace(b"17",b"0"),job.replace(b"running",b"exited"),
+                    job.replace(b"17",b"17\n\tpid = 18")):
+            self.assertIsNone(c._listeners(target,bad,names))
+        for block in (b"",parts[0]*2,group(names[0],b"0"),group(names[0],b"1\n\t\t\tactive = 0"),
+                      group(names[0]+".extra"),parts[0].split(b"\t\t}")[0]):
+            output=header+block+parts[1]+end
+            self.assertEqual(c._listeners(target,output,names),(17,(False,True,False)))
+
     def test_count_only_matching_bluetooth_process_and_explicit_outcomes(self):
         item = {"processID": 779, "processImagePath": "/usr/sbin/bluetoothd",
                 "subsystem": "com.apple.bluetooth", "eventMessage": "Advertising successful (private)"}
@@ -52,16 +71,33 @@ class Continuity(unittest.TestCase):
         mock(c, "selection", return_value="original")
         mock(c, "single_instance", return_value="single requested")
         mock(c, "agents", return_value=(True, True, True))
-        mock(c, "handoff", return_value="enabled")
+        preference = mock(c, "handoff", return_value="enabled")
         log = mock(c, "startup", return_value={"successful starts": 5})
         mock(c.peer, "powered_controller", return_value=99)
         mock(c.peer, "bluetooth_identity", return_value=99)
         mock(c.peer, "registry", return_value=["private"])
-        mock(c.peer, "linked_port", return_value=("en5", (1, 2), "OrchardPort"))
+        link = mock(c.peer, "linked_port", return_value=("en5", (1, 2), "OrchardPort"))
+        ready = ((10,(True,True,False)), (11,()), (12,(True,)))
+        listeners = mock(c, "listeners", return_value=ready)
         pair = mock(c.peer, "peer_identity", return_value=None)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.assertEqual(c.observe(), 77)
+            listeners.assert_not_called()
+            self.assertEqual(c.observe(handoff_only=True), 0)
+            self.assertIn("paste not checked",output.getvalue())
+            preference.return_value="disabled"
+            self.assertEqual(c.observe(handoff_only=True), 77)
+            preference.return_value="enabled"
+            link.side_effect=[link.return_value,None]
+            self.assertEqual(c.observe(handoff_only=True), 77)
+            link.side_effect=None
+            for invalid in (None, ((10,(True,False,True)),*ready[1:]),
+                            (*ready[:2],(12,(False,)))):
+                listeners.return_value=invalid
+                self.assertEqual(c.observe(handoff_only=True), 77)
+            listeners.side_effect=[ready,((14,ready[0][1]),*ready[1:])]
+            self.assertEqual(c.observe(handoff_only=True), 77)
             log.assert_not_called()
             pair.return_value = ("awdl0", "OrchardPeerPort", 5, 6)
             self.assertEqual(c.observe(), 0)

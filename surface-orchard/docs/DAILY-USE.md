@@ -96,6 +96,7 @@ On this Surface, use these read-only checks as the desktop user:
 
 ```sh
 ./orchard continuity --events
+./orchard continuity --handoff
 ./orchard wifi-link
 ./orchard airdrop
 ```
@@ -108,7 +109,17 @@ of the current process. It never prints the log, reads the clipboard,
 picks a recipient, or changes visibility. Missing preferences or events
 are inconclusive. Exit 77 means a local prerequisite wasn't confirmed;
 it does **not** rule out other Continuity features. Even exit 0 is not a
-transfer or a paste. The three commands are independent.
+transfer or a paste.
+
+Use `--handoff` to check the Mac side independently of AirDrop. It checks
+the three signed-in Apple services twice and requires matching launches
+with active Handoff advertising, scanning and user-activity listeners.
+It still requires the powered Surface Bluetooth controller and the same
+linked Marvell station. The separate AirDrop listener is informational.
+On Auto these local checks passed, even though the Marvell AWDL interface
+was absent. An active listener is not a radio transmission. The check
+does not inspect accounts, passwords, nearby devices or clipboard data.
+It cannot tell whether the other device received anything.
 
 **Auto, 24G720, December 20.** A powered controller could receive
 advertisements, play audio and find nearby devices, but multiple LE

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 
 import check_airdrop as peer
@@ -13,6 +14,8 @@ from surface_bluetooth import selection
 
 PREF = Path("/Library/Preferences/com.apple.MobileBluetooth.debug.plist")
 AGENTS = ("com.apple.sharingd", "com.apple.rapportd", "com.apple.coreservices.useractivityd")
+LISTENERS = (("com.apple.sharing.handoff.advertising", "com.apple.sharing.handoff.scanning",
+              "com.apple.sharing.airdrop.service"), (), ("com.apple.coreservices.lsuseractivitymanager.xpc",))
 # Do not count "error" as failure: even a null error is logged under that label.
 TOKENS = {
     "single instance": "using a single advertising instance",
@@ -88,6 +91,51 @@ def agents():
     return tuple(status)
 
 
+def _listeners(target, output, names):
+    """Match the signed-in GUI job's endpoint blocks, not substring hits in other jobs."""
+    lines = (output or b"").splitlines()
+    if (not lines or lines[0] != target.encode("ascii")+b" = {" or lines[-1] != b"}" or
+            lines.count(b"\tstate = running") != 1):
+        return None
+    prefix = b"\tpid = "
+    pids = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+    if len(pids)!=1 or not re.fullmatch(rb"[1-9][0-9]{0,8}",pids[0]) or int(pids[0])<=1:
+        return None
+    if not names:
+        return int(pids[0]), ()
+    if lines.count(b"\tendpoints = {")!=1:
+        return None
+    start = lines.index(b"\tendpoints = {")+1
+    if b"\t}" not in lines[start:]:
+        return None
+    section = lines[start:lines.index(b"\t}", start)]
+    listeners = []
+    for name in names:
+        header = b'\t\t"'+name.encode("ascii")+b'" = {'
+        if section.count(header)!=1:
+            listeners.append(False)
+            continue
+        begin = section.index(header)+1
+        i = begin
+        while i<len(section) and section[i].startswith(b"\t\t\t"):
+            i+=1
+        block = section[begin:i]
+        active = [line for line in block if line.startswith(b"\t\t\tactive = ")]
+        listeners.append(i<len(section) and section[i]==b"\t\t}" and active==[b"\t\t\tactive = 1"])
+    return int(pids[0]), tuple(listeners)
+
+
+def listeners():
+    result = []
+    for label, names in zip(AGENTS, LISTENERS):
+        target = f"gui/{os.getuid()}/{label}"
+        job = _listeners(target, read("/bin/launchctl","print",target),names)
+        if job is None:
+            return None
+        result.append(job)
+    return tuple(result)
+
+
 def handoff(key):
     values = [read("/usr/bin/defaults", *options, "read", AGENTS[-1], key)
               for options in ([], ["-currentHost"])]
@@ -99,7 +147,7 @@ def handoff(key):
     return "enabled" if known == {b"1"} else "unknown"
 
 
-def observe(*, events=False):
+def observe(*, events=False, handoff_only=False):
     if not os.getuid():
         raise ValueError("Run this read-only check as the signed-in user")
     def station():
@@ -113,6 +161,7 @@ def observe(*, events=False):
     original = station()
     port = usb()
     powered = peer.powered_controller() if visible and port in ("original", "selected") else None
+    first = listeners() if handoff_only else None
     processes = agents()
     settings = [handoff("Activity" + key + "Allowed") for key in ("Advertising", "Receiving")]
     print("Handoff advertising:", settings[0], "receiving:", settings[1])
@@ -131,10 +180,23 @@ def observe(*, events=False):
         else:
             print("No matching events confirmed. Silence is not failure.")
     link, paired = original
-    same = bool(boot and boot == later and link and original == station())
-    awdl = bool(same and paired and paired[1] == "OrchardPeerPort")
+    last_link, last_pair = station()
+    same = bool(boot and boot == later and link and link == last_link)
+    awdl = bool(same and paired and paired == last_pair and paired[1] == "OrchardPeerPort")
     print("Marvell link present:", same, "paired AWDL interface present:", awdl)
     print("No clipboard access or transfer. Test Universal Clipboard separately on both devices.")
+    enabled = not {"disabled","unknown"}.intersection(settings)
+    if handoff_only:
+        latest = listeners()
+        if not first or first!=latest:
+            print("Handoff services changed or could not be confirmed.")
+            return 77
+        advertising, scanning, airdrop = first[0][1]
+        activity, = first[2][1]
+        print("Local Handoff listeners: advertising", advertising, "scanning", scanning, "activity", activity)
+        print("Local AirDrop service listener:", airdrop, "(not transport)")
+        print("Local prerequisites only. Apple Account, peer reception and paste not checked.")
+        return 0 if all((stable, same, all(processes), enabled, advertising, scanning, activity)) else 77
     if not awdl:
         print("AirDrop transport not confirmed. Finder discovery alone is insufficient.")
-    return 0 if stable and awdl and all(processes) and not {"disabled", "unknown"}.intersection(settings) else 77
+    return 0 if stable and awdl and all(processes) and enabled else 77
