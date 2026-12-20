@@ -1,0 +1,48 @@
+--- a/Contents/MacOS/MarvellW8897Controller.hpp
++++ b/Contents/MacOS/MarvellW8897Controller.hpp
+@@ -130,1 +130,2 @@
+-    void peerMeasured(MarvellW8897MlanHost::Context *,uint64_t);
++    void peerMeasured(MarvellW8897MlanHost::Context *,uint64_t);
++    uint64_t takePeerPolicy();
+--- a/Contents/MacOS/MarvellW8897Controller.cpp
++++ b/Contents/MacOS/MarvellW8897Controller.cpp
+@@ -900,1 +900,6 @@
+-#include "PeerPump.inc"
++#include "PeerPump.inc"
++
++uint64_t MarvellW8897Controller::takePeerPolicy() {
++    if (__atomic_load_n(&fStopping,__ATOMIC_ACQUIRE) || !peerPump || isInactive()) return 0;
++    return peerPump->takePolicy();
++}
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -34,1 +34,5 @@
+-#include "PeerSecondaryHost.h"
++#include "PeerSecondaryHost.h"
++#if !defined(ORCHARD_PEER_POLICY) || !defined(ORCHARD_INDEPENDENT_STATION)
++#error "Policy observation requires independent startup"
++#endif
++#include "PeerPolicyHost.h"
+@@ -97,1 +101,2 @@
+-    t_u32 authorized, published, linkGeneration;
++    t_u32 authorized, published, linkGeneration;
++    t_u32 policyReported;
+@@ -1357,1 +1362,12 @@
+-    if (!isShuttingDown(host) && host->adapter) mlan_main_process(host->adapter);
++    if (!isShuttingDown(host) && host->adapter && host->controller) {
++        const auto stamp=host->controller->takePeerPolicy();
++        if (stamp) orchard_host_policy_arm(host->adapter,stamp);
++    }
++    if (!isShuttingDown(host) && host->adapter) mlan_main_process(host->adapter);
++    if (!isShuttingDown(host) && host->adapter && host->controller &&
++        !__atomic_load_n(&host->policyReported,__ATOMIC_ACQUIRE)) {
++        const auto phase=orchard_host_policy_phase(host->adapter);
++        if (phase>=ORCHARD_POLICY_REFUSED && phase<=ORCHARD_POLICY_ENABLED &&
++            !__atomic_exchange_n(&host->policyReported,1U,__ATOMIC_ACQ_REL))
++            host->controller->setProperty("OrchardPeerPolicyHistory",phase,32);
++    }
+@@ -1507,1 +1523,3 @@
+-    if (orchard_host_secondary_return(&host->secondary,host->adapter,request,status))
++    if (orchard_host_policy_return(host->adapter,request,status))
++        return MLAN_STATUS_SUCCESS;
++    if (orchard_host_secondary_return(&host->secondary,host->adapter,request,status))

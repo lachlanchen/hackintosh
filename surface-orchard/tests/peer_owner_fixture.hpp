@@ -66,6 +66,9 @@ struct TestService {
     virtual bool terminate(unsigned) { inactive=true; return true; }
 #ifdef ORCHARD_PUMP_TEST
     TestService *provider=nullptr;
+#ifdef ORCHARD_PEER_POLICY
+    virtual IOReturn setProperties(TestService *) { return kIOReturnUnsupported; }
+#endif
     unsigned notifications=0,lastOptions=0;
     bool init() { return pumpFault!=1; }
     bool attach(TestService *p) {

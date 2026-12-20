@@ -321,6 +321,29 @@ class StationCheck(unittest.TestCase):
         for malformed in (None,0,-1,True,512,"personal"):
             self.assertIn("No confirmed",check.peer_progress(dict(OrchardPeerCreateHistory=malformed)))
 
+    def test_firmware_flag_is_not_a_policy_or_link(self):
+        def record(bit=2, **extra):
+            return dict(OrchardPeerFirmwareBit15=bit, **extra)
+
+        def history(value):
+            return record(OrchardPeerPolicyHistory=value)
+
+        self.assertIn("policy unknown", check.dual_channel(record(), record()))
+        self.assertIn("did not advertise", check.dual_channel(record(1), record(1)))
+        for bad in (None, True, 1.0, 2.0, -1, 0, 1, 3, "private"):
+            self.assertIn("not confirmed", check.dual_channel(record(bad), record()))
+        for value, expected in ((4, "not confirmed"), (5, "off"), (6, "on")):
+            for observer in (False, 1, None):
+                self.assertIn("record not confirmed", check.dual_channel(
+                    history(value), history(value), observer=observer))
+            result = check.dual_channel(history(value), history(value), observer=True)
+            self.assertIn("read: " + expected + ".", result)
+            self.assertIn("No peer timing", result)
+            for other in (True, float(value), 3, 7, "private", 6 if value == 5 else 5, None):
+                result = check.dual_channel(history(other), history(value), observer=True)
+                self.assertIn("record not confirmed", result)
+                self.assertNotIn("private", result)
+
     def test_discovery_evidence_separates_packet_from_validated_message(self):
         def report(word,history=259):
             return check.peer_discovery(dict(OrchardPeerDiscovery=word,OrchardPeerCreateHistory=history))

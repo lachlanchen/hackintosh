@@ -29,18 +29,19 @@ def personality(original, *, independent=False):
     return plistlib.dumps(info)
 
 
-def build(source,reference,audit,threads,*,private_station=False,independent=False):
+def build(source,reference,audit,threads,*,private_station=False,independent=False,policy=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
             os.getuid()==os.geteuid()!=0, "Use the local, unprivileged Dock checkout")
     require(not independent or private_station, "Use --private-station for independent startup")
+    require(not policy or independent,"Use --independent for --observe-policy")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
         check(source,reference,path,threads=threads,slow_host=True,board_source=audit,device=True,
-              private_station=private_station,independent=independent)
-        binary=finish(source,board,path,device=True,independent=independent)
+              private_station=private_station,independent=independent,policy=policy)
+        binary=finish(source,board,path,device=True,independent=independent,policy=policy)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
         require(all((marker in binary)==independent for marker in markers), "Mismatched startup code")
         if independent:
@@ -55,11 +56,12 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             output.write(binary)
         dest.chmod(0o700)
         count=verify(bundle,peer=True,independent=independent,**POLICY)
-        require(count==(1081 if independent else 1082) and regular(dest)==binary
+        require(count==(1081 if independent and not policy else 1082) and regular(dest)==binary
                 and regular(bundle/"Contents/Info.plist")==info, "Changed bundle or unresolved dependencies")
         print("Peer marker plist:",sha256(info).hexdigest())
         print("Peer build UUID:",str(UUID(bytes=uuid(Image(dest,11)))).upper())
-        out=Path(tempfile.mkdtemp(dir=parent,prefix="station-ac." if independent else "peer-device."))
+        prefix="station-policy." if policy else "station-ac." if independent else "peer-device."
+        out=Path(tempfile.mkdtemp(dir=parent,prefix=prefix))
         bundle.rename(out/bundle.name)
         print("Private candidate:",out.name,"No driver loaded or boot change.")
 
@@ -72,6 +74,7 @@ if __name__=="__main__":
     parser.add_argument("--private-station",action="store_true",
                         help="Use paired station SET/GET evidence for the first peer address observation")
     parser.add_argument("--independent",action="store_true",help="Build AC startup, never install or activate")
+    parser.add_argument("--observe-policy",action="store_true",help="Include a manual, one-shot DRCS policy GET")
     opts=parser.parse_args()
     build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer,
-          private_station=opts.private_station,independent=opts.independent)
+          private_station=opts.private_station,independent=opts.independent,policy=opts.observe_policy)

@@ -2512,8 +2512,49 @@ Linux [defines this firmware bit](https://github.com/torvalds/linux/blob/v6.12/d
 but also [requires driver enablement](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/marvell/mwifiex/cfg80211.c#L4478-L4482)
 before offering [two-channel operation](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/marvell/mwifiex/cfg80211.c#L47-L54).
 Do not infer support from the station bands, enable a second channel
-from a bit, or equate Wi-Fi Direct with Apple's peer transport. No
-physical flag value is known on the Surface.
+from a bit, or equate Wi-Fi Direct with Apple's peer transport.
+
+#### Dual-channel policy
+
+**Physical Auto, 2026-12-20.** Two reads on the associated 5 GHz
+station reported 2 (capability set), distinct addresses after startup
+readback and no peer capability offer. CoreWLAN reported channel 36,
+outside this driver's same-channel experiment (6, 44 or 149). The
+Bluetooth controller was powered. Finder discovery in one direction
+does not establish a second channel, a peer interface or an AirDrop
+transfer. `./orchard airdrop` now reports the firmware flag separately.
+The active policy is still **unknown** on Auto.
+
+[Sync](FUSION.md#sync) is a separate build with a single manual observation.
+Linux has an independently selected
+[policy SET](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/marvell/mwifiex/sta_cmd.c#L2199-L2206).
+This experiment does **not** use it. It runs NXP's
+[policy GET](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_misc.c#L5977-L6014)
+on the existing station, not a user-provided channel or firmware buffer.
+The privileged [pump](../radio/peer/PeerPolicyPump.inc) accepts a single
+boolean and passes a timestamp to a normal worker turn. No wake, poll
+timer, boot request or dependency on a completed GPU experiment.
+
+The [worker](../radio/peer/PeerPolicyWorker.h) skips home discovery
+channels and active or renewed peer probes. It requires the verified
+startup pair, an awake authorized station, drained commands, the same
+radio and no scan or active visit. The request expires in three seconds;
+the response and drain must fit within 250 ms of dispatch. A matching
+tag, station, access point, channel, port epochs, association, byte
+count and a [validated firmware value](../radio/peer/PeerPolicy.h) are
+required. The registry keeps no addresses or times. History 4 means no
+confirmed result; 5 and 6 mean policy off and on **when sampled**. No
+result enables an action filter, changes a channel or makes an Apple
+peer interface available.
+
+The pinned queue tests include both startup address paths, 20 preflight
+stops, four valid GETs and 32 refused or interrupted replies. A separate
+test covers all 65,536 encoded policy values. The owner test includes
+64 simultaneous requests and drains. ASan/UBSan and TSan runs produced
+the same private driver with 1,082 resolved imports. The physical
+preflight on Auto saw one controller and one pump and returned 77
+without an IORegistry write. No live command or radio timing measurement
+has yet been made on Sync.
 
 ### Peer transmit ownership
 

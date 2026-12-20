@@ -505,6 +505,24 @@ def peer_boot(data, nodes):
     return (data["boot_session"], data["fusion_station"], data["fusion_initial_roles"], bit, automatic)
 
 
+def dual_channel(before, current, *, observer=False):
+    """Two matching historical reads, never an indication to change channels."""
+    bits = [item.get("OrchardPeerFirmwareBit15") for item in (before, current)]
+    history = [item.get("OrchardPeerPolicyHistory") for item in (before, current)]
+    unknown = "Marvell dual-channel capability or policy record not confirmed."
+    if (any(type(bit) is not int or bit not in (1, 2) for bit in bits) or bits[0] != bits[1]):
+        return unknown
+    if not any("OrchardPeerPolicyHistory" in item for item in (before, current)):
+        if bits[0] == 1:
+            return "Marvell firmware did not advertise dual-channel support."
+        return "Marvell firmware advertises dual-channel support. Active policy unknown."
+    if (observer is not True or bits[0] != 2 or history[0] != history[1] or
+            any(type(val) is not int or val not in (4, 5, 6) for val in history)):
+        return unknown
+    last = {4: "not confirmed", 5: "off", 6: "on"}[history[0]]
+    return f"Last Marvell dual-channel policy read: {last}. No peer timing or transfer proof."
+
+
 def peer_progress(node):
     history=node.get("OrchardPeerCreateHistory")
     if type(history) is not int or not 0<history<512:
@@ -581,6 +599,9 @@ def explain_survey(nodes, original):
     if before.get("fusion_peer") is True:
         boot=peer_boot(before,nodes)
         pair=peer_identity(current)
+        if boot and boot==peer_boot(after,current):
+            print(dual_channel(nodes[0],current[0],
+                               observer=before.get("auto_policy") is True and after.get("auto_policy") is True))
         print(peer_progress(current[0]))
         if boot and current[0].get("OrchardPeerCreateHistory") == 0:
             print("No peer capability offer recorded. Bluetooth discovery can still work without a peer link.")

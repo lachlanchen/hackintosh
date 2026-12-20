@@ -24,14 +24,16 @@ subsequently started, but the Apple peer Wi-Fi interface is still absent.
 No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
-**On the original Surface:** use plain internal macOS for daily work. On the
-prepared Kingston, use `configfile /one.cfg` and **wait five seconds or press A**
-for the automatic Work profile. Only **T** selects the [attended test](docs/FUSION.md#one).
-The revised test driver can check the station's current private Wi-Fi address
-without changing it. [The update and rollback](docs/FUSION.md#revising-only-the-test-radio)
-are separate from the daily driver. One T requires manual device startup.
-These choices are specific to the original computer, not installation commands
-for another Surface. For a read-only check, run `./orchard check-defaults`.
+**On the original Surface:** use plain internal macOS for daily work.
+For the latest attended USB test use [`configfile /sync.cfg`](docs/FUSION.md#sync)
+on the prepared Kingston. **No A or T key.** This entry keeps automatic
+device startup while adding a manual [dual-channel Wi-Fi policy read](docs/NATIVE-WIFI.md#dual-channel-policy)
+and the [passive IR still](docs/CAMERA.md#independent-passive-infrared).
+The profile is verified on disk, not yet boot-tested. It does not enable
+CUDA or complete AirDrop. The older [One T](docs/FUSION.md#one) manual
+profile intentionally holds the radio during GPU tests.
+These entries are machine specific, not installers. To check the mounted
+USB without changing it, use `./orchard check-defaults --usb "$KINGSTON"`.
 
 **Tested AC boot:** [`configfile /auto.cfg`](docs/FUSION.md#auto)
 on the prepared Kingston goes directly to OpenCore. No A or T key. The
@@ -41,7 +43,7 @@ selection. The controller fix is now staged in the shared macOS startup
 script; a fresh boot is still needed to test that part. Sensors stay off
 until requested by an authorized app.
 
-**Next camera trial:** [Plus](docs/FUSION.md#plus) keeps Auto's startup
+**Camera-only change:** [Plus](docs/FUSION.md#plus) keeps Auto's startup
 and adds a [locally approved passive infrared still](docs/CAMERA.md#independent-passive-infrared).
 The earlier sensor test pattern passed; a scene is not yet confirmed.
 Use `./orchard infrared` for status without activating any camera.

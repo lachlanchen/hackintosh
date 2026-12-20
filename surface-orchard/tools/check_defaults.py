@@ -29,7 +29,7 @@ from verify_recovery import digest
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
 GUARDED_TREE = "2bbc2335147034d8817c71c27f0d4870b72eba609def2e4ee9f57b554b1c242b"
 INACTIVE_TREE = "0a9f93d1dc89bb3e1948b6c0831eda2a0f8a25360e983d6fea2b9b2cca836fab"
-MENU = "8780baae049461164bc44c41e2d71e330b32ac372864df0104378a4d89f14128"
+MENU = "7de9ba8bbb0972b1e7714796d57c634ae1001b4fc745bfae54c32bd57d0de660"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -130,8 +130,21 @@ def touch():
             digest(path) == TOUCH)
 
 
+def direct_entries(usb):
+    """A partial direct profile must not fall back to an older recommendation."""
+    import stage_auto as auto
+    import stage_plus as plus
+    import stage_sync as sync
+    present = []
+    for trial, expected in ((auto.AUTO, auto.TREE), (plus.PLUS, plus.TREE), (sync.SYNC, sync.TREE)):
+        shortcut, folder = usb / (trial.slug + ".cfg"), usb / "SB2" / trial.slug
+        if os.path.lexists(shortcut) or os.path.lexists(folder):
+            present.append((trial, 391, expected))
+    return present
+
+
 def check_usb(usb):
-    """Check the mounted Work default and latest manual pair, never mount or publish."""
+    """Read the mounted Work default, manual menus and independent profiles."""
     import stage_fusion as base
     import stage_owner as owner
     import stage_dock as dock
@@ -143,15 +156,18 @@ def check_usb(usb):
     if not original[1] or one.ONE.slug not in WORK_MENUS:
         raise ValueError("Missing drive identity or reviewed menu")
     menus = [Choice(slug, "", "", MENU_REVISIONS[slug]) for slug in WORK_MENUS]
+    direct = direct_entries(usb)
 
     def check_menus():
         for name, expected in BOOT_FILES.items():
             path = usb/name
             if not base.plain(path) or path.stat().st_dev != original[0] or digest(path) != expected:
                 raise ValueError("Changed Kingston boot chain: " + name)
-        for trial in [work.WORK, *menus]:
+        if direct_entries(usb) != direct:
+            raise ValueError("Direct profile list changed")
+        for trial in [work.WORK, *menus, *(entry[0] for entry in direct)]:
             shortcut = usb / (trial.slug + ".cfg")
-            if (not base.plain(shortcut) or shortcut.stat().st_dev != original[0]
+            if (not shortcut.is_file() or not base.plain(shortcut) or shortcut.stat().st_dev != original[0]
                     or shortcut.read_bytes() != trial.shortcut):
                 raise ValueError("Changed shortcut: " + trial.slug + ".cfg")
 
@@ -159,10 +175,10 @@ def check_usb(usb):
     for entry, count, expected in ((work.WORK, 388, work.TREE), (owner.PROOF, 391, owner.PROOF_TREE),
                                    (owner.STEP, 391, owner.STEP_TREE),
                                    (owner.BRIDGE, 391, owner.BRIDGE_TREE),
-                                   (dock.DOCK, 391, dock.TREE), (one.ONE, 392, one.TREE)):
+                                   (dock.DOCK, 391, dock.TREE), (one.ONE, 392, one.TREE), *direct):
         directory = usb / "SB2" / entry.slug
-        if directory.resolve(strict=True) != directory or not directory.is_dir() or directory.stat().st_dev != original[0]:
-            raise ValueError("Unexpected USB profile location")
+        if not directory.is_dir() or directory.resolve(strict=True) != directory or directory.stat().st_dev != original[0]:
+            raise ValueError("Missing or unexpected USB profile folder: " + entry.slug)
         files = inventory(directory)
         accepted = (expected,one.STATION_TREE) if entry == one.ONE else (expected,)
         if len(files) != count or fingerprint(files) not in accepted:
@@ -171,8 +187,12 @@ def check_usb(usb):
     if base.volume_identity(usb, internal=False) != original:
         raise ValueError("Drive changed during readback")
     print(f"  OK: {len(menus)} reviewed five-second menus default to Work; Work, Proof, Step, Bridge, Dock and One payloads matched.")
-    print("Kingston GRUB defaults to Ubuntu. In configfile /one.cfg wait five seconds or press A for Work.")
-    print("Only T in one.cfg selects manual GTX and radio checks. This is not a hardware test.")
+    if direct:
+        print("  OK: direct automatic profiles:", ", ".join(t.slug + ".cfg" for t, _, _ in direct))
+        print(f"Kingston GRUB defaults to Ubuntu. Use configfile /{direct[-1][0].slug}.cfg with no second hotkey.")
+    else:
+        print("Kingston GRUB defaults to Ubuntu. In configfile /one.cfg wait five seconds or press A for Work.")
+        print("Only T in one.cfg selects manual GTX and radio checks. This is not a hardware test.")
 
 
 def check(esp=None, *, usb=None):

@@ -333,7 +333,7 @@ def report(only_trial=False):
     if "test_frame" in camera: camera["matching_test_build"] = frame_build(loaded)
     nodes = registry("-k","orchard,front-scene-trial",2)
     camera.update(scene_status(nodes, loaded))
-    if (only_trial and uuid not in (auto.WIFI_UUID,SCAN_UUID,NATIVE_UUID,THREADED_UUID,BINDING_2_UUID,BINDING_3_UUID,
+    if (only_trial and uuid not in (*auto.STATIONS,SCAN_UUID,NATIVE_UUID,THREADED_UUID,BINDING_2_UUID,BINDING_3_UUID,
                                     BINDING_4_UUID,BINDING_5_UUID,*STATION_REVISIONS)
             and not identity and not camera and
             not any("art.lazying.driver.OrchardGP106"+name in loaded
@@ -353,7 +353,7 @@ def report(only_trial=False):
         radio_state, radio_generation = radio_map_snapshot(registry("-k", "orchard,8897-map-trial", 2), loaded)
     session = run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid").decode().strip()
     fusion = {}
-    if uuid == auto.WIFI_UUID or any("orchard,independent-video" in device for device in nodes):
+    if uuid in auto.STATIONS or any("orchard,independent-video" in device for device in nodes):
         from fusion_state import no_legacy_service
         fusion = auto.observe(loaded, nodes, registry("-k", "orchard,fusion", 2), controllers)
         if not no_legacy_service(registry):
@@ -458,7 +458,8 @@ def report(only_trial=False):
         "lab_trial":lab_state(nodes, loaded, surface_ports(roots), bdf, camera, uuid),
         "front_camera_trial":camera,
         "legacy_camera_kext_loaded":legacy_loaded(loaded),
-        "marvell_build": {auto.WIFI_UUID:"native-independent",NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial",
+        "marvell_build": {**dict.fromkeys(auto.STATIONS, "native-independent"),
+                           NORMAL_UUID:"normal-count-only",SCAN_UUID:"scan-list-trial",
                           NATIVE_UUID:"native-attach-blocked",
                           THREADED_UUID:"native-threaded-superseded",
                           BINDING_2_UUID:"native-binding-superseded",

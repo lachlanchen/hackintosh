@@ -86,6 +86,11 @@ def add_profile(usb, installed, trial, files, verify):
         if type(trial) is not Trial or trial != plus.PLUS or fingerprint(files) != plus.TREE:
             raise ValueError("Expected the reviewed independent passive camera profile")
         verify = plus.check
+    elif trial.slug == "sync":
+        import stage_sync as sync
+        if type(trial) is not Trial or trial != sync.SYNC or fingerprint(files) != sync.TREE:
+            raise ValueError("Expected the reviewed independent policy profile")
+        verify = sync.check
     elif type(trial) is not Trial or (trial.slug, trial.revision) not in (
             ("daily",""), ("station","-5"), ("lab","-2"), ("native","-12"), ("preview","-1"),
             ("compute","-1"), ("pair","-1"), ("fusion","-1"), ("all","-1"), ("work","-1")):

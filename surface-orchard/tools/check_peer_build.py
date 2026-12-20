@@ -319,7 +319,7 @@ def warnings_from(log):
 
 
 def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=False, board=None, device=False,
-              independent=False):
+              independent=False, policy=False):
     """An MH_OBJECT, never a kext. No firmware, entry point, bundle or loader."""
     from stage_station import RADIO_12
     from stage_fusion import EXTRA, WIFI_BIN
@@ -371,6 +371,11 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         common.extend(["-include",ROOT/"radio/peer/PeerTarget.h"])
         subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-device-slot.patch"],
                        cwd=tmp,stdin=subprocess.DEVNULL,check=True,timeout=10)
+        if policy:
+            require(independent, "Policy read requires independent startup")
+            subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-policy.patch"],
+                           cwd=tmp,stdin=subprocess.DEVNULL,check=True,timeout=10)
+            common.append("-DORCHARD_PEER_POLICY")
     units = [tmp/MLAN/f"mlan_{u}.c" for u in UNITS]
     device_flags=["-DORCHARD_DOMAIN_LEASE"] if device else []
     run("clang", *common, *device_flags, *core, "-target", "x86_64-apple-macos15.4", "-mkernel", "-DKERNEL",
@@ -405,6 +410,9 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
                 subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/independent-station.patch"],
                                cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
                 flags.extend(["-DORCHARD_INDEPENDENT_STATION", "-I", ROOT/"radio/fusion"])
+                if policy:
+                    subprocess.run(["/usr/bin/patch","-F","0","-p1","-i",ROOT/"trials/peer-policy-controller.patch"],
+                                   cwd=overlay,stdin=subprocess.DEVNULL,check=True,timeout=10)
     outputs = []
     for path in changed:
         output = "owner-"+path.stem+".o"
@@ -413,7 +421,8 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
         outputs.append(output)
     if board:
         from peer_board import Board
-        board.dependencies(overlay, [work/(o+".d") for o in outputs], device=device, independent=independent)
+        board.dependencies(overlay, [work/(o+".d") for o in outputs], device=device, independent=independent,
+                           policy=policy)
         require(Board.checked(board.root, reference, revision) == board, "Board changed during link")
         print(f"Verified {board.kind} policy, {len(board.policy)} active dependencies. No role survey linked.",
               flush=True)
@@ -446,16 +455,17 @@ def link_host(source, tmp, core, cpp, direct, checked, revision, *, slow_host=Fa
     from peer_imports import compare
     imports = names("-ju", combined)
     check_combined(tmp, obj, combined, names("-ju", reference), imports, names("-jgU", combined),
-                   revision,span=span,independent=independent)
+                   revision,span=span,independent=independent,policy=policy)
     count = compare(imports - {IMAGE_SYMBOL}, reference, revision)
     print(f"Resolved {count} system imports in a data-only table. No peer driver packaged.", flush=True)
 
 
 def check(source, reference, tmp, *, slow_host=False, threads=False, board_source=None, device=False,
-          private_station=False, independent=False):
+          private_station=False, independent=False, policy=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
+    require(not policy or independent, "Policy observer requires automatic peer build")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -562,7 +572,9 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           f" {sum(trial.values())} experimental.", flush=True)
     if revision in CONTROLLERS:
         link_host(source, tmp, core, cpp, direct, trial, revision, slow_host=slow_host, board=board, device=device,
-                  independent=independent)
+                  independent=independent,policy=policy)
+    if policy:
+        direct.append("-DORCHARD_PEER_POLICY")
     # Drop unused transport routines in LLVM, before emitting UBSan callback
     # type prefixes. Mach-O dead_strip detached a prefix in the IOCTL test.
     sanitize = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
@@ -611,9 +623,11 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         ring = ["-DORCHARD_STATION_RING", tmp/"station-ring.o", "-lc++"]
     for name in ("port", "owner"):
         test = tmp/f"peer-{name}-test"
-        policy = ["-DORCHARD_PEER_STATION"] if private_station else []
+        station_flags = ["-DORCHARD_PEER_STATION"] if private_station else []
+        if policy and name=="owner":
+            station_flags.append("-DORCHARD_PEER_POLICY")
         clang(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fno-rtti", "-fno-exceptions",
-               "-DORCHARD_PEER_FIXTURE", "-I", ROOT/"radio/peer", *policy, *sanitize, ROOT/f"tests/peer_{name}.cpp",
+               "-DORCHARD_PEER_FIXTURE", "-I", ROOT/"radio/peer", *station_flags, *sanitize, ROOT/f"tests/peer_{name}.cpp",
                "-o", test], cxx=True)
         subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
     visit = tmp/"visit.o"
@@ -653,6 +667,11 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
                *[tree / MLAN / f"mlan_{u}.c" for u in units],
                ROOT / f"tests/peer_{direction}.c", "-o", test])
         subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
+    if revision in CONTROLLERS:
+        test = tmp/"peer-channel-policy"
+        clang([*core, *direct, "-I", tmp/MLAN, *sanitize, tmp/MLAN/"mlan_cmdevt.c",
+               ROOT/"tests/peer_policy.c", "-o", test])
+        subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
     # Both fixtures use the station's debug-level declarations. The radio
     # fixture includes mlan_pcie.c to reach its file-local response routine.
     flags = [*core, *direct, "-DDEBUG_LEVEL1", "-I", tmp / MLAN, *sanitize]
@@ -673,6 +692,11 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         test = tmp/"slot-check"
         clang([*special,ROOT/"tests/peer_profile.c",*objects,"-o",test],timeout=1800)
         subprocess.run([test],cwd=tmp,timeout=run_limit,check=True)
+        if policy:
+            test = tmp/"policy-queue"
+            queues = [obj for obj in objects if obj.name!="mlan_pcie.o"]
+            clang([*special,"-DORCHARD_POLICY_QUEUE",ROOT/"tests/peer_radio.c",*queues,"-o",test],timeout=1800)
+            subprocess.run([test],cwd=tmp,timeout=run_limit,check=True)
     for name in ("profile", "radio"):
         objects = [tmp/f"mlan_{u}.o" for u in UNITS if u != "pcie" or name == "profile"]
         if name == "radio":

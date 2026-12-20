@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "PeerPump.hpp"
 OSDefineMetaClassAndStructors(OrchardPeerPump,IOService)
+#ifdef ORCHARD_PEER_POLICY
+#include "PeerPolicyPump.inc"
+#endif
 
 OrchardPeerPump *OrchardPeerPump::install(MarvellW8897Controller *c) {
     if (!c || c->isInactive()) return nullptr;

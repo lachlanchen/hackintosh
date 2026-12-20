@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#ifdef ORCHARD_PEER_POLICY
+#include "peer_policy_gate.inc"
+#endif
 #include "PeerPump.inc"
 
 static unsigned dispatches;
@@ -88,6 +91,9 @@ static void edge() {
 #include "peer_cache.inc"
 
 static void pump() {
+#ifdef ORCHARD_PEER_POLICY
+    policyGate();
+#endif
     capabilityCache();
     edge();
     for (pumpFault=1;pumpFault<=5;++pumpFault) {

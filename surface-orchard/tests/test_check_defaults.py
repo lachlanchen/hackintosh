@@ -49,6 +49,21 @@ class DefaultTests(unittest.TestCase):
                  patch.object(owner,"STEP_TREE",defaults.fingerprint(manual)):
                 defaults.check_usb(root)
                 self.assertIn("Work, Proof, Step, Bridge, Dock and One payloads matched",out.getvalue())
+                import stage_sync as sync
+                cfg = root / "sync.cfg"
+                cfg.write_bytes(sync.SYNC.shortcut)
+                self.assertRaises(ValueError, defaults.check_usb, root)
+                folder = root / "SB2/sync"
+                folder.mkdir()
+                self.assertRaises(ValueError, defaults.check_usb, root)
+                with patch.object(sync, "TREE", defaults.fingerprint(manual)):
+                    defaults.check_usb(root)
+                    self.assertIn("configfile /sync.cfg with no second hotkey", out.getvalue())
+                    cfg.write_bytes(b"wrong")
+                    self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root)
+                    cfg.unlink()
+                    self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root)
+                folder.rmdir()
                 with patch.dict(proposed,{"extra":"d"*64}), patch.object(one,"STATION_TREE",defaults.fingerprint(proposed)):
                     defaults.check_usb(root)
                     with patch.dict(proposed,{"wrong":"unexpected"}):

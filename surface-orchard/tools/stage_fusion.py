@@ -97,7 +97,7 @@ def check(folder, files):
 
 def libraries(folder, *, board=False, paths=False, roles=False,drain=False,lease=False,pmu=False,
               audit=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False,
-              independent=False):
+              independent=False, policy=False):
     require(not roles or paths,"Role survey requires the combined engine build")
     require(not drain or roles,"Power window requires the role survey")
     require(not lease or drain,"Retained mapper requires the power-aware reader")
@@ -110,6 +110,7 @@ def libraries(folder, *, board=False, paths=False, roles=False,drain=False,lease
     require(not dock or bridge,"Dock requires Bridge")
     require(not one or dock,"One requires Dock")
     require(not independent or one,"Independent station requires One")
+    require(not policy or independent,"Manual policy read requires independent startup")
     require(not step or proof,"Step requires startup review")
     require(not proof or span,"Proof requires physical station BARs")
     require(not span or mirror,"Span requires full-window checks")
@@ -126,7 +127,8 @@ def libraries(folder, *, board=False, paths=False, roles=False,drain=False,lease
     camera_count=383 if independent else 385 if dock else 386
     require(len(serial)==3 and serial<=nm(folder/SERIAL,"-gjU") and
             len(resolve(folder/APP,inherited=serial))==camera_count and
-            radio==(1081 if independent else 1082 if one else 940 if span else 941), "Unconfirmed driver imports")
+            radio==(1081 if independent and not policy else 1082 if one else 940 if span else 941),
+            "Unconfirmed driver imports")
     print(f"Checked GPU, mapped camera ({camera_count} Apple + 3 serial) and radio ({radio}) imports.")
 
 def prepare(builds, files, data):

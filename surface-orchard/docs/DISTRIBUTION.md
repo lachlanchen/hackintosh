@@ -138,6 +138,15 @@ only as a matching GPU, camera and radio set. The menu displays manual
 startup status without scanning, powering the radio or joining at login.
 This does not change the automatic policy on the normal station.
 
+The [Sync](FUSION.md#sync) radio and the earlier [Auto](FUSION.md#auto)
+radio are the two independent USB builds recognized on 24G720. Their
+power preference does not require a GPU or a camera driver. The menu
+rejects a different UUID, a different macOS build or a competing mapper.
+It does not issue the manual policy command. On this machine the two
+local menu builds agreed, all seven offline checks passed, and the
+previous executable was verified after the next-launch swap. The running
+agent was not restarted; login on the new driver is still untested.
+
 On the exact [binding-12 station](NATIVE-WIFI.md#native-startup-trial),
 **Turn On Wi-Fi at Login** defaults to enabled. It requires the
 station to have been started separately. A single driver snapshot

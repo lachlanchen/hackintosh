@@ -253,6 +253,8 @@ def profile_name(data):
 
 
 def automatic_profile(data):
+    if data.get("auto_policy") is True and data.get("auto_passive") is True:
+        return "sync.cfg"
     return "plus.cfg" if data.get("auto_passive") is True else "auto.cfg"
 
 

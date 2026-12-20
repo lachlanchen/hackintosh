@@ -7,7 +7,10 @@ enum RadioBuild {
     var manualTrial: Bool { self == .compute || self == .fusion }
     enum Refresh { case none, snapshot, scan }
     static let recovery = "7fea12995fcf3d868d5e4526459c9cb3"
-    static let independent = "5c1d314c276b3a89a1138c0ed5fb4c48"
+    static let independent: Set<String> = [
+        "5c1d314c276b3a89a1138c0ed5fb4c48",
+        "405b7f38073c362aadec1c4a0c2bff0d"
+    ]
 
     static func identify(build: String, uuid: Data) -> RadioBuild {
         guard build == "24G720" else { return .unknown }
@@ -105,7 +108,7 @@ enum RadioBuild {
         // camera availability determines whether its native port can power on.
         if build == "24G720", info[mapperID] == nil,
            let id = info[stationID]?["OSBundleUUID"] as? Data, id.count == 16,
-           id.map({ String(format: "%02x", $0) }).joined() == independent {
+           independent.contains(id.map({ String(format: "%02x", $0) }).joined()) {
             return Profile(.nativeTrial, power: true)
         }
         if computeOnly(build: build, drivers: info) { return Profile(.compute) }

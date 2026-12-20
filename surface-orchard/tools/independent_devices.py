@@ -7,6 +7,8 @@ from fusion_state import (CAMERA, CAMERA_KEYS, GPU, ONE_GPU_UUID, RADIO_KEYS, RO
 CAMERA_UUID = "9912CF41-9952-3E56-B63D-DF6343D80F50"
 PASSIVE_UUID = "CCF81528-14DC-3657-B1F9-1347E265E1AF"
 WIFI_UUID = "5C1D314C-276B-3A89-A113-8C0ED5FB4C48"
+POLICY_UUID = "405B7F38-073C-362A-ADEC-1C4A0C2BFF0D"
+STATIONS = (WIFI_UUID, POLICY_UUID)
 
 
 def loaded_once(loaded, name, version, uuid):
@@ -81,9 +83,12 @@ def observe(loaded, cameras, radios, controllers):
                     data["auto_passive"] = True
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
-    if loaded_once(loaded, WIFI, "1.0.0", WIFI_UUID):
+    policy = loaded_once(loaded, WIFI, "1.0.0", POLICY_UUID)
+    if policy or loaded_once(loaded, WIFI, "1.0.0", WIFI_UUID):
         try:
             data.update(station(radios, controllers))
+            if policy and data.get("fusion_peer") is True:
+                data["auto_policy"] = True
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
     return data

@@ -1,0 +1,67 @@
+--- a/nxp-mwifiex/mlan/mlan_main.h
++++ b/nxp-mwifiex/mlan/mlan_main.h
+@@ -2548,1 +2548,4 @@
+-#include "PeerOpportunity.h"
++#include "PeerOpportunity.h"
++#ifdef ORCHARD_PEER_POLICY
++#include "PeerPolicyHost.h"
++#endif
+@@ -3215,2 +3218,5 @@
+-	t_u32 fw_meta_data_len;
+-};
++	t_u32 fw_meta_data_len;
++#ifdef ORCHARD_PEER_POLICY
++	orchard_policy_query orchard_policy;
++#endif
++};
+--- a/nxp-mwifiex/mlan/mlan_shim.c
++++ b/nxp-mwifiex/mlan/mlan_shim.c
+@@ -40,1 +40,19 @@
+-#include "PeerClockWorker.h"
++#include "PeerClockWorker.h"
++#ifdef ORCHARD_PEER_POLICY
++#include "PeerPolicyWorker.h"
++int orchard_host_policy_arm(void *adapter,t_u64 stamp)
++{
++	mlan_adapter *a=adapter;
++	return a && orchard_policy_arm(&a->orchard_policy,stamp);
++}
++int orchard_host_policy_return(void *adapter,const mlan_ioctl_req *r,mlan_status status)
++{
++	mlan_adapter *a=adapter;
++	return a && orchard_policy_complete(&a->orchard_policy,r,status);
++}
++t_u32 orchard_host_policy_phase(const void *adapter)
++{
++	const mlan_adapter *a=adapter;
++	return a ? orchard_policy_phase(&a->orchard_policy) : ORCHARD_POLICY_REFUSED;
++}
++#endif
+@@ -1865,2 +1883,6 @@
+-	if (ret == MLAN_STATUS_SUCCESS && orchard_worker_step(pmadapter))
+-		goto process_start;
++	if (ret == MLAN_STATUS_SUCCESS && orchard_worker_step(pmadapter))
++		goto process_start;
++#ifdef ORCHARD_PEER_POLICY
++	if (ret == MLAN_STATUS_SUCCESS && orchard_policy_worker(pmadapter))
++		goto process_start;
++#endif
+--- a/nxp-mwifiex/mlan/mlan_sta_cmdresp.c
++++ b/nxp-mwifiex/mlan/mlan_sta_cmdresp.c
+@@ -38,1 +38,4 @@
+-#include "PeerActionReply.h"
++#include "PeerActionReply.h"
++#ifdef ORCHARD_PEER_POLICY
++#include "PeerPolicyWorker.h"
++#endif
+@@ -3771,3 +3774,7 @@
+-	case HostCmd_CMD_MULTI_CHAN_POLICY:
+-		ret = wlan_ret_multi_chan_policy(pmpriv, resp, pioctl_buf);
+-		break;
++	case HostCmd_CMD_MULTI_CHAN_POLICY:
++#ifdef ORCHARD_PEER_POLICY
++		ret = orchard_policy_response(pmpriv, resp, pioctl_buf);
++#else
++		ret = wlan_ret_multi_chan_policy(pmpriv, resp, pioctl_buf);
++#endif
++		break;

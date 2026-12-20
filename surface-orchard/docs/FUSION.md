@@ -1,5 +1,53 @@
 # One boot for three attended tests
 
+## Sync
+
+**Original Surface Book 2, macOS 24G720, USB only.** This is the
+[Plus](#plus) configuration with one replacement: the independent
+Marvell binary. The [builder](../tools/stage_sync.py) verifies that the
+other 390 files, including OpenCore configuration, are identical. It
+retains Bluetooth support, on-demand color video, locally approved
+passive IR, touch, the USB typing guard and the idle GPU qualification
+driver. It does not run a GPU command, open a camera, or request a
+second Wi-Fi channel at login. No verified CUDA or AirDrop implementation.
+
+For an **attended** first boot, save work, close Camera and shut down
+normally. Keep the Kingston, base, AC and independent adapter connected.
+Hold Volume Down while powering on. At GRUB press `c`, type
+**`configfile /sync.cfg`**, press Return and select macOS. **No A or T.**
+After login use `./orchard startup`, `./orchard wifi-link`,
+`./orchard airdrop`, `./orchard continuity` and `./orchard infrared`.
+None of those commands requests the new firmware read or a camera exposure.
+For a camera check see [passive IR](CAMERA.md#independent-passive-infrared).
+Rollback: use `configfile /plus.cfg` for the earlier radio or
+`configfile /auto.cfg` for the physically tested boot. For daily use,
+shut down and remove the Kingston before powering on.
+
+**Optional diagnostic, not part of startup.** Only with a supported
+connection outside the peer experiment, a stable physical screen, work
+saved, cameras closed, lights off and someone present to recover from
+a firmware stall. First check the recovery drive and independent route.
+Build `bash scripts/build_policy_helper.sh` as a regular user. Run the
+printed `request-policy` path with no options for read-only preflight.
+Only after reviewing the helper and a successful preflight, run the same
+binary locally with `sudo` and `--read-once`, then confirm `READ`. Do
+not retry a timeout. The [result](NATIVE-WIFI.md#dual-channel-policy)
+is historical. No privileged service or task is installed.
+
+For the exact local inputs from [One](#revising-only-the-test-radio),
+build `tools/build_peer_device.py` with `--private-station --independent
+--observe-policy` twice, adding `--thread-sanitizer` to the second run.
+Use `python3 -B tools/stage_sync.py prepare BUILD1 BUILD2` with the two
+private outputs. `review` checks that private tree. The separate
+`publish` and `check` actions require the reviewed next-login menu,
+the two recovery mounts and the unchanged Plus entry. No boot order or
+internal EFI change. Never distribute the machine-specific profiles.
+
+**2026-12-20:** Two separate builds matched. The writer verified the
+391-file Sync tree, direct shortcut, previous Plus entry, unchanged
+recovery inventory and 1,042 recovery files with rollback helpers.
+No physical Sync boot or policy read yet.
+
 ## Plus
 
 **Original Surface Book 2, 24G720 only.** The [Plus builder](../tools/stage_plus.py)

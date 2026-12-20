@@ -162,7 +162,7 @@ class Board:
             with dest.open("xb") as f:
                 f.write(data)
 
-    def dependencies(self, owner, reports, *, device=False, independent=False):
+    def dependencies(self, owner, reports, *, device=False, independent=False, policy=False):
         # A stale sibling reached via a quoted include can compile and link
         # successfully. Require the actual header paths from every object.
         expected = {name.name: (owner/name).resolve(strict=True) for name in self.policy}
@@ -217,6 +217,10 @@ class Board:
             if device:
                 for name in ("PeerDeviceStatus.h","PeerTarget.h"):
                     expected[name]=(peer/name).resolve(strict=True)
+                if policy:
+                    require(independent,"Policy observer requires independent startup")
+                    for name in ("PeerPolicyHost.h","PeerPolicyPump.inc"):
+                        expected[name]=(peer/name).resolve(strict=True)
         seen = set()
         for report in reports:
             target, sep, files = report.read_text().replace("\\\n", " ").partition(":")

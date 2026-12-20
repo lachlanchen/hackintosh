@@ -91,7 +91,7 @@ def check_endpoints(driver, station):
             driver.data.count(firmware) == 1, "Unexpected embedded firmware")
 
 
-def finish(source, board, tmp, *, device=False, independent=False):
+def finish(source, board, tmp, *, device=False, independent=False, policy=False):
     require(not independent or device, "Automatic startup cannot be linked into a fixture")
     kernel = Image(KERNEL, 12)
     check_events(kernel)
@@ -134,10 +134,14 @@ def finish(source, board, tmp, *, device=False, independent=False):
         markers=(b"orchard,peer-home\0",b"peer-home-v1\0",b"OrchardInitialRoles\0",
                  b"OrchardPeerDiscovery\0")
         functions={"_orchard_device_slot","_orchard_device_boundary"}
+        require(not policy or (device and independent),"Unexpected policy target")
+        require(all((item in executable.data)==policy for item in
+                    (b"ReadDualChannelPolicyOnce\0",b"OrchardPeerPolicyHistory\0")),
+                "Mismatched command or policy history")
         if device:
             require(board.kind=="dock" and functions <= executable.symbols.keys() and
                     all(marker in executable.data for marker in markers) and
-                    len(required)==(1081 if independent else 1082), "Missing paired device verification")
+                    len(required)==(1081 if independent and not policy else 1082), "Missing paired device verification")
             return executable.data
         require(not functions.intersection(executable.symbols) and not any(m in executable.data for m in markers),
                 "Device markers found in fixture")

@@ -94,9 +94,13 @@ def validate(folder,files,*,pmu=False):
 
 
 def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False,
-                    independent=False):
+                    independent=False,policy=False):
     verify(folder,files)
     require(len(uuids)==(3 if pmu else 0) and (not audit or pmu), "Missing driver identities")
+    if policy:
+        from independent_devices import PASSIVE_UUID, POLICY_UUID
+        from fusion_state import ONE_GPU_UUID
+        require(independent and uuids==(ONE_GPU_UUID,PASSIVE_UUID,POLICY_UUID),"Unrecognized policy profile")
     if pmu:
         for name,uuid in zip((board.KEXT+"/Contents/MacOS/"+base.MANUAL,CAMERA_BIN,base.WIFI_BIN),uuids):
             stamp=subprocess.check_output(["/usr/bin/xcrun","dwarfdump","--uuid",folder/name],
@@ -108,7 +112,7 @@ def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner
     base.validation(folder)
     base.libraries(folder,paths=True,roles=True,drain=True,lease=True,pmu=pmu,audit=audit,pace=pace,
                    owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge,dock=dock,one=one,
-                   independent=independent)
+                   independent=independent,policy=policy)
     verify(folder,files)
 
 

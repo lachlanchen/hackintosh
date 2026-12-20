@@ -149,7 +149,7 @@ def check_station(old, new, cls):
 
 
 def check_combined(tmp, station, combined, baseline, imports, provided, revision=12, *, span=False,
-                   independent=False):
+                   independent=False, policy=False):
     from check_peer_build import IMAGE_SYMBOL, IMPORTS, PROBES
     from peer_capabilities import CACHE_LINK, check as check_cache
     # Keep the original digest. Require each new multicast, management
@@ -160,8 +160,14 @@ def check_combined(tmp, station, combined, baseline, imports, provided, revision
     removed={TRANSLATED_BAR} if span else set()
     if independent:
         require(span and revision==18, "Automatic startup requires the mapped span build")
-        removed.update(("__ZN12OSDictionary9metaClassE","__ZN8OSNumber9metaClassE"))
+        removed.add("__ZN8OSNumber9metaClassE")
+        if not policy:
+            removed.add("__ZN12OSDictionary9metaClassE")
         additions=additions | {"_thread_call_allocate"}
+    policy_exports={"_orchard_host_policy_"+verb for verb in ("arm","return","phase")}
+    require(not policy or independent,"No policy worker on the manual station")
+    require(policy_exports.intersection(provided)==(policy_exports if policy else set()),
+            "Unexpected policy worker bindings")
     previous = (imports - additions) | removed
     require(not span or (revision==18 and removed <= baseline and removed.isdisjoint(imports)),
             "Unexpected BAR import")

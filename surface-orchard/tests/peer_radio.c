@@ -188,6 +188,17 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
 static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
 {
     assert(c==&adapter && locked && !mapped && !timer && !card.cmdrsp_buf);
+#ifdef ORCHARD_POLICY_QUEUE
+    if (orchard_host_policy_return(c,r,status)) {
+        assert(r==&adapter.orchard_policy.request);
+        unsigned phase=orchard_host_policy_phase(c);
+        assert(phase==ORCHARD_POLICY_RETURNED || phase==ORCHARD_POLICY_REFUSED);
+        assert(orchard_host_policy_return(c,r,MLAN_STATUS_FAILURE));
+        assert(orchard_host_policy_phase(c)==phase);
+        ++completions;
+        return MLAN_STATUS_SUCCESS;
+    }
+#endif
 #ifdef ORCHARD_STATION_TIMEBASE
     assert(r==&clock_trial.io[completions].request && completions<2);
     assert(orchard_tsf_complete(&clock_trial,r,status,clock_generation,++now));
@@ -718,6 +729,9 @@ static void schedules(void)
     puts("Passed: 65536 AW counters and masks, adjacent observations, phase ambiguity, clock projection and reconnect.");
 }
 
+#ifdef ORCHARD_POLICY_QUEUE
+#include "peer_policy_queue.inc"
+#else
 int main(void)
 {
     static orchard_clock_io io[2];
@@ -749,4 +763,5 @@ int main(void)
     event_cases();
 #endif
 }
+#endif
 #endif

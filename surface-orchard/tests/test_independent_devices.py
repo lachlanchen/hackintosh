@@ -1,5 +1,6 @@
 """Independent device reporting must never authorize the One T command chain."""
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import check_airdrop as peer
@@ -44,6 +45,21 @@ class Automatic(unittest.TestCase):
         self.assertFalse(state.station_matches(data, [dict(self.card, IORegistryEntryID=13)]))
         self.assertFalse(state.station_matches(data, [dict(self.card, OrchardBootStage="blocked")]))
         self.assertFalse(state.station_matches(dict(data, macos_build="new"), [self.card]))
+
+    def test_policy_needs_the_exact_observer_and_station(self):
+        self.assertNotIn("auto_policy", self.observation())
+        original = self.loaded
+        self.loaded = original.replace(auto.WIFI_UUID, auto.POLICY_UUID)
+        data = self.observation()
+        self.assertTrue(data["auto_policy"])
+        self.assertTrue(state.station_matches(data, [self.card]))
+        self.assertNotIn("fusion_next", data)
+        self.assertEqual(state.automatic_profile(dict(data, auto_passive=True)), "sync.cfg")
+        self.assertEqual(state.automatic_profile(dict(data, auto_policy=1, auto_passive=True)), "plus.cfg")
+        self.assertNotIn("auto_policy", auto.observe(self.loaded, [], [self.radio], []))
+        self.loaded += original
+        self.assertNotIn("auto_policy", self.observation())
+        self.assertFalse(state.station_matches(self.observation(), [self.card]))
 
     def test_peer_observation_requires_same_auto_station(self):
         self.card["OrchardPeerFirmwareBit15"] = 2
@@ -93,3 +109,23 @@ class Automatic(unittest.TestCase):
         self.assertEqual(stage_auto.AUTO.shortcut, b"if chainloader /SB2/auto/OpenCore.efi; then\n  boot\nfi\n")
         with self.assertRaises(ValueError):
             stage_auto.project({}, b"")
+        import stage_sync
+        self.assertEqual(stage_sync.SYNC.shortcut, b"if chainloader /SB2/sync/OpenCore.efi; then\n  boot\nfi\n")
+        with self.assertRaises(ValueError):
+            stage_sync.project({}, b"")
+
+    def test_only_exact_sync_profile_can_reach_publication(self):
+        import stage_daily as daily
+        import stage_sync as sync
+        with patch.object(daily, "verify_inputs", return_value=(1, {}, None, None)), \
+                patch.object(daily, "publish_verified") as write, \
+                patch.object(sync, "check", side_effect=ValueError("private check")) as verify:
+            files = {"config.plist": "a" * 64}
+            with self.assertRaisesRegex(ValueError, "independent policy profile"):
+                daily.add_profile(Path("missing-usb"), None, sync.SYNC, files, lambda *_: None)
+            verify.assert_not_called()
+            with patch.object(sync, "TREE", daily.fingerprint(files)):
+                with self.assertRaisesRegex(ValueError, "private check"):
+                    daily.add_profile(Path("missing-usb"), None, sync.SYNC, files, lambda *_: None)
+            verify.assert_called_once_with(sync.SYNC.profile, files)
+            write.assert_not_called()

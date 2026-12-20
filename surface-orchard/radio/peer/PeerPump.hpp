@@ -20,6 +20,10 @@ public:
     static OrchardPeerPump *install(MarvellW8897Controller *);
     bool arm(MarvellW8897Controller *,Host *,uint64_t);
     bool measured(MarvellW8897Controller *,Host *,uint64_t);
+#ifdef ORCHARD_PEER_POLICY
+    IOReturn setProperties(OSObject *) override;
+    uint64_t takePolicy();
+#endif
     bool requestTerminate(IOService *,IOOptionBits) override;
     bool terminate(IOOptionBits) override;
     bool willTerminate(IOService *,IOOptionBits) override;
@@ -45,6 +49,9 @@ private:
     uint64_t token=0;
     unsigned interval=0;
     uint32_t reported=UINT32_MAX;
+#ifdef ORCHARD_PEER_POLICY
+    uint64_t policyStamp=0;
+#endif
 #ifdef ORCHARD_PEER_DEVICE
     uint32_t homeStatus=0,homeTurns=0;
 #endif
