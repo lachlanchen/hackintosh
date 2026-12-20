@@ -3525,6 +3525,21 @@ approved physical reference was available for this Surface. A digest
 match is not approval for initialization. No DEVINIT, engine start,
 CUDA workload or NVML implementation is installed.
 
+**Separate bank hypothesis.** If a different, independently reviewed
+source contains exactly one 512 KiB GP106 expansion ROM, test whether
+the full aperture is that bank followed by the same first 64 KiB:
+
+```sh
+python3 -B tools/compare_board.py --reference-bank "$BANK_ROM" --reference-sha256 "$INDEPENDENT_BANK_SHA256"
+```
+
+The pin covers 512 KiB. The live comparison covers all 576 KiB. A
+zero-padded tail, a change in the last byte, a missing primary header or
+an ambiguous smaller bank fails. This tests one possible explanation of
+the historical expansion resource size and supports no inference about
+the source of an unverified file. It never constructs or saves a larger
+ROM. The ordinary full-reference and initialization policies are unchanged.
+
 Host verification included 144 changed pages, 576 synthetic layouts,
 10,321 refusals, 262,144 PMU size pairs, partial words, changed last
 byte and release failures. The duplicate build kept all 326 previous

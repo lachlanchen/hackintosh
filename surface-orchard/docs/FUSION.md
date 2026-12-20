@@ -38,8 +38,12 @@ The two explicit actions below can start firmware and briefly stall the
 machine. Use only at the Surface, with work saved, physical panel visible,
 Camera closed, both lights off, base and AC attached, independent en1
 primary and both recovery volumes mounted separately. The hardware
-helpers require a current local administrator authorization. No password
-is stored. Keep watching the screen and lights.
+helpers require a current local administrator authorization (`sudo -v`
+in that Terminal). No password is stored by Orchard. Before marking a
+GTX or combined step in flight, the tool checks the existing authorization
+without prompting and rechecks the hardware state. If this check fails,
+that step was not sent. Review the current state; do not replay earlier
+steps. Keep watching the screen and lights.
 
 * **No GPU checks started:** `./orchard devices --skip-gtx` retires
   the unused GTX for the rest of this boot. It does not identify or

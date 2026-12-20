@@ -14,6 +14,50 @@ from fusion_state import GPU
 
 
 class SavedRomTests(unittest.TestCase):
+    def test_bank_interpretation_does_not_accept_a_partial_match(self):
+        data=bytearray(512*1024)
+        data[:2]=b"\x55\xaa"
+        data[0x18]=0x40
+        data[0x40:0x48]=b"PCIR\xde\x10\x20\x1c"
+        data[0x4f]=3
+        data[65535]=13
+        data[-1]=37
+        pin=sha256(data).hexdigest()
+        full=data+data[:65536]
+        login={"trial":"one"}
+        with tempfile.TemporaryDirectory() as tmp:
+            ref=Path(tmp)/"bank.rom"
+            ref.write_bytes(data)
+            self.assertRaises(ValueError,local.reviewed,ref,pin)
+            self.assertRaises(ValueError,local.reviewed,ref,sha256(full).hexdigest(),bank=True)
+            result=local.reviewed(ref,pin,bank=True)
+            self.assertEqual(result,sha256(full).digest())
+            for pos in (0,65535,len(data)-1,len(data),len(full)-1):
+                bad=full.copy()
+                bad[pos]^=1
+                self.assertNotEqual(result,sha256(bad).digest())
+            with (patch.object(local,"baseline"),patch.object(local,"login_snapshot",return_value=login) as current,
+                  patch.object(local,"stopped",return_value=False),patch.object(local,"profile_name",return_value="one.cfg"),
+                  patch.object(local,"observe") as observe):
+                note=local.check(ref,pin,bank=True)
+                self.assertIn("Bank comparison only",note)
+                self.assertNotIn(pin,note)
+                self.assertNotIn(result.hex(),note)
+                observe.assert_called_once_with(login,board_reference=result)
+                current.side_effect=[login,{}]
+                self.assertRaises(ValueError,local.check,ref,pin,bank=True)
+            for bad in (data[:-1],data+b"\0",full,data[:len(data)//2]*2):
+                ref.write_bytes(bad)
+                self.assertRaises(ValueError,local.reviewed,ref,sha256(bad).hexdigest(),bank=True)
+            for pos in (0,0x18,0x40,0x44,0x46,0x4f,0x54):
+                bad=data.copy()
+                bad[pos]^=1
+                ref.write_bytes(bad)
+                self.assertRaises(ValueError,local.reviewed,ref,sha256(bad).hexdigest(),bank=True)
+            ref.write_bytes(data)
+            os.link(ref,Path(tmp)/"alias.rom")
+            self.assertRaises(ValueError,local.reviewed,ref,pin,bank=True)
+
     def test_dmem_comparison_does_not_take_saved_images(self):
         for args in ({"image":Path("unopened")}, {"image":None,"proof":True},
                      {"image":None,"reference_rom":Path("unopened")},

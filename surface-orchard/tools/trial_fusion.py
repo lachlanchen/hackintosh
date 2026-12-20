@@ -53,6 +53,17 @@ def stopped(login, *, record=False):
     return present(marker) or present(pending)
 
 
+def authorized_before_submit(login, before):
+    # A missing sudo timestamp cannot have issued a hardware request. Find
+    # it before recording the in-flight veto, never infer it from an exit code.
+    require(sys.stdin.isatty() and not stopped(login), "Trial stopped or terminal closed")
+    status = subprocess.run([ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5)
+    require(status.returncode == 0, "Missing authorization. This step was not submitted. "
+            "Use sudo -v locally and recheck the current step")
+    require(sys.stdin.isatty() and login_snapshot() == login and not stopped(login) and
+            observe(login) == before, "State changed during authorization. No request")
+
+
 @contextmanager
 def gpu_pending(login, *, label="GTX"):
     """The request lock is held. A crash must leave a veto, not an invitation to retry."""
@@ -428,6 +439,8 @@ def check(action=None, *, stop=False, proof_only=False, color_from=None, handoff
         return station_power(login,before)
     args = [*ADMIN,*arguments(action,board=board,receipt=receipt,paths=paths,drain=drain,
                              lease=lease,pmu=pmu,audit=audit)]
+    if action in GPU or handoff_from is not None:
+        authorized_before_submit(login, before)
     if action in GPU:
         with gpu_pending(login):
             rc = _submit(action,args,login,row,audit)

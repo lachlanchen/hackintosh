@@ -483,6 +483,40 @@ class CombinedTrial(unittest.TestCase):
             invoke.assert_not_called()
             self.assertFalse(request.stopped({"boot_session":str(request.UUID(int=4))}))
 
+    def test_authorization_is_checked_before_an_inflight_marker(self):
+        login={"boot_session":str(request.UUID(int=9))}
+        before=({"gpu":"identify"},("identify","station-only"))
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(request,"ROOT",Path(tmp).resolve()),
+              patch.object(request.sys.stdin,"isatty",return_value=True) as terminal,
+              patch.object(request,"login_snapshot",return_value=login) as snapshot,
+              patch.object(request,"observe",return_value=before) as observe,
+              patch.object(request.subprocess,"run") as invoke):
+            (Path(tmp)/"private").mkdir(mode=0o700)
+            invoke.return_value.returncode=1
+            with self.assertRaisesRegex(ValueError,"Missing authorization"):
+                request.authorized_before_submit(login,before)
+            invoke.assert_called_once_with(["/usr/bin/sudo","-n","-v"],
+                                          stdin=request.subprocess.DEVNULL,timeout=5)
+            observe.assert_not_called()
+            invoke.return_value.returncode=0
+            request.authorized_before_submit(login,before)
+            observe.return_value=None
+            self.assertRaises(ValueError,request.authorized_before_submit,login,before)
+            observe.return_value=before
+            snapshot.return_value=None
+            self.assertRaises(ValueError,request.authorized_before_submit,login,before)
+            snapshot.return_value=login
+            terminal.side_effect=[True,False]
+            self.assertRaises(ValueError,request.authorized_before_submit,login,before)
+            terminal.side_effect=None
+            invoke.side_effect=request.subprocess.TimeoutExpired("sudo",5)
+            self.assertRaises(request.subprocess.TimeoutExpired,request.authorized_before_submit,login,before)
+            self.assertFalse(request.stopped(login))
+            self.assertTrue(request.stopped(login,record=True))
+            invoke.reset_mock()
+            self.assertRaises(ValueError,request.authorized_before_submit,login,before)
+            invoke.assert_not_called()
+
     def test_verified_gpu_turn_cannot_clear_another_owners_veto(self):
         for fault in ("success","stop","login","replaced","timeout","ambiguous","helper"):
             login={"boot_session":str(request.UUID(int=5))}
