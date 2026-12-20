@@ -2792,6 +2792,24 @@ stops, 50 damaged responses, 14 deadline/cleanup cases and 18 traffic
 priority cases. A real visit still needs measured local RX timing,
 retune bounds and an AP deadline. There is no live retune or peer TX.
 
+**Worker deadlines, 2026-12-21.** The host fixture patches only its
+[private command sender](../trials/peer-visit-dispatch.patch). Recheck
+the queued request, serialized command, sequence, ports and original
+deadline immediately before handing the buffer to PCIe. An expired
+request completes locally as canceled, without a DMA map, bus failure
+or station reset. A SET must also yield to new station traffic; REMOVE
+still needs to drain. If a reply arrives late, charge elapsed processing
+time. A receipt interval must start after actual dispatch and cannot
+claim delivery in the future. Count a return only after REMOVE drains.
+
+Address/undefined and thread sanitizer runs each covered 36 advancing
+clock returns, eight local cancellations at and after the deadline, four
+late replies, four invalid time intervals and four station conflicts.
+Both final links excluded the visit functions and reproduced the
+[Clock](FUSION.md#clock) binary. The clock and station traffic in the
+queue tests are generated. The physical Auto station was on channel 36;
+neither the test nor Clock makes that channel an Apple peer interface.
+
 ### Apple peer IPv6 frames
 
 The [peer codec](../radio/peer/PeerIPv6.h) handles one unaggregated

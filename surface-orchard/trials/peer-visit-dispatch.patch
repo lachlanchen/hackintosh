@@ -1,0 +1,23 @@
+--- a/mlan_cmdevt.c
++++ b/mlan_cmdevt.c
+@@ -1661,3 +1661,17 @@
+-	/* Send the command to lower layer */
+-	ret = pmadapter->ops.host_to_card(pmpriv, MLAN_TYPE_CMD,
+-					  pcmd_node->cmdbuf, MNULL);
++#if !defined(ORCHARD_VISIT_REHEARSAL) || defined(ORCHARD_PEER_DEVICE)
++#error "Only the isolated channel queue fixture"
++#endif
++	if (!orchard_visit_dispatch(pmadapter, pcmd_node->cmdbuf)) {
++		/* Fail the IOCTL but not the station worker. No bus failure. */
++		if (pioctl_buf)
++			pioctl_buf->status_code = MLAN_ERROR_CMD_CANCEL;
++		wlan_request_cmd_lock(pmadapter);
++		wlan_insert_cmd_to_free_q(pmadapter, pcmd_node);
++		pmadapter->curr_cmd = MNULL;
++		wlan_release_cmd_lock(pmadapter);
++		ret = MLAN_STATUS_SUCCESS;
++		goto done;
++	}
++	/* Send the command to lower layer */
++	ret = pmadapter->ops.host_to_card(pmpriv, MLAN_TYPE_CMD,
++					  pcmd_node->cmdbuf, MNULL);

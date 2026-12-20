@@ -8,6 +8,7 @@ using namespace orchard::wifi;
 using Queue=PeerVisitQueue;
 extern "C" {
 void visit_start(void *,unsigned,unsigned);
+void visit_time(unsigned,unsigned);
 void visit_step(unsigned,unsigned);
 void visit_check(unsigned,unsigned);
 void visit_answer(unsigned,unsigned,unsigned,unsigned,unsigned);
@@ -19,7 +20,7 @@ struct Run {
     ChannelPlan plan{};
     uint8_t channel;
     unsigned ms;
-    enum Task { Start, Advance, Stop, Peer, Home } next=Start;
+    enum Task { Start, Advance, Stop, Peer, Home, Future, OldPeer } next=Start;
 
     Run(uint8_t ch,unsigned duration,bool shared,bool enabled=true) : channel(ch), ms(duration) {
         plan.country[0]='U'; plan.country[1]='S';
@@ -47,6 +48,10 @@ struct Run {
         }
         if (task==Home || task==Peer)
             queue.receipt(task==Home ? 36 : channel,{at-3,at-1,at});
+        if (task==Future)
+            assert(!queue.receipt(channel,{at-1,at,at+3}));
+        if (task==OldPeer)
+            assert(!queue.receipt(channel,{at-30,at-1,at}));
         return queue.poll(a,at,task==Stop);
     }
 };
@@ -83,6 +88,81 @@ extern "C" void visit_queues() {
             ++returned;
         }
     std::printf("Paired dwell: %u full worker round trips in both receipt orders. No hardware.\n",returned);
+    unsigned drifting=0;
+    for (unsigned ns:{250,1000,1500}) for (uint8_t ch:{6,44,149})
+        for (unsigned flags=0;flags<4;++flags) {
+            Run r(ch,7,flags&1);
+            visit_time(ns,0);
+            r.step(Run::Start);
+            if (flags&2) r.step(Run::Peer);
+            r.answer(false);
+            if (!(flags&2)) r.step(Run::Peer);
+            assert(r.queue.phase()==Queue::Listening);
+            r.step(Run::Stop);
+            r.answer(true);
+            r.step(Run::Home);
+            assert(r.queue.phase()==Queue::Returned);
+            visit_end(0);
+            ++drifting;
+        }
+    std::printf("Worker clock: %u advancing-clock round trips.\n",drifting);
+    for (unsigned shared=0;shared<2;++shared) {
+        for (unsigned removal=0;removal<2;++removal)
+            for (unsigned stall:{99,100,101}) {
+                Run r(44,7,shared);
+                if (removal) {
+                    r.step(Run::Start);
+                    r.answer(false);
+                }
+                visit_time(0,stall);
+                r.step(removal ? Run::Stop : Run::Start);
+                if (stall>=100) {
+                    assert(!r.queue.pending() && r.queue.phase()==Queue::Failed);
+                    visit_end(removal);
+                    continue;
+                }
+                // Dispatch was in budget by one microsecond. Drain the
+                // late reply, but never open a listening window from it.
+                r.answer(removal);
+                if (!removal) {
+                    assert(r.queue.phase()==Queue::Removing);
+                    r.answer(true);
+                    r.step(Run::Home);
+                    assert(r.queue.phase()==Queue::Returned);
+                } else assert(r.queue.phase()==Queue::Failed);
+                visit_end(0);
+            }
+        Run r(6,6,shared);
+        visit_time(0,20);
+        r.step(Run::Start);
+        r.step(Run::OldPeer);
+        r.answer(false);
+        r.step(Run::Future);
+        assert(r.queue.phase()==Queue::Waiting);
+        r.step(Run::Peer,0,10);
+        assert(r.queue.phase()==Queue::Listening);
+        r.step(Run::Stop);
+        r.answer(true);
+        r.step(Run::Home);
+        assert(r.queue.phase()==Queue::Returned);
+        visit_end(0);
+    }
+    std::puts("Dispatch bounds: 8 local cancellations, 4 late replies, 4 refused receipt intervals.");
+    for (unsigned shared=0;shared<2;++shared) {
+        Run r(44,7,shared);
+        r.step(Run::Start,17);
+        assert(!r.queue.pending() && r.queue.phase()==Queue::Failed);
+        visit_end(0);
+        Run cleanup(44,7,shared);
+        cleanup.step(Run::Start);
+        cleanup.answer(false);
+        cleanup.step(Run::Stop,17);
+        cleanup.answer(true);
+        cleanup.step(Run::Home);
+        assert(cleanup.queue.phase()==Queue::Returned);
+        visit_end(0);
+    }
+    std::puts("Dispatch priority: outstanding TX canceled 2 SETs without obstructing 2 REMOVEs.");
     unsigned rejected=0,damaged=0;
     for (unsigned shared=0;shared<2;++shared) {
         for (unsigned fault=0;fault<=11;++fault) {

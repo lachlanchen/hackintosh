@@ -71,13 +71,52 @@ int orchard_visit_build(const mlan_private *peer,const mlan_ds_remain_chan *cfg)
     return cfg==&cell->payload.param.remain_chan && orchard_visit_admit(a,&cell->request);
 }
 
+/* Last check after the command is serialized, before the PCIe DMA map.
+ * Never delay a late reply here: an already dispatched SET needs to drain. */
+int orchard_visit_dispatch(t_void *adapter,const mlan_buffer *p)
+{
+    mlan_adapter *a=adapter;
+    const cmd_ctrl_node *n=a ? a->curr_cmd : MNULL;
+    if (!n) return 0;
+    orchard_visit_wire *w=&a->orchard_policy.visit;
+    const mlan_ioctl_req *r=n->pioctl_buf;
+    const unsigned remove=r==&w->cell[1].request;
+    const unsigned code=HostCmd_CMD_802_11_REMAIN_ON_CHANNEL;
+    /* MLAN has just assigned cmd_no from the serialized header. Station
+     * commands do not have to use the visit's fixed buffer offset. */
+    if (r!=&w->cell[remove].request) return n->cmd_no!=code;
+    const unsigned size=S_DS_GEN+sizeof(HostCmd_DS_REMAIN_ON_CHANNEL);
+    if (!p || !p->pbuf || p->data_offset || p->data_len!=PCIE_INTF_HEADER_LEN+size ||
+        n->cmdbuf!=p || n->priv!=a->priv[1] ||
+        n->cmd_no!=code || (n->cmd_flag&(CMD_F_CANCELED|CMD_F_HOSTCMD)) || w->dispatched[remove] ||
+        !orchard_visit_admit(a,r) || !orchard_current(a,n->priv,n->orchard_cmd) ||
+        (!remove && (!orchard_same_association(a,n->orchard_association) ||
+                     !orchard_visit_quiet(a)))) return 0;
+    const t_u8 *header=p->pbuf+PCIE_INTF_HEADER_LEN;
+    const t_u16 tag=orchard_read16(header+4);
+    const t_u8 *raw=header+S_DS_GEN;
+    const HostCmd_DS_REMAIN_ON_CHANNEL *wire=(const HostCmd_DS_REMAIN_ON_CHANNEL *)raw;
+    const mlan_ds_remain_chan *cfg=&w->cell[remove].payload.param.remain_chan;
+    t_u64 now=0;
+    if (orchard_read16(header)!=code || orchard_read16(header+2)!=size || orchard_read16(header+6) ||
+        tag!=HostCmd_SET_SEQ_NO_BSS_INFO(a->seq_num,n->priv->bss_num,n->priv->bss_type) ||
+        orchard_read16(raw)!=(remove ? HostCmd_ACT_GEN_REMOVE : HostCmd_ACT_GEN_SET) ||
+        wire->status || wire->reserved || wire->channel!=cfg->channel ||
+        *(const t_u8 *)&wire->bandcfg!=*(const t_u8 *)&cfg->bandcfg ||
+        wlan_le32_to_cpu(wire->remain_period)!=cfg->remain_period ||
+        !orchard_clock_now(a,&now) || now<w->submitted[remove] || now/1000>=w->limit_us[remove])
+        return 0;
+    w->dispatched[remove]=now;
+    return 1;
+}
+
 int orchard_visit_reply(const mlan_private *peer,const mlan_ioctl_req *r)
 {
     mlan_adapter *a=peer->adapter;
     orchard_visit_wire *w=&a->orchard_policy.visit;
     const unsigned remove=r==&w->cell[1].request;
     const cmd_ctrl_node *node=a->curr_cmd;
-    return node && orchard_visit_admit(a,r) &&
+    return node && w->dispatched[remove] && orchard_visit_admit(a,r) &&
         (remove || orchard_same_association(a,node->orchard_association)) &&
         orchard_visit_move(&w->cell[remove],ORCHARD_VISIT_SENT,ORCHARD_VISIT_REPLIED);
 }
@@ -100,20 +139,25 @@ int orchard_visit_quiet(t_void *adapter)
             util_scalar_read(a->pmoal_handle,&p->wmm.tx_pkts_queued,
                              a->callbacks.moal_spin_lock,a->callbacks.moal_spin_unlock)) return 0;
     }
-    return orchard_same_association(a,a->orchard_policy.association) &&
-        orchard_current(a,a->priv[1],a->orchard_policy.epoch) &&
+    const orchard_policy_query *q=&a->orchard_policy;
+    return q->owner==a && orchard_same_association(a,q->association) &&
+        orchard_data_current(a,a->priv[1],q->epoch) &&
+        !__builtin_memcmp(a->priv[0]->curr_addr,q->ports[0],sizeof(q->ports[0])) &&
+        !__builtin_memcmp(a->priv[1]->curr_addr,q->ports[1],sizeof(q->ports[1])) &&
+        !__builtin_memcmp(a->priv[0]->curr_bss_params.bss_descriptor.mac_address,q->ap,sizeof(q->ap)) &&
         a->priv[0]->media_connected==MTRUE && a->priv[0]->port_open==MTRUE &&
         a->priv[0]->curr_bss_params.bss_descriptor.channel==a->orchard_policy.channel &&
         !a->priv[1]->media_connected;
 }
 
-int orchard_visit_submit(t_void *adapter,const mlan_ioctl_req *r,t_u32 home,t_u64 issued_us)
+int orchard_visit_submit(t_void *adapter,const mlan_ioctl_req *r,t_u32 home,t_u64 issued_us,
+                         t_u64 limit_us)
 {
     mlan_adapter *a=adapter;
     t_u64 now=0;
     if (!a || !r || !home || !r->pbuf || r->buf_len!=sizeof(mlan_ds_radio_cfg) ||
         !orchard_commands_drained(a,MTRUE) || !orchard_clock_now(a,&now) ||
-        !issued_us || issued_us!=now/1000) return 0;
+        !issued_us || issued_us>now/1000 || now/1000>=limit_us || limit_us-issued_us>16384) return 0;
     const mlan_ds_radio_cfg *cfg=(const mlan_ds_radio_cfg *)r->pbuf;
     const mlan_ds_remain_chan *ch=&cfg->param.remain_chan;
     const unsigned remove=ch->remove;
@@ -122,7 +166,7 @@ int orchard_visit_submit(t_void *adapter,const mlan_ioctl_req *r,t_u32 home,t_u6
         orchard_visit_phase(&w->cell[remove])!=ORCHARD_VISIT_EMPTY) return 0;
     orchard_visit_cell *cell=&w->cell[remove];
     if (remove) {
-        if (r!=w->origin || r->pbuf!=w->body || w->home!=home || now<w->submitted[0] ||
+        if (r!=w->origin || r->pbuf!=w->body || w->home!=home || !w->dispatched[0] || now<w->dispatched[0] ||
             orchard_visit_phase(&w->cell[0])!=ORCHARD_VISIT_DRAINED) return 0;
     } else {
         if (w->origin || !orchard_visit_quiet(a)) return 0;
@@ -135,6 +179,7 @@ int orchard_visit_submit(t_void *adapter,const mlan_ioctl_req *r,t_u32 home,t_u6
     }
     if (!orchard_visit_shape(w,r,w->body,remove,0)) return 0;
     w->submitted[remove]=now;
+    w->limit_us[remove]=limit_us;
     cell->request=*r;
     cell->payload=*cfg;
     cell->request.pbuf=(t_u8 *)&cell->payload;
@@ -162,10 +207,10 @@ int orchard_visit_return(t_void *adapter,const mlan_ioctl_req *r,mlan_status sta
     return 1;
 }
 
-int orchard_visit_drain(t_void *adapter,mlan_ioctl_req *r,t_u32 remove,t_u64 processed_us)
+int orchard_visit_drain(t_void *adapter,mlan_ioctl_req *r,t_u32 remove,t_u64 *processed_us)
 {
     mlan_adapter *a=adapter;
-    if (!a || !r || remove>1) return ORCHARD_VISIT_REJECTED;
+    if (!a || !r || !processed_us || remove>1) return ORCHARD_VISIT_REJECTED;
     orchard_visit_wire *w=&a->orchard_policy.visit;
     orchard_visit_cell *cell=&w->cell[remove];
     const t_u32 phase=orchard_visit_phase(cell);
@@ -174,28 +219,42 @@ int orchard_visit_drain(t_void *adapter,mlan_ioctl_req *r,t_u32 remove,t_u64 pro
     if ((phase!=ORCHARD_VISIT_RETURNED && phase!=ORCHARD_VISIT_FAILED) ||
         !orchard_commands_drained(a,MTRUE)) return ORCHARD_VISIT_PENDING;
     t_u64 now=0;
-    if (phase!=ORCHARD_VISIT_RETURNED || !orchard_clock_now(a,&now) ||
-        now<w->submitted[remove] || now/1000!=processed_us ||
+    if (phase!=ORCHARD_VISIT_RETURNED || !w->dispatched[remove] ||
         !orchard_current(a,a->priv[1],a->orchard_policy.epoch) ||
         a->remain_on_channel!=(remove ? MFALSE : MTRUE) ||
         !orchard_visit_shape(w,r,w->body,remove,0) ||
         !orchard_visit_shape(w,&cell->request,(const t_u8 *)&cell->payload,remove,sizeof(cell->payload)) ||
+        !orchard_clock_now(a,&now) || now<w->dispatched[remove] || now/1000<*processed_us ||
         !orchard_visit_move(cell,ORCHARD_VISIT_RETURNED,ORCHARD_VISIT_DRAINED)) {
         __atomic_store_n(&cell->phase,ORCHARD_VISIT_FAILED,__ATOMIC_RELEASE);
         return ORCHARD_VISIT_REJECTED;
     }
+    *processed_us=now/1000;
     r->data_read_written=sizeof(cell->payload);
     return ORCHARD_VISIT_CONFIRMED;
 }
 
-int orchard_visit_home(t_void *adapter,t_u32 home,t_u64 delivered_us)
+int orchard_visit_now(t_void *adapter,t_u64 *at)
 {
     mlan_adapter *a=adapter;
     t_u64 now=0;
-    if (!a || !orchard_commands_drained(a,MTRUE) || !orchard_clock_now(a,&now) ||
-        delivered_us!=now/1000) return 0;
+    if (!a || a->mlan_processing!=MTRUE || !at || !*at || !orchard_clock_now(a,&now) ||
+        *at>now/1000) return 0;
+    *at=now/1000;
+    return 1;
+}
+
+int orchard_visit_receipt(t_void *adapter,t_u32 home,t_u32 returning,t_u64 earliest,t_u64 *consumed)
+{
+    mlan_adapter *a=adapter;
+    if (!a || a->mlan_processing!=MTRUE || returning>1 || !consumed ||
+        earliest>*consumed || (returning && !orchard_commands_drained(a,MTRUE))) return 0;
     const orchard_policy_query *q=&a->orchard_policy;
-    return q->visit.home==home && q->channel==home &&
-        orchard_visit_phase(&q->visit.cell[1])==ORCHARD_VISIT_DRAINED &&
-        orchard_policy_current(q,a);
+    const orchard_visit_wire *w=&q->visit;
+    const t_u64 sent=w->dispatched[returning];
+    const t_u32 phase=orchard_visit_phase(&w->cell[returning]);
+    return w->home==home && q->channel==home && sent && earliest>sent/1000 &&
+        (phase==ORCHARD_VISIT_DRAINED || (!returning && phase==ORCHARD_VISIT_SENT)) &&
+        (returning ? orchard_policy_current(q,a) : !w->submitted[1] && orchard_visit_quiet(a)) &&
+        orchard_visit_now(a,consumed);
 }

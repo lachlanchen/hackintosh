@@ -156,6 +156,11 @@ public:
     }
     bool returning() const { return phase==Returning; }
     bool missed() const { return phase==Missed; }
+    uint64_t dispatchLimit(uint64_t token,bool remove) const {
+        if (token!=serial) return 0;
+        if (remove) return phase==Returning ? returnBy : 0;
+        return phase==Pending ? latest : 0;
+    }
 
 private:
     enum Phase { Idle, Pending, Active, Returning, Missed };

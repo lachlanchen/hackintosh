@@ -110,6 +110,10 @@ public:
         return r.after(clearedAt) && clock.restored(token,ch,r.deliveredUs);
     }
     bool waiting() const { return pending; }
+    uint64_t dispatchLimit(const Operation &op) const {
+        if (!pending || op.request!=&request || op.remove!=issuedRemoval) return 0;
+        return clock.dispatchLimit(op.token,op.remove);
+    }
     bool returning() const { return !returnFault && clock.returning(); }
     bool missed() const { return returnFault || clock.missed(); }
 

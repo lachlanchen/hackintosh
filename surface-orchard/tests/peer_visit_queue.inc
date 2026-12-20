@@ -43,6 +43,13 @@ void visit_start(void *owner,unsigned shared,unsigned enabled)
     visitor=owner;
 }
 
+void visit_time(unsigned ns,unsigned stall_us)
+{
+    assert(visitor && !dispatch_stall);
+    sample_clock_moves=ns;
+    dispatch_stall=stall_us;
+}
+
 void visit_step(unsigned us,unsigned fault)
 {
     now+=(t_u64)us*1000;
@@ -58,10 +65,16 @@ void visit_step(unsigned us,unsigned fault)
         case 8: station.port_open=MFALSE; break;
         case 9: adapter.orchard_policy.request.data_read_written=0; break;
         case 10: station.media_connected=MFALSE; orchard_association_changed(&station); break;
+        case 17: dispatch_traffic=1; break;
         default: assert(fault>=11 && fault<=16); busy=fault; break;
     }
     assert(mlan_main_process(&adapter)==MLAN_STATUS_SUCCESS);
-    assert(!adapter.mlan_processing && !locked);
+    assert(!adapter.mlan_processing && !locked && !dispatch_stall);
+    assert(!adapter.dbg.num_cmd_host_to_card_failure);
+    if (fault==17) {
+        assert(!dispatch_traffic && card.txbd_pending==1);
+        card.txbd_pending=0;
+    }
 }
 
 void visit_check(unsigned pending,unsigned active)
@@ -80,6 +93,8 @@ void visit_answer(unsigned remove,unsigned ch,unsigned ms,unsigned us,unsigned f
     orchard_visit_wire *w=&adapter.orchard_policy.visit;
     mlan_ioctl_req *r=&w->cell[remove].request;
     assert(node.priv==adapter.priv[1] && node.pioctl_buf==r && w->origin!=r);
+    assert(w->submitted[remove] && w->submitted[remove]<=w->dispatched[remove]);
+    assert(w->dispatched[remove]<=now && w->dispatched[remove]/1000<w->limit_us[remove]);
     assert(w->channel==ch && w->home==36 && w->period==ms && r->reserved_1==w->token);
     assert(!orchard_visit_return(&adapter,w->origin,MLAN_STATUS_SUCCESS));
     mlan_ioctl_req copy=*r;
@@ -128,5 +143,6 @@ void visit_answer(unsigned remove,unsigned ch,unsigned ms,unsigned us,unsigned f
 void visit_end(unsigned active)
 {
     visit_check(0,active);
+    visit_time(0,0);
     visitor=NULL;
 }

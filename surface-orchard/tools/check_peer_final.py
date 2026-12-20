@@ -122,6 +122,8 @@ def finish(source, board, tmp, *, device=False, independent=False, policy=False,
                 "Collision with existing station build")
         require(set(nm(binary, "-ju")) == required, "Final dependency set changed")
         require(OWNER_SERVICE | {CREATE} <= executable.symbols.keys(), "Missing peer owner")
+        require(not any(symbol.startswith("_orchard_visit_") for symbol in executable.symbols),
+                "Host visit rehearsal in the final link")
         check_endpoints(executable, baseline)
         bindings = executable.bindings()
         for name, table in methods:

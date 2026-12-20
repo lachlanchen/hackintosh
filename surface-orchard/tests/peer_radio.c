@@ -32,7 +32,10 @@ static t_u8 out[WLAN_UPLD_SIZE], in[WLAN_UPLD_SIZE];
 static t_u64 now;
 static int locked, mapped, timer, writes, completions;
 #if defined(ORCHARD_POLICY_QUEUE) && defined(ORCHARD_CHANNEL_MAP)
-static int sample_clock_moves;
+static unsigned sample_clock_moves;
+#ifdef ORCHARD_VISIT_REHEARSAL
+static unsigned dispatch_stall, dispatch_traffic;
+#endif
 #endif
 #ifdef ORCHARD_STATION_TIMEBASE
 static orchard_tsf_trial clock_trial;
@@ -82,7 +85,19 @@ static mlan_status continuous(t_void *c,t_u64 *stamp)
 #ifdef ORCHARD_STATION_TIMEBASE
     *stamp=++now;
 #elif defined(ORCHARD_POLICY_QUEUE) && defined(ORCHARD_CHANNEL_MAP)
-    *stamp=sample_clock_moves ? ++now : now;
+#ifdef ORCHARD_VISIT_REHEARSAL
+    if ((dispatch_stall || dispatch_traffic) && adapter.curr_cmd==&node && !mapped &&
+        !tx.data_offset && adapter.orchard_policy.visit.origin) {
+        now+=(t_u64)dispatch_stall*1000;
+        dispatch_stall=0;
+        if (dispatch_traffic) {
+            card.txbd_pending=1;
+            dispatch_traffic=0;
+        }
+    }
+#endif
+    now+=sample_clock_moves;
+    *stamp=now;
 #elif defined(ORCHARD_STATION_RING)
     *stamp=advance_clock ? ++now : now;
 #else
@@ -213,19 +228,25 @@ static mlan_status register_sink(t_void *c,t_u32 reg,t_u32 value)
 }
 static mlan_status completed(t_void *c,pmlan_ioctl_req r,mlan_status status)
 {
-    assert(c==&adapter && locked && !mapped && !timer && !card.cmdrsp_buf);
+    assert(c==&adapter && locked && !mapped && !timer);
 #ifdef ORCHARD_VISIT_REHEARSAL
     if (orchard_visit_return(c,r,status)) {
         const unsigned step=r==&adapter.orchard_policy.visit.cell[1].request;
         assert(r==&adapter.orchard_policy.visit.cell[step].request);
         const unsigned phase=adapter.orchard_policy.visit.cell[step].phase;
         assert(phase==ORCHARD_VISIT_RETURNED || phase==ORCHARD_VISIT_FAILED);
+        if (card.cmdrsp_buf) {
+            assert(status==MLAN_STATUS_FAILURE && r->status_code==MLAN_ERROR_CMD_CANCEL);
+            assert(phase==ORCHARD_VISIT_FAILED && card.cmdrsp_buf==&rx && writes==8);
+            assert(!adapter.orchard_policy.visit.dispatched[step] && !adapter.cmd_sent);
+        }
         assert(orchard_visit_return(c,r,MLAN_STATUS_FAILURE));
         assert(adapter.orchard_policy.visit.cell[step].phase==phase);
         ++completions;
         return MLAN_STATUS_SUCCESS;
     }
 #endif
+    assert(!card.cmdrsp_buf);
 #ifdef ORCHARD_POLICY_QUEUE
 #ifdef ORCHARD_CHANNEL_MAP
     orchard_tsf_trial *measurement=&adapter.orchard_policy.sample;

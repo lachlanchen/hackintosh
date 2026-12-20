@@ -713,12 +713,17 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
                 # The test transport adds two adapter-owned command cells.
                 # Recompile every MLAN user of this private layout together.
                 visit_flags = [*special, "-DORCHARD_VISIT_REHEARSAL"]
+                sender = tmp/"visit_cmdevt.c"
+                subprocess.run(["/usr/bin/patch", "-F", "0", "-o", sender,
+                                tmp/MLAN/"mlan_cmdevt.c", ROOT/"trials/peer-visit-dispatch.patch"],
+                               cwd=tmp, check=True, timeout=15)
                 visits = []
                 for unit in UNITS:
                     if unit == "pcie":
                         continue
                     obj = tmp/f"visit-{unit}.o"
-                    clang([*visit_flags, "-c", tmp/MLAN/f"mlan_{unit}.c", "-o", obj])
+                    unit_source = sender if unit == "cmdevt" else tmp/MLAN/f"mlan_{unit}.c"
+                    clang([*visit_flags, "-c", unit_source, "-o", obj])
                     visits.append(obj)
                 worker = tmp/"visit-worker.o"
                 clang([*host_flags, "-DORCHARD_SLOT_REHEARSAL", "-DORCHARD_VISIT_REHEARSAL",
