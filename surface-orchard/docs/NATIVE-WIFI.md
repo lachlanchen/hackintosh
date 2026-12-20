@@ -4783,7 +4783,8 @@ reports bit 32 for a role-6 request and bit 29 for dual-band scheduling.
 These are implementation observations, not a published Apple contract.
 On the 8897, [offer the first bit](../radio/peer/PeerCapability.hpp)
 only for an eligible home channel. Permit the second bit only for a
-5 GHz home on 44 or 149 with both that channel and channel 6 active.
+5 GHz home on 44 or 149 (also 36 in the Home overlay) with both that
+channel and channel 6 active.
 Do not set either for an unrecognized country, a blocked, passive or
 DFS channel, or an ordinary 5 GHz home outside this set.
 
@@ -4840,6 +4841,7 @@ wakeup for a measured management frame is unchanged.
 
 The [cache tests](../tests/peer_cache.inc) change each of 152 bits on
 three home channels, then test 451 changes outside the owner's bits
+or, with primary 36 enabled, 608 baseline changes and 601 foreign changes
 after publication. An unrelated change must not be overwritten on
 withdrawal. They also cover duplicate, missing and wrong-sender calls,
 stale answers and interrupted publication. The
@@ -4848,6 +4850,17 @@ the same MLAN registration into a simulated station cache, through
 creation and retirement. The system may still not request a virtual
 interface. None of this starts the peer driver, publishes an interface
 on the Surface or proves that an iPhone can see it.
+
+The [capability getter](../radio/peer/PeerCard.inc) is shared by the
+driver and host fixture. Before the fix, the owner could verify the
+pair but a direct query on the Wi-Fi thread still saw only the station.
+In the isolated `--controller-peer` candidate, a reader on that thread
+inside the same gate can also query a current offer. This does not
+permit a cache load on the Wi-Fi thread. Off-gate reads, a different
+sender, missing proof, expiry, loss of the controller reference and
+radio shutdown still return the station bits alone. The fixture
+reproduced the discrepancy before the change. The USB wireless
+configuration without this option rebuilt to its original hash.
 
 On a daily boot, the Wi-Fi power preference is separate from this
 experiment. On a [combined boot](FUSION.md#station-or-board-audit)

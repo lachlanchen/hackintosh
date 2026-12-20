@@ -3,7 +3,13 @@ static void capabilityCache() {
     using Card=MarvellW8897Controller::Card;
     enum { late=Card::discardWrite+1, unclaimed, revoked, changed, wrongQueue, firstBit, afterBit=firstBit+152 };
     unsigned foreignChanges=0;
-    for (unsigned home:{6u,44u,149u}) {
+#ifdef ORCHARD_HOME_36
+    constexpr unsigned homes[]={6,36,44,149};
+#else
+    constexpr unsigned homes[]={6,44,149};
+#endif
+    constexpr unsigned total=sizeof(homes)/sizeof(homes[0]);
+    for (unsigned home:homes) {
         for (unsigned i=0;i<afterBit+152;++i) {
             const bool foreign=i>=afterBit;
             const unsigned bit=foreign ? i-afterBit : 0;
@@ -12,6 +18,7 @@ static void capabilityCache() {
             auto &c=s.c;
             auto &r=c.cache;
             s.host.first.channel=home;
+            c.countryPlan.channels[home]=1;
             if (i<=Card::discardWrite) r.error=static_cast<Card::Fault>(i);
             if (i>=firstBit && !foreign) r.bits[(i-firstBit)/8]^=1u<<((i-firstBit)%8);
             c.work.gate=false;
@@ -30,6 +37,20 @@ static void capabilityCache() {
             s.host.ready=s.host.paired=true;
             c.work.gate=true;
             assert(!s.owner.advertisedChannel(&s.station));
+            auto checkGetter=[&](IO80211SkywalkInterface *sender,bool eligible) {
+                apple80211_capability_data data{};
+                uint8_t expected[19]{};
+                orchard::wifi::stationCapabilities(expected);
+                if (eligible) orchard::wifi::addPeerCapability(home,c.countryPlan.country,c.countryPlan.channels,expected);
+                const auto before=r.loads;
+                const auto history=s.owner.creationHistory();
+                assert(c.getCARD_CAPABILITIES(sender,&data)==kIOReturnSuccess);
+                assert(data.version==APPLE80211_VERSION && !memcmp(expected,data.capabilities,sizeof(expected)));
+                assert(r.loads==before && s.owner.creationHistory()==history);
+            };
+            c.work.thread=true;
+            checkGetter(&s.station,false);
+            c.work.thread=false;
             c.work.gate=false;
             if (i==wrongQueue) c.work.interrupt=3;
             if (i==late) now=start+100000000;
@@ -45,6 +66,29 @@ static void capabilityCache() {
                 assert(!s.owner.advertisedChannel(port->peer));
                 assert(s.owner.creationHistory()==1 && !c.reportCalls);
                 if (i==Card::none) {
+                    assert(c.getCARD_CAPABILITIES(&s.station,nullptr)==kIOReturnBadArgument);
+                    checkGetter(&s.station,true);
+                    c.work.thread=true;
+#ifdef ORCHARD_CONTROLLER_PEER
+                    checkGetter(&s.station,true);
+#else
+                    checkGetter(&s.station,false);
+#endif
+                    checkGetter(nullptr,false);
+                    checkGetter(port->peer,false);
+                    c.work.gate=false;
+                    checkGetter(&s.station,false);
+                    c.work.gate=true;
+                    c.radioState=0;
+                    checkGetter(&s.station,false);
+                    c.radioState=1;
+                    c.prohibited=true;
+                    checkGetter(&s.station,false);
+                    c.prohibited=false;
+                    s.host.paired=false;
+                    checkGetter(&s.station,false);
+                    s.host.paired=true;
+                    c.work.thread=false;
                     auto wrong=s.request;
                     wrong.mac[4]^=0x80;
                     const auto original=wrong;
@@ -54,9 +98,20 @@ static void capabilityCache() {
                 }
                 if (i!=unclaimed)
                     assert(s.station.setVIRTUAL_IF_CREATE(&s.request)==kIOReturnSuccess);
-                c.work.gate=false;
                 if (i==unclaimed) now=start+100000000;
-                else {
+#ifdef ORCHARD_CONTROLLER_PEER
+                if (i==Card::none || i==unclaimed) {
+                    c.work.thread=true;
+                    checkGetter(&s.station,i!=unclaimed);
+                    auto *saved=c.reference.current;
+                    c.reference.current=nullptr;
+                    checkGetter(&s.station,false);
+                    c.reference.current=saved;
+                    c.work.thread=false;
+                }
+#endif
+                c.work.gate=false;
+                if (i!=unclaimed) {
                     fire();
                     assert(r.loads==1 && scheduled->due==now+250000000);
                     assert(c.reportCalls==1 && c.reported==(i==Card::none ? (1|2|64|128|256) : (1|2|256)));
@@ -107,6 +162,7 @@ static void capabilityCache() {
             p->release();
         }
     }
-    assert(foreignChanges==451 && !scheduled && !pumpLocks && !objects && !blocks);
-    puts("Card cache: three channels, 456 changed baselines, 451 foreign changes, late replies and withdrawal.");
+    assert(foreignChanges==150*total+1 && !scheduled && !pumpLocks && !objects && !blocks);
+    printf("Card cache: %u channels, %u changed baselines, %u foreign changes, gated reads and withdrawal.\n",
+           total,152*total,foreignChanges);
 }

@@ -18,6 +18,11 @@
 using IOReturn=int;
 enum { kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnBadArgument=2,kIOReturnUnsupported=3,
        APPLE80211_VIF_AWDL=6,gIOServicePlane=1 };
+enum { APPLE80211_VERSION=1,APPLE80211_CAP_AES_CCM=3,APPLE80211_CAP_WPA2=14 };
+struct apple80211_capability_data {
+    uint32_t version;
+    uint8_t capabilities[19];
+};
 struct apple80211_virt_if_create_data {
     uint32_t version;
     uint8_t mac[6];
@@ -425,6 +430,7 @@ public:
         Plan() { channels[6]=channels[44]=channels[149]=1; }
     } countryPlan;
     int radioState=1;
+    IOReturn getCARD_CAPABILITIES(IO80211SkywalkInterface *,apple80211_capability_data *);
     mbuf_t allocatePacket(unsigned);
     void freePacket(mbuf_t);
     MarvellW8897MlanHost::Context *fMlanContext=nullptr;
@@ -474,6 +480,7 @@ inline void stationCapabilities(uint8_t (&flags)[19]) {
     flags[1]=flags[5]=64;
 }
 }
+#include "PeerCard.inc"
 static bool orchardHasCard(IO80211Controller *owner,uint32_t bit) {
     auto &c=*static_cast<MarvellW8897Controller *>(owner);
     assert(c.work.inGate() && bit<152);
