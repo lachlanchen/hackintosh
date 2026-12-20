@@ -76,19 +76,39 @@ def reference(nouveau):
     return definitions, ops
 
 
-def check(nouveau, *, transport=False):
+def region_reference(nvdriver, work):
+    # Retain the complete pinned readback path. No external driver,
+    # memory allocator or hardware access is linked into the test.
+    source = pinned(nvdriver/"src/nvidia/src/mmu/vram.rs",
+                    "8a3a9897a16f46ec5cfb7c88b5047560888ead6d6155c5949f13c88319ee7ce7")
+    register = source[source.index(b"pub const LOCAL_MEMORY_RANGE:"):source.index(b"static NEXT:")]
+    types = source[source.index(b"#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct Range"):
+                   source.index(b"impl Discovered {")]
+    probe = source[source.index(b"#[derive(Default)]\npub struct Probe"):source.index(b"struct Record {")]
+    adapter = (ROOT/"tests/gp106_region.rs").read_bytes()
+    path = work/"region.rs"
+    path.write_bytes(adapter+b"\n"+register+types+probe)
+    lib = work/"libregion.a"
+    subprocess.run(["rustc", "--edition=2021", "--crate-type=staticlib", "-Dwarnings",
+                    "-Copt-level=1", "-Coverflow-checks=yes", "-Cpanic=abort",
+                    path, "-o", lib], cwd=work, timeout=120, check=True)
+    return ["-DORCHARD_REGION_REFERENCE", lib]
+
+
+def check(nouveau, *, transport=False, nvdriver=None):
     definitions, ops = reference(nouveau)
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         (folder/"queues.h").write_text(definitions)
         (folder/"operations.h").write_text(ops)
         obj, test = folder/"oracle.o", folder/"exchange"
+        extra = region_reference(nvdriver, folder) if nvdriver is not None else []
         opts = ["-O1", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all", "-Wall", "-Wextra", "-Werror"]
         subprocess.run(["/usr/bin/clang", "-std=gnu11", *opts, "-I", folder, "-c",
                         ROOT/"tests/gp106_sec2_reference.c", "-o", obj], check=True, timeout=30)
         subprocess.run(["/usr/bin/clang++", "-std=c++17", *opts, "-DORCHARD_SEC2_REFERENCE",
-                        ROOT/"tests/gp106_sec2.cpp", ROOT/"gpu/gp106/Sec2Exchange.cpp", obj,
+                        ROOT/"tests/gp106_sec2.cpp", ROOT/"gpu/gp106/Sec2Exchange.cpp", obj, *extra,
                         "-o", test], check=True, timeout=30)
         subprocess.run([test], check=True, timeout=15)
         if transport:
@@ -105,12 +125,13 @@ def check(nouveau, *, transport=False):
                             obj, "-o", test], check=True, timeout=120)
             subprocess.run([test], check=True, timeout=30)
             print("Matched pinned GP102 queue ports and DMEM/EMEM PIO bursts.")
-    print("Matched pinned queue math, GP102 commands, routing and WPR bounds. No GPU access.")
+    print("Matched pinned queue math, GP102 commands, routing and aligned WPR bounds. No GPU access.")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("nouveau", type=Path)
     p.add_argument("--transport", action="store_true", help="also check pinned Falcon PIO")
+    p.add_argument("--nvdriver", type=Path, help="also compare nvdriver e4159100 protected ranges")
     args = p.parse_args()
-    check(args.nouveau, transport=args.transport)
+    check(args.nouveau, transport=args.transport, nvdriver=args.nvdriver)

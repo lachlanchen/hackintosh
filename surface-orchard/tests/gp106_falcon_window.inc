@@ -34,7 +34,8 @@ static Snapshot table(uint64_t n) {
 
 enum class Bad {
     none, route, generation, ticket, nullWord, unaligned, shortMap, offset, alias,
-    wrongFB, noFB, pmuWithFB, pmuReuse, pmuSelector, moved, deadline, rollback, refused, badFirst, badEnd
+    wrongFB, noFB, pmuWithFB, pmuReuse, pmuSelector, moved, deadline, rollback, refused,
+    badOld, badFirst, badEnd, staleFirst, staleEnd, stuck, gone
 };
 
 #ifdef ORCHARD_QUEUE_WINDOW
@@ -65,7 +66,8 @@ struct Host final : Provider {
     Device d;
     sec2fixture::Board ring;
     Bad fault;
-    uint32_t selector=0,end=0;
+    uint32_t original=4,selector=4,end=0;
+    unsigned regionWords=0;
     unsigned claims=0,checks=0,words=0,leaseChecks=0;
     bool service=false;
     explicit Host(Bad f,bool external) : ring(external ? sec2fixture::emem : 0,0,256), fault(f) {
@@ -156,25 +158,44 @@ struct Host final : Provider {
 #endif
         if (p.words==fb) {
             assert(offset==0xcd4 && d.unit==Unit::sec2 && !d.events);
-            if (write) {
-                assert(!selector && word==(end ? 3u : 2u));
+            assert(regionWords<14 && write==bool((regionWords%7)&1));
+            switch (regionWords++%7) {
+            case 0:
+                assert(selector==original && !end);
+                word=fault==Bad::badOld ? UINT32_MAX : (0xabc00000|selector);
+                break;
+            case 1:
+                assert(word==2);
                 selector=word;
-            } else {
-                if (selector==2) {
-                    if (!d.protectedRegion(access(),word,end)) return false;
-                    if (fault==Bad::badFirst) word=UINT32_MAX;
-                    selector=0;
-                    return true;
-                } else {
-                    assert(selector==3 && end);
-                    word=fault==Bad::badEnd ? UINT32_MAX : end;
-                    end=0;
-                }
-                selector=0;
+                break;
+            case 2:
+                assert(selector==2);
+                if (!d.protectedRegion(access(),word,end)) return false;
+                word|=selector;
+                if (fault==Bad::badFirst) word=UINT32_MAX;
+                if (fault==Bad::staleFirst) word^=1;
+                return true;
+            case 3:
+                assert(word==3);
+                selector=word;
+                break;
+            case 4:
+                assert(selector==3 && end);
+                word=fault==Bad::badEnd ? UINT32_MAX : (end|selector);
+                if (fault==Bad::staleEnd) word^=1;
+                end=0;
+                break;
+            case 5:
+                assert(word==original);
+                if (fault!=Bad::stuck) selector=word;
+                break;
+            case 6:
+                word=fault==Bad::gone ? UINT32_MAX : (0xabc00000|selector);
+                break;
             }
             return d.event();
         }
-        assert(p.words==(d.unit==Unit::sec2 ? sec : power) && !selector && !end);
+        assert(p.words==(d.unit==Unit::sec2 ? sec : power) && selector==original && !end);
         if (service) {
             assert(d.events && d.unit==Unit::sec2 && leaseChecks);
             if (!(write ? ring.write(access().permit,sec2boot::Output(offset),word) :
@@ -301,11 +322,27 @@ static void verifyWindows(const Components &c) {
     for (auto fault : {Bad::route,Bad::generation,Bad::ticket,Bad::nullWord,Bad::unaligned,
                        Bad::shortMap,Bad::offset,Bad::alias,Bad::wrongFB,Bad::noFB,
                        Bad::pmuWithFB,Bad::pmuReuse,Bad::pmuSelector,Bad::moved,
-                       Bad::deadline,Bad::rollback,Bad::refused,
-                       Bad::badFirst,Bad::badEnd}) {
+                       Bad::deadline,Bad::rollback,Bad::refused}) {
         Trial<> t(c,fault);
         assert(!t.run(c,false));
         if (fault<=Bad::noFB || fault==Bad::refused) assert(!t.host.words);
+        t.stopped();
+    }
+    for (auto f:{Bad::badOld,Bad::badFirst,Bad::badEnd,Bad::staleFirst,Bad::staleEnd,
+                 Bad::stuck,Bad::gone}) {
+        Trial<> t(c,f);
+        if (f==Bad::gone) t.host.selector=t.host.original=15;
+        assert(!t.run(c,false) && !t.host.d.events && !t.host.d.queuesStarted);
+        const unsigned stop=f==Bad::badOld ? 1 : (f==Bad::badFirst || f==Bad::staleFirst) ? 3 :
+            (f==Bad::badEnd || f==Bad::staleEnd) ? 5 : 7;
+        assert(t.host.regionWords==stop);
+        t.stopped();
+    }
+    for (unsigned i=0;i<16;++i) {
+        Trial<> t(c);
+        t.host.selector=t.host.original=i;
+        assert(t.run(c,false) && t.host.regionWords==14 && t.host.selector==i);
+        t.engine.cancel();
         t.stopped();
     }
     for (bool stale:{true,false}) {

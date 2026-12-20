@@ -24,7 +24,7 @@ constexpr Attempt load{1,2,3,7,5000,capacity},unload{1,2,3,8,15000,capacity};
 enum class Fault {
     none, disappeared, stale, deadline, backward, debug, scrub, pending, running,
     size, noIrq, noBind, noSwitch, sentinel, noHalt, noHaltIRQ, mailbox, unstable,
-    noClear, outside, moved, denied, queue, changed
+    noClear, outside, firstPage, lastPage, moved, denied, queue, changed
 };
 
 class Device final : public BootPort, public sec2boot::QueuePort {
@@ -139,6 +139,8 @@ public:
         first=(bank.shadowStart+Plan::bankBytes)>>8;
         end=(bank.shadowStart+bank.allocationBytes-0x20000)>>8;
         if (fault==Fault::outside) first-=256;
+        if (fault==Fault::firstPage) first|=16;
+        if (fault==Fault::lastPage) end|=16;
         if (fault==Fault::moved && regions) end^=1;
         ++regions;
         return access(a);
@@ -276,10 +278,12 @@ void reject(const Components &c) {
     for (Fault fault : {Fault::disappeared,Fault::stale,Fault::deadline,Fault::backward,
         Fault::debug,Fault::scrub,Fault::pending,Fault::running,Fault::size,Fault::sentinel,
         Fault::noHaltIRQ,Fault::mailbox,Fault::unstable,Fault::noClear,Fault::outside,
-        Fault::moved,Fault::denied,Fault::queue,Fault::changed}) {
+        Fault::firstPage,Fault::lastPage,Fault::moved,Fault::denied,Fault::queue,Fault::changed}) {
         Rig r(c);
         r.d.fault=fault;
         assert(!r.run(true));
+        if (fault==Fault::firstPage || fault==Fault::lastPage)
+            assert(r.d.regions==1 && !r.d.events && !r.d.queuesStarted);
         r.stopped();
     }
     for (Fault fault : {Fault::noIrq,Fault::noBind,Fault::noSwitch,Fault::noHalt}) {

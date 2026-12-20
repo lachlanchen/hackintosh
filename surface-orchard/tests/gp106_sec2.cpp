@@ -7,6 +7,10 @@
 using namespace orchard::firmware;
 using namespace orchard::firmware::sec2boot;
 
+#ifdef ORCHARD_REGION_REFERENCE
+extern "C" bool nvdriver_region(uint32_t low,uint32_t high,uint64_t first,uint64_t end);
+#endif
+
 #ifdef ORCHARD_SEC2_REFERENCE
 extern "C" {
 bool oracleRoom(uint32_t base, uint32_t size, uint32_t head, uint32_t tail, bool *wrap);
@@ -46,6 +50,9 @@ struct Init {
 };
 
 static void regions() {
+#ifdef ORCHARD_REGION_REFERENCE
+    unsigned accepted=0,diverged=0,misclassified=0;
+#endif
     constexpr uint64_t stop=UINT64_C(1)<<40;
     assert(reportMatches(load,false) && !reportMatches(load,true));
     assert(reportMatches({1999999,0x1d,true},true));
@@ -57,15 +64,32 @@ static void regions() {
         assert(regionMatches(r,a,b) && !regionMatches(r,a,b+0x200));
         for (uint32_t bit=0;bit<32;++bit) {
             uint32_t mask=uint32_t(1)<<bit;
-            assert(regionMatches(r,a^mask,b)==(bit<8));
-            assert(regionMatches(r,a,b^mask)==(bit<8));
+            assert(regionMatches(r,a^mask,b)==(bit<4));
+            assert(regionMatches(r,a,b^mask)==(bit<4));
         }
 #ifdef ORCHARD_SEC2_REFERENCE
         uint64_t first, limit;
         oracleRegion(a|2,b|3,&first,&limit);
         assert(first==base+0x40000 && limit==base+0x80000);
+#ifdef ORCHARD_REGION_REFERENCE
+        for (unsigned offsets=0;offsets<65536;++offsets) {
+            const unsigned left=a|(offsets>>8),right=b|(offsets&255);
+            oracleRegion(left,right,&first,&limit);
+            assert(first==base+0x40000 && limit==base+0x80000);
+            const bool agree=nvdriver_region(left,right,first,limit);
+            assert(agree==!(offsets&0xf0f0));
+            if (agree) ++accepted;
+            else ++diverged;
+            if (regionMatches(r,left,right)!=agree) ++misclassified;
+        }
+#endif
 #endif
     }
+#ifdef ORCHARD_REGION_REFERENCE
+    std::fprintf(stderr,"GP106 ranges: %u agreements, %u ambiguous, %u misclassified. Host only.\n",
+                 accepted,diverged,misclassified);
+    assert(accepted==768 && diverged==195840 && !misclassified);
+#endif
     assert(!regionMatches({stop-0x80000,0x80000,stop},0xfffffc02,0xfffffe03));
 }
 
@@ -238,17 +262,19 @@ static void invalid() {
     waitForReply(j); assert(j.response(start,{msg+16,msg},msg,{good,16},tail));
     assert(!j.consumed(start,tail+4));
     waitForReply(k); k.cancel(); assert(!k.tick(start));
-    Exchange l,m,n;
+    Exchange l,m,n,o,p;
     waitForReply(l); assert(l.response(start,{msg+16,msg},msg,{good,16},tail));
     assert(l.consumed(start,tail) && !l.consumed(start,tail));
     Init init;
     assert(!m.begin(start,load,region,low+256,high,init.bytes(),memory));
     assert(!n.begin(start,{2000000,0,true},region,low,high,init.bytes(),memory));
-    for (auto x : {&a,&b,&c,&d,&e,&f,&g,&h,&i,&j,&k,&l,&m,&n}) {
+    assert(!o.begin(start,load,region,low+0x10,high,init.bytes(),memory));
+    assert(!p.begin(start,load,region,low,high+0x10,init.bytes(),memory));
+    for (auto x : {&a,&b,&c,&d,&e,&f,&g,&h,&i,&j,&k,&l,&m,&n,&o,&p}) {
         assert(x->state()==Exchange::State::failed);
         assert(!x->begin(start,load,region,low,high,init.bytes(),memory));
     }
-    std::puts("Rejected 96 reply mutations and 14 stale, timed out or inconsistent sequences.");
+    std::puts("Rejected 96 reply mutations and 16 stale, timed out or inconsistent sequences.");
 }
 
 int main() {

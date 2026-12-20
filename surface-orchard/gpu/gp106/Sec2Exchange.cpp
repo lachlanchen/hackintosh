@@ -30,10 +30,11 @@ bool reportMatches(const BootReport &r, bool unloading) {
 
 bool regionMatches(BankPlacement r, uint32_t start, uint32_t limit) {
     if (!r.valid()) return false;
-    // GP106 uses the GM200 WPR query. Its upper field is the beginning
-    // of the final 128 KiB, not the exclusive end used in the descriptor.
-    return (uint64_t(start & ~255u) << 8) == r.shadowStart + Plan::bankBytes &&
-           (uint64_t(limit & ~255u) << 8) + 0x20000 == r.shadowStart + r.allocationBytes;
+    // For our aligned banks, require both the GM200 and GP106 page
+    // interpretations to agree. Ignore only the low selector nibble.
+    // The limit denotes the beginning of the final 128 KiB.
+    return (uint64_t(start & ~15u) << 8) == r.shadowStart + Plan::bankBytes &&
+           (uint64_t(limit & ~15u) << 8) + 0x20000 == r.shadowStart + r.allocationBytes;
 }
 
 bool validQueues(Queues q, Window w) {

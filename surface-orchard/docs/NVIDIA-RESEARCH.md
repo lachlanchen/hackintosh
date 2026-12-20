@@ -1186,6 +1186,14 @@ to report the expected halt and result. The
 has a different upper-bound representation from the prepared descriptor.
 Both converted bounds must match the exact two-bank placement.
 
+Two published decoders disagree on bits 4 through 7 of each word.
+Nouveau ignores the low byte, while the pinned
+[nvdriver readback](https://github.com/nvdriver/nvdriver/blob/e4159100d7148f62c53b6d48fc6e8174446b7f57/src/nvidia/src/mmu/vram.rs#L739-L775)
+retains those bits as part of the page number. With our 256 KiB aligned
+banks, both must agree. A possible 4 to 60 KiB discrepancy on either
+boundary stops startup before queue access. This does not decide which
+interpretation the Surface hardware uses.
+
 This first profile accepts only index zero on each queue, a supplied
 bounded memory window, an initially empty pair and one producer. It
 parses the [GP102 SEC2 initial message](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp102.c#L123-L153)
@@ -1205,10 +1213,23 @@ The [reference test](../tools/check_gp106_sec2.py) pins seven source
 files and exercises the original queue arithmetic with synthetic counters.
 It passed 87,517 aligned cursor pairs and 33,280 two-command exchanges
 under ASan/UBSan. The [fixture](../tests/gp106_sec2.cpp) also rejects
-96 altered replies and 14 inconsistent sequences. The firmware build
+96 altered replies and 16 inconsistent sequences. The firmware build
 produces separate x86_64 objects, **not** a live transport. The physical
 queue geometry, actual boot replies, authentication and GPU operation
 remain unknown. These checks do not qualify an unattended boot.
+
+For the second decoder, use Rust and a local checkout of nvdriver at
+`e4159100d7148f62c53b6d48fc6e8174446b7f57`:
+
+```sh
+python3 -B tools/check_gp106_sec2.py "$LINUX/drivers/gpu/drm/nouveau" --transport --nvdriver "$NVDRIVER"
+```
+
+The checker verifies the source hash before compiling the upstream
+probe with a [memory-only adapter](../tests/gp106_region.rs). Across
+all 65,536 pairs of low bytes at three placements, 768 pairs produced
+matching bounds and 195,840 ambiguous pairs were rejected. This is an
+exhaustive input grid, not a measured hardware failure rate.
 
 ### SEC2 queue transport
 
@@ -1430,7 +1451,11 @@ Require agreement with the GP106
 PSEC at `0x87000` and PPWR at `0x10a000`. Keep the reset, interrupt
 and fault IDs separate and exclude other active users in each domain.
 The [protected region selector](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gm200.c#L53-L62)
-is in a different page; it may only select the two region limits.
+is in a different page. Under exclusive ownership, save just the original
+index, select and verify the two limits, then restore and verify the index
+before returning a result. Do not echo a register payload. Loss of the
+mapping, a stale selector or a failed read stops the worker without a
+blind cleanup write. The owner must retain the isolated mapping.
 The PMU unload may not reuse either mapping.
 
 ```sh
@@ -1448,7 +1473,8 @@ domain combinations, checked every possible page field and compared
 [42 register addresses](../tests/gp106_falcon_registers.cpp) against
 the GP106 headers. The [RAM fixture](../tests/gp106_falcon_window.inc)
 exercised the volatile path through initial binding. The separate
-register model covered 1,218 operations and 12,222 interruptions,
+register model covered all 16 initial selector values and injected
+missing or stale responses. It counted 1,236 operations and 12,330 interruptions,
 including both queue layouts, the FECS handoff and a subsequent
 PMU unload. These are not counts of actual GPU transactions.
 

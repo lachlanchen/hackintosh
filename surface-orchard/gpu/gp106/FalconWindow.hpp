@@ -176,10 +176,23 @@ private:
     bool protectedRegion(Access a,uint32_t &first,uint32_t &end) override {
         const Page view=hold_.views.regions;
         if (!accepts(a) || a.unit!=Unit::sec2 || events_) return lost();
-        return (writeWord(a.permit,false,view,selector,2) &&
-            readWord(a.permit,false,view,selector,first) && first!=UINT32_MAX &&
-            writeWord(a.permit,false,view,selector,3) &&
-            readWord(a.permit,false,view,selector,end) && end!=UINT32_MAX) || lost();
+        // Save only the index, never echo the contents of a bank. Read
+        // back each selection, including restoration, under the same hold.
+        // On loss the mapping stays isolated; do not issue a cleanup write.
+        const auto p=a.permit;
+        uint32_t old=0,lo=0,hi=0,restored=0;
+        if (!readWord(p,false,view,selector,old) || old==UINT32_MAX) return lost();
+        old&=15u;
+        if (!writeWord(p,false,view,selector,2) ||
+            !readWord(p,false,view,selector,lo) || (lo&15u)!=2 ||
+            !writeWord(p,false,view,selector,3) ||
+            !readWord(p,false,view,selector,hi) || (hi&15u)!=3 ||
+            !writeWord(p,false,view,selector,old) ||
+            !readWord(p,false,view,selector,restored) || restored==UINT32_MAX ||
+            (restored&15u)!=old) return lost();
+        first=lo;
+        end=hi;
+        return true;
     }
     bool allowServiceEvents(Access a) override {
         if (!accepts(a) || a.unit!=Unit::sec2 || events_ || !timed(a.permit,false) ||
