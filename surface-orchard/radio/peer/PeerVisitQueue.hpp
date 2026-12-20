@@ -46,7 +46,7 @@ public:
             }
             state=heardPeer ? Listening : Waiting;
         }
-        if (!timely || visit.missed()) state=Failed;
+        if (!timely || visit.missed() || orchard_visit_expired(owner)) state=Failed;
         else if (visit.returning() && !op.remove) {
             if (visit.remove(op.token,at,op)) return submit(at);
             state=Failed;

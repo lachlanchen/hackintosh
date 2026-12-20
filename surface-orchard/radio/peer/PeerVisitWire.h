@@ -22,7 +22,7 @@ typedef struct {
     const mlan_ioctl_req *origin;
     const t_u8 *body;
     t_ptr token;
-    t_u32 home, channel, period;
+    t_u32 home, channel, period, expired;
     t_u64 submitted[2], dispatched[2], limit_us[2];
 } orchard_visit_wire;
 
@@ -32,6 +32,7 @@ int orchard_visit_dispatch(t_void *, const mlan_buffer *);
 int orchard_visit_return(t_void *, const mlan_ioctl_req *, mlan_status);
 int orchard_visit_drain(t_void *, mlan_ioctl_req *, t_u32, t_u64 *);
 int orchard_visit_now(t_void *, t_u64 *);
+int orchard_visit_expired(t_void *);
 int orchard_visit_receipt(t_void *, t_u32, t_u32, t_u64, t_u64 *);
 int orchard_visit_quiet(t_void *);
 int orchard_visit_poll(t_void *);

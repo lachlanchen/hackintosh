@@ -21,3 +21,10 @@
 +	/* Send the command to lower layer */
 +	ret = pmadapter->ops.host_to_card(pmpriv, MLAN_TYPE_CMD,
 +					  pcmd_node->cmdbuf, MNULL);
+@@ -2097,1 +2111,5 @@
+-	orchard_map_history(pmadapter,pmbuf,eventcause);
++	/* No visit token in this event. It can disqualify the one-shot
++	 * owner, never authorize a transition or prove a return home. */
++	if ((eventcause & EVENT_ID_MASK) == EVENT_REMAIN_ON_CHANNEL_EXPIRED)
++		pmadapter->orchard_policy.visit.expired = 1;
++	orchard_map_history(pmadapter,pmbuf,eventcause);

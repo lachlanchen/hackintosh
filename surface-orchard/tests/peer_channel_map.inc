@@ -217,6 +217,9 @@ static void map_queues(void)
         assert(orchard_map_event(&adapter,&event_slot,cause)==expected);
         assert(wlan_process_event(&adapter)==MLAN_STATUS_SUCCESS);
         assert(event_slot.bss_index==sender && adapter.mc_status==1 && !adapter.event_received);
+#ifdef ORCHARD_VISIT_REHEARSAL
+        assert(!adapter.orchard_policy.visit.expired);
+#endif
         assert(orchard_host_map_history(&adapter)==expected && !writes && !mapped && !timer && !locked);
         assert(!adapter.curr_cmd && orchard_host_policy_phase(&adapter)==ORCHARD_POLICY_REQUESTED);
         orchard_map_history(&adapter,NULL,EVENT_PORT_RELEASE);

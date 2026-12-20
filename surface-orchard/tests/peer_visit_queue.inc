@@ -86,9 +86,83 @@ void visit_check(unsigned pending,unsigned active)
     if (!pending) assert(!node.pioctl_buf && !node.respbuf);
 }
 
+/* Use the real level-triggered PCIe event and STA handler. An expiry
+ * yields a flush and two notifications, not two independent visits. */
+static _Alignas(mlan_event) t_u8 expiry_buffer[MAX_EVENT_SIZE+sizeof(mlan_event)];
+static unsigned expiry_stage;
+static mlan_status expiry_alloc(t_void *c,t_u32 n,t_u32 flags,t_u8 **buf)
+{
+    assert(c==&adapter && !locked && n==sizeof(expiry_buffer) && flags==MLAN_MEM_DEF);
+    assert(expiry_stage==1 && adapter.orchard_policy.visit.expired);
+    *buf=expiry_buffer;
+    ++expiry_stage;
+    return MLAN_STATUS_SUCCESS;
+}
+static mlan_status expiry_notify(t_void *c,pmlan_event event)
+{
+    assert(c==&adapter && !locked && expiry_stage>=2 && expiry_stage<=4);
+    assert(event->bss_index==event_slot.bss_index && !adapter.remain_on_channel);
+    assert(event->event_id==(expiry_stage==2 ? MLAN_EVENT_ID_DRV_FLUSH_RX_WORK :
+                                              MLAN_EVENT_ID_FW_REMAIN_ON_CHAN_EXPIRED));
+    assert(event->event_len==(expiry_stage==4 ? sizeof(remain_on_channel_info) : 0));
+    ++expiry_stage;
+    return MLAN_STATUS_SUCCESS;
+}
+static mlan_status expiry_free(t_void *c,t_u8 *buf)
+{
+    assert(c==&adapter && !locked && buf==expiry_buffer && expiry_stage==5);
+    ++expiry_stage;
+    return MLAN_STATUS_SUCCESS;
+}
+static mlan_status expiry_receive(t_void *c,t_u8 *p,t_u64 token,t_u32 len,t_u32 dir)
+{
+    assert(c==&adapter && !locked && token==3 && p==event_memory+1 && len==MAX_EVENT_SIZE);
+    assert(dir==PCI_DMA_FROMDEVICE && !expiry_stage);
+    ++expiry_stage;
+    return MLAN_STATUS_SUCCESS;
+}
+static mlan_status expiry_done(mlan_adapter *a,mlan_buffer *b,mlan_status s)
+{
+    assert(a==&adapter && b==&event_slot && s==MLAN_STATUS_SUCCESS && expiry_stage==6 && !locked);
+    a->pmlan_buffer_event=NULL;
+    a->event_received=MFALSE;
+    a->event_cause=0;
+    ++expiry_stage;
+    return MLAN_STATUS_SUCCESS;
+}
+void visit_expire(unsigned sender)
+{
+    assert(sender<2 && visitor && !locked && !adapter.mlan_processing && !expiry_stage);
+    const int dma=mapped, armed=timer, before=completions, written=writes;
+    mlan_pcie_evt_buf desc={0};
+    event_slot=(mlan_buffer){.pbuf=event_memory,.total_pcie_buf_len=sizeof(event_memory),
+        .buf_pa=3,.data_offset=1,.data_len=MAX_EVENT_SIZE};
+    const t_u8 event[]={10,0,MLAN_TYPE_EVENT,0,EVENT_REMAIN_ON_CHANNEL_EXPIRED,0,0,sender*2,0,0};
+    __builtin_memcpy(event_memory+1,event,sizeof(event));
+    card.evtbd_ring[0]=(t_u8 *)&desc;
+    card.evt_buf_list[0]=&event_slot;
+    adapter.pmlan_event_lock=&locked;
+    adapter.callbacks.moal_read_reg=map_read;
+    adapter.callbacks.orchard_receive=expiry_receive;
+    adapter.callbacks.moal_malloc=expiry_alloc;
+    adapter.callbacks.moal_mfree=expiry_free;
+    adapter.callbacks.moal_recv_event=expiry_notify;
+    adapter.ops.event_complete=expiry_done;
+    adapter.priv[sender]->ops.process_event=wlan_ops_sta_process_event;
+    adapter.mlan_processing=MTRUE;
+    assert(wlan_pcie_process_event_ready(&adapter)==MLAN_STATUS_SUCCESS);
+    assert(!card.evt_buf_list[0] && adapter.event_received && expiry_stage==1);
+    assert(wlan_process_event(&adapter)==MLAN_STATUS_SUCCESS && expiry_stage==7);
+    assert(!adapter.remain_on_channel && event_slot.bss_index==sender && !adapter.event_received);
+    assert(!locked && mapped==dma && timer==armed && completions==before && writes==written);
+    card.evtbd_ring[0]=NULL;
+    adapter.mlan_processing=MFALSE;
+    expiry_stage=0;
+}
+
 void visit_answer(unsigned remove,unsigned ch,unsigned ms,unsigned us,unsigned fault)
 {
-    visit_check(1,remove);
+    visit_check(1,remove && !adapter.orchard_policy.visit.expired);
     const int count=completions;
     orchard_visit_wire *w=&adapter.orchard_policy.visit;
     mlan_ioctl_req *r=&w->cell[remove].request;

@@ -2793,7 +2793,7 @@ priority cases. A real visit still needs measured local RX timing,
 retune bounds and an AP deadline. There is no live retune or peer TX.
 
 **Worker deadlines, 2026-12-21.** The host fixture patches only its
-[private command sender](../trials/peer-visit-dispatch.patch). Recheck
+[private command and event paths](../trials/peer-visit-dispatch.patch). Recheck
 the queued request, serialized command, sequence, ports and original
 deadline immediately before handing the buffer to PCIe. An expired
 request completes locally as canceled, without a DMA map, bus failure
@@ -2809,6 +2809,18 @@ Both final links excluded the visit functions and reproduced the
 [Clock](FUSION.md#clock) binary. The clock and station traffic in the
 queue tests are generated. The physical Auto station was on channel 36;
 neither the test nor Clock makes that channel an Apple peer interface.
+
+**Unsolicited expiry.** NXP's
+[station handler](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlan/mlan_sta_event.c#L1351-L1375)
+clears the adapter's remain-on-channel flag. The event has no visit
+token. Latch it before dispatch to either BSS and disqualify this
+one-shot owner. Still drain outstanding requests. A late SET success
+cannot revive the visit, and expiry cannot replace a REMOVE response
+or a timed observation on the home channel. Both startup paths, two BSS
+values and six positions in the transaction exercised 24 injected PCIe
+events and 72 upper-layer notifications. The 40 unrelated channel-map
+events did not set the latch. This is a host-only test, not a change to
+the installed radio.
 
 ### Apple peer IPv6 frames
 

@@ -47,7 +47,7 @@ int orchard_visit_admit(mlan_adapter *a,const mlan_ioctl_req *r)
     const orchard_visit_wire *w=&q->visit;
     const unsigned remove=r==&w->cell[1].request;
     const orchard_visit_cell *cell=&w->cell[remove];
-    if (r!=&cell->request || orchard_visit_phase(cell)!=ORCHARD_VISIT_SENT ||
+    if (w->expired || r!=&cell->request || orchard_visit_phase(cell)!=ORCHARD_VISIT_SENT ||
         !orchard_visit_shape(w,r,(const t_u8 *)&cell->payload,remove,0) ||
         !orchard_visit_shape(w,w->origin,w->body,remove,0) ||
         q->owner!=a || !orchard_current(a,a->priv[1],q->epoch)) return 0;
@@ -162,7 +162,7 @@ int orchard_visit_submit(t_void *adapter,const mlan_ioctl_req *r,t_u32 home,t_u6
     const mlan_ds_remain_chan *ch=&cfg->param.remain_chan;
     const unsigned remove=ch->remove;
     orchard_visit_wire *w=&a->orchard_policy.visit;
-    if (remove>1 || r==&w->cell[0].request || r==&w->cell[1].request ||
+    if (w->expired || remove>1 || r==&w->cell[0].request || r==&w->cell[1].request ||
         orchard_visit_phase(&w->cell[remove])!=ORCHARD_VISIT_EMPTY) return 0;
     orchard_visit_cell *cell=&w->cell[remove];
     if (remove) {
@@ -219,7 +219,7 @@ int orchard_visit_drain(t_void *adapter,mlan_ioctl_req *r,t_u32 remove,t_u64 *pr
     if ((phase!=ORCHARD_VISIT_RETURNED && phase!=ORCHARD_VISIT_FAILED) ||
         !orchard_commands_drained(a,MTRUE)) return ORCHARD_VISIT_PENDING;
     t_u64 now=0;
-    if (phase!=ORCHARD_VISIT_RETURNED || !w->dispatched[remove] ||
+    if (w->expired || phase!=ORCHARD_VISIT_RETURNED || !w->dispatched[remove] ||
         !orchard_current(a,a->priv[1],a->orchard_policy.epoch) ||
         a->remain_on_channel!=(remove ? MFALSE : MTRUE) ||
         !orchard_visit_shape(w,r,w->body,remove,0) ||
@@ -232,6 +232,12 @@ int orchard_visit_drain(t_void *adapter,mlan_ioctl_req *r,t_u32 remove,t_u64 *pr
     *processed_us=now/1000;
     r->data_read_written=sizeof(cell->payload);
     return ORCHARD_VISIT_CONFIRMED;
+}
+
+int orchard_visit_expired(t_void *adapter)
+{
+    const mlan_adapter *a=adapter;
+    return !a || a->mlan_processing!=MTRUE || a->orchard_policy.visit.expired;
 }
 
 int orchard_visit_now(t_void *adapter,t_u64 *at)
@@ -253,7 +259,7 @@ int orchard_visit_receipt(t_void *adapter,t_u32 home,t_u32 returning,t_u64 earli
     const orchard_visit_wire *w=&q->visit;
     const t_u64 sent=w->dispatched[returning];
     const t_u32 phase=orchard_visit_phase(&w->cell[returning]);
-    return w->home==home && q->channel==home && sent && earliest>sent/1000 &&
+    return !w->expired && w->home==home && q->channel==home && sent && earliest>sent/1000 &&
         (phase==ORCHARD_VISIT_DRAINED || (!returning && phase==ORCHARD_VISIT_SENT)) &&
         (returning ? orchard_policy_current(q,a) : !w->submitted[1] && orchard_visit_quiet(a)) &&
         orchard_visit_now(a,consumed);

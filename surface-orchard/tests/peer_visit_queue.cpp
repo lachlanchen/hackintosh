@@ -11,6 +11,7 @@ void visit_start(void *,unsigned,unsigned);
 void visit_time(unsigned,unsigned);
 void visit_step(unsigned,unsigned);
 void visit_check(unsigned,unsigned);
+void visit_expire(unsigned);
 void visit_answer(unsigned,unsigned,unsigned,unsigned,unsigned);
 void visit_end(unsigned);
 }
@@ -163,6 +164,26 @@ extern "C" void visit_queues() {
         visit_end(0);
     }
     std::puts("Dispatch priority: outstanding TX canceled 2 SETs without obstructing 2 REMOVEs.");
+    for (unsigned shared=0;shared<2;++shared) for (unsigned sender=0;sender<2;++sender)
+        for (unsigned phase=0;phase<=5;++phase) {
+            Run r(6,8,shared);
+            if (phase>=1) r.step(Run::Start);
+            if (phase>=2) r.answer(false);
+            if (phase>=3) r.step(Run::Peer);
+            if (phase>=4) r.step(Run::Stop);
+            if (phase>=5) r.answer(true);
+            visit_expire(sender);
+            if (phase==1 || phase==4) {
+                r.step(Run::Advance);
+                assert(r.queue.pending());
+                r.answer(phase==4);
+            } else r.step(phase==0 ? Run::Start : (phase==5 ? Run::Home : Run::Peer));
+            assert(!r.queue.pending() && r.queue.phase()==Queue::Failed);
+            r.step(Run::Home);
+            assert(r.queue.phase()==Queue::Failed);
+            visit_end(0);
+        }
+    std::puts("Firmware expiry: 24 PCIe events, 72 notifications. No late revival.");
     unsigned rejected=0,damaged=0;
     for (unsigned shared=0;shared<2;++shared) {
         for (unsigned fault=0;fault<=11;++fault) {
