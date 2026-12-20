@@ -111,6 +111,16 @@ are inconclusive. Exit 77 means a local prerequisite wasn't confirmed;
 it does **not** rule out other Continuity features. Even exit 0 is not a
 transfer or a paste.
 
+With an active native link, `--events` also compares the Wi-Fi addition
+and peer-service rejection for that port in the first minute of this
+boot. On the Auto test, `wifip2pd` ignored the port as non-Wi-Fi 587 ms
+after `airportd` added it. The wording is specific to 24G720. Compare
+with [the wireless trial](NATIVE-WIFI.md#wireless-medium). Missing or
+repeated events do not prove acceptance. The check matches the boot
+UUID and full port name, rechecks the station identity after the query
+and never infers a current claim from history. This query is omitted
+with `--handoff`.
+
 Use `--handoff` to check the Mac side independently of AirDrop. It checks
 the three signed-in Apple services twice and requires matching launches
 with active Handoff advertising, scanning and user-activity listeners.

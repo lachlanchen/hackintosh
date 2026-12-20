@@ -7,6 +7,7 @@ from pathlib import Path
 import plistlib
 import re
 import subprocess
+from uuid import UUID
 
 import check_airdrop as peer
 import check_bluetooth as bt
@@ -86,6 +87,70 @@ def startup(pid):
                "--style", "ndjson",
                "--info", "--debug", "--predicate", predicate, timeout=25)
     return counts(raw, pid) if raw else None
+
+
+def peer_start_events(raw, boot, name, start):
+    """Report only the two observed 24G720 decisions, never raw log text."""
+    added, ignored = [], []
+    for line in raw.splitlines():
+        try:
+            row = json.loads(line)
+            if not isinstance(row, dict) or UUID(row["bootUUID"]) != boot:
+                continue
+            time = datetime.strptime(row["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z")
+            ticks, message = row["machTimestamp"], row["eventMessage"]
+            source = row["processImagePath"], row["subsystem"]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if (not start <= time.timestamp() < start+60 or type(ticks) is not int or ticks <= 0 or
+                not isinstance(message, str)):
+            continue
+        if (source == ("/usr/libexec/airportd", "com.apple.WiFiManager") and
+                re.fullmatch(r"\[corewifi\] @\[[0-9]+\.[0-9]{6}\] \[iflist\] WiFi network interface added \("
+                             + re.escape(name) + r"\), posted notification", message)):
+            added.append((ticks, time))
+        if (source == ("/usr/libexec/wifip2pd", "com.apple.wifip2pd") and
+                message == f"Ignoring {name} because its not a WiFi interface"):
+            ignored.append((ticks, time))
+    if len(added) > 1 or len(ignored) > 1:
+        return "Repeated interface events; order not attributed."
+    if not ignored:
+        return ("Wi-Fi addition observed. Peer service decision unknown." if added else
+                "No matching startup events. Peer service decision unknown.")
+    if added:
+        delta = (ignored[0][1] - added[0][1]).total_seconds()
+        if added[0][0] < ignored[0][0] and delta > 0:
+            return f"Peer service ignored the port as non-Wi-Fi {delta*1000:.0f} ms after Wi-Fi added it."
+    return "Peer service ignored the port as non-Wi-Fi. Timing not established."
+
+
+def peer_startup(session, name):
+    # Match both the boot UUID and the complete port name. This is history,
+    # not a verdict on a later Apple claim or an association.
+    if not isinstance(session, str) or not isinstance(name, str) or not re.fullmatch(r"en[0-9]{1,10}", name):
+        return None
+    try:
+        boot = UUID(session)
+    except ValueError:
+        return None
+    when = read("/usr/sbin/sysctl", "-n", "kern.boottime")
+    stamp = re.match(rb"\{ sec = ([0-9]{1,10}), usec = ([0-9]{1,6}) \}", when or b"")
+    if not stamp or not boot.int:
+        return None
+    start = int(stamp[1]) + int(stamp[2])/1_000_000
+    begin = datetime.fromtimestamp(start)
+    end = min(begin + timedelta(seconds=61), datetime.now())
+    if end <= begin:
+        return None
+    predicate = ('((process == "airportd" AND subsystem == "com.apple.WiFiManager" AND '
+                 'eventMessage CONTAINS "WiFi network interface added") OR '
+                 '(process == "wifip2pd" AND subsystem == "com.apple.wifip2pd" AND '
+                 'eventMessage CONTAINS "because its not a WiFi interface")) '
+                 f'AND eventMessage CONTAINS "{name}"')
+    raw = read("/usr/bin/log", "show", "--start", str(begin.replace(microsecond=0)),
+               "--end", str(end.replace(microsecond=0)), "--style", "ndjson", "--info", "--debug",
+               "--predicate", predicate, timeout=25)
+    return peer_start_events(raw, boot, name, start) if raw else None
 
 
 def agents():
@@ -189,6 +254,7 @@ def observe(*, events=False, handoff_only=False):
     print("Sharing, Rapport, user activity services running:", *processes)
     print("System Bluetooth preference:", single_instance())
     history = startup(service.pid) if events and service.running else None
+    early = peer_startup(boot, original[0][0]) if events and original[0] and not handoff_only else None
     later, _, present, current = bt.sample()
     stable = bool(boot and later == boot and visible and present and powered and
                   service == current and current.running and current.pid > 1 and
@@ -203,6 +269,8 @@ def observe(*, events=False, handoff_only=False):
     link, paired, claim = original
     last_link, last_pair, last_claim = station()
     same = bool(boot and boot == later and link and link == last_link)
+    if events and not handoff_only:
+        print("Peer Wi-Fi, first boot minute:", early if same and early else "Unavailable. Decision unknown.")
     awdl = bool(same and paired and paired == last_pair and claim is not None and claim == last_claim)
     print("Marvell link present:", same, "paired AWDL interface and Apple claim recorded:", awdl)
     print("No clipboard access or transfer. Test Universal Clipboard separately on both devices.")

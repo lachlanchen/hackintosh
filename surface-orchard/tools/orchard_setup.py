@@ -81,7 +81,7 @@ def main(argv=None):
     continuity = commands.add_parser("continuity", allow_abbrev=False,
                                      help="check local Handoff, Bluetooth and peer Wi-Fi without sharing")
     continuity.add_argument("--events", action="store_true",
-                            help="count first-minute advertising outcomes from the current Bluetooth service")
+                            help="check Bluetooth advertising and first-minute peer Wi-Fi startup decisions")
     continuity.add_argument("--handoff", action="store_true",
                             help="check local Handoff listeners independently of the AirDrop interface")
     share = commands.add_parser("share-test", allow_abbrev=False,

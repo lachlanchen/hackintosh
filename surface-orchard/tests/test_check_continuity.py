@@ -9,6 +9,52 @@ import check_continuity as c
 
 
 class Continuity(unittest.TestCase):
+    def test_peer_boot_window(self):
+        boot = c.UUID(int=1)
+        added = dict(bootUUID=str(boot), timestamp="2020-01-01 08:00:21.203310+0800",
+                     machTimestamp=200, processImagePath="/usr/libexec/airportd",
+                     subsystem="com.apple.WiFiManager",
+                     eventMessage="[corewifi] @[24.854890] [iflist] WiFi network interface added (en5), posted notification")
+        ignored = dict(bootUUID=str(boot), timestamp="2020-01-01 08:00:21.789922+0800",
+                       machTimestamp=300, processImagePath="/usr/libexec/wifip2pd",
+                       subsystem="com.apple.wifip2pd",
+                       eventMessage="Ignoring en5 because its not a WiFi interface")
+
+        def check(*rows):
+            raw = b"bad\n" + b"\n".join(json.dumps(row).encode() for row in rows)
+            return c.peer_start_events(raw, boot, "en5", 1577836800)
+
+        self.assertIn("587 ms", check(ignored, added))
+        self.assertIn("Timing not established", check(ignored))
+        self.assertIn("Timing not established", check(added, dict(ignored, machTimestamp=200)))
+        self.assertIn("Repeated", check(added, added, ignored))
+        self.assertIn("Repeated", check(added, ignored, ignored))
+        self.assertIn("unknown", check())
+        for invalid in (dict(bootUUID=str(c.UUID(int=2))), dict(bootUUID=1),
+                        dict(timestamp="2020-01-01 00:01:00.000000+0000"),
+                        dict(timestamp="2019-12-31 23:59:59.999999+0000"),
+                        dict(timestamp=None), dict(machTimestamp=True),
+                        dict(processImagePath="/tmp/wifip2pd"), dict(subsystem="private"),
+                        dict(eventMessage=ignored["eventMessage"].replace("en5", "en50")),
+                        dict(eventMessage=ignored["eventMessage"]+" private")):
+            result = check(added, dict(ignored, **invalid))
+            self.assertIn("decision unknown", result)
+            self.assertNotIn("private", result)
+        other = dict(added, eventMessage=added["eventMessage"].replace("en5", "en50"))
+        self.assertIn("Timing not established", check(other, ignored))
+
+    def test_peer_query_validates_port_and_boot(self):
+        boot = str(c.UUID(int=1))
+        with patch.object(c, "read", side_effect=[b"{ sec = 1577836800, usec = 1 }", None]) as read:
+            self.assertIsNone(c.peer_startup(boot, 'en5"'))
+            self.assertIsNone(c.peer_startup("not a UUID", "en5"))
+            read.assert_not_called()
+            self.assertIsNone(c.peer_startup(boot, "en5"))
+            cmd = read.call_args.args
+            self.assertIn('eventMessage CONTAINS "en5"', cmd[-1])
+            self.assertIn("wifip2pd", cmd[-1])
+            self.assertIn("airportd", cmd[-1])
+
     def test_effective_and_host_settings(self):
         for values, expected in (
                 ((None,None,None), "no explicit value observed"),
@@ -100,6 +146,7 @@ class Continuity(unittest.TestCase):
         mock(c, "agents", return_value=(True, True, True))
         preference = mock(c, "handoff", return_value="enabled")
         log = mock(c, "startup", return_value={"successful starts": 5})
+        startup = mock(c, "peer_startup", return_value="ignored as non-Wi-Fi")
         mock(c.peer, "powered_controller", return_value=99)
         mock(c.peer, "bluetooth_identity", return_value=99)
         registry = mock(c.peer, "registry", return_value=[{}])
@@ -112,6 +159,7 @@ class Continuity(unittest.TestCase):
             self.assertEqual(c.observe(), 77)
             listeners.assert_not_called()
             self.assertEqual(c.observe(handoff_only=True), 0)
+            startup.assert_not_called()
             self.assertIn("paste not checked",output.getvalue())
             on = ("enabled",)*5
             for i in range(5):
@@ -133,6 +181,11 @@ class Continuity(unittest.TestCase):
             listeners.side_effect=[ready,((14,ready[0][1]),*ready[1:])]
             self.assertEqual(c.observe(handoff_only=True), 77)
             log.assert_not_called()
+            listeners.side_effect = None
+            listeners.return_value = ready
+            with patch.object(c, "startup", return_value=None):
+                self.assertEqual(c.observe(events=True, handoff_only=True), 0)
+            startup.assert_not_called()
             pair.return_value = ("awdl0", "OrchardPeerPort", 5, 6)
             self.assertEqual(c.observe(), 77)
             for bits in (0, 1, 3, 258, True, 512, "private"):
@@ -145,6 +198,9 @@ class Continuity(unittest.TestCase):
             with patch.object(c, "preferences", return_value=on[:4]+("disabled",)):
                 self.assertEqual(c.observe(), 77)
             svc.side_effect = [sample, ("other", *sample[1:])]
+            startup.reset_mock()
             self.assertEqual(c.observe(events=True), 77)
+            startup.assert_called_once_with("boot", "en5")
+        self.assertNotIn("ignored as non-Wi-Fi", output.getvalue())
         self.assertNotIn("private", output.getvalue())
         self.assertNotIn("successful starts", output.getvalue())
