@@ -19,6 +19,15 @@ public:
         uint32_t durationMs;
         uint8_t channel=0;
     };
+    // A bounded, independently dated receive event on the local clock.
+    // Not a packet's sender timestamp or the time the host dequeued it.
+    struct Receipt {
+        uint64_t earliestUs, latestUs, deliveredUs;
+
+        bool after(uint64_t fence) const {
+            return fence<earliestUs && earliestUs<=latestUs && latestUs<=deliveredUs;
+        }
+    };
 
     PeerWindow() = default;
     PeerWindow(const PeerWindow &)=delete;
@@ -40,7 +49,7 @@ public:
         // MLAN wants whole milliseconds. Rounding up steals time from the AP.
         const auto duration=uint32_t((limit-now-reserve)/1000);
         if (!duration) return false;
-        last=now;
+        issued=last=now;
         latest=now+b.maxStartUs;
         lengthUs=duration*1000;
         returnUs=b.maxReturnUs;
@@ -75,6 +84,24 @@ public:
         }
         last=at;
         end=at+lengthUs;
+        phase=Active;
+        return true;
+    }
+
+    // A frame proves occupancy, not the instant of transition. The firmware
+    // could have started the dwell at SET submission, even when the frame
+    // reached the host after completion. Never grant that elapsed time again.
+    bool heard(uint64_t token,uint8_t channel,const Receipt &r) {
+        if (phase!=Pending || token!=serial) return false;
+        const uint64_t cutoff=issued+lengthUs;
+        if (!tick(token,r.deliveredUs)) return false;
+        if (phase!=Pending || channel!=peer || !r.after(issued) || r.deliveredUs>=cutoff) {
+            cancel(token,r.deliveredUs);
+            if (returnBy>cutoff+returnUs) returnBy=cutoff+returnUs;
+            if (last>returnBy) phase=Missed;
+            return false;
+        }
+        end=cutoff;
         phase=Active;
         return true;
     }
@@ -133,7 +160,7 @@ public:
 private:
     enum Phase { Idle, Pending, Active, Returning, Missed };
     Phase phase=Idle;
-    uint64_t serial=0, last=0, latest=0, end=0, returnBy=0;
+    uint64_t serial=0, issued=0, last=0, latest=0, end=0, returnBy=0;
     uint32_t lengthUs=0, returnUs=0;
     uint8_t home=0, peer=0;
     bool completed=false, accepted=false;

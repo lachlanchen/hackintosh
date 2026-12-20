@@ -2621,6 +2621,28 @@ observed again after outstanding commands drain. It is up to the station
 owner to invalidate a changed association, even on the same channel.
 No independent arrival measurement source is implemented for this firmware yet.
 
+**2026-12-20, host only.** The [visit owner](../radio/peer/PeerVisit.hpp)
+now distinguishes a measured transition from evidence that a frame was
+heard on the requested channel. In the latter case the earliest possible
+dwell expiry is calculated from **SET submission**, not the observation
+or the callback. The entire receive interval must follow the request
+and precede delivery. A packet cannot pay for additional airtime.
+The [window](../radio/native/PeerWindow.hpp) still requires an independent
+time source, an allowed channel, a station deadline and enough time to
+get back. Do not use an interrupt time, sender timestamp or raw station
+clock as a local receipt.
+
+An AP frame alone cannot clear MLAN's adapter-wide remain-on-channel
+state. A complete validated REMOVE must precede the home observation.
+Failure or a late or inconsistent reply blocks reuse for that owner.
+An unconfirmed SET with no REMOVE also cannot be recycled. The paired
+[host test](../tests/peer_visit.cpp) exercises 576 receive/return
+cases and the failed removal path against the pinned MLAN request
+builder. ASan/UBSan and TSan builds passed and rebuilt the identical
+Auto station image. This is deliberately **not** active channel hopping.
+On the real Auto boot the station used channel 36; no home-channel
+offer, paired peer, reverse discovery or transfer was confirmed.
+
 A fit query is not airtime ownership. The experimental transmitter must
 call `reserve` and retain the returned visit and frame serial until actual
 transport completion. Only one reservation is allowed. A duplicate

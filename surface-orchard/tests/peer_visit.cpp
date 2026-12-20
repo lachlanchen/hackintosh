@@ -103,6 +103,60 @@ static void visits(const ChannelPlan &p) {
     std::printf("Peer handoff: %u serialized SET/remove pairs, both arrival orders and cancellation.\n",count);
 }
 
+static void receipts(const ChannelPlan &plan) {
+    PeerVisit v;
+    uint64_t slot=100;
+    unsigned count=0;
+    for (uint8_t channel : {6,44,149}) for (unsigned ms=1;ms<=16;++ms)
+        for (unsigned order=0;order<2;++order) for (unsigned fault=0;fault<6;++fault) {
+            const PeerWindow::Budget b{slot,slot+200+ms*1000,100,100,36,channel,true,true,true};
+            Op set{},remove{},next{};
+            assert(v.begin(plan,b,slot,set));
+            const uint64_t id=set.token;
+            const auto ack=test_dwell(set.request,0);
+            assert(ack==MLAN_STATUS_SUCCESS);
+            if (order) assert(v.complete(set,ack,slot+30));
+            PeerWindow::Receipt rx{slot+2,slot+20,slot+60};
+            switch (fault) {
+            case 1: rx.earliestUs=slot; break; // not provably after SET
+            case 2: rx.earliestUs=rx.latestUs+1; break;
+            case 3: rx.latestUs=rx.deliveredUs+1; break;
+            case 4: rx.deliveredUs=slot+101; break;
+            }
+            assert(!v.heard(id-1,channel,rx));
+            assert(v.heard(id,fault==5 ? 36 : channel,rx)==!fault);
+            if (!order) {
+                assert(!v.fits(id,channel,slot+102,1));
+                assert(v.complete(set,ack,slot+103)==!fault);
+            }
+            const auto available=ms*1000-110;
+            assert(v.fits(id,channel,slot+110,available)==!fault);
+            assert(!v.fits(id,channel,slot+110,available+1));
+            v.cancel(id,slot+111);
+            assert(!v.restored(id,36,slot+112) && !v.begin(plan,b,slot+112,next));
+            assert(v.remove(id,slot+113,remove));
+            assert(!v.heardHome(id,36,{slot+114,slot+115,slot+116}));
+            assert(v.complete(remove,test_dwell(remove.request,0),slot+117));
+            assert(!v.restored(id,36,slot+117));
+            assert(!v.heardHome(id,36,{slot+117,slot+119,slot+120}));
+            assert(!v.heardHome(id,36,{slot+118,slot+122,slot+121}));
+            assert(!v.heardHome(id-1,36,{slot+118,slot+119,UINT64_MAX}));
+            assert(!v.heardHome(id,channel,{slot+118,slot+119,slot+122}));
+            assert(v.heardHome(id,36,{slot+118,slot+119,slot+123}));
+            assert(!v.heardHome(id,36,{slot+118,slot+119,slot+124}));
+            ++count;
+            slot+=PeerWindow::slotUs;
+        }
+    // A callback can meet the command startup deadline but miss the
+    // entire earliest dwell and even the safety margin for the return.
+    const PeerWindow::Budget small{0,3101,2000,100,36,6,true,true,true};
+    Op op{};
+    PeerVisit late;
+    assert(late.begin(plan,small,1,op));
+    assert(!late.heard(op.token,6,{2,3,1102}) && late.missed());
+    std::printf("Peer occupancy: %u paired receipts, with stale, uncertain and late evidence.\n",count);
+}
+
 static void transfers(const ChannelPlan &plan) {
     for (unsigned fault=0;fault<6;++fault) {
         PeerVisit v;
@@ -146,6 +200,7 @@ extern "C" void test_visit(void) {
     plan.country[0]='U'; plan.country[1]='S';
     plan.channels[6]=plan.channels[36]=plan.channels[44]=plan.channels[149]=1;
     visits(plan);
+    receipts(plan);
     const PeerWindow::Budget b{0,16000,1000,2000,36,6,true,true,true};
     for (unsigned err=0;err<13;++err) {
         PeerVisit v;
@@ -175,7 +230,11 @@ extern "C" void test_visit(void) {
             assert(v.remove(set.token,5,remove));
             assert(v.complete(remove,test_dwell(remove.request,0),6));
         }
-        assert(v.restored(set.token,36,7));
+        assert(v.restored(set.token,36,7)==bool(err));
+        if (!err) {
+            assert(!v.begin(plan,b,8,set));
+            assert(!v.tick(set.token,2004) && v.missed());
+        }
     }
     PeerVisit delayed;
     Op op{};
@@ -186,4 +245,24 @@ extern "C" void test_visit(void) {
     std::puts("Passed: 13 failed/changed completions and a missing arrival; no lease after timeout.");
     // The last case deliberately strands the adapter on its peer channel.
     transfers(plan);
+}
+
+extern "C" void test_failed_return(void) {
+    ChannelPlan plan{};
+    plan.country[0]='U'; plan.country[1]='S';
+    plan.channels[6]=plan.channels[36]=1;
+    const PeerWindow::Budget b{0,16000,1000,2000,36,6,true,true,true};
+    PeerVisit refused;
+    Op set{},remove{},next{};
+    assert(refused.begin(plan,b,1,set));
+    assert(refused.complete(set,test_dwell(set.request,0),2));
+    assert(refused.arrived(set.token,6,3) && refused.remove(set.token,4,remove));
+    assert(!refused.complete(set,MLAN_STATUS_SUCCESS,5) && refused.waiting());
+    assert(!refused.complete(remove,test_dwell(remove.request,1),6));
+    assert(!refused.waiting() && refused.missed() && !refused.returning());
+    assert(!refused.tick(set.token,7));
+    assert(!refused.restored(set.token,36,7));
+    assert(!refused.complete(remove,MLAN_STATUS_SUCCESS,8));
+    assert(!refused.begin(plan,b,9,next));
+    std::puts("Peer return: stale SET and failed REMOVE cannot free a visit or start another.");
 }

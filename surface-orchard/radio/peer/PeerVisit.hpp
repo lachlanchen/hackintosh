@@ -22,7 +22,7 @@ public:
 
     bool begin(const ChannelPlan &plan, const PeerWindow::Budget &budget,
                uint64_t at, Operation &out) {
-        if (pending || inFlight || !clock.begin(plan,budget,at,lease)) return false;
+        if (returnFault || pending || inFlight || !clock.begin(plan,budget,at,lease)) return false;
         issuedRemoval=false;
         create(false,out);
         return true;
@@ -53,11 +53,20 @@ public:
             request.data_read_written==sizeof(radio) && radio.sub_command==MLAN_OID_REMAIN_CHAN_CFG &&
             cfg.remove==op.remove && !cfg.status && cfg.channel==ch && cfg.remain_period==ms &&
             *reinterpret_cast<const t_u8 *>(&cfg.bandcfg)==(ch>14 ? BAND_5GHZ : BAND_2GHZ);
-        if (op.remove) return clock.tick(op.token,at) && valid;
+        if (op.remove) {
+            // A failed REMOVE can leave MLAN's adapter-wide remain_on_channel
+            // bit set. A frame on the AP channel alone cannot clear that state.
+            returnFault=!clock.tick(op.token,at) || !valid;
+            if (!returnFault) clearedAt=at;
+            return !returnFault;
+        }
         return clock.settled(lease,valid,at);
     }
 
     bool arrived(uint64_t token,uint8_t ch,uint64_t at) { return clock.arrived(token,ch,at); }
+    bool heard(uint64_t token,uint8_t ch,const PeerWindow::Receipt &r) {
+        return clock.heard(token,ch,r);
+    }
     bool fits(uint64_t token,uint8_t ch,uint64_t at,uint32_t worstUs) {
         return !pending && !inFlight && clock.fits(token,ch,at,worstUs);
     }
@@ -87,16 +96,22 @@ public:
         if (tick(token,at)) clock.cancel(token,at);
     }
     bool tick(uint64_t token,uint64_t at) {
+        if (returnFault) return false;
         if (token==lease.token && inFlight && at>deadline)
             clock.cancel(token,deadline);
         return clock.tick(token,at);
     }
     bool restored(uint64_t token,uint8_t ch,uint64_t at) {
-        return !pending && !inFlight && clock.restored(token,ch,at);
+        return issuedRemoval && !returnFault && !pending && !inFlight && at>clearedAt &&
+            clock.restored(token,ch,at);
+    }
+    bool heardHome(uint64_t token,uint8_t ch,const PeerWindow::Receipt &r) {
+        if (!issuedRemoval || pending || inFlight || !tick(token,r.deliveredUs)) return false;
+        return r.after(clearedAt) && clock.restored(token,ch,r.deliveredUs);
     }
     bool waiting() const { return pending; }
-    bool returning() const { return clock.returning(); }
-    bool missed() const { return clock.missed(); }
+    bool returning() const { return !returnFault && clock.returning(); }
+    bool missed() const { return returnFault || clock.missed(); }
 
 private:
     void create(bool remove,Operation &out) {
@@ -126,8 +141,8 @@ private:
     PeerWindow::Lease lease{};
     mlan_ds_radio_cfg radio{};
     mlan_ioctl_req request{};
-    bool pending=false, issuedRemoval=false;
+    bool pending=false, issuedRemoval=false, returnFault=false;
     bool inFlight=false;
-    uint64_t sequence=0,deadline=0;
+    uint64_t sequence=0,deadline=0,clearedAt=0;
 };
 }

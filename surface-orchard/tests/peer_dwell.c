@@ -69,6 +69,7 @@ static mlan_status complete(void)
 
 #ifndef ORCHARD_STOCK_DWELL
 extern void test_visit(void);
+extern void test_failed_return(void);
 mlan_status test_dwell(mlan_ioctl_req *request, unsigned damage)
 {
     packet(request);
@@ -189,6 +190,8 @@ int main(void)
     puts("Reproduced the stock adapter flag on nonzero status and GET.");
 #else
     assert(orchard_publish(&sta) && orchard_publish(&peer));
+    test_failed_return();
+    assert(a.remain_on_channel);
     damaged(0);
     damaged(1);
     visits();

@@ -29,6 +29,14 @@ separate entry with both recovery mounts checked, and `check` verifies
 the Kingston without issuing a device request. Never use the private
 tree or a recovery disk from another computer.
 
+**Kingston readback, 2026-12-20.** The internal Ubuntu and Kingston
+volumes initially hid one another. After separate, non-forced unmounts
+by filesystem ID, the installed copy was remounted read-only at its own
+location. Both Spotlight services resumed. Auto and its recovery files
+verified before publication. The additive writer and an independent
+`check` verified Plus (391 files), the shortcut, 1,042 recovery files
+and rollback helpers. No internal EFI changes. No physical Plus boot yet.
+
 ## Auto
 
 **First physical Auto boot.** The owner confirmed automatic native Wi-Fi
