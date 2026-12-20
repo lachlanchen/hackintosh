@@ -203,6 +203,43 @@ class FusionPowerTests(unittest.TestCase):
             self.assertRaises(ValueError,trial.verify_video_link,{},(row,self.steps),expected=other)
             command.assert_not_called()
 
+    def test_latency_get_does_not_abort_or_grant_offline_video(self):
+        row = dict(self.row, proof=True, bridge=True, dock=True, initial_roles=2, one=True, peer_hint=1)
+        def sample(n, latency=None, counts=(0,)*7, step=1):
+            nodes = self.idle_dock(n, OrchardPeerFirmwareBit15=1)
+            if latency is None:
+                del nodes[0]["OrchardJoinTotals"]
+            else:
+                nodes[0]["OrchardJoinTotals"] = struct.pack("<11I", 2, latency, *counts, step, 0)
+            return nodes
+        def snapshot(*args):
+            return power.disconnected_station(row, sample(*args))
+        initial = snapshot(69)
+        first = snapshot(69, 1)
+        self.assertFalse(power.same_station(initial, first, progress=True))
+        self.assertTrue(power.same_station(initial, first))
+        self.assertFalse(power.same_station(first, initial))
+        self.assertFalse(power.same_station(first, snapshot(70, 0)))
+        self.assertFalse(power.same_station(first, snapshot(70, 2, (0,)*7, 18)))
+        for counters in ((1,0,0,0,0,0,0),(1,1,1,0,0,0,0),(0,0,0,0,1,0,0),
+                         (0,0,0,0,1,1,0),(0,0,0,0,1,1,1)):
+            self.assertFalse(power.same_station(initial, snapshot(70,1,counters)))
+            self.assertFalse(power.same_station(first, snapshot(70,2,counters)))
+        history=(6,6,6,0,5,3,1)
+        self.assertTrue(power.same_station(snapshot(69,25,history,18), snapshot(70,26,history),
+                                           progress=True))
+        samples=iter([sample(69),sample(69,1),sample(70,2)])
+        with patch.object(power.time,"sleep"):
+            expected=power.wait_for_join(row,initial.identity,lambda:next(samples),lambda:False)
+        self.assertEqual(expected, snapshot(70,2))
+        before=(row,self.steps)
+        with (patch.object(trial,"registry",side_effect=[sample(70,3),sample(70,5)]),
+              patch.object(trial,"observe",return_value=before),
+              patch.object(trial,"login_snapshot",return_value={}),
+              patch.object(trial.subprocess,"run") as command):
+            trial.verify_video_link({},before,expected=expected)
+            command.assert_not_called()
+
     def test_first_finished_scan_suffices_even_if_no_network_is_present(self):
         row = dict(self.row, proof=True, bridge=True, dock=True, initial_roles=2, one=True, peer_hint=1)
         first=self.idle_dock(OrchardPeerFirmwareBit15=1)

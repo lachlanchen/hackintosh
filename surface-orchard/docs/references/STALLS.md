@@ -225,6 +225,11 @@ USB controller lookup failures. There was no stable powered controller
 or playback confirmation. Do not infer the cause of a display failure
 or a thermal stall from this.
 
+On this boot the USB service rejected one attempt to set its product
+label through IORegistry (`0xe00002c7`). The original label remained.
+Do not repeat it or restart the controller: this did not test the
+pre-attachment personality below.
+
 The [One](../FUSION.md#one) manual branch tests a codeless
 [USB property match](../../tools/surface_bluetooth.py). On this
 internal port, exact device revision, class and original Marvell

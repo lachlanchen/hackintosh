@@ -132,9 +132,9 @@ def main(argv=None):
     commands.add_parser("check-preview-boot", help="verify the locked preview.cfg still trial without taking a picture")
     commands.add_parser("check-fusion-boot", help="inspect one.cfg or an earlier combined boot without a device test")
     handoff = commands.add_parser("handoff", allow_abbrev=False,
-                                  help="attended Bridge, Step or Proof: power published Wi-Fi or release the color cameras",
+                                  help="attended One, Dock, Bridge, Step or Proof: power published Wi-Fi or release color cameras",
                                   description="One request after successful manual station startup. "
-                                  "Use wifi only if off. Dock can release cameras offline. Never starts firmware.")
+                                  "Use wifi only if off. One and Dock can release cameras offline. Never starts firmware.")
     handoff.add_argument("device", choices=("wifi", "cameras"))
     lab = commands.add_parser("check-lab-boot", allow_abbrev=False,
                               help="check the optional station, IR ID and passive GTX trial")

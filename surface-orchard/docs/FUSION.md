@@ -413,6 +413,9 @@ the last association status between samples. Only the read count may
 advance. A backwards count, a transition back to association, or changed
 address or join counters cancels the grant. Dock also requires the same
 initial and final radio role records throughout the handoff.
+For disconnected Dock and One this includes the first latency query
+before any address or selection. It may appear while the check is
+waiting for scan completion, but never substitutes for a fresh scan.
 The optional clock survey and older profiles retain their
 first-join restriction. No peer or GPU operation is part of handoff.
 The live Bridge join passed both handoff checks.

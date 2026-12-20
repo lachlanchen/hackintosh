@@ -14,6 +14,13 @@ from fusion_state import GPU
 
 
 class SavedRomTests(unittest.TestCase):
+    def test_dmem_comparison_does_not_take_saved_images(self):
+        for args in ({"image":Path("unopened")}, {"image":None,"proof":True},
+                     {"image":None,"reference_rom":Path("unopened")},
+                     {"image":None,"reference_sha256":"0"*64}):
+            with self.assertRaisesRegex(ValueError, "DMEM comparison"):
+                check(None, **args, dmem_words=True)
+
     def test_one_local_comparison_only_for_complete_result(self):
         data = bytes(range(256)) * (BOARD_BYTES // 256)
         digest = sha256(data).digest()

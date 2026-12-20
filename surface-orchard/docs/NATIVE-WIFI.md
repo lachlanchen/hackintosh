@@ -5078,6 +5078,13 @@ Use `./orchard wifi-link` and `./orchard airdrop` after association.
 These read the role history and discovery stage, not nearby device
 identifiers or frame payloads. Check both the peer port and powered
 Bluetooth; an Apple menu icon or a hotspot listing is insufficient.
+The last on-channel sample includes a worker phase and, during a
+command, the exact filter operation. A leading clock read precedes
+listening. A timed candidate awaiting independent RX observations
+cannot yet be used as a clock. A retired observation is history, not
+a live neighbor. If removal is unconfirmed or uncertain, stop; a
+read-only check cannot close or reopen the filter.
+
 The new paths ran against pinned MLAN sources under the thread and
 address/undefined behavior sanitizers. Actual peer registration,
 hardware timing evidence, a usable schedule and a completed Apple

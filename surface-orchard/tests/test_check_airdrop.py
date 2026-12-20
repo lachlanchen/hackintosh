@@ -331,7 +331,16 @@ class StationCheck(unittest.TestCase):
             self.assertIn("No timing or transfer proof",detail)
         self.assertIn("uncertain",report(0x10800703))
         self.assertIn("not confirmed",report(0x10200503))
-        for value in (True,"private",-1,0,1<<33,0x10800605,0x10860603,0x10000501,0x10f0081f):
+        self.assertIn("leading station clock",report(0x10e00503))
+        self.assertIn("trailing station clock",report(0x10f0051f))
+        self.assertIn("independent RX clock",report(0x1030051f))
+        self.assertIn("observation retired",report(0x1080061f))
+        for step,name in enumerate(("baseline","installation","readback","recovery","removal","verification")):
+            for action,status in enumerate(("sent","response","complete","failed"),1):
+                byte=0x10a00001|(step<<16)|(action<<8)
+                self.assertIn(f"filter {name} {status}",report(byte))
+        for value in (True,"private",-1,0,1<<33,0x10800605,0x10860603,0x10000501,0x10f0081f,
+                      0x10000001,0x1030050f,0x10e00001,0x10f00507,0x1070060f):
             self.assertIn("Unconfirmed",report(value))
         for bits in (None,True,1,3,258,512):
             self.assertIn("Unconfirmed",report(0x1080061f,bits))

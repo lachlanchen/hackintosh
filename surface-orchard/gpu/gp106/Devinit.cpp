@@ -63,8 +63,17 @@ struct Replay {
 
     bool data(Extent src, uint32_t dst) {
         if (!send(Step::dataMode, increment | dst)) return false;
-        for (uint32_t i = 0; i < src.bytes; i += 4)
+        for (uint32_t i = 0; i < src.bytes; i += 4) {
+#ifdef ORCHARD_DMEM_WORDS
+            const uint32_t left=src.bytes-i;
+            if (left<4) {
+                uint32_t value=0;
+                for (uint32_t n=0;n<left;++n) value|=uint32_t(rom[src.offset+i+n])<<(8*n);
+                return send(Step::data,value);
+            }
+#endif
             if (!send(Step::data, word(rom + src.offset + i))) return false;
+        }
         return true;
     }
 

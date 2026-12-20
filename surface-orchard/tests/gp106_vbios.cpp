@@ -132,6 +132,9 @@ Buffer romFixture(unsigned prefix, unsigned gap, bool extend, bool both, unsigne
 }
 
 #include "gp106_devinit.inc"
+#ifdef ORCHARD_DMEM_WORDS
+#include "gp106_dmem.inc"
+#endif
 
 constexpr size_t boardBytes = 0x90000;
 
@@ -467,6 +470,9 @@ static void secondInterface() {
 #endif
 
 int main(int argc, char **argv) {
+#ifdef ORCHARD_DMEM_WORDS
+    dataWords();
+#endif
 #ifdef ORCHARD_BOARD_OWNER
     secondInterface();
 #endif

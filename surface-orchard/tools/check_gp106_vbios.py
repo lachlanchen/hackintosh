@@ -254,9 +254,12 @@ def nvgpu_reference(folder, tmp, flags):
     return ["-DORCHARD_VBIOS_NVGPU", obj]
 
 
-def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_rom=None, reference_sha256=None, proof=False):
+def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_rom=None,
+          reference_sha256=None, proof=False, dmem_words=False):
     sequence = sequence or port
     comparing = reference_rom is not None or reference_sha256 is not None
+    if dmem_words and (image is not None or comparing or proof):
+        raise ValueError("DMEM comparison accepts generated images only")
     if proof and (sequence or comparing or nouveau or nvgpu):
         raise ValueError("Proof replay is separate from reference comparison and power checks")
     if sequence and (image or comparing):
@@ -270,6 +273,8 @@ def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_r
         flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
                  "-fno-sanitize-recover=all"]
         extra = reference(nouveau, work, flags) if nouveau else []
+        if dmem_words:
+            extra.append("-DORCHARD_DMEM_WORDS")
         if proof:
             extra.extend("-DORCHARD_BOARD_"+name for name in ("OWNER","MIRROR","SPAN","PROOF"))
             extra.append("-DORCHARD_REPLAY")
@@ -319,10 +324,12 @@ if __name__ == "__main__":
     parser.add_argument("--proof", action="store_true",
                         help="compare strict Span and diagnostic Proof decisions offline; no approval")
     parser.add_argument("--sequence", action="store_true", help="Also check synthetic PPWR control transitions")
+    parser.add_argument("--dmem-words", action="store_true", help="Check bounded DMEM tail words on generated images")
     parser.add_argument("--port", action="store_true", help="Include the PPWR adapter on synthetic PCI mappings")
     args = parser.parse_args()
     try:
         raise SystemExit(check(args.reference, args.image, args.nvgpu, args.sequence, args.port,
-                               reference_rom=args.reference_rom, reference_sha256=args.reference_sha256, proof=args.proof))
+                               reference_rom=args.reference_rom, reference_sha256=args.reference_sha256,
+                               proof=args.proof, dmem_words=args.dmem_words))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))

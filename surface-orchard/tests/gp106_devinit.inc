@@ -2,7 +2,7 @@
 namespace di = orchard::vbios::devinit;
 #ifdef ORCHARD_VBIOS_NVGPU
 extern "C" uint32_t nvgpu_trace(const uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t,
-                                 uint32_t, uint32_t *, uint32_t);
+                                 uint32_t, uint32_t, uint32_t, uint32_t *, uint32_t);
 extern "C" uint32_t nvgpu_capacities(uint32_t);
 #endif
 constexpr uint32_t config(unsigned instructions, unsigned data) { return instructions | data << 9; }
@@ -86,7 +86,7 @@ void compareTrace(const Buffer &b, unsigned prefix, unsigned base, bool both, un
 #ifdef ORCHARD_VBIOS_NVGPU
     uint32_t nv[2048]{};
     const auto len = nvgpu_trace(b.data(), base + app, both ? base + preos : 0,
-                                  base + 512, prefix + 640, n, nv, 2048);
+                                  base + 512, prefix + 640, 64, 76, n, nv, 2048);
     assert(len == trace.words.size() && !std::memcmp(nv, trace.words.data(), len * 4));
 #else
     (void)prefix;
@@ -143,11 +143,16 @@ void limits() {
     dword(v, app + 32, 264);
     check(v, di::Result::badPlacement);
     v = b;
+#ifdef ORCHARD_DMEM_WORDS
+    constexpr auto partial = di::Result::fits;
+#else
+    constexpr auto partial = di::Result::badPlacement;
+#endif
     dword(v, app + 44, 127);
-    check(v, di::Result::badPlacement);
+    check(v, partial);
     v = b;
     word(v, init + 22, 63);
-    check(v, di::Result::badPlacement);
+    check(v, partial);
     v = b;
     dword(v, preos + 40, 1);
     check(v, di::Result::badPlacement);
@@ -173,7 +178,7 @@ void limits() {
     v = b;
     word(v, init + 26, 75);
     word(v, mem + 60, 75);
-    check(v, di::Result::badPlacement);
+    check(v, partial);
     Trace trace;
     b.at(900) ^= 1;
     assert(di::replay(rom, true, first, trace) == di::Result::invalidImage && !trace.count);

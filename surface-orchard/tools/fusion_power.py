@@ -109,8 +109,16 @@ def disconnected_station(row, nodes, *, waiting=False):
 
 
 def same_station(old, new, *, progress=False):
-    if not isinstance(old, StationProgress) or not isinstance(new, StationProgress) or old[:3] != new[:3]:
+    if not isinstance(old, StationProgress) or not isinstance(new, StationProgress) or old[:2] != new[:2]:
         return False
+    if old.joins != new.joins:
+        # getWCL_LOW_LATENCY_INFO also creates the first join record on
+        # some boots. It only increments latency and replaces step/result.
+        prior = old.joins or (0,)*8
+        now = new.joins
+        if not (now and now[8:] == ("latency", 0) and prior[0] < now[0] < 0xffffffff
+                and prior[1:8] == now[1:8]):
+            return False
     a, b = old.scans, new.scans
     return (a[1] == b[1] and valid_counts(tuple(y-x for x,y in zip(a,b)))
             and (b[0] > a[0] or (not progress and a == b)))

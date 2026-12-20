@@ -512,6 +512,18 @@ def peer_progress(node):
     return "Peer creation history only: "+", ".join(name for i,name in enumerate(names) if history&(1<<i))+"."
 
 
+# Key order follows OrchardPredict* and OrchardAction* in the One driver.
+# The pump publishes a sample, not the underlying RX/clock records.
+DISCOVERY_PHASES = (
+    None, "worker busy", "listening", "awaiting independent RX clock observations",
+    "measurement collected", "reading station clock pair", "waiting for local window",
+    "window requested", "observation retired", "handing off receipt", "opening filter",
+    "closing filter", "worker queued", "receipt latched", "reading leading station clock",
+    "reading trailing station clock",
+)
+FILTER_STEPS = ("baseline", "installation", "readback", "recovery", "removal", "verification")
+
+
 def peer_discovery(node):
     """No address or payload. A filter receipt never proves an AirDrop."""
     sample=node.get("OrchardPeerDiscovery")
@@ -522,15 +534,24 @@ def peer_discovery(node):
     if (type(sample) is not int or sample>>24!=0x10 or
             type(history) is not int or not 0<history<512 or history&259!=259):
         return invalid
-    flags,action,step=sample&255,(sample>>8)&255,(sample>>16)&15
-    if action>7 or step>5 or (step and not 1<=action<=4):
+    flags,action,step,phase=sample&255,(sample>>8)&255,(sample>>16)&15,(sample>>20)&15
+    transfer=1<=action<=4
+    if not phase or action>7 or step>=len(FILTER_STEPS) or (step and not transfer):
         return invalid
     status={1:"request queued",3:"action filter opened",7:"management frame received",
             15:"Apple discovery header received",31:"timed Apple candidate received"}.get(flags)
-    if not status or (action==5 and not flags&2):
+    # These fields are sampled with separate loads. A transition is not
+    # evidence that the next worker has received all of its inputs.
+    if (not status or (action==5 and not flags&2) or
+            (phase in (2,14) and not flags&2) or
+            (phase in (3,4,5,6,7,9,13,15) and flags!=31)):
         return invalid
     close={6:"filter removed",7:"filter state uncertain"}.get(action,"removal not confirmed")
-    return f"On-channel discovery: {status}; {close}. No timing or transfer proof."
+    worker=DISCOVERY_PHASES[phase]
+    if transfer:
+        state=("sent","response","complete","failed")[action-1]
+        worker+=f"; filter {FILTER_STEPS[step]} {state}"
+    return f"On-channel discovery: {status}; {worker}; {close}. No timing or transfer proof."
 
 
 def explain_survey(nodes, original):

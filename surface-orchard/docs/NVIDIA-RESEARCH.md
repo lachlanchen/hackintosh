@@ -3530,6 +3530,40 @@ Host verification included 144 changed pages, 576 synthetic layouts,
 byte and release failures. The duplicate build kept all 326 previous
 imports and added only the three libkern SHA-256 functions.
 
+#### Partial PMU data words
+
+`cold-data` is an uninstalled variant of [the combined job](#one-build-for-initialization-and-copy).
+Only the final **data** word may be short. Reserve the rounded end of
+each transfer at the destination; read exactly the declared bytes in
+the last word and zero the remaining high bytes. No instruction,
+capacity, non-overlap, ROM identity or command ownership check is
+relaxed. The One boot driver still measures placement only.
+
+This keeps the word count of NVIDIA's
+[GP106 port loop](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L49-L70)
+without reading a neighboring field. Compare the independently
+[zeroed staging area and bounded copies](https://github.com/nvdriver/nvdriver/blob/e4159100d7148f62c53b6d48fc6e8174446b7f57/src/nvidia/src/gpu/vbios_devinit.rs#L500-L597)
+in nvdriver. That driver's [verified cold boards](https://github.com/nvdriver/nvdriver/blob/e4159100d7148f62c53b6d48fc6e8174446b7f57/src/nvidia/src/gpu/vbios_devinit.rs#L46-L68)
+do not include 10de:1c20. Neither the reference nor this check
+validates a physical Surface ROM.
+
+```sh
+python3 -B tools/check_gp106_vbios.py --nvgpu "$NVGPU" --port --dmem-words
+bash scripts/build_gp106.sh cold-data
+bash scripts/build_gp106.sh cold-data-tsan
+python3 -B tools/gp106_imports.py cold-data "$BUILD/ColdData.o"
+```
+
+Use the pinned nvgpu directory above and the build directory printed
+by the script. On 24G720, [512 layouts](../tests/gp106_dmem.inc)
+with and without an EFI gap covered all final byte counts for init,
+tables, scripts and pre-OS data. Unclaimed bytes were deliberately
+nonzero; complete traces matched nvgpu given a separate zero-padded
+input. All 1,536 interrupted short writes stopped at that operation.
+Both sanitizer builds completed four combined host jobs and 132
+interruptions, and emitted identical relocatable objects. All 31
+imports resolved. No hardware operations or GPU computation.
+
 #### Bridge extension review
 
 **Physical Bridge, 24G720, 2026-12-19.** First category `0x9c`,

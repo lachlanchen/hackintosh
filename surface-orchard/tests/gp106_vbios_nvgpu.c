@@ -121,10 +121,10 @@ struct nvgpu_timeout { u32 count; };
 #include "devinit.h"
 
 u32 nvgpu_trace(const u8 *data, u32 init, u32 preos, u32 tables, u32 scripts,
-                u32 busy, u32 *words, u32 capacity) {
+                u32 nt, u32 ns, u32 busy, u32 *words, u32 capacity) {
     struct gk20a g = {
-        .bios = {.data = (u8 *)data, .devinit_tables = (u8 *)data + tables, .devinit_tables_size = 64,
-                 .bootscripts = (u8 *)data + scripts, .bootscripts_size = 76},
+        .bios = {.data = (u8 *)data, .devinit_tables = (u8 *)data + tables, .devinit_tables_size = nt,
+                 .bootscripts = (u8 *)data + scripts, .bootscripts_size = ns},
         .words = words, .capacity = capacity, .busy = busy
     };
     struct nvgpu_falcon f = {&g, pwr_falcon_imemc_r(0) - falcon_falcon_imemc_r(0)};
