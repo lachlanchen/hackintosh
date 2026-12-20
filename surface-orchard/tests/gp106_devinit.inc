@@ -189,6 +189,21 @@ void interrupted() {
     orchard::firmware::Bytes rom{b.data(), b.size()};
     Trace good;
     assert(di::replay(rom, true, first, good) == di::Result::traceComplete);
+    // A transient completion followed by a normal-looking one must not
+    // allow this job to clear a halt or proceed to the second program.
+    for (const auto transient:{Fault::oldMarker,Fault::oldHalt}) {
+        for (const auto when:{di::Step::vector,di::Step::poll}) {
+            unsigned index=0;
+            while (index<good.count && good.words[2*index]!=unsigned(when)) ++index;
+            assert(index<good.count);
+            Trace test;
+            test.fault=transient;
+            test.spoil=index+1;
+            test.busy=2;
+            assert(di::replay(rom,true,first,test)==di::Result::badReceipt);
+            assert(test.count==index+2 && test.starts==1 && !test.clears);
+        }
+    }
     unsigned failed = 0;
     bool preosStage = false;
     for (unsigned i = 1; i <= good.count; ++i) {

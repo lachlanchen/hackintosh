@@ -121,6 +121,7 @@ class Port final : private Transport {
     uint32_t initial=0;
     Controls expected{};
     bool used=false,failed=false,written=false,dropFailed=false;
+    bool launched=false,completed=false;
 public:
     Port(frame::Device device,frame::Lease l,Authority &a):d(device),lease(l),owner(a) {}
     Port(const Port &)=delete;
@@ -134,6 +135,15 @@ private:
     bool alive() const;
     bool current();
     bool guards(bool cold=false);
+    // TOP is shared by the guard and the explicit firmware sample. A
+    // single lost marker invalidates the boot, even between two samples.
+    bool observeMarker(uint32_t value) {
+        if (value==UINT32_MAX || (value&~2u)!=initial) return fail();
+        if (!(value&2u)) return !completed || fail();
+        if (!launched) return fail();
+        completed=true;
+        return true;
+    }
     bool open(Slot,uint32_t,bool);
     bool drop(Slot);
     bool match();
@@ -196,7 +206,7 @@ bool Port<Bus>::guards(bool cold) {
     if (!current() || !now(lease.generation) || Bus::read(words[mc])!=0x136000a1 ||
         !alive() || Bus::read(words[shadow]+0x50/4)!=0 || !alive()) return fail();
     const auto value=Bus::read(words[marker]+0x40c/4);
-    return (value!=UINT32_MAX && (value&~2u)==initial && (!cold || !(value&2)) &&
+    return (observeMarker(value) && (!cold || !(value&2)) &&
             alive() && owner.intact(permit) && now(lease.generation)) || fail();
 }
 
@@ -278,7 +288,10 @@ template<class Bus>
 bool Port<Bus>::read(Input reg,uint32_t &out) {
     if (!guards()) return false;
     const auto key=uint32_t(reg);
-    if (reg==Input::scratch) out=Bus::read(words[marker]+(key-top)/4);
+    if (reg==Input::scratch) {
+        out=Bus::read(words[marker]+(key-top)/4);
+        if (!observeMarker(out)) return false;
+    }
     else if (key>=page && key<page+block && !(key&3))
         out=Bus::read(words[program]+(key-page)/4);
     else return fail();
@@ -297,6 +310,7 @@ bool Port<Bus>::write(Output reg,uint32_t value) {
 #endif
         written=true;
         Bus::write(words[program]+(key-page)/4,value);
+        if (reg==Output::start) launched=true;
         return true;
     });
 }

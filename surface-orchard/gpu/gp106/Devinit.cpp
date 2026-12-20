@@ -42,6 +42,13 @@ struct Replay {
             result = Result::stale;
             return false;
         }
+        // The worker has issued no clear or reset between samples. Do not
+        // combine a new completion with a halt from an earlier execution.
+        if (step == Step::poll && (((last.control & ~next.control) & halt) ||
+                                  ((last.scratch & ~next.scratch) & marker))) {
+            result = Result::badReceipt;
+            return false;
+        }
         if (step >= Step::instructionMode && step <= Step::data &&
             ((next.control & halt) || ((next.scratch ^ last.scratch) & marker))) {
             result = Result::badReceipt;

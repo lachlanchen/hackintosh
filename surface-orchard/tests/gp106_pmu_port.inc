@@ -36,6 +36,7 @@ struct PowerRig : pp::Authority {
     IODeviceMemory &bar=pci.bar;
     bool claimed=false,deny=false,locked=false;
     unsigned fault=0,checks=0,locks=0,stopAt=0,ops=0;
+    unsigned markerReads=0;
     Words trace,writeLocks;
 #ifdef ORCHARD_PMU_POLL
     Words writeChecks;
@@ -154,7 +155,12 @@ uint32_t PowerBus::read(const volatile uint32_t *p) {
 #endif
         return value;
     }
-    if (off==0x2240c) return *p|rig->chip.scratch;
+    if (off==0x2240c) {
+        // Change just one guard read and recover before the next sample.
+        if (rig->fault==13 && rig->ops && !rig->chip.starts && !rig->markerReads++) return *p|2u;
+        if (rig->fault==14 && rig->chip.scratch && ++rig->markerReads==2) return *p;
+        return *p|rig->chip.scratch;
+    }
 #ifdef ORCHARD_PMU_POLL
     if (off==0x100 || off==0x104) {
         assert(rig->locked);
@@ -234,6 +240,14 @@ static void checkPowerPort() {
             last=r.checks;
             if (both && policy==3) edges=r.writeLocks;
             ++accepted;
+        }
+        for (unsigned glitch:{13u,14u}) {
+            PowerRig r(good);
+            r.fault=glitch;
+            auto result=r.run();
+            assert(r.markerReads && result.state==PP::isolated);
+            assert(r.chip.starts==unsigned(glitch==14) && !r.chip.clears);
+            ++cuts;
         }
         if (!both) continue;
         Buffer changed=good;

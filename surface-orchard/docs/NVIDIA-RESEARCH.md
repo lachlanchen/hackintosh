@@ -4652,6 +4652,27 @@ variants of these cases returned no programming layout. The comparison
 does not register a firmware image, change the kernel acceptance rules
 or access a PCI device.
 
+#### Transient completion during controller startup
+
+The [GP106 firmware sequence](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L77-L135)
+checks for a halt and a completion marker. In our previous host test,
+one could appear, disappear, then be observed again before the deadline.
+No intervening clear or reset by this worker explained that transition.
+The [replay](../gpu/gp106/Devinit.cpp) now rejects loss of either signal
+during polling. The [port](../gpu/gp106/PmuPort.hpp) also observes TOP
+on each existing guard read, refusing an early marker before launch or
+a falling marker between explicit samples. There are no new device reads,
+writes, retries or extensions to the deadline.
+
+The [four replay cases](../tests/gp106_devinit.inc) and [four port
+interruptions](../tests/gp106_pmu_port.inc) stop before a halt clear or
+second program. The original code failed both new tests. Two builds of
+all 13 affected relocatable objects matched byte for byte. Their
+undefined symbols and largest static stack frames were unchanged, and
+the individual import checks passed against 24G720. This is a host
+result, not evidence of a transient on this GTX. There is no qualified
+board image, live launch, NVIDIA result or change to an installed driver.
+
 #### Readback after controller completion
 
 `pmu-post` is a separate **host experiment and relocatable object**.
