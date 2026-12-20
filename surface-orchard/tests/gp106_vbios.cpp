@@ -485,6 +485,8 @@ static void checkColdCatalog() {
 #endif
 #ifdef ORCHARD_TEST_EFI_CACHE
 void testCache(const uint8_t *input,size_t size,const uint8_t *observed,size_t bytes);
+#endif
+#if defined(ORCHARD_TEST_EFI_CACHE) || defined(ORCHARD_SAVED_SHADOW)
 static Buffer cacheRecord() {
     auto b=romFixture(0,512,true,true,0);
     const unsigned bank=primary+512,trailer=bank+primary;
@@ -559,6 +561,93 @@ static Buffer cacheRecord() {
     return b;
 }
 #endif
+#ifdef ORCHARD_SAVED_SHADOW
+// The strict reader must reject the product mismatch first. Only the
+// separate survey translation can compare it, without returning a layout.
+static bool shadowRecord(const Buffer &b,CacheGeometry &geometry) {
+    geometry={};
+    Layout strict{};
+    return inspect({b.data(),b.size()},strict)==Result::wrongDevice && !strict.images &&
+           surfaceCacheRecord({b.data(),b.size()},&geometry);
+}
+
+static void checkShadow() {
+    constexpr unsigned bank=primary+512,n=60,mem=bank+app+48+512+4*(n+n%7);
+    const auto first=cacheRecord();
+    CacheGeometry g{9,9,9};
+    assert(shadowRecord(first,g) && !g.banks && !g.init && !g.combined);
+    auto cut=first;
+    // Even a complete private chain cannot supply a missing public span.
+    word(cut,pcir+16,0x80000/512);
+    checksum(cut,0,primary);
+    assert(!shadowRecord(cut,g) && !g.banks && !g.init && !g.combined);
+    cut.resize(0x80000,0xff);
+    assert(shadowRecord(cut,g) && g.banks==1 && g.init==0x20009);
+    for (unsigned count=1;count<=5;++count) {
+        auto b=first;
+        descriptor(b,bank+app,n,true);
+        word(b,mem+60,73);
+        dword(b,mem+48,88*256);
+        for (unsigned i=1;i<count;++i) {
+            const unsigned pos=unsigned(b.size()-512);
+            b.insert(b.end()-512,512,0);
+            image(b,pos,0xe0,1,false,false);
+            word(b,pos+pcir+6,0x1c00);
+            b[pos+pcir+15]=0;
+        }
+        const auto tail=b.size()-512;
+        // Nouveau fetches at least a 4 KiB header at each new image.
+        // A complete chain is not evidence of the size of the backing ROM.
+        b.resize(tail+4096,0xff);
+#ifdef ORCHARD_VBIOS_REFERENCE
+        uint32_t ref[34]{};
+        vbios_reference(b.data(),unsigned(b.size()),ref);
+        assert(ref[0]==primary && ref[1]==bank && ref[2]==primary && ref[3]==count+3 &&
+               ref[5]==0x86066200 && ref[6]==1 && ref[8]==62 && ref[10]==73);
+#endif
+        assert(shadowRecord(b,g) && !g.banks && !g.init && !g.combined);
+        for (unsigned size:{0x80000u,0x90000u}) {
+            b.resize(size,0xff);
+            assert(shadowRecord(b,g) && g.banks==count && g.init==0x3f0059);
+            for (size_t offset:{size_t(pcir+6),size_t(bank+pcir+6),tail+pcir+20}) {
+                b[offset]^=1;
+                assert(!shadowRecord(b,g) && !g.banks && !g.init && !g.combined);
+                b[offset]^=1;
+                assert(shadowRecord(b,g) && g.banks==count);
+            }
+        }
+        b.resize(tail);
+        assert(!shadowRecord(b,g) && !g.banks && !g.init && !g.combined);
+    }
+    std::puts("Surface cache: 5 short chains, 11 full windows and 36 refusals. Generated only.");
+}
+
+static int savedShadow() {
+    Buffer b(0x90001);
+    const auto n=std::fread(b.data(),1,b.size(),stdin);
+    if (std::ferror(stdin) || n==b.size()) return 77;
+    b.resize(n);
+    CacheGeometry g{};
+    if (!shadowRecord(b,g)) {
+        std::puts("No full matching Surface record chain. No firmware approval.");
+        return 77;
+    }
+    std::puts("Surface metadata only: 1C20 / 1C00, zero BIT i product, 86.06.62.00.01, tails 2/1.");
+    std::puts("No programming layout, measured capacity, firmware approval or CUDA result.");
+    if (!g.banks) {
+        std::puts("Not a full bank or board window. No bank count or placement estimate.");
+        return 77;
+    }
+    std::printf("E0 count: %u.\n",g.banks);
+    if (!g.init) return 77;
+    std::printf("Estimated DEVINIT blocks IMEM/DMEM: %u/%u.\n",g.init>>16,g.init&65535);
+    if (g.combined)
+        std::printf("With PRE_OS: %u/%u.\n",g.combined>>16,g.combined&65535);
+    const bool same=g.init==((63u<<16)|89u);
+    std::puts(same ? "Matches the One estimate only." : "Estimate differs from One.");
+    return same ? 0 : 77;
+}
+#endif
 #ifdef ORCHARD_BOARD_OWNER
 static void secondInterface() {
     for (unsigned gap:{0u,512u,4096u}) {
@@ -595,6 +684,11 @@ static void secondInterface() {
 #endif
 
 int main(int argc, char **argv) {
+#ifdef ORCHARD_SAVED_SHADOW
+    if (argc==2 && !std::strcmp(argv[1],"--saved-shadow")) return savedShadow();
+    if (argc!=1) return 77;
+    checkShadow();
+#endif
 #ifdef ORCHARD_NVDRIVER_REFERENCE
     if (argc!=1) return 77;
     comparePacks();

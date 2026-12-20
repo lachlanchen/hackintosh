@@ -4428,6 +4428,50 @@ arguments and disk contents were unchanged. The original six Clock
 cases passed again with its original reader digest. These are virtual
 checks; no physical cache observation is claimed.
 
+#### Compare a saved driver cache
+
+For a privately saved cache, the [offline comparison](../tools/check_gp106_vbios.py)
+uses the same strict and survey readers as the wireless boot, without
+needing a firmware SDK. On macOS with the developer tools:
+
+```sh
+python3 -B tools/check_gp106_vbios.py --shadow --image "$SAVED_ROM"
+```
+
+This reads an existing **regular file** only. No PCI access, live
+registry lookup or firmware upload. The source can be a previously
+saved display cache, including one from an already running Nouveau
+installation. Linux [prints its in-memory copy](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nouveau_debugfs.c#L35-L44)
+as `vbios.rom`, using [the cached size](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nouveau_bios.c#L1895-L1905).
+The PCI [shadow reader](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/subdev/bios/shadow.c#L48-L100)
+can fetch header-sized ranges and stop at the last image. Do not
+assume a complete backing ROM or an independently trusted source.
+There is no need to switch Linux drivers or reboot for this command.
+
+The strict reader must refuse the product mismatch. Only the separate
+survey reader compares the Surface chain. The command never extends
+the input. A declared span beyond the file fails even if the private
+chain fits. A complete short chain may produce a metadata report,
+but never a bank count or sizing. Only 512 or 576 KiB permit estimates.
+Exit 0 requires agreement with the historical **63/89 estimate**, not
+measured memory, provenance or permission to start the PMU. Exit 77
+means no such comparison was confirmed. Neither result authorizes an
+installation. Do not publish a saved image.
+
+With no `--image`, the same command tests generated inputs only. Add
+`--reference "$NOUVEAU"` for a comparison against the pinned Linux
+v6.12 readers on those fixtures. The tests cover one to five E0 banks,
+five short chains, eleven complete windows and 36 refusals. Linux
+code is never given a user's ROM. A separate host check passed a
+generated 63/89 case through the command input and rejected an
+oversized image, a differing estimate and three shorter samples.
+
+On 2026-12-21, a read-only search across 253 installed Windows
+Surface and NVIDIA package files, Windows firmware and Ubuntu GP106
+firmware files found no literal PCIR or NPDS header with vendor
+10DE and product 1C00 or 1C20. That does not exclude compressed or
+otherwise packaged data. No independent physical cache was obtained.
+
 #### Compare a saved Surface extension
 
 The strict expansion reader rejects a present BIT i v2 product of zero.

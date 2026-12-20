@@ -16,6 +16,22 @@ from fusion_state import GPU
 
 
 class SavedRomTests(unittest.TestCase):
+    def test_shadow_never_reads_as_reference_or_power_input(self):
+        with patch("check_gp106_vbios.read_saved") as read, patch("check_gp106_vbios.subprocess.run") as run:
+            for mixed in (dict(nvgpu=Path("ref")),dict(proof=True),dict(sequence=True),dict(port=True),
+                          dict(dmem_words=True),dict(nvdriver=Path("other")),dict(reference_sha256="a"*64),
+                          dict(reference_rom=Path("ref"))):
+                self.assertRaises(ValueError,check,None,Path("private"),shadow=True,**mixed)
+            read.assert_not_called()
+            run.assert_not_called()
+            read.return_value=bytes(512)
+            run.return_value.returncode=77
+            self.assertEqual(check(None,Path("private"),shadow=True),77)
+            self.assertEqual(run.call_args.args[0][1:],["--saved-shadow"])
+            self.assertEqual(run.call_args.kwargs["input"],read.return_value)
+            self.assertIn("-DORCHARD_EFI_CACHE_SURVEY",run.call_args_list[0].args[0])
+            self.assertNotIn("-DORCHARD_EFI_CACHE_SURVEY",run.call_args_list[1].args[0])
+
     def test_surface_mode_is_separate_from_ordinary_layout_and_live_reader(self):
         data=bytes(BOARD_BYTES)
         pin=sha256(data).hexdigest()

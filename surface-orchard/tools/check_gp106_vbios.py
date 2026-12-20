@@ -282,9 +282,11 @@ def nvdriver_reference(folder, work):
 
 
 def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_rom=None,
-          reference_sha256=None, proof=False, dmem_words=False, nvdriver=None):
+          reference_sha256=None, proof=False, dmem_words=False, nvdriver=None, shadow=False):
     sequence = sequence or port
     comparing = reference_rom is not None or reference_sha256 is not None
+    if shadow and (nvgpu or sequence or comparing or proof or dmem_words or nvdriver):
+        raise ValueError("Cache comparison is separate from layout approval and power checks")
     if nvdriver is not None and not (nouveau and nvgpu and dmem_words):
         raise ValueError("The Rust comparison needs --reference, --nvgpu and --dmem-words")
     if dmem_words and (image is not None or comparing or proof):
@@ -302,6 +304,12 @@ def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_r
         flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
                  "-fno-sanitize-recover=all"]
         extra = reference(nouveau, work, flags) if nouveau else []
+        if shadow:
+            survey = work / "survey.o"
+            flags.append("-DORCHARD_EFI_CHAIN")
+            subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags, "-DORCHARD_EFI_CACHE_SURVEY",
+                            "-c", ROOT/"gpu/gp106/Vbios.cpp", "-o", survey], timeout=600, check=True)
+            extra.extend(["-DORCHARD_EFI_CACHE", "-DORCHARD_SAVED_SHADOW", survey])
         if nouveau and nvgpu:
             extra.append("-DORCHARD_BANK_REPLAY")
         if dmem_words:
@@ -336,8 +344,8 @@ def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_r
                         *extra, "-o", exe], timeout=600, check=True)
         subprocess.run([exe], timeout=600, check=True)
         if data is not None:
-            result = subprocess.run([exe, "--saved-board" if comparing else "--saved"],
-                                    input=data, timeout=60)
+            mode = "--saved-shadow" if shadow else "--saved-board" if comparing else "--saved"
+            result = subprocess.run([exe, mode], input=data, timeout=60)
             if result.returncode not in (0, 77):
                 result.check_returncode()
             if comparing and not result.returncode:
@@ -357,6 +365,8 @@ if __name__ == "__main__":
     parser.add_argument("--reference-sha256", help="Already reviewed reference digest, not computed here")
     parser.add_argument("--proof", action="store_true",
                         help="compare strict Span and diagnostic Proof decisions offline; no approval")
+    parser.add_argument("--shadow", action="store_true",
+                        help="Compare the One metadata with a saved driver cache; no layout or approval")
     parser.add_argument("--sequence", action="store_true", help="Also check synthetic PPWR control transitions")
     parser.add_argument("--dmem-words", action="store_true", help="Check bounded DMEM tail words on generated images")
     parser.add_argument("--port", action="store_true", help="Include the PPWR adapter on synthetic PCI mappings")
@@ -364,6 +374,7 @@ if __name__ == "__main__":
     try:
         raise SystemExit(check(args.reference, args.image, args.nvgpu, args.sequence, args.port,
                                reference_rom=args.reference_rom, reference_sha256=args.reference_sha256,
-                               proof=args.proof, dmem_words=args.dmem_words, nvdriver=args.nvdriver))
+                               proof=args.proof, dmem_words=args.dmem_words, nvdriver=args.nvdriver,
+                               shadow=args.shadow))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
