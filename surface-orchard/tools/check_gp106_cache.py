@@ -25,9 +25,10 @@ def build(llvm, edk, work):
     inc = edk / "MdePkg/Include"
     headers = ("-I", inc, "-I", inc / "X64")
     objs = []
-    for unit in (EFI, GPU / "Vbios.cpp"):
-        obj = unit.with_suffix(".obj").name
-        run([clang, TARGET, *FLAGS, *headers, "-c", unit, "-o", obj], work)
+    for unit, obj, policy in ((EFI, "cache.obj", ["-DORCHARD_EFI_CACHE"]),
+                              (GPU / "Vbios.cpp", "strict.obj", []),
+                              (GPU / "Vbios.cpp", "survey.obj", ["-DORCHARD_EFI_CACHE_SURVEY"])):
+        run([clang, TARGET, *FLAGS, *headers, *policy, "-c", unit, "-o", obj], work)
         objs.append(obj)
     path = work / "Cache.efi"
     run([llvm / "lld-link", "/subsystem:efi_application", "/entry:EfiMain", "/nodefaultlib",
@@ -81,9 +82,11 @@ def verify(data):
 
 def test_host(edk, work):
     inc = edk / "MdePkg/Include"
-    run(["/usr/bin/xcrun", "clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
-         "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-O1", "-fshort-wchar",
-         "-I", inc, "-I", inc / "X64", "-DORCHARD_TEST_EFI_CACHE",
+    flags = ["/usr/bin/xcrun", "clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+             "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-O1", "-fshort-wchar",
+             "-I", inc, "-I", inc / "X64"]
+    run([*flags, "-DORCHARD_EFI_CACHE_SURVEY", "-c", GPU / "Vbios.cpp", "-o", "survey.o"], work)
+    run([*flags, "-DORCHARD_TEST_EFI_CACHE", "-DORCHARD_EFI_CACHE", "survey.o",
          ROOT / "tests/gp106_efi_cache.cpp", ROOT / "tests/gp106_vbios.cpp",
          GPU / "Vbios.cpp", GPU / "Devinit.cpp", "-o", "host"], work)
     run(["./host", "--efi-cache"], work)

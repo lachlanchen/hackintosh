@@ -30,7 +30,7 @@ using Boot=EFI_BOOT_SERVICES;
 static_assert(sizeof(UINTN)==8 && sizeof(CHAR16)==2 && sizeof(EFI_MEMORY_DESCRIPTOR)==40);
 static_assert(__builtin_offsetof(PCI,RomImage)==152);
 
-enum class State { missing, duplicate, empty, invalid, changed, unreadable, unrecognized, layout };
+enum class State { missing, duplicate, empty, invalid, changed, unreadable, unrecognized, surface, layout };
 struct Report {
     State state;
     UINT32 bytes=0,version=0,images=0;
@@ -106,10 +106,12 @@ Report inspectCache(Boot &boot,PCI &device) {
         for (UINTN i=0;i<size;++i) data[i]=source[i];
         Layout info{};
         const auto verdict=inspect({data,size},info);
+        const bool surface=verdict==Result::wrongDevice && surfaceCacheRecord({data,size});
         bool same=current();
         for (UINTN i=0;i<size && same;++i) same=data[i]==source[i];
         for (UINTN i=0;i<size;++i) static_cast<volatile UINT8 *>(snapshot)[i]=0;
         if (!same || !current()) result={State::changed};
+        else if (surface) result={State::surface,UINT32(size)};
         else if (verdict!=Result::layoutOnly || info.primary.offset || !info.version ||
                  info.version==MAX_UINT32) result={State::unrecognized};
         else result={State::layout,UINT32(size),info.version,info.images,bool(info.preos.code.bytes)};
@@ -174,6 +176,10 @@ EFI_STATUS display(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL &console,const Report &r) {
     case State::changed: line.put("unstable"); break;
     case State::unreadable: line.put("not verified in RAM"); break;
     case State::unrecognized: line.put("no validated GP106 layout"); break;
+    case State::surface:
+        line.put("Surface metadata only, NOT validated\r\nbytes "); line.hex(r.bytes);
+        line.put(" PCI 1C20 E0 1C00 BIT i 0000 BIOS 86.06.62.00.01");
+        break;
     case State::layout:
         line.put("GP106 layout only\r\nbytes "); line.hex(r.bytes);
         line.put(" BIOS "); line.hex(r.version);

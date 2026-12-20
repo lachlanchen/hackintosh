@@ -4237,7 +4237,8 @@ EEPROM. No cache is a valid outcome, not proof of missing hardware.
 * Parse a private copy with the [same metadata reader](../gpu/gp106/Vbios.cpp).
   Require a primary at zero, expected PCI device ID and a usable version.
   Recheck the location and bytes. Clear the scratch copy before returning.
-  Only size, BIOS version, image count and PRE_OS presence can be printed.
+  The ordinary result includes only size, BIOS version, image count and
+  PRE_OS presence. See the separate rejected-record diagnostic below.
 * There are no PCI configuration or BAR requests, ROM execution, files,
   network connections, variable writes, or requests to start a driver.
   The program cannot provide a firmware file, validate its provenance,
@@ -4265,6 +4266,36 @@ the actual EFI application and reported **no matching location**, as
 expected with no passed-through GPU. The [file checks](../tests/test_gp106_cache.py)
 reject a driver subsystem, imports, truncation, and invalid entry points.
 These are not a boot on the Surface or evidence of a cached board ROM.
+
+#### Surface cache comparison
+
+**2026-12-20, read-only, not installed.** The Surface firmware record
+seen in [One](#one-board-comparison) is not an ordinary match. The EFI
+tool now links the unchanged strict reader and a separate diagnostic
+translation of [Vbios.cpp](../gpu/gp106/Vbios.cpp). Only after a strict
+device mismatch does the second reader check the identifying fields:
+PCI 1C20, NVIDIA E0 1C00, zero product in the long BIT i record,
+86.06.62.00.01, the terminal NPDS signature and two- and one-byte
+table/script tails. It consumes the existing RAM copy only. It cannot
+return a programming layout. A match prints **Surface metadata only,
+NOT validated** and still returns `EFI_NOT_FOUND`. It never pads a
+short cache or authorizes an upload.
+
+The revised 15,360-byte application built twice with SHA-256
+`32ff53659a1a1a857cf1a4a37a33ac894bef3a68b24e774d5e2a0e5aafc30914`.
+Tests covered a generated Surface signature, header mutations,
+512-byte truncations, extra primaries, and three unstable copies. The
+OVMF guest without a passed-through GPU reported no matching location.
+The separate strict/diagnostic comparison ran 144 generated E0 cases.
+The ordinary reader still agreed with Nouveau and nvgpu on all 576
+accepted synthetic layouts. No code was loaded on the physical GPU.
+
+On the running Auto boot the macOS PCI registry entry has no firmware
+blob. The installed Windows display package matches 10DE:1C20 with
+subsystem 1414:0024. Neither of the two previously examined Surface
+UEFI packages nor the base firmware updater supplied a verified
+independent board ROM. Do not use a historical BIOS string or the
+cache comparison to substitute for that reference.
 
 #### Readback after controller completion
 

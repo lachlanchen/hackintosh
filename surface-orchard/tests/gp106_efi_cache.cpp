@@ -93,8 +93,8 @@ EFI_STATUS EFIAPI print(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *,CHAR16 *s) {
 }
 }
 
-void testCache(const uint8_t *input,size_t size) {
-    assert(size<sizeof(image));
+void testCache(const uint8_t *input,size_t size,const uint8_t *observed,size_t bytes) {
+    assert(size<sizeof(image) && bytes<sizeof(image));
     EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL console{};
     console.OutputString=print;
     Boot svc{};
@@ -130,6 +130,20 @@ void testCache(const uint8_t *input,size_t size) {
         assert(freed==((fault>=Fault::absent && fault<=Fault::empty) ||
                        fault==Fault::noSpace || fault==Fault::locationFailed ? 1u : 7u));
     }
+    const Fault changes[]={Fault::ok,Fault::moved,Fault::changed,Fault::stale};
+    for (auto change:changes) {
+        fault=change;
+        freed=locations=0;
+        std::memset(image,0xff,sizeof(image));
+        std::memcpy(image,observed,bytes);
+        pci[1].RomImage=image;
+        pci[1].RomSize=sizeof(image);
+        assert(EfiMain(nullptr,&table)==EFI_NOT_FOUND && freed==7);
+        assert(bool(std::strstr(output,"Surface metadata only, NOT validated"))==(change==Fault::ok));
+        assert(bool(std::strstr(output,"PCI 1C20 E0 1C00 BIT i 0000 BIOS 86.06.62.00.01"))==(change==Fault::ok));
+        assert(!std::strstr(output,"GP106 layout only"));
+    }
+    std::puts("Surface cache: a structural match and three changed copies all refused as layouts.");
     EFI_MEMORY_DESCRIPTOR d{};
     d.Type=EfiBootServicesData;
     d.PhysicalStart=page;

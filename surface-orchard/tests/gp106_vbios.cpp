@@ -480,7 +480,48 @@ static void checkColdCatalog() {
 #include "gp106_cold_start.inc"
 #endif
 #ifdef ORCHARD_TEST_EFI_CACHE
-void testCache(const uint8_t *input,size_t size);
+void testCache(const uint8_t *input,size_t size,const uint8_t *observed,size_t bytes);
+static Buffer cacheRecord() {
+    auto b=romFixture(0,512,true,true,0);
+    const unsigned bank=primary+512,trailer=bank+primary;
+    b.resize(trailer+512);
+    token(b,0,0,'i',2,25,version);
+    dword(b,version,0x86066200);
+    b[version+4]=1;
+    word(b,version+23,0);
+    word(b,init+22,62);
+    word(b,init+26,73);
+    word(b,bank+app+48+512+60,73); // DEVINIT also carries the script length
+    checksum(b,0,primary);
+    word(b,bank+pcir+6,0x1c00);
+    b[bank+pcir+15]=b[bank+npde+10]=0;
+    image(b,trailer,0x70,1,true,false);
+    word(b,trailer,0x4e56);
+    dword(b,trailer+pcir,0x5344504e);
+    word(b,trailer+pcir+6,0);
+    b[trailer+pcir+15]=0;
+    const auto matches=[](const Buffer &v) { return surfaceCacheRecord({v.data(),v.size()}); };
+    Layout unchanged{};
+    assert(inspect({b.data(),b.size()},unchanged)==Result::wrongDevice && !unchanged.images);
+    assert(matches(b));
+    for (unsigned n=0;n<b.size();n+=512) assert(!surfaceCacheRecord({b.data(),n}));
+    assert(!surfaceCacheRecord({nullptr,b.size()}));
+    for (unsigned offset:{pcir+6,bit+11,bit+14,version+4,version+23,init+22,init+26,
+                          bank+pcir+6,bank+pcir+15,bank+npde+10,trailer+pcir+4,trailer+pcir+6}) {
+        auto bad=b;
+        bad[offset]^=offset==bank+npde+10 ? 0x80 : 1; // last-image flag
+        if (offset<primary) checksum(bad,0,primary);
+        assert(!matches(bad));
+    }
+    auto extra=b;
+    extra.resize(b.size()+512);
+    image(extra,unsigned(b.size()),0,1,true,false);
+    word(extra,unsigned(b.size())+pcir+6,0x1c21);
+    assert(!matches(extra));
+    word(extra,unsigned(b.size())+24,511);
+    assert(!matches(extra));
+    return b;
+}
 #endif
 #ifdef ORCHARD_BOARD_OWNER
 static void secondInterface() {
@@ -534,7 +575,8 @@ int main(int argc, char **argv) {
 #ifdef ORCHARD_TEST_EFI_CACHE
     if (argc==2 && !std::strcmp(argv[1],"--efi-cache")) {
         const auto data=romFixture(0,512,true,true,1);
-        testCache(data.data(),data.size());
+        const auto observed=cacheRecord();
+        testCache(data.data(),data.size(),observed.data(),observed.size());
         return 0;
     }
 #endif

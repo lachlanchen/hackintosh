@@ -1,3 +1,17 @@
+#ifdef ORCHARD_EFI_CACHE_SURVEY
+#if defined(KERNEL) || defined(ORCHARD_COLD_JOB) || defined(ORCHARD_BANK_REPLAY) || defined(ORCHARD_COLD_BANK)
+#error "Cache observations must not be used for board initialization"
+#endif
+// Separate diagnostic object. The ordinary reader still makes the decision.
+#define ORCHARD_BOARD_OWNER
+#define ORCHARD_BOARD_MIRROR
+#define ORCHARD_BOARD_SPAN
+#define ORCHARD_BOARD_PROOF
+#define ORCHARD_BOARD_STEP
+#define ORCHARD_BOARD_BRIDGE
+#define ORCHARD_BOARD_TRAILER
+#define ORCHARD_BOARD_SHAPE
+#endif
 #include "Vbios.hpp"
 #if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
 #include "BankReference.hpp"
@@ -435,6 +449,28 @@ Result Reader::directory(uint32_t addr) {
 }
 }
 
+#ifdef ORCHARD_EFI_CACHE_SURVEY
+// This is a comparison with the structural report on the Surface, not a
+// firmware pin. A truncated PCI cache must never be padded from another bank.
+bool surfaceCacheRecord(Bytes file) {
+    if (!file.p || !file.size || file.size>0x90000 || file.size%512) return false;
+    Reader reader{file,{}, {},0};
+    uint32_t signature=0;
+    reader.evidence=&signature;
+    const auto &l=reader.layout;
+    if (reader.images()!=Result::layoutOnly || l.primary.offset || !l.extension.bytes ||
+        !reader.vendorTrailer || reader.bankDevice!=0x1c00 || reader.records()!=Result::layoutOnly ||
+        signature!=0x1b909c || l.version!=0x86066200 || l.oem!=1 || reader.infoDevice!=0x10000 ||
+        l.tables.bytes%4!=2 || l.scripts.bytes%4!=1) return false;
+    // Reject a second or incomplete primary even if its PCI ID differs.
+    for (uint32_t i=512;i<file.size;i+=512) {
+        if (le16(file.p+i)!=0xaa55) continue;
+        const uint32_t ptr=i+le16(file.p+i+24);
+        if (!file.has(ptr,24) || (file.is(ptr,0x52494350) && !file.p[ptr+20])) return false;
+    }
+    return true;
+}
+#else
 #if defined(ORCHARD_COLD_BANK) || defined(ORCHARD_BANK_REPLAY)
 #include "BankAgreement.inc"
 #endif
@@ -566,5 +602,6 @@ Result inspect(Bytes file, Layout &output) {
     if (result == Result::layoutOnly) output = reader.layout;
     return result;
 }
+#endif // ORCHARD_EFI_CACHE_SURVEY
 }
 }
