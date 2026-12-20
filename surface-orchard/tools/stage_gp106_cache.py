@@ -14,7 +14,7 @@ PINS = {"cache.efi": (20992, cache.APP_HASH),
         "check": (175, "3b502fb83fd3b452d30b6ee3c8533db3aa77a37172d0c9aaf8ab06a4a8c68ff0")}
 
 
-def payloads(builds):
+def verified_app(builds, pin):
     root = cache.ROOT / "build"
     require(len(builds) == 2 and root.resolve(strict=True) == root, "Need two independent local builds")
     apps = []
@@ -26,14 +26,18 @@ def payloads(builds):
                 "Expected the individual --keep outputs")
         info = path.stat()
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1 and
-                info.st_size == PINS["cache.efi"][0] and info.st_dev == root.stat().st_dev and
+                info.st_size == pin[0] and info.st_dev == root.stat().st_dev and
                 info.st_ino not in seen, "Need two distinct ordinary build files")
         seen.add(info.st_ino)
         data = path.read_bytes()
         cache.verify(data)
         apps.append(data)
-    require(apps[0] == apps[1], "EFI builds differ")
-    return {"cache.efi": apps[0], "check": cache.CLOCK_CHECK}
+    require(apps[0] == apps[1] and sha256(apps[0]).hexdigest() == pin[1], "Unconfirmed EFI builds")
+    return apps[0]
+
+
+def payloads(builds):
+    return {"cache.efi": verified_app(builds, PINS["cache.efi"]), "check": cache.CLOCK_CHECK}
 
 
 def verify_bytes(name, data):

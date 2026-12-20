@@ -40,7 +40,7 @@ class DefaultTests(unittest.TestCase):
             identity = root.stat().st_dev, "volume"
             with patch.object(base, "volume_identity", return_value=identity) as mounted, \
                  patch.object(defaults, "BOOT_FILES", boot), \
-                 patch.object(defaults,"inventory",side_effect=lambda d: {"work":daily,"one":proposed}.get(d.name,manual)), \
+                 patch.object(defaults,"inventory",side_effect=lambda d: {"work":daily,"one":proposed,"home":proposed}.get(d.name,manual)), \
                  patch.object(one,"TREE",defaults.fingerprint(proposed)), \
                  patch.object(work,"TREE",defaults.fingerprint(daily)), \
                  patch.object(owner,"PROOF_TREE",defaults.fingerprint(manual)), \
@@ -71,6 +71,19 @@ class DefaultTests(unittest.TestCase):
                     with patch.object(sync, "CLOCK_TREE", defaults.fingerprint(manual)):
                         defaults.check_usb(root)
                         self.assertIn("configfile /clock.cfg with no second hotkey", out.getvalue())
+                        import stage_home as home
+                        newest = root / "home.cfg"
+                        newest.write_bytes(home.HOME.shortcut)
+                        self.assertRaises(ValueError, defaults.check_usb, root)
+                        (root / "SB2/home").mkdir()
+                        self.assertRaises(ValueError, defaults.check_usb, root)
+                        with patch.object(home, "TREE", defaults.fingerprint(proposed)):
+                            defaults.check_usb(root)
+                            self.assertIn("configfile /home.cfg with no second hotkey", out.getvalue())
+                            newest.write_bytes(sync.CLOCK.shortcut)
+                            self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root)
+                        newest.unlink()
+                        (root / "SB2/home").rmdir()
                         reader.mkdir()
                         self.assertRaisesRegex(ValueError, "incomplete GPU", defaults.check_usb, root)
                         with patch("stage_gp106_cache.inspect") as verified:

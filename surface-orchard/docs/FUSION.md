@@ -1,5 +1,62 @@
 # One boot for three attended tests
 
+## Home
+
+**One command on the prepared Kingston, original 15-inch Surface Book 2
+and macOS 24G720 only.** For an attended boot, save work, quit Camera
+and shut down. Leave the base, charger, Kingston and separate network
+adapter connected. Hold Volume Down at power-on. In GRUB press `c`,
+enter **`configfile /home.cfg`** and press Return. No A or T selection.
+After the optional [GTX cache report](NVIDIA-RESEARCH.md#home-cache-geometry)
+there is a five-second pause, then OpenCore. Choose macOS and sign in.
+The reader can return a GRUB error when the cache is absent or unusable.
+If the report shows an E0 count, record the line if convenient.
+
+Home keeps [Auto](#auto)'s independent AC Wi-Fi startup and color
+camera path. Bluetooth uses the shared startup fix, the touchscreen
+agent starts on login and the Type Cover has the typing guard.
+Sensors remain off until requested. Home adds [primary channel 36](NATIVE-WIFI.md#home-channel-36)
+to the same-channel peer experiment, not to the set of dwell targets.
+The GPU qualification service does not run a hardware test at login.
+Do not run a manual Clock, Sync or One helper on Home.
+
+After login, `./orchard startup`, `./orchard wifi-link`,
+`./orchard continuity --handoff`, `./orchard airdrop`, `./orchard gpu`
+and `./orchard infrared` check local state without starting the
+camera or the GPU. With a nearby unlocked iPad, check whether the Mac
+is visible **on the iPad**, then confirm an actual small file arrives.
+Test [Universal Clipboard](https://support.apple.com/guide/mac-help/copy-and-paste-between-devices-mchl70368996/mac)
+separately with a new, non-sensitive string and an immediate paste on
+the other device. Neither an AirDrop icon nor local Handoff advertising
+confirms these outcomes. See the [local IR test](CAMERA.md#independent-passive-infrared)
+for the optional sensor check.
+
+For a known USB station and color camera boot, use `configfile /auto.cfg`.
+For normal internal macOS, power off and disconnect the Kingston.
+No internal EFI or default boot change is part of this trial.
+
+### Reproducing Home
+
+Use the private Clock inputs and `tools/build_peer_device.py` with
+`--private-station --independent --observe-policy --observe-map --home-36`.
+Repeat with `--thread-sanitizer`. Build the geometry reader twice as
+described in the [cache notes](NVIDIA-RESEARCH.md#home-cache-geometry).
+With the matching local source profile, run:
+
+```sh
+python3 -B tools/stage_home.py prepare "$BUILD1" "$BUILD2" "$READER1" "$READER2"
+python3 -B tools/stage_home.py review
+```
+
+The reader arguments are paths to the two `Cache.efi` files. The
+separate `publish` action is additive only. It requires the approved
+login menu, current Clock source, recovery check and independent route.
+`python3 -B tools/stage_home.py check` verifies a prepared drive.
+Compared with Clock, 390 files are unchanged, one Wi-Fi executable
+changes and one cache reader is added. The two Wi-Fi builds matched
+`88628884cedb3f25195d0eb81d6f09d88e9b0d16fce427b27efa1007bee33289`.
+The seven menu tests passed twice. No Home hardware result yet.
+
 ## Clock
 
 **Original Surface, macOS 24G720 only.** This direct entry retains

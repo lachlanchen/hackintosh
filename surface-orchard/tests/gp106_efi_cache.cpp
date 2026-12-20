@@ -21,7 +21,7 @@ PCI pci[2];
 EFI_HANDLE handles[2];
 unsigned locations,freed;
 Fault fault;
-char output[256];
+char output[352];
 
 EFI_STATUS EFIAPI locate(EFI_LOCATE_SEARCH_TYPE type,EFI_GUID *id,VOID *key,UINTN *n,EFI_HANDLE **out) {
     const EFI_GUID expected=EFI_PCI_IO_PROTOCOL_GUID;
@@ -152,6 +152,13 @@ void testCache(const uint8_t *input,size_t size,const uint8_t *observed,size_t b
         assert(bool(std::strstr(output,"PCI 1C20 E0 1C00 BIT i 0000 BIOS 86.06.62.00.01"))==(change==Fault::ok));
         assert(!std::strstr(output,"GP106 layout only"));
         const char *hash=std::strstr(output,"Cache SHA256: ");
+#ifdef ORCHARD_EFI_CHAIN
+        const bool geometry=change==Fault::ok && (span==0x80000 || span==0x90000);
+        assert(bool(std::strstr(output,"E0 count 1"))==geometry);
+        assert(!geometry || std::strstr(output,"estimated IMEM/DMEM 2/9, combined 20/9 blocks\r\n"));
+#else
+        assert(!std::strstr(output,"E0 count"));
+#endif
 #ifdef ORCHARD_EFI_FINGERPRINT
         if (change==Fault::ok && (span==0x80000 || span==0x90000)) {
             unsigned char expected[CC_SHA256_DIGEST_LENGTH]{};

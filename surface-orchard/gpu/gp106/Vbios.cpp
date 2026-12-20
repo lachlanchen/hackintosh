@@ -192,6 +192,18 @@ Result Reader::images() {
         // payloads or resolve a pointer into a subsequent image.
         const bool npds=file.is(pcir,0x5344504e) && le16(data+4)==0x10de &&
                         !data[13] && !data[14] && !data[15];
+#if defined(ORCHARD_EFI_CACHE_SURVEY) && defined(ORCHARD_EFI_CHAIN)
+        // Only this precise sequence permits deriving the E0 count from
+        // layout.images. The diagnostic is not an alternate layout reader.
+        const bool trailerRecord=type==0x70;
+        if (index<2) {
+            if (sig!=0xaa55 || !file.is(pcir,0x52494350) || type!=(index ? 3 : 0) || last)
+                return Result::malformed;
+        } else if (sig!=0x4e56 || !npds || (!trailerRecord && type!=0xe0) ||
+                   last!=trailerRecord || le16(data+6)!=(trailerRecord ? 0 : 0x1c00)) {
+            return Result::malformed;
+        }
+#endif
         if (bankDevice && (type==0xe0 || type==0x70)) {
             const auto device=le16(data+6);
 #ifdef ORCHARD_BOARD_TRAILER
@@ -455,7 +467,12 @@ Result Reader::directory(uint32_t addr) {
 #ifdef ORCHARD_EFI_CACHE_SURVEY
 // This is a comparison with the structural report on the Surface, not a
 // firmware pin. A truncated PCI cache must never be padded from another bank.
+#ifdef ORCHARD_EFI_CHAIN
+bool surfaceCacheRecord(Bytes file,CacheGeometry *summary) {
+    if (summary) *summary={};
+#else
 bool surfaceCacheRecord(Bytes file) {
+#endif
     if (!file.p || !file.size || file.size>0x90000 || file.size%512) return false;
     Reader reader{file,{}, {},0};
     uint32_t signature=0;
@@ -471,6 +488,13 @@ bool surfaceCacheRecord(Bytes file) {
         const uint32_t ptr=i+le16(file.p+i+24);
         if (!file.has(ptr,24) || (file.is(ptr,0x52494350) && !file.p[ptr+20])) return false;
     }
+#ifdef ORCHARD_EFI_CHAIN
+    if (l.images<4 || l.images>8) return false;
+    if (summary && (file.size==0x80000 || file.size==0x90000)) {
+        const auto size=survey::measure(l,reader.bankDevice);
+        *summary={uint32_t(l.images-3),size.init,size.combined};
+    }
+#endif
     return true;
 }
 #else

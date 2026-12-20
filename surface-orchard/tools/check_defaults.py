@@ -28,7 +28,7 @@ from verify_recovery import digest
 NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
 GUARDED_TREE = "2bbc2335147034d8817c71c27f0d4870b72eba609def2e4ee9f57b554b1c242b"
 INACTIVE_TREE = "0a9f93d1dc89bb3e1948b6c0831eda2a0f8a25360e983d6fea2b9b2cca836fab"
-MENU = "aab0f741851b48448b5538ed7503c3875603c367e2db0a4eb2420a2f5ebe700b"
+MENU = "3d490e04b5bd3a02fd399600a47fb394446ec540383fac84ae13ada2b47d0460"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -112,7 +112,7 @@ def direct_entries(usb):
     for trial, expected, _ in direct_profiles().values():
         shortcut, folder = usb / (trial.slug + ".cfg"), usb / "SB2" / trial.slug
         if os.path.lexists(shortcut) or os.path.lexists(folder):
-            present.append((trial, 391, expected))
+            present.append((trial, 392 if trial.slug == "home" else 391, expected))
     return present
 
 

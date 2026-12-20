@@ -56,6 +56,9 @@ struct Report {
     bool fingerprinted=false;
     UINT8 digest[32]{};
 #endif
+#ifdef ORCHARD_EFI_CHAIN
+    CacheGeometry geometry{};
+#endif
 };
 
 bool extent(UINTN start,UINTN size) {
@@ -127,9 +130,16 @@ Report inspectCache(Boot &boot,PCI &device) {
         for (UINTN i=0;i<size;++i) data[i]=source[i];
         Layout info{};
         const auto verdict=inspect({data,size},info);
+#ifdef ORCHARD_EFI_CHAIN
+        Report match{State::surface,UINT32(size)};
+        const bool surface=verdict==Result::wrongDevice && surfaceCacheRecord({data,size},&match.geometry);
+#else
         const bool surface=verdict==Result::wrongDevice && surfaceCacheRecord({data,size});
 #ifdef ORCHARD_EFI_FINGERPRINT
         Report match{State::surface,UINT32(size)};
+#endif
+#endif
+#ifdef ORCHARD_EFI_FINGERPRINT
         if (surface && (size==0x80000 || size==0x90000))
             match.fingerprinted=mbedtls_sha256(data,size,match.digest,0)==0;
 #endif
@@ -137,7 +147,7 @@ Report inspectCache(Boot &boot,PCI &device) {
         for (UINTN i=0;i<size && same;++i) same=data[i]==source[i];
         for (UINTN i=0;i<size;++i) static_cast<volatile UINT8 *>(snapshot)[i]=0;
         if (!same || !current()) result={State::changed};
-#ifdef ORCHARD_EFI_FINGERPRINT
+#if defined(ORCHARD_EFI_FINGERPRINT) || defined(ORCHARD_EFI_CHAIN)
         else if (surface) result=match;
 #else
         else if (surface) result={State::surface,UINT32(size)};
@@ -145,7 +155,7 @@ Report inspectCache(Boot &boot,PCI &device) {
         else if (verdict!=Result::layoutOnly || info.primary.offset || !info.version ||
                  info.version==MAX_UINT32) {
             result={State::unrecognized};
-#ifdef ORCHARD_EFI_FINGERPRINT
+#if defined(ORCHARD_EFI_FINGERPRINT) || defined(ORCHARD_EFI_CHAIN)
             result.bytes=UINT32(size);
 #endif
         }
@@ -191,6 +201,17 @@ struct Line {
     void put(const char *s) {
         while (*s && n+1<sizeof(data)/sizeof(*data)) data[n++]=*s++;
     }
+#ifdef ORCHARD_EFI_CHAIN
+    void number(UINT32 value) {
+        char digits[11]{};
+        unsigned i=10;
+        do { digits[--i]=char('0'+value%10); value/=10; } while (value);
+        put(digits+i);
+    }
+    void estimate(UINT32 sizes) {
+        number(sizes>>16); put("/"); number(sizes&65535u);
+    }
+#endif
     void hex(UINT32 value) {
         put("0x");
         for (unsigned i=0;i<8 && n+1<sizeof(data)/sizeof(*data);++i) {
@@ -212,7 +233,7 @@ EFI_STATUS display(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL &console,const Report &r) {
     case State::unreadable: line.put("not verified in RAM"); break;
     case State::unrecognized:
         line.put("no validated GP106 layout");
-#ifdef ORCHARD_EFI_FINGERPRINT
+#if defined(ORCHARD_EFI_FINGERPRINT) || defined(ORCHARD_EFI_CHAIN)
         line.put(", bytes "); line.hex(r.bytes);
 #endif
         break;
@@ -228,6 +249,21 @@ EFI_STATUS display(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL &console,const Report &r) {
         break;
     }
     line.put("\r\n");
+#ifdef ORCHARD_EFI_CHAIN
+    if (r.state==State::surface && r.geometry.banks) {
+        if (console.OutputString(&console,line.data)!=EFI_SUCCESS) return EFI_DEVICE_ERROR;
+        line=Line{};
+        line.put("E0 count "); line.number(r.geometry.banks);
+        if (r.geometry.init) {
+            line.put(", estimated IMEM/DMEM "); line.estimate(r.geometry.init);
+            if (r.geometry.combined) {
+                line.put(", combined "); line.estimate(r.geometry.combined);
+            }
+            line.put(" blocks");
+        }
+        line.put("\r\n");
+    }
+#endif
 #ifdef ORCHARD_EFI_FINGERPRINT
     if (r.state==State::surface && r.fingerprinted) {
         if (console.OutputString(&console,line.data)!=EFI_SUCCESS) return EFI_DEVICE_ERROR;

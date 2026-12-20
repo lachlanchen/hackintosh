@@ -120,12 +120,14 @@ def observer(work, llvm, *, alternate=False):
 
 
 def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False,
-          all_devices=False, choice=False, work_profile=False, clock=None):
+          all_devices=False, choice=False, work_profile=False, clock=None, home=None):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
-    if clock is not None and (grub is None or not emulate or fusion or all_devices or choice or work_profile):
-        raise ValueError("Clock requires the isolated GRUB trial")
+    if clock is not None or home is not None:
+        if (grub is None or not emulate or fusion or all_devices or choice or work_profile
+                or (clock is not None and home is not None)):
+            raise ValueError("Use one isolated GRUB trial")
     files = {}
 
     def install(base, variables, marker):
@@ -152,7 +154,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         # Always keep both profiles, so an unintended fallback is observable.
         daily = "SB2/work" if choice in WORK_MENUS else "SB2/native"
         install(daily if choice or work_profile else "EFI/OC", False, probe)
-        slug = ("clock" if clock is not None else "work" if work_profile else
+        slug = ("home" if home is not None else "clock" if clock is not None else "work" if work_profile else
                 choice if choice in (*WORK_MENUS,"next") else "go" if choice else
                 "all" if all_devices else "fusion" if fusion else "compute")
         install("SB2/"+slug, not work_profile, trial)
@@ -160,7 +162,10 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         shortcut = slug+".cfg" if emulate or choice else "native.cfg" if work_profile else "control.cfg"
         files["boot/grub/grub.cfg"] = f"configfile /{shortcut}\n".encode("ascii")
         files[shortcut] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
-        if clock is not None:
+        if home is not None:
+            from check_gp106_cache import home_files
+            files.update(home_files(*home))
+        elif clock is not None:
             from stage_sync import CLOCK
             from check_gp106_cache import clock_files
             if files[shortcut] != CLOCK.shortcut:

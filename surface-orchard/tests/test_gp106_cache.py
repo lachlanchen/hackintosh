@@ -63,6 +63,48 @@ class FirmwareApplicationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cache.virtual_card(label)
 
+    def test_home_cli_and_import_use_one_reviewed_trial_type(self):
+        from dataclasses import replace
+        import runpy
+        import stage_home as home
+        from stage_daily import direct_profiles
+        cli = runpy.run_path(home.__file__)["HOME"]
+        reviewed, tree, _ = direct_profiles()["home"]
+        self.assertIs(type(cli), type(reviewed))
+        self.assertEqual(cli, reviewed)
+        self.assertEqual(tree, home.TREE)
+        for wrong in (replace(cli, slug="clock"), replace(cli, revision="-2")):
+            with self.assertRaises(ValueError):
+                _ = wrong.shortcut
+
+    def test_home_remains_direct_and_never_shows_a_digest(self):
+        import stage_home as home
+        app = bytes(self.app)
+        self.assertRaises(ValueError, cache.home_files, "fixture", app)
+        with patch.object(home, "CACHE", (len(app), sha256(app).hexdigest())):
+            self.assertRaises(ValueError, cache.home_files, "direct", app)
+            self.assertRaises(ValueError, cache.home_files, "return", app)
+            for label in ("absent", *cache.EXPECTED):
+                files = cache.home_files(label, app)
+                cfg = files.pop("home.cfg")
+                self.assertEqual(files, {} if label == "absent" else {"SB2/home/Cache.efi": app})
+                self.assertEqual(cfg, home.HOME.shortcut)
+                self.assertEqual(cfg.count(b"chainloader "), 2)
+                self.assertIn(b"sleep --interruptible 5\n", cfg)
+                self.assertNotIn(b"menuentry", cfg)
+                self.assertTrue(cfg.endswith(b"if chainloader /SB2/home/OpenCore.efi; then\n  boot\nfi\n"))
+                serial = cache.REPORT + cache.EXPECTED[label] + b"\n" if label != "absent" else b""
+                if label == "fixture":
+                    with self.assertRaises(ValueError):
+                        cache.check_return(label, serial + cache.HOME_RESUME, b"", home=True)
+                    serial += cache.GEOMETRY + b"\n"
+                cache.check_return(label, serial + cache.HOME_RESUME, b"", home=True)
+                for wrong in (serial, cache.HOME_RESUME*2, cache.RESUME,
+                              serial + b"Cache SHA256: " + cache.HOME_RESUME,
+                              serial + cache.GEOMETRY + b"\n" + cache.HOME_RESUME):
+                    with self.assertRaises(ValueError):
+                        cache.check_return(label, wrong, b"", home=True)
+
     def test_grub_must_return_with_only_the_expected_report(self):
         stamp = b"0" * 64
         digest = b"Cache SHA256: " + stamp + b"\r\n"

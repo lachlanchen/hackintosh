@@ -10,7 +10,8 @@ enum RadioBuild {
     static let independent: Set<String> = [
         "5c1d314c276b3a89a1138c0ed5fb4c48",
         "405b7f38073c362aadec1c4a0c2bff0d",
-        "0648bd425e2132aa9163aea7bf60b2a6"
+        "0648bd425e2132aa9163aea7bf60b2a6",
+        "42ac50227a8134869da93f556b4505a1"
     ]
 
     static func identify(build: String, uuid: Data) -> RadioBuild {

@@ -74,11 +74,13 @@ def direct_profiles():
     import stage_auto as auto
     import stage_plus as plus
     import stage_sync as sync
+    import stage_home as home
     return {trial.slug: (trial, tree, verify) for trial, tree, verify in (
         (auto.AUTO, auto.TREE, auto.check),
         (plus.PLUS, plus.TREE, plus.check),
         (sync.SYNC, sync.TREE, sync.check),
         (sync.CLOCK, sync.CLOCK_TREE, sync.check_clock),
+        (home.HOME, home.TREE, home.check),
     )}
 
 
@@ -91,7 +93,7 @@ def add_profile(usb, installed, trial, files, verify):
             raise ValueError("The combined entry requires the timed daily menu")
     elif entry := direct_profiles().get(trial.slug):
         reviewed, expected, verify = entry
-        if type(trial) is not Trial or trial != reviewed or fingerprint(files) != expected:
+        if type(trial) is not type(reviewed) or trial != reviewed or fingerprint(files) != expected:
             raise ValueError("Expected the reviewed independent policy profile: " + reviewed.slug)
     elif type(trial) is not Trial or (trial.slug, trial.revision) not in (
             ("daily",""), ("station","-5"), ("lab","-2"), ("native","-12"), ("preview","-1"),

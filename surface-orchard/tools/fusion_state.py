@@ -253,6 +253,10 @@ def profile_name(data):
 
 
 def automatic_profile(data):
+    if "auto_home36" in data:
+        if all(data.get(k) is True for k in ("auto_home36", "auto_map", "auto_policy", "auto_passive")):
+            return "home.cfg"
+        return "private channel observer"
     if data.get("auto_map") is True:
         if data.get("auto_policy") is True and data.get("auto_passive") is True:
             return "clock.cfg"

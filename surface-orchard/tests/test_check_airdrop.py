@@ -28,14 +28,15 @@ class AirDropTests(unittest.TestCase):
     def test_stable_channel_hints_do_not_contact_wifi(self):
         with tempfile.TemporaryDirectory() as work:
             exe = Path(work)/"check-channel"
-            subprocess.run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
-                            Path(__file__).with_name("apple_station_channel.m"), "-framework", "AppKit",
-                            "-framework", "CoreWLAN", "-framework", "SystemConfiguration", "-o", exe],
-                           check=True, timeout=90)
-            result = subprocess.check_output([exe], text=True, timeout=10)
-            self.assertIn("1290 combinations, 3 possible homes", result)
-            self.assertIn("1536 width and list pairs", result)
-            self.assertIn("65536 support and cache pairs", result)
+            for flags, homes, pairs, cache in (([], 3, 1536, 65536), (["-DORCHARD_HOME_36"], 4, 8192, 1048576)):
+                subprocess.run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", *flags,
+                                Path(__file__).with_name("apple_station_channel.m"), "-framework", "AppKit",
+                                "-framework", "CoreWLAN", "-framework", "SystemConfiguration", "-o", exe],
+                               check=True, timeout=90)
+                result = subprocess.check_output([exe], text=True, timeout=10)
+                self.assertIn(f"1290 combinations, {homes} possible homes", result)
+                self.assertIn(f"{pairs} width and list pairs", result)
+                self.assertIn(f"{cache} support and cache pairs", result)
 
     def test_join_totals_use_only_the_fixed_version_and_valid_phases(self):
         sample=(1,2,1,1,1,0,1,0,0,11,0xe00002c7)

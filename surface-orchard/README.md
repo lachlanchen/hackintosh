@@ -6,7 +6,7 @@
 
 ## Surface Book 2 drivers now available
 
-**December 20, 2026.** The [driver source, patches and build scripts](https://github.com/lachlanchen/hackintosh/tree/surface-book2-drivers/surface-orchard)
+**December 21, 2026.** The [driver source, patches and build scripts](https://github.com/lachlanchen/hackintosh/tree/surface-book2-drivers/surface-orchard)
 are now available for macOS Sequoia. We verified the following on one 15-inch Surface Book 2 running
 macOS 15.7.7 (`24G720`):
 
@@ -26,14 +26,15 @@ No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
 **On the original Surface:** use plain internal macOS for daily work.
-For the latest attended USB test use [`configfile /clock.cfg`](docs/FUSION.md#clock)
-on the prepared Kingston. **No A or T key.** This entry keeps automatic
-device startup while adding a manual [policy and station clock check](docs/NATIVE-WIFI.md#channel-assignment-and-receive-time)
-and the [passive IR still](docs/CAMERA.md#independent-passive-infrared).
-For the optional [GTX firmware cache report](docs/NVIDIA-RESEARCH.md#optional-clock-preflight)
-on the same trip, enter `configfile /gpu/check` instead. It continues to Clock.
-The profile is verified on disk, not yet boot-tested. It does not enable
-CUDA or complete AirDrop. The older [One T](docs/FUSION.md#one) manual
+For the next attended USB test use [`configfile /home.cfg`](docs/FUSION.md#home)
+on the prepared Kingston. **No A or T key.** This keeps automatic AC
+startup, adds [primary channel 36](docs/NATIVE-WIFI.md#home-channel-36)
+to the peer Wi-Fi experiment and allows a locally approved
+[passive IR still](docs/CAMERA.md#independent-passive-infrared). An optional
+[GTX cache check](docs/NVIDIA-RESEARCH.md#home-cache-geometry) runs first,
+then continues to OpenCore. All 392 files were verified on the drive.
+Home has not been boot-tested on the Surface. It does not enable CUDA
+or complete AirDrop. The older [One T](docs/FUSION.md#one) manual
 profile intentionally holds the radio during GPU tests.
 These entries are machine specific, not installers. To check the mounted
 USB without changing it, use `./orchard check-defaults --usb "$KINGSTON"`.

@@ -31,10 +31,17 @@ static BOOL stableChannel(StationChannel a, StationChannel b) {
          (a.band == kCWChannelBand5GHz && a.number >= 36 && a.number <= 165));
 }
 
-enum { Home6 = 1, Home44 = 2, Home149 = 4, HasList = 8 };
+enum { Home6 = 1, Home44 = 2, Home149 = 4, HasList = 8,
+#ifdef ORCHARD_HOME_36
+       Home36 = 16,
+#else
+       Home36 = 0,
+#endif
+       HomeMask = Home6 | Home36 | Home44 | Home149 };
 
 static unsigned homeBit(StationChannel c) {
     if (c.band == kCWChannelBand2GHz && c.number == 6) return Home6;
+    if (c.band == kCWChannelBand5GHz && c.number == 36) return Home36;
     if (c.band == kCWChannelBand5GHz && c.number == 44) return Home44;
     if (c.band == kCWChannelBand5GHz && c.number == 149) return Home149;
     return 0;
@@ -63,12 +70,12 @@ static unsigned cachedHomes(CWInterface *station) {
     return mask;
 }
 
-// Reduce each reading to three bits. A repeated channel is not necessarily
+// Reduce each reading to channel bits. A repeated channel is not necessarily
 // the same network or an indication that the owner can use it.
 static unsigned cachedMatches(unsigned bands, unsigned latest, unsigned first, unsigned last) {
     if (!(bands & HasList) || !(bands & Home6) || bands != latest ||
         !(first & HasList) || first != last) return 0;
-    return bands & first & (Home6 | Home44 | Home149);
+    return bands & first & HomeMask;
 }
 
 static void printCachedMatches(unsigned matches) {
@@ -76,15 +83,17 @@ static void printCachedMatches(unsigned matches) {
         puts("Wi-Fi cache: no stable 20 MHz candidate confirmed. No scan requested.");
         return;
     }
-    printf("Wi-Fi cache: 20 MHz entries on%s%s%s. Not evidence of access or an Apple peer. No scan requested.\n",
-           matches & Home6 ? " 6" : "", matches & Home44 ? " 44" : "", matches & Home149 ? " 149" : "");
+    printf("Wi-Fi cache: 20 MHz entries on%s%s%s%s. Not evidence of access or an Apple peer. No scan requested.\n",
+           matches & Home6 ? " 6" : "", matches & Home36 ? " 36" : "",
+           matches & Home44 ? " 44" : "", matches & Home149 ? " 149" : "");
 }
 
 // The 5 GHz experiment also needs 2.4 GHz channel 6. Apple's list is
 // not evidence of permission to transmit or to leave the home channel.
 static const char *peerHint(StationChannel c, unsigned before, unsigned after) {
     unsigned bit = homeBit(c);
-    if (!bit) return "Outside channels 6, 44 and 149. Wi-Fi can still work.";
+    if (!bit) return Home36 ? "Outside channels 6, 36, 44 and 149. Wi-Fi can still work." :
+                              "Outside channels 6, 44 and 149. Wi-Fi can still work.";
     if (c.width != kCWChannelWidth20MHz) return "20 MHz home width not confirmed.";
     if (!(before & HasList) || before != after) return "Stable Apple channel list not confirmed.";
     if (!(before & Home6)) return "Apple did not list channel 6 at 20 MHz.";

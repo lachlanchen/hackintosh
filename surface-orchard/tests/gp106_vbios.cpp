@@ -523,6 +523,38 @@ static Buffer cacheRecord() {
     assert(!matches(extra));
     word(extra,unsigned(b.size())+24,511);
     assert(!matches(extra));
+#ifdef ORCHARD_EFI_CHAIN
+    for (unsigned count=1;count<=6;++count) {
+        auto v=b;
+        v.resize(0x80000,0xff);
+        for (unsigned n=0;n<count-1;++n) {
+            const auto start=trailer+512*n;
+            std::memset(v.data()+start,0,512);
+            image(v,start,0xe0,1,false,false);
+            word(v,start+pcir+6,0x1c00);
+            v[start+pcir+15]=0;
+        }
+        const auto end=trailer+512*(count-1);
+        std::memcpy(v.data()+end,b.data()+trailer,512);
+        CacheGeometry size{9,9,9};
+        const auto inspectCount=[&] { return surfaceCacheRecord({v.data(),v.size()},&size); };
+        auto refused=[&] {
+            size={9,9,9};
+            assert(!inspectCount() && !size.banks && !size.init && !size.combined);
+        };
+        if (count==6) { refused(); continue; }
+        assert(inspectCount() && size.banks==count && size.init==0x20009 && size.combined==0x140009);
+        for (unsigned offset:{primary+pcir+20,bank,bank+pcir+6,end,end+pcir+20}) {
+            v[offset]^=1;
+            refused();
+            v[offset]^=1;
+        }
+        if (count>1) {
+            image(v,trailer,3,1,false,false);
+            refused();
+        }
+    }
+#endif
     return b;
 }
 #endif

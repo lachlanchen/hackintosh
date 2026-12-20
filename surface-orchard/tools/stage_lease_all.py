@@ -94,14 +94,16 @@ def validate(folder,files,*,pmu=False):
 
 
 def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False,
-                    independent=False,policy=False,clock=False):
+                    independent=False,policy=False,clock=False,home36=False):
     verify(folder,files)
     require(len(uuids)==(3 if pmu else 0) and (not audit or pmu), "Missing driver identities")
     require(not clock or policy,"Station timing requires the paired policy observer")
+    require(not home36 or clock,"Primary 36 requires the clock build")
     if policy:
-        from independent_devices import MAP_UUID, PASSIVE_UUID, POLICY_UUID
+        from independent_devices import HOME_UUID, MAP_UUID, PASSIVE_UUID, POLICY_UUID
         from fusion_state import ONE_GPU_UUID
-        require(independent and uuids==(ONE_GPU_UUID,PASSIVE_UUID,MAP_UUID if clock else POLICY_UUID),
+        station=HOME_UUID if home36 else MAP_UUID if clock else POLICY_UUID
+        require(independent and uuids==(ONE_GPU_UUID,PASSIVE_UUID,station),
                 "Unrecognized policy profile")
     if pmu:
         for name,uuid in zip((board.KEXT+"/Contents/MacOS/"+base.MANUAL,CAMERA_BIN,base.WIFI_BIN),uuids):

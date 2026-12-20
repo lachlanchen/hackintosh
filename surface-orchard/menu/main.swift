@@ -1126,7 +1126,8 @@ if CommandLine.arguments.contains("--test-refresh") {
     independent.removeValue(forKey: gpuKey)
     independent.removeValue(forKey: cameraKey)
     precondition(RadioBuild.profile(build: "24G720", drivers: independent) == daily)
-    for id in ["405B7F38-073C-362A-ADEC-1C4A0C2BFF0D", "0648BD42-5E21-32AA-9163-AEA7BF60B2A6"] {
+    for id in ["405B7F38-073C-362A-ADEC-1C4A0C2BFF0D", "0648BD42-5E21-32AA-9163-AEA7BF60B2A6",
+               "42AC5022-7A81-3486-9DA9-3F556B4505A1"] {
         var observer = UUID(uuidString: id)!.uuid
         var policyID = Data(bytes: &observer, count: 16)
         independent[wifiKey] = ["OSBundleUUID": policyID]

@@ -28,7 +28,14 @@ enum class Result : uint8_t {
 Result inspect(firmware::Bytes input, Layout &output);
 #if defined(ORCHARD_EFI_CACHE_SURVEY) || defined(ORCHARD_EFI_CACHE)
 // Evidence only. This second reader never returns a layout or board bytes.
+#ifdef ORCHARD_EFI_CHAIN
+struct CacheGeometry {
+    uint32_t banks=0, init=0, combined=0;
+};
+bool surfaceCacheRecord(firmware::Bytes input,CacheGeometry *summary=nullptr);
+#else
 bool surfaceCacheRecord(firmware::Bytes input);
+#endif
 #endif
 #ifdef ORCHARD_BOARD_OWNER
 #ifdef ORCHARD_BOARD_TRAILER

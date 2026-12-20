@@ -502,7 +502,8 @@ def peer_boot(data, nodes):
     bit=nodes[0].get("OrchardPeerFirmwareBit15")
     if type(bit) is not int or bit not in (0,1,2):
         return None
-    return (data["boot_session"], data["fusion_station"], data["fusion_initial_roles"], bit, automatic)
+    home36 = automatic and all(data.get(key) is True for key in ("auto_home36", "auto_map", "auto_policy"))
+    return (data["boot_session"], data["fusion_station"], data["fusion_initial_roles"], bit, automatic, home36)
 
 
 def dual_channel(before, current, *, observer=False):
@@ -714,8 +715,11 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
         return 77
     name = original[0]
     print("Surface Marvell port:", name, flush=True)
-    if not station_only:
-        boot = None
+    boot = None
+    if station_only:
+        if data.get("auto_home36") is True:
+            boot = peer_boot(data, nodes)
+    else:
         if mapped_station(nodes):
             boot=explain_survey(nodes, original)
             if not boot:
@@ -727,6 +731,7 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
     with tempfile.TemporaryDirectory() as temp:
         probe=Path(temp)/"apple-wifi-preflight"
         subprocess.run(["/usr/bin/xcrun","clang","-fobjc-arc","-Wall","-Wextra","-Werror",
+                        *(["-DORCHARD_HOME_36"] if boot and boot[-1] is True else []),
                         Path(__file__).with_name("apple_wifi_preflight.m"),
                         "-framework","AppKit","-framework","CoreWLAN","-framework","SystemConfiguration",
                         "-o",probe],check=True,timeout=60)
@@ -751,9 +756,11 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             print("Port changed during the check.")
             return 77
         if station_only:
-            if "fusion_trial" in data and not station_matches(report(),current):
-                print("Fusion station changed during the check.")
-                return 77
+            if "fusion_trial" in data:
+                latest = report()
+                if not station_matches(latest,current) or (boot and peer_boot(latest,current) != boot):
+                    print("Fusion station changed during the check.")
+                    return 77
             if not marvell_interface(current):
                 return 77
             if expected_link is not None:

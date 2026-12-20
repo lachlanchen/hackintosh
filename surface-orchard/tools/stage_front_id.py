@@ -36,6 +36,17 @@ class Trial:
         return f"if chainloader /SB2/{self.slug}/OpenCore.efi; then\n  boot\nfi\n".encode()
 
 
+class PrimaryTrial(Trial):
+    @property
+    def shortcut(self):
+        if (self.slug, self.revision) != ("home", "-1"):
+            raise ValueError("Unexpected primary channel profile")
+        # Read only the optional PCI RAM cache. Continue even if absent.
+        return (b"if chainloader /SB2/home/Cache.efi; then\n  boot\nfi\n"
+                b"echo 'Optional cache check ended. Continuing to Home.'\n"
+                b"sleep --interruptible 5\n" + super().shortcut)
+
+
 # Only the two historical menus predate the automatic typing guard.
 LEGACY_MENUS = {"go": "-2", "next": "-1"}
 WORK_MENUS = ("audit", "link", "pace", "owner", "mirror", "span", "proof", "step", "bridge", "dock", "one")

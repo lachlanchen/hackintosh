@@ -4392,6 +4392,40 @@ boots passed separately. These tests did not use the physical GPU.
 On the recorded machine `python3 -B tools/stage_gp106_cache.py check`
 verifies the two files without publication. No Surface result yet.
 
+#### Home cache geometry
+
+The [Home entry](FUSION.md#home) embeds a different reader at
+`SB2/home/Cache.efi`. It requests **no fingerprint**. It uses only
+the existing PCI I/O protocol ROM cache, not a GPU register, and
+does not save an image, set a boot variable or initialize the board.
+The desktop driver stays idle. Clock and its separate fingerprint
+reader remain unchanged.
+
+On a complete matching Surface cache the useful line starts with
+`E0 count`. The chain must contain a legacy image, EFI image, one
+through five consecutive NPDS E0 records and the final 70 trailer in
+that order. Count and sizing are suppressed on a short cache. A pair
+under `estimated IMEM/DMEM` is a lower bound in 256-byte blocks for
+the parsed DEVINIT layout. A second pair includes PRE_OS if available.
+These are placement estimates, not measurements of PMU memory or VRAM.
+Even a matching count does not authorize firmware execution. GRUB can
+print an application failure because metadata alone is not a usable
+layout. With no report, do not infer any number of banks.
+
+To repeat in isolation, use the same virtual boot inputs as Clock:
+
+```sh
+python3 -B tools/check_gp106_cache.py "$LLVM" "$EDK" --geometry \
+  --qemu "$QEMU" --bios "$BIOS" --home-boot "$MOD_ARCHIVE" "$UBUNTU_BOOT" --keep
+```
+
+The reader built twice to the same 18,432 bytes. The VM reached the
+intended OpenCore test entry with the reader missing, no matching
+device, a 512-byte cache and a generated 512 KiB cache. Persistent
+arguments and disk contents were unchanged. The original six Clock
+cases passed again with its original reader digest. These are virtual
+checks; no physical cache observation is claimed.
+
 #### Compare a saved Surface extension
 
 The strict expansion reader rejects a present BIT i v2 product of zero.

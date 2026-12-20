@@ -81,10 +81,28 @@ class Automatic(unittest.TestCase):
         self.assertNotIn("auto_map", self.observation())
         self.assertNotIn("auto_policy", self.observation())
 
+    def test_home_needs_exact_radio_and_cannot_release_manual_requests(self):
+        original = self.loaded
+        self.loaded = original.replace(auto.WIFI_UUID, auto.HOME_UUID)
+        data = self.observation()
+        self.assertTrue(state.station_matches(data, [self.card]))
+        self.assertNotIn("fusion_next", data)
+        full = dict(data, auto_passive=True)
+        self.assertEqual(state.automatic_profile(full), "home.cfg")
+        for key in ("auto_policy", "auto_map", "auto_home36", "auto_passive"):
+            self.assertEqual(state.automatic_profile(full | {key: 1}), "private channel observer")
+        self.assertNotIn("auto_home36", auto.observe(self.loaded, [], [self.radio], []))
+        self.loaded += original
+        self.assertNotIn("auto_home36", self.observation())
+
     def test_peer_observation_requires_same_auto_station(self):
         self.card["OrchardPeerFirmwareBit15"] = 2
         data = dict(self.observation(), boot_session="unit", marvell_build="native-independent")
-        self.assertEqual(peer.peer_boot(data, [self.card]), ("unit", 12, 2, 2, True))
+        self.assertEqual(peer.peer_boot(data, [self.card]), ("unit", 12, 2, 2, True, False))
+        home = dict(data, auto_home36=True, auto_map=True, auto_policy=True)
+        self.assertEqual(peer.peer_boot(home, [self.card]), ("unit", 12, 2, 2, True, True))
+        for field in ("auto_home36", "auto_map", "auto_policy"):
+            self.assertFalse(peer.peer_boot(home | {field: 1}, [self.card])[-1])
         for change in (dict(boot_session=""), dict(marvell_build="other"), dict(fusion_peer=False),
                        dict(fusion_next="measure-clock"), dict(fusion_trial="manual")):
             self.assertIsNone(peer.peer_boot(dict(data, **change), [self.card]))
@@ -139,8 +157,13 @@ class Automatic(unittest.TestCase):
 
     def test_only_exact_radio_profiles_can_reach_publication(self):
         import stage_daily as daily
-        import stage_sync as sync
-        for trial, tree, method in ((sync.SYNC, "TREE", "check"), (sync.CLOCK, "CLOCK_TREE", "check_clock")):
+        import stage_sync
+        import stage_home
+        with self.assertRaises(ValueError):
+            stage_home.project({}, b"")
+        for sync, trial, tree, method in ((stage_sync, stage_sync.SYNC, "TREE", "check"),
+                                          (stage_sync, stage_sync.CLOCK, "CLOCK_TREE", "check_clock"),
+                                          (stage_home, stage_home.HOME, "TREE", "check")):
             with patch.object(daily, "verify_inputs", return_value=(1, {}, None, None)), \
                     patch.object(daily, "publish_verified") as write, \
                     patch.object(sync, method, side_effect=ValueError("private check")) as verify:

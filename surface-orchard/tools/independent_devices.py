@@ -9,7 +9,8 @@ PASSIVE_UUID = "CCF81528-14DC-3657-B1F9-1347E265E1AF"
 WIFI_UUID = "5C1D314C-276B-3A89-A113-8C0ED5FB4C48"
 POLICY_UUID = "405B7F38-073C-362A-ADEC-1C4A0C2BFF0D"
 MAP_UUID = "0648BD42-5E21-32AA-9163-AEA7BF60B2A6"
-STATIONS = (WIFI_UUID, POLICY_UUID, MAP_UUID)
+HOME_UUID = "42AC5022-7A81-3486-9DA9-3F556B4505A1"
+STATIONS = (WIFI_UUID, POLICY_UUID, MAP_UUID, HOME_UUID)
 
 
 def loaded_once(loaded, name, version, uuid):
@@ -84,7 +85,8 @@ def observe(loaded, cameras, radios, controllers):
                     data["auto_passive"] = True
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
-    mapped = loaded_once(loaded, WIFI, "1.0.0", MAP_UUID)
+    home = loaded_once(loaded, WIFI, "1.0.0", HOME_UUID)
+    mapped = home or loaded_once(loaded, WIFI, "1.0.0", MAP_UUID)
     policy = mapped or loaded_once(loaded, WIFI, "1.0.0", POLICY_UUID)
     if policy or loaded_once(loaded, WIFI, "1.0.0", WIFI_UUID):
         try:
@@ -93,6 +95,8 @@ def observe(loaded, cameras, radios, controllers):
                 data["auto_policy"] = True
                 if mapped:
                     data["auto_map"] = True
+                if home:
+                    data["auto_home36"] = True
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
     return data

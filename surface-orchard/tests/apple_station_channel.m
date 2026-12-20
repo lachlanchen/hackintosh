@@ -5,6 +5,12 @@
 #undef main
 
 int main(void) {
+#ifdef ORCHARD_HOME_36
+    const unsigned bits = 5, homes = 4;
+#else
+    const unsigned bits = 4, homes = 3;
+#endif
+    const unsigned limit = 1u << bits, mask = limit - 1;
     StationChannel absent = stationChannel(nil);
     assert(!stableChannel(absent, absent) && !homeBit(absent) && !peerBands(nil));
     unsigned count = 0;
@@ -16,11 +22,11 @@ int main(void) {
             assert(stableChannel(first, first) == (low || high));
             if (homeBit(first)) {
                 ++count;
-                assert((low && n == 6) || (high && (n == 44 || n == 149)));
-                unsigned expected = n == 6 ? 1 : n == 44 ? 2 : 4;
+                assert((low && n == 6) || (high && (n == 44 || n == 149 || (homes == 4 && n == 36))));
+                unsigned expected = n == 6 ? 1 : n == 44 ? 2 : n == 149 ? 4 : 16;
                 assert(homeBit(first) == expected);
-                for (unsigned prior = 0; prior < 16; ++prior) {
-                    for (unsigned now = 0; now < 16; ++now) {
+                for (unsigned prior = 0; prior < limit; ++prior) {
+                    for (unsigned now = 0; now < limit; ++now) {
                         BOOL listed = prior == now && (prior & 8) && (prior & 1) && (prior & expected);
                         assert((strstr(peerHint(first, prior, now), "Required channels listed") != NULL) == listed);
                         StationChannel wide = {band, n, kCWChannelWidth40MHz};
@@ -28,7 +34,7 @@ int main(void) {
                     }
                 }
             } else {
-                assert(!strstr(peerHint(first, 15, 15), "Required channels listed"));
+                assert(!strstr(peerHint(first, mask, mask), "Required channels listed"));
             }
             assert(!stableChannel(first, absent));
             assert(!stableChannel(absent, first));
@@ -37,20 +43,22 @@ int main(void) {
             assert(!stableChannel(first, (StationChannel){band, n, kCWChannelWidth40MHz}));
         }
     }
-    assert(count == 3);
+    assert(count == homes);
     assert(!cachedHomes(nil));
-    for (unsigned i = 0; i < 65536; ++i) {
-        unsigned bands = i & 15, latest = (i >> 4) & 15;
-        unsigned first = (i >> 8) & 15, last = i >> 12;
+    const unsigned tuples = 1u << (bits * 4);
+    for (unsigned i = 0; i < tuples; ++i) {
+        unsigned bands = i & mask, latest = (i >> bits) & mask;
+        unsigned first = (i >> (bits * 2)) & mask, last = i >> (bits * 3);
         unsigned result = cachedMatches(bands, latest, first, last);
-        for (unsigned bit = 1; bit <= 4; bit <<= 1) {
+        for (unsigned bit = 1; bit < limit; bit <<= 1) {
             BOOL present = bands == latest && first == last &&
-                bands >= 8 && first >= 8 && (bands & 1) && (bands & bit) && (first & bit);
+                bit != 8 && (bands & 8) && (first & 8) && (bands & 1) && (bands & bit) && (first & bit);
             assert(!!(result & bit) == present);
         }
-        assert(result < 8);
+        assert(result < limit);
     }
-    puts("Cached 20 MHz candidates: 65536 support and cache pairs.");
-    puts("Stable channel checks: 1290 combinations, 3 possible homes, 1536 width and list pairs. No Wi-Fi I/O.");
+    printf("Cached 20 MHz candidates: %u support and cache pairs.\n", tuples);
+    printf("Stable channel checks: 1290 combinations, %u possible homes, %u width and list pairs. No Wi-Fi I/O.\n",
+           count, 2 * count * limit * limit);
     return 0;
 }
