@@ -329,6 +329,9 @@ case ${1:-identity} in
       -I"$out/probe" -I"$out/fixture" -iquote tests -Wl,-dead_strip \
       tests/gp106_vbios.cpp tests/gp106_copy_window.cpp "${sources[@]}" -o "$out/cold-copy-test"
     "$out/cold-copy-test" --cold-copy
+    if $cold_surface; then
+      "$out/cold-copy-test" --surface-fixture | python3 -B tests/gp106_saved.py
+    fi
     objects=()
     for unit in "${units[@]}"; do
       extra=()

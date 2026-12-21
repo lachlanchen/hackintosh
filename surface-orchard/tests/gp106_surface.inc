@@ -17,6 +17,27 @@ static void checkSurfaceStructure(const Buffer &source) {
         };
         auto image=source;
         check(image,true);
+        // PRE_OS's last data word can differ even when 63/89 is unchanged.
+        // Its descriptor stores 128 data bytes, not all necessarily loaded.
+        constexpr unsigned data=preos+48+512+4*(17+17%7);
+        for (unsigned n=125;n<128;++n) {
+            auto b=source;
+            dword(b,preos+44,n);
+            for (unsigned i=n;i<128;++i) b.at(data+i)=0;
+            check(b,true);
+            for (unsigned i=n;i<128;++i) {
+                b.at(data+i)=1;
+                check(b,false);
+                b.at(data+i)=0;
+            }
+        }
+        // Zero outside the stored application is not its own padding.
+        auto shortApp=source;
+        dword(shortApp,preos+44,126);
+        dword(shortApp,preos,data-preos-48+126);
+        dword(shortApp,preos+4,data-preos-48+126);
+        shortApp.at(data+126)=shortApp.at(data+127)=0;
+        check(shortApp,false);
         // The short reference must still account for every physical byte.
         const auto current=fixturePin(image,span,true);
         image.back()^=1;

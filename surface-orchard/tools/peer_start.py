@@ -1,6 +1,7 @@
 """One attended desktop peer request. Merely observing a port never proves delivery."""
 import fcntl
 import os
+from pathlib import Path
 import subprocess
 import time
 
@@ -14,6 +15,7 @@ from trial_fusion import ADMIN, HELPERS
 from verify_recovery import digest
 
 HELPER = "7b7a0809f562a5cc321acac99bdeae25171b8665c2b9785fc7f2f8a9c210b505"
+FINDER = Path("/System/Library/CoreServices/Finder.app/Contents/Applications/AirDrop.app")
 
 
 def reader(root):
@@ -59,7 +61,18 @@ def verified_media(usb):
     return mounts, pair
 
 
-def postflight(original):
+def finder_preflight():
+    """Check the built-in UI without launching Finder or selecting a peer."""
+    require(FINDER.resolve(strict=True) == FINDER and FINDER.is_dir(), "Unexpected AirDrop launcher")
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict",
+                    '-R=anchor apple and identifier "com.apple.finder.Open-AirDrop"', FINDER],
+                   check=True, timeout=12)
+    bt = air.powered_controller()
+    require(bt is not None, "AirDrop needs the powered Surface Bluetooth controller")
+    return bt
+
+
+def postflight(original, *, finder_bt=None):
     """A local port may predate Apple's request or disappear before setup."""
     station, link, _ = original
     live = air.report()
@@ -67,7 +80,14 @@ def postflight(original):
         print("Run is no longer current. No peer result. Do not retry.")
         return 77
     previous = None
+    opened = None
     deadline = time.monotonic() + 10
+
+    def current_pair(nodes):
+        if air.linked_port(nodes) != link or air.peer_boot(live, nodes) != station:
+            return None
+        return air.peer_identity(nodes)
+
     for turn in range(21):
         nodes = ir.camera.registry("-c", "MarvellW8897Controller", 6)
         if air.linked_port(nodes) != link or air.peer_boot(live, nodes) != station:
@@ -77,16 +97,37 @@ def postflight(original):
         pair = air.peer_identity(nodes)
         claim = air.claimed_history(node)
         evidence = None
+        if opened and opened != pair:
+            print("Peer changed after opening Finder. Do not retry.")
+            return 77
+        offer = finder_bt is not None and air.creation_history(node) == 1
         if (type(node.get("OrchardPeerStartHistory")) is int and node["OrchardPeerStartHistory"] == 11
-                and pair and pair[1] == "OrchardPeerPort" and claim is not None):
+                and pair and pair[1] == "OrchardPeerPort" and (claim is not None or offer)):
             evidence = (pair, claim, air.bsd_role(link[0]), air.bsd_role(pair[0]), air.bsd_medium(link[0]))
-        if previous and evidence and previous[1] == evidence:
-            if (evidence[2:] == (air.INFRA_ROLE, air.AWDL_ROLE, (air.WIFI_TYPE, air.WIFI_TYPE, 3))
-                    and air.explain_creation(previous[0], node)):
+        if time.monotonic() >= deadline:
+            break
+        if (previous and evidence and previous[1] == evidence and
+                evidence[2:] == (air.INFRA_ROLE, air.AWDL_ROLE, (air.WIFI_TYPE, air.WIFI_TYPE, 3))):
+            if finder_bt is not None and not opened:
+                # Apple's first check can precede the offer. Request the real
+                # Finder view once, never reset Wi-Fi or restart a daemon.
+                ir.attend()
+                require(ir.snapshot() == original[2] and air.bluetooth_identity() == finder_bt,
+                        "Camera or Bluetooth changed. Do not retry.")
+                # Camera inspection can take longer than a link transition.
+                latest = ir.camera.registry("-c", "MarvellW8897Controller", 6)
+                require(current_pair(latest) == pair and time.monotonic() < deadline,
+                        "Station, peer or timing changed. Do not retry.")
+                subprocess.run(["/usr/bin/open", str(FINDER)], check=True, timeout=5)
+                opened = pair
+                previous = None
+                print("Requested Finder AirDrop. No recipient selected. Checking the Apple claim.", flush=True)
+                continue
+            if claim is not None and air.explain_creation(previous[0], node):
                 print("Apple requested the paired port. Local Wi-Fi and AWDL roles observed twice.")
                 print("No transfer proof. Check ./orchard airdrop and complete a recipient test.")
                 return 0
-        if turn == 20 or time.monotonic() >= deadline:
+        if turn == 20:
             break
         previous = node, evidence
         time.sleep(0.5)
@@ -96,7 +137,8 @@ def postflight(original):
     return 77
 
 
-def run(usb=None, *, start=False):
+def run(usb=None, *, start=False, finder=False):
+    require(not finder or start, "The Finder option needs an attended peer startup")
     if not start:
         helper = reader(lease.base.ROOT)
         result = subprocess.run([helper], timeout=12).returncode
@@ -113,9 +155,13 @@ def run(usb=None, *, start=False):
         require(air.observe(station_only=True, expected_link=original[1], require_home=True) == 0,
                 "No eligible 20 MHz channel. No peer request sent.")
         ir.attend()
+        bt = finder_preflight() if finder else None
         require(current() == original and lease.base.mounted_identity(mounts) == pair and
                 reader(lease.base.ROOT) == helper, "Station, helper or recovery drive changed")
         require(subprocess.run([ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
                 "Use sudo -v in the local Terminal first")
         result = subprocess.run([*ADMIN, helper, "--start-once"], timeout=80).returncode
-        return result or postflight(original)
+        if result or not finder:
+            return result or postflight(original)
+        result = postflight(original, finder_bt=bt)
+        return result or air.observe()

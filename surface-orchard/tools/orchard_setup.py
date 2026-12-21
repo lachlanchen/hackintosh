@@ -58,6 +58,9 @@ def main(argv=None):
                       help="pin both identities locally after full recovery verification")
     mode.add_argument("--separate", action="store_true",
                       help="foreground only: separate previously pinned Ubuntu mounts, then verify")
+    review = commands.add_parser("gpu-review", allow_abbrev=False,
+                                 help="compare a saved 576 KiB GP106 window offline, without USB or GPU access")
+    review.add_argument("image", type=Path, metavar="PRIVATE_ROM")
     rom = commands.add_parser("gpu-rom", allow_abbrev=False, help="inspect the optional Peer USB result")
     rom.add_argument("--usb", type=Path, metavar="MOUNT", required=True)
     slot = rom.add_mutually_exclusive_group()
@@ -68,6 +71,8 @@ def main(argv=None):
                                help="check the Run peer worker without starting it")
     peer.add_argument("--usb", type=Path, metavar="MOUNT", help="verified Kingston for --start")
     peer.add_argument("--start", action="store_true", help="one attended peer startup after Wi-Fi has joined")
+    peer.add_argument("--finder", action="store_true",
+                      help="with --start, open Finder AirDrop once after the station offers a peer interface")
     results = commands.add_parser("results", allow_abbrev=False, help="read the last local GPU and station result")
     results.add_argument("--capture-stopped", action="store_true",
                          help="save a stopped paired startup rejection from cached driver properties")
@@ -269,6 +274,9 @@ def main(argv=None):
             return run(remember=args.remember)
         from recovery_mounts import check
         return check()
+    if args.action == "gpu-review":
+        from check_gp106_vbios import review_window
+        return review_window(args.image)
     if args.action == "gpu-rom":
         from gp106_capture import run
         return run(args.usb, provision=args.provision, save=args.save, board=args.board)
@@ -276,7 +284,7 @@ def main(argv=None):
         if args.start != (args.usb is not None):
             p.error("Use peer-start alone or --start --usb MOUNT together")
         from peer_start import run
-        return run(args.usb, start=args.start)
+        return run(args.usb, start=args.start, finder=args.finder)
     if args.action == "check-defaults":
         from check_defaults import check
         return check(args.efi, usb=args.usb)

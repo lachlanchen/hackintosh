@@ -77,6 +77,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     let surfaceView = NSImageView()
     private var mailbox: PreviewMailbox?
     private var frameTimeout: DispatchSourceTimer?
+    private var infraredTimer: Timer?
     private var frameCount = 0
     private var rateStart: TimeInterval = 0
     private var rateFrame = 0
@@ -172,6 +173,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
     @objc func deviceChange() { DispatchQueue.main.async { self.refreshDevices() } }
     @objc func runtimeError() { DispatchQueue.main.async { self.stop(); self.message.stringValue = "Camera interrupted" } }
     func windowDidResize(_ notification: Notification) { preview.frame = canvas.bounds }
+    func windowDidBecomeKey(_ notification: Notification) { refreshInfraredStatus() }
+    func windowDidResignKey(_ notification: Notification) { cancelInfraredTimer() }
     func windowWillMiniaturize(_ notification: Notification) { stop() }
     func windowWillClose(_ notification: Notification) { stop() }
     func applicationWillHide(_ notification: Notification) { stop() }
@@ -276,6 +279,25 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         start.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         start.imagePosition = .imageLeading; start.isEnabled = !inputs.isEmpty
     }
+    private func cancelInfraredTimer() {
+        infraredTimer?.invalidate()
+        infraredTimer = nil
+    }
+
+    // Approval happens in Terminal. Read the driver's original deadline
+    // when focus returns; never advance it or open a camera on a timer.
+    private func refreshInfraredStatus() {
+        cancelInfraredTimer()
+        guard !requested, activation == nil,
+              selected.flatMap(SurfaceVideo.init(deviceID:)) == .infrared else { return }
+        let status = infraredStatus()
+        message.stringValue = status.label
+        guard status.canCapture, window.isKeyWindow else { return }
+        infraredTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
+            self?.refreshInfraredStatus()
+        }
+    }
+
     func stop() {
         generation += 1; requested = false; waitingForFrame = false; appearance(false)
         if infraredStill != nil {
@@ -290,9 +312,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         surfaceView.toolTip = nil
         window.title = "Orchard Camera"
         message.stringValue = inputs.isEmpty ? "No video stream available" : "Preview stopped"
-        if selected.flatMap(SurfaceVideo.init(deviceID:)) == .infrared {
-            message.stringValue = infraredStatus().label
-        }
+        refreshInfraredStatus()
         queue.async { self.endSession() }
     }
     // Session queue only. Do not leave an idle input or delegate attached
@@ -315,7 +335,8 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
         let sensor = SurfaceVideo(deviceID: d.uniqueID)
         if sensor == .infrared {
             let status = infraredStatus()
-            guard status == .ready else { message.stringValue = status.label; return }
+            cancelInfraredTimer()
+            guard status.canCapture else { message.stringValue = status.label; return }
         }
         preview.session = sensor == nil ? session : nil
         preview.isHidden = sensor != nil
@@ -326,7 +347,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
             guard ticket == self.generation else { return }
             guard allowed else { self.stop(); self.message.stringValue = "Camera access denied in Privacy & Security"; return }
             if sensor == .infrared {
-                guard infraredStatus() == .ready else { self.stop(); return }
+                guard infraredStatus().canCapture else { self.stop(); return }
             }
             self.waitingForFrame = true
             self.message.stringValue = "Waiting for the first video frame"
@@ -409,7 +430,7 @@ final class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate, OSSystemE
                     }
                     self.session.commitConfiguration()
                     guard box.accepting else { return }
-                    if sensor == .infrared && infraredStatus() != .ready {
+                    if sensor == .infrared && !infraredStatus().canCapture {
                         DispatchQueue.main.async { if self.generation == ticket { self.stop() } }
                         return
                     }

@@ -104,6 +104,19 @@ static uint32_t packingConflicts(const Reader &r) {
     if (!cleanTail(l.tables)) flags|=tableTail;
     if (!cleanTail(l.scripts)) flags|=scriptTail;
     if ((a.data.offset|a.data.bytes)&3u) flags|=dataOrigin;
+#if !defined(ORCHARD_EFI_PACKING) || defined(ORCHARD_HOST_PREOS)
+    // PRE_OS may live in an extension, not the primary. The GP106 word
+    // reader rounds up inside its source; our data port pads with zeros.
+    // Do not count bytes outside this v1 descriptor as its own padding.
+    const auto &p=l.preos;
+    if (p.data.bytes) {
+        const uint32_t stored=le32(r.file.p+p.boot.offset-48);
+        const uint32_t end=p.data.offset+p.data.bytes, rounded=(end+3u)&~3u;
+        if ((p.data.offset&3u) || rounded>p.boot.offset+stored) flags|=preosWord;
+        else for (uint32_t i=end;i<rounded;++i)
+            if (r.file.p[i]) flags|=preosWord;
+    }
+#endif
     bool status=false;
     for (unsigned i=0;i<apps[3];++i) {
         const uint32_t id=le32(apps+4+8*i), offset=le32(apps+8+8*i);

@@ -2,27 +2,34 @@ import AVFoundation
 import CoreGraphics
 
 enum InfraredStatus: Equatable {
-    case locked, ready, expired, used
+    case locked, ready(seconds: UInt64), expired, used
 
     init(status: String?, pattern: String?, deadline: Any?, now: UInt64) {
         switch status {
         case "armed":
             guard pattern == "OV7251 vertical bars verified",
                   let until = deadline as? NSNumber, CFGetTypeID(until) == CFNumberGetTypeID(),
-                  !CFNumberIsFloatType(until) else { self = .locked; return }
+                  !CFNumberIsFloatType(until), until.int64Value > 0 else { self = .locked; return }
             let limit = until.uint64Value
             guard limit > now else { self = .expired; return }
-            self = limit - now <= 30_000_000 ? .ready : .locked
+            let remaining = limit - now
+            guard remaining <= 30_000_000 else { self = .locked; return }
+            self = .ready(seconds: (remaining + 999_999) / 1_000_000)
         case "expired": self = .expired
         case "consumed", "passive exposure stopped": self = .used
         default: self = .locked
         }
     }
 
+    var canCapture: Bool {
+        if case .ready = self { return true }
+        return false
+    }
+
     var label: String {
         switch self {
         case .locked: return "Infrared preview locked"
-        case .ready: return "One infrared still available"
+        case .ready(let seconds): return "One infrared still available (\(seconds) s)"
         case .expired: return "Infrared preview expired"
         case .used: return "Infrared preview complete"
         }

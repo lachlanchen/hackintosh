@@ -64,7 +64,17 @@ private final class FakeControl<Choice: CameraChoice>: CameraControl {
                    _ pattern: String? = "OV7251 vertical bars verified") -> InfraredStatus {
             InfraredStatus(status: status, pattern: pattern, deadline: deadline, now: 100)
         }
-        precondition(check(101) == .ready && check(30_000_100) == .ready)
+        precondition(check(101) == .ready(seconds: 1) && check(30_000_100) == .ready(seconds: 30))
+        for n in 1...30 {
+            let edge = 100 + n * 1_000_000
+            let last = check(edge)
+            precondition(last.canCapture && last == .ready(seconds: UInt64(n)))
+            precondition(last.label.contains("(\(n) s)"))
+            precondition(check(edge - 999_999) == last)
+            if n < 30 { precondition(check(edge + 1) == .ready(seconds: UInt64(n + 1))) }
+        }
+        precondition(!check(100).canCapture && !check(0).canCapture && !check(-1).canCapture)
+        precondition(!check(101, "consumed").canCapture && !check(101, "locked").canCapture)
         precondition(check(100) == .expired && check(30_000_101) == .locked)
         precondition(check(101.0) == .locked && check("101") == .locked && check(true) == .locked)
         precondition(check(nil) == .locked && check(-1) == .locked && check(101, "armed", nil) == .locked)

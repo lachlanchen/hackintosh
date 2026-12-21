@@ -38,7 +38,8 @@ Result inspect(firmware::Bytes input, Layout &output);
 // Never used as firmware authorization. One bit per observed difference.
 enum PackingConflict : uint32_t {
     tableTail=1, scriptTail=2, bootStatus=4, sourcePointers=8,
-    tableSpan=16, codeTransfer=32, dataTransfer=64, dataOrigin=128, dataGap=256
+    tableSpan=16, codeTransfer=32, dataTransfer=64, dataOrigin=128, dataGap=256,
+    preosWord=512
 };
 #endif
 #ifdef ORCHARD_EFI_PACKING

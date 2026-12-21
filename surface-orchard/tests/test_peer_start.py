@@ -93,6 +93,7 @@ class Desktop(unittest.TestCase):
               patch.object(request.subprocess, "run", return_value=subprocess.CompletedProcess([], 77)) as run):
             self.assertEqual(request.run(), 77)
             self.assertRaises(ValueError, request.run, start=True)
+            self.assertRaises(ValueError, request.run, finder=True)
             run.assert_called_once_with(["helper"], timeout=12)
 
     def test_postflight_needs_matching_claim_pair_roles_and_link(self):
@@ -111,10 +112,46 @@ class Desktop(unittest.TestCase):
               patch.object(ir.camera, "registry") as registry,
               patch.object(air, "bsd_role", side_effect=lambda name: {"en5":3, "awdl0":4}[name]) as role,
               patch.object(air, "bsd_medium", return_value=(128,128,3)) as medium,
-              patch.object(request.time, "sleep"), patch.object(request.time, "monotonic", return_value=1)):
+              patch.object(request.time, "sleep"), patch.object(request.time, "monotonic", return_value=1) as clock):
             registry.side_effect = [sample(history=1), sample(), sample()]
             self.assertEqual(request.postflight(initial), 0)
             self.assertEqual(registry.call_count, 3)
+            registry.side_effect = [sample(), sample()]
+            clock.side_effect = [1, 1, 11]
+            self.assertEqual(request.postflight(initial), 77)
+            clock.side_effect = None
+            with (patch.object(ir, "attend"), patch.object(ir, "snapshot", return_value=self.session) as camera,
+                  patch.object(air, "bluetooth_identity", return_value=21) as bt,
+                  patch.object(request.subprocess, "run") as launch):
+                # A delayed Apple request can follow the first offer. Two
+                # post-opening observations must still attest to the same pair.
+                offered = sample(history=1)
+                registry.side_effect = [offered, offered, offered, sample(), sample()]
+                self.assertEqual(request.postflight(initial, finder_bt=21), 0)
+                launch.assert_called_once_with(["/usr/bin/open", str(request.FINDER)], check=True, timeout=5)
+                launch.reset_mock()
+                registry.side_effect = [offered, offered, offered, sample(port=16)]
+                self.assertEqual(request.postflight(initial, finder_bt=21), 77)
+                launch.assert_called_once()
+                launch.reset_mock()
+                for changed in (sample(port=16), sample(IOLinkStatus=0), []):
+                    registry.side_effect = [offered, offered, changed]
+                    self.assertRaises(ValueError, request.postflight, initial, finder_bt=21)
+                launch.assert_not_called()
+                registry.side_effect = None
+                registry.return_value = offered
+                self.assertEqual(request.postflight(initial, finder_bt=21), 77)
+                launch.assert_called_once()
+                launch.reset_mock()
+                bt.return_value = 22
+                self.assertRaises(ValueError, request.postflight, initial, finder_bt=21)
+                bt.return_value = 21
+                camera.return_value = None
+                self.assertRaises(ValueError, request.postflight, initial, finder_bt=21)
+                for values in (sample(history=True), sample(history=3), sample(OrchardPeerStartHistory=9)):
+                    registry.return_value = values
+                    self.assertEqual(request.postflight(initial, finder_bt=21), 77)
+                launch.assert_not_called()
             registry.side_effect = [sample(port=17+i%2) for i in range(21)]
             self.assertEqual(request.postflight(initial), 77)
             registry.side_effect = None
@@ -171,6 +208,13 @@ class Desktop(unittest.TestCase):
                 run.side_effect = [passed, passed, subprocess.CompletedProcess([], 77)]
                 self.assertEqual(request.run(root, start=True), 77)
                 result.assert_called_once_with(("boot", "link", "camera"))
+                run.side_effect = None
+                result.return_value = 0
+                with patch.object(request, "finder_preflight", return_value=30):
+                    home.side_effect = [0, 77]
+                    self.assertEqual(request.run(root, start=True, finder=True), 77)
+                    result.assert_called_with(("boot", "link", "camera"), finder_bt=30)
+                    home.assert_called_with()
 
     def test_helper_file_must_be_unique_and_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:

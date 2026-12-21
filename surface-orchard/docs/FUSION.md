@@ -32,13 +32,16 @@ chainloading `/SB2/run/OpenCore.efi`. No cache check or second selection.
 
 ```sh
 sudo -v
-./orchard peer-start --start --usb "$KINGSTON"
+./orchard peer-start --start --usb "$KINGSTON" --finder
 ./orchard airdrop
 ./orchard continuity --events
 ./orchard continuity --handoff
 ```
 
 Confirm `PEER` only if still present. This can stall the machine.
+The optional `--finder` opens Apple's AirDrop view once, after the
+local port pair is stable. Omit it to leave Finder alone. **Do not
+run both variants.** No file or recipient is selected for you.
 The [driver](NATIVE-WIFI.md#desktop-peer-startup) consumes one short
 request, **not** a standing authorization. Opening the AirDrop pane in
 Finder, seeing the other device and receiving a test file are different

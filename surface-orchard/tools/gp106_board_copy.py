@@ -75,6 +75,8 @@ def collect(parent, helper):
         original = os.fstat(out.fileno())
         require(subprocess.run([*ADMIN, helper, "--capture"], stdout=out, timeout=30).returncode == 0,
                 "No verified board result. Do not retry on this boot.")
+        out.flush()
+        os.fsync(out.fileno())
     with os.fdopen(os.open(pending, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
         info = os.fstat(src.fileno())
         require(os.path.samestat(original, info) and info.st_nlink == 1 and info.st_size == LENGTH and
@@ -115,4 +117,5 @@ def attended(root, mounts, pair):
             path = collect(root / "private", helper)
         print("Verified two passes, release and private readback:", path.relative_to(root))
         print("Untrusted diagnostic data. No flashing, NVRAM writes or GPU execution.")
+        print("Review offline without another hardware request: ./orchard gpu-review", path.relative_to(root))
         return 0

@@ -3148,6 +3148,18 @@ IEEE 802.11 medium. A paired port alone no longer makes the command
 succeed. This readback issues no second request. It is local evidence,
 not proof of synchronization, file delivery or clipboard exchange.
 
+The optional `--finder` on this same request checks the Apple-signed
+AirDrop launcher and powered controller before starting. Two matching
+observations of the offer or claim, finished worker, two roles and
+wireless medium precede opening Finder. The helper checks the original
+camera state, Bluetooth controller, link and peer again before opening.
+It discards both samples and requires two fresh matching Apple claims
+on that pair within the original ten-second observation window. The
+subsequent `airdrop` check tests local transport prerequisites only.
+A missing claim is **not** a reason to reset the service or run a
+second startup. The launch preflight passed on plain macOS; the
+post-offer path is covered by fixtures, not yet by this hardware.
+
 **Plain boot, December 21:** the station was active on 36, but its
 BSD auto medium was still Ethernet. The peer service ignored the port
 as non-Wi-Fi 505 ms after Wi-Fi added it. This differs from Ready's

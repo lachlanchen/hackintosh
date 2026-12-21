@@ -44,8 +44,8 @@ sudo -v
 3. When Terminal says to click **Still**, the app comes forward again.
    Check the selection and click **Still** once before the deadline
    (at most 30 seconds). Terminal shows the remaining time using the
-   driver's actual deadline, which can be shorter. The button checks live approval even if the
-   status text still shows the old locked state.
+   driver's actual deadline, which can be shorter. The installed viewer
+   checks live approval when clicked even if it still says locked.
    Starting a color stream instead cancels the pending preview. Check
    that the white light goes out. Terminal waits for the same service to
    report a stopped exposure and for the camera client to close. Neither
@@ -58,6 +58,12 @@ it rechecks the signed viewer, driver identity and live ticket. It does
 not select a camera or click **Still**. To launch the viewer yourself,
 use `--prepare-still` **instead**. Do not run both. Seeing the format
 alone does not mean an exposure is possible on this boot.
+
+The next viewer build also refreshes the remaining seconds while the
+idle infrared window is active. Losing focus, starting a capture or
+changing cameras stops the countdown. It cannot renew the driver's
+deadline or trigger a capture. This is a source and host-test change,
+not a replacement for the installed signed app.
 
 Do not repeat an interrupted test. An expired ticket, a different
 controller, power transition or unconfirmed shutdown is a stop, not

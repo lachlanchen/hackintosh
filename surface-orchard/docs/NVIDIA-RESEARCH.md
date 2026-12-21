@@ -4629,6 +4629,18 @@ python3 -B tools/check_gp106_vbios.py --shadow --image "$SAVED_ROM"
 For the **macOS board copy only**, keep all 576 KiB and run:
 
 ```sh
+./orchard gpu-review "$SAVED_BOARD"
+```
+
+Use a regular private file owned by the current user, not a link. The
+small [standalone reader](../tools/gp106_saved_window.cpp) builds with
+the local developer tools. It reads only that copy, not PCI, the USB
+or the network. A zero exit requires the historical Surface metadata,
+consistent versions, 63/89 block estimates and no detected packing
+conflicts. That is stricter than the legacy survey, not an approval to
+execute firmware. Run the longer survey separately for comparison:
+
+```sh
 python3 -B tools/check_gp106_vbios.py --shadow --board-window --image "$SAVED_BOARD"
 ```
 
@@ -4647,6 +4659,18 @@ exit status still describes **only** agreement with the historical
 estimate. It never selects a bank for the GPU. Five generated 512 KiB
 banks with repeated prefixes passed; five shorter periods and 35 changes
 in the repeated bytes failed.
+
+**PRE_OS partial words.** The [GP106 uploader](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/bios_gp106.c#L53-L74)
+reads a whole final word from its source; the Orchard host model
+supplies zero for missing bytes. The offline and uninstalled cold
+readers now flag a misaligned PRE_OS data origin, nonzero tail or
+rounded end beyond the stored program, even when the next object
+starts with zeros. The byte range is relative to that program's
+[descriptor](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/common/vbios/bios.c#L564-L576),
+not the end of the whole aperture. Eight generated matching windows
+passed and eleven negative cases were refused. The two host builds
+produced the same 20 objects. The Run capture driver is unchanged;
+neither the EFI reader nor that driver executes PRE_OS.
 
 This reads an existing **regular file** only. No PCI access, live
 registry lookup or firmware upload. The source can be a previously

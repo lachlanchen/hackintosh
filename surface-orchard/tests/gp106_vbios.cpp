@@ -1,4 +1,7 @@
 #include "../gpu/gp106/DevinitLayout.hpp"
+#ifdef ORCHARD_SAVED_SHADOW
+#include "../tools/gp106_saved_window.hpp"
+#endif
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -393,7 +396,7 @@ void replayChecks() {
 }
 #endif
 
-int saved(bool board) {
+int savedImage(bool board) {
     Buffer bytes(maxBytes + 1);
     const size_t n = std::fread(bytes.data(), 1, bytes.size(), stdin);
     if (std::ferror(stdin) || n > maxBytes) return 1;
@@ -607,25 +610,8 @@ static Buffer cacheRecord() {
 }
 #endif
 #ifdef ORCHARD_SAVED_SHADOW
-// The strict reader must reject the product mismatch first. Only the
-// separate survey translation can compare it, without returning a layout.
 static bool shadowRecord(const Buffer &b,CacheGeometry &geometry,bool window=false) {
-    geometry={};
-    size_t span=b.size();
-    if (window) {
-        constexpr size_t bank=0x80000,tail=0x10000;
-        if (span!=bank+tail) return false;
-        const auto *base=b.data(),*end=base+bank;
-        // Compare the complete alias, not just a second signature. Reject
-        // a torn header or smaller repeated banks rather than trimming them.
-        if ((end[0]==0x55 && end[1]==0xaa) || !std::memcmp(base+2,end+2,tail-2)) {
-            if (std::memcmp(base,end,tail) || !std::memcmp(base,base+bank/2,bank/2)) return false;
-            span=bank;
-        }
-    }
-    Layout strict{};
-    return inspect({b.data(),span},strict)==Result::wrongDevice && !strict.images &&
-           surfaceCacheRecord({b.data(),span},&geometry);
+    return saved::record({b.data(),b.size()},geometry,window);
 }
 
 static void checkShadow() {
@@ -699,40 +685,7 @@ static int savedShadow(bool window) {
     const auto n=std::fread(b.data(),1,b.size(),stdin);
     if (std::ferror(stdin) || n==b.size()) return 77;
     b.resize(n);
-    CacheGeometry g{};
-    if (!shadowRecord(b,g,window)) {
-        std::puts("No full matching Surface record chain. No firmware approval.");
-        return 77;
-    }
-    if (window) std::puts(!std::memcmp(b.data(),b.data()+0x80000,0x10000) ?
-        "Window: 512 KiB followed by its exact first 64 KiB." : "Window: no 512 KiB repeat.");
-    std::puts("Surface metadata only: 1C20 / 1C00, zero BIT i product, 86.06.62.00.01, tails 2/1.");
-    std::puts("No programming layout, measured capacity, firmware approval or CUDA result.");
-    if (!g.banks) {
-        std::puts("Not a full bank or board window. No bank count or placement estimate.");
-        return 77;
-    }
-    std::printf("E0 count: %u.\n",g.banks);
-#ifdef ORCHARD_EFI_PACKING
-    using Check=CacheGeometry::Check;
-    if (g.check==Check::measured) {
-        std::printf("Version records: %s.\n",g.biosData ? "B and i agree" : "i only");
-        const char *names[]={"table tail","script tail","boot status","source pointers",
-                             "table span","instruction transfer","data transfer","data alignment","gap before tables"};
-        if (!g.conflicts) std::puts("No packing conflict in these checks. Not a transfer test.");
-        else for (unsigned bit=0;bit<sizeof(names)/sizeof(*names);++bit)
-            if (g.conflicts&(1u<<bit)) std::printf("Packing concern: %s.\n",names[bit]);
-    } else if (g.check==Check::biosConflict) std::puts("Version records conflict; packing not compared.");
-    else if (g.check==Check::pointers) std::puts("Source disagreement; packing not compared.");
-    else std::puts("Packing comparison unavailable.");
-#endif
-    if (!g.init) return 77;
-    std::printf("Estimated DEVINIT blocks IMEM/DMEM: %u/%u.\n",g.init>>16,g.init&65535);
-    if (g.combined)
-        std::printf("With PRE_OS: %u/%u.\n",g.combined>>16,g.combined&65535);
-    const bool same=g.init==((63u<<16)|89u);
-    std::puts(same ? "Matches the One estimate only." : "Estimate differs from One.");
-    return same ? 0 : 77;
+    return saved::report({b.data(),b.size()},window,false);
 }
 #endif
 #ifdef ORCHARD_BOARD_OWNER
@@ -850,8 +803,8 @@ int main(int argc, char **argv) {
         return 0;
     }
 #endif
-    if (argc == 2 && !std::strcmp(argv[1], "--saved")) return saved(false);
-    if (argc == 2 && !std::strcmp(argv[1], "--saved-board")) return saved(true);
+    if (argc == 2 && !std::strcmp(argv[1], "--saved")) return savedImage(false);
+    if (argc == 2 && !std::strcmp(argv[1], "--saved-board")) return savedImage(true);
     if (argc != 1) return 1;
 #ifdef ORCHARD_REPLAY
     replayChecks();

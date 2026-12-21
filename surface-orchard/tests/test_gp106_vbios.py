@@ -9,13 +9,66 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from check_gp106_vbios import BOARD_BYTES, check, compare_saved, read_saved
+from check_gp106_vbios import BOARD_BYTES, check, compare_saved, read_saved, review_window
 import board_footprint as footprint
 import compare_board as local
 from fusion_state import GPU
 
 
 class SavedRomTests(unittest.TestCase):
+    def test_window_review_private_and_unchanged(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch("check_gp106_vbios.window_reader") as reader,
+              patch("check_gp106_vbios.subprocess.run") as run):
+            path = Path(tmp) / "board.rom"
+            bad = path.with_name("other")
+            data = bytes(BOARD_BYTES)
+            for size in (0, BOARD_BYTES-1, BOARD_BYTES+1):
+                path.write_bytes(bytes(size))
+                path.chmod(0o600)
+                self.assertRaises(ValueError, review_window, path)
+            path.write_bytes(data)
+            path.chmod(0o644)
+            self.assertRaises(ValueError, review_window, path)
+            path.chmod(0o600)
+            bad.symlink_to(path)
+            self.assertRaises(ValueError, review_window, bad)
+            bad.unlink()
+            os.link(path, bad)
+            self.assertRaises(ValueError, review_window, path)
+            bad.unlink()
+            reader.assert_not_called()
+            run.assert_not_called()
+            reader.return_value = Path("reader")
+            for rc in (0, 77):
+                run.return_value.returncode = rc
+                self.assertEqual(review_window(path), rc)
+                run.assert_called_with([reader.return_value], input=data, timeout=20)
+            def change(*args, **kwargs):
+                path.rename(bad)
+                path.write_bytes(data)
+                path.chmod(0o600)
+                return subprocess.CompletedProcess(args, 0)
+            run.side_effect = change
+            self.assertRaises(ValueError, review_window, path)
+            bad.unlink()
+            reader.side_effect = change
+            run.reset_mock()
+            self.assertRaises(ValueError, review_window, path)
+            run.assert_not_called()
+
+    def test_saved_reader_links_only_image_parsers(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("check_gp106_vbios.subprocess.run") as run:
+            from check_gp106_vbios import window_reader
+            window_reader(Path(tmp))
+            survey, host = [c.args[0] for c in run.call_args_list]
+            self.assertIn("-DORCHARD_EFI_CACHE_SURVEY", survey)
+            self.assertNotIn("-DORCHARD_EFI_CACHE_SURVEY", host)
+            for cmd in (survey, host):
+                self.assertIn("-DORCHARD_HOST_PREOS", cmd)
+                self.assertIn("-fsanitize=address,undefined", cmd)
+            self.assertEqual({p.name for p in survey + host if isinstance(p, Path) and p.suffix == ".cpp"},
+                             {"gp106_saved_window.cpp", "Vbios.cpp"})
+
     def test_shadow_never_reads_as_reference_or_power_input(self):
         with patch("check_gp106_vbios.read_saved") as read, patch("check_gp106_vbios.subprocess.run") as run:
             for mixed in (dict(nvgpu=Path("ref")),dict(proof=True),dict(sequence=True),dict(port=True),
@@ -73,6 +126,11 @@ class SavedRomTests(unittest.TestCase):
             text=local.offline_layout(reference,pin,0x1c00,2,surface=True)
             self.assertIn("DEVINIT packing concerns: gap before tables.",text)
             run.return_value.stdout=struct.pack("<IIII",63,89,1,512)
+            text=local.offline_layout(reference,pin,0x1c00,2,surface=True)
+            self.assertIn("Program packing concerns: PRE_OS data word.",text)
+            run.return_value.stdout=struct.pack("<IIII",63,89,0,512)
+            self.assertRaises(ValueError,local.offline_layout,reference,pin,0x1c00,2,surface=True)
+            run.return_value.stdout=struct.pack("<IIII",63,89,1,1024)
             self.assertRaises(ValueError,local.offline_layout,reference,pin,0x1c00,2,surface=True)
             run.side_effect=subprocess.CalledProcessError(77,"check-bank")
             self.assertRaises(subprocess.CalledProcessError,local.offline_layout,reference,pin,0x1c00,2,surface=True)

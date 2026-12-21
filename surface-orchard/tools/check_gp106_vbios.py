@@ -281,6 +281,46 @@ def nvdriver_reference(folder, work):
     return ["-DORCHARD_NVDRIVER_REFERENCE",lib]
 
 
+def build_survey(work, flags):
+    # Keep the permissive metadata walk in a different translation unit.
+    survey = work / "survey.o"
+    flags.extend(["-DORCHARD_EFI_CHAIN", "-DORCHARD_EFI_PACKING", "-DORCHARD_HOST_PREOS"])
+    subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags, "-DORCHARD_EFI_CACHE_SURVEY",
+                    "-c", ROOT/"gpu/gp106/Vbios.cpp", "-o", survey], timeout=180, check=True)
+    return survey
+
+
+def window_reader(work):
+    flags = ["-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=address,undefined",
+             "-fno-sanitize-recover=all"]
+    survey = build_survey(work, flags)
+    exe = work / "review-window"
+    subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags, "-DORCHARD_EFI_CACHE",
+                    ROOT/"tools/gp106_saved_window.cpp", ROOT/"gpu/gp106/Vbios.cpp", survey,
+                    "-o", exe], check=True, timeout=180)
+    return exe
+
+
+def review_window(path):
+    """A private copy only. No device, trial, transfer worker or upstream code."""
+    info = path.lstat()
+    if (not os.getuid() or os.getuid() != os.geteuid() or not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid() or info.st_nlink != 1 or info.st_mode & 0o077
+            or info.st_size != BOARD_BYTES):
+        raise ValueError("Expected a private 576 KiB board capture owned by this user")
+    with tempfile.TemporaryDirectory() as tmp:
+        reader = window_reader(Path(tmp))
+        data = read_saved(path)
+        if not _unchanged(info, path.lstat()) or len(data) != BOARD_BYTES:
+            raise ValueError("Board file changed before review")
+        result = subprocess.run([reader], input=data, timeout=20)
+        if result.returncode not in (0, 77):
+            result.check_returncode()
+        if not _unchanged(info, path.lstat()):
+            raise ValueError("Board file changed during review. Disregard the report.")
+        return result.returncode
+
+
 def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_rom=None,
           reference_sha256=None, proof=False, dmem_words=False, nvdriver=None, shadow=False, board_window=False):
     sequence = sequence or port
@@ -309,10 +349,7 @@ def check(nouveau, image, nvgpu=None, sequence=False, port=False, *, reference_r
                  "-fno-sanitize-recover=all"]
         extra = reference(nouveau, work, flags) if nouveau else []
         if shadow:
-            survey = work / "survey.o"
-            flags.extend(["-DORCHARD_EFI_CHAIN", "-DORCHARD_EFI_PACKING"])
-            subprocess.run(["/usr/bin/clang++", "-std=c++17", *flags, "-DORCHARD_EFI_CACHE_SURVEY",
-                            "-c", ROOT/"gpu/gp106/Vbios.cpp", "-o", survey], timeout=600, check=True)
+            survey = build_survey(work, flags)
             extra.extend(["-DORCHARD_EFI_CACHE", "-DORCHARD_SAVED_SHADOW", survey])
         if nouveau and nvgpu:
             extra.append("-DORCHARD_BANK_REPLAY")

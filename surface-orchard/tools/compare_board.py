@@ -16,7 +16,8 @@ from trial_fusion import baseline, login_snapshot, observe, profile_name, stoppe
 
 EXPANSION_BYTES = 0x80000
 PACKING = ("table tail", "script tail", "boot status", "source pointers",
-           "table span", "instruction transfer", "data transfer", "data alignment", "gap before tables")
+           "table span", "instruction transfer", "data transfer", "data alignment", "gap before tables",
+           "PRE_OS data word")
 
 
 def _reference(reference, pin, bank):
@@ -105,10 +106,11 @@ def offline_layout(reference, pin, product, count, *, bank=False, surface=False)
     notes = ""
     if surface:
         imem,dmem,preos,flags = struct.unpack("<IIII",out)
-        if flags >= 1<<len(PACKING):
+        if flags >= 1<<len(PACKING) or (flags & 512 and not preos):
             raise ValueError("Unknown packing result")
         found = [label for bit,label in enumerate(PACKING) if flags&(1<<bit)]
-        notes = "DEVINIT packing concerns: " + (", ".join(found) or "none of the checked cases") + ". "
+        label = "Program" if flags & 512 else "DEVINIT"
+        notes = label + " packing concerns: " + (", ".join(found) or "none of the checked cases") + ". "
     else:
         imem,dmem,preos = struct.unpack("<III",out)
     if not (1<=imem<=256 and 1<=dmem<=256 and preos in (0,1)):
