@@ -2214,6 +2214,17 @@ preview, the other person's received picture and their video on your
 screen. If only their video freezes, that alone says nothing about
 outgoing capture. Do not restart the extension during a call.
 
+Run `./orchard camera-call` soon after a freeze. This checks the current
+driver state and three minutes of local video events on this boot.
+`--minutes N` accepts 1 to 60. It neither connects to a camera nor reads
+any chat history. No images, client names or raw messages are printed.
+Build 11's activity counts are separate from build 12, even if macOS
+identifies a build by its export location. A timeout can persist in the
+registry after a stream closes. A recorded error does not, by itself,
+identify which app was using the camera. Code 77 means a problem or
+missing evidence. Zero means build 12 activity with no recognized local
+fault in the window, not a successful video call.
+
 ### Unused IR approval
 
 **2026-12-16, original isolated build.** The original mapped driver checks

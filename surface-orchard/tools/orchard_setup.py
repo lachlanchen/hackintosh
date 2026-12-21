@@ -44,6 +44,9 @@ def main(argv=None):
     commands = p.add_subparsers(dest="action")
     checks = {"doctor": [], "cameras": ["--check-cameras"], "startup": ["--check-startup"],
               "gpu": ["--check-gpu"], "airdrop": ["--check-airdrop"]}
+    call = commands.add_parser("camera-call", allow_abbrev=False,
+                               help="check recent Orchard video status and local faults without opening the camera")
+    call.add_argument("--minutes", default=3, type=int, metavar="N", help="1 to 60, default 3")
     for action in checks:
         cmd = commands.add_parser(action, allow_abbrev=False, help=f"read-only {action} checks")
         if action == "gpu":
@@ -267,6 +270,11 @@ def main(argv=None):
             cmd.add_argument("--check", action="store_true",
                              help="check the archive, idle driver and installation prerequisites without installing")
     args = p.parse_args(argv)
+    if args.action == "camera-call":
+        if not 1 <= args.minutes <= 60:
+            p.error("Use --minutes from 1 to 60")
+        from camera_call import report
+        return report(args.minutes)
     if args.action == "gpu" and (args.help_query_gpu or args.query_gpu is not None or args.format is not None):
         from check_gpu import PCI_FIELDS, query_pci
         if args.help_query_gpu:
