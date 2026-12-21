@@ -92,6 +92,64 @@ def startup(pid):
 
 MISSING_AWDL = "Cannot create AWDL interface because the device is missing the capability"
 AWDL_FAILED = "Failed to create interface AWDL on "
+ACTIVITY_AGENT = "/System/Library/PrivateFrameworks/UserActivity.framework/Agents/useractivityd"
+OFFER_FORMAT = ("ADVERTISING:%{public}@ %{public}@ type=%{private}@%{private}@ "
+                "at %{public}@ opts=%{public}@")
+
+
+def offer_records(raw, boot, pid, start, end):
+    """Count local 24G720 availability flags, not copies or received items."""
+    seen = set()
+    for line in raw.splitlines():
+        try:
+            row = json.loads(line)
+            if (not isinstance(row, dict) or row.get("formatString") != OFFER_FORMAT or
+                    row["processImagePath"] != ACTIVITY_AGENT or row["subsystem"] != "com.apple.useractivity" or
+                    row["category"] != "main" or type(row["processID"]) is not int or row["processID"] != pid or
+                    UUID(row["bootUUID"]) != boot):
+                continue
+            stamp = datetime.strptime(row["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
+            ticks, message = row["machTimestamp"], row["eventMessage"]
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError):
+            continue
+        if (not start <= stamp < end or type(ticks) is not int or ticks <= 0 or
+                not isinstance(message, str) or not message.startswith("ADVERTISING:") or
+                message.count(" opts=") != 1):
+            continue
+        # Do not parse, return or log the activity description preceding the options.
+        opts = message.partition(" opts=")[2]
+        if len(opts) > 512 or not re.fullmatch(r"\{\s*(?:UA[A-Za-z]+ = [01];\s*)+\}", opts):
+            continue
+        pairs = re.findall(r"(UA[A-Za-z]+) = ([01]);", opts)
+        flags = dict(pairs)
+        if len(flags) == len(pairs) and flags.get("UAPasteboardAvailable") == "1":
+            seen.add(ticks)
+    return len(seen)
+
+
+def recent_offers(session, pid):
+    if not isinstance(session, str) or type(pid) is not int or not 1 < pid <= 0x7fffffff:
+        return None
+    args = ("/bin/ps", "-p", str(pid), "-o", "lstart=")
+    try:
+        boot = UUID(session)
+        if not boot.int:
+            return None
+        launch = read(*args)
+        began = datetime.strptime((launch or b"").decode("ascii").strip(), "%a %b %d %H:%M:%S %Y")
+    except ValueError:
+        return None
+    end = datetime.now().replace(microsecond=0)
+    start = max(began, end - timedelta(minutes=3))
+    if end <= start:
+        return None
+    predicate = (f'processID == {pid} AND subsystem == "com.apple.useractivity" AND '
+                 'eventMessage BEGINSWITH "ADVERTISING:" AND eventMessage CONTAINS "UAPasteboardAvailable"')
+    raw = read("/usr/bin/log", "show", "--style", "ndjson", "--no-backtrace", "--predicate", predicate,
+               "--start", str(start), "--end", str(end), timeout=30)
+    if raw is None or read(*args) != launch:
+        return None
+    return offer_records(raw, boot, pid, start.timestamp(), end.timestamp())
 
 
 def _peer_rows(raw, boot, start, end):
@@ -338,6 +396,7 @@ def observe(*, events=False, handoff_only=False):
     print("Restriction preferences: allow Handoff:", settings[3], "allow AirDrop:", settings[4])
     print("Sharing, Rapport, user activity services running:", *processes)
     print("System Bluetooth preference:", single_instance())
+    offers = recent_offers(boot, first[2][0]) if events and first else None
     history = startup(service.pid) if events and service.running else None
     early = peer_startup(boot, original[0][0]) if events and original[0] and not handoff_only else None
     later, _, present, current = bt.sample()
@@ -372,6 +431,10 @@ def observe(*, events=False, handoff_only=False):
         advertising, scanning, airdrop = first[0][1]
         activity, = first[2][1]
         print("Local Handoff listeners: advertising", advertising, "scanning", scanning, "activity", activity)
+        if events:
+            print("Local clipboard availability records, last three minutes:",
+                  offers if offers is not None and later == boot else "unknown",
+                  "(not copies or receipt; missing records are inconclusive)")
         print("Local AirDrop service listener:", airdrop, "(not transport)")
         print("Local prerequisites only. Apple Account, peer reception and paste not checked.")
         return 0 if all((stable, same, all(processes), enabled, advertising, scanning, activity)) else 77

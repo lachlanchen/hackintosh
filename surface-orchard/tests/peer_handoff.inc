@@ -52,6 +52,10 @@ static void parkIdlePort() {
     c.work.gate=false;
     using A=OrchardPeerOwner::Advance;
     auto prime=[&] { return c.owner.standbyService(&c,&path->host,false); };
+#ifdef ORCHARD_PEER_STEADY
+    assert(prime()==A::waiting && !c.client);
+    assert(prime()==A::waiting && c.client && !path->port().waiting);
+#endif
     assert(prime()==A::waiting);
     auto &p=path->port();
     p.open=p.base=p.peer->bsd=true;
@@ -155,7 +159,12 @@ extern "C" void peer_handoff_begin(orchard_probe *first,orchard_probe *second,t_
         h.associated=h.published=1;
         c.work.gate=false;
         assert(c.owner.service(&c,&h,path->token)==OrchardPeerOwner::Advance::renewing);
+#ifdef ORCHARD_PEER_STEADY
+        // Prepare, attach, publish, park, then renew. No spare gate turn.
+        assert(!path->port().accepted && c.work.calls==5);
+#else
         assert(!path->port().accepted && c.work.calls==3);
+#endif
         c.work.gate=true;
         path->leave(1);
         return;

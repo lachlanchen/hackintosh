@@ -2,18 +2,44 @@
 // Run only through the attended USB trial. No file name, address, image
 // length or hardware command can be specified by the caller.
 #include "RequestEnvironment.h"
+#include "CaptureVideo.h"
+#include "../../fusion/ServiceAbsence.h"
+#include "../../tools/ConsoleSession.h"
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <errno.h>
 
 static const size_t bytes=0x90000;
 
-static bool outputReady(void) {
+static bool outputReady(uid_t owner) {
     struct stat st;
     int fd=STDOUT_FILENO, flags=fcntl(fd,F_GETFL);
     return flags>=0 && (flags&O_ACCMODE)==O_WRONLY && !(flags&O_APPEND) &&
-        !fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_uid!=0 && st.st_nlink==1 &&
+        !fstat(fd,&st) && S_ISREG(st.st_mode) && owner && st.st_uid==owner && st.st_nlink==1 &&
         (st.st_mode&07777)==0600 && !st.st_size && lseek(fd,0,SEEK_CUR)==0;
+}
+
+typedef struct { uid_t owner; uint64_t video; } CaptureSession;
+
+static bool attended(CaptureSession session) {
+    if (getuid() || geteuid() || !isatty(STDIN_FILENO) || !isatty(STDERR_FILENO) ||
+        tcgetpgrp(STDIN_FILENO)!=getpgrp() || tcgetpgrp(STDERR_FILENO)!=getpgrp()) return false;
+    CFDictionaryRef desktop=CGSessionCopyCurrentDictionary();
+    bool ok=orchardConsoleSession(desktop,session.owner);
+    if (desktop) CFRelease(desktop);
+    if (!ok) return false;
+    io_service_t video=uniqueService("OrchardFrontVideo");
+    if (!video) return false;
+    uint64_t observed=0;
+    CFMutableDictionaryRef properties=NULL;
+    ok=IORegistryEntryGetRegistryEntryID(video,&observed)==KERN_SUCCESS &&
+       IORegistryEntryCreateCFProperties(video,&properties,NULL,0)==KERN_SUCCESS &&
+       captureVideoQuiet((__bridge NSDictionary *)properties,session.video,observed) &&
+       serviceAbsent("OrchardCamera") && serviceAbsent("OrchardCameraUserClient") &&
+       serviceAbsent("OrchardFrontVideoClient");
+    if (properties) CFRelease(properties);
+    IOObjectRelease(video);
+    return ok;
 }
 
 static bool present(io_service_t service,QualificationReport stage) {
@@ -23,26 +49,37 @@ static bool present(io_service_t service,QualificationReport stage) {
         snapshot(service)==stage;
 }
 
-static bool advance(io_service_t s,QualificationReport stage,CFStringRef key,QualificationReport next) {
-    return geteuid()==0 && isatty(STDIN_FILENO) && outputReady() && present(s,stage) &&
-        IORegistryEntrySetCFProperty(s,key,kCFBooleanTrue)==KERN_SUCCESS && present(s,next);
+static bool advance(CaptureSession session,io_service_t s,QualificationReport stage,
+                    CFStringRef key,QualificationReport next) {
+    return outputReady(session.owner) && present(s,stage) && attended(session) &&
+        IORegistryEntrySetCFProperty(s,key,kCFBooleanTrue)==KERN_SUCCESS &&
+        present(s,next) && attended(session);
 }
 
 static bool collect(io_service_t s) {
-    if (!advance(s,WaitingForIdentity,CFSTR("IdentifyGP106"),WaitingForMemory)) return false;
+    struct stat st;
+    if (fstat(STDOUT_FILENO,&st) || !outputReady(st.st_uid)) return false;
+    CaptureSession session={st.st_uid,0};
+    io_service_t video=uniqueService("OrchardFrontVideo");
+    if (!video) return false;
+    kern_return_t result=IORegistryEntryGetRegistryEntryID(video,&session.video);
+    IOObjectRelease(video);
+    if (result!=KERN_SUCCESS || !session.video) return false;
+    if (!advance(session,s,WaitingForIdentity,CFSTR("IdentifyGP106"),WaitingForMemory)) return false;
     fprintf(stderr,"GTX 1060 identity verified and released.\n");
-    if (!advance(s,WaitingForMemory,CFSTR("QualifyTrainingMemory"),WaitingForSize)) return false;
+    if (!advance(session,s,WaitingForMemory,CFSTR("QualifyTrainingMemory"),WaitingForSize)) return false;
     fprintf(stderr,"Host pages released.\n");
-    if (!advance(s,WaitingForSize,CFSTR("InspectGP106Inventory"),InitNeeded)) return false;
+    if (!advance(session,s,WaitingForSize,CFSTR("InspectGP106Inventory"),InitNeeded)) return false;
     fprintf(stderr,"Cold marker confirmed. Reading the fixed window twice.\n");
-    if (!advance(s,InitNeeded,CFSTR("CaptureSurfaceGP106ROM"),BoardCopied)) return false;
+    if (!advance(session,s,InitNeeded,CFSTR("CaptureSurfaceGP106ROM"),BoardCopied)) return false;
     NSData *image=property(s,CFSTR("OrchardGP106BoardCopy"));
     NSData *fingerprint=property(s,CFSTR("OrchardBoardFingerprint"));
     uint8_t digest[CC_SHA256_DIGEST_LENGTH];
     if (![image isKindOfClass:NSData.class] || image.length!=bytes ||
         memcmp(image.bytes,"\x55\xaa",2) || ![fingerprint isKindOfClass:NSData.class] ||
         fingerprint.length!=sizeof(digest) || !CC_SHA256(image.bytes,(CC_LONG)bytes,digest) ||
-        memcmp(fingerprint.bytes,digest,sizeof(digest)) || !present(s,BoardCopied) || !outputReady())
+        memcmp(fingerprint.bytes,digest,sizeof(digest)) || !present(s,BoardCopied) ||
+        !outputReady(session.owner) || !attended(session))
         return false;
     size_t sent=0;
     while (sent<bytes) {
@@ -51,7 +88,7 @@ static bool collect(io_service_t s) {
         if (n<=0) return false;
         sent+=(size_t)n;
     }
-    return !fsync(STDOUT_FILENO) && present(s,BoardCopied);
+    return !fsync(STDOUT_FILENO) && present(s,BoardCopied) && attended(session);
 }
 
 int main(int argc,const char **argv) {

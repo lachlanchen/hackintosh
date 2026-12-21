@@ -1,5 +1,34 @@
 # Intermittent stalls on Surface Book 2
 
+## Visit desktop
+
+**December 21, 2026, 24G720.** Two Visit sessions reached macOS.
+The owner reported a stall near the peer startup workflow in both. The
+retained evidence ends around the manual confirmation, not a proven
+registry submission, Apple claim or driver fault. Neither session has a
+confirmed GTX command or IR exposure at the stop. No matching panic
+was found. The shorter second preflight did not prevent the second stall.
+Do not diagnose a cause from the last line, or repeat the Visit request.
+
+The machine returned to plain boot. The two recovery volumes were separated
+and the 1,042 recovery files verified. Native Wi-Fi joined on channel 36
+and passed six of six interface-bound HTTPS checks over two minutes
+without changing the independent default route. Bluetooth was powered,
+and the touchscreen service ran. The normal input
+path reported 400 ms but lacked the USB typing-guard marker. The separate
+[WeChat freeze](../CAMERA.md#video-call-recovery) is not proof of the
+same failure. One battery pack reported 100% charge at 4.1% full/design.
+The other pack had no fresh sample. This is not combined capacity.
+
+A later sample during preflight had 151 readings in 15 seconds. Peak
+open files were 6,721 of 10,240, with no low-headroom reading. The OS
+reported a 100% CPU speed limit at the check. Neither sample covers
+the earlier freeze. No system file limit, sync or power policy changed.
+
+[Steady](../FUSION.md#steady) separates the startup stages and records only
+fixed step names in the private checkout. This is a testable change, not
+a demonstrated cure. Plain startup and its Intel display remain separate.
+
 ## Run desktop
 
 **December 21, 2026, 24G720.** Run reached the desktop before a stall

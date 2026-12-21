@@ -160,6 +160,21 @@ class Automatic(unittest.TestCase):
         self.loaded += f"{state.WIFI} (1.0.0) {auto.RUN_UUID}\n"
         self.assertNotIn("auto_visit", self.observation())
 
+    def test_steady_does_not_depend_on_gtx_or_allow_mixed_boot_markers(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.STEADY_UUID)
+        data = self.observation()
+        self.assertTrue(state.station_matches(data, [self.card]))
+        self.assertFalse(data["auto_gtx_loaded"])
+        self.assertNotIn("auto_visit", data)
+        full = dict(data, auto_passive=True)
+        self.assertEqual(state.automatic_profile(full), "steady.cfg")
+        for key in ("auto_steady", "auto_policy", "auto_map", "auto_home36", "auto_passive",
+                    "auto_wireless", "auto_share", "auto_ready", "auto_peer", "auto_late"):
+            self.assertEqual(state.automatic_profile(full | {key: 1}), "private channel observer")
+        self.assertEqual(state.automatic_profile(full | {"auto_visit": True}), "private channel observer")
+        self.loaded += f"{state.WIFI} (1.0.0) {auto.VISIT_UUID}\n"
+        self.assertNotIn("auto_steady", self.observation())
+
     def test_peer_station_is_independent_and_cannot_grant_manual_requests(self):
         self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.PEER_UUID)
         data = self.observation()

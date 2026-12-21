@@ -2,7 +2,9 @@
 import fcntl
 import os
 from pathlib import Path
+import stat
 import subprocess
+import tempfile
 import time
 
 import check_airdrop as air
@@ -17,12 +19,14 @@ from verify_recovery import digest
 
 HELPER = "7b7a0809f562a5cc321acac99bdeae25171b8665c2b9785fc7f2f8a9c210b505"
 VISIT_HELPER = "69d05f6545dfaa6d47a099089f0b60c3ed59e7278a51556b9312c3c463d3077e"
+STEADY_HELPER = "d153281d625de8088d29e6f607fb48262c45f39837692a8488acbe1ff0cf221d"
 FINDER = Path("/System/Library/CoreServices/Finder.app/Contents/Applications/AirDrop.app")
 
 
 def reader(root, profile="run.cfg"):
     require(profile in auto.DESKTOP, "Unknown peer station")
-    prefix, pin = ("visit", VISIT_HELPER) if profile == "visit.cfg" else ("late", HELPER)
+    prefix, pin = {"run.cfg": ("late", HELPER), "visit.cfg": ("visit", VISIT_HELPER),
+                   "steady.cfg": ("steady", STEADY_HELPER)}[profile]
     for path in sorted((root / "build").glob(f"station-{prefix}.????????/request-peer")):
         info = path.lstat()
         if (path.is_file() and path.resolve(strict=True) == path and info.st_uid == os.getuid()
@@ -37,7 +41,7 @@ def current():
     # station on its own, and an early login may precede association.
     live = air.report()
     profile = state.automatic_profile(live or {})
-    require(profile in auto.DESKTOP, "Requires a Run or Visit desktop")
+    require(profile in auto.DESKTOP, "Requires a verified desktop station")
     status = ir.snapshot()
     require(status and status[0] == live["boot_session"] and status[2] in (state.IDLE, ir.DONE),
             "Camera client, expired IR request or different boot")
@@ -52,7 +56,7 @@ def current():
     return station, link, status, profile
 
 
-def verified_media(usb, *, recommend=True, profile="run.cfg"):
+def verified_media(usb, *, profile="run.cfg", live=False):
     from check_defaults import check_usb
     from stage_wireless import desktop
     trial, verify = desktop(profile)
@@ -61,7 +65,9 @@ def verified_media(usb, *, recommend=True, profile="run.cfg"):
     require(mounts[0] == usb, "Unexpected Kingston mount")
     pair = lease.base.mounted_identity(mounts)
     lease.verify_inputs(*mounts)
-    check_usb(usb, recommend=recommend)
+    # Explicit preboot audits still read the archive. Do not rescan thousands
+    # of unrelated FAT files between station snapshots on a live desktop.
+    check_usb(usb, recommend=False, live=profile if live else None)
     lease.checked_entry(usb, trial, lease.inventory(trial.profile), verify)
     require(lease.base.mounted_identity(mounts) == pair, "Recovery media changed")
     return mounts, pair
@@ -149,6 +155,49 @@ def postflight(original, *, finder_bt=None):
     return 77
 
 
+def read_progress(data):
+    """Validate a complete or interrupted attempt, never treating a gap as success."""
+    prefix = [b"prompt", b"confirmed", b"submitting", b"accepted"]
+    steps = (b"prepared", b"attached", b"published", b"paired")
+    require(0 < len(data) <= 256 and data.endswith(b"\n"), "Missing or incomplete peer record")
+    rows = data[:-1].split(b"\n")
+    status = rows[-1]
+    if rows == prefix[:3] + [b"declined"] or rows == prefix[:len(rows)]:
+        return status.decode("ascii")
+    require(rows[:4] == prefix, "Unknown peer record")
+    rest = rows[4:]
+    if status == b"unconfirmed":
+        rest.pop()
+        require(b"paired" not in rest, "Conflicting peer history")
+    require(rest == [s for s in steps if s in rest], "Changed or repeated peer history")
+    return status.decode("ascii")
+
+
+def recorded_start(parent, helper):
+    info = parent.lstat()
+    require(stat.S_ISDIR(info.st_mode) and parent.resolve(strict=True) == parent and
+            info.st_uid == os.getuid() != 0 and not info.st_mode & 0o077, "Need a private local directory")
+    directory = Path(tempfile.mkdtemp(prefix="station-", dir=parent))
+    path = directory / "progress"
+    print(f"Local peer record: private/{directory.name}/progress", flush=True)
+    with os.fdopen(os.open(path, os.O_EXCL | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "wb") as out:
+        before = os.fstat(out.fileno())
+        require(stat.S_ISREG(before.st_mode) and before.st_dev == info.st_dev and before.st_nlink == 1 and
+                before.st_uid == os.getuid() and stat.S_IMODE(before.st_mode) == 0o600 and not before.st_size,
+                "Unexpected progress file")
+        result = subprocess.run([*ADMIN, helper, "--start-recorded"], stdout=out, timeout=80).returncode
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+        after = os.fstat(f.fileno())
+        require(os.path.samestat(before, after) and before.st_mode == after.st_mode and after.st_nlink == 1 and
+                before.st_uid == after.st_uid, "Peer record changed. Do not retry.")
+        step = read_progress(f.read(257))
+    print("Last observed peer step:", step)
+    if result or step != "paired":
+        print("No confirmed pairing. Do not repeat on this boot.")
+        return 77
+    return 0
+
+
 def run(usb=None, *, start=False, finder=False):
     require(not finder or start, "The Finder option needs an attended peer startup")
     if not start:
@@ -161,10 +210,11 @@ def run(usb=None, *, start=False, finder=False):
     with (HELPERS / "request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         original = current()
+        require(original[3] == "steady.cfg", "Run and Visit are observation only after desktop stalls")
         helper = reader(lease.base.ROOT, original[3])
         require(subprocess.run([helper], timeout=12).returncode == 0,
                 "Need the joined desktop station, AC, Intel panel and separate en1 default route")
-        mounts, pair = verified_media(usb, profile=original[3])
+        mounts, pair = verified_media(usb, profile=original[3], live=True)
         require(air.observe(station_only=True, expected_link=original[1], require_home=True) == 0,
                 "No eligible 20 MHz channel. No peer request sent.")
         ir.attend()
@@ -173,7 +223,7 @@ def run(usb=None, *, start=False, finder=False):
                 reader(lease.base.ROOT, original[3]) == helper, "Station, helper or recovery drive changed")
         require(subprocess.run([ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
                 "Use sudo -v in the local Terminal first")
-        result = subprocess.run([*ADMIN, helper, "--start-once"], timeout=80).returncode
+        result = recorded_start(lease.base.ROOT / "private", helper)
         if result or not finder:
             return result or postflight(original)
         start = time.time()

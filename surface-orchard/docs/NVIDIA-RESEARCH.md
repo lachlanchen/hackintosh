@@ -4589,6 +4589,25 @@ program the PMU, launch a compute job or enable CUDA.
 
 #### Peer board copies
 
+**Current route: [Steady](FUSION.md#steady).** The same read-only diagnostic
+is available without a preboot reader. Before the full USB check the
+host identifies the actual loaded station, camera and board helper.
+The live path verifies the recovery pair twice and checks the Work and
+selected desktop payloads and all menus. Under the shared hardware lock
+it requires the same boot, camera and driver identities and checks the
+desktop bundle again. It never substitutes a remembered Kingston path
+or the archived Peer entry for the loaded driver. A stale match stops
+before board submission. This is not a GTX programming or training path.
+
+The [capture helper](../gpu/gp106/request_capture.m) now pins the video
+registry identity and output owner. Immediately before and after each
+of the four requests it checks for an unlocked foreground session and
+an idle [video service](../gpu/gp106/CaptureVideo.h) with no client or
+armed exposure. A newly active call, missing service or changed identity
+stops the sequence. These are samples, not a lock against a camera
+opening during an in-flight request. Close video apps first. The kernel
+driver and its request budget are unchanged.
+
 **Physical Peer attempt, December 21:** the USB status record passed
 length, checksum and repeated readback. Firmware provided no cached
 ROM (zero payload). The optional [reader](../tools/gp106_efi_cache.cpp)

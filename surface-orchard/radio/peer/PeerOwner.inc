@@ -196,6 +196,19 @@ bool OrchardPeerOwner::publish() {
     if (!guard || stopping() || stage!=Stage::staged || queue->inGate() || queue->onThread() ||
         !current_thread() || card->isCommandProhibited(0) || !connected()) return false;
     stage=Stage::failed;
+#ifdef ORCHARD_PEER_STEADY
+    // attachInterface(false) deliberately does not register the port. Never
+    // enter the factory twice, including on a late shutdown or failed offer.
+    if (inactivePort() && !publishing(timeNS())) return false;
+    if (network) {
+        if (!inactivePort() || !offered || !port || port->isInactive()) return false;
+        port->registerService();
+        if (card->isCommandProhibited(0) || !connected()) return false;
+        stage=Stage::waiting;
+        reached(Startup::published);
+        return true;
+    }
+#endif
     IONetworkInterface *out=nullptr;
     __atomic_store_n(&actor,current_thread(),__ATOMIC_RELEASE);
     const bool attachedOK=card->IONetworkController::attachInterface(&out,false);
@@ -205,6 +218,12 @@ bool OrchardPeerOwner::publish() {
     out->release();
     reached(Startup::network);
     if (card->isCommandProhibited(0) || !connected()) return false;
+#ifdef ORCHARD_PEER_STEADY
+    if (inactivePort()) {
+        stage=Stage::staged;
+        return true;
+    }
+#endif
     port->registerService();
     if (card->isCommandProhibited(0) || !connected()) return false;
     stage=Stage::waiting;

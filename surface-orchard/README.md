@@ -25,28 +25,29 @@ was active but the Apple peer Wi-Fi interface was absent.
 No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
-**On the original Surface:** use plain internal macOS for daily work.
-**Do not retry Peer.** Its optional ROM check returned no cache. The
-owner subsequently saw the macOS progress bar stall. The cause is unknown.
-The [Run trial](docs/FUSION.md#run) reached the desktop but
-[stalled later](docs/references/STALLS.md#run-desktop). Plain startup and
-six Wi-Fi-bound HTTPS checks passed after the restart.
-The next attended test on the original Kingston is
-[`configfile /visit.cfg`](docs/FUSION.md#visit). **No A or T.**
-USB readback and preflight passed. Physical startup is unverified.
-The [AirDrop test](docs/DAILY-USE.md#check-receipt-on-an-ipad-or-iphone)
-sends a new text file from the Mac to an iPad first, then checks its return.
-Normal Wi-Fi, Bluetooth, color cameras and touch do not wait for a GPU
-test. [Peer startup](docs/NATIVE-WIFI.md#desktop-peer-startup), one
-[passive IR still](docs/CAMERA.md#independent-passive-infrared) and a
-[private GTX board read](docs/NVIDIA-RESEARCH.md#peer-board-copies) are
-separate attended actions after login. Testing the loader in a virtual
-machine does not establish a Surface boot, CUDA or AirDrop.
-The older [One T](docs/FUSION.md#one) manual
-profile intentionally holds the radio during GPU tests.
-These entries are machine specific, not installers. **Before Visit** use
-`./orchard check-defaults --usb "$KINGSTON" --visit` on the original Mac.
-This checks both recovery volumes and the local tools without starting a trial.
+**Original Surface, macOS 24G720.** Use plain internal macOS for daily
+work. Do not retry Peer, Run or Visit: the progress bar stalled on Peer,
+and the owner reported [desktop stalls](docs/references/STALLS.md#visit-desktop)
+on Run and Visit. The cause remains unknown.
+
+**Next attended trial:** [Steady](docs/FUSION.md#steady). On the original,
+verified Kingston only, require a passing
+`./orchard check-defaults --usb "$KINGSTON" --steady` first. At GRUB use
+`configfile /steady.cfg` with **no A or T**. The five-second macOS picker
+and independent AC startup are preserved. The peer worker now separates
+preparation, network attachment and registration. Ordinary Wi-Fi, Bluetooth,
+color cameras and touch don't wait for this test. Automatic availability
+never means automatic camera capture. No firmware reader runs in GRUB.
+The Kingston passed file readback and helper checks on December 21.
+Steady hardware tests are pending.
+
+The [GTX board read](docs/NVIDIA-RESEARCH.md#peer-board-copies),
+[passive IR still](docs/CAMERA.md#independent-passive-infrared) and
+[peer request](docs/NATIVE-WIFI.md#desktop-peer-startup) are separate
+attended actions, not proof of computation, a real scene or delivery.
+[AirDrop and paste tests](docs/DAILY-USE.md#check-receipt-on-an-ipad-or-iphone)
+require actual receipt on the other device. The last iPhone paste failed.
+For a video freeze, see [Camera 12 and the read-only call check](docs/CAMERA.md#video-call-recovery).
 
 **Tested AC boot:** [`configfile /auto.cfg`](docs/FUSION.md#auto)
 on the prepared Kingston goes directly to OpenCore. No A or T key. The

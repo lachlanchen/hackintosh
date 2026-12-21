@@ -18,7 +18,7 @@ Status: **bring-up in progress**. Milestones are reported separately:
 
 ## Independent passive infrared
 
-The [Plus profile](FUSION.md#plus) and [Visit](FUSION.md#visit) separate the infrared check from
+The [Plus profile](FUSION.md#plus) and [Steady](FUSION.md#steady) separate the infrared check from
 the GTX and Marvell sequences. Auto and the internal loader do **not**
 gain this operation. No boot captures an infrared scene. The IR emitter
 is not used. A passive monochrome still needs ambient light and is not
@@ -28,11 +28,11 @@ At the Surface, with work saved, AC connected, screen visible and both
 lights off, close all camera clients. Choose **one** of these paths from
 idle, never both on the same boot.
 
-**Visit, on-screen buttons.** Before boot, build the additional helpers
+**Steady, on-screen buttons.** Before boot, build the additional helpers
 with `python3 -B tools/build_ir_local.py` using Apple clang 21.0.0 on the
 recorded Mac. It checks two builds against their pins and runs the
 decision tests without presenting dialogs, installing or using a sensor.
-The Visit preflight checks the pair. After login an attended operator
+The Steady preflight checks the pair. After login an attended operator
 with local administrator authorization can use
 `./orchard infrared --local-still`. No Terminal answers are needed.
 Select **Surface Infrared Camera** in Orchard Camera, leave it stopped

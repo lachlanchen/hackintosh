@@ -1,6 +1,75 @@
 # One boot for three attended tests
 
+## Steady
+
+**Original Surface and 24G720 only.** No change to the internal loader,
+boot variables or USB default. Use plain boot for daily work. The Kingston
+entry goes straight to OpenCore with the five-second macOS picker. Compared
+to Visit, the radio executable changes, not its configuration, camera, GTX
+kernel driver or USB typing guard. The local board helper rechecks idle
+video and console ownership at each step. The AC station can start without
+any GTX check; the Marvell firmware also brings up Bluetooth. The color cameras are
+available on demand with the same installed viewer. No sensor starts at boot.
+
+1. Require `./orchard check-defaults --usb "$KINGSTON" --steady` to print
+   **Steady inputs verified** on the original computer. This is an input
+   check, not a live hardware result. Never force an unmount.
+2. Save work and shut down. Keep the Kingston, charger, base and independent
+   en1 adapter attached. Hold Volume Down while powering on. At GRUB press
+   `c`, enter `configfile /steady.cfg`, choose macOS, sign in promptly and
+   leave Camera closed. No second hotkey. If startup fails, shut down and
+   use plain internal macOS without the Kingston. Do not loop a failed test.
+3. Check `./orchard startup`, `./orchard wifi-link`, `./orchard bluetooth --controller`,
+   `./orchard cameras`, `./orchard typing` and `./orchard recovery-mounts`.
+   Confirm the [separate mounts](#separating-ubuntu-mounts) again after boot.
+   A program listing the camera formats does not prove a live picture.
+
+Stay present with the panel visible, both lights off and work saved for
+each explicit request. End the trial on loss of the panel, an unexpected
+indicator, an interrupted request, an unconfirmed release or a power change.
+Do not start a trial during a call. No test should take another as permission.
+
+* Check the [board slot](NVIDIA-RESEARCH.md#peer-board-copies) before any
+  live GTX read. A full image requires offline review, not another read.
+  The opt-in driver can compare two reads and return diagnostic data.
+  It cannot initialize the board, issue CUDA kernels or provide NVML.
+* The [IR viewer](CAMERA.md#independent-passive-infrared) can use local
+  buttons instead of Terminal replies. Confirm the indicator physically
+  and verify shutdown. It is one passive still, not continuous video.
+* Leave peer startup until last. The two [Visit stalls](references/STALLS.md#visit-desktop)
+  coincided with this part of the workflow. Follow the
+  [one-request procedure](#desktop-procedure) only with a verified join
+  and a stable independent connection. File and clipboard receipt are
+  separate tests, not consequences of a successful startup.
+
+### Reproduce Steady
+
+Use both [Run build inputs](#reproduce-run), adding
+`--home-receipts --single-visit --steady`. Use `-DORCHARD_PEER_STEADY`
+in the request helper in addition to the late flag and set
+`ORCHARD_DESKTOP_UUID` to `E6619B61-90E2-39C2-94D1-31B42A53075A`.
+Place the matching helper in both build directories, outside the kext.
+Use `--steady` instead of `--run` for `tools/stage_wireless.py` preparation,
+review, additive publication and readback. Check the menu at next login.
+The [VM](../tools/check_mapper_vm.py) with
+`--grub-dir "$UBUNTU_BOOT" --steady` passed seven synthetic boots and
+retained the original synthetic boot record. This does not boot macOS,
+exercise physical PCI or confirm a driver on the Surface.
+
+**December 21, before the first Steady boot:** address/undefined-behavior
+and thread-sanitizer rehearsals passed. Both private links produced the
+same driver and 1,084 imported symbols. The new GTX helper matched
+across two builds; the GTX driver matched the prior 328-import image.
+On the Kingston, 390 of 391 files match Visit exactly. Only the Marvell
+executable differs. The additive deployment checked all prior entries;
+the separate readback and full preflight matched all 391 files, 1,042
+recovery files, the signed menu, camera pair, peer and infrared helpers,
+and the board reader. The optional cache still contained no ROM.
+No live Steady request or transfer is established by these checks.
+
 ## Visit
+
+**Archived. Two desktop stalls. Do not boot for another peer test.**
 
 **Original Surface and 24G720 only.** The direct Visit trial keeps the
 five-second macOS picker. No optional preboot reader, A/T choice or
@@ -15,12 +84,8 @@ The same AC path starts the station and supports Bluetooth without waiting
 for a GTX or AirDrop result. Cameras remain available on demand, never
 capturing at login. Keep the keyboard base, charger, independent adapter
 and recovery media attached. Follow the [Run precautions](#run).
-Use `./orchard check-defaults --usb "$KINGSTON" --visit` before leaving
-plain macOS. Only after **Visit inputs verified** and with work saved:
-shut down, hold Volume Down at power-on, press `c` at GRUB, enter
-`configfile /visit.cfg`, choose macOS, sign in and leave Camera closed.
-Check startup, the station link and recovery mounts again after login.
-The [earlier Run stall](references/STALLS.md#run-desktop) remains unexplained.
+Visit now accepts read-only inspection only in the peer tool. See
+[Steady](#steady) for the current preflight and separate tests.
 
 Each explicit trial is separate. Check the desktop peer once, then
 the Apple interface and Bluetooth, before trying the [file round trip](DAILY-USE.md#check-receipt-on-an-ipad-or-iphone).
@@ -74,25 +139,24 @@ The [subsequent stall](references/STALLS.md#run-desktop) is unresolved.
 Do not loop the peer startup or take a peer request as a prerequisite
 for a board read. These are separate tests. Use plain macOS for daily work.
 
-1. Use plain macOS until `./orchard check-defaults --usb "$KINGSTON" --run`
-   finishes with **Run inputs verified**. A list of profiles alone is not
-   a pass. Never unplug a busy drive to force publication.
-2. At the Surface, save work, shut down and leave the base, charger,
-   independent adapter and prepared Kingston connected. Power on holding
-   Volume Down. Press `c` at GRUB, type **`configfile /run.cfg`**, press
-   Return and choose macOS. Sign in. No A or T. If startup fails, return
-   to plain macOS without the Kingston. Do not repeatedly try a stalled entry.
-3. Check `./orchard startup` and `./orchard wifi-link`. The independent
+**Archived. Do not repeat the Run peer request.** The Run and Visit
+preflights can still verify archived files, not authorize a new test.
+
+## Desktop procedure
+
+For **Steady only**, after [the startup checks](#steady):
+
+1. Check `./orchard startup` and `./orchard wifi-link`. The independent
    station, Bluetooth, cameras on demand, touch agent and typing guard
    need no peer, GPU or IR command. Keep Camera closed during diagnostics.
-4. Run `./orchard recovery-mounts` again after login. This command only
+2. Run `./orchard recovery-mounts` again after login. This command only
    reads the two original devices. It checks their actual mount identities
    and the backup, not just the spelling of `Ubuntu` and `ubuntu`. If one
    volume hides the other, **do not** force an unmount, start a hardware
    test or assume the USB is verified. Restore separate mounts with the
    internal recovery volume read-only before continuing. See
    [separating Ubuntu mounts](#separating-ubuntu-mounts).
-5. On AC with work saved, screen visible, camera lights off and the
+3. On AC with work saved, screen visible, camera lights off and the
    separate en1 link primary, run `./orchard peer-start` for a read-only
    check. After joining on a supported primary and checking recovery,
    use a foreground local Terminal for **one** request:
@@ -124,8 +188,8 @@ the presence of a driver. Never flash or run a diagnostic board copy.
 
 ### Before leaving plain macOS
 
-With both original volumes separately mounted, add `--run` to the daily
-USB check. It uses the same Run profile, recovery, local observer and
+With both original volumes separately mounted, add `--steady` to the daily
+USB check. It uses the same Steady profile, recovery, local observer and
 helper checks used after login. It also checks Apple's signed AirDrop
 launcher without opening it, the passive IR helpers and two reads of the
 USB result slot. **No RAM cache** is a valid result. An intact 576 KiB
@@ -133,7 +197,7 @@ copy calls for `gpu-rom --save`, not another live board read. The older
 Peer files are verified as an archive only. Nothing in this check opens
 a camera, requests a peer, changes a mount or touches the GPU.
 
-The full preflight passed on the original Surface on December 21, with
+The original Run preflight passed on the Surface on December 21, with
 no RAM cache and the pinned board reader available. This does not verify
 the next firmware boot, radio channel, camera output or cross-device
 transfer. A failure here does not turn off any daily device. The plain

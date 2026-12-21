@@ -54,6 +54,46 @@ class DefaultTests(unittest.TestCase):
                  patch.object(owner,"STEP_TREE",defaults.fingerprint(manual)):
                 defaults.check_usb(root)
                 self.assertIn("Work, Proof, Step, Bridge, Dock and One payloads matched",out.getvalue())
+                from stage_wireless import VISIT
+                visit = root / "visit.cfg"
+                visit_dir = root / "SB2/visit"
+                self.assertRaises(ValueError, defaults.check_usb, root, live="visit.cfg", recommend=False)
+                visit.write_bytes(VISIT.shortcut)
+                visit_dir.mkdir()
+                with patch.object(defaults, "direct_entries", return_value=[(VISIT, 391, defaults.fingerprint(manual))]):
+                    defaults.inventory.reset_mock()
+                    defaults.check_usb(root, live="visit.cfg", recommend=False)
+                    self.assertEqual([c.args[0].name for c in defaults.inventory.call_args_list], ["work", "visit"])
+                    self.assertRaises(ValueError, defaults.check_usb, root, live="run.cfg", recommend=False)
+                    self.assertRaises(ValueError, defaults.check_usb, root, live="visit.cfg")
+                    with patch.object(defaults, "inventory", side_effect=[daily, proposed]):
+                        self.assertRaisesRegex(ValueError, "visit files", defaults.check_usb, root,
+                                               live="visit.cfg", recommend=False)
+                    with patch.object(defaults, "inventory", return_value=manual):
+                        self.assertRaisesRegex(ValueError, "work files", defaults.check_usb, root,
+                                               live="visit.cfg", recommend=False)
+                    visit.write_bytes(b"changed")
+                    self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root,
+                                           live="visit.cfg", recommend=False)
+                visit.unlink()
+                visit_dir.rmdir()
+                from stage_wireless import STEADY
+                steady = root / "steady.cfg"
+                steady_dir = root / "SB2/steady"
+                steady.write_bytes(STEADY.shortcut)
+                steady_dir.mkdir()
+                with patch.object(defaults, "direct_entries", return_value=[(STEADY, 391, defaults.fingerprint(manual))]):
+                    defaults.inventory.reset_mock()
+                    defaults.check_usb(root, live="steady.cfg", recommend=False)
+                    self.assertEqual([c.args[0].name for c in defaults.inventory.call_args_list], ["work", "steady"])
+                    defaults.check_usb(root)
+                    self.assertIn('check-defaults --usb "$KINGSTON" --steady', out.getvalue())
+                    self.assertNotIn("configfile /steady.cfg", out.getvalue())
+                    steady.write_bytes(VISIT.shortcut)
+                    self.assertRaisesRegex(ValueError, "shortcut", defaults.check_usb, root,
+                                           live="steady.cfg", recommend=False)
+                steady.unlink()
+                steady_dir.rmdir()
                 import stage_sync as sync
                 cfg = root / "sync.cfg"
                 cfg.write_bytes(sync.SYNC.shortcut)
@@ -128,7 +168,8 @@ class DefaultTests(unittest.TestCase):
                                             self.assertRaises(ValueError, defaults.check_usb, root)
                                             with patch.object(wifi, "RUN_TREE", defaults.fingerprint(manual)):
                                                 defaults.check_usb(root)
-                                                self.assertIn("configfile /run.cfg with no second hotkey", out.getvalue())
+                                                self.assertNotIn("configfile /run.cfg", out.getvalue())
+                                                self.assertIn("desktop stalls reported", out.getvalue())
                                                 run_cfg.write_bytes(wifi.PEER.shortcut)
                                                 self.assertRaises(ValueError, defaults.check_usb, root)
                                             run_cfg.unlink()
@@ -225,7 +266,12 @@ class DefaultTests(unittest.TestCase):
                     ok = connected and failure is None
                     self.assertEqual(orchard_setup.main(cli + ["--run"]), 0 if ok else 77)
                     preflight.assert_called_with(usb)
-                    self.assertEqual("configfile /run.cfg" in out.getvalue(), ok)
+                    self.assertNotIn("configfile /run.cfg", out.getvalue())
+                    self.assertEqual("archived inputs verified" in out.getvalue(), ok)
+                with redirect_stdout(StringIO()) as out:
+                    self.assertEqual(orchard_setup.main(cli + ["--steady"]), 0 if ok else 77)
+                    preflight.assert_called_with(usb, "steady.cfg")
+                    self.assertEqual("configfile /steady.cfg" in out.getvalue(), ok)
             regular.assert_called_once_with(usb)
 
     def test_visit_requires_matching_menu_and_preflight(self):
@@ -244,6 +290,11 @@ class DefaultTests(unittest.TestCase):
             self.assertFalse(defaults.menu(visit=True))
             digest.return_value.hexdigest.return_value = defaults.VISIT_MENU
             self.assertTrue(defaults.menu())
+            self.assertTrue(defaults.menu(visit=True))
+            self.assertFalse(defaults.menu(steady=True))
+            digest.return_value.hexdigest.return_value = defaults.STEADY_MENU
+            self.assertTrue(defaults.menu())
+            self.assertTrue(defaults.menu(steady=True))
             self.assertTrue(defaults.menu(visit=True))
 
     def test_selected_profile_is_not_evidence_for_installed_files(self):

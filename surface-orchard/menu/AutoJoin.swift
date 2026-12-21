@@ -17,7 +17,8 @@ enum RadioBuild {
         "0e0aae4555ce35f2babadd1621fda0b2",
         "e6588b89b3f834d5855bf7b4c521d8cc",
         "c6f78cb2994a35d08ff4e202510e9caa",
-        "4593175eb4b1352aad7b4b422f1434b3"
+        "4593175eb4b1352aad7b4b422f1434b3",
+        "e6619b6190e239c294d131b42a53075a"
     ]
 
     static func identify(build: String, uuid: Data) -> RadioBuild {

@@ -164,6 +164,10 @@ void OrchardPeerPump::reportCreation() {
         controller->setProperty("OrchardPeerSetupHistory",setup,32)) reportedSetup=setup;
 #endif
     const uint32_t bits=controller->peerOwner.creationHistory();
+#ifdef ORCHARD_PEER_STEADY
+    // The intermediate snapshots describe attachment, not a family CREATE.
+    if (!bits && reported==UINT32_MAX && step>=8 && step<=10) return;
+#endif
     if (reported==bits || controller->isInactive()) return;
     reported=bits;
     (void)controller->setProperty("OrchardPeerCreateHistory",bits,32);
@@ -204,6 +208,9 @@ void OrchardPeerPump::turn() {
         return;
     }
     collisions=0;
+#endif
+#ifdef ORCHARD_PEER_STEADY
+    if (!token && next==Advance::waiting) reportCreation();
 #endif
 #ifdef ORCHARD_PEER_DEMAND
     // A late CREATE may never arrive. Publish changes to the offer

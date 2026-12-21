@@ -3101,6 +3101,43 @@ separate evidence. A joined infrastructure network is not that evidence.
 
 #### Desktop peer startup
 
+**[Steady](FUSION.md#steady), 24G720.** Do not repeat Run or Visit
+after the [desktop stalls](references/STALLS.md#visit-desktop). The
+current helper can still inspect either predecessor. It will issue a live
+request only on Steady with its exact loaded driver, verified media and a
+fresh controller. This is not the automatic Wi-Fi or Bluetooth startup.
+
+Under `ORCHARD_PEER_STEADY`, the standby path in
+[PeerLifecycle](../radio/peer/PeerLifecycle.inc) prepares the port under
+the Wi-Fi gate. On the next turn it rechecks the association, ownership,
+original deadline and port state. Off the gate it asks
+[IONetworkController](https://github.com/apple-oss-distributions/IONetworkingFamily/blob/main/IONetworkController.cpp#L458-L505)
+to attach without registering. A third turn revalidates the same objects
+before off-gate registration. Later turns still need a matching BSD and
+Skywalk witness. No second factory call or second application request.
+The [worker](../radio/peer/PeerPump.inc) reports intermediate progress
+without pretending a family CREATE was observed.
+
+Before taking IOKit handles, the [native helper](../radio/peer/request_policy.m)
+checks the foreground operator and confirmation. The unprivileged parent
+opens a fresh 0600 progress file under a private directory and passes its
+write-only descriptor. Only fixed event names are flushed. In particular:
+
+* `submitting` comes **before** the property call. It cannot confirm entry.
+* `accepted` is an acknowledgement, not proof the station worker ran.
+* `prepared`, `attached` and `published` describe local stages 8, 9 and 10.
+  A poll can miss a short stage. Missing lines are never filled in.
+* `paired` is stage 11. Check the separate Apple claim, discovery filter,
+  station role and actual file receipt. No sequence grants another request.
+
+The terminal can show the last observed step without sharing logs. Any
+partial write, inconsistent ordering or unconfirmed release is inconclusive.
+No address, scan result or payload is written to the progress file.
+Use the full media preflight before reboot. During the attended check,
+keep the boot chain, every menu, Work, the running trial, verified recovery
+pair and live identities in scope; do not rehash unrelated old test payloads
+between station observations.
+
 After the Peer progress-bar stall, [Run](FUSION.md#run) removes the
 early peer action, not station startup. The independent AC path still
 boots firmware, supplies the Bluetooth side and publishes normal Wi-Fi.

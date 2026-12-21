@@ -2,6 +2,13 @@
 // No service open. No policy value, frequency or command body from userland.
 #include "../../gpu/gp106/RequestDesktop.h"
 #include "../../fusion/ServiceAbsence.h"
+#ifdef ORCHARD_PEER_STEADY
+#include "../../tools/ConsoleSession.h"
+#include "PeerRequestRecord.h"
+#ifndef ORCHARD_PEER_LATE
+#error "Steady requires a pinned desktop helper"
+#endif
+#endif
 #import <IOKit/kext/KextManager.h>
 #ifdef ORCHARD_PEER_LATE
 #include <time.h>
@@ -86,6 +93,69 @@ static bool ready(io_service_t card,io_service_t pump) {
 #endif
 }
 
+#ifdef ORCHARD_PEER_STEADY
+static bool attended(uid_t uid) {
+    if (getuid() || geteuid() || !isatty(STDIN_FILENO) || !isatty(STDERR_FILENO) ||
+        tcgetpgrp(STDIN_FILENO)!=getpgrp() || tcgetpgrp(STDERR_FILENO)!=getpgrp()) return false;
+    CFDictionaryRef session=CGSessionCopyCurrentDictionary();
+    bool present=orchardConsoleSession(session,uid);
+    if (session) CFRelease(session);
+    return present;
+}
+
+static int submitRecorded(io_service_t card,io_service_t pump,uid_t uid,off_t *cursor,uint64_t began) {
+    if (!ready(card,pump) || !peerProgress(STDOUT_FILENO,uid,cursor,"submitting\n") ||
+        !attended(uid) || clock_gettime_nsec_np(CLOCK_MONOTONIC)-began>=60000000000ULL) return 77;
+    const kern_return_t result=IORegistryEntrySetCFProperty(pump,CFSTR("StartSurfacePeerOnce"),kCFBooleanTrue);
+    if (result!=KERN_SUCCESS) {
+        (void)peerProgress(STDOUT_FILENO,uid,cursor,"declined\n");
+        return 77;
+    }
+    if (!peerProgress(STDOUT_FILENO,uid,cursor,"accepted\n")) return 77;
+    fprintf(stderr,"Peer request accepted. This is not a transfer.\n");
+    const char *const events[]={"prepared\n","attached\n","published\n","paired\n"};
+    const uint64_t start=clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    unsigned last=0;
+    for (unsigned i=0;i<120 && start;++i) {
+        if (clock_gettime_nsec_np(CLOCK_MONOTONIC)-start>=8000000000ULL) break;
+        id value=property(card,CFSTR("OrchardPeerStartHistory"));
+        if (value) {
+            if (![value isKindOfClass:NSNumber.class] ||
+                CFGetTypeID((__bridge CFTypeRef)value)!=CFNumberGetTypeID() ||
+                CFNumberIsFloatType((__bridge CFNumberRef)value)) break;
+            const unsigned step=[value unsignedIntValue];
+            if (![value isEqual:@(step)] || step<8 || step>11 || step<last) break;
+            // Do not interpolate intermediate events missed between polls.
+            if (step>last && !peerProgress(STDOUT_FILENO,uid,cursor,events[step-8])) return 77;
+            if (step==11) return 0;
+            last=step;
+        }
+        usleep(i<36 ? 5000 : 100000);
+    }
+    (void)peerProgress(STDOUT_FILENO,uid,cursor,"unconfirmed\n");
+    return 77;
+}
+
+static int startRecorded(void) {
+    struct stat st;
+    off_t cursor=0;
+    const uint64_t began=clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    if (!began || fstat(STDOUT_FILENO,&st) || !attended(st.st_uid) || !observer() ||
+        !peerProgress(STDOUT_FILENO,st.st_uid,&cursor,"prompt\n")) return 77;
+    fprintf(stderr,"At the Surface: work saved, screen visible, AC, base and en1 connected, Camera closed, lights off.\n"
+                   "May freeze the Mac. Type PEER for a single attempt. No automatic retry.\n");
+    char answer[16]={0};
+    if (!fgets(answer,sizeof(answer),stdin) || strcmp(answer,"PEER\n") || !attended(st.st_uid) ||
+        clock_gettime_nsec_np(CLOCK_MONOTONIC)-began>=60000000000ULL ||
+        !peerProgress(STDOUT_FILENO,st.st_uid,&cursor,"confirmed\n")) return 77;
+    io_service_t card=uniqueService("MarvellW8897Controller"), pump=worker(card);
+    int status=submitRecorded(card,pump,st.st_uid,&cursor,began);
+    if (pump) IOObjectRelease(pump);
+    if (card) IOObjectRelease(card);
+    return status;
+}
+#endif
+
 static int run(io_service_t card,io_service_t pump,bool request) {
 #ifdef ORCHARD_PEER_LATE
     printf("Marvell controller: %s; unique peer worker: %s; exact desktop driver: %s.\n",
@@ -160,7 +230,10 @@ static int run(io_service_t card,io_service_t pump,bool request) {
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
-#ifdef ORCHARD_PEER_LATE
+#ifdef ORCHARD_PEER_STEADY
+        if (argc==2 && !strcmp(argv[1],"--start-recorded")) return startRecorded();
+        if (argc!=1) return 2;
+#elif defined(ORCHARD_PEER_LATE)
         if (argc>2 || (argc==2 && strcmp(argv[1],"--start-once"))) return 2;
 #elif defined(ORCHARD_STATION_SAMPLE)
         if (argc>2 || (argc==2 && strcmp(argv[1],"--sample-once"))) return 2;

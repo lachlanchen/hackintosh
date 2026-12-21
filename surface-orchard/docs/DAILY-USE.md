@@ -101,6 +101,7 @@ On this Surface, use these read-only checks as the desktop user:
 ```sh
 ./orchard continuity --events
 ./orchard continuity --handoff
+./orchard continuity --handoff --events
 ./orchard wifi-link
 ./orchard airdrop
 ```
@@ -141,6 +142,26 @@ and the AppKit action available. The BSD medium still reported Ethernet.
 There was no matching AWDL interface. The check stopped **before** file
 creation or recipient selection. The Handoff-only check passed on the
 same boot. Neither result establishes receipt.
+
+**After the Visit stalls, plain macOS.** The single-advertiser setting
+persisted. Two failed starts 42 seconds into the Bluetooth service launch
+were followed by five status-zero starts and four status-zero stops in
+the first minute. A later one-minute window also showed a successful
+stop and start. The Marvell station was joined on channel 36 and local
+Handoff listeners were present. No paired AWDL port was reported.
+The owner saw no test text on the iPhone. Do not count that local
+clipboard write as a transfer or reset working Bluetooth for it.
+
+Use the combined Handoff and event flags within three minutes of copying
+to count local availability flags. Only the activity agent for the current
+desktop login, launch and boot is considered. The check does not print
+activity names, item descriptions, version bits or clipboard contents.
+On the December 21 plain boot, the 20:01-20:04 local window had seven
+distinct activity advertisements with the pasteboard available bit set.
+The following advertisement lacked the bit. This is neither seven copies
+nor evidence that any particular text reached Bluetooth or another device.
+The iPhone result is still negative. No event on this OS build is
+conclusive proof of delivery. The flags do not change the exit status.
 
 Use `--handoff` to check the Mac side independently of AirDrop. It checks
 the three signed-in Apple services twice and requires matching launches

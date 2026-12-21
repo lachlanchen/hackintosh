@@ -98,6 +98,13 @@ def run(usb, *, provision=False, save=False, board=False):
             "Select one operation as the signed-in user")
     original = lease.base.volume_identity(usb, internal=False)
     require(original[1], "No Kingston volume identity")
+    active = None
+    if board:
+        from gp106_board_copy import attended, check_live
+        from independent_devices import DESKTOP
+        initial = check_live()
+        if initial[1] in DESKTOP:
+            active = initial[1]
     check_archive(usb)
     if provision or board:
         from check_defaults import check_usb
@@ -106,20 +113,19 @@ def run(usb, *, provision=False, save=False, board=False):
         require(mounts[0] == usb, "Unexpected recovery disk")
         pair = lease.base.mounted_identity(mounts)
         recovery = lease.verify_inputs(*mounts)[1]
-        check_usb(usb)
+        check_usb(usb, recommend=False, live=active)
         require(lease.base.mounted_identity(mounts) == pair and pair[0] == original, "Media changed")
     data = verified_slot(usb, original[0], provision=provision)
     if provision or board:
         require(lease.base.mounted_identity(mounts) == pair and lease.verify_inputs(*mounts)[1] == recovery
                 and (not provision or data == ARMED), "Recovery or slot changed")
-        check_usb(usb)
+        check_usb(usb, recommend=False, live=active)
     require(lease.base.volume_identity(usb, internal=False) == original, "Drive changed during readback")
     if board:
         if data != ARMED and len(decode(data)[1]) == SIZE - HEADER:
             print("Complete USB image already present. Use --save. No live board request.")
             return 77
-        from gp106_board_copy import attended
-        return attended(lease.base.ROOT, mounts, pair)
+        return attended(lease.base.ROOT, mounts, pair, initial)
     if data == ARMED:
         print("Blank USB slot verified. No GPU result yet.")
         return 0 if provision or not save else 77

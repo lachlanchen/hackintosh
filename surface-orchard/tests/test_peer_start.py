@@ -2,6 +2,7 @@
 from hashlib import sha256
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import call, patch
@@ -9,6 +10,49 @@ from unittest.mock import call, patch
 import gp106_board_copy as board
 import peer_start as request
 from peer_start import auto, ir, state
+
+
+class RequestRecord(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin" and request.os.getuid(), "non-root macOS file checks")
+    def test_record_fd_has_private_file_identity(self):
+        src = Path(__file__).resolve().with_name("peer_request_record.c")
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp)/"record"
+            subprocess.run(["/usr/bin/xcrun", "clang", "-Wall", "-Wextra", "-Werror", src, "-o", binary],
+                           cwd=tmp, check=True, timeout=40)
+            subprocess.run([binary], cwd=tmp, check=True, timeout=5)
+
+    def test_record_evidence_is_ordered_and_bounded(self):
+        base = b"prompt\nconfirmed\nsubmitting\n"
+        self.assertEqual(request.read_progress(b"prompt\n"), "prompt")
+        self.assertEqual(request.read_progress(base), "submitting")
+        self.assertEqual(request.read_progress(base+b"declined\n"), "declined")
+        pending = base+b"accepted\n"
+        for steps in (b"paired\n", b"attached\npaired\n", b"prepared\nattached\npublished\npaired\n"):
+            self.assertEqual(request.read_progress(pending+steps), "paired")
+        self.assertEqual(request.read_progress(pending+b"prepared\nunconfirmed\n"), "unconfirmed")
+        for bad in (b"", b"paired\n", base+b"paired\n", base+b"declined\naccepted\n", pending+b"paired",
+                    pending+b"paired\nunconfirmed\n", pending+b"prepared\nprepared\n",
+                    pending+b"attached\nprepared\n", pending+b"anything\n", b"a"*256+b"\n"):
+            self.assertRaises(ValueError, request.read_progress, bad)
+
+    def test_recorded_request_needs_exact_success_and_original_private_file(self):
+        def record(cmd, *, stdout, timeout):
+            self.assertEqual(cmd, [*request.ADMIN, "helper", "--start-recorded"])
+            self.assertEqual(timeout, 80)
+            self.assertEqual(request.os.fstat(stdout.fileno()).st_mode & 0o777, 0o600)
+            stdout.write(b"prompt\nconfirmed\nsubmitting\naccepted\n"+step)
+            return subprocess.CompletedProcess(cmd, rc)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(request.subprocess, "run", side_effect=record) as invoke:
+            parent = Path(tmp).resolve()
+            for step,rc,expected in ((b"paired\n",0,0),(b"paired\n",77,77),(b"prepared\n",0,77)):
+                self.assertEqual(request.recorded_start(parent,"helper"), expected)
+            self.assertEqual(invoke.call_count, 3)
+            self.assertEqual(len(list(parent.glob("station-*/progress"))), 3)
+            parent.chmod(0o755)
+            self.assertRaises(ValueError, request.recorded_start, parent, "helper")
+            self.assertEqual(invoke.call_count, 3)
 
 
 class Desktop(unittest.TestCase):
@@ -74,6 +118,28 @@ class Desktop(unittest.TestCase):
                 self.assertRaises(ValueError, board.check_live)
             drivers.return_value = radio+self.gpu
             del live["auto_visit"]
+            self.assertRaises(ValueError, request.current)
+            self.assertRaises(ValueError, board.check_live)
+
+    def test_steady_loaded_markers_must_agree_for_each_request(self):
+        login = dict(self.live, auto_steady=True, auto_gtx_loaded=True, auto_camera=4)
+        radio = self.radio.replace(auto.RUN_UUID.encode(), auto.STEADY_UUID.encode())
+        with (patch.object(request.air, "report", return_value=login),
+              patch.object(board, "login_snapshot", return_value=login), patch.object(ir, "attend"),
+              patch.object(ir, "snapshot", return_value=self.session),
+              patch.object(ir.camera, "run", return_value=radio+self.gpu) as drivers,
+              patch.object(ir.camera, "registry", return_value=[self.card])):
+            self.assertEqual(request.current()[3], "steady.cfg")
+            self.assertEqual(board.check_live(), (login, "steady.cfg"))
+            drivers.return_value = radio
+            self.assertEqual(request.current()[3], "steady.cfg")
+            self.assertRaises(ValueError, board.check_live)
+            for stale in (self.radio, self.radio+radio):
+                drivers.return_value = stale+self.gpu
+                self.assertRaises(ValueError, request.current)
+                self.assertRaises(ValueError, board.check_live)
+            drivers.return_value = radio+self.gpu
+            login["auto_visit"] = True
             self.assertRaises(ValueError, request.current)
             self.assertRaises(ValueError, board.check_live)
 
@@ -211,7 +277,7 @@ class Desktop(unittest.TestCase):
             registry.assert_called_once()
 
     def test_recheck_before_dispatch(self):
-        snapshot = ("boot", "link", "camera", "visit.cfg")
+        snapshot = ("boot", "link", "camera", "steady.cfg")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root/"request-trial").touch()
@@ -219,11 +285,18 @@ class Desktop(unittest.TestCase):
             with (patch.object(request, "HELPERS", root), patch.object(ir, "attend"),
                   patch.object(request, "reader", return_value="helper"),
                   patch.object(request, "current", return_value=snapshot) as current,
+                  patch.object(request, "recorded_start", return_value=0) as dispatch,
                   patch.object(request, "postflight", return_value=77) as result,
                   patch.object(request.air, "observe", return_value=0) as home,
                   patch.object(request, "verified_media", return_value=(("usb", "recovery"), "media")),
                   patch.object(request.lease.base, "mounted_identity", return_value="different") as identity,
                   patch.object(request.subprocess, "run", return_value=passed) as run):
+                for old in ("run.cfg", "visit.cfg"):
+                    current.return_value = (*snapshot[:3], old)
+                    self.assertRaises(ValueError, request.run, root, start=True)
+                dispatch.assert_not_called()
+                run.assert_not_called()
+                current.return_value = snapshot
                 self.assertRaises(ValueError, request.run, root, start=True)
                 run.assert_called_once_with(["helper"], timeout=12)
                 identity.return_value = "media"
@@ -240,15 +313,16 @@ class Desktop(unittest.TestCase):
                 home.return_value = 0
                 run.reset_mock()
                 result.assert_not_called()
+                dispatch.assert_not_called()
                 self.assertEqual(request.run(root, start=True), 77)
                 result.assert_called_once_with(snapshot)
                 self.assertEqual(run.call_args_list, [call(["helper"], timeout=12),
-                    call([request.ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5),
-                    call([*request.ADMIN, "helper", "--start-once"], timeout=80)])
-                run.side_effect = [passed, passed, subprocess.CompletedProcess([], 77)]
+                    call([request.ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5)])
+                dispatch.assert_called_once_with(request.lease.base.ROOT / "private", "helper")
+                dispatch.return_value = 77
                 self.assertEqual(request.run(root, start=True), 77)
                 result.assert_called_once_with(snapshot)
-                run.side_effect = None
+                dispatch.return_value = 0
                 result.return_value = 0
                 with patch.object(request, "finder_preflight", return_value=30):
                     home.side_effect = [0, 77]
@@ -258,7 +332,7 @@ class Desktop(unittest.TestCase):
                     result.return_value = 77
                     home.side_effect = None
                     initial = (request.air.peer_boot(self.live, [self.card]), request.air.linked_port([self.card]),
-                               self.session, "run.cfg")
+                               self.session, "steady.cfg")
                     current.return_value = initial
                     with (patch.object(ir.camera, "registry", return_value=[self.card]) as nodes,
                           patch.object(request.air, "report", return_value=self.live),
@@ -282,6 +356,7 @@ class Desktop(unittest.TestCase):
             with patch.object(request, "HELPER", sha256(b"test").hexdigest()):
                 self.assertEqual(request.reader(root), path)
                 self.assertRaises(ValueError, request.reader, root, "visit.cfg")
+                self.assertRaises(ValueError, request.reader, root, "steady.cfg")
                 self.assertRaises(ValueError, request.reader, root, "peer.cfg")
                 path.chmod(0o720)
                 self.assertRaises(ValueError, request.reader, root)

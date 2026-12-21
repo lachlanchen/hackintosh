@@ -33,7 +33,7 @@ def personality(original, *, independent=False):
 def build(source,reference,audit,threads,*,private_station=False,independent=False,policy=False,channel_map=False,
           home36=False,wireless_medium=False,rx_evidence=False,rx_erp=False,claim_turns=False,defer_home=False,
           peer_subtype=False,controller_peer=False,standby=False,demand=False,idle_query=False,setup=False,
-          peer_start=False,late=False,home_receipts=False,single_visit=False):
+          peer_start=False,late=False,home_receipts=False,single_visit=False,steady=False):
     _,board=reviewed(source,audit)
     parent=ROOT/"build"
     require(board.kind=="dock" and parent.resolve(strict=True)==parent and
@@ -58,6 +58,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not late or (peer_start and defer_home),"Use --peer-start and --defer-home for --late")
     require(not home_receipts or (late and rx_evidence),"Use --late and --rx-evidence for --home-receipts")
     require(not single_visit or home_receipts,"Use --home-receipts for --single-visit")
+    require(not steady or single_visit,"Use --single-visit for --steady")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)
@@ -66,7 +67,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
               home36=home36,wireless_medium=wireless_medium,rx_evidence=rx_evidence,rx_erp=rx_erp,
               claim_turns=claim_turns,defer_home=defer_home,peer_subtype=peer_subtype,
               controller_peer=controller_peer,standby=standby,demand=demand,idle_query=idle_query,setup=setup,
-              peer_start=peer_start,late=late,home_receipts=home_receipts,single_visit=single_visit)
+              peer_start=peer_start,late=late,home_receipts=home_receipts,single_visit=single_visit,steady=steady)
         binary=finish(source,board,path,device=True,independent=independent,policy=policy,channel_map=channel_map,
                       controller_peer=controller_peer)
         markers=(b"orchard,independent-station\0",b"independent-ac-v1\0",b"OrchardStationBootConsumed\0")
@@ -119,6 +120,8 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
             prefix="station-receipts."
         if single_visit:
             prefix="station-visit."
+        if steady:
+            prefix="station-steady."
         require((b"OrchardPeerHomeReceipts\0" in binary)==home_receipts, "Unexpected home receipt overlay")
         out=Path(tempfile.mkdtemp(dir=parent,prefix=prefix))
         bundle.rename(out/bundle.name)
@@ -153,6 +156,8 @@ if __name__=="__main__":
                         help="Report station timestamp classes during the existing Apple peer observation")
     parser.add_argument("--single-visit",action="store_true",
                         help="Project within one visit only with two independently timed direct claims")
+    parser.add_argument("--steady",action="store_true",
+                        help="Separate peer preparation, network attachment and registration")
     opts=parser.parse_args()
     build(*(p.resolve(strict=True) for p in (opts.fusion,opts.reference,opts.dock)),opts.thread_sanitizer,
           private_station=opts.private_station,independent=opts.independent,policy=opts.observe_policy,
@@ -160,4 +165,4 @@ if __name__=="__main__":
           rx_evidence=opts.rx_evidence,rx_erp=opts.rx_erp,claim_turns=opts.claim_turns,defer_home=opts.defer_home,
           peer_subtype=opts.peer_subtype,controller_peer=opts.controller_peer,standby=opts.standby,
           demand=opts.on_demand,idle_query=opts.idle_query,setup=opts.peer_setup,peer_start=opts.peer_start,
-          late=opts.late,home_receipts=opts.home_receipts,single_visit=opts.single_visit)
+          late=opts.late,home_receipts=opts.home_receipts,single_visit=opts.single_visit,steady=opts.steady)

@@ -9,6 +9,43 @@ import check_continuity as c
 
 
 class Continuity(unittest.TestCase):
+    def test_clipboard_flags_only_in_local_activity_options(self):
+        boot = c.UUID(int=5)
+        message = ("ADVERTISING: hidden opts={ UAPasteboardAvailable = 1; UAPasteboardVersionBit = 0; "
+                   "UAUserActivityItemIsNotActiveKey = 0;}")
+        row = dict(bootUUID=str(boot), timestamp="2020-01-01 08:00:30.000000+0800", machTimestamp=101,
+                   processID=25, processImagePath=c.ACTIVITY_AGENT, subsystem="com.apple.useractivity",
+                   category="main", formatString=c.OFFER_FORMAT, eventMessage=message)
+        ts = c.datetime.strptime(row["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
+        wrong = [dict(bootUUID=str(c.UUID(int=6))), dict(processID=26), dict(processID=25.0),
+                 dict(category="other"), dict(processImagePath="/other/useractivityd"),
+                 dict(subsystem="other"), dict(machTimestamp=True), dict(formatString=message),
+                 dict(timestamp="2020-01-01 08:00:29.999999+0800"), dict(timestamp="2020-01-01 08:00:31.000000+0800")]
+        for bad in ("UAPasteboardAvailable = 0;", "UAPasteboardAvailable = 1; UAPasteboardAvailable = 1;",
+                    "XUAPasteboardAvailable = 1;", "UAPasteboardAvailable = 10;", "UAPasteboardAvailable = 1; junk",
+                    "", "UAPasteboardAvailable = 1;} opts={UAPasteboardAvailable = 1;"):
+            wrong.append(dict(eventMessage="ADVERTISING: UAPasteboardAvailable = 1; opts={"+bad+"}"))
+        invalid = b"null\n{}\nmalformed\n" + b"\n".join(json.dumps(row | d).encode() for d in wrong)
+        self.assertEqual(c.offer_records(invalid, boot, 25, ts, ts+1), 0)
+        valid = b"\n".join(json.dumps(row | dict(machTimestamp=t)).encode() for t in (101,101,108))
+        self.assertEqual(c.offer_records(valid, boot, 25, ts, ts+1), 2)
+
+    def test_recent_offers_do_not_cross_process_launches(self):
+        boot = str(c.UUID(int=5))
+        launch = b"Wed Jan  1 01:00:00 2020"
+        with patch.object(c, "read") as read:
+            for session,pid in ((boot, True), (boot,1), ("unknown",27), (str(c.UUID(int=0)),27)):
+                self.assertIsNone(c.recent_offers(session,pid))
+            read.assert_not_called()
+            read.side_effect = [launch,b"",launch]
+            self.assertEqual(c.recent_offers(boot,27), 0)
+            query = read.call_args_list[1].args
+            self.assertIn("processID == 27 AND", query[query.index("--predicate")+1])
+            read.side_effect = [launch,b"",b"Wed Jan  1 01:01:00 2020"]
+            self.assertIsNone(c.recent_offers(boot,27))
+            read.side_effect = [launch,None]
+            self.assertIsNone(c.recent_offers(boot,27))
+
     def test_peer_boot_window(self):
         boot = c.UUID(int=1)
         added = dict(bootUUID=str(boot), timestamp="2020-01-01 08:00:21.203310+0800",

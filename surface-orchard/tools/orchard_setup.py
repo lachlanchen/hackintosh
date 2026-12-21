@@ -69,9 +69,9 @@ def main(argv=None):
     slot = rom.add_mutually_exclusive_group()
     slot.add_argument("--provision", action="store_true", help="create one blank data slot on the verified Kingston")
     slot.add_argument("--save", action="store_true", help="copy a complete USB result into private/ without flashing")
-    slot.add_argument("--board", action="store_true", help="attended Run or Peer: two live GTX reads if USB copy is incomplete")
+    slot.add_argument("--board", action="store_true", help="attended Steady: two live GTX reads if USB copy is incomplete")
     peer = commands.add_parser("peer-start", allow_abbrev=False,
-                               help="check the Run peer worker without starting it")
+                               help="check the desktop peer worker without starting it")
     peer.add_argument("--usb", type=Path, metavar="MOUNT", help="verified Kingston for --start")
     peer.add_argument("--start", action="store_true", help="one attended peer startup after Wi-Fi has joined")
     peer.add_argument("--finder", action="store_true",
@@ -84,7 +84,7 @@ def main(argv=None):
     defaults.add_argument("--usb", type=Path, metavar="MOUNT",
                           help="also check Kingston boot files, menus and automatic profiles")
     profile = defaults.add_mutually_exclusive_group()
-    for trial in ("run", "visit"):
+    for trial in ("run", "visit", "steady"):
         profile.add_argument("--" + trial, action="store_true",
                              help=f"with --usb, verify {trial.title()} media and local peer, GTX and passive IR tools")
     defaults.add_argument("--efi", type=Path, metavar="MOUNT",
@@ -115,7 +115,7 @@ def main(argv=None):
     continuity = commands.add_parser("continuity", allow_abbrev=False,
                                      help="check local Handoff, Bluetooth and peer Wi-Fi without sharing")
     continuity.add_argument("--events", action="store_true",
-                            help="check Bluetooth advertising and first-minute peer Wi-Fi startup decisions")
+                            help="check Bluetooth and peer startup; with --handoff, count recent local clipboard offers instead of peer startup")
     continuity.add_argument("--handoff", action="store_true",
                             help="check local Handoff listeners independently of the AirDrop interface")
     share = commands.add_parser("share-test", allow_abbrev=False,
@@ -306,8 +306,10 @@ def main(argv=None):
         return run(args.usb, start=args.start, finder=args.finder)
     if args.action == "check-defaults":
         from check_defaults import check
-        if (args.run or args.visit) and args.usb is None:
+        if (args.run or args.visit or args.steady) and args.usb is None:
             p.error("Desktop profile checks need --usb MOUNT")
+        if args.steady:
+            return check(args.efi, usb=args.usb, steady=True)
         if args.visit:
             return check(args.efi, usb=args.usb, visit=True)
         return check(args.efi, usb=args.usb, run=args.run)

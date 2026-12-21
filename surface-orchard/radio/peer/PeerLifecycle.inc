@@ -51,6 +51,17 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
             if (t.shutdown) {
                 if (currentStage==Stage::idle || currentStage==Stage::retired) t.next=Step::done;
                 else if (currentStage==Stage::stopped) t.next=Step::detach;
+#ifdef ORCHARD_PEER_STEADY
+            } else if (currentStage==Stage::staged && !t.start) {
+                // The attended port is still private. Revalidate on the Wi-Fi
+                // queue before each off-gate operation, including delayed turns.
+                if (o.task.last!=Advance::waiting || !o.inactivePort() || o.task.token ||
+                    !o.valid() || !o.publishing(timeNS()) || !o.peer || !o.port ||
+                    o.peer->isInactive() || o.port->isInactive() || o.peer->getBSDInterface() ||
+                    o.peer->getController()!=c || o.peer->getInterfaceRole()!=APPLE80211_VIF_AWDL ||
+                    o.network!=o.offered || o.port->published()) return kIOReturnNotReady;
+                t.next=Step::publish;
+#endif
             } else if (currentStage==Stage::waiting && !t.start) {
                 if (!o.valid() || o.port->isInactive() || !o.publishing(timeNS())) return kIOReturnNotReady;
                 if (!o.port->published()) t.next=Step::wait;
@@ -71,7 +82,11 @@ OrchardPeerOwner::Advance OrchardPeerOwner::advance(MarvellW8897Controller *cont
 #ifdef ORCHARD_PEER_STANDBY
         } else if (currentStage==Stage::idle && !t.start && o.task.controller==c &&
                    o.task.context==c->fMlanContext && !o.task.token && o.task.last==Advance::rejected) {
+#ifdef ORCHARD_PEER_STEADY
+            if (o.attachPeer(c,0,&o.task.call,ownsCreation,true)) t.next=Step::wait;
+#else
             if (o.attachPeer(c,0,&o.task.call,ownsCreation,true)) t.next=Step::publish;
+#endif
 #endif
         } else if (currentStage==Stage::waiting && !t.start && o.witness()) {
 #ifdef ORCHARD_PEER_STANDBY

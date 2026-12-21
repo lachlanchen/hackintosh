@@ -1,7 +1,74 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Keep one physical address pair across delayed station joins. No
 // management, input, output or second MLAN read while waiting.
+static void publishStandby(Scenario &s) {
+    auto &c=s.c;
+#ifdef ORCHARD_PEER_STEADY
+    fire();
+    assert(!c.client && c.startReport==8 && !c.reportCalls && !s.host.accepted);
+    fire();
+    assert(c.client && !s.client()->waiting && c.startReport==9 && !c.reportCalls);
+#endif
+    fire();
+    assert(c.client && s.client()->waiting);
+#ifdef ORCHARD_PEER_STEADY
+    assert(c.startReport==10 && !c.reportCalls && !s.host.accepted);
+#endif
+}
+
+#ifdef ORCHARD_PEER_STEADY
+static void interruptedStandby() {
+    for (bool network:{false,true}) for (unsigned mode=0;mode<5;++mode) {
+        Scenario s;
+        auto &c=s.c;
+        const auto retained=objects;
+        c.work.gate=false;
+        auto *p=installedPump(&c);
+        assert(p && p->prime(&c,&s.host));
+        fire();
+        assert(!c.client && c.startReport==8);
+        if (network) {
+            fire();
+            assert(c.client && c.startReport==9 && !s.client()->waiting);
+        }
+        if (mode) {
+            if (mode==1) now+=5000000000ULL;
+            if (mode==2) c.radioState=0;
+            if (mode==3) ++s.host.start.epoch[0];
+            if (mode==4) s.station.bsd=false;
+            fire();
+            assert(s.owner.stopping());
+        }
+        assert(!c.cache.loads && !s.host.accepted && !s.host.second.probe);
+        assert(network ? c.client && !s.client()->waiting : !c.client);
+        bool defer=false;
+        assert(p->requestTerminate(&c,33) && p->willTerminate(&c,33) &&
+               p->didTerminate(&c,33,&defer) && defer);
+        for (unsigned n=0;n<6 && scheduled->pending;++n) {
+            fire();
+            if (network && c.terminations && scheduled->pending) {
+                auto *port=s.client();
+                assert(!port->waiting && !port->accepted);
+                port->inactive=true;
+                port->base=port->open=port->parent=false;
+            }
+        }
+        assert(!scheduled->pending && p->notifications==1 && !blocks && c.refs==1);
+        assert(c.terminations==unsigned(network) && c.startReport==(network ? 9u : 8u));
+        assert(s.station.bsd==(mode!=4));
+        s.station.bsd=true;
+        p->detach(&c);
+        p->release();
+        assert(!pumpLocks && !scheduled && objects==retained);
+    }
+    puts("Staged standby: both off-gate boundaries refused shutdown, expiry, radio, epoch and BSD loss.");
+}
+#endif
+
 static void standbyTurns() {
+#ifdef ORCHARD_PEER_STEADY
+    interruptedStandby();
+#endif
     using Advance=OrchardPeerOwner::Advance;
     enum { direct, delayed, fast, concurrent, privateBefore, privateDuring, restored,
            noWrite, unconfirmed, faulted, otherGlobal, wrongBSD, wrongFactory, notPublished,
@@ -25,7 +92,7 @@ static void standbyTurns() {
         assert(!p->prime(&c,nullptr) && !p->prime(nullptr,&h));
         assert(p->prime(&c,&h) && !p->prime(&c,&h));
         assert(!p->measured(&c,&h,0) && !p->pulse(&c,&h,0,1) && !p->arm(&c,&h,0));
-        fire();
+        publishStandby(s);
         auto *port=s.client();
         assert(port && !port->accepted && !port->peer->binding.adapter);
         if (which==fast) assert(p->arm(&c,&h,21));
@@ -149,7 +216,7 @@ static void standbyClaims() {
         c.work.gate=false;
         auto *p=installedPump(&c);
         assert(p && p->prime(&c,&h));
-        fire();
+        publishStandby(s);
         auto *port=s.client();
         auto *peer=port->peer;
         port->open=port->base=peer->bsd=true;

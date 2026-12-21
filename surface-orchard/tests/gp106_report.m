@@ -5,6 +5,42 @@
 #import <IOKit/IOCFUnserialize.h>
 #ifdef ORCHARD_BOARD_CAPTURE
 #import <IOKit/IOCFSerialize.h>
+#import "../gpu/gp106/CaptureVideo.h"
+
+static void captureIdle(void) {
+    NSDictionary *idle=@{@"OrchardBootPolicy":@"independent-video-v1",
+        @"OrchardInfraredPolicy":@"passive-once-v1",@"OrchardCameraMapState":@"rgb-on-demand",
+        @"FrontCaptureStatus":@"idle",@"RearCaptureStatus":@"idle",
+        @"InfraredLightStatus":@"idle",@"InfraredIDStatus":@"idle",
+        @"InfraredPatternStatus":@"locked",@"InfraredPreviewStatus":@"locked"};
+    assert(captureVideoQuiet(idle,47,47));
+    assert(!captureVideoQuiet(idle,47,48) && !captureVideoQuiet(idle,0,0));
+    assert(!captureVideoQuiet(nil,47,47));
+    for (NSString *key in idle) {
+        NSMutableDictionary *p=[idle mutableCopy];
+        [p removeObjectForKey:key];
+        assert(!captureVideoQuiet(p,47,47));
+        p[key]=@"streaming";
+        assert(!captureVideoQuiet(p,47,47));
+    }
+    NSMutableDictionary *p=[idle mutableCopy];
+    p[@"OrchardCameraMapState"]=@"rgb-ready";
+    p[@"FrontCaptureStatus"]=@"stream stopped";
+    assert(captureVideoQuiet(p,47,47));
+    p[@"InfraredPreviewDeadlineUS"]=@0;
+    assert(!captureVideoQuiet(p,47,47));
+    [p removeObjectForKey:@"InfraredPreviewDeadlineUS"];
+    p[@"InfraredLightStatus"]=@"white indicator GPIO cycled";
+    assert(!captureVideoQuiet(p,47,47));
+    p[@"InfraredIDStatus"]=@"OV7251 standby; SC_REG5 zero";
+    p[@"InfraredPatternStatus"]=@"OV7251 vertical bars verified";
+    p[@"InfraredPreviewStatus"]=@"armed";
+    assert(!captureVideoQuiet(p,47,47));
+    p[@"InfraredPreviewStatus"]=@"passive exposure stopped";
+    assert(captureVideoQuiet(p,47,47));
+    p[@"OrchardCameraMapState"]=@"rgb-on-demand";
+    assert(!captureVideoQuiet(p,47,47));
+}
 
 // The diagnostic property is much larger than the user's inline buffer.
 // Exercise both IOKit encodings with the entire fixed-size window.
@@ -54,6 +90,7 @@ static void transport(NSMutableDictionary *d,NSString *key,uint32_t value,Qualif
 static void boardReports(NSDictionary *prior) {
     NSMutableDictionary *d=prior.mutableCopy;
 #ifdef ORCHARD_BOARD_CAPTURE
+    captureIdle();
     captureTransport();
     d[@"OrchardLayoutPolicy"]=@"capture-v10";
     d[@"OrchardBoardBudget"]=@"two-passes-v1";
