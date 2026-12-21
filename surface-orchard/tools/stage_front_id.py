@@ -39,10 +39,11 @@ class Trial:
 class PrimaryTrial(Trial):
     @property
     def shortcut(self):
-        if self.slug not in ("home", "wifi") or self.revision != "-1":
+        titles = {"home": "Home", "wifi": "Wi-Fi", "share": "Share"}
+        if self.slug not in titles or self.revision != "-1":
             raise ValueError("Unexpected primary channel profile")
         # Read only the optional PCI RAM cache. Continue even if absent.
-        title = "Home" if self.slug == "home" else "Wi-Fi"
+        title = titles[self.slug]
         return (f"if chainloader /SB2/{self.slug}/Cache.efi; then\n  boot\nfi\n"
                 f"echo 'Optional cache check ended. Continuing to {title}.'\n"
                 "sleep --interruptible 5\n").encode("ascii") + super().shortcut

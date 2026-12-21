@@ -1,5 +1,70 @@
 # One boot for three attended tests
 
+## Share
+
+**Next attended test, original 15-inch Surface Book 2, 24G720 only.**
+Save work, close Camera, shut down normally and keep the base, charger,
+separate network adapter and prepared Kingston connected. Hold Volume
+Down during power-on, press `c` in GRUB and enter **`configfile /share.cfg`**.
+Press Return. No A or T. The passive cache reader returns to GRUB,
+which waits five seconds before continuing to OpenCore. Choose macOS
+and sign in. Do not reboot an unattended machine for this test.
+
+The Wi-Fi driver starts on AC independently of camera use and GTX
+qualification. The login menu recognizes the new exact build, including
+without the GTX or camera driver present. The shared Bluetooth startup
+fix, on-demand color cameras, touchscreen at login and USB typing
+guard are retained. No camera exposure, clipboard access, file transfer
+or GTX command is started at login. The optional [passive infrared
+still](CAMERA.md#independent-passive-infrared) still needs local approval.
+For daily work, power off and disconnect the Kingston. The tested USB
+fallback remains [Auto](#auto); [Wi-Fi](#wireless-medium) isolates just
+the wireless medium change. Neither entry was replaced.
+
+### Check the same boot
+
+Run `./orchard startup`, `./orchard wifi-link`, `./orchard airdrop` and
+`./orchard continuity --handoff`. Check for a powered primary station,
+its actual channel and both wireless media. [The new peer
+path](NATIVE-WIFI.md#a-peer-request-before-joining-wi-fi) can advertise a
+verified inactive port before association. This does **not** imply the
+OS asked for it, that a timed radio exchange occurred, or that the iPad
+sees the Mac. A traffic-capable port requires a real claim, an eligible
+join and both fresh identity proofs. Check for a stable paired interface
+before a [native receipt test](DAILY-USE.md#check-receipt-on-an-ipad-or-iphone).
+Record reverse visibility, file receipt and clipboard paste separately.
+Stop if the independent connection or display is lost.
+
+### Reproduce Share
+
+Start from the verified [Wi-Fi trial](#reproducing-the-wireless-trial).
+Use the same private Wi-Fi build inputs with these additional options:
+
+```sh
+--rx-evidence --rx-erp --claim-turns --defer-home --peer-subtype --controller-peer --standby
+```
+
+Build twice, once with each sanitizer as for Wi-Fi. The linked executables
+matched `1d8a54339bd9c814ef1b5b530a2157670eb8c17bc3f66865e1b74eff5dbb5d70`.
+Only the controller's AWDL getter and setter were added to the 1,082
+Wi-Fi imports. Check the exact 1,084 imports, driver identities, signed
+typing guard, unchanged picker and cache reader before a trial.
+
+```sh
+python3 -B tools/stage_wireless.py --share prepare "$RADIO1" "$RADIO2"
+python3 -B tools/stage_wireless.py --share review
+```
+
+Only the Marvell executable changes out of 392 files. The separate
+`--share publish` action requires the prepared predecessor, reviewed
+menu, recovery checks and independent route. It refuses replacement.
+Use `--share check` for an existing entry and `./orchard check-defaults
+--usb "$KINGSTON"` for the drive and login checks. The isolated
+`--share-boot` test reached the intended loader with missing reader,
+empty, short and full test caches, retaining media and boot arguments.
+USB readback confirmed all 392 files and 1,042 recovery files. This is
+not yet a physical Share boot or an AirDrop, CUDA or infrared result.
+
 ## Wireless medium
 
 **Original 15-inch Surface Book 2, macOS 24G720, prepared Kingston only.**

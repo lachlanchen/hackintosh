@@ -54,3 +54,32 @@ class WirelessImage(unittest.TestCase):
         self.assertEqual(trial, published)
         self.assertEqual(tree, wifi.TREE)
         self.assertNotEqual(trial.profile, home.HOME.profile)
+
+    def test_only_controller_reference_methods_can_be_added(self):
+        old = {"method_" + str(i) for i in range(1082)}
+        new = old | wifi.CONTROLLER
+        self.assertEqual(len(new), 1084)
+        wifi.controller_imports(old, new)
+        for name in (*wifi.CONTROLLER, "method_0"):
+            self.assertRaises(ValueError, wifi.controller_imports, old, (new - {name}) | {"foreign"})
+        self.assertRaises(ValueError, wifi.controller_imports, old, new | {"foreign"})
+        self.assertRaises(ValueError, wifi.controller_imports, new, new)
+
+    def test_share_changes_only_the_radio_of_the_wireless_trial(self):
+        trial, pin, verify = direct_profiles()["share"]
+        self.assertEqual((trial, pin, verify), (wifi.SHARE, wifi.SHARE_TREE, wifi.check_share))
+        self.assertNotEqual(trial.profile, wifi.WIRELESS.profile)
+        data = plistlib.dumps({})
+        radio = home.lease.base.WIFI_BIN
+        source = {str(i):"a"*64 for i in range(389)}
+        source.update({radio:wifi.BINARY, "Cache.efi":home.CACHE[1], "config.plist":sha256(data).hexdigest()})
+        result = source | {radio:wifi.SHARE_BINARY}
+        fingerprint = home.lease.base.fingerprint
+        with (patch.object(wifi, "TREE", fingerprint(source)),
+              patch.object(wifi, "SHARE_TREE", fingerprint(result)), patch.object(home.lease, "check_picker")):
+            self.assertEqual(wifi.project(source, data, share=True), result)
+            self.assertRaises(ValueError, wifi.project, source, data)
+            for key in (radio, "Cache.efi", "config.plist", "9"):
+                self.assertRaises(ValueError, wifi.project, source | {key:"0"*64}, data, share=True)
+            self.assertRaises(ValueError, wifi.project, source, data + b" ", share=True)
+            self.assertEqual(source[radio], wifi.BINARY)

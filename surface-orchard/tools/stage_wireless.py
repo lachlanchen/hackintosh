@@ -1,4 +1,4 @@
-"""Add a separate Wi-Fi trial to a verified Home USB. Never replace a boot entry."""
+"""Add a Wi-Fi or Share trial to a verified predecessor. Never replace a boot entry."""
 import argparse
 from hashlib import sha256
 from pathlib import Path
@@ -7,7 +7,8 @@ import subprocess
 from uuid import UUID
 
 from fusion_state import ONE_GPU_UUID, require
-from independent_devices import HOME_UUID, PASSIVE_UUID, WIRELESS_UUID
+from independent_devices import HOME_UUID, PASSIVE_UUID, SHARE_UUID, WIRELESS_UUID
+from boot_imports import nm
 from stage_front_id import PrimaryTrial
 import stage_home as home
 from stage_home import auto, lease, pace
@@ -16,6 +17,11 @@ from stage_home import auto, lease, pace
 WIRELESS = PrimaryTrial("wifi", lease.base.MANUAL, "Independent devices, IEEE 802.11, passive cache", "-1")
 BINARY = "bf8ef332524e7cb9fe7569cb5b97701becda67f3eb4ece2c4c5199df2129683a"
 TREE = "f5c96a512d54e206d962321fc8965f278c0e12de765b09e93be735b865550e9b"
+SHARE = PrimaryTrial("share", lease.base.MANUAL, "Independent devices, early peer, passive cache", "-1")
+SHARE_BINARY = "1d8a54339bd9c814ef1b5b530a2157670eb8c17bc3f66865e1b74eff5dbb5d70"
+SHARE_TREE = "13bed73f4c5ea9e361bd83e2df2decb6a4e30091c14ed5747a082da627abfcf2"
+CONTROLLER = {"__ZN17IO80211Controller16getAwdlInterfaceEv",
+              "__ZN17IO80211Controller16setAwdlInterfaceEP23IO80211VirtualInterface"}
 
 
 def verify_change(previous, candidate):
@@ -35,14 +41,15 @@ def verify_change(previous, candidate):
     require(previous[cursor:] == candidate[cursor:], "Unexpected code after medium change")
 
 
-def project(original, config):
+def project(original, config, *, share=False):
     key = lease.base.WIFI_BIN
-    require(len(original) == 392 and lease.base.fingerprint(original) == home.TREE and
-            original.get(key) == home.BINARY and original.get("Cache.efi") == home.CACHE[1] and
-            original.get("config.plist") == sha256(config).hexdigest(), "Expected the exact Home source")
+    source, binary = (TREE, BINARY) if share else (home.TREE, home.BINARY)
+    require(len(original) == 392 and lease.base.fingerprint(original) == source and
+            original.get(key) == binary and original.get("Cache.efi") == home.CACHE[1] and
+            original.get("config.plist") == sha256(config).hexdigest(), "Unexpected source profile")
     lease.check_picker(plistlib.loads(config))
-    files = original | {key: BINARY}
-    require(lease.base.fingerprint(files) == TREE, "Unexpected Wi-Fi projection")
+    files = original | {key: SHARE_BINARY if share else BINARY}
+    require(lease.base.fingerprint(files) == (SHARE_TREE if share else TREE), "Unexpected Wi-Fi projection")
     return files
 
 
@@ -51,17 +58,32 @@ def check(folder, files):
             lease.inventory(folder) == files, "Unexpected Wi-Fi profile")
 
 
-def validate(folder, files):
+def check_share(folder, files):
+    require(folder.resolve(strict=True) == folder and lease.base.fingerprint(files) == SHARE_TREE and
+            lease.inventory(folder) == files, "Unexpected Share profile")
+
+
+def controller_imports(old, new):
+    require(len(old) == 1082 and not old.intersection(CONTROLLER) and new == old | CONTROLLER,
+            "Only the two reviewed AWDL controller methods may differ")
+
+
+def validate(folder, files, *, share=False):
     key = lease.base.WIFI_BIN
-    lease.validate_bundle(folder, files, check, (ONE_GPU_UUID, PASSIVE_UUID, WIRELESS_UUID),
+    verify, radio = (check_share, SHARE_UUID) if share else (check, WIRELESS_UUID)
+    lease.validate_bundle(folder, files, verify, (ONE_GPU_UUID, PASSIVE_UUID, radio),
                           pmu=True, audit=True, pace=True, owner=True, mirror=True, span=True,
                           proof=True, step=True, bridge=True, dock=True, one=True,
-                          independent=True, policy=True, clock=True, home36=True, wireless=True)
-    verify_change((home.HOME.profile / key).read_bytes(), (folder / key).read_bytes())
+                          independent=True, policy=True, clock=True, home36=True, wireless=True, share=share)
+    if share:
+        controller_imports(nm(WIRELESS.profile / key, "-ju"), nm(folder / key, "-ju"))
+    else:
+        verify_change((home.HOME.profile / key).read_bytes(), (folder / key).read_bytes())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--share", action="store_true", help="Separate early peer trial based on Wi-Fi")
     cmd = parser.add_subparsers(dest="action", required=True)
     cmd.add_parser("prepare").add_argument("radios", nargs=2, type=Path, metavar="RADIO_BUILD")
     for action in ("review", "check", "publish"):
@@ -69,23 +91,29 @@ def main():
     args = parser.parse_args()
     lease.platform()
     pace.audit.checked_helpers()
-    source = home.HOME.profile
+    prior, prior_check = (WIRELESS, check) if args.share else (home.HOME, home.check)
+    trial, verify = (SHARE, check_share) if args.share else (WIRELESS, check)
+    source = prior.profile
     original = lease.inventory(source)
-    home.check(source, original)
+    prior_check(source, original)
     config = (source / "config.plist").read_bytes()
-    files = project(original, config)
+    files = project(original, config, share=args.share)
+
+    def review(folder, manifest):
+        validate(folder, manifest, share=args.share)
+
     if args.action == "prepare":
         inputs = auto.paired(args.radios, lease.base.RADIO, files)
-        auto.assemble(source, WIRELESS.profile, inputs, files, config, validate, check)
+        auto.assemble(source, trial.profile, inputs, files, config, review, verify)
     else:
-        validate(WIRELESS.profile, files)
-    home.check(source, original)
+        review(trial.profile, files)
+    prior_check(source, original)
     if args.action in ("check", "publish"):
         from check_defaults import login_power, menu
         require(menu() and login_power() is not False, "Verify the menu and login power before USB use")
-        pace.checked_media(files, original, args.action == "publish", WIRELESS, check, home.HOME, home.check)
+        pace.checked_media(files, original, args.action == "publish", trial, verify, prior, prior_check)
     else:
-        print("Verified private Wi-Fi profile. No USB, EFI or live device change.")
+        print(f"Verified private {trial.slug}.cfg profile. No USB, EFI or live device change.")
 
 
 if __name__ == "__main__":

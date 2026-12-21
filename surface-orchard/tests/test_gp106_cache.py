@@ -130,6 +130,32 @@ class FirmwareApplicationTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         cache.check_return(label, serial + marker, b"", home=True, wireless=True)
 
+    def test_share_cache_does_not_fall_back_to_another_loader(self):
+        import stage_home as home
+        import stage_wireless as wifi
+        from stage_daily import direct_profiles
+        trial, pin, _ = direct_profiles()["share"]
+        self.assertEqual((trial, pin), (wifi.SHARE, wifi.SHARE_TREE))
+        app = bytes(self.app)
+        opts = dict(home=True, wireless=True, share=True)
+        with patch.object(home, "CACHE", (len(app), sha256(app).hexdigest())):
+            self.assertRaises(ValueError, cache.home_files, "empty", app, share=True)
+            for label in ("absent", *cache.EXPECTED):
+                files = cache.home_files(label, app, wireless=True, share=True)
+                cfg = files.pop("share.cfg")
+                self.assertEqual(files, {} if label == "absent" else {"SB2/share/Cache.efi": app})
+                self.assertEqual(cfg, trial.shortcut)
+                self.assertEqual(cfg, wifi.WIRELESS.shortcut.replace(b"/wifi/", b"/share/").replace(
+                    cache.WIFI_RESUME, cache.SHARE_RESUME))
+                report = cache.EXPECTED.get(label)
+                serial = cache.REPORT + report + b"\n" if report else b""
+                if label == "fixture":
+                    serial += cache.GEOMETRY + b"\n"
+                cache.check_return(label, serial + cache.SHARE_RESUME, b"", **opts)
+                for marker in (b"", cache.HOME_RESUME, cache.WIFI_RESUME, cache.SHARE_RESUME * 2,
+                               cache.RESUME, cache.SHARE_RESUME + cache.WIFI_RESUME):
+                    self.assertRaises(ValueError, cache.check_return, label, serial + marker, b"", **opts)
+
     def test_grub_must_return_with_only_the_expected_report(self):
         stamp = b"0" * 64
         digest = b"Cache SHA256: " + stamp + b"\r\n"

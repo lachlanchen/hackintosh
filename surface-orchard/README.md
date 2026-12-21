@@ -26,11 +26,12 @@ No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
 **On the original Surface:** use plain internal macOS for daily work.
-For the next attended USB test use [`configfile /wifi.cfg`](docs/FUSION.md#wireless-medium)
+For the next attended USB test use [`configfile /share.cfg`](docs/FUSION.md#share)
 on the prepared Kingston. **No A or T key.** The Apple peer service
 ignored the Marvell port on Auto even while ordinary Wi-Fi worked.
 The new driver publishes a [wireless medium](docs/NATIVE-WIFI.md#wireless-medium)
-before join. It retains automatic AC startup,
+before join and can hold a [down peer port across a private Wi-Fi address
+change](docs/NATIVE-WIFI.md#a-peer-request-before-joining-wi-fi). It retains automatic AC startup,
 [primary channel 36](docs/NATIVE-WIFI.md#home-channel-36) in the
 peer experiment and the option of a locally approved
 [passive IR still](docs/CAMERA.md#independent-passive-infrared). An optional

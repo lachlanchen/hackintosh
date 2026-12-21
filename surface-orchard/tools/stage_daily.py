@@ -83,6 +83,7 @@ def direct_profiles():
         (sync.CLOCK, sync.CLOCK_TREE, sync.check_clock),
         (home.HOME, home.TREE, home.check),
         (wireless.WIRELESS, wireless.TREE, wireless.check),
+        (wireless.SHARE, wireless.SHARE_TREE, wireless.check_share),
     )}
 
 

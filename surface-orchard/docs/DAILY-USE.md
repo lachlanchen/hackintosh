@@ -212,7 +212,7 @@ confirmed claim. The Wi-Fi service logged 151 AWDL interface failures
 resolution failures and timeouts preceded cancellation messages.
 The local logs do not establish an intentional decline on the iPad.
 The [private-address change](NATIVE-WIFI.md#a-peer-request-before-joining-wi-fi)
-is a separate regression fix in an uninstalled build, not a demonstrated
+is a separate regression fix in [Share](FUSION.md#share), not a demonstrated
 explanation of this particular cancellation.
 
 ### Check receipt on an iPad or iPhone

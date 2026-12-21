@@ -120,11 +120,11 @@ def observer(work, llvm, *, alternate=False):
 
 
 def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=None, fusion=False,
-          all_devices=False, choice=False, work_profile=False, clock=None, home=None, wireless=False):
+          all_devices=False, choice=False, work_profile=False, clock=None, home=None, wireless=False, share=False):
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
 
-    if wireless and home is None:
+    if (wireless and home is None) or (share and not wireless):
         raise ValueError("Wireless trial requires the independent cache reader")
     if clock is not None or home is not None:
         if (grub is None or not emulate or fusion or all_devices or choice or work_profile
@@ -156,7 +156,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         # Always keep both profiles, so an unintended fallback is observable.
         daily = "SB2/work" if choice in WORK_MENUS else "SB2/native"
         install(daily if choice or work_profile else "EFI/OC", False, probe)
-        slug = ("wifi" if wireless else "home" if home is not None else "clock" if clock is not None else "work" if work_profile else
+        slug = ("share" if share else "wifi" if wireless else "home" if home is not None else "clock" if clock is not None else "work" if work_profile else
                 choice if choice in (*WORK_MENUS,"next") else "go" if choice else
                 "all" if all_devices else "fusion" if fusion else "compute")
         install("SB2/"+slug, not work_profile, trial)
@@ -166,7 +166,7 @@ def media(work, archive, probe, emulate, saved, old_policy, *, grub=None, trial=
         files[shortcut] = f"if chainloader /{base}/OpenCore.efi; then\n  boot\nfi\n".encode("ascii")
         if home is not None:
             from check_gp106_cache import home_files
-            files.update(home_files(*home, wireless=wireless))
+            files.update(home_files(*home, wireless=wireless, share=share))
         elif clock is not None:
             from stage_sync import CLOCK
             from check_gp106_cache import clock_files

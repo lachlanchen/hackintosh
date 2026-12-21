@@ -94,16 +94,17 @@ def validate(folder,files,*,pmu=False):
 
 
 def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False,
-                    independent=False,policy=False,clock=False,home36=False,wireless=False):
+                    independent=False,policy=False,clock=False,home36=False,wireless=False,share=False):
     verify(folder,files)
     require(len(uuids)==(3 if pmu else 0) and (not audit or pmu), "Missing driver identities")
     require(not clock or policy,"Station timing requires the paired policy observer")
     require(not home36 or clock,"Primary 36 requires the clock build")
     require(not wireless or home36,"IEEE 802.11 medium requires the Home build")
+    require(not share or wireless,"Early peer requires the wireless build")
     if policy:
-        from independent_devices import HOME_UUID, MAP_UUID, PASSIVE_UUID, POLICY_UUID, WIRELESS_UUID
+        from independent_devices import HOME_UUID, MAP_UUID, PASSIVE_UUID, POLICY_UUID, SHARE_UUID, WIRELESS_UUID
         from fusion_state import ONE_GPU_UUID
-        station=WIRELESS_UUID if wireless else HOME_UUID if home36 else MAP_UUID if clock else POLICY_UUID
+        station=SHARE_UUID if share else WIRELESS_UUID if wireless else HOME_UUID if home36 else MAP_UUID if clock else POLICY_UUID
         require(independent and uuids==(ONE_GPU_UUID,PASSIVE_UUID,station),
                 "Unrecognized policy profile")
     if pmu:
@@ -117,7 +118,7 @@ def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner
     base.validation(folder)
     base.libraries(folder,paths=True,roles=True,drain=True,lease=True,pmu=pmu,audit=audit,pace=pace,
                    owner=owner,mirror=mirror,span=span,proof=proof,step=step,bridge=bridge,dock=dock,one=one,
-                   independent=independent,policy=policy)
+                   independent=independent,policy=policy,share=share)
     verify(folder,files)
 
 

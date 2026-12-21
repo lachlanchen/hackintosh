@@ -2981,7 +2981,7 @@ AirDrop delivery or a Universal Clipboard paste on a second device.
 
 #### A peer request before joining Wi-Fi
 
-**2026-12-21. Uninstalled build; not in `wifi.cfg` or the internal EFI.**
+**2026-12-21. [Share trial](FUSION.md#share) only; not in `wifi.cfg` or the internal EFI.**
 The Auto boot accepted the station and the peer service ignored it
 587 ms later. The station joined much later. The log demonstrates a
 timing gap, not its cause or a successful Apple CREATE. Compare the
@@ -3034,7 +3034,7 @@ airtime, iPad visibility or file receipt follows from these tests.
 
 #### Distinguishing rejected discovery frames
 
-For a separate, uninstalled build only, add `--rx-evidence` after
+For the separate [Share build](FUSION.md#reproduce-share), add `--rx-evidence` after
 `--wireless-medium` when using `tools/build_peer_device.py`. This is
 not in the verified wireless USB image. There is no registration
 request, additional receiver, monitor mode, radio command, channel
