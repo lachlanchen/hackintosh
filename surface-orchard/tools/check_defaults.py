@@ -204,6 +204,9 @@ def run_inputs(usb, profile="run.cfg"):
     peer.check_launcher()
     print(f"  OK: {profile} files, recovery pair, desktop peer helper and signed AirDrop launcher.")
     ir.helpers()
+    if profile == "visit.cfg":
+        ir.local_tools()
+        print("  OK: local indicator and consent dialogs. No Terminal answers needed for IR.")
     print("  OK: passive infrared helpers. No light or camera request.")
     capture.check_archive(usb)
     data = capture.verified_slot(usb, pair[0][0])

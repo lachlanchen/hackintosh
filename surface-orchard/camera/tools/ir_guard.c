@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef ORCHARD_IR_LOCAL
+#include "IRLocal.h"
+#endif
 
 static int matches(io_service_t s, CFStringRef key, CFStringRef expected) {
     CFTypeRef value=IORegistryEntryCreateCFProperty(s,key,kCFAllocatorDefault,0);
@@ -35,11 +38,24 @@ static int check(io_service_t s,int pulse,int standby) {
         return 77;
     }
     if (standby) {
+#ifdef ORCHARD_IR_LOCAL
+        if (!irConfirm(CFSTR("Orchard Camera: white indicator"),
+                CFSTR("Did only the white front light turn on, then go out? Both lights must be off. Confirm to check sensor standby and a test pattern. No photo or infrared emitter."),
+                CFSTR("Only white, now off")) ||
+            !matches(s,light,cycled) || !matches(s,ir,CFSTR("idle"))) return 77;
+#else
         char response[32];
         fputs("Only if the front WHITE light came on alone and went off, type WHITE then Return: ",stdout);
         fflush(stdout);
         if (!fgets(response,sizeof(response),stdin) || strcmp(response,"WHITE\n")) return 77;
+#endif
     } else {
+#ifdef ORCHARD_IR_LOCAL
+        if (!irConfirm(CFSTR("Orchard Camera: indicator check"),
+                CFSTR("Select Surface Infrared Camera in Orchard Camera and leave it stopped. Save work. With the screen visible and both camera lights off, watch the front white light. No capture yet."),
+                CFSTR("Test white light")) ||
+            !matches(s,light,CFSTR("idle")) || !matches(s,ir,CFSTR("idle"))) return 77;
+#endif
         puts("Watch the front white camera light. No sensor power requested.");
         fflush(stdout);
     }
@@ -55,6 +71,9 @@ static int check(io_service_t s,int pulse,int standby) {
 }
 
 int main(int argc,char **argv) {
+#ifdef ORCHARD_IR_LOCAL
+    if (argc==2 && !strcmp(argv[1],"--check-console")) return irConsole() ? 0 : 77;
+#endif
     int pulse=argc==2 && !strcmp(argv[1],"--pulse");
     int standby=argc==2 && !strcmp(argv[1],"--standby");
     if (argc!=1 && !pulse && !standby) return 2;

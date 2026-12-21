@@ -41,6 +41,7 @@ class CaptureTests(unittest.TestCase):
                 patch.object(peer.lease.base, "mounted_identity", return_value=pair) as mounted, \
                 patch.object(peer, "reader") as station, patch.object(peer, "check_launcher") as launcher, \
                 patch.object(ir, "helpers") as helpers, patch.object(board, "reader") as reader, \
+                patch.object(ir, "local_tools") as dialogs, \
                 patch.object(slot, "check_archive") as archive, patch.object(stage_gp106_cache, "folder"), \
                 patch.object(slot, "read_slot") as read, patch.object(slot, "create_slot") as create, \
                 patch.object(peer.subprocess, "run") as spawn, redirect_stdout(StringIO()) as out:
@@ -50,6 +51,7 @@ class CaptureTests(unittest.TestCase):
             archive.assert_called_once_with(usb)
             launcher.assert_called_once_with()
             helpers.assert_called_once_with()
+            dialogs.assert_not_called()
             station.assert_called_once_with(peer.lease.base.ROOT, "run.cfg")
             reader.assert_called_once_with(peer.lease.base.ROOT)
             self.assertIn("no RAM cache", out.getvalue())
@@ -57,6 +59,7 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(read.call_args.args[1], 71)
             read.return_value = record(body=b"\x55\xaa" + bytes(board.LENGTH - 2))
             check_defaults.run_inputs(usb, "visit.cfg")
+            dialogs.assert_called_once_with()
             verify.assert_called_with(usb, recommend=False, profile="visit.cfg")
             station.assert_called_with(peer.lease.base.ROOT, "visit.cfg")
             self.assertIn("gpu-rom --save", out.getvalue())

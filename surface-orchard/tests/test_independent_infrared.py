@@ -1,4 +1,7 @@
 from contextlib import ExitStack
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -134,6 +137,78 @@ class Passive(unittest.TestCase):
               patch.object(ir, "snapshot", return_value=("different", 83, ir.DONE)),
               patch.object(ir.subprocess, "run")):
             self.assertRaises(ValueError, ir.view_once, "boot", 83)
+
+    def test_local_pair_must_be_private_matched_and_not_linked(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ir, "ROOT", Path(tmp).resolve()):
+            folder = ir.ROOT / "build" / "ir-local.12345678"
+            folder.mkdir(parents=True, mode=0o700)
+            for name in ir.LOCAL:
+                (folder / name).write_bytes(name.encode())
+                (folder / name).chmod(0o700)
+            self.assertRaises(ValueError, ir.local_tools)
+            with patch.object(ir, "LOCAL", {name: ir.digest(folder / name) for name in ir.LOCAL}):
+                tools = ir.local_tools()
+                self.assertEqual(tools["ir-still"], (folder / "ir-still", "--allow-still"))
+                self.assertEqual(tools["ir-standby"], (folder / "ir-guard", "--standby"))
+                self.assertEqual(tools["ir-pattern"], ir.INFRARED["ir-pattern"])
+                folder.chmod(0o755)
+                self.assertRaises(ValueError, ir.local_tools)
+                folder.chmod(0o700)
+                guard = folder / "ir-guard"
+                other = folder / "other"
+                other.hardlink_to(guard)
+                self.assertRaises(ValueError, ir.local_tools)
+                guard.unlink()
+                guard.symlink_to(other)
+                self.assertRaises(ValueError, ir.local_tools)
+                guard.unlink()
+                other.rename(guard)
+                guard.write_bytes(b"replacement")
+                self.assertRaises(ValueError, ir.local_tools)
+
+    def test_local_still_never_types_or_advances_after_cancel(self):
+        first = ("stable", 83, state.IDLE)
+        rows = [(first[0], first[1], row) for _, a, b in ir.STEPS for row in (a, b)]
+        pair = {key: (Path("/local") / exe.name, flag) for key, (exe, flag) in ir.INFRARED.items()}
+        stages = ["--check-console", "--check-console", "--pulse", "--standby", "--bars", "--allow-still"]
+        for stop in range(len(stages) + 1):
+            with self.subTest(stop=stop), ExitStack() as stack:
+                for obj, name in ((ir, "attend"), (ir, "helpers"), (ir, "camera_wiring"),
+                                  (ir.camera, "verify_stream_release")):
+                    stack.enter_context(patch.object(obj, name, return_value=True))
+                stack.enter_context(patch.object(ir, "local_tools", return_value=pair))
+                stack.enter_context(patch.object(type(ir.camera.VIEWER), "resolve", return_value=ir.camera.VIEWER))
+                stack.enter_context(patch("surface_orchard.formats", return_value=0))
+                stack.enter_context(patch("builtins.input", side_effect=AssertionError("Terminal input")))
+                stack.enter_context(patch.object(ir, "snapshot", side_effect=rows))
+                view = stack.enter_context(patch.object(ir, "view_once", return_value=0))
+                passed = []
+
+                def run(args, **kwargs):
+                    if args[-1] in stages:
+                        if passed:
+                            self.assertEqual(args[:len(ir.ADMIN)], ir.ADMIN)
+                        passed.append(args[-1])
+                        if len(passed) == stop + 1:
+                            return subprocess.CompletedProcess(args, 77)
+                    return subprocess.CompletedProcess(args, 0)
+
+                stack.enter_context(patch.object(ir.subprocess, "run", side_effect=run))
+                if stop < 2:
+                    self.assertRaisesRegex(ValueError, "unlocked", ir.prepare_still, first, viewer=True, local=True)
+                else:
+                    self.assertEqual(ir.prepare_still(first, viewer=True, local=True), 0 if stop == len(stages) else 77)
+                self.assertEqual(passed, stages[:stop + 1])
+                self.assertEqual(view.call_count, int(stop == len(stages)))
+
+    def test_local_request_reaches_guarded_viewer_only(self):
+        first = ("stable", 83, state.IDLE)
+        with (patch.object(ir, "snapshot", return_value=first), patch.object(ir.fcntl, "flock"),
+              patch.object(Path, "open"), patch.object(ir, "prepare_still", return_value=77) as check):
+            self.assertRaises(ValueError, ir.run, prepare=True, local=True)
+            check.assert_not_called()
+            self.assertEqual(ir.run(prepare=True, viewer=True, local=True), 77)
+            check.assert_called_once_with(first, viewer=True, local=True)
 
     def test_guided_still_requires_a_published_device_and_fresh_viewer(self):
         first = ("stable", 83, state.IDLE)

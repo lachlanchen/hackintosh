@@ -1,6 +1,7 @@
 """One locally approved passive still. Never request an exposure or read an image here."""
 import fcntl
 import os
+import stat
 import subprocess
 import sys
 import time
@@ -9,7 +10,7 @@ import camera_runtime as camera
 import fusion_state as state
 import independent_devices as auto
 from fusion_state import require
-from orchard_postboot import camera_clients_present
+from orchard_postboot import ROOT, camera_clients_present
 from trial_devices import PATTERN_ARMED, PINS, camera_wiring
 from trial_fusion import ADMIN, HELPERS, INFRARED, stopped
 from verify_recovery import digest
@@ -20,6 +21,8 @@ TESTED = (state.WHITE, state.STANDBY, state.BARS, "tested")
 DONE = (*TESTED[:3], state.EXPOSED)
 STEPS = (("ir-pulse", state.IDLE, LIGHT), ("ir-standby", LIGHT, STANDBY),
          ("ir-pattern", STANDBY, TESTED), ("ir-still", TESTED, state.ARMED))
+LOCAL = {"ir-guard": "11a72f0e817e17f1b41d1605a0016aca7ec20b880b21215c794f007435dfcda6",
+         "ir-still": "0e3b1faafb0b84c1756a27872e85632c98a18a20805284a2f2e4adda09fe9ed9"}
 
 
 class ExpiredStill(ValueError):
@@ -60,6 +63,29 @@ def helpers():
         require(helper.resolve(strict=True) == helper and helper.is_file()
                 and os.access(helper, os.X_OK) and digest(helper) == PINS[helper],
                 "Unconfirmed IR helper")
+
+
+def local_tools():
+    """Require one unchanged local pair; never silently switch to Terminal prompts."""
+    build = ROOT / "build"
+    require(build.is_dir() and build.resolve(strict=True) == build, "Unconfirmed local build directory")
+    for folder in sorted(build.glob("ir-local.????????")):
+        info = folder.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or folder.resolve(strict=True) != folder or
+                info.st_uid != os.getuid() or info.st_mode & 0o077):
+            continue
+        for name, pin in LOCAL.items():
+            path = folder / name
+            if not path.is_file():
+                break
+            item = path.lstat()
+            if (not stat.S_ISREG(item.st_mode) or item.st_uid != os.getuid() or item.st_nlink != 1
+                    or item.st_mode & 0o022 or not os.access(path, os.X_OK) or digest(path) != pin):
+                break
+        else:
+            return {key: ((folder / exe.name) if exe.name in LOCAL else exe, option)
+                    for key, (exe, option) in INFRARED.items()}
+    raise ValueError("Missing reviewed IR dialogs. Use tools/build_ir_local.py before an attended test.")
 
 
 def attend():
@@ -114,7 +140,8 @@ def view_once(session, identity):
     return 77
 
 
-def prepare_still(first, *, viewer=False):
+def prepare_still(first, *, viewer=False, local=False):
+    require(not local or viewer, "Local consent requires the viewer")
     session, identity, status = first
     require(status == state.IDLE, "Not a new check. Do not repeat the request.")
     attend()
@@ -127,26 +154,41 @@ def prepare_still(first, *, viewer=False):
                 "Expected signed viewer and all three camera formats. No indicator request.")
     require(subprocess.run(["/usr/bin/sudo", "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
             "Use sudo -v in the local terminal before this test")
+    actions = local_tools() if local else INFRARED
+    if local:
+        guard = actions["ir-pulse"][0]
+        for prefix in ([], ADMIN):
+            require(subprocess.run([*prefix, guard, "--check-console"], timeout=5).returncode == 0,
+                    "Need an unlocked local console. No light requested.")
     if viewer:
         # Selecting an input in release 11 does not request a frame. Do this
         # before either the indicator deadline or the exposure deadline starts.
-        print("In Orchard Camera select Surface Infrared Camera. Leave it stopped, then return here.",
-              flush=True)
-        print("Locked is expected. Wait to click Still until this Terminal says to do so.", flush=True)
+        if not local:
+            print("In Orchard Camera select Surface Infrared Camera. Leave it stopped, then return here.",
+                  flush=True)
+            print("Locked is expected. Wait to click Still until this Terminal says to do so.", flush=True)
         subprocess.run(["/usr/bin/open", str(camera.VIEWER)], check=True, timeout=5)
     else:
         print("Close all camera apps.")
-    print("The first check pulses only the front white indicator.")
-    print("Confirm WHITE only if it lights alone and goes off. Standby and test bars then run once.")
-    print("Only the signed viewer can request the still after your separate STILL approval.")
-    require(input("At the Surface, work saved, screen visible, both lights off? Type READY: ") == "READY",
-            "Cancelled before indicator test")
+    if not local:
+        print("The first check pulses only the front white indicator.")
+        print("Confirm WHITE only if it lights alone and goes off. Standby and test bars then run once.")
+        print("Only the signed viewer can request the still after your separate STILL approval.")
+        require(input("At the Surface, work saved, screen visible, both lights off? Type READY: ") == "READY",
+                "Cancelled before indicator test")
     for action, before, after in STEPS:
         attend()
         helpers()
         require(snapshot() == (session, identity, before), "Camera or boot changed. No further request.")
-        # Existing helpers read WHITE and STILL directly from the terminal.
-        subprocess.run([*ADMIN, *INFRARED[action]], check=True, timeout=60)
+        if local:
+            require(actions == local_tools(), "IR dialog helpers changed. Do not retry.")
+            result = subprocess.run([*ADMIN, *actions[action]], timeout=60)
+            if result.returncode == 77:
+                print("Local consent cancelled or camera unavailable. No further step.")
+                return 77
+            result.check_returncode()
+        else:
+            subprocess.run([*ADMIN, *actions[action]], check=True, timeout=60)
         if viewer and after == state.ARMED:
             # Authentication and the local prompts can take time. Recheck
             # the install before the final camera and 30-second lease check.
@@ -160,7 +202,8 @@ def prepare_still(first, *, viewer=False):
     return 0
 
 
-def run(*, prepare=False, viewer=False):
+def run(*, prepare=False, viewer=False, local=False):
+    require(not local or viewer, "Local consent requires the viewer")
     require(not viewer or prepare, "Viewer needs attended still preparation")
     try:
         current = snapshot()
@@ -180,6 +223,6 @@ def run(*, prepare=False, viewer=False):
     with (HELPERS / "request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
-            return prepare_still(current, viewer=viewer)
+            return prepare_still(current, viewer=viewer, local=local)
         except EOFError:
             raise ValueError("No local confirmation") from None

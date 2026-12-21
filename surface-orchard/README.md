@@ -28,11 +28,14 @@ infrared video or GTX 1060 CUDA workload is confirmed.
 **On the original Surface:** use plain internal macOS for daily work.
 **Do not retry Peer.** Its optional ROM check returned no cache. The
 owner subsequently saw the macOS progress bar stall. The cause is unknown.
-The [Run trial](docs/FUSION.md#run) reached the desktop on the original
-Kingston. It loads OpenCore directly: `configfile /run.cfg`. **No A or T.**
-The machine [stalled later](docs/references/STALLS.md#run-desktop).
-Use the internal boot for daily work. Plain startup and six Wi-Fi-bound
-HTTPS checks passed after the restart.
+The [Run trial](docs/FUSION.md#run) reached the desktop but
+[stalled later](docs/references/STALLS.md#run-desktop). Plain startup and
+six Wi-Fi-bound HTTPS checks passed after the restart.
+The next attended test on the original Kingston is
+[`configfile /visit.cfg`](docs/FUSION.md#visit). **No A or T.**
+USB readback and preflight passed. Physical startup is unverified.
+The [AirDrop test](docs/DAILY-USE.md#check-receipt-on-an-ipad-or-iphone)
+sends a new text file from the Mac to an iPad first, then checks its return.
 Normal Wi-Fi, Bluetooth, color cameras and touch do not wait for a GPU
 test. [Peer startup](docs/NATIVE-WIFI.md#desktop-peer-startup), one
 [passive IR still](docs/CAMERA.md#independent-passive-infrared) and a
@@ -41,8 +44,8 @@ separate attended actions after login. Testing the loader in a virtual
 machine does not establish a Surface boot, CUDA or AirDrop.
 The older [One T](docs/FUSION.md#one) manual
 profile intentionally holds the radio during GPU tests.
-These entries are machine specific, not installers. **Before Run** use
-`./orchard check-defaults --usb "$KINGSTON" --run` on the original Mac.
+These entries are machine specific, not installers. **Before Visit** use
+`./orchard check-defaults --usb "$KINGSTON" --visit` on the original Mac.
 This checks both recovery volumes and the local tools without starting a trial.
 
 **Tested AC boot:** [`configfile /auto.cfg`](docs/FUSION.md#auto)
@@ -50,7 +53,7 @@ on the prepared Kingston goes directly to OpenCore. No A or T key. The
 Wi-Fi powered on automatically and cameras opened independently of the
 GPU. Bluetooth audio and iPhone hotspot discovery worked after controller
 selection. The controller fix is now staged in the shared macOS startup
-script; a fresh boot is still needed to test that part. Sensors stay off
+script; the controller was powered on the later plain boot. Sensors stay off
 until requested by an authorized app.
 
 **Camera-only change:** [Plus](docs/FUSION.md#plus) keeps Auto's startup
@@ -128,7 +131,9 @@ can start the radio before sign-in, as soon as the hardware is ready.
 Both plain boot and USB Work now wait for a delayed Marvell driver
 before consuming their single startup attempt. The [login menu](docs/DISTRIBUTION.md#orchard-menu)
 checks for a stable Apple Wi-Fi service before asking for power.
-First boot verification is pending. Connect AC and leave Camera closed
+On December 21 the [startup and first-join checks](docs/DAILY-USE.md)
+passed after login. The exact pre-login association time is unknown.
+Connect AC and leave Camera closed
 until the radio starts. Neither the
 Kingston nor the independent adapter is required for daily startup.
 Use `./orchard check-normal-boot` for a local check. For the optional

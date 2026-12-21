@@ -5,6 +5,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef ORCHARD_IR_LOCAL
+#ifndef ORCHARD_IR_PREVIEW
+#error "Local consent requires the passive preview helper"
+#endif
+#include "IRLocal.h"
+#endif
 #ifdef ORCHARD_IR_PREVIEW
 #include <time.h>
 #endif
@@ -54,12 +60,19 @@ static int test(io_service_t s,io_iterator_t it,int request) {
         return 0;
     }
     if (geteuid()!=0 || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return 77;
+#ifdef ORCHARD_IR_LOCAL
+    if (!irConfirm(CFSTR("Orchard Camera: one passive infrared still"),
+            CFSTR("The test pattern passed. Confirm only if the white indicator went out and both lights are off. Click Still in Orchard Camera within 30 seconds. No emitter or saved photo."),
+            CFSTR("Allow one still")) ||
+        !IOIteratorIsValid(it) || !checked(s,CFSTR("tested"))) return 77;
+#else
     puts("One passive infrared still in Orchard Camera. No illuminator or saved photo.");
     puts("If the white indicator went out, both lights are off and you consent, type STILL:");
     fflush(stdout);
     char reply[8]={0};
     if (!fgets(reply,sizeof(reply),stdin) || strcmp(reply,"STILL\n") ||
         !IOIteratorIsValid(it) || !checked(s,CFSTR("tested"))) return 77;
+#endif
     int64_t deadline=0;
     if (IORegistryEntrySetCFProperty(s,CFSTR("PermitOnePassivePreview"),kCFBooleanTrue)!=KERN_SUCCESS ||
         !IOIteratorIsValid(it) || !checked(s,CFSTR("armed")) ||

@@ -107,6 +107,8 @@ def main(argv=None):
                        help="attended indicator, standby and test bars, then local one-still approval")
     still.add_argument("--view-still", action="store_true",
                        help="prepare one still with local approval and open Orchard Camera; no automatic capture")
+    still.add_argument("--local-still", action="store_true",
+                       help="use on-screen indicator and consent checks; click Still in Orchard Camera")
     continuity = commands.add_parser("continuity", allow_abbrev=False,
                                      help="check local Handoff, Bluetooth and peer Wi-Fi without sharing")
     continuity.add_argument("--events", action="store_true",
@@ -375,6 +377,8 @@ def main(argv=None):
         return 0
     if args.action == "infrared":
         from independent_infrared import run
+        if args.local_still:
+            return run(prepare=True, viewer=True, local=True)
         return run(prepare=args.prepare_still or args.view_still, viewer=args.view_still)
     if args.action == "continuity":
         from check_continuity import observe

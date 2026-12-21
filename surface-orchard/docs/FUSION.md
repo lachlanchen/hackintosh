@@ -44,8 +44,13 @@ December 21: two radio builds with separate sanitizer checks matched
 byte for byte, including all 1,084 imports. The private tree and
 the GTX and camera imports passed review. The [VM](../tools/check_mapper_vm.py)
 with `--grub-dir "$UBUNTU_BOOT" --visit` passed seven synthetic boots
-and preserved the test variable record. This is not a physical boot,
-clock measurement, Apple transfer, infrared preview or CUDA result.
+and preserved the test variable record. Readback on the Kingston
+confirmed all 391 files and 1,042 recovery files. The signed menu,
+AirDrop launcher, desktop request, local IR dialogs and board reader
+passed preflight from plain boot. The USB slot held no cached ROM.
+All 731 host regression tests passed, including cancellation at the IR
+prompts. None of this proves a physical Visit boot, clock measurement,
+Apple transfer, infrared preview or CUDA result.
 
 ## Run
 
