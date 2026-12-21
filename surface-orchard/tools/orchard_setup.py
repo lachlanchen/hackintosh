@@ -80,8 +80,10 @@ def main(argv=None):
                                    help="verify installed daily services independently of the running profile")
     defaults.add_argument("--usb", type=Path, metavar="MOUNT",
                           help="also check Kingston boot files, menus and automatic profiles")
-    defaults.add_argument("--run", action="store_true",
-                          help="with --usb, verify Run recovery media and local peer, GTX and passive IR tools")
+    profile = defaults.add_mutually_exclusive_group()
+    for trial in ("run", "visit"):
+        profile.add_argument("--" + trial, action="store_true",
+                             help=f"with --usb, verify {trial.title()} media and local peer, GTX and passive IR tools")
     defaults.add_argument("--efi", type=Path, metavar="MOUNT",
                           help="also check an already mounted, read-only internal EFI")
     base = commands.add_parser("daily-base", allow_abbrev=False,
@@ -115,6 +117,8 @@ def main(argv=None):
                                 help="manually confirm a generated item on a second Apple device")
     share.add_argument("method", choices=("airdrop", "clipboard"),
                        help="open the native chooser or confirm replacing the clipboard")
+    share.add_argument("--round-trip", action="store_true",
+                       help="AirDrop only: send one test file and check for its exact return in Downloads")
     bt = commands.add_parser("bluetooth", allow_abbrev=False, help="inspect Marvell USB and Bluetooth service launches")
     mode=bt.add_mutually_exclusive_group()
     mode.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
@@ -289,8 +293,10 @@ def main(argv=None):
         return run(args.usb, start=args.start, finder=args.finder)
     if args.action == "check-defaults":
         from check_defaults import check
-        if args.run and args.usb is None:
-            p.error("check-defaults --run needs --usb MOUNT")
+        if (args.run or args.visit) and args.usb is None:
+            p.error("Desktop profile checks need --usb MOUNT")
+        if args.visit:
+            return check(args.efi, usb=args.usb, visit=True)
         return check(args.efi, usb=args.usb, run=args.run)
     if args.action == "daily-base":
         if args.new is not None or args.new_guarded is not None:
@@ -375,7 +381,7 @@ def main(argv=None):
         return observe(events=args.events,handoff_only=args.handoff)
     if args.action == "share-test":
         from share_test import run
-        return run(args.method)
+        return run(args.method, paired=args.round_trip)
     if args.action == "bluetooth":
         from check_bluetooth import controller, observe
         return controller() if args.controller else observe(args.seconds)

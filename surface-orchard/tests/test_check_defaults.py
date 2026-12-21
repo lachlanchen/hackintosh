@@ -228,6 +228,24 @@ class DefaultTests(unittest.TestCase):
                     self.assertEqual("configfile /run.cfg" in out.getvalue(), ok)
             regular.assert_called_once_with(usb)
 
+    def test_visit_requires_matching_menu_and_preflight(self):
+        usb = Path("/Volumes/usb")
+        with patch.object(defaults, "check", return_value=77) as check:
+            self.assertEqual(orchard_setup.main(["check-defaults", "--usb", str(usb), "--visit"]), 77)
+            check.assert_called_once_with(None, usb=usb, visit=True)
+            for options in (["--visit"], ["--visit", "--run", "--usb", str(usb)]):
+                with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                    orchard_setup.main(["check-defaults", *options])
+        with (patch.object(defaults, "agent", return_value=True),
+              patch.object(defaults, "existing", return_value=("menu", b"contents")),
+              patch.object(defaults, "sha256") as digest):
+            digest.return_value.hexdigest.return_value = defaults.MENU
+            self.assertTrue(defaults.menu())
+            self.assertFalse(defaults.menu(visit=True))
+            digest.return_value.hexdigest.return_value = defaults.VISIT_MENU
+            self.assertTrue(defaults.menu())
+            self.assertTrue(defaults.menu(visit=True))
+
     def test_selected_profile_is_not_evidence_for_installed_files(self):
         data = {"macos_build": "24G720", "compute_trial": "physical-v2", "ac_power": True}
         with patch.object(defaults.os, "getuid", return_value=501), \

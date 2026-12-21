@@ -146,6 +146,20 @@ class Automatic(unittest.TestCase):
         self.loaded += f"{state.WIFI} (1.0.0) {auto.PEER_UUID}\n"
         self.assertNotIn("auto_late", self.observation())
 
+    def test_visited_station_keeps_daily_roles_without_a_gpu(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.VISIT_UUID)
+        data = self.observation()
+        self.assertTrue(state.station_matches(data, [self.card]))
+        self.assertFalse(data["auto_gtx_loaded"])
+        self.assertNotIn("fusion_next", data)
+        full = dict(data, auto_passive=True)
+        self.assertEqual(state.automatic_profile(full), "visit.cfg")
+        for key in ("auto_policy", "auto_map", "auto_home36", "auto_passive", "auto_wireless",
+                    "auto_share", "auto_ready", "auto_peer", "auto_late", "auto_visit"):
+            self.assertEqual(state.automatic_profile(full | {key: 1}), "private channel observer")
+        self.loaded += f"{state.WIFI} (1.0.0) {auto.RUN_UUID}\n"
+        self.assertNotIn("auto_visit", self.observation())
+
     def test_peer_station_is_independent_and_cannot_grant_manual_requests(self):
         self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.PEER_UUID)
         data = self.observation()

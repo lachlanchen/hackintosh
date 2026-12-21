@@ -15,8 +15,11 @@ SHARE_UUID = "CA614538-801E-3B7E-87E9-8ED405A14E18"
 READY_UUID = "0E0AAE45-55CE-35F2-BABA-DD1621FDA0B2"
 PEER_UUID = "E6588B89-B3F8-34D5-855B-F7B4C521D8CC"
 RUN_UUID = "C6F78CB2-994A-35D0-8FF4-E202510E9CAA"
+VISIT_UUID = "4593175E-B4B1-352A-AD7B-4B422F1434B3"
+DESKTOP = {"run.cfg": RUN_UUID, "visit.cfg": VISIT_UUID}
 CAPTURE_UUID = "2F1E7271-A769-3787-B9EF-FF7F937159C1"
-STATIONS = (WIFI_UUID, POLICY_UUID, MAP_UUID, HOME_UUID, WIRELESS_UUID, SHARE_UUID, READY_UUID, PEER_UUID, RUN_UUID)
+STATIONS = (WIFI_UUID, POLICY_UUID, MAP_UUID, HOME_UUID, WIRELESS_UUID, SHARE_UUID, READY_UUID, PEER_UUID,
+            *DESKTOP.values())
 
 
 def loaded_once(loaded, name, version, uuid):
@@ -79,7 +82,8 @@ def station(radios, controllers):
 
 def observe(loaded, cameras, radios, controllers):
     # Never issue manual map / start tokens. A missing sibling is diagnostic only.
-    late = loaded_once(loaded, WIFI, "1.0.0", RUN_UUID)
+    visit = loaded_once(loaded, WIFI, "1.0.0", VISIT_UUID)
+    late = visit or loaded_once(loaded, WIFI, "1.0.0", RUN_UUID)
     peer = late or loaded_once(loaded, WIFI, "1.0.0", PEER_UUID)
     data = {"fusion_trial": "auto", "auto_video": "unconfirmed", "auto_radio": "unconfirmed",
             "auto_gtx_loaded": loaded_once(loaded, GPU, "0.1.0", CAPTURE_UUID if peer else ONE_GPU_UUID)}
@@ -118,6 +122,8 @@ def observe(loaded, cameras, radios, controllers):
                     data["auto_peer"] = True
                 if late:
                     data["auto_late"] = True
+                if visit:
+                    data["auto_visit"] = True
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
     return data

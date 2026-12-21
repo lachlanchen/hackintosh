@@ -45,16 +45,21 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc != 2 || getuid() == 0 || getuid() != geteuid()) return 77;
         BOOL check = strcmp(argv[1], "--available") == 0;
-        if (!check && strcmp(argv[1], "--panel")) return 77;
-        char label[10] = {};
-        if (fread(label, 1, sizeof(label), stdin) != 9 || !feof(stdin)) return 77;
-        for (int i = 0; i < 9; ++i)
-            if (i == 4 ? label[i] != '-' : label[i] < 'A' || label[i] > 'Z') return 77;
+        BOOL paired = !strcmp(argv[1], "--return-panel");
+        if (!check && !paired && strcmp(argv[1], "--panel")) return 77;
+        char label[19] = {};
+        size_t length = paired ? 18 : 9;
+        if (fread(label, 1, sizeof(label), stdin) != length || !feof(stdin)) return 77;
+        for (size_t i = 0; i < length; ++i)
+            if (i % 9 == 4 ? label[i] != '-' : label[i] < 'A' || label[i] > 'Z') return 77;
 
         NSURL *dir = NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent;
         OrchardShare *probe = [OrchardShare new];
         probe.status = 77;
-        probe.file = [dir URLByAppendingPathComponent:@"Orchard-AirDrop-Test.txt"];
+        NSString *name = paired ? [NSString stringWithFormat:@"Orchard-AirDrop-%s.txt", label + 9]
+                                : @"Orchard-AirDrop-Test.txt";
+        label[9] = 0;
+        probe.file = [dir URLByAppendingPathComponent:name];
         NSString *line = [NSString stringWithFormat:@"Orchard AirDrop check: %s\n", label];
         NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
         if (![data writeToURL:probe.file options:NSDataWritingWithoutOverwriting error:nil]) return 77;

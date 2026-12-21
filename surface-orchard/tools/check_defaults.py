@@ -29,6 +29,7 @@ NORMAL_TREE = "480df8363879836bf4d25741e34123ee52a59223b8dd9779ca5dc92b0bdd67c1"
 GUARDED_TREE = "2bbc2335147034d8817c71c27f0d4870b72eba609def2e4ee9f57b554b1c242b"
 INACTIVE_TREE = "0a9f93d1dc89bb3e1948b6c0831eda2a0f8a25360e983d6fea2b9b2cca836fab"
 MENU = "a8a0dece78fb820be75eabb017eea0f57b27720cc192af1ccb32aa1a828b3dfc"
+VISIT_MENU = "6ba89e2c7ce98ad8ac69de2a7e2c0fedf1949c39d77b771403255058cd5cdbdd"
 TOUCH = "d757d89a87ba5784a57525d7f2ea82ec11baa90285d747384b5fe8c84b842d6e"
 
 
@@ -91,8 +92,9 @@ def dispatch():
     return True
 
 
-def menu():
-    return agent("wifi-menu", "Menu", "OrchardWiFi") and sha256(existing()[1]).hexdigest() == MENU
+def menu(*, visit=False):
+    pins = (VISIT_MENU,) if visit else (MENU, VISIT_MENU)
+    return agent("wifi-menu", "Menu", "OrchardWiFi") and sha256(existing()[1]).hexdigest() in pins
 
 
 def login_power():
@@ -189,18 +191,18 @@ def check_usb(usb, *, recommend=True):
         print("Only T in one.cfg selects manual GTX and radio checks. This is not a hardware test.")
 
 
-def run_inputs(usb):
+def run_inputs(usb, profile="run.cfg"):
     """Reuse the actual post-login checks that do not require a live trial."""
     import gp106_board_copy as board
     import gp106_capture as capture
     import independent_infrared as ir
     import peer_start as peer
 
-    mounts, pair = peer.verified_media(usb, recommend=False)
+    mounts, pair = peer.verified_media(usb, recommend=False, profile=profile)
     root = peer.lease.base.ROOT
-    peer.reader(root)
+    peer.reader(root, profile)
     peer.check_launcher()
-    print("  OK: Run files, recovery pair, desktop peer helper and signed AirDrop launcher.")
+    print(f"  OK: {profile} files, recovery pair, desktop peer helper and signed AirDrop launcher.")
     ir.helpers()
     print("  OK: passive infrared helpers. No light or camera request.")
     capture.check_archive(usb)
@@ -212,12 +214,13 @@ def run_inputs(usb):
         board.reader(root)
         print(f"  OK: GTX capture helper; USB cache: {state}. No board request.")
     if peer.lease.base.mounted_identity(mounts) != pair:
-        raise ValueError("Recovery volumes changed during Run preflight")
+        raise ValueError("Recovery volumes changed during desktop preflight")
 
 
-def check(esp=None, *, usb=None, run=False):
-    if run and usb is None:
-        raise ValueError("Run verification needs the Kingston mount")
+def check(esp=None, *, usb=None, run=False, visit=False):
+    if (run and visit) or ((run or visit) and usb is None):
+        raise ValueError("Verify one desktop profile with its Kingston mount")
+    name = "Visit" if visit else "Run"
     if not os.getuid() or not os.geteuid():
         raise ValueError("Check the login jobs as the desktop user, without sudo")
     data = report()
@@ -237,7 +240,7 @@ def check(esp=None, *, usb=None, run=False):
     checks = {
         "Recorded macOS 24G720": lambda: data.get("macos_build") == "24G720",
         "Normal radio dispatch, helper files and job": dispatch,
-        "Native Wi-Fi menu for next login": menu,
+        "Native Wi-Fi menu for next login": lambda: menu(visit=visit),
         "Camera startup files and job": camera_job,
         "Camera viewer and active extension 11": lambda: bool(verify_stream_release(("11",))),
         "Surface touch agent": touch,
@@ -276,7 +279,9 @@ def check(esp=None, *, usb=None, run=False):
     if usb is not None:
         from check_restart import route_present
         try:
-            if run:
+            if visit:
+                run_inputs(usb, "visit.cfg")
+            elif run:
                 run_inputs(usb)
             else:
                 check_usb(usb)
@@ -284,7 +289,7 @@ def check(esp=None, *, usb=None, run=False):
                 print("  CHECK: USB automatic startup needs AC and independent en1 as the primary route.")
                 passed = False
         except (OSError, ValueError, KeyError, plistlib.InvalidFileException, subprocess.SubprocessError) as exc:
-            print("  CHECK: Run preflight:" if run else "  CHECK: Kingston defaults:", exc)
+            print(f"  CHECK: {name} preflight:" if run or visit else "  CHECK: Kingston defaults:", exc)
             passed = False
     if esp is None:
         print("EFI not checked. --efi accepts the existing read-only internal mount.")
@@ -300,10 +305,10 @@ def check(esp=None, *, usb=None, run=False):
             print("For normal macOS, power on directly on AC and sign in within three minutes.")
         if esp is not None and usb is not None:
             print("Plain boot: disconnect Kingston while powered off. No CFG command or separate adapter required.")
-    if run:
+    if run or visit:
         if passed:
-            print("Run inputs verified: configfile /run.cfg with no second hotkey. Recheck devices after login.")
+            print(f"{name} inputs verified: configfile /{name.lower()}.cfg with no second hotkey. Recheck devices after login.")
         else:
-            print("Run inputs not confirmed. Stay on this boot. Daily startup has no Run requirement.")
+            print(f"{name} inputs not confirmed. Stay on this boot. Daily startup has no {name} requirement.")
     print("No boot selection, firmware start, camera capture or connection test. GTX, AWDL and IR are not daily features.")
     return 0 if passed else 77

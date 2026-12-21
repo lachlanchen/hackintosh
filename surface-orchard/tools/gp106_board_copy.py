@@ -37,21 +37,22 @@ def check_live():
             and login.get("fusion_trial") == "auto" and login.get("auto_gtx_loaded") is True
             and login.get("auto_passive") is True and type(login.get("auto_camera")) is int
             and login["auto_camera"] == status[1],
-            "Expected Run or Peer login with the independent camera idle, not an interrupted test")
+            "Expected Visit, Run or Peer login with the independent camera idle, not an interrupted test")
     loaded = ir.camera.run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
-    run = auto.loaded_once(loaded, state.WIFI, "1.0.0", auto.RUN_UUID)
+    desktop = next((name for name, uuid in auto.DESKTOP.items()
+                    if auto.loaded_once(loaded, state.WIFI, "1.0.0", uuid)), None)
     require(auto.loaded_once(loaded, state.GPU, "0.1.0", auto.CAPTURE_UUID) and
-            (run or auto.loaded_once(loaded, state.WIFI, "1.0.0", auto.PEER_UUID)),
+            (desktop or auto.loaded_once(loaded, state.WIFI, "1.0.0", auto.PEER_UUID)),
             "Running GTX and peer drivers do not match")
-    profile = "run.cfg" if run else "peer.cfg"
+    profile = desktop or "peer.cfg"
     # The login observer records the station UUID before the station has
     # necessarily published both firmware roles. Missing role flags alone
     # must not select Peer, bypass Run media verification or cancel the GTX.
-    early = (run and login.get("marvell_build") == "native-independent"
+    early = (desktop and login.get("marvell_build") == "native-independent"
              and login.get("auto_radio") in ("unconfirmed", "waiting", "initializing")
              and not any(k.startswith("fusion_") and k != "fusion_trial" for k in login)
              and not any(k in login for k in ("auto_peer", "auto_ready", "auto_share", "auto_wireless",
-                                               "auto_home36", "auto_map", "auto_policy", "auto_late")))
+                                               "auto_home36", "auto_map", "auto_policy", "auto_late", "auto_visit")))
     require(early or state.automatic_profile(login) == profile, "Login and loaded station disagree")
     return login, profile
 
@@ -117,9 +118,10 @@ def attended(root, mounts, pair):
     with (HELPERS / "request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         login, profile = check_live()
-        if profile == "run.cfg":
-            from stage_wireless import RUN, check_run
-            lease.checked_entry(mounts[0], RUN, lease.inventory(RUN.profile), check_run)
+        if profile in auto.DESKTOP:
+            from stage_wireless import desktop
+            trial, verify = desktop(profile)
+            lease.checked_entry(mounts[0], trial, lease.inventory(trial.profile), verify)
         helper = reader(root)
         require(subprocess.run([helper], timeout=10).returncode == 0,
                 "Unavailable GTX, AC, Intel panel, mapper or separate en1 default route")

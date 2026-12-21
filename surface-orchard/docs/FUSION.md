@@ -1,5 +1,52 @@
 # One boot for three attended tests
 
+## Visit
+
+**Original Surface and 24G720 only.** The direct Visit trial keeps the
+five-second macOS picker. No optional preboot reader, A/T choice or
+automatic hardware test. Of Run's 391 files, 390 are identical, including
+the config, GTX reader, camera and typing guard. Only the Marvell executable
+changes. It combines the [station timestamp check](NATIVE-WIFI.md#station-timestamps-during-discovery)
+with a [short-window rule](NATIVE-WIFI.md#short-visits-on-a-single-primary).
+The login observer, menu, media verification and peer helper check the new
+radio UUID. Run and Visit cannot use one another's peer helper.
+
+The same AC path starts the station and supports Bluetooth without waiting
+for a GTX or AirDrop result. Cameras remain available on demand, never
+capturing at login. Keep the keyboard base, charger, independent adapter
+and recovery media attached. Follow the [Run precautions](#run).
+Use `./orchard check-defaults --usb "$KINGSTON" --visit` before leaving
+plain macOS. Only after **Visit inputs verified** and with work saved:
+shut down, hold Volume Down at power-on, press `c` at GRUB, enter
+`configfile /visit.cfg`, choose macOS, sign in and leave Camera closed.
+Check startup, the station link and recovery mounts again after login.
+The [earlier Run stall](references/STALLS.md#run-desktop) remains unexplained.
+
+Each explicit trial is separate. Check the desktop peer once, then
+the Apple interface and Bluetooth, before trying the [file round trip](DAILY-USE.md#check-receipt-on-an-ipad-or-iphone).
+Start with Mac to iPad. A returned item is checked independently of the
+sharing panel. A failed transfer does not authorize another peer start.
+The [GTX board copy](NVIDIA-RESEARCH.md#peer-board-copies) does not
+execute the GPU. The [passive infrared still](CAMERA.md#independent-passive-infrared)
+requires a locally observed indicator and consent. Stop after any loss
+of video, camera release failure, interrupted request or power change.
+
+### Reproduce Visit
+
+Append `--home-receipts --single-visit` to both [Run builds](#reproduce-run).
+In the helper command set `ORCHARD_DESKTOP_UUID` to
+`4593175E-B4B1-352A-AD7B-4B422F1434B3`. Use `--visit` instead of
+`--run` for preparation, review, additive USB publication and readback.
+Build and check the updated menu before staging it for next login.
+Keep Run intact. An unknown profile or a missing paired helper is a stop.
+
+December 21: two radio builds with separate sanitizer checks matched
+byte for byte, including all 1,084 imports. The private tree and
+the GTX and camera imports passed review. The [VM](../tools/check_mapper_vm.py)
+with `--grub-dir "$UBUNTU_BOOT" --visit` passed seven synthetic boots
+and preserved the test variable record. This is not a physical boot,
+clock measurement, Apple transfer, infrared preview or CUDA result.
+
 ## Run
 
 **Original 15-inch Surface Book 2 on 24G720 only. Not a generic EFI.**

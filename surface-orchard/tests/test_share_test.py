@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -28,6 +29,101 @@ class FixtureTests(unittest.TestCase):
             result = subprocess.run([exe, "--available"], input=b"ABCD-EFGH", timeout=5)
             self.assertEqual(result.returncode, 77)
             self.assertEqual(fixture.read_bytes(), b"Existing file")
+            for value in (b"", b"ABCD-EFGH", b"ABCD-EFGHIJKL/MNOP", b"ABCD-EFGHIJKL-MNOP!"):
+                result = subprocess.run([exe, "--return-panel"], input=value, timeout=5)
+                self.assertEqual(result.returncode, 77)
+            paired = Path(folder) / "Orchard-AirDrop-IJKL-MNOP.txt"
+            paired.write_bytes(b"Existing paired file")
+            result = subprocess.run([exe, "--return-panel"], input=b"ABCD-EFGHIJKL-MNOP", timeout=5)
+            self.assertEqual(result.returncode, 77)
+            self.assertEqual(paired.read_bytes(), b"Existing paired file")
+
+
+class ReturnTests(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.path = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        downloads = self.path / "Downloads"
+        downloads.mkdir()
+        self.expected = b"Orchard AirDrop check: ABCD-EFGH\n"
+        self.file = downloads / "Orchard-AirDrop-IJKL-MNOP.txt"
+        stack.enter_context(patch.object(share.Path, "home", return_value=self.path))
+        self.observe = stack.enter_context(patch("check_airdrop.observe", return_value=0))
+        self.panel = stack.enter_context(patch.object(share, "panel", return_value=0))
+        stack.enter_context(patch.object(share, "ticket", side_effect=["ABCD-EFGH", "IJKL-MNOP"]))
+        stack.enter_context(patch("builtins.input", side_effect=AssertionError("unexpected prompt")))
+        self.output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+
+    def test_no_link_no_open(self):
+        self.observe.return_value = 77
+        with patch.object(share.os, "open", side_effect=AssertionError("no folder access")):
+            self.assertEqual(share.round_trip(), 77)
+        self.panel.assert_not_called()
+
+    def test_preexisting_match(self):
+        self.file.write_bytes(self.expected)
+        self.assertEqual(share.round_trip(), 77)
+        self.panel.assert_not_called()
+
+    def test_chooser_alone_not_delivery(self):
+        with patch.object(share.time, "monotonic", side_effect=[0, 1, 121]), patch.object(share.time, "sleep"):
+            self.assertEqual(share.round_trip(), 77)
+        self.panel.assert_called_once_with("ABCD-EFGH", returned="IJKL-MNOP")
+
+    def test_exact_return(self):
+        def send(*args, **kw):
+            self.file.write_bytes(self.expected)
+            return 0
+        self.panel.side_effect = send
+        real = os.stat
+        with patch.object(share.sys, "stdin") as stdin, patch.object(share.sys, "stdout") as stdout, \
+                patch.object(share.os, "stat") as stat:
+            stdin.isatty.return_value = stdout.isatty.return_value = True
+            stat.side_effect = lambda path, *a, **kw: (
+                real(self.path) if path == "/dev/console" else real(path, *a, **kw))
+            self.assertEqual(orchard_setup.main(["share-test", "airdrop", "--round-trip"]), 0)
+            self.assertNotIn("ABCD-EFGH", str(stdout.write.mock_calls))
+        self.assertEqual(self.file.read_bytes(), self.expected)
+
+    def test_reject_replacements(self):
+        fd = os.open(self.file.parent, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        def receive():
+            return share._receive(fd, self.file.name, self.expected)
+        self.assertIsNone(receive())
+        self.file.write_bytes(b"partial")
+        self.assertIsNone(receive())
+        self.file.write_bytes(b"x" * len(self.expected))
+        self.assertIs(receive(), False)
+        self.file.write_bytes(self.expected)
+        other = self.file.with_suffix(".other")
+        os.link(self.file, other)
+        self.assertIs(receive(), False)
+        self.file.unlink()
+        self.file.symlink_to(other)
+        self.assertIs(receive(), False)
+        self.file.unlink()
+        os.mkfifo(self.file)
+        self.assertIs(receive(), False)
+
+    def test_replaced_before_open_does_not_read(self):
+        fd = os.open(self.file.parent, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        self.file.write_bytes(self.expected)
+        other = self.file.with_suffix(".other")
+        other.write_bytes(self.expected)
+        real_open = os.open
+        def swap(*a, **kw):
+            os.replace(other, self.file)
+            return real_open(*a, **kw)
+        with (patch.object(os, "open", side_effect=swap),
+              patch.object(os, "read", side_effect=AssertionError("read changed file"))):
+            self.assertFalse(share._receive(fd, self.file.name, self.expected))
+
+    def test_paired_never_copies(self):
+        self.assertRaises(ValueError, share.run, "clipboard", paired=True)
+        self.panel.assert_not_called()
 
 
 class ReceiptTests(unittest.TestCase):

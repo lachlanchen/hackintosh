@@ -55,6 +55,28 @@ class Desktop(unittest.TestCase):
                     registry.return_value = [self.card | {key: 0}]
                     self.assertRaises(ValueError, request.current)
 
+    def test_visit_requires_matching_loaded_station_and_profile(self):
+        live = self.live | {"auto_visit": True, "auto_gtx_loaded": True, "auto_camera": 4}
+        radio = self.radio.replace(auto.RUN_UUID.encode(), auto.VISIT_UUID.encode())
+        with (patch.object(request.air, "report", return_value=live),
+              patch.object(board, "login_snapshot", return_value=live), patch.object(ir, "attend"),
+              patch.object(ir, "snapshot", return_value=self.session),
+              patch.object(ir.camera, "run", return_value=radio+self.gpu) as drivers,
+              patch.object(ir.camera, "registry", return_value=[self.card])):
+            self.assertEqual(request.current()[3], "visit.cfg")
+            self.assertEqual(board.check_live(), (live, "visit.cfg"))
+            drivers.return_value = radio
+            self.assertEqual(request.current()[3], "visit.cfg")
+            self.assertRaises(ValueError, board.check_live)
+            for loaded in (self.radio, self.radio+radio):
+                drivers.return_value = loaded+self.gpu
+                self.assertRaises(ValueError, request.current)
+                self.assertRaises(ValueError, board.check_live)
+            drivers.return_value = radio+self.gpu
+            del live["auto_visit"]
+            self.assertRaises(ValueError, request.current)
+            self.assertRaises(ValueError, board.check_live)
+
     def test_board_never_mixes_peer_and_run(self):
         login = self.live | {"auto_gtx_loaded": True, "auto_camera": 4}
         with (patch.object(board, "login_snapshot", return_value=login), patch.object(ir, "attend"),
@@ -90,6 +112,7 @@ class Desktop(unittest.TestCase):
 
     def test_observation_is_unprivileged_and_read_only(self):
         with (patch.object(request, "reader", return_value="helper"),
+              patch.object(request, "current", return_value=("boot", "link", "camera", "run.cfg")),
               patch.object(request.subprocess, "run", return_value=subprocess.CompletedProcess([], 77)) as run):
             self.assertEqual(request.run(), 77)
             self.assertRaises(ValueError, request.run, start=True)
@@ -98,7 +121,7 @@ class Desktop(unittest.TestCase):
 
     def test_postflight_needs_matching_claim_pair_roles_and_link(self):
         air = request.air
-        initial = air.peer_boot(self.live, [self.card]), air.linked_port([self.card]), self.session
+        initial = air.peer_boot(self.live, [self.card]), air.linked_port([self.card]), self.session, "run.cfg"
         def sample(port=18, history=0x103, **changes):
             if history == 0x103:
                 changes.setdefault("OrchardPeerDiscovery", 0x11800603)
@@ -188,13 +211,14 @@ class Desktop(unittest.TestCase):
             registry.assert_called_once()
 
     def test_recheck_before_dispatch(self):
+        snapshot = ("boot", "link", "camera", "visit.cfg")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root/"request-trial").touch()
             passed = subprocess.CompletedProcess([], 0)
             with (patch.object(request, "HELPERS", root), patch.object(ir, "attend"),
                   patch.object(request, "reader", return_value="helper"),
-                  patch.object(request, "current", return_value=("boot", "link", "camera")) as current,
+                  patch.object(request, "current", return_value=snapshot) as current,
                   patch.object(request, "postflight", return_value=77) as result,
                   patch.object(request.air, "observe", return_value=0) as home,
                   patch.object(request, "verified_media", return_value=(("usb", "recovery"), "media")),
@@ -203,7 +227,7 @@ class Desktop(unittest.TestCase):
                 self.assertRaises(ValueError, request.run, root, start=True)
                 run.assert_called_once_with(["helper"], timeout=12)
                 identity.return_value = "media"
-                current.side_effect = ["first", "second"]
+                current.side_effect = [snapshot, (*snapshot[:3], "run.cfg")]
                 run.reset_mock()
                 self.assertRaises(ValueError, request.run, root, start=True)
                 run.assert_called_once_with(["helper"], timeout=12)
@@ -217,23 +241,24 @@ class Desktop(unittest.TestCase):
                 run.reset_mock()
                 result.assert_not_called()
                 self.assertEqual(request.run(root, start=True), 77)
-                result.assert_called_once_with(("boot", "link", "camera"))
+                result.assert_called_once_with(snapshot)
                 self.assertEqual(run.call_args_list, [call(["helper"], timeout=12),
                     call([request.ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5),
                     call([*request.ADMIN, "helper", "--start-once"], timeout=80)])
                 run.side_effect = [passed, passed, subprocess.CompletedProcess([], 77)]
                 self.assertEqual(request.run(root, start=True), 77)
-                result.assert_called_once_with(("boot", "link", "camera"))
+                result.assert_called_once_with(snapshot)
                 run.side_effect = None
                 result.return_value = 0
                 with patch.object(request, "finder_preflight", return_value=30):
                     home.side_effect = [0, 77]
                     self.assertEqual(request.run(root, start=True, finder=True), 77)
-                    result.assert_called_with(("boot", "link", "camera"), finder_bt=30)
+                    result.assert_called_with(snapshot, finder_bt=30)
                     home.assert_called_with()
                     result.return_value = 77
                     home.side_effect = None
-                    initial = request.air.peer_boot(self.live, [self.card]), request.air.linked_port([self.card]), self.session
+                    initial = (request.air.peer_boot(self.live, [self.card]), request.air.linked_port([self.card]),
+                               self.session, "run.cfg")
                     current.return_value = initial
                     with (patch.object(ir.camera, "registry", return_value=[self.card]) as nodes,
                           patch.object(request.air, "report", return_value=self.live),
@@ -256,6 +281,8 @@ class Desktop(unittest.TestCase):
             self.assertRaises(ValueError, request.reader, root)
             with patch.object(request, "HELPER", sha256(b"test").hexdigest()):
                 self.assertEqual(request.reader(root), path)
+                self.assertRaises(ValueError, request.reader, root, "visit.cfg")
+                self.assertRaises(ValueError, request.reader, root, "peer.cfg")
                 path.chmod(0o720)
                 self.assertRaises(ValueError, request.reader, root)
                 path.chmod(0o700)

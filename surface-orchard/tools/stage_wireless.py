@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fusion_state import ONE_GPU_UUID, require
 from independent_devices import (CAPTURE_UUID, HOME_UUID, PASSIVE_UUID, PEER_UUID, READY_UUID, RUN_UUID,
-                                 SHARE_UUID, WIRELESS_UUID)
+                                 SHARE_UUID, VISIT_UUID, WIRELESS_UUID)
 from gp106_imports import CAPTURE, ONE
 from boot_imports import nm
 from stage_front_id import PrimaryTrial, Trial
@@ -28,12 +28,15 @@ READY_BINARY = "fdc822ef15b64461c39f25443dfcea3b1fedc13cf7a35f01be86590cbc490c2f
 READY_TREE = "5d58a892e5c202914a3ea2ac4e52e2af4913d0c6ee242a1bc8b07fd693236f6e"
 PEER = PrimaryTrial("peer", lease.base.MANUAL, "Independent devices, peer startup and optional board copies", "-2")
 RUN = Trial("run", lease.base.MANUAL, "Independent devices, direct boot, peer and GTX on request", "-2")
+VISIT = Trial("visit", lease.base.MANUAL, "Independent devices, short peer windows and GTX on request", "-2")
 GPU_BIN = lease.board.KEXT + "/Contents/MacOS/" + lease.base.MANUAL
 PEER_CACHE = (22528, "6bafd84018c37e49883f448c93fe7481386094fee6d1678bcfd18d4dfd30c677")
 PEER_BINARY = "981d68edda5979218dbfd1c164ee649b1aaf0d2efd870b1e67c52c7b6ab0474a"
 PEER_TREE = "1a3742f0a888c1cc1f4b9c81640e9774dc982b62f7a8e98f964ee3174d852923"
 RUN_BINARY = "b50ea4dcb6558a4312efb3c00c1f9bad83354d28e9bbf2f306f4d30617cdfc9f"
 RUN_TREE = "af58ee84d64bc2cdc6104c99f77c8367dbd43b487d282c1b6f17d049649fd656"
+VISIT_BINARY = "d562884cde411f9806dee7b3f5cf475b8d883caee2b822c27dc9f7b86048045b"
+VISIT_TREE = "01a288e5f236a4c0e3f1dc2fe444d4decf093ed4ea29caf191a3a1a223c3d5d7"
 CONTROLLER = {"__ZN17IO80211Controller16getAwdlInterfaceEv",
               "__ZN17IO80211Controller16setAwdlInterfaceEP23IO80211VirtualInterface"}
 
@@ -55,9 +58,18 @@ def verify_change(previous, candidate):
     require(previous[cursor:] == candidate[cursor:], "Unexpected code after medium change")
 
 
-def project(original, config, *, share=False, ready=False, peer=False, run=False):
+def project(original, config, *, share=False, ready=False, peer=False, run=False, visit=False):
     key = lease.base.WIFI_BIN
-    require(sum((share, ready, peer, run)) <= 1, "Select one predecessor")
+    require(sum((share, ready, peer, run, visit)) <= 1, "Select one predecessor")
+    if visit:
+        require(len(original) == 391 and "Cache.efi" not in original and
+                lease.base.fingerprint(original) == RUN_TREE and original.get(key) == RUN_BINARY and
+                original.get(GPU_BIN) == CAPTURE[1] and original.get("config.plist") == sha256(config).hexdigest(),
+                "Expected Run without preboot tools")
+        lease.check_picker(plistlib.loads(config))
+        files = original | {key: VISIT_BINARY}
+        require(lease.base.fingerprint(files) == VISIT_TREE, "Unexpected Visit projection")
+        return files
     if run:
         source, binary, cache, expected = PEER_TREE, PEER_BINARY, PEER_CACHE, RUN_TREE
         require(original.get(GPU_BIN) == CAPTURE[1], "Unexpected board driver in Peer")
@@ -109,29 +121,42 @@ def check_run(folder, files):
             lease.base.fingerprint(files) == RUN_TREE and lease.inventory(folder) == files, "Unexpected Run profile")
 
 
+def check_visit(folder, files):
+    require(folder.resolve(strict=True) == folder and len(files) == 391 and "Cache.efi" not in files and
+            lease.base.fingerprint(files) == VISIT_TREE and lease.inventory(folder) == files, "Unexpected Visit profile")
+
+
+def desktop(profile):
+    require(profile in ("run.cfg", "visit.cfg"), "Unknown desktop profile")
+    return (VISIT, check_visit) if profile == "visit.cfg" else (RUN, check_run)
+
+
 def controller_imports(old, new):
     require(len(old) == 1082 and not old.intersection(CONTROLLER) and new == old | CONTROLLER,
             "Only the two reviewed AWDL controller methods may differ")
 
 
-def validate(folder, files, *, share=False, ready=False, peer=False, run=False):
+def validate(folder, files, *, share=False, ready=False, peer=False, run=False, visit=False):
     key = lease.base.WIFI_BIN
-    require(sum((share, ready, peer, run)) <= 1, "Select one radio")
+    require(sum((share, ready, peer, run, visit)) <= 1, "Select one radio")
     verify, radio = (check_share, SHARE_UUID) if share else (check, WIRELESS_UUID)
-    if run:
+    if visit:
+        verify, radio = check_visit, VISIT_UUID
+    elif run:
         verify, radio = check_run, RUN_UUID
     elif peer:
         verify, radio = check_peer, PEER_UUID
     elif ready:
         verify, radio = check_ready, READY_UUID
-    capture = peer or run
+    capture = peer or run or visit
     lease.validate_bundle(folder, files, verify, (CAPTURE_UUID if capture else ONE_GPU_UUID, PASSIVE_UUID, radio),
                           pmu=True, audit=True, pace=True, owner=True, mirror=True, span=True,
                           proof=True, step=True, bridge=True, dock=True, one=True,
                           independent=True, policy=True, clock=True, home36=True, wireless=True,
-                          share=share or ready or capture, ready=ready or capture, peer=capture, late=run)
+                          share=share or ready or capture, ready=ready or capture, peer=capture,
+                          late=run or visit, visit=visit)
     if ready or capture:
-        prior = PEER if run else READY if peer else SHARE
+        prior = RUN if visit else PEER if run else READY if peer else SHARE
         require(nm(prior.profile / key, "-ju") == nm(folder / key, "-ju"), "Unexpected controller imports")
     elif share:
         controller_imports(nm(WIRELESS.profile / key, "-ju"), nm(folder / key, "-ju"))
@@ -146,6 +171,7 @@ def main():
     profiles.add_argument("--ready", action="store_true", help="Named peer setup and read-only cache comparison")
     profiles.add_argument("--peer", action="store_true", help="Late controller check and optional USB capture")
     profiles.add_argument("--run", action="store_true", help="Direct OpenCore, manual peer start, no EFI reader")
+    profiles.add_argument("--visit", action="store_true", help="Run plus paired station receipt and short peer checks")
     cmd = parser.add_subparsers(dest="action", required=True)
     prepare = cmd.add_parser("prepare")
     prepare.add_argument("radios", nargs=2, type=Path, metavar="RADIO_BUILD")
@@ -162,7 +188,10 @@ def main():
     pace.audit.checked_helpers()
     prior, prior_check = (WIRELESS, check) if args.share else (home.HOME, home.check)
     trial, verify = (SHARE, check_share) if args.share else (WIRELESS, check)
-    if args.run:
+    if args.visit:
+        prior, prior_check = RUN, check_run
+        trial, verify = VISIT, check_visit
+    elif args.run:
         prior, prior_check = PEER, check_peer
         trial, verify = RUN, check_run
     elif args.peer:
@@ -175,7 +204,7 @@ def main():
     original = lease.inventory(source)
     prior_check(source, original)
     config = (source / "config.plist").read_bytes()
-    options = dict(share=args.share, ready=args.ready, peer=args.peer, run=args.run)
+    options = dict(share=args.share, ready=args.ready, peer=args.peer, run=args.run, visit=args.visit)
     files = project(original, config, **options)
 
     def review(folder, manifest):
@@ -194,7 +223,7 @@ def main():
     prior_check(source, original)
     if args.action in ("check", "publish"):
         from check_defaults import login_power, menu
-        require(menu() and login_power() is not False, "Verify the menu and login power before USB use")
+        require(menu(visit=args.visit) and login_power() is not False, "Verify the menu and login power before USB use")
         pace.checked_media(files, original, args.action == "publish", trial, verify, prior, prior_check)
     else:
         print(f"Verified private {trial.slug}.cfg profile. No USB, EFI or live device change.")

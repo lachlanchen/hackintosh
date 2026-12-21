@@ -246,12 +246,20 @@ separate from the read-only checks and never run at startup.
   [Apple's AirDrop chooser](https://developer.apple.com/documentation/appkit/nssharingservice/name/sendviaairdrop).
   Select your own device. Open the text file **on that device**. No
   personal files, recipient list or network names are read by the helper.
+* `./orchard share-test airdrop --round-trip` checks local transport
+  first. Select the iPad in Apple's chooser, then send that **same file**
+  back from the iPad with AirDrop, unchanged. No Terminal response.
+  For up to two minutes after the panel closes, the helper checks just
+  the new random filename in Downloads, not a directory listing. An
+  existing file, extra link or different content cannot pass. The
+  received file stays in Downloads. A match checks the content, not
+  which device sent it or how it returned.
 * `./orchard share-test clipboard` requires typing `COPY` before it
   **replaces** the Mac clipboard with a fresh label. It does not read,
   save or restore previous clipboard contents. Paste immediately into
   a new note on the other device.
 
-Type only the resulting eight-letter Orchard label back into Terminal.
+For the two one-way checks, type only the resulting eight-letter Orchard label back into Terminal.
 Press Return if it never arrived. The label stays out of the command
 arguments and program output. A match is operator-reported receipt,
 not a programmatic assertion about the transport. Check the reverse

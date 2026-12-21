@@ -95,7 +95,7 @@ def validate(folder,files,*,pmu=False):
 
 def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner=False,mirror=False,span=False,proof=False,step=False,bridge=False,dock=False,one=False,
                     independent=False,policy=False,clock=False,home36=False,wireless=False,share=False,ready=False,
-                    peer=False,late=False):
+                    peer=False,late=False,visit=False):
     verify(folder,files)
     require(len(uuids)==(3 if pmu else 0) and (not audit or pmu), "Missing driver identities")
     require(not clock or policy,"Station timing requires the paired policy observer")
@@ -105,13 +105,14 @@ def validate_bundle(folder,files,verify,uuids,*,pmu,audit=False,pace=False,owner
     require(not ready or share,"Peer setup requires the early peer")
     require(not peer or ready,"Post-start inspection requires the setup profile")
     require(not late or (peer and policy), "Desktop-only startup requires the reviewed peer station")
+    require(not visit or late, "Single-visit observations require desktop-only startup")
     if policy:
         from independent_devices import (CAPTURE_UUID, HOME_UUID, MAP_UUID, PASSIVE_UUID, PEER_UUID, POLICY_UUID,
-                                         READY_UUID, RUN_UUID, SHARE_UUID, WIRELESS_UUID)
+                                         READY_UUID, RUN_UUID, SHARE_UUID, VISIT_UUID, WIRELESS_UUID)
         from fusion_state import ONE_GPU_UUID
         station=SHARE_UUID if share else WIRELESS_UUID if wireless else HOME_UUID if home36 else MAP_UUID if clock else POLICY_UUID
         if ready:
-            station=RUN_UUID if late else PEER_UUID if peer else READY_UUID
+            station=VISIT_UUID if visit else RUN_UUID if late else PEER_UUID if peer else READY_UUID
         require(independent and uuids==(CAPTURE_UUID if peer else ONE_GPU_UUID,PASSIVE_UUID,station),
                 "Unrecognized policy profile")
     if pmu:
