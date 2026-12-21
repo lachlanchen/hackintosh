@@ -1,4 +1,4 @@
-"""One locally approved passive still. Never open the sensor, viewer or a stream here."""
+"""One locally approved passive still. Never request an exposure or read an image here."""
 import fcntl
 import os
 import subprocess
@@ -62,13 +62,18 @@ def attend():
             "Require AC power and the Intel display")
 
 
-def prepare_still(first):
+def prepare_still(first, *, viewer=False):
     session, identity, status = first
     require(status == state.IDLE, "Not a new check. Do not repeat the request.")
     attend()
     helpers()
     require(camera_wiring(), "Surface camera wiring not confirmed")
-    camera.verify_stream_release(("11",))
+    team = camera.verify_stream_release(("11",))
+    if viewer:
+        from surface_orchard import formats
+        require(camera.VIEWER.resolve(strict=True) == camera.VIEWER and formats("11", "sealed") == 0,
+                "Expected signed viewer and all three camera formats. No indicator request.")
+        print("After approval Orchard Camera will open. Choose Surface Infrared Camera, then Still.")
     require(subprocess.run(["/usr/bin/sudo", "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
             "Use sudo -v in the local terminal before this test")
     print("Close all camera apps. The first check pulses only the front white indicator.")
@@ -82,12 +87,21 @@ def prepare_still(first):
         require(snapshot() == (session, identity, before), "Camera or boot changed. No further request.")
         # Existing helpers read WHITE and STILL directly from the terminal.
         subprocess.run([*ADMIN, *INFRARED[action]], check=True, timeout=60)
+        if viewer and after == state.ARMED:
+            # Authentication and the local prompts can take time. Recheck
+            # the install before the final camera and 30-second lease check.
+            require(camera.VIEWER.resolve(strict=True) == camera.VIEWER and
+                    camera.verify_stream_release(("11",)) == team, "Viewer changed. Do not retry.")
+            attend()
         require(snapshot() == (session, identity, after), "Unconfirmed IR transition. Do not retry.")
-    print("Select Surface Infrared Camera > Still in Orchard Camera now. Verify the light goes off.")
+    print("Select Surface Infrared Camera > Still in Orchard Camera now. Verify the light goes off.", flush=True)
+    if viewer:
+        subprocess.run(["/usr/bin/open", str(camera.VIEWER)], check=True, timeout=5)
     return 0
 
 
-def run(*, prepare=False):
+def run(*, prepare=False, viewer=False):
+    require(not viewer or prepare, "Viewer needs attended still preparation")
     current = snapshot()
     if not current:
         print("Passive IR not available on this driver. No camera access requested.")
@@ -100,6 +114,6 @@ def run(*, prepare=False):
     with (HELPERS / "request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
-            return prepare_still(current)
+            return prepare_still(current, viewer=viewer)
         except EOFError:
             raise ValueError("No local confirmation") from None

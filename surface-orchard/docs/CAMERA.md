@@ -30,7 +30,7 @@ lights off, close all camera clients. As the signed-in user in Terminal:
 ```sh
 ./orchard infrared
 sudo -v
-./orchard infrared --prepare-still
+./orchard infrared --view-still
 ```
 
 1. Proceed only if status is **idle**. Confirm `READY` for the white
@@ -39,10 +39,17 @@ sudo -v
 2. The helper checks standby and the sensor's internal vertical bars.
    Do not continue if either light remains on. Confirm `STILL` only to
    allow one passive 640 x 480 exposure.
-3. Within the displayed deadline (at most 30 seconds), open Orchard
-   Camera, select **Surface Infrared Camera** and click **Still**.
+3. Within the displayed deadline (at most 30 seconds), select
+   **Surface Infrared Camera** in Orchard Camera and click **Still**.
    Starting a color stream instead cancels the pending preview. Check
    that the white light goes out. The helper never reads an image.
+
+`--view-still` first checks that all three formats are advertised.
+After local approval it rechecks the signed viewer, driver identity
+and live ticket, then opens the app as the signed-in user. It does
+not select a camera or click **Still**. To launch the viewer yourself,
+use `--prepare-still` **instead**. Do not run both. Seeing the format
+alone does not mean an exposure is possible on this boot.
 
 Do not repeat an interrupted test. An expired ticket, a different
 controller, power transition or unconfirmed shutdown is a stop, not

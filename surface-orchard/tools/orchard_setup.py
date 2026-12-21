@@ -76,8 +76,11 @@ def main(argv=None):
     commands.add_parser("audio", help="Bluetooth and audio output counts without peer identifiers")
     infrared = commands.add_parser("infrared", allow_abbrev=False,
                                    help="check independent passive camera access without taking an image")
-    infrared.add_argument("--prepare-still", action="store_true",
-                          help="attended indicator, standby and test bars, then local one-still approval")
+    still = infrared.add_mutually_exclusive_group()
+    still.add_argument("--prepare-still", action="store_true",
+                       help="attended indicator, standby and test bars, then local one-still approval")
+    still.add_argument("--view-still", action="store_true",
+                       help="prepare one still with local approval and open Orchard Camera; no automatic capture")
     continuity = commands.add_parser("continuity", allow_abbrev=False,
                                      help="check local Handoff, Bluetooth and peer Wi-Fi without sharing")
     continuity.add_argument("--events", action="store_true",
@@ -323,7 +326,7 @@ def main(argv=None):
         return 0
     if args.action == "infrared":
         from independent_infrared import run
-        return run(prepare=args.prepare_still)
+        return run(prepare=args.prepare_still or args.view_still, viewer=args.view_still)
     if args.action == "continuity":
         from check_continuity import observe
         return observe(events=args.events,handoff_only=args.handoff)

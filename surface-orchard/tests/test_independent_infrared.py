@@ -91,3 +91,41 @@ class Passive(unittest.TestCase):
         with patch.object(ir, "snapshot", return_value=None), patch.object(ir, "prepare_still") as run:
             self.assertEqual(ir.run(prepare=True), 77)
             run.assert_not_called()
+
+    def test_guided_still_requires_a_published_device_and_fresh_viewer(self):
+        first = ("stable", 83, state.IDLE)
+        rows = [(first[0], first[1], row) for _, a, b in ir.STEPS for row in (a, b)]
+        for fault in ("no format", "stale", "unattended", "app replaced", "cancel", None):
+            with self.subTest(fault=fault), ExitStack() as stack:
+                stack.enter_context(patch.object(ir, "helpers"))
+                stack.enter_context(patch.object(ir, "camera_wiring", return_value=True))
+                stack.enter_context(patch.object(ir, "attend", side_effect=[None]*5 + [
+                    ValueError("away") if fault == "unattended" else None]))
+                stack.enter_context(patch.object(ir.camera, "verify_stream_release",
+                    side_effect=["same", "other" if fault == "app replaced" else "same"]))
+                stack.enter_context(patch.object(type(ir.camera.VIEWER), "resolve", return_value=ir.camera.VIEWER))
+                stack.enter_context(patch("builtins.input", return_value="" if fault == "cancel" else "READY"))
+                fmt = stack.enter_context(patch("surface_orchard.formats", return_value=77 if fault == "no format" else 0))
+                actions = stack.enter_context(patch.object(ir.subprocess, "run", return_value=Mock(returncode=0)))
+                readings = rows.copy()
+                if fault == "stale":
+                    readings[-1] = ("other", 83, state.ARMED)
+                stack.enter_context(patch.object(ir, "snapshot", side_effect=readings))
+                if fault:
+                    with self.assertRaises(ValueError):
+                        ir.prepare_still(first, viewer=True)
+                else:
+                    self.assertEqual(ir.prepare_still(first, viewer=True), 0)
+                fmt.assert_called_once_with("11", "sealed")
+                commands = [call.args[0] for call in actions.call_args_list]
+                if fault == "no format":
+                    self.assertEqual(commands, [])
+                if fault == "cancel":
+                    self.assertEqual(len(commands), 1)  # sudo validation only
+                launches = [cmd for cmd in commands if cmd[0] == "/usr/bin/open"]
+                if fault:
+                    self.assertFalse(launches)
+                else:
+                    self.assertEqual(launches, [["/usr/bin/open", str(ir.camera.VIEWER)]])
+                    self.assertEqual(commands[-1], launches[0])
+                    self.assertEqual(commands[-2][-1], "--allow-still")
