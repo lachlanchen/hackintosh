@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: MIT
+// Shared structural comparisons, not an alternate firmware loader. Include
+// only after a complete directory walk with the matching Reader layout.
+namespace {
+// nvgpu tries the unadjusted descriptor first. Only accept correction
+// when that attempt must fail before interpreting any application data.
+bool fallsBack(const uint8_t *direct) {
+    const auto first=le32(direct);
+    if (!(first&1)) return first!=le32(direct+4);
+    const auto version=uint8_t(first>>8);
+    return version!=1 && version!=2;
+}
+
+// nvgpu reads a fixed 22-byte BIOSDATA ('B') record directly, whereas
+// Nouveau and this reader use the information ('i') token. Do not count
+// a second version unless the whole direct record is distinct and local.
+#ifdef ORCHARD_EFI_PACKING
+bool sameBiosData(Reader &r,bool &present) {
+#else
+bool sameBiosData(Reader &r) {
+#endif
+    const auto &l=r.layout;
+    const auto *bit=r.file.p+l.bit.offset;
+    bool found=false;
+    for (unsigned i=0;i<bit[10];++i) {
+        const auto *token=bit+12+6*i;
+        if (token[0]!='B') continue;
+        const Extent e{le16(token+4),le16(token+2)};
+        if (found || (token[1]!=1 && token[1]!=2) || e.bytes<22 ||
+            e.offset>=l.primary.bytes || e.bytes>l.primary.bytes-e.offset || !r.claim(e))
+            return false;
+        const auto *record=r.file.p+e.offset;
+        if (le32(record)!=l.version || record[4]!=l.oem) return false;
+        found=true;
+    }
+#ifdef ORCHARD_EFI_PACKING
+    present=found;
+#endif
+    return true;
+}
+
+#if defined(ORCHARD_EFI_PACKING) || (defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS))
+bool samePointers(const Reader &r,uint32_t *infoProduct=nullptr) {
+#else
+bool samePointers(const Reader &r) {
+#endif
+    const auto &l=r.layout;
+    const auto *data=r.file.p;
+    const uint32_t limit=l.primary.bytes, bias=l.extension.offset-limit;
+    if (l.tables.offset>=limit || l.scripts.offset>=limit) return false;
+    for (unsigned i=0;i<data[l.bit.offset+10];++i) {
+        const auto *t=data+l.bit.offset+12+6*i;
+        if (t[0]!='I' && t[0]!='p' && t[0]!='i') continue;
+        const uint32_t off=le16(t+4);
+        if (off>=limit) return false;
+#if defined(ORCHARD_EFI_PACKING) || (defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS))
+        if (infoProduct && t[0]=='i') {
+            if (t[1]!=2 || le16(t+2)<0x19) return false;
+            *infoProduct=le16(data+off+0x17);
+            continue;
+        }
+#endif
+        if (t[0]=='i' && t[1]==2 && le16(t+2)>=0x19 && le16(data+off+0x17)!=0x1c20)
+            return false;
+    }
+    if (l.directory.offset>=limit && data[l.directory.offset-bias]==1) return false;
+    const Application *apps[]={&l.devinit,&l.preos};
+    for (const auto *a:apps) {
+        if (!a->boot.bytes) continue;
+        const auto desc=a->boot.offset-48;
+        if (desc>=limit && !fallsBack(data+desc-bias)) return false;
+    }
+    // The optional PRE_OS app table must not redirect the DEVINIT data
+    // destinations that the primary app already supplied.
+    const auto &a=l.preos;
+    if (a.data.bytes) {
+        const auto *hdr=data+a.data.offset+a.args;
+        if (hdr[0]!=1 || hdr[1]!=4 || hdr[2]!=8 || 4u+8u*hdr[3]>a.data.bytes-a.args)
+            return false;
+        for (unsigned i=0;i<hdr[3];++i)
+            if (le32(hdr+4+8*i)==1) return false;
+    }
+    return true;
+}
+}
+
+#if defined(ORCHARD_EFI_PACKING) || (defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS))
+// Only called after samePointers(), a complete DEVINIT interface parse and
+// bounded placement. Neither upstream driver is linked into this reader.
+static uint32_t packingConflicts(const Reader &r) {
+    const auto &l=r.layout;
+    const auto &a=l.devinit;
+    const auto *data=r.file.p+a.data.offset;
+    const auto *apps=data+a.args;
+    uint32_t flags=0;
+    // GP106's word port rounds up. Check adjacent bytes only in the same
+    // verified primary; the Orchard recorder never uploads these bytes.
+    auto cleanTail=[&](Extent e) {
+        const uint32_t end=e.offset+e.bytes, rounded=(end+3u)&~3u;
+        if ((e.offset&3u) || rounded>l.primary.bytes) return false;
+        for (uint32_t j=end;j<rounded;++j) if (r.file.p[j]) return false;
+        return true;
+    };
+    if (!cleanTail(l.tables)) flags|=tableTail;
+    if (!cleanTail(l.scripts)) flags|=scriptTail;
+    if ((a.data.offset|a.data.bytes)&3u) flags|=dataOrigin;
+    bool status=false;
+    for (unsigned i=0;i<apps[3];++i) {
+        const uint32_t id=le32(apps+4+8*i), offset=le32(apps+8+8*i);
+        if (id==1) {
+            if (le32(data+offset+12)!=l.tables.offset || le32(data+offset+20)!=l.scripts.offset)
+                flags|=sourcePointers;
+        } else if (id==3) {
+            // The comparison packer clears a word at status + 8, not
+            // status itself. Never follow a short, repeated or aliased slot.
+            const uint32_t info=le32(apps+(le32(apps+4)==1 ? 8 : 16));
+            if (status || (offset&3) || offset>a.data.bytes || a.data.bytes-offset<12 ||
+                (offset<a.args+4+8u*apps[3] && a.args<offset+12) ||
+                (offset<info+le16(data+info+2) && info<offset+12) ||
+                le32(data+offset+8)) flags|=bootStatus;
+            status=true;
+        }
+    }
+    // nvdriver e4159100 transfers a rounded sum of lengths, not the full
+    // scratch allocation. Check the last addressed byte independently.
+    auto up=[](uint32_t n) { return (n+255u)&~255u; };
+    const uint32_t code=up(a.boot.bytes+a.code.bytes);
+    if (a.imem || code>=65536u) flags|=codeTransfer;
+    if (l.scriptBase<l.tableBase) return flags|tableSpan|dataTransfer;
+    // A staged transfer also clears the gap before the first table.
+    // Direct writes stop at the last word, even when both spans fit.
+    if (((a.data.bytes+3u)&~3u)<l.tableBase) flags|=dataGap;
+    const uint32_t span=l.scriptBase-l.tableBase;
+    if (span!=((l.tables.bytes+3u)&~3u)) flags|=tableSpan;
+    const uint32_t bytes=up(a.data.bytes+span+l.scripts.bytes);
+    if (bytes>=65536u || l.scriptBase+l.scripts.bytes>bytes) flags|=dataTransfer;
+    return flags;
+}
+#endif

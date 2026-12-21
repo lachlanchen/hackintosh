@@ -156,6 +156,11 @@ void testCache(const uint8_t *input,size_t size,const uint8_t *observed,size_t b
         const bool geometry=change==Fault::ok && (span==0x80000 || span==0x90000);
         assert(bool(std::strstr(output,"E0 count 1"))==geometry);
         assert(!geometry || std::strstr(output,"estimated IMEM/DMEM 2/9, combined 20/9 blocks\r\n"));
+#ifdef ORCHARD_EFI_PACKING
+        const char *transfer=std::strstr(output,"DEVINIT comparison: ");
+        assert(bool(transfer)==geometry);
+        assert(!transfer || !std::strcmp(transfer,"DEVINIT comparison: source disagreement\r\n"));
+#endif
 #else
         assert(!std::strstr(output,"E0 count"));
 #endif

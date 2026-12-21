@@ -485,6 +485,10 @@ static void checkColdCatalog() {
 #endif
 #ifdef ORCHARD_TEST_EFI_CACHE
 void testCache(const uint8_t *input,size_t size,const uint8_t *observed,size_t bytes);
+#ifdef ORCHARD_EFI_PACKING
+#include "gp106_bank_fixture.inc"
+#include "gp106_cache_packing.inc"
+#endif
 #endif
 #if defined(ORCHARD_TEST_EFI_CACHE) || defined(ORCHARD_SAVED_SHADOW)
 static Buffer cacheRecord() {
@@ -718,6 +722,9 @@ int main(int argc, char **argv) {
         return std::fwrite(b.data(),1,b.size(),stdout)==b.size() ? 0 : 1;
     }
     if (argc==2 && !std::strcmp(argv[1],"--efi-cache")) {
+#ifdef ORCHARD_EFI_PACKING
+        testCachePacking();
+#endif
         const auto data=romFixture(0,512,true,true,1);
         const auto observed=cacheRecord();
         testCache(data.data(),data.size(),observed.data(),observed.size());

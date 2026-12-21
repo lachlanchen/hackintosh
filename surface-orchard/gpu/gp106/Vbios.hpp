@@ -26,11 +26,29 @@ enum class Result : uint8_t {
 };
 
 Result inspect(firmware::Bytes input, Layout &output);
+#if defined(ORCHARD_EFI_PACKING) || (defined(ORCHARD_BANK_REPLAY) && defined(ORCHARD_DMEM_WORDS))
+// Never used as firmware authorization. One bit per observed difference.
+enum PackingConflict : uint32_t {
+    tableTail=1, scriptTail=2, bootStatus=4, sourcePointers=8,
+    tableSpan=16, codeTransfer=32, dataTransfer=64, dataOrigin=128, dataGap=256
+};
+#endif
+#ifdef ORCHARD_EFI_PACKING
+#if defined(KERNEL) || !defined(ORCHARD_EFI_CHAIN) || defined(ORCHARD_COLD_JOB) || defined(ORCHARD_BANK_REPLAY)
+#error "Only compare a memory cache in the isolated diagnostic"
+#endif
+#endif
 #if defined(ORCHARD_EFI_CACHE_SURVEY) || defined(ORCHARD_EFI_CACHE)
 // Evidence only. This second reader never returns a layout or board bytes.
 #ifdef ORCHARD_EFI_CHAIN
 struct CacheGeometry {
     uint32_t banks=0, init=0, combined=0;
+#ifdef ORCHARD_EFI_PACKING
+    enum class Check : uint8_t { unavailable, biosConflict, pointers, measured };
+    Check check=Check::unavailable;
+    bool biosData=false;
+    uint32_t conflicts=0;
+#endif
 };
 bool surfaceCacheRecord(firmware::Bytes input,CacheGeometry *summary=nullptr);
 #else

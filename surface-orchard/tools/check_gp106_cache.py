@@ -59,12 +59,16 @@ def digest_objects(clang, edk, work, *, hosted):
     return ["-DORCHARD_EFI_FINGERPRINT", *headers], objs
 
 
-def build(llvm, edk, work, *, fingerprint=False, geometry=False):
+def build(llvm, edk, work, *, fingerprint=False, geometry=False, packing=False):
     clang = llvm / "clang++"
     inc = edk / "MdePkg/Include"
     headers = ("-I", inc, "-I", inc / "X64")
     extra, objs = digest_objects([llvm / "clang"], edk, work, hosted=False) if fingerprint else ([], [])
     shape = ["-DORCHARD_EFI_CHAIN"] if geometry else []
+    if packing:
+        if not geometry or fingerprint:
+            raise ValueError("Transfer comparison requires only the geometry reader")
+        shape.append("-DORCHARD_EFI_PACKING")
     for unit, obj, policy in ((EFI, "cache.obj", ["-DORCHARD_EFI_CACHE", *extra, *shape]),
                               (GPU / "Vbios.cpp", "strict.obj", []),
                               (GPU / "Vbios.cpp", "survey.obj", ["-DORCHARD_EFI_CACHE_SURVEY", *shape])):
@@ -120,13 +124,15 @@ def verify(data):
         raise ValueError("No unique executable entry")
 
 
-def test_host(edk, work, *, fingerprint=False, geometry=False):
+def test_host(edk, work, *, fingerprint=False, geometry=False, packing=False):
     inc = edk / "MdePkg/Include"
     flags = ["/usr/bin/xcrun", "clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
              "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-O1", "-fshort-wchar",
              "-I", inc, "-I", inc / "X64"]
     if geometry:
         flags.append("-DORCHARD_EFI_CHAIN")
+    if packing:
+        flags.append("-DORCHARD_EFI_PACKING")
     run([*flags, "-DORCHARD_EFI_CACHE_SURVEY", "-c", GPU / "Vbios.cpp", "-o", "survey.o"], work)
     extra, objs = digest_objects(["/usr/bin/xcrun", "clang"], edk, work, hosted=True) if fingerprint else ([], [])
     run([*flags, "-DORCHARD_TEST_EFI_CACHE", "-DORCHARD_EFI_CACHE", "survey.o", *extra, *objs,
@@ -230,7 +236,7 @@ def clock_handoff(qemu, bios, work, app, llvm, archive, grub_dir, *, home=False,
                   flush=True)
 
 
-def guest(qemu, bios, work, app, *, fingerprint=False, geometry=False):
+def guest(qemu, bios, work, app, *, fingerprint=False, geometry=False, packing=False):
     from check_mapper_vm import firmware, CODE, STORE
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
@@ -269,6 +275,8 @@ def guest(qemu, bios, work, app, *, fingerprint=False, geometry=False):
         if fingerprint and label == "fixture":
             stamp = b"Cache SHA256: " + sha256(fixture).hexdigest().encode("ascii")
         shape = geometry and label == "fixture"
+        if packing and shape:
+            stamp = b"DEVINIT comparison: source disagreement"
         emulate([*args, *virtual_card(label)], work, label, EXPECTED[label], stamp, geometry=shape)
 
 
@@ -315,6 +323,8 @@ def main():
                         help="Report the SHA-256 of a matching full-size Surface RAM cache only")
     parser.add_argument("--geometry", action="store_true",
                         help="Require ordered banks and report count and placement estimates")
+    parser.add_argument("--packing", action="store_true",
+                        help="Compare DEVINIT sources and transfer spans in a complete geometry cache")
     parser.add_argument("--home-boot", nargs=2, type=Path, metavar=("OC_ZIP", "GRUB_DIR"),
                         help="Test the Home selector and geometry report in an isolated virtual boot")
     parser.add_argument("--wifi-boot", nargs=2, type=Path, metavar=("OC_ZIP", "GRUB_DIR"),
@@ -330,6 +340,8 @@ def main():
     if args.clock_boot and (not args.qemu or not args.fingerprint or args.geometry or args.home_boot):
         parser.error("--clock-boot requires --qemu, --bios and only --fingerprint")
     primary_boot = args.share_boot or args.wifi_boot or args.home_boot
+    if args.packing and (not args.geometry or args.fingerprint or primary_boot or args.clock_boot):
+        parser.error("--packing requires --geometry without fingerprints or existing boot selectors")
     if primary_boot and (not args.qemu or not args.geometry or args.fingerprint):
         parser.error("Home, Wi-Fi and Share require --qemu, --bios and only --geometry")
     llvm, edk = args.llvm.resolve(strict=True), args.edk.resolve(strict=True)
@@ -339,11 +351,11 @@ def main():
         raise ValueError("Expected a local build directory")
     with tempfile.TemporaryDirectory(dir=folder, prefix="gp106-cache.") as temp:
         work = Path(temp)
-        app = build(llvm, edk, work, fingerprint=args.fingerprint, geometry=args.geometry)
-        test_host(edk, work, fingerprint=args.fingerprint, geometry=args.geometry)
+        options = dict(fingerprint=args.fingerprint, geometry=args.geometry, packing=args.packing)
+        app = build(llvm, edk, work, **options)
+        test_host(edk, work, **options)
         if args.qemu:
-            guest(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), work, app,
-                  fingerprint=args.fingerprint, geometry=args.geometry)
+            guest(args.qemu.resolve(strict=True), args.bios.resolve(strict=True), work, app, **options)
             if args.clock_boot or primary_boot:
                 clock_handoff(args.qemu.resolve(strict=True), args.bios.resolve(strict=True),
                               work, app, llvm, *(primary_boot or args.clock_boot),

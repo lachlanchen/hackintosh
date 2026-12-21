@@ -4455,6 +4455,56 @@ arguments and disk contents were unchanged. The original six Clock
 cases passed again with its original reader digest. These are virtual
 checks; no physical cache observation is claimed.
 
+#### Transfer comparison before boot
+
+**2026-12-21, separate read-only EFI build.** The two installed
+[Surface Book 2 packages](https://www.microsoft.com/en-us/download/details.aspx?id=56261)
+contained UEFI 394.651.768 and 394.779.768. The top-level images and
+their two LZMA sections per image contained a 10de:1c20 entry in
+`PciPlatform`, not a matching GPU image. Neither expanded set had an
+NVIDIA NPDS chain or BIT signature. These are updates for the platform,
+not a reference for the board catalog. This does not rule out a RAM
+cache or a copy on the board.
+
+For the separate [EFI reader](../tools/gp106_efi_cache.cpp), use the
+same LLVM, EDK II and optional virtual firmware paths as above:
+
+```sh
+python3 -B tools/check_gp106_cache.py "$LLVM" "$EDK" --geometry --packing
+python3 -B tools/check_gp106_cache.py "$LLVM" "$EDK" --geometry --packing --qemu "$QEMU" --bios "$BIOS" --keep
+```
+
+The extra line is available only after a stable 512 or 576 KiB cache
+passes the Surface chain checks. The original strict reader must still
+have rejected the different product ID. There is no firmware upload,
+reference enrollment, digest, disk write or device register access
+by the reader. The [same structural checks](../gpu/gp106/BankChecks.inc)
+are used by the independent [bank comparison](#comparing-devinit-transfers).
+
+| DEVINIT comparison | Meaning |
+| --- | --- |
+| No line | No complete stable Surface cache, or the older reader |
+| No placement | A size bound could not be established |
+| BIOSDATA conflict | A second version was malformed, ambiguous or different |
+| Source disagreement | The independent loader rules could not confirm the same direct or extended sources |
+| i only | One BIOS version. No separate B record |
+| B+i | The two distinct BIOS records agree |
+
+Only the last two cases report a **difference mask**, not a success
+code. Add the [bit values](../gpu/gp106/Vbios.hpp): 1 and 2 for the
+table/script word tails, 4 for boot status, 8 for source pointers,
+16 for table span, 32 and 64 for code/data transfer coverage, 128 for
+data alignment and 256 for an initialization gap. Zero does not
+establish board provenance, successful execution, VRAM size or CUDA.
+
+Two builds produced the same 20,480-byte application. The
+[generated comparisons](../tests/gp106_cache_packing.inc) cover 48
+cases, both lengths and one or two E0 banks. The host also checked
+six lengths against four stability conditions. The virtual EFI
+application reported no cache, a short cache and a source disagreement
+on a full fixture with tables outside the primary. No physical cache
+result yet. Home, Wi-Fi and Share retain their geometry-only reader.
+
 #### Compare a saved driver cache
 
 For a privately saved cache, the [offline comparison](../tools/check_gp106_vbios.py)

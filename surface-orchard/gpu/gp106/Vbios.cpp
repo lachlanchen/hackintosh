@@ -465,6 +465,9 @@ Result Reader::directory(uint32_t addr) {
 }
 
 #ifdef ORCHARD_EFI_CACHE_SURVEY
+#ifdef ORCHARD_EFI_PACKING
+#include "BankChecks.inc"
+#endif
 // This is a comparison with the structural report on the Surface, not a
 // firmware pin. A truncated PCI cache must never be padded from another bank.
 #ifdef ORCHARD_EFI_CHAIN
@@ -493,6 +496,21 @@ bool surfaceCacheRecord(Bytes file) {
     if (summary && (file.size==0x80000 || file.size==0x90000)) {
         const auto size=survey::measure(l,reader.bankDevice);
         *summary={uint32_t(l.images-3),size.init,size.combined};
+#ifdef ORCHARD_EFI_PACKING
+        // This does not check a reference pin or expose an executable
+        // layout. A short cache, unusable placement or ambiguous source
+        // cannot yield even a zero conflict mask.
+        if (size.init) {
+            using Check=CacheGeometry::Check;
+            uint32_t product=UINT32_MAX;
+            if (!sameBiosData(reader,summary->biosData)) summary->check=Check::biosConflict;
+            else if (!samePointers(reader,&product) || product) summary->check=Check::pointers;
+            else {
+                summary->check=Check::measured;
+                summary->conflicts=packingConflicts(reader);
+            }
+        }
+#endif
     }
 #endif
     return true;

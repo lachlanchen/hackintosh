@@ -262,6 +262,21 @@ EFI_STATUS display(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL &console,const Report &r) {
             line.put(" blocks");
         }
         line.put("\r\n");
+#ifdef ORCHARD_EFI_PACKING
+        if (console.OutputString(&console,line.data)!=EFI_SUCCESS) return EFI_DEVICE_ERROR;
+        line=Line{};
+        line.put("DEVINIT comparison: ");
+        switch (r.geometry.check) {
+        case CacheGeometry::Check::measured:
+            line.put(r.geometry.biosData ? "B+i, conflicts " : "i only, conflicts ");
+            line.hex(r.geometry.conflicts);
+            break;
+        case CacheGeometry::Check::biosConflict: line.put("BIOSDATA conflict"); break;
+        case CacheGeometry::Check::pointers: line.put("source disagreement"); break;
+        case CacheGeometry::Check::unavailable: line.put("no placement"); break;
+        }
+        line.put("\r\n");
+#endif
     }
 #endif
 #ifdef ORCHARD_EFI_FINGERPRINT
