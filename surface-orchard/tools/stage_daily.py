@@ -84,6 +84,7 @@ def direct_profiles():
         (home.HOME, home.TREE, home.check),
         (wireless.WIRELESS, wireless.TREE, wireless.check),
         (wireless.SHARE, wireless.SHARE_TREE, wireless.check_share),
+        (wireless.READY, wireless.READY_TREE, wireless.check_ready),
     )}
 
 

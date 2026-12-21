@@ -215,6 +215,14 @@ The [private-address change](NATIVE-WIFI.md#a-peer-request-before-joining-wi-fi)
 is a separate regression fix in [Share](FUSION.md#share), not a demonstrated
 explanation of this particular cancellation.
 
+The [Ready trial](FUSION.md#ready) checks the other order as well:
+the Wi-Fi station may join before macOS requests a peer. In
+`./orchard airdrop`, "enable requested, waiting for timing" is not
+an active link. Do not keep retrying a send when the Mac lacks an
+active peer interface. Check both directions of visibility and receipt
+independently. The [reader](NATIVE-WIFI.md#configuring-the-named-peer)
+only reports setup categories, never devices or their preferences.
+
 ### Check receipt on an iPad or iPhone
 
 These manual tests run as the signed-in user in Terminal. They are

@@ -39,7 +39,7 @@ class Trial:
 class PrimaryTrial(Trial):
     @property
     def shortcut(self):
-        titles = {"home": "Home", "wifi": "Wi-Fi", "share": "Share"}
+        titles = {"home": "Home", "wifi": "Wi-Fi", "share": "Share", "ready": "Ready"}
         if self.slug not in titles or self.revision != "-1":
             raise ValueError("Unexpected primary channel profile")
         # Read only the optional PCI RAM cache. Continue even if absent.

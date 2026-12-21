@@ -65,6 +65,28 @@ class WirelessImage(unittest.TestCase):
         self.assertRaises(ValueError, wifi.controller_imports, old, new | {"foreign"})
         self.assertRaises(ValueError, wifi.controller_imports, new, new)
 
+    def test_ready_adds_exactly_one_paired_reader_and_one_radio_to_share(self):
+        self.assertEqual(direct_profiles()["ready"], (wifi.READY, wifi.READY_TREE, wifi.check_ready))
+        self.assertNotEqual(wifi.READY.profile, wifi.SHARE.profile)
+        data = plistlib.dumps({})
+        radio = home.lease.base.WIFI_BIN
+        source = {str(i):"f"*64 for i in range(389)}
+        source.update({radio:wifi.SHARE_BINARY, "Cache.efi":home.CACHE[1], "config.plist":sha256(data).hexdigest()})
+        expected = source | {radio:wifi.READY_BINARY, "Cache.efi":wifi.READY_CACHE[1]}
+        digest = home.lease.base.fingerprint
+        with (patch.object(wifi, "SHARE_TREE", digest(source)),
+              patch.object(wifi, "READY_TREE", digest(expected)), patch.object(home.lease, "check_picker")):
+            self.assertEqual(wifi.project(source, data, ready=True), expected)
+            for field in (radio, "Cache.efi", "config.plist", "0"):
+                self.assertRaises(ValueError, wifi.project, source | {field:"a"*64}, data, ready=True)
+            for field in (radio, "Cache.efi"):
+                with patch.object(wifi, "READY_TREE", digest(expected | {field:source[field]})):
+                    self.assertRaises(ValueError, wifi.project, source, data, ready=True)
+            self.assertRaises(ValueError, wifi.project, source, data, share=True, ready=True)
+            self.assertRaises(ValueError, wifi.project, source, data + b" ", ready=True)
+            self.assertEqual(source[radio], wifi.SHARE_BINARY)
+            self.assertEqual(source["Cache.efi"], home.CACHE[1])
+
     def test_share_changes_only_the_radio_of_the_wireless_trial(self):
         trial, pin, verify = direct_profiles()["share"]
         self.assertEqual((trial, pin, verify), (wifi.SHARE, wifi.SHARE_TREE, wifi.check_share))

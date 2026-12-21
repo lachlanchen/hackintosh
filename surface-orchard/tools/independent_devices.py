@@ -12,7 +12,8 @@ MAP_UUID = "0648BD42-5E21-32AA-9163-AEA7BF60B2A6"
 HOME_UUID = "42AC5022-7A81-3486-9DA9-3F556B4505A1"
 WIRELESS_UUID = "94ACD24E-B1CE-348A-9BF6-EF09F62DE9F8"
 SHARE_UUID = "CA614538-801E-3B7E-87E9-8ED405A14E18"
-STATIONS = (WIFI_UUID, POLICY_UUID, MAP_UUID, HOME_UUID, WIRELESS_UUID, SHARE_UUID)
+READY_UUID = "0E0AAE45-55CE-35F2-BABA-DD1621FDA0B2"
+STATIONS = (WIFI_UUID, POLICY_UUID, MAP_UUID, HOME_UUID, WIRELESS_UUID, SHARE_UUID, READY_UUID)
 
 
 def loaded_once(loaded, name, version, uuid):
@@ -87,7 +88,8 @@ def observe(loaded, cameras, radios, controllers):
                     data["auto_passive"] = True
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
-    share = loaded_once(loaded, WIFI, "1.0.0", SHARE_UUID)
+    ready = loaded_once(loaded, WIFI, "1.0.0", READY_UUID)
+    share = ready or loaded_once(loaded, WIFI, "1.0.0", SHARE_UUID)
     wireless = share or loaded_once(loaded, WIFI, "1.0.0", WIRELESS_UUID)
     home = wireless or loaded_once(loaded, WIFI, "1.0.0", HOME_UUID)
     mapped = home or loaded_once(loaded, WIFI, "1.0.0", MAP_UUID)
@@ -105,6 +107,8 @@ def observe(loaded, cameras, radios, controllers):
                     data["auto_wireless"] = True
                 if share:
                     data["auto_share"] = True
+                if ready:
+                    data["auto_ready"] = True
         except (TypeError, ValueError, KeyError, AttributeError):
             pass
     return data

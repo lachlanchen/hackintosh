@@ -109,6 +109,21 @@ class Automatic(unittest.TestCase):
         self.loaded += self.loaded.replace(auto.WIRELESS_UUID, auto.HOME_UUID)
         self.assertNotIn("auto_wireless", self.observation())
 
+    def test_ready_needs_no_gpu_or_camera_for_station_but_checks_full_profile(self):
+        self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.READY_UUID)
+        data = self.observation()
+        self.assertTrue(state.station_matches(data, [self.card]))
+        self.assertFalse(data["auto_gtx_loaded"])
+        self.assertNotIn("fusion_next", data)
+        self.assertEqual(state.automatic_profile(data), "private channel observer")
+        full = dict(data, auto_passive=True)
+        self.assertEqual(state.automatic_profile(full), "ready.cfg")
+        for key in ("auto_policy", "auto_map", "auto_home36", "auto_passive", "auto_wireless", "auto_share", "auto_ready"):
+            self.assertEqual(state.automatic_profile(full | {key: 1}), "private channel observer")
+        self.assertNotIn("auto_ready", auto.observe(self.loaded, [], [self.radio], []))
+        self.loaded += self.loaded.replace(auto.READY_UUID, auto.SHARE_UUID)
+        self.assertNotIn("auto_ready", self.observation())
+
     def test_share_is_an_independent_station_not_a_transfer_or_manual_unlock(self):
         self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.SHARE_UUID)
         data = self.observation()

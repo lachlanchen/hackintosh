@@ -26,17 +26,20 @@ No AirDrop transfer, Universal Clipboard,
 infrared video or GTX 1060 CUDA workload is confirmed.
 
 **On the original Surface:** use plain internal macOS for daily work.
-For the next attended USB test use [`configfile /share.cfg`](docs/FUSION.md#share)
+For the next attended USB test use [`configfile /ready.cfg`](docs/FUSION.md#ready)
 on the prepared Kingston. **No A or T key.** The Apple peer service
 ignored the Marvell port on Auto even while ordinary Wi-Fi worked.
 The new driver publishes a [wireless medium](docs/NATIVE-WIFI.md#wireless-medium)
 before join and can hold a [down peer port across a private Wi-Fi address
-change](docs/NATIVE-WIFI.md#a-peer-request-before-joining-wi-fi). It retains automatic AC startup,
+change](docs/NATIVE-WIFI.md#a-peer-request-before-joining-wi-fi). It accepts
+[local peer settings](docs/NATIVE-WIFI.md#configuring-the-named-peer) before
+or after joining Wi-Fi, without reporting a synchronized link. It retains automatic AC startup,
 [primary channel 36](docs/NATIVE-WIFI.md#home-channel-36) in the
 peer experiment and the option of a locally approved
 [passive IR still](docs/CAMERA.md#independent-passive-infrared). An optional
-[GTX cache check](docs/NVIDIA-RESEARCH.md#home-cache-geometry) runs first,
-then continues to OpenCore. All 392 files were verified on the drive.
+[GTX cache comparison](docs/NVIDIA-RESEARCH.md#transfer-comparison-before-boot) runs first,
+then continues to OpenCore. All 392 files and 1,042 recovery files
+were verified on the Kingston.
 The new build has not been boot-tested on the Surface. It does not
 enable CUDA or establish AirDrop. The older [One T](docs/FUSION.md#one) manual
 profile intentionally holds the radio during GPU tests.

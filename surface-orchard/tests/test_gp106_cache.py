@@ -156,6 +156,31 @@ class FirmwareApplicationTests(unittest.TestCase):
                                cache.RESUME, cache.SHARE_RESUME + cache.WIFI_RESUME):
                     self.assertRaises(ValueError, cache.check_return, label, serial + marker, b"", **opts)
 
+    def test_ready_uses_only_the_packing_reader_and_its_own_loader(self):
+        import stage_wireless as wifi
+        app = bytes(self.app)
+        options = dict(home=True, wireless=True, share=True, ready=True)
+        marker = cache.READY_RESUME
+        with patch.object(wifi, "READY_CACHE", (len(app), sha256(app).hexdigest())):
+            self.assertRaises(ValueError, cache.home_files, "empty", app, wireless=True, ready=True)
+            self.assertRaises(ValueError, cache.home_files, "fixture", app, wireless=True, share=True)
+            for name in ("absent", *cache.EXPECTED):
+                files = cache.home_files(name, app, wireless=True, share=True, ready=True)
+                cfg = files.pop("ready.cfg")
+                self.assertEqual(cfg, wifi.READY.shortcut)
+                self.assertEqual(cfg, wifi.SHARE.shortcut.replace(b"/share/", b"/ready/").replace(
+                    cache.SHARE_RESUME, marker))
+                self.assertEqual(files, {} if name == "absent" else {"SB2/ready/Cache.efi": app})
+                serial = b"" if name == "absent" else cache.REPORT + cache.EXPECTED[name] + b"\n"
+                if name == "fixture":
+                    serial += cache.GEOMETRY + b"\n"
+                    self.assertRaises(ValueError, cache.check_return, name, serial + marker, b"", **options)
+                    serial += cache.PACKING + b"\n"
+                cache.check_return(name, serial + marker, b"", **options)
+                for wrong in (b"", cache.SHARE_RESUME, marker*2, marker+cache.WIFI_RESUME,
+                              cache.PACKING+b"\n"+marker, marker+cache.PACKING):
+                    self.assertRaises(ValueError, cache.check_return, name, serial+wrong, b"", **options)
+
     def test_grub_must_return_with_only_the_expected_report(self):
         stamp = b"0" * 64
         digest = b"Cache SHA256: " + stamp + b"\r\n"

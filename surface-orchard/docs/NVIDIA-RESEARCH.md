@@ -4505,6 +4505,19 @@ application reported no cache, a short cache and a source disagreement
 on a full fixture with tables outside the primary. No physical cache
 result yet. Home, Wi-Fi and Share retain their geometry-only reader.
 
+#### Returning to the Ready loader
+
+[Ready](FUSION.md#ready) pairs the 20,480-byte comparison reader with
+independent device startup. Use `--ready-boot "$MOD_ARCHIVE" "$UBUNTU_BOOT"`
+on the virtual `--geometry --packing` command above. The reader is
+optional: GRUB must reach this profile's OpenCore even without a reader,
+without a device or with a truncated cache. On the complete **generated**
+image the expected result is a source disagreement, not a match to the
+physical board. All four isolated boots reached the intended loader,
+with unchanged media and persistent boot arguments. A Surface boot is
+still needed for a physical observation. This does not start the GTX,
+program the PMU, launch a compute job or enable CUDA.
+
 #### Compare a saved driver cache
 
 For a privately saved cache, the [offline comparison](../tools/check_gp106_vbios.py)

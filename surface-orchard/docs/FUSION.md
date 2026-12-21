@@ -1,8 +1,69 @@
 # One boot for three attended tests
 
+## Ready
+
+**Next attended test on the original 15-inch Surface Book 2, 24G720.**
+Close Camera, save work and shut down normally. Keep the base, charger,
+separate network adapter and prepared Kingston connected. Hold Volume
+Down during power-on, press `c` in GRUB and enter **`configfile /ready.cfg`**.
+Press Return once. No second hotkey. After the optional five-second
+reader result, select macOS in OpenCore and sign in. Do not restart
+an unattended Surface. For daily boot power off and remove the Kingston.
+
+Only two files differ from [Share](#share). Neither has to request
+the GTX from macOS for Wi-Fi, Bluetooth or cameras to start.
+
+1. The [radio](NATIVE-WIFI.md#configuring-the-named-peer) accepts a
+   qualified request after association as well as before. It can apply
+   local preferences on a named, inactive peer without authorizing a
+   transmission. Use the [same-boot checks](#check-the-same-boot) below.
+   An enable request is not a link or proof of a transfer.
+2. The [optional preboot reader](NVIDIA-RESEARCH.md#returning-to-the-ready-loader)
+   compares firmware source ranges in an existing RAM cache. It does not
+   access GTX registers, wake the card or write firmware. A photo of
+   the result, if present, is useful. Do not reboot just to catch it.
+
+No automated GPU commands, camera capture, clipboard access or sends.
+Retains AC Wi-Fi startup, login power preference, Bluetooth startup,
+both color cameras on demand, touchscreen and USB typing guard. The
+[passive infrared still](CAMERA.md#independent-passive-infrared) remains
+a separate attended test. Do not test it during radio setup.
+
+### Reproduce Ready
+
+Use the [Share inputs](#reproduce-share), additionally specifying
+`--on-demand --idle-query --peer-setup`. Compare both sanitizer builds.
+Build the [read-only reader twice](NVIDIA-RESEARCH.md#transfer-comparison-before-boot)
+with `--geometry --packing --keep`. The management helper must also
+recognize this exact radio UUID. The radio must import the same 1,084
+symbols as Share. Do not substitute a different build or rename a profile.
+
+```sh
+python3 -B tools/stage_wireless.py --ready prepare "$RADIO1" "$RADIO2" --readers "$EFI1" "$EFI2"
+python3 -B tools/stage_wireless.py --ready review
+```
+
+The private preparation and review commands never write the Kingston.
+The separate `--ready publish` action is additive, requires the matching
+predecessor and checks recovery first. For an existing entry run
+`--ready check`, then `./orchard check-defaults --usb "$KINGSTON"`.
+The virtual selector passed all four reader cases. This is not a real
+AirDrop, Universal Clipboard, infrared video or CUDA result.
+
+**2026-12-21 readback.** Checked all 392 files and the direct shortcut,
+including both changed files and the 390 unchanged ones. The 1,042
+recovery files, rollback helpers, prior profiles and default entry
+were checked separately. Both linked radios matched SHA-256
+`fdc822ef15b64461c39f25443dfcea3b1fedc13cf7a35f01be86590cbc490c2f`,
+UUID `0E0AAE45-55CE-35F2-BABA-DD1621FDA0B2`. Two login-helper builds
+matched; the signed replacement and saved predecessor verified without
+interrupting the running process. The 669-test run included the private
+scratch rollbacks, kernel method checks and all 39 setup-method mutations.
+No first physical boot is claimed here.
+
 ## Share
 
-**Next attended test, original 15-inch Surface Book 2, 24G720 only.**
+**Predecessor, original 15-inch Surface Book 2, 24G720 only.**
 Save work, close Camera, shut down normally and keep the base, charger,
 separate network adapter and prepared Kingston connected. Hold Volume
 Down during power-on, press `c` in GRUB and enter **`configfile /share.cfg`**.
