@@ -72,7 +72,7 @@ extern "C" void peer_handoff_park(orchard_probe *first,orchard_probe *second,
     auto &c=path->card;
 #ifdef ORCHARD_PEER_LATE
     if (late) {
-        assert(Host::offerPeer(&h) && !c.client && !c.cache.loads);
+        assert(!first->family_ns && !first->armed && !c.client && !c.cache.loads);
         path->leave(0);
         return;
     }

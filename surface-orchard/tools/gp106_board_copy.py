@@ -33,16 +33,27 @@ def check_live():
     ir.attend()
     status = ir.snapshot()
     login = login_snapshot()
-    profile = state.automatic_profile(login) if login else None
-    require(login and status and status[0] == login["boot_session"] and status[2] in (state.IDLE, ir.DONE)
-            and profile in ("run.cfg", "peer.cfg") and login.get("auto_gtx_loaded") is True,
+    require(login and status and status[0] == login.get("boot_session") and status[2] in (state.IDLE, ir.DONE)
+            and login.get("fusion_trial") == "auto" and login.get("auto_gtx_loaded") is True
+            and login.get("auto_passive") is True and type(login.get("auto_camera")) is int
+            and login["auto_camera"] == status[1],
             "Expected Run or Peer login with the independent camera idle, not an interrupted test")
-    station = auto.RUN_UUID if profile == "run.cfg" else auto.PEER_UUID
     loaded = ir.camera.run("/usr/bin/kmutil", "showloaded", "--list-only").decode()
+    run = auto.loaded_once(loaded, state.WIFI, "1.0.0", auto.RUN_UUID)
     require(auto.loaded_once(loaded, state.GPU, "0.1.0", auto.CAPTURE_UUID) and
-            auto.loaded_once(loaded, state.WIFI, "1.0.0", station),
+            (run or auto.loaded_once(loaded, state.WIFI, "1.0.0", auto.PEER_UUID)),
             "Running GTX and peer drivers do not match")
-    return login
+    profile = "run.cfg" if run else "peer.cfg"
+    # The login observer records the station UUID before the station has
+    # necessarily published both firmware roles. Missing role flags alone
+    # must not select Peer, bypass Run media verification or cancel the GTX.
+    early = (run and login.get("marvell_build") == "native-independent"
+             and login.get("auto_radio") in ("unconfirmed", "waiting", "initializing")
+             and not any(k.startswith("fusion_") and k != "fusion_trial" for k in login)
+             and not any(k in login for k in ("auto_peer", "auto_ready", "auto_share", "auto_wireless",
+                                               "auto_home36", "auto_map", "auto_policy", "auto_late")))
+    require(early or state.automatic_profile(login) == profile, "Login and loaded station disagree")
+    return login, profile
 
 
 def validate_copy(body, node):
@@ -81,8 +92,8 @@ def collect(parent, helper):
 def attended(root, mounts, pair):
     with (HELPERS / "request-trial").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        login = check_live()
-        if state.automatic_profile(login) == "run.cfg":
+        login, profile = check_live()
+        if profile == "run.cfg":
             from stage_wireless import RUN, check_run
             lease.checked_entry(mounts[0], RUN, lease.inventory(RUN.profile), check_run)
         helper = reader(root)
@@ -97,7 +108,7 @@ def attended(root, mounts, pair):
             answer = input("Type BOARD to read once without flashing or executing: ")
         except EOFError:
             answer = ""
-        require(answer == "BOARD" and time.monotonic()-start < 60 and check_live() == login and
+        require(answer == "BOARD" and time.monotonic()-start < 60 and check_live() == (login, profile) and
                 lease.base.mounted_identity(mounts) == pair and reader(root) == helper and
                 time.monotonic()-start < 75, "Confirmation or live state changed. No request.")
         with gpu_pending(login, label="Surface ROM"):

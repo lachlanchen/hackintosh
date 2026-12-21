@@ -153,9 +153,49 @@ typedef struct orchard_probe {
 } orchard_probe;
 
 int orchard_host_probe_bind(orchard_probe *probe);
+#ifdef ORCHARD_PEER_LATE
+int orchard_host_desktop_mark(const orchard_probe *,void *,t_ptr);
+#endif
 int orchard_host_probe_arm(orchard_probe *probe,void *adapter,t_ptr token);
 #ifdef ORCHARD_PEER_STATION
 int orchard_host_probe_after_set(orchard_probe *,void *,t_ptr,const t_u8 station[6]);
+#endif
+#ifdef ORCHARD_PEER_LATE
+/* The gate holds the connection lock when it publishes this value. No
+ * firmware slot, timer or peer worker is owned before the desktop grant. */
+typedef struct {
+    t_u64 published;
+    t_ptr token;
+    t_u8 confirmed, station[6];
+} orchard_desktop_join;
+
+static inline int orchard_desktop_note(orchard_desktop_join *join,const orchard_probe *p,
+                                       void *adapter,t_ptr token,t_u64 now,const t_u8 *address)
+{
+    if (!join) return 0;
+    __builtin_memset(join,0,sizeof(*join));
+    if (!now || now==~(t_u64)0 || !orchard_host_desktop_mark(p,adapter,token)) return 0;
+    join->published=now;
+    join->token=token;
+    if (address) {
+        join->confirmed=1;
+        __builtin_memcpy(join->station,address,sizeof(join->station));
+    }
+    return 1;
+}
+
+static inline int orchard_desktop_arm(const orchard_desktop_join *join,orchard_probe *p,
+                                     void *adapter,t_ptr token,t_u64 grant,t_u64 now)
+{
+    t_u64 empty=0;
+    if (!join || !join->published || join->token!=token || grant<join->published ||
+        now<grant || now==~(t_u64)0 || now-grant>=5000000000ULL ||
+        !orchard_host_desktop_mark(p,adapter,token) ||
+        !__atomic_compare_exchange_n(&p->family_ns,&empty,~(t_u64)0,0,
+                                     __ATOMIC_RELEASE,__ATOMIC_RELAXED)) return 0;
+    return join->confirmed ? orchard_host_probe_after_set(p,adapter,token,join->station)
+                           : orchard_host_probe_arm(p,adapter,token);
+}
 #endif
 unsigned orchard_host_probe_history(const orchard_probe *probe,const void *adapter,t_ptr token);
 #ifdef ORCHARD_HOST_MAILBOX

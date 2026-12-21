@@ -22,6 +22,9 @@ struct Context;
 bool readStandby(Context *,orchard_peer_standby &);
 #ifdef ORCHARD_PEER_DEMAND
 bool offerPeer(Context *);
+#ifdef ORCHARD_PEER_LATE
+bool armDesktop(Context *,uint64_t);
+#endif
 bool canRequestPeer(Context *,bool joined);
 bool requestPeer(Context *,bool joined);
 #endif

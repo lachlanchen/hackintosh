@@ -108,7 +108,7 @@ static void printCachedMatches(unsigned matches) {
 
 // The 5 GHz experiment also needs 2.4 GHz channel 6. Apple's list is
 // not evidence of permission to transmit or to leave the home channel.
-static const char *peerHint(StationChannel c, unsigned before, unsigned after) {
+static const char *peerIssue(StationChannel c, unsigned before, unsigned after) {
     unsigned bit = homeBit(c);
     if (!bit) return Home36 ? "Outside channels 6, 36, 44 and 149. Wi-Fi can still work." :
                               "Outside channels 6, 44 and 149. Wi-Fi can still work.";
@@ -116,7 +116,12 @@ static const char *peerHint(StationChannel c, unsigned before, unsigned after) {
     if (!(before & HasList) || before != after) return "Stable Apple channel list not confirmed.";
     if (!(before & Home6)) return "Apple did not list channel 6 at 20 MHz.";
     if (!(before & bit)) return "Apple did not list the 5 GHz home channel at 20 MHz.";
-    return "Required channels listed by Apple. This does not prove transmit permission, timing or a peer.";
+    return NULL;
+}
+
+static const char *peerHint(StationChannel c, unsigned before, unsigned after) {
+    return peerIssue(c, before, after) ?:
+        "Required channels listed by Apple. This does not prove transmit permission, timing or a peer.";
 }
 
 static BOOL validPeer(const char *name) {
@@ -265,7 +270,8 @@ static BOOL reviewService(SCNetworkInterfaceRef iface, NSDictionary *saved, NSSt
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        BOOL link = argc == 3 && !strcmp(argv[2], "--link");
+        BOOL requireHome = argc == 3 && !strcmp(argv[2], "--peer-link");
+        BOOL link = requireHome || (argc == 3 && !strcmp(argv[2], "--link"));
         BOOL review = argc == 3 && !strcmp(argv[2], "--review-service");
         BOOL stationOnly = link || review || (argc == 3 && !strcmp(argv[2], "--station-only"));
         const char *peerName = argc == 4 && !strcmp(argv[2],"--awdl") ? argv[3] : NULL;
@@ -297,7 +303,7 @@ int main(int argc, const char **argv) {
         BOOL active = registered && [station serviceActive];
         BOOL inspectHome = (link || !stationOnly) && wifi && powered && active && [names isEqual:@[target]];
         StationChannel initial = inspectHome ? stationChannel(station) : (StationChannel){0};
-        BOOL alternatives = link && inspectHome && stableChannel(initial, initial) && !homeBit(initial);
+        BOOL alternatives = link && !requireHome && inspectHome && stableChannel(initial, initial) && !homeBit(initial);
         unsigned bands = inspectHome && (homeBit(initial) || alternatives) ? peerBands(station) : 0;
         unsigned cache = alternatives ? cachedHomes(station) : 0;
         printf("SystemConfiguration type: %s\n", matches > 1 ? "ambiguous" :
@@ -324,6 +330,7 @@ int main(int argc, const char **argv) {
             printf("CoreWLAN station mode: yes; current channel: %ld (%s)\n",
                    (long)initial.number, initial.band == kCWChannelBand2GHz ? "2.4 GHz" : "5 GHz");
             printf("Same-channel peer experiment: %s\n", peerHint(initial, bands, latest));
+            if (requireHome && peerIssue(initial, bands, latest)) return 77;
             if (alternatives) printCachedMatches(cachedMatches(bands, latest, cache, last));
             return 0;
         }

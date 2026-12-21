@@ -29,12 +29,15 @@ int main(void) {
                     for (unsigned now = 0; now < limit; ++now) {
                         BOOL listed = prior == now && (prior & 8) && (prior & 1) && (prior & expected);
                         assert((strstr(peerHint(first, prior, now), "Required channels listed") != NULL) == listed);
+                        assert((peerIssue(first, prior, now) == NULL) == listed);
                         StationChannel wide = {band, n, kCWChannelWidth40MHz};
+                        assert(peerIssue(wide, prior, now));
                         assert(!strstr(peerHint(wide, prior, now), "Required channels listed"));
                     }
                 }
             } else {
                 assert(!strstr(peerHint(first, mask, mask), "Required channels listed"));
+                assert(peerIssue(first, mask, mask));
             }
             assert(!stableChannel(first, absent));
             assert(!stableChannel(absent, first));

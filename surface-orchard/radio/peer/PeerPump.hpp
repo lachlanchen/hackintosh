@@ -25,7 +25,8 @@ public:
 #ifdef ORCHARD_PEER_STANDBY
     bool prime(MarvellW8897Controller *,Host *);
 #ifdef ORCHARD_PEER_LATE
-    bool pendingStart() const;
+    uint64_t pendingStart() const;
+    void abandonStart(uint64_t);
 #endif
 #endif
     bool measured(MarvellW8897Controller *,Host *,uint64_t);

@@ -13,7 +13,7 @@ from fusion_state import require
 from trial_fusion import ADMIN, HELPERS
 from verify_recovery import digest
 
-HELPER = "f6d16302faa4907b385a8e46b2401291ab30daf24475056c51c0885ea539a287"
+HELPER = "7b7a0809f562a5cc321acac99bdeae25171b8665c2b9785fc7f2f8a9c210b505"
 
 
 def reader(root):
@@ -99,7 +99,8 @@ def postflight(original):
 def run(usb=None, *, start=False):
     if not start:
         helper = reader(lease.base.ROOT)
-        return subprocess.run([helper], timeout=12).returncode
+        result = subprocess.run([helper], timeout=12).returncode
+        return result or air.observe(station_only=True, expected_link=current()[1], require_home=True)
     require(usb is not None, "Specify the verified Kingston with --usb")
     ir.attend()
     with (HELPERS / "request-trial").open("rb") as lock:
@@ -109,6 +110,8 @@ def run(usb=None, *, start=False):
         require(subprocess.run([helper], timeout=12).returncode == 0,
                 "Need the joined Run station, AC, Intel panel and separate en1 default route")
         mounts, pair = verified_media(usb)
+        require(air.observe(station_only=True, expected_link=original[1], require_home=True) == 0,
+                "No eligible 20 MHz channel. No peer request sent.")
         ir.attend()
         require(current() == original and lease.base.mounted_identity(mounts) == pair and
                 reader(lease.base.ROOT) == helper, "Station, helper or recovery drive changed")

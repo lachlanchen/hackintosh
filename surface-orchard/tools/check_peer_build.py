@@ -521,7 +521,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not idle_query or demand, "Idle status requires the on-demand port")
     require(not setup or idle_query, "Discovery setup requires verified idle status")
     require(not peer_start or setup, "Deferred controller check requires peer setup")
-    require(not late or peer_start, "Attended startup requires the post-start controller check")
+    require(not late or (peer_start and defer_home),
+            "Attended startup requires the post-start controller check and join event history")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:

@@ -56,18 +56,36 @@ class Desktop(unittest.TestCase):
                     self.assertRaises(ValueError, request.current)
 
     def test_board_never_mixes_peer_and_run(self):
-        login = self.live | {"auto_gtx_loaded": True}
+        login = self.live | {"auto_gtx_loaded": True, "auto_camera": 4}
         with (patch.object(board, "login_snapshot", return_value=login), patch.object(ir, "attend"),
               patch.object(ir, "snapshot", return_value=self.session),
               patch.object(ir.camera, "run", return_value=self.radio+self.gpu) as drivers):
-            self.assertIs(board.check_live(), login)
+            self.assertEqual(board.check_live(), (login, "run.cfg"))
             drivers.return_value = self.radio
             self.assertRaises(ValueError, board.check_live)
             drivers.return_value = self.radio.replace(auto.RUN_UUID.encode(), auto.PEER_UUID.encode()) + self.gpu
             self.assertRaises(ValueError, board.check_live)
             del login["auto_late"]
-            self.assertIs(board.check_live(), login)
+            self.assertEqual(board.check_live(), (login, "peer.cfg"))
             drivers.return_value = self.radio+self.gpu
+            self.assertRaises(ValueError, board.check_live)
+
+    def test_board_before_station_roles_still_requires_run_and_the_same_camera(self):
+        login = dict(boot_session="current", fusion_trial="auto", marvell_build="native-independent",
+                     auto_camera=4, auto_passive=True, auto_gtx_loaded=True, auto_radio="waiting")
+        with (patch.object(board, "login_snapshot", return_value=login) as record, patch.object(ir, "attend"),
+              patch.object(ir, "snapshot", return_value=self.session),
+              patch.object(ir.camera, "run", return_value=self.radio + self.gpu) as drivers):
+            for phase in ("waiting", "initializing", "unconfirmed"):
+                login["auto_radio"] = phase
+                self.assertEqual(board.check_live(), (login, "run.cfg"))
+            for bad in (dict(auto_camera=5), dict(auto_camera=True), dict(auto_passive=False),
+                        dict(auto_gtx_loaded=False), dict(auto_late=False), dict(auto_peer=True),
+                        dict(auto_radio="startup-blocked"), dict(fusion_station=12), dict(boot_session="old")):
+                record.return_value = login | bad
+                self.assertRaises(ValueError, board.check_live)
+            record.return_value = login
+            drivers.return_value = self.radio.replace(auto.RUN_UUID.encode(), auto.PEER_UUID.encode()) + self.gpu
             self.assertRaises(ValueError, board.check_live)
 
     def test_observation_is_unprivileged_and_read_only(self):
@@ -123,8 +141,9 @@ class Desktop(unittest.TestCase):
             passed = subprocess.CompletedProcess([], 0)
             with (patch.object(request, "HELPERS", root), patch.object(ir, "attend"),
                   patch.object(request, "reader", return_value="helper"),
-                  patch.object(request, "current", return_value="original") as current,
+                  patch.object(request, "current", return_value=("boot", "link", "camera")) as current,
                   patch.object(request, "postflight", return_value=77) as result,
+                  patch.object(request.air, "observe", return_value=0) as home,
                   patch.object(request, "verified_media", return_value=(("usb", "recovery"), "media")),
                   patch.object(request.lease.base, "mounted_identity", return_value="different") as identity,
                   patch.object(request.subprocess, "run", return_value=passed) as run):
@@ -137,15 +156,21 @@ class Desktop(unittest.TestCase):
                 run.assert_called_once_with(["helper"], timeout=12)
                 current.side_effect = None
                 run.reset_mock()
+                home.return_value = 77
+                self.assertRaises(ValueError, request.run, root, start=True)
+                run.assert_called_once_with(["helper"], timeout=12)
+                home.assert_called_with(station_only=True, expected_link="link", require_home=True)
+                home.return_value = 0
+                run.reset_mock()
                 result.assert_not_called()
                 self.assertEqual(request.run(root, start=True), 77)
-                result.assert_called_once_with("original")
+                result.assert_called_once_with(("boot", "link", "camera"))
                 self.assertEqual(run.call_args_list, [call(["helper"], timeout=12),
                     call([request.ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5),
                     call([*request.ADMIN, "helper", "--start-once"], timeout=80)])
                 run.side_effect = [passed, passed, subprocess.CompletedProcess([], 77)]
                 self.assertEqual(request.run(root, start=True), 77)
-                result.assert_called_once_with("original")
+                result.assert_called_once_with(("boot", "link", "camera"))
 
     def test_helper_file_must_be_unique_and_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -522,6 +522,9 @@ static void addresses(void)
     renewal_returns(0);
 #ifdef ORCHARD_DEFER_HOME
     first_home_refusals();
+#ifdef ORCHARD_PEER_LATE
+    desktop_reconnect();
+#endif
     renewal_returns(1);
     reset_home_fixture();
 #endif

@@ -18,7 +18,13 @@ chainloading `/SB2/run/OpenCore.efi`. No cache check or second selection.
 3. Check `./orchard startup` and `./orchard wifi-link`. The independent
    station, Bluetooth, cameras on demand, touch agent and typing guard
    need no peer, GPU or IR command. Keep Camera closed during diagnostics.
-4. On AC with work saved, screen visible, camera lights off and the
+4. Run `./orchard recovery-mounts` again after login. This command only
+   reads the two original devices. It checks their actual mount identities
+   and the backup, not just the spelling of `Ubuntu` and `ubuntu`. If one
+   volume hides the other, **do not** force an unmount, start a hardware
+   test or assume the USB is verified. Restore separate mounts with the
+   internal recovery volume read-only before continuing.
+5. On AC with work saved, screen visible, camera lights off and the
    separate en1 link primary, run `./orchard peer-start` for a read-only
    check. After joining on a supported primary and checking recovery,
    use a foreground local Terminal for **one** request:
@@ -54,12 +60,17 @@ place the following output under each reviewed station build, outside the kext:
 
 ```sh
 xcrun clang -fobjc-arc -Wall -Wextra -Werror -O2 -Wl,-reproducible \
-  -DORCHARD_PEER_LATE '-DORCHARD_DESKTOP_UUID="61E39F31-5BFC-36B9-8BCB-A644B78EA0E4"' \
+  -DORCHARD_PEER_LATE '-DORCHARD_DESKTOP_UUID="C6F78CB2-994A-35D0-8FF4-E202510E9CAA"' \
   -framework Foundation -framework CoreGraphics -framework SystemConfiguration \
   -framework IOKit radio/peer/request_policy.m -o "$RADIO1/request-peer"
 python3 -B tools/stage_wireless.py --run prepare "$RADIO1" "$RADIO2"
 python3 -B tools/stage_wireless.py --run review
 ```
+
+The GTX check uses the exact loaded station and board driver identities,
+the same camera service and a current login receipt. A login before the
+station has published its roles can still identify Run; a contradiction
+is a stop. The early path cannot select Peer or skip Run media checks.
 
 Only on the original machine with both separate recovery volumes verified:
 `--run publish` adds the profile without changing an existing entry. Use

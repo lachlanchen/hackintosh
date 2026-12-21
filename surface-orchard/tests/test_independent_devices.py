@@ -1,7 +1,9 @@
 """Independent device reporting must never authorize the One T command chain."""
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from uuid import UUID
 
 import check_airdrop as peer
 import fusion_state as state
@@ -118,6 +120,14 @@ class Automatic(unittest.TestCase):
                 self.assertIs(data["auto_gtx_loaded"], seen)
                 self.assertTrue(data["auto_peer"])
                 self.assertNotIn("fusion_next", data)
+
+    def test_menu_recognizes_exactly_the_independent_station_builds(self):
+        source = (Path(__file__).resolve().parents[1] / "menu/AutoJoin.swift").read_text()
+        # The Swift literal is a JSON array of compact, lowercase UUIDs.
+        _, values = source.split("static let independent: Set<String> =")
+        ids, _ = json.JSONDecoder().raw_decode(values.lstrip())
+        self.assertCountEqual(ids, [UUID(build).hex for build in auto.STATIONS])
+        self.assertEqual(len(ids), len(set(ids)))
 
     def test_run_tracks_exact_registered_station_even_without_a_gpu(self):
         self.loaded = self.loaded.replace(auto.WIFI_UUID, auto.RUN_UUID)

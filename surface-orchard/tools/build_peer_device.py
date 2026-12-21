@@ -55,7 +55,7 @@ def build(source,reference,audit,threads,*,private_station=False,independent=Fal
     require(not idle_query or demand,"Use --on-demand for --idle-query")
     require(not setup or idle_query,"Use --idle-query for --peer-setup")
     require(not peer_start or setup,"Use --peer-setup for --peer-start")
-    require(not late or peer_start,"Use --peer-start for --late")
+    require(not late or (peer_start and defer_home),"Use --peer-start and --defer-home for --late")
     info=personality(regular(board.root/BASE/"Info.plist"),independent=independent)
     with tempfile.TemporaryDirectory(dir=parent,prefix="peer-private.") as tmp:
         path=Path(tmp)

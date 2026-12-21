@@ -32,8 +32,27 @@ static inline void orchard_home_joined(mlan_private *sta)
         return;
     }
     const t_u64 down=__atomic_load_n(&a->orchard_first.down,__ATOMIC_ACQUIRE);
+#ifdef ORCHARD_PEER_LATE
+    // A supported *first* join can also disappear before the desktop
+    // request. A roam or a later association must never replace this mark.
+    if (!down && !__atomic_load_n(&a->orchard_first.outside,__ATOMIC_ACQUIRE)) {
+        t_u64 empty=0;
+        (void)__atomic_compare_exchange_n(&a->orchard_first.parked,&empty,current,0,
+                                          __ATOMIC_RELEASE,__ATOMIC_RELAXED);
+    }
+#endif
     if (down && down+1==current)
         __atomic_store_n(&a->orchard_first.ready,current,__ATOMIC_RELEASE);
+}
+
+static inline t_u64 orchard_home_initial(const mlan_adapter *a)
+{
+    const t_u64 outside=__atomic_load_n(&a->orchard_first.outside,__ATOMIC_ACQUIRE);
+#ifdef ORCHARD_PEER_LATE
+    const t_u64 parked=__atomic_load_n(&a->orchard_first.parked,__ATOMIC_ACQUIRE);
+    if (parked) return outside ? 0 : parked;
+#endif
+    return outside;
 }
 
 static inline void orchard_home_down(mlan_private *sta)
@@ -41,7 +60,7 @@ static inline void orchard_home_down(mlan_private *sta)
     const t_u64 current=orchard_home_event(sta);
     if (!current) return;
     mlan_adapter *a=sta->adapter;
-    const t_u64 first=__atomic_load_n(&a->orchard_first.outside,__ATOMIC_ACQUIRE);
+    const t_u64 first=orchard_home_initial(a);
     if (first && first+1==current && __atomic_load_n(&a->orchard_first.publication,__ATOMIC_ACQUIRE))
         __atomic_store_n(&a->orchard_first.down,current,__ATOMIC_RELEASE);
 }
@@ -63,7 +82,7 @@ static inline int orchard_home_resumed(const mlan_adapter *a,t_u64 start,t_u64 c
     if (start>=~(t_u64)0-3 || current!=start+3 ||
         __atomic_load_n(&a->orchard_first.ready,__ATOMIC_ACQUIRE)!=current ||
         __atomic_load_n(&a->orchard_first.down,__ATOMIC_ACQUIRE)!=start+2 ||
-        __atomic_load_n(&a->orchard_first.outside,__ATOMIC_ACQUIRE)!=start+1) return 0;
+        orchard_home_initial(a)!=start+1) return 0;
     const t_ptr old=__atomic_load_n(&a->orchard_first.publication,__ATOMIC_ACQUIRE);
     return old && old<=0xffffffffU-2 && token==old+2 && orchard_same_association(a,current);
 }

@@ -27,13 +27,13 @@ READY_CACHE = (20480, "4c1be11f1adb09a2926f7683a3ee38664e8408620e80bb3c9e394cedc
 READY_BINARY = "fdc822ef15b64461c39f25443dfcea3b1fedc13cf7a35f01be86590cbc490c2f"
 READY_TREE = "5d58a892e5c202914a3ea2ac4e52e2af4913d0c6ee242a1bc8b07fd693236f6e"
 PEER = PrimaryTrial("peer", lease.base.MANUAL, "Independent devices, peer startup and optional board copies", "-2")
-RUN = Trial("run", lease.base.MANUAL, "Independent devices, direct boot, peer and GTX on request", "-1")
+RUN = Trial("run", lease.base.MANUAL, "Independent devices, direct boot, peer and GTX on request", "-2")
 GPU_BIN = lease.board.KEXT + "/Contents/MacOS/" + lease.base.MANUAL
 PEER_CACHE = (22528, "6bafd84018c37e49883f448c93fe7481386094fee6d1678bcfd18d4dfd30c677")
 PEER_BINARY = "981d68edda5979218dbfd1c164ee649b1aaf0d2efd870b1e67c52c7b6ab0474a"
 PEER_TREE = "1a3742f0a888c1cc1f4b9c81640e9774dc982b62f7a8e98f964ee3174d852923"
-RUN_BINARY = "38b4efe193a6727cfea292cd3b509f853619ebc17311b9bf63791e6ee1997915"
-RUN_TREE = "d619e5ab4eaa2f6f5caa87a166735e8ab33068238406094617275d223792922a"
+RUN_BINARY = "b50ea4dcb6558a4312efb3c00c1f9bad83354d28e9bbf2f306f4d30617cdfc9f"
+RUN_TREE = "af58ee84d64bc2cdc6104c99f77c8367dbd43b487d282c1b6f17d049649fd656"
 CONTROLLER = {"__ZN17IO80211Controller16getAwdlInterfaceEv",
               "__ZN17IO80211Controller16setAwdlInterfaceEP23IO80211VirtualInterface"}
 

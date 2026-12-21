@@ -842,7 +842,9 @@ def unchanged_peer(nodes, peer, boot, claim):
                 claim is not None and claimed_history(nodes[0])==claim and peer_boot(report(),nodes)==boot)
 
 
-def observe(*, station_only=False, expected_link=None, review_service=False):
+def observe(*, station_only=False, expected_link=None, review_service=False, require_home=False):
+    if require_home and expected_link is None:
+        raise ValueError("The peer channel check needs a joined station")
     if review_service and (not station_only or expected_link is not None):
         raise ValueError("Review the service separately from link or sharing checks")
     if expected_link is not None and not station_only:
@@ -907,6 +909,8 @@ def observe(*, station_only=False, expected_link=None, review_service=False):
             print("Peer interface changed while preparing the check.")
             return 77
         flag = "--review-service" if review_service else "--link" if expected_link is not None else "--station-only"
+        if require_home:
+            flag = "--peer-link"
         args = [probe, name]
         if station_only:
             args.append(flag)

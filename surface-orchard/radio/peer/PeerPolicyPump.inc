@@ -43,9 +43,14 @@ IOReturn OrchardPeerPump::setProperties(OSObject *value) {
 }
 
 #ifdef ORCHARD_PEER_LATE
-bool OrchardPeerPump::pendingStart() const {
+uint64_t OrchardPeerPump::pendingStart() const {
     const auto t=__atomic_load_n(&startStamp,__ATOMIC_ACQUIRE);
-    return t && t!=UINT64_MAX;
+    return t==UINT64_MAX ? 0 : t;
+}
+
+void OrchardPeerPump::abandonStart(uint64_t grant) {
+    if (grant) (void)__atomic_compare_exchange_n(&startStamp,&grant,UINT64_MAX,false,
+                                                 __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
 }
 
 // No timer or saved host pointer. Consume the request on an existing

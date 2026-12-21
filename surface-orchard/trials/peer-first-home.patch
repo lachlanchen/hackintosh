@@ -1,10 +1,13 @@
 --- a/nxp-mwifiex/mlan/mlan_main.h
 +++ b/nxp-mwifiex/mlan/mlan_main.h
-@@ -2558 +2558,5 @@
+@@ -2558 +2558,8 @@
 -	t_void *orchard_probe_slot;
 +	t_void *orchard_probe_slot;
 +	struct {
 +		t_u64 outside, down, ready;
++#ifdef ORCHARD_PEER_LATE
++		t_u64 parked;
++#endif
 +		t_ptr publication;
 +	} orchard_first;
 --- a/nxp-mwifiex/mlan/mlan_join.c

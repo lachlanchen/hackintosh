@@ -11,21 +11,69 @@
 +void MarvellW8897Controller::primePeer(OrchardInfra *) {
 +    // Only the MLAN worker can consume a desktop request, never power or scan.
 +}
-@@ -918,4 +914,7 @@
+@@ -918,4 +914,11 @@
  uint64_t MarvellW8897Controller::takePeerPolicy() {
      if (__atomic_load_n(&fStopping,__ATOMIC_ACQUIRE) || !peerPump || isInactive()) return 0;
-+    if (peerPump->pendingStart() && fMlanContext &&
-+        __atomic_load_n(&radioState,__ATOMIC_ACQUIRE)==1)
-+        (void)peerPump->prime(this,fMlanContext);
++    const auto grant=peerPump->pendingStart();
++    if (grant) {
++        if (!fMlanContext || __atomic_load_n(&radioState,__ATOMIC_ACQUIRE)!=1 ||
++            !MarvellW8897MlanHost::armDesktop(fMlanContext,grant) ||
++            !peerPump->prime(this,fMlanContext))
++            peerPump->abandonStart(grant);
++    }
      return peerPump->takePolicy();
  }
+--- a/Contents/MacOS/MarvellW8897MlanHost.cpp
++++ b/Contents/MacOS/MarvellW8897MlanHost.cpp
+@@ -58,3 +58,4 @@
+ struct Context {
+     orchard_probe peerProbe;
++    orchard_desktop_join desktopJoin;
+     bool peerNotified,peerMeasured;
 --- a/orchard/NativeHost.inc
 +++ b/orchard/NativeHost.inc
-@@ -74,4 +74,6 @@
-     bool armed=false;
+@@ -74,13 +74,31 @@
+-    bool armed=false;
 -    if (ok && !isShuttingDown(host)) {
-+    // Reserve the first probe, not a port. Auto-join must not spend the
-+    // 100 ms GET window before the desktop and Apple's typed CREATE.
-+    if (ok && !isShuttingDown(host) && offerPeer(host)) {
-         t_u8 address[6]={};
-         const auto proof=orchard_station_snapshot(host->address,address);
+-        t_u8 address[6]={};
+-        const auto proof=orchard_station_snapshot(host->address,address);
+-        const auto token=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
+-        if (proof==OrchardStationProof::unchanged) armed=orchard_host_probe_arm(&host->peerProbe,host->adapter,token);
+-        if (proof==OrchardStationProof::confirmed) armed=orchard_host_probe_after_set(&host->peerProbe,host->adapter,token,address);
+-    }
+-    IOLockUnlock(host->connectLock);
+-    if (armed) thread_call_enter(host->mainCall);
+-    if (host->networkCall) thread_call_enter(host->networkCall);
+-    return ok;
+-}
++    host->desktopJoin={};
++    if (ok && !isShuttingDown(host)) {
++        t_u8 address[6]={};
++        const auto proof=orchard_station_snapshot(host->address,address);
++        const auto token=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
++        t_u64 stamp=0;
++        if (proof!=OrchardStationProof::reject && bootTimeCallback(nullptr,&stamp)==MLAN_STATUS_SUCCESS)
++            (void)orchard_desktop_note(&host->desktopJoin,&host->peerProbe,host->adapter,token,stamp,
++                                      proof==OrchardStationProof::confirmed ? address : nullptr);
++    }
++    IOLockUnlock(host->connectLock);
++    if (host->networkCall) thread_call_enter(host->networkCall);
++    return ok;
++}
++
++bool armDesktop(Context *host,uint64_t grant)
++{
++    if (!host || !host->connectLock || isShuttingDown(host)) return false;
++    IOLockLock(host->connectLock);
++    t_u64 stamp=0;
++    const auto token=__atomic_load_n(&host->linkGeneration,__ATOMIC_ACQUIRE);
++    const bool ok=host->mainCall && host->adapter && !isShuttingDown(host) &&
++        host->connectPhase==11 && !host->connectPending &&
++        __atomic_load_n(&host->associated,__ATOMIC_ACQUIRE) &&
++        __atomic_load_n(&host->authorized,__ATOMIC_ACQUIRE) &&
++        __atomic_load_n(&host->published,__ATOMIC_ACQUIRE) &&
++        bootTimeCallback(nullptr,&stamp)==MLAN_STATUS_SUCCESS &&
++        orchard_desktop_arm(&host->desktopJoin,&host->peerProbe,host->adapter,token,grant,stamp);
++    IOLockUnlock(host->connectLock);
++    return ok;
++}

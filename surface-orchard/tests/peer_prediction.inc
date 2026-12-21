@@ -82,6 +82,17 @@ static void predict_join(orchard_probe *first,orchard_probe *second,unsigned ind
         probe=i ? second : first;
         assert(orchard_host_probe_bind(probe));
         const t_ptr token=30000+14*index;
+#ifdef ORCHARD_PEER_LATE
+        if (!i && late) {
+            reset_home_fixture();
+            orchard_home_joined(&station);
+            orchard_desktop_join candidate={0};
+            assert(orchard_desktop_note(&candidate,first,&adapter,token,now,changed ? station.curr_addr : NULL));
+            now+=88000000000ULL;
+            assert(!adapter.orchard_probe_slot && !first->armed && !first->family_ns);
+            assert(orchard_desktop_arm(&candidate,first,&adapter,token,now,now));
+        } else
+#endif
 #ifdef ORCHARD_PEER_STATION
         if (!i && changed) assert(orchard_host_probe_after_set(first,&adapter,token,station.curr_addr));
         else

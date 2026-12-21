@@ -75,3 +75,67 @@ static void first_home_refusals(void)
     reset_home_fixture();
     printf("First compatible primary: %u unproven transitions refused before a command.\n",home_count-1);
 }
+
+#ifdef ORCHARD_PEER_LATE
+static void desktop_reconnect(void)
+{
+    static orchard_probe p;
+    enum { clean, missedDown, missedJoin, staleGrant, expiredGrant, backdatedGrant,
+           changedToken, changedPort, moreLinks, cancel, staleStation, reserved, cases };
+    unsigned accepted=0, rejected=0;
+    for (unsigned outside=0;outside<2;++outside) for (unsigned fault=0;fault<cases;++fault) {
+        reset_home_fixture();
+        startup_for_join(fault&1);
+        const unsigned home=station.curr_bss_params.bss_descriptor.channel;
+        assert(orchard_home_primary(home));
+        __builtin_memset(&p,0,sizeof(p));
+        assert(orchard_host_probe_bind(&p));
+        orchard_desktop_join j={0};
+        if (outside) station.curr_bss_params.bss_descriptor.channel=48;
+        orchard_home_joined(&station);
+        assert(orchard_desktop_note(&j,&p,&adapter,69,now,MNULL)==!outside);
+        assert(!adapter.orchard_probe_slot && !p.armed && !p.family_ns);
+        orchard_host_probe_abort(&p);
+        assert(!p.box.cancelled);
+        orchard_association_changed(&station);
+        if (fault!=missedDown) orchard_home_down(&station);
+        station.media_connected=station.port_open=MFALSE;
+        now+=7000000000ULL;
+        orchard_association_changed(&station);
+        station.media_connected=station.port_open=MTRUE;
+        station.curr_bss_params.bss_descriptor.channel=home;
+        if (fault!=missedJoin) orchard_home_joined(&station);
+        const t_ptr token=fault==changedToken ? 72 : 71;
+        const int ok=orchard_desktop_note(&j,&p,&adapter,token,now,MNULL);
+        assert(ok==(fault!=missedDown && fault!=missedJoin && fault!=changedToken));
+        if (fault==changedPort) {
+            orchard_retire(adapter.priv[1]);
+            assert(orchard_publish(adapter.priv[1]));
+        }
+        if (fault==moreLinks) orchard_association_changed(&station);
+        if (fault==cancel) orchard_mailbox_cancel(&p.box);
+        if (fault==staleStation) orchard_secondary_cancel(&startup);
+        if (fault==reserved) p.family_ns=~(t_u64)0;
+        const t_u64 grant=now-(fault==staleGrant);
+        now+=fault==expiredGrant ? 5000000000ULL : 100000;
+        const t_u64 check=fault==backdatedGrant ? grant-1 : now;
+        const int armed=orchard_desktop_arm(&j,&p,&adapter,token,grant,check);
+        assert(armed==(fault==clean));
+        if (armed) {
+            assert(p.held_token==71 && !p.requested_ns && p.family_ns==~(t_u64)0);
+            assert(!orchard_desktop_arm(&j,&p,&adapter,token,grant,check));
+            orchard_host_probe_abort(&p);
+            assert(p.box.cancelled && !orchard_desktop_arm(&j,&p,&adapter,token,grant,check));
+            ++accepted;
+        } else {
+            assert(!adapter.orchard_probe_slot && !p.armed);
+            ++rejected;
+        }
+        assert(!p.reads.issued && !writes && !timer && !mapped && !locked);
+        adapter.orchard_probe_slot=MNULL;
+        adapter.orchard_secondary_owner=MNULL;
+    }
+    reset_home_fixture();
+    printf("Desktop handoff: %u deferred reconnects, %u conflicts, no premature GET.\n",accepted,rejected);
+}
+#endif

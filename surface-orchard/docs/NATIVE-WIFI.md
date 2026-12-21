@@ -3104,9 +3104,21 @@ separate evidence. A joined infrastructure network is not that evidence.
 After the Peer progress-bar stall, [Run](FUSION.md#run) removes the
 early peer action, not station startup. The independent AC path still
 boots firmware, supplies the Bluetooth side and publishes normal Wi-Fi.
-Power and scan cannot prime a peer. The first station join reserves the
-generation before arming the existing GET pair, so the request cannot
-expire while the user signs in. This does not advertise an interface.
+Power and scan cannot prime a peer. A join records the current generation,
+monotonic time and verified station address under the connection lock.
+It does not arm the probe, reserve the firmware slot, advertise an
+interface or start a timer. The old desktop prototype reserved a request
+before checking the primary. That could strand an unsupported first
+channel or consume the probe when a first supported connection dropped.
+
+Run accepts either the first supported join or **one** confirmed
+disconnect and rejoin before the request. The two radio port epochs,
+first publication, disconnect, supported primary and both generation
+increments must agree. A roam is not a disconnect. A published join
+newer than the grant cannot consume it. Cancellation after arming is
+still final. The two sanitizer builds each exercised both reconnects
+and 22 refusals, then produced identical driver bytes and 1,084 imports.
+These tests use generated events, not a live Apple peer.
 
 The [desktop helper](../tools/peer_start.py) checks the running station,
 camera state, local operator, recovery and pinned executable. It does
@@ -3117,8 +3129,11 @@ accepted only on a fresh worker. A worker turn must consume the grant
 in under five seconds. Reversed time, expiry, a second grant or a pending
 policy observation cannot start one. No timer starts during login.
 
-Only a verified Apple CREATE releases the parked GET, still limited to
-100 ms. The integrated test waits 88 synthetic seconds without a port,
+Before the interactive prompt, CoreWLAN must confirm a stable 20 MHz
+primary (6, 36, 44 or 149) and list both that channel and 6 at 20 MHz.
+It neither scans nor changes networks. Only a verified Apple CREATE
+releases the parked GET, still limited to 100 ms. The integrated test
+waits 88 synthetic seconds before arming and another 88 without a port,
 then attaches with the existing association, with and without a verified
 private station address. The family claim and release path run under
 both sanitizer variants. No live Apple claim or transfer follows from
