@@ -3331,6 +3331,19 @@ the existing cache. It never chooses a different network.
 
 #### Short visits on a single primary
 
+**Visit (December 21).** The [Visit build](FUSION.md#visit) adds an
+opt-in device route distinct from the host-only model below. It requires
+`--late --home-receipts --single-visit`. Only the MLAN main worker may
+use the shorter prediction, with a matched home channel, direct sender,
+two independent clock brackets, completed Apple discovery evidence and
+a released management filter. The target must remain in the current
+extended window. The receipt classes above are **not** a clock source.
+The [worker cases](../tests/peer_prediction.inc) run the PCIe/controller
+path with synthetic clocks: two of four offsets qualified, none crossed
+the boundary. The original rule accepted zero of four. Removing only
+`--single-visit` reproduced the previous receipt build byte for byte.
+No over-the-air timing, local schedule or transmission is established.
+
 The [timing check](../radio/peer/PeerSchedule.h) also has a **host-only**
 alternative for sparse channel lists. In the
 [four-window model](https://github.com/seemoo-lab/owl/blob/master/src/sync.c#L20-L51)

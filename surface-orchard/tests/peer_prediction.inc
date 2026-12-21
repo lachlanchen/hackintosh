@@ -48,18 +48,16 @@ static void prediction_commands(void)
     adapter.priv[1]->ops=station.ops;
 }
 
-static void predict_join(orchard_probe *first,orchard_probe *second,unsigned index,int handoff,int changed)
+static void predict_join(orchard_probe *first,orchard_probe *second,unsigned index,int handoff,int changed,int late)
 {
     prediction_commands();
     __builtin_memset(first,0,sizeof(*first));
     __builtin_memset(second,0,sizeof(*second));
-#ifdef ORCHARD_PEER_STANDBY
-    assert(!changed || (handoff && (index&2)));
-#ifdef ORCHARD_PEER_DEMAND
-    const int late=handoff && (index==402 || index==403);
-#else
-    const int late=0;
+#ifndef ORCHARD_PEER_DEMAND
+    assert(!late);
 #endif
+#ifdef ORCHARD_PEER_STANDBY
+    assert(!(changed || late) || (handoff && (index&2)));
     if (handoff && (index&2)) {
         startup_before_join(index&1);
         assert(!station.media_connected && !station.port_open && !startup.cancelled);
@@ -142,7 +140,7 @@ static void predict_join(orchard_probe *first,orchard_probe *second,unsigned ind
 
 static void predict_identity(orchard_probe *first,orchard_probe *second,unsigned index,int handoff)
 {
-    predict_join(first,second,index,handoff,0);
+    predict_join(first,second,index,handoff,0,0);
 }
 
 enum { CorruptAction=1, ShortBuffer, FilterBusy, WrongWindow, WrongProbe, MissingFCS, BrokenFCS };
@@ -190,8 +188,9 @@ static void predict_packet(const orchard_peer_binding *link,const t_u8 fields[77
         t_u8 *stamp=extra+__builtin_offsetof(rxpd_extra_info,timestamp);
         store16(extra+__builtin_offsetof(rxpd_extra_info,channel_flags),0x140);
         // SYNTHETIC: first frame at PLCP start, second at PPDU end.
-        // A 121-byte frame at 54 Mbps needs five DATA symbols.
-        const t_u64 at=last ? device+20000 : device-20000;
+        // At 54 Mbps the DATA part takes five symbols for 121 bytes,
+        // seven for the 164-byte frame with the election record.
+        const t_u64 at=last ? device+(binding_clock && !fault ? 28000 : 20000) : device-20000;
         const t_u64 tick=nanos ? at : at/1000;
         __builtin_memcpy(stamp,&tick,8);
         stamp[10]|=last ? 0x20 : 0x10;
@@ -467,7 +466,7 @@ enum predict_fault {
 };
 
 
-static void predict_calibrate(orchard_probe *p,unsigned test,int started)
+static void predict_calibrate(orchard_probe *p,unsigned test,int started,int refused)
 {
     const t_ptr token=p->original->token;
     orchard_prediction *s=&p->prediction;
@@ -544,7 +543,8 @@ static void predict_calibrate(orchard_probe *p,unsigned test,int started)
     assert(!peer_gate_clock(p,0));
     for (unsigned j=0;j<2;++j)
         assert(orchard_host_clock_return(p,&adapter,&clocks->io[j].request,MLAN_STATUS_SUCCESS)==ORCHARD_STALE);
-    if (test<=LastInstant) assert(clocks->consumed && !clocks->discard && clocks->issued==2);
+    if (refused) assert(test==InsideClock && !clocks->consumed && !clocks->discard && clocks->issued==2);
+    else if (test<=LastInstant) assert(clocks->consumed && !clocks->discard && clocks->issued==2);
     else assert(clocks->discard && !clocks->consumed);
 }
 
@@ -819,7 +819,7 @@ static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
     for (unsigned attempt=0;attempt<2;++attempt) {
         adapter.orchard_aw=(orchard_aw_state){0};
 #ifdef ORCHARD_PEER_DEMAND
-        predict_join(first,p,402+attempt,1,attempt!=0);
+        predict_join(first,p,402+attempt,1,attempt!=0,1);
 #else
         predict_identity(first,p,400+attempt,1);
 #endif
@@ -870,6 +870,91 @@ static void home_listen(orchard_probe *first,orchard_probe *p,t_u8 fields[77])
     }
     puts("Claimed Apple port: quiet and received timeouts removed the filter. No egress or timing grant.");
 }
+
+#ifdef ORCHARD_HOME_RECEIPTS
+/* Start with no remote, as the desktop worker does. Synthetic receipt
+ * pairs are independent of the station completions counted above. */
+static void home_visit(orchard_probe *first,orchard_probe *p,const t_u8 normal[77])
+{
+    unsigned projected=0;
+    binding_clock=1;
+    for (unsigned trial=0;trial<4;++trial) {
+        adapter.orchard_aw=(orchard_aw_state){0};
+        predict_join(first,p,410+4*trial+(trial&1),1,trial&1,1);
+        orchard_prediction *s=&p->prediction;
+        peer_handoff_home(now,1,0);
+        action_filter(p,1);
+        assert(s->bracketed && !orchard_neighbor(&adapter,&s->peer));
+        orchard_peer_binding candidate=s->peer;
+        const t_u8 remote[6]={2,8,0,0,0,2};
+        __builtin_memcpy(candidate.remote,remote,6);
+        t_u8 fields[77];
+        __builtin_memcpy(fields,normal,sizeof(fields));
+        __builtin_memcpy(fields+24,remote,6);
+        for (unsigned n=0;n<16;++n) {
+            fields[45+2*n]=n ? 6 : 44;
+            fields[46+2*n]=n ? 81 : 128;
+        }
+        const t_u64 anchor=now/1000+1000;
+        const unsigned start=trial<3 ? trial : 0;
+        const unsigned gap=trial==3 ? 20480 : 16384;
+        for (unsigned j=0;j<2;++j) {
+            const t_u64 tsf=anchor+j*gap,device=(tsf+8765432)*1000;
+            fields[4]=56-16*(start+j);
+            store16(fields+32,start+j);
+            predict_anchor(p,j,0,tsf-800,Valid,FreeStation);
+            now=tsf*1000+150000;
+            predict_packet(&candidate,fields,device,1,0,0);
+            assert(s->target.phase==OrchardPredictReceived && s->pending.stamp.early_ns &&
+                   orchard_aw_same_peer(&s->peer,&candidate) && s->pending.timing.home==1 &&
+                   orchard_aw_direct_source(&s->pending.timing,&candidate));
+            predict_cross(&candidate,j,tsf,device,0,NULL,NULL,NULL,InsideClock);
+            predict_anchor(p,j,1,tsf+160,Valid,FreeStation);
+        }
+        assert(s->count==2 && s->anchors[0].consumed && s->anchors[1].consumed &&
+               s->cross_serial==4 && s->filter.phase==OrchardActionReleased);
+        peer_handoff_home(now,0,1);
+        peer_handoff_management(now,0,fields);
+        prediction_commands();
+#ifdef ORCHARD_SINGLE_VISIT
+        const int valid=trial<2;
+        assert(orchard_aw_short_witnessed(s,MTRUE) && !orchard_aw_short_witnessed(s,MFALSE));
+        for (unsigned fault=0;fault<13;++fault) {
+            orchard_prediction test=*s;
+            switch (fault) {
+            case 0: test.bracketed=MFALSE; break;
+            case 1: test.count=1; break;
+            case 2: test.cross_serial=0; break;
+            case 3: test.cross_after=0; break;
+            case 4: test.anchors[0].consumed=0; break;
+            case 5: test.anchors[1].consumed=0; break;
+            case 6: test.filter.phase=OrchardActionOpen; break;
+            case 7: test.filter.phase=OrchardActionUncertain; break;
+            default: test.home&=~(1u<<(fault-8)); break;
+            }
+            assert(!orchard_aw_short_witnessed(&test,MTRUE));
+        }
+#else
+        const int valid=0;
+#endif
+        predict_calibrate(p,InsideClock,1,!valid);
+        const orchard_home_slot slot=s->target.grant.slot;
+        if (valid) {
+            const t_u64 edge=(anchor+gap+8192)*1000;
+            assert(s->target.phase==OrchardPredictWaiting && slot.start_ns>edge &&
+                   slot.end_ns>slot.start_ns && slot.end_ns<edge+16384000);
+            ++projected;
+        } else assert(s->target.phase==OrchardPredictRetired && !slot.start_ns && !slot.end_ns);
+        assert(!p->change.phase && !p->publication.state && !adapter.orchard_aw.local.revision);
+        peer_handoff_stop(now,0,0);
+        orchard_aw_disconnected(&adapter.orchard_aw);
+        adapter.orchard_probe_slot=NULL;
+        adapter.orchard_secondary_owner=NULL;
+    }
+    binding_clock=0;
+    printf("Single visit through PCIe and controller: %u/4 bounded projections, no transmission. Synthetic clocks.\n",projected);
+}
+#endif
 
 static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
 {
@@ -1049,7 +1134,7 @@ static void predict_run(orchard_probe *p,t_u8 fields[77],unsigned i,int replace)
     prediction_commands();
     const orchard_clock_pair *calibrated=&s->calibration;
     if (i==InsideClock || i==InsideNext || i==LastInstant || (i>=ClockGate && i<=ClockStopped)) {
-        predict_calibrate(p,i,started);
+        predict_calibrate(p,i,started,0);
         if (i>LastInstant) return;
     } else {
         static orchard_clock_pair requests;
@@ -1209,7 +1294,7 @@ static void prediction_cases(t_u8 fields[77])
 #ifdef ORCHARD_PEER_STANDBY
         changed=!replace && (i==WrappedNS || i==WrappedUS);
 #endif
-        predict_join(&first,&second,turn,i<LastInstant || i>=EndDuringAction,changed);
+        predict_join(&first,&second,turn,i<LastInstant || i>=EndDuringAction,changed,0);
         if (i==InsideClock && !replace) {
             // Exercise both rate endpoints through clock projection and
             // the successful management handoff, without changing the plan.
@@ -1283,6 +1368,7 @@ static void prediction_cases(t_u8 fields[77])
 #ifdef ORCHARD_HOME_RECEIPTS
     assert(ingress.progressed==before_home+HomeLast+1+4 && ingress.received==4);
     puts("Home receipt classes: four station completions, 30 refusals. No timing grant.");
+    home_visit(&first,&second,fields);
 #else
     assert(ingress.progressed==before_home+HomeLast+1);
 #endif

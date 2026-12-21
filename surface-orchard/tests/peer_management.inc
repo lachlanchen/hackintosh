@@ -120,7 +120,8 @@ ManagementPool *orchardManagementPool(IO80211Controller *controller) {
 void orchardManagementInput(OrchardPeerInterface *peer,ManagementPool *p,
                             unsigned kind,void *info,unsigned long bytes) {
     assert(peer==path->port().peer && path->card.work.gate && p==&actionPool && p->held);
-    assert(kind==12 && info && bytes==72 && p->length==117 && !p->returned);
+    assert(kind==12 && info && bytes==72 && p->length==p->expected &&
+           (p->length==117 || p->length==160) && !p->returned);
     assert(p->test==ActionGood || p->test==RetireAfter);
     assert(!Host::armPeerClock(&path->host,path->host.peerProbe.result));
     const uint8_t hdr[]={0xd0,0,0,0,255,255,255,255,255,255,2,8,0,0,0,2,
@@ -160,7 +161,7 @@ extern "C" void peer_handoff_management(t_u64 stamp,int mode,const t_u8 *fields)
     const size_t length=s.samples[1].timing.root_claim ? 160 : 117;
     assert(s.management.length==length && !memcmp(s.management.bytes+40,fields,77));
     if (length==160)
-        assert(mode==ShortLength && s.samples[0].timing.root_claim &&
+        assert((mode==ActionGood || mode==ShortLength) && s.samples[0].timing.root_claim &&
                s.management.bytes[117]==24 && s.management.bytes[118]==40 &&
                !memcmp(s.management.bytes+120,fields+24,6));
     assert(s.management.dbm==-51);

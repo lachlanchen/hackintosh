@@ -502,7 +502,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
           private_station=False, independent=False, policy=False, channel_map=False, home36=False,
           wireless_medium=False, rx_evidence=False, rx_erp=False, claim_turns=False, defer_home=False,
           peer_subtype=False, controller_peer=False, standby=False, demand=False, idle_query=False, setup=False,
-          peer_start=False, late=False, home_receipts=False):
+          peer_start=False, late=False, home_receipts=False, single_visit=False):
     from native_wifi_abi import peer_unsupported
     from peer_layout import PORT, check_port, entries, verify_object
     require(not independent or (device and private_station), "Automatic station requires private peer build")
@@ -524,6 +524,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
     require(not late or (peer_start and defer_home),
             "Attended startup requires the post-start controller check and join event history")
     require(not home_receipts or (late and rx_evidence), "Receipt classes need the attended evidence build")
+    require(not single_visit or home_receipts, "Short visits require the attended receipt overlay")
     revision = stage(source, reference, tmp)
     board = None
     if board_source is not None:
@@ -634,6 +635,8 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         direct.append("-DORCHARD_HOME_36")
     if rx_evidence:
         direct.append("-DORCHARD_RX_EVIDENCE")
+    if single_visit:
+        direct.append("-DORCHARD_SINGLE_VISIT")
     if rx_erp:
         direct.append("-DORCHARD_RX_ERP")
     if claim_turns:
@@ -852,7 +855,7 @@ def check(source, reference, tmp, *, slow_host=False, threads=False, board_sourc
         # Whole-driver sanitizer LTO can take over two minutes at low priority.
         clang([*flags, ROOT/f"tests/peer_{name}.c", *objects, "-o", test], timeout=1800 if slow_host else 900)
         subprocess.run([test], cwd=tmp, timeout=run_limit, check=True)
-        if name == "radio" and home36:
+        if name == "radio" and home36 and not single_visit:
             # Exercise a second, fixture-only projector. The device and the
             # ordinary full radio test above retain the two-EAW rule.
             visit = tmp/"peer-radio-intra"

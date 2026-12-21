@@ -162,6 +162,15 @@ static inline int orchard_aw_home_next(t_u16 mask, unsigned last)
 #if !defined(ORCHARD_HOME_36) || !defined(ORCHARD_PEER_FIXTURE) || defined(ORCHARD_PEER_DEVICE)
 #error Single-visit prediction is confined to the isolated Home host fixture
 #endif
+#endif
+#ifdef ORCHARD_SINGLE_VISIT
+#if !defined(ORCHARD_HOME_RECEIPTS) || !defined(ORCHARD_PEER_LATE) || !defined(ORCHARD_HOME_36) || \
+    !defined(ORCHARD_RX_EVIDENCE) || defined(ORCHARD_INTRA_EAW) || \
+    defined(ORCHARD_PEER_FIXTURE) == defined(ORCHARD_PEER_DEVICE)
+#error Short visits require the attended receipt build and one target
+#endif
+#endif
+#if defined(ORCHARD_INTRA_EAW) || defined(ORCHARD_SINGLE_VISIT)
 /* Only 0 -> 1 -> 2 or 1 -> 2 -> 3. Two direct observations and the
  * entire target AW must fit in this very same extended window. Do not
  * extrapolate an isolated home entry across a channel boundary. */
@@ -169,11 +178,12 @@ static inline int orchard_aw_same_visit(const orchard_aw_timing *a,const orchard
                                         const orchard_peer_binding *link)
 {
     return (a->counter&3)<2 && b->counter==a->counter+1 && a->remaining>b->remaining &&
+        a->home==b->home &&
         orchard_aw_direct_source(a,link) && orchard_aw_direct_source(b,link);
 }
 #endif
 
-/* Two adjacent extended windows, in order, on the same station channel.
+/* Normally two adjacent extended windows, in order, on the station channel.
  * The observed channel constrains possible sequence offsets. Only use the
  * next AW if *all* remaining offsets predict that channel. This is a
  * prediction, not evidence that a peer or its receiver is awake. */
@@ -184,6 +194,8 @@ static inline int orchard_aw_project_on(orchard_clock_pair *pair, const mlan_pri
 {
 #ifdef ORCHARD_INTRA_EAW
     const int single=a && b && orchard_aw_same_visit(&a->timing,&b->timing,link);
+#elif defined(ORCHARD_SINGLE_VISIT)
+    const int single=inside_main && a && b && orchard_aw_same_visit(&a->timing,&b->timing,link);
 #else
     enum { single=0 };
 #endif

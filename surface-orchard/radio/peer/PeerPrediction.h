@@ -315,6 +315,20 @@ static inline int orchard_predict_confirm(mlan_adapter *a,const orchard_rx_latch
     return orchard_predict_confirm_owned(a,p,first,second);
 }
 
+#ifdef ORCHARD_SINGLE_VISIT
+/* Only a completed desktop observation can use the shorter interval.
+ * Precomputed samples and station timestamp classes are not witnesses. */
+static inline int orchard_aw_short_witnessed(const orchard_prediction *s,t_u32 inside_main)
+{
+    const unsigned flags=OrchardHomeQueued|OrchardHomeOpened|OrchardHomePacket|
+                         OrchardHomeApple|OrchardHomeTimed;
+    return inside_main && s->bracketed && s->count==2 && s->cross_serial && s->cross_after &&
+        s->anchors[0].consumed && s->anchors[1].consumed &&
+        (__atomic_load_n(&s->home,__ATOMIC_ACQUIRE)&flags)==flags &&
+        __atomic_load_n(&s->filter.phase,__ATOMIC_ACQUIRE)==OrchardActionReleased;
+}
+#endif
+
 /* A ready, separate station TSF pair must postdate the last confirmation.
  * Nothing here starts a command. Discarding the prediction must not free a
  * command object still owned by the transport. */
@@ -330,6 +344,10 @@ static inline int orchard_predict_project_owned(mlan_adapter *a,orchard_probe *p
         (s->cross_serial && (p->token>(t_ptr)-9 || pair->sequence!=p->token+7)) ||
         pair->io[0].sample.token!=pair->sequence || pair->io[1].sample.token!=pair->sequence+1 ||
         pair->io[0].sample.before_ns<s->confirmed_ns || !orchard_predict_current(a,p) ||
+#ifdef ORCHARD_SINGLE_VISIT
+        (s->samples[0].timing.counter/4==s->samples[1].timing.counter/4 &&
+         !orchard_aw_short_witnessed(s,inside_main)) ||
+#endif
         !orchard_aw_project_on(pair,a->priv[0],&s->peer,&s->samples[0],&s->samples[1],
                                s->ppm,s->worst_ns,g,inside_main) ||
         !orchard_predict_mark(a,p) || s->last_ns<pair->io[1].sample.after_ns ||
