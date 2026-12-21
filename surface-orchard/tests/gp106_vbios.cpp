@@ -771,6 +771,13 @@ static void secondInterface() {
 #endif
 
 int main(int argc, char **argv) {
+#if defined(ORCHARD_COLD_SURFACE) && defined(ORCHARD_COLD_COPY)
+    // Generated input for end-to-end testing of the isolated capture reader.
+    if (argc==2 && !std::strcmp(argv[1],"--surface-fixture")) {
+        const auto b=coldFirmware();
+        return std::fwrite(b.data(),1,b.size(),stdout)==b.size() ? 0 : 1;
+    }
+#endif
 #ifdef ORCHARD_SAVED_SHADOW
     if (argc==2 && !std::strcmp(argv[1],"--saved-shadow")) return savedShadow(false);
     if (argc==2 && !std::strcmp(argv[1],"--saved-window")) return savedShadow(true);

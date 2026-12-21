@@ -3125,12 +3125,23 @@ both sanitizer variants. No live Apple claim or transfer follows from
 the fixture. The first-minute event report can predate a desktop request:
 check current paired interfaces and traffic independently.
 
+After the helper observes a pair, the foreground command checks the same
+joined station for up to ten seconds. It requires two matching observations
+of the controller, BSD and Skywalk objects, the completed startup step,
+the Apple request and returned name, both functional roles and active
+IEEE 802.11 medium. A paired port alone no longer makes the command
+succeed. This readback issues no second request. It is local evidence,
+not proof of synchronization, file delivery or clipboard exchange.
+
 **Plain boot, December 21:** the station was active on 36, but its
 BSD auto medium was still Ethernet. The peer service ignored the port
 as non-Wi-Fi 505 ms after Wi-Fi added it. This differs from Ready's
 missing-capability report on a recognized Wi-Fi interface. Bluetooth
 was powered and local Handoff listeners were active on plain boot.
-Neither a received file nor a pasted cross-device label was confirmed.
+Six HTTPS samples bound to the Marvell port returned 200 with a matching
+local IPv4 on the same recorded join over two minutes. The default route
+was unchanged at the checks. Neither a received file nor a pasted
+cross-device label was confirmed.
 
 #### Configuring the named peer
 

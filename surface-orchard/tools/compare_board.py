@@ -2,13 +2,15 @@
 import argparse
 from hashlib import sha256
 from hmac import compare_digest
+import os
 from pathlib import Path
 import re
+import stat
 import struct
 import subprocess
 import tempfile
 
-from check_gp106_vbios import BOARD_BYTES, read_saved
+from check_gp106_vbios import BOARD_BYTES, _unchanged, read_saved
 from trial_fusion import baseline, login_snapshot, observe, profile_name, stopped
 
 
@@ -44,6 +46,40 @@ def _reference(reference, pin, bank):
 
 def reviewed(reference, pin, *, bank=False):
     return _reference(reference, pin, bank)[1]
+
+
+def captured_surface(window, reference, pin, count, *, bank=False):
+    """Test the actual aperture against an external reference, never enroll it."""
+    if type(count) is not int or not 1 <= count <= 5:
+        raise ValueError("Expected an independently reviewed E0 count")
+    saved, known = window.lstat(), reference.lstat()
+    if (not stat.S_ISREG(saved.st_mode) or saved.st_uid != os.getuid() or
+            saved.st_mode & 0o077 or saved.st_size != BOARD_BYTES or
+            saved.st_nlink != 1 or known.st_nlink != 1 or os.path.samestat(saved, known)):
+        raise ValueError("Expected a separate private 576 KiB capture")
+    data, _ = _reference(reference, pin, bank)
+    body = read_saved(window)
+    if not _unchanged(saved, window.lstat()) or not _unchanged(known, reference.lstat()):
+        raise ValueError("An input changed during the comparison")
+    if (not compare_digest(body[:len(data)], data) or
+            not compare_digest(body[len(data):], data[:BOARD_BYTES-len(data)])):
+        raise ValueError("Captured board differs from reference or mirror")
+    # No device adapter, transfer worker, or generated catalog is linked.
+    # Only the separate host predicate sees the candidate pin on stdin.
+    header = struct.pack("<IHH32s", len(data), 0x1c00, count, bytes.fromhex(pin))
+    root = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = Path(tmp) / "check-capture"
+        subprocess.run(["/usr/bin/clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                        "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                        "-DORCHARD_COLD_JOB", "-DORCHARD_COLD_BANK", "-DORCHARD_COLD_SERVICE",
+                        "-DORCHARD_COLD_SURFACE", "-DORCHARD_DMEM_WORDS",
+                        root/"tools/gp106_review_bank.cpp", root/"gpu/gp106/Vbios.cpp",
+                        root/"gpu/gp106/BankCatalog.cpp", "-o", binary], check=True, timeout=180)
+        subprocess.run([binary], input=header+body, check=True, timeout=30)
+    return ("Captured 576 KiB match the reference" + (" and its 64 KiB mirror" if bank else "") +
+            ". Cold Surface structure agrees, including both 63/89 block bounds. "
+            "No provenance, hardware capacity or execution inferred. No catalog changes.")
 
 
 def offline_layout(reference, pin, product, count, *, bank=False, surface=False):
@@ -105,22 +141,30 @@ if __name__=="__main__":
     source.add_argument("--reference-rom",type=Path,help="Independent full 576 KiB reference")
     source.add_argument("--reference-bank",type=Path,help="Test a repeating 512 KiB expansion ROM against all 576 KiB")
     parser.add_argument("--reference-sha256",required=True)
+    parser.add_argument("--captured-window", type=Path, metavar="BOARD.ROM",
+                        help="With --offline-surface: verify the full physical capture and cold layout")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--offline-layout",nargs=2,type=lambda s:int(s,0),metavar=("PRODUCT","COUNT"),
                       help="Only check a saved reference using the reviewed E0 product and bank count")
     mode.add_argument("--offline-surface",type=int,choices=range(1,6),metavar="COUNT",
                       help="Compare the observed Surface structure only; specify the independent E0 bank count")
     args = parser.parse_args()
+    if args.captured_window is not None and args.offline_surface is None:
+        parser.error("--captured-window requires --offline-surface COUNT")
     try:
         ref = args.reference_rom or args.reference_bank
         bank = args.reference_bank is not None
-        if args.offline_surface is not None:
+        if args.captured_window is not None:
+            print(captured_surface(args.captured_window,ref,args.reference_sha256,args.offline_surface,bank=bank))
+        elif args.offline_surface is not None:
             print(offline_layout(ref,args.reference_sha256,0x1c00,args.offline_surface,bank=bank,surface=True))
         elif args.offline_layout:
             print(offline_layout(ref,args.reference_sha256,*args.offline_layout,bank=bank))
         else:
             print(check(ref,args.reference_sha256,bank=bank))
     except (ValueError,KeyError,TypeError,RuntimeError,OSError,subprocess.SubprocessError,struct.error):
+        if args.captured_window is not None:
+            parser.exit(1,"No verified capture and cold layout match. No driver request or enrollment.\n")
         if args.offline_surface is not None:
             parser.exit(1,"No Surface structure match. No driver request or approval.\n")
         if args.offline_layout:

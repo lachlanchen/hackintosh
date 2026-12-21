@@ -4849,6 +4849,34 @@ fragments. Separately, the installed Ubuntu GP106 engine files still
 matched the 15 expected digests. They are not the board image. No
 independently approved board image, hardware transfer or CUDA run yet.
 
+#### Comparing a Run capture with the cold reader
+
+The diagnostic window from [Run](FUSION.md#run) is not a reference.
+With no independent reference, use only the metadata survey above.
+If a separately reviewed reference, digest and E0 count are available,
+the [host comparison](../tools/compare_board.py) can now check a saved
+private window on **any boot**, without reopening the device:
+
+```sh
+python3 -B tools/compare_board.py --captured-window "$BOARD" \
+  --reference-bank "$INDEPENDENT_BANK" --reference-sha256 "$REVIEWED_SHA256" \
+  --offline-surface "$COUNT"
+```
+
+Use `--reference-rom` instead of `--reference-bank` for an independent
+576 KiB image. The capture must always contain 576 KiB. The 512 KiB
+case compares the last 64 KiB against the reference prefix, never fills
+it in. A second check uses the complete capture and independent pin on
+stdin in the sanitizer build of the cold Surface parser. No service,
+memory-transfer code or executable firmware is linked. The built-in
+catalog remains empty. Two files alone do not prove provenance.
+
+On 24G720 both generated cases matched; changes to the first byte,
+byte at 512 KiB and last byte in each were refused. Altering the B
+version and recalculating both the checksum and pin still failed.
+The cold service object matched 322 imports. This did not test an
+actual board image, installed memory capacity or NVIDIA computation.
+
 #### Transfer coverage at the Surface bounds
 
 The physical One result estimated **63 instruction and 89 data

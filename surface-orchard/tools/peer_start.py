@@ -2,6 +2,7 @@
 import fcntl
 import os
 import subprocess
+import time
 
 import check_airdrop as air
 import fusion_state as state
@@ -58,6 +59,43 @@ def verified_media(usb):
     return mounts, pair
 
 
+def postflight(original):
+    """A local port may predate Apple's request or disappear before setup."""
+    station, link, _ = original
+    live = air.report()
+    if not live or state.automatic_profile(live) != "run.cfg":
+        print("Run is no longer current. No peer result. Do not retry.")
+        return 77
+    previous = None
+    deadline = time.monotonic() + 10
+    for turn in range(21):
+        nodes = ir.camera.registry("-c", "MarvellW8897Controller", 6)
+        if air.linked_port(nodes) != link or air.peer_boot(live, nodes) != station:
+            print("Original joined station changed. No peer result. Do not retry.")
+            return 77
+        node, = nodes
+        pair = air.peer_identity(nodes)
+        claim = air.claimed_history(node)
+        evidence = None
+        if (type(node.get("OrchardPeerStartHistory")) is int and node["OrchardPeerStartHistory"] == 11
+                and pair and pair[1] == "OrchardPeerPort" and claim is not None):
+            evidence = (pair, claim, air.bsd_role(link[0]), air.bsd_role(pair[0]), air.bsd_medium(link[0]))
+        if previous and evidence and previous[1] == evidence:
+            if (evidence[2:] == (air.INFRA_ROLE, air.AWDL_ROLE, (air.WIFI_TYPE, air.WIFI_TYPE, 3))
+                    and air.explain_creation(previous[0], node)):
+                print("Apple requested the paired port. Local Wi-Fi and AWDL roles observed twice.")
+                print("No transfer proof. Check ./orchard airdrop and complete a recipient test.")
+                return 0
+        if turn == 20 or time.monotonic() >= deadline:
+            break
+        previous = node, evidence
+        time.sleep(0.5)
+    if previous:
+        air.explain_creation(previous[0], node)
+    print("No stable Apple claim and matching Wi-Fi roles. Do not repeat the startup request.")
+    return 77
+
+
 def run(usb=None, *, start=False):
     if not start:
         helper = reader(lease.base.ROOT)
@@ -76,4 +114,5 @@ def run(usb=None, *, start=False):
                 reader(lease.base.ROOT) == helper, "Station, helper or recovery drive changed")
         require(subprocess.run([ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5).returncode == 0,
                 "Use sudo -v in the local Terminal first")
-        return subprocess.run([*ADMIN, helper, "--start-once"], timeout=80).returncode
+        result = subprocess.run([*ADMIN, helper, "--start-once"], timeout=80).returncode
+        return result or postflight(original)

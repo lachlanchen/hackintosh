@@ -77,6 +77,45 @@ class Desktop(unittest.TestCase):
             self.assertRaises(ValueError, request.run, start=True)
             run.assert_called_once_with(["helper"], timeout=12)
 
+    def test_postflight_needs_matching_claim_pair_roles_and_link(self):
+        air = request.air
+        initial = air.peer_boot(self.live, [self.card]), air.linked_port([self.card]), self.session
+        def sample(port=18, history=0x103, **changes):
+            children = self.card["IORegistryEntryChildren"] + [
+                {"IOObjectClass":"OrchardPeerPort", "IORegistryEntryID":port,
+                 "BSD Name":"awdl0", "HiddenInterface":True},
+                dict(IOObjectClass="OrchardPeerInterface", IORegistryEntryID=19,
+                     IOInterfaceName="awdl0", IOInterfaceNamePrefix="awdl", IOInterfaceUnit=0)]
+            return [self.card | dict(IORegistryEntryChildren=children, OrchardPeerCreateHistory=history,
+                                     OrchardPeerStartHistory=11) | changes]
+
+        with (patch.object(air, "report", return_value=self.live) as live,
+              patch.object(ir.camera, "registry") as registry,
+              patch.object(air, "bsd_role", side_effect=lambda name: {"en5":3, "awdl0":4}[name]) as role,
+              patch.object(air, "bsd_medium", return_value=(128,128,3)) as medium,
+              patch.object(request.time, "sleep"), patch.object(request.time, "monotonic", return_value=1)):
+            registry.side_effect = [sample(history=1), sample(), sample()]
+            self.assertEqual(request.postflight(initial), 0)
+            self.assertEqual(registry.call_count, 3)
+            registry.side_effect = [sample(port=17+i%2) for i in range(21)]
+            self.assertEqual(request.postflight(initial), 77)
+            registry.side_effect = None
+            for values in (sample(history=1), sample(history=3), sample(history=True),
+                           sample(OrchardPeerStartHistory=10), sample(OrchardPeerStartHistory=11.0),
+                           sample(IOLinkStatus=0), sample(IORegistryEntryID=222), [self.card], []):
+                registry.return_value = values
+                self.assertEqual(request.postflight(initial), 77)
+            registry.return_value = sample()
+            medium.return_value = (32,32,3)
+            self.assertEqual(request.postflight(initial), 77)
+            medium.return_value = (128,128,3)
+            role.side_effect = lambda name: 3
+            self.assertEqual(request.postflight(initial), 77)
+            live.return_value = self.live | {"boot_session":"different"}
+            registry.reset_mock()
+            self.assertEqual(request.postflight(initial), 77)
+            registry.assert_called_once()
+
     def test_recheck_before_dispatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -85,6 +124,7 @@ class Desktop(unittest.TestCase):
             with (patch.object(request, "HELPERS", root), patch.object(ir, "attend"),
                   patch.object(request, "reader", return_value="helper"),
                   patch.object(request, "current", return_value="original") as current,
+                  patch.object(request, "postflight", return_value=77) as result,
                   patch.object(request, "verified_media", return_value=(("usb", "recovery"), "media")),
                   patch.object(request.lease.base, "mounted_identity", return_value="different") as identity,
                   patch.object(request.subprocess, "run", return_value=passed) as run):
@@ -97,10 +137,15 @@ class Desktop(unittest.TestCase):
                 run.assert_called_once_with(["helper"], timeout=12)
                 current.side_effect = None
                 run.reset_mock()
-                self.assertEqual(request.run(root, start=True), 0)
+                result.assert_not_called()
+                self.assertEqual(request.run(root, start=True), 77)
+                result.assert_called_once_with("original")
                 self.assertEqual(run.call_args_list, [call(["helper"], timeout=12),
                     call([request.ADMIN[0], "-n", "-v"], stdin=subprocess.DEVNULL, timeout=5),
                     call([*request.ADMIN, "helper", "--start-once"], timeout=80)])
+                run.side_effect = [passed, passed, subprocess.CompletedProcess([], 77)]
+                self.assertEqual(request.run(root, start=True), 77)
+                result.assert_called_once_with("original")
 
     def test_helper_file_must_be_unique_and_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:

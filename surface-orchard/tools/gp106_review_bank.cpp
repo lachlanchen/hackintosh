@@ -15,6 +15,15 @@ int main() {
     BankReference ref{};
     if (std::fread(&ref,1,sizeof(ref),stdin)!=sizeof(ref) ||
         (ref.span!=0x80000 && ref.span!=sizeof(aperture))) return 77;
+#ifdef ORCHARD_COLD_SURFACE
+    // A capture is never extended from its own prefix. The cold reader must
+    // compare all physical bytes, even for a 512 KiB independent reference.
+    const bool complete=std::fread(aperture,1,sizeof(aperture),stdin)==sizeof(aperture) &&
+                        std::fgetc(stdin)==EOF && !std::ferror(stdin);
+    const bool agrees=complete && surfaceFixtureAgrees({aperture,sizeof(aperture)},ref);
+    std::fill_n(static_cast<volatile uint8_t *>(aperture),sizeof(aperture),uint8_t(0));
+    return agrees ? 0 : 77;
+#else
     const bool complete=std::fread(aperture,1,ref.span,stdin)==ref.span &&
                         std::fgetc(stdin)==EOF && !std::ferror(stdin);
     if (ref.span<sizeof(aperture))
@@ -40,4 +49,5 @@ int main() {
     std::fill_n(static_cast<volatile uint8_t *>(aperture),sizeof(aperture),uint8_t(0));
     if (!report.imem || !report.dmem) return 77;
     return std::fwrite(&report,1,size,stdout)==size ? 0 : 1;
+#endif
 }

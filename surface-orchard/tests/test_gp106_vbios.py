@@ -107,6 +107,57 @@ class SavedRomTests(unittest.TestCase):
             self.assertRaises(subprocess.CalledProcessError,local.offline_layout,reference,pin,0x1c01,2)
             live.assert_not_called()
 
+    def test_cold_comparison_uses_full_private_window_and_external_reference(self):
+        bank = bytearray(0x80000)
+        bank[:2] = b"\x55\xaa"
+        bank[0x18] = 0x40
+        bank[0x40:0x48] = b"PCIR\xde\x10\x20\x1c"
+        bank[0x4f] = 3
+        bank[65535] = 12
+        window = bank + bank[:65536]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(local, "login_snapshot") as live, \
+                patch.object(local.subprocess, "run") as run:
+            a, b = Path(tmp)/"capture", Path(tmp)/"reference"
+            for mirror, data in ((True, bank), (False, window)):
+                pin = sha256(data).hexdigest()
+                b.write_bytes(data)
+                a.write_bytes(window)
+                a.chmod(0o600)
+                result = local.captured_surface(a, b, pin, 2, bank=mirror)
+                self.assertNotIn(pin, result)
+                build, check = run.call_args_list
+                self.assertEqual({Path(x).name for x in build.args[0] if str(x).endswith(".cpp")},
+                                 {"gp106_review_bank.cpp", "Vbios.cpp", "BankCatalog.cpp"})
+                self.assertIn("-DORCHARD_COLD_SURFACE", build.args[0])
+                self.assertNotIn("-DORCHARD_BANK_REPLAY", build.args[0])
+                self.assertEqual(check.kwargs["input"], struct.pack("<IHH32s", len(data), 0x1c00,
+                                                                   2, bytes.fromhex(pin)) + window)
+                run.reset_mock()
+                for pos in (0, 65535, len(bank)-1, len(bank), len(window)-1):
+                    bad = window.copy()
+                    bad[pos] ^= 1
+                    a.write_bytes(bad)
+                    self.assertRaises(ValueError, local.captured_surface, a, b, pin, 2, bank=mirror)
+                a.write_bytes(window)
+                for count in (0, True, 6):
+                    self.assertRaises(ValueError, local.captured_surface, a, b, pin, count, bank=mirror)
+                self.assertRaises(ValueError, local.captured_surface, a, b, "0"*64, 2, bank=mirror)
+                self.assertRaises(ValueError, local.captured_surface, a, a, pin, 2, bank=mirror)
+                a.chmod(0o644)
+                self.assertRaises(ValueError, local.captured_surface, a, b, pin, 2, bank=mirror)
+                a.chmod(0o600)
+                alias = Path(tmp)/"alias"
+                alias.symlink_to(a)
+                self.assertRaises(ValueError, local.captured_surface, alias, b, pin, 2, bank=mirror)
+                alias.unlink()
+                os.link(a, alias)
+                self.assertRaises(ValueError, local.captured_surface, a, b, pin, 2, bank=mirror)
+                alias.unlink()
+                a.write_bytes(window[:-1])
+                self.assertRaises(ValueError, local.captured_surface, a, b, pin, 2, bank=mirror)
+                run.assert_not_called()
+            live.assert_not_called()
+
     def test_bank_interpretation_does_not_accept_a_partial_match(self):
         data=bytearray(512*1024)
         data[:2]=b"\x55\xaa"
