@@ -15,27 +15,30 @@ and run `./orchard` first. A stock machine without the sensor driver cannot
 use the app alone. Never enable the [retired network trial](NATIVE-WIFI.md#startup-panic).
 
 1. From the `surface-orchard` project directory, put the release ZIP in
-   `~/Downloads/OrchardCamera-11.zip`. The source checkout does not include
+   `~/Downloads/OrchardCamera-12.zip`. The source checkout does not include
    an Apple-signed app. A maintainer may supply the archive separately.
 2. Quit Orchard Camera and stop clients of the two cameras. Optionally
    run `./orchard install-camera --check` for a preflight without installing.
 3. Run `./orchard install-camera`. For another location, append the path
    to the ZIP. Use `./orchard verify-camera` instead for verification only.
-   A local `build/releases/OrchardCamera-11.zip` takes precedence over Downloads.
+   A local `build/releases/OrchardCamera-12.zip` takes precedence over Downloads.
 4. Open `/Applications/Orchard Camera.app` and use **Enable Surface Cameras**
    in its application menu. Approve only the intended extension in macOS.
+   For build 12, the same explicit request is available from the signed-in user:
+   `"/Applications/Orchard Camera.app/Contents/MacOS/OrchardCameraViewer" --activate-extension`.
+   This does not grant permissions or start a stream. Wait for macOS approval if requested.
    Reopen the viewer after the new version activates. Older entries marked
    terminated and awaiting removal are not additional active cameras.
 5. Run `./orchard cameras` for the actual published formats, processing
    choices and orientations. This does not start preview. The expected
    defaults are Enhanced on both, normal front and mirrored rear.
 
-Build 11 adds a [passive infrared still trial](CAMERA.md#one-passive-ir-still).
+Build 12 improves [video call recovery](CAMERA.md#video-call-recovery). It retains the [passive infrared still trial](CAMERA.md#one-passive-ir-still).
 It is not available on normal or color-only drivers. The installer
 does not add the preview driver or authorize an exposure.
 
-Exact build 11 archive SHA-256:
-`e1bda46c978afd3636e81681926fa2451ffdcd88b77dd704a5c66dce3aca3265`.
+Exact build 12 archive SHA-256:
+`ddb4be66774f15e9dd9f684a023c4cde6ac2097eb54f20b1d88045f8faf8c6a1`.
 The installer compares this before extraction, rejects unexpected members,
 checks both Apple signatures, the extension identity and entitlements,
 the stapled ticket and system policy. A different signed build or even
@@ -54,23 +57,23 @@ permissions, available storage and active clients can change after preflight.
 
 ## Camera-only kit
 
-A maintainer can provide `OrchardCameraKit-11.zip` instead of asking the
+A maintainer can provide `OrchardCameraKit-12.zip` instead of asking the
 recipient to clone this project. It has the same system and driver
 requirements. **Only the inner app and extension are signed and notarized.**
 Check the outer SHA-256 with the sender over a trusted channel before
 running any script. Do not treat a checksum from inside the ZIP as proof
-of its origin. The exact build 11 outer kit SHA-256 is
-`9f64e76ae2028d6f03c6afe7b5f1ae2d77e96c6f6cf6fb1766f05a180f2a6bb6`.
+of its origin. The exact build 12 outer kit SHA-256 is
+`d76f1c48688fe9d2283035d5692fc074c2da9e347d2f5ee67ab56a8cf0c56d08`.
 
 ```sh
-shasum -a 256 ~/Downloads/OrchardCameraKit-11.zip
+shasum -a 256 ~/Downloads/OrchardCameraKit-12.zip
 ```
 
 If the hash matches, extract it once to a writable folder on the Applications
 volume and review the scripts. Leave the inner ZIP intact. Check every file:
 
 ```sh
-cd ~/Downloads/OrchardCameraKit-11
+cd ~/Downloads/OrchardCameraKit-12
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -84,19 +87,20 @@ settings intact and use the reviewed checkout instead.
 
 ## Recovery
 
-Existing recognized builds 4 through 10 need a matching active extension.
-The full release can upgrade these directly to 11; intermediate installs
+Existing recognized builds 4 through 11 need a matching active extension.
+The full release can upgrade these directly to 12; intermediate installs
 are not required.
 An upgrade restores and verifies a separate private backup before an
 atomic app exchange. A failed verification during the exchange puts the
 old app back. An identical release is not reinstalled. An existing app
 with a different signing team or unknown version is not replaced.
 
-To check an earlier ZIP, run `./orchard verify-camera /path/to/OrchardCamera-10.zip`.
+To check an earlier ZIP, run `./orchard verify-camera /path/to/OrchardCamera-11.zip`.
 These SHA-256 values are for verification only. Renaming a ZIP cannot enable a downgrade.
 
 | App ZIP | SHA-256 |
 |---|---|
+| 11 | `e1bda46c978afd3636e81681926fa2451ffdcd88b77dd704a5c66dce3aca3265` |
 | 10 | `486d3f7ea572ff27a48bfd25f07a2bb02a88c5450408ad08fbfa829a91c82033` |
 | 9 | `16df0cc4b2b0355c8dc18ab0ecd40571935fad11a9e5a8c29bcb25a7fc4e70f4` |
 | 8 | `8d2fa7552009d1a5e209dda940a149b5588a839ea2320438571afca18f6fc3ea` |
@@ -313,7 +317,7 @@ After committing the exact release pin and installer sources, use the
 following from a reviewed checkout to make the camera-only kit:
 
 ```sh
-python3 -BEs tools/camera_kit.py build/releases/OrchardCamera-11.zip build/releases
+python3 -BEs tools/camera_kit.py build/releases/OrchardCamera-12.zip build/releases
 ```
 
 This reads seven named files from the current Git commit, checks local
