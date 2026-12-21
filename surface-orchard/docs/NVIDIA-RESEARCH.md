@@ -274,6 +274,40 @@ x4. These are cached values, not a current bandwidth measurement. No
 NVIDIA management executable was found on the command path and the Mac
 CUDA framework and driver library were absent from the tested locations.
 
+### OrchardML PCI subset
+
+[OrchardML](../gpu/orchard_ml/OrchardML.c) is an **explicitly linked**
+subset of the [NVML 13 C ABI](https://github.com/NVIDIA/nvidia-settings/blob/c6fd6b460a458e24e73c964986cef582670cd5dd/src/nvml.h).
+It is not NVIDIA's driver, NVML distribution, `nvidia-smi` or CUDA.
+No global installation, library replacement or device open. The
+[registry reader](../gpu/orchard_ml/SurfacePCI.c) checks the Surface PCI
+path twice for every result. If a device disappears, changes identity or
+has inconsistent link status, close all references and initialize again.
+Never treat an RP05 link without its endpoint as a GPU.
+
+```sh
+python3 -B tools/build_orchard_ml.py
+# Optional: test the actual Python binding, without installing a package.
+python3 -m pip download --only-binary=:all: --no-deps -d build/orchard-ml nvidia-ml-py==13.620.70
+python3 -B tools/build_orchard_ml.py --client build/orchard-ml/nvidia_ml_py-13.620.70-py3-none-any.whl
+```
+
+The build pins the header and optional wheel by SHA-256. Use
+`--header /path/to/nvml.h` offline. Link PCI clients to
+`build/orchard-ml/libOrchardML.dylib` with an explicit loader path. The
+count, index, two bus-ID forms, name, PCI identity and current/maximum
+link generation and width are supported. Memory and CUDA queries return
+unsupported; no BAR length becomes a memory reading. With no device,
+normal initialization reports driver not loaded; `NVML_INIT_FLAG_NO_GPUS`
+permits an empty enumeration.
+
+On December 21 the [client check](../tests/orchard_ml_live.py) on plain
+macOS returned zero, matching the independent registry snapshots. The
+[controlled C records](../tests/orchard_ml.c) tested a matching GTX, link
+changes, removal, invalid handles and 1,200 concurrent nested sessions
+under address/undefined and thread sanitizers. No positive live GTX
+reading from this library has been established yet.
+
 ### Lost endpoint during a passive boot
 
 **2026-12-15.** The private login record from the binding-12 lab saw the
