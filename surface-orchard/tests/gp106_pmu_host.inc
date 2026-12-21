@@ -95,6 +95,10 @@ struct Signal {
         case 18: ++masks.generation; break;
         case 19: power(PI::control)=0; break;
         case 20: power(PI::control)=UINT32_MAX; break;
+        case 21: m[0x100/4]=0xbadf5040; break;
+        case 22: m[0x104/4]=0xdead0000; break;
+        case 23: power(PI::irq)=0xbadf0010; break;
+        case 24: power(PI::control)=0xdead0010; break;
         default: std::abort();
         }
         const auto status=power(PI::irq);
@@ -115,6 +119,7 @@ static void checkPowerHost() {
     image.resize(0x90000,0xff);
     Words at,clear;
     unsigned finish=0;
+    unsigned refusals=0,signals=0;
     {
         PowerRig r(image);
         Lines b(r);
@@ -150,10 +155,11 @@ static void checkPowerHost() {
         };
         const auto result=h.run();
         assert(event.ran && !r.ops && !r.locked && result.state==PP::isolated);
+        ++signals;
         assert(result.transfer==(i==2 ? di::Result::badReceipt : di::Result::interrupted));
         assert(h.run().state==PP::refused);
     }
-    for (unsigned i:clear) for (unsigned fault=0;fault<21;++fault) {
+    for (unsigned i:clear) for (unsigned fault=0;fault<25;++fault) {
         PowerRig r(image);
         Lines b(r);
         Host h(r.device,r.lease,r.candidate,b.irq);
@@ -163,6 +169,7 @@ static void checkPowerHost() {
         b.gate.callback=Signal::call;
         const auto result=h.run();
         assert(event.ran && !r.locked);
+        ++signals;
         if (fault<3) {
             assert(result.state==PP::completed && r.ops==at.size() && r.chip.clears==2);
         } else {
@@ -170,7 +177,7 @@ static void checkPowerHost() {
             assert(h.run().state==PP::refused);
         }
     }
-    for (unsigned i=0;i<33;++i) {
+    for (unsigned i=0;i<35;++i) {
         PowerRig r(image);
         Lines b(r);
         switch (i) {
@@ -207,11 +214,14 @@ static void checkPowerHost() {
         case 30: r.chip.grants.subsystem=pp::Clock::unknown; break;
         case 31: r.chip.grants.block=pp::Clock::unknown; break;
         case 32: b.master.alias=reinterpret_cast<uintptr_t>(&r.chip.grants)&~uintptr_t(4095); break;
+        case 33: r.chip.grants.stall=b.master.words[0x140/4]=0xbadf0000; break;
+        case 34: r.chip.grants.nonstall=b.master.words[0x144/4]=0xdead0000; break;
         }
         Host h(r.device,r.lease,r.candidate,b.irq);
         if (i==25) h.revoke();
         assert(h.run().state==PP::refused && !r.ops && !r.locked);
         assert(h.run().state==PP::refused && !r.ops);
+        ++refusals;
     }
     // Agreement between hardware and the new restore words is not
     // sufficient if those words changed during the initial ROM comparison.
@@ -264,6 +274,7 @@ static void checkPowerHost() {
         pauseHandshake.store(0);
     }
     IOMapper::gSystem=nullptr;
-    std::puts("PPWR host: 33 refusals, 9 interruptions, 44 secondary cases. No device.");
+    std::printf("PPWR host: %u refusals, 9 interruptions, %u secondary cases. No device.\n",
+                refusals,signals);
 }
 }

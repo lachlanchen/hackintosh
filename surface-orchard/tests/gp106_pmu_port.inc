@@ -252,7 +252,7 @@ static void checkPowerPort() {
         if (!both) continue;
         Buffer changed=good;
         changed.back()^=1;
-        for (unsigned n=0;n<31;++n) {
+        for (unsigned n=0;n<35;++n) {
             PowerRig r(good);
             auto &a=r.candidate;
             auto &b=r.bar;
@@ -289,6 +289,10 @@ static void checkPowerPort() {
             case 28: board_clock::step=100000000; break;
             case 29: r.chip.grants.block=PC::unknown; break;
             case 30: r.chip.engine=1; break;
+            case 31: b.pages[1].words[0x40c/4]=0xbadf5040; break;
+            case 32: b.pages[1].words[0x40c/4]=0xdead0000; break;
+            case 33: r.chip.grants.stall=m.words[0x140/4]=0xbadf0000; break;
+            case 34: r.chip.grants.nonstall=m.words[0x144/4]=0xdead0000; break;
             }
             assert(r.run().state==PP::refused && !r.ops);
             ++refused;

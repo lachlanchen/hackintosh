@@ -3935,6 +3935,33 @@ compiles the pinned control routines against an in-memory port. The
 idle/scrub observations, clock policy, interrupt ownership and HAL
 callbacks are modeled. No device or training operation runs here.
 
+#### Unavailable status words (2026-12-21)
+
+The read-only capacity sampler already rejects all-ones, `0xbadxxxxx`
+and `0xdeadxxxx` as unavailable register samples. The separate PPWR
+sequence used to check selected bits first. A failed read can have the
+scrub bits clear, the low idle field clear or the halt bit set. An invalid
+master interrupt route even reached the modeled route write. Apply
+the same conservative rule before interpreting controls, TOP, interrupt
+state or either route. This is not a rule for firmware bytes, instructions
+or data, and it adds no hardware reads or writes.
+
+The [fault fixture](../tests/gp106_sequence.inc) replaces one status
+sample at a time. Five input words across the reachable preflight and
+post-write sites gave **55 refusals before a change and 50 isolations
+after one**, with no following transport operation. The host and port
+fixtures also cover the independent callback and page guards. This is a
+host regression test, not a diagnosis of the physical display blackouts.
+The USB capture reader does not include these programming objects.
+
+On 24G720 the `--port --dmem-words` comparison against the pinned
+nvgpu source still matched all 20 layout fields, complete transfer
+traces and PPWR service order on accepted fixtures. The two builds
+of each of 14 affected kernel objects matched byte for byte. The
+largest reported individual static stack frame was 856 bytes, not an
+estimate of cumulative stack use. All 14 undefined symbol sets matched
+the previous reviewed objects. No controller service is installed.
+
 #### Interrupt routing and clocks
 
 The GP106 [HAL](https://github.com/OE4T/linux-nvgpu/blob/25bddffbfa3c9716111aa6971e4e75046ad3ce6c/drivers/gpu/nvgpu/gp106/hal_gp106.c)

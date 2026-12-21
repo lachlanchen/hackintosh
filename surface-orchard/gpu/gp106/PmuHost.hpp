@@ -100,6 +100,7 @@ class Host final : private Authority {
         bool ok=__atomic_load_n(&phase,__ATOMIC_ACQUIRE)==checking &&
             __atomic_load_n(&d.epoch,__ATOMIC_ACQUIRE)==lease.generation &&
             known(initial.subsystem) && known(initial.block) &&
+            detail::readable(initial.stall) && detail::readable(initial.nonstall) &&
             initial.generation==lease.generation && !((initial.stall|initial.nonstall)&pmuUnit);
         if (ok) {
             a=approved;
@@ -169,7 +170,7 @@ public:
         };
         const auto pending=word(0,0x100);
         const auto nonstall=word(0,0x104);
-        if (pending==UINT32_MAX || nonstall==UINT32_MAX || (nonstall&pmuUnit) || !live())
+        if (!detail::readable(pending) || !detail::readable(nonstall) || (nonstall&pmuUnit) || !live())
             return isolate();
         if (!(pending&pmuUnit)) return Dispatch::other;
         if (!(s.stall&pmuUnit) || word(0,0)!=0x136000a1 ||
@@ -178,8 +179,8 @@ public:
         auto power=[&](Input key) { return word(1,uint32_t(key)-page); };
         const auto status=power(Input::irq);
         const auto control=power(Input::control);
-        if (!(status&delivery::halt) || (status&delivery::unexpected) ||
-            control==UINT32_MAX || !(control&delivery::halt) ||
+        if (!detail::readable(status) || !(status&delivery::halt) || (status&delivery::unexpected) ||
+            !detail::readable(control) || !(control&delivery::halt) ||
             power(Input::mask)!=delivery::enabled ||
             power(Input::destination)!=delivery::destination ||
             (power(Input::externalStatus)&delivery::externalValid) ||

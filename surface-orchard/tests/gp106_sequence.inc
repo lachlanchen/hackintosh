@@ -17,6 +17,10 @@ struct Chip final : pp::Transport {
     uint32_t engine=0,control=0,scratch=0,interrupts=0;
     uint32_t mask=0,dest=0,onHalt=0,afterClear=0;
     uint32_t external=0,whenRunning=0,whenCleared=0;
+    PI inject=PI::idle;
+    uint32_t substitute=0;
+    bool afterWrite=false;
+    unsigned replaced=0;
     pp::Controls grants{first.generation,0x12500001,0x0c500043,PC::production,PC::production};
     bool lost=false,save=false;
 #ifdef ORCHARD_PMU_POLL
@@ -49,6 +53,10 @@ struct Chip final : pp::Transport {
         case PI::scratch: out=scratch; break;
         case PI::mask: out=mask; break;
         case PI::destination: out=dest; break;
+        }
+        if (substitute && !replaced && reg==inject && (!afterWrite || changes)) {
+            replaced=calls;
+            out=substitute;
         }
         return true;
     }
@@ -152,11 +160,44 @@ void sequenceCase(orchard::firmware::Bytes image,bool both,unsigned busy,const W
     for (unsigned policy=0;policy<4;++policy) policyCase(image,both,busy,steps,policy);
 }
 
+void invalidReadWords(orchard::firmware::Bytes image) {
+    unsigned refused=0,isolated=0,missed=0;
+    for (auto word : {0xbad00000u,0xbadf5040u,0xdead0000u,0xdead0010u,UINT32_MAX}) {
+        for (bool late : {false,true}) {
+            for (PI input : {PI::idle,PI::engine,PI::dma,PI::size,PI::control,PI::irq,
+                             PI::externalStatus,PI::mask,PI::destination,PI::scratch}) {
+                // The destination is never read until it has been programmed.
+                if (!late && input==PI::destination) continue;
+                Chip chip;
+                chip.inject=input;
+                chip.afterWrite=late;
+                chip.substitute=word;
+                auto result=chip.exercise(image);
+                assert(chip.replaced);
+                if (result.state!=(late ? PP::isolated : PP::refused) ||
+                    bool(chip.changes)!=late || chip.calls!=chip.replaced) ++missed;
+                else if (late) ++isolated;
+                else ++refused;
+            }
+        }
+        for (bool stall : {false,true}) {
+            Chip chip;
+            (stall ? chip.grants.stall : chip.grants.nonstall)=word;
+            if (chip.exercise(image).state!=PP::refused || chip.changes) ++missed;
+            else ++refused;
+        }
+    }
+    std::printf("PPWR invalid words: %u refused, %u isolated, %u missed. No hardware.\n",
+                refused,isolated,missed);
+    if (missed) std::exit(1);
+}
+
 void sequenceInterruptions() {
     auto input=romFixture(0,0,false,true,1);
     orchard::firmware::Bytes image{input.data(),input.size()};
     Chip base;
     assert(base.exercise(image).state==PP::completed && base.starts==2);
+    invalidReadWords(image);
     unsigned faults=0;
     for (auto fault : {Break::fail,Break::vanish,Break::rewind,Break::expire}) {
         for (unsigned i=1;i<=base.calls;++i) {

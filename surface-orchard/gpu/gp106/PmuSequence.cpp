@@ -23,11 +23,13 @@ class Session final : public di::Recorder {
         return true;
     }
     bool read(Input reg,uint32_t &value) {
-        if (!live() || !port.read(reg,value) || value==UINT32_MAX || !live()) return false;
+        // A failed read can have zero busy bits or a plausible HALT bit.
+        // Apply the board sampler's check before interpreting any field.
+        if (!live() || !port.read(reg,value) || !detail::readable(value) || !live()) return false;
         if (reg!=Input::irq) return true;
         uint32_t status=0;
         return !(value&unexpected) && port.read(Input::externalStatus,status) &&
-               !(status&externalValid) && live();
+               detail::readable(status) && !(status&externalValid) && live();
     }
     bool equals(Input reg,uint32_t value) {
         uint32_t actual=0;
@@ -41,6 +43,7 @@ class Session final : public di::Recorder {
     bool claimed() {
         auto known=[](Clock c) { return c==Clock::production || c==Clock::leave; };
         return live() && port.controls(owner) && live() && owner.generation==job.generation &&
+               detail::readable(owner.stall) && detail::readable(owner.nonstall) &&
                known(owner.subsystem) && known(owner.block) && !((owner.stall|owner.nonstall)&pmuUnit);
     }
     bool held() {

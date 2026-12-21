@@ -138,7 +138,7 @@ private:
     // TOP is shared by the guard and the explicit firmware sample. A
     // single lost marker invalidates the boot, even between two samples.
     bool observeMarker(uint32_t value) {
-        if (value==UINT32_MAX || (value&~2u)!=initial) return fail();
+        if (!detail::readable(value) || (value&~2u)!=initial) return fail();
         if (!(value&2u)) return !completed || fail();
         if (!launched) return fail();
         completed=true;
@@ -268,7 +268,7 @@ template<class Bus>
 bool Port<Bus>::prepare() {
     if (!lease.valid() || !alive() || !owner.approval(permit) || !permit.ticket ||
         permit.generation!=lease.generation || !permit.image.p || permit.image.size!=romBytes ||
-        !permit.version || permit.version==UINT32_MAX || !current()) return false;
+        !permit.version || permit.version==UINT32_MAX || !detail::readable(permit.hwcfg) || !current()) return false;
     started=now(lease.generation);
     vbios::Layout layout{};
     vbios::devinit::Plan plan{};
@@ -279,7 +279,7 @@ bool Port<Bus>::prepare() {
         !open(mc,0,true) || Bus::read(words[mc])!=0x136000a1 ||
         !open(marker,top,false)) return false;
     initial=Bus::read(words[marker]+0x40c/4);
-    return !(initial&2) && open(shadow,xve,false) && match() && last-started<2000000 &&
+    return detail::readable(initial) && !(initial&2) && open(shadow,xve,false) && match() && last-started<2000000 &&
            open(program,page,true) && guards(true) &&
            Bus::read(words[program]+uint32_t(Field::capacity)/4)==permit.hwcfg && guards(true);
 }
@@ -295,7 +295,7 @@ bool Port<Bus>::read(Input reg,uint32_t &out) {
     else if (key>=page && key<page+block && !(key&3))
         out=Bus::read(words[program]+(key-page)/4);
     else return fail();
-    return alive() && owner.intact(permit);
+    return (detail::readable(out) && alive() && owner.intact(permit)) || fail();
 }
 
 template<class Bus>
@@ -317,7 +317,7 @@ bool Port<Bus>::write(Output reg,uint32_t value) {
 
 template<class Bus>
 bool Port<Bus>::enabled(uint32_t a,uint32_t b) const {
-    return alive() && a!=UINT32_MAX && b!=UINT32_MAX &&
+    return alive() && detail::readable(a) && detail::readable(b) &&
            Bus::read(words[mc]+mcStall/4)==a && alive() &&
            Bus::read(words[mc]+mcNonstall/4)==b && alive();
 }

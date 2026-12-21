@@ -4,6 +4,7 @@
 #endif
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 #include "gp106_pmu.inc"
