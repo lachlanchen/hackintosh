@@ -15,17 +15,34 @@ def ticket():
     return segment() + "-" + segment()
 
 
-def panel(code, *, available_only=False, returned=None):
-    with tempfile.TemporaryDirectory(prefix="orchard-airdrop-") as folder:
+def _native(source, mode, code):
+    with tempfile.TemporaryDirectory(prefix="orchard-share-") as folder:
         exe = Path(folder) / "OrchardShare"
         subprocess.run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
-                        Path(__file__).with_name("share_test.m"), "-framework", "AppKit", "-o", exe],
+                        Path(__file__).with_name(source), "-framework", "AppKit", "-framework", "CoreGraphics",
+                        "-o", exe],
                        check=True, timeout=60)
-        mode = "--available" if available_only else "--panel"
-        if returned is not None and not available_only:
-            mode = "--return-panel"
-            code += returned
         return subprocess.run([exe, mode], input=code.encode("ascii"), timeout=200).returncode
+
+
+def panel(code, *, available_only=False, returned=None):
+    mode = "--available" if available_only else "--panel"
+    if returned is not None and not available_only:
+        mode = "--return-panel"
+        code += returned
+    return _native("share_test.m", mode, code)
+
+
+def clipboard_return():
+    from check_continuity import observe
+    if observe(handoff_only=True) != 0:
+        print("Local Handoff prerequisites missing. Clipboard unchanged.")
+        return 77
+    if _native("share_clipboard.m", "--return-word", ticket().replace("-", "")):
+        print("Returned word not confirmed. No clipboard contents inspected.")
+        return 77
+    print("Exact word supplied in the local dialog. Device and transport not independently verified.")
+    return 0
 
 
 def _receive(folder, name, expected):
@@ -87,17 +104,21 @@ def round_trip():
         os.close(folder)
 
 
-def run(method, *, paired=False):
+def run(method, *, paired=False, return_word=False):
     if method not in ("airdrop", "clipboard"):
         raise ValueError("Select a single sharing test")
     if paired and method != "airdrop":
         raise ValueError("Round trip requires AirDrop")
+    if return_word and (method != "clipboard" or paired):
+        raise ValueError("The return word is only for Universal Clipboard")
     if (os.geteuid() == 0 or os.getuid() != os.geteuid() or not sys.stdin.isatty()
             or not sys.stdout.isatty() or os.stat("/dev/console").st_uid != os.getuid()):
         raise ValueError("Run this check in Terminal as the signed-in Mac user, without sudo")
     try:
         if paired:
             return round_trip()
+        if return_word:
+            return clipboard_return()
         if method == "clipboard":
             print("This replaces the Mac clipboard with temporary test text. It does not read the old contents.")
             if input("Type COPY to continue: ").strip() != "COPY":

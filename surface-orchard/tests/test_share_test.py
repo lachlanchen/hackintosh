@@ -14,6 +14,15 @@ import share_test as share
 
 @unittest.skipUnless(sys.platform == "darwin", "requires AppKit")
 class FixtureTests(unittest.TestCase):
+    def test_clipboard_receipt_uses_only_an_isolated_board(self):
+        with tempfile.TemporaryDirectory() as folder:
+            exe = Path(folder) / "ClipboardFixture"
+            src = Path(__file__).with_name("share_clipboard.m")
+            subprocess.run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+                            src, "-framework", "AppKit", "-framework", "CoreGraphics", "-o", exe],
+                           check=True, timeout=60)
+            subprocess.run([exe], stdin=subprocess.DEVNULL, check=True, timeout=10)
+
     def test_no_file_or_panel_on_bad_input(self):
         with tempfile.TemporaryDirectory() as folder:
             fixture = Path(folder) / "Orchard-AirDrop-Test.txt"
@@ -180,6 +189,32 @@ class ReceiptTests(unittest.TestCase):
                                      check=True, timeout=10)
         self.panel.assert_not_called()
         self.assertNotIn(self.code, self.output.getvalue())
+
+    def test_return_word_is_opt_in_and_never_uses_terminal_input(self):
+        args = ["share-test", "clipboard", "--return-word"]
+        with (patch("check_continuity.observe", return_value=77) as observe,
+              patch.object(share, "_native", return_value=77) as helper):
+            self.assertRaises(ValueError, share.run, "airdrop", return_word=True)
+            self.assertEqual(orchard_setup.main(args), 77)
+            observe.assert_called_once_with(handoff_only=True)
+            helper.assert_not_called()
+            observe.return_value = 0
+            self.assertEqual(orchard_setup.main(args), 77)
+            helper.assert_called_once_with("share_clipboard.m", "--return-word", "KDMGTTNA")
+            helper.return_value = 0
+            self.assertEqual(orchard_setup.main(args), 0)
+        self.input.assert_not_called()
+        self.send.assert_not_called()
+        self.panel.assert_not_called()
+        self.assertNotIn("KDMGTTNA", self.output.getvalue())
+
+    def test_word_not_in_argv(self):
+        self.send.return_value.returncode = 0
+        self.assertEqual(share._native("share_clipboard.m", "--return-word", "KDMGTTNA"), 0)
+        self.assertEqual(self.send.call_count, 2)
+        for call in self.send.call_args_list:
+            self.assertNotIn("KDMGTTNA", str(call.args))
+        self.assertEqual(self.send.call_args.kwargs["input"], b"KDMGTTNA")
 
     def test_label_format(self):
         for _ in range(32):

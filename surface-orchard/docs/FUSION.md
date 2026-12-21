@@ -26,6 +26,9 @@ Each explicit trial is separate. Check the desktop peer once, then
 the Apple interface and Bluetooth, before trying the [file round trip](DAILY-USE.md#check-receipt-on-an-ipad-or-iphone).
 Start with Mac to iPad. A returned item is checked independently of the
 sharing panel. A failed transfer does not authorize another peer start.
+The [optional clipboard check](DAILY-USE.md#check-receipt-on-an-ipad-or-iphone)
+uses a separate word and local consent. It does not use the AirDrop
+file, issue a radio request or depend on a completed transfer.
 The [GTX board copy](NVIDIA-RESEARCH.md#peer-board-copies) does not
 execute the GPU. The [passive infrared still](CAMERA.md#independent-passive-infrared)
 requires a locally observed indicator and consent. Stop after any loss

@@ -135,6 +135,13 @@ events instead of assigning a failure to the wrong adapter. On Ready
 the local advertising, scanning and user-activity listeners were present.
 No cross-device paste was confirmed.
 
+**Plain boot, December 21.** A Mac-first AirDrop check found the built-in
+Bluetooth controller powered, the Marvell station active in CoreWLAN
+and the AppKit action available. The BSD medium still reported Ethernet.
+There was no matching AWDL interface. The check stopped **before** file
+creation or recipient selection. The Handoff-only check passed on the
+same boot. Neither result establishes receipt.
+
 Use `--handoff` to check the Mac side independently of AirDrop. It checks
 the three signed-in Apple services twice and requires matching launches
 with active Handoff advertising, scanning and user-activity listeners.
@@ -258,6 +265,15 @@ separate from the read-only checks and never run at startup.
   **replaces** the Mac clipboard with a fresh label. It does not read,
   save or restore previous clipboard contents. Paste immediately into
   a new note on the other device.
+* `./orchard share-test clipboard --return-word` checks Handoff locally
+  first, independently of the AirDrop result. It requires **Copy Test
+  Text** on the unlocked Mac to replace the clipboard. Cancel is the
+  default. Paste in an empty note on the iPad. Copy just the eight
+  letters after the colon there. On the Mac, paste the word into the
+  dialog and choose **Check** within two minutes. No Terminal input.
+  Pasting the original line cannot pass. The helper compares only
+  the submitted field and never fetches clipboard contents. A match
+  is an operator-assisted check, not proof of the device or transport.
 
 For the two one-way checks, type only the resulting eight-letter Orchard label back into Terminal.
 Press Return if it never arrived. The label stays out of the command

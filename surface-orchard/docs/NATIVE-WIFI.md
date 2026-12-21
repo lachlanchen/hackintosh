@@ -3272,7 +3272,7 @@ These are host tests, not a physical iPad observation.
 
 #### Station timestamps during discovery
 
-An optional **build-only** diagnostic adds `--home-receipts` to the
+Visit adds `--home-receipts` to the
 `--late --rx-evidence` station build. It is not in Run or normal macOS.
 The [receiver](../radio/peer/PeerMapReceipts.h) records descriptor classes
 on ordinary station completions during the existing 100 ms discovery
@@ -3288,6 +3288,16 @@ or time value leaves the driver. Before and after mean processing order,
 not arrival order over the air. Equal widths on both sides do not prove
 a common clock, an uncertainty bound, synchronization or permission to
 transmit. An empty set does not establish a hardware limitation.
+
+Do not infer the missing measurement from a Linux radiotap capture's
+TSFT field. The pinned [NXP shim](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_shim.c#L2004-L2007)
+fills it from host jiffies. The optional
+[device timestamp](https://github.com/nxp-imx/mwifiex/blob/2e481212d262758cbd4d0fc7ea95a2ad5f704bc3/mlinux/moal_shim.c#L2250-L2277)
+has its own width, accuracy, units and position. Visit examines
+descriptor classes on the Mac, not the Linux-exported time field.
+It does not supply independent clock witnesses or a local transmit
+schedule. A physical test can establish whether the port, filter
+and timestamp data exist before attempting the next timing change.
 
 Two builds on 24G720, with thread and address/undefined behavior host
 checks respectively, produced identical diagnostic drivers. Four generated

@@ -1,31 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CGSession.h>
+#include "../../tools/ConsoleSession.h"
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 // These buttons replace typing, not the physical indicator or the viewer click.
-static bool irConsoleSession(CFDictionaryRef session, uid_t owner)
-{
-    if (!owner || !session ||
-        CFDictionaryGetValue(session, kCGSessionOnConsoleKey) != kCFBooleanTrue ||
-        CFDictionaryGetValue(session, kCGSessionLoginDoneKey) != kCFBooleanTrue) return false;
-    CFTypeRef locked = CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked"));
-    CFTypeRef uid = CFDictionaryGetValue(session, kCGSessionUserIDKey);
-    int64_t current = 0;
-    return (!locked || locked == kCFBooleanFalse) && uid && CFGetTypeID(uid) == CFNumberGetTypeID() &&
-           !CFNumberIsFloatType(uid) && CFNumberGetValue(uid, kCFNumberSInt64Type, &current) && current == owner;
-}
-
 static uid_t irConsole(void)
 {
     struct stat console;
     if (stat("/dev/console", &console) || !S_ISCHR(console.st_mode) ||
         !console.st_uid || (getuid() && getuid() != console.st_uid)) return 0;
     CFDictionaryRef session = CGSessionCopyCurrentDictionary();
-    bool ok = irConsoleSession(session, console.st_uid);
+    bool ok = orchardConsoleSession(session, console.st_uid);
     if (session) CFRelease(session);
     return ok ? console.st_uid : 0;
 }

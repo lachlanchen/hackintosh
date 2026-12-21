@@ -119,8 +119,11 @@ def main(argv=None):
                                 help="manually confirm a generated item on a second Apple device")
     share.add_argument("method", choices=("airdrop", "clipboard"),
                        help="open the native chooser or confirm replacing the clipboard")
-    share.add_argument("--round-trip", action="store_true",
-                       help="AirDrop only: send one test file and check for its exact return in Downloads")
+    receipt = share.add_mutually_exclusive_group()
+    receipt.add_argument("--round-trip", action="store_true",
+                         help="AirDrop only: send one test file and check for its exact return in Downloads")
+    receipt.add_argument("--return-word", action="store_true",
+                         help="clipboard only: confirm copying locally, then paste back one word in a dialog")
     bt = commands.add_parser("bluetooth", allow_abbrev=False, help="inspect Marvell USB and Bluetooth service launches")
     mode=bt.add_mutually_exclusive_group()
     mode.add_argument("--seconds",type=int,default=0,help="optional comparison window, up to 120 seconds")
@@ -385,7 +388,7 @@ def main(argv=None):
         return observe(events=args.events,handoff_only=args.handoff)
     if args.action == "share-test":
         from share_test import run
-        return run(args.method, paired=args.round_trip)
+        return run(args.method, paired=args.round_trip, return_word=args.return_word)
     if args.action == "bluetooth":
         from check_bluetooth import controller, observe
         return controller() if args.controller else observe(args.seconds)
