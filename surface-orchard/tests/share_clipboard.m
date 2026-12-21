@@ -19,6 +19,14 @@ int main(void) {
         assert(!accepted(1, 2, 45, 1, kCFUserNotificationAlternateResponse));
         assert(!accepted(1, 45000000001ULL, 45, 0, kCFUserNotificationAlternateResponse));
         assert(accepted(1, 2, 45, 0, kCFUserNotificationAlternateResponse));
+        const CFOptionFlags check=kCFUserNotificationAlternateResponse, none=kCFUserNotificationOtherResponse;
+        assert(receipt(1,2,0,check,true,CFSTR("ABCDEFGH"),word)==0);
+        assert(receipt(1,2,0,check,true,CFSTR("ABCDEFGJ"),word)==DifferentWord);
+        assert(receipt(1,2,0,none,true,NULL,word)==NotReceived);
+        assert(receipt(1,2,0,none,false,NULL,word)==NotReturned);
+        assert(receipt(1,2,1,none,true,NULL,word)==NotReturned);
+        assert(receipt(1,120000000001ULL,0,none,true,NULL,word)==NotReturned);
+        assert(receipt(1,2,0,kCFUserNotificationDefaultResponse,true,NULL,word)==NotReturned);
         NSPasteboard *scratch = [NSPasteboard pasteboardWithUniqueName];
         assert(scratch && ![scratch.name isEqualToString:NSPasteboardNameGeneral]);
         @try {

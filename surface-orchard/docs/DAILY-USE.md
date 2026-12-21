@@ -268,12 +268,23 @@ separate from the read-only checks and never run at startup.
 * `./orchard share-test clipboard --return-word` checks Handoff locally
   first, independently of the AirDrop result. It requires **Copy Test
   Text** on the unlocked Mac to replace the clipboard. Cancel is the
-  default. Paste in an empty note on the iPad. Copy just the eight
+  default. Paste immediately in an empty note on your nearby iPhone
+  or iPad. If nothing arrived, select **No Test Text**. This reports
+  a successful Mac copy but unsuccessful paste on the other device,
+  separately from a cancelled copy, timeout or different word.
+  If the label arrived, copy just the eight
   letters after the colon there. On the Mac, paste the word into the
   dialog and choose **Check** within two minutes. No Terminal input.
   Pasting the original line cannot pass. The helper compares only
   the submitted field and never fetches clipboard contents. A match
   is an operator-assisted check, not proof of the device or transport.
+
+On December 21, plain macOS passed the local listener check, but the
+owner reported no text on the iPhone. The earlier helper did not record
+which step stopped. No successful Universal Clipboard transfer is known.
+Apple requires [the same Apple Account, Wi-Fi, Bluetooth and Handoff](https://support.apple.com/en-us/102430)
+on both nearby devices. The helper does not inspect accounts or change
+any of these settings.
 
 For the two one-way checks, type only the resulting eight-letter Orchard label back into Terminal.
 Press Return if it never arrived. The label stays out of the command

@@ -38,8 +38,14 @@ def clipboard_return():
     if observe(handoff_only=True) != 0:
         print("Local Handoff prerequisites missing. Clipboard unchanged.")
         return 77
-    if _native("share_clipboard.m", "--return-word", ticket().replace("-", "")):
-        print("Returned word not confirmed. No clipboard contents inspected.")
+    result = _native("share_clipboard.m", "--return-word", ticket().replace("-", ""))
+    if result:
+        print({71: "Mac pasteboard write failed. The old contents may have been cleared.",
+               72: "Mac copy succeeded. No test text reported on the other device.",
+               73: "Mac copy succeeded. No return confirmed before cancellation or timeout.",
+               74: "Mac copy succeeded. Returned word did not match.",
+               77: "Test stopped before the Mac copy. Clipboard unchanged."}.get(
+                   result, "Clipboard helper interrupted. Copy status unknown."))
         return 77
     print("Exact word supplied in the local dialog. Device and transport not independently verified.")
     return 0

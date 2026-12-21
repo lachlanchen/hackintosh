@@ -201,6 +201,11 @@ class ReceiptTests(unittest.TestCase):
             observe.return_value = 0
             self.assertEqual(orchard_setup.main(args), 77)
             helper.assert_called_once_with("share_clipboard.m", "--return-word", "KDMGTTNA")
+            for status,description in ((71, "write failed"), (72, "No test text"), (73, "No return"),
+                                       (74, "did not match"), (-9, "status unknown")):
+                helper.return_value = status
+                self.assertEqual(orchard_setup.main(args), 77)
+                self.assertIn(description, self.output.getvalue())
             helper.return_value = 0
             self.assertEqual(orchard_setup.main(args), 0)
         self.input.assert_not_called()
