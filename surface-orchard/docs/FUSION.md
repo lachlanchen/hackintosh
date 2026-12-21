@@ -23,7 +23,8 @@ chainloading `/SB2/run/OpenCore.efi`. No cache check or second selection.
    and the backup, not just the spelling of `Ubuntu` and `ubuntu`. If one
    volume hides the other, **do not** force an unmount, start a hardware
    test or assume the USB is verified. Restore separate mounts with the
-   internal recovery volume read-only before continuing.
+   internal recovery volume read-only before continuing. See
+   [separating Ubuntu mounts](#separating-ubuntu-mounts).
 5. On AC with work saved, screen visible, camera lights off and the
    separate en1 link primary, run `./orchard peer-start` for a read-only
    check. After joining on a supported primary and checking recovery,
@@ -50,6 +51,46 @@ separately. Each needs its own live checks and a local operator.
 Stop after a blackout, unexpected indicator, power loss or interrupted
 driver request. Do not infer success from the menu, a saved report or
 the presence of a driver. Never flash or run a diagnostic board copy.
+
+### Separating Ubuntu mounts
+
+**December 21, original Surface only.** Ordinary startup passed the
+read-only internal EFI check with stock Type Cover, native station,
+Bluetooth support, both color cameras and a five-second picker. Internal
+EFI was unmounted again. On the Kingston, publication and an independent
+readback matched all 391 Run files. The first independent check timed out
+on a disk identity query; it did not rewrite anything. All 1,042 recovery
+files, rollback helpers, earlier menus and automatic entries verified.
+None of this establishes that Run has reached the macOS desktop.
+
+On this machine the FAT stick and the installed ExtFS volume sometimes
+mount as `ubuntu` and `Ubuntu`. Both names can then resolve to the **same**
+device even with the earlier mount rule in place. An ordinary unmount of
+the visible volume can release both. This was observed with Spotlight
+holding the two volumes. Never rely on capitalization or a disk number.
+
+- `./orchard recovery-mounts` only checks. Use it first. An exit of 77
+  is not clearance for a driver test.
+- `./orchard recovery-mounts --remember` was run once, after separating
+  the original pair and verifying the backup. It pins a digest of the USB
+  hardware fingerprint and both volume IDs under the private checkout.
+  It never replaces an existing record. Do not publish the record.
+- Only on that same computer, if one mount hides the other or internal
+  Ubuntu mounted writable, close files on both volumes. In a foreground
+  Terminal, run `sudo -v` and then `./orchard recovery-mounts --separate`.
+  Read the prompt. The command tries ordinary unmounts, never force.
+  Only a confirmed Spotlight hold permits a brief indexing service restart
+  and one retry. An unrelated holder, unexpected mount or replacement
+  drive stops the repair. It does not change indexing settings, fstab,
+  boot selection, EFI or NVRAM. It does not run at login.
+- Recheck the printed result. Use the current Kingston mount for
+  `$KINGSTON`, not a remembered path. Require distinct writable USB and
+  read-only internal mounts and a complete verification. Do not proceed
+  on a failed remount or missing disk.
+
+Both default and already-separated paths passed on the real machine.
+Busy holders, replacement media and failure cleanup were tested with
+fixtures. The new command has not been used to cause a live collision.
 
 ### Reproduce Run
 

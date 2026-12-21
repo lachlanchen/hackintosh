@@ -51,7 +51,13 @@ def main(argv=None):
             cmd.add_argument("--query-gpu", metavar="FIELDS",
                              help="cached PCI fields only, comma separated; no NVML or GPU commands")
             cmd.add_argument("--format", metavar="csv[,noheader][,nounits]")
-    commands.add_parser("recovery-mounts", help="check both original Surface recovery devices without remounting")
+    mounts = commands.add_parser("recovery-mounts", allow_abbrev=False,
+                                 help="verify the original Surface recovery devices (read-only by default)")
+    mode = mounts.add_mutually_exclusive_group()
+    mode.add_argument("--remember", action="store_true",
+                      help="pin both identities locally after full recovery verification")
+    mode.add_argument("--separate", action="store_true",
+                      help="foreground only: separate previously pinned Ubuntu mounts, then verify")
     rom = commands.add_parser("gpu-rom", allow_abbrev=False, help="inspect the optional Peer USB result")
     rom.add_argument("--usb", type=Path, metavar="MOUNT", required=True)
     slot = rom.add_mutually_exclusive_group()
@@ -258,6 +264,9 @@ def main(argv=None):
         from fusion_results import show
         return show(args.capture_stopped)
     if args.action == "recovery-mounts":
+        if args.remember or args.separate:
+            from recovery_separate import run
+            return run(remember=args.remember)
         from recovery_mounts import check
         return check()
     if args.action == "gpu-rom":

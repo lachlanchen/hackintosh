@@ -55,11 +55,15 @@ def status(info):
     return "read-only" if os.statvfs(path).f_flag & os.ST_RDONLY else "writable"
 
 
-def check():
-    from stage_lease_all import base, old, verify_inputs
+def scan():
     rows = plistlib.loads(subprocess.check_output(
         ["/usr/sbin/ioreg", "-a", "-r", "-c", "IOMedia", "-d", "1"], timeout=12))
-    info = devices(rows)
+    return rows, devices(rows)
+
+
+def check():
+    from stage_lease_all import base, old, verify_inputs
+    _, info = scan()
     states = tuple(status(item) for item in info)
     for label, item, state in zip(("Kingston", "Internal Ubuntu"), info, states):
         print(f"{label} ({item['DeviceNode']}): {state}.")
